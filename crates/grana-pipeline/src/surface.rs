@@ -5,7 +5,9 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, RwLock};
 
+use grana_exec::{Executor, Priority, Role};
 use grana_geometry::{Digest, PackedMesh};
+use grana_lod::{ClusterLod, SharedLod, worth};
 use grana_scene::{Drifts, Scene};
 use grana_volume::ChannelInfo;
 
@@ -21,6 +23,7 @@ pub struct Surface {
     time: u32,
     mesh: Arc<PackedMesh>,
     colors: Arc<Vec<[f32; 3]>>,
+    lod: Arc<SharedLod>,
     revision: u64,
 }
 
@@ -43,11 +46,34 @@ impl Surface {
         revision.mix(u64::from(time));
         revision.mix(mesh.vertex_count() as u64);
         revision.mix(mesh.triangle_count() as u64);
+        let lod = Arc::new(SharedLod::new());
+        if worth(&mesh) && lod.begin() {
+            let source = Arc::clone(&mesh);
+            let target = Arc::downgrade(&lod);
+            let job =
+                Executor::lane(Role::Compute).submit_with(Priority::Background, move |cancel| {
+                    if cancel.cancelled() {
+                        return;
+                    }
+                    let built = ClusterLod::build(&source)
+                        .expect("a traced surface builds its cluster lod");
+                    let built = built.clustered().then_some(built);
+                    if !cancel.cancelled()
+                        && let Some(target) = target.upgrade()
+                    {
+                        target.set(built);
+                    }
+                });
+            lod.watch(job);
+        } else {
+            lod.set(None);
+        }
         Self {
             channel,
             time,
             mesh,
             colors,
+            lod,
             revision: revision.finish(),
         }
     }
@@ -70,6 +96,10 @@ impl Surface {
 
     pub fn shared_colors(&self) -> &Arc<Vec<[f32; 3]>> {
         &self.colors
+    }
+
+    pub fn lod(&self) -> &Arc<SharedLod> {
+        &self.lod
     }
 
     pub fn revision(&self) -> u64 {

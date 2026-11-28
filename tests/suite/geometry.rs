@@ -1,107 +1,16 @@
 use glam::Vec3;
-use grana_geometry::{Bounds, Hull, Mesh, MeshVertex, SphereTree, TriangleBudget, simplify};
+use grana_geometry::Hull;
+use grana_lod::LodView;
 use grana_object::{
     IntensityTable, Mask, SampleStatistics, SurfaceSet, SurfaceStatistics, Truncation,
 };
 use grana_volume::{Extent, Level, Region, Spacing};
 
-fn torus(object: u32, major: u32, minor: u32, offset: f32) -> Mesh {
-    let vertex = |u: u32, v: u32| {
-        let around = std::f32::consts::TAU * u as f32 / major as f32;
-        let across = std::f32::consts::TAU * v as f32 / minor as f32;
-        let reach = 5.0 + 1.5 * across.cos();
-        [
-            offset + reach * around.cos(),
-            reach * around.sin(),
-            1.5 * across.sin(),
-        ]
-    };
-    let mut vertices = Vec::with_capacity((major * minor) as usize);
-    for u in 0..major {
-        for v in 0..minor {
-            let at = vertex(u, v);
-            let next_u = Vec3::from(vertex((u + 1) % major, v));
-            let next_v = Vec3::from(vertex(u, (v + 1) % minor));
-            let normal = (next_u - Vec3::from(at)).cross(next_v - Vec3::from(at));
-            vertices.push(MeshVertex::new(at, normal.normalize().to_array(), object));
-        }
-    }
-    let mut indices = Vec::new();
-    for u in 0..major {
-        for v in 0..minor {
-            let corner = |du: u32, dv: u32| ((u + du) % major) * minor + (v + dv) % minor;
-            indices.extend([corner(0, 0), corner(1, 0), corner(0, 1)]);
-            indices.extend([corner(1, 0), corner(1, 1), corner(0, 1)]);
-        }
-    }
-    Mesh::new(vertices, indices)
-}
-
-fn torus_gap(point: [f32; 3]) -> f32 {
-    let point = Vec3::from(point);
-    (((point.x * point.x + point.y * point.y).sqrt() - 5.0).powi(2) + point.z * point.z).sqrt()
-        - 1.5
-}
-
 #[test]
-fn simplifies_a_dense_torus_without_losing_its_shape() {
-    let mut vertices = Vec::new();
-    let mut indices = Vec::new();
-    for part in [torus(0, 96, 48, 0.0), torus(1, 96, 48, 20.0)] {
-        let base = vertices.len() as u32;
-        vertices.extend_from_slice(part.vertices());
-        indices.extend(part.indices().iter().map(|index| index + base));
-    }
-    let mesh = Mesh::new(vertices, indices);
-    let before = mesh.triangle_count();
-    let reduced = simplify(&mesh, before / 8);
-    let after = reduced.triangle_count();
-    assert!(
-        after < before / 4,
-        "the mesh barely simplified: {after} of {before}"
-    );
-    assert!(
-        after > before / 32,
-        "the mesh collapsed too far: {after} of {before}"
-    );
-    let objects = reduced
-        .vertices()
-        .iter()
-        .map(|vertex| vertex.object())
-        .collect::<std::collections::HashSet<_>>();
-    assert_eq!(objects.len(), 2, "an object vanished in simplification");
-    let mut low = [f32::INFINITY; 3];
-    let mut high = [f32::NEG_INFINITY; 3];
-    for vertex in reduced.vertices() {
-        let point = vertex.position();
-        assert!(point.iter().all(|value| value.is_finite()));
-        let gap = torus_gap(point)
-            .abs()
-            .min(torus_gap([point[0] - 20.0, point[1], point[2]]).abs());
-        assert!(
-            gap < 0.6,
-            "a simplified vertex leaves the torus by {gap} at {point:?}"
-        );
-        for axis in 0..3 {
-            low[axis] = low[axis].min(point[axis]);
-            high[axis] = high[axis].max(point[axis]);
-        }
-    }
-    assert!(
-        (high[0] - low[0] - 33.0).abs() < 1.0,
-        "the major extent changed: {}",
-        high[0] - low[0]
-    );
-    assert!(
-        reduced.triangle_count() * 3 == reduced.indices().len(),
-        "the simplified mesh holds whole triangles"
-    );
-}
-#[test]
-fn a_triangle_budget_names_the_detail_level_that_fits() {
-    let mesh = torus(0, 96, 48, 0.0);
+fn object_surfaces_share_cluster_lod_and_reduce_by_pixel_error() {
+    let mesh = crate::support::torus(0, 96, 48, 0.0);
     let level = Level::new(Extent::new(32, 32, 8), Spacing::new(1.0, 1.0, 1.0));
-    let corners = mesh_bounds(&mesh);
+    let corners = crate::support::mesh_bounds(&mesh);
     let set = SurfaceSet::new(
         0,
         crate::support::ids(1),
@@ -122,38 +31,37 @@ fn a_triangle_budget_names_the_detail_level_that_fits() {
             ))],
         ),
     );
-    let triangles = set.triangles();
-    assert_eq!(triangles, 9216, "the torus carries its own triangles");
+    let view = LodView::new([100.0, 0.0, 0.0], 0.05, false);
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    let first = set
+        .adaptive_mesh(Some(view))
+        .expect("the surface mesh loads");
     assert_eq!(
-        set.detail_level(TriangleBudget::new(triangles / 2)),
-        0,
-        "a budget of half the triangles keeps the full mesh"
+        first.mesh().triangle_count(),
+        set.triangles(),
+        "the surface draws its previous mesh while the cluster selection runs"
     );
-    assert_eq!(
-        set.detail_level(TriangleBudget::new(triangles / 4)),
-        1,
-        "a budget of a quarter keeps one halving"
-    );
-    assert_eq!(
-        set.detail_level(TriangleBudget::new(1)),
-        5,
-        "a tiny budget names the coarsest detail level"
-    );
-}
-
-fn mesh_bounds(mesh: &Mesh) -> Bounds {
-    let mut low = [f32::INFINITY; 3];
-    let mut high = [f32::NEG_INFINITY; 3];
-    for vertex in mesh.vertices() {
-        let point = vertex.position();
-        for axis in 0..3 {
-            low[axis] = low[axis].min(point[axis]);
-            high[axis] = high[axis].max(point[axis]);
+    loop {
+        let mesh = set
+            .adaptive_mesh(Some(view))
+            .expect("the surface mesh loads");
+        if mesh.mesh().triangle_count() < set.triangles() {
+            assert!(set.lod_ready(), "the reduced mesh precedes the cluster lod");
+            assert_eq!(mesh.mesh().object_count(), 1);
+            let again = set
+                .adaptive_mesh(Some(view))
+                .expect("the surface mesh loads");
+            assert_eq!(again.key(), mesh.key());
+            assert!(std::sync::Arc::ptr_eq(again.mesh(), mesh.mesh()));
+            break;
         }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "the object surface cluster lod never finished building"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(10));
     }
-    Bounds::new(low, high)
 }
-
 #[test]
 fn rasterises_an_oriented_region_exactly() {
     let extent = Extent::new(24, 20, 16);
@@ -245,50 +153,4 @@ fn hulls_a_sphere_of_points() {
         (diameter - expected).abs() < 0.05 * expected,
         "the hull diameter is {diameter} and not {expected}"
     );
-}
-
-#[test]
-fn a_sphere_tree_sums_the_subtense_within_its_far_field_bound() {
-    let mut noise = crate::support::Noise::new(11);
-    let spheres = (0..4000)
-        .map(|_| {
-            let center = [0, 1, 2].map(|_| noise.value() * 40.0 - 20.0);
-            let bias = ((center[0] + 20.0) * 0.025).powi(2);
-            [
-                center[0],
-                center[1],
-                center[2],
-                0.2 + 0.5 * bias * noise.value(),
-            ]
-        })
-        .collect::<Vec<_>>();
-    let tree = SphereTree::new(spheres.iter().copied());
-    assert_eq!(tree.len(), 4000);
-    let mass = spheres
-        .iter()
-        .map(|sphere| f64::from(sphere[3]).powi(2))
-        .sum::<f64>();
-    assert!(
-        (tree.mass() - mass).abs() <= 1.0e-12 * mass,
-        "the root carries the mass of every sphere once"
-    );
-    for (eye, bound) in [
-        (Vec3::ZERO, 0.01),
-        (Vec3::new(60.0, 0.0, 0.0), 0.01),
-        (Vec3::new(4000.0, 0.0, 0.0), 0.0005),
-    ] {
-        let exact = spheres
-            .iter()
-            .map(|sphere| {
-                let apart = eye - Vec3::from([sphere[0], sphere[1], sphere[2]]);
-                let distance = f64::from(apart.length().max(0.5 * sphere[3]).max(1.0e-6));
-                f64::from(sphere[3]).powi(2) / distance.powi(2)
-            })
-            .sum::<f64>();
-        let got = tree.subtense(eye);
-        assert!(
-            (exact - got).abs() <= bound * exact,
-            "the subtense from {eye:?} is {got} against {exact}"
-        );
-    }
 }

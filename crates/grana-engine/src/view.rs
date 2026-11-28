@@ -2,14 +2,13 @@ use std::sync::Arc;
 
 use grana_display::{Camera, Shading, srgb_to_linear};
 
-use grana_geometry::TriangleBudget;
+use grana_lod::{LodMesh, LodView};
 use grana_render::{
     ChannelRow, Digest, Layer, LayerKey, SceneFrame, Splat, SplatChunk, SplatLevel, Splats, Style,
     Versions,
 };
 use grana_scene::{Item, ObjectFrame, ObjectSet, Scene, Selection};
 
-use crate::geometry::GeometryCache;
 use crate::splat::{SplatCache, SplatMembers};
 use crate::spot::{self, Choice};
 use crate::style::StyleCache;
@@ -33,13 +32,12 @@ pub struct Lens<'a> {
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Targets {
-    detail: Vec<Option<TriangleBudget>>,
     splats: Vec<Choice>,
+    lod: Option<LodView>,
 }
 
 pub struct Cache {
     splats: SplatCache,
-    geometry: GeometryCache,
     styles: StyleCache,
 }
 
@@ -53,14 +51,12 @@ impl Cache {
     pub fn new() -> Self {
         Self {
             splats: SplatCache::new(),
-            geometry: GeometryCache::new(),
             styles: StyleCache::new(),
         }
     }
 
     pub fn clear(&mut self) {
         self.splats.clear();
-        self.geometry.clear();
         self.styles.clear();
     }
 }
@@ -180,6 +176,7 @@ pub fn key(scene: &Scene, surfaces: &[ChannelSurface<'_>]) -> Key {
     for surface in surfaces {
         topology.mix(surface.channel() as u64);
         topology.mix(surface.revision());
+        topology.mix(surface.lod_revision());
     }
     let mut classification = Digest::new();
     let mut appearance = Digest::new();
@@ -190,6 +187,15 @@ pub fn key(scene: &Scene, surfaces: &[ChannelSurface<'_>]) -> Key {
             set.frame_stamp(scene.time())
                 .map_or(u64::MAX, |stamp| stamp.raw()),
         );
+        if scene.shown(set)
+            && let Some(frame) = set.frame_shared(scene.time())
+        {
+            match frame.as_ref() {
+                ObjectFrame::Surfaces(surfaces) => topology.mix(surfaces.lod_revision()),
+                ObjectFrame::Cells(cells) => topology.mix(cells.lod_revision()),
+                ObjectFrame::Spots(_) | ObjectFrame::Filaments(_) => {}
+            }
+        }
         if let Some(source) = set.localization()
             && source.projected()
         {
@@ -257,25 +263,11 @@ pub fn plan(scene: &Scene, lens: Option<Lens<'_>>) -> Targets {
 }
 
 pub fn plan_with(scene: &Scene, lens: Option<Lens<'_>>, cache: &mut Cache) -> Targets {
-    let mut detail = Vec::new();
     let mut choices = Vec::new();
     for set in scene.objects.iter() {
         if !scene.shown(set) {
             continue;
         }
-        let frame = set.frame_shared(scene.time());
-        detail.push(match (frame, lens) {
-            (Some(frame), Some(lens)) => match frame.as_ref() {
-                ObjectFrame::Surfaces(surfaces) => {
-                    Some(cache.geometry.target(scene, set, surfaces, lens))
-                }
-                ObjectFrame::Cells(cells) => {
-                    Some(cache.geometry.target(scene, set, cells.bodies(), lens))
-                }
-                ObjectFrame::Spots(_) | ObjectFrame::Filaments(_) => None,
-            },
-            _ => None,
-        });
         choices.push(match lens {
             Some(lens) => {
                 let pixels = lens
@@ -286,9 +278,16 @@ pub fn plan_with(scene: &Scene, lens: Option<Lens<'_>>, cache: &mut Cache) -> Ta
             None => Choice::Full,
         });
     }
+    let lod = lens.map(|lens| {
+        LodView::new(
+            lens.camera.eye().to_array(),
+            lens.camera.pixels_per_world(lens.height),
+            lens.camera.projection().orthographic(),
+        )
+    });
     Targets {
-        detail,
         splats: choices,
+        lod,
     }
 }
 
@@ -299,11 +298,6 @@ pub fn frame(
     budget: u64,
     surfaces: &[ChannelSurface<'_>],
 ) -> Result<RenderedScene, String> {
-    assert_eq!(
-        targets.detail.len(),
-        targets.splats.len(),
-        "a target names one detail level and one splat level per shown set"
-    );
     let mut available = budget;
     let mut layers = Vec::new();
     let mut picks = Vec::new();
@@ -335,9 +329,6 @@ pub fn frame(
         if !shown {
             continue;
         }
-        let Some(detail) = targets.detail.get(ordinal).copied() else {
-            return Err("the targets leave a shown object set without a detail level".to_string());
-        };
         let choice = targets.splats[ordinal];
         ordinal += 1;
         let mut seeded = Vec::new();
@@ -418,29 +409,29 @@ pub fn frame(
                 members.push(SplatMembers::new(key, set.id(), highlight.members));
             }
         }
-        let (geometry, level) = match frame.as_ref() {
-            ObjectFrame::Surfaces(surfaces) => {
-                let budget = detail.expect("a surface frame carries a triangle budget");
-                let (mesh, available) =
-                    surfaces.detail(budget).map_err(|error| error.to_string())?;
-                (Some(mesh), available)
-            }
-            ObjectFrame::Cells(cells) => {
-                let budget = detail.expect("a cell frame carries a triangle budget");
-                let (mesh, available) = cells.detail(budget).map_err(|error| error.to_string())?;
-                (Some(mesh), available)
-            }
-            ObjectFrame::Spots(_) | ObjectFrame::Filaments(_) => {
-                (frame.geometry().map_err(|error| error.to_string())?, 0)
-            }
+        let geometry = match frame.as_ref() {
+            ObjectFrame::Surfaces(surfaces) => surfaces
+                .adaptive_mesh(targets.lod)
+                .map(Some)
+                .map_err(|error| error.to_string())?,
+            ObjectFrame::Cells(cells) => cells
+                .adaptive_mesh(targets.lod)
+                .map(Some)
+                .map_err(|error| error.to_string())?,
+            ObjectFrame::Spots(_) | ObjectFrame::Filaments(_) => frame
+                .geometry()
+                .map_err(|error| error.to_string())?
+                .map(LodMesh::base),
         };
         if let (Some(mesh), Some(stamp), Some(geometry_id), Some(look_id)) = (
             geometry,
             set.frame_stamp(time),
             set.frame_geometry(time),
             set.frame_appearance(time),
-        ) && !mesh.is_empty()
+        ) && !mesh.mesh().is_empty()
         {
+            let lod_key = mesh.key();
+            let mesh = Arc::clone(mesh.mesh());
             let count = frame.object_count();
             let rows = cache
                 .styles
@@ -462,9 +453,12 @@ pub fn frame(
                 });
             appearance.mix(rows.digest());
             classification.mix(rows.classification());
+            let mut geometry = Digest::new();
+            geometry.mix(geometry_id.raw());
+            geometry.mix(lod_key);
             let layer = Layer::new(
-                LayerKey::new(set.id().raw(), OBJECT_PART, level as u16),
-                geometry_id.raw(),
+                LayerKey::new(set.id().raw(), OBJECT_PART, 0),
+                geometry.finish(),
                 look_id.raw(),
                 mesh,
                 rows.styles(),
@@ -536,7 +530,10 @@ pub fn frame(
     }
     let channels = channel_rows(scene);
     channel_layers(
-        scene,
+        ChannelRequest {
+            scene,
+            lod: targets.lod,
+        },
         surfaces,
         &mut base,
         &mut topology,
@@ -546,13 +543,12 @@ pub fn frame(
     );
     assert_eq!(
         ordinal,
-        targets.detail.len(),
+        targets.splats.len(),
         "the targets cover every shown set"
     );
     assert_eq!(layers.len(), picks.len(), "every layer names its pick rows");
     let present = scene.objects.iter().map(|set| set.id()).collect::<Vec<_>>();
     cache.splats.retain(&present);
-    cache.geometry.retain(&present);
     cache.styles.retain(&present);
     Ok(RenderedScene {
         versions: Versions::new(
@@ -571,8 +567,13 @@ pub fn frame(
     })
 }
 
+struct ChannelRequest<'a> {
+    scene: &'a Scene,
+    lod: Option<LodView>,
+}
+
 fn channel_layers(
-    scene: &Scene,
+    request: ChannelRequest<'_>,
     surfaces: &[ChannelSurface<'_>],
     base: &mut u32,
     topology: &mut Digest,
@@ -581,7 +582,7 @@ fn channel_layers(
     picks: &mut Vec<PickRows>,
 ) {
     for surface in surfaces {
-        let Some(channel) = scene.channels.get(surface.channel()) else {
+        let Some(channel) = request.scene.channels.get(surface.channel()) else {
             continue;
         };
         if !channel.enabled {
@@ -600,10 +601,15 @@ fn channel_layers(
             .iter()
             .map(|color| Style::new(*color, true, false, channel.opacity))
             .collect::<Vec<_>>();
-        let mesh = Arc::clone(surface.mesh());
+        let mesh = surface.mesh_at(request.lod);
+        let lod_key = mesh.key();
+        let mesh = Arc::clone(mesh.mesh());
         let count = mesh.object_count();
         let key = LayerKey::new(CHANNEL_OWNER | surface.channel() as u64, 0, 0);
-        let layer = Layer::new(key, surface.revision(), look, mesh, styles.into(), *base);
+        let mut geometry = Digest::new();
+        geometry.mix(surface.revision());
+        geometry.mix(lod_key);
+        let layer = Layer::new(key, geometry.finish(), look, mesh, styles.into(), *base);
         topology.mix(key.digest());
         topology.mix(surface.revision());
         topology.mix(count as u64);

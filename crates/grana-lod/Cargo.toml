@@ -1,0 +1,16 @@
+[package]
+name = "grana-lod"
+version.workspace = true
+edition.workspace = true
+description.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+grana-exec = { workspace = true }
+grana-geometry = { workspace = true }
+glam = { workspace = true }
+meshopt-pure = { workspace = true }
+
+[lints]
+workspace = true

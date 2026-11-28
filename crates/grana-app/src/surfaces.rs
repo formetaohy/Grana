@@ -84,6 +84,7 @@ pub(crate) fn converted(surface: &grana_pipeline::Surface) -> Surface {
         surface.channel(),
         Arc::clone(surface.mesh()),
         Arc::clone(surface.shared_colors()),
+        Arc::clone(surface.lod()),
         surface.revision(),
     )
 }

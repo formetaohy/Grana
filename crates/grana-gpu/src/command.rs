@@ -86,6 +86,11 @@ impl MultiDraw {
     pub fn bytes(&self) -> u64 {
         self.args.size() + self.counts.size()
     }
+
+    pub fn bytes_for(regions: usize, capacity: u32) -> u64 {
+        size_of::<IndexedArgs>() as u64 * u64::from(capacity) * regions as u64
+            + (regions * size_of::<u32>()) as u64
+    }
 }
 
 pub struct InstanceCommands {

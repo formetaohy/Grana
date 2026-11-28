@@ -3414,6 +3414,7 @@ dependencies = [
  "grana-gpu",
  "grana-image",
  "grana-interop",
+ "grana-lod",
  "grana-log",
  "grana-measure",
  "grana-mesh",
@@ -3617,6 +3618,7 @@ dependencies = [
  "grana-display",
  "grana-geometry",
  "grana-gpu",
+ "grana-lod",
  "grana-object",
  "grana-render",
  "grana-scene",
@@ -3720,6 +3722,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "grana-lod"
+version = "0.2.3"
+dependencies = [
+ "glam",
+ "grana-exec",
+ "grana-geometry",
+ "meshopt-pure",
+]
+
+[[package]]
 name = "grana-log"
 version = "0.2.3"
 dependencies = [
@@ -3766,6 +3778,7 @@ dependencies = [
  "grana-codec",
  "grana-exec",
  "grana-geometry",
+ "grana-lod",
  "grana-store",
  "grana-volume",
 ]
@@ -3861,6 +3874,7 @@ dependencies = [
  "grana-i18n",
  "grana-image",
  "grana-interop",
+ "grana-lod",
  "grana-log",
  "grana-measure",
  "grana-mesh",
@@ -5333,6 +5347,12 @@ dependencies = [
 ]
 
 [[package]]
+name = "meshopt-pure"
+version = "1.3.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "442047e34b8a2b5bde280628982846bb867daafd034257a8bf12f83d3f64bacb"
+
+[[package]]
 name = "miette"
 version = "7.6.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -6537,7 +6557,7 @@ dependencies = [
  "combine",
  "downcast-rs 2.0.2",
  "dyn-clone",
- "hashbrown 0.13.2",
+ "hashbrown 0.17.1",
  "hi_sparse_bitset 0.10.0",
  "indexmap",
  "inventory",

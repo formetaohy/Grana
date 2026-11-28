@@ -1,6 +1,7 @@
 use std::sync::Arc;
 
-use grana_geometry::{PackedMesh, TriangleBudget};
+use grana_geometry::PackedMesh;
+use grana_lod::{LodMesh, LodView};
 
 use crate::intensity::IntensityTable;
 use crate::surface::{SurfaceSet, SurfaceStatistics};
@@ -76,15 +77,16 @@ impl CellSet {
         Self::new(self.bodies.reidentified(ids), self.nuclei.clone())
     }
 
-    pub fn detail_level(&self, budget: TriangleBudget) -> usize {
-        self.bodies.detail_level(budget)
+    pub fn lod_ready(&self) -> bool {
+        self.bodies.lod_ready()
     }
 
-    pub fn detail(
-        &self,
-        budget: TriangleBudget,
-    ) -> Result<(Arc<PackedMesh>, usize), grana_geometry::Error> {
-        self.bodies.detail(budget)
+    pub fn lod_revision(&self) -> u64 {
+        self.bodies.lod_revision()
+    }
+
+    pub fn adaptive_mesh(&self, view: Option<LodView>) -> Result<LodMesh, grana_geometry::Error> {
+        self.bodies.adaptive_mesh(view)
     }
 
     pub fn intensities(&self) -> &IntensityTable {

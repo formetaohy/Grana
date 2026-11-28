@@ -425,6 +425,86 @@ impl PackedMesh {
         self.groups.len()
     }
 
+    pub fn subset(&self, indices: &[Vec<u32>]) -> Self {
+        assert_eq!(
+            indices.len(),
+            self.groups.len(),
+            "a packed mesh subset names every object"
+        );
+        let mut objects = Vec::with_capacity(indices.len());
+        for (object, selected) in indices.iter().enumerate() {
+            let group = &self.groups[object];
+            assert!(
+                !selected.is_empty() && selected.len().is_multiple_of(3),
+                "a packed mesh subset holds whole triangles"
+            );
+            let mut remap = vec![u32::MAX; group.vertex_count as usize];
+            let mut vertices = Vec::new();
+            let mut local = Vec::with_capacity(selected.len());
+            for source in selected {
+                let source = *source as usize;
+                assert!(
+                    source < group.vertex_count as usize,
+                    "a packed mesh subset vertex lies inside its object"
+                );
+                let mapped = if remap[source] == u32::MAX {
+                    let mapped = vertices.len() as u32;
+                    remap[source] = mapped;
+                    vertices.push(self.vertices[group.first_vertex as usize + source]);
+                    mapped
+                } else {
+                    remap[source]
+                };
+                local.push(mapped);
+            }
+            objects.push((vertices, local));
+        }
+        let mut groups = Vec::with_capacity(objects.len());
+        let mut vertices = Vec::new();
+        let mut narrow = Vec::new();
+        let mut wide = Vec::new();
+        for (object, (object_vertices, object_indices)) in objects.into_iter().enumerate() {
+            let first_vertex =
+                u32::try_from(vertices.len()).expect("a packed mesh subset fits u32 vertices");
+            let vertex_count =
+                u32::try_from(object_vertices.len()).expect("a packed object fits u32 vertices");
+            let index_count =
+                u32::try_from(object_indices.len()).expect("a packed object fits u32 indices");
+            let use_wide = vertex_count > NARROW_LIMIT as u32;
+            let first_index = if use_wide {
+                u32::try_from(wide.len()).expect("a packed mesh subset fits u32 indices")
+            } else {
+                u32::try_from(narrow.len()).expect("a packed mesh subset fits u32 indices")
+            };
+            if use_wide {
+                wide.extend_from_slice(&object_indices);
+            } else {
+                narrow.extend(
+                    object_indices
+                        .iter()
+                        .map(|index| u16::try_from(*index).expect("a narrow index fits u16")),
+                );
+            }
+            let group = &self.groups[object];
+            groups.push(GeometryGroup::new(
+                group.min,
+                group.scale,
+                first_vertex,
+                vertex_count,
+                first_index,
+                index_count,
+                use_wide,
+            ));
+            vertices.extend_from_slice(&object_vertices);
+        }
+        Self {
+            groups,
+            vertices,
+            narrow,
+            wide,
+        }
+    }
+
     pub fn merge(&self, other: &Self) -> Self {
         if other.groups.is_empty() {
             return self.clone();
@@ -731,5 +811,31 @@ impl Payload for PackedMesh {
 impl Decode for PackedMesh {
     fn decode(bytes: &[u8]) -> Option<Self> {
         Self::from_bytes(bytes)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_subset_preserves_the_packed_vertices_it_selects() {
+        let mesh = Mesh::new(
+            vec![
+                MeshVertex::new([0.25, 0.5, 0.75], [1.0, 0.0, 0.0], 0),
+                MeshVertex::new([1.25, 0.5, 0.75], [0.0, 1.0, 0.0], 0),
+                MeshVertex::new([0.25, 1.5, 0.75], [0.0, 0.0, 1.0], 0),
+            ],
+            vec![0, 1, 2],
+        );
+        let packed = PackedMesh::new(mesh);
+        let subset = packed.subset(&[vec![2, 1, 0]]);
+        assert_eq!(subset.triangle_count(), 1);
+        assert_eq!(subset.groups()[0].min(), packed.groups()[0].min());
+        assert_eq!(subset.groups()[0].scale(), packed.groups()[0].scale());
+        for (vertex, source) in [2, 1, 0].into_iter().enumerate() {
+            assert_eq!(subset.position(0, vertex), packed.position(0, source));
+            assert_eq!(subset.normal(0, vertex), packed.normal(0, source));
+        }
     }
 }

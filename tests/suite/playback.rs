@@ -184,7 +184,7 @@ fn a_tight_splat_residency_coarsens_the_drawn_tier() {
 }
 
 #[test]
-fn a_budget_change_that_keeps_the_mesh_level_keeps_the_topology() {
+fn a_view_change_that_keeps_the_mesh_keeps_the_topology() {
     let scene = cube_scene();
     let mut cache = Cache::new();
     let views = [4.0, 5.0].map(|distance| {
@@ -206,13 +206,89 @@ fn a_budget_change_that_keeps_the_mesh_level_keeps_the_topology() {
     });
     assert_ne!(
         views[0].0, views[1].0,
-        "the two distances name one triangle budget"
+        "the two distances name one lod view"
     );
     assert_eq!(
         views[0].1.topology(),
         views[1].1.topology(),
-        "a budget change that keeps the mesh level renames the topology"
+        "a view change that keeps the mesh renames the topology"
     );
+}
+
+#[test]
+fn a_completed_cluster_lod_reprepares_the_object_mesh() {
+    let scene = torus_scene();
+    let mut camera = Camera::new(35.0);
+    let mut state = camera.state();
+    state.distance = 10_000.0;
+    camera.restore(state);
+    let lens = Lens {
+        camera: &camera,
+        height: 32,
+    };
+    let mut cache = Cache::new();
+    let initial = grana_engine::key(&scene, &[]).topology();
+    let mut full = 0;
+    let deadline = Instant::now() + Duration::from_secs(10);
+    loop {
+        let targets = grana_engine::plan_with(&scene, Some(lens), &mut cache);
+        let rendered = grana_engine::frame(&scene, &targets, &mut cache, u64::MAX, &[])
+            .expect("the torus scene renders");
+        let triangles = rendered.layers[0].mesh.triangle_count();
+        if full == 0 {
+            full = triangles;
+        }
+        if triangles < full {
+            assert_ne!(
+                grana_engine::key(&scene, &[]).topology(),
+                initial,
+                "the completed cluster selection keeps the prepared topology"
+            );
+            break;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "the object cluster lod never reached the renderer scene"
+        );
+        std::thread::sleep(Duration::from_millis(10));
+    }
+}
+
+fn torus_scene() -> Scene {
+    let level = Level::new(Extent::new(32, 32, 8), Spacing::new(1.0, 1.0, 1.0));
+    let intensity = Intensity::new(0.0, 1.0);
+    let channels = vec![ChannelInfo::new(
+        "signal",
+        [1.0, 1.0, 1.0],
+        Statistics::declared(intensity, VoxelSemantics::Scalar),
+        VoxelFormat::U8,
+    )];
+    let pyramid = Pyramid::new(vec![level], 1, channels, 1, 1.0, Calibration::Recorded);
+    let mesh = crate::support::torus(0, 96, 48, 0.0);
+    let corners = crate::support::mesh_bounds(&mesh);
+    let statistics = SurfaceStatistics::new(
+        8,
+        1.0,
+        6.0,
+        corners.center(),
+        corners,
+        None,
+        Truncation::Complete,
+    );
+    let surfaces = SurfaceSet::new(
+        0,
+        crate::support::ids(1),
+        mesh,
+        vec![statistics],
+        IntensityTable::new(
+            1,
+            vec![Some(SampleStatistics::new(0.5, 0.0, 1.0, 0.0, 1.0))],
+        ),
+    );
+    let mut scene = Scene::new(Dataset::synthetic("torus", pyramid));
+    let set = scene.add_object(ObjectKind::Surfaces, 0);
+    scene.install(set, 0, ObjectFrame::Surfaces(surfaces));
+    scene
 }
 
 fn cube_scene() -> Scene {

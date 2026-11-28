@@ -427,7 +427,24 @@ impl MeshPasses {
         self.order += 1;
         let order = self.order;
         let mut keys = HashSet::new();
+        let mut accepted = Vec::new();
+        let mut active_bytes = 0u64;
+        let mut active_geometries = HashSet::new();
         for layer in scene.layers {
+            let geometry_key = GeometryKey::of(layer);
+            let geometry_bytes = if active_geometries.contains(&geometry_key) {
+                0
+            } else {
+                MeshGeometry::planned_bytes(&layer.mesh)
+            };
+            let bytes = geometry_bytes + MeshRows::planned_bytes(layer.objects());
+            if active_bytes.saturating_add(bytes) <= self.budget {
+                active_bytes += bytes;
+                active_geometries.insert(geometry_key);
+                accepted.push(layer);
+            }
+        }
+        for layer in accepted {
             assert!(
                 !layer.mesh.is_empty(),
                 "a mesh layer carries packed geometry"
@@ -681,6 +698,20 @@ struct MeshGeometry {
 }
 
 impl MeshGeometry {
+    fn planned_bytes(mesh: &PackedMesh) -> u64 {
+        let objects = mesh.object_count() as u64;
+        let indices = mesh.narrow().len() + mesh.wide().len();
+        let index_bytes = if indices > 0 {
+            indices as u64 * size_of::<u32>() as u64
+        } else {
+            size_of::<u32>() as u64
+        };
+        mesh.vertex_count() as u64 * size_of::<PointData>() as u64
+            + index_bytes
+            + objects * size_of::<ObjectData>() as u64
+            + MultiDraw::bytes_for(REGIONS, mesh.object_count() as u32)
+    }
+
     fn new(device: &Device, queue: &Queue, layouts: &Layouts, mesh: &PackedMesh) -> Self {
         let object_count = mesh.object_count();
         assert!(object_count > 0, "a mesh slot carries an object");
@@ -834,13 +865,17 @@ struct MeshRows {
 }
 
 impl MeshRows {
+    fn planned_bytes(objects: usize) -> u64 {
+        (objects * size_of::<StyleData>() + objects * size_of::<u32>()) as u64
+    }
+
     fn new(device: &Device, layouts: &Layouts, objects: usize, geometry: u64) -> Self {
         assert!(objects > 0, "a mesh layer carries an object");
         let styles = Table::with_capacity(device, "grana.mesh.styles", objects);
         let style_group = bind_group(device, &layouts.styles, styles.buffer());
         let pick = Table::with_capacity(device, "grana.mesh.pick", objects);
         let pick_group = bind_group(device, &layouts.pick, pick.buffer());
-        let bytes = (objects * size_of::<StyleData>() + objects * size_of::<u32>()) as u64;
+        let bytes = Self::planned_bytes(objects);
         Self {
             objects,
             geometry,

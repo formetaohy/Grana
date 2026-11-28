@@ -139,6 +139,7 @@ impl App {
                     surface.colors(),
                     surface.revision(),
                 )
+                .with_lod(surface.lod())
             })
             .collect::<Vec<_>>();
         let outcome = {

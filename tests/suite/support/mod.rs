@@ -83,6 +83,55 @@ impl Deref for Gpu {
     }
 }
 
+pub fn torus(object: u32, major: u32, minor: u32, offset: f32) -> grana_geometry::Mesh {
+    let vertex = |u: u32, v: u32| {
+        let around = std::f32::consts::TAU * u as f32 / major as f32;
+        let across = std::f32::consts::TAU * v as f32 / minor as f32;
+        let reach = 5.0 + 1.5 * across.cos();
+        [
+            offset + reach * around.cos(),
+            reach * around.sin(),
+            1.5 * across.sin(),
+        ]
+    };
+    let mut vertices = Vec::with_capacity((major * minor) as usize);
+    for u in 0..major {
+        for v in 0..minor {
+            let at = vertex(u, v);
+            let next_u = glam::Vec3::from(vertex((u + 1) % major, v));
+            let next_v = glam::Vec3::from(vertex(u, (v + 1) % minor));
+            let normal = (next_u - glam::Vec3::from(at)).cross(next_v - glam::Vec3::from(at));
+            vertices.push(grana_geometry::MeshVertex::new(
+                at,
+                normal.normalize().to_array(),
+                object,
+            ));
+        }
+    }
+    let mut indices = Vec::new();
+    for u in 0..major {
+        for v in 0..minor {
+            let corner = |du: u32, dv: u32| ((u + du) % major) * minor + (v + dv) % minor;
+            indices.extend([corner(0, 0), corner(1, 0), corner(0, 1)]);
+            indices.extend([corner(1, 0), corner(1, 1), corner(0, 1)]);
+        }
+    }
+    grana_geometry::Mesh::new(vertices, indices)
+}
+
+pub fn mesh_bounds(mesh: &grana_geometry::Mesh) -> grana_geometry::Bounds {
+    let mut low = [f32::INFINITY; 3];
+    let mut high = [f32::NEG_INFINITY; 3];
+    for vertex in mesh.vertices() {
+        let point = vertex.position();
+        for axis in 0..3 {
+            low[axis] = low[axis].min(point[axis]);
+            high[axis] = high[axis].max(point[axis]);
+        }
+    }
+    grana_geometry::Bounds::new(low, high)
+}
+
 pub fn splat(center: [f32; 3], radius: f32, color: [f32; 3], alpha: f32) -> grana_render::Splat {
     grana_render::Splat::gaussian(
         center,

@@ -1,7 +1,6 @@
 mod demand;
 mod engine;
 mod frame;
-mod geometry;
 mod image;
 mod overlay;
 mod splat;

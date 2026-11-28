@@ -1,18 +1,16 @@
-mod detail;
 mod edit;
 mod topology;
 
 use std::sync::Arc;
 
-use grana_geometry::{Bounds, Geometry, Mesh, PackedMesh, SurfaceShape, TriangleBudget};
+use grana_geometry::{Bounds, Geometry, Mesh, PackedMesh, SurfaceShape};
+use grana_lod::{ClusterLod, LodMesh, LodView, SharedLod, worth};
 use grana_store::SpillStore;
 
 use crate::{IntensityTable, ObjectId, ObjectIds};
 
 pub use edit::{SurfaceEdit, SurfaceEditKind};
 pub use topology::{Basin, BasinParts, Seam, SurfacePatches, SurfaceTopology, TopologyInfo};
-
-use detail::Details;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Truncation {
@@ -123,7 +121,7 @@ pub struct SurfaceSet {
     leaves: Vec<Vec<u32>>,
     removed: Vec<u32>,
     triangles: usize,
-    details: Arc<Details>,
+    lod: Arc<SharedLod>,
 }
 
 impl SurfaceSet {
@@ -150,7 +148,7 @@ impl SurfaceSet {
             leaves: Vec::new(),
             removed: Vec::new(),
             triangles,
-            details: Arc::new(Details::new()),
+            lod: Arc::new(SharedLod::new()),
         }
     }
 
@@ -178,7 +176,7 @@ impl SurfaceSet {
             leaves: Vec::new(),
             removed: Vec::new(),
             triangles,
-            details: Arc::new(Details::new()),
+            lod: Arc::new(SharedLod::new()),
         })
     }
 
@@ -204,7 +202,7 @@ impl SurfaceSet {
             leaves: Vec::new(),
             removed: Vec::new(),
             triangles,
-            details: Arc::new(Details::new()),
+            lod: Arc::new(SharedLod::new()),
         }))
     }
 
@@ -285,36 +283,46 @@ impl SurfaceSet {
         self.triangles
     }
 
-    pub fn detail_level(&self, budget: TriangleBudget) -> usize {
-        detail::select(self.triangles, budget)
+    pub fn lod_ready(&self) -> bool {
+        self.lod.ready()
     }
 
-    pub fn detail(
-        &self,
-        budget: TriangleBudget,
-    ) -> Result<(Arc<PackedMesh>, usize), grana_geometry::Error> {
-        let level = self.detail_level(budget);
-        let (mesh, available, start) = self.details.level(level, &self.geometry)?;
-        if start {
-            let details = Arc::clone(&self.details);
-            let base = self.geometry.clone();
-            grana_exec::Executor::lane(grana_exec::Role::Compute).submit(move |cancel| {
-                if cancel.cancelled() {
-                    details.cancel();
-                    return;
-                }
-                let held = Arc::clone(&details);
-                if grana_exec::contain(move || detail::build(held, base)).is_err() {
-                    details.cancel();
-                }
-            });
+    pub fn lod_revision(&self) -> u64 {
+        self.lod.revision()
+    }
+
+    pub fn adaptive_mesh(&self, view: Option<LodView>) -> Result<LodMesh, grana_geometry::Error> {
+        let base = self.geometry.load()?;
+        if worth(&base) && self.lod.begin() {
+            let source = Arc::clone(&base);
+            let lod = Arc::downgrade(&self.lod);
+            let job = grana_exec::Executor::lane(grana_exec::Role::Compute).submit_with(
+                grana_exec::Priority::Background,
+                move |cancel| {
+                    if cancel.cancelled() {
+                        return;
+                    }
+                    let built = ClusterLod::build(&source)
+                        .expect("an object surface builds its cluster lod");
+                    let built = built.clustered().then_some(built);
+                    if !cancel.cancelled()
+                        && let Some(lod) = lod.upgrade()
+                    {
+                        lod.set(built);
+                    }
+                },
+            );
+            self.lod.watch(job);
         }
-        Ok((mesh, available))
+        Ok(match view {
+            Some(view) => self.lod.mesh(&base, view),
+            None => LodMesh::base(base),
+        })
     }
 
     pub fn bytes(&self) -> u64 {
         self.geometry.bytes()
-            + self.details.bytes()
+            + self.lod.bytes()
             + self
                 .topology
                 .as_ref()
@@ -398,7 +406,7 @@ impl SurfaceSet {
             leaves,
             removed,
             triangles: self.triangles.saturating_sub(dropped),
-            details: Arc::new(Details::new()),
+            lod: Arc::new(SharedLod::new()),
         }))
     }
 
@@ -446,7 +454,7 @@ impl SurfaceSet {
             leaves,
             removed,
             triangles,
-            details: Arc::new(Details::new()),
+            lod: Arc::new(SharedLod::new()),
         })
     }
 
@@ -557,7 +565,7 @@ impl SurfaceSet {
             leaves,
             removed,
             triangles,
-            details: Arc::new(Details::new()),
+            lod: Arc::new(SharedLod::new()),
         }))
     }
 
@@ -617,7 +625,7 @@ impl SurfaceSet {
             leaves,
             removed,
             triangles: self.triangles + other.triangles,
-            details: Arc::new(Details::new()),
+            lod: Arc::new(SharedLod::new()),
         })
     }
 }
