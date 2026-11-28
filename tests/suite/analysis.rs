@@ -1995,6 +1995,141 @@ fn clusters_localizations_into_molecules() {
 }
 
 #[test]
+fn tiled_label_surfaces_keep_their_seams_and_voxel_boundaries() {
+    const SIDE: u32 = 16;
+    let extent = Extent::new(SIDE, SIDE, SIDE);
+    let level = Level::new(extent, Spacing::new(1.0, 1.0, 1.0));
+    let mut labels = vec![0u32; extent.voxel_count() as usize];
+    for y in 4..12 {
+        for x in 4..12 {
+            labels[extent.index(x, y, 8) as usize] = u32::MAX;
+        }
+    }
+    fn crop(labels: &[u32], origin: [u32; 3], span: [u32; 3]) -> Vec<u32> {
+        let mut data = vec![0u32; span.iter().map(|axis| *axis as usize).product()];
+        let width = span[0] as usize;
+        let height = span[1] as usize;
+        for z in 0..span[2] {
+            for y in 0..span[1] {
+                for x in 0..span[0] {
+                    let source =
+                        extent_index(SIDE, origin[0] + x, origin[1] + y, origin[2] + z) as usize;
+                    data[x as usize + width * (y as usize + height * z as usize)] = labels[source];
+                }
+            }
+        }
+        data
+    }
+    fn extent_index(side: u32, x: u32, y: u32, z: u32) -> u32 {
+        x + side * (y + side * z)
+    }
+    fn push(
+        builder: &mut LabelBuilder,
+        labels: &[u32],
+        origin: [u32; 3],
+        core: [u32; 3],
+        extent: [u32; 3],
+    ) {
+        let labels = crop(labels, origin, extent);
+        let values = VoxelData::F32(vec![1.0; labels.len()]);
+        builder.push(LabelSlab {
+            origin,
+            core,
+            extent,
+            labels: &labels,
+            channels: &[values],
+            truncated: &[],
+        });
+    }
+    let mut whole_builder = LabelBuilder::new(0, level, &[None]);
+    push(
+        &mut whole_builder,
+        &labels,
+        [0, 0, 0],
+        [SIDE - 1, SIDE - 1, SIDE - 1],
+        [SIDE, SIDE, SIDE],
+    );
+    let whole = whole_builder
+        .finish(&grana_object::ObjectIdSource::new())
+        .expect("the sheet closes a surface");
+    let mut tiled_builder = LabelBuilder::new(0, level, &[None]);
+    push(
+        &mut tiled_builder,
+        &labels,
+        [0, 0, 0],
+        [8, SIDE - 1, SIDE - 1],
+        [9, SIDE, SIDE],
+    );
+    push(
+        &mut tiled_builder,
+        &labels,
+        [8, 0, 0],
+        [7, SIDE - 1, SIDE - 1],
+        [8, SIDE, SIDE],
+    );
+    let tiled = tiled_builder
+        .finish(&grana_object::ObjectIdSource::new())
+        .expect("the tiled sheet closes a surface");
+    let whole_statistics = whole.object(0).expect("the whole sheet is measured");
+    let tiled_statistics = tiled.object(0).expect("the tiled sheet is measured");
+    assert_eq!(
+        whole_statistics.voxel_count(),
+        tiled_statistics.voxel_count()
+    );
+    assert!(
+        (whole_statistics.volume() - tiled_statistics.volume()).abs() < 1.0e-5,
+        "a tile seam preserves the object volume"
+    );
+    assert!(
+        (whole_statistics.area() - tiled_statistics.area()).abs() < 1.0e-5,
+        "a tile seam preserves the object area"
+    );
+    for axis in 0..3 {
+        assert!(
+            (whole_statistics.centroid()[axis] - tiled_statistics.centroid()[axis]).abs() < 1.0e-5,
+            "a tile seam preserves the object centroid"
+        );
+    }
+    let whole_geometry = whole.geometry().expect("the whole geometry loads");
+    let tiled_geometry = tiled.geometry().expect("the tiled geometry loads");
+    assert_eq!(
+        whole_geometry.vertex_count(),
+        tiled_geometry.vertex_count(),
+        "a tile seam reuses its edge vertices"
+    );
+    assert_eq!(
+        whole_geometry.triangle_count(),
+        tiled_geometry.triangle_count(),
+        "a tile seam emits each triangle once"
+    );
+    let group = &tiled_geometry.groups()[0];
+    let positions = (0..group.vertex_count() as usize)
+        .map(|vertex| tiled_geometry.position(0, vertex))
+        .collect::<Vec<_>>();
+    let zlow = positions
+        .iter()
+        .map(|position| position[2])
+        .fold(f32::INFINITY, f32::min);
+    let zhigh = positions
+        .iter()
+        .map(|position| position[2])
+        .fold(f32::NEG_INFINITY, f32::max);
+    assert!(
+        (zhigh - zlow - 1.0).abs() < 0.01,
+        "the one voxel membrane keeps its voxel thickness instead of relaxing away"
+    );
+    assert!(
+        positions.iter().all(|position| {
+            position.iter().all(|value| {
+                let doubled = f64::from(*value) * 2.0;
+                (doubled - doubled.round()).abs() < 0.02
+            })
+        }),
+        "the measured surface keeps its exact voxel boundary grid"
+    );
+}
+
+#[test]
 fn flags_the_objects_a_label_domain_cuts() {
     let extent = Extent::new(12, 12, 12);
     let level = Level::new(extent, Spacing::new(1.0, 1.0, 1.0));

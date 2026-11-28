@@ -13,6 +13,15 @@ const BACKGROUND: u32 = 0;
 const BACKGROUND_TOLERANCE: f32 = 0.5;
 const PIECE_PLANES: u32 = 3;
 
+#[derive(Clone, Copy, Eq, Hash, PartialEq)]
+struct EdgeKey {
+    label: u32,
+    x: u32,
+    y: u32,
+    z: u32,
+    axis: u8,
+}
+
 pub trait TraceVoxel: Copy + PartialEq + Send + Sync {
     fn sample(self) -> f32;
 
@@ -111,8 +120,8 @@ impl<'a> TraceBand<'a> {
     ) -> Self {
         for axis in 0..3 {
             assert!(
-                cells[axis].start < cells[axis].end && cells[axis].end < extent[axis],
-                "a label band emits cells whose corners it holds"
+                cells[axis].start < cells[axis].end && cells[axis].end <= extent[axis],
+                "a label band emits cells inside its extent"
             );
         }
         Self {
@@ -265,9 +274,8 @@ struct Piece {
     slots: HashMap<u32, usize>,
     positions: Vec<[f32; 3]>,
     objects: Vec<u32>,
-    keys: HashMap<u128, u32>,
-    lower: Vec<(u32, u128)>,
-    upper: Vec<(u32, u128)>,
+    edge_keys: Vec<EdgeKey>,
+    keys: HashMap<EdgeKey, u32>,
     indices: Vec<u32>,
 }
 
@@ -275,7 +283,6 @@ impl Piece {
     fn trace<L: TraceVoxel>(field: &Field<'_, L>, cells: Range<u32>) -> Self {
         let mut piece = Self::default();
         let active = Active::of(field, &cells);
-        let planes = field.origin[2] + cells.start..field.origin[2] + cells.end;
         for z in cells {
             for y in field.cells[1].clone() {
                 let row =
@@ -286,7 +293,7 @@ impl Piece {
                         let column = word * WORD + bits.trailing_zeros() as usize;
                         bits &= bits - 1;
                         let cell = [active.low[0] + column as u32, y, z];
-                        piece.cell(field, cell, &planes);
+                        piece.cell(field, cell);
                     }
                 }
             }
@@ -294,7 +301,7 @@ impl Piece {
         piece
     }
 
-    fn cell<L: TraceVoxel>(&mut self, field: &Field<'_, L>, cell: [u32; 3], planes: &Range<u32>) {
+    fn cell<L: TraceVoxel>(&mut self, field: &Field<'_, L>, cell: [u32; 3]) {
         let mut corners = [BACKGROUND; 8];
         let mut distinct = [BACKGROUND; 8];
         let mut count = 0usize;
@@ -322,14 +329,7 @@ impl Piece {
             while entry < 16 && table[entry] >= 0 {
                 let mut vertices = [0u32; 3];
                 for (offset, vertex) in vertices.iter_mut().enumerate() {
-                    *vertex = self.edge(
-                        field,
-                        label,
-                        slot,
-                        cell,
-                        table[entry + offset] as usize,
-                        planes,
-                    );
+                    *vertex = self.edge(field, label, slot, cell, table[entry + offset] as usize);
                 }
                 entry += 3;
                 if vertices[0] == vertices[1]
@@ -360,7 +360,6 @@ impl Piece {
         slot: usize,
         cell: [u32; 3],
         edge: usize,
-        planes: &Range<u32>,
     ) -> u32 {
         let [first, second] = EDGE_CORNER[edge];
         let corner = [CORNER[first], CORNER[second]];
@@ -374,15 +373,13 @@ impl Piece {
             }
         }
         let absolute = [0, 1, 2].map(|component| field.origin[component] + low[component]);
-        assert!(
-            label < 1 << 30,
-            "a traced label addresses a surface within thirty bits"
-        );
-        let key = (u128::from(label) << 98)
-            | (u128::from(absolute[0]) << 66)
-            | (u128::from(absolute[1]) << 34)
-            | (u128::from(absolute[2]) << 2)
-            | axis as u128;
+        let key = EdgeKey {
+            label,
+            x: absolute[0],
+            y: absolute[1],
+            z: absolute[2],
+            axis: axis as u8,
+        };
         if let Some(vertex) = self.keys.get(&key) {
             return *vertex;
         }
@@ -393,13 +390,8 @@ impl Piece {
         let vertex = self.positions.len() as u32;
         self.positions.push(field.level.voxel_center(point));
         self.objects.push(slot as u32);
+        self.edge_keys.push(key);
         self.keys.insert(key, vertex);
-        if absolute[2] == planes.start {
-            self.lower.push((vertex, key));
-        }
-        if absolute[2] == planes.end {
-            self.upper.push((vertex, key));
-        }
         vertex
     }
 }
@@ -418,7 +410,7 @@ pub struct Tracer {
     positions: Vec<[f32; 3]>,
     normals: Vec<[f32; 3]>,
     objects: Vec<u32>,
-    keys: HashMap<u128, u32>,
+    keys: HashMap<EdgeKey, u32>,
     indices: Vec<u32>,
     volume: Vec<f64>,
     area: Vec<f64>,
@@ -465,6 +457,17 @@ impl Tracer {
         }
     }
 
+    pub(crate) fn push_u32(
+        &mut self,
+        level: Level,
+        origin: [u32; 3],
+        extent: [u32; 3],
+        cells: [Range<u32>; 3],
+        labels: &[u32],
+    ) {
+        self.band(Field::of(level, origin, extent, cells, labels, 0.0));
+    }
+
     fn band<L: TraceVoxel>(&mut self, field: Field<'_, L>) {
         let cells = field.cells[2].clone();
         let planes = cells.end - cells.start;
@@ -492,8 +495,7 @@ impl Tracer {
             labels,
             positions,
             objects,
-            lower,
-            upper,
+            edge_keys,
             indices,
             ..
         } = piece;
@@ -502,30 +504,20 @@ impl Tracer {
             mapped.push(self.slot(label));
         }
         let mut remap = Vec::with_capacity(positions.len());
-        let mut lower = lower.into_iter().peekable();
         for (local, position) in positions.into_iter().enumerate() {
-            let shared = match lower.peek() {
-                Some((at, key)) if *at as usize == local => {
-                    let key = *key;
-                    lower.next();
-                    self.keys.get(&key).copied()
-                }
-                _ => None,
-            };
-            let global = match shared {
-                Some(global) => global,
+            let key = edge_keys[local];
+            let global = match self.keys.get(&key) {
+                Some(global) => *global,
                 None => {
                     let global = self.positions.len() as u32;
                     self.positions.push(position);
                     self.normals.push([0.0; 3]);
                     self.objects.push(mapped[objects[local] as usize] as u32);
+                    self.keys.insert(key, global);
                     global
                 }
             };
             remap.push(global);
-        }
-        for (local, key) in upper {
-            self.keys.insert(key, remap[local as usize]);
         }
         for triangle in indices.as_chunks::<3>().0 {
             let vertices = triangle.map(|local| remap[local as usize]);
@@ -563,11 +555,30 @@ impl Tracer {
         if self.indices.is_empty() {
             return None;
         }
+        let mut order = (0..self.labels.len()).collect::<Vec<_>>();
+        order.sort_by_key(|slot| self.labels[*slot]);
+        let mut remap = vec![0usize; order.len()];
+        for (slot, previous) in order.iter().copied().enumerate() {
+            remap[previous] = slot;
+        }
+        self.labels = order.iter().map(|slot| self.labels[*slot]).collect();
+        self.volume = order.iter().map(|slot| self.volume[*slot]).collect();
+        self.area = order.iter().map(|slot| self.area[*slot]).collect();
+        for object in &mut self.objects {
+            *object = remap[*object as usize] as u32;
+        }
         let flip = self
             .volume
             .iter()
             .map(|volume| *volume < 0.0)
             .collect::<Vec<_>>();
+        for (normal, object) in self.normals.iter_mut().zip(&self.objects) {
+            if flip[*object as usize] {
+                for value in normal.iter_mut() {
+                    *value = -*value;
+                }
+            }
+        }
         for triangle in self.indices.as_chunks_mut::<3>().0 {
             if flip[self.objects[triangle[0] as usize] as usize] {
                 triangle.swap(1, 2);
