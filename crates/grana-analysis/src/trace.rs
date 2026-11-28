@@ -44,21 +44,32 @@ impl<'a> Occupancy<'a> {
     }
 
     pub fn occupied(self, x: u32, y: u32, z: u32) -> bool {
-        let Some(plane) = self.planes.get(z as usize) else {
-            return true;
-        };
         let tile_x = x as usize * 8 / self.width as usize;
         let tile_y = y as usize * 8 / self.height as usize;
-        plane & (1u64 << (tile_y * 8 + tile_x)) != 0
+        !self.tile_empty(tile_x as u32, tile_y as u32, z)
+    }
+    pub fn tile_empty(self, x: u32, y: u32, z: u32) -> bool {
+        assert!(x < 8 && y < 8, "an occupancy tile lies inside the 8x8 grid");
+        let Some(plane) = self.planes.get(z as usize) else {
+            return false;
+        };
+        plane & (1u64 << (y * 8 + x)) == 0
     }
 
-    fn empty_chunk(self, x: Range<u32>, y: u32, z: u32) -> bool {
-        if x.start >= x.end {
-            return true;
-        }
-        let first = x.start as usize * 8 / self.width as usize;
-        let last = (x.end - 1) as usize * 8 / self.width as usize;
-        first == last && !self.occupied(x.start, y, z)
+    pub fn tile_x(self, tile: u32) -> Range<u32> {
+        assert!(tile < 8, "an occupancy tile lies inside the 8x8 grid");
+        let width = u64::from(self.width);
+        let tile = u64::from(tile);
+        ((tile * width).div_ceil(8) as u32)
+            ..(((tile + 1) * width).div_ceil(8) as u32).min(self.width)
+    }
+
+    pub fn tile_y(self, tile: u32) -> Range<u32> {
+        assert!(tile < 8, "an occupancy tile lies inside the 8x8 grid");
+        let height = u64::from(self.height);
+        let tile = u64::from(tile);
+        ((tile * height).div_ceil(8) as u32)
+            ..(((tile + 1) * height).div_ceil(8) as u32).min(self.height)
     }
 }
 
@@ -273,61 +284,85 @@ impl Active {
         ];
         let voxels = [0, 1, 2]
             .map(|axis| low[axis].saturating_sub(1)..(high[axis] + 2).min(field.extent[axis]));
-        let stride = field.stride();
         for z in voxels[2].clone() {
-            for y in voxels[1].clone() {
-                let base = z as usize * stride[2] + y as usize * stride[1];
-                let row =
-                    &field.labels[base + voxels[0].start as usize..base + voxels[0].end as usize];
-                let (chunks, tail) = row.as_chunks::<CHUNK>();
-                for (offset, chunk) in chunks.iter().enumerate() {
-                    let first = voxels[0].start + offset as u32 * CHUNK as u32;
-                    let global = [
-                        field.origin[0] + first,
-                        field.origin[1] + y,
-                        field.origin[2] + z,
-                    ];
-                    if field.occupancy.is_some_and(|occupancy| {
-                        occupancy.empty_chunk(
-                            global[0]..global[0] + CHUNK as u32,
-                            global[1],
-                            global[2],
-                        )
-                    }) {
+            let absolute_z = field.origin[2] + z;
+            if field
+                .occupancy
+                .is_some_and(|occupancy| occupancy.plane_empty(absolute_z))
+            {
+                continue;
+            }
+            if let Some(occupancy) = field.occupancy {
+                let scan_x = field.origin[0] + voxels[0].start..field.origin[0] + voxels[0].end;
+                let scan_y = field.origin[1] + voxels[1].start..field.origin[1] + voxels[1].end;
+                for tile_y in 0..8 {
+                    let tile = occupancy.tile_y(tile_y);
+                    let y_start = scan_y.start.max(tile.start);
+                    let y_end = scan_y.end.min(tile.end);
+                    if y_start >= y_end {
                         continue;
                     }
-                    if chunk.iter().all(|value| *value == field.background) {
-                        continue;
-                    }
-                    for (index, value) in chunk.iter().enumerate() {
-                        if *value != field.background {
-                            active.mark(low, high, [first + index as u32, y, z]);
+                    for global_y in y_start..y_end {
+                        let y = global_y - field.origin[1];
+                        for tile_x in 0..8 {
+                            if occupancy.tile_empty(tile_x, tile_y, absolute_z) {
+                                continue;
+                            }
+                            let tile = occupancy.tile_x(tile_x);
+                            let x_start = scan_x.start.max(tile.start);
+                            let x_end = scan_x.end.min(tile.end);
+                            if x_start < x_end {
+                                active.scan_row(
+                                    field,
+                                    low,
+                                    high,
+                                    z,
+                                    y,
+                                    x_start - field.origin[0]..x_end - field.origin[0],
+                                );
+                            }
                         }
                     }
                 }
-                let first = voxels[0].end - tail.len() as u32;
-                let global = [
-                    field.origin[0] + first,
-                    field.origin[1] + y,
-                    field.origin[2] + z,
-                ];
-                let skip = field.occupancy.is_some_and(|occupancy| {
-                    occupancy.empty_chunk(
-                        global[0]..global[0] + tail.len() as u32,
-                        global[1],
-                        global[2],
-                    )
-                });
-                if !skip {
-                    for (index, value) in tail.iter().enumerate() {
-                        if *value != field.background {
-                            active.mark(low, high, [first + index as u32, y, z]);
-                        }
-                    }
+            } else {
+                for y in voxels[1].clone() {
+                    active.scan_row(field, low, high, z, y, voxels[0].clone());
                 }
             }
         }
         active
+    }
+
+    fn scan_row<L: TraceVoxel>(
+        &mut self,
+        field: &Field<'_, L>,
+        low: [u32; 3],
+        high: [u32; 3],
+        z: u32,
+        y: u32,
+        x: Range<u32>,
+    ) {
+        let stride = field.stride();
+        let base = z as usize * stride[2] + y as usize * stride[1];
+        let row = &field.labels[base + x.start as usize..base + x.end as usize];
+        let (chunks, tail) = row.as_chunks::<CHUNK>();
+        for (offset, chunk) in chunks.iter().enumerate() {
+            let first = x.start + offset as u32 * CHUNK as u32;
+            if chunk.iter().all(|value| *value == field.background) {
+                continue;
+            }
+            for (index, value) in chunk.iter().enumerate() {
+                if *value != field.background {
+                    self.mark(low, high, [first + index as u32, y, z]);
+                }
+            }
+        }
+        let first = x.end - tail.len() as u32;
+        for (index, value) in tail.iter().enumerate() {
+            if *value != field.background {
+                self.mark(low, high, [first + index as u32, y, z]);
+            }
+        }
     }
 
     fn mark(&mut self, low: [u32; 3], high: [u32; 3], voxel: [u32; 3]) {
