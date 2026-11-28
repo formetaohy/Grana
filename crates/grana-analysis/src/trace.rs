@@ -22,6 +22,46 @@ struct EdgeKey {
     axis: u8,
 }
 
+#[derive(Clone, Copy)]
+pub struct Occupancy<'a> {
+    planes: &'a [u64],
+    width: u32,
+    height: u32,
+}
+
+impl<'a> Occupancy<'a> {
+    pub fn new(planes: &'a [u64], width: u32, height: u32) -> Self {
+        assert!(width > 0 && height > 0, "an occupied volume has a plane");
+        Self {
+            planes,
+            width,
+            height,
+        }
+    }
+
+    pub fn plane_empty(self, z: u32) -> bool {
+        self.planes.get(z as usize) == Some(&0)
+    }
+
+    pub fn occupied(self, x: u32, y: u32, z: u32) -> bool {
+        let Some(plane) = self.planes.get(z as usize) else {
+            return true;
+        };
+        let tile_x = x as usize * 8 / self.width as usize;
+        let tile_y = y as usize * 8 / self.height as usize;
+        plane & (1u64 << (tile_y * 8 + tile_x)) != 0
+    }
+
+    fn empty_chunk(self, x: Range<u32>, y: u32, z: u32) -> bool {
+        if x.start >= x.end {
+            return true;
+        }
+        let first = x.start as usize * 8 / self.width as usize;
+        let last = (x.end - 1) as usize * 8 / self.width as usize;
+        first == last && !self.occupied(x.start, y, z)
+    }
+}
+
 pub trait TraceVoxel: Copy + PartialEq + Send + Sync {
     fn sample(self) -> f32;
 
@@ -107,6 +147,7 @@ pub struct TraceBand<'a> {
     cells: [Range<u32>; 3],
     data: &'a VoxelData,
     background: f32,
+    occupancy: Option<Occupancy<'a>>,
 }
 
 impl<'a> TraceBand<'a> {
@@ -131,7 +172,13 @@ impl<'a> TraceBand<'a> {
             cells,
             data,
             background,
+            occupancy: None,
         }
+    }
+
+    pub fn with_occupancy(mut self, occupancy: Occupancy<'a>) -> Self {
+        self.occupancy = Some(occupancy);
+        self
     }
 }
 
@@ -142,6 +189,7 @@ struct Field<'a, L: TraceVoxel> {
     cells: [Range<u32>; 3],
     labels: &'a [L],
     background: L,
+    occupancy: Option<Occupancy<'a>>,
 }
 
 impl<'a, L: TraceVoxel> Field<'a, L> {
@@ -152,6 +200,7 @@ impl<'a, L: TraceVoxel> Field<'a, L> {
         cells: [Range<u32>; 3],
         labels: &'a [L],
         background: f32,
+        occupancy: Option<Occupancy<'a>>,
     ) -> Self {
         assert_eq!(
             labels.len(),
@@ -168,6 +217,7 @@ impl<'a, L: TraceVoxel> Field<'a, L> {
             cells,
             labels,
             background: L::background(background),
+            occupancy,
         }
     }
 
@@ -231,10 +281,24 @@ impl Active {
                     &field.labels[base + voxels[0].start as usize..base + voxels[0].end as usize];
                 let (chunks, tail) = row.as_chunks::<CHUNK>();
                 for (offset, chunk) in chunks.iter().enumerate() {
+                    let first = voxels[0].start + offset as u32 * CHUNK as u32;
+                    let global = [
+                        field.origin[0] + first,
+                        field.origin[1] + y,
+                        field.origin[2] + z,
+                    ];
+                    if field.occupancy.is_some_and(|occupancy| {
+                        occupancy.empty_chunk(
+                            global[0]..global[0] + CHUNK as u32,
+                            global[1],
+                            global[2],
+                        )
+                    }) {
+                        continue;
+                    }
                     if chunk.iter().all(|value| *value == field.background) {
                         continue;
                     }
-                    let first = voxels[0].start + offset as u32 * CHUNK as u32;
                     for (index, value) in chunk.iter().enumerate() {
                         if *value != field.background {
                             active.mark(low, high, [first + index as u32, y, z]);
@@ -242,9 +306,23 @@ impl Active {
                     }
                 }
                 let first = voxels[0].end - tail.len() as u32;
-                for (index, value) in tail.iter().enumerate() {
-                    if *value != field.background {
-                        active.mark(low, high, [first + index as u32, y, z]);
+                let global = [
+                    field.origin[0] + first,
+                    field.origin[1] + y,
+                    field.origin[2] + z,
+                ];
+                let skip = field.occupancy.is_some_and(|occupancy| {
+                    occupancy.empty_chunk(
+                        global[0]..global[0] + tail.len() as u32,
+                        global[1],
+                        global[2],
+                    )
+                });
+                if !skip {
+                    for (index, value) in tail.iter().enumerate() {
+                        if *value != field.background {
+                            active.mark(low, high, [first + index as u32, y, z]);
+                        }
                     }
                 }
             }
@@ -437,10 +515,11 @@ impl Tracer {
             cells,
             data,
             background,
+            occupancy,
         } = band;
         macro_rules! field {
             ($values:expr) => {
-                Field::of(level, origin, extent, cells, $values, background)
+                Field::of(level, origin, extent, cells, $values, background, occupancy)
             };
         }
         match data {
@@ -465,7 +544,7 @@ impl Tracer {
         cells: [Range<u32>; 3],
         labels: &[u32],
     ) {
-        self.band(Field::of(level, origin, extent, cells, labels, 0.0));
+        self.band(Field::of(level, origin, extent, cells, labels, 0.0, None));
     }
 
     fn band<L: TraceVoxel>(&mut self, field: Field<'_, L>) {

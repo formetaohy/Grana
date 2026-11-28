@@ -2,7 +2,7 @@ use std::ops::Range;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use grana_analysis::{TraceBand, TraceVoxel, Tracer};
+use grana_analysis::{Occupancy, TraceBand, TraceVoxel, Tracer};
 use grana_object::{
     IntensityTable, ObjectId, ObjectIds, SampleAccumulator, SampleStatistics, SurfaceSet,
     SurfaceStatistics, Truncation,
@@ -156,20 +156,20 @@ pub fn trace(
             zbase: low,
             zspan,
             background,
-            occupancy: occupancy.as_deref(),
+            occupancy: occupancy
+                .as_deref()
+                .map(|planes| Occupancy::new(planes, dims[0], dims[1])),
         };
         let (((), ()), fetched) = rayon::join(
             || {
                 rayon::join(
                     || {
-                        tracer.push(TraceBand::new(
-                            level,
-                            [0, 0, low],
-                            span,
-                            cells,
-                            &data,
-                            background,
-                        ))
+                        let band =
+                            TraceBand::new(level, [0, 0, low], span, cells, &data, background);
+                        tracer.push(match window.occupancy {
+                            Some(occupancy) => band.with_occupancy(occupancy),
+                            None => band,
+                        })
                     },
                     || voxels.push(&data, request.channel, no_data[request.channel], &window),
                 )
@@ -472,7 +472,7 @@ struct ScanWindow<'a> {
     zbase: u32,
     zspan: Range<u32>,
     background: f32,
-    occupancy: Option<&'a [u64]>,
+    occupancy: Option<Occupancy<'a>>,
 }
 
 #[derive(Clone, Copy)]
@@ -521,13 +521,19 @@ fn scan_values<L: TraceVoxel>(
         }
         if window
             .occupancy
-            .is_some_and(|planes| planes[absolute as usize] == 0)
+            .is_some_and(|planes| planes.plane_empty(absolute))
         {
             continue;
         }
         for y in 0..window.span[1] {
             let base = z as usize * width * height + y as usize * width;
             for (x, value) in values[base..base + width].iter().enumerate() {
+                if window
+                    .occupancy
+                    .is_some_and(|planes| !planes.occupied(x as u32, y, absolute))
+                {
+                    continue;
+                }
                 if *value == empty {
                     continue;
                 }
