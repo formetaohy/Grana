@@ -61,6 +61,7 @@ impl Session {
                 crate::input::ImportSource::File(file.clone())
             }
             grana_scene::Provenance::Detection
+            | grana_scene::Provenance::Traced { .. }
             | grana_scene::Provenance::Segmented { .. }
             | grana_scene::Provenance::Attached { .. }
             | grana_scene::Provenance::Filtered { .. }

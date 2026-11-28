@@ -679,6 +679,7 @@ impl Run<'_, '_> {
                 );
             }
             grana_scene::Provenance::Detection
+            | grana_scene::Provenance::Traced { .. }
             | grana_scene::Provenance::Segmented { .. }
             | grana_scene::Provenance::Filtered { .. }
             | grana_scene::Provenance::Copied { .. }

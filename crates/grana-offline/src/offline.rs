@@ -221,7 +221,7 @@ impl Offline {
         ui.resize(export.size());
         progress(0, export.progress().1);
         let mut prepared: Option<(u32, grana_engine::Targets, u64, RenderedScene)> = None;
-        let mut shown: Option<(u32, Vec<grana_engine::Surface>)> = None;
+        let mut shown: Option<u32> = None;
         let mut cache = grana_engine::Cache::new();
         loop {
             if cancel.load(Ordering::Relaxed) {
@@ -230,10 +230,30 @@ impl Offline {
             }
             let pose = export.pose();
             scene.set_time(pose.time);
-            let targets = grana_engine::plan_with(&scene, export.lens(), &mut cache);
-            if shown.as_ref().is_none_or(|(time, _)| *time != pose.time) {
+            if shown != Some(pose.time) {
                 match surfaces.frame(&scene, pose.time, cancel) {
-                    Ok(held) => shown = Some((pose.time, held)),
+                    Ok(held) => {
+                        let mut installed = vec![false; scene.channels.len()];
+                        for (channel, frame) in held {
+                            if let Some(set) = scene.traced_object(channel) {
+                                scene.install(set, pose.time, frame);
+                                installed[channel] = true;
+                            }
+                        }
+                        for (channel, hit) in installed.iter().enumerate() {
+                            let wanted = scene
+                                .traced_object(channel)
+                                .and_then(|set| scene.objects.get(set))
+                                .is_some_and(|set| scene.shown(set));
+                            if *hit || !wanted {
+                                continue;
+                            }
+                            if let Some(set) = scene.traced_object(channel) {
+                                scene.install_optional(set, pose.time, None);
+                            }
+                        }
+                        shown = Some(pose.time);
+                    }
                     Err(detail) => {
                         export.discard();
                         return Outcome::Failed { detail };
@@ -247,20 +267,14 @@ impl Offline {
                     surfaces.prefetch(&scene, next);
                 }
             }
-            let views = shown
-                .as_ref()
-                .expect("the surfaces of the frame are traced")
-                .1
-                .iter()
-                .map(grana_engine::Surface::view)
-                .collect::<Vec<_>>();
-            let topology = grana_engine::key(&scene, &views).topology();
+            let targets = grana_engine::plan_with(&scene, export.lens(), &mut cache);
+            let topology = grana_engine::key(&scene).topology();
             let stale = prepared.as_ref().is_none_or(|(time, cached, key, _)| {
                 *time != pose.time || *cached != targets || *key != topology
             });
             if stale {
                 let budget = self.renderer.splat_budget();
-                match grana_engine::frame(&scene, &targets, &mut cache, budget, &views) {
+                match grana_engine::frame(&scene, &targets, &mut cache, budget) {
                     Ok(rendered) => prepared = Some((pose.time, targets, topology, rendered)),
                     Err(detail) => {
                         export.discard();

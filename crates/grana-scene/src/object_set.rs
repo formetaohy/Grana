@@ -956,9 +956,10 @@ impl ObjectSet {
         for (ids, slot) in hidden.iter().zip(&self.frames) {
             let frame = slot.shared();
             let live = ids.as_slice().iter().all(|id| {
-                frame
-                    .as_ref()
-                    .is_some_and(|frame| frame.index_of(*id).is_some())
+                frame.as_ref().map_or_else(
+                    || self.provenance.is_traced(),
+                    |frame| frame.index_of(*id).is_some(),
+                )
             });
             assert!(live, "a hidden object lives in the frame that hides it");
         }
@@ -1347,7 +1348,17 @@ impl ObjectSet {
             label_export: self.label_export.clone(),
             localization: self.localization.clone(),
             seeds: self.seeds.clone(),
-            frames: self.frames.iter().map(|slot| slot.frame.clone()).collect(),
+            frames: self
+                .frames
+                .iter()
+                .map(|slot| {
+                    if self.provenance.is_traced() {
+                        None
+                    } else {
+                        slot.frame.clone()
+                    }
+                })
+                .collect(),
             relations: self
                 .relations
                 .iter()
@@ -2153,7 +2164,9 @@ impl ObjectSet {
         }
         self.revision = stamp;
         self.shape = stamp;
-        self.document = Revision::mint();
+        if !self.provenance.is_traced() {
+            self.document = Revision::mint();
+        }
         self.reset_object_visibility();
     }
 
@@ -2665,7 +2678,9 @@ impl ObjectSet {
         let placed = frame.map(|frame| self.manage(frame));
         self.revision = stamp;
         self.shape = stamp;
-        self.document = Revision::mint();
+        if !self.provenance.is_traced() {
+            self.document = Revision::mint();
+        }
         self.reset_object_visibility();
         self.refresh_appearance();
         let slot = self
@@ -2695,7 +2710,9 @@ impl ObjectSet {
         let placed = frame.map(|frame| self.manage(frame));
         self.revision = stamp;
         self.shape = stamp;
-        self.document = Revision::mint();
+        if !self.provenance.is_traced() {
+            self.document = Revision::mint();
+        }
         self.reset_object_visibility();
         self.refresh_appearance();
         let slot = self
@@ -2725,7 +2742,9 @@ impl ObjectSet {
             Some(next) => {
                 let inherits = held
                     .as_ref()
-                    .filter(|held| !held.is_empty() && !next.is_empty())
+                    .filter(|held| {
+                        !held.is_empty() && !next.is_empty() && !self.provenance.is_traced()
+                    })
                     .map_or_else(
                         || vec![None; next.object_count()],
                         |held| match_objects(held, &next, self.voxel),

@@ -557,7 +557,8 @@ impl Session {
             | grana_scene::Provenance::Copied { .. } => {
                 object.seed_source().map(|_| Refresh::Seed)?
             }
-            grana_scene::Provenance::Imported { .. }
+            grana_scene::Provenance::Traced { .. }
+            | grana_scene::Provenance::Imported { .. }
             | grana_scene::Provenance::Interop { .. }
             | grana_scene::Provenance::Attached { .. }
             | grana_scene::Provenance::Merged { .. } => return None,

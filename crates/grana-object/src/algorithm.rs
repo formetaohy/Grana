@@ -1,6 +1,7 @@
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum Algorithm {
     Detection,
+    Tracing,
     Segmentation,
     Import,
     Interop,
@@ -15,6 +16,7 @@ pub enum Algorithm {
 }
 
 const DETECTION: u32 = 1;
+const TRACING: u32 = 1;
 const SEGMENTATION: u32 = 1;
 const IMPORT: u32 = 1;
 const INTEROP: u32 = 1;
@@ -28,8 +30,9 @@ const TRACKING: u32 = 1;
 const COLOCALIZATION: u32 = 1;
 
 impl Algorithm {
-    pub const ALL: [Self; 12] = [
+    pub const ALL: [Self; 13] = [
         Self::Detection,
+        Self::Tracing,
         Self::Segmentation,
         Self::Import,
         Self::Interop,
@@ -46,6 +49,7 @@ impl Algorithm {
     pub fn name(self) -> &'static str {
         match self {
             Self::Detection => "detection",
+            Self::Tracing => "tracing",
             Self::Segmentation => "segmentation",
             Self::Import => "import",
             Self::Interop => "interop",
@@ -63,6 +67,7 @@ impl Algorithm {
     pub fn title(self) -> &'static str {
         match self {
             Self::Detection => "Detection",
+            Self::Tracing => "Label tracing",
             Self::Segmentation => "Segmentation",
             Self::Import => "Label import",
             Self::Interop => "Interop import",
@@ -80,6 +85,7 @@ impl Algorithm {
     pub fn version(self) -> u32 {
         match self {
             Self::Detection => DETECTION,
+            Self::Tracing => TRACING,
             Self::Segmentation => SEGMENTATION,
             Self::Import => IMPORT,
             Self::Interop => INTEROP,

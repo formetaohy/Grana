@@ -2143,7 +2143,6 @@ fn a_mask_radius_restreams_the_engine_without_rebuilding_the_dataset() {
                             size,
                             delivery: Delivery::Immediate,
                             overlays: &[],
-                            surfaces: &[],
                         },
                     )
                     .expect("the viewport draws");
@@ -2268,7 +2267,6 @@ fn reads_each_streamed_brick_once() {
                     size: [160, 160],
                     delivery: Delivery::Immediate,
                     overlays: &[],
-                    surfaces: &[],
                 },
             )
             .expect("the viewport draws");
@@ -2456,32 +2454,124 @@ fn keeps_the_channel_surface_of_a_frame_it_has_already_traced() {
     let root = temp.path().join("labels");
     support::labelled_frames(&root);
     let mut session = Session::new();
-    open_path(&mut session, root);
+    open_path(&mut session, root.clone());
     wait_for_scene(&mut session, 2);
     settle_surfaces(&mut session);
+    let object = session
+        .scene()
+        .and_then(|scene| scene.traced_object(0))
+        .expect("the indexed channel owns a traced object set");
+    let frame = |session: &Session, time| {
+        session.scene().and_then(|scene| {
+            scene
+                .objects
+                .get(object)
+                .and_then(|set| set.frame_shared(time))
+        })
+    };
+    let first = frame(&session, 0).expect("the first traced frame installs");
     assert_eq!(
-        session.surfaces().len(),
+        first.object_count(),
         1,
-        "the indexed channel traces one surface"
+        "the traced label becomes an object"
     );
     assert_eq!(
-        session.surfaces()[0].time(),
-        0,
-        "the traced surface names the frame it read"
+        first.id_of(0),
+        Some(ObjectId::new(1)),
+        "the label value is its stable object id"
     );
-    let first = std::sync::Arc::clone(session.surfaces()[0].mesh());
+    let (dataset, rendered) = {
+        let scene = session.scene().expect("the scene remains open");
+        let targets = grana_engine::plan(scene, None);
+        let mut cache = grana_engine::Cache::new();
+        let rendered = grana_engine::frame(scene, &targets, &mut cache, u64::MAX)
+            .expect("the traced object prepares its surface");
+        (scene.dataset.clone(), rendered)
+    };
+    assert_eq!(
+        rendered.picks()[0].resolve(0),
+        Some(Selection {
+            set: object,
+            item: Item::Object(ObjectId::new(1)),
+        }),
+        "the surface pick row names the traced label"
+    );
+    assert!(
+        !session.dirty(),
+        "installing a derivable traced frame does not dirty the project"
+    );
+    session.execute(Command::SetObjectHidden {
+        set: object,
+        time: 0,
+        objects: vec![ObjectId::new(1)],
+        hidden: true,
+    });
+    let scene = session.scene().expect("the scene remains open");
+    let project = Project::capture(
+        scene,
+        session.measure(),
+        Source::File {
+            name: "labels".to_string(),
+            path: root.clone(),
+            series: 0,
+        },
+        view_state(),
+        Vec::new(),
+        Fingerprint::new([17; 32]),
+    );
+    let traced = project
+        .scene
+        .sets
+        .iter()
+        .find(|set| set.provenance.traced_channel() == Some(0))
+        .expect("the traced set enters the project");
+    assert_eq!(traced.frames.len(), 2, "every time slot survives");
+    assert!(
+        traced.frames.iter().all(Option::is_none),
+        "derivable traced meshes stay out of the project document"
+    );
+    assert!(
+        traced.hidden[0].contains(ObjectId::new(1)),
+        "label curation survives without its derivable mesh"
+    );
+    let document = temp.path().join("labels.grana");
+    project
+        .write(&document, &AtomicBool::new(false), &mut |_, _| {})
+        .expect("the traced project writes");
+    let loaded = Project::read(
+        &document,
+        SpillStore::memory(),
+        &AtomicBool::new(false),
+        &mut |_, _| {},
+    )
+    .expect("the traced project reads");
+    assert_eq!(loaded, project, "the traced provenance round-trips");
+    let mut restored = Scene::new(dataset);
+    restored.restore(loaded.scene);
+    assert_eq!(
+        restored.traced_object(0),
+        Some(object),
+        "the restored scene owns the same traced set"
+    );
+    assert!(
+        restored
+            .objects
+            .get(object)
+            .and_then(|set| set.frame_shared(0))
+            .is_none(),
+        "the restored scene waits for its mesh to be traced again"
+    );
     session.execute(Command::SetTime(1));
     session.poll();
-    assert_eq!(
-        session.surfaces()[0].time(),
-        0,
-        "a frame change keeps the surface it had until the new one lands"
+    assert!(
+        frame(&session, 1).is_none(),
+        "a frame change never reuses the surface of another frame"
     );
     settle_surfaces(&mut session);
-    assert_eq!(
-        session.surfaces()[0].time(),
-        1,
-        "the new frame replaces the surface of the old one"
+    let second = frame(&session, 1).expect("the second traced frame installs");
+    assert!(
+        !std::sync::Arc::ptr_eq(&first, &second),
+        "the new frame installs its own object surface"
     );
     session.execute(Command::SetTime(0));
     session.poll();
@@ -2490,7 +2580,10 @@ fn keeps_the_channel_surface_of_a_frame_it_has_already_traced() {
         "a revisited frame needs no new trace"
     );
     assert!(
-        std::sync::Arc::ptr_eq(&first, session.surfaces()[0].mesh()),
-        "a revisited frame keeps the surface it traced"
+        std::sync::Arc::ptr_eq(
+            &first,
+            &frame(&session, 0).expect("the first frame remains")
+        ),
+        "a revisited frame keeps the object surface it traced"
     );
 }

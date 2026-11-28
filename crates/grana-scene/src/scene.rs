@@ -87,7 +87,7 @@ impl Scene {
         let half = 0.5 * dataset.world_size();
         let channel_count = channels.len();
         let region = Region::full(-half, half);
-        Self {
+        let mut scene = Self {
             dataset,
             channels,
             selected: 0,
@@ -109,7 +109,30 @@ impl Scene {
             base_channels: channel_count,
             time: 0,
             selections: Vec::new(),
+        };
+        scene.ensure_traced_objects();
+        scene
+    }
+
+    pub fn ensure_traced_objects(&mut self) {
+        for channel in 0..self.dataset.channels().len() {
+            if self.dataset.channels()[channel].color_table().is_none()
+                || self
+                    .objects
+                    .iter()
+                    .any(|set| set.provenance().traced_channel() == Some(channel))
+            {
+                continue;
+            }
+            self.objects.traced(channel, &self.dataset);
         }
+    }
+
+    pub fn traced_object(&self, channel: usize) -> Option<ObjectSetId> {
+        self.objects
+            .iter()
+            .find(|set| set.provenance().traced_channel() == Some(channel))
+            .map(ObjectSet::id)
     }
 
     pub fn channel(&self, index: usize) -> &ChannelInfo {
@@ -694,6 +717,13 @@ impl Scene {
     }
 
     pub fn remove_object(&mut self, id: ObjectSetId) {
+        if self
+            .objects
+            .get(id)
+            .is_some_and(|set| set.provenance().is_traced())
+        {
+            return;
+        }
         self.objects.remove(id);
         self.selections
             .retain(|selection| self.objects.get(selection.set).is_some());
@@ -722,6 +752,7 @@ impl Scene {
 
     pub fn clear_objects(&mut self) {
         self.objects = Objects::new();
+        self.ensure_traced_objects();
         self.mask = None;
         self.mask_filter = None;
         self.selections.clear();
@@ -809,6 +840,7 @@ impl Scene {
                     current = *source;
                 }
                 Provenance::Detection
+                | Provenance::Traced { .. }
                 | Provenance::Segmented { .. }
                 | Provenance::Imported { .. }
                 | Provenance::Interop { .. }
@@ -1073,6 +1105,21 @@ impl Scene {
     }
 
     pub fn object_colors(&self, set: &ObjectSet) -> Option<Vec<[f32; 3]>> {
+        if let Some(channel) = set.provenance().traced_channel() {
+            let frame = set.frame_shared(self.time)?;
+            let info = self.dataset.channels().get(channel)?;
+            let table = info.color_table()?;
+            let colors = table.colors();
+            let fallback = colors.last().copied().unwrap_or(info.tint());
+            return Some(
+                frame
+                    .ids()
+                    .as_slice()
+                    .iter()
+                    .map(|id| colors.get(id.raw() as usize).copied().unwrap_or(fallback))
+                    .collect(),
+            );
+        }
         let metric = set.object_coloring().metric()?;
         if metric == ObjectColor::Identity {
             let frame = set.frame_shared(self.time)?;

@@ -1,10 +1,9 @@
 use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Mutex};
 
-use grana_engine::Surface;
 use grana_exec::{Executor, Job, Priority, Role};
 use grana_pipeline::surface::{self, Cache};
-use grana_scene::Scene;
+use grana_scene::{ObjectFrame, Scene};
 
 pub struct Traced {
     cache: Arc<Cache>,
@@ -34,14 +33,21 @@ impl Drop for Traced {
 }
 
 impl grana_offline::Surfaces for Traced {
-    fn frame(&self, scene: &Scene, time: u32, cancel: &AtomicBool) -> Result<Vec<Surface>, String> {
+    fn frame(
+        &self,
+        scene: &Scene,
+        time: u32,
+        cancel: &AtomicBool,
+    ) -> Result<Vec<(usize, ObjectFrame)>, String> {
         let mut traced = Vec::new();
         for channel in 0..scene.channels.len() {
             if !surface::wanted(scene, channel) {
                 continue;
             }
             match self.cache.get(channel, time, cancel, &mut |_, _| {})? {
-                surface::Outcome::Traced(held) => traced.push(converted(&held)),
+                surface::Outcome::Traced(held) => {
+                    traced.push((channel, ObjectFrame::Surfaces(held.surface_set().clone())))
+                }
                 surface::Outcome::Empty => {}
                 surface::Outcome::Cancelled => break,
             }
@@ -77,14 +83,4 @@ impl grana_offline::Surfaces for Traced {
         });
         *held = Some((time, job));
     }
-}
-
-pub(crate) fn converted(surface: &grana_pipeline::Surface) -> Surface {
-    Surface::new(
-        surface.channel(),
-        Arc::clone(surface.mesh()),
-        Arc::clone(surface.shared_colors()),
-        Arc::clone(surface.lod()),
-        surface.revision(),
-    )
 }

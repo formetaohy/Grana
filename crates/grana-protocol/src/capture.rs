@@ -167,7 +167,7 @@ impl Protocol {
         let mut sets = scene
             .objects
             .iter()
-            .filter(|set| !set.provenance().is_attached())
+            .filter(|set| !set.provenance().is_attached() && !set.provenance().is_traced())
             .map(|set| {
                 Ok(SetSpec {
                     key: set.key().as_str().to_string(),
@@ -231,7 +231,7 @@ impl Protocol {
         let relations = scene
             .objects
             .iter()
-            .filter(|set| !set.provenance().is_attached())
+            .filter(|set| !set.provenance().is_attached() && !set.provenance().is_traced())
             .flat_map(|set| {
                 set.relations().iter().filter_map(|relation| {
                     let target = scene.objects.get(relation.target())?;
@@ -381,10 +381,12 @@ fn source(
             },
             None => SourceSpec::External { file: file.clone() },
         }),
-        Provenance::Attached { .. } => Err(ProtocolError::Invalid(format!(
-            "{} is attached to its file and does not belong to a protocol",
-            set.name()
-        ))),
+        Provenance::Attached { .. } | Provenance::Traced { .. } => {
+            Err(ProtocolError::Invalid(format!(
+                "{} is derived from its dataset and does not belong to a protocol",
+                set.name()
+            )))
+        }
         Provenance::Filtered { source, criteria } => {
             let reference = scene.objects.get(*source).ok_or_else(|| {
                 ProtocolError::Invalid(format!(
@@ -470,9 +472,9 @@ fn part_spec(scene: &Scene, channels: &[String], part: &Recipe) -> Result<PartSp
             label: label.clone(),
         },
         Provenance::Interop { file } => SourceSpec::External { file: file.clone() },
-        Provenance::Attached { .. } => {
+        Provenance::Attached { .. } | Provenance::Traced { .. } => {
             return Err(ProtocolError::Invalid(format!(
-                "{} is attached to its file and does not belong to a protocol",
+                "{} is derived from its dataset and does not belong to a protocol",
                 part.name()
             )));
         }

@@ -14,7 +14,7 @@ pub(super) fn origin<'a>(
         )
     };
     let text = match set.provenance() {
-        Provenance::Detection => return None,
+        Provenance::Detection | Provenance::Traced { .. } => return None,
         Provenance::Segmented { .. } => grana_i18n::object::segments(language).to_string(),
         Provenance::Imported { label } => grana_i18n::object::imported_from(language, label),
         Provenance::Interop { file } => grana_i18n::object::imported_from(language, file),

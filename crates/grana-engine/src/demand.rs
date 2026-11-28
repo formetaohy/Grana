@@ -14,9 +14,6 @@ pub fn demand(scene: &Scene) -> Demand {
     demand.volume = scene.channels.iter().enumerate().any(|(index, channel)| {
         channel.enabled && channel.opacity > 0.0 && !surface_channel(scene, index)
     });
-    for (index, channel) in scene.channels.iter().enumerate() {
-        demand.surfaces |= channel.enabled && surface_channel(scene, index);
-    }
     for set in scene.objects.iter() {
         if !scene.shown(set) {
             continue;
@@ -29,11 +26,12 @@ pub fn demand(scene: &Scene) -> Demand {
 }
 
 fn layers(set: &ObjectSet) -> bool {
-    (set.detected() > 0
-        && matches!(
-            set.kind(),
-            ObjectKind::Surfaces | ObjectKind::Cells | ObjectKind::Filaments
-        ))
+    (set.provenance().is_traced() && set.kind() == ObjectKind::Surfaces)
+        || (set.detected() > 0
+            && matches!(
+                set.kind(),
+                ObjectKind::Surfaces | ObjectKind::Cells | ObjectKind::Filaments
+            ))
         || set.tracks().is_some_and(|tracks| !tracks.set().is_empty())
 }
 

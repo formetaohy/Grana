@@ -12,9 +12,6 @@ use grana_scene::{Item, ObjectFrame, ObjectSet, Scene, Selection};
 use crate::splat::{SplatCache, SplatMembers};
 use crate::spot::{self, Choice};
 use crate::style::StyleCache;
-use crate::surface::ChannelSurface;
-
-const CHANNEL_OWNER: u64 = 1 << 63;
 
 const SEED_COLOR: [f32; 3] = [1.00, 0.97, 0.90];
 const SEED_SCALE: f32 = 2.0;
@@ -168,16 +165,11 @@ fn item_digest(item: Item) -> u64 {
     }
 }
 
-pub fn key(scene: &Scene, surfaces: &[ChannelSurface<'_>]) -> Key {
+pub fn key(scene: &Scene) -> Key {
     let mut topology = Digest::new();
     topology.mix(u64::from(scene.time()));
     topology.mix(scene.channels.len() as u64);
     topology.mix(scene.derived().len() as u64);
-    for surface in surfaces {
-        topology.mix(surface.channel() as u64);
-        topology.mix(surface.revision());
-        topology.mix(surface.lod_revision());
-    }
     let mut classification = Digest::new();
     let mut appearance = Digest::new();
     for set in scene.objects.iter() {
@@ -296,7 +288,6 @@ pub fn frame(
     targets: &Targets,
     cache: &mut Cache,
     budget: u64,
-    surfaces: &[ChannelSurface<'_>],
 ) -> Result<RenderedScene, String> {
     let mut available = budget;
     let mut layers = Vec::new();
@@ -529,18 +520,6 @@ pub fn frame(
         appearance.mix(item_digest(selection.item));
     }
     let channels = channel_rows(scene);
-    channel_layers(
-        ChannelRequest {
-            scene,
-            lod: targets.lod,
-        },
-        surfaces,
-        &mut base,
-        &mut topology,
-        &mut appearance,
-        &mut layers,
-        &mut picks,
-    );
     assert_eq!(
         ordinal,
         targets.splats.len(),
@@ -565,63 +544,6 @@ pub fn frame(
         step_scale: scene.step_scale,
         picks,
     })
-}
-
-struct ChannelRequest<'a> {
-    scene: &'a Scene,
-    lod: Option<LodView>,
-}
-
-fn channel_layers(
-    request: ChannelRequest<'_>,
-    surfaces: &[ChannelSurface<'_>],
-    base: &mut u32,
-    topology: &mut Digest,
-    appearance: &mut Digest,
-    layers: &mut Vec<Layer>,
-    picks: &mut Vec<PickRows>,
-) {
-    for surface in surfaces {
-        let Some(channel) = request.scene.channels.get(surface.channel()) else {
-            continue;
-        };
-        if !channel.enabled {
-            continue;
-        }
-        let mut look = Digest::new();
-        for color in surface.colors() {
-            for component in color {
-                look.real(*component);
-            }
-        }
-        look.real(channel.opacity);
-        let look = look.finish();
-        let styles = surface
-            .colors()
-            .iter()
-            .map(|color| Style::new(*color, true, false, channel.opacity))
-            .collect::<Vec<_>>();
-        let mesh = surface.mesh_at(request.lod);
-        let lod_key = mesh.key();
-        let mesh = Arc::clone(mesh.mesh());
-        let count = mesh.object_count();
-        let key = LayerKey::new(CHANNEL_OWNER | surface.channel() as u64, 0, 0);
-        let mut geometry = Digest::new();
-        geometry.mix(surface.revision());
-        geometry.mix(lod_key);
-        let layer = Layer::new(key, geometry.finish(), look, mesh, styles.into(), *base);
-        topology.mix(key.digest());
-        topology.mix(surface.revision());
-        topology.mix(count as u64);
-        topology.mix(u64::from(*base));
-        appearance.mix(look);
-        *base += count as u32;
-        picks.push(PickRows {
-            base: layer.pick_base,
-            ids: Arc::from(Vec::new()),
-        });
-        layers.push(layer);
-    }
 }
 
 fn channel_rows(scene: &Scene) -> Vec<ChannelRow> {
@@ -677,47 +599,4 @@ fn spend(available: &mut u64, bytes: u64, part: &str) {
     *available = available.checked_sub(bytes).unwrap_or_else(|| {
         panic!("the {part} splats hold {bytes} bytes but the splat residency keeps {available}")
     });
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use std::sync::Arc;
-
-    use grana_geometry::{Mesh, MeshVertex, PackedMesh};
-    use grana_scene::Dataset;
-    use grana_volume::{
-        Calibration, ChannelInfo, Extent, Intensity, Level, Pyramid, Spacing, Statistics,
-        VoxelFormat, VoxelSemantics,
-    };
-
-    fn scene() -> Scene {
-        let level = Level::new(Extent::new(8, 8, 4), Spacing::new(1.0, 1.0, 1.0));
-        let statistics = Statistics::declared(Intensity::new(0.0, 255.0), VoxelSemantics::Scalar);
-        let channel = ChannelInfo::new("signal", [0.2, 0.6, 0.2], statistics, VoxelFormat::U8);
-        let pyramid = Pyramid::new(vec![level], 1, vec![channel], 1, 1.0, Calibration::Recorded);
-        Scene::new(Dataset::synthetic("keys", pyramid))
-    }
-
-    fn mesh() -> Arc<PackedMesh> {
-        let vertices = vec![
-            MeshVertex::new([0.0, 0.0, 0.0], [0.0, 0.0, 1.0], 0),
-            MeshVertex::new([1.0, 0.0, 0.0], [0.0, 0.0, 1.0], 0),
-            MeshVertex::new([0.0, 1.0, 0.0], [0.0, 0.0, 1.0], 0),
-        ];
-        Arc::new(PackedMesh::new(Mesh::new(vertices, vec![0, 1, 2])))
-    }
-
-    #[test]
-    fn a_channel_surface_changes_the_prepared_keys() {
-        let scene = scene();
-        let colors = Arc::new(vec![[0.2, 0.6, 0.2]]);
-        let mesh = mesh();
-        let surface = ChannelSurface::new(0, &mesh, &colors, 11);
-        assert_ne!(
-            key(&scene, &[]).topology(),
-            key(&scene, &[surface]).topology(),
-            "a channel surface that arrives after the frame settled must re-prepare it"
-        );
-    }
 }

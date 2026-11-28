@@ -105,6 +105,7 @@ impl Session {
                 }
             }
             Provenance::Detection
+            | Provenance::Traced { .. }
             | Provenance::Segmented { .. }
             | Provenance::Attached { .. }
             | Provenance::Filtered { .. }

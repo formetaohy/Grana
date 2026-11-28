@@ -5,10 +5,10 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, RwLock};
 
-use grana_exec::{Executor, Priority, Role};
-use grana_geometry::{Digest, PackedMesh};
-use grana_lod::{ClusterLod, SharedLod, worth};
+use grana_geometry::{Digest, Geometry, PackedMesh};
+use grana_object::{IntensityTable, ObjectId, ObjectIds, SurfaceSet, SurfaceStatistics};
 use grana_scene::{Drifts, Scene};
+use grana_store::{SPILL_BUDGET, SpillStore};
 use grana_volume::ChannelInfo;
 
 use crate::channels::Channels;
@@ -21,61 +21,12 @@ const RETAINED_BYTES: u64 = 512 << 20;
 pub struct Surface {
     channel: usize,
     time: u32,
-    mesh: Arc<PackedMesh>,
-    colors: Arc<Vec<[f32; 3]>>,
-    lod: Arc<SharedLod>,
-    revision: u64,
+    set: SurfaceSet,
 }
 
 impl Surface {
-    fn of(
-        channel: usize,
-        time: u32,
-        stamp: u64,
-        mesh: Arc<PackedMesh>,
-        colors: Arc<Vec<[f32; 3]>>,
-    ) -> Self {
-        assert_eq!(
-            colors.len(),
-            mesh.object_count(),
-            "a traced surface names one colour per label"
-        );
-        let mut revision = Digest::new();
-        revision.mix(stamp);
-        revision.mix(channel as u64);
-        revision.mix(u64::from(time));
-        revision.mix(mesh.vertex_count() as u64);
-        revision.mix(mesh.triangle_count() as u64);
-        let lod = Arc::new(SharedLod::new());
-        if worth(&mesh) && lod.begin() {
-            let source = Arc::clone(&mesh);
-            let target = Arc::downgrade(&lod);
-            let job =
-                Executor::lane(Role::Compute).submit_with(Priority::Background, move |cancel| {
-                    if cancel.cancelled() {
-                        return;
-                    }
-                    let built = ClusterLod::build(&source)
-                        .expect("a traced surface builds its cluster lod");
-                    let built = built.clustered().then_some(built);
-                    if !cancel.cancelled()
-                        && let Some(target) = target.upgrade()
-                    {
-                        target.set(built);
-                    }
-                });
-            lod.watch(job);
-        } else {
-            lod.set(None);
-        }
-        Self {
-            channel,
-            time,
-            mesh,
-            colors,
-            lod,
-            revision: revision.finish(),
-        }
+    fn of(channel: usize, time: u32, set: SurfaceSet) -> Self {
+        Self { channel, time, set }
     }
 
     pub fn channel(&self) -> usize {
@@ -86,38 +37,24 @@ impl Surface {
         self.time
     }
 
-    pub fn mesh(&self) -> &Arc<PackedMesh> {
-        &self.mesh
+    pub fn surface_set(&self) -> &SurfaceSet {
+        &self.set
     }
 
-    pub fn colors(&self) -> &[[f32; 3]] {
-        &self.colors
-    }
-
-    pub fn shared_colors(&self) -> &Arc<Vec<[f32; 3]>> {
-        &self.colors
-    }
-
-    pub fn lod(&self) -> &Arc<SharedLod> {
-        &self.lod
-    }
-
-    pub fn revision(&self) -> u64 {
-        self.revision
+    pub fn objects(&self) -> &[SurfaceStatistics] {
+        self.set.objects()
     }
 
     fn bytes(&self) -> u64 {
-        self.mesh.byte_length() as u64 + (self.colors.len() * size_of::<[f32; 3]>()) as u64
+        self.set.bytes()
     }
 }
 
 pub fn wanted(scene: &Scene, channel: usize) -> bool {
-    scene.channels.get(channel).is_some_and(|held| held.enabled)
-        && scene
-            .dataset
-            .channels()
-            .get(channel)
-            .is_some_and(|info| info.color_table().is_some())
+    scene
+        .traced_object(channel)
+        .and_then(|set| scene.objects.get(set))
+        .is_some_and(|set| scene.shown(set))
 }
 
 pub fn stamp(scene: &Scene) -> u64 {
@@ -144,7 +81,7 @@ pub fn stamp(scene: &Scene) -> u64 {
 }
 
 pub enum Outcome {
-    Traced(Surface),
+    Traced(Box<Surface>),
     Empty,
     Cancelled,
 }
@@ -174,12 +111,12 @@ pub struct Cache {
     channels: Arc<Channels>,
     drifts: Drifts,
     stamp: u64,
-    generation: AtomicU64,
     memory_hits: AtomicU64,
     disk_hits: AtomicU64,
     traced: AtomicU64,
     held: RwLock<Held>,
     tracing: Mutex<()>,
+    store: Arc<SpillStore>,
     disk: Option<disk::Store>,
 }
 
@@ -204,12 +141,13 @@ impl Cache {
             channels,
             drifts: scene.drifts().clone(),
             stamp,
-            generation: AtomicU64::new(0),
             memory_hits: AtomicU64::new(0),
             disk_hits: AtomicU64::new(0),
             traced: AtomicU64::new(0),
             held: RwLock::new(Held::default()),
             tracing: Mutex::new(()),
+            store: SpillStore::temporary(SPILL_BUDGET)
+                .expect("a traced surface cache opens its spill store"),
             disk,
         }
     }
@@ -222,10 +160,6 @@ impl Cache {
         Arc::ptr_eq(&self.channels, channels)
     }
 
-    pub fn generation(&self) -> u64 {
-        self.generation.load(Ordering::Relaxed)
-    }
-
     pub fn statistics(&self) -> CacheStats {
         CacheStats {
             memory_hits: self.memory_hits.load(Ordering::Relaxed),
@@ -236,10 +170,6 @@ impl Cache {
 
     pub fn peek(&self, channel: usize, time: u32) -> Option<Surface> {
         self.read().find(channel, time).cloned()
-    }
-
-    pub fn newest(&self, channel: usize) -> Option<Surface> {
-        self.read().newest(channel).cloned()
     }
 
     pub fn get(
@@ -255,7 +185,7 @@ impl Cache {
             .unwrap_or_else(|error| error.into_inner());
         if let Some(held) = self.peek(channel, time) {
             self.memory_hits.fetch_add(1, Ordering::Relaxed);
-            return Ok(Outcome::Traced(held));
+            return Ok(Outcome::Traced(Box::new(held)));
         }
         if self.read().empty(channel, time) {
             self.memory_hits.fetch_add(1, Ordering::Relaxed);
@@ -282,14 +212,23 @@ impl Cache {
         });
         if let (Some(store), Some(key)) = (&self.disk, key) {
             match store.load(key) {
-                Some(disk::Record::Surface { mesh, colors }) => {
-                    let surface =
-                        Surface::of(channel, time, self.stamp, Arc::new(mesh), Arc::new(colors));
+                Some(disk::Record::Surface {
+                    mesh,
+                    labels,
+                    objects,
+                }) => {
+                    let set = restore_set(
+                        mesh,
+                        labels,
+                        objects,
+                        self.channels.pyramid().channel_count(),
+                        &self.store,
+                    )?;
+                    let surface = Surface::of(channel, time, set);
                     let mut held = self.held.write().unwrap_or_else(|error| error.into_inner());
                     held.insert(surface.clone(), time);
                     self.disk_hits.fetch_add(1, Ordering::Relaxed);
-                    self.generation.fetch_add(1, Ordering::Relaxed);
-                    return Ok(Outcome::Traced(surface));
+                    return Ok(Outcome::Traced(Box::new(surface)));
                 }
                 Some(disk::Record::Empty) => {
                     let mut held = self.held.write().unwrap_or_else(|error| error.into_inner());
@@ -300,17 +239,23 @@ impl Cache {
                 None => {}
             }
         }
-        let request = TraceRequest::new(channel, time, level, self.drifts.clone());
+        let request = TraceRequest::new(
+            channel,
+            time,
+            level,
+            self.drifts.clone(),
+            Arc::clone(&self.store),
+        );
         let mut traced = None;
         trace(&self.channels, request, cancel, &mut |event| match event {
             SurfaceEvent::Progress { done, total } => progress(done, total),
-            SurfaceEvent::Surface { mesh, colors } => traced = Some((mesh, colors)),
+            SurfaceEvent::Surface { set } => traced = Some(set),
         })?;
         if cancel.load(Ordering::Relaxed) {
             return Ok(Outcome::Cancelled);
         }
         self.traced.fetch_add(1, Ordering::Relaxed);
-        let Some((mesh, colors)) = traced else {
+        let Some(set) = traced else {
             if let (Some(store), Some(key)) = (&self.disk, key) {
                 store.save_empty(key);
             }
@@ -321,13 +266,19 @@ impl Cache {
             return Ok(Outcome::Empty);
         };
         if let (Some(store), Some(key)) = (&self.disk, key) {
-            store.save_surface(key, &mesh, &colors);
+            let mesh = set.geometry().map_err(|error| error.to_string())?;
+            let labels = set
+                .ids()
+                .as_slice()
+                .iter()
+                .map(|id| id.raw())
+                .collect::<Vec<_>>();
+            store.save_surface(key, &mesh, &labels, set.objects());
         }
-        let surface = Surface::of(channel, time, self.stamp, mesh, colors);
+        let surface = Surface::of(channel, time, set);
         let mut held = self.held.write().unwrap_or_else(|error| error.into_inner());
         held.insert(surface.clone(), time);
-        self.generation.fetch_add(1, Ordering::Relaxed);
-        Ok(Outcome::Traced(surface))
+        Ok(Outcome::Traced(Box::new(surface)))
     }
 
     fn context(&self, channel: usize) -> u64 {
@@ -343,6 +294,28 @@ impl Cache {
     fn read(&self) -> std::sync::RwLockReadGuard<'_, Held> {
         self.held.read().unwrap_or_else(|error| error.into_inner())
     }
+}
+
+fn restore_set(
+    mesh: PackedMesh,
+    labels: Vec<u32>,
+    objects: Vec<SurfaceStatistics>,
+    channels: usize,
+    store: &Arc<SpillStore>,
+) -> Result<SurfaceSet, String> {
+    let ids = labels
+        .iter()
+        .map(|label| ObjectId::from_raw(*label))
+        .collect::<Option<Vec<_>>>()
+        .and_then(ObjectIds::checked)
+        .ok_or_else(|| {
+            "the cached surface labels are not unique positive object ids".to_string()
+        })?;
+    let intensities = IntensityTable::new(channels, vec![None; objects.len() * channels]);
+    let geometry = Geometry::paged(store, mesh).map_err(|error| error.to_string())?;
+    SurfaceSet::from_geometry(0, ids, geometry, objects, intensities)
+        .map_err(|error| error.to_string())?
+        .ok_or_else(|| "the cached surface does not agree with its measurements".to_string())
 }
 
 fn channel_info(info: &ChannelInfo, digest: &mut Digest) {
@@ -380,13 +353,6 @@ impl Held {
         self.surfaces
             .iter()
             .find(|held| held.channel() == channel && held.time() == time)
-    }
-
-    fn newest(&self, channel: usize) -> Option<&Surface> {
-        self.surfaces
-            .iter()
-            .rev()
-            .find(|held| held.channel() == channel)
     }
 
     fn empty(&self, channel: usize, time: u32) -> bool {

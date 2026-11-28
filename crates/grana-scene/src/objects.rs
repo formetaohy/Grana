@@ -77,6 +77,43 @@ impl Objects {
         id
     }
 
+    pub fn traced(&mut self, channel: usize, dataset: &Dataset) -> ObjectSetId {
+        assert!(
+            dataset
+                .channels()
+                .get(channel)
+                .is_some_and(|info| info.color_table().is_some()),
+            "a traced object set names an indexed channel"
+        );
+        let id = ObjectSetId::new(self.next_id);
+        self.next_id += 1;
+        let info = &dataset.channels()[channel];
+        let base = match info.name().trim() {
+            "" => format!("Labels {}", channel + 1),
+            name => format!("{name} labels"),
+        };
+        let mut name = base.clone();
+        let mut ordinal = 2;
+        while self.occupied(&name, None) {
+            name = format!("{base} {ordinal}");
+            ordinal += 1;
+        }
+        let key = self.key_for(&name, None);
+        let mut set = ObjectSet::new(
+            id,
+            key,
+            ObjectKind::Surfaces,
+            name,
+            channel,
+            info.tint(),
+            dataset,
+        );
+        set.set_provenance(Provenance::traced(channel));
+        set.color_by_label();
+        self.sets.push(set);
+        id
+    }
+
     pub fn import(&mut self, label: &str, channel: usize, dataset: &Dataset) -> ObjectSetId {
         assert!(
             !label.trim().is_empty(),
@@ -540,6 +577,7 @@ impl Objects {
         let mut parts = match merged.provenance() {
             Provenance::Merged { parts } => parts.clone(),
             Provenance::Detection
+            | Provenance::Traced { .. }
             | Provenance::Segmented { .. }
             | Provenance::Imported { .. }
             | Provenance::Interop { .. }

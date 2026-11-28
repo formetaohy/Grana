@@ -1,10 +1,11 @@
 use std::path::{Path, PathBuf};
 
-use grana_geometry::PackedMesh;
+use grana_geometry::{Bounds, PackedMesh};
+use grana_object::{SurfaceStatistics, Truncation};
 use grana_store::{Crc32, DiskCache, DiskEntry};
 
 const MAGIC: [u8; 8] = *b"GRANASRF";
-const VERSION: u32 = 1;
+const VERSION: u32 = 2;
 const HEADER: usize = 80;
 const TRAILER: usize = 4;
 const SUFFIX: &str = "surface";
@@ -13,7 +14,8 @@ const DISK_RETAIN: u64 = 3 << 30;
 const OVERRIDE: &str = "GRANA_SURFACE_CACHE";
 const EMPTY: u8 = 0;
 const TRACED: u8 = 1;
-const COLOR_BYTES: usize = 3 * size_of::<f32>();
+const LABEL_BYTES: usize = size_of::<u32>();
+const STATISTICS_BYTES: usize = 61;
 
 #[derive(Clone, Copy)]
 pub struct Key {
@@ -27,7 +29,8 @@ pub enum Record {
     Empty,
     Surface {
         mesh: PackedMesh,
-        colors: Vec<[f32; 3]>,
+        labels: Vec<u32>,
+        objects: Vec<SurfaceStatistics>,
     },
 }
 
@@ -69,9 +72,10 @@ impl Store {
             return None;
         }
         let mesh_length = usize::try_from(read_u64(head, 56)).ok()?;
-        let colors = usize::try_from(read_u64(head, 64)).ok()?;
+        let objects_count = usize::try_from(read_u64(head, 64)).ok()?;
         let payload = &bytes[HEADER..bytes.len() - TRAILER];
-        let expected = mesh_length.checked_add(colors.checked_mul(COLOR_BYTES)?)?;
+        let expected =
+            mesh_length.checked_add(objects_count.checked_mul(LABEL_BYTES + STATISTICS_BYTES)?)?;
         if payload.len() != expected {
             return None;
         }
@@ -80,28 +84,30 @@ impl Store {
             return None;
         }
         if kind == EMPTY {
-            return (mesh_length == 0 && colors == 0).then_some(Record::Empty);
+            return (mesh_length == 0 && objects_count == 0).then_some(Record::Empty);
         }
         let (mesh, rest) = payload.split_at(mesh_length);
         let mesh = PackedMesh::from_bytes(mesh)?;
-        if mesh.object_count() != colors || mesh.object_count() == 0 {
+        if mesh.object_count() != objects_count || mesh.object_count() == 0 {
             return None;
         }
-        let mut decoded = Vec::with_capacity(colors);
-        for color in rest.as_chunks::<COLOR_BYTES>().0 {
-            let color = [
-                f32::from_le_bytes([color[0], color[1], color[2], color[3]]),
-                f32::from_le_bytes([color[4], color[5], color[6], color[7]]),
-                f32::from_le_bytes([color[8], color[9], color[10], color[11]]),
-            ];
-            if color.iter().any(|component| !component.is_finite()) {
-                return None;
-            }
-            decoded.push(color);
+        let (raw_labels, rest) = rest.split_at(objects_count.checked_mul(LABEL_BYTES)?);
+        let mut labels = Vec::with_capacity(objects_count);
+        for label in raw_labels.as_chunks::<LABEL_BYTES>().0 {
+            labels.push(u32::from_le_bytes([label[0], label[1], label[2], label[3]]));
+        }
+        let (raw_objects, rest) = rest.split_at(objects_count.checked_mul(STATISTICS_BYTES)?);
+        let mut objects = Vec::with_capacity(objects_count);
+        for object in raw_objects.as_chunks::<STATISTICS_BYTES>().0 {
+            objects.push(statistics(object)?);
+        }
+        if !rest.is_empty() {
+            return None;
         }
         Some(Record::Surface {
             mesh,
-            colors: decoded,
+            labels,
+            objects,
         })
     }
 
@@ -109,28 +115,41 @@ impl Store {
         self.save(key, EMPTY, &[], 0);
     }
 
-    pub fn save_surface(&self, key: Key, mesh: &PackedMesh, colors: &[[f32; 3]]) {
+    pub fn save_surface(
+        &self,
+        key: Key,
+        mesh: &PackedMesh,
+        labels: &[u32],
+        objects: &[SurfaceStatistics],
+    ) {
         assert_eq!(
-            colors.len(),
+            labels.len(),
             mesh.object_count(),
-            "a traced surface names one colour per label"
+            "a traced surface names one source label per object"
+        );
+        assert_eq!(
+            objects.len(),
+            mesh.object_count(),
+            "a traced surface names one measurement per object"
         );
         let mesh = mesh.to_bytes();
-        let mut payload = Vec::with_capacity(mesh.len() + colors.len() * COLOR_BYTES);
+        let mut payload =
+            Vec::with_capacity(mesh.len() + objects.len() * (LABEL_BYTES + STATISTICS_BYTES));
         payload.extend_from_slice(&mesh);
-        for color in colors {
-            for component in color {
-                payload.extend_from_slice(&component.to_le_bytes());
-            }
+        for label in labels {
+            payload.extend_from_slice(&label.to_le_bytes());
+        }
+        for object in objects {
+            write_statistics(&mut payload, *object);
         }
         self.save(key, TRACED, &payload, mesh.len() as u64);
     }
 
     fn save(&self, key: Key, kind: u8, payload: &[u8], mesh_length: u64) {
-        let colors = if kind == EMPTY {
+        let objects = if kind == EMPTY {
             0
         } else {
-            (payload.len() - mesh_length as usize) / COLOR_BYTES
+            (payload.len() - mesh_length as usize) / (LABEL_BYTES + STATISTICS_BYTES)
         } as u64;
         let mut head = [0u8; HEADER];
         head[0..8].copy_from_slice(&MAGIC);
@@ -147,7 +166,7 @@ impl Store {
         head[44] = kind;
         write_u64(&mut head, 48, key.source);
         write_u64(&mut head, 56, mesh_length);
-        write_u64(&mut head, 64, colors);
+        write_u64(&mut head, 64, objects);
         let stored = crc(&head, payload);
         let mut bytes = Vec::with_capacity(HEADER + payload.len() + TRAILER);
         bytes.extend_from_slice(&head);
@@ -167,6 +186,62 @@ impl Store {
     }
 }
 
+fn statistics(bytes: &[u8]) -> Option<SurfaceStatistics> {
+    let voxel_count = read_u64(bytes, 0);
+    let volume = f64::from_le_bytes(bytes[8..16].try_into().ok()?);
+    let area = f64::from_le_bytes(bytes[16..24].try_into().ok()?);
+    let centroid = [0, 1, 2].map(|axis| read_f32(bytes, 24 + axis * 4));
+    let low = [0, 1, 2].map(|axis| read_f32(bytes, 36 + axis * 4));
+    let high = [0, 1, 2].map(|axis| read_f32(bytes, 48 + axis * 4));
+    let truncation = match bytes[60] {
+        0 => Truncation::Complete,
+        1 => Truncation::Truncated,
+        _ => return None,
+    };
+    if voxel_count == 0
+        || !volume.is_finite()
+        || volume <= 0.0
+        || !area.is_finite()
+        || area <= 0.0
+        || centroid
+            .iter()
+            .chain(low.iter())
+            .chain(high.iter())
+            .any(|value| !value.is_finite())
+        || (0..3).any(|axis| low[axis] > high[axis])
+    {
+        return None;
+    }
+    Some(SurfaceStatistics::new(
+        voxel_count,
+        volume,
+        area,
+        centroid,
+        Bounds::new(low, high),
+        None,
+        truncation,
+    ))
+}
+
+fn write_statistics(payload: &mut Vec<u8>, statistics: SurfaceStatistics) {
+    payload.extend_from_slice(&statistics.voxel_count().to_le_bytes());
+    payload.extend_from_slice(&statistics.volume().to_le_bytes());
+    payload.extend_from_slice(&statistics.area().to_le_bytes());
+    for value in statistics.centroid() {
+        payload.extend_from_slice(&value.to_le_bytes());
+    }
+    for value in statistics.bounds().min() {
+        payload.extend_from_slice(&value.to_le_bytes());
+    }
+    for value in statistics.bounds().max() {
+        payload.extend_from_slice(&value.to_le_bytes());
+    }
+    payload.push(match statistics.truncation() {
+        Truncation::Complete => 0,
+        Truncation::Truncated => 1,
+    });
+}
+
 pub fn default_root() -> Option<PathBuf> {
     if let Some(value) = std::env::var_os(OVERRIDE) {
         let root = PathBuf::from(value);
@@ -184,6 +259,10 @@ fn crc(head: &[u8], payload: &[u8]) -> u32 {
     crc.update(head);
     crc.update(payload);
     crc.finish()
+}
+
+fn read_f32(bytes: &[u8], at: usize) -> f32 {
+    f32::from_le_bytes([bytes[at], bytes[at + 1], bytes[at + 2], bytes[at + 3]])
 }
 
 fn read_u32(bytes: &[u8], at: usize) -> u32 {

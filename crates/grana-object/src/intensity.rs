@@ -217,6 +217,10 @@ impl IntensityTable {
         self.values.is_empty()
     }
 
+    pub fn bytes(&self) -> u64 {
+        (self.values.len() * size_of::<Option<SampleStatistics>>()) as u64
+    }
+
     pub fn object(&self, object: usize, channel: usize) -> Option<SampleStatistics> {
         assert!(
             object < self.objects() && channel < self.channels,

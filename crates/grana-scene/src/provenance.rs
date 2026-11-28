@@ -232,6 +232,9 @@ impl IntensitySource {
 #[derive(Clone, Debug, PartialEq)]
 pub enum Provenance {
     Detection,
+    Traced {
+        channel: usize,
+    },
     Segmented {
         params: SegmentParams,
     },
@@ -269,6 +272,7 @@ impl Provenance {
     pub fn algorithm(&self) -> grana_object::Algorithm {
         match self {
             Self::Detection => grana_object::Algorithm::Detection,
+            Self::Traced { .. } => grana_object::Algorithm::Tracing,
             Self::Segmented { .. } => grana_object::Algorithm::Segmentation,
             Self::Imported { .. } => grana_object::Algorithm::Import,
             Self::Interop { .. } => grana_object::Algorithm::Interop,
@@ -283,6 +287,21 @@ impl Provenance {
 
     pub fn detection() -> Self {
         Self::Detection
+    }
+
+    pub fn traced(channel: usize) -> Self {
+        Self::Traced { channel }
+    }
+
+    pub fn is_traced(&self) -> bool {
+        matches!(self, Self::Traced { .. })
+    }
+
+    pub fn traced_channel(&self) -> Option<usize> {
+        match self {
+            Self::Traced { channel } => Some(*channel),
+            _ => None,
+        }
     }
 
     pub fn segmented(params: SegmentParams) -> Self {
@@ -371,6 +390,7 @@ impl Provenance {
         match self {
             Self::Edited { edits, .. } => edits,
             Self::Detection
+            | Self::Traced { .. }
             | Self::Segmented { .. }
             | Self::Imported { .. }
             | Self::Interop { .. }
@@ -386,6 +406,7 @@ impl Provenance {
         match self {
             Self::Masked { strokes, .. } => strokes,
             Self::Detection
+            | Self::Traced { .. }
             | Self::Segmented { .. }
             | Self::Imported { .. }
             | Self::Interop { .. }
@@ -401,6 +422,7 @@ impl Provenance {
         match self {
             Self::Edited { source, edits } => Some((*source, edits)),
             Self::Detection
+            | Self::Traced { .. }
             | Self::Segmented { .. }
             | Self::Imported { .. }
             | Self::Interop { .. }
@@ -416,6 +438,7 @@ impl Provenance {
         match self {
             Self::Masked { source, strokes } => Some((*source, strokes)),
             Self::Detection
+            | Self::Traced { .. }
             | Self::Segmented { .. }
             | Self::Imported { .. }
             | Self::Interop { .. }
@@ -441,6 +464,7 @@ impl Provenance {
             | Self::Edited { source, .. }
             | Self::Masked { source, .. } => Some(*source),
             Self::Detection
+            | Self::Traced { .. }
             | Self::Segmented { .. }
             | Self::Imported { .. }
             | Self::Interop { .. }
@@ -453,6 +477,7 @@ impl Provenance {
         match self {
             Self::Filtered { criteria, .. } => Some(criteria),
             Self::Detection
+            | Self::Traced { .. }
             | Self::Segmented { .. }
             | Self::Imported { .. }
             | Self::Interop { .. }
@@ -468,6 +493,7 @@ impl Provenance {
         match self {
             Self::Merged { parts } => parts,
             Self::Detection
+            | Self::Traced { .. }
             | Self::Segmented { .. }
             | Self::Imported { .. }
             | Self::Interop { .. }
@@ -482,6 +508,7 @@ impl Provenance {
     pub fn references(&self, set: ObjectSetId) -> bool {
         match self {
             Self::Detection
+            | Self::Traced { .. }
             | Self::Segmented { .. }
             | Self::Imported { .. }
             | Self::Interop { .. }
@@ -497,6 +524,7 @@ impl Provenance {
     pub fn depends_on(&self, set: ObjectSetId) -> bool {
         match self {
             Self::Detection
+            | Self::Traced { .. }
             | Self::Segmented { .. }
             | Self::Imported { .. }
             | Self::Interop { .. }
@@ -520,6 +548,7 @@ impl Provenance {
                 }
             }
             Self::Detection
+            | Self::Traced { .. }
             | Self::Segmented { .. }
             | Self::Imported { .. }
             | Self::Interop { .. }
@@ -540,6 +569,7 @@ impl Provenance {
     fn collect_sources(&self, sources: &mut Vec<ObjectSetId>) {
         match self {
             Self::Detection
+            | Self::Traced { .. }
             | Self::Segmented { .. }
             | Self::Imported { .. }
             | Self::Interop { .. }

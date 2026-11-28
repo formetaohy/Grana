@@ -327,6 +327,9 @@ impl SurfaceSet {
                 .topology
                 .as_ref()
                 .map_or(0, |topology| topology.bytes())
+            + (self.ids.len() * size_of::<ObjectId>()) as u64
+            + (self.objects.len() * size_of::<SurfaceStatistics>()) as u64
+            + self.intensities.bytes()
     }
 
     pub fn objects(&self) -> &[SurfaceStatistics] {

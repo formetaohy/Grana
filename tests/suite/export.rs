@@ -4,7 +4,7 @@ use std::sync::{Arc, Mutex};
 use glam::Vec3;
 use grana_display::{Camera, OutputSize, Slice};
 use grana_offline::{Bricks, Destination, NoSurfaces, Offline, Outcome, Plan, Pose, Task};
-use grana_scene::{Dataset, ObjectKind, Scene};
+use grana_scene::{Dataset, ObjectFrame, ObjectKind, Scene};
 use grana_volume::{
     BrickData, BrickGrid, BrickRequest, Calibration, ChannelInfo, Extent, Intensity, Level, NoData,
     PADDED_SIDE, Pyramid, Region, Spacing, Statistics, Volume, VoxelData, VoxelFormat,
@@ -48,7 +48,7 @@ impl grana_offline::Surfaces for RecordingSurfaces {
         scene: &Scene,
         time: u32,
         cancel: &AtomicBool,
-    ) -> Result<Vec<grana_engine::Surface>, String> {
+    ) -> Result<Vec<(usize, ObjectFrame)>, String> {
         self.inner.frame(scene, time, cancel)
     }
 
@@ -767,18 +767,42 @@ fn paints_each_frame_surface_where_that_frame_labels_lie() {
     let level = scene.dataset.pyramid().level(0);
     let boxed = |first: u32| [[first, 2, 1], [first + 4, 6, 3]];
     let rect = |corner: [[u32; 3]; 2]| {
-        let points = corner.map(|point| {
-            project(
-                &camera,
-                level.voxel_center(point.map(|value| value as f32)),
-                size,
-            )
-        });
+        let mut points = Vec::new();
+        for mask in 0..8 {
+            let index = [0, 1, 2].map(|axis| {
+                if mask & (1 << axis) == 0 {
+                    corner[0][axis] as f32
+                } else {
+                    corner[1][axis] as f32
+                }
+            });
+            points.push(project(&camera, level.corner(index), size));
+        }
         [
-            points[0][0].min(points[1][0]).saturating_sub(6),
-            points[0][1].min(points[1][1]).saturating_sub(6),
-            points[0][0].max(points[1][0]).saturating_add(6),
-            points[0][1].max(points[1][1]).saturating_add(6),
+            points
+                .iter()
+                .map(|point| point[0])
+                .min()
+                .unwrap_or(0)
+                .saturating_sub(3),
+            points
+                .iter()
+                .map(|point| point[1])
+                .min()
+                .unwrap_or(0)
+                .saturating_sub(3),
+            points
+                .iter()
+                .map(|point| point[0])
+                .max()
+                .unwrap_or(0)
+                .saturating_add(3),
+            points
+                .iter()
+                .map(|point| point[1])
+                .max()
+                .unwrap_or(0)
+                .saturating_add(3),
         ]
     };
     let rects = [rect(boxed(2)), rect(boxed(10))];
@@ -811,9 +835,25 @@ fn paints_each_frame_surface_where_that_frame_labels_lie() {
             .contains(&1),
         "the export traces the next frame while the current frame renders"
     );
+    let mut invisible_scene = scene.snapshot().into_scene();
+    let invisible = invisible_scene
+        .traced_object(0)
+        .expect("the invisible comparison holds the same traced object set");
+    invisible_scene
+        .objects
+        .get_mut(invisible)
+        .expect("the invisible comparison can restyle its objects")
+        .set_opacity(0.0);
+    let empty_stage = Stage {
+        gpu: &gpu,
+        scene: &invisible_scene,
+        bricks: Arc::clone(&stage.bricks),
+        size,
+        camera: camera.state(),
+    };
     let empty = sequence(
-        &stage,
-        Arc::new(NoSurfaces),
+        &empty_stage,
+        Arc::new(grana_app::Traced::new(Arc::clone(&cache))),
         temp.path().join("empty"),
         "labels",
     );
@@ -871,9 +911,55 @@ fn reopens_a_traced_surface_from_disk_and_invalidates_rewritten_data() {
     let first_stats = first_cache.statistics();
     assert_eq!(first_stats.traced(), 1);
     assert_eq!(first_stats.disk_hits(), 0);
-    let first_mesh = Arc::clone(first.mesh());
+    let set = first.surface_set();
+    assert_eq!(
+        set.ids()
+            .as_slice()
+            .iter()
+            .map(|id| id.raw())
+            .collect::<Vec<_>>(),
+        vec![1],
+        "the traced label becomes its stable object id"
+    );
+    assert_eq!(set.object_count(), 1);
+    let statistics = set
+        .object(0)
+        .expect("the traced label carries measurements");
+    assert_eq!(statistics.voxel_count(), 32);
+    assert_eq!(statistics.centroid(), [-4.0, 0.0, 0.0]);
+    assert_eq!(statistics.bounds().min(), [-6.0, -2.0, -1.0]);
+    assert_eq!(statistics.bounds().max(), [-2.0, 2.0, 1.0]);
+    assert!(
+        statistics.volume() > 0.0 && statistics.area() > 0.0,
+        "the traced label carries positive volume and area"
+    );
+    let first_mesh = first
+        .surface_set()
+        .geometry()
+        .expect("the traced mesh loads");
+    let mut colored = scene;
+    let object = colored
+        .traced_object(0)
+        .expect("the indexed channel owns a traced object set");
+    colored.install(
+        object,
+        0,
+        grana_scene::ObjectFrame::Surfaces(first.surface_set().clone()),
+    );
+    assert_eq!(
+        colored
+            .object_colors(
+                colored
+                    .objects
+                    .get(object)
+                    .expect("the traced object set exists")
+            )
+            .expect("the traced objects use their label palette"),
+        vec![[0.2, 0.6, 0.2]],
+        "the traced label keeps its exact palette color"
+    );
     drop(first_cache);
-    drop(scene);
+    drop(colored);
 
     let (scene, channels) = open();
     let second_cache = grana_pipeline::surface::Cache::with_disk_cache(
@@ -888,9 +974,16 @@ fn reopens_a_traced_surface_from_disk_and_invalidates_rewritten_data() {
     let second_stats = second_cache.statistics();
     assert_eq!(second_stats.traced(), 0);
     assert_eq!(second_stats.disk_hits(), 1);
-    assert_eq!(second.mesh().as_ref(), first_mesh.as_ref());
-    assert_eq!(second.colors(), first.colors());
-    assert_eq!(second.revision(), first.revision());
+    assert_eq!(
+        second
+            .surface_set()
+            .geometry()
+            .expect("the cached mesh loads")
+            .as_ref(),
+        first_mesh.as_ref()
+    );
+    assert_eq!(second.surface_set().ids(), first.surface_set().ids());
+    assert_eq!(second.objects(), first.objects());
     drop(second_cache);
     drop(scene);
 
@@ -907,7 +1000,14 @@ fn reopens_a_traced_surface_from_disk_and_invalidates_rewritten_data() {
     let rewritten_stats = rewritten_cache.statistics();
     assert_eq!(rewritten_stats.disk_hits(), 0);
     assert_eq!(rewritten_stats.traced(), 1);
-    assert_ne!(rewritten.mesh().as_ref(), first_mesh.as_ref());
+    assert_ne!(
+        rewritten
+            .surface_set()
+            .geometry()
+            .expect("the rewritten mesh loads")
+            .as_ref(),
+        first_mesh.as_ref()
+    );
 }
 
 fn project(camera: &Camera, point: [f32; 3], size: OutputSize) -> [u32; 2] {

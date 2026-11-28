@@ -1,7 +1,7 @@
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 
-use grana_scene::Scene;
+use grana_scene::{ObjectFrame, Scene};
 use grana_volume::{BrickData, BrickRequest, NoData};
 
 use crate::plan::Plan;
@@ -22,7 +22,7 @@ pub trait Surfaces: Send + Sync {
         scene: &Scene,
         time: u32,
         cancel: &AtomicBool,
-    ) -> Result<Vec<grana_engine::Surface>, String>;
+    ) -> Result<Vec<(usize, ObjectFrame)>, String>;
 
     fn prefetch(&self, _: &Scene, _: u32) {}
 }
@@ -42,7 +42,7 @@ impl Surfaces for NoSurfaces {
         _: &Scene,
         _: u32,
         _: &AtomicBool,
-    ) -> Result<Vec<grana_engine::Surface>, String> {
+    ) -> Result<Vec<(usize, ObjectFrame)>, String> {
         Ok(Vec::new())
     }
 }

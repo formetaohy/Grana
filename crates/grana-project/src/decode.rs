@@ -997,6 +997,9 @@ fn decode_provenance(reader: &mut Reader<'_>, depth: usize) -> Result<Provenance
                 grana_scene::IntensitySource::from_index(reader.u8()?).ok_or(FAULT_TAG)?;
             Ok(Provenance::Attached { file, intensities })
         }
+        10 => Ok(Provenance::Traced {
+            channel: reader.count(1)?,
+        }),
         6 => {
             let foreground = reader.f32()?;
             let density = reader.f32()?;

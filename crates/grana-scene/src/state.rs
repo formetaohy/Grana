@@ -212,6 +212,7 @@ impl Scene {
         self.set_drifts(state.drifts);
         self.set_registration(state.registration);
         self.objects.restore(state.sets, &self.dataset);
+        self.ensure_traced_objects();
         if derived {
             let specs = state
                 .derived

@@ -252,9 +252,10 @@ impl SceneState {
             && (set.hidden.len() != set.frames.len()
                 || set.hidden.iter().zip(&set.frames).any(|(hidden, frame)| {
                     hidden.as_slice().iter().any(|id| {
-                        frame
-                            .as_ref()
-                            .is_none_or(|frame| frame.index_of(*id).is_none())
+                        frame.as_ref().map_or_else(
+                            || !set.provenance.is_traced(),
+                            |frame| frame.index_of(*id).is_none(),
+                        )
                     })
                 }))
         {

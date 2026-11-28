@@ -98,7 +98,6 @@ fn play(delivery: Delivery, seconds: f64, advancing: bool) -> Option<(u32, usize
                     size: [320, 320],
                     delivery,
                     overlays: &[],
-                    surfaces: &[],
                 },
             )
             .expect("the viewport draws");
@@ -135,7 +134,7 @@ fn a_zoomed_out_proxy_prepares_only_the_level_it_draws() {
             }),
             &mut cache,
         );
-        let rendered = grana_engine::frame(&scene, &targets, &mut cache, 8 << 20, &[])
+        let rendered = grana_engine::frame(&scene, &targets, &mut cache, 8 << 20)
             .expect("the proxy scene renders");
         assert_eq!(
             rendered.splats.len(),
@@ -162,13 +161,13 @@ fn a_tight_splat_residency_coarsens_the_drawn_tier() {
     };
     let mut cache = Cache::new();
     let targets = grana_engine::plan_with(&scene, Some(lens), &mut cache);
-    let whole = grana_engine::frame(&scene, &targets, &mut cache, u64::MAX, &[])
+    let whole = grana_engine::frame(&scene, &targets, &mut cache, u64::MAX)
         .expect("the unconstrained proxy renders");
     let wanted = whole.splats[0].level();
     let bytes = whole.splats[0].bytes();
     let mut cache = Cache::new();
     let targets = grana_engine::plan_with(&scene, Some(lens), &mut cache);
-    let fitted = grana_engine::frame(&scene, &targets, &mut cache, bytes / 2, &[])
+    let fitted = grana_engine::frame(&scene, &targets, &mut cache, bytes / 2)
         .expect("the constrained proxy renders");
     assert!(
         fitted.splats[0].level() > wanted,
@@ -200,8 +199,8 @@ fn a_view_change_that_keeps_the_mesh_keeps_the_topology() {
             }),
             &mut cache,
         );
-        let rendered = grana_engine::frame(&scene, &targets, &mut cache, u64::MAX, &[])
-            .expect("the cube renders");
+        let rendered =
+            grana_engine::frame(&scene, &targets, &mut cache, u64::MAX).expect("the cube renders");
         (targets, rendered.versions)
     });
     assert_ne!(
@@ -227,12 +226,12 @@ fn a_completed_cluster_lod_reprepares_the_object_mesh() {
         height: 32,
     };
     let mut cache = Cache::new();
-    let initial = grana_engine::key(&scene, &[]).topology();
+    let initial = grana_engine::key(&scene).topology();
     let mut full = 0;
     let deadline = Instant::now() + Duration::from_secs(10);
     loop {
         let targets = grana_engine::plan_with(&scene, Some(lens), &mut cache);
-        let rendered = grana_engine::frame(&scene, &targets, &mut cache, u64::MAX, &[])
+        let rendered = grana_engine::frame(&scene, &targets, &mut cache, u64::MAX)
             .expect("the torus scene renders");
         let triangles = rendered.layers[0].mesh.triangle_count();
         if full == 0 {
@@ -240,7 +239,7 @@ fn a_completed_cluster_lod_reprepares_the_object_mesh() {
         }
         if triangles < full {
             assert_ne!(
-                grana_engine::key(&scene, &[]).topology(),
+                grana_engine::key(&scene).topology(),
                 initial,
                 "the completed cluster selection keeps the prepared topology"
             );

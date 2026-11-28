@@ -703,6 +703,10 @@ impl Encode for Provenance {
     fn encode(&self, writer: &mut Encoder<'_>) {
         match self {
             Self::Detection => writer.u8(0),
+            Self::Traced { channel } => {
+                writer.u8(10);
+                writer.count(*channel);
+            }
             Self::Segmented { params } => {
                 writer.u8(6);
                 writer.f32(params.foreground_threshold());

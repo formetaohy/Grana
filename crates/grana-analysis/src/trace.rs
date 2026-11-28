@@ -407,6 +407,8 @@ impl Piece {
 pub struct Traced {
     pub mesh: Mesh,
     pub labels: Vec<u32>,
+    pub volumes: Vec<f64>,
+    pub areas: Vec<f64>,
 }
 
 #[derive(Default)]
@@ -419,6 +421,7 @@ pub struct Tracer {
     keys: HashMap<u128, u32>,
     indices: Vec<u32>,
     volume: Vec<f64>,
+    area: Vec<f64>,
 }
 
 impl Tracer {
@@ -539,6 +542,7 @@ impl Tracer {
             self.volume[slot] += f64::from(
                 Vec3::from(points[0]).dot(Vec3::from(points[1]).cross(Vec3::from(points[2]))),
             ) / 6.0;
+            self.area[slot] += f64::from(cross.length()) * 0.5;
             self.indices.extend_from_slice(&vertices);
         }
     }
@@ -551,6 +555,7 @@ impl Tracer {
         self.slots.insert(label, slot);
         self.labels.push(label);
         self.volume.push(0.0);
+        self.area.push(0.0);
         slot
     }
 
@@ -582,6 +587,8 @@ impl Tracer {
         Some(Traced {
             mesh: Mesh::new(vertices, self.indices),
             labels: self.labels,
+            volumes: self.volume.iter().map(|volume| volume.abs()).collect(),
+            areas: self.area,
         })
     }
 }
@@ -683,6 +690,12 @@ mod tests {
             traced.mesh.triangle_count() > 0,
             "the sheet carries triangles"
         );
+        assert!(
+            traced.volumes[0] > 0.0 && traced.areas[0] > 0.0,
+            "the sheet carries positive volume {} and area {}",
+            traced.volumes[0],
+            traced.areas[0]
+        );
     }
 
     #[test]
@@ -751,6 +764,14 @@ mod tests {
             whole.mesh.triangle_count(),
             split.mesh.triangle_count(),
             "a band boundary does not emit a cell twice"
+        );
+        assert_eq!(
+            whole.volumes, split.volumes,
+            "a band boundary preserves every object volume"
+        );
+        assert_eq!(
+            whole.areas, split.areas,
+            "a band boundary preserves every object area"
         );
         let whole = surface(&whole);
         let split = surface(&split);

@@ -128,20 +128,6 @@ impl App {
         let viewport = self.viewport();
         let scene = self.session.scene();
         let overlays = scene.map_or_else(Vec::new, grana_engine::overlays);
-        let surfaces = self
-            .session
-            .surfaces()
-            .iter()
-            .map(|surface| {
-                grana_engine::ChannelSurface::new(
-                    surface.channel(),
-                    surface.mesh(),
-                    surface.colors(),
-                    surface.revision(),
-                )
-                .with_lod(surface.lod())
-            })
-            .collect::<Vec<_>>();
         let outcome = {
             let App {
                 surface,
@@ -159,7 +145,6 @@ impl App {
                         size: [viewport.region[2], viewport.region[3]],
                         delivery,
                         overlays: &overlays,
-                        surfaces: &surfaces,
                     },
                 ),
                 _ => Ok(()),

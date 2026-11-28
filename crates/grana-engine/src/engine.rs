@@ -207,7 +207,7 @@ impl Engine {
             "a viewport covers at least one pixel"
         );
         self.renderer.set_exporting(false);
-        let keys = view::key(view.scene, view.surfaces);
+        let keys = view::key(view.scene);
         let content = self.content_of(&view, keys);
         if self.content == Some(content) && self.resolved(view.delivery) {
             return Ok(());
@@ -289,8 +289,7 @@ impl Engine {
                 || prepared.targets.as_ref() != detail.as_ref()
         }) {
             let budget = self.renderer.splat_budget();
-            let rendered =
-                view::frame(view.scene, &detail, &mut self.cache, budget, view.surfaces)?;
+            let rendered = view::frame(view.scene, &detail, &mut self.cache, budget)?;
             self.prepared = Some(Prepared {
                 topology: keys.topology(),
                 classification: keys.classification(),
@@ -305,13 +304,8 @@ impl Engine {
             prepared.appearance = keys.appearance();
             prepared.display = keys.display();
             let budget = self.renderer.splat_budget();
-            prepared.rendered = view::frame(
-                view.scene,
-                &prepared.targets,
-                &mut self.cache,
-                budget,
-                view.surfaces,
-            )?;
+            prepared.rendered =
+                view::frame(view.scene, &prepared.targets, &mut self.cache, budget)?;
         }
         let info = {
             let Self {
@@ -334,7 +328,6 @@ impl Engine {
                         size,
                         delivery: view.delivery,
                         overlays: view.overlays,
-                        surfaces: view.surfaces,
                     },
                 },
                 &prepared.rendered,
