@@ -9,6 +9,9 @@ const VERSION: u32 = 2;
 const HEADER: usize = 80;
 const TRAILER: usize = 4;
 const SUFFIX: &str = "surface";
+const OCCUPANCY_MAGIC: [u8; 8] = *b"GRANAOCC";
+const OCCUPANCY_VERSION: u32 = 1;
+const OCCUPANCY_SUFFIX: &str = "occupancy";
 const DISK_BUDGET: u64 = 4 << 30;
 const DISK_RETAIN: u64 = 3 << 30;
 const OVERRIDE: &str = "GRANA_SURFACE_CACHE";
@@ -47,6 +50,78 @@ impl Store {
             namespace,
             geometry,
         })
+    }
+
+    pub fn load_occupancy(&self, key: Key, depth: u32) -> Option<Vec<u64>> {
+        let bytes = self.disk.load(&self.occupancy_entry(key))?;
+        if bytes.len() < HEADER + TRAILER {
+            return None;
+        }
+        let head = &bytes[..HEADER];
+        let channel32 = u32::try_from(key.channel).ok()?;
+        let length = usize::try_from(read_u64(head, 56)).ok()?;
+        let matches = head[0..8] == OCCUPANCY_MAGIC
+            && read_u32(head, 8) == OCCUPANCY_VERSION
+            && read_u64(head, 12) == self.namespace
+            && read_u64(head, 20) == self.geometry
+            && read_u64(head, 28) == key.context
+            && read_u32(head, 36) == channel32
+            && read_u32(head, 40) == key.time
+            && read_u32(head, 44) == depth
+            && read_u64(head, 48) == key.source
+            && length == depth as usize * size_of::<u64>()
+            && head[64..HEADER] == [0; 16];
+        if !matches {
+            return None;
+        }
+        let payload = &bytes[HEADER..bytes.len() - TRAILER];
+        if payload.len() != length {
+            return None;
+        }
+        let stored = read_u32(&bytes[bytes.len() - TRAILER..], 0);
+        if stored != crc(head, payload) {
+            return None;
+        }
+        let mut planes = Vec::with_capacity(depth as usize);
+        for plane in payload.as_chunks::<8>().0 {
+            planes.push(u64::from_le_bytes([
+                plane[0], plane[1], plane[2], plane[3], plane[4], plane[5], plane[6], plane[7],
+            ]));
+        }
+        Some(planes)
+    }
+
+    pub fn save_occupancy(&self, key: Key, depth: u32, planes: &[u64]) {
+        assert_eq!(
+            planes.len(),
+            depth as usize,
+            "an occupancy summary covers every plane of its volume"
+        );
+        let mut payload = Vec::with_capacity(size_of_val(planes));
+        for plane in planes {
+            payload.extend_from_slice(&plane.to_le_bytes());
+        }
+        let mut head = [0u8; HEADER];
+        head[0..8].copy_from_slice(&OCCUPANCY_MAGIC);
+        write_u32(&mut head, 8, OCCUPANCY_VERSION);
+        write_u64(&mut head, 12, self.namespace);
+        write_u64(&mut head, 20, self.geometry);
+        write_u64(&mut head, 28, key.context);
+        write_u32(
+            &mut head,
+            36,
+            u32::try_from(key.channel).expect("a dataset holds fewer than 4G channels"),
+        );
+        write_u32(&mut head, 40, key.time);
+        write_u32(&mut head, 44, depth);
+        write_u64(&mut head, 48, key.source);
+        write_u64(&mut head, 56, payload.len() as u64);
+        let stored = crc(&head, &payload);
+        let mut bytes = Vec::with_capacity(HEADER + payload.len() + TRAILER);
+        bytes.extend_from_slice(&head);
+        bytes.extend_from_slice(&payload);
+        bytes.extend_from_slice(&stored.to_le_bytes());
+        self.disk.save(&self.occupancy_entry(key), &bytes);
     }
 
     pub fn load(&self, key: Key) -> Option<Record> {
@@ -176,10 +251,18 @@ impl Store {
     }
 
     fn entry(&self, key: Key) -> DiskEntry {
+        self.entry_with_suffix(key, SUFFIX)
+    }
+
+    fn occupancy_entry(&self, key: Key) -> DiskEntry {
+        self.entry_with_suffix(key, OCCUPANCY_SUFFIX)
+    }
+
+    fn entry_with_suffix(&self, key: Key, suffix: &str) -> DiskEntry {
         DiskEntry::new(
             format!("{:016x}-{:016x}", self.namespace, self.geometry),
             format!(
-                "{:016x}-{:016x}-{:04x}-{:08x}.{SUFFIX}",
+                "{:016x}-{:016x}-{:04x}-{:08x}.{suffix}",
                 key.source, key.context, key.channel, key.time
             ),
         )

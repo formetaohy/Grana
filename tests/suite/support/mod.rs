@@ -981,10 +981,18 @@ pub fn labelled_frames(path: &Path) {
 }
 
 pub fn labelled_frames_at(path: &Path, first: u32, second: u32) {
+    labelled_frame_volume(path, first, second, 4, 1);
+}
+
+pub fn sparse_labelled_frames_at(path: &Path, first: u32, second: u32) {
+    labelled_frame_volume(path, first, second, 40, 33);
+}
+
+fn labelled_frame_volume(path: &Path, first: u32, second: u32, depth: u32, zstart: u32) {
     use grana_archive::{Channel, Fill, ImageSpec};
     use grana_volume::{ColorTable, Intensity, Level};
 
-    let extent = Extent::new(16, 8, 4);
+    let extent = Extent::new(16, 8, depth);
     let table = ColorTable::new(vec![[0.0, 0.0, 0.0], [0.2, 0.6, 0.2]]);
     let channels = [Channel {
         name: "labels",
@@ -1008,7 +1016,7 @@ pub fn labelled_frames_at(path: &Path, first: u32, second: u32) {
                     ];
                     if (start..start + 4).contains(&point[0])
                         && (2..6).contains(&point[1])
-                        && (1..3).contains(&point[2])
+                        && (zstart..zstart + 2).contains(&point[2])
                     {
                         values[(x + width * (y + height * z)) as usize] = 1;
                     }

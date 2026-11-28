@@ -91,6 +91,8 @@ pub struct CacheStats {
     memory_hits: u64,
     disk_hits: u64,
     traced: u64,
+    occupancy_hits: u64,
+    skipped_planes: u64,
 }
 
 impl CacheStats {
@@ -105,6 +107,14 @@ impl CacheStats {
     pub fn traced(self) -> u64 {
         self.traced
     }
+
+    pub fn occupancy_hits(self) -> u64 {
+        self.occupancy_hits
+    }
+
+    pub fn skipped_planes(self) -> u64 {
+        self.skipped_planes
+    }
 }
 
 pub struct Cache {
@@ -114,6 +124,8 @@ pub struct Cache {
     memory_hits: AtomicU64,
     disk_hits: AtomicU64,
     traced: AtomicU64,
+    occupancy_hits: AtomicU64,
+    skipped_planes: AtomicU64,
     held: RwLock<Held>,
     tracing: Mutex<()>,
     store: Arc<SpillStore>,
@@ -144,6 +156,8 @@ impl Cache {
             memory_hits: AtomicU64::new(0),
             disk_hits: AtomicU64::new(0),
             traced: AtomicU64::new(0),
+            occupancy_hits: AtomicU64::new(0),
+            skipped_planes: AtomicU64::new(0),
             held: RwLock::new(Held::default()),
             tracing: Mutex::new(()),
             store: SpillStore::temporary(SPILL_BUDGET)
@@ -165,6 +179,8 @@ impl Cache {
             memory_hits: self.memory_hits.load(Ordering::Relaxed),
             disk_hits: self.disk_hits.load(Ordering::Relaxed),
             traced: self.traced.load(Ordering::Relaxed),
+            occupancy_hits: self.occupancy_hits.load(Ordering::Relaxed),
+            skipped_planes: self.skipped_planes.load(Ordering::Relaxed),
         }
     }
 
@@ -239,16 +255,30 @@ impl Cache {
                 None => {}
             }
         }
+        let occupancy = key.and_then(|key| self.disk.as_ref()?.load_occupancy(key, depth));
+        if let Some(planes) = occupancy.as_ref() {
+            self.occupancy_hits.fetch_add(1, Ordering::Relaxed);
+            self.skipped_planes.fetch_add(
+                planes.iter().filter(|plane| **plane == 0).count() as u64,
+                Ordering::Relaxed,
+            );
+        }
         let request = TraceRequest::new(
             channel,
             time,
             level,
             self.drifts.clone(),
             Arc::clone(&self.store),
+            occupancy.map(Arc::from),
         );
         let mut traced = None;
         trace(&self.channels, request, cancel, &mut |event| match event {
             SurfaceEvent::Progress { done, total } => progress(done, total),
+            SurfaceEvent::Occupancy { planes } => {
+                if let (Some(store), Some(key)) = (&self.disk, key) {
+                    store.save_occupancy(key, depth, &planes);
+                }
+            }
             SurfaceEvent::Surface { set } => traced = Some(set),
         })?;
         if cancel.load(Ordering::Relaxed) {

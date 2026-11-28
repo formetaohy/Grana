@@ -884,7 +884,7 @@ fn paints_each_frame_surface_where_that_frame_labels_lie() {
 fn reopens_a_traced_surface_from_disk_and_invalidates_rewritten_data() {
     let temp = Temp::new("grana-surface-disk-cache");
     let root = temp.path().join("labels.ome.zarr");
-    crate::support::labelled_frames_at(&root, 2, 10);
+    crate::support::sparse_labelled_frames_at(&root, 2, 10);
     let server = crate::support::Server::serve(&root);
     let source = grana_image::Source::remote(server.url().to_string());
     let surface_cache = temp.path().join("surface-cache");
@@ -926,9 +926,9 @@ fn reopens_a_traced_surface_from_disk_and_invalidates_rewritten_data() {
         .object(0)
         .expect("the traced label carries measurements");
     assert_eq!(statistics.voxel_count(), 32);
-    assert_eq!(statistics.centroid(), [-4.0, 0.0, 0.0]);
-    assert_eq!(statistics.bounds().min(), [-6.0, -2.0, -1.0]);
-    assert_eq!(statistics.bounds().max(), [-2.0, 2.0, 1.0]);
+    assert_eq!(statistics.centroid(), [-4.0, 0.0, 14.0]);
+    assert_eq!(statistics.bounds().min(), [-6.0, -2.0, 13.0]);
+    assert_eq!(statistics.bounds().max(), [-2.0, 2.0, 15.0]);
     assert!(
         statistics.volume() > 0.0 && statistics.area() > 0.0,
         "the traced label carries positive volume and area"
@@ -987,9 +987,42 @@ fn reopens_a_traced_surface_from_disk_and_invalidates_rewritten_data() {
     drop(second_cache);
     drop(scene);
 
+    remove_entries(&surface_cache, "surface");
+    let (scene, channels) = open();
+    let sparse_cache = grana_pipeline::surface::Cache::with_disk_cache(
+        channels,
+        &scene,
+        Some(surface_cache.clone()),
+    );
+    let sparse = match sparse_cache.get(0, 0, &cancel, &mut progress) {
+        Ok(grana_pipeline::surface::Outcome::Traced(surface)) => surface,
+        _ => panic!("the occupancy summary lets a missing mesh trace again"),
+    };
+    let sparse_stats = sparse_cache.statistics();
+    assert_eq!(sparse_stats.disk_hits(), 0);
+    assert_eq!(sparse_stats.traced(), 1);
+    assert_eq!(sparse_stats.occupancy_hits(), 1);
+    assert_eq!(
+        sparse_stats.skipped_planes(),
+        38,
+        "the two whole-background planes are not decoded"
+    );
+    assert_eq!(
+        sparse
+            .surface_set()
+            .geometry()
+            .expect("the sparse mesh loads")
+            .as_ref(),
+        first_mesh.as_ref(),
+        "skipping empty planes keeps the traced mesh byte-identical"
+    );
+    assert_eq!(sparse.objects(), first.objects());
+    drop(sparse_cache);
+    drop(scene);
+
     std::thread::sleep(std::time::Duration::from_millis(20));
     std::fs::remove_dir_all(&root).expect("the first label fixture leaves the rewrite path");
-    crate::support::labelled_frames_at(&root, 3, 11);
+    crate::support::sparse_labelled_frames_at(&root, 3, 11);
     let (scene, channels) = open();
     let rewritten_cache =
         grana_pipeline::surface::Cache::with_disk_cache(channels, &scene, Some(surface_cache));
@@ -1008,6 +1041,17 @@ fn reopens_a_traced_surface_from_disk_and_invalidates_rewritten_data() {
             .as_ref(),
         first_mesh.as_ref()
     );
+}
+
+fn remove_entries(root: &std::path::Path, extension: &str) {
+    for entry in std::fs::read_dir(root).expect("the cache namespace exists") {
+        let path = entry.expect("a cache entry is listed").path();
+        if path.is_dir() {
+            remove_entries(&path, extension);
+        } else if path.extension().and_then(|held| held.to_str()) == Some(extension) {
+            std::fs::remove_file(path).expect("a surface entry is removed");
+        }
+    }
 }
 
 fn project(camera: &Camera, point: [f32; 3], size: OutputSize) -> [u32; 2] {
