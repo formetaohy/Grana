@@ -985,22 +985,46 @@ pub fn labelled_frames_at(path: &Path, first: u32, second: u32) {
 }
 
 pub fn sparse_labelled_frames_at(path: &Path, first: u32, second: u32) {
-    labelled_frame_volume(path, first, second, 40, 33);
+    sparse_labelled_frames_with_offset(path, first, second, 0);
+}
+
+pub fn sparse_labelled_frames_with_offset(path: &Path, first: u32, second: u32, offset: u8) {
+    labelled_frame_volume_with_signal(path, first, second, 40, 33, Some(offset));
 }
 
 fn labelled_frame_volume(path: &Path, first: u32, second: u32, depth: u32, zstart: u32) {
+    labelled_frame_volume_with_signal(path, first, second, depth, zstart, None);
+}
+
+fn labelled_frame_volume_with_signal(
+    path: &Path,
+    first: u32,
+    second: u32,
+    depth: u32,
+    zstart: u32,
+    signal: Option<u8>,
+) {
     use grana_archive::{Channel, Fill, ImageSpec};
     use grana_volume::{ColorTable, Intensity, Level};
 
     let extent = Extent::new(16, 8, depth);
     let table = ColorTable::new(vec![[0.0, 0.0, 0.0], [0.2, 0.6, 0.2]]);
-    let channels = [Channel {
+    let mut channels = vec![Channel {
         name: "labels",
         tint: [0.2, 0.6, 0.2],
         data: Intensity::new(0.0, 1.0),
         window: Intensity::new(0.0, 1.0),
         color_table: Some(&table),
     }];
+    if signal.is_some() {
+        channels.push(Channel {
+            name: "signal",
+            tint: [0.8, 0.4, 0.1],
+            data: Intensity::new(0.0, 16.0),
+            window: Intensity::new(0.0, 16.0),
+            color_table: None,
+        });
+    }
     let levels = [Level::new(extent, Spacing::new(1.0, 1.0, 1.0))];
     let fill = |block: grana_archive::Block| -> Result<VoxelData, String> {
         let start = if block.frame == 0 { first } else { second };
@@ -1014,12 +1038,14 @@ fn labelled_frame_volume(path: &Path, first: u32, second: u32, depth: u32, zstar
                         block.origin[1] + y,
                         block.origin[2] + z,
                     ];
-                    if (start..start + 4).contains(&point[0])
+                    let inside = (start..start + 4).contains(&point[0])
                         && (2..6).contains(&point[1])
-                        && (zstart..zstart + 2).contains(&point[2])
-                    {
-                        values[(x + width * (y + height * z)) as usize] = 1;
-                    }
+                        && (zstart..zstart + 2).contains(&point[2]);
+                    values[(x + width * (y + height * z)) as usize] = match block.channel {
+                        0 if inside => 1,
+                        1 if inside => point[0] as u8 + signal.expect("the signal offset exists"),
+                        _ => 0,
+                    };
                 }
             }
         }

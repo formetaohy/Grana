@@ -366,7 +366,7 @@ impl Channels {
         self.stored_channels() + self.derived.len()
     }
 
-    fn stored_channels(&self) -> usize {
+    pub(crate) fn stored_channels(&self) -> usize {
         self.reader.pyramid().channel_count()
     }
 

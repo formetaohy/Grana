@@ -363,11 +363,10 @@ impl Scene {
         }) {
             return Err("a derived channel reads this derived channel".to_string());
         }
-        if self
-            .objects
-            .iter()
-            .any(|set| set.channel() >= channel || set.measured_channels() > channel)
-        {
+        if self.objects.iter().any(|set| {
+            set.channel() >= channel
+                || (!set.provenance().is_traced() && set.measured_channels() > channel)
+        }) {
             return Err("an object set measures this derived channel".to_string());
         }
         if self.drifts.get(channel).is_some() {

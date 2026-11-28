@@ -1,11 +1,11 @@
 use std::path::{Path, PathBuf};
 
 use grana_geometry::{Bounds, PackedMesh};
-use grana_object::{SurfaceStatistics, Truncation};
+use grana_object::{IntensityTable, SampleStatistics, SurfaceStatistics, Truncation};
 use grana_store::{Crc32, DiskCache, DiskEntry};
 
 const MAGIC: [u8; 8] = *b"GRANASRF";
-const VERSION: u32 = 2;
+const VERSION: u32 = 3;
 const HEADER: usize = 80;
 const TRAILER: usize = 4;
 const SUFFIX: &str = "surface";
@@ -19,6 +19,7 @@ const EMPTY: u8 = 0;
 const TRACED: u8 = 1;
 const LABEL_BYTES: usize = size_of::<u32>();
 const STATISTICS_BYTES: usize = 61;
+const SAMPLE_BYTES: usize = 24;
 
 #[derive(Clone, Copy)]
 pub struct Key {
@@ -34,6 +35,7 @@ pub enum Record {
         mesh: PackedMesh,
         labels: Vec<u32>,
         objects: Vec<SurfaceStatistics>,
+        intensities: IntensityTable,
     },
 }
 
@@ -141,17 +143,23 @@ impl Store {
             && read_u32(head, 40) == key.time
             && head[45..48] == [0; 3]
             && read_u64(head, 48) == key.source
-            && head[72..HEADER] == [0; 8]
+            && head[76..HEADER] == [0; 4]
             && matches!(kind, EMPTY | TRACED);
         if !matches {
             return None;
         }
         let mesh_length = usize::try_from(read_u64(head, 56)).ok()?;
         let objects_count = usize::try_from(read_u64(head, 64)).ok()?;
+        let channels = usize::try_from(read_u32(head, 72)).ok()?;
+        if kind == TRACED && channels == 0 {
+            return None;
+        }
         let payload = &bytes[HEADER..bytes.len() - TRAILER];
-        let expected =
+        let fixed =
             mesh_length.checked_add(objects_count.checked_mul(LABEL_BYTES + STATISTICS_BYTES)?)?;
-        if payload.len() != expected {
+        let slots = objects_count.checked_mul(channels)?;
+        let minimum = fixed.checked_add(slots)?;
+        if payload.len() < minimum {
             return None;
         }
         let stored = read_u32(&bytes[bytes.len() - TRAILER..], 0);
@@ -159,7 +167,8 @@ impl Store {
             return None;
         }
         if kind == EMPTY {
-            return (mesh_length == 0 && objects_count == 0).then_some(Record::Empty);
+            return (mesh_length == 0 && objects_count == 0 && channels == 0 && payload.is_empty())
+                .then_some(Record::Empty);
         }
         let (mesh, rest) = payload.split_at(mesh_length);
         let mesh = PackedMesh::from_bytes(mesh)?;
@@ -176,18 +185,35 @@ impl Store {
         for object in raw_objects.as_chunks::<STATISTICS_BYTES>().0 {
             objects.push(statistics(object)?);
         }
-        if !rest.is_empty() {
+        let mut values = Vec::with_capacity(slots);
+        let mut at = 0usize;
+        for _ in 0..slots {
+            let present = *rest.get(at)?;
+            at += 1;
+            values.push(match present {
+                0 => None,
+                1 => {
+                    let end = at.checked_add(SAMPLE_BYTES)?;
+                    let sample = sample_statistics(rest.get(at..end)?)?;
+                    at = end;
+                    Some(sample)
+                }
+                _ => return None,
+            });
+        }
+        if at != rest.len() {
             return None;
         }
         Some(Record::Surface {
             mesh,
             labels,
             objects,
+            intensities: IntensityTable::new(channels, values),
         })
     }
 
     pub fn save_empty(&self, key: Key) {
-        self.save(key, EMPTY, &[], 0);
+        self.save(key, EMPTY, &[], 0, 0, 0);
     }
 
     pub fn save_surface(
@@ -196,6 +222,7 @@ impl Store {
         mesh: &PackedMesh,
         labels: &[u32],
         objects: &[SurfaceStatistics],
+        intensities: &IntensityTable,
     ) {
         assert_eq!(
             labels.len(),
@@ -207,6 +234,11 @@ impl Store {
             mesh.object_count(),
             "a traced surface names one measurement per object"
         );
+        assert_eq!(
+            intensities.objects(),
+            objects.len(),
+            "a traced surface measures every object in every channel"
+        );
         let mesh = mesh.to_bytes();
         let mut payload =
             Vec::with_capacity(mesh.len() + objects.len() * (LABEL_BYTES + STATISTICS_BYTES));
@@ -217,15 +249,34 @@ impl Store {
         for object in objects {
             write_statistics(&mut payload, *object);
         }
-        self.save(key, TRACED, &payload, mesh.len() as u64);
+        for value in intensities.values() {
+            match value {
+                Some(sample) => {
+                    payload.push(1);
+                    write_sample(&mut payload, *sample);
+                }
+                None => payload.push(0),
+            }
+        }
+        self.save(
+            key,
+            TRACED,
+            &payload,
+            mesh.len() as u64,
+            objects.len() as u64,
+            intensities.channels() as u32,
+        );
     }
 
-    fn save(&self, key: Key, kind: u8, payload: &[u8], mesh_length: u64) {
-        let objects = if kind == EMPTY {
-            0
-        } else {
-            (payload.len() - mesh_length as usize) / (LABEL_BYTES + STATISTICS_BYTES)
-        } as u64;
+    fn save(
+        &self,
+        key: Key,
+        kind: u8,
+        payload: &[u8],
+        mesh_length: u64,
+        objects: u64,
+        channels: u32,
+    ) {
         let mut head = [0u8; HEADER];
         head[0..8].copy_from_slice(&MAGIC);
         write_u32(&mut head, 8, VERSION);
@@ -242,6 +293,7 @@ impl Store {
         write_u64(&mut head, 48, key.source);
         write_u64(&mut head, 56, mesh_length);
         write_u64(&mut head, 64, objects);
+        write_u32(&mut head, 72, channels);
         let stored = crc(&head, payload);
         let mut bytes = Vec::with_capacity(HEADER + payload.len() + TRAILER);
         bytes.extend_from_slice(&head);
@@ -304,6 +356,39 @@ fn statistics(bytes: &[u8]) -> Option<SurfaceStatistics> {
         None,
         truncation,
     ))
+}
+
+fn sample_statistics(bytes: &[u8]) -> Option<SampleStatistics> {
+    let mean = read_f32(bytes, 0);
+    let minimum = read_f32(bytes, 4);
+    let maximum = read_f32(bytes, 8);
+    let deviation = read_f32(bytes, 12);
+    let sum = f64::from_le_bytes(bytes[16..24].try_into().ok()?);
+    if ![mean, minimum, maximum, deviation]
+        .iter()
+        .all(|value| value.is_finite())
+        || minimum > mean
+        || mean > maximum
+        || deviation < 0.0
+        || !sum.is_finite()
+    {
+        return None;
+    }
+    Some(SampleStatistics::new(
+        mean, minimum, maximum, deviation, sum,
+    ))
+}
+
+fn write_sample(payload: &mut Vec<u8>, sample: SampleStatistics) {
+    for value in [
+        sample.mean(),
+        sample.minimum(),
+        sample.maximum(),
+        sample.deviation(),
+    ] {
+        payload.extend_from_slice(&value.to_le_bytes());
+    }
+    payload.extend_from_slice(&sample.sum().to_le_bytes());
 }
 
 fn write_statistics(payload: &mut Vec<u8>, statistics: SurfaceStatistics) {

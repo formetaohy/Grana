@@ -213,10 +213,7 @@ impl Cache {
         let level = self.channels.pyramid().level(0);
         let depth = level.extent().z();
         let source = match self.disk.is_some() {
-            true => self
-                .channels
-                .source_stamp(time, channel, 0..depth)
-                .map_err(|error| error.to_string())?,
+            true => self.source_stamp(time, depth)?,
             false => None,
         };
         let context = self.context(channel);
@@ -232,11 +229,13 @@ impl Cache {
                     mesh,
                     labels,
                     objects,
+                    intensities,
                 }) => {
                     let set = restore_set(
                         mesh,
                         labels,
                         objects,
+                        intensities,
                         self.channels.pyramid().channel_count(),
                         &self.store,
                     )?;
@@ -303,12 +302,27 @@ impl Cache {
                 .iter()
                 .map(|id| id.raw())
                 .collect::<Vec<_>>();
-            store.save_surface(key, &mesh, &labels, set.objects());
+            store.save_surface(key, &mesh, &labels, set.objects(), set.intensities());
         }
         let surface = Surface::of(channel, time, set);
         let mut held = self.held.write().unwrap_or_else(|error| error.into_inner());
         held.insert(surface.clone(), time);
         Ok(Outcome::Traced(Box::new(surface)))
+    }
+
+    fn source_stamp(&self, time: u32, depth: u32) -> Result<Option<u64>, String> {
+        let mut digest = Digest::new();
+        for channel in 0..self.channels.stored_channels() {
+            let Some(stamp) = self
+                .channels
+                .source_stamp(time, channel, 0..depth)
+                .map_err(|error| error.to_string())?
+            else {
+                return Ok(None);
+            };
+            digest.mix(stamp);
+        }
+        Ok(Some(digest.finish()))
     }
 
     fn context(&self, channel: usize) -> u64 {
@@ -330,6 +344,7 @@ fn restore_set(
     mesh: PackedMesh,
     labels: Vec<u32>,
     objects: Vec<SurfaceStatistics>,
+    intensities: IntensityTable,
     channels: usize,
     store: &Arc<SpillStore>,
 ) -> Result<SurfaceSet, String> {
@@ -341,7 +356,9 @@ fn restore_set(
         .ok_or_else(|| {
             "the cached surface labels are not unique positive object ids".to_string()
         })?;
-    let intensities = IntensityTable::new(channels, vec![None; objects.len() * channels]);
+    if intensities.channels() != channels {
+        return Err("the cached surface measures another set of channels".to_string());
+    }
     let geometry = Geometry::paged(store, mesh).map_err(|error| error.to_string())?;
     SurfaceSet::from_geometry(0, ids, geometry, objects, intensities)
         .map_err(|error| error.to_string())?

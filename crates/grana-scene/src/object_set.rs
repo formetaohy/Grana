@@ -2674,6 +2674,7 @@ impl ObjectSet {
             self.kind,
             "an object frame matches its object set"
         );
+        self.channels = frame.intensities().channels();
         let (frame, report) = self.adopt(time, Some(frame));
         let placed = frame.map(|frame| self.manage(frame));
         self.revision = stamp;
@@ -2705,6 +2706,7 @@ impl ObjectSet {
                 self.kind,
                 "an object frame matches its object set"
             );
+            self.channels = frame.intensities().channels();
         }
         let (frame, report) = self.adopt(time, frame);
         let placed = frame.map(|frame| self.manage(frame));

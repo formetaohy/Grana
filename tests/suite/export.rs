@@ -892,7 +892,16 @@ fn reopens_a_traced_surface_from_disk_and_invalidates_rewritten_data() {
         let image = Arc::new(
             grana_image::Image::open_with_cache(&source, None).expect("the remote labels open"),
         );
-        let scene = Scene::new(Dataset::synthetic("labels", image.pyramid().clone()));
+        let mut scene = Scene::new(Dataset::synthetic("labels", image.pyramid().clone()));
+        scene
+            .add_derived(grana_scene::DerivedSpec::ratio(
+                1,
+                0,
+                "signal ratio",
+                [0.4, 0.5, 0.9],
+                Intensity::new(0.0, 16.0),
+            ))
+            .expect("the signal ratio derives from the fixture channels");
         let channels = Arc::new(grana_pipeline::Channels::render(image, &scene));
         (scene, channels)
     };
@@ -933,6 +942,33 @@ fn reopens_a_traced_surface_from_disk_and_invalidates_rewritten_data() {
         statistics.volume() > 0.0 && statistics.area() > 0.0,
         "the traced label carries positive volume and area"
     );
+    let intensities = set.intensities();
+    assert_eq!(intensities.channels(), 3);
+    let labels = intensities
+        .object(0, 0)
+        .expect("the label channel carries intensity statistics");
+    assert_eq!(labels.mean(), 1.0);
+    assert_eq!(labels.minimum(), 1.0);
+    assert_eq!(labels.maximum(), 1.0);
+    assert_eq!(labels.sum(), 32.0);
+    let signal = intensities
+        .object(0, 1)
+        .expect("the signal channel carries intensity statistics");
+    assert_eq!(signal.mean(), 3.5);
+    assert_eq!(signal.minimum(), 2.0);
+    assert_eq!(signal.maximum(), 5.0);
+    assert_eq!(signal.sum(), 112.0);
+    assert!(
+        (signal.deviation() - 1.25f32.sqrt()).abs() < 1.0e-5,
+        "the signal deviation is measured over the label voxels"
+    );
+    let ratio = intensities
+        .object(0, 2)
+        .expect("the derived ratio channel carries intensity statistics");
+    assert_eq!(ratio.mean(), signal.mean());
+    assert_eq!(ratio.minimum(), signal.minimum());
+    assert_eq!(ratio.maximum(), signal.maximum());
+    assert_eq!(ratio.sum(), signal.sum());
     let first_mesh = first
         .surface_set()
         .geometry()
@@ -948,6 +984,15 @@ fn reopens_a_traced_surface_from_disk_and_invalidates_rewritten_data() {
     );
     assert_eq!(
         colored
+            .objects
+            .get(object)
+            .expect("the traced object set exists")
+            .measured_channels(),
+        3,
+        "the lazily traced frame measures the derived channel layout"
+    );
+    assert_eq!(
+        colored
             .object_colors(
                 colored
                     .objects
@@ -958,6 +1003,9 @@ fn reopens_a_traced_surface_from_disk_and_invalidates_rewritten_data() {
         vec![[0.2, 0.6, 0.2]],
         "the traced label keeps its exact palette color"
     );
+    colored
+        .remove_derived(2)
+        .expect("a regenerable traced surface does not pin its derived measurement channel");
     drop(first_cache);
     drop(colored);
 
@@ -984,6 +1032,11 @@ fn reopens_a_traced_surface_from_disk_and_invalidates_rewritten_data() {
     );
     assert_eq!(second.surface_set().ids(), first.surface_set().ids());
     assert_eq!(second.objects(), first.objects());
+    assert_eq!(
+        second.surface_set().intensities(),
+        first.surface_set().intensities(),
+        "the cached surface restores every channel intensity"
+    );
     drop(second_cache);
     drop(scene);
 
@@ -1017,6 +1070,11 @@ fn reopens_a_traced_surface_from_disk_and_invalidates_rewritten_data() {
         "skipping empty planes keeps the traced mesh byte-identical"
     );
     assert_eq!(sparse.objects(), first.objects());
+    assert_eq!(
+        sparse.surface_set().intensities(),
+        first.surface_set().intensities(),
+        "skipping empty planes keeps every channel intensity identical"
+    );
     drop(sparse_cache);
     drop(scene);
 
@@ -1024,8 +1082,11 @@ fn reopens_a_traced_surface_from_disk_and_invalidates_rewritten_data() {
     std::fs::remove_dir_all(&root).expect("the first label fixture leaves the rewrite path");
     crate::support::sparse_labelled_frames_at(&root, 3, 11);
     let (scene, channels) = open();
-    let rewritten_cache =
-        grana_pipeline::surface::Cache::with_disk_cache(channels, &scene, Some(surface_cache));
+    let rewritten_cache = grana_pipeline::surface::Cache::with_disk_cache(
+        channels,
+        &scene,
+        Some(surface_cache.clone()),
+    );
     let rewritten = match rewritten_cache.get(0, 0, &cancel, &mut progress) {
         Ok(grana_pipeline::surface::Outcome::Traced(surface)) => surface,
         _ => panic!("the rewritten labels trace a new surface"),
@@ -1041,6 +1102,53 @@ fn reopens_a_traced_surface_from_disk_and_invalidates_rewritten_data() {
             .as_ref(),
         first_mesh.as_ref()
     );
+    let rewritten_signal = rewritten
+        .surface_set()
+        .intensities()
+        .object(0, 1)
+        .expect("the rewritten signal is measured");
+    assert_eq!(rewritten_signal.mean(), 4.5);
+    assert_eq!(rewritten_signal.sum(), 144.0);
+    drop(rewritten_cache);
+    drop(scene);
+
+    std::thread::sleep(std::time::Duration::from_millis(20));
+    std::fs::remove_dir_all(&root).expect("the rewritten fixture leaves the signal rewrite path");
+    crate::support::sparse_labelled_frames_with_offset(&root, 3, 11, 8);
+    let (scene, channels) = open();
+    let signal_cache =
+        grana_pipeline::surface::Cache::with_disk_cache(channels, &scene, Some(surface_cache));
+    let signal = match signal_cache.get(0, 0, &cancel, &mut progress) {
+        Ok(grana_pipeline::surface::Outcome::Traced(surface)) => surface,
+        _ => panic!("a signal rewrite retraces the same label geometry"),
+    };
+    let signal_stats = signal_cache.statistics();
+    assert_eq!(
+        signal_stats.disk_hits(),
+        0,
+        "a measurement channel rewrite rejects the cached surface"
+    );
+    assert_eq!(signal_stats.traced(), 1);
+    assert_eq!(
+        signal
+            .surface_set()
+            .geometry()
+            .expect("the signal mesh loads")
+            .as_ref(),
+        rewritten
+            .surface_set()
+            .geometry()
+            .expect("the rewritten mesh loads")
+            .as_ref(),
+        "the unchanged labels keep the same mesh"
+    );
+    let shifted = signal
+        .surface_set()
+        .intensities()
+        .object(0, 1)
+        .expect("the shifted signal is measured");
+    assert_eq!(shifted.mean(), 12.5);
+    assert_eq!(shifted.sum(), 400.0);
 }
 
 fn remove_entries(root: &std::path::Path, extension: &str) {
