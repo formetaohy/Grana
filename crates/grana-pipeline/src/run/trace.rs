@@ -81,13 +81,16 @@ pub fn trace(
     let channels = pyramid.channel_count();
     let voxels = u64::from(dims[0]) * u64::from(dims[1]);
     let plane = voxels * info.format().bytes() as u64;
-    let widest = pyramid
+    let widest_intensity = pyramid
         .channels()
         .iter()
-        .map(|channel| voxels * channel.format().bytes() as u64)
+        .enumerate()
+        .filter(|(channel, _)| *channel != request.channel)
+        .map(|(_, channel)| voxels * channel.format().bytes() as u64)
         .max()
-        .unwrap_or(plane);
-    let resident = 2 * plane + if channels > 1 { widest } else { 0 };
+        .unwrap_or(0);
+    let concurrent_intensity = channels.saturating_sub(1).min(2) as u64;
+    let resident = 2 * plane + widest_intensity * concurrent_intensity;
     let band = (2 * BAND_BYTES / resident.max(1)).clamp(1, u64::from(BAND)) as u32;
     let bands = dims[2].div_ceil(band) as usize;
     sink(SurfaceEvent::Progress {
@@ -136,6 +139,9 @@ pub fn trace(
         channels,
         "every measured channel declares its no-data semantics"
     );
+    let intensity_channels = (0..channels)
+        .filter(|channel| *channel != request.channel)
+        .collect::<Vec<_>>();
     let mut voxels = LabelVoxels::new(dims[2], channels);
     let mut done = 0usize;
     let mut z = 0u32;
@@ -160,7 +166,16 @@ pub fn trace(
                 .as_deref()
                 .map(|planes| Occupancy::new(planes, dims[0], dims[1])),
         };
-        let (((), ()), fetched) = rayon::join(
+        let measured = |channel: usize| -> Result<VoxelData, String> {
+            let values = read(z, channel)?;
+            assert_eq!(
+                values.voxel_count(),
+                data.voxel_count(),
+                "an intensity band covers the label band"
+            );
+            Ok(values)
+        };
+        let (((), ()), (fetched, intensity)) = rayon::join(
             || {
                 rayon::join(
                     || {
@@ -174,25 +189,37 @@ pub fn trace(
                     || voxels.push(&data, request.channel, no_data[request.channel], &window),
                 )
             },
-            || match top < dims[2] {
-                true => read(top, request.channel).map(Some),
-                false => Ok(None),
+            || {
+                rayon::join(
+                    || match top < dims[2] {
+                        true => read(top, request.channel).map(Some),
+                        false => Ok(None),
+                    },
+                    || match intensity_channels.first() {
+                        Some(channel) => measured(*channel).map(Some),
+                        None => Ok(None),
+                    },
+                )
             },
         );
         let fetched = fetched?;
-        for (channel, no_data) in no_data.iter().enumerate() {
+        let mut intensity = intensity?;
+        for (index, channel) in intensity_channels.iter().copied().enumerate() {
             if cancel.load(Ordering::Relaxed) {
                 return Ok(());
             }
-            if channel != request.channel {
-                let values = read(z, channel)?;
-                assert_eq!(
-                    values.voxel_count(),
-                    data.voxel_count(),
-                    "an intensity band covers the label band"
-                );
-                voxels.measure(&data, &values, channel, *no_data, &window);
-            }
+            let values = intensity
+                .take()
+                .expect("a measured channel band is prefetched before use");
+            let next = intensity_channels.get(index + 1).copied();
+            let ((), next_values) = rayon::join(
+                || voxels.measure(&data, &values, channel, no_data[channel], &window),
+                || match next {
+                    Some(channel) => measured(channel).map(Some),
+                    None => Ok(None),
+                },
+            );
+            intensity = next_values?;
         }
         done += 1;
         sink(SurfaceEvent::Occupancy {
