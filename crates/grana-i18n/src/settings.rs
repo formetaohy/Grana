@@ -13,6 +13,9 @@ labels! {
     data => "Data folder" / "数据目录";
     clearing => "Clearing" / "正在清除";
     graphics => "Graphics" / "图形";
+    frame_time => "Frame time" / "帧耗时";
+    profiling => "Frame profiling" / "帧性能采集";
+    no_frame => "Waiting for a frame" / "等待绘制";
     license => "License" / "许可";
     project_page => "Project page" / "项目主页";
     close => "Close" / "关闭";
@@ -39,4 +42,13 @@ use crate::messages;
 
 messages! {
     freed(bytes: &str) => "Freed {bytes}" / "已释放 {bytes}";
+    frame_total(gpu: &str, cpu: &str) => "GPU {gpu} ms · CPU {cpu} ms" / "GPU {gpu} ms · CPU {cpu} ms";
+    frame_detail(
+        prepare: &str,
+        render: &str,
+        samples: u32,
+        converge: &str,
+        present: &str,
+    ) => "prepare {prepare} · render {render} ×{samples} · converge {converge} · present {present} ms"
+       / "准备 {prepare} · 渲染 {render} ×{samples} · 收敛 {converge} · 呈现 {present} ms";
 }

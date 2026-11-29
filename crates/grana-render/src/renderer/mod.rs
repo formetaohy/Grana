@@ -44,6 +44,7 @@ use crate::overlay::Overlays;
 use crate::pick::{self, PICK_ROW, PickId, PickTarget};
 use crate::planner::{self, Planner, Schedule, TargetView, bucket_scale, volume_target};
 use crate::present::Present;
+use crate::profile::Profiler;
 use crate::reserve;
 use crate::schema::SceneFrame;
 use crate::section::Sections;
@@ -223,6 +224,7 @@ pub struct Renderer {
     plans: u64,
     waits: u64,
     uploads: u64,
+    profiler: Option<Profiler>,
     transfer: Transfer,
     claim: Claim,
     pipelines: Pipelines,
@@ -322,6 +324,7 @@ impl Renderer {
             plans: 0,
             waits: 0,
             uploads: 0,
+            profiler: Profiler::new(device, queue),
             transfer: Transfer::default(),
             claim,
             pipelines: pipelines.clone(),
@@ -818,6 +821,9 @@ impl Renderer {
             "an exposure scales radiance by a positive factor"
         );
         let size = frame.size;
+        if let Some(profiler) = self.profiler.as_mut() {
+            profiler.poll(device)?;
+        }
         if self.reclaim {
             self.reclaim = false;
             self.grow(device, queue);
@@ -922,6 +928,21 @@ impl Renderer {
         };
         resources.forget_unavailable_time(time);
         self.residence.revalidate();
+    }
+
+    pub fn set_profiling(&mut self, enabled: bool) {
+        let Some(profiler) = self.profiler.as_mut() else {
+            return;
+        };
+        profiler.set_enabled(enabled);
+    }
+
+    pub fn profiling(&self) -> bool {
+        self.profiler.as_ref().is_some_and(Profiler::enabled)
+    }
+
+    pub fn profile(&self) -> Option<crate::Profile> {
+        self.profiler.as_ref().and_then(Profiler::latest)
     }
 
     pub fn statistics(&self) -> Statistics {

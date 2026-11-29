@@ -2587,3 +2587,41 @@ fn keeps_the_channel_surface_of_a_frame_it_has_already_traced() {
         "a revisited frame keeps the object surface it traced"
     );
 }
+
+#[test]
+fn recalibrating_a_label_dataset_retraces_its_surface() {
+    let temp = Temp::new("session-recalibrate-surface");
+    let root = temp.path().join("labels");
+    support::labelled_frames(&root);
+    let mut session = Session::new();
+    open_path(&mut session, root);
+    wait_for_scene(&mut session, 2);
+    settle_surfaces(&mut session);
+    let volume = |session: &Session| {
+        let scene = session.scene().expect("the scene remains open");
+        let set = scene.traced_object(0)?;
+        let frame = scene.objects.get(set)?.frame_shared(0)?;
+        let ObjectFrame::Surfaces(frame) = frame.as_ref() else {
+            return None;
+        };
+        frame.objects().first().map(|object| object.volume())
+    };
+    let original = volume(&session).expect("the indexed channel traces its first frame");
+    let spacing = Spacing::new(0.42, 0.42, 1.2);
+    session.execute(Command::SetVoxelSize(spacing));
+    assert!(
+        session
+            .scene()
+            .is_some_and(|scene| scene.traced_object(0).is_some()),
+        "a recalibrated label dataset keeps the object set its channel derives"
+    );
+    session.poll();
+    settle_surfaces(&mut session);
+    let scaled = volume(&session).expect("the recalibrated channel retraces its surface");
+    let factor = f64::from(spacing.x() * spacing.y() * spacing.z());
+    assert!(
+        (scaled - original * factor).abs() <= 1.0e-3 * original * factor,
+        "the retraced volume is {scaled} where the new voxel holds {}",
+        original * factor
+    );
+}

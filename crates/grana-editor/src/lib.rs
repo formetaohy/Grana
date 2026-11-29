@@ -39,9 +39,9 @@ pub use prompt::{Choice as PromptChoice, Prompt};
 pub use shell::STARTUP_SIZE;
 pub use stage::{GrabDrag, Intent, Interaction, PaintDrag, Stage, ToolDrag};
 pub use state::{
-    AnnotationTool, CalibrationSheet, Disclosures, MaskBrush, MaskBrushTool, Playback,
-    RelationMetric, Settings, SettingsRequest, SettingsTab, StorageView, SystemView, Update,
-    UpdateFailure, UpdatePhase, UpdateRequest, View, Workspace,
+    AnnotationTool, CalibrationSheet, Disclosures, FrameTiming, GpuFrame, MaskBrush, MaskBrushTool,
+    Playback, RelationMetric, Settings, SettingsRequest, SettingsTab, StorageView, SystemView,
+    Update, UpdateFailure, UpdatePhase, UpdateRequest, View, Workspace,
 };
 
 pub(crate) const RECENT_LIMIT: usize = 5;

@@ -750,14 +750,19 @@ impl Scene {
     }
 
     pub fn clear_objects(&mut self) {
+        self.derive_objects();
+        self.coloc.clear();
+        self.sync_coloc_mask();
+    }
+
+    fn derive_objects(&mut self) {
         self.objects = Objects::new();
         self.ensure_traced_objects();
         self.mask = None;
         self.mask_filter = None;
         self.selections.clear();
-        let _ = self.set_derived_layout(Vec::new());
-        self.coloc.clear();
-        self.sync_coloc_mask();
+        self.set_derived_layout(Vec::new())
+            .expect("the base channels fit the channel limit");
     }
 
     pub fn reorder_object(&mut self, id: ObjectSetId, index: usize) -> bool {
@@ -1217,14 +1222,10 @@ impl Scene {
         self.annotations = Annotations::new();
         self.set_drifts(Drifts::new());
         self.set_registration(Registration::default());
-        self.mask = None;
-        self.mask_filter = None;
         self.mask_radius = 0.0;
-        self.objects = Objects::new();
-        self.selections.clear();
-        self.set_derived_layout(Vec::new())
-            .expect("the base channels fit the channel limit");
+        self.derive_objects();
         self.coloc = Coloc::new(self.channels.len());
+        self.sync_coloc_mask();
     }
 
     pub fn drifts(&self) -> &Drifts {

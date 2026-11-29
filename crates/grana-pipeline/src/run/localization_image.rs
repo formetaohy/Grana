@@ -8,7 +8,7 @@ use grana_analysis::localization::{
 use grana_archive::{Block, Channel, Fill, ImageSpec};
 use grana_object::LocalizationSpec;
 use grana_raster::{Bitmap, Overlay};
-use grana_volume::{Extent, Level, Spacing, VoxelData};
+use grana_volume::{Calibration, Extent, Level, Spacing, VoxelData};
 
 use super::localization_window::LocalizationWindow;
 use crate::event::Event;
@@ -46,6 +46,7 @@ pub struct LocalizationImageRequest {
     window: LocalizationWindow,
     spec: LocalizationSpec,
     pixel: f32,
+    calibration: Calibration,
     name: String,
     layer: usize,
     raster: Raster,
@@ -57,6 +58,7 @@ impl LocalizationImageRequest {
         window: LocalizationWindow,
         spec: LocalizationSpec,
         pixel: f32,
+        calibration: Calibration,
         name: &str,
         layer: usize,
         path: &Path,
@@ -73,6 +75,7 @@ impl LocalizationImageRequest {
             window,
             spec,
             pixel,
+            calibration,
             name: name.to_string(),
             layer,
             raster: Raster::of(path)?,
@@ -90,6 +93,7 @@ pub fn localization_image(
         window,
         spec,
         pixel,
+        calibration,
         name,
         layer,
         raster,
@@ -146,9 +150,12 @@ pub fn localization_image(
             &path,
             &name,
             &mut renderer,
-            geometry,
-            depth,
-            [pixel, pixel, slice],
+            StackSpace {
+                geometry,
+                depth,
+                spacing: [pixel, pixel, slice],
+                calibration,
+            },
             cancel,
         )?),
     };
@@ -181,15 +188,26 @@ pub fn localization_overlay(
     )
 }
 
+struct StackSpace {
+    geometry: LocalizationGeometry,
+    depth: LocalizationDepth,
+    spacing: [f32; 3],
+    calibration: Calibration,
+}
+
 fn write_stack(
     path: &Path,
     name: &str,
     layered: &mut impl Layered,
-    geometry: LocalizationGeometry,
-    depth: LocalizationDepth,
-    spacing: [f32; 3],
+    space: StackSpace,
     cancel: &AtomicBool,
 ) -> Result<LocalizationPreview, String> {
+    let StackSpace {
+        geometry,
+        depth,
+        spacing,
+        calibration,
+    } = space;
     let size = geometry.size();
     let layers = depth.layers();
     let rendered = render_stack(layered, size, layers, cancel)?;
@@ -244,7 +262,7 @@ fn write_stack(
             frames: 1,
             interval: None,
             sample: grana_volume::VoxelFormat::U8,
-            calibration: grana_volume::Calibration::Recorded,
+            calibration,
             fill: Fill::EveryLevel(&fill),
             cancel,
             progress: &mut progress,
@@ -273,11 +291,17 @@ impl CompositionSource {
 pub struct LocalizationCompositionRequest {
     sources: Vec<CompositionSource>,
     name: String,
+    calibration: Calibration,
     path: PathBuf,
 }
 
 impl LocalizationCompositionRequest {
-    pub fn new(sources: Vec<CompositionSource>, name: &str, path: &Path) -> Result<Self, String> {
+    pub fn new(
+        sources: Vec<CompositionSource>,
+        name: &str,
+        calibration: Calibration,
+        path: &Path,
+    ) -> Result<Self, String> {
         if sources.is_empty() {
             return Err("a composed image layers at least one source".to_string());
         }
@@ -288,6 +312,7 @@ impl LocalizationCompositionRequest {
         Ok(Self {
             sources,
             name: name.to_string(),
+            calibration,
             path: path.to_path_buf(),
         })
     }
@@ -301,6 +326,7 @@ pub fn localization_composition(
     let LocalizationCompositionRequest {
         sources,
         name,
+        calibration,
         path,
     } = request;
     sink(Event::Progress {
@@ -341,9 +367,12 @@ pub fn localization_composition(
         &path,
         &name,
         &mut composition,
-        geometry,
-        depth,
-        [pixel, pixel, slice],
+        StackSpace {
+            geometry,
+            depth,
+            spacing: [pixel, pixel, slice],
+            calibration,
+        },
         cancel,
     )?;
     sink(Event::Done);

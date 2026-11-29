@@ -201,6 +201,18 @@ impl Engine {
         self.renderer.statistics()
     }
 
+    pub fn set_profiling(&mut self, enabled: bool) {
+        self.renderer.set_profiling(enabled);
+    }
+
+    pub fn profiling(&self) -> bool {
+        self.renderer.profiling()
+    }
+
+    pub fn profile(&self) -> Option<grana_render::Profile> {
+        self.renderer.profile()
+    }
+
     pub fn draw(&mut self, device: &Device, queue: &Queue, view: View<'_>) -> Result<(), String> {
         assert!(
             view.size[0] > 0 && view.size[1] > 0,

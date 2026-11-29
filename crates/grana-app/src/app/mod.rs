@@ -29,6 +29,7 @@ mod frame;
 mod gate;
 mod input;
 mod placement;
+mod profiling;
 mod release;
 mod settings;
 mod storage;
@@ -41,6 +42,7 @@ mod viewport;
 use self::dialog::{Awaiting, Service};
 use self::export::Export;
 use self::placement::{Fit, Placement};
+use self::profiling::Profiling;
 use self::release::{Deferred, Release};
 use self::storage::Storage;
 use self::surface::Surface;
@@ -142,6 +144,7 @@ pub struct App {
     placement: Placement,
     annotation_placement: Option<(AnnotationKey, Vec<grana_figure::PlacedAnnotation>)>,
     preference: Preference,
+    profiling: Profiling,
     update: Update,
     storage: Storage,
 }
@@ -229,6 +232,7 @@ impl App {
             placement: Placement::new(fit),
             annotation_placement: None,
             preference,
+            profiling: Profiling::default(),
             update,
             storage,
         }
@@ -297,6 +301,15 @@ impl App {
         self.cursor = None;
     }
 
+    fn sync_profiling(&mut self) {
+        let profiling = self.workspace.settings.profiling;
+        if let Some(engine) = self.engine.as_mut() {
+            engine.set_profiling(profiling);
+        }
+        let gpu = self.engine.as_ref().and_then(grana_engine::Engine::profile);
+        self.profiling.publish(&mut self.workspace, gpu);
+    }
+
     fn sync_engine(&mut self) {
         if self.engine.is_some() {
             return;
@@ -349,9 +362,11 @@ impl App {
             return;
         };
         self.stage.set_surface(size);
+        let pump_start = Instant::now();
         if !self.pump() {
             return;
         }
+        let pump = pump_start.elapsed();
         self.poll_update();
         self.poll_storage();
         self.begin_update_check();
@@ -367,7 +382,10 @@ impl App {
         {
             self.workspace.seed = None;
         }
+        self.sync_profiling();
+        let ui_start = Instant::now();
         let (frame, wait) = self.run_ui(size);
+        let ui = ui_start.elapsed();
         self.consume_settings();
         if let Some(choice) = frame.prompt {
             self.resolve_prompt(choice);
@@ -403,7 +421,10 @@ impl App {
             self.repaint_at = Some(Instant::now());
             return;
         }
+        let draw_start = Instant::now();
         let mut delay = self.render(delivery).unwrap_or(Duration::MAX);
+        let draw = draw_start.elapsed();
+        self.profiling.record(pump, ui, draw);
         self.reveal();
         if let Some(surface) = self.surface.as_ref()
             && let Some(wait) = self.placement.wait(surface)

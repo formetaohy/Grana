@@ -860,8 +860,15 @@ impl Run<'_, '_> {
             index: self.task.index,
             label: format!("rendering the super-resolution image of {name}"),
         });
-        let request =
-            run::LocalizationImageRequest::new(window.clone(), spec, pixel, &name, 0, &path)?;
+        let request = run::LocalizationImageRequest::new(
+            window.clone(),
+            spec,
+            pixel,
+            self.scene.dataset.pyramid().calibration(),
+            &name,
+            0,
+            &path,
+        )?;
         let progress = &self.progress;
         let preview = run::localization_image(request, self.task.cancel, &mut |event| {
             if let RunEvent::Progress { done, total, .. } = event
@@ -915,7 +922,12 @@ impl Run<'_, '_> {
         }
         let name = self.scene.dataset.name().to_string();
         let path = self.folder.join(grana_protocol::CompositionSpec::FILE);
-        let request = run::LocalizationCompositionRequest::new(sources, &name, &path)?;
+        let request = run::LocalizationCompositionRequest::new(
+            sources,
+            &name,
+            self.scene.dataset.pyramid().calibration(),
+            &path,
+        )?;
         let _ = self.task.events.send(Event::Step {
             index: self.task.index,
             label: format!("composing the super-resolution image of {name}"),

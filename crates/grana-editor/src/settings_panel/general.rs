@@ -49,6 +49,24 @@ pub(super) fn view<'a>(
     )
     .named("settings.autosave");
 
+    let profiling = row::switch(
+        ctx,
+        Icon::Record,
+        grana_i18n::settings::profiling(language),
+        workspace.settings.profiling,
+        open,
+        Message::SetProfiling,
+    )
+    .named("settings.profiling");
+
+    let timing = row::value(
+        ctx,
+        Icon::Clock,
+        grana_i18n::settings::frame_time(language),
+        &timing_detail(workspace, language),
+    )
+    .named("settings.timing");
+
     let data = workspace.storage.data.as_deref();
     let data_row = row::action(
         ctx,
@@ -106,8 +124,26 @@ pub(super) fn view<'a>(
         ),
         row::section(
             ctx,
+            Some(grana_i18n::settings::graphics(language)),
+            vec![profiling, timing],
+        ),
+        row::section(
+            ctx,
             Some(grana_i18n::settings::files(language)),
             vec![autosave, data_row, cache_row],
         ),
     ]
+}
+
+fn timing_detail(workspace: &Workspace, language: grana_i18n::Language) -> String {
+    if !workspace.settings.profiling {
+        return "—".to_string();
+    }
+    let Some(timing) = workspace.timing.as_ref() else {
+        return grana_i18n::settings::no_frame(language).to_string();
+    };
+    let gpu = timing
+        .gpu
+        .map_or_else(|| "—".to_string(), |gpu| format!("{:.1}", gpu.total));
+    grana_i18n::settings::frame_total(language, &gpu, &format!("{:.1}", timing.cpu()))
 }

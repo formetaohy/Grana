@@ -1,7 +1,7 @@
 use std::sync::Arc;
 
 use glam::{Mat4, Vec2, Vec3};
-use grana_display::{Camera, Palette};
+use grana_display::{CATEGORICAL, Camera, Palette, categorical};
 use grana_measure::Unit;
 use grana_scene::{ObjectColor, Scene, TrackColor};
 use grana_ui::{
@@ -25,6 +25,8 @@ const LEGEND_BAR_WIDTH: f32 = 7.0;
 const LEGEND_BAR_HEIGHT: f32 = 72.0;
 const LEGEND_MARGIN: f32 = 14.0;
 const LEGEND_SAMPLES: usize = 48;
+const LEGEND_SWATCH: f32 = 12.0;
+const LEGEND_SWATCH_GAP: f32 = 4.0;
 const CAPTION_WIDTH: f32 = 340.0;
 const CAPTION_MARGIN: f32 = 16.0;
 const CAPTION_TITLE: Color = Color::rgba(1.0, 1.0, 1.0, 0.95);
@@ -56,11 +58,29 @@ const REGION_EDGES: [(usize, usize); 12] = [
 
 pub struct Legend {
     pub title: String,
-    pub palette: Palette,
-    pub reversed: bool,
-    pub extent: (f32, f32),
-    pub unit: Unit,
-    pub decimals: u8,
+    pub domain: LegendDomain,
+}
+
+pub enum LegendDomain {
+    Scale {
+        palette: Palette,
+        reversed: bool,
+        extent: (f32, f32),
+        unit: Unit,
+        decimals: u8,
+    },
+    Categorical {
+        count: usize,
+    },
+}
+
+impl LegendDomain {
+    fn height(&self) -> f32 {
+        match self {
+            Self::Scale { .. } => LEGEND_BAR_HEIGHT,
+            Self::Categorical { .. } => LEGEND_SWATCH,
+        }
+    }
 }
 
 pub struct Caption {
@@ -336,13 +356,23 @@ pub fn legends(scene: &Scene) -> Vec<Legend> {
             && let Some(metric) = set.object_coloring().metric()
             && let Some(extent) = scene.object_extent(set)
         {
+            let domain = match metric {
+                ObjectColor::Identity => LegendDomain::Categorical {
+                    count: set
+                        .frame_shared(scene.time())
+                        .map_or(0, |frame| frame.object_count()),
+                },
+                _ => LegendDomain::Scale {
+                    palette: set.object_coloring().palette(),
+                    reversed: set.object_coloring().reversed(),
+                    extent,
+                    unit: metric.unit(),
+                    decimals: metric.decimals(),
+                },
+            };
             legends.push(Legend {
                 title: format!("{} · {}", set.name(), metric_label(scene, metric, &names)),
-                palette: set.object_coloring().palette(),
-                reversed: set.object_coloring().reversed(),
-                extent,
-                unit: metric.unit(),
-                decimals: metric.decimals(),
+                domain,
             });
         }
         if let Some(metric) = set.track_coloring().metric()
@@ -351,11 +381,13 @@ pub fn legends(scene: &Scene) -> Vec<Legend> {
         {
             legends.push(Legend {
                 title: format!("{} tracks · {}", set.name(), track_label(scene, metric)),
-                palette: set.track_coloring().palette(),
-                reversed: set.track_coloring().reversed(),
-                extent,
-                unit: metric.unit(),
-                decimals: metric.decimals(),
+                domain: LegendDomain::Scale {
+                    palette: set.track_coloring().palette(),
+                    reversed: set.track_coloring().reversed(),
+                    extent,
+                    unit: metric.unit(),
+                    decimals: metric.decimals(),
+                },
             });
         }
     }
@@ -600,14 +632,14 @@ fn paint_legends(painter: &mut Painter, rect: Rect, legends: &[Legend], backdrop
     let left = rect.max.x - LEGEND_MARGIN - LEGEND_WIDTH;
     let mut title_top = rect.min.y + 48.0;
     for legend in legends {
-        let bar_top = title_top + 15.0;
-        let bar_bottom = bar_top + LEGEND_BAR_HEIGHT;
-        if bar_bottom + 10.0 > rect.max.y {
+        let body_top = title_top + 15.0;
+        let body_bottom = body_top + legend.domain.height();
+        if body_bottom + 10.0 > rect.max.y {
             break;
         }
         let card = Rect::from_min_max(
             Vec2::new(left - 10.0, title_top - 8.0),
-            Vec2::new(left + LEGEND_WIDTH, bar_bottom + 8.0),
+            Vec2::new(left + LEGEND_WIDTH, body_bottom + 8.0),
         );
         if backdrop {
             painter.outlined(
@@ -625,41 +657,97 @@ fn paint_legends(painter: &mut Painter, rect: Rect, legends: &[Legend], backdrop
             &truncated(&legend.title),
             caption_style(),
         );
-        let step = LEGEND_BAR_HEIGHT / LEGEND_SAMPLES as f32;
-        for index in 0..LEGEND_SAMPLES {
-            let position = (index as f32 + 0.5) / LEGEND_SAMPLES as f32;
-            let position = if legend.reversed {
-                1.0 - position
-            } else {
-                position
-            };
-            let [red, green, blue] = legend.palette.sample(position);
-            let bottom = bar_bottom - index as f32 * step;
-            painter.rect(
-                Rect::from_min_max(
-                    Vec2::new(left + 2.0, bottom - step),
-                    Vec2::new(left + 2.0 + LEGEND_BAR_WIDTH, bottom + 0.5),
-                ),
-                Corners::ZERO,
-                Color::rgb(red, green, blue),
-            );
+        match &legend.domain {
+            LegendDomain::Scale {
+                palette,
+                reversed,
+                extent,
+                unit,
+                decimals,
+            } => {
+                paint_scale(painter, left, body_top, body_bottom, *palette, *reversed);
+                paint_ticks(
+                    painter,
+                    left,
+                    body_top,
+                    body_bottom,
+                    *extent,
+                    *unit,
+                    *decimals,
+                );
+            }
+            LegendDomain::Categorical { count } => {
+                paint_swatches(painter, left, body_top, *count);
+            }
         }
-        let (minimum, maximum) = legend.extent;
-        let text_left = left + LEGEND_BAR_WIDTH + 10.0;
-        for (align, offset, amount) in [
-            (Align::Start, 0.0, maximum),
-            (Align::Center, 0.5, 0.5 * (minimum + maximum)),
-            (Align::End, 1.0, minimum),
-        ] {
-            let height = 14.0;
-            let top = bar_top + (bar_bottom - bar_top - height) * offset;
-            painter.text_at(
-                Vec2::new(text_left, top + 1.0),
-                &value(amount, legend.unit, legend.decimals),
-                TextStyle::new(TypeStyle::new(10.5, 400.0, 14.0), LABEL).aligned(align),
-            );
-        }
-        title_top = bar_bottom + 30.0;
+        title_top = body_bottom + 30.0;
+    }
+}
+
+fn paint_scale(
+    painter: &mut Painter,
+    left: f32,
+    bar_top: f32,
+    bar_bottom: f32,
+    palette: Palette,
+    reversed: bool,
+) {
+    let step = (bar_bottom - bar_top) / LEGEND_SAMPLES as f32;
+    for index in 0..LEGEND_SAMPLES {
+        let position = (index as f32 + 0.5) / LEGEND_SAMPLES as f32;
+        let position = if reversed { 1.0 - position } else { position };
+        let [red, green, blue] = palette.sample(position);
+        let bottom = bar_bottom - index as f32 * step;
+        painter.rect(
+            Rect::from_min_max(
+                Vec2::new(left + 2.0, bottom - step),
+                Vec2::new(left + 2.0 + LEGEND_BAR_WIDTH, bottom + 0.5),
+            ),
+            Corners::ZERO,
+            Color::rgb(red, green, blue),
+        );
+    }
+}
+
+fn paint_ticks(
+    painter: &mut Painter,
+    left: f32,
+    bar_top: f32,
+    bar_bottom: f32,
+    extent: (f32, f32),
+    unit: Unit,
+    decimals: u8,
+) {
+    let (minimum, maximum) = extent;
+    let text_left = left + LEGEND_BAR_WIDTH + 10.0;
+    for (align, offset, amount) in [
+        (Align::Start, 0.0, maximum),
+        (Align::Center, 0.5, 0.5 * (minimum + maximum)),
+        (Align::End, 1.0, minimum),
+    ] {
+        let height = 14.0;
+        let top = bar_top + (bar_bottom - bar_top - height) * offset;
+        painter.text_at(
+            Vec2::new(text_left, top + 1.0),
+            &value(amount, unit, decimals),
+            TextStyle::new(TypeStyle::new(10.5, 400.0, 14.0), LABEL).aligned(align),
+        );
+    }
+}
+
+fn paint_swatches(painter: &mut Painter, left: f32, top: f32, count: usize) {
+    let shown = count.min(CATEGORICAL.len());
+    for index in 0..shown {
+        let [red, green, blue] = categorical(index);
+        let x = left + 2.0 + index as f32 * (LEGEND_SWATCH + LEGEND_SWATCH_GAP);
+        painter.rect(
+            Rect::from_min_max(
+                Vec2::new(x, top),
+                Vec2::new(x + LEGEND_SWATCH, top + LEGEND_SWATCH),
+            ),
+            Corners::all(3.0),
+            Color::rgb(red, green, blue),
+        );
     }
 }
 

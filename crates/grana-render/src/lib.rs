@@ -20,6 +20,7 @@ mod overlay;
 mod pick;
 mod planner;
 mod present;
+mod profile;
 mod renderer;
 mod reserve;
 mod schema;
@@ -43,6 +44,7 @@ pub use image::{
     Pixels, bytes as picture_bytes, stride as picture_stride, target as picture_target,
 };
 pub use pick::PickId;
+pub use profile::Profile;
 pub use renderer::{Delivery, Frame, FrameInfo, Renderer, Requests, ViewInfo};
 pub use schema::{
     ChannelRow, Digest, Layer, LayerKey, Overlay, SceneFrame, Style, Versions, overlay_digest,

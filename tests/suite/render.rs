@@ -3462,3 +3462,73 @@ fn paints_a_traced_surface_where_its_labels_are() {
         "the traced surface painted pixels away from its labels"
     );
 }
+
+#[test]
+fn the_profiler_segments_a_frame_into_its_passes() {
+    let Some(gpu) = gpu() else {
+        return;
+    };
+    let volume = sphere_volume();
+    let pyramid = volume.pyramid();
+    let transfers = pyramid
+        .channels()
+        .iter()
+        .map(|channel| TransferFunction::tinted(channel.tint()))
+        .collect::<Vec<_>>();
+    let channels = channels(&pyramid, &transfers);
+    let mut camera = Camera::new(35.0);
+    camera.fit(Vec3::from(volume.world_extent()), 1.0);
+    let scene = SceneFrame {
+        versions: versions(),
+        channels: &channels,
+        shading: Shading::default(),
+        step_scale: 0.5,
+        layers: &[],
+        splats: Splats::empty(),
+        overlays: &[],
+    };
+    let mut renderer = build_renderer(&gpu, &pyramid);
+    renderer.set_profiling(true);
+    assert!(renderer.profiling(), "the profiler turns on");
+    let target = texture(&gpu, SIDE);
+    let view_texture = target.create_view(&Default::default());
+    let view = View {
+        target: &view_texture,
+        camera: &camera,
+        region: Region::none(),
+        scene: &scene,
+        viewport: WHOLE,
+        delivery: grana_render::Delivery::Immediate,
+    };
+    settle_with(&gpu, &mut renderer, || frame(&view), &volume);
+    let mut reported = None;
+    for _ in 0..8 {
+        renderer
+            .draw(gpu.device(), gpu.queue(), frame(&view))
+            .expect("the frame draws");
+        if let Some(profile) = renderer.profile() {
+            reported = Some(profile);
+            break;
+        }
+        gpu.device()
+            .poll(wgpu::PollType::wait_indefinitely())
+            .expect("failed to wait for the gpu");
+    }
+    let profile = reported.expect("the profiler reports a drawn frame");
+    let parts = profile.prepare + profile.render + profile.converge + profile.present;
+    assert!(
+        profile.total > 0.0,
+        "the frame reports no graphics time: {profile:?}"
+    );
+    assert!(
+        (parts - profile.total).abs() <= 0.05 * profile.total,
+        "the passes total {parts} ms but the frame spans {} ms",
+        profile.total
+    );
+    renderer.set_profiling(false);
+    assert!(!renderer.profiling(), "the profiler turns off");
+    assert!(
+        renderer.profile().is_none(),
+        "a disabled profiler reports no frame"
+    );
+}

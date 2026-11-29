@@ -95,20 +95,18 @@ impl Renderer {
             label: Some("grana.frame"),
         });
         self.info.drawn = false;
+        if let Some(profiler) = self.profiler.as_mut() {
+            profiler.begin();
+            profiler.mark(&mut encoder);
+        }
         let mut prepared = match self.prepare(device, queue, &mut encoder, target, &frame, shot) {
             Ok(prepared) => prepared,
             Err(Halt::Blank) => {
-                eprintln!("PROBE render holds no resources");
                 blank(&mut encoder, frame.target);
                 queue.submit([encoder.finish()]);
                 return Ok(self.info);
             }
             Err(Halt::Hold(info)) => {
-                eprintln!(
-                    "PROBE render holds the frame: awaits={} exported={}",
-                    frame.delivery.awaits(),
-                    self.exporting
-                );
                 self.waits += 1;
                 queue.submit([encoder.finish()]);
                 return Ok(info);
@@ -119,6 +117,9 @@ impl Renderer {
             }
         };
         let stride = prepared.stride;
+        if let Some(profiler) = self.profiler.as_mut() {
+            profiler.mark(&mut encoder);
+        }
         queue.submit([encoder.finish()]);
         for _ in 0..stride {
             let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
@@ -128,16 +129,28 @@ impl Renderer {
             self.accumulate(device, queue, &mut encoder, target, &frame, &prepared);
             queue.submit([encoder.finish()]);
         }
+        if let Some(profiler) = self.profiler.as_mut() {
+            profiler.stamp(device, queue, stride);
+        }
         if let Err(detail) = self.judge(device, queue, target, &frame, &prepared) {
             self.register();
             return Err(detail);
+        }
+        if let Some(profiler) = self.profiler.as_mut() {
+            profiler.stamp(device, queue, stride);
         }
         let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
             label: Some("grana.present"),
         });
         self.stage(&mut encoder, &prepared);
         self.show(device, queue, &mut encoder, target, &frame, prepared.ready);
+        if let Some(profiler) = self.profiler.as_mut() {
+            profiler.mark(&mut encoder);
+        }
         queue.submit([encoder.finish()]);
+        if let Some(profiler) = self.profiler.as_mut() {
+            profiler.resolve(device, queue);
+        }
         self.register();
         Ok(self.info)
     }

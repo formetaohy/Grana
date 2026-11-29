@@ -391,7 +391,8 @@ impl Session {
             ));
         }
         let name = scene.dataset.name().to_string();
-        let request = LocalizationCompositionRequest::new(sources, &name, path)?;
+        let calibration = scene.dataset.pyramid().calibration();
+        let request = LocalizationCompositionRequest::new(sources, &name, calibration, path)?;
         self.message = None;
         self.tasks.superres = Some(Writer::start(
             "Composing the super-resolution image".to_string(),
@@ -415,7 +416,7 @@ impl Session {
         if self.tasks.writing() {
             return Err("an export is already running".to_string());
         }
-        let (window, spec, pixel, name, selected) = {
+        let (window, spec, pixel, calibration, name, selected) = {
             let scene = self.scene.as_ref().ok_or("open a dataset first")?;
             let object = scene.objects.get(set).ok_or_else(|| {
                 "the object set carries no localization table to export".to_string()
@@ -428,11 +429,13 @@ impl Session {
                 LocalizationWindow::of(object, spec.frames()),
                 spec,
                 source.pixel() * 0.001,
+                scene.dataset.pyramid().calibration(),
                 object.name().to_string(),
                 self.localization.layer(set),
             )
         };
-        let request = LocalizationImageRequest::new(window, spec, pixel, &name, selected, path)?;
+        let request =
+            LocalizationImageRequest::new(window, spec, pixel, calibration, &name, selected, path)?;
         self.message = None;
         self.tasks.superres = Some(Writer::start(
             "Rendering the super-resolution image".to_string(),

@@ -244,10 +244,35 @@ pub enum SettingsRequest {
     OpenRepository,
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct FrameTiming {
+    pub gpu: Option<GpuFrame>,
+    pub pump: f32,
+    pub ui: f32,
+    pub draw: f32,
+}
+
+impl FrameTiming {
+    pub fn cpu(&self) -> f32 {
+        self.pump + self.ui + self.draw
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct GpuFrame {
+    pub prepare: f32,
+    pub render: f32,
+    pub samples: u32,
+    pub converge: f32,
+    pub present: f32,
+    pub total: f32,
+}
+
 pub struct Settings {
     pub open: bool,
     pub tab: SettingsTab,
     pub autosave: bool,
+    pub profiling: bool,
     pub request: Option<SettingsRequest>,
 }
 
@@ -257,6 +282,7 @@ impl Default for Settings {
             open: false,
             tab: SettingsTab::default(),
             autosave: true,
+            profiling: false,
             request: None,
         }
     }
@@ -453,6 +479,7 @@ pub struct Workspace {
     pub(crate) prompt_last: Option<Prompt>,
     pub language: grana_i18n::Language,
     pub chrome: crate::chrome::ChromeView,
+    pub timing: Option<FrameTiming>,
     pub(crate) overlay: Overlay,
     pub(crate) drag: PlotDrag,
 }
@@ -506,6 +533,7 @@ impl Default for Workspace {
             prompt_last: None,
             language: grana_i18n::Language::English,
             chrome: crate::chrome::ChromeView::default(),
+            timing: None,
             overlay: Overlay::default(),
             drag: PlotDrag::default(),
         }
