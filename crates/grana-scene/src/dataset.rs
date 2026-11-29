@@ -1,5 +1,5 @@
 use glam::Vec3;
-use grana_volume::{Calibration, ChannelInfo, Extent, Pyramid, Spacing, VoxelFormat};
+use grana_volume::{Calibration, ChannelInfo, Extent, Pyramid, Space, Spacing, VoxelFormat};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Origin {
@@ -85,6 +85,10 @@ impl Dataset {
 
     pub fn spacing(&self) -> Spacing {
         self.pyramid.level(0).spacing()
+    }
+
+    pub fn space(&self) -> Space {
+        self.pyramid.calibration().space()
     }
 
     pub fn world_size(&self) -> Vec3 {

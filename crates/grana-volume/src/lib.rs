@@ -31,7 +31,7 @@ pub use brick::{
     BRICK_APRON, BRICK_SIDE, BrickCoord, BrickData, BrickGrid, BrickRequest, CELL_AXIS, CELL_COUNT,
     CELL_SIDE, CHANNEL_LIMIT, PADDED_SIDE, blank_brick, pad_brick,
 };
-pub use calibration::Calibration;
+pub use calibration::{Calibration, Space};
 pub use census::Census;
 pub use channel::{ChannelInfo, ChannelSet, ColorTable, name_of, tint_of};
 pub use clip::Clip;

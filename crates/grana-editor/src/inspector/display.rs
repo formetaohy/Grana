@@ -345,7 +345,11 @@ pub(super) fn display<'a>(
                 Some(grana_i18n::inspector::sigma(language)),
                 smooth.sigma(),
                 0.05..=8.0,
-                &format!("{:.2} µm", smooth.sigma()),
+                &format!(
+                    "{:.2} {}",
+                    smooth.sigma(),
+                    grana_measure::Unit::length(scene.space()).suffix()
+                ),
                 move |value| {
                     Message::Command(Command::SetSmoothChannel {
                         channel: index,
@@ -360,7 +364,11 @@ pub(super) fn display<'a>(
                     Some(grana_i18n::inspector::radius(language)),
                     background.radius(),
                     0.2..=40.0,
-                    &format!("{:.2} µm", background.radius()),
+                    &format!(
+                        "{:.2} {}",
+                        background.radius(),
+                        grana_measure::Unit::length(scene.space()).suffix()
+                    ),
                     move |value| {
                         Message::Command(Command::SetBackgroundChannel {
                             channel: index,

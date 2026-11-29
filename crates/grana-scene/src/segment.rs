@@ -1,4 +1,4 @@
-use crate::object::{ParamField, ParamScale};
+use crate::object::{ParamField, ParamScale, ParamUnit};
 
 const FOREGROUND_MINIMUM: f32 = 0.0;
 const FOREGROUND_MAXIMUM: f32 = 1.0;
@@ -15,21 +15,21 @@ const VOLUME_3D_DEFAULT: f32 = 0.01;
 pub const SEGMENT_FIELDS: [ParamField; 3] = [
     ParamField {
         label: "foreground",
-        suffix: "",
+        unit: ParamUnit::None,
         minimum: ParamScale::Absolute(FOREGROUND_MINIMUM),
         maximum: ParamScale::Absolute(FOREGROUND_MAXIMUM),
         logarithmic: false,
     },
     ParamField {
         label: "density",
-        suffix: "",
+        unit: ParamUnit::None,
         minimum: ParamScale::Absolute(DENSITY_MINIMUM),
         maximum: ParamScale::Absolute(DENSITY_MAXIMUM),
         logarithmic: false,
     },
     ParamField {
         label: "minimum volume",
-        suffix: " µm³",
+        unit: ParamUnit::Volume,
         minimum: ParamScale::Absolute(VOLUME_MINIMUM),
         maximum: ParamScale::Absolute(VOLUME_MAXIMUM),
         logarithmic: true,

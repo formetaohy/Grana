@@ -62,6 +62,7 @@ fn plot_page(
     let table = measure.table()?;
     let plot = measure.plot()?.clone();
     let columns = table.columns();
+    let unit = grana_measure::Unit::length(table.space()).suffix();
     let (title, y, x) = match &plot {
         Plot::Histogram(histogram) => (
             grana_i18n::measure::histogram_title(
@@ -104,13 +105,13 @@ fn plot_page(
         ),
         Plot::Ripley(_) => (
             grana_i18n::measure::ripley_title(language).to_string(),
-            grana_i18n::measure::y_ripley(language).to_string(),
-            grana_i18n::measure::x_radius(language).to_string(),
+            grana_i18n::measure::y_ripley(language, unit),
+            grana_i18n::measure::x_radius(language, unit),
         ),
         Plot::NearestNeighbour(_) => (
             grana_i18n::measure::nearest_title(language).to_string(),
             grana_i18n::measure::y_nearest(language).to_string(),
-            grana_i18n::measure::x_radius(language).to_string(),
+            grana_i18n::measure::x_radius(language, unit),
         ),
         Plot::Enrichment(_) => (
             grana_i18n::measure::enrichment_title(language).to_string(),
@@ -244,6 +245,8 @@ fn caption(plot: &Plot, table: &Table, language: Language, target: Option<&str>)
         }
         Plot::Ripley(ripley) => crate::plot::ripley_caption(language, ripley, target),
         Plot::NearestNeighbour(nearest) => crate::plot::nearest_caption(language, nearest, target),
-        Plot::Enrichment(enrichment) => crate::plot::enrichment_caption(language, enrichment),
+        Plot::Enrichment(enrichment) => {
+            crate::plot::enrichment_caption(language, enrichment, table.space())
+        }
     }
 }

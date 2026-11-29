@@ -3748,6 +3748,7 @@ name = "grana-measure"
 version = "0.2.3"
 dependencies = [
  "grana-object",
+ "grana-volume",
  "serde",
 ]
 

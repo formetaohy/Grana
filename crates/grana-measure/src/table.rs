@@ -19,6 +19,7 @@ use crate::metric::{Measurement, TrackMeasurement};
 use crate::relation::{RelationField, RelationRow};
 use crate::sample::Sample;
 use crate::spatial;
+use grana_volume::Space;
 
 pub fn neighbour_key() -> String {
     length_key("nearest_distance")
@@ -380,6 +381,7 @@ enum ObjectCell {
 impl ObjectCell {
     fn column(
         &self,
+        space: Space,
         channels: &[String],
         keys: &[String],
         relations: &[RelationRow<'_>],
@@ -390,14 +392,18 @@ impl ObjectCell {
             Self::Time => Column::new("time", "time_s", Unit::Second, 3),
             Self::Object => Column::new("object", "object", Unit::Count, 0),
             Self::Track => Column::new("track", "track", Unit::Count, 0),
-            Self::Measure(measurement) => measurement.column(channels, keys),
+            Self::Measure(measurement) => measurement.column(channels, keys).with_unit(space),
             Self::Relation { index, field } => {
                 let row = relations[*index];
-                field.column(row.key(), row.target(), row.shift())
+                field
+                    .column(row.key(), row.target(), row.shift())
+                    .with_unit(space)
             }
             Self::Child { index, field } => {
                 let child = &children[*index];
-                child.fields()[*field].column(child.key(), child.name(), channels, keys)
+                child.fields()[*field]
+                    .column(child.key(), child.name(), channels, keys)
+                    .with_unit(space)
             }
         }
     }
@@ -573,6 +579,7 @@ pub struct Table {
     tracks: Option<Arc<TrackSet>>,
     frame_interval: f32,
     channels: usize,
+    space: Space,
     lookup: Lookup,
     molecules: Option<Arc<Vec<Molecule>>>,
     store: RwLock<Store>,
@@ -588,6 +595,7 @@ struct Draft {
     sources: Vec<Option<usize>>,
     molecules: Option<Arc<Vec<Molecule>>>,
     basis: Option<Arc<Table>>,
+    space: Space,
 }
 
 impl Draft {
@@ -607,6 +615,7 @@ impl Draft {
             sources,
             molecules,
             basis,
+            space,
         } = self;
         assert_eq!(
             plan.len(),
@@ -641,6 +650,7 @@ impl Draft {
             tracks,
             frame_interval,
             channels,
+            space,
             lookup,
             molecules,
             store: RwLock::new(store),
@@ -665,34 +675,55 @@ impl Table {
             frame_interval.is_finite() && frame_interval > 0.0,
             "the frame interval is a positive duration"
         );
+        let space = source.space();
         match group {
             Group::Object => {
-                let mut table = object_table(Arc::clone(&source), tracks, frame_interval)?;
+                let mut table = object_table(Arc::clone(&source), tracks, frame_interval, space)?;
                 table.attach_neighbours();
                 Some(table)
             }
             Group::Track => {
                 let basis = match basis {
                     Some(basis) => basis,
-                    None => object_basis(Arc::clone(&source), tracks.clone(), frame_interval)?,
+                    None => {
+                        object_basis(Arc::clone(&source), tracks.clone(), frame_interval, space)?
+                    }
                 };
-                let mut table = track_table(Arc::clone(&source), tracks, frame_interval, aggregate);
+                let mut table = track_table(
+                    Arc::clone(&source),
+                    tracks,
+                    frame_interval,
+                    aggregate,
+                    space,
+                );
                 table.attach(basis);
                 Some(table)
             }
             Group::Timepoint => {
                 let basis = match basis {
                     Some(basis) => basis,
-                    None => object_basis(Arc::clone(&source), tracks.clone(), frame_interval)?,
+                    None => {
+                        object_basis(Arc::clone(&source), tracks.clone(), frame_interval, space)?
+                    }
                 };
-                let mut table =
-                    timepoint_table(Arc::clone(&source), tracks, frame_interval, aggregate)?;
+                let mut table = timepoint_table(
+                    Arc::clone(&source),
+                    tracks,
+                    frame_interval,
+                    aggregate,
+                    space,
+                )?;
                 table.attach(basis);
                 Some(table)
             }
             Group::Molecule => {
-                let mut table =
-                    molecule_table(Arc::clone(&source), tracks, frame_interval, aggregate)?;
+                let mut table = molecule_table(
+                    Arc::clone(&source),
+                    tracks,
+                    frame_interval,
+                    aggregate,
+                    space,
+                )?;
                 table.attach_neighbours();
                 Some(table)
             }
@@ -738,8 +769,9 @@ impl Table {
         ) else {
             return;
         };
-        let column =
-            Column::new(NEIGHBOUR_LABEL, neighbour_key(), Unit::Micrometer, 3).possibly_absent();
+        let column = Column::new(NEIGHBOUR_LABEL, neighbour_key(), Unit::Micrometer, 3)
+            .possibly_absent()
+            .with_unit(self.space);
         self.append(column, Plan::Neighbour { x, y, z }, None);
     }
 
@@ -1462,6 +1494,10 @@ impl Table {
         self.identity
     }
 
+    pub fn space(&self) -> Space {
+        self.space
+    }
+
     pub fn rows(&self) -> usize {
         self.observations.len()
     }
@@ -1838,6 +1874,7 @@ fn object_table(
     source: Arc<dyn FrameSource>,
     tracks: Option<Arc<TrackSet>>,
     frame_interval: f32,
+    space: Space,
 ) -> Option<Table> {
     let channels = source.channels();
     let keys = channel_keys(channels);
@@ -1868,7 +1905,7 @@ fn object_table(
     }
     let columns = cells
         .iter()
-        .map(|cell| cell.column(channels, &keys, &relations, &children))
+        .map(|cell| cell.column(space, channels, &keys, &relations, &children))
         .collect::<Vec<_>>();
     let channel_count = channels.len();
     let mut observations = Vec::new();
@@ -1903,6 +1940,7 @@ fn object_table(
             sources,
             molecules: None,
             basis: None,
+            space,
         }
         .sealed(source, tracks, frame_interval),
     )
@@ -1912,8 +1950,9 @@ fn object_basis(
     source: Arc<dyn FrameSource>,
     tracks: Option<Arc<TrackSet>>,
     frame_interval: f32,
+    space: Space,
 ) -> Option<Arc<Table>> {
-    let mut table = object_table(source, tracks, frame_interval)?;
+    let mut table = object_table(source, tracks, frame_interval, space)?;
     table.attach_neighbours();
     Some(Arc::new(table))
 }
@@ -1923,6 +1962,7 @@ fn track_table(
     tracks: Option<Arc<TrackSet>>,
     frame_interval: f32,
     aggregate: Aggregate,
+    space: Space,
 ) -> Table {
     let channels = source.channels();
     let keys = channel_keys(channels);
@@ -1931,18 +1971,16 @@ fn track_table(
     let fields = aggregated_relations(&relations);
     let mut columns = TrackMeasurement::ALL
         .iter()
-        .map(|field| field.column())
+        .map(|field| field.column().with_unit(space))
         .collect::<Vec<_>>();
-    columns.extend(
-        measurements
-            .iter()
-            .map(|measurement| measurement.aggregate_column(channels, &keys, aggregate)),
-    );
-    columns.extend(
-        fields
-            .iter()
-            .map(|(index, field)| aggregate_relation_column(relations[*index], *field, aggregate)),
-    );
+    columns.extend(measurements.iter().map(|measurement| {
+        measurement
+            .aggregate_column(channels, &keys, aggregate)
+            .with_unit(space)
+    }));
+    columns.extend(fields.iter().map(|(index, field)| {
+        aggregate_relation_column(relations[*index], *field, aggregate, space)
+    }));
     let mut plan = TrackMeasurement::ALL
         .iter()
         .map(|field| Plan::TrackIdentity(*field))
@@ -1973,6 +2011,7 @@ fn track_table(
         sources,
         molecules: None,
         basis: None,
+        space,
     }
     .sealed(source, tracks, frame_interval)
 }
@@ -1982,6 +2021,7 @@ fn timepoint_table(
     tracks: Option<Arc<TrackSet>>,
     frame_interval: f32,
     aggregate: Aggregate,
+    space: Space,
 ) -> Option<Table> {
     let channels = source.channels();
     let keys = channel_keys(channels);
@@ -1992,16 +2032,14 @@ fn timepoint_table(
         .iter()
         .map(|field| field.column())
         .collect::<Vec<_>>();
-    columns.extend(
-        measurements
-            .iter()
-            .map(|measurement| measurement.aggregate_column(channels, &keys, aggregate)),
-    );
-    columns.extend(
-        fields
-            .iter()
-            .map(|(index, field)| aggregate_relation_column(relations[*index], *field, aggregate)),
-    );
+    columns.extend(measurements.iter().map(|measurement| {
+        measurement
+            .aggregate_column(channels, &keys, aggregate)
+            .with_unit(space)
+    }));
+    columns.extend(fields.iter().map(|(index, field)| {
+        aggregate_relation_column(relations[*index], *field, aggregate, space)
+    }));
     let mut plan = TimeField::ALL
         .iter()
         .map(|field| Plan::TimeField(*field))
@@ -2034,6 +2072,7 @@ fn timepoint_table(
             sources,
             molecules: None,
             basis: None,
+            space,
         }
         .sealed(source, tracks, frame_interval),
     )
@@ -2044,6 +2083,7 @@ fn molecule_table(
     tracks: Option<Arc<TrackSet>>,
     frame_interval: f32,
     aggregate: Aggregate,
+    space: Space,
 ) -> Option<Table> {
     assert!(
         source.kind() == Kind::Spots,
@@ -2058,18 +2098,16 @@ fn molecule_table(
         .iter()
         .map(|field| field.column())
         .collect::<Vec<_>>();
-    columns.extend((0..3).map(position_column));
-    columns.extend((0..3).map(spread_column));
-    columns.extend(
-        measurements
-            .iter()
-            .map(|measurement| measurement.aggregate_column(channels, &keys, aggregate)),
-    );
-    columns.extend(
-        fields
-            .iter()
-            .map(|(index, field)| aggregate_relation_column(relations[*index], *field, aggregate)),
-    );
+    columns.extend((0..3).map(|axis| position_column(axis).with_unit(space)));
+    columns.extend((0..3).map(|axis| spread_column(axis).with_unit(space)));
+    columns.extend(measurements.iter().map(|measurement| {
+        measurement
+            .aggregate_column(channels, &keys, aggregate)
+            .with_unit(space)
+    }));
+    columns.extend(fields.iter().map(|(index, field)| {
+        aggregate_relation_column(relations[*index], *field, aggregate, space)
+    }));
     let mut molecules = Vec::<Molecule>::new();
     let mut index = HashMap::<u32, usize>::new();
     source.visit_all(&mut |frame: Frame<'_>| {
@@ -2121,6 +2159,7 @@ fn molecule_table(
             sources,
             molecules: Some(Arc::new(molecules)),
             basis: None,
+            space,
         }
         .sealed(source, tracks, frame_interval),
     )
@@ -2163,12 +2202,13 @@ fn aggregate_relation_column(
     row: RelationRow<'_>,
     field: RelationField,
     aggregate: Aggregate,
+    space: Space,
 ) -> Column {
     let base = field.column(row.key(), row.target(), row.shift());
     Column::new(
         base.label().to_string(),
         format!("{}_{}", base.key(), aggregate.key()),
-        base.unit(),
+        base.unit().in_space(space),
         base.decimals(),
     )
 }

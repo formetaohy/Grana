@@ -81,7 +81,11 @@ pub(super) fn clip<'a>(
     let language = ctx.language();
     let current = state.scene.clip;
     let status = if current.enabled() {
-        format!("{:+.1} µm", current.offset())
+        format!(
+            "{:+.1} {}",
+            current.offset(),
+            grana_measure::Unit::length(state.scene.space()).suffix()
+        )
     } else {
         grana_i18n::inspector::inactive(language).to_string()
     };
@@ -141,7 +145,10 @@ pub(super) fn clip<'a>(
             .named("clip.elevation")
             .on_slide(move |value| apply(azimuth, value, offset, true)),
         );
-        let offset_text = format!("{offset:.2} µm");
+        let offset_text = format!(
+            "{offset:.2} {}",
+            grana_measure::Unit::length(state.scene.space()).suffix()
+        );
         children.push(
             grana_ui::widget::slider_readout(
                 &theme,

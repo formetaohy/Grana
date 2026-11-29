@@ -127,7 +127,10 @@ fn camera<'a>(
             let aperture = camera.aperture();
             let limit = (0.08 * world.length()).max(1.0e-3);
             let readout = if aperture > 0.0 {
-                format!("{aperture:.2} µm")
+                format!(
+                    "{aperture:.2} {}",
+                    grana_measure::Unit::length(state.scene.space()).suffix()
+                )
             } else {
                 grana_i18n::inspector::aperture_off(language).to_string()
             };
@@ -143,7 +146,10 @@ fn camera<'a>(
             let focus = camera.focus();
             let span = camera.distance();
             let range = (0.1 * span)..=(6.0 * span);
-            let readout = format!("{focus:.2} µm");
+            let readout = format!(
+                "{focus:.2} {}",
+                grana_measure::Unit::length(state.scene.space()).suffix()
+            );
             children.push(view::slider_event(
                 ctx,
                 "camera.focus",

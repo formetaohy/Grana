@@ -6,6 +6,7 @@ use grana_measure::{
     ObjectColoc, Objects, RelationRow, Table, channel_keys,
 };
 use grana_object::{RelationFrame, TrackSet};
+use grana_volume::Space;
 
 use crate::object::{ObjectFrame, ObjectKind};
 use crate::object_set::ObjectSetId;
@@ -71,6 +72,7 @@ struct ChildSource {
 struct TableSource {
     kind: Kind,
     channels: Vec<String>,
+    space: Space,
     relations: Vec<RelationSource>,
     children: Vec<ChildSource>,
     objects: ObjectSource,
@@ -87,6 +89,10 @@ impl FrameSource for TableSource {
 
     fn channels(&self) -> &[String] {
         &self.channels
+    }
+
+    fn space(&self) -> Space {
+        self.space
     }
 
     fn relations(&self) -> Vec<RelationRow<'_>> {
@@ -221,6 +227,7 @@ impl TableRequest {
             source: TableSource {
                 kind: kind_of(set.kind()),
                 channels,
+                space: scene.space(),
                 relations,
                 children,
                 objects: set.plain_source(),

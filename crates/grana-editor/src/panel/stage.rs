@@ -160,7 +160,11 @@ fn mask_bar<'a>(
             Some(grana_i18n::annotation::radius(language)),
             brush.radius,
             0.1..=20.0,
-            &format!("{:.2} µm", brush.radius),
+            &grana_figure::value(
+                brush.radius,
+                grana_measure::Unit::length(state.scene.space()),
+                2,
+            ),
             Message::SetMaskRadius,
         ));
     }
@@ -644,6 +648,7 @@ fn viewport<'a>(
         labels,
         annotations,
         pending: state.workspace.annotation_pending,
+        space: state.scene.space(),
     }
 }
 

@@ -889,6 +889,8 @@ fn summary<'a>(
     id: ObjectSetId,
 ) -> Element<'a, Message> {
     let language = ctx.language();
+    let length = grana_measure::Unit::length(state.scene.space()).suffix();
+    let speed = grana_measure::Unit::speed(state.scene.space()).suffix();
     let Some(selected) = selected else {
         let title = view::card_title(
             ctx,
@@ -1029,19 +1031,19 @@ fn summary<'a>(
         view::labelled(
             ctx,
             grana_i18n::track::length(language),
-            &format!("{:.2} µm", statistics.length()),
+            &format!("{:.2} {length}", statistics.length()),
         ),
         view::labelled(
             ctx,
             grana_i18n::track::displacement(language),
-            &format!("{:.2} µm", statistics.displacement()),
+            &format!("{:.2} {length}", statistics.displacement()),
         ),
         view::labelled(
             ctx,
             grana_i18n::track::speed(language),
             &statistics
                 .speed()
-                .map_or_else(|| "—".to_string(), |speed| format!("{speed:.3} µm/s")),
+                .map_or_else(|| "—".to_string(), |value| format!("{value:.3} {speed}")),
         ),
         view::labelled(
             ctx,
@@ -1092,6 +1094,7 @@ fn parameter_rows<'a>(
     };
     let params = style.params();
     let language = ctx.language();
+    let length = grana_measure::Unit::length(state.scene.space()).suffix();
     let voxel = state.scene.dataset.voxel_size().min_element();
     let world = state.scene.dataset.world_size().max_element();
     let visible = style.visible();
@@ -1115,7 +1118,7 @@ fn parameter_rows<'a>(
             Some(grana_i18n::track::max_step(language)),
             step,
             (voxel..=step_max, true),
-            &format!("{step:.3} µm"),
+            &format!("{step:.3} {length}"),
             move |value| Command::SetTrackParams {
                 set: id,
                 params: params.with_max_step(value),
@@ -1152,7 +1155,7 @@ fn parameter_rows<'a>(
             Some(grana_i18n::track::division_range(language)),
             clamped,
             (minimum..=maximum, false),
-            &format!("{clamped:.2} µm"),
+            &format!("{clamped:.2} {length}"),
             move |value| Command::SetTrackParams {
                 set: id,
                 params: params.with_events(params.events().with_division_range(value.max(minimum))),
@@ -1179,7 +1182,7 @@ fn parameter_rows<'a>(
             Some(grana_i18n::track::merge_range(language)),
             merge_range,
             (merge_min..=merge_max, false),
-            &format!("{merge_range:.2} µm"),
+            &format!("{merge_range:.2} {length}"),
             move |value| Command::SetTrackParams {
                 set: id,
                 params: params.with_events(params.events().with_merge_range(value)),
@@ -1215,7 +1218,7 @@ fn parameter_rows<'a>(
         Some(grana_i18n::track::tube_width(language)),
         thickness,
         (min_thickness..=max_thickness, true),
-        &format!("{thickness:.3} µm"),
+        &format!("{thickness:.3} {length}"),
         move |value| Command::SetTrackThickness {
             set: id,
             thickness: value,

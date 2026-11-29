@@ -185,6 +185,9 @@ pub(super) fn measure<'a>(
         .map_or(0, |object| object.channel());
     let language = ctx.language();
     let property = |english: &str| grana_i18n::object::property(language, english);
+    let length = grana_measure::Unit::length(state.scene.space()).suffix();
+    let area = grana_measure::Unit::area(state.scene.space()).suffix();
+    let volume = grana_measure::Unit::volume(state.scene.space()).suffix();
     let mut children = vec![view::section_header(
         ctx,
         grana_i18n::object::selected_object(language),
@@ -201,11 +204,14 @@ pub(super) fn measure<'a>(
                 (property("Object"), format!("#{}", object_id.raw())),
                 (
                     property("Position"),
-                    format!("{:.2}, {:.2}, {:.2} µm", centre[0], centre[1], centre[2]),
+                    format!(
+                        "{:.2}, {:.2}, {:.2} {length}",
+                        centre[0], centre[1], centre[2]
+                    ),
                 ),
                 (
                     property("Diameter"),
-                    format!("{:.3} µm", spot.equivalent_radius() * 2.0),
+                    format!("{:.3} {length}", spot.equivalent_radius() * 2.0),
                 ),
                 (property("Contrast"), format!("{:.3}", spot.quality())),
                 (property("Intensity"), intensity_text(intensity)),
@@ -220,19 +226,22 @@ pub(super) fn measure<'a>(
             let size = object.bounds().size();
             let (diameter, hull, axes) = match object.shape() {
                 Some(shape) => (
-                    format!("{:.3} µm", shape.diameter()),
-                    format!("{:.2} µm³", shape.hull_volume()),
+                    format!("{:.3} {length}", shape.diameter()),
+                    format!("{:.2} {volume}", shape.hull_volume()),
                     {
                         let axes = shape.axes();
-                        format!("{:.2} × {:.2} × {:.2} µm", axes[0], axes[1], axes[2])
+                        format!("{:.2} × {:.2} × {:.2} {length}", axes[0], axes[1], axes[2])
                     },
                 ),
                 None => ("—".to_string(), "—".to_string(), "—".to_string()),
             };
             vec![
                 (property("Object"), format!("#{}", object_id.raw())),
-                (property("Volume"), format!("{:.2} µm³", object.volume())),
-                (property("Area"), format!("{:.2} µm²", object.area())),
+                (
+                    property("Volume"),
+                    format!("{:.2} {volume}", object.volume()),
+                ),
+                (property("Area"), format!("{:.2} {area}", object.area())),
                 (
                     property("Sphericity"),
                     format!("{:.3}", object.sphericity()),
@@ -243,13 +252,13 @@ pub(super) fn measure<'a>(
                 (
                     property("Centroid"),
                     format!(
-                        "{:.2}, {:.2}, {:.2} µm",
+                        "{:.2}, {:.2}, {:.2} {length}",
                         centroid[0], centroid[1], centroid[2]
                     ),
                 ),
                 (
                     property("Extent"),
-                    format!("{:.2} × {:.2} × {:.2} µm", size[0], size[1], size[2]),
+                    format!("{:.2} × {:.2} × {:.2} {length}", size[0], size[1], size[2]),
                 ),
                 (property("Voxels"), object.voxel_count().to_string()),
                 (property("Intensity"), intensity_text(intensity)),
@@ -263,30 +272,30 @@ pub(super) fn measure<'a>(
             let size = body.bounds().size();
             let (diameter, hull, axes) = match body.shape() {
                 Some(shape) => (
-                    format!("{:.3} µm", shape.diameter()),
-                    format!("{:.2} µm³", shape.hull_volume()),
+                    format!("{:.3} {length}", shape.diameter()),
+                    format!("{:.2} {volume}", shape.hull_volume()),
                     {
                         let axes = shape.axes();
-                        format!("{:.2} × {:.2} × {:.2} µm", axes[0], axes[1], axes[2])
+                        format!("{:.2} × {:.2} × {:.2} {length}", axes[0], axes[1], axes[2])
                     },
                 ),
                 None => ("—".to_string(), "—".to_string(), "—".to_string()),
             };
             vec![
                 (property("Object"), format!("#{}", object_id.raw())),
-                (property("Volume"), format!("{:.2} µm³", body.volume())),
-                (property("Area"), format!("{:.2} µm²", body.area())),
+                (property("Volume"), format!("{:.2} {volume}", body.volume())),
+                (property("Area"), format!("{:.2} {area}", body.area())),
                 (property("Sphericity"), format!("{:.3}", body.sphericity())),
                 (property("Max diameter"), diameter),
                 (property("Hull volume"), hull),
                 (property("Ellipsoid axes"), axes),
                 (
                     property("Nucleus volume"),
-                    format!("{:.2} µm³", nucleus.volume()),
+                    format!("{:.2} {volume}", nucleus.volume()),
                 ),
                 (
                     property("Nucleus area"),
-                    format!("{:.2} µm²", nucleus.area()),
+                    format!("{:.2} {area}", nucleus.area()),
                 ),
                 (
                     property("Nucleus sphericity"),
@@ -294,7 +303,10 @@ pub(super) fn measure<'a>(
                 ),
                 (
                     property("Cytoplasm volume"),
-                    format!("{:.2} µm³", (body.volume() - nucleus.volume()).max(0.0)),
+                    format!(
+                        "{:.2} {volume}",
+                        (body.volume() - nucleus.volume()).max(0.0)
+                    ),
                 ),
                 (
                     property("Nuclear ratio"),
@@ -303,13 +315,13 @@ pub(super) fn measure<'a>(
                 (
                     property("Centroid"),
                     format!(
-                        "{:.2}, {:.2}, {:.2} µm",
+                        "{:.2}, {:.2}, {:.2} {length}",
                         centroid[0], centroid[1], centroid[2]
                     ),
                 ),
                 (
                     property("Extent"),
-                    format!("{:.2} × {:.2} × {:.2} µm", size[0], size[1], size[2]),
+                    format!("{:.2} × {:.2} × {:.2} {length}", size[0], size[1], size[2]),
                 ),
                 (property("Voxels"), body.voxel_count().to_string()),
                 (property("Intensity"), intensity_text(intensity)),
@@ -324,9 +336,18 @@ pub(super) fn measure<'a>(
             let size = object.bounds().size();
             vec![
                 (property("Object"), format!("#{}", object_id.raw())),
-                (property("Length"), format!("{:.2} µm", object.length())),
-                (property("Diameter"), format!("{:.2} µm", object.diameter())),
-                (property("Volume"), format!("{:.2} µm³", object.volume())),
+                (
+                    property("Length"),
+                    format!("{:.2} {length}", object.length()),
+                ),
+                (
+                    property("Diameter"),
+                    format!("{:.2} {length}", object.diameter()),
+                ),
+                (
+                    property("Volume"),
+                    format!("{:.2} {volume}", object.volume()),
+                ),
                 (property("Branches"), object.branches().to_string()),
                 (property("Terminals"), object.terminals().to_string()),
                 (property("Junctions"), object.junctions().to_string()),
@@ -334,13 +355,13 @@ pub(super) fn measure<'a>(
                 (
                     property("Centroid"),
                     format!(
-                        "{:.2}, {:.2}, {:.2} µm",
+                        "{:.2}, {:.2}, {:.2} {length}",
                         centroid[0], centroid[1], centroid[2]
                     ),
                 ),
                 (
                     property("Extent"),
-                    format!("{:.2} × {:.2} × {:.2} µm", size[0], size[1], size[2]),
+                    format!("{:.2} × {:.2} × {:.2} {length}", size[0], size[1], size[2]),
                 ),
                 (property("Intensity"), intensity_text(intensity)),
             ]

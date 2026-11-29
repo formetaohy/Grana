@@ -118,11 +118,11 @@ messages! {
     offset_axis(axis: &str) => "Offset {axis}" / "偏移 {axis}";
     aligning_progress(done: usize, total: usize) => "{done}/{total} frames" / "{done}/{total} 帧";
     drift_frames(frames: u32) => "{frames} frames" / "{frames} 帧";
-    drift_summary(frames: u32, maximum: f32) => "{frames}f · max {maximum:.2} µm" / "{frames} 帧 · 最大 {maximum:.2} µm";
-    drift_deformation(maximum: f32) => "Deformation ≤ {maximum:.2} µm" / "形变 ≤ {maximum:.2} µm";
+    drift_summary(frames: u32, maximum: f32, unit: &str) => "{frames}f · max {maximum:.2} {unit}" / "{frames} 帧 · 最大 {maximum:.2} {unit}";
+    drift_deformation(maximum: f32, unit: &str) => "Deformation ≤ {maximum:.2} {unit}" / "形变 ≤ {maximum:.2} {unit}";
     registering_channels(done: usize, total: usize) => "{done}/{total}" / "{done}/{total}";
-    registration_summary(channels: usize, maximum: f32) => "{channels}C · max {maximum:.2} µm" / "{channels} 通道 · 最大 {maximum:.2} µm";
-    registration_deformation(maximum: f32) => "Deformation ≤ {maximum:.2} µm" / "形变 ≤ {maximum:.2} µm";
+    registration_summary(channels: usize, maximum: f32, unit: &str) => "{channels}C · max {maximum:.2} {unit}" / "{channels} 通道 · 最大 {maximum:.2} {unit}";
+    registration_deformation(maximum: f32, unit: &str) => "Deformation ≤ {maximum:.2} {unit}" / "形变 ≤ {maximum:.2} {unit}";
     frame_number(frame: u32) => "Frame {frame}" / "第 {frame} 帧";
     auto_range(minimum: &str, maximum: &str) => "{minimum} – {maximum}" / "{minimum} – {maximum}";
 }

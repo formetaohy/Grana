@@ -442,6 +442,14 @@ impl MeshPasses {
                 active_bytes += bytes;
                 active_geometries.insert(geometry_key);
                 accepted.push(layer);
+            } else {
+                grana_log::warn!(
+                    target: "grana::render",
+                    bytes,
+                    budget = self.budget,
+                    active_bytes,
+                    "a mesh layer does not fit the surface budget and is not drawn"
+                );
             }
         }
         for layer in accepted {

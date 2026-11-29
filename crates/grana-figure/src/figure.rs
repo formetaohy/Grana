@@ -1,11 +1,13 @@
 use glam::Vec2;
 use grana_ui::{Instance, Mark, Rect, Ui};
+use grana_volume::Space;
 
 use crate::annotation::{self, Placed as PlacedAnnotation};
 use crate::labels::{self, Placed as PlacedLabel};
 use crate::overlay::{self, Caption, Legend, Placed};
 
 pub struct Contents<'a> {
+    pub space: Space,
     pub legends: &'a [Legend],
     pub caption: Option<&'a Caption>,
     pub labels: &'a [PlacedLabel],
@@ -33,6 +35,7 @@ pub fn instances<A: Clone>(
             painter,
             rect,
             world_per_point,
+            contents.space,
             contents.legends,
             placed.as_ref(),
             backdrop,
@@ -63,6 +66,7 @@ pub fn marks<A: Clone>(
             painter,
             rect,
             world_per_point,
+            contents.space,
             contents.legends,
             placed.as_ref(),
             backdrop,

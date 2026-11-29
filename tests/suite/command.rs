@@ -159,7 +159,14 @@ fn keeps_previous_results_when_a_batch_rerun_fails() {
         .as_array()
         .expect("the run record lists its datasets");
     assert!(!rows.is_empty(), "the run record names the datasets");
-    for field in ["content", "bytes", "modified", "protocol"] {
+    for field in [
+        "content",
+        "bytes",
+        "modified",
+        "protocol",
+        "voxel",
+        "calibration",
+    ] {
         assert!(
             rows.iter().all(|dataset| dataset.get(field).is_some()),
             "the run record keeps the input evidence {field}"

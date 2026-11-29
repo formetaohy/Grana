@@ -2,6 +2,7 @@ use glam::{Mat4, Vec2, Vec3};
 use grana_measure::Unit;
 use grana_scene::Scene;
 use grana_ui::{Border, Color, Corners, Fill, Painter, Rect, TextStyle, TypeStyle};
+use grana_volume::Space;
 
 const POINT_RADIUS: f32 = 3.2;
 const PICK_RADIUS: f32 = 10.0;
@@ -37,6 +38,7 @@ pub struct Placed {
 
 pub fn collect(scene: &Scene, time: u32) -> Vec<Item> {
     let selected = scene.annotations.selected();
+    let space = scene.space();
     scene
         .annotations
         .iter()
@@ -48,16 +50,16 @@ pub fn collect(scene: &Scene, time: u32) -> Vec<Item> {
                 index,
                 anchor: kind.anchor(),
                 end: kind.end(),
-                text: label(annotation.name(), kind.length()),
+                text: label(annotation.name(), kind.length(), space),
                 selected: selected == Some(index),
             }
         })
         .collect()
 }
 
-fn label(name: &str, length: Option<f32>) -> String {
+fn label(name: &str, length: Option<f32>, space: Space) -> String {
     match length {
-        Some(length) => format!("{name} · {}", crate::value(length, Unit::Micrometer, 2)),
+        Some(length) => format!("{name} · {}", crate::value(length, Unit::length(space), 2)),
         None => name.to_string(),
     }
 }

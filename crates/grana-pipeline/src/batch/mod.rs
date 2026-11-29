@@ -39,6 +39,8 @@ pub(super) struct Row {
     pub(super) objects: usize,
     pub(super) detail: String,
     pub(super) quality: Vec<Quality>,
+    pub(super) voxel: Option<[f32; 3]>,
+    pub(super) calibration: Option<String>,
 }
 
 const RESULT: &str = "result.toml";
@@ -367,6 +369,8 @@ fn execute(plan: Plan, events: Sender<Event>, cancel: Cancel, gate: Arc<Gate>) {
                                 objects: 0,
                                 detail: detail.clone(),
                                 quality: Vec::new(),
+                                voxel: None,
+                                calibration: None,
                             },
                         );
                         let _ = events.send(Event::Failed(detail));
@@ -384,6 +388,8 @@ fn execute(plan: Plan, events: Sender<Event>, cancel: Cancel, gate: Arc<Gate>) {
                     objects: 0,
                     detail: "the run was cancelled".to_string(),
                     quality: Vec::new(),
+                    voxel: None,
+                    calibration: None,
                 });
             }
         }
@@ -434,9 +440,30 @@ fn execute(plan: Plan, events: Sender<Event>, cancel: Cancel, gate: Arc<Gate>) {
             "failed to write the batch quality report: {error}"
         )));
     }
-    let (report, csv) = grana_report::comparison(rows.iter().flatten().flat_map(|row| {
-        let settled = row.status == "ok" || row.status == "resumed";
-        row.quality.iter().filter(move |_| settled)
+    let settled = |row: &&Option<Row>| {
+        row.as_ref().is_some_and(|row| {
+            (row.status == "ok" || row.status == "resumed") && !row.quality.is_empty()
+        })
+    };
+    let compared = rows.iter().filter(settled).collect::<Vec<_>>();
+    let pooled = compared.iter().flat_map(|row| {
+        row.as_ref()
+            .map_or(&[][..], |row| row.quality.as_slice())
+            .iter()
+    });
+    match grana_report::units_agree(pooled) {
+        Ok(()) => {}
+        Err((first, second, unit)) => {
+            let _ = events.send(Event::Failed(format!(
+                "the comparison pools {first} and {second} in {unit:?}, two datasets that report different units; analyse them apart or calibrate both"
+            )));
+            return;
+        }
+    }
+    let (report, csv) = grana_report::comparison(compared.into_iter().flat_map(|row| {
+        row.as_ref()
+            .map_or(&[][..], |row| row.quality.as_slice())
+            .iter()
     }));
     if let Err(error) = grana_file::write(&plan.output.join("comparison.csv"), csv.as_bytes()) {
         let _ = events.send(Event::Failed(format!(
@@ -609,6 +636,8 @@ fn work(plan: &Plan, task: &Task<'_>, rows: &Mutex<Vec<Option<Row>>>) {
                 objects: record.objects,
                 detail,
                 quality: record.quality,
+                voxel: Some(record.voxel),
+                calibration: Some(record.calibration),
             },
         );
         return;
@@ -636,6 +665,10 @@ fn work(plan: &Plan, task: &Task<'_>, rows: &Mutex<Vec<Option<Row>>>) {
                     objects: report.objects,
                     detail,
                     quality: report.quality,
+                    voxel: Some(report.voxel),
+                    calibration: Some(
+                        grana_archive::calibration_name(report.calibration).to_string(),
+                    ),
                 },
             );
         }
@@ -649,6 +682,8 @@ fn work(plan: &Plan, task: &Task<'_>, rows: &Mutex<Vec<Option<Row>>>) {
                         objects: 0,
                         detail: "the run was cancelled".to_string(),
                         quality: Vec::new(),
+                        voxel: None,
+                        calibration: None,
                     },
                 );
                 return;
@@ -667,6 +702,8 @@ fn work(plan: &Plan, task: &Task<'_>, rows: &Mutex<Vec<Option<Row>>>) {
                     objects: 0,
                     detail,
                     quality: Vec::new(),
+                    voxel: None,
+                    calibration: None,
                 },
             );
         }

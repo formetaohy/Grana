@@ -121,6 +121,12 @@ impl Plan {
             }
             Allocation::Export { slots, ceiling } => {
                 let record_limit = brick_count(pyramid) + 1;
+                let least = dataset(
+                    pyramid,
+                    Slots::covering(MINIMUM_SLOTS as usize, max_dimension)?,
+                    record_limit,
+                );
+                let surface = (ceiling / SURFACE_SHARE).min(ceiling.saturating_sub(least.total()));
                 let mut slots = slots
                     .max(MINIMUM_SLOTS as usize)
                     .min(Slots::limit(max_dimension).pow(3))
@@ -128,8 +134,6 @@ impl Plan {
                 loop {
                     let grid = Slots::covering(slots, max_dimension)?;
                     let charges = dataset(pyramid, grid, record_limit);
-                    let surface = (charges.of(Charge::Atlas) + charges.of(Charge::Records))
-                        / (SURFACE_SHARE - 1);
                     let total = charges.total() + surface;
                     if total <= ceiling {
                         return Ok(Self::assemble(

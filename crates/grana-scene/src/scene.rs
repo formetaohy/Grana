@@ -34,7 +34,7 @@ use grana_object::{
 };
 use grana_optics::Psf;
 use grana_volume::{
-    CHANNEL_LIMIT, Calibration, ChannelInfo, ChannelSet, Clip, Intensity, Region, Spacing,
+    CHANNEL_LIMIT, Calibration, ChannelInfo, ChannelSet, Clip, Intensity, Region, Space, Spacing,
 };
 
 pub type MaskExtent = ([f32; 3], [f32; 3]);
@@ -605,6 +605,10 @@ impl Scene {
 
     pub fn time(&self) -> u32 {
         self.time
+    }
+
+    pub fn space(&self) -> Space {
+        self.dataset.space()
     }
 
     pub fn frame_count(&self) -> u32 {

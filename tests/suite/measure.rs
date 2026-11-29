@@ -11,9 +11,50 @@ use grana_object::{
 use grana_scene::{Dataset, Installed, Measure, ObjectFrame, ObjectKind, Scene};
 use grana_volume::{Extent, Region, Spacing};
 
-use crate::support::{id, measure_source, node, spheres, spot_set, track};
+use crate::support::{id, measure_source, measure_source_in, node, spheres, spot_set, track};
 
 const CHANNEL: &str = "EGFP 488";
+
+#[test]
+fn an_uncalibrated_dataset_measures_in_voxels() {
+    let frames = measure_source_in(
+        grana_volume::Space::Voxel,
+        Kind::Spots,
+        &[CHANNEL],
+        [spots()],
+    );
+    let table = Table::build(
+        Arc::clone(&frames),
+        None,
+        1.0,
+        Group::Object,
+        Aggregate::MEAN,
+        None,
+    )
+    .expect("the object table builds");
+    assert_eq!(table.space(), grana_volume::Space::Voxel);
+    let spatial = table
+        .columns()
+        .iter()
+        .filter(|column| column.unit().spatial())
+        .collect::<Vec<_>>();
+    assert!(!spatial.is_empty(), "a spot table measures lengths");
+    for column in spatial {
+        assert_eq!(
+            column.header(),
+            column.key().replace("_um_s", "_vx_s").replace("_um", "_vx"),
+            "an uncalibrated dataset names its lengths in voxels, not micrometres"
+        );
+        assert!(
+            !column.header().contains("_um"),
+            "no uncalibrated column claims a micrometre"
+        );
+        assert!(
+            column.key().contains("_um"),
+            "the machine key of a measurement does not follow the calibration"
+        );
+    }
+}
 
 #[test]
 fn measures_every_object_in_micrometres() {

@@ -1,4 +1,10 @@
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Space {
+    Physical,
+    Voxel,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Calibration {
     Recorded,
     Inferred,
@@ -21,6 +27,13 @@ impl Calibration {
 
     pub fn asserted(self) -> bool {
         self == Self::Declared
+    }
+
+    pub fn space(self) -> Space {
+        match self.measured() {
+            true => Space::Physical,
+            false => Space::Voxel,
+        }
     }
 
     pub fn index(self) -> u8 {

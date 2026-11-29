@@ -13,7 +13,6 @@ labels! {
     on_every_frame => "Every frame" / "在所有帧显示";
     intensity_profile => "Intensity Profile" / "强度剖面";
     profile_axis => "intensity" / "强度";
-    profile_offset => "distance (µm)" / "距离 (µm)";
     empty_profile => "No profile sampled" / "未采样剖面";
     resample => "Resample" / "重新采样";
     sample_profile => "Sample Profile" / "采样剖面";
@@ -27,11 +26,12 @@ labels! {
 }
 
 messages! {
+    profile_offset(unit: &str) => "distance ({unit})" / "距离 ({unit})";
     placed(count: usize) => "{count}" / "{count}";
     point_detail(scope: &str) => "{scope}" / "{scope}";
     distance_detail(length: &str, scope: &str) => "{length} · {scope}" / "{length} · {scope}";
     frame_scope(frame: u32, total: u32) => "F{frame}/{total}" / "F{frame}/{total}";
     profile_detail(samples: usize, channels: usize) => "{samples} · {channels}C" / "{samples} · {channels}C";
-    profile_span(span: f32, spacing: f32) => "0 – {span:.2} µm · Δ{spacing:.3} µm" / "0 – {span:.2} µm · Δ{spacing:.3} µm";
+    profile_span(span: f32, unit: &str, spacing: f32) => "0 – {span:.2} {unit} · Δ{spacing:.3} {unit}" / "0 – {span:.2} {unit} · Δ{spacing:.3} {unit}";
     recording(frame: u32, frames: u32) => "REC · {frame}/{frames}" / "REC · {frame}/{frames}";
 }

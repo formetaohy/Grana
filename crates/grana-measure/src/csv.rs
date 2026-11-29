@@ -47,7 +47,7 @@ pub(crate) fn write(
         if index > 0 {
             text.push(',');
         }
-        text.push_str(&escape(column.key()));
+        text.push_str(&escape(&column.header()));
     }
     text.push('\n');
     writer.write_all(text.as_bytes())?;

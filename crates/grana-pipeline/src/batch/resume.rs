@@ -24,6 +24,8 @@ pub(super) struct Record {
     pub(super) objects: usize,
     pub(super) detail: String,
     pub(super) quality: Vec<Quality>,
+    pub(super) voxel: [f32; 3],
+    pub(super) calibration: String,
     #[serde(default)]
     pub(super) modified: Option<u64>,
 }

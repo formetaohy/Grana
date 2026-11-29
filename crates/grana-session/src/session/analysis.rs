@@ -64,9 +64,10 @@ impl Session {
                 if let Some(scene) = self.scene.as_mut() {
                     scene.annotations.set_profile(index, Some(profile));
                     self.message = Some(Message::info(format!(
-                        "sampled {samples} points of {} channels along {:.2} µm",
+                        "sampled {samples} points of {} channels along {:.2} {}",
                         names.len(),
                         line.length(),
+                        grana_measure::Unit::length(scene.space()).suffix(),
                     )));
                 }
             }

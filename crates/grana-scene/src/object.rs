@@ -46,10 +46,29 @@ pub enum ParamScale {
     Absolute(f32),
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ParamUnit {
+    None,
+    Length,
+    Volume,
+    Ratio,
+}
+
+impl ParamUnit {
+    pub fn suffix(self, space: grana_volume::Space) -> String {
+        match self {
+            Self::None => String::new(),
+            Self::Length => format!(" {}", grana_measure::Unit::length(space).suffix()),
+            Self::Volume => format!(" {}", grana_measure::Unit::volume(space).suffix()),
+            Self::Ratio => "×".to_string(),
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct ParamField {
     pub label: &'static str,
-    pub suffix: &'static str,
+    pub unit: ParamUnit,
     pub minimum: ParamScale,
     pub maximum: ParamScale,
     pub logarithmic: bool,
@@ -58,14 +77,14 @@ pub struct ParamField {
 const SPOT_FIELDS: [ParamField; 2] = [
     ParamField {
         label: "diameter",
-        suffix: " µm",
+        unit: ParamUnit::Length,
         minimum: ParamScale::Voxel(1.0),
         maximum: ParamScale::Voxel(16.0),
         logarithmic: true,
     },
     ParamField {
         label: "contrast",
-        suffix: "",
+        unit: ParamUnit::None,
         minimum: ParamScale::Absolute(0.0),
         maximum: ParamScale::Absolute(1.0),
         logarithmic: false,
@@ -75,56 +94,56 @@ const SPOT_FIELDS: [ParamField; 2] = [
 const SURFACE_FIELDS: [ParamField; SurfaceParams::FIELD_COUNT] = [
     ParamField {
         label: "threshold",
-        suffix: "",
+        unit: ParamUnit::None,
         minimum: ParamScale::Absolute(0.0),
         maximum: ParamScale::Absolute(1.0),
         logarithmic: false,
     },
     ParamField {
         label: "grain",
-        suffix: " µm",
+        unit: ParamUnit::Length,
         minimum: ParamScale::Absolute(0.0),
         maximum: ParamScale::Voxel(3.0),
         logarithmic: false,
     },
     ParamField {
         label: "splitting",
-        suffix: "",
+        unit: ParamUnit::None,
         minimum: ParamScale::Absolute(0.0),
         maximum: ParamScale::Absolute(1.0),
         logarithmic: false,
     },
     ParamField {
         label: "min volume",
-        suffix: " µm³",
+        unit: ParamUnit::Volume,
         minimum: ParamScale::Absolute(0.0),
         maximum: ParamScale::Absolute(200.0),
         logarithmic: false,
     },
     ParamField {
         label: "opening radius",
-        suffix: " µm",
+        unit: ParamUnit::Length,
         minimum: ParamScale::Absolute(0.0),
         maximum: ParamScale::Voxel(8.0),
         logarithmic: false,
     },
     ParamField {
         label: "closing radius",
-        suffix: " µm",
+        unit: ParamUnit::Length,
         minimum: ParamScale::Absolute(0.0),
         maximum: ParamScale::Voxel(8.0),
         logarithmic: false,
     },
     ParamField {
         label: "min sphericity",
-        suffix: "",
+        unit: ParamUnit::None,
         minimum: ParamScale::Absolute(0.0),
         maximum: ParamScale::Absolute(1.0),
         logarithmic: false,
     },
     ParamField {
         label: "min mean intensity",
-        suffix: "",
+        unit: ParamUnit::None,
         minimum: ParamScale::Absolute(0.0),
         maximum: ParamScale::Absolute(1.0),
         logarithmic: false,
@@ -134,14 +153,14 @@ const SURFACE_FIELDS: [ParamField; SurfaceParams::FIELD_COUNT] = [
 const FILAMENT_FIELDS: [ParamField; 2] = [
     ParamField {
         label: "threshold",
-        suffix: "",
+        unit: ParamUnit::None,
         minimum: ParamScale::Absolute(0.0),
         maximum: ParamScale::Absolute(1.0),
         logarithmic: false,
     },
     ParamField {
         label: "min length",
-        suffix: " µm",
+        unit: ParamUnit::Length,
         minimum: ParamScale::Voxel(1.0),
         maximum: ParamScale::World(0.25),
         logarithmic: true,
@@ -151,14 +170,14 @@ const FILAMENT_FIELDS: [ParamField; 2] = [
 const CELL_FIELDS: [ParamField; CellParams::FIELD_COUNT] = [
     ParamField {
         label: "reach",
-        suffix: "×",
+        unit: ParamUnit::Ratio,
         minimum: ParamScale::Absolute(0.5),
         maximum: ParamScale::Absolute(4.0),
         logarithmic: false,
     },
     ParamField {
         label: "grain",
-        suffix: " µm",
+        unit: ParamUnit::Length,
         minimum: ParamScale::Absolute(0.0),
         maximum: ParamScale::Voxel(3.0),
         logarithmic: false,

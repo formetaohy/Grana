@@ -416,6 +416,7 @@ impl Export {
             legends: &legends,
             caption: Some(&caption),
             backdrop: !self.transparent,
+            space: drawn.scene.space(),
         };
         let instances = figure::instances(ui, figure);
         let size = self.viewport.size;
@@ -493,6 +494,7 @@ impl Export {
             legends: &legends,
             caption: Some(&caption),
             backdrop: !self.transparent,
+            space: drawn.scene.space(),
         };
         let marks = figure::marks(ui, figure);
         let transparent = self.transparent;

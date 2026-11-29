@@ -1,3 +1,4 @@
+use grana_volume::Space;
 use serde::{Deserialize, Serialize};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
@@ -10,9 +11,55 @@ pub enum Unit {
     SquareMicrometer,
     CubicMicrometer,
     MicrometerPerSecond,
+    Voxel,
+    SquareVoxel,
+    CubicVoxel,
+    VoxelPerSecond,
 }
 
 impl Unit {
+    pub fn length(space: Space) -> Self {
+        Self::Micrometer.in_space(space)
+    }
+
+    pub fn area(space: Space) -> Self {
+        Self::SquareMicrometer.in_space(space)
+    }
+
+    pub fn volume(space: Space) -> Self {
+        Self::CubicMicrometer.in_space(space)
+    }
+
+    pub fn speed(space: Space) -> Self {
+        Self::MicrometerPerSecond.in_space(space)
+    }
+
+    pub fn key(self) -> &'static str {
+        match self {
+            Self::Micrometer => "um",
+            Self::SquareMicrometer => "um2",
+            Self::CubicMicrometer => "um3",
+            Self::MicrometerPerSecond => "um_s",
+            Self::Voxel => "vx",
+            Self::SquareVoxel => "vx2",
+            Self::CubicVoxel => "vx3",
+            Self::VoxelPerSecond => "vx_s",
+            Self::Count | Self::Percent | Self::Second => {
+                panic!("only a spatial unit names a column key")
+            }
+        }
+    }
+
+    pub fn in_space(self, space: Space) -> Self {
+        match (space, self) {
+            (Space::Voxel, Self::Micrometer) => Self::Voxel,
+            (Space::Voxel, Self::SquareMicrometer) => Self::SquareVoxel,
+            (Space::Voxel, Self::CubicMicrometer) => Self::CubicVoxel,
+            (Space::Voxel, Self::MicrometerPerSecond) => Self::VoxelPerSecond,
+            (Space::Physical | Space::Voxel, unit) => unit,
+        }
+    }
+
     pub fn suffix(self) -> &'static str {
         match self {
             Self::Count => "",
@@ -22,6 +69,10 @@ impl Unit {
             Self::SquareMicrometer => "µm²",
             Self::CubicMicrometer => "µm³",
             Self::MicrometerPerSecond => "µm/s",
+            Self::Voxel => "vx",
+            Self::SquareVoxel => "vx²",
+            Self::CubicVoxel => "vx³",
+            Self::VoxelPerSecond => "vx/s",
         }
     }
 
@@ -32,6 +83,10 @@ impl Unit {
                 | Self::SquareMicrometer
                 | Self::CubicMicrometer
                 | Self::MicrometerPerSecond
+                | Self::Voxel
+                | Self::SquareVoxel
+                | Self::CubicVoxel
+                | Self::VoxelPerSecond
         )
     }
 }
@@ -50,6 +105,20 @@ pub fn volume_key(name: &str) -> String {
 
 pub fn speed_key(name: &str) -> String {
     format!("{name}_um_s")
+}
+
+pub fn header_of(key: &str, unit: Unit) -> String {
+    let physical = match unit {
+        Unit::Voxel => "_um",
+        Unit::SquareVoxel => "_um2",
+        Unit::CubicVoxel => "_um3",
+        Unit::VoxelPerSecond => "_um_s",
+        _ => return key.to_string(),
+    };
+    match key.strip_suffix(physical) {
+        Some(base) => format!("{base}_{}", unit.key()),
+        None => key.to_string(),
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -89,6 +158,11 @@ impl Column {
         self
     }
 
+    pub(crate) fn with_unit(mut self, space: Space) -> Self {
+        self.unit = self.unit.in_space(space);
+        self
+    }
+
     pub fn completeness(&self) -> Completeness {
         self.completeness
     }
@@ -103,6 +177,10 @@ impl Column {
 
     pub fn key(&self) -> &str {
         &self.key
+    }
+
+    pub fn header(&self) -> String {
+        header_of(&self.key, self.unit)
     }
 
     pub fn unit(&self) -> Unit {

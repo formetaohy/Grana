@@ -14,7 +14,7 @@ pub(super) const RUN: &str = "run.toml";
 
 const CORRECTION: &str = "correction.toml";
 
-const FORMAT: u32 = 6;
+const FORMAT: u32 = 7;
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -54,6 +54,10 @@ pub struct RunDataset {
     protocol: u64,
     #[serde(default, with = "super::hash::maybe_hex")]
     correction: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    voxel: Option<[f32; 3]>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    calibration: Option<String>,
     quality: Vec<Quality>,
 }
 
@@ -262,6 +266,8 @@ pub(super) fn write(
                         .get(index)
                         .and_then(Option::as_ref)
                         .map(Protocol::digest),
+                    voxel: row.and_then(|row| row.voxel),
+                    calibration: row.and_then(|row| row.calibration.clone()),
                     quality: row.map_or_else(Vec::new, |row| row.quality.clone()),
                 }
             })

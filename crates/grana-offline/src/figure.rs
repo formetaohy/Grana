@@ -12,6 +12,7 @@ pub(crate) struct Figure<'a> {
     pub(crate) legends: &'a [Legend],
     pub(crate) caption: Option<&'a Caption>,
     pub(crate) backdrop: bool,
+    pub(crate) space: grana_volume::Space,
 }
 
 struct Prepared {
@@ -64,6 +65,7 @@ pub(crate) fn instances(ui: &mut grana_ui::Ui<()>, figure: Figure<'_>) -> Vec<In
         figure.viewport.pixels_per_point,
         prepared.world_per_point,
         grana_figure::Contents {
+            space: figure.space,
             legends: figure.legends,
             caption: figure.caption,
             labels: &prepared.labels,
@@ -85,6 +87,7 @@ pub(crate) fn marks(ui: &mut grana_ui::Ui<()>, figure: Figure<'_>) -> Vec<Mark> 
         figure.viewport.pixels_per_point,
         prepared.world_per_point,
         grana_figure::Contents {
+            space: figure.space,
             legends: figure.legends,
             caption: figure.caption,
             labels: &prepared.labels,

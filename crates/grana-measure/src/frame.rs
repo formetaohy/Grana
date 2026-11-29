@@ -1,3 +1,5 @@
+use grana_volume::Space;
+
 use crate::child::Child;
 use crate::metric::Measurement;
 use crate::relation::RelationRow;
@@ -67,6 +69,8 @@ pub trait FrameSource: Send + Sync {
     fn kind(&self) -> Kind;
 
     fn channels(&self) -> &[String];
+
+    fn space(&self) -> Space;
 
     fn relations(&self) -> Vec<RelationRow<'_>>;
 

@@ -129,8 +129,6 @@ labels! {
     y_objects => "Y: Objects" / "Y: 对象数";
     x_groups => "X: Groups" / "X: 组";
     x_frame => "X: Frame" / "X: 帧";
-    x_radius => "X: r (µm)" / "X: r (µm)";
-    y_ripley => "Y: L − r (µm)" / "Y: L − r (µm)";
     y_nearest => "Y: G(r)" / "Y: G(r)";
     x_conditions => "X: Conditions" / "X: 条件";
     x_frames => "X: Frames" / "X: 帧";
@@ -202,6 +200,8 @@ fn phrase(language: Language, label: &str) -> Option<String> {
 }
 
 messages! {
+    x_radius(unit: &str) => "X: r ({unit})" / "X: r ({unit})";
+    y_ripley(unit: &str) => "Y: L − r ({unit})" / "Y: L − r ({unit})";
     rows(shown: usize, total: usize) => "{shown}/{total}" / "{shown}/{total}";
     rows_roi(shown: usize, total: usize) => "{shown}/{total} · ROI" / "{shown}/{total} · ROI";
     objects(total: u64) => "{total} objects" / "{total} 个对象";
@@ -225,14 +225,14 @@ messages! {
     gated_trend_caption(unit: &str, gated: u64, total: u64, frames: u32) => "{gated}/{total} {unit} · {frames}f" / "{gated}/{total} {unit} · {frames} 帧";
     ripley_summary(frames: u32, objects: u64) => "{frames}f · {objects} objects" / "{frames} 帧 · {objects} 个对象";
     paired_summary(frames: u32, objects: u64, partners: u64, target: &str) => "{frames}f · {objects} vs {partners} {target}" / "{frames} 帧 · {objects} 对 {partners} {target}";
-    nearest_readout(radius: &str, value: &str, low: &str, high: &str, expected: &str, frames: u64) => "r {radius} µm · G {value} · CI {low}–{high} · CSR {expected} · {frames}f" / "r {radius} µm · G {value} · CI {low}–{high} · CSR {expected} · {frames} 帧";
-    enrichment_summary(classes: usize, radius: &str, permutations: u32) => "{classes} classes · r {radius} µm · {permutations} permutations" / "{classes} 个类别 · r {radius} µm · {permutations} 次置换";
+    nearest_readout(radius: &str, value: &str, low: &str, high: &str, expected: &str, frames: u64) => "r {radius} · G {value} · CI {low}–{high} · CSR {expected} · {frames}f" / "r {radius} · G {value} · CI {low}–{high} · CSR {expected} · {frames} 帧";
+    enrichment_summary(classes: usize, radius: &str, permutations: u32) => "{classes} classes · r {radius} · {permutations} permutations" / "{classes} 个类别 · r {radius} · {permutations} 次置换";
     enrichment_significant(significant: usize) => "{significant} significant pairs" / "{significant} 个显著类型对";
     enrichment_readout(index: u32, neighbour: u32, observed: &str, z: &str, q: &str, ccr: &str) => "class {index} → {neighbour} · S {observed} · z {z} · q {q} · CCR {ccr}" / "类别 {index} → {neighbour} · S {observed} · z {z} · q {q} · CCR {ccr}";
     ripley_single(single: u32) => "{single} single-object frames" / "{single} 帧仅一个对象";
     ripley_envelope(simulations: u32) => "CSR 95% · {simulations}" / "CSR 95% · {simulations}";
     ripley_test(p: &str, beyond: u32) => "p {p} · {beyond}" / "p {p} · {beyond}";
-    radial_readout(radius: &str, value: &str, low: &str, high: &str, frames: u64) => "r {radius} µm · L − r {value} µm · CI {low}–{high} · {frames}f" / "r {radius} µm · L − r {value} µm · CI {low}–{high} · {frames} 帧";
+    radial_readout(radius: &str, value: &str, low: &str, high: &str, frames: u64) => "r {radius} · L − r {value} · CI {low}–{high} · {frames}f" / "r {radius} · L − r {value} · CI {low}–{high} · {frames} 帧";
     comparison_title(metric: &str) => "Comparison of {metric}" / "{metric}比较";
     comparison_summary(count: usize) => "{count} categories" / "{count} 个类别";
     comparison_frames_summary(count: usize, frames: u32) => "{count} series · {frames}f · 95% CI" / "{count} 条曲线 · {frames} 帧 · 95% CI";

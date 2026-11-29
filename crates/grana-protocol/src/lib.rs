@@ -346,10 +346,7 @@ impl Protocol {
         let mut summary = match &self.region {
             Some(region) => {
                 let size = region.size();
-                format!(
-                    "{sets} · region {:.1}×{:.1}×{:.1} µm",
-                    size.x, size.y, size.z
-                )
+                format!("{sets} · region {:.1}×{:.1}×{:.1}", size.x, size.y, size.z)
             }
             None => sets,
         };
@@ -373,7 +370,7 @@ impl Protocol {
             }
         }
         if self.mask_radius > 0.0 {
-            summary.push_str(&format!(" · mask grows {:.2} µm", self.mask_radius));
+            summary.push_str(&format!(" · mask grows {:.2}", self.mask_radius));
         }
         if let Some(filter) = &self.mask_filter {
             summary.push_str(&format!(

@@ -27,7 +27,14 @@ pub(super) fn write(scene: &Scene, folder: &Path, language: Language) -> Result<
         let csv = format!("{stem}.csv");
         grana_file::write(&folder.join(&csv), table(profile).as_bytes())
             .map_err(|error| format!("failed to write {csv}: {error}"))?;
-        let page = page(annotation, profile, &tints, scene.dataset.name(), language);
+        let page = page(
+            annotation,
+            profile,
+            &tints,
+            scene.dataset.name(),
+            language,
+            grana_measure::Unit::length(scene.space()).suffix(),
+        );
         grana_page::write_page(&page, &folder.join(format!("{stem}.svg")))?;
         pages.push(page);
     }
@@ -56,15 +63,16 @@ fn page(
     tints: &[[f32; 3]],
     dataset: &str,
     language: Language,
+    unit: &str,
 ) -> Page {
     let heading = Heading::new(
         annotation.name(),
         grana_i18n::annotation::profile_axis(language),
-        grana_i18n::annotation::profile_offset(language),
+        grana_i18n::annotation::profile_offset(language, unit),
     )
     .with_summary(format!(
         "{dataset} · {}",
-        grana_i18n::annotation::profile_span(language, profile.length(), profile.spacing())
+        grana_i18n::annotation::profile_span(language, profile.length(), unit, profile.spacing(),)
     ))
     .with_empty(grana_i18n::annotation::empty_profile(language))
     .with_language(language);

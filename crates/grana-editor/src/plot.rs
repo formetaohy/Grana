@@ -309,6 +309,7 @@ fn empty_text(language: Language, plot: &Plot) -> &'static str {
 
 fn titles(plot: &Plot, table: &Table, language: Language) -> (String, String) {
     let columns = table.columns();
+    let unit = grana_measure::Unit::length(table.space()).suffix();
     match plot {
         Plot::Histogram(histogram) => (
             grana_i18n::measure::y_objects(language).to_string(),
@@ -342,12 +343,12 @@ fn titles(plot: &Plot, table: &Table, language: Language) -> (String, String) {
             grana_i18n::measure::x_frame(language).to_string(),
         ),
         Plot::Ripley(_) => (
-            grana_i18n::measure::y_ripley(language).to_string(),
-            grana_i18n::measure::x_radius(language).to_string(),
+            grana_i18n::measure::y_ripley(language, unit),
+            grana_i18n::measure::x_radius(language, unit),
         ),
         Plot::NearestNeighbour(_) => (
             grana_i18n::measure::y_nearest(language).to_string(),
-            grana_i18n::measure::x_radius(language).to_string(),
+            grana_i18n::measure::x_radius(language, unit),
         ),
         Plot::Enrichment(_) => (
             grana_i18n::measure::y_index_class(language).to_string(),
@@ -364,6 +365,7 @@ fn summary_text(
     target: Option<&str>,
 ) -> String {
     let total = table.rows() as u64;
+    let unit = grana_measure::Unit::length(table.space()).suffix();
     match (plot, readout) {
         (
             Plot::Histogram(histogram),
@@ -499,7 +501,7 @@ fn summary_text(
                     let high = format!("{:.3}", point.upper());
                     let readout = grana_i18n::measure::radial_readout(
                         language,
-                        &format!("{radius:.2}"),
+                        &format!("{radius:.2} {unit}"),
                         &value,
                         &low,
                         &high,
@@ -526,7 +528,7 @@ fn summary_text(
                     let expected = format!("{:.3}", point.expected());
                     grana_i18n::measure::nearest_readout(
                         language,
-                        &format!("{radius:.2}"),
+                        &format!("{radius:.2} {unit}"),
                         &value,
                         &low,
                         &high,
@@ -541,7 +543,7 @@ fn summary_text(
         (Plot::Ripley(ripley), _) => ripley_caption(language, ripley, target),
         (Plot::Enrichment(enrichment), Readout::Enrichment(pair)) => {
             let Some(pair) = enrichment.pairs().get(pair) else {
-                return enrichment_caption(language, enrichment);
+                return enrichment_caption(language, enrichment, table.space());
             };
             let left = enrichment.classes()[pair.index()].code();
             let right = enrichment.classes()[pair.neighbour()].code();
@@ -555,7 +557,9 @@ fn summary_text(
                 &format!("{:.2}", pair.ccr()),
             )
         }
-        (Plot::Enrichment(enrichment), _) => enrichment_caption(language, enrichment),
+        (Plot::Enrichment(enrichment), _) => {
+            enrichment_caption(language, enrichment, table.space())
+        }
         (Plot::Trend(trend), _) => {
             if trend.points().is_empty() {
                 grana_i18n::measure::no_frames_trend(language).to_string()
@@ -1316,11 +1320,19 @@ pub(crate) fn nearest_caption(
     }
 }
 
-pub(crate) fn enrichment_caption(language: Language, enrichment: &Enrichment) -> String {
+pub(crate) fn enrichment_caption(
+    language: Language,
+    enrichment: &Enrichment,
+    space: grana_volume::Space,
+) -> String {
     let summary = grana_i18n::measure::enrichment_summary(
         language,
         enrichment.classes().len(),
-        &format!("{:.2}", enrichment.radius()),
+        &format!(
+            "{:.2} {}",
+            enrichment.radius(),
+            grana_measure::Unit::length(space).suffix()
+        ),
         enrichment.permutations(),
     );
     let significant = enrichment.significant();

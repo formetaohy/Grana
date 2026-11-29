@@ -32,6 +32,8 @@ pub(super) struct Report {
     pub(super) detail: String,
     pub(super) quality: Vec<grana_report::Quality>,
     pub(super) labels: Vec<String>,
+    pub(super) voxel: [f32; 3],
+    pub(super) calibration: grana_volume::Calibration,
 }
 
 pub(super) fn analyse(
@@ -356,6 +358,8 @@ fn write_dataset(task: &Task<'_>, dataset: &DatasetEntry, folder: &Path) -> Resu
         detail: detail.join("; "),
         quality,
         labels,
+        voxel: scene.dataset.voxel_size().to_array(),
+        calibration: scene.dataset.pyramid().calibration(),
     };
     if let Some(spec) = task.protocol.snapshot() {
         let capture = task.capture.ok_or_else(|| {
@@ -474,6 +478,8 @@ fn write_dataset(task: &Task<'_>, dataset: &DatasetEntry, folder: &Path) -> Resu
         objects: report.objects,
         detail: report.detail.clone(),
         quality: report.quality.clone(),
+        voxel: report.voxel,
+        calibration: grana_archive::calibration_name(report.calibration).to_string(),
         modified: task.evidence.modified,
     })
     .map_err(|error| format!("failed to record the dataset: {error}"))?;

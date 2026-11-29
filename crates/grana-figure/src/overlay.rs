@@ -7,7 +7,7 @@ use grana_scene::{ObjectColor, Scene, TrackColor};
 use grana_ui::{
     Align, Color, Corners, Fill, Painter, Rect, Text, TextLayout, TextStyle, TypeStyle,
 };
-use grana_volume::{Clip, Region};
+use grana_volume::{Clip, Region, Space};
 
 use crate::annotation::{self, Item as AnnotationItem};
 use crate::labels::{self, Label};
@@ -170,6 +170,7 @@ pub struct Viewport<'a> {
     pub labels: &'a [Label],
     pub annotations: &'a [AnnotationItem],
     pub pending: Option<[f32; 3]>,
+    pub space: Space,
 }
 
 pub struct Handle {
@@ -197,6 +198,7 @@ pub fn paint(painter: &mut Painter, overlay: &Viewport<'_>) {
         painter,
         overlay.safe,
         world_per_point,
+        overlay.space,
         overlay.legends,
         None,
         true,
@@ -265,11 +267,12 @@ pub(crate) fn figure(
     painter: &mut Painter,
     rect: Rect,
     world_per_point: f32,
+    space: Space,
     legends: &[Legend],
     caption: Option<&Placed>,
     backdrop: bool,
 ) {
-    scale_bar(painter, rect, world_per_point, backdrop);
+    scale_bar(painter, rect, world_per_point, space, backdrop);
     paint_caption(painter, rect, caption, backdrop);
     paint_legends(painter, rect, legends, backdrop);
 }
@@ -369,7 +372,7 @@ pub fn legends(scene: &Scene) -> Vec<Legend> {
                     palette: set.object_coloring().palette(),
                     reversed: set.object_coloring().reversed(),
                     extent,
-                    unit: metric.unit(),
+                    unit: metric.unit().in_space(scene.space()),
                     decimals: metric.decimals(),
                 },
             };
@@ -388,7 +391,7 @@ pub fn legends(scene: &Scene) -> Vec<Legend> {
                     palette: set.track_coloring().palette(),
                     reversed: set.track_coloring().reversed(),
                     extent,
-                    unit: metric.unit(),
+                    unit: metric.unit().in_space(scene.space()),
                     decimals: metric.decimals(),
                 },
             });
@@ -559,7 +562,13 @@ fn line_style() -> TextStyle {
     TextStyle::new(TypeStyle::new(10.5, 400.0, 14.0), CAPTION_LINE)
 }
 
-fn scale_bar(painter: &mut Painter, rect: Rect, world_per_point: f32, backdrop: bool) {
+fn scale_bar(
+    painter: &mut Painter,
+    rect: Rect,
+    world_per_point: f32,
+    space: Space,
+    backdrop: bool,
+) {
     let length = nice_length(SCALE_TARGET * world_per_point);
     let points = length / world_per_point;
     let left = rect.min.x + 14.0;
@@ -600,7 +609,7 @@ fn scale_bar(painter: &mut Painter, rect: Rect, world_per_point: f32, backdrop: 
     );
     painter.text_at(
         Vec2::new(left + points + 7.0, bottom - 7.0),
-        &format_length(length),
+        &format_length(length, space),
         caption_style(),
     );
 }
@@ -776,8 +785,8 @@ fn nice_length(target: f32) -> f32 {
     factor * scale
 }
 
-fn format_length(length: f32) -> String {
-    let unit = grana_measure::Unit::Micrometer.suffix();
+fn format_length(length: f32, space: Space) -> String {
+    let unit = grana_measure::Unit::length(space).suffix();
     if length >= 10.0 {
         format!("{length:.0} {unit}")
     } else if length >= 1.0 {

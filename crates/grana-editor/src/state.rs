@@ -176,11 +176,11 @@ impl RelationMetric {
         }
     }
 
-    pub fn unit(self) -> &'static str {
+    pub fn unit(self, space: grana_volume::Space) -> grana_measure::Unit {
         match self {
-            Self::Contact => "µm²",
-            Self::Distance | Self::Center => "µm",
-            Self::Overlap => "%",
+            Self::Contact => grana_measure::Unit::area(space),
+            Self::Distance | Self::Center => grana_measure::Unit::length(space),
+            Self::Overlap => grana_measure::Unit::Percent,
         }
     }
 
@@ -191,8 +191,8 @@ impl RelationMetric {
         }
     }
 
-    pub fn format(self, value: f32) -> String {
-        format!("{value:.*} {}", self.decimals(), self.unit())
+    pub fn format(self, value: f32, space: grana_volume::Space) -> String {
+        grana_figure::value(value, self.unit(space), self.decimals() as u8)
     }
 
     pub fn value(self, pair: grana_object::RelationPair) -> f32 {

@@ -144,6 +144,10 @@ impl Metric {
         &self.key
     }
 
+    pub fn header(&self) -> String {
+        grana_measure::header_of(&self.key, self.unit)
+    }
+
     pub fn name(&self) -> &str {
         &self.label
     }
@@ -387,7 +391,7 @@ pub fn table(datasets: &[QualityDataset<'_>]) -> String {
                     &quality.name,
                     &quality.kind,
                     &quality.objects.to_string(),
-                    metric.key(),
+                    &metric.header(),
                     metric.unit().suffix(),
                     &value.map_or_else(String::new, |value| {
                         format!("{:.*}", metric.decimals(), value.mean())

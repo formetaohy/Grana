@@ -487,7 +487,12 @@ fn matrix_card<'a>(
     }
     children.push(header_row(ctx, matrix));
     children.push(body_row(ctx, matrix));
-    children.push(legend(ctx, state.workspace.relation_metric, matrix));
+    children.push(legend(
+        ctx,
+        state.scene.space(),
+        state.workspace.relation_metric,
+        matrix,
+    ));
     view::card(ctx, 8.0, children)
 }
 
@@ -603,6 +608,7 @@ fn body_row<'a>(ctx: &mut BuildContext<'_, Message>, matrix: &'a Matrix) -> Elem
 
 fn legend<'a>(
     ctx: &mut BuildContext<'_, Message>,
+    space: grana_volume::Space,
     metric: RelationMetric,
     matrix: &Matrix,
 ) -> Element<'a, Message> {
@@ -610,8 +616,8 @@ fn legend<'a>(
     let theme = *ctx.theme();
     let palette = theme.palette;
     let caption = TextStyle::new(theme.font(Level::Caption), palette.on_surface_variant);
-    let low = metric.format(matrix.minimum);
-    let high = metric.format(matrix.maximum);
+    let low = metric.format(matrix.minimum, space);
+    let high = metric.format(matrix.maximum, space);
     let label = if matrix.maximum <= matrix.minimum {
         grana_i18n::relation::uniform_strength(language, &low)
     } else if metric.near() {
@@ -652,6 +658,7 @@ fn pairs_card<'a>(
 ) -> Element<'a, Message> {
     let language = ctx.language();
     let metric = state.workspace.relation_metric;
+    let space = state.scene.space();
     let theme = *ctx.theme();
     let palette = theme.palette;
     let shown = matrix.pairs.len().min(PAIR_LIMIT);
@@ -719,7 +726,7 @@ fn pairs_card<'a>(
                                 Vec2::new(info.rect.min.x + 186.0, info.rect.min.y),
                                 Vec2::new(120.0, info.rect.height()),
                             ),
-                            &metric.format(f32::from_bits(*value)),
+                            &metric.format(f32::from_bits(*value), space),
                             number,
                             Align::Center,
                         );

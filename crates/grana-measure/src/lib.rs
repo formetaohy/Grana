@@ -34,7 +34,7 @@ pub use coloc::{
     ColocSeriesInfo, ColocSettings, ColocSignificance, ColocStatistics, ColocThresholdRange,
     ColocThresholds, ObjectColoc, ObjectColocValue,
 };
-pub use column::{Column, Unit, area_key, length_key, speed_key, volume_key};
+pub use column::{Column, Unit, area_key, header_of, length_key, speed_key, volume_key};
 pub use filter::Filter;
 pub use frame::{Frame, FrameSource, Kind};
 pub use grouping::{

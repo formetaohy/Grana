@@ -10,10 +10,11 @@ pub(super) fn region<'a>(
 ) -> Element<'a, Message> {
     let theme = *ctx.theme();
     let language = ctx.language();
+    let length = grana_measure::Unit::length(state.scene.space()).suffix();
     let current = state.scene.region;
     let size = current.size();
     let summary = if current.enabled() {
-        format!("{:.1}×{:.1}×{:.1} µm", size.x, size.y, size.z)
+        format!("{:.1}×{:.1}×{:.1} {length}", size.x, size.y, size.z)
     } else {
         grana_i18n::common::whole_volume(language).to_string()
     };
@@ -39,7 +40,7 @@ pub(super) fn region<'a>(
         );
         for (axis_idx, axis) in ["X", "Y", "Z"].into_iter().enumerate() {
             let value = current.center()[axis_idx];
-            let readout = format!("{value:.2} µm");
+            let readout = format!("{value:.2} {length}");
             let label = grana_i18n::inspector::center(language, axis);
             children.push(
                 grana_ui::widget::slider_readout(
@@ -62,7 +63,7 @@ pub(super) fn region<'a>(
         }
         for (axis_idx, axis) in ["X", "Y", "Z"].into_iter().enumerate() {
             let value = size[axis_idx];
-            let readout = format!("{value:.2} µm");
+            let readout = format!("{value:.2} {length}");
             let label = grana_i18n::inspector::size(language, axis);
             let bound = world.abs().dot(current.axis(axis_idx).abs()).max(minimum);
             children.push(
@@ -133,6 +134,7 @@ pub(super) fn drift<'a>(
 ) -> Element<'a, Message> {
     let theme = *ctx.theme();
     let language = ctx.language();
+    let length = grana_measure::Unit::length(state.scene.space()).suffix();
     let channel = state.scene.selected;
     let drift = state.scene.drift(channel);
     let running = view::progress(state.jobs, grana_scene::Job::Drift);
@@ -199,7 +201,12 @@ pub(super) fn drift<'a>(
                     let time = state.scene.time();
                     children.push(view::caption(
                         ctx,
-                        &grana_i18n::inspector::drift_summary(language, frames, drift.magnitude()),
+                        &grana_i18n::inspector::drift_summary(
+                            language,
+                            frames,
+                            drift.magnitude(),
+                            length,
+                        ),
                     ));
                     if drift.deformed() {
                         let deformation = (0..frames)
@@ -207,7 +214,11 @@ pub(super) fn drift<'a>(
                             .fold(0.0, f32::max);
                         children.push(view::weak(
                             ctx,
-                            &grana_i18n::inspector::drift_deformation(language, deformation),
+                            &grana_i18n::inspector::drift_deformation(
+                                language,
+                                deformation,
+                                length,
+                            ),
                         ));
                     }
                     let reference_field = grana_ui::widget::drag_value(&theme, reference as f32, 0)
@@ -227,7 +238,7 @@ pub(super) fn drift<'a>(
                         grana_i18n::inspector::reference(language),
                         row,
                     ));
-                    children.push(frame_table(ctx, time, drift));
+                    children.push(frame_table(ctx, state.scene.space(), time, drift));
                     children.push(
                         view::button_with(
                             ctx,
@@ -262,6 +273,7 @@ pub(super) fn registration<'a>(
     count: usize,
 ) -> Element<'a, Message> {
     let language = ctx.language();
+    let length = grana_measure::Unit::length(state.scene.space()).suffix();
     let registration = state.scene.registration();
     let running = view::progress(state.jobs, grana_scene::Job::Register);
     let channels = state.scene.base_channels();
@@ -274,6 +286,7 @@ pub(super) fn registration<'a>(
             language,
             registration.channels(),
             registration.magnitude(),
+            length,
         )
     };
     let key = Key::new("registration");
@@ -346,6 +359,7 @@ pub(super) fn registration<'a>(
                             language,
                             registration.channels(),
                             registration.magnitude(),
+                            length,
                         ),
                     ));
                     if registration.deformed() {
@@ -354,6 +368,7 @@ pub(super) fn registration<'a>(
                             &grana_i18n::inspector::registration_deformation(
                                 language,
                                 registration.deformation(),
+                                length,
                             ),
                         ));
                     }
@@ -405,11 +420,13 @@ fn fiducial(state: &View<'_>, reference: usize, channels: usize) -> bool {
 
 pub(super) fn frame_table<'a>(
     ctx: &mut BuildContext<'_, Message>,
+    space: grana_volume::Space,
     time: u32,
     drift: &grana_scene::Drift,
 ) -> Element<'a, Message> {
     let theme = *ctx.theme();
     let language = ctx.language();
+    let length = grana_measure::Unit::length(space).suffix();
     let reference = drift.reference();
     let frames = drift.frames();
     let list = ctx.scroll(
@@ -450,7 +467,7 @@ pub(super) fn frame_table<'a>(
                     next[axis] = (value * 100.0).round() / 100.0;
                     Message::Command(Command::SetDriftOffset { time, offset: next })
                 });
-            let unit = view::caption(ctx, "µm");
+            let unit = view::caption(ctx, length);
             let row = grana_ui::row()
                 .gap(6.0)
                 .align(Align::Center)
@@ -472,6 +489,7 @@ pub(super) fn mask<'a>(
     count: usize,
 ) -> Element<'a, Message> {
     let language = ctx.language();
+    let length = grana_measure::Unit::length(state.scene.space()).suffix();
     let sources = state
         .scene
         .objects
@@ -511,7 +529,7 @@ pub(super) fn mask<'a>(
         ));
         let limit = state.scene.dataset.world_size().min_element().max(1.0);
         let radius = state.scene.mask_radius;
-        let readout = format!("{radius:.2} µm");
+        let readout = format!("{radius:.2} {length}");
         children.push(view::slider_readout(
             ctx,
             "mask.grow",
@@ -605,7 +623,7 @@ pub(super) fn mask<'a>(
                             ))))
                         },
                     ));
-                    let suffix = field.unit().suffix();
+                    let suffix = field.unit().in_space(state.scene.space()).suffix();
                     let bounds = [
                         (grana_i18n::common::minimum(language), range[0]),
                         (grana_i18n::common::maximum(language), range[1]),

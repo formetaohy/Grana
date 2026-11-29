@@ -127,7 +127,7 @@ pub(super) fn params<'a>(
         for (index, field) in SEGMENT_FIELDS.iter().enumerate() {
             let (minimum, maximum) = bounds(field, voxel, world);
             let value = segment.field(index).clamp(minimum, maximum);
-            let readout = format!("{value:.3}{}", field.suffix);
+            let readout = format!("{value:.3}{}", field.unit.suffix(state.scene.space()));
             let label = capitalized(&grana_i18n::object::parameter(language, field.label));
             let segment = segment.clone();
             children.push(crate::view::slider_readout(
@@ -152,7 +152,7 @@ pub(super) fn params<'a>(
     for (index, field) in kind.fields().iter().enumerate() {
         let (minimum, maximum) = bounds(field, voxel, world);
         let value = params.value(index).clamp(minimum, maximum);
-        let readout = format!("{value:.3}{}", field.suffix);
+        let readout = format!("{value:.3}{}", field.unit.suffix(state.scene.space()));
         let label = capitalized(&grana_i18n::object::parameter(language, field.label));
         children.push(crate::view::slider_readout(
             ctx,

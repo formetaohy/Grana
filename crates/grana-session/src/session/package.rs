@@ -407,6 +407,7 @@ fn facts(
     let extent = dataset.extent();
     let spacing = dataset.spacing();
     let world = dataset.world_size();
+    let length = grana_measure::Unit::length(scene.space()).suffix();
     let channels = dataset
         .channels()
         .iter()
@@ -426,7 +427,7 @@ fn facts(
         (
             "voxel size".to_string(),
             format!(
-                "{:.3} × {:.3} × {:.3} µm",
+                "{:.3} × {:.3} × {:.3} {length}",
                 spacing.x(),
                 spacing.y(),
                 spacing.z()
@@ -434,7 +435,7 @@ fn facts(
         ),
         (
             "field of view".to_string(),
-            format!("{:.2} × {:.2} × {:.2} µm", world.x, world.y, world.z),
+            format!("{:.2} × {:.2} × {:.2} {length}", world.x, world.y, world.z),
         ),
         (
             "time".to_string(),
@@ -468,7 +469,7 @@ fn facts(
                 Calibration::Assumed => "assumed to equal the lateral spacing".to_string(),
                 Calibration::Declared => "declared for uncalibrated data".to_string(),
                 Calibration::Uncalibrated => {
-                    "not recorded; a 1 µm placeholder is in use".to_string()
+                    "not recorded; measurements stay in voxel units".to_string()
                 }
                 Calibration::Recorded => unreachable!(),
             },

@@ -203,6 +203,7 @@ pub struct MeasureSource {
     kind: grana_measure::Kind,
     channels: Vec<String>,
     objects: Vec<(u32, grana_object::SpotSet)>,
+    space: grana_volume::Space,
 }
 
 pub fn measure_source(
@@ -210,7 +211,17 @@ pub fn measure_source(
     channels: &[&str],
     objects: impl IntoIterator<Item = grana_object::SpotSet>,
 ) -> std::sync::Arc<dyn grana_measure::FrameSource> {
+    measure_source_in(grana_volume::Space::Physical, kind, channels, objects)
+}
+
+pub fn measure_source_in(
+    space: grana_volume::Space,
+    kind: grana_measure::Kind,
+    channels: &[&str],
+    objects: impl IntoIterator<Item = grana_object::SpotSet>,
+) -> std::sync::Arc<dyn grana_measure::FrameSource> {
     std::sync::Arc::new(MeasureSource {
+        space,
         kind,
         channels: channels
             .iter()
@@ -235,6 +246,10 @@ impl grana_measure::FrameSource for MeasureSource {
 
     fn channels(&self) -> &[String] {
         &self.channels
+    }
+
+    fn space(&self) -> grana_volume::Space {
+        self.space
     }
 
     fn relations(&self) -> Vec<grana_measure::RelationRow<'_>> {

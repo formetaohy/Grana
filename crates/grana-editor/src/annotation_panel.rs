@@ -204,7 +204,7 @@ fn row<'a>(
             language,
             &grana_figure::value(
                 kind.length().unwrap_or(0.0),
-                grana_measure::Unit::Micrometer,
+                grana_measure::Unit::length(state.scene.space()),
                 2,
             ),
             &placement,
@@ -389,14 +389,16 @@ fn profile_card<'a>(
             .iter()
             .map(|channel| channel.tint())
             .collect::<Vec<_>>();
+        let unit = grana_measure::Unit::length(state.scene.space()).suffix();
         let heading = grana_chart::Heading::new(
             String::new(),
             grana_i18n::annotation::profile_axis(language),
-            grana_i18n::annotation::profile_offset(language),
+            grana_i18n::annotation::profile_offset(language, unit),
         )
         .with_summary(grana_i18n::annotation::profile_span(
             language,
             profile.length(),
+            unit,
             profile.spacing(),
         ))
         .with_language(language);
@@ -443,8 +445,9 @@ fn region_card<'a>(
     let enabled = region.enabled();
     let size = region.size();
     let detail = if enabled {
+        let unit = grana_measure::Unit::length(state.scene.space()).suffix();
         format!(
-            "{} × {} × {} µm",
+            "{} × {} × {} {unit}",
             size.x.round(),
             size.y.round(),
             size.z.round()

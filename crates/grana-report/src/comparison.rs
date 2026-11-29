@@ -42,7 +42,7 @@ impl std::hash::Hash for Comparison {
 
 use std::collections::BTreeMap;
 
-use grana_measure::Sample;
+use grana_measure::{Sample, Unit};
 
 use crate::format::formatted;
 use crate::interaction::{self, Interaction};
@@ -104,6 +104,26 @@ pub fn comparison<'a>(qualities: impl Iterator<Item = &'a Quality>) -> (Comparis
         lines.push(line(&report.metrics, row));
     }
     (report, lines.concat())
+}
+
+pub fn units_agree<'a>(
+    qualities: impl Iterator<Item = &'a Quality>,
+) -> Result<(), (String, String, Unit)> {
+    let mut held = std::collections::HashMap::<&str, (Unit, &str)>::new();
+    for quality in qualities {
+        for metric in &quality.metrics {
+            match held.get(metric.key()) {
+                Some((unit, dataset)) if *unit != metric.unit() => {
+                    return Err((dataset.to_string(), quality.dataset.clone(), metric.unit()));
+                }
+                Some(_) => {}
+                None => {
+                    held.insert(metric.key(), (metric.unit(), quality.dataset.as_str()));
+                }
+            }
+        }
+    }
+    Ok(())
 }
 
 pub fn comparison_of<'a>(qualities: impl Iterator<Item = &'a Quality>) -> ComparisonReport {
@@ -313,7 +333,7 @@ pub fn comparison_frames(metrics: &[Metric], comparison: &[Comparison]) -> Strin
                     row.key.as_str(),
                     row.name.as_str(),
                     row.kind.as_str(),
-                    metric.key(),
+                    &metric.header(),
                     &time.to_string(),
                     &frame.images.to_string(),
                     values[0].as_str(),
@@ -328,7 +348,8 @@ pub fn comparison_frames(metrics: &[Metric], comparison: &[Comparison]) -> Strin
 
 pub fn samples(metrics: &[Metric], comparison: &[Comparison]) -> String {
     let mut fields = vec!["group", "set_key", "set", "kind", "dataset", "objects"];
-    fields.extend(metrics.iter().map(Metric::key));
+    let headers = metrics.iter().map(Metric::header).collect::<Vec<_>>();
+    fields.extend(headers.iter().map(String::as_str));
     let mut lines = vec![grana_measure::csv::line(&fields)];
     for row in comparison {
         for sample in &row.samples {
@@ -367,11 +388,11 @@ fn header(metrics: &[Metric]) -> String {
     let mut fields = vec!["group", "set_key", "set", "kind", "images", "objects"];
     let means = metrics
         .iter()
-        .map(|metric| format!("{}_mean", metric.key()))
+        .map(|metric| format!("{}_mean", metric.header()))
         .collect::<Vec<_>>();
     let deviations = metrics
         .iter()
-        .map(|metric| format!("{}_std", metric.key()))
+        .map(|metric| format!("{}_std", metric.header()))
         .collect::<Vec<_>>();
     fields.extend(means.iter().map(String::as_str));
     fields.extend(deviations.iter().map(String::as_str));
