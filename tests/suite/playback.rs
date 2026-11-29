@@ -17,7 +17,7 @@ use grana_volume::{
 
 use crate::support::{budget, gpu, spot_set};
 
-fn play(delivery: Delivery) -> Option<(u32, usize, usize)> {
+fn play(delivery: Delivery) -> Option<(usize, usize, Vec<Duration>, usize)> {
     let gpu = gpu()?;
     let path = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("assets/data/zebrafish_neuromast.ome.tif");
@@ -54,9 +54,11 @@ fn play(delivery: Delivery) -> Option<(u32, usize, usize)> {
     camera.fit(session.scene().expect("a scene").dataset.world_size(), 1.0);
     let frames = session.scene().expect("a scene").frame_count();
     let deadline = Instant::now() + Duration::from_secs(120);
-    let mut time = 0u32;
+    let mut last = Instant::now();
     let mut stepped = 0u32;
     let mut draws = 0usize;
+    let mut beats = Vec::new();
+    let mut unpresented = 0usize;
     while stepped < frames {
         session.poll();
         let current = session.scene().expect("a scene").time();
@@ -67,16 +69,20 @@ fn play(delivery: Delivery) -> Option<(u32, usize, usize)> {
                 .scene()
                 .is_some_and(|scene| scene.time() == requests.time)
         {
-            session.request(
-                requests.time,
-                requests.epoch,
-                &requests.volume,
-                &requests.prefetch,
-            );
+            session.request(requests.time, &requests.volume, &requests.prefetch);
         }
         let bricks = session.take_bricks();
         if !bricks.is_empty() {
             engine.upload(&bricks);
+        }
+        let now = Instant::now();
+        let mut advanced = false;
+        if now.duration_since(last) >= BEAT {
+            session.set_time((current + 1) % frames);
+            beats.push(now.duration_since(last));
+            last = now;
+            stepped += 1;
+            advanced = true;
         }
         engine
             .draw(
@@ -91,31 +97,36 @@ fn play(delivery: Delivery) -> Option<(u32, usize, usize)> {
                 },
             )
             .expect("the viewport draws");
-        let info = engine.info();
         draws += 1;
-        if info.drawn && info.view.complete() {
-            time = (current + 1) % frames;
-            session.set_time(time);
-            stepped += 1;
+        if advanced && !engine.info().drawn {
+            unpresented += 1;
         }
         assert!(
             Instant::now() < deadline,
-            "playback stalled at frame {time} after {stepped} of {frames} advances with {} draws",
-            draws
+            "playback stalled at frame {current} after {stepped} of {frames} advances with {draws} draws"
         );
         std::thread::sleep(Duration::from_millis(2));
     }
-    Some((time, draws, frames as usize))
+    Some((draws, frames as usize, beats, unpresented))
 }
+
+const BEAT: Duration = Duration::from_millis(90);
 
 #[test]
 fn playback_advances_through_the_time_series() {
-    let Some((time, draws, frames)) = play(Delivery::Awaited) else {
+    let Some((draws, frames, beats, unpresented)) = play(Delivery::Playback) else {
         return;
     };
     assert_eq!(
-        time, 0,
-        "playback stopped at frame {time} instead of wrapping the {frames} frames it drew in {draws} draws"
+        unpresented, 0,
+        "the {unpresented} beats after the {frames} draws waited for residency instead of presenting the frame they moved to"
+    );
+    let mut sorted = beats;
+    sorted.sort_unstable();
+    let median = sorted[sorted.len() / 2];
+    assert!(
+        median <= Duration::from_millis(120),
+        "playback kept a {median:?} beat interval across the {frames} frames in {draws} draws"
     );
 }
 

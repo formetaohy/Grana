@@ -2957,7 +2957,7 @@ fn reveals_the_surface_behind_a_moving_occluder() {
 }
 
 #[test]
-fn prefetches_the_carried_frame_into_vacant_slots() {
+fn prefetches_the_carried_frame_across_the_wrap() {
     let Some(gpu) = gpu() else {
         return;
     };
@@ -3014,7 +3014,7 @@ fn prefetches_the_carried_frame_into_vacant_slots() {
         region: Region::none(),
         scene: &scene,
         viewport: WHOLE,
-        delivery: grana_render::Delivery::Awaited,
+        delivery: grana_render::Delivery::Playback,
     };
     let mut issued = Vec::new();
     settle_time(
@@ -3022,17 +3022,17 @@ fn prefetches_the_carried_frame_into_vacant_slots() {
         &mut renderer,
         &volume,
         &view,
-        0,
+        1,
         &mut Vec::new(),
         &mut issued,
     );
     assert!(
         !issued.is_empty(),
-        "a settled playback frame prefetches the frame it carries towards"
+        "the last frame prefetches the frame it carries towards"
     );
     assert!(
-        issued.iter().all(|request| request.time == 1),
-        "the prefetch names the carried frame: {:?}",
+        issued.iter().all(|request| request.time == 0),
+        "the prefetch names the carried frame across the wrap: {:?}",
         issued
             .iter()
             .map(|request| request.time)
@@ -3049,7 +3049,7 @@ fn prefetches_the_carried_frame_into_vacant_slots() {
         &mut renderer,
         &volume,
         &view,
-        1,
+        0,
         &mut demanded,
         &mut Vec::new(),
     );
@@ -3066,7 +3066,7 @@ fn prefetches_the_carried_frame_into_vacant_slots() {
 fn timed<'a>(view: &'a View<'a>, time: u32) -> Frame<'a, 'a> {
     Frame {
         time,
-        delivery: grana_render::Delivery::Awaited,
+        delivery: grana_render::Delivery::Playback,
         ..frame(view)
     }
 }

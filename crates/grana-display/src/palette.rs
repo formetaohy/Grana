@@ -11,8 +11,48 @@ pub const CATEGORICAL: [[f32; 3]; 8] = [
 
 pub const GROUP_NEUTRAL: [f32; 3] = [0.42, 0.42, 0.46];
 
+const GOLDEN_STEP: u64 = 0x9E37_79B9_7F4A_7C15;
+
 pub fn categorical(index: usize) -> [f32; 3] {
     CATEGORICAL[index % CATEGORICAL.len()]
+}
+
+pub fn identity(identity: u32) -> [f32; 3] {
+    assert!(identity != 0, "an object identity is positive");
+    let mixed = mix(u64::from(identity));
+    let hue = (u64::from(identity).wrapping_mul(GOLDEN_STEP) >> 40) as f32 / 16_777_216.0;
+    let band = (mixed >> 40) as u8 as f32 / 255.0;
+    let saturation = (0.58 + 0.26 * band).min(1.0);
+    let lightness = 0.46 + 0.20 * band;
+    hsl(hue, saturation, lightness)
+}
+
+fn mix(value: u64) -> u64 {
+    let value = value.wrapping_add(0x9E37_79B9_7F4A_7C15);
+    let value = (value ^ (value >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+    let value = (value ^ (value >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+    value ^ (value >> 31)
+}
+
+fn hsl(hue: f32, saturation: f32, lightness: f32) -> [f32; 3] {
+    let high = match lightness < 0.5 {
+        true => lightness * (1.0 + saturation),
+        false => lightness + saturation - lightness * saturation,
+    };
+    let low = 2.0 * lightness - high;
+    let channel = |offset: f32| {
+        let position = (hue + offset).rem_euclid(1.0);
+        if position < 1.0 / 6.0 {
+            low + (high - low) * 6.0 * position
+        } else if position < 0.5 {
+            high
+        } else if position < 2.0 / 3.0 {
+            low + (high - low) * (2.0 / 3.0 - position) * 6.0
+        } else {
+            low
+        }
+    };
+    [channel(1.0 / 3.0), channel(0.0), channel(-1.0 / 3.0)]
 }
 
 pub fn group_tint(group: Option<u32>) -> [f32; 3] {

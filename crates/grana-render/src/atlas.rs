@@ -859,10 +859,6 @@ impl Atlas {
         slots
     }
 
-    pub fn vacancies(&self) -> usize {
-        self.space.free
-    }
-
     pub fn available(&self) -> usize {
         self.slots
             .iter()

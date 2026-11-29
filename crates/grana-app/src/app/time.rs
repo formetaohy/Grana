@@ -13,16 +13,12 @@ impl App {
     }
 
     pub(super) fn playback_delay(&self) -> Duration {
-        if !self.frame_info().drawn {
-            STREAM_POLL
-        } else {
-            self.playback_wait()
-        }
+        self.playback_wait().min(STREAM_POLL)
     }
 
     pub(super) fn delivery(&self) -> Delivery {
         if !self.workspace.playback.previewing && self.workspace.playback.playing {
-            Delivery::Awaited
+            Delivery::Playback
         } else {
             Delivery::Immediate
         }
@@ -60,20 +56,19 @@ impl App {
             return;
         }
         let current = scene.time();
-        if !self.frame_info().drawn {
-            return;
-        }
         let now = Instant::now();
-        let due = self
-            .last_advance
-            .is_none_or(|last| now.duration_since(last) >= PLAYBACK_INTERVAL);
-        if !due {
+        let Some(last) = self.last_advance else {
+            self.last_advance = Some(now);
+            return;
+        };
+        let beats = (now.duration_since(last).as_nanos() / PLAYBACK_INTERVAL.as_nanos()) as u64;
+        if beats == 0 {
             return;
         }
-        let next = (current + 1) % frames;
-        self.session.set_time(next);
+        let steps = beats.min(u64::from(frames - 1)) as u32;
+        self.session.set_time((current + steps) % frames);
         self.workspace.playback.previewing = false;
-        self.last_advance = Some(now);
+        self.last_advance = Some(last + PLAYBACK_INTERVAL * steps);
     }
 
     pub(super) fn advance_animation(&mut self) {

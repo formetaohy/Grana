@@ -108,15 +108,10 @@ impl FrameInfo {
 #[derive(Default)]
 pub struct Requests {
     pub time: u32,
-    pub epoch: u64,
     pub volume: Vec<BrickRequest>,
     pub prefetch: Vec<BrickRequest>,
     pub unavailable: Vec<BrickRequest>,
     pub view: ViewInfo,
-}
-
-pub(super) fn carried_frame(time: u32, frames: u32) -> u32 {
-    (time + 1) % frames
 }
 
 #[derive(Clone, Copy)]
@@ -134,13 +129,13 @@ pub(crate) struct SliceTargets<'a> {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Delivery {
     Immediate,
-    Awaited,
+    Playback,
     Assured,
 }
 
 impl Delivery {
     pub fn awaits(self) -> bool {
-        self == Self::Awaited
+        self != Self::Immediate
     }
 
     pub fn assures(self) -> bool {
@@ -148,7 +143,7 @@ impl Delivery {
     }
 
     pub fn prefetches(self) -> bool {
-        self == Self::Awaited
+        self == Self::Playback
     }
 
     pub fn shows_stale(self) -> bool {

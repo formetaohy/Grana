@@ -1,7 +1,7 @@
 use std::sync::Arc;
 
 use glam::{Mat4, Vec2, Vec3};
-use grana_display::{CATEGORICAL, Camera, Palette, categorical};
+use grana_display::{CATEGORICAL, Camera, Palette};
 use grana_measure::Unit;
 use grana_scene::{ObjectColor, Scene, TrackColor};
 use grana_ui::{
@@ -70,7 +70,7 @@ pub enum LegendDomain {
         decimals: u8,
     },
     Categorical {
-        count: usize,
+        colors: Vec<[f32; 3]>,
     },
 }
 
@@ -358,9 +358,12 @@ pub fn legends(scene: &Scene) -> Vec<Legend> {
         {
             let domain = match metric {
                 ObjectColor::Identity => LegendDomain::Categorical {
-                    count: set
-                        .frame_shared(scene.time())
-                        .map_or(0, |frame| frame.object_count()),
+                    colors: scene
+                        .object_colors(set)
+                        .unwrap_or_default()
+                        .into_iter()
+                        .take(CATEGORICAL.len())
+                        .collect(),
                 },
                 _ => LegendDomain::Scale {
                     palette: set.object_coloring().palette(),
@@ -676,8 +679,8 @@ fn paint_legends(painter: &mut Painter, rect: Rect, legends: &[Legend], backdrop
                     *decimals,
                 );
             }
-            LegendDomain::Categorical { count } => {
-                paint_swatches(painter, left, body_top, *count);
+            LegendDomain::Categorical { colors } => {
+                paint_swatches(painter, left, body_top, colors);
             }
         }
         title_top = body_bottom + 30.0;
@@ -735,10 +738,8 @@ fn paint_ticks(
     }
 }
 
-fn paint_swatches(painter: &mut Painter, left: f32, top: f32, count: usize) {
-    let shown = count.min(CATEGORICAL.len());
-    for index in 0..shown {
-        let [red, green, blue] = categorical(index);
+fn paint_swatches(painter: &mut Painter, left: f32, top: f32, colors: &[[f32; 3]]) {
+    for (index, [red, green, blue]) in colors.iter().copied().enumerate() {
         let x = left + 2.0 + index as f32 * (LEGEND_SWATCH + LEGEND_SWATCH_GAP);
         painter.rect(
             Rect::from_min_max(

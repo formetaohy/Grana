@@ -69,7 +69,6 @@ impl App {
                 .is_some_and(|scene| scene.time() == requests.time);
             session.request(
                 time,
-                requests.epoch,
                 if current { &requests.volume } else { &[] },
                 &requests.prefetch,
             );

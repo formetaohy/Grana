@@ -628,16 +628,23 @@ impl Session {
                     ));
                     return Effects::default();
                 }
-                let Some(scene) = self.scene.as_ref() else {
+                let Some(scene) = self.scene.as_mut() else {
                     self.message = Some(Message::error("no dataset is open"));
                     return Effects::default();
                 };
-                if scene.dataset.spacing() == spacing {
+                let changed = match scene.recalibrate(spacing) {
+                    Ok(changed) => changed,
+                    Err(detail) => {
+                        self.message = Some(Message::error(detail));
+                        return Effects {
+                            repaint: true,
+                            ..Effects::default()
+                        };
+                    }
+                };
+                if !changed {
                     self.message = Some(Message::info(voxel_size_line(spacing)));
                     return Effects::default();
-                }
-                if let Some(scene) = self.scene.as_mut() {
-                    scene.recalibrate(spacing);
                 }
                 self.measure.reset();
                 self.install_channels();
@@ -1091,10 +1098,9 @@ impl Session {
             source.set_time(scene.time());
         }
         let existing = scene.objects.iter().map(|set| set.id()).collect::<Vec<_>>();
-        self.in_flight
-            .retain(|request| request.time >= scene.time());
-        self.failed
-            .retain(|request, _| request.time >= scene.time());
+        let reel = grana_volume::Reel::new(scene.frame_count(), scene.time());
+        self.in_flight.retain(|request| reel.live(request.time));
+        self.failed.retain(|request, _| reel.live(request.time));
         self.realign();
         self.message = None;
         if recalibrated {

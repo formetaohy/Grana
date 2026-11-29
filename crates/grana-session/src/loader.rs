@@ -6,7 +6,9 @@ use grana_exec::{Cancel, Executor, Pipe, Poll, Priority, Role, Sender};
 use grana_image::{Format, Image, Plate, Series, Source};
 use grana_pipeline::Channels;
 use grana_scene::Drifts;
-use grana_volume::{BrickRequest, CHANNEL_LIMIT, Fingerprint, PackedBrick, Pyramid, VolumeSeries};
+use grana_volume::{
+    BrickRequest, CHANNEL_LIMIT, Fingerprint, PackedBrick, Pyramid, Reel, VolumeSeries,
+};
 
 const INBOX: usize = 64;
 
@@ -56,11 +58,29 @@ pub struct Loader {
 
 struct Shared {
     time: AtomicU32,
-    plan: AtomicU64,
+    frames: AtomicU32,
     drifts: RwLock<Drifts>,
     channels: RwLock<Option<Arc<Channels>>>,
     generation: AtomicU64,
     closed: AtomicBool,
+}
+
+impl Shared {
+    fn reel(&self) -> Option<Reel> {
+        let frames = self.frames.load(AtomicOrdering::Relaxed);
+        (frames > 0).then(|| Reel::new(frames, self.time.load(AtomicOrdering::Relaxed)))
+    }
+
+    fn live(&self, time: u32) -> bool {
+        self.reel().is_none_or(|reel| reel.live(time))
+    }
+}
+
+fn superseded(shared: &Shared, generation: u64, time: u32, cancel: &Cancel) -> bool {
+    shared.closed.load(AtomicOrdering::Relaxed)
+        || cancel.cancelled()
+        || shared.generation.load(AtomicOrdering::Relaxed) != generation
+        || !shared.live(time)
 }
 
 impl Loader {
@@ -86,6 +106,7 @@ impl Loader {
             transfer: None,
         };
         let channels = Arc::new(Channels::stored(Arc::new(image)));
+        let frames = channels.pyramid().frame_count();
         let (sender, events) = Pipe::new(INBOX);
         (
             Self {
@@ -94,7 +115,7 @@ impl Loader {
                 reader: Executor::lane(Role::Read),
                 shared: Arc::new(Shared {
                     time: AtomicU32::new(0),
-                    plan: AtomicU64::new(0),
+                    frames: AtomicU32::new(frames),
                     drifts: RwLock::new(Drifts::new()),
                     channels: RwLock::new(Some(channels)),
                     generation: AtomicU64::new(0),
@@ -127,7 +148,7 @@ impl Loader {
         let (sender, events) = Pipe::new(INBOX);
         let shared = Arc::new(Shared {
             time: AtomicU32::new(0),
-            plan: AtomicU64::new(0),
+            frames: AtomicU32::new(0),
             drifts: RwLock::new(Drifts::new()),
             channels: RwLock::new(None),
             generation: AtomicU64::new(0),
@@ -172,22 +193,16 @@ impl Loader {
         self.shared.generation.fetch_add(1, AtomicOrdering::Relaxed);
     }
 
-    pub fn set_plan(&self, plan: u64) {
-        self.shared.plan.store(plan, AtomicOrdering::Relaxed);
-    }
-
     pub fn request(&self, demand: &[BrickRequest], prefetch: &[BrickRequest]) -> bool {
         if self.shared.closed.load(AtomicOrdering::Relaxed) {
             return false;
         }
-        let current = self.shared.time.load(AtomicOrdering::Relaxed);
         let generation = self.generation();
-        let plan = self.shared.plan.load(AtomicOrdering::Relaxed);
         for (priority, requests) in [(Priority::Demand, demand), (Priority::Background, prefetch)] {
             let batch = requests
                 .iter()
                 .copied()
-                .filter(|request| request.time >= current)
+                .filter(|request| self.shared.live(request.time))
                 .collect::<Vec<_>>();
             if batch.is_empty() {
                 continue;
@@ -197,7 +212,7 @@ impl Loader {
             self.reader
                 .submit_batch(priority, batch, BATCH, move |cancel, request| {
                     let outcome = grana_exec::contain(|| {
-                        read(request, plan, generation, &shared, cancel, &events);
+                        read(request, generation, &shared, cancel, &events);
                     });
                     if let Err(fault) = outcome {
                         events.send_until(
@@ -240,11 +255,13 @@ impl Loader {
     }
 
     pub fn set_channels(&self, channels: Channels) {
+        let frames = channels.pyramid().frame_count();
         *self
             .shared
             .channels
             .write()
             .unwrap_or_else(|error| error.into_inner()) = Some(Arc::new(channels));
+        self.shared.frames.store(frames, AtomicOrdering::Relaxed);
     }
 
     pub fn channels(&self) -> Option<Arc<Channels>> {
@@ -338,28 +355,23 @@ fn open(source: Source, remote: bool, shared: &Shared, cancel: &Cancel, sender: 
         return;
     }
     let reader = Arc::new(Channels::stored(Arc::new(reader)));
+    let frames = reader.pyramid().frame_count();
     *shared
         .channels
         .write()
         .unwrap_or_else(|error| error.into_inner()) = Some(reader);
+    shared.frames.store(frames, AtomicOrdering::Relaxed);
     sender.send_until(opened, stopped);
 }
 
 fn read(
     request: BrickRequest,
-    plan: u64,
     generation: u64,
     shared: &Shared,
     cancel: &Cancel,
     events: &Sender<Event>,
 ) {
-    let shut = || shared.closed.load(AtomicOrdering::Relaxed) || cancel.cancelled();
-    let stopped = || {
-        shut()
-            || shared.plan.load(AtomicOrdering::Relaxed) != plan
-            || shared.generation.load(AtomicOrdering::Relaxed) != generation
-            || request.time < shared.time.load(AtomicOrdering::Relaxed)
-    };
+    let stopped = || superseded(shared, generation, request.time, cancel);
     if stopped() {
         return;
     }

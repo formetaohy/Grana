@@ -162,14 +162,6 @@ impl ViewKey {
             && self.slice == other.slice
     }
 
-    pub(super) fn same_plan(&self, other: &Self) -> bool {
-        self.epoch == other.epoch
-            && self.time == other.time
-            && self.size == other.size
-            && self.levels == other.levels
-            && self.slice == other.slice
-    }
-
     pub(super) fn prefetch_digest(&self) -> u64 {
         let mut hasher = DefaultHasher::new();
         self.epoch.hash(&mut hasher);

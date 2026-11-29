@@ -14,6 +14,7 @@ mod level;
 mod no_data;
 mod pack;
 mod pyramid;
+mod reel;
 mod region;
 mod resample;
 mod semantics;
@@ -46,6 +47,7 @@ pub use pack::{
     texels,
 };
 pub use pyramid::Pyramid;
+pub use reel::Reel;
 pub use region::Region;
 pub use resample::{Filter, nearest_index, resample};
 pub use semantics::{Reduction, VoxelSemantics};

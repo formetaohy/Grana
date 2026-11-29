@@ -124,6 +124,22 @@ impl Region {
         self.center = center;
     }
 
+    pub fn scaled(self, factor: Vec3) -> Option<Self> {
+        assert!(
+            factor.is_finite() && factor.cmpgt(Vec3::ZERO).all(),
+            "a region scales by positive factors"
+        );
+        let axes = self.axes.map(|axis| axis * factor);
+        let half = [0, 1, 2].map(|index| self.half[index] * axes[index].length());
+        let mut region = Self::checked(
+            (self.center * factor).to_array(),
+            axes.map(|axis| axis.normalize().to_array()),
+            half,
+        )?;
+        region.enabled = self.enabled;
+        Some(region)
+    }
+
     pub fn set_half(&mut self, half: Vec3) {
         assert!(
             half.is_finite() && half.cmpgt(Vec3::ZERO).all(),

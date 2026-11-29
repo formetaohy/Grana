@@ -56,12 +56,7 @@ fn detects_surfaces_masks_a_channel_and_captures() {
         assert_eq!(scene.derived()[0].spec().source(), 0);
     }
 
-    session.request(
-        0,
-        0,
-        &[BrickRequest::new(0, 0, BrickCoord::new(1, 0, 0))],
-        &[],
-    );
+    session.request(0, &[BrickRequest::new(0, 0, BrickCoord::new(1, 0, 0))], &[]);
     let deadline = Instant::now() + Duration::from_secs(30);
     let bricks = loop {
         session.poll();
@@ -1599,6 +1594,13 @@ fn marks_edits_unsaved_and_recovers_an_autosaved_analysis() {
         .dataset
         .pyramid()
         .calibration();
+    while let Some(set) = session
+        .scene()
+        .and_then(|scene| scene.objects.iter().next())
+        .map(|set| set.id())
+    {
+        session.execute(Command::RemoveObject(set));
+    }
     session.execute(Command::SetVoxelSize(Spacing::new(0.42, 0.42, 1.2)));
     assert_eq!(
         session
@@ -2122,12 +2124,7 @@ fn a_mask_radius_restreams_the_engine_without_rebuilding_the_dataset() {
                     .expect("the demand polls")
                 {
                     *streamed += requests.volume.len();
-                    session.request(
-                        requests.time,
-                        requests.epoch,
-                        &requests.volume,
-                        &requests.prefetch,
-                    );
+                    session.request(requests.time, &requests.volume, &requests.prefetch);
                 }
                 let bricks = session.take_bricks();
                 if !bricks.is_empty() {
@@ -2250,12 +2247,7 @@ fn reads_each_streamed_brick_once() {
                     "the stream asked again for a brick it had already read"
                 );
             }
-            session.request(
-                requests.time,
-                requests.epoch,
-                &requests.volume,
-                &requests.prefetch,
-            );
+            session.request(requests.time, &requests.volume, &requests.prefetch);
         }
         engine
             .draw(
@@ -2356,7 +2348,7 @@ fn drops_volume_reads_that_predate_a_content_change() {
     let bricks = (0..64)
         .map(|_| BrickRequest::new(0, 0, BrickCoord::new(0, 0, 0)))
         .collect::<Vec<_>>();
-    session.request(0, 0, &bricks, &[]);
+    session.request(0, &bricks, &[]);
     assert!(session.pending() > 0, "the brick reads are in flight");
     session.execute(Command::Undo);
     let deadline = Instant::now() + Duration::from_secs(2);
@@ -2368,7 +2360,7 @@ fn drops_volume_reads_that_predate_a_content_change() {
         );
         std::thread::sleep(Duration::from_millis(2));
     }
-    session.request(0, 0, &bricks[..1], &[]);
+    session.request(0, &bricks[..1], &[]);
     let deadline = Instant::now() + Duration::from_secs(30);
     loop {
         session.poll();
@@ -2585,6 +2577,45 @@ fn keeps_the_channel_surface_of_a_frame_it_has_already_traced() {
             &frame(&session, 0).expect("the first frame remains")
         ),
         "a revisited frame keeps the object surface it traced"
+    );
+}
+
+#[test]
+fn recalibrating_rescales_the_scope_and_refuses_to_discard_results() {
+    let mut session = Session::new();
+    open_series(&mut session, "scope", series());
+    let scope = Region::axis_aligned(Vec3::new(-1.0, -2.0, -3.0), Vec3::new(3.0, 6.0, 9.0));
+    session.execute(Command::SetRegion(scope));
+    session.execute(Command::SetVoxelSize(Spacing::new(0.2, 0.2, 0.2)));
+    let scene = session.scene().expect("the series opens");
+    assert_eq!(scene.dataset.spacing(), Spacing::new(0.2, 0.2, 0.2));
+    assert_eq!(
+        scene.region.center(),
+        Vec3::new(2.0, 4.0, 6.0),
+        "the scope follows the voxels into their new world size"
+    );
+    assert_eq!(
+        scene.region.half(),
+        Vec3::new(4.0, 8.0, 12.0),
+        "the scope keeps the voxels it covers"
+    );
+    session.execute(Command::AddObject(ObjectKind::Spots));
+    session.execute(Command::SetVoxelSize(Spacing::new(0.3, 0.3, 0.3)));
+    let scene = session.scene().expect("the series stays open");
+    assert_eq!(
+        scene.dataset.spacing(),
+        Spacing::new(0.2, 0.2, 0.2),
+        "a refused voxel size leaves the dataset alone"
+    );
+    assert_eq!(
+        scene.region.center(),
+        Vec3::new(2.0, 4.0, 6.0),
+        "a refused voxel size leaves the scope alone"
+    );
+    assert_eq!(
+        session.message().map(|message| message.kind()),
+        Some(grana_session::Kind::Error),
+        "the refusal says what blocks the voxel size"
     );
 }
 

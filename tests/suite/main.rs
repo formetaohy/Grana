@@ -1,4 +1,5 @@
 mod analysis;
+mod appearance;
 mod command;
 mod core;
 mod evaluation;

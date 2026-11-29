@@ -72,4 +72,24 @@ impl Clip {
             offset: -self.offset,
         }
     }
+
+    pub fn scaled(self, factor: Vec3) -> Self {
+        assert!(
+            factor.is_finite() && factor.cmpgt(Vec3::ZERO).all(),
+            "a clip plane scales by positive factors"
+        );
+        if !self.enabled() {
+            return self;
+        }
+        let normal = Vec3::new(
+            self.normal.x / factor.x,
+            self.normal.y / factor.y,
+            self.normal.z / factor.z,
+        );
+        let length = normal.length();
+        Self {
+            normal: normal / length,
+            offset: self.offset / length,
+        }
+    }
 }

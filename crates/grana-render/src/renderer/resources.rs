@@ -1,7 +1,7 @@
 use bytemuck::cast_slice;
 use grana_volume::{
     BRICK_SIDE, BrickCoord, BrickGrid, BrickRequest, ChannelSet, Damage, PADDED_SIDE, Pack,
-    PackedBrick, UNIT_MAXIMUM,
+    PackedBrick, Reel, UNIT_MAXIMUM,
 };
 
 use crate::atlas::ResidentBrick;
@@ -332,7 +332,7 @@ impl Resources {
                 pyramid,
                 arena,
                 total,
-                time,
+                reel: Reel::new(pyramid.frame_count(), time),
             };
             let (prefetched, refreshes) = residence.streams();
             for (position, (request, packed)) in bricks.iter().enumerate() {
@@ -586,7 +586,7 @@ struct Placement<'a> {
     pyramid: &'a Pyramid,
     arena: &'a BrickArena,
     total: usize,
-    time: u32,
+    reel: Reel,
 }
 
 impl Placement<'_> {
@@ -594,7 +594,7 @@ impl Placement<'_> {
         let BrickRequest {
             time, level, coord, ..
         } = *request;
-        if time < self.time
+        if !self.reel.live(time)
             || level >= self.pyramid.level_count()
             || level < self.arena.first()
             || time >= self.pyramid.frame_count()

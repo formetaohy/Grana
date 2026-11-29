@@ -407,7 +407,9 @@ impl Session {
             if let Some(scene) = self.scene.as_mut() {
                 let time = view.time.min(scene.frame_count().saturating_sub(1));
                 scene.set_time(time);
-                self.in_flight.retain(|request| request.time >= time);
+                let reel = grana_volume::Reel::new(scene.frame_count(), time);
+                self.in_flight.retain(|request| reel.live(request.time));
+                self.failed.retain(|request, _| reel.live(request.time));
                 if let Some(source) = self.source.as_ref() {
                     source.set_time(time);
                 }

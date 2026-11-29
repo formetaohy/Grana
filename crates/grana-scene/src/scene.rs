@@ -24,9 +24,7 @@ use crate::state::{HASH_OFFSET, SetState, mix};
 use crate::table_request::TableRequest;
 use crate::track_layer::TrackLayer;
 use glam::Vec3;
-use grana_display::{
-    Coloring, Extent, Material, Shading, TransferFunction, VolumeMode, categorical,
-};
+use grana_display::{Coloring, Extent, Material, Shading, TransferFunction, VolumeMode, identity};
 use grana_geometry::ray_hit;
 use grana_measure::{
     Aggregate, Classifier, Group, Grouping, Measurement, ObjectColoc, RelationRow, Table,
@@ -1127,7 +1125,14 @@ impl Scene {
         let metric = set.object_coloring().metric()?;
         if metric == ObjectColor::Identity {
             let frame = set.frame_shared(self.time)?;
-            return Some((0..frame.object_count()).map(categorical).collect());
+            return Some(
+                frame
+                    .ids()
+                    .as_slice()
+                    .iter()
+                    .map(|id| identity(id.raw()))
+                    .collect(),
+            );
         }
         let extent = self.objects.object_extent(set.id())?;
         let values = self.objects.metric_values(set.id(), metric, self.time)?;
@@ -1201,31 +1206,72 @@ impl Scene {
         self.clip = clip;
     }
 
-    pub fn recalibrate(&mut self, spacing: Spacing) {
+    pub fn recalibrate(&mut self, spacing: Spacing) -> Result<bool, String> {
         let calibration = self.dataset.pyramid().calibration();
         let calibration = match calibration.measured() {
             true => calibration,
             false => Calibration::Declared,
         };
-        self.place_spacing(spacing, calibration);
-    }
-
-    fn place_spacing(&mut self, spacing: Spacing, calibration: Calibration) {
         if self.dataset.spacing() == spacing && self.dataset.pyramid().calibration() == calibration
         {
-            return;
+            return Ok(false);
         }
+        if let Some(work) = self.recorded_work() {
+            return Err(format!(
+                "the voxel size cannot change while the scene holds {work}; delete it first"
+            ));
+        }
+        let previous = self.dataset.spacing();
+        let factor = Vec3::new(
+            spacing.x() / previous.x(),
+            spacing.y() / previous.y(),
+            spacing.z() / previous.z(),
+        );
+        let Some(region) = self.region.scaled(factor) else {
+            return Err(
+                "the region is rotated away from the voxel axes and the new voxel size cannot re-express it; align the region to the axes first"
+                    .to_string(),
+            );
+        };
+        let clip = self.clip.scaled(factor);
         self.dataset = self.dataset.with_calibration(spacing, calibration);
-        let half = 0.5 * self.dataset.world_size();
-        self.region = Region::full(-half, half);
-        self.clip = Clip::none();
-        self.annotations = Annotations::new();
-        self.set_drifts(Drifts::new());
-        self.set_registration(Registration::default());
-        self.mask_radius = 0.0;
+        self.region = region;
+        self.clip = clip;
         self.derive_objects();
         self.coloc = Coloc::new(self.channels.len());
         self.sync_coloc_mask();
+        Ok(true)
+    }
+
+    fn recorded_work(&self) -> Option<String> {
+        let mut work = Vec::new();
+        let analysed = self
+            .objects
+            .iter()
+            .filter(|set| set.provenance().traced_channel().is_none())
+            .count();
+        if analysed > 0 {
+            work.push(format!("{analysed} analysed object sets"));
+        }
+        if !self.annotations.is_empty() {
+            work.push(format!("{} annotations", self.annotations.len()));
+        }
+        if !self.drifts.is_empty() {
+            work.push("a drift correction".to_string());
+        }
+        if !self.registration.is_empty() {
+            work.push("a channel registration".to_string());
+        }
+        if !self.derived.is_empty() {
+            work.push(format!("{} derived channels", self.derived.len()));
+        }
+        if self.mask_filter.is_some() {
+            work.push("an analysis mask".to_string());
+        }
+        if !self.overlays.is_empty() {
+            work.push("object overlays".to_string());
+        }
+        (!work.is_empty()).then(|| work.join(", "))
     }
 
     pub fn drifts(&self) -> &Drifts {

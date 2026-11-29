@@ -49,7 +49,7 @@ use grana_scene::{
 use grana_store::SPILL_BUDGET;
 use grana_store::SpillStore;
 use grana_volume::{
-    BrickRequest, Calibration, Damage, Fingerprint, PackedBrick, Spacing, packed_bytes,
+    BrickRequest, Calibration, Damage, Fingerprint, PackedBrick, Reel, Spacing, packed_bytes,
 };
 
 use crate::access::Access;
@@ -200,7 +200,6 @@ pub struct Session {
     analysis: Vec<Analysis>,
     progress: Vec<Progress>,
     in_flight: HashSet<BrickRequest>,
-    plan: u64,
     abandoned: Vec<BrickRequest>,
     retries: Vec<BrickRequest>,
     retry_view: bool,
@@ -306,7 +305,6 @@ impl Session {
             analysis: Vec::new(),
             progress: Vec::new(),
             in_flight: HashSet::new(),
-            plan: 0,
             abandoned: Vec::new(),
             retries: Vec::new(),
             retry_view: false,
@@ -933,13 +931,7 @@ impl Session {
     pub fn write_progress(&self) -> Option<(&str, usize, usize)> {
         self.tasks.progress()
     }
-    pub fn request(
-        &mut self,
-        time: u32,
-        plan: u64,
-        demand: &[BrickRequest],
-        prefetch: &[BrickRequest],
-    ) {
+    pub fn request(&mut self, time: u32, demand: &[BrickRequest], prefetch: &[BrickRequest]) {
         if self.loading.is_some() {
             return;
         }
@@ -947,25 +939,21 @@ impl Session {
             return;
         };
         let count = channels.pyramid().channel_count();
+        let reel = Reel::new(channels.pyramid().frame_count(), time);
         let now = Instant::now();
         let Self {
             source,
             in_flight,
-            plan: plan_state,
             failed,
             message,
             reads_started,
             ..
         } = self;
-        failed.retain(|request, _| request.time >= time);
+        failed.retain(|request, _| reel.live(request.time));
+        in_flight.retain(|request| reel.live(request.time));
         let Some(loader) = source.as_ref() else {
             return;
         };
-        loader.set_plan(plan);
-        if plan != *plan_state {
-            *plan_state = plan;
-            in_flight.clear();
-        }
         let bytes = |request: &BrickRequest| packed_bytes(count, request.channels);
         let mut used = in_flight.iter().map(bytes).sum::<u64>();
         let mut held = in_flight.len();
@@ -973,7 +961,7 @@ impl Session {
         let mut prefetch_batch = Vec::with_capacity(prefetch.len().min(MAX_IN_FLIGHT));
         for (bricks, batch) in [(demand, &mut demand_batch), (prefetch, &mut prefetch_batch)] {
             for request in bricks {
-                if request.time < time || in_flight.contains(request) {
+                if !reel.live(request.time) || in_flight.contains(request) {
                     continue;
                 }
                 let cost = bytes(request);
@@ -1019,8 +1007,9 @@ impl Session {
         }
         scene.set_time(time);
         self.mask_extents = scene.mask_extents(time);
-        self.in_flight.retain(|request| request.time >= time);
-        self.failed.retain(|request, _| request.time >= time);
+        let reel = Reel::new(scene.frame_count(), time);
+        self.in_flight.retain(|request| reel.live(request.time));
+        self.failed.retain(|request, _| reel.live(request.time));
         if let Some(source) = &self.source {
             source.set_time(time);
         }
@@ -1111,7 +1100,7 @@ mod tests {
         session
             .failed
             .insert(brick, Backoff::failed(None, Instant::now(), true));
-        session.request(0, 0, &[], &[]);
+        session.request(0, &[], &[]);
         assert!(
             matches!(
                 session.failed.get(&brick),

@@ -8,6 +8,7 @@ use super::{Input, Planned, levels};
 use crate::hollow::Cursor;
 use crate::planner::{Demand, decode_plan};
 use crate::schema::Versions;
+use grana_volume::Reel;
 
 const PREFETCH_LIMIT: usize = 1024;
 
@@ -50,7 +51,6 @@ pub(crate) struct Residence {
     words: usize,
     bytes: u64,
     epoch: u64,
-    plan: u64,
     style: Option<u64>,
     content: u32,
     generation: u64,
@@ -266,7 +266,6 @@ pub(crate) struct Adapt<'a> {
     pub(crate) size: [u32; 2],
     pub(crate) time: u32,
     pub(crate) versions: Versions,
-    pub(crate) awaits: bool,
     pub(crate) assured: bool,
     pub(crate) prefetch: bool,
     pub(crate) hollow: Option<Cursor<'a>>,
@@ -289,7 +288,6 @@ impl Residence {
             words: 0,
             bytes: 0,
             epoch: 0,
-            plan: 0,
             style: None,
             content: 0,
             generation: 0,
@@ -495,7 +493,6 @@ impl Residence {
             size,
             time,
             versions,
-            awaits,
             assured,
             prefetch,
             hollow,
@@ -546,12 +543,7 @@ impl Residence {
         );
         let replan = self.planned.as_ref() != Some(&key);
         let settled = !volume || self.settled == Some(key);
-        let ready_at_time = settled && (!assured || !planned.truncated);
-        let ready = if awaits || assured {
-            ready_at_time
-        } else {
-            true
-        };
+        let ready = !assured || (settled && !planned.truncated);
         Outlook {
             levels: planned.levels,
             key,
@@ -645,13 +637,6 @@ impl Residence {
         }
         atlas.advance_holds();
         atlas.touch(key.time, demand.info.level, demand.indices.iter().copied());
-        if self
-            .demand
-            .as_ref()
-            .is_none_or(|held| !held.key.same_plan(&key))
-        {
-            self.plan = self.plan.wrapping_add(1);
-        }
         let demand = ResidencyDemand { key, demand };
         self.missing.apply(&demand, atlas);
         let unfetchable = self.missing.unfetchable(demand.demand.info.level);
@@ -661,7 +646,7 @@ impl Residence {
             .then_some(key);
         self.settled = settled;
         self.demand = Some(demand);
-        self.measure_prefetch(pyramid, key.time);
+        self.measure_prefetch(pyramid, Reel::new(pyramid.frame_count(), key.time));
         let preview = key.prefetch_digest();
         if self.prefetch_key == Some(preview) {
             self.prefetch_stable = true;
@@ -674,14 +659,15 @@ impl Residence {
         self.restaged = false;
     }
 
-    fn measure_prefetch(&mut self, pyramid: &Pyramid, time: u32) {
+    fn measure_prefetch(&mut self, pyramid: &Pyramid, reel: Reel) {
+        let time = reel.current();
         let mut requests = Vec::new();
         self.batches.retain_mut(|batch| {
             if batch.time == time {
                 requests.append(&mut batch.requests);
                 false
             } else {
-                batch.time > time
+                reel.live(batch.time)
             }
         });
         let issued = requests.len();
@@ -706,14 +692,14 @@ impl Residence {
 
     fn prefetch_budget(&self, atlas: &Atlas, demand: &ResidencyDemand) -> usize {
         let wanted = demand.demand.indices.len();
-        let free = atlas.vacancies().saturating_sub(self.prefetched.len());
+        let free = atlas.available().saturating_sub(self.prefetched.len());
         let budget = (free.min(wanted) as f32 * self.prefetch_rate) as usize;
         budget.min(PREFETCH_LIMIT)
     }
 
-    fn observe(&mut self, time: u32) {
-        self.prefetched.retain(|request| request.time > time);
-        self.batches.retain(|batch| batch.time >= time);
+    fn observe(&mut self, reel: Reel) {
+        self.prefetched.retain(|request| reel.live(request.time));
+        self.batches.retain(|batch| reel.live(batch.time));
         let Some(demand) = self.demand.as_ref() else {
             return;
         };
@@ -749,12 +735,12 @@ impl Residence {
             }
             *restaged = false;
         }
-        self.observe(time);
+        let reel = Reel::new(pyramid.frame_count(), time);
+        self.observe(reel);
         self.prefetched.retain(|request| pending.contains(request));
         let demand = self.demand.as_ref().expect("the demand is staged");
         let mut requests = Requests {
             time: demand.key.time,
-            epoch: self.plan,
             unavailable: self.missing.marked.clone(),
             ..Default::default()
         };
@@ -789,14 +775,12 @@ impl Residence {
                 room -= 1;
             }
         }
-        if requests.volume.is_empty()
-            && prefetch
+        if prefetch
             && self.prefetch_stable
-            && pyramid.frame_count() > 1
+            && let Some(next) = reel.carried()
         {
-            let next = carried_frame(demand.key.time, pyramid.frame_count());
             let budget = self.prefetch_budget(atlas, demand);
-            if next > demand.key.time && budget > 0 {
+            if budget > 0 {
                 let issued = {
                     let prefetch = Prefetch {
                         budget,

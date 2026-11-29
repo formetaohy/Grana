@@ -13,7 +13,6 @@ use glam::Mat4;
 #[derive(Clone, Copy)]
 pub(super) struct Shot {
     pub(super) view: View,
-    pub(super) awaits: bool,
     pub(super) assured: bool,
     pub(super) stale: bool,
     pub(super) slice: bool,
@@ -35,7 +34,6 @@ impl Shot {
                 frame.region,
                 frame.time,
             ),
-            awaits: frame.delivery.awaits(),
             assured: frame.delivery.assures(),
             stale: frame.delivery.shows_stale(),
             slice,
@@ -257,7 +255,6 @@ impl Renderer {
             size: frame.size,
             time: frame.time,
             versions: scene.versions,
-            awaits: shot.awaits,
             assured: shot.assured,
             prefetch: frame.delivery.prefetches(),
             hollow: Some(crate::hollow::Cursor::new(&resources.atlas, frame.time)),
@@ -318,7 +315,7 @@ impl Renderer {
             true => residence.reserve(outlook.replan),
             false => None,
         };
-        if shot.awaits && !outlook.ready && reserved.is_none() {
+        if shot.assured && !outlook.ready && reserved.is_none() {
             info.rebuilt = false;
             info.fading = false;
             return Err(Halt::Hold(*info));
