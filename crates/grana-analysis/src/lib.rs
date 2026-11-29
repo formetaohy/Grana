@@ -2,6 +2,7 @@ mod budget;
 mod cell;
 mod channel;
 mod coloc;
+mod cube;
 mod detection;
 mod drift;
 mod fiducial;
@@ -25,6 +26,7 @@ pub use budget::Budget;
 pub use cell::{Band, CellField, CellSeed, GrowField, Growth, cell_band, cell_level};
 pub use channel::ChannelSet;
 pub use coloc::{ColocRead, ColocSampling, ColocScan, ColocScanConfig, coloc_sampling};
+pub use cube::{CUBE, CubeSet, Cubes, PAD, offset};
 pub use drift::{
     BLOCK, Blocks, Lattice, Sample, Smoothing, blocks as drift_blocks,
     correlation as drift_correlation, deform as drift_deform, mean as drift_mean,
@@ -44,5 +46,5 @@ pub use schedule::{Delivery, Run, ordered, parallel, workers};
 pub use surface::{
     SeedPolicy, Sources, SurfaceBuilder, SurfaceScan, apply, merge, recut, split, surface_level,
 };
-pub use trace::{Occupancy, TraceBand, TraceVoxel, Traced, Tracer};
+pub use trace::{TraceBand, TraceVoxel, Traced, Tracer};
 pub use track::TrackLinker;

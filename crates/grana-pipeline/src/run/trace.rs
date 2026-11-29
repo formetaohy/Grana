@@ -2,27 +2,27 @@ use std::ops::Range;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use grana_analysis::{Occupancy, TraceBand, TraceVoxel, Tracer};
+use grana_analysis::{CUBE, CubeSet, Cubes, PAD, TraceBand, TraceVoxel, Tracer, offset};
 use grana_object::{
     IntensityTable, ObjectId, ObjectIds, SampleAccumulator, SampleStatistics, SurfaceSet,
     SurfaceStatistics, Truncation,
 };
 use grana_scene::Drifts;
 use grana_store::SpillStore;
-use grana_volume::{ChannelInfo, Level, NoData, VoxelData, VoxelFormat};
-use grana_warp::Warp;
+use grana_volume::{Level, NoData, VoxelData, VoxelFormat, VoxelValue};
 use rayon::prelude::*;
 
 use crate::channels::Channels;
 
 pub enum SurfaceEvent {
     Progress { done: usize, total: usize },
-    Occupancy { planes: Vec<u64> },
+    Occupancy { planes: Vec<u8> },
     Surface { set: SurfaceSet },
 }
 
 const BAND: u32 = 48;
 const BAND_BYTES: u64 = 256 << 20;
+const READ_BYTES: u64 = 32 << 20;
 
 pub struct TraceRequest {
     channel: usize,
@@ -30,7 +30,7 @@ pub struct TraceRequest {
     level: Level,
     drifts: Drifts,
     store: Arc<SpillStore>,
-    occupancy: Option<Arc<[u64]>>,
+    occupancy: Option<Arc<[u8]>>,
 }
 
 impl TraceRequest {
@@ -40,7 +40,7 @@ impl TraceRequest {
         level: Level,
         drifts: Drifts,
         store: Arc<SpillStore>,
-        occupancy: Option<Arc<[u64]>>,
+        occupancy: Option<Arc<[u8]>>,
     ) -> Self {
         Self {
             channel,
@@ -79,158 +79,120 @@ pub fn trace(
         return Err("the dataset holds no voxel to trace a surface from".to_string());
     }
     let channels = pyramid.channel_count();
-    let voxels = u64::from(dims[0]) * u64::from(dims[1]);
-    let plane = voxels * info.format().bytes() as u64;
+    let format = info.format();
+    let background = info.statistics().background();
+    let plane = u64::from(dims[0]) * u64::from(dims[1]) * format.bytes() as u64;
     let widest_intensity = pyramid
         .channels()
         .iter()
         .enumerate()
         .filter(|(channel, _)| *channel != request.channel)
-        .map(|(_, channel)| voxels * channel.format().bytes() as u64)
+        .map(|(_, channel)| {
+            u64::from(dims[0]) * u64::from(dims[1]) * channel.format().bytes() as u64
+        })
         .max()
         .unwrap_or(0);
     let concurrent_intensity = channels.saturating_sub(1).min(2) as u64;
-    let resident = 2 * plane + widest_intensity * concurrent_intensity;
+    let padded = u64::from(PAD) * u64::from(PAD) * u64::from(PAD);
+    let core = u64::from(CUBE) * u64::from(CUBE) * u64::from(CUBE);
+    let resident = 2 * (plane * padded / core) + widest_intensity * concurrent_intensity;
     let band = (2 * BAND_BYTES / resident.max(1)).clamp(1, u64::from(BAND)) as u32;
-    let bands = dims[2].div_ceil(band) as usize;
-    sink(SurfaceEvent::Progress {
-        done: 0,
-        total: bands,
-    });
-    let background = info.statistics().background();
-    let occupancy = request
+    let windows = (READ_BYTES / plane.max(1)).clamp(1, u64::from(band)) as u32;
+    let hint = request
         .occupancy
         .as_ref()
         .filter(|planes| planes.len() == dims[2] as usize)
         .map(Arc::clone);
-    let read = |z: u32, channel: usize| -> Result<VoxelData, String> {
-        let info = pyramid
-            .channels()
-            .get(channel)
-            .ok_or_else(|| format!("the dataset holds no channel {}", channel + 1))?;
-        let warp: &Warp = request.drifts.warp(channel, request.time);
-        let ranges: [Range<u32>; 3] = [
-            0..dims[0],
-            0..dims[1],
-            z.saturating_sub(1)..(z + band + 1).min(dims[2]),
-        ];
-        match occupancy.as_ref() {
-            Some(planes) => read_sparse(
-                Sparse {
-                    reader,
-                    time: request.time,
-                    channel,
-                    warp,
-                    info,
-                    background: info.statistics().background(),
-                    occupancy: planes,
-                },
-                &ranges,
-            ),
-            None => reader
-                .read_region(request.time, 0, channel, &ranges, warp)
-                .map_err(|error| error.to_string()),
-        }
-    };
-    let mut tracer = Tracer::new();
     let no_data = reader.no_data();
     assert_eq!(
         no_data.len(),
         channels,
         "every measured channel declares its no-data semantics"
     );
+    let source = Reader {
+        reader,
+        drifts: &request.drifts,
+        time: request.time,
+        dims,
+        windows,
+        hint: hint.as_deref(),
+    };
+    let read = |z: u32| {
+        let (low, _, high) = band_bounds(z, band, dims[2]);
+        read_band(&source, request.channel, format, background, low, high)
+    };
     let intensity_channels = (0..channels)
         .filter(|channel| *channel != request.channel)
         .collect::<Vec<_>>();
+    let bands = dims[2].div_ceil(band) as usize;
+    sink(SurfaceEvent::Progress {
+        done: 0,
+        total: bands,
+    });
+    let mut tracer = Tracer::new();
     let mut voxels = LabelVoxels::new(dims[2], channels);
+    let mut following = Some(read(0)?);
     let mut done = 0usize;
     let mut z = 0u32;
-    let mut data = read(z, request.channel)?;
     while z < dims[2] {
         if cancel.load(Ordering::Relaxed) {
             return Ok(());
         }
-        let top = (z + band).min(dims[2]);
-        let low = z.saturating_sub(1);
-        let span = [dims[0], dims[1], (top + 1).min(dims[2]) - low];
-        let first = z - low;
-        let last = (top - low).min(span[2] - 1);
-        let cells = [0..span[0] - 1, 0..span[1] - 1, first..last];
-        let zspan = (z - low)..(top - low);
+        let (low, top, high) = band_bounds(z, band, dims[2]);
+        let span = high - low;
+        let cubes = following
+            .take()
+            .expect("a band is read before it is traced");
+        let cells = [
+            0..dims[0] - 1,
+            0..dims[1] - 1,
+            (z - low)..((top - low).min(span - 1)),
+        ];
         let window = ScanWindow {
-            span,
             zbase: low,
-            zspan,
-            background,
-            occupancy: occupancy
-                .as_deref()
-                .map(|planes| Occupancy::new(planes, dims[0], dims[1])),
+            span: cells[2].clone(),
         };
-        let measured = |channel: usize| -> Result<VoxelData, String> {
-            let values = read(z, channel)?;
-            assert_eq!(
-                values.voxel_count(),
-                data.voxel_count(),
-                "an intensity band covers the label band"
-            );
-            Ok(values)
-        };
-        let (((), ()), (fetched, intensity)) = rayon::join(
+        let (((), ()), fetched) = rayon::join(
             || {
                 rayon::join(
+                    || tracer.push(TraceBand::new(level, [0, 0, low], cells, &cubes)),
                     || {
-                        let band =
-                            TraceBand::new(level, [0, 0, low], span, cells, &data, background);
-                        tracer.push(match window.occupancy {
-                            Some(occupancy) => band.with_occupancy(occupancy),
-                            None => band,
-                        })
+                        scan(
+                            &cubes,
+                            request.channel,
+                            no_data[request.channel],
+                            &window,
+                            &mut voxels,
+                        );
                     },
-                    || voxels.push(&data, request.channel, no_data[request.channel], &window),
                 )
             },
-            || {
-                rayon::join(
-                    || match top < dims[2] {
-                        true => read(top, request.channel).map(Some),
-                        false => Ok(None),
-                    },
-                    || match intensity_channels.first() {
-                        Some(channel) => measured(*channel).map(Some),
-                        None => Ok(None),
-                    },
-                )
+            || match top < dims[2] {
+                true => read(top).map(Some),
+                false => Ok(None),
             },
         );
-        let fetched = fetched?;
-        let mut intensity = intensity?;
-        for (index, channel) in intensity_channels.iter().copied().enumerate() {
+        following = fetched?;
+        for channel in intensity_channels.iter().copied() {
             if cancel.load(Ordering::Relaxed) {
                 return Ok(());
             }
-            let values = intensity
-                .take()
-                .expect("a measured channel band is prefetched before use");
-            let next = intensity_channels.get(index + 1).copied();
-            let ((), next_values) = rayon::join(
-                || voxels.measure(&data, &values, channel, no_data[channel], &window),
-                || match next {
-                    Some(channel) => measured(channel).map(Some),
-                    None => Ok(None),
-                },
-            );
-            intensity = next_values?;
+            measure(
+                &cubes,
+                &source,
+                channel,
+                no_data[channel],
+                &window,
+                &mut voxels,
+            )?;
         }
         done += 1;
         sink(SurfaceEvent::Occupancy {
             planes: voxels.occupancy(),
         });
         sink(SurfaceEvent::Progress { done, total: bands });
-        match fetched {
-            Some(next) => {
-                z = top;
-                data = next;
-            }
+        match following {
+            Some(_) => z = top,
             None => break,
         }
     }
@@ -263,153 +225,226 @@ pub fn trace(
     Ok(())
 }
 
-struct Sparse<'a> {
+fn band_bounds(z: u32, band: u32, depth: u32) -> (u32, u32, u32) {
+    let top = (z + band).min(depth);
+    let low = z.saturating_sub(1);
+    let high = (top + 1).min(depth);
+    (low, top, high)
+}
+
+struct Reader<'a> {
     reader: &'a Channels,
+    drifts: &'a Drifts,
     time: u32,
-    channel: usize,
-    warp: &'a Warp,
-    info: &'a ChannelInfo,
-    background: f32,
-    occupancy: &'a [u64],
+    dims: [u32; 3],
+    windows: u32,
+    hint: Option<&'a [u8]>,
 }
 
-fn read_sparse(sparse: Sparse<'_>, ranges: &[Range<u32>; 3]) -> Result<VoxelData, String> {
-    let Sparse {
-        reader,
-        time,
-        channel,
-        warp,
-        info,
-        background,
-        occupancy,
-    } = sparse;
-    let width = (ranges[0].end - ranges[0].start) as usize;
-    let height = (ranges[1].end - ranges[1].start) as usize;
-    let depth = (ranges[2].end - ranges[2].start) as usize;
-    let plane = width * height;
-    let mut out = trace_fill(info.format(), plane * depth, background);
-    let mut spans = Vec::new();
+impl Reader<'_> {
+    fn read(&self, channel: usize, z: Range<u32>) -> Result<VoxelData, String> {
+        let warp = self.drifts.warp(channel, self.time);
+        let ranges = [0..self.dims[0], 0..self.dims[1], z];
+        self.reader
+            .read_region(self.time, 0, channel, &ranges, warp)
+            .map_err(|error| error.to_string())
+    }
+}
+
+fn runs(hint: Option<&[u8]>, window: Range<u32>) -> Vec<Range<u32>> {
+    let Some(hint) = hint else {
+        return vec![window];
+    };
+    let mut runs = Vec::new();
     let mut open: Option<Range<u32>> = None;
-    for z in ranges[2].clone() {
-        if occupancy[z as usize] == 0 {
-            if let Some(span) = open.take() {
-                spans.push(span);
+    for z in window {
+        match hint[z as usize] {
+            0 => {
+                if let Some(run) = open.take() {
+                    runs.push(run);
+                }
             }
-        } else {
-            match open.as_mut() {
-                Some(span) => span.end = z + 1,
+            _ => match open.as_mut() {
+                Some(run) => run.end = z + 1,
                 None => open = Some(z..z + 1),
+            },
+        }
+    }
+    runs.extend(open);
+    runs
+}
+
+fn read_band(
+    source: &Reader<'_>,
+    channel: usize,
+    format: VoxelFormat,
+    background: f32,
+    low: u32,
+    high: u32,
+) -> Result<Cubes, String> {
+    let mut cubes = Cubes::new(
+        [source.dims[0], source.dims[1], high - low],
+        format,
+        background,
+    );
+    let mut z = low;
+    while z < high {
+        let end = (z + source.windows).min(high);
+        let fetched = runs(source.hint, z..end)
+            .into_par_iter()
+            .map(|run| source.read(channel, run.clone()).map(|data| (run, data)))
+            .collect::<Result<Vec<_>, String>>()?;
+        for (run, data) in fetched {
+            cubes.fill(run.start - low, &data);
+        }
+        z = end;
+    }
+    Ok(cubes)
+}
+
+fn for_each_plane_voxel<L: TraceVoxel>(
+    cubes: &CubeSet<L>,
+    z: u32,
+    mut visit: impl FnMut([u32; 2], L),
+) {
+    let extent = cubes.extent();
+    let background = cubes.background();
+    let rows = extent[1].div_ceil(CUBE);
+    let columns = extent[0].div_ceil(CUBE);
+    let layer = z / CUBE;
+    let local = z % CUBE;
+    let mut held = vec![None; columns as usize];
+    for row in 0..rows {
+        let mut empty = true;
+        for column in 0..columns {
+            let cube = cubes.core([column, row, layer]);
+            empty &= cube.is_none();
+            held[column as usize] = cube;
+        }
+        if empty {
+            continue;
+        }
+        let first_y = row * CUBE;
+        let last_y = (first_y + CUBE).min(extent[1]);
+        for y in first_y..last_y {
+            let base = offset([0, y - first_y, local]);
+            for (column, held) in held.iter().enumerate() {
+                let Some(values) = held else {
+                    continue;
+                };
+                let first_x = column as u32 * CUBE;
+                let last_x = (first_x + CUBE).min(extent[0]);
+                for x in first_x..last_x {
+                    let value = values[base + (x - first_x) as usize];
+                    if value != background {
+                        visit([x, y], value);
+                    }
+                }
             }
         }
     }
-    if let Some(span) = open.take() {
-        spans.push(span);
-    }
-    let fetched = spans
-        .into_par_iter()
-        .map(|span| {
-            let ranges = [ranges[0].clone(), ranges[1].clone(), span.clone()];
-            reader
-                .read_region(time, 0, channel, &ranges, warp)
-                .map(|data| (span, data))
-                .map_err(|error| error.to_string())
-        })
-        .collect::<Result<Vec<_>, String>>()?;
-    for (span, data) in fetched {
-        let offset = (span.start - ranges[2].start) as usize * plane;
-        copy_sparse_span(
-            &mut out, &data, offset, width, height, occupancy, span.start,
-        );
-    }
-    Ok(out)
 }
 
-fn trace_fill(format: VoxelFormat, count: usize, background: f32) -> VoxelData {
-    match format {
-        VoxelFormat::U8 => VoxelData::U8(vec![<u8 as TraceVoxel>::background(background); count]),
-        VoxelFormat::U16 => {
-            VoxelData::U16(vec![<u16 as TraceVoxel>::background(background); count])
-        }
-        VoxelFormat::U32 => {
-            VoxelData::U32(vec![<u32 as TraceVoxel>::background(background); count])
-        }
-        VoxelFormat::U64 => {
-            VoxelData::U64(vec![<u64 as TraceVoxel>::background(background); count])
-        }
-        VoxelFormat::I8 => VoxelData::I8(vec![<i8 as TraceVoxel>::background(background); count]),
-        VoxelFormat::I16 => {
-            VoxelData::I16(vec![<i16 as TraceVoxel>::background(background); count])
-        }
-        VoxelFormat::I32 => {
-            VoxelData::I32(vec![<i32 as TraceVoxel>::background(background); count])
-        }
-        VoxelFormat::I64 => {
-            VoxelData::I64(vec![<i64 as TraceVoxel>::background(background); count])
-        }
-        VoxelFormat::F32 => {
-            VoxelData::F32(vec![<f32 as TraceVoxel>::background(background); count])
-        }
-        VoxelFormat::F64 => {
-            VoxelData::F64(vec![<f64 as TraceVoxel>::background(background); count])
-        }
-    }
-}
-
-fn copy_sparse_span(
-    target: &mut VoxelData,
-    source: &VoxelData,
-    offset: usize,
-    width: usize,
-    height: usize,
-    occupancy: &[u64],
-    zbase: u32,
+fn scan(
+    cubes: &Cubes,
+    channel: usize,
+    no_data: Option<NoData>,
+    window: &ScanWindow,
+    voxels: &mut LabelVoxels,
 ) {
-    macro_rules! copy {
+    macro_rules! scan {
         ($($variant:ident),*) => {
-            match (target, source) {
-                $((VoxelData::$variant(target), VoxelData::$variant(source)) => {
-                    copy_sparse_values(target, source, offset, width, height, occupancy, zbase);
-                },)*
-                _ => panic!("a sparse region keeps the format of its volume"),
+            match cubes {
+                $(Cubes::$variant(set) => scan_set(set, channel, no_data, window, voxels),)*
             }
         };
     }
-    copy!(U8, U16, U32, U64, I8, I16, I32, I64, F32, F64);
+    scan!(U8, U16, U32, U64, I8, I16, I32, I64, F32, F64);
 }
 
-fn copy_sparse_values<T: Copy>(
-    target: &mut [T],
-    source: &[T],
-    offset: usize,
-    width: usize,
-    height: usize,
-    occupancy: &[u64],
-    zbase: u32,
+fn scan_set<L: TraceVoxel>(
+    cubes: &CubeSet<L>,
+    channel: usize,
+    no_data: Option<NoData>,
+    window: &ScanWindow,
+    voxels: &mut LabelVoxels,
 ) {
-    let plane = width * height;
-    let view = Occupancy::new(occupancy, width as u32, height as u32);
-    for z in 0..source.len() / plane {
-        let absolute = zbase + z as u32;
-        for tile_y in 0..8 {
-            for tile_x in 0..8 {
-                if view.tile_empty(tile_x, tile_y, absolute) {
-                    continue;
-                }
-                let x = view.tile_x(tile_x);
-                let start = x.start as usize;
-                let length = (x.end - x.start) as usize;
-                if length == 0 {
-                    continue;
-                }
-                for y in view.tile_y(tile_y) {
-                    let at = z * plane + y as usize * width + start;
-                    target[offset + at..offset + at + length]
-                        .copy_from_slice(&source[at..at + length]);
-                }
+    for z in window.span.clone() {
+        let absolute = window.zbase + z;
+        for_each_plane_voxel(cubes, z, |[x, y], value| {
+            let sample = match no_data {
+                Some(no_data) if VoxelValue::is_no_data(value, no_data) => None,
+                _ => Some(value.to_f32()),
+            };
+            if voxels.geometry(value.label(), [x, y, absolute], channel, sample) {
+                voxels.mark(absolute);
             }
-        }
+        });
     }
 }
+
+fn measure(
+    cubes: &Cubes,
+    source: &Reader<'_>,
+    channel: usize,
+    no_data: Option<NoData>,
+    window: &ScanWindow,
+    voxels: &mut LabelVoxels,
+) -> Result<(), String> {
+    macro_rules! measure {
+        ($($variant:ident),*) => {
+            match cubes {
+                $(Cubes::$variant(set) => measure_set(set, source, channel, no_data, window, voxels),)*
+            }
+        };
+    }
+    measure!(U8, U16, U32, U64, I8, I16, I32, I64, F32, F64)
+}
+
+fn measure_set<L: TraceVoxel>(
+    cubes: &CubeSet<L>,
+    source: &Reader<'_>,
+    channel: usize,
+    no_data: Option<NoData>,
+    window: &ScanWindow,
+    voxels: &mut LabelVoxels,
+) -> Result<(), String> {
+    let extent = cubes.extent();
+    let plane = (extent[0] * extent[1]) as usize;
+    let scope = (window.zbase + window.span.start)..(window.zbase + window.span.end);
+    let mut z = scope.start;
+    while z < scope.end {
+        let end = (z + source.windows).min(scope.end);
+        for run in runs(source.hint, z..end) {
+            let start = run.start;
+            let data = source.read(channel, run)?;
+            for at in start..(start + (data.voxel_count() / plane) as u32) {
+                let local = at - window.zbase;
+                let base = (at - start) as usize * plane;
+                for_each_plane_voxel(cubes, local, |[x, y], value| {
+                    let label = value.label();
+                    if label == 0 {
+                        return;
+                    }
+                    let slot = base + y as usize * extent[0] as usize + x as usize;
+                    let sample = match no_data {
+                        Some(no_data) if no_data.holds(&data, slot) => None,
+                        _ => Some(data.value(slot)),
+                    };
+                    voxels.sample(label, channel, sample);
+                });
+            }
+        }
+        z = end;
+    }
+    Ok(())
+}
+
+struct ScanWindow {
+    zbase: u32,
+    span: Range<u32>,
+}
+
 struct LabelVoxel {
     count: u64,
     sum: [f64; 3],
@@ -471,7 +506,7 @@ impl LabelVoxel {
 
 struct LabelVoxels {
     objects: std::collections::HashMap<u32, LabelVoxel>,
-    planes: Vec<u64>,
+    planes: Vec<u8>,
     channels: usize,
 }
 
@@ -479,299 +514,53 @@ impl LabelVoxels {
     fn new(depth: u32, channels: usize) -> Self {
         Self {
             objects: std::collections::HashMap::new(),
-            planes: vec![u64::MAX; depth as usize],
+            planes: vec![0; depth as usize],
             channels,
         }
     }
 
-    fn occupancy(&self) -> Vec<u64> {
+    fn occupancy(&self) -> Vec<u8> {
         self.planes.clone()
     }
 
-    fn push(
-        &mut self,
-        data: &VoxelData,
-        channel: usize,
-        no_data: Option<NoData>,
-        window: &ScanWindow<'_>,
-    ) {
-        scan_voxels(
-            data,
-            Scan::Geometry {
-                data,
-                channel,
-                no_data,
-            },
-            window,
-            self,
-        );
+    fn mark(&mut self, plane: u32) {
+        self.planes[plane as usize] = 1;
     }
 
-    fn measure(
+    fn geometry(
         &mut self,
-        labels: &VoxelData,
-        data: &VoxelData,
+        label: u32,
+        position: [u32; 3],
         channel: usize,
-        no_data: Option<NoData>,
-        window: &ScanWindow<'_>,
-    ) {
-        assert_eq!(
-            labels.voxel_count(),
-            data.voxel_count(),
-            "an intensity measurement covers every label voxel"
-        );
-        scan_voxels(
-            labels,
-            Scan::Intensity {
-                data,
-                channel,
-                no_data,
-            },
-            window,
-            self,
-        );
+        sample: Option<f32>,
+    ) -> bool {
+        if label == 0 {
+            return false;
+        }
+        let channels = self.channels;
+        let object = self
+            .objects
+            .entry(label)
+            .or_insert_with(|| LabelVoxel::new(channels));
+        object.add(position);
+        if let Some(sample) = sample {
+            object.accumulators[channel].push(sample);
+        }
+        true
+    }
+
+    fn sample(&mut self, label: u32, channel: usize, sample: Option<f32>) {
+        let channels = self.channels;
+        let object = self
+            .objects
+            .entry(label)
+            .or_insert_with(|| LabelVoxel::new(channels));
+        if let Some(sample) = sample {
+            object.accumulators[channel].push(sample);
+        }
     }
 
     fn get(&self, label: u32) -> Option<&LabelVoxel> {
         self.objects.get(&label)
-    }
-}
-
-struct ScanWindow<'a> {
-    span: [u32; 3],
-    zbase: u32,
-    zspan: Range<u32>,
-    background: f32,
-    occupancy: Option<Occupancy<'a>>,
-}
-
-#[derive(Clone, Copy)]
-enum Scan<'a> {
-    Geometry {
-        data: &'a VoxelData,
-        channel: usize,
-        no_data: Option<NoData>,
-    },
-    Intensity {
-        data: &'a VoxelData,
-        channel: usize,
-        no_data: Option<NoData>,
-    },
-}
-
-struct ScanRow {
-    x: Range<u32>,
-    base: usize,
-    y: u32,
-    absolute: u32,
-}
-
-struct ScanVoxel {
-    x: u32,
-    y: u32,
-    absolute: u32,
-    slot: usize,
-}
-
-fn scan_voxels(
-    data: &VoxelData,
-    scan: Scan<'_>,
-    window: &ScanWindow<'_>,
-    voxels: &mut LabelVoxels,
-) {
-    macro_rules! scan_format {
-        ($($variant:ident),*) => {
-            match data {
-                $(VoxelData::$variant(values) => scan_values(values, scan, window, voxels),)*
-            }
-        };
-    }
-    scan_format!(U8, U16, U32, U64, I8, I16, I32, I64, F32, F64);
-}
-
-fn scan_values<L: TraceVoxel>(
-    values: &[L],
-    scan: Scan<'_>,
-    window: &ScanWindow<'_>,
-    voxels: &mut LabelVoxels,
-) {
-    let width = window.span[0] as usize;
-    let height = window.span[1] as usize;
-    for z in window.zspan.clone() {
-        let absolute = window.zbase + z;
-        if matches!(scan, Scan::Geometry { .. }) {
-            voxels.planes[absolute as usize] = 0;
-        }
-        if window
-            .occupancy
-            .is_some_and(|planes| planes.plane_empty(absolute))
-        {
-            continue;
-        }
-        if let Some(planes) = window.occupancy {
-            for tile_y in 0..8 {
-                for y in planes.tile_y(tile_y) {
-                    let base = z as usize * width * height + y as usize * width;
-                    for tile_x in 0..8 {
-                        if planes.tile_empty(tile_x, tile_y, absolute) {
-                            continue;
-                        }
-                        scan_row(
-                            values,
-                            ScanRow {
-                                x: planes.tile_x(tile_x),
-                                base,
-                                y,
-                                absolute,
-                            },
-                            scan,
-                            window,
-                            voxels,
-                        );
-                    }
-                }
-            }
-        } else {
-            for y in 0..window.span[1] {
-                let base = z as usize * width * height + y as usize * width;
-                scan_row(
-                    values,
-                    ScanRow {
-                        x: 0..window.span[0],
-                        base,
-                        y,
-                        absolute,
-                    },
-                    scan,
-                    window,
-                    voxels,
-                );
-            }
-        }
-    }
-}
-
-fn scan_row<L: TraceVoxel>(
-    values: &[L],
-    row: ScanRow,
-    scan: Scan<'_>,
-    window: &ScanWindow<'_>,
-    voxels: &mut LabelVoxels,
-) {
-    let empty = L::background(window.background);
-    let slice = &values[row.base + row.x.start as usize..row.base + row.x.end as usize];
-    let (chunks, tail) = slice.as_chunks::<8>();
-    for (offset, chunk) in chunks.iter().enumerate() {
-        let first = row.x.start as usize + offset * 8;
-        if chunk.iter().all(|value| *value == empty) {
-            continue;
-        }
-        for (index, value) in chunk.iter().enumerate() {
-            scan_voxel(
-                value,
-                ScanVoxel {
-                    x: (first + index) as u32,
-                    y: row.y,
-                    absolute: row.absolute,
-                    slot: row.base + first + index,
-                },
-                scan,
-                window,
-                voxels,
-            );
-        }
-    }
-    let first = row.x.end as usize - tail.len();
-    if !tail.iter().all(|value| *value == empty) {
-        for (index, value) in tail.iter().enumerate() {
-            scan_voxel(
-                value,
-                ScanVoxel {
-                    x: (first + index) as u32,
-                    y: row.y,
-                    absolute: row.absolute,
-                    slot: row.base + first + index,
-                },
-                scan,
-                window,
-                voxels,
-            );
-        }
-    }
-}
-
-fn scan_voxel<L: TraceVoxel>(
-    value: &L,
-    voxel: ScanVoxel,
-    scan: Scan<'_>,
-    window: &ScanWindow<'_>,
-    voxels: &mut LabelVoxels,
-) {
-    if *value == L::background(window.background) {
-        return;
-    }
-    let label = value.label();
-    if label == 0 {
-        return;
-    }
-    let channels = voxels.channels;
-    let object = voxels
-        .objects
-        .entry(label)
-        .or_insert_with(|| LabelVoxel::new(channels));
-    match scan {
-        Scan::Geometry {
-            data,
-            channel,
-            no_data,
-        } => {
-            let width = window.span[0] as usize;
-            let height = window.span[1] as usize;
-            let cell_x = voxel.x as usize * 8 / width;
-            let cell_y = voxel.y as usize * 8 / height;
-            voxels.planes[voxel.absolute as usize] |= 1u64 << (cell_y * 8 + cell_x);
-            object.add([voxel.x, voxel.y, voxel.absolute]);
-            if !no_data.is_some_and(|no_data| no_data.holds(data, voxel.slot)) {
-                object.accumulators[channel].push(data.value(voxel.slot));
-            }
-        }
-        Scan::Intensity {
-            data,
-            channel,
-            no_data,
-        } => {
-            if !no_data.is_some_and(|no_data| no_data.holds(data, voxel.slot)) {
-                object.accumulators[channel].push(data.value(voxel.slot));
-            }
-        }
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::copy_sparse_values;
-
-    #[test]
-    fn sparse_copy_follows_scaled_tile_boundaries() {
-        let width = 10;
-        let height = 9;
-        let plane = width * height;
-        let source = (0..plane).map(|value| value as u8).collect::<Vec<_>>();
-        for tile in 0..64 {
-            let mut target = vec![0; plane];
-            copy_sparse_values(&mut target, &source, 0, width, height, &[1u64 << tile], 0);
-            for y in 0..height {
-                for x in 0..width {
-                    let index = y * width + x;
-                    let occupied = tile == (y * 8 / height) * 8 + x * 8 / width;
-                    let expected = if occupied { source[index] } else { 0 };
-                    assert_eq!(target[index], expected, "tile {tile} at {x},{y}");
-                }
-            }
-        }
-
-        let mut target = vec![0; plane];
-        copy_sparse_values(&mut target, &source, 0, width, height, &[u64::MAX], 0);
-        assert_eq!(target, source);
     }
 }

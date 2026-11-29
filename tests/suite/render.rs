@@ -3400,13 +3400,16 @@ fn paints_a_traced_surface_where_its_labels_are() {
         }
     }
     let mut tracer = grana_analysis::Tracer::new();
+    let cubes = grana_analysis::Cubes::of(
+        [extent.x(), extent.y(), extent.z()],
+        0.0,
+        &VoxelData::U32(labels),
+    );
     tracer.push(grana_analysis::TraceBand::new(
         pyramid.level(0),
         [0, 0, 0],
-        [extent.x(), extent.y(), extent.z()],
         [0..extent.x() - 1, 0..extent.y() - 1, 0..extent.z() - 1],
-        &VoxelData::U32(labels),
-        0.0,
+        &cubes,
     ));
     let traced = tracer.finish().expect("the labels trace a surface");
     let layers = [Layer::new(

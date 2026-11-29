@@ -6,7 +6,8 @@ use grana_object::{
 };
 use grana_volume::{Level, NoData, VoxelData};
 
-use crate::trace::Tracer;
+use crate::cube::{CubeSet, Cubes};
+use crate::trace::{TraceBand, Tracer};
 
 pub(crate) const NEIGHBOURS: [[i64; 3]; 6] = [
     [-1, 0, 0],
@@ -99,13 +100,13 @@ impl LabelBuilder {
             self.truncated.insert(*label);
         }
         self.measure(origin, core, extent, labels, channels);
-        self.tracer.push_u32(
+        let cubes = Cubes::U32(CubeSet::of(extent, 0.0, labels));
+        self.tracer.push(TraceBand::new(
             self.info,
             origin,
-            extent,
             [0..core[0], 0..core[1], 0..core[2]],
-            labels,
-        );
+            &cubes,
+        ));
     }
 
     pub fn finish(self, ids: &ObjectIdSource) -> Option<SurfaceSet> {

@@ -10,7 +10,7 @@ const HEADER: usize = 80;
 const TRAILER: usize = 4;
 const SUFFIX: &str = "surface";
 const OCCUPANCY_MAGIC: [u8; 8] = *b"GRANAOCC";
-const OCCUPANCY_VERSION: u32 = 1;
+const OCCUPANCY_VERSION: u32 = 2;
 const OCCUPANCY_SUFFIX: &str = "occupancy";
 const DISK_BUDGET: u64 = 4 << 30;
 const DISK_RETAIN: u64 = 3 << 30;
@@ -54,7 +54,7 @@ impl Store {
         })
     }
 
-    pub fn load_occupancy(&self, key: Key, depth: u32) -> Option<Vec<u64>> {
+    pub fn load_occupancy(&self, key: Key, depth: u32) -> Option<Vec<u8>> {
         let bytes = self.disk.load(&self.occupancy_entry(key))?;
         if bytes.len() < HEADER + TRAILER {
             return None;
@@ -71,7 +71,7 @@ impl Store {
             && read_u32(head, 40) == key.time
             && read_u32(head, 44) == depth
             && read_u64(head, 48) == key.source
-            && length == depth as usize * size_of::<u64>()
+            && length == depth as usize
             && head[64..HEADER] == [0; 16];
         if !matches {
             return None;
@@ -84,25 +84,15 @@ impl Store {
         if stored != crc(head, payload) {
             return None;
         }
-        let mut planes = Vec::with_capacity(depth as usize);
-        for plane in payload.as_chunks::<8>().0 {
-            planes.push(u64::from_le_bytes([
-                plane[0], plane[1], plane[2], plane[3], plane[4], plane[5], plane[6], plane[7],
-            ]));
-        }
-        Some(planes)
+        Some(payload.to_vec())
     }
 
-    pub fn save_occupancy(&self, key: Key, depth: u32, planes: &[u64]) {
+    pub fn save_occupancy(&self, key: Key, depth: u32, planes: &[u8]) {
         assert_eq!(
             planes.len(),
             depth as usize,
             "an occupancy summary covers every plane of its volume"
         );
-        let mut payload = Vec::with_capacity(size_of_val(planes));
-        for plane in planes {
-            payload.extend_from_slice(&plane.to_le_bytes());
-        }
         let mut head = [0u8; HEADER];
         head[0..8].copy_from_slice(&OCCUPANCY_MAGIC);
         write_u32(&mut head, 8, OCCUPANCY_VERSION);
@@ -117,11 +107,11 @@ impl Store {
         write_u32(&mut head, 40, key.time);
         write_u32(&mut head, 44, depth);
         write_u64(&mut head, 48, key.source);
-        write_u64(&mut head, 56, payload.len() as u64);
-        let stored = crc(&head, &payload);
-        let mut bytes = Vec::with_capacity(HEADER + payload.len() + TRAILER);
+        write_u64(&mut head, 56, planes.len() as u64);
+        let stored = crc(&head, planes);
+        let mut bytes = Vec::with_capacity(HEADER + planes.len() + TRAILER);
         bytes.extend_from_slice(&head);
-        bytes.extend_from_slice(&payload);
+        bytes.extend_from_slice(planes);
         bytes.extend_from_slice(&stored.to_le_bytes());
         self.disk.save(&self.occupancy_entry(key), &bytes);
     }

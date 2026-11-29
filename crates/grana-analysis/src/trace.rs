@@ -8,14 +8,29 @@ type FastMap<K, V> = StdHashMap<K, V, RandomState>;
 use glam::Vec3;
 use grana_geometry::marching::{CORNER, EDGE_CORNER, EDGE_TABLE, TRIANGLE_TABLE};
 use grana_geometry::{Mesh, MeshVertex};
-use grana_volume::{Level, VoxelData};
+use grana_volume::{Level, VoxelValue};
 use rayon::prelude::*;
 
+use crate::cube::{CUBE, CubeSet, Cubes, PAD, offset};
+
 const WORD: usize = 64;
-const CHUNK: usize = 8;
 const BACKGROUND: u32 = 0;
 const BACKGROUND_TOLERANCE: f32 = 0.5;
 const PIECE_PLANES: u32 = 3;
+
+const CORNER_OFFSET: [usize; 8] = corner_offsets();
+
+const fn corner_offsets() -> [usize; 8] {
+    let pad = PAD as usize;
+    let mut offsets = [0usize; 8];
+    let mut corner = 0;
+    while corner < 8 {
+        let point = CORNER[corner];
+        offsets[corner] = (point[2] as usize * pad + point[1] as usize) * pad + point[0] as usize;
+        corner += 1;
+    }
+    offsets
+}
 
 #[derive(Clone, Copy, Eq, Hash, PartialEq)]
 struct EdgeKey {
@@ -26,130 +41,33 @@ struct EdgeKey {
     axis: u8,
 }
 
-#[derive(Clone, Copy)]
-pub struct Occupancy<'a> {
-    planes: &'a [u64],
-    width: u32,
-    height: u32,
-}
-
-impl<'a> Occupancy<'a> {
-    pub fn new(planes: &'a [u64], width: u32, height: u32) -> Self {
-        assert!(width > 0 && height > 0, "an occupied volume has a plane");
-        Self {
-            planes,
-            width,
-            height,
-        }
+pub trait TraceVoxel: VoxelValue + PartialEq + Send + Sync {
+    fn label(self) -> u32 {
+        self.to_f32().round().max(0.0) as u32
     }
-
-    pub fn plane_empty(self, z: u32) -> bool {
-        self.planes.get(z as usize) == Some(&0)
-    }
-
-    pub fn occupied(self, x: u32, y: u32, z: u32) -> bool {
-        let tile_x = x as usize * 8 / self.width as usize;
-        let tile_y = y as usize * 8 / self.height as usize;
-        !self.tile_empty(tile_x as u32, tile_y as u32, z)
-    }
-    pub fn tile_empty(self, x: u32, y: u32, z: u32) -> bool {
-        assert!(x < 8 && y < 8, "an occupancy tile lies inside the 8x8 grid");
-        let Some(plane) = self.planes.get(z as usize) else {
-            return false;
-        };
-        plane & (1u64 << (y * 8 + x)) == 0
-    }
-
-    pub fn tile_x(self, tile: u32) -> Range<u32> {
-        assert!(tile < 8, "an occupancy tile lies inside the 8x8 grid");
-        let width = u64::from(self.width);
-        let tile = u64::from(tile);
-        ((tile * width).div_ceil(8) as u32)
-            ..(((tile + 1) * width).div_ceil(8) as u32).min(self.width)
-    }
-
-    pub fn tile_y(self, tile: u32) -> Range<u32> {
-        assert!(tile < 8, "an occupancy tile lies inside the 8x8 grid");
-        let height = u64::from(self.height);
-        let tile = u64::from(tile);
-        ((tile * height).div_ceil(8) as u32)
-            ..(((tile + 1) * height).div_ceil(8) as u32).min(self.height)
-    }
-}
-
-pub trait TraceVoxel: Copy + PartialEq + Send + Sync {
-    fn sample(self) -> f32;
-
-    fn cast(value: f32) -> Self;
 
     fn background(value: f32) -> Self {
-        Self::cast((value + BACKGROUND_TOLERANCE).floor().max(f32::MIN))
-    }
-
-    fn label(self) -> u32 {
-        self.sample().round().max(0.0) as u32
+        <Self as VoxelValue>::from_f32((value + BACKGROUND_TOLERANCE).floor().max(f32::MIN))
     }
 }
 
 macro_rules! integer_voxel {
     ($($format:ty),*) => {
         $(
-            impl TraceVoxel for $format {
-                fn sample(self) -> f32 {
-                    self as f32
-                }
-
-                fn cast(value: f32) -> Self {
-                    value.round().clamp(0.0, 1.0e15) as $format
-                }
-            }
+            impl TraceVoxel for $format {}
         )*
     };
 }
 
-integer_voxel!(u8, u16, u32, u64);
-
-macro_rules! signed_voxel {
-    ($($format:ty),*) => {
-        $(
-            impl TraceVoxel for $format {
-                fn sample(self) -> f32 {
-                    self as f32
-                }
-
-                fn cast(value: f32) -> Self {
-                    value.round().clamp(-1.0e15, 1.0e15) as $format
-                }
-            }
-        )*
-    };
-}
-
-signed_voxel!(i8, i16, i32, i64);
+integer_voxel!(u8, u16, u32, u64, i8, i16, i32, i64);
 
 impl TraceVoxel for f32 {
-    fn sample(self) -> f32 {
-        self
-    }
-
-    fn cast(value: f32) -> Self {
-        value
-    }
-
     fn background(value: f32) -> Self {
         value
     }
 }
 
 impl TraceVoxel for f64 {
-    fn sample(self) -> f32 {
-        self as f32
-    }
-
-    fn cast(value: f32) -> Self {
-        f64::from(value)
-    }
-
     fn background(value: f32) -> Self {
         f64::from(value)
     }
@@ -160,20 +78,12 @@ pub struct TraceBand<'a> {
     origin: [u32; 3],
     extent: [u32; 3],
     cells: [Range<u32>; 3],
-    data: &'a VoxelData,
-    background: f32,
-    occupancy: Option<Occupancy<'a>>,
+    cubes: &'a Cubes,
 }
 
 impl<'a> TraceBand<'a> {
-    pub fn new(
-        level: Level,
-        origin: [u32; 3],
-        extent: [u32; 3],
-        cells: [Range<u32>; 3],
-        data: &'a VoxelData,
-        background: f32,
-    ) -> Self {
+    pub fn new(level: Level, origin: [u32; 3], cells: [Range<u32>; 3], cubes: &'a Cubes) -> Self {
+        let extent = cubes.extent();
         for axis in 0..3 {
             assert!(
                 cells[axis].start < cells[axis].end && cells[axis].end <= extent[axis],
@@ -185,15 +95,8 @@ impl<'a> TraceBand<'a> {
             origin,
             extent,
             cells,
-            data,
-            background,
-            occupancy: None,
+            cubes,
         }
-    }
-
-    pub fn with_occupancy(mut self, occupancy: Occupancy<'a>) -> Self {
-        self.occupancy = Some(occupancy);
-        self
     }
 }
 
@@ -202,9 +105,8 @@ struct Field<'a, L: TraceVoxel> {
     origin: [u32; 3],
     extent: [u32; 3],
     cells: [Range<u32>; 3],
-    labels: &'a [L],
+    cubes: &'a CubeSet<L>,
     background: L,
-    occupancy: Option<Occupancy<'a>>,
 }
 
 impl<'a, L: TraceVoxel> Field<'a, L> {
@@ -213,49 +115,27 @@ impl<'a, L: TraceVoxel> Field<'a, L> {
         origin: [u32; 3],
         extent: [u32; 3],
         cells: [Range<u32>; 3],
-        labels: &'a [L],
-        background: f32,
-        occupancy: Option<Occupancy<'a>>,
+        cubes: &'a CubeSet<L>,
     ) -> Self {
-        assert_eq!(
-            labels.len(),
-            extent
-                .iter()
-                .map(|value| *value as usize)
-                .product::<usize>(),
-            "a label band holds every voxel of its extent"
-        );
         Self {
             level,
             origin,
             extent,
             cells,
-            labels,
-            background: L::background(background),
-            occupancy,
+            cubes,
+            background: cubes.background(),
         }
     }
 
-    fn stride(&self) -> [usize; 3] {
-        let dims = [0, 1, 2].map(|axis| self.extent[axis] as usize);
-        [1, dims[0], dims[0] * dims[1]]
+    fn cube(&self, cell: [u32; 3]) -> &'a [L] {
+        let cube = [cell[0] / CUBE, cell[1] / CUBE, cell[2] / CUBE];
+        self.cubes
+            .core(cube)
+            .unwrap_or_else(|| panic!("a traced cell lies inside a stored cube"))
     }
 
-    fn label(&self, cell: [u32; 3], corner: &[i64; 3]) -> u32 {
-        let mut local = [0usize; 3];
-        for axis in 0..3 {
-            let value = i64::from(cell[axis]) + corner[axis];
-            if value < 0 || value >= i64::from(self.extent[axis]) {
-                return BACKGROUND;
-            }
-            local[axis] = value as usize;
-        }
-        let value = self.labels
-            [local[0] + self.extent[0] as usize * (local[1] + self.extent[1] as usize * local[2])];
-        match value == self.background {
-            true => BACKGROUND,
-            false => value.label(),
-        }
+    fn base(&self, cell: [u32; 3]) -> usize {
+        offset(cell.map(|value| value % CUBE))
     }
 }
 
@@ -288,91 +168,30 @@ impl Active {
         ];
         let voxels = [0, 1, 2]
             .map(|axis| low[axis].saturating_sub(1)..(high[axis] + 2).min(field.extent[axis]));
-        for z in voxels[2].clone() {
-            let absolute_z = field.origin[2] + z;
-            if field
-                .occupancy
-                .is_some_and(|occupancy| occupancy.plane_empty(absolute_z))
-            {
-                continue;
-            }
-            if let Some(occupancy) = field.occupancy {
-                let scan_x = field.origin[0] + voxels[0].start..field.origin[0] + voxels[0].end;
-                let scan_y = field.origin[1] + voxels[1].start..field.origin[1] + voxels[1].end;
-                for tile_y in 0..8 {
-                    let tile = occupancy.tile_y(tile_y);
-                    let y_start = scan_y.start.max(tile.start);
-                    let y_end = scan_y.end.min(tile.end);
-                    if y_start >= y_end {
-                        continue;
-                    }
-                    for global_y in y_start..y_end {
-                        let y = global_y - field.origin[1];
-                        for tile_x in 0..8 {
-                            if occupancy.tile_empty(tile_x, tile_y, absolute_z) {
-                                continue;
-                            }
-                            let tile = occupancy.tile_x(tile_x);
-                            let x_start = scan_x.start.max(tile.start);
-                            let x_end = scan_x.end.min(tile.end);
-                            if x_start < x_end {
-                                active.scan_row(
-                                    field,
-                                    low,
-                                    high,
-                                    z,
-                                    y,
-                                    x_start - field.origin[0]..x_end - field.origin[0],
-                                );
-                            }
+        let layers = voxels[2].start / CUBE..voxels[2].end.div_ceil(CUBE);
+        for (cube, values) in field.cubes.occupied(layers) {
+            let first = cube.map(|value| value * CUBE);
+            let last = [0, 1, 2].map(|axis| (first[axis] + CUBE).min(field.extent[axis]));
+            let range = [0, 1, 2]
+                .map(|axis| voxels[axis].start.max(first[axis])..voxels[axis].end.min(last[axis]));
+            for z in range[2].clone() {
+                for y in range[1].clone() {
+                    let row = offset([0, y - first[1], z - first[2]]);
+                    for x in range[0].clone() {
+                        let value = values[row + (x - first[0]) as usize];
+                        if value != field.background {
+                            active.mark(low, high, [x, y, z]);
                         }
                     }
-                }
-            } else {
-                for y in voxels[1].clone() {
-                    active.scan_row(field, low, high, z, y, voxels[0].clone());
                 }
             }
         }
         active
     }
 
-    fn scan_row<L: TraceVoxel>(
-        &mut self,
-        field: &Field<'_, L>,
-        low: [u32; 3],
-        high: [u32; 3],
-        z: u32,
-        y: u32,
-        x: Range<u32>,
-    ) {
-        let stride = field.stride();
-        let base = z as usize * stride[2] + y as usize * stride[1];
-        let row = &field.labels[base + x.start as usize..base + x.end as usize];
-        let (chunks, tail) = row.as_chunks::<CHUNK>();
-        for (offset, chunk) in chunks.iter().enumerate() {
-            let first = x.start + offset as u32 * CHUNK as u32;
-            if chunk.iter().all(|value| *value == field.background) {
-                continue;
-            }
-            for (index, value) in chunk.iter().enumerate() {
-                if *value != field.background {
-                    self.mark(low, high, [first + index as u32, y, z]);
-                }
-            }
-        }
-        let first = x.end - tail.len() as u32;
-        for (index, value) in tail.iter().enumerate() {
-            if *value != field.background {
-                self.mark(low, high, [first + index as u32, y, z]);
-            }
-        }
-    }
-
     fn mark(&mut self, low: [u32; 3], high: [u32; 3], voxel: [u32; 3]) {
-        let range = [0, 1, 2].map(|axis| {
-            voxel[axis].saturating_sub(1).max(low[axis])..=(voxel[axis] + 1).min(high[axis])
-        });
+        let range = [0, 1, 2]
+            .map(|axis| voxel[axis].saturating_sub(1).max(low[axis])..=voxel[axis].min(high[axis]));
         for z in range[2].clone() {
             for y in range[1].clone() {
                 let line = (z - low[2]) as usize * self.span[1] + (y - low[1]) as usize;
@@ -447,11 +266,17 @@ impl Piece {
     }
 
     fn cell<L: TraceVoxel>(&mut self, field: &Field<'_, L>, cell: [u32; 3]) {
+        let cube = field.cube(cell);
+        let base = field.base(cell);
         let mut corners = [BACKGROUND; 8];
         let mut distinct = [BACKGROUND; 8];
         let mut count = 0usize;
-        for (corner, point) in CORNER.iter().enumerate() {
-            let label = field.label(cell, point);
+        for corner in 0..8 {
+            let value = cube[base + CORNER_OFFSET[corner]];
+            if value == field.background {
+                continue;
+            }
+            let label = value.label();
             corners[corner] = label;
             if label != BACKGROUND && !distinct[..count].contains(&label) {
                 distinct[count] = label;
@@ -581,38 +406,25 @@ impl Tracer {
             origin,
             extent,
             cells,
-            data,
-            background,
-            occupancy,
+            cubes,
         } = band;
         macro_rules! field {
-            ($values:expr) => {
-                Field::of(level, origin, extent, cells, $values, background, occupancy)
+            ($set:expr) => {
+                Field::of(level, origin, extent, cells, $set)
             };
         }
-        match data {
-            VoxelData::U8(values) => self.band(field!(values)),
-            VoxelData::U16(values) => self.band(field!(values)),
-            VoxelData::U32(values) => self.band(field!(values)),
-            VoxelData::U64(values) => self.band(field!(values)),
-            VoxelData::I8(values) => self.band(field!(values)),
-            VoxelData::I16(values) => self.band(field!(values)),
-            VoxelData::I32(values) => self.band(field!(values)),
-            VoxelData::I64(values) => self.band(field!(values)),
-            VoxelData::F32(values) => self.band(field!(values)),
-            VoxelData::F64(values) => self.band(field!(values)),
+        match cubes {
+            Cubes::U8(set) => self.band(field!(set)),
+            Cubes::U16(set) => self.band(field!(set)),
+            Cubes::U32(set) => self.band(field!(set)),
+            Cubes::U64(set) => self.band(field!(set)),
+            Cubes::I8(set) => self.band(field!(set)),
+            Cubes::I16(set) => self.band(field!(set)),
+            Cubes::I32(set) => self.band(field!(set)),
+            Cubes::I64(set) => self.band(field!(set)),
+            Cubes::F32(set) => self.band(field!(set)),
+            Cubes::F64(set) => self.band(field!(set)),
         }
-    }
-
-    pub(crate) fn push_u32(
-        &mut self,
-        level: Level,
-        origin: [u32; 3],
-        extent: [u32; 3],
-        cells: [Range<u32>; 3],
-        labels: &[u32],
-    ) {
-        self.band(Field::of(level, origin, extent, cells, labels, 0.0, None));
     }
 
     fn band<L: TraceVoxel>(&mut self, field: Field<'_, L>) {
@@ -828,11 +640,11 @@ mod tests {
         Level::new(Extent::new(SIDE, SIDE, SIDE), Spacing::new(1.0, 1.0, 1.0))
     }
 
-    fn slab() -> Vec<u32> {
+    fn plane_at(z: u32) -> Vec<u32> {
         let mut labels = vec![0u32; (SIDE * SIDE * SIDE) as usize];
         for y in 4..12u32 {
             for x in 4..12u32 {
-                labels[(x + SIDE * (y + SIDE * 8)) as usize] = 1;
+                labels[(x + SIDE * (y + SIDE * z)) as usize] = 1;
             }
         }
         labels
@@ -861,24 +673,25 @@ mod tests {
         VoxelData::U32(data)
     }
 
-    fn traced_in_bands(labels: &[u32], band: u32) -> Traced {
+    fn band(labels: &[u32], low: u32, high: u32) -> Cubes {
+        Cubes::of([SIDE, SIDE, high - low], 0.0, &sliced(labels, low, high))
+    }
+
+    fn traced_in_bands(labels: &[u32], span: u32) -> Traced {
         let mut tracer = Tracer::new();
         let mut z = 0u32;
         while z < SIDE {
-            let top = (z + band).min(SIDE);
+            let top = (z + span).min(SIDE);
             let low = z.saturating_sub(1);
             let high = (top + 1).min(SIDE);
-            let span = [SIDE, SIDE, high - low];
-            let data = sliced(labels, low, high);
+            let cubes = band(labels, low, high);
             let first = z - low;
-            let last = (top - low).min(span[2] - 1);
+            let last = (top - low).min(high - low - 1);
             tracer.push(TraceBand::new(
                 level(),
                 [0, 0, low],
-                span,
                 [0..SIDE - 1, 0..SIDE - 1, first..last],
-                &data,
-                0.0,
+                &cubes,
             ));
             z = top;
         }
@@ -903,14 +716,12 @@ mod tests {
         while x < SIDE {
             let core = slab.min(SIDE - x);
             let span = (core + 1).min(SIDE - x);
-            let data = x_slab(labels, x, span);
+            let cubes = Cubes::of([span, SIDE, SIDE], 0.0, &x_slab(labels, x, span));
             tracer.push(TraceBand::new(
                 level(),
                 [x, 0, 0],
-                [span, SIDE, SIDE],
                 [0..core, 0..SIDE - 1, 0..SIDE - 1],
-                &data,
-                0.0,
+                &cubes,
             ));
             x += core;
         }
@@ -931,7 +742,8 @@ mod tests {
 
     #[test]
     fn keeps_a_one_voxel_sheet_as_its_own_thin_surface() {
-        let traced = traced_in_bands(&slab(), SIDE);
+        let inside = traced_in_bands(&plane_at(4), SIDE);
+        let traced = traced_in_bands(&plane_at(8), SIDE);
         assert_eq!(traced.labels, vec![1], "one label carries one surface");
         let (low, high) = bounds(&traced);
         assert!(
@@ -952,11 +764,25 @@ mod tests {
             traced.volumes[0],
             traced.areas[0]
         );
+        assert_eq!(
+            traced.mesh.triangle_count(),
+            inside.mesh.triangle_count(),
+            "a sheet that ends on a cube boundary closes every face of one inside a cube"
+        );
+        for (held, inside) in [
+            (traced.volumes[0], inside.volumes[0]),
+            (traced.areas[0], inside.areas[0]),
+        ] {
+            assert!(
+                (held - inside).abs() <= 1.0e-12 * inside.abs(),
+                "a sheet shifted onto a cube boundary keeps its measurement: {held} against {inside}"
+            );
+        }
     }
 
     #[test]
     fn separates_neighbouring_labels_and_orients_their_normals_outward() {
-        let mut labels = slab();
+        let mut labels = plane_at(8);
         for y in 4..12u32 {
             for x in 12..16u32 {
                 labels[(x + SIDE * (y + SIDE * 8)) as usize] = 2;
