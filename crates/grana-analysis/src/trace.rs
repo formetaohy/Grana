@@ -1,5 +1,9 @@
-use std::collections::HashMap;
+use std::collections::HashMap as StdHashMap;
 use std::ops::Range;
+
+use foldhash::fast::RandomState;
+
+type FastMap<K, V> = StdHashMap<K, V, RandomState>;
 
 use glam::Vec3;
 use grana_geometry::marching::{CORNER, EDGE_CORNER, EDGE_TABLE, TRIANGLE_TABLE};
@@ -384,17 +388,29 @@ impl Active {
 #[derive(Default)]
 struct Piece {
     labels: Vec<u32>,
-    slots: HashMap<u32, usize>,
+    slots: FastMap<u32, usize>,
     positions: Vec<[f32; 3]>,
     objects: Vec<u32>,
     edge_keys: Vec<EdgeKey>,
-    keys: HashMap<EdgeKey, u32>,
+    keys: FastMap<EdgeKey, u32>,
     indices: Vec<u32>,
+    triangle_normals: Vec<[f32; 3]>,
+    triangle_volumes: Vec<f32>,
+    base: u32,
+    frontier: u32,
+    shell_low: [u32; 3],
+    shell_high: [u32; 3],
 }
 
 impl Piece {
     fn trace<L: TraceVoxel>(field: &Field<'_, L>, cells: Range<u32>) -> Self {
-        let mut piece = Self::default();
+        let mut piece = Self {
+            base: field.origin[2] + cells.start,
+            frontier: field.origin[2] + cells.end,
+            shell_low: [0, 1, 2].map(|axis| field.origin[axis] + field.cells[axis].start),
+            shell_high: [0, 1, 2].map(|axis| field.origin[axis] + field.cells[axis].end),
+            ..Self::default()
+        };
         let active = Active::of(field, &cells);
         for z in cells {
             for y in field.cells[1].clone() {
@@ -411,7 +427,23 @@ impl Piece {
                 }
             }
         }
+        piece.measure();
         piece
+    }
+
+    fn measure(&mut self) {
+        let triangles = self.indices.len() / 3;
+        self.triangle_normals.reserve(triangles);
+        self.triangle_volumes.reserve(triangles);
+        for triangle in self.indices.as_chunks::<3>().0 {
+            let points = triangle.map(|vertex| self.positions[vertex as usize]);
+            let cross = (Vec3::from(points[1]) - Vec3::from(points[0]))
+                .cross(Vec3::from(points[2]) - Vec3::from(points[0]));
+            self.triangle_normals.push(cross.to_array());
+            self.triangle_volumes.push(
+                Vec3::from(points[0]).dot(Vec3::from(points[1]).cross(Vec3::from(points[2]))),
+            );
+        }
     }
 
     fn cell<L: TraceVoxel>(&mut self, field: &Field<'_, L>, cell: [u32; 3]) {
@@ -519,11 +551,12 @@ pub struct Traced {
 #[derive(Default)]
 pub struct Tracer {
     labels: Vec<u32>,
-    slots: HashMap<u32, usize>,
+    slots: FastMap<u32, usize>,
     positions: Vec<[f32; 3]>,
     normals: Vec<[f32; 3]>,
     objects: Vec<u32>,
-    keys: HashMap<EdgeKey, u32>,
+    keys: FastMap<EdgeKey, u32>,
+    piece_keys: FastMap<EdgeKey, u32>,
     indices: Vec<u32>,
     volume: Vec<f64>,
     area: Vec<f64>,
@@ -600,8 +633,19 @@ impl Tracer {
             .map(|range| Piece::trace(&field, range))
             .collect::<Vec<_>>();
         for piece in traced {
+            let frontier = piece.frontier;
             self.absorb(piece);
+            self.piece_keys.retain(|key, _| key.z >= frontier);
         }
+        self.piece_keys.clear();
+    }
+
+    fn push_vertex(&mut self, position: [f32; 3], object: u32) -> u32 {
+        let vertex = self.positions.len() as u32;
+        self.positions.push(position);
+        self.normals.push([0.0; 3]);
+        self.objects.push(object);
+        vertex
     }
 
     fn absorb(&mut self, piece: Piece) {
@@ -611,33 +655,90 @@ impl Tracer {
             objects,
             edge_keys,
             indices,
+            triangle_normals,
+            triangle_volumes,
+            base,
+            frontier,
+            shell_low,
+            shell_high,
             ..
         } = piece;
         let mut mapped = Vec::with_capacity(labels.len());
         for label in labels {
             mapped.push(self.slot(label));
         }
-        let mut remap = Vec::with_capacity(positions.len());
+        let vertex_count = positions.len();
+        self.positions.reserve(vertex_count);
+        self.normals.reserve(vertex_count);
+        self.objects.reserve(vertex_count);
+        let mut remap = Vec::with_capacity(vertex_count);
         for (local, position) in positions.into_iter().enumerate() {
             let key = edge_keys[local];
-            let global = match self.keys.get(&key) {
-                Some(global) => *global,
+            assert!(
+                key.x >= shell_low[0]
+                    && key.x <= shell_high[0]
+                    && key.y >= shell_low[1]
+                    && key.y <= shell_high[1]
+                    && key.z >= shell_low[2]
+                    && key.z <= shell_high[2],
+                "a traced edge lies inside its slab"
+            );
+            assert!(
+                key.z >= base && key.z <= frontier,
+                "a traced edge lies inside its piece"
+            );
+            let shell = key.x == shell_low[0]
+                || key.x == shell_high[0]
+                || key.y == shell_low[1]
+                || key.y == shell_high[1]
+                || key.z == shell_low[2]
+                || key.z == shell_high[2];
+            let object = mapped[objects[local] as usize] as u32;
+            let cached = if shell {
+                self.keys.get(&key).copied()
+            } else {
+                None
+            }
+            .or_else(|| {
+                if key.z == base {
+                    self.piece_keys.get(&key).copied()
+                } else {
+                    None
+                }
+            });
+            let global = match cached {
+                Some(global) => global,
                 None => {
-                    let global = self.positions.len() as u32;
-                    self.positions.push(position);
-                    self.normals.push([0.0; 3]);
-                    self.objects.push(mapped[objects[local] as usize] as u32);
-                    self.keys.insert(key, global);
+                    let global = self.push_vertex(position, object);
+                    if shell {
+                        self.keys.insert(key, global);
+                    } else if key.z == frontier {
+                        self.piece_keys.insert(key, global);
+                    }
                     global
                 }
             };
             remap.push(global);
         }
-        for triangle in indices.as_chunks::<3>().0 {
+        assert_eq!(
+            indices.len() / 3,
+            triangle_normals.len(),
+            "every traced triangle carries a face normal"
+        );
+        assert_eq!(
+            indices.len() / 3,
+            triangle_volumes.len(),
+            "every traced triangle carries a volume"
+        );
+        self.indices.reserve(indices.len());
+        for (triangle, (triangle_normal, triangle_volume)) in indices
+            .as_chunks::<3>()
+            .0
+            .iter()
+            .zip(triangle_normals.iter().zip(&triangle_volumes))
+        {
             let vertices = triangle.map(|local| remap[local as usize]);
-            let points = vertices.map(|vertex| self.positions[vertex as usize]);
-            let cross = (Vec3::from(points[1]) - Vec3::from(points[0]))
-                .cross(Vec3::from(points[2]) - Vec3::from(points[0]));
+            let cross = Vec3::from(*triangle_normal);
             for vertex in vertices {
                 let normal = &mut self.normals[vertex as usize];
                 for axis in 0..3 {
@@ -645,9 +746,7 @@ impl Tracer {
                 }
             }
             let slot = self.objects[vertices[0] as usize] as usize;
-            self.volume[slot] += f64::from(
-                Vec3::from(points[0]).dot(Vec3::from(points[1]).cross(Vec3::from(points[2]))),
-            ) / 6.0;
+            self.volume[slot] += f64::from(*triangle_volume) / 6.0;
             self.area[slot] += f64::from(cross.length()) * 0.5;
             self.indices.extend_from_slice(&vertices);
         }
@@ -786,6 +885,38 @@ mod tests {
         tracer.finish().expect("the labels trace a surface")
     }
 
+    fn x_slab(labels: &[u32], start: u32, span: u32) -> VoxelData {
+        let mut data = Vec::with_capacity((span * SIDE * SIDE) as usize);
+        for z in 0..SIDE {
+            for y in 0..SIDE {
+                for x in 0..span {
+                    data.push(labels[(start + x + SIDE * (y + SIDE * z)) as usize]);
+                }
+            }
+        }
+        VoxelData::U32(data)
+    }
+
+    fn traced_in_x_slabs(labels: &[u32], slab: u32) -> Traced {
+        let mut tracer = Tracer::new();
+        let mut x = 0u32;
+        while x < SIDE {
+            let core = slab.min(SIDE - x);
+            let span = (core + 1).min(SIDE - x);
+            let data = x_slab(labels, x, span);
+            tracer.push(TraceBand::new(
+                level(),
+                [x, 0, 0],
+                [span, SIDE, SIDE],
+                [0..core, 0..SIDE - 1, 0..SIDE - 1],
+                &data,
+                0.0,
+            ));
+            x += core;
+        }
+        tracer.finish().expect("the labels trace a surface")
+    }
+
     fn bounds(traced: &Traced) -> ([f32; 3], [f32; 3]) {
         let mut low = [f32::INFINITY; 3];
         let mut high = [f32::NEG_INFINITY; 3];
@@ -863,6 +994,17 @@ mod tests {
         }
     }
 
+    fn positions(traced: &Traced) -> Vec<([u32; 3], u32)> {
+        let mut rows = traced
+            .mesh
+            .vertices()
+            .iter()
+            .map(|vertex| (vertex.position().map(f32::to_bits), vertex.object()))
+            .collect::<Vec<_>>();
+        rows.sort_unstable();
+        rows
+    }
+
     fn surface(traced: &Traced) -> Vec<([u32; 3], [u32; 3], u32)> {
         let mut rows = traced
             .mesh
@@ -897,6 +1039,17 @@ mod tests {
         assert_eq!(
             whole.areas, split.areas,
             "a band boundary preserves every object area"
+        );
+        let across = traced_in_x_slabs(&labels, 8);
+        assert_eq!(
+            whole.mesh.triangle_count(),
+            across.mesh.triangle_count(),
+            "an x slab boundary does not emit a cell twice"
+        );
+        assert_eq!(
+            positions(&whole),
+            positions(&across),
+            "an x slab boundary shares every vertex it names"
         );
         let whole = surface(&whole);
         let split = surface(&split);

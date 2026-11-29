@@ -3460,6 +3460,7 @@ name = "grana-analysis"
 version = "0.2.3"
 dependencies = [
  "bytemuck",
+ "foldhash 0.2.0",
  "glam",
  "grana-assign",
  "grana-display",

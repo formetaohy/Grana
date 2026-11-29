@@ -10,6 +10,7 @@ repository.workspace = true
 grana-assign = { workspace = true }
 grana-warp = { workspace = true }
 bytemuck = { workspace = true }
+foldhash = { workspace = true }
 glam = { workspace = true }
 grana-geometry = { workspace = true }
 grana-store = { workspace = true }
