@@ -20,7 +20,7 @@ impl App {
                 self.workspace.calibration = self.session.scene().and_then(|scene| {
                     grana_editor::CalibrationSheet::after_import(
                         scene,
-                        self.session.access().author(),
+                        self.session.access().author() && self.capture.is_none(),
                     )
                 });
                 self.mask_path.clear();

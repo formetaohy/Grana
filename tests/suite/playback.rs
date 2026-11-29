@@ -17,9 +17,7 @@ use grana_volume::{
 
 use crate::support::{budget, gpu, spot_set};
 
-const PLAYBACK: Duration = Duration::from_millis(90);
-
-fn play(delivery: Delivery, seconds: f64, advancing: bool) -> Option<(u32, usize)> {
+fn play(delivery: Delivery) -> Option<(u32, usize, usize)> {
     let gpu = gpu()?;
     let path = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("assets/data/zebrafish_neuromast.ome.tif");
@@ -55,11 +53,11 @@ fn play(delivery: Delivery, seconds: f64, advancing: bool) -> Option<(u32, usize
     let mut camera = Camera::new(35.0);
     camera.fit(session.scene().expect("a scene").dataset.world_size(), 1.0);
     let frames = session.scene().expect("a scene").frame_count();
-    let start = Instant::now();
-    let mut last_advance = Some(Instant::now());
+    let deadline = Instant::now() + Duration::from_secs(120);
     let mut time = 0u32;
+    let mut stepped = 0u32;
     let mut draws = 0usize;
-    while start.elapsed().as_secs_f64() < seconds {
+    while stepped < frames {
         session.poll();
         let current = session.scene().expect("a scene").time();
         if let Some(requests) = engine
@@ -80,14 +78,6 @@ fn play(delivery: Delivery, seconds: f64, advancing: bool) -> Option<(u32, usize
         if !bricks.is_empty() {
             engine.upload(&bricks);
         }
-        if advancing
-            && engine.info().drawn
-            && last_advance.is_none_or(|last| last.elapsed() >= PLAYBACK)
-        {
-            time = (current + 1) % frames;
-            session.set_time(time);
-            last_advance = Some(Instant::now());
-        }
         engine
             .draw(
                 gpu.device(),
@@ -101,20 +91,31 @@ fn play(delivery: Delivery, seconds: f64, advancing: bool) -> Option<(u32, usize
                 },
             )
             .expect("the viewport draws");
+        let info = engine.info();
         draws += 1;
+        if info.drawn && info.view.complete() {
+            time = (current + 1) % frames;
+            session.set_time(time);
+            stepped += 1;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "playback stalled at frame {time} after {stepped} of {frames} advances with {} draws",
+            draws
+        );
         std::thread::sleep(Duration::from_millis(2));
     }
-    Some((time, draws))
+    Some((time, draws, frames as usize))
 }
 
 #[test]
 fn playback_advances_through_the_time_series() {
-    let Some((time, draws)) = play(Delivery::Awaited, 6.0, true) else {
+    let Some((time, draws, frames)) = play(Delivery::Awaited) else {
         return;
     };
-    assert!(
-        time >= 8,
-        "playback advanced {time} frames in six seconds with {draws} draws"
+    assert_eq!(
+        time, 0,
+        "playback stopped at frame {time} instead of wrapping the {frames} frames it drew in {draws} draws"
     );
 }
 

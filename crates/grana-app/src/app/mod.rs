@@ -26,6 +26,7 @@ mod editor;
 mod export;
 mod fail;
 mod frame;
+mod gate;
 mod input;
 mod placement;
 mod release;
@@ -56,6 +57,7 @@ const ANIMATION_INTERVAL: Duration = Duration::from_millis(16);
 const INTERACTION_HOLD: Duration = Duration::from_millis(220);
 const MAX_REPAINT_DELAY: Duration = Duration::from_secs(3600);
 const CAPTURE_BUDGET: Duration = Duration::from_secs(240);
+const CAPTURE_WARMUP: u32 = 30;
 const TOOL_CLICK_SLOP: f32 = 3.0;
 const AUTOSAVE_IDLE: Duration = Duration::from_secs(8);
 const AUTOSAVE_INTERVAL: Duration = Duration::from_secs(120);
@@ -101,6 +103,7 @@ pub struct App {
     start: Instant,
     capture: Option<PathBuf>,
     startup: Option<String>,
+    requested_dataset: bool,
     elapsed_frames: u32,
     exiting: bool,
     camera: Camera,
@@ -186,6 +189,7 @@ impl App {
             pending_engine: None,
             start: Instant::now(),
             capture,
+            requested_dataset: startup.is_some(),
             startup,
             elapsed_frames: 0,
             exiting: false,
@@ -430,20 +434,23 @@ impl App {
 
     pub(super) fn schedule(&mut self, delay: Duration) {
         self.elapsed_frames += 1;
-        let info = self.frame_info();
-        let loaded = self.session.scene().is_some();
-        let streamed = info.view.complete();
-        let settled =
-            loaded && streamed && info.refined() && !info.fading && !self.session.previewing();
-        let occupied = self.streaming();
-        if let Some(path) = self.capture.clone()
-            && self.elapsed_frames > 30
-            && (!self.animating || self.start.elapsed() > CAPTURE_BUDGET)
-            && (settled || (!occupied && !loaded) || self.start.elapsed() > CAPTURE_BUDGET)
-        {
-            self.capture = None;
-            self.write_capture(&path);
-            self.exiting = true;
+        if let Some(path) = self.capture.clone() {
+            if let Some(detail) = self.capture_failure() {
+                self.capture = None;
+                self.abandon_capture(&path, detail);
+            } else if self.capture_ready() {
+                self.capture = None;
+                self.write_capture(&path);
+                self.exiting = true;
+            } else if self.start.elapsed() > CAPTURE_BUDGET {
+                self.capture = None;
+                let detail = format!(
+                    "it never settled within {:.0} s with {}",
+                    CAPTURE_BUDGET.as_secs_f64(),
+                    self.capture_state()
+                );
+                self.abandon_capture(&path, detail);
+            }
         }
         if delay.is_zero() {
             self.repaint_at = Some(Instant::now());
@@ -453,6 +460,63 @@ impl App {
             self.repaint_at = None;
         }
         self.arm_pump();
+    }
+
+    fn capture_failure(&self) -> Option<String> {
+        if !self.requested_dataset
+            || self.elapsed_frames <= CAPTURE_WARMUP
+            || self.session.scene().is_some()
+            || self.session.loading().is_some()
+            || self.session.retrying()
+            || self.session.inquiry_pending()
+        {
+            return None;
+        }
+        Some(match self.session.message() {
+            Some(message) => format!("the dataset never opened: {}", message.text()),
+            None => "the dataset never opened".to_string(),
+        })
+    }
+
+    fn capture_ready(&self) -> bool {
+        gate::Gate {
+            warmed: self.elapsed_frames > CAPTURE_WARMUP,
+            animating: self.animating,
+            streaming: self.streaming(),
+            requested: self.requested_dataset,
+            loaded: self.session.scene().is_some(),
+            info: self.frame_info(),
+        }
+        .allows()
+    }
+
+    fn abandon_capture(&mut self, path: &Path, detail: String) {
+        let detail = format!("the capture at {} was abandoned: {detail}", path.display());
+        grana_log::error!(target: "grana::app", "{detail}");
+        eprintln!("{detail}");
+        self.fatal = Some(detail);
+        self.exiting = true;
+    }
+
+    fn capture_state(&self) -> String {
+        match self.session.scene() {
+            None => match self.requested_dataset {
+                true => "the dataset still loading".to_string(),
+                false => "the startup screen streaming".to_string(),
+            },
+            Some(_) => {
+                let info = self.frame_info();
+                format!(
+                    "level {}, {} of {} bricks resident, {} samples, converged {}, fading {}",
+                    info.view.level,
+                    info.view.resident,
+                    info.view.demand,
+                    info.age,
+                    info.converged,
+                    info.fading
+                )
+            }
+        }
     }
 
     pub(super) fn arm_pump(&mut self) {
@@ -487,6 +551,7 @@ impl App {
         }
     }
     pub(super) fn write_capture(&mut self, path: &Path) {
+        let state = self.capture_state();
         let Some(surface) = self.surface.as_mut() else {
             return;
         };
@@ -507,6 +572,12 @@ impl App {
             pixels
         };
         let raster = grana_raster::Raster::new(size[0], size[1], pixels);
+        grana_log::info!(
+            target: "grana::app",
+            path = %path.display(),
+            %state,
+            "writing a settled capture"
+        );
         match grana_raster::write(path, &raster) {
             Ok(()) => eprintln!("grana: saved {}", path.display()),
             Err(detail) => eprintln!("{detail}"),
