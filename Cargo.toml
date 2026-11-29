@@ -221,4 +221,5 @@ workspace = true
 opt-level = 2
 
 [profile.dev]
+debug = 1
 opt-level = 1
