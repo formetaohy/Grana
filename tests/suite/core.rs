@@ -368,3 +368,319 @@ fn anchors_the_default_transfer_on_the_value_the_volume_mostly_holds() {
         "the objects gain opacity towards the bright end"
     );
 }
+
+fn patch(origin: [f32; 3]) -> grana_geometry::Mesh {
+    let corners = [[0.0, 0.0, 0.0], [2.0, 0.0, 0.0], [0.0, 2.0, 0.0]].map(|corner| {
+        grana_geometry::MeshVertex::new(
+            [
+                origin[0] + corner[0],
+                origin[1] + corner[1],
+                origin[2] + corner[2],
+            ],
+            [0.0, 0.0, 1.0],
+            0,
+        )
+    });
+    grana_geometry::Mesh::new(corners.to_vec(), vec![0, 1, 2])
+}
+
+fn statistics(origin: [f32; 3]) -> grana_object::SurfaceStatistics {
+    grana_object::SurfaceStatistics::new(
+        8,
+        8.0,
+        12.0,
+        origin,
+        grana_geometry::Bounds::new(origin, [origin[0] + 2.0, origin[1] + 2.0, origin[2] + 1.0]),
+        None,
+        grana_object::Truncation::Complete,
+    )
+}
+
+fn surface_set(origin: [f32; 3]) -> grana_object::SurfaceSet {
+    let sample = grana_object::SampleStatistics::new(120.0, 120.0, 120.0, 0.0, 120.0);
+    grana_object::SurfaceSet::new(
+        0,
+        crate::support::ids(1),
+        patch(origin),
+        vec![statistics(origin)],
+        grana_object::IntensityTable::new(1, vec![Some(sample)]),
+    )
+}
+
+fn filament_set(origin: [f32; 3]) -> grana_object::FilamentSet {
+    let sample = grana_object::SampleStatistics::new(120.0, 120.0, 120.0, 0.0, 120.0);
+    grana_object::FilamentSet::new(
+        0,
+        crate::support::ids(1),
+        patch(origin),
+        vec![grana_object::FilamentStatistics::new(
+            2.0,
+            1.0,
+            3.0,
+            grana_object::FilamentTopology::new(1, 2, 0, 2),
+            origin,
+            grana_geometry::Bounds::new(
+                origin,
+                [origin[0] + 2.0, origin[1] + 2.0, origin[2] + 1.0],
+            ),
+        )],
+        vec![grana_object::Skeleton::new(
+            vec![
+                [origin[0], origin[1], origin[2], 0.5],
+                [origin[0] + 2.0, origin[1], origin[2], 0.5],
+            ],
+            vec![[0, 1]],
+        )],
+        grana_object::IntensityTable::new(1, vec![Some(sample)]),
+    )
+}
+
+fn cell_set(origin: [f32; 3]) -> grana_object::CellSet {
+    grana_object::CellSet::new(
+        surface_set(origin),
+        vec![statistics(origin)],
+        vec![crate::support::id(0)],
+    )
+}
+
+#[test]
+fn object_geometry_follows_the_drift_and_the_registration() {
+    use grana_scene::{Dataset, ObjectFrame, ObjectKind, Scene};
+    let extent = Extent::new(16, 16, 4);
+    let volume = || {
+        let mut values = vec![0u8; extent.voxel_count() as usize];
+        for z in 1..3u32 {
+            for y in 6..10u32 {
+                for x in 6..10u32 {
+                    values[extent.index(x, y, z) as usize] = 200;
+                }
+            }
+        }
+        Volume::new(
+            extent,
+            Spacing::new(1.0, 1.0, 1.0),
+            vec![Channel::new(
+                "signal",
+                [1.0, 1.0, 1.0],
+                VoxelData::U8(values),
+            )],
+        )
+    };
+    let image = Image::open(&Source::memory(VolumeSeries::new(
+        vec![volume(), volume()],
+        1.0,
+    )))
+    .expect("the synthetic sequence opens");
+    let mut scene = Scene::new(Dataset::synthetic("drift", image.pyramid().clone()));
+    let origin = [8.0, 8.0, 2.0];
+    let spots = scene.add_object(ObjectKind::Spots, 0);
+    let surfaces = scene.add_object(ObjectKind::Surfaces, 0);
+    let filaments = scene.add_object(ObjectKind::Filaments, 0);
+    let cells = scene.add_object(ObjectKind::Cells, 0);
+    let sample = grana_object::SampleStatistics::new(120.0, 120.0, 120.0, 0.0, 120.0);
+    for time in 0..2u32 {
+        let spot = grana_object::Spot::new(origin, 1.0, 0.5);
+        scene.install(
+            spots,
+            time,
+            ObjectFrame::Spots(std::sync::Arc::new(crate::support::spot_set(
+                0,
+                vec![spot],
+                grana_object::IntensityTable::new(1, vec![Some(sample)]),
+            ))),
+        );
+        scene.install(surfaces, time, ObjectFrame::Surfaces(surface_set(origin)));
+        scene.install(
+            filaments,
+            time,
+            ObjectFrame::Filaments(filament_set(origin)),
+        );
+        scene.install(cells, time, ObjectFrame::Cells(cell_set(origin)));
+    }
+    let shift = [5.0f32, -3.0, 0.0];
+    scene.set_drift(grana_scene::Drift::new(
+        0,
+        0,
+        vec![Warp::IDENTITY, Warp::shift(shift)],
+    ));
+    let expected = |point: [f32; 3]| [0, 1, 2].map(|axis| point[axis] - shift[axis]);
+    let surface = |time: u32| {
+        let frame = scene.objects.get(surfaces)?.frame_shared(time)?;
+        match frame.as_ref() {
+            ObjectFrame::Surfaces(set) => Some(set.clone()),
+            _ => None,
+        }
+    };
+    let still = surface(0).expect("the first frame keeps its surface");
+    assert_eq!(
+        still.objects()[0].centroid(),
+        origin,
+        "the reference frame holds still"
+    );
+    let moved = surface(1).expect("the drifting frame keeps its surface");
+    assert_eq!(
+        moved.objects()[0].centroid(),
+        expected(origin),
+        "a detected surface follows the drift"
+    );
+    assert_eq!(
+        moved.objects()[0].bounds().min(),
+        expected(origin),
+        "the bounds of a detected surface follow the drift"
+    );
+    let geometry = moved.geometry().expect("the moved surface reloads");
+    assert_eq!(
+        geometry.position(0, 1),
+        expected([origin[0] + 2.0, origin[1], origin[2]]),
+        "every surface vertex follows the drift"
+    );
+    let filament = match scene
+        .objects
+        .get(filaments)
+        .and_then(|set| set.frame_shared(1))
+    {
+        Some(frame) => match frame.as_ref() {
+            ObjectFrame::Filaments(set) => set.clone(),
+            _ => panic!("a filament set holds filament frames"),
+        },
+        None => panic!("the drifting frame keeps its filament"),
+    };
+    assert_eq!(
+        filament.objects()[0].centroid(),
+        expected(origin),
+        "a traced filament follows the drift"
+    );
+    assert_eq!(
+        filament.skeletons()[0].nodes()[1][..3],
+        expected([origin[0] + 2.0, origin[1], origin[2]])[..],
+        "every skeleton node follows the drift"
+    );
+    let cell = match scene.objects.get(cells).and_then(|set| set.frame_shared(1)) {
+        Some(frame) => match frame.as_ref() {
+            ObjectFrame::Cells(set) => set.clone(),
+            _ => panic!("a cell set holds cell frames"),
+        },
+        None => panic!("the drifting frame keeps its cells"),
+    };
+    assert_eq!(
+        cell.nuclei()[0].centroid(),
+        expected(origin),
+        "the nucleus of a cell follows the drift"
+    );
+    assert_eq!(
+        cell.bodies().objects()[0].centroid(),
+        expected(origin),
+        "the body of a cell follows the drift"
+    );
+    let spot = scene
+        .objects
+        .get(spots)
+        .and_then(|set| set.frame_shared(1))
+        .and_then(|frame| match frame.as_ref() {
+            ObjectFrame::Spots(set) => Some(set.spots()[0].center()),
+            _ => None,
+        })
+        .expect("the drifting frame keeps its spot");
+    assert_eq!(spot, expected(origin), "a detected spot follows the drift");
+    let state = scene.state();
+    let mut restored = Scene::new(Dataset::synthetic("drift", image.pyramid().clone()));
+    restored.restore(state);
+    let kept = match restored
+        .objects
+        .get(surfaces)
+        .and_then(|set| set.frame_shared(1))
+    {
+        Some(frame) => match frame.as_ref() {
+            ObjectFrame::Surfaces(set) => set.objects()[0].centroid(),
+            _ => panic!("a restored surface set holds surface frames"),
+        },
+        None => panic!("the restored scene keeps the drifting surface"),
+    };
+    assert_eq!(
+        kept,
+        expected(origin),
+        "a restored project keeps the frame its geometry stands in"
+    );
+    restored.set_drift(grana_scene::Drift::new(
+        0,
+        0,
+        vec![Warp::IDENTITY, Warp::shift([0.0, 4.0, 0.0])],
+    ));
+    let once = match restored
+        .objects
+        .get(surfaces)
+        .and_then(|set| set.frame_shared(1))
+    {
+        Some(frame) => match frame.as_ref() {
+            ObjectFrame::Surfaces(set) => set.objects()[0].centroid(),
+            _ => panic!("a realigned surface set holds surface frames"),
+        },
+        None => panic!("the realigned scene keeps the surface"),
+    };
+    assert_eq!(
+        once,
+        [origin[0], origin[1] - 4.0, origin[2]],
+        "a restored set realigns from the frame it stands in rather than from identity"
+    );
+}
+
+#[test]
+fn object_geometry_follows_a_deformation_field() {
+    use grana_scene::{Dataset, ObjectFrame, ObjectKind, Scene};
+    let extent = Extent::new(16, 16, 4);
+    let values = vec![0u8; extent.voxel_count() as usize];
+    let volume = Volume::new(
+        extent,
+        Spacing::new(1.0, 1.0, 1.0),
+        vec![Channel::new(
+            "signal",
+            [1.0, 1.0, 1.0],
+            VoxelData::U8(values),
+        )],
+    );
+    let image = Image::open(&Source::memory(VolumeSeries::new(
+        vec![volume.clone(), volume],
+        1.0,
+    )))
+    .expect("the synthetic sequence opens");
+    let mut scene = Scene::new(Dataset::synthetic("field", image.pyramid().clone()));
+    let surfaces = scene.add_object(ObjectKind::Surfaces, 0);
+    let origin = [8.0, 8.0, 2.0];
+    scene.install(surfaces, 0, ObjectFrame::Surfaces(surface_set(origin)));
+    scene.install(surfaces, 1, ObjectFrame::Surfaces(surface_set(origin)));
+    let grid = grana_warp::Grid::sampled([2, 2, 2], [0.0, 0.0, 0.0], [32.0, 32.0, 32.0], |at| {
+        [0.4 * at[0] / 32.0, 0.0, 0.0]
+    });
+    scene.set_drift(grana_scene::Drift::new(
+        0,
+        0,
+        vec![Warp::IDENTITY, Warp::field(grid)],
+    ));
+    let Some(ObjectFrame::Surfaces(moved)) = scene
+        .objects
+        .get(surfaces)
+        .and_then(|set| set.frame_shared(1))
+        .map(|frame| frame.as_ref().clone())
+    else {
+        panic!("the deformed frame keeps its surface");
+    };
+    let geometry = moved.geometry().expect("the deformed surface reloads");
+    let mut strain = 0.0f32;
+    for vertex in 0..3 {
+        let position = geometry.position(0, vertex);
+        let carried = [
+            origin[0] + [0.0, 2.0, 0.0][vertex],
+            origin[1] + [0.0, 0.0, 2.0][vertex],
+            origin[2],
+        ];
+        strain = strain.max((position[0] - (carried[0] - 0.4 * carried[0] / 32.0)).abs());
+        assert!(
+            (position[1] - carried[1]).abs() < 1.0e-3 && (position[2] - carried[2]).abs() < 1.0e-3,
+            "the deformation field only carries the surface along its own axis"
+        );
+    }
+    assert!(
+        strain < 1.0e-3,
+        "a deformation field carries every surface vertex with it: {strain}"
+    );
+}

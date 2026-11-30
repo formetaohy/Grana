@@ -86,6 +86,10 @@ impl Layout {
         }
     }
 
+    pub(crate) fn tiled(&self) -> bool {
+        matches!(self, Self::Tiles { .. })
+    }
+
     pub(crate) fn block(&self, sample: u32, index: usize, width: u32, height: u32) -> Block {
         let (origin, block_width, rows, padding) = match self {
             Self::Strips { rows, .. } => {

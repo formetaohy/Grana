@@ -182,7 +182,7 @@ impl Session {
                 height: u32,
                 volume: bool,
                 photons: bool,
-                alignment: grana_scene::LocalizationAlignment,
+                alignment: grana_scene::Alignment,
             },
             Tracks(TrackSet),
             Relation(u32, grana_object::RelationFrame),
@@ -420,9 +420,10 @@ impl Session {
                             scene.set_localization(
                                 set,
                                 grana_scene::LocalizationSource::new(
-                                    pixel, width, height, volume, photons, spec, alignment,
+                                    pixel, width, height, volume, photons, spec,
                                 ),
                             );
+                            scene.objects.align(set, alignment);
                         }
                     }
                 }
@@ -585,6 +586,7 @@ impl Session {
                         Job::Detect(set) => {
                             if let Some(scene) = self.scene.as_mut() {
                                 scene.end_replace(set);
+                                scene.align(set);
                             }
                             finished.push(job);
                             if self.recipe.is_none()
@@ -602,7 +604,7 @@ impl Session {
                                 finished.push(job);
                                 let mut molecule = Ok(false);
                                 if let Some(scene) = self.scene.as_mut() {
-                                    scene.realign_localization(set);
+                                    scene.align(set);
                                     if scene
                                         .objects
                                         .get(set)

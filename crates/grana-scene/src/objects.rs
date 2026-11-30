@@ -6,7 +6,7 @@ use grana_measure::{Child, ObjectColoc, RelationField};
 use grana_object::{MaskEdit, ObjectId, RelationFrame, SurfaceEdit, TrackSet};
 use grana_volume::Stretch;
 
-use crate::alignment::LocalizationAlignment;
+use crate::alignment::Alignment;
 use crate::color::ObjectColor;
 use crate::curation::Curation;
 use crate::dataset::Dataset;
@@ -949,27 +949,15 @@ impl Objects {
         frames > 0
     }
 
-    pub fn realign_localization(&mut self, id: ObjectSetId, next: &LocalizationAlignment) {
-        let mut frames = 0;
-        if let Some(set) = self.sets.iter_mut().find(|set| set.id() == id) {
-            let count = set.frame_count();
-            if set.realign(next, &mut self.revisions) {
-                frames = count;
-            }
-        }
-        for time in 0..frames {
-            self.invalidate_relations(id, time);
-        }
+    pub fn align(&mut self, id: ObjectSetId, next: Alignment) -> bool {
+        self.get_mut(id).is_some_and(|set| set.align(next))
     }
 
-    pub fn realign_localizations(&mut self, drifts: &Drifts, registration: &Registration) {
+    pub fn realign_all(&mut self, drifts: &Drifts, registration: &Registration) {
         let mut aligned = Vec::new();
         for set in &mut self.sets {
-            if set.localization().is_none() {
-                continue;
-            }
             let channel = set.channel();
-            let next = LocalizationAlignment::new(
+            let next = Alignment::new(
                 channel,
                 drifts.get(channel).cloned().unwrap_or_default(),
                 registration.clone(),

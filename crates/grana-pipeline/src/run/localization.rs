@@ -5,7 +5,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use grana_object::{IntensityTable, ObjectIdSource, SampleAccumulator, Spot, SpotSet};
 use grana_readout::localization::{self, Localization};
-use grana_scene::{LocalizationAlignment, ObjectFrame};
+use grana_scene::{Alignment, ObjectFrame};
 
 use crate::channels::Channels;
 use crate::event::Event;
@@ -15,12 +15,12 @@ const SAMPLE_LEVEL: usize = 0;
 
 pub struct LocalizationRequest {
     file: String,
-    alignment: LocalizationAlignment,
+    alignment: Alignment,
     ids: ObjectIdSource,
 }
 
 impl LocalizationRequest {
-    pub fn new(file: &str, alignment: LocalizationAlignment, ids: ObjectIdSource) -> Self {
+    pub fn new(file: &str, alignment: Alignment, ids: ObjectIdSource) -> Self {
         assert!(
             !file.trim().is_empty(),
             "an import names a localization table"
@@ -99,7 +99,7 @@ fn spots(
     reader: &Channels,
     time: u32,
     entries: &[Localization],
-    alignment: &LocalizationAlignment,
+    alignment: &Alignment,
     ids: &ObjectIdSource,
 ) -> Result<Option<SpotSet>, String> {
     if entries.is_empty() {

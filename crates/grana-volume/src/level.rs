@@ -156,6 +156,14 @@ impl Level {
         )
     }
 
+    pub fn shifted(self, delta: [f32; 3]) -> Self {
+        Self::placed(
+            self.extent,
+            self.basis,
+            [0, 1, 2].map(|axis| self.origin[axis] + delta[axis]),
+        )
+    }
+
     pub fn rescaled(self, stretch: Stretch) -> Self {
         let columns = std::array::from_fn(|axis| {
             let column = self.basis.column(axis);

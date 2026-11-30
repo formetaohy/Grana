@@ -2,8 +2,6 @@ use grana_object::{ClusterSpec, LocalizationSpec};
 
 use grana_volume::Stretch;
 
-use crate::alignment::LocalizationAlignment;
-
 #[derive(Clone, Debug, PartialEq)]
 pub struct LocalizationSource {
     pixel: f32,
@@ -16,7 +14,6 @@ pub struct LocalizationSource {
     group_colored: bool,
     projected: bool,
     clustered: bool,
-    applied: LocalizationAlignment,
 }
 
 impl LocalizationSource {
@@ -27,7 +24,6 @@ impl LocalizationSource {
         volume: bool,
         photons: bool,
         spec: LocalizationSpec,
-        applied: LocalizationAlignment,
     ) -> Self {
         assert!(
             pixel.is_finite() && pixel > 0.0,
@@ -48,7 +44,6 @@ impl LocalizationSource {
             group_colored: false,
             projected: false,
             clustered: false,
-            applied,
         }
     }
 
@@ -90,10 +85,6 @@ impl LocalizationSource {
 
     pub fn clustered(&self) -> bool {
         self.clustered
-    }
-
-    pub fn applied(&self) -> &LocalizationAlignment {
-        &self.applied
     }
 
     pub fn projected_frames(&self, time: u32, frames: u32) -> [u32; 2] {
@@ -139,10 +130,6 @@ impl LocalizationSource {
         }
     }
 
-    pub(crate) fn set_applied(&mut self, applied: LocalizationAlignment) {
-        self.applied = applied;
-    }
-
     pub fn scaled(&self, stretch: Stretch) -> Self {
         let length = stretch.scalar().expect(
             "a non-uniform voxel size cannot carry a localization precision or cluster radius",
@@ -163,7 +150,6 @@ impl LocalizationSource {
                 precision,
             )),
             clusters: self.clusters.at_radius(radius),
-            applied: self.applied.scaled(stretch),
             ..self.clone()
         }
     }

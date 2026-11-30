@@ -51,7 +51,7 @@ impl Session {
         let channel = object.channel();
         let ids = object.id_source();
         let drifts = scene.drifts().clone();
-        let alignment = grana_scene::LocalizationAlignment::new(
+        let alignment = grana_scene::Alignment::new(
             channel,
             scene.drift(channel).cloned().unwrap_or_default(),
             scene.registration().clone(),

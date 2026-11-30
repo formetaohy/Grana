@@ -435,7 +435,7 @@ impl Image {
                 let file = self.files.file(slot.file);
                 let page = file.page(slot.page, held.depth)?;
                 blank = page.blank();
-                let layout = file.layout(slot.page, held.depth)?;
+                let layout = page.layout();
                 let sample = if page.planar { channel } else { 0 };
                 layout.covering(
                     &region,
@@ -1095,14 +1095,14 @@ fn region(files: &Fileset, levels: &[LevelPages], request: &Request) -> Result<V
         })?;
         let volume = files.file(slot.file);
         let page = volume.page(slot.page, level.depth)?;
-        let layout = volume.layout(slot.page, level.depth)?;
+        let layout = page.layout();
         let source = PageSource {
             store: &volume.store,
             path: &volume.path,
             identity: volume.identity(),
         };
         let plane = Plane {
-            layout: &layout,
+            layout,
             source: &source,
             level: request.level,
             page: slot.page,

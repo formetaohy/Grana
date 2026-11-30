@@ -15,9 +15,9 @@ use grana_object::{
     SurfaceSet, SurfaceStatistics, Track, TrackIds, TrackLink, TrackNode, TrackSet,
 };
 use grana_scene::{
-    Annotation, AnnotationKind, AnnotationState, ChannelState, ColocResult, ColocState, ColorState,
-    Criteria, Curation, DerivedSpec, Drift, Drifts, FilterRange, ItemState, LabelExport, LassoPath,
-    LocalizationAlignment, LocalizationSource, MeasureState, ObjectColor, ObjectFrame,
+    Alignment, Annotation, AnnotationKind, AnnotationState, ChannelState, ColocResult, ColocState,
+    ColorState, Criteria, Curation, DerivedSpec, Drift, Drifts, FilterRange, ItemState,
+    LabelExport, LassoPath, LocalizationSource, MeasureState, ObjectColor, ObjectFrame,
     ObjectParams, Provenance, Recipe, Registration, RelationState, SceneState, Seeds,
     SelectionState, SetState, TrackAnchor, TrackColor, TrackEdit, TrackStyle, Visibility,
 };
@@ -544,6 +544,7 @@ impl Encode for SetState {
         self.object_coloc.encode(writer);
         self.label_export.encode(writer);
         self.localization.encode(writer);
+        self.alignment.encode(writer);
         self.seeds.encode(writer);
         self.frames.encode(writer);
         self.relations.encode(writer);
@@ -622,11 +623,10 @@ impl Encode for LocalizationSource {
         writer.u32(clusters.minimum());
         writer.bool(self.projected());
         writer.bool(self.clustered());
-        self.applied().encode(writer);
     }
 }
 
-impl Encode for LocalizationAlignment {
+impl Encode for Alignment {
     fn encode(&self, writer: &mut Encoder<'_>) {
         writer.u32(self.channel() as u32);
         self.drift().encode(writer);

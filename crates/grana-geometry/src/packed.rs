@@ -6,6 +6,7 @@ use glam::Vec3;
 
 use grana_codec::{Decoder, Encoder, FAULT_TAG, FAULT_VALUE, Fault};
 
+use crate::reframe::Reframe;
 use crate::{Mesh, MeshVertex};
 use grana_store::{Decode, Payload};
 use grana_volume::Stretch;
@@ -645,6 +646,81 @@ impl PackedMesh {
                     PackedVertex::new(vertex.position, encode_normal(normal.to_array()))
                 })
                 .collect(),
+            narrow: self.narrow.clone(),
+            wide: self.wide.clone(),
+        }
+    }
+
+    pub fn rebased(&self, reframe: &Reframe<'_>) -> Self {
+        if let Some(delta) = reframe.shift() {
+            return Self {
+                groups: self
+                    .groups
+                    .iter()
+                    .map(|group| {
+                        GeometryGroup::new(
+                            [0, 1, 2].map(|axis| group.min[axis] + delta[axis]),
+                            group.scale,
+                            group.first_vertex,
+                            group.vertex_count,
+                            group.first_index,
+                            group.index_count,
+                            group.wide,
+                        )
+                    })
+                    .collect(),
+                vertices: self.vertices.clone(),
+                narrow: self.narrow.clone(),
+                wide: self.wide.clone(),
+            };
+        }
+        let mut vertices = Vec::with_capacity(self.vertices.len());
+        let mut groups = Vec::with_capacity(self.groups.len());
+        for (object, group) in self.groups.iter().enumerate() {
+            let probe =
+                crate::reframe::normal_probe([0, 1, 2].map(|axis| group.scale[axis] * UNIT));
+            let mut moved = Vec::with_capacity(group.vertex_count as usize);
+            for vertex in 0..group.vertex_count as usize {
+                let point = self.position(object, vertex);
+                let normal = self.normal(object, vertex);
+                moved.push((reframe.point(point), reframe.normal(point, normal, probe)));
+            }
+            let mut min = [f32::INFINITY; 3];
+            let mut max = [f32::NEG_INFINITY; 3];
+            for (point, _) in &moved {
+                assert!(
+                    point.iter().all(|value| value.is_finite()),
+                    "a rebased mesh stays at finite positions"
+                );
+                for axis in 0..3 {
+                    min[axis] = min[axis].min(point[axis]);
+                    max[axis] = max[axis].max(point[axis]);
+                }
+            }
+            let extent = [0, 1, 2].map(|axis| max[axis] - min[axis]);
+            let scale = [0, 1, 2].map(|axis| match extent[axis] > 0.0 {
+                true => extent[axis] / UNIT,
+                false => 0.0,
+            });
+            for (point, normal) in moved {
+                vertices.push(PackedVertex::new(
+                    [0, 1, 2].map(|axis| quantize(point[axis], min[axis], scale[axis])),
+                    encode_normal(normal),
+                ));
+            }
+            groups.push(GeometryGroup::new(
+                min,
+                scale,
+                group.first_vertex,
+                group.vertex_count,
+                group.first_index,
+                group.index_count,
+                group.wide,
+            ));
+        }
+        Self {
+            groups,
+            vertices,
             narrow: self.narrow.clone(),
             wide: self.wide.clone(),
         }

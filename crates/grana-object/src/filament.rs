@@ -2,7 +2,7 @@ use std::sync::Arc;
 
 use crate::{IntensityTable, ObjectId, ObjectIds};
 use glam::Vec3;
-use grana_geometry::{Bounds, Geometry, Mesh, PackedMesh};
+use grana_geometry::{Bounds, Geometry, Mesh, PackedMesh, Reframe};
 use grana_store::SpillStore;
 use grana_volume::Stretch;
 
@@ -130,6 +130,20 @@ impl Skeleton {
             .collect();
         Self {
             nodes,
+            edges: self.edges.clone(),
+        }
+    }
+
+    pub fn rebased(&self, reframe: &Reframe<'_>) -> Self {
+        Self {
+            nodes: self
+                .nodes
+                .iter()
+                .map(|node| {
+                    let position = reframe.point([node[0], node[1], node[2]]);
+                    [position[0], position[1], position[2], node[3]]
+                })
+                .collect(),
             edges: self.edges.clone(),
         }
     }
@@ -300,6 +314,17 @@ impl FilamentStatistics {
             self.bounds.scaled(stretch),
         )
     }
+
+    pub fn rebased(self, reframe: &Reframe<'_>) -> Self {
+        Self::new(
+            self.length,
+            self.diameter,
+            self.volume,
+            self.topology,
+            reframe.point(self.centroid),
+            reframe.bounds(self.bounds),
+        )
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -455,6 +480,29 @@ impl FilamentSet {
 
     pub fn skeletons(&self) -> &[Skeleton] {
         &self.skeletons
+    }
+
+    pub fn rebased(&self, reframe: &Reframe<'_>) -> Result<Self, grana_geometry::Error> {
+        let packed = self.geometry.load()?;
+        let geometry = self.geometry.replace(packed.rebased(reframe))?;
+        let objects = self
+            .objects
+            .iter()
+            .map(|object| object.rebased(reframe))
+            .collect();
+        let skeletons = self
+            .skeletons
+            .iter()
+            .map(|skeleton| skeleton.rebased(reframe))
+            .collect();
+        Ok(Self {
+            level: self.level,
+            ids: self.ids.clone(),
+            geometry,
+            objects,
+            skeletons,
+            intensities: self.intensities.clone(),
+        })
     }
 
     pub fn bytes(&self) -> u64 {

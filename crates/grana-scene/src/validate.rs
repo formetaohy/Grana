@@ -286,16 +286,17 @@ impl SceneState {
                 "the object colocalization covers another set of frames",
             ));
         }
+        if set.alignment.channel() != set.channel
+            || !set.alignment.drift().is_empty()
+                && (set.alignment.drift().channel() != set.channel
+                    || set.alignment.drift().frames() as usize != set.frames.len()
+                    || set.alignment.drift().reference() as usize >= set.frames.len())
+        {
+            return Err(fault("the object set stands in another frame"));
+        }
         if let Some(localization) = &set.localization {
-            let applied = localization.applied();
             if set.kind != ObjectKind::Spots
                 || localization.spec() != localization.spec().fitted(set.frames.len().max(1) as u32)
-                || !applied.is_empty()
-                    && (applied.channel() != set.channel
-                        || !applied.drift().is_empty()
-                            && (applied.drift().channel() != set.channel
-                                || applied.drift().frames() as usize != set.frames.len()
-                                || applied.drift().reference() as usize >= set.frames.len()))
             {
                 return Err(fault(
                     "the localization source covers another set of frames",

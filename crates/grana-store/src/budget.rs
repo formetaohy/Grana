@@ -44,11 +44,10 @@ pub enum Pool {
     Remote,
     Readout,
     Page,
-    Layout,
 }
 
 impl Pool {
-    pub const COUNT: usize = 6;
+    pub const COUNT: usize = 5;
 
     pub const ALL: [Self; Self::COUNT] = [
         Self::Plane,
@@ -56,7 +55,6 @@ impl Pool {
         Self::Remote,
         Self::Readout,
         Self::Page,
-        Self::Layout,
     ];
 
     pub fn all() -> &'static [Self] {
@@ -70,7 +68,6 @@ impl Pool {
             Self::Remote => "remote",
             Self::Readout => "readout",
             Self::Page => "page",
-            Self::Layout => "layout",
         }
     }
 
@@ -82,7 +79,7 @@ impl Pool {
     fn ceiling(self) -> u64 {
         match self {
             Self::Decode => READ_WINDOW,
-            Self::Plane | Self::Remote | Self::Readout | Self::Page | Self::Layout => u64::MAX,
+            Self::Plane | Self::Remote | Self::Readout | Self::Page => u64::MAX,
         }
     }
 
@@ -97,7 +94,6 @@ impl Pool {
             Self::Remote => 2,
             Self::Readout => 3,
             Self::Page => 4,
-            Self::Layout => 5,
         }
     }
 
@@ -107,8 +103,7 @@ impl Pool {
             Self::Decode => 40,
             Self::Remote => 32,
             Self::Readout => 32,
-            Self::Page => 2,
-            Self::Layout => 2,
+            Self::Page => 4,
         }
     }
 }

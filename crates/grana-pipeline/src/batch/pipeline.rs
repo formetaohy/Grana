@@ -812,22 +812,21 @@ impl Run<'_, '_> {
         let spec = grana_object::LocalizationSpec::cover(self.scene.frame_count());
         self.scene.set_localization(
             id,
-            grana_scene::LocalizationSource::new(
-                pixel, width, height, volume, photons, spec, alignment,
-            ),
+            grana_scene::LocalizationSource::new(pixel, width, height, volume, photons, spec),
         );
+        self.scene.objects.align(id, alignment);
         self.scene.rebuild_molecule_tracks(id)?;
         Ok(())
     }
 
-    fn alignment(&self, id: ObjectSetId) -> Result<grana_scene::LocalizationAlignment, String> {
+    fn alignment(&self, id: ObjectSetId) -> Result<grana_scene::Alignment, String> {
         let channel = self
             .scene
             .objects
             .get(id)
             .ok_or_else(|| "the object set left the scene".to_string())?
             .channel();
-        Ok(grana_scene::LocalizationAlignment::new(
+        Ok(grana_scene::Alignment::new(
             channel,
             self.scene.drift(channel).cloned().unwrap_or_default(),
             self.scene.registration().clone(),

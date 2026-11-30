@@ -3,7 +3,7 @@ mod topology;
 
 use std::sync::Arc;
 
-use grana_geometry::{Bounds, Geometry, Mesh, PackedMesh, SurfaceShape};
+use grana_geometry::{Bounds, Geometry, Mesh, PackedMesh, Reframe, SurfaceShape};
 use grana_lod::{ClusterLod, LodMesh, LodView, SharedLod, worth};
 use grana_store::SpillStore;
 use grana_volume::Stretch;
@@ -124,6 +124,18 @@ impl SurfaceStatistics {
             stretch.dot(self.centroid),
             self.bounds.scaled(stretch),
             self.shape.map(|shape| shape.scaled(factor)),
+            self.truncation,
+        )
+    }
+
+    pub fn rebased(self, reframe: &Reframe<'_>) -> Self {
+        Self::new(
+            self.voxel_count,
+            self.volume,
+            self.area,
+            reframe.point(self.centroid),
+            reframe.bounds(self.bounds),
+            self.shape,
             self.truncation,
         )
     }
@@ -250,6 +262,32 @@ impl SurfaceSet {
         };
         let topology = match self.topology.as_ref() {
             Some(topology) => Some(topology.replace(topology.load()?.scaled(stretch))?),
+            None => None,
+        };
+        Ok(Self {
+            level: self.level,
+            ids: self.ids.clone(),
+            geometry,
+            objects,
+            intensities: self.intensities.clone(),
+            topology,
+            leaves: self.leaves.clone(),
+            removed: self.removed.clone(),
+            triangles: self.triangles,
+            lod: Arc::new(SharedLod::new()),
+        })
+    }
+
+    pub fn rebased(&self, reframe: &Reframe<'_>) -> Result<Self, grana_geometry::Error> {
+        let packed = self.geometry.load()?;
+        let geometry = self.geometry.replace(packed.rebased(reframe))?;
+        let objects = self
+            .objects
+            .iter()
+            .map(|object| object.rebased(reframe))
+            .collect();
+        let topology = match self.topology.as_ref() {
+            Some(topology) => Some(topology.replace(topology.load()?.rebased(reframe))?),
             None => None,
         };
         Ok(Self {

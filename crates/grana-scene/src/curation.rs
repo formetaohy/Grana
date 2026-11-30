@@ -1,3 +1,4 @@
+use grana_geometry::Reframe;
 use grana_object::{ObjectAnchor, ObjectId, assign};
 use grana_volume::{Spacing, Stretch};
 
@@ -75,6 +76,45 @@ impl TrackEdit {
             } => vec![first, second, child],
             Self::Reparent { child, parent } => vec![child, parent],
             Self::Detach { child } => vec![child],
+        }
+    }
+
+    fn rebased(self, reframe: &Reframe<'_>, time: u32) -> Self {
+        let held = |anchor: TrackAnchor| {
+            if anchor.time() != time {
+                return anchor;
+            }
+            TrackAnchor::new(anchor.time(), anchor.id(), reframe.point(anchor.position()))
+        };
+        match self {
+            Self::Cut(node) => Self::Cut(held(node)),
+            Self::Join { source, target } => Self::Join {
+                source: held(source),
+                target: held(target),
+            },
+            Self::Divide {
+                parent,
+                first,
+                second,
+            } => Self::Divide {
+                parent: held(parent),
+                first: held(first),
+                second: held(second),
+            },
+            Self::Merge {
+                first,
+                second,
+                child,
+            } => Self::Merge {
+                first: held(first),
+                second: held(second),
+                child: held(child),
+            },
+            Self::Reparent { child, parent } => Self::Reparent {
+                child: held(child),
+                parent: held(parent),
+            },
+            Self::Detach { child } => Self::Detach { child: held(child) },
         }
     }
 
@@ -231,6 +271,36 @@ impl Curation {
 
     pub fn removed(&self) -> &[Vec<ObjectAnchor>] {
         &self.removed
+    }
+
+    pub(crate) fn rebased(&self, reframe: &Reframe<'_>, time: u32) -> Self {
+        let frame = |held: &[Vec<ObjectAnchor>]| {
+            held.iter()
+                .enumerate()
+                .map(|(index, anchors)| {
+                    if index as u32 != time {
+                        return anchors.clone();
+                    }
+                    anchors
+                        .iter()
+                        .map(|anchor| anchor.rebased(reframe))
+                        .collect()
+                })
+                .collect()
+        };
+        Self {
+            removed: frame(&self.removed),
+            hidden: frame(&self.hidden),
+            edits: self
+                .edits
+                .iter()
+                .copied()
+                .map(|edit| edit.rebased(reframe, time))
+                .collect(),
+            applied: self.applied.clone(),
+            dropped: self.dropped,
+            pending: self.pending,
+        }
     }
 
     pub fn hidden(&self) -> &[Vec<ObjectAnchor>] {

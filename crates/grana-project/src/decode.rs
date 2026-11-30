@@ -26,14 +26,13 @@ use grana_object::{
 use grana_optics::{Kernel, MeasuredPsf, Psf, PsfParams};
 use grana_profile::{Line, Profile, Sample, SampleContext};
 use grana_scene::{
-    Annotation, AnnotationKind, AnnotationState, BackgroundSpec, BooleanSpec, ChannelState,
-    ColocResult, ColocState, ColorState, Criteria, Curation, DerivedSpec, Drift, Drifts,
-    FilterRange, ItemState, LabelExport, LassoPath, LinearSpec, LocalizationAlignment,
-    LocalizationSource, MaskFilter, MeasureState, ObjectAnchor, ObjectColor, ObjectFrame,
-    ObjectKind, ObjectParams, ObjectSetId, ObjectSetKey, Operation, Provenance, RatioSpec, Recipe,
-    Registration, RelationState, RestoreSpec, SceneState, Seeds, SelectionState, SetState,
-    SmoothSpec, SurfaceEdit, SurfaceEditKind, TrackAnchor, TrackColor, TrackEdit, TrackStyle,
-    Visibility,
+    Alignment, Annotation, AnnotationKind, AnnotationState, BackgroundSpec, BooleanSpec,
+    ChannelState, ColocResult, ColocState, ColorState, Criteria, Curation, DerivedSpec, Drift,
+    Drifts, FilterRange, ItemState, LabelExport, LassoPath, LinearSpec, LocalizationSource,
+    MaskFilter, MeasureState, ObjectAnchor, ObjectColor, ObjectFrame, ObjectKind, ObjectParams,
+    ObjectSetId, ObjectSetKey, Operation, Provenance, RatioSpec, Recipe, Registration,
+    RelationState, RestoreSpec, SceneState, Seeds, SelectionState, SetState, SmoothSpec,
+    SurfaceEdit, SurfaceEditKind, TrackAnchor, TrackColor, TrackEdit, TrackStyle, Visibility,
 };
 use grana_volume::{
     CHANNEL_LIMIT, Calibration, CalibrationOrigin, Clip, Fingerprint, Intensity, Region, Spacing,
@@ -744,6 +743,7 @@ impl Decode for SetState {
         let object_coloc = Option::<Arc<ObjectColoc>>::decode(reader)?;
         let label_export = Option::<LabelExport>::decode(reader)?;
         let localization = Option::<LocalizationSource>::decode(reader)?;
+        let alignment = Alignment::decode(reader)?;
         let seeds = decode_seeds(reader)?;
         let frames = Vec::<Option<ObjectFrame>>::decode(reader)?
             .into_iter()
@@ -778,6 +778,7 @@ impl Decode for SetState {
             object_coloc,
             label_export,
             localization,
+            alignment,
             seeds,
             frames,
             relations,
@@ -1207,15 +1208,7 @@ impl Decode for LocalizationSource {
                 filter_photons,
                 filter_precision,
             ));
-        let source = Self::new(
-            pixel,
-            width,
-            height,
-            volume,
-            photons,
-            spec,
-            LocalizationAlignment::decode(reader)?,
-        );
+        let source = Self::new(pixel, width, height, volume, photons, spec);
         Ok(source
             .with_clusters(grana_object::ClusterSpec::new(radius, dark, minimum))
             .with_group_colored(group_colored)
@@ -1224,7 +1217,7 @@ impl Decode for LocalizationSource {
     }
 }
 
-impl Decode for LocalizationAlignment {
+impl Decode for Alignment {
     fn decode(reader: &mut Reader<'_>) -> Result<Self, &'static str> {
         let channel = reader.u32()? as usize;
         if channel >= CHANNEL_LIMIT {

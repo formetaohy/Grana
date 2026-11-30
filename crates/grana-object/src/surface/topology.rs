@@ -3,7 +3,7 @@ use std::sync::Arc;
 
 use glam::Vec3;
 use grana_codec::{Decoder, Encoder, FAULT_VALUE, Fault};
-use grana_geometry::{Decode, Payload};
+use grana_geometry::{Bounds, Decode, Payload, Reframe};
 
 use grana_volume::{Basis, Extent, Level, Stretch};
 
@@ -206,6 +206,13 @@ impl TopologyInfo {
             && self.span == other.span
     }
 
+    pub fn rebased(self, shift: [f32; 3]) -> Self {
+        Self {
+            placement: self.placement.shifted(shift),
+            ..self
+        }
+    }
+
     pub fn scaled(self, stretch: Stretch) -> Self {
         Self::new(
             self.resolution,
@@ -294,6 +301,35 @@ impl SurfacePatches {
                         .normalize_or_zero()
                         .to_array()
                 })
+                .collect(),
+            self.triangles.clone(),
+            self.basins.clone(),
+        )
+    }
+
+    pub fn bounds(&self) -> Bounds {
+        let mut min = [f32::INFINITY; 3];
+        let mut max = [f32::NEG_INFINITY; 3];
+        for position in &self.positions {
+            for axis in 0..3 {
+                min[axis] = min[axis].min(position[axis]);
+                max[axis] = max[axis].max(position[axis]);
+            }
+        }
+        Bounds::new(min, max)
+    }
+
+    pub fn rebased(&self, reframe: &Reframe<'_>) -> Self {
+        let probe = grana_geometry::normal_probe(self.bounds().size());
+        Self::new(
+            self.positions
+                .iter()
+                .map(|position| reframe.point(*position))
+                .collect(),
+            self.positions
+                .iter()
+                .zip(&self.normals)
+                .map(|(position, normal)| reframe.normal(*position, *normal, probe))
                 .collect(),
             self.triangles.clone(),
             self.basins.clone(),
@@ -402,6 +438,19 @@ impl SurfaceTopology {
             self.accumulators.clone(),
             self.seams.clone(),
             self.patches.scaled(stretch),
+        )
+    }
+
+    pub fn rebased(&self, reframe: &Reframe<'_>) -> Self {
+        let anchor = self.patches.bounds().center();
+        let moved = reframe.point(anchor);
+        let shift = [0, 1, 2].map(|axis| moved[axis] - anchor[axis]);
+        Self::new(
+            self.info.rebased(shift),
+            self.basins.clone(),
+            self.accumulators.clone(),
+            self.seams.clone(),
+            self.patches.rebased(reframe),
         )
     }
 

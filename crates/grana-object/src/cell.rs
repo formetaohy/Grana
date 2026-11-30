@@ -1,6 +1,6 @@
 use std::sync::Arc;
 
-use grana_geometry::PackedMesh;
+use grana_geometry::{PackedMesh, Reframe};
 use grana_lod::{LodMesh, LodView};
 use grana_volume::Stretch;
 
@@ -142,6 +142,18 @@ impl CellSet {
 
     pub fn lod_ready(&self) -> bool {
         self.bodies.lod_ready()
+    }
+
+    pub fn rebased(&self, reframe: &Reframe<'_>) -> Result<Self, grana_geometry::Error> {
+        Ok(Self {
+            bodies: self.bodies.rebased(reframe)?,
+            nuclei: self
+                .nuclei
+                .iter()
+                .map(|nucleus| nucleus.rebased(reframe))
+                .collect(),
+            nucleus_ids: self.nucleus_ids.clone(),
+        })
     }
 
     pub fn lod_revision(&self) -> u64 {

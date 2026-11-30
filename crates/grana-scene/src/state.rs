@@ -5,6 +5,7 @@ use grana_measure::{Grouping, ObjectColoc};
 use grana_object::{ObjectId, ObjectIds, RelationFrame, TrackId, TrackSet};
 use grana_volume::{CalibrationOrigin, Clip, Intensity, Region};
 
+use crate::alignment::Alignment;
 use crate::annotation::AnnotationState;
 use crate::coloc::{ColocState, MaskKey};
 use crate::color::ObjectColor;
@@ -106,6 +107,7 @@ pub struct SetState {
     pub object_coloc: Option<Arc<ObjectColoc>>,
     pub label_export: Option<LabelExport>,
     pub localization: Option<LocalizationSource>,
+    pub alignment: Alignment,
     pub seeds: Seeds,
     pub frames: Vec<Option<Frame>>,
     pub relations: Vec<RelationState>,

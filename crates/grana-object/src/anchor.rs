@@ -1,4 +1,4 @@
-use grana_geometry::Bounds;
+use grana_geometry::{Bounds, Reframe};
 use grana_volume::{Spacing, Stretch};
 
 const SNAP_VOXELS: f32 = 3.0;
@@ -29,6 +29,10 @@ impl ObjectAnchor {
 
     pub fn scaled(self, stretch: Stretch) -> Self {
         Self::new(stretch.dot(self.position), self.bounds.scaled(stretch))
+    }
+
+    pub fn rebased(self, reframe: &Reframe<'_>) -> Self {
+        Self::new(reframe.point(self.position), reframe.bounds(self.bounds))
     }
 
     pub fn scale(self, voxel: Spacing) -> f32 {

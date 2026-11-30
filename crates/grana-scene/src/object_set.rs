@@ -1,6 +1,7 @@
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, MutexGuard};
 
+use grana_geometry::Reframe;
 use grana_measure::{
     ChildField, ChildMetric, Classifier, Grouping, Mask, Measurement, ObjectColoc, RelationField,
     TrackMeasurement,
@@ -14,7 +15,7 @@ use grana_object::{
 use grana_store::SpillStore;
 use grana_volume::{Spacing, Stretch};
 
-use crate::alignment::LocalizationAlignment;
+use crate::alignment::{Alignment, displaced};
 use crate::color::ObjectColor;
 use crate::curation::{Curation, TrackAnchor, TrackEdit};
 use crate::dataset::Dataset;
@@ -173,6 +174,7 @@ pub struct ObjectSet {
     object_coloc: Option<Arc<ObjectColoc>>,
     label_export: Option<LabelExport>,
     localization: Option<LocalizationSource>,
+    alignment: Alignment,
     track_bounds: Mutex<Option<TrackBounds>>,
     revision: Revision,
     shape: Revision,
@@ -232,6 +234,7 @@ impl ObjectSet {
             object_coloc: None,
             label_export: None,
             localization: None,
+            alignment: Alignment::identity(channel),
             track_bounds: Mutex::new(None),
             revision: Revision::FIRST,
             shape: Revision::FIRST,
@@ -470,16 +473,29 @@ impl ObjectSet {
         if self.kind != ObjectKind::Spots {
             return false;
         }
-        assert_eq!(
-            source.applied().channel(),
-            self.channel,
-            "a localization table belongs to the channel it was measured in"
-        );
         if self.localization.as_ref() == Some(&source) {
             return false;
         }
         self.localization = Some(source);
         self.shape = stamp;
+        self.document = Revision::mint();
+        true
+    }
+
+    pub fn alignment(&self) -> &Alignment {
+        &self.alignment
+    }
+
+    pub(crate) fn align(&mut self, alignment: Alignment) -> bool {
+        assert_eq!(
+            alignment.channel(),
+            self.channel,
+            "an object set stands in the frame of the channel it was measured in"
+        );
+        if self.alignment == alignment {
+            return false;
+        }
+        self.alignment = alignment;
         self.document = Revision::mint();
         true
     }
@@ -1361,6 +1377,7 @@ impl ObjectSet {
             object_coloc: self.object_coloc.clone(),
             label_export: self.label_export.clone(),
             localization: self.localization.clone(),
+            alignment: self.alignment.clone(),
             seeds: self.seeds.clone(),
             frames: self
                 .frames
@@ -1415,6 +1432,7 @@ impl ObjectSet {
             object_coloc,
             label_export,
             localization,
+            alignment,
             seeds,
             frames,
             relations,
@@ -1470,6 +1488,7 @@ impl ObjectSet {
             object_coloc: None,
             label_export,
             localization,
+            alignment,
             track_bounds: Mutex::new(None),
             revision: stamps.mint(),
             shape: stamps.mint(),
@@ -2262,6 +2281,7 @@ impl ObjectSet {
             object_coloc: None,
             label_export: None,
             localization: self.localization.clone(),
+            alignment: self.alignment.clone(),
             track_bounds: Mutex::new(None),
             revision: Revision::FIRST,
             shape: Revision::FIRST,
@@ -2298,6 +2318,12 @@ impl ObjectSet {
         if self.frames.len() != other.frames.len() {
             return Err(format!(
                 "the object set {} covers another set of frames",
+                other.name
+            ));
+        }
+        if self.alignment != other.alignment {
+            return Err(format!(
+                "the object set {} stands in another frame",
                 other.name
             ));
         }
@@ -2457,6 +2483,7 @@ impl ObjectSet {
             object_coloc: None,
             label_export: None,
             localization: None,
+            alignment: self.alignment.clone(),
             track_bounds: Mutex::new(None),
             revision: stamp,
             shape: stamp,
@@ -2588,68 +2615,84 @@ impl ObjectSet {
         changed
     }
 
-    pub(crate) fn realign(&mut self, next: &LocalizationAlignment, stamps: &mut Revisions) -> bool {
-        let Some(applied) = self
-            .localization
-            .as_ref()
-            .map(|source| source.applied().clone())
-        else {
-            return false;
-        };
+    pub(crate) fn realign(&mut self, next: &Alignment, stamps: &mut Revisions) -> bool {
         assert_eq!(
             next.channel(),
             self.channel,
-            "a localization realigns inside the channel it was measured in"
+            "an object set realigns inside the channel it was measured in"
         );
-        if self.kind != ObjectKind::Spots || &applied == next {
+        if &self.alignment == next {
             return false;
         }
+        let previous = (0..self.frames.len())
+            .map(|time| self.alignment.warp(time as u32))
+            .collect::<Vec<_>>();
+        let moved = (0..self.frames.len())
+            .map(|time| next.warp(time as u32))
+            .collect::<Vec<_>>();
         let store = self.store.clone();
         let mut changed = false;
         for (time, slot) in self.frames.iter_mut().enumerate() {
-            let time = time as u32;
-            let previous = applied.warp(time);
-            let next = next.warp(time);
-            if previous == next {
+            let from = &previous[time];
+            let to = &moved[time];
+            if from == to {
                 continue;
             }
-            let Some(spots) = slot.spot_frame() else {
+            changed = true;
+            let rebase = |point: [f32; 3]| displaced(from, to, point);
+            let reframe = match (from.field_grid(), to.field_grid()) {
+                (None, None) => Reframe::Shift(
+                    [0, 1, 2].map(|axis| from.translation()[axis] - to.translation()[axis]),
+                ),
+                _ => Reframe::Warp(&rebase),
+            };
+            self.curation = Arc::new(self.curation.rebased(&reframe, time as u32));
+            if let Seeds::Points(frames) = &mut self.seeds
+                && let Some(points) = frames.get_mut(time)
+            {
+                for point in points.iter_mut() {
+                    *point = rebase(*point);
+                }
+            }
+            let Some(frame) = slot.shared() else {
                 continue;
             };
-            let aligned = spots
-                .spots()
-                .iter()
-                .map(|spot| {
-                    let center = spot.center();
-                    let offset = previous.sample(center);
-                    let raw = [0, 1, 2].map(|axis| center[axis] + offset[axis]);
-                    let offset = next.sample(raw);
-                    spot.moved([0, 1, 2].map(|axis| raw[axis] - offset[axis]))
-                })
-                .collect::<Vec<_>>();
+            let rebased = match frame.as_ref() {
+                ObjectFrame::Spots(set) => ObjectFrame::Spots(Arc::new(SpotSet::new(
+                    set.level(),
+                    set.ids().clone(),
+                    set.spots()
+                        .iter()
+                        .map(|spot| spot.moved(rebase(spot.center())))
+                        .collect(),
+                    set.intensities().clone(),
+                ))),
+                ObjectFrame::Surfaces(set) => ObjectFrame::Surfaces(
+                    set.rebased(&reframe)
+                        .expect("a realigned surface set rebases its geometry"),
+                ),
+                ObjectFrame::Filaments(set) => ObjectFrame::Filaments(
+                    set.rebased(&reframe)
+                        .expect("a realigned filament set rebases its geometry"),
+                ),
+                ObjectFrame::Cells(set) => ObjectFrame::Cells(
+                    set.rebased(&reframe)
+                        .expect("a realigned cell set rebases its geometry"),
+                ),
+            };
             let stamp = stamps.mint();
-            slot.frame = Some(place(
-                store.as_ref(),
-                Arc::new(ObjectFrame::Spots(Arc::new(SpotSet::new(
-                    spots.level(),
-                    spots.ids().clone(),
-                    aligned,
-                    spots.intensities().clone(),
-                )))),
-            ));
+            slot.frame = Some(place(store.as_ref(), Arc::new(rebased)));
             slot.stamp = stamp;
             slot.geometry = GeometryId::mint();
             slot.appearance = Revision::mint();
             self.revision = stamp;
             self.shape = stamp;
             self.document = Revision::mint();
-            changed = true;
         }
+        self.alignment = next.clone();
+        self.document = Revision::mint();
         if !changed {
             return false;
-        }
-        if let Some(source) = self.localization.as_mut() {
-            source.set_applied(next.clone());
         }
         self.move_tracks(stamps);
         true
@@ -2662,14 +2705,22 @@ impl ObjectSet {
         let Some(layer) = self.tracks.take() else {
             return;
         };
-        let frames = &self.frames;
+        let held = self
+            .frames
+            .iter()
+            .map(|slot| {
+                slot.shared()
+                    .map(|frame| (frame.ids().clone(), frame.centroids()))
+            })
+            .collect::<Vec<_>>();
         let remapped = layer.set().remapped(|time, id, centroid| {
-            let Some(spots) = frames.get(time as usize).and_then(|slot| slot.spot_frame()) else {
+            let Some((ids, centroids)) = held.get(time as usize).and_then(Option::as_ref) else {
                 return centroid;
             };
-            spots
-                .index_of(id)
-                .map_or(centroid, |object| spots.spots()[object].center())
+            ids.index_of(id)
+                .and_then(|object| centroids.get(object))
+                .copied()
+                .unwrap_or(centroid)
         });
         let stamp = stamps.mint();
         self.tracks = Some(TrackLayer::new(remapped, thickness, stamp));
@@ -2953,6 +3004,7 @@ impl ObjectSet {
         if let Some(localization) = self.localization.as_ref() {
             self.localization = Some(localization.scaled(stretch));
         }
+        self.alignment = self.alignment.scaled(stretch);
         self.curation = Arc::new(self.curation.scaled(stretch));
         self.provenance = self.provenance.scaled(stretch);
         self.voxel = dataset.spacing();

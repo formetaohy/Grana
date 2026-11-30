@@ -38,7 +38,7 @@ mod track_color;
 mod track_layer;
 mod validate;
 
-pub use alignment::LocalizationAlignment;
+pub use alignment::Alignment;
 pub use annotation::{
     Annotation, AnnotationKind, AnnotationState, AnnotationTag, Annotations, PointSample,
 };

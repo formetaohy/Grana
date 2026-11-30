@@ -15,7 +15,7 @@ use crate::tag::{
     TAG_BITS_PER_SAMPLE, TAG_COLOR_MAP, TAG_COMPRESSION, TAG_EXTRA_SAMPLES, TAG_FILL_ORDER,
     TAG_IMAGE_LENGTH, TAG_IMAGE_WIDTH, TAG_JPEG_TABLES, TAG_NEW_SUBFILE_TYPE, TAG_PHOTOMETRIC,
     TAG_PLANAR_CONFIGURATION, TAG_PREDICTOR, TAG_SAMPLE_FORMAT, TAG_SAMPLES_PER_PIXEL,
-    TAG_SUB_IFDS, TAG_TILE_LENGTH, TAG_TILE_WIDTH, TAG_YCBCR_COEFFICIENTS, TAG_YCBCR_SUBSAMPLING,
+    TAG_SUB_IFDS, TAG_YCBCR_COEFFICIENTS, TAG_YCBCR_SUBSAMPLING,
 };
 
 const PREDICTOR_NONE: u64 = 1;
@@ -66,6 +66,7 @@ pub(crate) struct Page {
     fill_order: FillOrder,
     big_endian: bool,
     tables: Option<Vec<u8>>,
+    layout: Layout,
 }
 
 pub(crate) struct Source<'a> {
@@ -215,8 +216,6 @@ impl Page {
             ));
         }
         let sub_ifds = directory.integers(store, TAG_SUB_IFDS, path)?;
-        let tiled = directory.integer(store, TAG_TILE_WIDTH, path)?.is_some()
-            || directory.integer(store, TAG_TILE_LENGTH, path)?.is_some();
         let subfile = directory
             .integer(store, TAG_NEW_SUBFILE_TYPE, path)?
             .unwrap_or(0);
@@ -224,6 +223,8 @@ impl Page {
             .bytes(store, TAG_JPEG_TABLES, path)?
             .map(|bytes| crate::codec::tables(&bytes, path))
             .transpose()?;
+        let layout = Layout::new(directory, store, width, height, samples, planar, path)?;
+        let tiled = layout.tiled();
         Ok(Self {
             width,
             height,
@@ -241,7 +242,12 @@ impl Page {
             fill_order,
             big_endian,
             tables,
+            layout,
         })
+    }
+
+    pub(crate) fn layout(&self) -> &Layout {
+        &self.layout
     }
 
     pub(crate) fn format(&self) -> VoxelFormat {
@@ -250,6 +256,7 @@ impl Page {
 
     pub(crate) fn bytes(&self) -> u64 {
         (size_of::<Self>() + self.sub_ifds.capacity() * size_of::<u64>()) as u64
+            + self.layout.bytes()
     }
 
     pub(crate) fn channels(&self) -> u32 {

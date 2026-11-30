@@ -1,6 +1,6 @@
 use std::sync::Arc;
 
-use crate::alignment::LocalizationAlignment;
+use crate::alignment::Alignment;
 use crate::annotation::Annotations;
 use crate::channel::Channel;
 use crate::coloc::{Coloc, MaskKey};
@@ -152,7 +152,8 @@ impl Scene {
             {
                 continue;
             }
-            self.objects.traced(channel, &self.dataset);
+            let id = self.objects.traced(channel, &self.dataset);
+            self.align(id);
         }
     }
 
@@ -760,11 +761,15 @@ impl Scene {
     }
 
     pub fn add_object(&mut self, kind: ObjectKind, channel: usize) -> ObjectSetId {
-        self.objects.add(kind, channel, &self.dataset)
+        let id = self.objects.add(kind, channel, &self.dataset);
+        self.align(id);
+        id
     }
 
     pub fn add_segment(&mut self, channel: usize, params: SegmentParams) -> ObjectSetId {
-        self.objects.segment(params, channel, &self.dataset)
+        let id = self.objects.segment(params, channel, &self.dataset);
+        self.align(id);
+        id
     }
 
     pub fn import_object(&mut self, label: &str) -> ObjectSetId {
@@ -1541,10 +1546,25 @@ impl Scene {
     }
 
     fn realigned(&mut self) {
-        self.objects
-            .realign_localizations(&self.drifts, &self.registration);
+        self.objects.realign_all(&self.drifts, &self.registration);
         self.coloc.clear();
         self.clear_object_coloc_all();
+    }
+
+    pub fn alignment(&self, channel: usize) -> Alignment {
+        Alignment::new(
+            channel,
+            self.drifts.get(channel).cloned().unwrap_or_default(),
+            self.registration.clone(),
+        )
+    }
+
+    pub fn align(&mut self, id: ObjectSetId) -> bool {
+        let Some(channel) = self.objects.get(id).map(ObjectSet::channel) else {
+            return false;
+        };
+        let next = self.alignment(channel);
+        self.objects.align(id, next)
     }
 
     pub fn set_localization(
@@ -1628,18 +1648,6 @@ impl Scene {
         Ok(true)
     }
 
-    pub fn realign_localization(&mut self, id: ObjectSetId) {
-        let Some(channel) = self.objects.get(id).map(|set| set.channel()) else {
-            return;
-        };
-        let next = LocalizationAlignment::new(
-            channel,
-            self.drifts.get(channel).cloned().unwrap_or_default(),
-            self.registration.clone(),
-        );
-        self.objects.realign_localization(id, &next);
-    }
-
     pub fn registration(&self) -> &Registration {
         &self.registration
     }
@@ -1649,10 +1657,7 @@ impl Scene {
             return false;
         }
         self.registration = registration;
-        self.objects
-            .realign_localizations(&self.drifts, &self.registration);
-        self.coloc.clear();
-        self.clear_object_coloc_all();
+        self.realigned();
         true
     }
 

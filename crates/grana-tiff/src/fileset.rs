@@ -9,7 +9,6 @@ use grana_store::{LruCache, Pool};
 
 use crate::directory::{self, Directory, Header};
 use crate::error::Error;
-use crate::layout::Layout;
 use crate::page::Page;
 use crate::store::{Handles, Store};
 use crate::tag::TAG_IMAGE_DESCRIPTION;
@@ -21,7 +20,6 @@ const EXTENSIONS: [&str; 5] = ["tif", "tiff", "tf2", "tf8", "btf"];
 const FNV_BASE: u64 = 0xcbf2_9ce4_8422_2325;
 
 type PageCache = LruCache<(u64, usize, usize), Page>;
-type LayoutCache = LruCache<(u64, usize, usize), Layout>;
 type MemoKey = (PathBuf, u64, u128);
 
 static PROBED: OnceLock<Mutex<HashMap<MemoKey, Option<String>>>> = OnceLock::new();
@@ -29,11 +27,6 @@ static PROBED: OnceLock<Mutex<HashMap<MemoKey, Option<String>>>> = OnceLock::new
 fn pages() -> &'static PageCache {
     static PAGES: OnceLock<PageCache> = OnceLock::new();
     PAGES.get_or_init(|| PageCache::pooled(Pool::Page, |page| page.bytes()))
-}
-
-fn layouts() -> &'static LayoutCache {
-    static LAYOUTS: OnceLock<LayoutCache> = OnceLock::new();
-    LAYOUTS.get_or_init(|| LayoutCache::pooled(Pool::Layout, |layout| layout.bytes()))
 }
 
 pub(crate) struct File {
@@ -82,24 +75,6 @@ impl File {
             let offset = self.offset(page, level)?;
             let directory = Directory::read(&self.store, &self.header, offset, &self.path)?;
             Page::new(&directory, &self.store, self.header.big_endian, &self.path)
-        })
-    }
-
-    pub(crate) fn layout(&self, page: usize, level: usize) -> Result<Arc<Layout>, Error> {
-        let key = (self.identity, page, level);
-        layouts().load(key, || {
-            let held = self.page(page, level)?;
-            let offset = self.offset(page, level)?;
-            let directory = Directory::read(&self.store, &self.header, offset, &self.path)?;
-            Layout::new(
-                &directory,
-                &self.store,
-                held.width,
-                held.height,
-                held.samples,
-                held.planar,
-                &self.path,
-            )
         })
     }
 

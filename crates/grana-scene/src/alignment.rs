@@ -5,23 +5,27 @@ use crate::drift::Drift;
 use crate::registration::Registration;
 
 #[derive(Clone, Debug, Default, PartialEq)]
-pub struct LocalizationAlignment {
+pub struct Alignment {
     channel: usize,
     drift: Drift,
     registration: Registration,
 }
 
-impl LocalizationAlignment {
+impl Alignment {
     pub fn new(channel: usize, drift: Drift, registration: Registration) -> Self {
         assert!(
             drift.is_empty() || drift.channel() == channel,
-            "a localization aligns with the drift of the channel it was measured in"
+            "an object set aligns with the drift of the channel it was measured in"
         );
         Self {
             channel,
             drift,
             registration,
         }
+    }
+
+    pub fn identity(channel: usize) -> Self {
+        Self::new(channel, Drift::default(), Registration::default())
     }
 
     pub fn channel(&self) -> usize {
@@ -62,4 +66,11 @@ impl LocalizationAlignment {
             self.registration.scaled(stretch),
         )
     }
+}
+
+pub fn displaced(from: &Warp, to: &Warp, point: [f32; 3]) -> [f32; 3] {
+    let offset = from.sample(point);
+    let raw = [0, 1, 2].map(|axis| point[axis] + offset[axis]);
+    let offset = to.sample(raw);
+    [0, 1, 2].map(|axis| raw[axis] - offset[axis])
 }
