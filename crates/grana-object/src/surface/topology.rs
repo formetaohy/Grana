@@ -203,6 +203,16 @@ impl TopologyInfo {
             && self.placement == other.placement
             && self.span == other.span
     }
+
+    pub fn scaled(self, factor: f32) -> Self {
+        Self::new(
+            self.resolution,
+            self.channels,
+            self.detection,
+            self.placement.scaled(factor),
+        )
+        .with_sampling(self.span, self.seeds)
+    }
 }
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct SurfacePatches {
@@ -266,6 +276,18 @@ impl SurfacePatches {
 
     pub fn basins(&self) -> &[u32] {
         &self.basins
+    }
+
+    pub fn scaled(&self, factor: f32) -> Self {
+        Self::new(
+            self.positions
+                .iter()
+                .map(|position| position.map(|value| value * factor))
+                .collect(),
+            self.normals.clone(),
+            self.triangles.clone(),
+            self.basins.clone(),
+        )
     }
 
     fn merge(&self, other: &Self, base_basin: u32) -> Self {
@@ -361,6 +383,16 @@ impl SurfaceTopology {
 
     pub fn patches(&self) -> &SurfacePatches {
         &self.patches
+    }
+
+    pub fn scaled(&self, factor: f32) -> Self {
+        Self::new(
+            self.info.scaled(factor),
+            self.basins.clone(),
+            self.accumulators.clone(),
+            self.seams.clone(),
+            self.patches.scaled(factor),
+        )
     }
 
     pub fn merge(&self, other: &Self) -> Option<Self> {

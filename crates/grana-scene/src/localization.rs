@@ -140,4 +140,11 @@ impl LocalizationSource {
     pub(crate) fn set_applied(&mut self, applied: LocalizationAlignment) {
         self.applied = applied;
     }
+
+    pub fn scaled(&self, factor: f32) -> Self {
+        Self {
+            applied: self.applied.scaled(factor),
+            ..self.clone()
+        }
+    }
 }

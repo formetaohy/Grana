@@ -508,6 +508,14 @@ impl TrackSet {
         })
     }
 
+    pub fn scaled(&self, factor: f32) -> Self {
+        assert!(
+            factor.is_finite() && factor > 0.0,
+            "a track set scales by a positive ratio"
+        );
+        self.remapped(|_, _, centroid| centroid.map(|value| value * factor))
+    }
+
     pub fn renumbered(&self, mut identity: impl FnMut(ObjectId) -> ObjectId) -> Self {
         self.rebuilt(|node| TrackNode::new(node.time(), identity(node.id()), node.centroid()))
     }

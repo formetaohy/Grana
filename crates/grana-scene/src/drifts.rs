@@ -90,6 +90,16 @@ impl Drifts {
         }
         digest
     }
+
+    pub fn scaled(&self, factor: f32) -> Self {
+        Self {
+            entries: self
+                .entries
+                .iter()
+                .map(|entry| entry.as_ref().map(|drift| drift.scaled(factor)))
+                .collect(),
+        }
+    }
 }
 
 fn mix(digest: u64, value: u64) -> u64 {

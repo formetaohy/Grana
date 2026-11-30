@@ -3,7 +3,7 @@ use std::sync::Arc;
 
 use rayon::prelude::*;
 
-use crate::voxel::fill_unit;
+use crate::voxel::{UNIT_MAXIMUM, fill_unit};
 use crate::{
     BRICK_APRON, BRICK_SIDE, BrickData, CELL_AXIS, CELL_COUNT, CELL_SIDE, CHANNEL_LIMIT,
     ChannelSet, NoData, PADDED_SIDE, Pyramid,
@@ -94,6 +94,41 @@ impl Pack {
 
     pub fn rows(&self) -> &[u16] {
         self.rows.as_slice()
+    }
+
+    pub fn components(&self) -> usize {
+        self.components
+    }
+
+    pub fn restore(
+        components: usize,
+        maximum: f32,
+        empty: bool,
+        cells: [f32; CELL_COUNT],
+        rows: Vec<u16>,
+    ) -> Option<Self> {
+        if !(1..=PACK).contains(&components) {
+            return None;
+        }
+        if rows.len() != (PADDED_SIDE as usize).pow(3) * texels(components) {
+            return None;
+        }
+        if !maximum.is_finite() || !(0.0..=UNIT_MAXIMUM).contains(&maximum) {
+            return None;
+        }
+        if cells
+            .iter()
+            .any(|cell| !cell.is_finite() || !(0.0..=UNIT_MAXIMUM).contains(cell))
+        {
+            return None;
+        }
+        Some(Self {
+            components,
+            maximum,
+            empty,
+            cells,
+            rows: Arc::new(rows),
+        })
     }
 
     fn new(components: usize) -> Self {
@@ -232,5 +267,153 @@ impl PackedBrick {
         self.packs()
             .map(|(_, block)| (size_of_val(block.rows()) + size_of_val(block.cells())) as u64)
             .sum()
+    }
+
+    pub fn restore(channels: usize, packs: Vec<Option<Pack>>) -> Option<Self> {
+        if !(1..=CHANNEL_LIMIT).contains(&channels) || packs.len() != pack_count(channels) {
+            return None;
+        }
+        for (pack, held) in packs.iter().enumerate() {
+            if let Some(held) = held
+                && held.components() != components(channels, pack)
+            {
+                return None;
+            }
+        }
+        Some(Self { channels, packs })
+    }
+
+    pub fn encode(&self) -> Vec<u8> {
+        let mut bytes = Vec::with_capacity(self.stored_bytes() as usize);
+        bytes.extend_from_slice(&MAGIC);
+        bytes.push(VERSION);
+        bytes.extend_from_slice(&(self.channels as u32).to_le_bytes());
+        bytes.extend_from_slice(&(self.packs.len() as u32).to_le_bytes());
+        for pack in &self.packs {
+            let Some(pack) = pack else {
+                bytes.push(ABSENT);
+                continue;
+            };
+            bytes.push(PRESENT);
+            bytes.push(pack.components as u8);
+            bytes.push(u8::from(pack.empty));
+            bytes.extend_from_slice(&pack.maximum.to_le_bytes());
+            for cell in &pack.cells {
+                bytes.extend_from_slice(&cell.to_le_bytes());
+            }
+            for row in pack.rows.as_slice() {
+                bytes.extend_from_slice(&row.to_le_bytes());
+            }
+        }
+        assert_eq!(
+            bytes.len() as u64,
+            self.stored_bytes(),
+            "an encoded brick holds the bytes it reports"
+        );
+        bytes
+    }
+
+    pub fn decode(bytes: &[u8]) -> Option<Self> {
+        let mut reader = Reader { bytes };
+        if reader.take(MAGIC.len())? != MAGIC || reader.u8()? != VERSION {
+            return None;
+        }
+        let channels = reader.u32()? as usize;
+        let count = reader.u32()? as usize;
+        if !(1..=CHANNEL_LIMIT).contains(&channels) || count != pack_count(channels) {
+            return None;
+        }
+        let mut packs = Vec::with_capacity(count);
+        for _ in 0..count {
+            match reader.u8()? {
+                ABSENT => packs.push(None),
+                PRESENT => {
+                    let components = reader.u8()? as usize;
+                    if !(1..=PACK).contains(&components) {
+                        return None;
+                    }
+                    let empty = match reader.u8()? {
+                        0 => false,
+                        1 => true,
+                        _ => return None,
+                    };
+                    let maximum = reader.f32()?;
+                    let mut cells = [0.0f32; CELL_COUNT];
+                    for cell in &mut cells {
+                        *cell = reader.f32()?;
+                    }
+                    let rows = reader.u16s((PADDED_SIDE as usize).pow(3) * texels(components))?;
+                    packs.push(Some(Pack::restore(
+                        components, maximum, empty, cells, rows,
+                    )?));
+                }
+                _ => return None,
+            }
+        }
+        if !reader.bytes.is_empty() {
+            return None;
+        }
+        Self::restore(channels, packs)
+    }
+
+    pub fn stored_bytes(&self) -> u64 {
+        let packs = self
+            .packs
+            .iter()
+            .map(|pack| match pack {
+                None => 1,
+                Some(pack) => PACK_HEADER + size_of_val(pack.rows.as_slice()),
+            })
+            .sum::<usize>();
+        (HEADER + packs) as u64
+    }
+}
+
+const MAGIC: [u8; 4] = *b"GRBP";
+
+const VERSION: u8 = 1;
+
+const HEADER: usize = MAGIC.len() + 1 + size_of::<u32>() + size_of::<u32>();
+
+const PACK_HEADER: usize = 3 + size_of::<f32>() + CELL_COUNT * size_of::<f32>();
+
+const ABSENT: u8 = 0;
+
+const PRESENT: u8 = 1;
+
+struct Reader<'a> {
+    bytes: &'a [u8],
+}
+
+impl<'a> Reader<'a> {
+    fn take(&mut self, count: usize) -> Option<&'a [u8]> {
+        let (taken, rest) = self.bytes.split_at_checked(count)?;
+        self.bytes = rest;
+        Some(taken)
+    }
+
+    fn u8(&mut self) -> Option<u8> {
+        self.take(1)?.first().copied()
+    }
+
+    fn u16s(&mut self, count: usize) -> Option<Vec<u16>> {
+        let bytes = self.take(count.checked_mul(size_of::<u16>())?)?;
+        Some(
+            bytes
+                .as_chunks::<2>()
+                .0
+                .iter()
+                .map(|pair| u16::from_le_bytes(*pair))
+                .collect(),
+        )
+    }
+
+    fn u32(&mut self) -> Option<u32> {
+        let bytes = self.take(size_of::<u32>())?;
+        Some(u32::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]))
+    }
+
+    fn f32(&mut self) -> Option<f32> {
+        Some(f32::from_bits(self.u32()?))
     }
 }

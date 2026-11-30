@@ -71,7 +71,11 @@ fn play(delivery: Delivery) -> Option<Played> {
         session.poll();
         let current = session.scene().expect("a scene").time();
         if let Some(requests) = engine
-            .poll_requests(gpu.device(), session.pending_requests())
+            .poll_requests(
+                gpu.device(),
+                session.pending_requests(),
+                session.held_requests(),
+            )
             .expect("the demand polls")
             && session
                 .scene()
@@ -414,7 +418,7 @@ fn crowd(time: u32) -> SpotSet {
 }
 
 #[test]
-fn a_time_change_keeps_only_the_frame_it_draws_and_the_one_it_carries() {
+fn a_time_change_keeps_only_the_frame_it_draws() {
     let Some(gpu) = gpu() else {
         return;
     };
@@ -457,7 +461,11 @@ fn a_time_change_keeps_only_the_frame_it_draws_and_the_one_it_carries() {
             session.poll();
             let current = session.scene().expect("a scene").time();
             if let Some(requests) = engine
-                .poll_requests(gpu.device(), session.pending_requests())
+                .poll_requests(
+                    gpu.device(),
+                    session.pending_requests(),
+                    session.held_requests(),
+                )
                 .expect("the demand polls")
             {
                 session.request(grana_session::Stream {
@@ -495,8 +503,8 @@ fn a_time_change_keeps_only_the_frame_it_draws_and_the_one_it_carries() {
             std::thread::sleep(Duration::from_millis(1));
         }
         let statistics = engine.statistics();
-        assert!(
-            statistics.times <= 2,
+        assert_eq!(
+            statistics.times, 1,
             "frame {time} keeps the bricks of {} times resident",
             statistics.times
         );

@@ -129,6 +129,18 @@ impl FilamentStatistics {
     pub fn bounds(self) -> Bounds {
         self.bounds
     }
+
+    pub fn scaled(self, factor: f32) -> Self {
+        let scale = f64::from(factor);
+        Self::new(
+            self.length * scale,
+            self.diameter * scale,
+            self.volume * scale * scale * scale,
+            self.topology,
+            self.centroid.map(|value| value * factor),
+            self.bounds.scaled(factor),
+        )
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -234,6 +246,23 @@ impl FilamentSet {
             ids,
             ..self.clone()
         }
+    }
+
+    pub fn scaled(&self, factor: f32) -> Result<Self, grana_geometry::Error> {
+        let geometry = self
+            .geometry
+            .replace(self.geometry.load()?.scaled(factor))?;
+        Ok(Self {
+            level: self.level,
+            ids: self.ids.clone(),
+            geometry,
+            objects: self
+                .objects
+                .iter()
+                .map(|object| object.scaled(factor))
+                .collect(),
+            intensities: self.intensities.clone(),
+        })
     }
 
     pub fn bytes(&self) -> u64 {

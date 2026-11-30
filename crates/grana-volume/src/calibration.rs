@@ -57,3 +57,30 @@ impl Calibration {
         }
     }
 }
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum CalibrationOrigin {
+    #[default]
+    Metadata,
+    Project,
+    User,
+}
+
+impl CalibrationOrigin {
+    pub fn index(self) -> u8 {
+        match self {
+            Self::Metadata => 0,
+            Self::Project => 1,
+            Self::User => 2,
+        }
+    }
+
+    pub fn from_index(index: u8) -> Option<Self> {
+        match index {
+            0 => Some(Self::Metadata),
+            1 => Some(Self::Project),
+            2 => Some(Self::User),
+            _ => None,
+        }
+    }
+}

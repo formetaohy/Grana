@@ -38,4 +38,21 @@ impl Seeds {
             Self::Source(_) => 0,
         }
     }
+
+    pub fn scaled(&self, factor: f32) -> Self {
+        match self {
+            Self::Points(frames) => Self::Points(
+                frames
+                    .iter()
+                    .map(|frame| {
+                        frame
+                            .iter()
+                            .map(|point| point.map(|value| value * factor))
+                            .collect()
+                    })
+                    .collect(),
+            ),
+            Self::Source(source) => Self::Source(*source),
+        }
+    }
 }

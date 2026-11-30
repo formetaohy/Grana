@@ -45,4 +45,14 @@ impl Overlay {
     pub fn opacity(&self) -> f32 {
         self.opacity
     }
+
+    pub fn scaled(&self, factor: f32) -> Self {
+        Self::new(
+            self.bitmap.clone(),
+            self.corners
+                .map(|corner| corner.map(|value| value * factor)),
+            self.tint,
+            self.opacity,
+        )
+    }
 }

@@ -61,9 +61,11 @@ impl App {
             engine.retry_all();
         }
         let time = session.scene().map_or(0, |scene| scene.time());
-        if let Some(requests) =
-            engine.poll_requests(surface.device(), session.pending_requests())?
-        {
+        if let Some(requests) = engine.poll_requests(
+            surface.device(),
+            session.pending_requests(),
+            session.held_requests(),
+        )? {
             let current = session
                 .scene()
                 .is_some_and(|scene| scene.time() == requests.time);

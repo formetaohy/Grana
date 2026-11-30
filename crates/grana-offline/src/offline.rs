@@ -323,7 +323,10 @@ impl Offline {
         scene: &Scene,
         held: &mut probe::Cache,
     ) -> Result<(), String> {
-        let Some(requests) = self.renderer.poll_requests(&self.device, &HashSet::new())? else {
+        let Some(requests) =
+            self.renderer
+                .poll_requests(&self.device, &HashSet::new(), &HashSet::new())?
+        else {
             return Ok(());
         };
         if requests.time != scene.time() {

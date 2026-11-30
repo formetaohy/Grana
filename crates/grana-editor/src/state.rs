@@ -8,7 +8,7 @@ use grana_object::ObjectId;
 use grana_scene::{Measure, ObjectSet, ObjectSetId, Progress, Scene};
 use grana_session::{BatchView, Export, HistoryView, IoView, PlateView, SeriesView};
 use grana_ui::Key;
-use grana_volume::{Calibration, Spacing};
+use grana_volume::{Calibration, CalibrationOrigin, Spacing};
 
 use crate::overlay::Overlay;
 use crate::panel::Panel;
@@ -306,6 +306,22 @@ pub struct GpuFrame {
     pub total: f32,
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct RenderStatistics {
+    pub plans: u64,
+    pub waits: u64,
+    pub uploads: u64,
+    pub superseded: u64,
+    pub discarded: u64,
+    pub evictions: u64,
+    pub prefetched: u64,
+    pub prefetch_hits: u64,
+    pub atlas: u64,
+    pub records: u64,
+    pub resident: u64,
+    pub times: usize,
+}
+
 pub struct Settings {
     pub open: bool,
     pub tab: SettingsTab,
@@ -411,6 +427,7 @@ pub struct CalibrationSheet {
     pub extent: [u32; 3],
     pub spacing: [f32; 3],
     pub reason: Calibration,
+    pub origin: CalibrationOrigin,
     pub fields: [String; 3],
     pub hover: Option<usize>,
 }
@@ -425,6 +442,7 @@ impl CalibrationSheet {
             extent: [extent.x(), extent.y(), extent.z()],
             spacing: [spacing.x(), spacing.y(), spacing.z()],
             reason: scene.dataset.pyramid().calibration(),
+            origin: scene.calibration_origin(),
             fields: [spacing.x(), spacing.y(), spacing.z()].map(voxel_text),
             hover: None,
         }
@@ -520,6 +538,7 @@ pub struct Workspace {
     pub language: grana_i18n::Language,
     pub chrome: crate::chrome::ChromeView,
     pub timing: Option<FrameTiming>,
+    pub statistics: Option<RenderStatistics>,
     pub(crate) overlay: Overlay,
     pub(crate) drag: PlotDrag,
 }
@@ -576,6 +595,7 @@ impl Default for Workspace {
             language: grana_i18n::Language::English,
             chrome: crate::chrome::ChromeView::default(),
             timing: None,
+            statistics: None,
             overlay: Overlay::default(),
             drag: PlotDrag::default(),
         }

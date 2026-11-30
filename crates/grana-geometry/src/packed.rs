@@ -618,6 +618,33 @@ impl PackedMesh {
         self.edited(&[(object, None)])
     }
 
+    pub fn scaled(&self, factor: f32) -> Self {
+        assert!(
+            factor.is_finite() && factor > 0.0,
+            "a packed mesh scales by a positive ratio"
+        );
+        Self {
+            groups: self
+                .groups
+                .iter()
+                .map(|group| {
+                    GeometryGroup::new(
+                        group.min.map(|value| value * factor),
+                        group.scale.map(|value| value * factor),
+                        group.first_vertex,
+                        group.vertex_count,
+                        group.first_index,
+                        group.index_count,
+                        group.wide,
+                    )
+                })
+                .collect(),
+            vertices: self.vertices.clone(),
+            narrow: self.narrow.clone(),
+            wide: self.wide.clone(),
+        }
+    }
+
     pub fn retain(&self, keep: &[bool]) -> Self {
         assert_eq!(
             keep.len(),

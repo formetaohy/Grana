@@ -108,6 +108,19 @@ impl SurfaceStatistics {
     pub fn truncated(self) -> bool {
         self.truncation.truncated()
     }
+
+    pub fn scaled(self, factor: f32) -> Self {
+        let scale = f64::from(factor);
+        Self::new(
+            self.voxel_count,
+            self.volume * scale * scale * scale,
+            self.area * scale * scale,
+            self.centroid.map(|value| value * factor),
+            self.bounds.scaled(factor),
+            self.shape.map(|shape| shape.scaled(factor)),
+            self.truncation,
+        )
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -216,6 +229,32 @@ impl SurfaceSet {
             ids,
             ..self.clone()
         }
+    }
+
+    pub fn scaled(&self, factor: f32) -> Result<Self, grana_geometry::Error> {
+        let geometry = self
+            .geometry
+            .replace(self.geometry.load()?.scaled(factor))?;
+        let topology = match self.topology.as_ref() {
+            Some(topology) => Some(topology.replace(topology.load()?.scaled(factor))?),
+            None => None,
+        };
+        Ok(Self {
+            level: self.level,
+            ids: self.ids.clone(),
+            geometry,
+            objects: self
+                .objects
+                .iter()
+                .map(|object| object.scaled(factor))
+                .collect(),
+            intensities: self.intensities.clone(),
+            topology,
+            leaves: self.leaves.clone(),
+            removed: self.removed.clone(),
+            triangles: self.triangles,
+            lod: Arc::new(SharedLod::new()),
+        })
     }
 
     pub fn with_cut(mut self, leaves: Vec<Vec<u32>>, removed: Vec<u32>) -> Self {

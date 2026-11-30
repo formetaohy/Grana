@@ -69,6 +69,19 @@ impl SurfaceShape {
     pub fn hull_volume(&self) -> f64 {
         self.hull_volume
     }
+
+    pub fn scaled(self, factor: f32) -> Self {
+        assert!(
+            factor.is_finite() && factor > 0.0,
+            "a surface shape scales by a positive ratio"
+        );
+        let factor = f64::from(factor);
+        Self::new(
+            self.axes.map(|axis| axis * factor),
+            self.diameter * factor,
+            self.hull_volume * factor * factor * factor,
+        )
+    }
 }
 
 fn position(positions: &[[f32; 3]], index: u32) -> Option<DVec3> {

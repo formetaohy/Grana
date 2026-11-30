@@ -81,6 +81,19 @@ impl Spot {
         Self::grouped(center, self.sigma, self.quality, self.group)
     }
 
+    pub fn scaled(self, factor: f32) -> Self {
+        assert!(
+            factor.is_finite() && factor > 0.0,
+            "a spot scales by a positive ratio"
+        );
+        Self::grouped(
+            self.center.map(|value| value * factor),
+            self.sigma.map(|value| value * factor),
+            self.quality,
+            self.group,
+        )
+    }
+
     pub fn with_group(self, group: Option<u32>) -> Self {
         Self { group, ..self }
     }
@@ -121,6 +134,15 @@ impl SpotSet {
 
     pub fn level(&self) -> usize {
         self.level
+    }
+
+    pub fn scaled(&self, factor: f32) -> Self {
+        Self::new(
+            self.level,
+            self.ids.clone(),
+            self.spots.iter().map(|spot| spot.scaled(factor)).collect(),
+            self.intensities.clone(),
+        )
     }
 
     pub fn ids(&self) -> &ObjectIds {

@@ -155,4 +155,32 @@ impl Level {
             self.origin,
         )
     }
+
+    pub fn rescaled(self, factor: [f32; 3]) -> Self {
+        let columns = std::array::from_fn(|axis| {
+            let column = self.basis.column(axis);
+            [
+                column[0] * factor[axis],
+                column[1] * factor[axis],
+                column[2] * factor[axis],
+            ]
+        });
+        let basis = Basis::new(columns);
+        let reach = Vec3::new(
+            self.extent.x() as f32,
+            self.extent.y() as f32,
+            self.extent.z() as f32,
+        );
+        let center = Vec3::from(self.center());
+        let origin = center - basis.matrix() * (0.5 * reach);
+        Self::placed(self.extent, basis, origin.to_array())
+    }
+
+    pub fn scaled(self, factor: f32) -> Self {
+        assert!(
+            factor.is_finite() && factor > 0.0,
+            "a level scales by a positive ratio"
+        );
+        self.rescaled([factor; 3])
+    }
 }

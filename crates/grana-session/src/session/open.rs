@@ -550,6 +550,7 @@ impl Session {
                         shape.calibration,
                     );
                     scene.restore(pending.project.scene);
+                    scene.set_calibration_origin(CalibrationOrigin::Project);
                     self.measure.restore(pending.project.measure, &scene);
                     let view = pending.project.view;
                     self.views = pending.project.views;
@@ -706,7 +707,16 @@ impl Session {
                         self.failed.remove(&request);
                         self.reads_delivered += 1;
                         self.transfer.record(bytes, Instant::now());
-                        self.bricks.push((request, data));
+                        let prefetched = self.prefetch.remove(&request);
+                        let current = self
+                            .scene
+                            .as_ref()
+                            .is_some_and(|scene| scene.time() == request.time);
+                        if prefetched && !current {
+                            self.shelf.hold_prefetched(request, &data);
+                        } else {
+                            self.bricks.push((request, data));
+                        }
                     }
                 }
                 LoaderEvent::ReadFailed {
@@ -717,15 +727,18 @@ impl Session {
                 } => {
                     if !self.stale(generation) {
                         self.in_flight.remove(&request);
+                        let prefetched = self.prefetch.remove(&request);
                         let now = Instant::now();
                         let previous = self.failed.get(&request).copied();
                         self.failed
                             .insert(request, Backoff::failed(previous, now, retryable));
-                        self.abandoned.push(request);
+                        if !prefetched {
+                            self.abandoned.push(request);
+                        }
                         if !retryable {
                             grana_log::warn!(target: "grana::session", %detail, "a volume region cannot be read");
                         }
-                        if previous.is_none() {
+                        if previous.is_none() && !prefetched {
                             self.message = Some(Message::error(format!(
                                 "a volume region could not be read: {detail}"
                             )));
@@ -744,6 +757,7 @@ impl Session {
                     self.source = None;
                     self.channels = None;
                     self.in_flight.clear();
+                    self.prefetch.clear();
                     self.abandoned.clear();
                     self.failed.clear();
                     self.project = None;
@@ -771,6 +785,7 @@ impl Session {
         }
         for request in shed {
             if self.in_flight.remove(&request) {
+                self.prefetch.remove(&request);
                 self.reads_dropped += 1;
             }
         }

@@ -5,6 +5,7 @@ use grana_ui::{
     Align, BuildContext, Color, Corners, Edges, Element, Icon, IconStyle, Key, Layer, Length,
     Level, Rect, Role, State, TextStyle, icon,
 };
+use grana_volume::CalibrationOrigin;
 
 use crate::message::Message;
 use crate::panel::{Layout, STAGE_INSET};
@@ -398,8 +399,16 @@ pub(crate) fn calibration<'a>(
             ),
         ]);
     let detail = format!(
-        "{} · {}×{}×{}",
-        sheet.name, sheet.extent[0], sheet.extent[1], sheet.extent[2]
+        "{} · {}×{}×{} · {}",
+        sheet.name,
+        sheet.extent[0],
+        sheet.extent[1],
+        sheet.extent[2],
+        match sheet.origin {
+            CalibrationOrigin::Metadata => grana_i18n::inspector::calibration_metadata(language),
+            CalibrationOrigin::Project => grana_i18n::inspector::calibration_project(language),
+            CalibrationOrigin::User => grana_i18n::inspector::calibration_user(language),
+        }
     );
     let diagram_spacing = [0, 1, 2].map(|axis| values[axis].unwrap_or(sheet.spacing[axis]));
     let hover = sheet.hover;

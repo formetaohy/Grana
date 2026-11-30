@@ -126,6 +126,14 @@ impl AnnotationKind {
             Shape::Distance(from, _) => Self::distance(from, end),
         }
     }
+
+    pub fn scaled(self, factor: f32) -> Self {
+        let scale = |point: [f32; 3]| point.map(|value| value * factor);
+        match self.shape {
+            Shape::Point(at) => Self::point(scale(at)),
+            Shape::Distance(from, to) => Self::distance(scale(from), scale(to)),
+        }
+    }
 }
 
 fn add(point: [f32; 3], offset: [f32; 3]) -> [f32; 3] {
@@ -208,6 +216,16 @@ impl Annotation {
 
     pub fn shown_at(&self, time: u32) -> bool {
         self.visible && self.frame.is_none_or(|frame| frame == time)
+    }
+
+    pub fn scaled(&self, factor: f32) -> Self {
+        Self {
+            name: self.name.clone(),
+            visible: self.visible,
+            frame: self.frame,
+            kind: self.kind.scaled(factor),
+            profile: self.profile.as_ref().map(|profile| profile.scaled(factor)),
+        }
     }
 }
 
@@ -408,6 +426,18 @@ impl Annotations {
     pub fn state(&self) -> AnnotationState {
         AnnotationState {
             entries: self.entries.clone(),
+            selected: self.selected,
+            counts: self.counts,
+        }
+    }
+
+    pub fn scaled(&self, factor: f32) -> Self {
+        Self {
+            entries: self
+                .entries
+                .iter()
+                .map(|entry| entry.scaled(factor))
+                .collect(),
             selected: self.selected,
             counts: self.counts,
         }

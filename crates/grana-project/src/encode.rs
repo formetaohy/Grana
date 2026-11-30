@@ -254,6 +254,7 @@ impl Encode for SceneState {
         self.drifts.encode(writer);
         self.registration.encode(writer);
         self.annotations.encode(writer);
+        writer.u8(self.calibration.index());
     }
 }
 

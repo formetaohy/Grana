@@ -70,6 +70,16 @@ impl Overlays {
         self.entries.clone()
     }
 
+    pub fn scaled(&self, factor: f32) -> Self {
+        Self {
+            entries: self
+                .entries
+                .iter()
+                .map(|(set, overlay)| (*set, overlay.scaled(factor)))
+                .collect(),
+        }
+    }
+
     fn index(&self, set: ObjectSetId) -> Result<usize, usize> {
         self.entries
             .binary_search_by_key(&set.raw(), |(held, _)| held.raw())

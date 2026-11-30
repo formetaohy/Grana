@@ -39,6 +39,13 @@ impl Line {
     pub fn direction(self) -> Vec3 {
         (Vec3::from(self.to) - Vec3::from(self.from)) / self.length()
     }
+
+    pub fn scaled(self, factor: f32) -> Self {
+        Self::new(
+            self.from.map(|value| value * factor),
+            self.to.map(|value| value * factor),
+        )
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -119,6 +126,18 @@ impl Profile {
 
     pub fn length(&self) -> f32 {
         self.samples.last().map_or(0.0, |sample| sample.offset)
+    }
+
+    pub fn scaled(&self, factor: f32) -> Self {
+        Self::new(
+            self.line.scaled(factor),
+            self.spacing * factor,
+            self.names.clone(),
+            self.samples
+                .iter()
+                .map(|sample| Sample::new(sample.offset * factor, sample.values.clone()))
+                .collect(),
+        )
     }
 
     pub fn range(&self, channel: usize) -> Option<(f32, f32)> {

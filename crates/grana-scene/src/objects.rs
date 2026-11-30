@@ -317,6 +317,20 @@ impl Objects {
         self.get_mut(id).is_some_and(|set| set.set_key(key))
     }
 
+    pub fn scaled(&mut self, factor: f32, dataset: &Dataset) {
+        for set in &mut self.sets {
+            set.scaled(factor, dataset);
+        }
+        self.extents
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .clear();
+        self.values
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .clear();
+    }
+
     pub fn remove(&mut self, id: ObjectSetId) {
         let mut doomed = vec![id];
         let mut index = 0;

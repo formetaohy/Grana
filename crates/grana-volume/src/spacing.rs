@@ -39,4 +39,12 @@ impl Spacing {
             extent.z() as f32 * self.z,
         ]
     }
+
+    pub fn scaled(self, factor: f32) -> Self {
+        assert!(
+            factor.is_finite() && factor > 0.0,
+            "spacing scales by a positive ratio"
+        );
+        Self::new(self.x * factor, self.y * factor, self.z * factor)
+    }
 }

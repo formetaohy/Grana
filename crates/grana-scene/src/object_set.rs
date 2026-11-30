@@ -2860,6 +2860,56 @@ impl ObjectSet {
         self.spill(&store);
     }
 
+    pub(crate) fn scaled(&mut self, factor: f32, dataset: &Dataset) {
+        let frames = self
+            .frames
+            .iter()
+            .map(|slot| {
+                slot.frame.as_ref().map(|frame| {
+                    frame
+                        .scaled(factor)
+                        .expect("a scaled frame reloads its geometry")
+                })
+            })
+            .collect::<Vec<_>>();
+        for (time, frame) in frames.into_iter().enumerate() {
+            if let Some(frame) = frame {
+                self.install_frame(time as u32, frame, Revision::mint());
+            }
+        }
+        if let Some(style) = self.track_style {
+            self.track_style = Some(Self::styled(
+                style.params(),
+                style.thickness() * factor,
+                style.visible(),
+            ));
+        }
+        if let Some(layer) = self.tracks.as_ref() {
+            let thickness = self
+                .track_style
+                .expect("a tracked set styles its tracks")
+                .thickness();
+            self.tracks = Some(TrackLayer::new(
+                layer.set().scaled(factor),
+                thickness,
+                Revision::mint(),
+            ));
+        }
+        self.seeds = self.seeds.scaled(factor);
+        self.relations = self
+            .relations
+            .iter()
+            .map(|relation| relation.scaled(factor))
+            .collect();
+        if let Some(localization) = self.localization.as_ref() {
+            self.localization = Some(localization.scaled(factor));
+        }
+        self.voxel = dataset.voxel_size().min_element();
+        *self.lock_track_bounds() = None;
+        self.shape = Revision::mint();
+        self.document = Revision::mint();
+    }
+
     fn install_frame(&mut self, time: u32, frame: Frame, stamp: Revision) {
         let slot = self
             .frames

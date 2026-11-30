@@ -409,6 +409,7 @@ impl Session {
                 scene.set_time(time);
                 let reel = grana_volume::Reel::new(scene.frame_count(), time);
                 self.in_flight.retain(|request| reel.live(request.time));
+                self.prefetch.retain(|request| reel.live(request.time));
                 self.failed.retain(|request, _| reel.live(request.time));
                 if let Some(source) = self.source.as_ref() {
                     source.set_time(time);

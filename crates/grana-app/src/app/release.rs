@@ -121,7 +121,9 @@ impl App {
                         self.perform_resume(next);
                     }
                 }
-                PromptChoice::Cancel | PromptChoice::Acknowledge => self.dirty_released = false,
+                PromptChoice::Convert | PromptChoice::Cancel | PromptChoice::Acknowledge => {
+                    self.dirty_released = false;
+                }
             },
             Deferred::Fields {
                 held,
@@ -161,7 +163,7 @@ impl App {
                     PromptChoice::Discard => steps.push_back(Step::Discard {
                         series: field.series,
                     }),
-                    PromptChoice::Cancel | PromptChoice::Acknowledge => {
+                    PromptChoice::Cancel | PromptChoice::Convert | PromptChoice::Acknowledge => {
                         self.dirty_released = false;
                         self.request_redraw();
                         return;

@@ -3,7 +3,7 @@ use std::sync::Arc;
 use grana_display::{Shading, TransferFunction, VolumeStyle};
 use grana_measure::{Grouping, ObjectColoc};
 use grana_object::{ObjectId, ObjectIds, RelationFrame, TrackId, TrackSet};
-use grana_volume::{Clip, Intensity, Region};
+use grana_volume::{CalibrationOrigin, Clip, Intensity, Region};
 
 use crate::annotation::AnnotationState;
 use crate::coloc::{ColocState, MaskKey};
@@ -50,6 +50,7 @@ pub struct SceneState {
     pub selections: Vec<SelectionState>,
     pub sets: Vec<SetState>,
     pub coloc: ColocState,
+    pub calibration: CalibrationOrigin,
 }
 
 #[derive(Debug, PartialEq)]
@@ -160,6 +161,7 @@ impl Scene {
                 .collect(),
             sets: self.objects.iter().map(|set| set.state()).collect(),
             coloc: self.coloc.state(),
+            calibration: self.calibration_origin(),
         }
     }
 
@@ -229,6 +231,7 @@ impl Scene {
         self.mask_filter = state.mask_filter;
         self.prune_mask_filter();
         self.mask_radius = state.mask_radius;
+        self.calibration_origin = state.calibration;
         self.annotations.restore(state.annotations);
         let mask = self.mask.and_then(|set| self.objects.get(set)).map(|set| {
             MaskKey::new(

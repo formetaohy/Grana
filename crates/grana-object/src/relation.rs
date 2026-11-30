@@ -225,4 +225,36 @@ impl RelationFrame {
     pub fn pairs(&self) -> &[RelationPair] {
         &self.pairs
     }
+
+    pub fn scaled(&self, factor: f32) -> Self {
+        let readings = self
+            .readings
+            .iter()
+            .map(|reading| {
+                RelationReading::new(
+                    reading.distance() * factor,
+                    reading.center() * factor,
+                    reading.inside(),
+                    reading.contact() * factor * factor,
+                    reading.overlapping(),
+                    reading.partner(),
+                )
+            })
+            .collect();
+        let pairs = self
+            .pairs
+            .iter()
+            .map(|pair| {
+                RelationPair::new(
+                    pair.source(),
+                    pair.target(),
+                    pair.contact() * factor * factor,
+                    pair.distance() * factor,
+                    pair.inside(),
+                    pair.center() * factor,
+                )
+            })
+            .collect();
+        Self::new(self.sources.clone(), self.targets.clone(), readings, pairs)
+    }
 }

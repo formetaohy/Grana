@@ -36,4 +36,15 @@ impl Bounds {
     pub fn contains(self, point: [f32; 3]) -> bool {
         (0..3).all(|axis| self.min[axis] <= point[axis] && point[axis] <= self.max[axis])
     }
+
+    pub fn scaled(self, factor: f32) -> Self {
+        assert!(
+            factor.is_finite() && factor > 0.0,
+            "bounds scale by a positive ratio"
+        );
+        Self::new(
+            self.min.map(|value| value * factor),
+            self.max.map(|value| value * factor),
+        )
+    }
 }

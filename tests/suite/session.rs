@@ -5,10 +5,12 @@ use glam::Vec3;
 use grana_animation::Timeline;
 use grana_display::{Camera, CameraState};
 use grana_engine::Engine;
+use grana_geometry::{Bounds, Mesh, MeshVertex};
 use grana_measure::{Filter, Group};
 use grana_object::{
-    IntensityTable, MaskMode, MaskTool, ObjectAnchor, ObjectId, SampleStatistics, Spot, SpotParams,
-    SurfaceFilter, SurfaceParams, TrackId, TrackIds,
+    IntensityTable, MaskMode, MaskTool, ObjectAnchor, ObjectId, ObjectIds, SampleStatistics, Spot,
+    SpotParams, SurfaceFilter, SurfaceParams, SurfaceSet, SurfaceStatistics, TrackId, TrackIds,
+    Truncation,
 };
 use grana_project::{Export, NamedView, Project, Source, ViewState};
 use grana_protocol::{NamedViewSpec, Protocol, ViewSpec};
@@ -2129,7 +2131,11 @@ fn a_mask_radius_restreams_the_engine_without_rebuilding_the_dataset() {
                 session.poll();
                 let time = session.scene().expect("the series opens").time();
                 if let Some(requests) = engine
-                    .poll_requests(gpu.device(), session.pending_requests())
+                    .poll_requests(
+                        gpu.device(),
+                        session.pending_requests(),
+                        session.held_requests(),
+                    )
                     .expect("the demand polls")
                 {
                     *streamed += requests.volume.len();
@@ -2252,7 +2258,11 @@ fn reads_each_streamed_brick_once() {
             engine.upload(&bricks);
         }
         if let Some(requests) = engine
-            .poll_requests(gpu.device(), session.pending_requests())
+            .poll_requests(
+                gpu.device(),
+                session.pending_requests(),
+                session.held_requests(),
+            )
             .expect("the demand polls")
         {
             for request in &requests.volume {
@@ -2690,6 +2700,139 @@ fn recalibrating_rescales_the_scope_and_refuses_to_discard_results() {
             .any(|set| !set.provenance().is_traced()),
         "undo brings the object sets the recalibration discarded back"
     );
+}
+
+#[test]
+fn converting_a_recalibration_keeps_the_voxels_and_scales_the_results() {
+    let volume = support::spheres(
+        Extent::new(16, 16, 8),
+        Spacing::new(0.1, 0.1, 0.1),
+        &[([8.0, 8.0, 4.0], 3.0)],
+        HIGH,
+    );
+    let mut scene = Scene::new(Dataset::synthetic("scale", volume.pyramid()));
+    let spots = scene.add_object(ObjectKind::Spots, 0);
+    scene.install(
+        spots,
+        0,
+        ObjectFrame::from_spots(spot_set(
+            0,
+            vec![Spot::new([0.4, 0.5, 0.6], 0.08, 0.5)],
+            IntensityTable::new(1, vec![None]),
+        )),
+    );
+    let bodies = scene.add_object(ObjectKind::Surfaces, 0);
+    scene.install(bodies, 0, cube_frame());
+    scene
+        .annotations
+        .add_distance([0.0, 0.0, 0.0], [0.3, 0.0, 0.0], None);
+    let factor = 2.5f32;
+    let spacing = Spacing::new(0.25, 0.25, 0.25);
+    assert!(
+        scene
+            .recalibrate(spacing, Retention::Scale)
+            .expect("a uniform voxel size lets the results follow it")
+    );
+    let frame = |id| {
+        scene
+            .objects
+            .get(id)
+            .and_then(|set| set.frame_shared(0))
+            .expect("the converted set keeps its frame")
+    };
+    let held = frame(spots);
+    let ObjectFrame::Spots(held) = held.as_ref() else {
+        panic!("the converted set stays a spot set");
+    };
+    let spot = held.spots()[0];
+    let scaled = spot.center();
+    assert!(
+        (0..3).all(|axis| (scaled[axis] - [0.4, 0.5, 0.6][axis] * factor).abs() <= 1.0e-5),
+        "the spot follows the voxels into their new world size"
+    );
+    assert!(
+        (0..3).all(|axis| (scaled[axis] / spacing.x() - [4.0, 5.0, 6.0][axis]).abs() <= 1.0e-4),
+        "the converted spot stands on the same voxels"
+    );
+    assert!(
+        (spot.radii()[0] - 0.08 * factor).abs() <= 1.0e-5,
+        "the spot radius follows the voxels too"
+    );
+    let held = frame(bodies);
+    let ObjectFrame::Surfaces(held) = held.as_ref() else {
+        panic!("the converted set stays a surface set");
+    };
+    let statistics = held.objects()[0];
+    assert!(
+        (statistics.volume() - 8.0 * f64::from(factor).powi(3)).abs() <= 1.0e-4,
+        "the surface volume follows the new voxel volume"
+    );
+    assert!(
+        (statistics.area() - 24.0 * f64::from(factor).powi(2)).abs() <= 1.0e-4,
+        "the surface area follows the new voxel area"
+    );
+    let mesh = held
+        .geometry()
+        .expect("the converted surface keeps its mesh");
+    let corner = mesh.triangle(0, 0)[0];
+    assert!(
+        (0..3).all(|axis| (corner[axis] / spacing.x() + 1.0).abs() <= 1.0e-4),
+        "the converted surface keeps the voxels its vertices stand on"
+    );
+    assert!(
+        (scene
+            .annotations
+            .get(0)
+            .and_then(|entry| entry.kind().length())
+            .expect("the distance survives")
+            - 0.3 * factor)
+            .abs()
+            <= 1.0e-5,
+        "the annotation follows the voxels"
+    );
+    assert!(
+        scene
+            .recalibrate(Spacing::new(0.5, 0.5, 0.7), Retention::Scale)
+            .is_err(),
+        "a voxel size that differs per axis cannot carry the results"
+    );
+    assert_eq!(
+        scene.dataset.spacing(),
+        spacing,
+        "a refused conversion leaves the voxel size alone"
+    );
+}
+
+fn cube_frame() -> ObjectFrame {
+    let vertices = (0..8)
+        .map(|bits: usize| {
+            let sign = |bit: usize| if bits & (1 << bit) == 0 { -1.0 } else { 1.0 };
+            MeshVertex::new(
+                [sign(0) * 0.1, sign(1) * 0.1, sign(2) * 0.1],
+                [0.0, 0.0, 1.0],
+                0,
+            )
+        })
+        .collect();
+    let indices = vec![
+        0u32, 1, 3, 0, 3, 2, 4, 6, 7, 4, 7, 5, 0, 4, 5, 0, 5, 1, 2, 3, 7, 2, 7, 6, 0, 2, 6, 0, 6,
+        4, 1, 5, 7, 1, 7, 3,
+    ];
+    ObjectFrame::Surfaces(SurfaceSet::new(
+        0,
+        ObjectIds::block(ObjectId::FIRST, 1),
+        Mesh::new(vertices, indices),
+        vec![SurfaceStatistics::new(
+            1,
+            8.0,
+            24.0,
+            [0.0; 3],
+            Bounds::new([-0.1; 3], [0.1; 3]),
+            None,
+            Truncation::Complete,
+        )],
+        IntensityTable::new(1, vec![None]),
+    ))
 }
 
 #[test]

@@ -77,6 +77,16 @@ impl CellSet {
         Self::new(self.bodies.reidentified(ids), self.nuclei.clone())
     }
 
+    pub fn scaled(&self, factor: f32) -> Result<Self, grana_geometry::Error> {
+        Ok(Self::new(
+            self.bodies.scaled(factor)?,
+            self.nuclei
+                .iter()
+                .map(|nucleus| nucleus.scaled(factor))
+                .collect(),
+        ))
+    }
+
     pub fn lod_ready(&self) -> bool {
         self.bodies.lod_ready()
     }

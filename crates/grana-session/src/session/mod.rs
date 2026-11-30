@@ -49,7 +49,8 @@ use grana_scene::{
 use grana_store::SPILL_BUDGET;
 use grana_store::SpillStore;
 use grana_volume::{
-    BrickRequest, Calibration, Damage, Fingerprint, PackedBrick, Reel, Spacing, packed_bytes,
+    BrickRequest, Calibration, CalibrationOrigin, Damage, Fingerprint, PackedBrick, Reel, Spacing,
+    packed_bytes,
 };
 
 use crate::access::Access;
@@ -233,6 +234,7 @@ pub struct Session {
     analysis: Vec<Analysis>,
     progress: Vec<Progress>,
     in_flight: HashSet<BrickRequest>,
+    prefetch: HashSet<BrickRequest>,
     shelf: Shelf,
     abandoned: Vec<BrickRequest>,
     retries: Vec<BrickRequest>,
@@ -340,6 +342,7 @@ impl Session {
             analysis: Vec::new(),
             progress: Vec::new(),
             in_flight: HashSet::new(),
+            prefetch: HashSet::new(),
             shelf: Shelf::new(),
             abandoned: Vec::new(),
             retries: Vec::new(),
@@ -514,6 +517,7 @@ impl Session {
             source.invalidate();
         }
         self.in_flight.clear();
+        self.prefetch.clear();
         self.abandoned.clear();
         self.retries.clear();
         self.failed.clear();
@@ -532,6 +536,10 @@ impl Session {
 
     pub fn pending_requests(&self) -> &HashSet<BrickRequest> {
         &self.in_flight
+    }
+
+    pub fn held_requests(&self) -> &HashSet<BrickRequest> {
+        self.shelf.held()
     }
 
     pub fn working(&self) -> bool {
@@ -806,6 +814,11 @@ impl Session {
             delivered = self.reads_delivered,
             dropped = self.reads_dropped,
             held = self.shelf.hits(),
+            shelf = self.shelf.bytes(),
+            shelf_resident = self.shelf.resident(),
+            shelf_spilled = self.shelf.spilled(),
+            store_resident = self.store.stats().resident(),
+            store_spilled = self.store.stats().spilled(),
             "the stream reports the bricks it read and the bricks it kept"
         );
         report_pools();
@@ -845,6 +858,8 @@ impl Session {
             delivered: self.reads_delivered,
             dropped: self.reads_dropped,
             held: self.shelf.hits(),
+            prefetched: self.shelf.prefetched(),
+            prefetch_hits: self.shelf.prefetch_hits(),
         }
     }
     pub fn take_damage(&mut self) -> Vec<Damage> {
@@ -1003,10 +1018,12 @@ impl Session {
             failed,
             message,
             reads_started,
+            prefetch: prefetching,
             ..
         } = self;
         failed.retain(|request, _| reel.live(request.time));
         in_flight.retain(|request| reel.live(request.time));
+        prefetching.retain(|request| reel.live(request.time));
         let Some(loader) = source.as_ref() else {
             return served;
         };
@@ -1016,7 +1033,7 @@ impl Session {
             in_flight.iter().filter(|request| request.time == time),
             bytes,
         );
-        let mut prefetch = Account::of(
+        let mut carried = Account::of(
             in_flight.iter().filter(|request| request.time != time),
             bytes,
         );
@@ -1047,15 +1064,11 @@ impl Session {
         }
         if !queued {
             for request in stream.prefetch {
-                if !reel.live(request.time) || in_flight.contains(request) {
-                    continue;
-                }
-                if let Some(brick) = shelf.get(request) {
-                    served.push((*request, brick));
+                if !reel.live(request.time) || in_flight.contains(request) || shelf.holds(request) {
                     continue;
                 }
                 let cost = bytes(request);
-                if !prefetch.holds(cost, PREFETCH_BYTES, MAX_PREFETCH) {
+                if !carried.holds(cost, PREFETCH_BYTES, MAX_PREFETCH) {
                     continue;
                 }
                 if let Some(state) = failed.get_mut(request)
@@ -1063,7 +1076,7 @@ impl Session {
                 {
                     continue;
                 }
-                prefetch.add(cost);
+                carried.add(cost);
                 in_flight.insert(*request);
                 prefetch_batch.push(*request);
             }
@@ -1072,9 +1085,11 @@ impl Session {
             return served;
         }
         *reads_started += (demand_batch.len() + prefetch_batch.len()) as u64;
+        prefetching.extend(prefetch_batch.iter().copied());
         if !loader.request(&demand_batch, &prefetch_batch) {
             *source = None;
             in_flight.clear();
+            prefetching.clear();
             *message = Some(Message::error("the dataset reader stopped"));
         }
         served
@@ -1097,7 +1112,9 @@ impl Session {
         scene.set_time(time);
         self.mask_extents = scene.mask_extents(time);
         let reel = Reel::new(scene.frame_count(), time);
+        self.shelf.enter(time, reel.carried());
         self.in_flight.retain(|request| reel.live(request.time));
+        self.prefetch.retain(|request| reel.live(request.time));
         self.failed.retain(|request, _| reel.live(request.time));
         if let Some(source) = &self.source {
             source.set_time(time);
@@ -1196,6 +1213,7 @@ mod tests {
         let requests = (0..grid.count())
             .map(|index| BrickRequest::new(0, 0, grid.coord(index)))
             .collect::<Vec<_>>();
+        session.shelf = Shelf::with_budget(16 << 20, 8 << 20, 1);
         let deadline = Instant::now() + Duration::from_secs(30);
         let mut delivered = 0;
         session.request(crate::Stream {
@@ -1210,6 +1228,10 @@ mod tests {
             assert!(Instant::now() < deadline, "the first visit never filled");
             std::thread::sleep(Duration::from_millis(1));
         }
+        assert!(
+            session.shelf.spilled() > 0,
+            "the shelf spilled the bricks it kept"
+        );
         let started = session.reads().started;
         assert_eq!(started, requests.len() as u64);
         session.set_time(1);

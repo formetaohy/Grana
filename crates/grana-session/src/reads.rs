@@ -4,4 +4,6 @@ pub struct Reads {
     pub delivered: u64,
     pub dropped: u64,
     pub held: u64,
+    pub prefetched: u64,
+    pub prefetch_hits: u64,
 }

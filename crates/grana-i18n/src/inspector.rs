@@ -29,6 +29,9 @@ labels! {
     series => "Series" / "序列";
     scene => "Scene" / "场景";
     voxel_size => "Voxel size (µm)" / "体素尺寸（µm）";
+    calibration_metadata => "from the file metadata" / "来自文件元数据";
+    calibration_project => "from the project" / "来自项目";
+    calibration_user => "declared this session" / "本次声明";
 
     iterations => "Iterations" / "迭代次数";
     emission => "Emission" / "发射波长";

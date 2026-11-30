@@ -34,7 +34,9 @@ use grana_scene::{
     Seeds, SelectionState, SetState, SmoothSpec, SurfaceEdit, SurfaceEditKind, TrackAnchor,
     TrackColor, TrackEdit, TrackStyle, Visibility,
 };
-use grana_volume::{CHANNEL_LIMIT, Calibration, Clip, Fingerprint, Intensity, Region, Spacing};
+use grana_volume::{
+    CHANNEL_LIMIT, Calibration, CalibrationOrigin, Clip, Fingerprint, Intensity, Region, Spacing,
+};
 use grana_warp::{Grid, Warp};
 
 use crate::codec::{Decode, Reader, reserve};
@@ -378,6 +380,7 @@ impl Decode for SceneState {
             drifts: Drifts::decode(reader)?,
             registration: Registration::decode(reader)?,
             annotations: AnnotationState::decode(reader)?,
+            calibration: CalibrationOrigin::from_index(reader.u8()?).ok_or(FAULT_VALUE)?,
         };
         state.check().map_err(|_| FAULT_SHAPE)?;
         Ok(state)

@@ -229,8 +229,7 @@ impl Resources {
     }
 
     pub(super) fn evict_other_times(&mut self, time: u32) {
-        let carried = Reel::new(self.pyramid.frame_count(), time).carried();
-        self.evict(|held| held == time || Some(held) == carried);
+        self.evict(|held| held == time);
     }
 
     fn evict(&mut self, keep: impl Fn(u32) -> bool) {
@@ -386,13 +385,17 @@ impl Resources {
                     channels: scope,
                     ..
                 } = *request;
+                if held != time {
+                    prefetched.remove(request);
+                    dropped.push(*request);
+                    continue;
+                }
                 let Some(index) = placement.index(request, packed) else {
                     prefetched.remove(request);
                     dropped.push(*request);
                     continue;
                 };
                 prefetched.remove(request);
-                let demand = held == time;
                 let bound = tables[level]
                     .as_ref()
                     .is_some_and(|table| table.time() == Some(held));
@@ -405,10 +408,8 @@ impl Resources {
                         }
                         occupancy.flush(upload, slot);
                         atlas.written(slot);
-                        if held == time {
-                            generation += 1;
-                        }
-                        if bound || held == time {
+                        generation += 1;
+                        if bound {
                             shadow.mark(level, index);
                         }
                     }
@@ -419,11 +420,9 @@ impl Resources {
                     dropped.push(*request);
                     continue;
                 }
-                let current = held == time;
-                let publish = current
-                    && tables[level]
-                        .as_ref()
-                        .is_some_and(|table| table.time() == Some(held));
+                let publish = tables[level]
+                    .as_ref()
+                    .is_some_and(|table| table.time() == Some(held));
                 if packed.empty() {
                     forgotten.extend(atlas.assign_hollow(held, level, index));
                     if publish {
@@ -432,9 +431,7 @@ impl Resources {
                         }
                         shadow.mark(level, index);
                     }
-                    if current {
-                        generation += 1;
-                    }
+                    generation += 1;
                     settled.push(*request);
                     continue;
                 }
@@ -444,17 +441,13 @@ impl Resources {
                     held,
                     level,
                     index,
-                    demand,
-                    current,
                     publish,
                 });
                 refreshes.remove(request);
             }
         }
         let mut evicted = Vec::new();
-        let (demand, prefetch): (Vec<Pending>, Vec<Pending>) =
-            missing.into_iter().partition(|held| held.demand);
-        let slots = atlas.reserve(time, demand.len(), &mut evicted);
+        let slots = atlas.reserve(time, missing.len(), &mut evicted);
         for brick in evicted {
             if let Some(other) = tables.get_mut(brick.level).and_then(Option::as_mut)
                 && other.drop_record(arena, brick.index, brick.time)
@@ -463,12 +456,7 @@ impl Resources {
             }
             released.push((brick.time, brick.level, brick.index));
         }
-        let prefetch_slots = atlas.reserve_vacant(prefetch.len());
-        let placements = demand
-            .iter()
-            .zip(slots.iter())
-            .chain(prefetch.iter().zip(prefetch_slots.iter()));
-        for (pending, slot) in placements {
+        for (pending, slot) in missing.iter().zip(slots.iter()) {
             let (position, packed) = (pending.position, &bricks[pending.position].1);
             occupancy.reset(*slot);
             for (pack, block) in packed.packs() {
@@ -483,7 +471,7 @@ impl Resources {
                     level: pending.level,
                     index: pending.index,
                 },
-                pending.demand,
+                true,
             );
             if pending.publish
                 && let Some(table) = tables[pending.level].as_mut()
@@ -495,22 +483,14 @@ impl Resources {
                 );
                 shadow.mark(pending.level, pending.index);
             }
-            if pending.current {
-                generation += 1;
-            }
+            generation += 1;
             settled.push(pending.request);
         }
-        let denied = demand
+        let denied = missing
             .iter()
             .skip(slots.len())
             .map(|pending| pending.request)
             .collect::<Vec<_>>();
-        dropped.extend(
-            prefetch
-                .iter()
-                .skip(prefetch_slots.len())
-                .map(|pending| pending.request),
-        );
         residence.set_generation(generation);
         stage(upload, atlas, bricks, staged);
         let uploaded = settled.len();
@@ -618,8 +598,6 @@ struct Pending {
     held: u32,
     level: usize,
     index: usize,
-    demand: bool,
-    current: bool,
     publish: bool,
 }
 

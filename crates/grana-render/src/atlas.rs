@@ -872,21 +872,6 @@ impl Atlas {
         slots
     }
 
-    pub fn vacant(&self) -> usize {
-        self.space.free
-    }
-
-    pub fn reserve_vacant(&mut self, count: usize) -> Vec<u32> {
-        let mut slots = Vec::with_capacity(count.min(self.space.free));
-        while slots.len() < count {
-            let Some(slot) = self.space.take() else {
-                break;
-            };
-            slots.push(slot);
-        }
-        slots
-    }
-
     fn detach(&mut self, slot: u32) -> Option<ResidentBrick> {
         let Self {
             slots,

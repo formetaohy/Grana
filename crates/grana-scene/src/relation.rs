@@ -105,4 +105,16 @@ impl Relation {
             vec![None; self.frames.len()],
         )
     }
+
+    pub(crate) fn scaled(&self, factor: f32) -> Self {
+        Self::new(
+            self.target,
+            self.shift,
+            self.key.clone(),
+            self.frames
+                .iter()
+                .map(|frame| frame.as_ref().map(|frame| Arc::new(frame.scaled(factor))))
+                .collect(),
+        )
+    }
 }

@@ -356,6 +356,23 @@ impl DerivedSpec {
         self.operation.ratio()
     }
 
+    pub fn scaled(&self, factor: f32) -> Self {
+        let operation = match &self.operation {
+            Operation::Restore(spec) => Operation::Restore(RestoreSpec::new(
+                spec.psf().scaled(factor),
+                spec.iterations(),
+            )),
+            other => other.clone(),
+        };
+        Self {
+            name: self.name.clone(),
+            tint: self.tint,
+            intensity: self.intensity,
+            source: self.source,
+            operation,
+        }
+    }
+
     pub fn info(&self, source: &ChannelInfo) -> ChannelInfo {
         let format = if self.mask().is_some() {
             source.format()
@@ -417,6 +434,13 @@ impl Derived {
 
     pub fn shared(&self) -> Arc<DerivedSpec> {
         Arc::clone(&self.spec)
+    }
+
+    pub fn scaled(&self, factor: f32) -> Self {
+        Self {
+            spec: Arc::new(self.spec.scaled(factor)),
+            mask: self.mask.clone(),
+        }
     }
 
     pub fn mask(&self) -> Option<&Arc<MaskChannel>> {

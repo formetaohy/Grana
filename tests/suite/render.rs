@@ -216,7 +216,11 @@ fn settle_with<'a, 'b: 'a>(
 fn next_demand(gpu: &Gpu, renderer: &mut Renderer) -> Option<Requests> {
     for _ in 0..4 {
         match renderer
-            .poll_requests(gpu.device(), &std::collections::HashSet::new())
+            .poll_requests(
+                gpu.device(),
+                &std::collections::HashSet::new(),
+                &std::collections::HashSet::new(),
+            )
             .expect("the demand polls")
         {
             Some(requests) => return Some(requests),
@@ -3171,7 +3175,7 @@ fn reveals_the_surface_behind_a_moving_occluder() {
 }
 
 #[test]
-fn prefetches_the_carried_frame_across_the_wrap() {
+fn prefetches_the_carried_frame_without_holding_it() {
     let Some(gpu) = gpu() else {
         return;
     };
@@ -3240,6 +3244,7 @@ fn prefetches_the_carried_frame_across_the_wrap() {
         &mut Vec::new(),
         &mut issued,
     );
+    let issued = issued.into_iter().collect::<std::collections::HashSet<_>>();
     assert!(
         !issued.is_empty(),
         "the last frame prefetches the frame it carries towards"
@@ -3255,7 +3260,12 @@ fn prefetches_the_carried_frame_across_the_wrap() {
     assert_eq!(
         renderer.statistics().evictions,
         0,
-        "prefetching into vacant slots evicts nothing"
+        "prefetching into the shelf evicts nothing"
+    );
+    assert_eq!(
+        renderer.statistics().times,
+        1,
+        "the carried frame waits for its time instead of taking an atlas slot"
     );
     let mut demanded = Vec::new();
     settle_time(
@@ -3267,13 +3277,12 @@ fn prefetches_the_carried_frame_across_the_wrap() {
         &mut demanded,
         &mut Vec::new(),
     );
+    let demanded = demanded
+        .into_iter()
+        .collect::<std::collections::HashSet<_>>();
     assert!(
-        renderer.statistics().prefetch_hits > 0,
-        "the prefetched bricks arrive before the frame that needs them"
-    );
-    assert!(
-        demanded.iter().all(|request| !issued.contains(request)),
-        "the carried frame never demands a brick it prefetched"
+        issued.iter().all(|request| demanded.contains(request)),
+        "the frame demands the bricks it did not hold"
     );
 }
 
@@ -3303,8 +3312,7 @@ fn settle_time(
             if let Some(requests) = next_demand(gpu, renderer) {
                 demanded.extend(requests.volume.iter().copied());
                 prefetched.extend(requests.prefetch.iter().copied());
-                let mut bricks = pack(volume, &requests.volume);
-                bricks.extend(pack(volume, &requests.prefetch));
+                let bricks = pack(volume, &requests.volume);
                 renderer.upload(&bricks);
             }
         } else if info.drawn && info.settled && info.age >= FRAMES && !info.fading {

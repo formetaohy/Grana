@@ -1,6 +1,4 @@
-use glam::Vec3;
-
-use crate::{Basis, Calibration, ChannelInfo, Level, Region, Spacing};
+use crate::{Calibration, ChannelInfo, Level, Region, Spacing};
 
 const CALIBRATION_TOLERANCE: f32 = 1.0e-5;
 
@@ -157,7 +155,7 @@ impl Pyramid {
             levels: self
                 .levels
                 .iter()
-                .map(|level| rescale_level(*level, factor))
+                .map(|level| level.rescaled(factor))
                 .collect(),
             stored: self.stored,
             channels: self.channels.clone(),
@@ -215,22 +213,4 @@ impl Pyramid {
         assert!(voxels > 0, "a level budget covers at least one voxel");
         (0..self.levels.len()).find(|index| cost(*index).is_none_or(|cost| cost <= voxels))
     }
-}
-
-fn rescale_level(level: Level, factor: [f32; 3]) -> Level {
-    let basis = level.basis();
-    let columns = std::array::from_fn(|axis| {
-        let column = basis.column(axis);
-        [
-            column[0] * factor[axis],
-            column[1] * factor[axis],
-            column[2] * factor[axis],
-        ]
-    });
-    let next = Basis::new(columns);
-    let extent = level.extent();
-    let reach = Vec3::new(extent.x() as f32, extent.y() as f32, extent.z() as f32);
-    let center = Vec3::from(level.center());
-    let origin = center - next.matrix() * (0.5 * reach);
-    Level::placed(extent, next, origin.to_array())
 }

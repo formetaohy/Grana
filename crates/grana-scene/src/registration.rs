@@ -95,6 +95,13 @@ impl Registration {
         }
         digest
     }
+
+    pub fn scaled(&self, factor: f32) -> Self {
+        Self::new(
+            self.reference,
+            self.warps.iter().map(|warp| warp.scaled(factor)).collect(),
+        )
+    }
 }
 
 fn mix(digest: u64, value: u64) -> u64 {

@@ -388,6 +388,19 @@ impl ObjectFrame {
         Self::Spots(Arc::new(set))
     }
 
+    pub fn scaled(&self, factor: f32) -> Result<Self, String> {
+        Ok(match self {
+            Self::Spots(set) => Self::Spots(Arc::new(set.scaled(factor))),
+            Self::Surfaces(set) => {
+                Self::Surfaces(set.scaled(factor).map_err(|error| error.to_string())?)
+            }
+            Self::Filaments(set) => {
+                Self::Filaments(set.scaled(factor).map_err(|error| error.to_string())?)
+            }
+            Self::Cells(set) => Self::Cells(set.scaled(factor).map_err(|error| error.to_string())?),
+        })
+    }
+
     pub fn ids(&self) -> &ObjectIds {
         match self {
             Self::Spots(set) => set.ids(),

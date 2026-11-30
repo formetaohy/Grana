@@ -461,9 +461,12 @@ pub fn apply(
                     continue;
                 };
                 match scene.recalibration_block(spacing) {
-                    Some(held) => {
+                    Some(block) => {
                         workspace.recalibration = Some(spacing);
-                        workspace.prompt = Some(Prompt::Recalibrate { held });
+                        workspace.prompt = Some(Prompt::Recalibrate {
+                            held: block.work().to_string(),
+                            uniform: block.uniform(),
+                        });
                     }
                     None => commands.push(Command::SetVoxelSize {
                         spacing,
@@ -480,6 +483,10 @@ pub fn apply(
                 workspace.prompt = None;
                 if let Some(spacing) = workspace.recalibration.take() {
                     match choice {
+                        PromptChoice::Convert => commands.push(Command::SetVoxelSize {
+                            spacing,
+                            retention: Retention::Scale,
+                        }),
                         PromptChoice::Discard => commands.push(Command::SetVoxelSize {
                             spacing,
                             retention: Retention::None,

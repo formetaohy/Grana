@@ -1100,6 +1100,7 @@ impl Session {
         let existing = scene.objects.iter().map(|set| set.id()).collect::<Vec<_>>();
         let reel = grana_volume::Reel::new(scene.frame_count(), scene.time());
         self.in_flight.retain(|request| reel.live(request.time));
+        self.prefetch.retain(|request| reel.live(request.time));
         self.failed.retain(|request, _| reel.live(request.time));
         self.realign();
         self.message = None;

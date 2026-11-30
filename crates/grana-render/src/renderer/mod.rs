@@ -845,6 +845,7 @@ impl Renderer {
         &mut self,
         device: &Device,
         pending: &HashSet<BrickRequest>,
+        held: &HashSet<BrickRequest>,
     ) -> Result<Option<Requests>, String> {
         if !self.demand.volume {
             return Ok(None);
@@ -862,6 +863,7 @@ impl Renderer {
             time,
             delivery,
             pending,
+            held,
         })
     }
 
@@ -950,7 +952,6 @@ impl Renderer {
             )
         });
         let unavailable = self.info.view.unavailable as u64;
-        let (prefetched, prefetch_hits) = self.residence.prefetch_counts();
         let (residency, atlas, records, surfaces) =
             self.resources
                 .as_ref()
@@ -975,8 +976,8 @@ impl Renderer {
             copies: self.transfer.copies,
             staged: self.transfer.staged,
             payload: self.transfer.payload,
-            prefetched,
-            prefetch_hits,
+            prefetched: 0,
+            prefetch_hits: 0,
             frames: self.frames,
             splats: self.splats.as_ref().map_or(0, SplatPasses::bytes),
             splat_instances: self.splats.as_ref().map_or(0, SplatPasses::instances),

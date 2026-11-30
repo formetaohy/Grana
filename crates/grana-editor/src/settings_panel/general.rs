@@ -2,7 +2,7 @@ use grana_ui::{BuildContext, Element, Icon, Length, Role};
 
 use super::row;
 use crate::message::Message;
-use crate::state::Workspace;
+use crate::state::{RenderStatistics, Workspace};
 
 pub(super) fn view<'a>(
     ctx: &mut BuildContext<'_, Message>,
@@ -67,6 +67,29 @@ pub(super) fn view<'a>(
     )
     .named("settings.timing");
 
+    let statistics = workspace.statistics;
+    let bricks = row::value(
+        ctx,
+        Icon::Layers,
+        grana_i18n::settings::bricks(language),
+        &brick_detail(statistics, language),
+    )
+    .named("settings.bricks");
+    let residency = row::value(
+        ctx,
+        Icon::Grid,
+        grana_i18n::settings::residency(language),
+        &residency_detail(statistics, language),
+    )
+    .named("settings.residency");
+    let prefetch = row::value(
+        ctx,
+        Icon::Record,
+        grana_i18n::settings::prefetch(language),
+        &prefetch_detail(statistics, language),
+    )
+    .named("settings.prefetch");
+
     let data = workspace.storage.data.as_deref();
     let data_row = row::action(
         ctx,
@@ -129,6 +152,11 @@ pub(super) fn view<'a>(
         ),
         row::section(
             ctx,
+            Some(grana_i18n::settings::renderer(language)),
+            vec![bricks, residency, prefetch],
+        ),
+        row::section(
+            ctx,
             Some(grana_i18n::settings::files(language)),
             vec![autosave, data_row, cache_row],
         ),
@@ -146,4 +174,43 @@ fn timing_detail(workspace: &Workspace, language: grana_i18n::Language) -> Strin
         .gpu
         .map_or_else(|| "—".to_string(), |gpu| format!("{:.1}", gpu.total));
     grana_i18n::settings::frame_total(language, &gpu, &format!("{:.1}", timing.cpu()))
+}
+
+fn brick_detail(statistics: Option<RenderStatistics>, language: grana_i18n::Language) -> String {
+    let Some(statistics) = statistics else {
+        return "—".to_string();
+    };
+    grana_i18n::settings::brick_line(
+        language,
+        statistics.uploads,
+        statistics.superseded,
+        statistics.discarded,
+    )
+}
+
+fn residency_detail(
+    statistics: Option<RenderStatistics>,
+    language: grana_i18n::Language,
+) -> String {
+    let Some(statistics) = statistics else {
+        return "—".to_string();
+    };
+    grana_i18n::settings::residency_line(
+        language,
+        &super::bytes(statistics.atlas),
+        statistics.records,
+        statistics.times,
+    )
+}
+
+fn prefetch_detail(statistics: Option<RenderStatistics>, language: grana_i18n::Language) -> String {
+    let Some(statistics) = statistics else {
+        return "—".to_string();
+    };
+    grana_i18n::settings::prefetch_line(
+        language,
+        statistics.prefetch_hits,
+        statistics.prefetched,
+        statistics.evictions,
+    )
 }

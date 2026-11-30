@@ -44,4 +44,12 @@ impl LocalizationAlignment {
     pub fn is_empty(&self) -> bool {
         self.drift.is_empty() && self.registration.is_empty()
     }
+
+    pub fn scaled(&self, factor: f32) -> Self {
+        Self::new(
+            self.channel,
+            self.drift.scaled(factor),
+            self.registration.scaled(factor),
+        )
+    }
 }

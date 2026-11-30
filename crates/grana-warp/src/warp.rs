@@ -127,6 +127,17 @@ impl Warp {
             Self::Field(grid) => mix(DIGEST_BASIS, grid.digest()),
         }
     }
+
+    pub fn scaled(&self, factor: f32) -> Self {
+        assert!(
+            factor.is_finite() && factor > 0.0,
+            "a warp scales by a positive ratio"
+        );
+        match self {
+            Self::Shift(offset) => Self::Shift(offset.map(|value| value * factor)),
+            Self::Field(grid) => Self::Field(Arc::new(grid.scaled(factor))),
+        }
+    }
 }
 
 impl PartialEq for Warp {

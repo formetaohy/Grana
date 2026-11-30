@@ -37,6 +37,16 @@ impl Frame {
         }
     }
 
+    pub fn scaled(&self, factor: f32) -> Result<Self, String> {
+        match self {
+            Self::Resident(frame) => Ok(Self::Resident(Arc::new(frame.scaled(factor)?))),
+            Self::Paged { page, .. } => {
+                let spots = self.load(page).spots().scaled(factor);
+                Ok(Self::paged(&page.store(), Arc::new(spots)))
+            }
+        }
+    }
+
     pub fn objects(&self) -> usize {
         match self {
             Self::Resident(frame) => frame.object_count(),

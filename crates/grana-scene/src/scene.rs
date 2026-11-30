@@ -34,7 +34,8 @@ use grana_object::{
 };
 use grana_optics::Psf;
 use grana_volume::{
-    CHANNEL_LIMIT, Calibration, ChannelInfo, ChannelSet, Clip, Intensity, Region, Space, Spacing,
+    CHANNEL_LIMIT, Calibration, CalibrationOrigin, ChannelInfo, ChannelSet, Clip, Intensity,
+    Region, Space, Spacing,
 };
 
 pub type MaskExtent = ([f32; 3], [f32; 3]);
@@ -43,7 +44,24 @@ pub type MaskExtent = ([f32; 3], [f32; 3]);
 pub enum Retention {
     #[default]
     Results,
+    Scale,
     None,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RetentionBlock {
+    work: String,
+    uniform: bool,
+}
+
+impl RetentionBlock {
+    pub fn work(&self) -> &str {
+        &self.work
+    }
+
+    pub fn uniform(&self) -> bool {
+        self.uniform
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -79,6 +97,7 @@ pub struct Scene {
     derived: Vec<Derived>,
     base_channels: usize,
     time: u32,
+    pub(crate) calibration_origin: CalibrationOrigin,
     pub(crate) selections: Vec<Selection>,
 }
 
@@ -113,6 +132,7 @@ impl Scene {
             derived: Vec::new(),
             base_channels: channel_count,
             time: 0,
+            calibration_origin: CalibrationOrigin::Metadata,
             selections: Vec::new(),
         };
         scene.ensure_traced_objects();
@@ -1217,6 +1237,18 @@ impl Scene {
         self.clip = clip;
     }
 
+    pub fn calibration_origin(&self) -> CalibrationOrigin {
+        self.calibration_origin
+    }
+
+    pub fn set_calibration_origin(&mut self, origin: CalibrationOrigin) -> bool {
+        if self.calibration_origin == origin {
+            return false;
+        }
+        self.calibration_origin = origin;
+        true
+    }
+
     pub fn recalibrate(&mut self, spacing: Spacing, retention: Retention) -> Result<bool, String> {
         let calibration = self.dataset.pyramid().calibration();
         let calibration = match calibration.measured() {
@@ -1228,9 +1260,9 @@ impl Scene {
             return Ok(false);
         }
         if retention == Retention::Results
-            && let Some(work) = self.recalibration_block(spacing)
+            && let Some(block) = self.recalibration_block(spacing)
         {
-            return Err(work);
+            return Err(block.work().to_string());
         }
         let previous = self.dataset.spacing();
         let factor = Vec3::new(
@@ -1238,6 +1270,13 @@ impl Scene {
             spacing.y() / previous.y(),
             spacing.z() / previous.z(),
         );
+        let uniform = factor.x == factor.y && factor.y == factor.z;
+        if retention == Retention::Scale && !uniform {
+            return Err(
+                "the scene holds results that cannot follow a voxel size that differs per axis; change the axes together or discard the results"
+                    .to_string(),
+            );
+        }
         let Some(region) = self.region.scaled(factor) else {
             return Err(
                 "the region is rotated away from the voxel axes and the new voxel size cannot re-express it; align the region to the axes first"
@@ -1251,10 +1290,30 @@ impl Scene {
         self.dataset = self.dataset.with_calibration(spacing, calibration);
         self.region = region;
         self.clip = clip;
-        self.derive_objects();
+        match retention {
+            Retention::Scale if factor.x != 1.0 => self.scale_results(factor.x),
+            Retention::Scale => {}
+            Retention::Results | Retention::None => self.derive_objects(),
+        }
+        self.calibration_origin = CalibrationOrigin::User;
         self.coloc = Coloc::new(self.channels.len());
         self.sync_coloc_mask();
         Ok(true)
+    }
+
+    fn scale_results(&mut self, factor: f32) {
+        self.mask_radius *= factor;
+        self.annotations = self.annotations.scaled(factor);
+        self.drifts = self.drifts.scaled(factor);
+        self.registration = self.registration.scaled(factor);
+        self.overlays = self.overlays.scaled(factor);
+        self.derived = self
+            .derived
+            .iter()
+            .map(|entry| entry.scaled(factor))
+            .collect();
+        self.objects.scaled(factor, &self.dataset);
+        self.sync_masks();
     }
 
     fn discard_results(&mut self) {
@@ -1265,11 +1324,14 @@ impl Scene {
         self.derived.clear();
     }
 
-    pub fn recalibration_block(&self, spacing: Spacing) -> Option<String> {
+    pub fn recalibration_block(&self, spacing: Spacing) -> Option<RetentionBlock> {
         let previous = self.dataset.spacing();
-        let uniform = spacing.x() == previous.x()
-            && spacing.y() == previous.y()
-            && spacing.z() == previous.z();
+        let factor = [
+            spacing.x() / previous.x(),
+            spacing.y() / previous.y(),
+            spacing.z() / previous.z(),
+        ];
+        let uniform = factor[0] == factor[1] && factor[1] == factor[2];
         let mut work = Vec::new();
         let analysed = self
             .objects
@@ -1301,14 +1363,15 @@ impl Scene {
             return None;
         }
         let held = work.join(", ");
-        Some(match uniform {
+        let work = match uniform {
             true => format!(
                 "the voxel size cannot change while the scene holds {held}; delete it first"
             ),
             false => format!(
                 "the voxel size cannot change while the scene holds {held}, and results cannot follow a voxel size that differs per axis; delete it first"
             ),
-        })
+        };
+        Some(RetentionBlock { work, uniform })
     }
 
     pub fn drifts(&self) -> &Drifts {

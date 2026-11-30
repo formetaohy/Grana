@@ -13,6 +13,10 @@ labels! {
     data => "Data folder" / "数据目录";
     clearing => "Clearing" / "正在清除";
     graphics => "Graphics" / "图形";
+    renderer => "Renderer" / "渲染器";
+    bricks => "Bricks" / "砖";
+    residency => "Residency" / "驻留";
+    prefetch => "Prefetch" / "预取";
     frame_time => "Frame time" / "帧耗时";
     profiling => "Frame profiling" / "帧性能采集";
     no_frame => "Waiting for a frame" / "等待绘制";
@@ -43,6 +47,9 @@ use crate::messages;
 messages! {
     freed(bytes: &str) => "Freed {bytes}" / "已释放 {bytes}";
     frame_total(gpu: &str, cpu: &str) => "GPU {gpu} ms · CPU {cpu} ms" / "GPU {gpu} ms · CPU {cpu} ms";
+    brick_line(uploads: u64, superseded: u64, discarded: u64) => "{uploads} uploaded · {superseded} superseded · {discarded} discarded" / "上传 {uploads} · 过时 {superseded} · 丢弃 {discarded}";
+    residency_line(atlas: &str, records: u64, times: usize) => "{atlas} atlas · {records} records · {times} times" / "图集 {atlas} · 记录 {records} · {times} 个时刻";
+    prefetch_line(hits: u64, total: u64, evictions: u64) => "{hits} of {total} prefetches hit · {evictions} evicted" / "预取命中 {hits}/{total} · 驱逐 {evictions}";
     frame_detail(
         prepare: &str,
         render: &str,

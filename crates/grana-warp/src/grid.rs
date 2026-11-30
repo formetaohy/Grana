@@ -156,6 +156,22 @@ impl Grid {
         Self::new(self.dims, self.origin, self.step, values)
     }
 
+    pub fn scaled(&self, factor: f32) -> Self {
+        assert!(
+            factor.is_finite() && factor > 0.0,
+            "a displacement grid scales by a positive ratio"
+        );
+        Self::new(
+            self.dims,
+            self.origin.map(|value| value * factor),
+            self.step.map(|value| value * factor),
+            self.values
+                .iter()
+                .map(|value| value.map(|component| component * factor))
+                .collect(),
+        )
+    }
+
     pub fn combine(&self, other: &Self, blend: impl Fn([f32; 3], [f32; 3]) -> [f32; 3]) -> Self {
         assert!(
             self.same_lattice(other),
