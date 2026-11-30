@@ -2,7 +2,7 @@ use grana_ui::{BuildContext, Element, Icon, Length, Role};
 
 use super::row;
 use crate::message::Message;
-use crate::state::{RenderStatistics, Workspace};
+use crate::state::Workspace;
 
 pub(super) fn view<'a>(
     ctx: &mut BuildContext<'_, Message>,
@@ -59,7 +59,7 @@ pub(super) fn view<'a>(
     )
     .named("settings.profiling");
 
-    let timing = row::value(
+    let timing = row::value_lines(
         ctx,
         Icon::Clock,
         grana_i18n::settings::frame_time(language),
@@ -67,28 +67,34 @@ pub(super) fn view<'a>(
     )
     .named("settings.timing");
 
-    let statistics = workspace.statistics;
-    let bricks = row::value(
+    let bricks = row::value_lines(
         ctx,
         Icon::Layers,
         grana_i18n::settings::bricks(language),
-        &brick_detail(statistics, language),
+        &brick_detail(workspace, language),
     )
     .named("settings.bricks");
-    let residency = row::value(
+    let residency = row::value_lines(
         ctx,
         Icon::Grid,
         grana_i18n::settings::residency(language),
-        &residency_detail(statistics, language),
+        &residency_detail(workspace, language),
     )
     .named("settings.residency");
-    let prefetch = row::value(
+    let prefetch = row::value_lines(
         ctx,
         Icon::Record,
         grana_i18n::settings::prefetch(language),
-        &prefetch_detail(statistics, language),
+        &prefetch_detail(workspace, language),
     )
     .named("settings.prefetch");
+    let shelf = row::value_lines(
+        ctx,
+        Icon::Cube,
+        grana_i18n::settings::shelf(language),
+        &shelf_detail(workspace, language),
+    )
+    .named("settings.shelf");
 
     let data = workspace.storage.data.as_deref();
     let data_row = row::action(
@@ -153,7 +159,7 @@ pub(super) fn view<'a>(
         row::section(
             ctx,
             Some(grana_i18n::settings::renderer(language)),
-            vec![bricks, residency, prefetch],
+            vec![bricks, residency, prefetch, shelf],
         ),
         row::section(
             ctx,
@@ -163,54 +169,132 @@ pub(super) fn view<'a>(
     ]
 }
 
-fn timing_detail(workspace: &Workspace, language: grana_i18n::Language) -> String {
+fn timing_detail(workspace: &Workspace, language: grana_i18n::Language) -> Vec<String> {
     if !workspace.settings.profiling {
-        return "—".to_string();
+        return vec!["—".to_string()];
     }
     let Some(timing) = workspace.timing.as_ref() else {
-        return grana_i18n::settings::no_frame(language).to_string();
+        return vec![grana_i18n::settings::no_frame(language).to_string()];
     };
     let gpu = timing
         .gpu
         .map_or_else(|| "—".to_string(), |gpu| format!("{:.1}", gpu.total));
-    grana_i18n::settings::frame_total(language, &gpu, &format!("{:.1}", timing.cpu()))
+    let mut total =
+        grana_i18n::settings::frame_total(language, &gpu, &format!("{:.1}", timing.cpu()));
+    if let Some(trend) = workspace.profiling.gpu() {
+        total.push_str(" · ");
+        total.push_str(&grana_i18n::settings::frame_window(
+            language,
+            &format!("{:.1}", trend.peak),
+            &format!("{:.1}", trend.mean),
+            trend.window,
+        ));
+    }
+    let mut lines = vec![total];
+    if let Some(gpu) = timing.gpu {
+        lines.push(grana_i18n::settings::frame_detail(
+            language,
+            &format!("{:.1}", gpu.prepare),
+            &format!("{:.1}", gpu.render),
+            gpu.samples,
+            &format!("{:.1}", gpu.converge),
+            &format!("{:.1}", gpu.present),
+        ));
+    }
+    lines.push(grana_i18n::settings::frame_cpu(
+        language,
+        &format!("{:.1}", timing.pump),
+        &format!("{:.1}", timing.ui),
+        &format!("{:.1}", timing.draw),
+    ));
+    lines
 }
 
-fn brick_detail(statistics: Option<RenderStatistics>, language: grana_i18n::Language) -> String {
-    let Some(statistics) = statistics else {
-        return "—".to_string();
+fn brick_detail(workspace: &Workspace, language: grana_i18n::Language) -> Vec<String> {
+    let Some(statistics) = workspace.statistics else {
+        return vec!["—".to_string()];
     };
-    grana_i18n::settings::brick_line(
-        language,
-        statistics.uploads,
-        statistics.superseded,
-        statistics.discarded,
-    )
+    vec![
+        grana_i18n::settings::brick_line(
+            language,
+            statistics.uploads,
+            statistics.superseded,
+            statistics.waits,
+        ),
+        grana_i18n::settings::brick_bytes(
+            language,
+            &super::bytes(statistics.payload),
+            &super::bytes(statistics.discarded),
+        ),
+    ]
 }
 
-fn residency_detail(
-    statistics: Option<RenderStatistics>,
-    language: grana_i18n::Language,
-) -> String {
-    let Some(statistics) = statistics else {
-        return "—".to_string();
+fn residency_detail(workspace: &Workspace, language: grana_i18n::Language) -> Vec<String> {
+    let Some(statistics) = workspace.statistics else {
+        return vec!["—".to_string()];
     };
-    grana_i18n::settings::residency_line(
+    let atlas = workspace
+        .profiling
+        .latest()
+        .map_or(statistics.atlas, |sample| sample.atlas);
+    let mut lines = vec![grana_i18n::settings::residency_line(
         language,
-        &super::bytes(statistics.atlas),
-        statistics.records,
+        &super::bytes(atlas),
+        &super::bytes(statistics.records),
         statistics.times,
-    )
+    )];
+    if let Some(trend) = workspace.profiling.residency() {
+        lines.push(grana_i18n::settings::residency_window(
+            language,
+            trend.last as u64,
+            trend.peak as u64,
+            trend.mean.round() as u64,
+            workspace.profiling.blocked(),
+            trend.window,
+        ));
+    }
+    lines
 }
 
-fn prefetch_detail(statistics: Option<RenderStatistics>, language: grana_i18n::Language) -> String {
-    let Some(statistics) = statistics else {
-        return "—".to_string();
+fn prefetch_detail(workspace: &Workspace, language: grana_i18n::Language) -> Vec<String> {
+    let Some(statistics) = workspace.statistics else {
+        return vec!["—".to_string()];
     };
-    grana_i18n::settings::prefetch_line(
+    let mut lines = vec![grana_i18n::settings::prefetch_line(
         language,
         statistics.prefetch_hits,
         statistics.prefetched,
         statistics.evictions,
-    )
+    )];
+    if let Some(trend) = workspace.profiling.prefetch() {
+        lines.push(grana_i18n::settings::prefetch_window(
+            language,
+            trend.last as u64,
+            trend.peak as u64,
+            &format!("{:.1}", trend.mean),
+            trend.window,
+        ));
+    }
+    lines
+}
+
+fn shelf_detail(workspace: &Workspace, language: grana_i18n::Language) -> Vec<String> {
+    let Some(statistics) = workspace.statistics else {
+        return vec!["—".to_string()];
+    };
+    vec![
+        grana_i18n::settings::shelf_line(
+            language,
+            &super::bytes(statistics.shelf_bytes),
+            &super::bytes(statistics.shelf_spilled),
+            statistics.shelf_times,
+        ),
+        grana_i18n::settings::shelf_window(
+            language,
+            statistics.shelf_hits,
+            statistics.shelf_supplied,
+            &super::bytes(statistics.shelf_demand),
+            &super::bytes(statistics.shelf_share),
+        ),
+    ]
 }

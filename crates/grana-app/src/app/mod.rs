@@ -307,9 +307,9 @@ impl App {
             engine.set_profiling(profiling);
         }
         let gpu = self.engine.as_ref().and_then(grana_engine::Engine::profile);
+        let reads = self.session.reads();
         let mut statistics = self.engine.as_ref().map(grana_engine::Engine::statistics);
         if let Some(statistics) = statistics.as_mut() {
-            let reads = self.session.reads();
             statistics.prefetched = reads.prefetched;
             statistics.prefetch_hits = reads.prefetch_hits;
         }
@@ -326,6 +326,14 @@ impl App {
             records: statistics.records,
             resident: statistics.resident,
             times: statistics.times,
+            payload: statistics.payload,
+            shelf_bytes: reads.shelf.bytes,
+            shelf_spilled: reads.shelf.spilled,
+            shelf_times: reads.shelf.times,
+            shelf_hits: reads.shelf.hits,
+            shelf_supplied: reads.shelf.supplied,
+            shelf_demand: reads.shelf.demand,
+            shelf_share: reads.shelf.share,
         });
         self.profiling.publish(&mut self.workspace, gpu);
     }

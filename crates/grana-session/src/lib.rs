@@ -39,6 +39,7 @@ pub use loader::Loader;
 pub use reads::Reads;
 pub use recent::{Entry as RecentEntry, Kind as RecentKind, Recent};
 pub use session::{Effects, Localizations, Session};
+pub use shelf::ShelfReads;
 pub use stream::Stream;
 pub use task::Poll;
 pub use view::{

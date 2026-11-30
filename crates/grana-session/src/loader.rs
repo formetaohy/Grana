@@ -64,6 +64,7 @@ struct Shared {
     channels: RwLock<Option<Arc<Channels>>>,
     generation: AtomicU64,
     wanted: RwLock<HashSet<BrickRequest>>,
+    planned: Mutex<Vec<BrickRequest>>,
     shed: Mutex<Vec<BrickRequest>>,
     closed: AtomicBool,
 }
@@ -79,12 +80,23 @@ impl Shared {
     }
 
     fn set_plan(&self, wanted: &[BrickRequest]) {
-        let mut held = self
-            .wanted
-            .write()
+        let mut planned = self
+            .planned
+            .lock()
             .unwrap_or_else(|error| error.into_inner());
-        held.clear();
-        held.extend(wanted.iter().copied());
+        if planned.as_slice() == wanted {
+            return;
+        }
+        {
+            let mut held = self
+                .wanted
+                .write()
+                .unwrap_or_else(|error| error.into_inner());
+            held.clear();
+            held.extend(wanted.iter().copied());
+        }
+        planned.clear();
+        planned.extend_from_slice(wanted);
     }
 
     fn wants(&self, request: &BrickRequest) -> bool {
@@ -146,6 +158,7 @@ impl Loader {
                     channels: RwLock::new(Some(channels)),
                     generation: AtomicU64::new(0),
                     wanted: RwLock::new(HashSet::new()),
+                    planned: Mutex::new(Vec::new()),
                     shed: Mutex::new(Vec::new()),
                     closed: AtomicBool::new(false),
                 }),
@@ -181,6 +194,7 @@ impl Loader {
             channels: RwLock::new(None),
             generation: AtomicU64::new(0),
             wanted: RwLock::new(HashSet::new()),
+            planned: Mutex::new(Vec::new()),
             shed: Mutex::new(Vec::new()),
             closed: AtomicBool::new(false),
         });

@@ -6,6 +6,7 @@ use grana_ui::{
 use crate::message::Message;
 
 const ROW_HEIGHT: f32 = 56.0;
+const LINES_GAP: f32 = 1.0;
 const ROW_INSET: f32 = 14.0;
 const ROW_GAP: f32 = 12.0;
 const ROW_ICON: f32 = 20.0;
@@ -70,7 +71,7 @@ pub(super) fn action<'a>(
         ctx,
         icon,
         title,
-        detail,
+        detail.as_slice(),
         enabled,
         vec![ctx.icon(trailing, 18.0, color, IconStyle::REGULAR)],
     );
@@ -99,7 +100,7 @@ pub(super) fn switch<'a>(
         ctx,
         icon,
         title,
-        None,
+        &[],
         enabled,
         vec![ctx.toggle(value).enabled(enabled).on_toggle(on_toggle)],
     );
@@ -122,7 +123,7 @@ pub(super) fn button<'a>(
     control: Element<'a, Message>,
     enabled: bool,
 ) -> Element<'a, Message> {
-    frame(ctx, icon, title, detail, enabled, vec![control])
+    frame(ctx, icon, title, detail.as_slice(), enabled, vec![control])
 }
 
 pub(super) fn value<'a>(
@@ -131,7 +132,17 @@ pub(super) fn value<'a>(
     title: &str,
     detail: &str,
 ) -> Element<'a, Message> {
-    frame(ctx, icon, title, Some(detail), true, Vec::new())
+    frame(ctx, icon, title, &[detail], true, Vec::new())
+}
+
+pub(super) fn value_lines<'a>(
+    ctx: &BuildContext<'_, Message>,
+    icon: Icon,
+    title: &str,
+    details: &[String],
+) -> Element<'a, Message> {
+    let details = details.iter().map(String::as_str).collect::<Vec<_>>();
+    frame(ctx, icon, title, &details, true, Vec::new())
 }
 
 pub(super) fn control<'a>(
@@ -141,14 +152,14 @@ pub(super) fn control<'a>(
     control: Element<'a, Message>,
     enabled: bool,
 ) -> Element<'a, Message> {
-    frame(ctx, icon, title, None, enabled, vec![control])
+    frame(ctx, icon, title, &[], enabled, vec![control])
 }
 
 fn frame<'a>(
     ctx: &BuildContext<'_, Message>,
     icon: Icon,
     title: &str,
-    detail: Option<&str>,
+    details: &[&str],
     enabled: bool,
     trailing: Vec<Element<'a, Message>>,
 ) -> Element<'a, Message> {
@@ -173,26 +184,28 @@ fn frame<'a>(
         ctx.text(title, TextStyle::new(theme.font(Level::Body), title_color))
             .width(Length::Fill),
     ];
-    if let Some(detail) = detail {
+    for detail in details {
         lines.push(
             ctx.text(
-                detail,
+                *detail,
                 TextStyle::new(theme.font(Level::Monospace), detail_color).truncating(),
             )
             .width(Length::Fill),
         );
     }
+    let extra = details.len().saturating_sub(1) as f32
+        * (theme.typography.style(Level::Monospace).leading + LINES_GAP);
     let mut children = vec![
         ctx.icon(icon, ROW_ICON, icon_color, IconStyle::REGULAR),
         grana_ui::column()
             .width(Length::Fill)
-            .gap(1.0)
+            .gap(LINES_GAP)
             .children(lines),
     ];
     children.extend(trailing);
     grana_ui::row()
         .width(Length::Fill)
-        .height(Length::Fixed(ROW_HEIGHT))
+        .height(Length::Fixed(ROW_HEIGHT + extra))
         .padding(Edges::symmetric(ROW_INSET, 0.0))
         .gap(ROW_GAP)
         .align(Align::Center)

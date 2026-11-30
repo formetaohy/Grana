@@ -237,35 +237,81 @@ fn pad<T: Copy>(
         "the source voxels must match the source extent"
     );
     let side = PADDED_SIDE as usize;
-    let mut padded = Vec::with_capacity(side * side * side);
+    let row = side * side;
+    let limits = [volume_extent.x(), volume_extent.y(), volume_extent.z()];
+    let inside = [0, 1, 2].map(|axis| {
+        brick_origin[axis] >= BRICK_APRON && brick_origin[axis] + BRICK_SIDE < limits[axis]
+    });
+    let stride_x = source_extent.x() as usize;
+    let stride_y = stride_x * source_extent.y() as usize;
+    if inside.iter().all(|axis| *axis)
+        && stride_x == side
+        && stride_y == row
+        && source_origin
+            == [
+                brick_origin[0] - BRICK_APRON,
+                brick_origin[1] - BRICK_APRON,
+                brick_origin[2] - BRICK_APRON,
+            ]
+    {
+        return source[..row * side].to_vec();
+    }
+    let line = Line::of(brick_origin[0], limits[0], source_origin[0], side);
+    let mut padded = Vec::with_capacity(row * side);
     for z in 0..PADDED_SIDE {
-        let vz = clamp(volume_extent.z(), brick_origin[2], z);
+        let vz = clamp(limits[2], brick_origin[2], z);
         let lz = (vz - source_origin[2]) as usize;
         assert!(
             lz < source_extent.z() as usize,
             "the source covers the brick"
         );
         for y in 0..PADDED_SIDE {
-            let vy = clamp(volume_extent.y(), brick_origin[1], y);
+            let vy = clamp(limits[1], brick_origin[1], y);
             let ly = (vy - source_origin[1]) as usize;
             assert!(
                 ly < source_extent.y() as usize,
                 "the source covers the brick"
             );
-            for x in 0..PADDED_SIDE {
-                let vx = clamp(volume_extent.x(), brick_origin[0], x);
-                let lx = (vx - source_origin[0]) as usize;
-                assert!(
-                    lx < source_extent.x() as usize,
-                    "the source covers the brick"
-                );
-                let index =
-                    lx + source_extent.x() as usize * (ly + source_extent.y() as usize * lz);
-                padded.push(source[index]);
+            let start = ly * stride_x + lz * stride_y + line.start;
+            if line.lead > 0 {
+                padded.extend(std::iter::repeat_n(source[start], line.lead));
+            }
+            let body = source
+                .get(start..start + line.width)
+                .expect("the source covers the brick");
+            padded.extend_from_slice(body);
+            if line.tail > 0 {
+                padded.extend(std::iter::repeat_n(
+                    source[start + line.width - 1],
+                    line.tail,
+                ));
             }
         }
     }
     padded
+}
+
+struct Line {
+    lead: usize,
+    start: usize,
+    width: usize,
+    tail: usize,
+}
+
+impl Line {
+    fn of(brick_origin: u32, limit: u32, source_origin: u32, side: usize) -> Self {
+        let lead = usize::from(brick_origin < BRICK_APRON);
+        let width = ((limit - brick_origin) as usize).min(side - 1) - lead + 1;
+        let tail = side - lead - width;
+        let start = usize::try_from(brick_origin as i64 + lead as i64 - 1 - source_origin as i64)
+            .expect("the source covers the brick");
+        Self {
+            lead,
+            start,
+            width,
+            tail,
+        }
+    }
 }
 
 fn clamp(limit: u32, origin: u32, offset: u32) -> u32 {

@@ -26,6 +26,7 @@ impl Profiling {
     ) {
         if !workspace.settings.profiling {
             workspace.timing = None;
+            workspace.clear_profiling();
             return;
         }
         let timing = FrameTiming {
@@ -62,22 +63,24 @@ impl Profiling {
                 grana_log::info!(
                     target: "grana::stream",
                     plans = statistics.plans,
-                    waits = statistics.waits,
+                    blocked_frames = statistics.waits,
                     uploads = statistics.uploads,
                     superseded = statistics.superseded,
-                    discarded = statistics.discarded,
+                    discarded_bytes = statistics.discarded,
+                    payload_bytes = statistics.payload,
                     evictions = statistics.evictions,
                     prefetched = statistics.prefetched,
                     prefetch_hits = statistics.prefetch_hits,
-                    atlas = statistics.atlas,
-                    records = statistics.records,
-                    resident = statistics.resident,
+                    atlas_bytes = statistics.atlas,
+                    records_bytes = statistics.records,
+                    resident_bricks = statistics.resident,
                     times = statistics.times,
                     "the renderer reports the bricks it holds"
                 );
             }
         }
         workspace.timing = Some(timing);
+        workspace.record_profiling();
     }
 }
 

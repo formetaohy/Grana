@@ -21,6 +21,11 @@ const CELL: usize = CELL_SIDE as usize;
 
 const INNER: Range<usize> = APRON..APRON + BRICK_SIDE as usize;
 
+const _: () = assert!(
+    cfg!(target_endian = "little"),
+    "a packed brick stores its words little endian"
+);
+
 pub fn pack_count(channels: usize) -> usize {
     channels.div_ceil(PACK)
 }
@@ -301,9 +306,7 @@ impl PackedBrick {
             for cell in &pack.cells {
                 bytes.extend_from_slice(&cell.to_le_bytes());
             }
-            for row in pack.rows.as_slice() {
-                bytes.extend_from_slice(&row.to_le_bytes());
-            }
+            bytes.extend_from_slice(bytemuck::cast_slice(pack.rows.as_slice()));
         }
         assert_eq!(
             bytes.len() as u64,

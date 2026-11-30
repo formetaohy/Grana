@@ -1,4 +1,5 @@
-use std::collections::HashMap;
+use std::cmp::Reverse;
+use std::collections::{BinaryHeap, HashMap};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard};
 
@@ -9,6 +10,8 @@ use crate::scratch::Scratch;
 pub const SPILL_BUDGET: u64 = 768 << 20;
 
 const RECLAIM_FACTOR: u64 = 4;
+
+const LRU_SLACK: usize = 1024;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct StoreStats {
@@ -45,6 +48,7 @@ struct Inner {
     stamp: u64,
     next: u32,
     entries: HashMap<u32, Slot>,
+    lru: BinaryHeap<Reverse<(u64, u32)>>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -126,7 +130,36 @@ impl Inner {
             stamp: 0,
             next: 0,
             entries: HashMap::new(),
+            lru: BinaryHeap::new(),
         }
+    }
+
+    fn record(&mut self, id: u32) {
+        let slot = self.entries.get(&id).expect("a recorded slot stays held");
+        self.lru.push(Reverse((slot.stamp(), id)));
+    }
+
+    fn victim(&mut self) -> Option<u32> {
+        while let Some(Reverse((stamp, id))) = self.lru.pop() {
+            if let Some(Slot::Resident { stamp: held, .. }) = self.entries.get(&id)
+                && *held == stamp
+            {
+                return Some(id);
+            }
+        }
+        None
+    }
+
+    fn compact(&mut self) {
+        if self.lru.len() <= 8 * self.entries.len() + LRU_SLACK {
+            return;
+        }
+        self.lru = self
+            .entries
+            .iter()
+            .filter(|(_, slot)| matches!(slot, Slot::Resident { .. }))
+            .map(|(id, slot)| Reverse((slot.stamp(), *id)))
+            .collect();
     }
 
     fn format(&self) -> Error {
@@ -213,6 +246,8 @@ impl SpillStore {
                 stamp,
             },
         );
+        inner.record(id);
+        inner.compact();
         drop(inner);
         self.settle()?;
         Ok(StoreId::new(id))
@@ -222,30 +257,29 @@ impl SpillStore {
         let mut inner = self.inner();
         inner.stamp += 1;
         let stamp = inner.stamp;
-        let encoded = match inner.entries.get_mut(&id.raw()) {
+        let raw = id.raw();
+        let resident = match inner.entries.get_mut(&raw) {
             None => return Err(Error::Unknown),
-            Some(Slot::Resident {
-                payload,
-                stamp: used,
-                ..
-            }) => {
-                *used = stamp;
-                let payload = Arc::clone(payload);
-                return payload
-                    .into_any()
-                    .downcast::<T>()
-                    .map_err(|_| inner.format());
-            }
-            Some(Slot::Spilled {
-                encoded,
-                stamp: used,
-            }) => {
-                *used = stamp;
-                *encoded
+            Some(slot) => {
+                slot.touch(stamp);
+                match slot {
+                    Slot::Resident { payload, .. } => Some(Arc::clone(payload)),
+                    Slot::Spilled { .. } => None,
+                }
             }
         };
+        if let Some(payload) = resident {
+            inner.lru.push(Reverse((stamp, raw)));
+            inner.compact();
+            let outcome = payload.into_any().downcast::<T>();
+            return outcome.map_err(|_| inner.format());
+        }
+        let Some(Slot::Spilled { encoded, .. }) = inner.entries.get(&raw) else {
+            return Err(Error::Unknown);
+        };
+        let encoded = *encoded;
         let payload = Arc::new(T::decode(inner.bytes(encoded)?).ok_or_else(|| inner.format())?);
-        if let Some(slot) = inner.entries.get_mut(&id.raw())
+        if let Some(slot) = inner.entries.get_mut(&raw)
             && matches!(slot, Slot::Spilled { .. })
         {
             *slot = Slot::Resident {
@@ -256,6 +290,8 @@ impl SpillStore {
             };
             inner.resident += encoded.length;
             inner.spilled = inner.spilled.saturating_sub(encoded.length);
+            inner.lru.push(Reverse((stamp, raw)));
+            inner.compact();
         }
         drop(inner);
         self.settle()?;
@@ -268,7 +304,11 @@ impl SpillStore {
         let stamp = inner.stamp;
         let slot = inner.entries.get_mut(&id)?;
         slot.touch(stamp);
-        Some(slot.bytes())
+        let bytes = slot.bytes();
+        if matches!(slot, Slot::Resident { .. }) {
+            inner.lru.push(Reverse((stamp, id)));
+        }
+        Some(bytes)
     }
 
     pub fn release(&self, id: u32) {
@@ -310,14 +350,8 @@ impl SpillStore {
         let mut inner = self.inner();
         self.reclaim(&mut inner)?;
         while inner.resident > self.budget {
-            let victim = inner
-                .entries
-                .iter()
-                .filter(|(_, slot)| matches!(slot, Slot::Resident { .. }))
-                .min_by_key(|(_, slot)| slot.stamp())
-                .map(|(id, _)| *id);
-            let Some(id) = victim else {
-                return Ok(());
+            let Some(id) = inner.victim() else {
+                break;
             };
             let (payload, bytes, held) = match inner.entries.get(&id) {
                 Some(Slot::Resident {
@@ -348,6 +382,7 @@ impl SpillStore {
                 inner.copies += encoded.length;
             }
         }
+        inner.compact();
         Ok(())
     }
 

@@ -808,15 +808,22 @@ impl Session {
                 "the decode path reports the bytes it read"
             );
         }
+        let shelf = self
+            .shelf
+            .summary(self.scene.as_ref().map(grana_scene::Scene::time));
         grana_log::info!(
             target: "grana::stream",
             started = self.reads_started,
             delivered = self.reads_delivered,
             dropped = self.reads_dropped,
             held = self.shelf.hits(),
-            shelf = self.shelf.bytes(),
-            shelf_resident = self.shelf.resident(),
-            shelf_spilled = self.shelf.spilled(),
+            supplied = shelf.supplied,
+            shelf = shelf.bytes,
+            shelf_demand = shelf.demand,
+            shelf_share = shelf.share,
+            shelf_times = shelf.times,
+            shelf_resident = shelf.resident,
+            shelf_spilled = shelf.spilled,
             store_resident = self.store.stats().resident(),
             store_spilled = self.store.stats().spilled(),
             "the stream reports the bricks it read and the bricks it kept"
@@ -860,6 +867,9 @@ impl Session {
             held: self.shelf.hits(),
             prefetched: self.shelf.prefetched(),
             prefetch_hits: self.shelf.prefetch_hits(),
+            shelf: self
+                .shelf
+                .summary(self.scene.as_ref().map(grana_scene::Scene::time)),
         }
     }
     pub fn take_damage(&mut self) -> Vec<Damage> {
@@ -1029,6 +1039,14 @@ impl Session {
         };
         loader.plan(stream.wanted);
         let bytes = |request: &BrickRequest| packed_bytes(count, request.channels);
+        if !stream.volume.is_empty() {
+            let needed = stream
+                .volume
+                .iter()
+                .map(&bytes)
+                .fold(0u64, u64::saturating_add);
+            shelf.demand(time, needed);
+        }
         let mut demand = Account::of(
             in_flight.iter().filter(|request| request.time == time),
             bytes,

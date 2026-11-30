@@ -4218,6 +4218,7 @@ dependencies = [
 name = "grana-volume"
 version = "0.2.3"
 dependencies = [
+ "bytemuck",
  "glam",
  "rayon",
 ]
