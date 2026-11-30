@@ -88,8 +88,53 @@ impl Skeleton {
         self.edges.is_empty()
     }
 
-    pub fn measures(&self, stretch: Stretch) -> (f64, f64) {
+    pub fn scaled(&self, stretch: Stretch) -> Self {
         let determinant = f64::from(stretch.volume());
+        let mut spread = vec![[0.0f64; 2]; self.nodes.len()];
+        for edge in &self.edges {
+            let first = self.nodes[edge[0] as usize];
+            let second = self.nodes[edge[1] as usize];
+            let delta = [
+                second[0] - first[0],
+                second[1] - first[1],
+                second[2] - first[2],
+            ];
+            let reach = f64::from(Vec3::from(delta).length());
+            if !(reach.is_finite() && reach > 0.0) {
+                continue;
+            }
+            let factor = transverse(stretch, delta, reach);
+            for node in edge {
+                let held = &mut spread[*node as usize];
+                held[0] += reach * factor;
+                held[1] += reach;
+            }
+        }
+        let nodes = self
+            .nodes
+            .iter()
+            .zip(&spread)
+            .map(|(node, spread)| {
+                let position = stretch.dot([node[0], node[1], node[2]]);
+                let factor = match spread[1] > 0.0 {
+                    true => spread[0] / spread[1],
+                    false => determinant.cbrt(),
+                };
+                [
+                    position[0],
+                    position[1],
+                    position[2],
+                    (f64::from(node[3]) * factor) as f32,
+                ]
+            })
+            .collect();
+        Self {
+            nodes,
+            edges: self.edges.clone(),
+        }
+    }
+
+    pub fn measures(&self) -> SkeletonMeasures {
         let mut length = 0.0f64;
         let mut weighted = 0.0f64;
         for edge in &self.edges {
@@ -104,31 +149,42 @@ impl Skeleton {
             if !(reach.is_finite() && reach > 0.0) {
                 continue;
             }
-            let measured = f64::from(
-                stretch
-                    .dot(delta.to_array())
-                    .iter()
-                    .map(|value| value * value)
-                    .sum::<f32>()
-                    .sqrt(),
-            );
-            if !(measured.is_finite() && measured > 0.0) {
-                continue;
-            }
-            let across = (0..3)
-                .map(|axis| {
-                    let value = f64::from(delta[axis]) / f64::from(stretch.along(axis));
-                    value * value
-                })
-                .sum::<f64>()
-                .sqrt()
-                / f64::from(reach);
             let radius = f64::from(0.5 * (first[3] + second[3]));
-            let equivalent = radius * (determinant * across).sqrt();
-            length += measured;
-            weighted += measured * 2.0 * equivalent;
+            length += f64::from(reach);
+            weighted += f64::from(reach) * 2.0 * radius;
         }
-        (length, weighted / length)
+        SkeletonMeasures {
+            length,
+            diameter: weighted / length,
+        }
+    }
+}
+
+fn transverse(stretch: Stretch, delta: [f32; 3], reach: f64) -> f64 {
+    let across = (0..3)
+        .map(|axis| {
+            let value = f64::from(delta[axis]) / f64::from(stretch.along(axis));
+            value * value
+        })
+        .sum::<f64>()
+        .sqrt()
+        / reach;
+    (f64::from(stretch.volume()) * across).sqrt()
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct SkeletonMeasures {
+    length: f64,
+    diameter: f64,
+}
+
+impl SkeletonMeasures {
+    pub fn length(self) -> f64 {
+        self.length
+    }
+
+    pub fn diameter(self) -> f64 {
+        self.diameter
     }
 }
 
@@ -234,11 +290,10 @@ impl FilamentStatistics {
         )
     }
 
-    pub fn remeasured(self, stretch: Stretch, skeleton: &Skeleton) -> Self {
-        let (length, diameter) = skeleton.measures(stretch);
+    pub fn remeasured(self, stretch: Stretch, measures: SkeletonMeasures) -> Self {
         Self::new(
-            length,
-            diameter,
+            measures.length(),
+            measures.diameter(),
             self.volume * f64::from(stretch.volume()),
             self.topology,
             stretch.dot(self.centroid),
@@ -370,9 +425,14 @@ impl FilamentSet {
             )
             .map_err(|error| error.to_string())?;
         let mut objects = Vec::with_capacity(self.objects.len());
-        for (object, skeleton) in self.objects.iter().zip(&self.skeletons) {
+        let skeletons = self
+            .skeletons
+            .iter()
+            .map(|skeleton| skeleton.scaled(stretch))
+            .collect::<Vec<_>>();
+        for (object, skeleton) in self.objects.iter().zip(&skeletons) {
             let remeasured = match skeleton.is_empty() {
-                false => object.remeasured(stretch, skeleton),
+                false => object.remeasured(stretch, skeleton.measures()),
                 true if stretch.is_uniform() => object.scaled(stretch),
                 true => {
                     return Err(
@@ -388,7 +448,7 @@ impl FilamentSet {
             ids: self.ids.clone(),
             geometry,
             objects,
-            skeletons: self.skeletons.clone(),
+            skeletons,
             intensities: self.intensities.clone(),
         })
     }

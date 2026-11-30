@@ -12,7 +12,7 @@ use grana_ui::{
     Align, BuildContext, Color, Corners, Element, Icon, IconStyle, Key, Length, Level, Motion,
     Rect, Role, TextStyle, icon,
 };
-use grana_volume::{Space, Spacing, Stretch};
+use grana_volume::{Space, Spacing};
 
 use crate::message::Message;
 use crate::state::View;

@@ -19,13 +19,17 @@ impl fmt::Debug for Points {
 }
 
 impl Points {
-    pub fn new(positions: Arc<[[f32; 3]]>, intensities: IntensityTable) -> Self {
+    pub fn new(positions: Arc<[[f32; 3]]>, ids: ObjectIds, intensities: IntensityTable) -> Self {
         assert_eq!(
             intensities.objects(),
             positions.len(),
             "every measurement point measures every channel"
         );
-        let ids = ObjectIds::placeholder(positions.len());
+        assert_eq!(
+            ids.len(),
+            positions.len(),
+            "every measurement point carries the id it was tabulated under"
+        );
         Self {
             positions,
             ids,

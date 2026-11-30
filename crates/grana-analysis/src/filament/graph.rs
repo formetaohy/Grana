@@ -3,7 +3,6 @@ use std::collections::HashMap;
 use glam::Vec3;
 use grana_geometry::{Ball, Bounds, Union};
 use grana_object::{FilamentStatistics, FilamentTopology, Skeleton};
-use grana_volume::Stretch;
 
 use super::Grid;
 use super::spanning::Spanning;
@@ -373,7 +372,8 @@ impl Graph {
             return None;
         }
         let skeleton = centreline(&shaped);
-        let (length, diameter) = skeleton.measures(Stretch::UNITY);
+        let measures = skeleton.measures();
+        let (length, diameter) = (measures.length(), measures.diameter());
         let mut alive = Vec::new();
         let mut low = [f32::INFINITY; 3];
         let mut high = [f32::NEG_INFINITY; 3];

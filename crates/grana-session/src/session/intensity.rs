@@ -3,6 +3,7 @@ use grana_geometry::Ellipsoid;
 use grana_object::{SampleAccumulator, SampleStatistics};
 use grana_pipeline::Channels;
 use grana_readout::{ImportedFilament, ImportedSpot, ImportedSurface};
+use grana_scene::Drifts;
 use grana_volume::Level;
 
 const BUDGET: u64 = 32 << 20;
@@ -22,15 +23,17 @@ pub(super) struct Sampled {
 
 pub(super) struct Sampler<'a> {
     channels: &'a Channels,
+    drifts: Drifts,
     per_object: u64,
 }
 
 impl<'a> Sampler<'a> {
-    pub(super) fn new(channels: &'a Channels, objects: u64) -> Self {
+    pub(super) fn new(channels: &'a Channels, drifts: Drifts, objects: u64) -> Self {
         let per_channel = BUDGET / u64::from(channels.pyramid().channel_count() as u32);
         let per_object = (per_channel / objects.max(1)).clamp(FLOOR, LIMIT);
         Self {
             channels,
+            drifts,
             per_object,
         }
     }
@@ -109,6 +112,7 @@ impl<'a> Sampler<'a> {
         mut fill: impl FnMut(Level, [u32; 3], [u32; 3], &mut [bool]),
     ) -> Result<Sampled, String> {
         let channels = self.channels.pyramid().channel_count();
+        let warps = self.drifts.warps(time, channels);
         let allowance = self.per_object;
         let (index, low, high, outside) = self.choose(low, high, allowance)?;
         let level = self.channels.pyramid().level(index);
@@ -142,7 +146,7 @@ impl<'a> Sampler<'a> {
             for (channel, accumulator) in accumulators.iter_mut().enumerate() {
                 let data = self
                     .channels
-                    .read_region(time, index, channel, &ranges, &grana_warp::Warps::default())
+                    .read_region(time, index, channel, &ranges, &warps)
                     .map_err(|error| error.to_string())?;
                 if data.voxel_count() != mask.len() {
                     return Err("the sampled region disagrees with its extent".to_string());
@@ -164,7 +168,7 @@ impl<'a> Sampler<'a> {
             for (channel, accumulator) in accumulators.iter_mut().enumerate() {
                 let region = self
                     .channels
-                    .read_region(time, index, channel, &ranges, &grana_warp::Warps::default())
+                    .read_region(time, index, channel, &ranges, &warps)
                     .map_err(|error| error.to_string())?;
                 accumulator.push(region.value(0));
             }

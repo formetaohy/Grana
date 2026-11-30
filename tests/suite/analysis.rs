@@ -1072,7 +1072,8 @@ fn rescales_a_filament_along_the_axis_its_centreline_follows() {
     );
     let stretch = Stretch::new(1.0, 1.0, 2.0);
     let scaled = |skeleton: Skeleton| {
-        let (length, diameter) = skeleton.measures(Stretch::UNITY);
+        let measures = skeleton.measures();
+        let (length, diameter) = (measures.length(), measures.diameter());
         assert!((length - 2.0).abs() < 1.0e-6 && (diameter - 0.5).abs() < 1.0e-6);
         let set = FilamentSet::new(
             0,
@@ -1098,30 +1099,65 @@ fn rescales_a_filament_along_the_axis_its_centreline_follows() {
         );
         set.scaled(stretch)
             .expect("a filament follows the centreline it keeps")
-            .object(0)
-            .expect("the filament survives")
     };
     let held = scaled(along_x);
+    let object = held.object(0).expect("the filament survives");
     assert!(
-        (held.length() - 2.0).abs() < 1.0e-6,
+        (object.length() - 2.0).abs() < 1.0e-6,
         "a tube along the lateral axis keeps its length, not {}",
-        held.length()
+        object.length()
     );
     assert!(
-        (held.diameter() - 0.5 * 2.0f64.sqrt()).abs() < 1.0e-6,
+        (object.diameter() - 0.5 * 2.0f64.sqrt()).abs() < 1.0e-6,
         "the depth stretch widens a lateral tube by its square root, not {}",
-        held.diameter()
+        object.diameter()
+    );
+    let centreline = &held.skeletons()[0];
+    assert!(
+        centreline
+            .nodes()
+            .iter()
+            .all(|node| (node[3] - 0.25 * 2.0f32.sqrt()).abs() < 1.0e-6),
+        "the centreline widens with the tube it measures"
+    );
+    assert!(
+        (centreline.nodes()[2][0] - 2.0).abs() < 1.0e-6 && centreline.nodes()[2][2].abs() < 1.0e-6,
+        "the centreline stands where the tube stands"
+    );
+    assert_eq!(
+        centreline.sholl(1.0).map(|sholl| sholl.radii().to_vec()),
+        Some(vec![1.0, 2.0]),
+        "the shells of a lateral tube step along the tube it crosses"
     );
     let held = scaled(along_z);
+    let object = held.object(0).expect("the filament survives");
     assert!(
-        (held.length() - 4.0).abs() < 1.0e-6,
+        (object.length() - 4.0).abs() < 1.0e-6,
         "a tube along the depth axis doubles its length, not {}",
-        held.length()
+        object.length()
     );
     assert!(
-        (held.diameter() - 0.5).abs() < 1.0e-6,
+        (object.diameter() - 0.5).abs() < 1.0e-6,
         "the same depth stretch leaves a depth tube as wide, not {}",
-        held.diameter()
+        object.diameter()
+    );
+    let centreline = &held.skeletons()[0];
+    assert!(
+        (centreline.nodes()[2][2] - 4.0).abs() < 1.0e-6,
+        "the centreline reaches as far as the tube it measures, not {}",
+        centreline.nodes()[2][2]
+    );
+    assert!(
+        centreline
+            .nodes()
+            .iter()
+            .all(|node| (node[3] - 0.25).abs() < 1.0e-6),
+        "the same depth stretch leaves the centreline as wide"
+    );
+    assert_eq!(
+        centreline.sholl(1.0).map(|sholl| sholl.radii().to_vec()),
+        Some(vec![1.0, 2.0, 3.0, 4.0]),
+        "the shells of a depth tube step along the stretched tube"
     );
 }
 

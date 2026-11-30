@@ -1,5 +1,4 @@
 use glam::Vec3;
-use grana_volume::Stretch;
 
 use crate::filament::Skeleton;
 
@@ -48,7 +47,7 @@ impl Branching {
 
 impl Skeleton {
     pub fn branching(&self) -> Option<Branching> {
-        let links = Links::new(self, Stretch::UNITY);
+        let links = Links::new(self);
         if links.links.iter().all(Vec::is_empty) {
             return None;
         }
@@ -59,12 +58,12 @@ impl Skeleton {
         })
     }
 
-    pub fn sholl(&self, stretch: Stretch, step: f32) -> Option<Sholl> {
+    pub fn sholl(&self, step: f32) -> Option<Sholl> {
         assert!(
             step.is_finite() && step > 0.0,
             "a Sholl analysis steps a positive radius"
         );
-        let links = Links::new(self, stretch);
+        let links = Links::new(self);
         if links.links.iter().all(Vec::is_empty) {
             return None;
         }
@@ -145,7 +144,7 @@ struct Links {
 }
 
 impl Links {
-    fn new(skeleton: &Skeleton, stretch: Stretch) -> Self {
+    fn new(skeleton: &Skeleton) -> Self {
         let nodes = skeleton.nodes();
         let mut links = vec![Vec::new(); nodes.len()];
         let mut degree = vec![0u32; nodes.len()];
@@ -153,10 +152,9 @@ impl Links {
             let [first, second] = [edge[0] as usize, edge[1] as usize];
             let delta = Vec3::from_array([nodes[second][0], nodes[second][1], nodes[second][2]])
                 - Vec3::from_array([nodes[first][0], nodes[first][1], nodes[first][2]]);
-            let reach = stretch.dot(delta.to_array());
-            let length = Vec3::from_array(reach).length();
-            let length = match length.is_finite() && length > 0.0 {
-                true => f64::from(length),
+            let reach = delta.length();
+            let length = match reach.is_finite() && reach > 0.0 {
+                true => f64::from(reach),
                 false => 1.0,
             };
             links[first].push((second, length));
@@ -318,7 +316,7 @@ mod tests {
             "two equal endings at one fork raise the Strahler number once"
         );
         let sholl = skeleton
-            .sholl(Stretch::UNITY, 1.0)
+            .sholl(1.0)
             .expect("the fork crosses the shells of the analysis");
         assert_eq!(
             sholl.radii(),
@@ -347,7 +345,7 @@ mod tests {
         assert_eq!(branching.depth(), 1, "a chain holds no branch point");
         assert_eq!(branching.strahler(), 1, "a chain is one order of branching");
         let sholl = skeleton
-            .sholl(Stretch::UNITY, 0.5)
+            .sholl(0.5)
             .expect("the chain crosses the shells of the analysis");
         assert_eq!(
             sholl.intersections(),
@@ -355,9 +353,7 @@ mod tests {
             "a chain crosses every shell of the analysis once"
         );
         assert_eq!(
-            skeleton
-                .sholl(Stretch::UNITY, 1.0)
-                .map(|sholl| sholl.radii().to_vec()),
+            skeleton.sholl(1.0).map(|sholl| sholl.radii().to_vec()),
             Some(vec![1.0, 2.0]),
             "the analysis steps the radius it was asked for"
         );

@@ -336,7 +336,7 @@ pub(super) fn measure<'a>(
             let size = object.bounds().size();
             let skeleton = &filaments.skeletons()[index];
             let branching = skeleton.branching();
-            sholl = skeleton.sholl(Stretch::UNITY, step);
+            sholl = skeleton.sholl(step);
             vec![
                 (property("Object"), format!("#{}", object_id.raw())),
                 (

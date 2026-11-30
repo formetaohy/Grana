@@ -6,7 +6,6 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use grana_object::{IntensityTable, ObjectIdSource, SampleAccumulator, Spot, SpotSet};
 use grana_readout::localization::{self, Localization};
 use grana_scene::{LocalizationAlignment, ObjectFrame};
-use grana_warp::Warp;
 
 use crate::channels::Channels;
 use crate::event::Event;
@@ -77,13 +76,7 @@ pub fn localization(
         let time = frame.time();
         let rows = frame.rows();
         done += rows.len() as u64;
-        if let Some(set) = spots(
-            reader,
-            time,
-            rows,
-            &request.alignment.warp(time),
-            &request.ids,
-        )? {
+        if let Some(set) = spots(reader, time, rows, &request.alignment, &request.ids)? {
             sink(Event::Frame {
                 time,
                 frame: ObjectFrame::Spots(Arc::new(set)),
@@ -106,7 +99,7 @@ fn spots(
     reader: &Channels,
     time: u32,
     entries: &[Localization],
-    warp: &Warp,
+    alignment: &LocalizationAlignment,
     ids: &ObjectIdSource,
 ) -> Result<Option<SpotSet>, String> {
     if entries.is_empty() {
@@ -115,17 +108,16 @@ fn spots(
     let spots = entries
         .iter()
         .map(|entry| {
-            let center = entry.center();
-            let offset = warp.sample(center);
             Spot::grouped(
-                [0, 1, 2].map(|axis| center[axis] - offset[axis]),
+                alignment.place(time, entry.center()),
                 entry.sigma(),
                 entry.quality(),
                 entry.group(),
             )
         })
         .collect::<Vec<_>>();
-    let intensities = intensities(reader, time, &spots, warp)?;
+    let sampling = alignment.sampling(time, reader.pyramid().channel_count());
+    let intensities = intensities(reader, time, &spots, &sampling)?;
     Ok(Some(SpotSet::new(
         0,
         ids.commit(spots.len()),
@@ -138,10 +130,9 @@ fn intensities(
     reader: &Channels,
     time: u32,
     spots: &[Spot],
-    warp: &Warp,
+    warps: &grana_warp::Warps,
 ) -> Result<IntensityTable, String> {
     let channels = reader.pyramid().channel_count();
-    let warps = grana_warp::Warps::uniform(channels, warp.clone());
     let level = reader.pyramid().level(SAMPLE_LEVEL);
     let extent = level.extent();
     let dims = [extent.x(), extent.y(), extent.z()];
@@ -168,7 +159,7 @@ fn intensities(
         let size = [0, 1, 2].map(|axis| (high[axis] - low[axis]) as usize);
         for channel in 0..channels {
             let data = reader
-                .read_region(time, SAMPLE_LEVEL, channel, &ranges, &warps)
+                .read_region(time, SAMPLE_LEVEL, channel, &ranges, warps)
                 .map_err(|error| error.to_string())?;
             if data.voxel_count() != size.iter().product::<usize>() {
                 return Err("the sampled tile disagrees with its extent".to_string());

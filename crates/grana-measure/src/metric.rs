@@ -1,5 +1,4 @@
 use grana_object::{IntensityTable, SampleStatistics, SurfaceStatistics, TrackId, TrackSet};
-use grana_volume::Stretch;
 
 use crate::column::{Column, Unit, area_key, length_key, speed_key, volume_key};
 use crate::table::Objects;
@@ -364,7 +363,7 @@ impl Measurement {
                             _ => branching.depth() as f32,
                         }),
                     Self::ShollPeakRadius | Self::ShollPeakIntersections => set.skeletons()[object]
-                        .sholl(Stretch::UNITY, step)
+                        .sholl(step)
                         .and_then(|sholl| sholl.peak())
                         .map_or(f32::NAN, |(radius, intersections)| match self {
                             Self::ShollPeakRadius => radius,

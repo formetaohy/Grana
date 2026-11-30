@@ -1,7 +1,7 @@
 use grana_measure::{Unit, csv, header_of};
 use grana_object::Sholl;
 use grana_scene::{ObjectFrame, ObjectSetId, Scene};
-use grana_volume::{Space, Stretch};
+use grana_volume::Space;
 
 struct Sample {
     time: u32,
@@ -102,7 +102,7 @@ pub fn sweep(scene: &Scene, set: ObjectSetId) -> Option<Sweep> {
             return None;
         };
         for (index, skeleton) in filaments.skeletons().iter().enumerate() {
-            let Some(sholl) = skeleton.sholl(Stretch::UNITY, step) else {
+            let Some(sholl) = skeleton.sholl(step) else {
                 continue;
             };
             samples.push(Sample {

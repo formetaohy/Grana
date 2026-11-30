@@ -1,5 +1,5 @@
 use grana_volume::Stretch;
-use grana_warp::Warp;
+use grana_warp::{Warp, Warps};
 
 use crate::drift::Drift;
 use crate::registration::Registration;
@@ -40,6 +40,15 @@ impl LocalizationAlignment {
         self.drift
             .warp(time)
             .added(self.registration.warp(self.channel))
+    }
+
+    pub fn place(&self, time: u32, source: [f32; 3]) -> [f32; 3] {
+        let offset = self.warp(time).sample(source);
+        [0, 1, 2].map(|axis| source[axis] - offset[axis])
+    }
+
+    pub fn sampling(&self, time: u32, channels: usize) -> Warps {
+        Warps::uniform(channels, self.drift.warp(time).clone())
     }
 
     pub fn is_empty(&self) -> bool {

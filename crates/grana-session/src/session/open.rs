@@ -529,7 +529,7 @@ impl Session {
         self.transfer.reset();
     }
 
-    pub(super) fn open_dataset(&mut self, dataset: Dataset, fingerprint: Fingerprint) {
+    pub(super) fn open_dataset(&mut self, dataset: Dataset, fingerprint: Fingerprint) -> bool {
         let mut scene = Scene::new(dataset);
         self.loading = None;
         self.message = None;
@@ -540,6 +540,7 @@ impl Session {
         self.discard_streamed();
         self.timeline = Timeline::new(30, frame_duration(&scene));
         self.history.clear();
+        let mut imports = true;
         let mut restored = Restored::Fresh;
         if let Some(pending) = self.pending.take() {
             match pending.project.matches(&scene.dataset, fingerprint) {
@@ -564,6 +565,7 @@ impl Session {
                     self.export = view.export;
                     self.view = Some(view);
                     self.project = Some(pending.path);
+                    imports = false;
                 }
                 Err(mismatch) => {
                     restored = Restored::Mismatch;
@@ -580,6 +582,7 @@ impl Session {
         match self.fields.take(self.series_index, fingerprint) {
             Recovered::Field(field) => {
                 self.recover_field(*field);
+                imports = false;
                 if restored == Restored::Fresh {
                     restored = Restored::Field;
                 }
@@ -612,6 +615,7 @@ impl Session {
             self.mask_extents = scene.mask_extents(scene.time());
         }
         self.accept_open(restored);
+        imports
     }
 
     pub(super) fn frame_duration(&self) -> f32 {
@@ -634,8 +638,6 @@ impl Session {
                     let selected = opened.selected;
                     let remote = opened.remote;
                     let format = opened.format;
-                    let restored = self.pending.is_some();
-                    let imported = !restored && !opened.imports.is_empty();
                     let file = current
                         .as_ref()
                         .map(Source::label)
@@ -656,7 +658,7 @@ impl Session {
                         }
                         (false, None) => Dataset::synthetic(opened.name, opened.pyramid),
                     };
-                    self.open_dataset(dataset, opened.fingerprint);
+                    let imports = self.open_dataset(dataset, opened.fingerprint);
                     grana_log::info!(
                         target: "grana::session",
                         dataset = %name,
@@ -665,7 +667,8 @@ impl Session {
                         format = ?format,
                         "dataset opened"
                     );
-                    if !restored {
+                    let imported = imports && !opened.imports.is_empty();
+                    if imports {
                         self.import_scene(opened.imports, &file);
                     }
                     self.remember_open(current.as_ref(), &name, selected);

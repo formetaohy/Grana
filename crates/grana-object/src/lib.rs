@@ -23,7 +23,7 @@ mod weight;
 pub use algorithm::Algorithm;
 pub use anchor::{ObjectAnchor, assign, match_anchor};
 pub use cell::CellSet;
-pub use filament::{FilamentSet, FilamentStatistics, FilamentTopology, Skeleton};
+pub use filament::{FilamentSet, FilamentStatistics, FilamentTopology, Skeleton, SkeletonMeasures};
 pub use identity::{ObjectId, ObjectIdSource, ObjectIds, TrackId, TrackIdSource, TrackIds};
 pub use intensity::{IntensityTable, SampleAccumulator, SampleStatistics};
 pub use label::LabelRaster;

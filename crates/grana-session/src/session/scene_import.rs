@@ -10,7 +10,6 @@ use grana_readout::{
 };
 use grana_scene::{IntensitySource, ObjectKind};
 use grana_store::SpillStore;
-use grana_volume::Stretch;
 
 use super::intensity::{Sampled, Sampler};
 use super::*;
@@ -111,13 +110,18 @@ impl Session {
         let Some(scene) = self.scene.as_mut() else {
             return;
         };
+        assert!(
+            scene.drifts().is_empty() && !scene.registration().aligned(),
+            "geometry imported from another tool stands in the frame the volume starts in"
+        );
         let count = scene.dataset.channels().len();
         let spacing = scene.dataset.spacing();
         let frames = scene.dataset.frame_count();
+        let drifts = scene.drifts().clone();
         let store = Arc::clone(&self.store);
         let mut sampler = channels
             .as_deref()
-            .map(|channels| Sampler::new(channels, imported_objects(&imported)));
+            .map(|channels| Sampler::new(channels, drifts, imported_objects(&imported)));
         let geometry = Geometry {
             channels: count,
             spacing,
@@ -562,7 +566,8 @@ fn measures(
         }
         moment += (first + second) * (0.5 * distance as f32);
     }
-    let (length, diameter) = skeleton.measures(Stretch::UNITY);
+    let measures = skeleton.measures();
+    let (length, diameter) = (measures.length(), measures.diameter());
     let mut degree = vec![0u32; positions.len()];
     for edge in edges {
         degree[edge[0] as usize] += 1;

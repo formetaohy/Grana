@@ -1,7 +1,7 @@
 use std::sync::{Arc, OnceLock};
 
 use grana_measure::{Child, Frame, FrameSource, Kind, Objects, Points, RelationRow};
-use grana_object::IntensityTable;
+use grana_object::{IntensityTable, ObjectId, ObjectIds};
 use grana_volume::{Reach, Space};
 use grana_warp::Warps;
 
@@ -63,15 +63,20 @@ impl PointsSource {
     }
 
     fn points(&self, time: u32) -> Points {
-        let positions = self
-            .entries
-            .iter()
-            .filter(|(frame, _)| frame.is_none_or(|frame| frame == time))
-            .map(|(_, position)| *position)
-            .collect::<Vec<_>>();
+        let mut positions = Vec::new();
+        let mut ids = Vec::new();
+        for (index, (frame, position)) in self.entries.iter().enumerate() {
+            if frame.is_none_or(|frame| frame == time) {
+                positions.push(*position);
+                ids.push(ObjectId::new(
+                    u32::try_from(index + 1).expect("a measurement point lies inside the id space"),
+                ));
+            }
+        }
         if positions.is_empty() {
             return self.unsampled();
         }
+        let ids = ObjectIds::checked(ids).expect("every measurement point holds its own id");
         match self
             .sampler
             .sample(time, &positions, self.reach, &self.warps[time as usize])
@@ -85,7 +90,7 @@ impl PointsSource {
                     ));
                     return self.unsampled();
                 }
-                Points::new(Arc::from(positions), intensities)
+                Points::new(Arc::from(positions), ids, intensities)
             }
             Err(detail) => {
                 let _ = self.fault.set(detail);
@@ -97,6 +102,7 @@ impl PointsSource {
     fn unsampled(&self) -> Points {
         Points::new(
             Arc::from(Vec::new()),
+            ObjectIds::empty(),
             IntensityTable::empty(self.channels.len()),
         )
     }
