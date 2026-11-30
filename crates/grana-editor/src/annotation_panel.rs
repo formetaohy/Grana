@@ -376,11 +376,22 @@ fn profile_card<'a>(
     }
     let language = ctx.language();
     let profile = annotation.profile();
+    let stale = profile.is_some_and(|profile| {
+        profile.context() != state.scene.sampling_context(profile.context().frame())
+    });
     let detail = profile.map(|profile| {
-        grana_i18n::annotation::profile_detail(
+        let scope = grana_i18n::annotation::frame_scope(
             language,
-            profile.samples().len(),
-            profile.names().len(),
+            profile.context().frame() + 1,
+            state.scene.frame_count(),
+        );
+        format!(
+            "{scope} · {}",
+            grana_i18n::annotation::profile_detail(
+                language,
+                profile.samples().len(),
+                profile.names().len(),
+            )
         )
     });
     let title = view::card_title(
@@ -431,6 +442,12 @@ fn profile_card<'a>(
             page.paint(painter, info.rect, &style, &grana_chart::Decor::default());
         });
         children.push(chart);
+    }
+    if stale {
+        children.push(view::weak(
+            ctx,
+            grana_i18n::annotation::stale_sample(language),
+        ));
     }
     let label = if profile.is_some() {
         grana_i18n::annotation::resample(language)

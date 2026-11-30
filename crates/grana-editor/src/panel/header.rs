@@ -444,9 +444,15 @@ fn export<'a>(ctx: &mut BuildContext<'_, Message>, state: &'a View<'a>) -> Eleme
         Message::SetExportPanel(Some(state.workspace.export_panel.tab))
     };
     let label = grana_i18n::export::title(ctx.language());
-    grana_ui::widget::action_button(ctx.theme(), Icon::Export, label, role)
-        .named("header.export")
-        .press(message)
+    crate::view::icon_button(
+        ctx,
+        "header.export",
+        Icon::Export,
+        ctx.theme().metrics.control_height,
+        role,
+        label,
+        message,
+    )
 }
 
 fn project_menu<'a>(

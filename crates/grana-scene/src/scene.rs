@@ -33,6 +33,7 @@ use grana_object::{
     MaskEdit, ObjectId, ObjectIds, RelationFrame, SurfaceEdit, TrackId, TrackParams, TrackSet,
 };
 use grana_optics::Psf;
+use grana_profile::SampleContext;
 use grana_volume::{
     CHANNEL_LIMIT, Calibration, CalibrationOrigin, ChannelInfo, ChannelSet, Clip, Intensity, Reach,
     Region, Space, Spacing, Statistics, Stretch,
@@ -185,24 +186,25 @@ impl Scene {
         Reach::voxels(self.dataset.spacing(), POINT_REACH_VOXELS)
     }
 
-    pub fn sampling_context(&self, time: u32) -> u64 {
+    pub fn sampling_context(&self, time: u32) -> SampleContext {
         let warps = self.drift_warps(time);
         let registration = self.registration();
-        let mut context = mix(HASH_OFFSET, self.channel_layout());
-        context = mix(
-            context,
+        let mut digest = mix(HASH_OFFSET, self.channel_layout());
+        digest = mix(
+            digest,
             match warps.identity() {
                 true => 0,
                 false => warps.digest(),
             },
         );
-        mix(
-            context,
+        digest = mix(
+            digest,
             match registration.aligned() {
                 true => registration.digest(),
                 false => 0,
             },
-        )
+        );
+        SampleContext::new(time, digest)
     }
 
     pub fn stored_dataset(&self) -> Dataset {

@@ -90,6 +90,8 @@ pub enum Measurement {
     Terminals,
     Junctions,
     Nodes,
+    BranchDepth,
+    Strahler,
     NucleusVolume,
     NucleusArea,
     NucleusSphericity,
@@ -144,6 +146,8 @@ impl Measurement {
                 Self::Terminals,
                 Self::Junctions,
                 Self::Nodes,
+                Self::BranchDepth,
+                Self::Strahler,
             ],
         )
     }
@@ -194,6 +198,8 @@ impl Measurement {
             Self::Terminals => "terminals".to_string(),
             Self::Junctions => "junctions".to_string(),
             Self::Nodes => "nodes".to_string(),
+            Self::BranchDepth => "branch depth".to_string(),
+            Self::Strahler => "Strahler".to_string(),
             Self::NucleusVolume => "nucleus volume".to_string(),
             Self::NucleusArea => "nucleus area".to_string(),
             Self::NucleusSphericity => "nucleus sphericity".to_string(),
@@ -224,6 +230,8 @@ impl Measurement {
             Self::Terminals => "terminals".to_string(),
             Self::Junctions => "junctions".to_string(),
             Self::Nodes => "nodes".to_string(),
+            Self::BranchDepth => "branch_depth".to_string(),
+            Self::Strahler => "strahler".to_string(),
             Self::NucleusVolume => volume_key("nucleus_volume"),
             Self::NucleusArea => area_key("nucleus_area"),
             Self::NucleusSphericity => "nucleus_sphericity".to_string(),
@@ -257,6 +265,8 @@ impl Measurement {
             | Self::Terminals
             | Self::Junctions
             | Self::Nodes
+            | Self::BranchDepth
+            | Self::Strahler
             | Self::Intensity { .. } => Unit::Count,
         }
     }
@@ -271,6 +281,7 @@ impl Measurement {
             Self::Volume | Self::Area | Self::NucleusVolume | Self::NucleusArea => 3,
             Self::CytoplasmVolume => 3,
             Self::Voxels | Self::Branches | Self::Terminals | Self::Junctions | Self::Nodes => 0,
+            Self::BranchDepth | Self::Strahler => 0,
             Self::Truncated => 0,
             Self::Intensity { .. } => 2,
         }
@@ -326,6 +337,12 @@ impl Measurement {
                     Self::Terminals => statistics.terminals() as f32,
                     Self::Junctions => statistics.junctions() as f32,
                     Self::Nodes => statistics.nodes() as f32,
+                    Self::BranchDepth | Self::Strahler => set.skeletons()[object]
+                        .branching()
+                        .map_or(f32::NAN, |branching| match self {
+                            Self::Strahler => branching.strahler() as f32,
+                            _ => branching.depth() as f32,
+                        }),
                     Self::Intensity { channel, statistic } => {
                         statistic.value(intensities.object(object, channel))
                     }

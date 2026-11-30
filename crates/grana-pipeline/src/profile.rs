@@ -1,6 +1,6 @@
 use std::ops::Range;
 
-use grana_profile::{Line, Profile, Source};
+use grana_profile::{Line, Profile, SampleContext, Source};
 use grana_volume::{Extent, VoxelData};
 use grana_warp::Warps;
 
@@ -25,8 +25,19 @@ impl<'a> ProfileSource<'a> {
         }
     }
 
-    pub fn profile(&self, line: Line, spacing: f32, names: &[String]) -> Result<Profile, String> {
-        grana_profile::sample(self, line, spacing, names)
+    pub fn profile(
+        &self,
+        line: Line,
+        spacing: f32,
+        names: &[String],
+        context: SampleContext,
+    ) -> Result<Profile, String> {
+        assert_eq!(
+            context.frame(),
+            self.time,
+            "a profile samples the frame its context names"
+        );
+        grana_profile::sample(self, line, spacing, names, context)
     }
 }
 

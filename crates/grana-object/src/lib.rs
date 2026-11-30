@@ -13,6 +13,7 @@ mod mask_edit;
 mod params;
 mod relation;
 mod shape;
+mod skeleton;
 mod spot;
 mod spot_page;
 mod surface;
@@ -36,6 +37,7 @@ pub use params::{
 };
 pub use relation::{RelationFrame, RelationPair, RelationReading};
 pub use shape::Shape;
+pub use skeleton::{Branching, Sholl};
 pub use spot::{RADIUS_PER_SIGMA, Spot, SpotSet};
 pub use spot_page::SpotPage;
 pub use surface::{

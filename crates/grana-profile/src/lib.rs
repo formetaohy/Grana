@@ -45,6 +45,26 @@ impl Line {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SampleContext {
+    frame: u32,
+    digest: u64,
+}
+
+impl SampleContext {
+    pub fn new(frame: u32, digest: u64) -> Self {
+        Self { frame, digest }
+    }
+
+    pub fn frame(self) -> u32 {
+        self.frame
+    }
+
+    pub fn digest(self) -> u64 {
+        self.digest
+    }
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct Sample {
     offset: f32,
@@ -75,10 +95,17 @@ pub struct Profile {
     spacing: f32,
     names: Vec<String>,
     samples: Vec<Sample>,
+    context: SampleContext,
 }
 
 impl Profile {
-    pub fn new(line: Line, spacing: f32, names: Vec<String>, samples: Vec<Sample>) -> Self {
+    pub fn new(
+        line: Line,
+        spacing: f32,
+        names: Vec<String>,
+        samples: Vec<Sample>,
+        context: SampleContext,
+    ) -> Self {
         assert!(
             spacing.is_finite() && spacing > 0.0,
             "a profile samples at a positive spacing"
@@ -102,7 +129,12 @@ impl Profile {
             spacing,
             names,
             samples,
+            context,
         }
+    }
+
+    pub fn context(&self) -> SampleContext {
+        self.context
     }
 
     pub fn line(&self) -> Line {
@@ -135,6 +167,7 @@ impl Profile {
                 .iter()
                 .map(|sample| Sample::new(sample.offset * ratio, sample.values.clone()))
                 .collect(),
+            self.context,
         )
     }
 
@@ -165,6 +198,7 @@ pub fn sample(
     line: Line,
     spacing: f32,
     names: &[String],
+    context: SampleContext,
 ) -> Result<Profile, String> {
     if names.is_empty() {
         return Err("a profile samples at least one channel".to_string());
@@ -227,7 +261,7 @@ pub fn sample(
         .zip(values)
         .map(|(offset, values)| Sample::new(offset, values))
         .collect::<Vec<_>>();
-    Ok(Profile::new(line, step, names.to_vec(), samples))
+    Ok(Profile::new(line, step, names.to_vec(), samples, context))
 }
 
 fn groups(points: &[Vec3]) -> Vec<Vec<usize>> {

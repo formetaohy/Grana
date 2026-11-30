@@ -303,6 +303,10 @@ pub enum AnnotationSpec {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ProfileSpec {
+    #[serde(default)]
+    pub frame: u32,
+    #[serde(default)]
+    pub digest: u64,
     pub spacing: f32,
     pub channels: Vec<String>,
     pub samples: Vec<ProfileSampleSpec>,
@@ -318,6 +322,8 @@ pub struct ProfileSampleSpec {
 impl ProfileSpec {
     pub fn of(profile: &grana_profile::Profile) -> Self {
         Self {
+            frame: profile.context().frame(),
+            digest: profile.context().digest(),
             spacing: profile.spacing(),
             channels: profile.names().to_vec(),
             samples: profile
@@ -340,6 +346,7 @@ impl ProfileSpec {
                 .iter()
                 .map(|sample| grana_profile::Sample::new(sample.offset, sample.values.clone()))
                 .collect(),
+            grana_profile::SampleContext::new(self.frame, self.digest),
         )
     }
 

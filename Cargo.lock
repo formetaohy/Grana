@@ -3423,6 +3423,7 @@ dependencies = [
  "grana-offline",
  "grana-optics",
  "grana-pipeline",
+ "grana-profile",
  "grana-project",
  "grana-protocol",
  "grana-raster",

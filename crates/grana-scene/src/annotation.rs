@@ -2,7 +2,7 @@ use std::fmt;
 use std::sync::Arc;
 
 use grana_object::SampleStatistics;
-use grana_profile::Profile;
+use grana_profile::{Profile, SampleContext};
 use grana_volume::Stretch;
 
 use crate::state::{HASH_OFFSET, mix};
@@ -149,16 +149,16 @@ fn finite(point: [f32; 3]) -> bool {
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct PointSample {
-    context: u64,
+    context: SampleContext,
     channels: Vec<Option<SampleStatistics>>,
 }
 
 impl PointSample {
-    pub fn new(context: u64, channels: Vec<Option<SampleStatistics>>) -> Self {
+    pub fn new(context: SampleContext, channels: Vec<Option<SampleStatistics>>) -> Self {
         Self { context, channels }
     }
 
-    pub fn context(&self) -> u64 {
+    pub fn context(&self) -> SampleContext {
         self.context
     }
 
@@ -464,6 +464,8 @@ impl Annotations {
             }
             hash = mix(hash, u64::from(entry.profile.is_some()));
             if let Some(profile) = &entry.profile {
+                hash = mix(hash, u64::from(profile.context().frame()));
+                hash = mix(hash, profile.context().digest());
                 hash = mix(hash, u64::from(profile.spacing().to_bits()));
                 for name in profile.names() {
                     for byte in name.bytes() {

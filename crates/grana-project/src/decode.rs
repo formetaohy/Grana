@@ -24,7 +24,7 @@ use grana_object::{
     Truncation,
 };
 use grana_optics::{Kernel, MeasuredPsf, Psf, PsfParams};
-use grana_profile::{Line, Profile, Sample};
+use grana_profile::{Line, Profile, Sample, SampleContext};
 use grana_scene::{
     Annotation, AnnotationKind, AnnotationState, BackgroundSpec, BooleanSpec, ChannelState,
     ColocResult, ColocState, ColorState, Criteria, Curation, DerivedSpec, Drift, Drifts,
@@ -477,6 +477,8 @@ impl Decode for Annotation {
 fn decode_profile(reader: &mut Reader<'_>, kind: AnnotationKind) -> Result<Profile, &'static str> {
     let end = kind.end().ok_or(FAULT_SHAPE)?;
     let line = Line::new(kind.anchor(), end);
+    let frame = reader.u32()?;
+    let digest = reader.u64()?;
     let spacing = finite(reader.f32()?)?;
     if spacing <= 0.0 {
         return Err(FAULT_VALUE);
@@ -511,7 +513,13 @@ fn decode_profile(reader: &mut Reader<'_>, kind: AnnotationKind) -> Result<Profi
         }
         samples.push(Sample::new(offset, values));
     }
-    Ok(Profile::new(line, spacing, channels, samples))
+    Ok(Profile::new(
+        line,
+        spacing,
+        channels,
+        samples,
+        SampleContext::new(frame, digest),
+    ))
 }
 
 fn decode_frame(reader: &mut Reader<'_>) -> Result<Option<u32>, &'static str> {
@@ -1544,6 +1552,8 @@ impl Decode for Measurement {
             20 => Self::NuclearRatio,
             21 => Self::Precision(reader.u8()? as usize),
             22 => Self::Truncated,
+            23 => Self::BranchDepth,
+            24 => Self::Strahler,
             _ => return Err(FAULT_SHAPE),
         };
         if let Self::Position(axis) = measurement

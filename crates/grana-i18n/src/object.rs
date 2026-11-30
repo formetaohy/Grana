@@ -70,6 +70,8 @@ labels! {
     number => "Number" / "编号";
     children => "Children" / "子对象";
     selected_object => "Selected Object" / "选中对象";
+    sholl => "Sholl" / "Sholl";
+    sholl_intersections => "intersections" / "交点数";
     delete_object => "Delete Object" / "删除对象";
     count => "count" / "数量";
     overlap => "Overlap" / "重叠度";
@@ -90,6 +92,7 @@ labels! {
 }
 
 messages! {
+    sholl_radius(unit: &str) => "radius ({unit})" / "半径 ({unit})";
     unread(count: usize) => "{count}" / "{count}";
     more_notes(count: usize) => "{count} more" / "还有 {count} 条";
     labels_written(path: &str, objects: u32, frames: u32) => "{path} · {objects} ({frames}f)" / "{path} · {objects}（{frames} 帧）";

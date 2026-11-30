@@ -958,6 +958,70 @@ fn samples_a_measurement_point_when_it_is_added() {
 }
 
 #[test]
+fn samples_a_profile_under_the_context_of_its_frame() {
+    let mut session = Session::new();
+    open_series(&mut session, "profiles", tracked_series());
+    session.execute(Command::SetTime(1));
+    let level = session
+        .scene()
+        .expect("the series opens")
+        .dataset
+        .pyramid()
+        .level(0);
+    session.execute(Command::AddDistance {
+        from: level.voxel_center([22.0, 16.0, 16.0]),
+        to: level.voxel_center([30.0, 16.0, 16.0]),
+    });
+    let index = session
+        .scene()
+        .expect("the series opens")
+        .annotations
+        .selected()
+        .expect("the added distance is selected");
+    session.execute(Command::SetTime(0));
+    session.execute(Command::SampleProfile { index });
+    let scene = session.scene().expect("the series opens");
+    let context = scene
+        .annotations
+        .get(index)
+        .and_then(|annotation| annotation.profile())
+        .map(|profile| profile.context())
+        .expect("the distance annotation samples a profile");
+    assert_eq!(
+        context.frame(),
+        1,
+        "a profile samples the frame its annotation stands on"
+    );
+    assert_eq!(
+        context,
+        scene.sampling_context(1),
+        "a profile binds the context of the frame it sampled"
+    );
+    session.execute(Command::ComputeDrift);
+    settle(&mut session);
+    session.execute(Command::SetDriftOffset {
+        time: 1,
+        offset: [0.3, 0.0, 0.0],
+    });
+    let scene = session.scene().expect("the series opens");
+    assert_ne!(
+        context,
+        scene.sampling_context(1),
+        "a drift correction that moves a frame makes its profile stale"
+    );
+    session.execute(Command::SetDriftOffset {
+        time: 1,
+        offset: [0.0; 3],
+    });
+    let scene = session.scene().expect("the series opens");
+    assert_eq!(
+        context,
+        scene.sampling_context(1),
+        "a drift correction that moves nothing keeps the profile fresh"
+    );
+}
+
+#[test]
 fn undoes_a_named_view_with_its_timeline() {
     let mut session = Session::new();
     open_series(&mut session, "views", series());
@@ -1105,6 +1169,26 @@ fn round_trips_a_project() {
         "a restored scene keeps the objects its filters excluded"
     );
     scene.annotations.add_point([0.1, 0.2, 0.3], Some(0));
+    let line = grana_profile::Line::new([0.0, 0.0, 0.0], [2.0, 0.0, 0.0]);
+    let distance = scene
+        .annotations
+        .add_distance(line.from(), line.to(), Some(0));
+    assert!(
+        scene.annotations.set_profile(
+            distance,
+            Some(grana_profile::Profile::new(
+                line,
+                0.5,
+                vec!["fixture".to_string()],
+                vec![
+                    grana_profile::Sample::new(0.0, vec![1.0]),
+                    grana_profile::Sample::new(0.5, vec![2.0]),
+                ],
+                grana_scene::SampleContext::new(1, 0x1234_5678_9abc_def0),
+            )),
+        ),
+        "the distance annotation holds the sampled profile"
+    );
     scene.set_volume_mode(0, grana_display::VolumeMode::Isosurface);
     scene.set_isovalue(0, 0.35);
     let other = scene.add_object(ObjectKind::Spots, 0);
@@ -1172,6 +1256,16 @@ fn round_trips_a_project() {
         loaded.scene.sets[0].visibility,
         grana_scene::Visibility::All,
         "a project keeps the objects its statistics filters exclude"
+    );
+    assert_eq!(
+        loaded
+            .scene
+            .annotations
+            .entries
+            .iter()
+            .find_map(|annotation| annotation.profile().map(|profile| profile.context())),
+        Some(grana_scene::SampleContext::new(1, 0x1234_5678_9abc_def0)),
+        "a project keeps the frame and the context a profile sampled"
     );
 }
 

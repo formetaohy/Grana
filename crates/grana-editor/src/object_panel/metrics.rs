@@ -193,6 +193,7 @@ pub(super) fn measure<'a>(
         grana_i18n::object::selected_object(language),
         None,
     )];
+    let mut sholl = None;
     let rows = match frame.as_ref() {
         ObjectFrame::Spots(spots) => {
             let Some(spot) = spots.spots().get(index).copied() else {
@@ -334,6 +335,12 @@ pub(super) fn measure<'a>(
             let intensity = filaments.intensities().object(index, channel);
             let centroid = object.centroid();
             let size = object.bounds().size();
+            let skeleton = &filaments.skeletons()[index];
+            let branching = skeleton.branching();
+            sholl = skeleton.sholl(
+                Stretch::UNITY,
+                state.scene.dataset.voxel_size().min_element().max(1.0e-4),
+            );
             vec![
                 (property("Object"), format!("#{}", object_id.raw())),
                 (
@@ -353,6 +360,14 @@ pub(super) fn measure<'a>(
                 (property("Junctions"), object.junctions().to_string()),
                 (property("Nodes"), object.nodes().to_string()),
                 (
+                    property("Branch depth"),
+                    branching.map_or_else(|| "—".to_string(), |held| held.depth().to_string()),
+                ),
+                (
+                    property("Strahler"),
+                    branching.map_or_else(|| "—".to_string(), |held| held.strahler().to_string()),
+                ),
+                (
                     property("Centroid"),
                     format!(
                         "{:.2}, {:.2}, {:.2} {length}",
@@ -370,6 +385,9 @@ pub(super) fn measure<'a>(
     for (label, value) in rows {
         children.push(view::labelled(ctx, &label, &value));
     }
+    if let Some(sholl) = sholl {
+        children.push(sholl_chart(ctx, state, &sholl));
+    }
     children.push(
         view::button_with(
             ctx,
@@ -384,6 +402,58 @@ pub(super) fn measure<'a>(
         })),
     );
     children
+}
+
+fn sholl_chart<'a>(
+    ctx: &mut BuildContext<'_, Message>,
+    state: &'a View<'a>,
+    sholl: &grana_object::Sholl,
+) -> Element<'a, Message> {
+    let language = ctx.language();
+    let unit = grana_measure::Unit::length(state.scene.space()).suffix();
+    let style = grana_chart::DistributionStyle::Box;
+    let heading = grana_chart::Heading::new(
+        grana_i18n::object::sholl(language).to_string(),
+        grana_i18n::object::sholl_intersections(language).to_string(),
+        grana_i18n::object::sholl_radius(language, unit),
+    )
+    .with_language(language);
+    let points = sholl
+        .radii()
+        .iter()
+        .zip(sholl.intersections())
+        .map(|(radius, count)| grana_chart::CurvePoint {
+            x: *radius,
+            value: *count as f32,
+            lower: *count as f32,
+            upper: *count as f32,
+        })
+        .collect::<Vec<_>>();
+    let reach = sholl.radii().last().copied().unwrap_or(1.0).max(1.0e-3);
+    let peak = sholl.peak().map_or(1, |(_, count)| count).max(1) as f32;
+    let page = grana_chart::Page::Series(Box::new(grana_chart::SeriesPage {
+        heading,
+        chart: grana_chart::SeriesChart {
+            x: grana_chart::Axis::new(0.0, reach, 5),
+            y: grana_chart::Axis::new(0.0, peak, 4),
+            curves: vec![grana_chart::Curve::new(String::new(), points)],
+            bands: Vec::new(),
+            notes: Vec::new(),
+            outside: Vec::new(),
+        },
+        style,
+    }));
+    let theme = *ctx.theme();
+    let style = grana_chart::Style::card(&theme, style).with_language(language);
+    let digest = sholl.radii().iter().fold(0u64, |hash, radius| {
+        hash.rotate_left(9) ^ u64::from(radius.to_bits())
+    });
+    let digest = sholl.intersections().iter().fold(digest, |hash, count| {
+        hash.rotate_left(7) ^ u64::from(*count)
+    });
+    grana_ui::canvas(Length::Fill, 148.0).view(digest, move |_, painter, info| {
+        page.paint(painter, info.rect, &style, &grana_chart::Decor::default());
+    })
 }
 
 pub(super) fn intensity_text(intensity: Option<grana_object::SampleStatistics>) -> String {

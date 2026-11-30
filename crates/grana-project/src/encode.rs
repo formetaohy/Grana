@@ -306,6 +306,8 @@ impl Encode for Annotation {
         match self.profile() {
             Some(profile) => {
                 writer.u8(1);
+                writer.u32(profile.context().frame());
+                writer.u64(profile.context().digest());
                 writer.f32(profile.spacing());
                 writer.count(profile.names().len());
                 for name in profile.names() {
@@ -1050,6 +1052,8 @@ impl Encode for Measurement {
             Self::CytoplasmVolume => writer.u8(19),
             Self::NuclearRatio => writer.u8(20),
             Self::Truncated => writer.u8(22),
+            Self::BranchDepth => writer.u8(23),
+            Self::Strahler => writer.u8(24),
         }
     }
 }

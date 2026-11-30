@@ -45,11 +45,12 @@ impl Session {
                 .map(|channel| channel.name().to_string())
                 .collect::<Vec<_>>();
             let spacing = scene.dataset.voxel_size().min_element().max(1.0e-4);
-            let time = scene.time();
+            let time = annotation.frame().unwrap_or(scene.time());
             let warps = scene.drift_warps(time);
-            Some((line, names, spacing, time, warps))
+            let context = scene.sampling_context(time);
+            Some((line, names, spacing, time, warps, context))
         });
-        let Some((line, names, spacing, time, warps)) = prepared else {
+        let Some((line, names, spacing, time, warps, context)) = prepared else {
             self.message = Some(Message::error(
                 "choose a distance annotation to sample a profile",
             ));
@@ -60,7 +61,7 @@ impl Session {
             return;
         };
         let source = grana_pipeline::ProfileSource::new(&channels, time, warps);
-        match source.profile(line, spacing, &names) {
+        match source.profile(line, spacing, &names, context) {
             Ok(profile) => {
                 let samples = profile.samples().len();
                 if let Some(scene) = self.scene.as_mut() {

@@ -43,6 +43,8 @@ impl ChildMetric {
             | Measurement::HullVolume
             | Measurement::Ellipsoid(_)
             | Measurement::Truncated
+            | Measurement::BranchDepth
+            | Measurement::Strahler
             | Measurement::NucleusVolume
             | Measurement::NucleusArea
             | Measurement::NucleusSphericity

@@ -19,7 +19,7 @@ labels! {
     measurement_point => "Measurement Point" / "测量点";
     sample_point => "Sample" / "采样";
     not_sampled => "Not sampled" / "未采样";
-    stale_sample => "Channels changed" / "通道已变更";
+    stale_sample => "Outdated" / "已过期";
     outside_dataset => "Outside the dataset" / "在数据集外";
     point_mean => "mean" / "均值";
     point_minimum => "min" / "最小";

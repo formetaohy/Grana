@@ -28,6 +28,8 @@ pub fn term(language: Language, english: &str) -> Option<String> {
         "terminals" => "末端数",
         "junctions" => "连接点数",
         "nodes" => "节点数",
+        "branch depth" => "分支级数",
+        "Strahler" => "Strahler 级数",
         "first frame" => "首帧",
         "last frame" => "末帧",
         "daughters" => "子轨迹数",
