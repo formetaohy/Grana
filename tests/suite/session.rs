@@ -2906,3 +2906,66 @@ fn recalibrating_a_label_dataset_retraces_its_surface() {
         original * factor
     );
 }
+
+#[test]
+fn exports_every_surface_set_into_its_own_file_and_refuses_a_second_export() {
+    let temp = Temp::new("suite-mesh-sets");
+    let folder = temp.path().join("meshes");
+    std::fs::create_dir_all(&folder).expect("the mesh folder is created");
+    let mut session = Session::new();
+    open_series(&mut session, "nuclei", series());
+    session.execute(Command::SelectChannel(0));
+    for _ in 0..2 {
+        session.execute(Command::AddObject(ObjectKind::Surfaces));
+        let set = last_surfaces(&session);
+        session.execute(Command::SetObjectParams {
+            set,
+            params: nuclei_params(),
+        });
+        session.execute(Command::Detect(set));
+        settle(&mut session);
+    }
+    session.execute(Command::ExportMeshes {
+        scope: grana_session::MeshScope::Every,
+        format: grana_session::MeshFormat::Obj,
+    });
+    assert!(
+        session.inquiry_pending(),
+        "every-set export asks for one folder"
+    );
+    session.answer_inquiry(Some(folder.clone()));
+    session.execute(Command::ExportMeshes {
+        scope: grana_session::MeshScope::Every,
+        format: grana_session::MeshFormat::Obj,
+    });
+    assert_eq!(
+        session.message().map(|message| message.text().to_string()),
+        Some("an export is already running".to_string()),
+        "a mesh write refuses a second export"
+    );
+    let deadline = Instant::now() + Duration::from_secs(60);
+    while session.writing() {
+        assert!(Instant::now() < deadline, "the mesh export never finished");
+        session.poll();
+        std::thread::sleep(Duration::from_millis(2));
+    }
+    let mut written = std::fs::read_dir(&folder)
+        .expect("the mesh folder is readable")
+        .flatten()
+        .map(|entry| entry.path())
+        .collect::<Vec<_>>();
+    written.sort();
+    assert_eq!(
+        written.len(),
+        2,
+        "every surface set writes its own mesh: {written:?}"
+    );
+    for path in &written {
+        let body = std::fs::read_to_string(path).expect("the mesh file is readable");
+        assert!(
+            body.starts_with("# Grana obj") && body.contains("\nv "),
+            "{} holds a wavefront mesh",
+            path.display()
+        );
+    }
+}

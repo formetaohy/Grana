@@ -1,5 +1,5 @@
 use grana_object::{ObjectAnchor, ObjectId, assign};
-use grana_volume::Stretch;
+use grana_volume::{Spacing, Stretch};
 
 use crate::revision::Revision;
 
@@ -237,7 +237,12 @@ impl Curation {
         &self.hidden
     }
 
-    pub fn hidden_targets(&self, time: u32, anchors: &[ObjectAnchor], voxel: f32) -> Vec<usize> {
+    pub fn hidden_targets(
+        &self,
+        time: u32,
+        anchors: &[ObjectAnchor],
+        voxel: Spacing,
+    ) -> Vec<usize> {
         let Some(records) = self.hidden.get(time as usize) else {
             return Vec::new();
         };
@@ -351,7 +356,7 @@ impl Curation {
         }
     }
 
-    pub(crate) fn keep(&self, time: u32, anchors: &[ObjectAnchor], voxel: f32) -> Option<Kept> {
+    pub(crate) fn keep(&self, time: u32, anchors: &[ObjectAnchor], voxel: Spacing) -> Option<Kept> {
         let removed = self.removed.get(time as usize)?;
         if removed.is_empty() {
             return None;

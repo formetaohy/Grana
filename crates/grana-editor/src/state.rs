@@ -273,6 +273,7 @@ pub struct ExportPanel {
     pub open: bool,
     pub tab: ExportTab,
     pub set: Option<ObjectSetId>,
+    pub mesh_every: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

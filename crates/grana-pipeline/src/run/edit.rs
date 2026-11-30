@@ -3,11 +3,12 @@ use std::sync::Arc;
 use grana_object::{ObjectIdSource, SurfaceEdit, SurfaceSet};
 use grana_scene::{ObjectFrame, ObjectSource};
 use grana_store::SpillStore;
+use grana_volume::Spacing;
 
 pub fn edit(
     source: &ObjectSource,
     edits: &[SurfaceEdit],
-    voxel: f32,
+    voxel: Spacing,
     store: Option<&Arc<SpillStore>>,
     ids: &ObjectIdSource,
 ) -> Result<Vec<crate::run::EditedFrame>, String> {

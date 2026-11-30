@@ -58,6 +58,7 @@ pub enum Message {
     SetSettings(Option<crate::state::SettingsTab>),
     SetExportPanel(Option<crate::state::ExportTab>),
     SetExportSet(ObjectSetId),
+    SetExportMeshEvery(bool),
     SetPreviewing(bool),
     SetPlaybackPosition(f32),
     SetPlaybackSelected(Option<usize>),

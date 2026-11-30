@@ -289,7 +289,7 @@ impl App {
             .iter()
             .map(|statistics| ObjectAnchor::new(statistics.centroid(), statistics.bounds()))
             .collect::<Vec<_>>();
-        let voxel = scene.dataset.voxel_size().min_element();
+        let voxel = scene.dataset.spacing();
         grana_session::match_anchor(&anchors, point, voxel).map(|index| anchors[index])
     }
 

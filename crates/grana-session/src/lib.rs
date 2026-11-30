@@ -19,7 +19,7 @@ mod task;
 mod view;
 
 pub use access::Access;
-pub use command::{Action, Command};
+pub use command::{Action, Command, MeshScope};
 pub use dialog::{Filter, Inquiry, Kind as InquiryKind};
 pub use grana_analysis::localization::{
     Frc, GroupStat, Groups, LocalizationDepth, LocalizationFilter, LocalizationImage,
@@ -44,6 +44,6 @@ pub use stream::Stream;
 pub use task::Poll;
 pub use view::{
     BatchComparison, BatchDataset, BatchInteraction, BatchMetric, BatchSample, BatchSignificance,
-    BatchView, Held, HistoryView, ImportNote, IoView, Kind, Message, Network, PlateView,
+    BatchView, Held, HistoryView, ImportNote, IoView, Kind, MeshView, Message, Network, PlateView,
     RecoveryView, SeriesView, SessionView, Shortfall, StitchView, StoreView, Transfer,
 };

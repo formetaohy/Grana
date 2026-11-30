@@ -532,13 +532,12 @@ impl Renderer {
             passes.write_uniforms(queue, data, frame.scene.shading);
         }
         if let Some(passes) = splats.as_mut() {
-            passes.rewind(queue);
-            passes.cull_volume(encoder, resources.scene.group());
+            passes.cull_volume(queue, encoder, resources.scene.group(), data);
         }
         if !shot.slice
-            && let Some(passes) = meshes.as_ref()
+            && let Some(passes) = meshes.as_mut()
         {
-            passes.cull(queue, encoder, resources.scene.group());
+            passes.cull(queue, encoder, resources.scene.group(), data);
         }
         draw::encode(draw::Stage {
             device,

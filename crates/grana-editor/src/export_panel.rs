@@ -1,6 +1,6 @@
 use glam::Vec2;
 use grana_scene::{ObjectKind, ObjectSet, ObjectSetId};
-use grana_session::{Command, Export, MeshFormat};
+use grana_session::{Command, Export, MeshFormat, MeshScope, MeshView};
 use grana_ui::{
     Align, BuildContext, Corners, Cursor, Edges, Element, Fill, Icon, IconStyle, Key, Layer,
     Length, Level, Rect, Role, State, Surface, TextStyle, icon,
@@ -475,14 +475,46 @@ fn objects_tab<'a>(
         vec![picker],
     );
     let surfaces = set.kind() != ObjectKind::Spots;
-    let mesh = formats(ctx, id, surfaces, open);
+    let every = state.workspace.export_panel.mesh_every;
+    let exportable = sets
+        .iter()
+        .any(|set| set.kind() != ObjectKind::Spots && set.detected() > 0);
+    let scope = match every {
+        true => MeshScope::Every,
+        false => MeshScope::Selected(id),
+    };
+    let running = state.io.mesh.is_some();
+    let options = [
+        grana_i18n::export::selected(language),
+        grana_i18n::export::all(language),
+    ];
+    let selector = crate::view::segmented(
+        ctx,
+        "export.mesh.scope",
+        &options,
+        usize::from(every),
+        move |index| Message::SetExportMeshEvery(index == 1),
+    );
+    let writes = formats(
+        ctx,
+        scope,
+        open && !running
+            && match every {
+                true => exportable,
+                false => surfaces,
+            },
+    );
+    let mut rows = vec![selector, writes];
+    if let Some(mesh) = state.io.mesh {
+        rows.extend(mesh_rows(ctx, state, mesh));
+    }
     let mesh = card(
         ctx,
         "export.mesh",
         Icon::Cube,
         grana_i18n::export::mesh(language),
         None,
-        vec![mesh],
+        rows,
     );
     let label_actions = vec![
         action(
@@ -569,8 +601,7 @@ fn objects_tab<'a>(
 
 fn formats<'a>(
     ctx: &mut BuildContext<'_, Message>,
-    id: ObjectSetId,
-    surfaces: bool,
+    scope: MeshScope,
     open: bool,
 ) -> Element<'a, Message> {
     let inner = ctx.theme().metrics.corner_xs;
@@ -584,7 +615,7 @@ fn formats<'a>(
                     _ => Role::SurfaceHigh,
                 },
                 Length::Fill,
-                open && surfaces,
+                open,
             )
             .named(&format!("export.mesh.{}", format.extension()))
             .shaped(Corners::group_horizontal(
@@ -594,12 +625,53 @@ fn formats<'a>(
                 inner,
                 index == 0,
             ));
-        children.push(match open && surfaces {
-            true => button.press(Message::Command(Command::ExportMesh { set: id, format })),
+        children.push(match open {
+            true => button.press(Message::Command(Command::ExportMeshes { scope, format })),
             false => button,
         });
     }
     buttons(ctx, "export.mesh.formats", children)
+}
+
+fn mesh_rows<'a>(
+    ctx: &mut BuildContext<'_, Message>,
+    state: &'a View<'a>,
+    mesh: MeshView<'a>,
+) -> Vec<Element<'a, Message>> {
+    let mut rows = Vec::with_capacity(mesh.sets.len());
+    for (index, id) in mesh.sets.iter().enumerate() {
+        let Some(set) = state.scene.objects.get(*id) else {
+            continue;
+        };
+        let written = index < mesh.done;
+        let active = index == mesh.done;
+        let theme = *ctx.theme();
+        let color = match written || active {
+            true => theme.palette.on_surface,
+            false => theme.palette.on_surface_variant,
+        };
+        let name = ctx
+            .text(set.name(), TextStyle::new(theme.font(Level::Body), color))
+            .width(Length::Fill);
+        let status = match (written, active) {
+            (true, _) => ctx.icon(Icon::Check, 16.0, theme.palette.primary, IconStyle::FILLED),
+            (false, true) if mesh.total > 0 => ctx.caption(&grana_i18n::export::exporting_frames(
+                ctx.language(),
+                mesh.done as u32 + 1,
+                mesh.total as u32,
+            )),
+            (false, _) => ctx.caption(""),
+        };
+        rows.push(
+            grana_ui::row()
+                .key(Key::new("export.mesh.row").with(id.raw()))
+                .width(Length::Fill)
+                .gap(ROW_GAP)
+                .align(Align::Center)
+                .children([name, status]),
+        );
+    }
+    rows
 }
 
 fn tables_tab<'a>(

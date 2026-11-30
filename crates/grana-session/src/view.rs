@@ -4,7 +4,7 @@ use std::path::PathBuf;
 use grana_animation::Timeline;
 use grana_image::{Plate, Series, Well};
 use grana_project::{Export, NamedView};
-use grana_scene::{Measure, Progress, Revision, Scene};
+use grana_scene::{Measure, ObjectSetId, Progress, Revision, Scene};
 
 use crate::access::Access;
 use crate::command::Action;
@@ -110,6 +110,7 @@ pub enum Transfer {
 pub struct IoView<'a> {
     pub loading: Option<&'a str>,
     pub document: Option<(&'a str, usize, usize)>,
+    pub mesh: Option<MeshView<'a>>,
     pub message: Option<&'a Message>,
     pub failure: Option<&'a str>,
     pub name: Option<String>,
@@ -123,6 +124,13 @@ pub struct IoView<'a> {
     pub store: StoreView,
     pub network: Option<Network>,
     pub shortfall: Shortfall,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct MeshView<'a> {
+    pub sets: &'a [ObjectSetId],
+    pub done: usize,
+    pub total: usize,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]

@@ -22,6 +22,7 @@ labels! {
     dataset => "Dataset" / "数据集";
     archive => "OME-Zarr / OME-TIFF" / "OME-Zarr / OME-TIFF";
     object_set => "Object Set" / "对象集";
+    selected => "This set" / "当前集合";
     no_objects => "No objects to export" / "没有可导出的对象";
     mesh => "Mesh" / "网格";
     labels => "Labels" / "标签";

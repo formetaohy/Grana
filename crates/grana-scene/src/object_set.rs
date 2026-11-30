@@ -11,7 +11,7 @@ use grana_object::{
     ObjectId, ObjectIdSource, ObjectIds, RelationFrame, SpotSet, TrackId, TrackIds, TrackSet,
 };
 use grana_store::SpillStore;
-use grana_volume::Stretch;
+use grana_volume::{Spacing, Stretch};
 
 use crate::alignment::LocalizationAlignment;
 use crate::color::ObjectColor;
@@ -159,7 +159,7 @@ pub struct ObjectSet {
     hidden_total: usize,
     opacity: f32,
     material: Material,
-    voxel: f32,
+    voxel: Spacing,
     params: ObjectParams,
     track_style: Option<TrackStyle>,
     frames: Vec<FrameSlot>,
@@ -197,9 +197,9 @@ impl ObjectSet {
         color: [f32; 3],
         dataset: &Dataset,
     ) -> Self {
-        let voxel = dataset.voxel_size().min_element();
-        let params = kind.default_params(voxel);
-        let track_style = kind.track_style(voxel);
+        let voxel = dataset.spacing();
+        let params = kind.default_params(voxel.min_element());
+        let track_style = kind.track_style(voxel.min_element());
         let frames = (0..dataset.frame_count())
             .map(|_| FrameSlot::new())
             .collect::<Vec<_>>();
@@ -319,7 +319,7 @@ impl ObjectSet {
         self.channels
     }
 
-    pub fn voxel(&self) -> f32 {
+    pub fn voxel(&self) -> Spacing {
         self.voxel
     }
 
@@ -1441,7 +1441,7 @@ impl ObjectSet {
             hidden_total: 0,
             opacity,
             material,
-            voxel: dataset.voxel_size().min_element(),
+            voxel: dataset.spacing(),
             params,
             track_style,
             frames: (0..frame_count).map(|_| FrameSlot::new()).collect(),
@@ -2904,7 +2904,7 @@ impl ObjectSet {
         }
         self.curation = Arc::new(self.curation.scaled(stretch));
         self.provenance = self.provenance.scaled(stretch);
-        self.voxel = dataset.voxel_size().min_element();
+        self.voxel = dataset.spacing();
         *self.lock_track_bounds() = None;
         self.shape = Revision::mint();
         self.document = Revision::mint();
@@ -3192,11 +3192,11 @@ impl ObjectSet {
     }
 
     pub fn min_thickness(&self) -> f32 {
-        MIN_THICKNESS * self.voxel
+        MIN_THICKNESS * self.voxel.min_element()
     }
 
     pub fn max_thickness(&self) -> f32 {
-        MAX_THICKNESS * self.voxel
+        MAX_THICKNESS * self.voxel.min_element()
     }
 
     pub(crate) fn set_track_thickness(&mut self, thickness: f32, stamp: Revision) {
@@ -3278,27 +3278,29 @@ fn inherited_track(
     }
 }
 
-fn match_objects(held: &ObjectFrame, next: &ObjectFrame, voxel: f32) -> Vec<Option<ObjectId>> {
+fn match_objects(held: &ObjectFrame, next: &ObjectFrame, voxel: Spacing) -> Vec<Option<ObjectId>> {
     let anchors = held.anchors();
     let reach = |anchor: &grana_object::ObjectAnchor| {
-        let size = anchor.bounds().size();
-        [0, 1, 2].map(|axis| (0.5 * size[axis]).max(0.5 * voxel))
+        let size = voxel.voxels(anchor.bounds().size());
+        [0, 1, 2].map(|axis| (0.5 * size[axis]).max(0.5))
     };
     let bvh = grana_geometry::Bvh::new(anchors.iter().enumerate().map(|(object, anchor)| {
         (
             object as u32,
             grana_geometry::Primitive::ellipsoid(grana_geometry::Ellipsoid::new(
-                anchor.position(),
+                voxel.voxels(anchor.position()),
                 reach(anchor),
             )),
         )
     }));
     let mut claims = Vec::new();
     for (object, anchor) in next.anchors().iter().enumerate() {
-        let Some((distance, owner)) = bvh.nearest(glam::Vec3::from(anchor.position())) else {
+        let Some((distance, owner)) =
+            bvh.nearest(glam::Vec3::from(voxel.voxels(anchor.position())))
+        else {
             continue;
         };
-        if distance > voxel {
+        if distance > 1.0 {
             continue;
         }
         let Some(id) = held.id_of(owner as usize) else {

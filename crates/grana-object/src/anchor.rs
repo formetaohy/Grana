@@ -1,5 +1,5 @@
 use grana_geometry::Bounds;
-use grana_volume::Stretch;
+use grana_volume::{Spacing, Stretch};
 
 const SNAP_VOXELS: f32 = 3.0;
 const SNAP_SHARE: f32 = 0.5;
@@ -31,50 +31,50 @@ impl ObjectAnchor {
         Self::new(stretch.dot(self.position), self.bounds.scaled(stretch))
     }
 
-    pub fn scale(self) -> f32 {
-        let size = self.bounds.size();
+    pub fn scale(self, voxel: Spacing) -> f32 {
+        let size = voxel.voxels(self.bounds.size());
         (size[0] + size[1] + size[2]) / 6.0
     }
 
-    pub fn distance(self, point: [f32; 3]) -> f32 {
-        (0..3)
-            .map(|axis| (self.position[axis] - point[axis]).powi(2))
-            .sum::<f32>()
-            .sqrt()
+    pub fn distance(self, point: [f32; 3], voxel: Spacing) -> f32 {
+        voxel.length(displacement(self.position, point))
     }
 
-    pub fn clearance(self, other: &Self) -> f32 {
-        self.clearance_of(other.position)
-            .min(other.clearance_of(self.position))
+    pub fn clearance(self, other: &Self, voxel: Spacing) -> f32 {
+        self.clearance_of(other.position, voxel)
+            .min(other.clearance_of(self.position, voxel))
     }
 
-    pub fn clearance_of(self, point: [f32; 3]) -> f32 {
+    pub fn clearance_of(self, point: [f32; 3], voxel: Spacing) -> f32 {
         let low = self.bounds.min();
         let high = self.bounds.max();
-        (0..3)
-            .map(|axis| {
-                let below = low[axis] - point[axis];
-                let above = point[axis] - high[axis];
-                below.max(above).max(0.0).powi(2)
-            })
-            .sum::<f32>()
-            .sqrt()
+        let gap = [0, 1, 2].map(|axis| {
+            let below = low[axis] - point[axis];
+            let above = point[axis] - high[axis];
+            below.max(above).max(0.0)
+        });
+        voxel.length(gap)
     }
 }
 
-fn tolerance(record: f32, candidate: f32, voxel: f32) -> f32 {
-    SNAP_VOXELS * voxel + SNAP_SHARE * record.min(candidate)
+fn displacement(from: [f32; 3], to: [f32; 3]) -> [f32; 3] {
+    [from[0] - to[0], from[1] - to[1], from[2] - to[2]]
 }
 
-pub fn match_anchor(anchors: &[ObjectAnchor], position: [f32; 3], voxel: f32) -> Option<usize> {
+fn tolerance(record: f32, candidate: f32) -> f32 {
+    SNAP_VOXELS + SNAP_SHARE * record.min(candidate)
+}
+
+pub fn match_anchor(anchors: &[ObjectAnchor], position: [f32; 3], voxel: Spacing) -> Option<usize> {
     let mut best: Option<(f32, f32, usize)> = None;
     for (index, anchor) in anchors.iter().enumerate() {
-        let limit = tolerance(anchor.scale(), anchor.scale(), voxel);
-        let clearance = anchor.clearance_of(position);
+        let scale = anchor.scale(voxel);
+        let limit = tolerance(scale, scale);
+        let clearance = anchor.clearance_of(position, voxel);
         if clearance > limit {
             continue;
         }
-        let distance = anchor.distance(position);
+        let distance = anchor.distance(position, voxel);
         if best.is_none_or(|(best_clearance, best_distance, _)| {
             (clearance, distance) < (best_clearance, best_distance)
         }) {
@@ -87,20 +87,20 @@ pub fn match_anchor(anchors: &[ObjectAnchor], position: [f32; 3], voxel: f32) ->
 pub fn assign(
     records: &[ObjectAnchor],
     anchors: &[ObjectAnchor],
-    voxel: f32,
+    voxel: Spacing,
 ) -> Vec<Option<usize>> {
     let mut candidates = Vec::new();
     for (record_index, record) in records.iter().enumerate() {
-        let scale = record.scale();
+        let scale = record.scale(voxel);
         for (anchor_index, anchor) in anchors.iter().enumerate() {
-            let limit = tolerance(scale, anchor.scale(), voxel);
-            let clearance = record.clearance(anchor);
+            let limit = tolerance(scale, anchor.scale(voxel));
+            let clearance = record.clearance(anchor, voxel);
             if clearance > limit {
                 continue;
             }
             candidates.push((
                 clearance / limit,
-                record.distance(anchor.position),
+                record.distance(anchor.position(), voxel),
                 record_index,
                 anchor_index,
             ));

@@ -3,9 +3,11 @@ use std::sync::atomic::AtomicBool;
 
 use grana_measure::{Aggregate, Group, Table};
 use grana_mesh::Format as MeshFormat;
-use grana_scene::{MeasureKey, TableRequest, Trace};
+use grana_scene::{MeasureKey, ObjectKind, TableRequest, Trace};
 
 use super::*;
+
+use crate::command::MeshScope;
 
 use crate::task::Progress;
 
@@ -474,69 +476,163 @@ impl Session {
         }
     }
 
-    pub(super) fn export_mesh(&mut self, set: ObjectSetId, format: MeshFormat) {
+    pub(super) fn export_meshes(&mut self, scope: MeshScope, format: MeshFormat) {
+        if self.tasks.writing() {
+            self.message = Some(Message::error("an export is already running"));
+            return;
+        }
         let Some(scene) = self.scene.as_ref() else {
             return;
         };
-        let Some((target, title)) = mesh_target(scene, set, format) else {
+        let sets = match scope {
+            MeshScope::Selected(set) => vec![set],
+            MeshScope::Every => scene
+                .objects
+                .iter()
+                .filter(|set| set.kind() != ObjectKind::Spots && set.detected() > 0)
+                .map(grana_scene::ObjectSet::id)
+                .collect::<Vec<_>>(),
+        };
+        if sets.is_empty() {
+            self.message = Some(Message::error("the scene holds no surface to export"));
+            return;
+        }
+        let every = sets.len() > 1;
+        let title = match every {
+            true => "Export every surface mesh".to_string(),
+            false => {
+                let name = scene
+                    .objects
+                    .get(sets[0])
+                    .map_or("mesh", grana_scene::ObjectSet::name);
+                format!("Export {name} mesh")
+            }
+        };
+        let folder = every || format == MeshFormat::Stl;
+        if folder {
+            let title = match format {
+                MeshFormat::Stl => format!("{title} into folders"),
+                _ => format!("{title} into a folder"),
+            };
+            self.ask(Inquiry::folder(title), move |session, path| {
+                if let Some(folder) = path {
+                    session.write_meshes(sets, format, folder, true);
+                }
+            });
+            return;
+        }
+        let Some(name) = mesh_name(scene, sets[0], format) else {
             return;
         };
-        match format {
-            MeshFormat::Stl => self.ask(Inquiry::folder(title), move |session, path| {
-                if let Some(folder) = path {
-                    session.write_mesh(set, format, folder.join(target));
+        self.ask(
+            Inquiry::save(title, name).filter(format.label(), &[format.extension()]),
+            move |session, path| {
+                if let Some(path) = path {
+                    session.write_meshes(sets, format, path, false);
                 }
-            }),
-            format => self.ask(
-                Inquiry::save(title, target).filter(format.label(), &[format.extension()]),
-                move |session, path| {
-                    if let Some(path) = path {
-                        session.write_mesh(set, format, path);
-                    }
-                },
-            ),
-        }
+            },
+        );
     }
 
-    fn write_mesh(&mut self, set: ObjectSetId, format: MeshFormat, target: PathBuf) {
+    fn write_meshes(
+        &mut self,
+        sets: Vec<ObjectSetId>,
+        format: MeshFormat,
+        base: PathBuf,
+        folder: bool,
+    ) {
         let Some(scene) = self.scene.as_ref() else {
             return;
         };
-        let Some(object) = scene.objects.get(set) else {
-            return;
-        };
-        let name = object.name().to_string();
         let time = scene.time();
-        self.message = match grana_pipeline::mesh::write(scene, set, time, format, &target) {
-            Ok(grana_pipeline::mesh::Export::Written) => Some(Message::info(format!(
+        let mut jobs = Vec::with_capacity(sets.len());
+        for set in sets {
+            let target = match folder {
+                true => match mesh_name(scene, set, format) {
+                    Some(name) => base.join(name),
+                    None => return,
+                },
+                false => base.clone(),
+            };
+            match grana_pipeline::mesh::Job::new(scene, set, time, format, target) {
+                Ok(job) => jobs.push(job),
+                Err(detail) => {
+                    self.message = Some(Message::error(detail));
+                    return;
+                }
+            }
+        }
+        self.tasks.meshes = Some(Meshes::start(format, jobs));
+    }
+
+    pub(super) fn finish_meshes(
+        &mut self,
+        format: MeshFormat,
+        outcomes: Vec<(ObjectSetId, MeshOutcome)>,
+    ) {
+        if outcomes.is_empty() {
+            self.message = Some(Message::error(
+                "the mesh export stopped before the files were written",
+            ));
+            return;
+        }
+        let mut written = Vec::new();
+        let mut empty = 0usize;
+        let mut failed = Vec::new();
+        for (set, outcome) in outcomes {
+            match outcome {
+                MeshOutcome::Written(path) => {
+                    grana_log::info!(
+                        target: "grana::session",
+                        set = set.raw(),
+                        path = %path.display(),
+                        "the mesh export wrote an object set"
+                    );
+                    written.push(path);
+                }
+                MeshOutcome::Empty => empty += 1,
+                MeshOutcome::Failed(detail) => failed.push(detail),
+            }
+        }
+        if !failed.is_empty() {
+            let detail = format!("could not write every mesh: {}", failed.join("; "));
+            for failure in failed {
+                grana_log::error!(target: "grana::session", %failure, "a mesh export failed");
+            }
+            self.message = Some(Message::error(detail));
+            return;
+        }
+        self.message = Some(match written.first() {
+            Some(path) if written.len() == 1 => Message::info(format!(
                 "wrote the {} mesh to {}",
                 format.label(),
-                target.display()
-            ))),
-            Ok(grana_pipeline::mesh::Export::Empty) => Some(Message::error(format!(
-                "{name} holds no mesh at frame {time}"
-            ))),
-            Err(detail) => Some(Message::error(detail)),
-        };
+                path.display()
+            )),
+            Some(path) => Message::info(format!(
+                "wrote {} {} meshes to {}",
+                written.len(),
+                format.label(),
+                path.parent().unwrap_or(path).display()
+            )),
+            None => Message::error(match empty {
+                1 => "the object set holds no mesh at this frame".to_string(),
+                empty => format!("none of the {empty} object sets holds a mesh at this frame"),
+            }),
+        });
+        self.touch();
     }
 }
 
-fn mesh_target(scene: &Scene, set: ObjectSetId, format: MeshFormat) -> Option<(String, String)> {
+fn mesh_name(scene: &Scene, set: ObjectSetId, format: MeshFormat) -> Option<String> {
     let object = scene.objects.get(set)?;
-    let name = object.name().to_string();
-    let key = object.key().as_str().to_string();
-    let time = scene.time();
     let stem = format!(
-        "{}-{}-t{time:04}",
+        "{}-{}-t{:04}",
         crate::slug(scene.dataset.name()),
-        crate::slug(&key)
+        crate::slug(object.key().as_str()),
+        scene.time()
     );
-    let title = format!("Export {name} mesh");
     Some(match format {
-        MeshFormat::Stl => {
-            let title = format!("{title} into a folder named {stem}");
-            (stem, title)
-        }
-        format => (format!("{stem}.{}", format.extension()), title),
+        MeshFormat::Stl => stem,
+        format => format!("{stem}.{}", format.extension()),
     })
 }

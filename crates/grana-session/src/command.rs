@@ -17,6 +17,12 @@ use grana_volume::{Clip, Intensity, Region, Spacing};
 
 pub use grana_project::Export;
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MeshScope {
+    Selected(ObjectSetId),
+    Every,
+}
+
 #[derive(Clone)]
 pub enum Command {
     OpenAny,
@@ -435,8 +441,8 @@ pub enum Command {
         target: ObjectSetId,
         shift: i32,
     },
-    ExportMesh {
-        set: ObjectSetId,
+    ExportMeshes {
+        scope: MeshScope,
         format: MeshFormat,
     },
     ExportLabels(ObjectSetId),
@@ -947,7 +953,7 @@ impl Command {
             Self::ExportProvenance => Nature::View(None),
             Self::ExportPackage => Nature::View(None),
             Self::ExportRelation { .. } => Nature::View(None),
-            Self::ExportMesh { .. } => Nature::View(None),
+            Self::ExportMeshes { .. } => Nature::View(None),
             Self::ExportLabels(..) => Nature::View(None),
             Self::ExportAllLabels => Nature::View(None),
             Self::ExportDataset => Nature::View(None),

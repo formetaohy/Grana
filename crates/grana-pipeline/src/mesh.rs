@@ -1,14 +1,127 @@
 use std::fs::File;
 use std::io::BufWriter;
-use std::path::Path;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use grana_mesh::{Format, Material};
-use grana_scene::{ObjectSet, ObjectSetId, Scene};
+use grana_scene::{ObjectSetId, ObjectSource, Scene};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Export {
     Empty,
     Written,
+}
+
+pub struct Job {
+    set: ObjectSetId,
+    object: ObjectSource,
+    name: String,
+    key: String,
+    time: u32,
+    format: Format,
+    colors: Option<Vec<[f32; 3]>>,
+    color: [f32; 3],
+    opacity: f32,
+    surface: grana_display::Material,
+    target: PathBuf,
+}
+
+impl Job {
+    pub fn new(
+        scene: &Scene,
+        set: ObjectSetId,
+        time: u32,
+        format: Format,
+        target: PathBuf,
+    ) -> Result<Self, String> {
+        let object = scene
+            .objects
+            .get(set)
+            .ok_or_else(|| "the mesh export names no object set".to_string())?;
+        Ok(Self {
+            set,
+            object: object.source(),
+            name: object.name().to_string(),
+            key: object.key().as_str().to_string(),
+            time,
+            format,
+            colors: scene.object_colors(object),
+            color: object.color(),
+            opacity: object.opacity(),
+            surface: object.material(),
+            target,
+        })
+    }
+
+    pub fn set(&self) -> ObjectSetId {
+        self.set
+    }
+
+    pub fn target(&self) -> &Path {
+        &self.target
+    }
+
+    pub fn write(self, cancel: &AtomicBool) -> Result<Export, String> {
+        let Self {
+            object,
+            name,
+            key,
+            time,
+            format,
+            target,
+            ..
+        } = &self;
+        let frame = object
+            .frame(*time)
+            .ok_or_else(|| format!("{name} holds no frame {time}"))?;
+        let geometry = match frame.geometry().map_err(|error| error.to_string())? {
+            Some(geometry) if geometry.object_count() > 0 => geometry,
+            _ => return Ok(Export::Empty),
+        };
+        match format {
+            Format::Obj => atomic(target, |file| {
+                grana_mesh::write_obj(BufWriter::new(file), &geometry, key)
+            })?,
+            Format::Glb => {
+                let materials = self.materials(geometry.object_count());
+                atomic(target, |file| {
+                    grana_mesh::write_glb(BufWriter::new(file), &geometry, key, &materials)
+                })?
+            }
+            Format::Stl => {
+                let atomic =
+                    grana_file::Atomic::directory(target).map_err(|error| failed(target, error))?;
+                for index in 0..geometry.object_count() {
+                    if cancel.load(Ordering::Relaxed) {
+                        return Err("the mesh export was cancelled".to_string());
+                    }
+                    let path = atomic.staging().join(format!("{index:06}.stl"));
+                    let file = File::create(&path).map_err(|error| failed(&path, error))?;
+                    grana_mesh::write_stl(BufWriter::new(file), &geometry, index)
+                        .map_err(|error| failed(&path, mesh_error(error)))?;
+                }
+                atomic.commit().map_err(|error| failed(target, error))?;
+            }
+        }
+        Ok(Export::Written)
+    }
+
+    fn materials(&self, objects: usize) -> Vec<Material> {
+        (0..objects)
+            .map(|index| {
+                let color = self
+                    .colors
+                    .as_ref()
+                    .and_then(|colors| colors.get(index).copied())
+                    .unwrap_or(self.color);
+                Material::new(
+                    grana_display::srgb_to_linear(color),
+                    self.opacity,
+                    self.surface,
+                )
+            })
+            .collect()
+    }
 }
 
 pub fn write(
@@ -18,59 +131,7 @@ pub fn write(
     format: Format,
     target: &Path,
 ) -> Result<Export, String> {
-    let object = scene
-        .objects
-        .get(set)
-        .ok_or_else(|| "the mesh export names no object set".to_string())?;
-    let name = object.name().to_string();
-    let frame = object
-        .frame_shared(time)
-        .ok_or_else(|| format!("{name} holds no frame {time}"))?;
-    let geometry = match frame.geometry().map_err(|error| error.to_string())? {
-        Some(geometry) if geometry.object_count() > 0 => geometry,
-        _ => return Ok(Export::Empty),
-    };
-    let key = object.key().as_str().to_string();
-    match format {
-        Format::Obj => atomic(target, |file| {
-            grana_mesh::write_obj(BufWriter::new(file), &geometry, &key)
-        })?,
-        Format::Glb => {
-            let materials = materials(scene, object, geometry.object_count());
-            atomic(target, |file| {
-                grana_mesh::write_glb(BufWriter::new(file), &geometry, &key, &materials)
-            })?
-        }
-        Format::Stl => {
-            let atomic =
-                grana_file::Atomic::directory(target).map_err(|error| failed(target, error))?;
-            for index in 0..geometry.object_count() {
-                let path = atomic.staging().join(format!("{index:06}.stl"));
-                let file = File::create(&path).map_err(|error| failed(&path, error))?;
-                grana_mesh::write_stl(BufWriter::new(file), &geometry, index)
-                    .map_err(|error| failed(&path, mesh_error(error)))?;
-            }
-            atomic.commit().map_err(|error| failed(target, error))?;
-        }
-    }
-    Ok(Export::Written)
-}
-
-pub fn materials(scene: &Scene, object: &ObjectSet, objects: usize) -> Vec<Material> {
-    let colors = scene.object_colors(object);
-    (0..objects)
-        .map(|index| {
-            let color = colors
-                .as_ref()
-                .and_then(|colors| colors.get(index).copied())
-                .unwrap_or_else(|| object.color());
-            Material::new(
-                grana_display::srgb_to_linear(color),
-                object.opacity(),
-                object.material(),
-            )
-        })
-        .collect()
+    Job::new(scene, set, time, format, target.to_path_buf())?.write(&AtomicBool::new(false))
 }
 
 fn atomic(

@@ -573,8 +573,9 @@ impl Scene {
         extents: &[Option<MaskExtent>],
         previous: &[Option<MaskExtent>],
     ) -> Option<Region> {
-        let voxel = self.dataset.voxel_size().max_element();
-        let mut margin = self.mask_radius + voxel;
+        let voxel = self.dataset.spacing();
+        let spacing = Vec3::new(voxel.x(), voxel.y(), voxel.z());
+        let mut margin = Vec3::splat(self.mask_radius) + spacing;
         let mut low = Vec3::splat(f32::INFINITY);
         let mut high = Vec3::splat(f32::NEG_INFINITY);
         let mut bounded = false;
@@ -585,7 +586,7 @@ impl Scene {
             let Some(entry) = self.derived.get(index) else {
                 continue;
             };
-            margin += entry.spec().operation().spread()?;
+            margin += Vec3::splat(entry.spec().operation().spread()?);
             let held = extents
                 .get(index)
                 .copied()
@@ -601,7 +602,6 @@ impl Scene {
         if !bounded {
             return None;
         }
-        let margin = Vec3::splat(margin);
         Some(Region::axis_aligned(low - margin, high + margin))
     }
 

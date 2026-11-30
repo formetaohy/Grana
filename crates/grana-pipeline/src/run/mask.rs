@@ -5,7 +5,7 @@ use grana_object::{
     Mask, MaskEdit, MaskMode, MaskTool, ObjectAnchor, Roi, Shape, SurfaceSet, assign,
 };
 use grana_scene::{Drifts, ObjectFrame, ObjectSource};
-use grana_volume::{Level, VoxelData};
+use grana_volume::{Level, Spacing, VoxelData};
 
 use crate::channels::Channels;
 
@@ -24,7 +24,7 @@ pub struct MaskRequest<'a> {
 pub fn mask(
     reader: &Channels,
     source: &ObjectSource,
-    voxel: f32,
+    voxel: Spacing,
     request: &MaskRequest<'_>,
 ) -> Result<Vec<crate::run::EditedFrame>, String> {
     let mut edited = Vec::new();
@@ -82,7 +82,7 @@ fn grouped(strokes: &[MaskEdit]) -> Vec<(u32, Vec<&MaskEdit>)> {
 fn targets<'a>(
     current: &SurfaceSet,
     strokes: &[&'a MaskEdit],
-    voxel: f32,
+    voxel: Spacing,
     frame: u32,
 ) -> Result<Vec<(usize, Vec<&'a MaskEdit>)>, String> {
     let anchors = current

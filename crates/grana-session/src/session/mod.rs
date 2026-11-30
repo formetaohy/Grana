@@ -13,6 +13,7 @@ mod interop;
 mod label;
 mod localization;
 mod mask;
+mod mesh;
 mod montage;
 mod open;
 mod package;
@@ -69,8 +70,8 @@ use crate::shelf::Shelf;
 use crate::task::Poll;
 use crate::view::{
     BatchComparison, BatchDataset, BatchInteraction, BatchMetric, BatchSignificance, BatchView,
-    Held, HistoryView, ImportNote, IoView, Message, PlateView, SeriesView, Shortfall, StoreView,
-    Transfer,
+    Held, HistoryView, ImportNote, IoView, MeshView, Message, PlateView, SeriesView, Shortfall,
+    StoreView, Transfer,
 };
 use crate::{Action, Analysis, Command, Inquiry, Series, Source, Stream};
 use edit::{Edits, Follow, Rollback};
@@ -81,6 +82,7 @@ use grana_pipeline::{
 };
 use grana_protocol::{NamedViewSpec, Protocol, Staged, Step, ViewSpec};
 pub use localization::Localizations;
+use mesh::{Meshes, Outcome as MeshOutcome};
 use recover::{Restore, Restored};
 use stitch::Stitch;
 use surface::Surfaces;
@@ -679,10 +681,15 @@ impl Session {
             .map_or(0.0, |scene| scene.dataset.frame_interval());
         let stats = self.store.stats();
         let document = self.tasks.document();
+        let mesh = self
+            .tasks
+            .meshes()
+            .map(|(sets, done, total)| MeshView { sets, done, total });
         IoView {
             shortfall,
             loading: self.loading.as_deref(),
             document,
+            mesh,
             message: self.message.as_ref(),
             failure,
             name: self.document_name(),

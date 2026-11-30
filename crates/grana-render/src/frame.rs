@@ -46,6 +46,27 @@ pub(crate) struct FrameData {
     pub packs: [u32; 4],
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct CullKey {
+    planes: [[u32; 4]; 6],
+    region: [u32; 4],
+    axis: [[u32; 4]; 3],
+    shadow: bool,
+    epoch: u64,
+}
+
+impl CullKey {
+    pub(crate) fn of(data: &FrameData, epoch: u64) -> Self {
+        Self {
+            planes: std::array::from_fn(|plane| data.planes[plane].map(f32::to_bits)),
+            region: data.region_center.map(f32::to_bits),
+            axis: std::array::from_fn(|axis| data.region_axis[axis].map(f32::to_bits)),
+            shadow: data.march[1] > 0.0,
+            epoch,
+        }
+    }
+}
+
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Pod, Zeroable)]
 pub(crate) struct ScheduleData {

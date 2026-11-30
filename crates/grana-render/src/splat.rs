@@ -13,6 +13,7 @@ use wgpu::{
     ShaderSource, StoreOp, VertexState,
 };
 
+use crate::frame::{CullKey, FrameData};
 use crate::layout::Layouts;
 use crate::renderer::SliceTargets;
 use crate::target::{PICK_FORMAT, SCENE_FORMAT};
@@ -452,6 +453,8 @@ pub(crate) struct SplatPasses {
     bytes: u64,
     instances: u64,
     scratch: Vec<SplatGeometry>,
+    epoch: u64,
+    cull_key: Option<CullKey>,
     cull: ComputePipeline,
     slice: RenderPipeline,
     key: RenderPipeline,
@@ -595,6 +598,8 @@ impl SplatPasses {
             bytes: 0,
             instances: 0,
             scratch: Vec::new(),
+            epoch: 0,
+            cull_key: None,
             cull,
             slice,
             key,
@@ -612,6 +617,8 @@ impl SplatPasses {
         self.count = 0;
         self.bytes = 0;
         self.instances = 0;
+        self.epoch = self.epoch.wrapping_add(1);
+        self.cull_key = None;
     }
 
     pub fn set(
@@ -693,6 +700,7 @@ impl SplatPasses {
                 .push((slot.base, slot.base + slot.len as u32, entry.0, entry.1));
         }
         self.ranges.sort_unstable();
+        self.epoch = self.epoch.wrapping_add(1);
     }
 
     pub fn ranges(&self) -> Vec<Range> {
@@ -725,10 +733,22 @@ impl SplatPasses {
         self.instances
     }
 
-    pub fn cull_volume(&self, encoder: &mut CommandEncoder, scene: &BindGroup) {
+    pub fn cull_volume(
+        &mut self,
+        queue: &Queue,
+        encoder: &mut CommandEncoder,
+        scene: &BindGroup,
+        data: &FrameData,
+    ) {
         if self.active.is_empty() {
             return;
         }
+        let key = CullKey::of(data, self.epoch);
+        if self.cull_key == Some(key) {
+            return;
+        }
+        self.cull_key = Some(key);
+        self.rewind(queue);
         let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
             label: Some("grana.splat.cull.volume.pass"),
             timestamp_writes: None,

@@ -5,6 +5,7 @@ use grana_object::{
     SurfaceSet, SurfaceTopology,
 };
 use grana_store::SpillStore;
+use grana_volume::Spacing;
 
 use super::cut::{self, Piece};
 
@@ -13,7 +14,7 @@ const EMPTY: u32 = u32::MAX;
 pub fn apply(
     set: &SurfaceSet,
     edit: &SurfaceEdit,
-    voxel: f32,
+    voxel: Spacing,
     store: Option<&Arc<SpillStore>>,
     ids: &ObjectIdSource,
 ) -> Result<SurfaceSet, String> {

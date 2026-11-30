@@ -95,6 +95,7 @@ pub fn apply(
                 None => workspace.export_panel.open = false,
             },
             Message::SetExportSet(set) => workspace.export_panel.set = Some(set),
+            Message::SetExportMeshEvery(every) => workspace.export_panel.mesh_every = every,
             Message::ToggleSidebar => workspace.sidebar_hidden = !workspace.sidebar_hidden,
             Message::SetDockHeight(value) => {
                 let height = if workspace.dock_height > 0.0 {

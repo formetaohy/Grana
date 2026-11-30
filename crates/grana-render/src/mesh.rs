@@ -15,6 +15,7 @@ use wgpu::{
     util::DeviceExt,
 };
 
+use crate::frame::CullKey;
 use crate::layout::Layouts;
 use crate::schema::{Layer, LayerKey, SceneFrame, Style};
 use crate::target::{NORMAL_FORMAT, PICK_FORMAT, SCENE_FORMAT};
@@ -200,6 +201,8 @@ pub(crate) struct MeshPasses {
     budget: u64,
     resident: u64,
     surface: SurfaceInfo,
+    epoch: u64,
+    cull_key: Option<CullKey>,
     cull: ComputePipeline,
     normal_pipeline: RenderPipeline,
     opaque_pipeline: RenderPipeline,
@@ -433,6 +436,8 @@ impl MeshPasses {
             budget,
             resident: 0,
             surface: SurfaceInfo::default(),
+            epoch: 0,
+            cull_key: None,
             cull,
             normal_pipeline,
             opaque_pipeline,
@@ -454,6 +459,8 @@ impl MeshPasses {
         self.active.clear();
         self.resident = 0;
         self.surface = SurfaceInfo::default();
+        self.epoch = self.epoch.wrapping_add(1);
+        self.cull_key = None;
     }
 
     pub fn surface(&self) -> SurfaceInfo {
@@ -547,6 +554,7 @@ impl MeshPasses {
             self.active.push((geometry_key, layer.key));
         }
         self.evict();
+        self.epoch = self.epoch.wrapping_add(1);
         self.surface = SurfaceInfo {
             requested: scene.layers.len(),
             drawn: self.active.len(),
@@ -608,10 +616,21 @@ impl MeshPasses {
         queue.write_buffer(&self.uniforms, 0, bytemuck::bytes_of(&uniforms));
     }
 
-    pub fn cull(&self, queue: &Queue, encoder: &mut CommandEncoder, scene: &BindGroup) {
+    pub fn cull(
+        &mut self,
+        queue: &Queue,
+        encoder: &mut CommandEncoder,
+        scene: &BindGroup,
+        data: &crate::frame::FrameData,
+    ) {
         if self.active.is_empty() {
             return;
         }
+        let key = CullKey::of(data, self.epoch);
+        if self.cull_key == Some(key) {
+            return;
+        }
+        self.cull_key = Some(key);
         for (geometry, _) in &self.active {
             self.geometries[geometry].draws.reset(queue);
         }

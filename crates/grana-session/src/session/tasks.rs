@@ -2,6 +2,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use grana_measure::{ColumnValues, Plot, Table};
+use grana_mesh::Format as MeshFormat;
 use grana_pipeline::export::Summary;
 use grana_scene::{
     MaterializeRequest, MeasureKey, ObjectSetId, PlotKey, PlotRequest, Rows, RowsRequest,
@@ -15,6 +16,7 @@ use super::dataset::DatasetExport;
 use super::derived::PendingChannel;
 use super::export::Writer;
 use super::label::Labels;
+use super::mesh::{Meshes, Outcome};
 use super::montage::Montage;
 use super::package::Export as Package;
 use super::preview::Previews;
@@ -48,6 +50,10 @@ pub(super) enum Completion {
     Labels {
         set: ObjectSetId,
         outcome: Result<Written, String>,
+    },
+    Meshes {
+        format: MeshFormat,
+        outcomes: Vec<(ObjectSetId, Outcome)>,
     },
     Csv {
         name: String,
@@ -160,6 +166,7 @@ pub(super) struct Tasks {
     pub plot: Option<PlotJob>,
     pub document: Option<Document>,
     pub labels: Option<Labels>,
+    pub meshes: Option<Meshes>,
     pub csv: Option<(Writer, String)>,
     pub geff: Option<Writer>,
     pub localizations: Option<Writer>,
@@ -276,6 +283,24 @@ impl Tasks {
                         outcome: Err(
                             "the label export stopped before the image was written".to_string()
                         ),
+                    });
+                }
+            }
+        }
+        if let Some(slot) = self.meshes.as_mut() {
+            stepped |= slot.stepped();
+            let format = slot.format();
+            match slot.poll() {
+                Poll::Event(outcomes) => {
+                    self.meshes = None;
+                    completions.push(Completion::Meshes { format, outcomes });
+                }
+                Poll::Empty => {}
+                Poll::Closed => {
+                    self.meshes = None;
+                    completions.push(Completion::Meshes {
+                        format,
+                        outcomes: Vec::new(),
                     });
                 }
             }
@@ -472,6 +497,7 @@ impl Tasks {
 
     pub(super) fn writing(&self) -> bool {
         self.labels.is_some()
+            || self.meshes.is_some()
             || self.csv.is_some()
             || self.geff.is_some()
             || self.localizations.is_some()
@@ -547,6 +573,10 @@ impl Tasks {
             let (done, total) = labels.progress();
             return Some((labels.label(), done, total));
         }
+        if let Some(meshes) = self.meshes.as_ref() {
+            let (done, total) = meshes.progress();
+            return Some((meshes.label(), done, total));
+        }
         if let Some(provenance) = self.provenance.as_ref() {
             let (done, total) = provenance.progress();
             return Some((provenance.label(), done, total));
@@ -585,6 +615,12 @@ impl Tasks {
         Some((document.label(), done, total))
     }
 
+    pub(super) fn meshes(&self) -> Option<(&[ObjectSetId], usize, usize)> {
+        let meshes = self.meshes.as_ref()?;
+        let (done, total) = meshes.progress();
+        Some((meshes.sets(), done, total))
+    }
+
     pub(super) fn start_measure(&mut self, request: TableRequest) {
         self.measure = Some(Measure::start(request));
     }
@@ -620,6 +656,7 @@ impl Tasks {
         self.plot = None;
         self.document = None;
         self.labels = None;
+        self.meshes = None;
         self.csv = None;
         self.geff = None;
         self.localizations = None;
@@ -654,6 +691,7 @@ impl Session {
                 self.finish_document(path, hash, target, outcome);
             }
             Completion::Labels { set, outcome } => self.finish_labels(set, outcome),
+            Completion::Meshes { format, outcomes } => self.finish_meshes(format, outcomes),
             Completion::Csv { name, outcome } => self.finish_csv(name, outcome),
             Completion::Geff(outcome) => self.finish_geff(outcome),
             Completion::Localizations(outcome) => self.finish_localizations(outcome),

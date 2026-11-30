@@ -32,6 +32,31 @@ impl Spacing {
         self.z
     }
 
+    pub fn min_element(self) -> f32 {
+        self.x.min(self.y).min(self.z)
+    }
+
+    pub fn max_element(self) -> f32 {
+        self.x.max(self.y).max(self.z)
+    }
+
+    pub fn mean_element(self) -> f32 {
+        (self.x + self.y + self.z) / 3.0
+    }
+
+    pub fn voxels(self, delta: [f32; 3]) -> [f32; 3] {
+        [delta[0] / self.x, delta[1] / self.y, delta[2] / self.z]
+    }
+
+    pub fn length(self, delta: [f32; 3]) -> f32 {
+        let measured = self.voxels(delta);
+        (measured[0] * measured[0] + measured[1] * measured[1] + measured[2] * measured[2]).sqrt()
+    }
+
+    pub fn world(self, voxels: [f32; 3]) -> [f32; 3] {
+        [voxels[0] * self.x, voxels[1] * self.y, voxels[2] * self.z]
+    }
+
     pub fn world_extent(self, extent: Extent) -> [f32; 3] {
         [
             extent.x() as f32 * self.x,
