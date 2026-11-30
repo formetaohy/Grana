@@ -6,19 +6,32 @@ const WORD: usize = 64;
 const REACH: usize = 3;
 const SHIFT: usize = 1;
 
+#[derive(Default)]
 pub(super) struct Band {
     active: Bits,
     needed: Bits,
+    solid: Bits,
+    boundary: Bits,
+    current: Vec<u64>,
+    swapped: Vec<u64>,
 }
 
 impl Band {
-    pub(super) fn new(mask: &[bool], dims: [usize; 3], inside: &[Range<usize>; 3]) -> Self {
+    pub(super) fn rebuild(&mut self, mask: &[bool], dims: [usize; 3], inside: &[Range<usize>; 3]) {
         assert!(
             mask.len() == dims[0] * dims[1] * dims[2],
             "a surface mask covers its array"
         );
+        let Self {
+            active,
+            needed,
+            solid,
+            boundary,
+            current,
+            swapped,
+        } = self;
         let spans = dims.map(|value| value + 2 * SHIFT);
-        let mut solid = Bits::new(spans);
+        solid.reshape(spans);
         for z in inside[2].clone() {
             for y in inside[1].clone() {
                 let base = dims[0] * (y + dims[1] * z);
@@ -30,7 +43,7 @@ impl Band {
             }
         }
         let rows = solid.rows();
-        let mut boundary = Bits::new(spans);
+        boundary.reshape(spans);
         for z in 0..spans[2] {
             for y in 0..spans[1] {
                 for word in 0..rows {
@@ -63,7 +76,7 @@ impl Band {
                 }
             }
         }
-        let mut active = Bits::new(spans);
+        active.reshape(spans);
         for z in 0..spans[2] {
             for y in 0..spans[1] {
                 for word in 0..rows {
@@ -96,8 +109,9 @@ impl Band {
                 }
             }
         }
-        let needed = dilate(active.words(), spans, rows, REACH);
-        Self { active, needed }
+        needed.reshape(spans);
+        dilate(current, swapped, active.words(), spans, rows, REACH);
+        needed.words_mut().copy_from_slice(current);
     }
 
     pub(super) fn active_word(&self, y: usize, z: usize, word: usize) -> u64 {
@@ -109,9 +123,18 @@ impl Band {
     }
 }
 
-fn dilate(words: &[u64], spans: [usize; 3], rows: usize, reach: usize) -> Bits {
-    let mut current = words.to_vec();
-    let mut scratch = vec![0u64; words.len()];
+fn dilate(
+    current: &mut Vec<u64>,
+    scratch: &mut Vec<u64>,
+    words: &[u64],
+    spans: [usize; 3],
+    rows: usize,
+    reach: usize,
+) {
+    current.clear();
+    current.extend_from_slice(words);
+    scratch.clear();
+    scratch.resize(words.len(), 0);
     for z in 0..spans[2] {
         for y in 0..spans[1] {
             let base = rows * (y + spans[1] * z);
@@ -131,7 +154,7 @@ fn dilate(words: &[u64], spans: [usize; 3], rows: usize, reach: usize) -> Bits {
             }
         }
     }
-    std::mem::swap(&mut current, &mut scratch);
+    std::mem::swap(current, scratch);
     for z in 0..spans[2] {
         for y in 0..spans[1] {
             let base = rows * (y + spans[1] * z);
@@ -150,7 +173,7 @@ fn dilate(words: &[u64], spans: [usize; 3], rows: usize, reach: usize) -> Bits {
             }
         }
     }
-    std::mem::swap(&mut current, &mut scratch);
+    std::mem::swap(current, scratch);
     for z in 0..spans[2] {
         for y in 0..spans[1] {
             let base = rows * (y + spans[1] * z);
@@ -169,6 +192,5 @@ fn dilate(words: &[u64], spans: [usize; 3], rows: usize, reach: usize) -> Bits {
             }
         }
     }
-    std::mem::swap(&mut current, &mut scratch);
-    Bits::from_words(spans, current)
+    std::mem::swap(current, scratch);
 }

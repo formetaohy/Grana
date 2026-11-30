@@ -13,6 +13,7 @@ const TOP: u32 = 63u;
 const COVERAGE_FLOOR: f32 = 0.05;
 const LEVELS: f32 = 255.0;
 const WEIGHT: f32 = 255.0;
+const WEIGHT_TOTAL: f32 = 3500000000.0;
 const TILE: i32 = 2;
 const LUMA: vec3<f32> = vec3<f32>(0.2126, 0.7152, 0.0722);
 
@@ -66,6 +67,7 @@ fn reduce(@builtin(global_invocation_id) id: vec3<u32>) {
         let tile = tile_luminance(pixel);
         bin = bin_of(LEVELS * abs(tile.resolved - tile.odd));
     }
-    let weight = max(u32(coverage * WEIGHT + 0.5), 1u);
+    let pixels = f32(limit.region.z) * f32(limit.region.w);
+    let weight = max(u32(coverage * min(WEIGHT, WEIGHT_TOTAL / pixels) + 0.5), 1u);
     atomicAdd(&bins[bin], weight);
 }

@@ -88,6 +88,18 @@ impl<'a> Sources<'a> {
     }
 }
 
+#[derive(Default)]
+pub struct SurfaceWorker {
+    tiles: Vec<tile::TileScratch>,
+    morph: Vec<mask::MorphScratch>,
+}
+
+impl SurfaceWorker {
+    pub fn new() -> Self {
+        Self::default()
+    }
+}
+
 #[derive(Clone, Copy)]
 pub(crate) struct Node {
     pub(crate) parent: u32,
@@ -470,10 +482,13 @@ impl SurfaceBuilder {
         roi: Option<&Mask>,
         progress: &mut dyn FnMut(usize, usize),
         sources: Sources<'_>,
+        worker: &mut SurfaceWorker,
     ) -> Result<SurfaceScan, String> {
         if !self.restrict(roi) {
             return Ok(SurfaceScan::Empty);
         }
+        let mark = grana_log::memory::meter();
+        grana_log::memory::reset_peak();
         let voxels = self
             .dims()
             .iter()
@@ -517,7 +532,8 @@ impl SurfaceBuilder {
             });
         };
         let source = DetectionSource::new(&self, &cover, desired, cancel, &image);
-        let Some(mask) = mask::build(&source, roi, progress, step, &field)? else {
+        let Some(mask) = mask::build(&source, roi, progress, step, &field, &mut worker.morph)?
+        else {
             if cancel.load(Ordering::Relaxed) {
                 return Ok(SurfaceScan::Cancelled);
             }
@@ -545,7 +561,6 @@ impl SurfaceBuilder {
             working = frame.bytes(),
             tiles = total,
             window,
-            peak = volume + frame.bytes(),
             "the surface detection plans its memory"
         );
         let topology = {
@@ -559,11 +574,23 @@ impl SurfaceBuilder {
                 field: mask.field,
                 roi,
             };
-            match run_pass(&pass, workers, window, &mut inputs)? {
+            match run_pass(&pass, workers, window, &mut inputs, &mut worker.tiles)? {
                 PassOutcome::Cancelled => return Ok(SurfaceScan::Cancelled),
                 PassOutcome::Done(topology) => *topology,
             }
         };
+        let measured = grana_log::memory::meter().since(mark);
+        grana_log::info!(
+            target: "grana::analysis",
+            level = self.level_index,
+            tiles = total,
+            window,
+            allocations = measured.allocations,
+            allocated = measured.allocated,
+            live = measured.bytes,
+            peak = measured.peak,
+            "the surface detection reports its allocation"
+        );
         let topology = Geometry::paged(store, topology).map_err(|error| error.to_string())?;
         let loaded = topology.load().map_err(|error| error.to_string())?;
         let Some(set) = cut::cut(
@@ -700,6 +727,7 @@ fn run_pass(
     workers: usize,
     window: usize,
     inputs: &mut Inputs<'_>,
+    states: &mut Vec<tile::TileScratch>,
 ) -> Result<PassOutcome, String> {
     let total = pass.total();
     let per_row = pass.plan.tiles[0] as usize * pass.plan.tiles[1] as usize;
@@ -725,15 +753,17 @@ fn run_pass(
         };
         let count = row_end - row_start;
         let mut refused = false;
-        let completed = crate::schedule::ordered(
+        let completed = crate::schedule::ordered_into(
             crate::schedule::Run {
                 total: count,
                 workers,
                 cancel,
             },
             window,
-            || Tile::new(pass, solid, field, &detection, &gate),
-            |tile, local, _| {
+            states,
+            tile::TileScratch::default,
+            |scratch, local, _| {
+                let mut tile = Tile::new(pass, solid, field, &detection, &gate, scratch);
                 Ok::<TileResult, String>(tile.run(row_start + local, cancel, &stop, measure))
             },
             |delivery| match delivery {
@@ -755,7 +785,6 @@ fn run_pass(
                     }
                 },
             },
-            |_| {},
         )?;
         if !completed || refused {
             return Ok(PassOutcome::Cancelled);

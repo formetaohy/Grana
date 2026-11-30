@@ -1,4 +1,4 @@
-﻿use std::ops::Range;
+use std::ops::Range;
 
 use glam::Vec3;
 use grana_geometry::MeshVertex;
@@ -67,6 +67,7 @@ impl Tile<'_> {
                 ));
             }
         }
+        self.band = Some(band);
         Ok(())
     }
 

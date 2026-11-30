@@ -45,7 +45,8 @@ pub use relation::{ObjectShape, Reference, RelationRun, relate_frames};
 pub use scan::{ChannelRead, SpotScanner, SpotSetup, spot_level};
 pub use schedule::{Delivery, Run, ordered, parallel, workers};
 pub use surface::{
-    SeedPolicy, Sources, SurfaceBuilder, SurfaceScan, apply, merge, recut, split, surface_level,
+    SeedPolicy, Sources, SurfaceBuilder, SurfaceScan, SurfaceWorker, apply, merge, recut, split,
+    surface_level,
 };
 pub use trace::{TraceBand, TraceVoxel, Traced, Tracer};
 pub use track::TrackLinker;

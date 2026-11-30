@@ -6,8 +6,8 @@ use crate::channels::Channels;
 use grana_analysis::local::field_bytes;
 use grana_analysis::{
     Budget, ChannelSet, ColocScan, ColocScanConfig, FilamentScan, ObjectColocScan, ObjectShape,
-    RelationRun, SeedPolicy, Sources, SpotScanner, SurfaceBuilder, SurfaceScan, coloc_sampling,
-    filament_level, relate_frames, spot_level, surface_level,
+    RelationRun, SeedPolicy, Sources, SpotScanner, SurfaceBuilder, SurfaceScan, SurfaceWorker,
+    coloc_sampling, filament_level, relate_frames, spot_level, surface_level,
 };
 use grana_measure::{ColocPair, ColocSettings, ObjectColoc, ObjectColocValue};
 use grana_object::{LabelRaster, ObjectIdSource, Roi, SurfaceSet};
@@ -642,8 +642,8 @@ fn surfaces(
         budget.workers(),
         window,
         cancel,
-        || (),
-        |(), time, report| {
+        SurfaceWorker::new,
+        |worker, time, report| {
             let frame_seeds = seeds.get(time as usize).map_or(&[][..], Vec::as_slice);
             let policy = match seed_policy {
                 SeedPolicy::Strict if frame_seeds.is_empty() => SeedPolicy::Unseeded,
@@ -677,6 +677,7 @@ fn surfaces(
                     },
                     &store,
                 ),
+                worker,
             )?;
             let set = match set {
                 SurfaceScan::Cancelled => return Ok(None),

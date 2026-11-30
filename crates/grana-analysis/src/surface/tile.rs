@@ -1,4 +1,4 @@
-use std::ops::Range;
+use std::ops::{Deref, DerefMut, Range};
 use std::sync::atomic::AtomicBool;
 
 use grana_geometry::MeshVertex;
@@ -45,10 +45,14 @@ pub(super) struct Tile<'a> {
     pub(super) grid: &'a BlockField,
     pub(super) detection: &'a Detection<'a>,
     pub(super) gate: &'a Gate<'a>,
-    pub(super) band: Option<Band>,
     pub(super) array: [Range<u32>; 3],
     pub(super) dims: [usize; 3],
     pub(super) start: [i64; 3],
+    pub(super) scratch: &'a mut TileScratch,
+}
+
+#[derive(Default)]
+pub(super) struct TileScratch {
     pub(super) field: Vec<f32>,
     pub(super) field_start: [i64; 3],
     pub(super) field_dims: [usize; 3],
@@ -67,7 +71,22 @@ pub(super) struct Tile<'a> {
     pub(super) triangles: Vec<u32>,
     pub(super) contacts: Vec<Contact>,
     pub(super) edges: Map<u64, u32>,
+    pub(super) band: Option<Band>,
     pub(super) space: ([usize; 3], [usize; 3]),
+}
+
+impl Deref for Tile<'_> {
+    type Target = TileScratch;
+
+    fn deref(&self) -> &TileScratch {
+        self.scratch
+    }
+}
+
+impl DerefMut for Tile<'_> {
+    fn deref_mut(&mut self) -> &mut TileScratch {
+        self.scratch
+    }
 }
 
 impl<'a> Tile<'a> {
@@ -77,6 +96,7 @@ impl<'a> Tile<'a> {
         grid: &'a BlockField,
         detection: &'a Detection<'a>,
         gate: &'a Gate<'a>,
+        scratch: &'a mut TileScratch,
     ) -> Self {
         Self {
             pass,
@@ -84,29 +104,10 @@ impl<'a> Tile<'a> {
             grid,
             detection,
             gate,
-            band: None,
             array: [0..0, 0..0, 0..0],
             dims: [0; 3],
             start: [0; 3],
-            field: Vec::new(),
-            field_start: [0; 3],
-            field_dims: [0; 3],
-            mask: Vec::new(),
-            chamfer: Vec::new(),
-            labels: Vec::new(),
-            order: Vec::new(),
-            order_scratch: Vec::new(),
-            nodes: Vec::new(),
-            accumulators: Vec::new(),
-            necks: Vec::new(),
-            seeds: Vec::new(),
-            vertices: Vec::new(),
-            keys: Vec::new(),
-            indices: Vec::new(),
-            triangles: Vec::new(),
-            contacts: Vec::new(),
-            edges: Map::default(),
-            space: ([0; 3], [0; 3]),
+            scratch,
         }
     }
 
@@ -151,7 +152,12 @@ impl<'a> Tile<'a> {
                 let high = last.clamp(0, self.dims[axis] as i64) as usize;
                 low..high
             });
-            self.band = Some(Band::new(&self.mask, self.dims, &inside));
+            let scratch = &mut *self.scratch;
+            scratch.band.get_or_insert_with(Band::default).rebuild(
+                &scratch.mask,
+                self.dims,
+                &inside,
+            );
             let field = pass.plan.field_range(&core);
             self.field_start = [
                 field[0].start as i64,

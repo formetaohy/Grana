@@ -103,8 +103,28 @@ pub fn ordered<L, T>(
     window: usize,
     local: impl Fn() -> L + Sync,
     work: impl Fn(&mut L, usize, &mut dyn FnMut(usize, usize)) -> Result<T, String> + Sync,
-    mut deliver: impl FnMut(Delivery<T>) -> Result<(), String>,
+    deliver: impl FnMut(Delivery<T>) -> Result<(), String>,
     mut finish: impl FnMut(L),
+) -> Result<bool, String>
+where
+    L: Send,
+    T: Send,
+{
+    let mut states = Vec::new();
+    let outcome = ordered_into(run, window, &mut states, local, work, deliver);
+    for state in states {
+        finish(state);
+    }
+    outcome
+}
+
+pub fn ordered_into<L, T>(
+    run: Run<'_>,
+    window: usize,
+    states: &mut Vec<L>,
+    local: impl Fn() -> L,
+    work: impl Fn(&mut L, usize, &mut dyn FnMut(usize, usize)) -> Result<T, String> + Sync,
+    mut deliver: impl FnMut(Delivery<T>) -> Result<(), String>,
 ) -> Result<bool, String>
 where
     L: Send,
@@ -125,7 +145,10 @@ where
     let held = Held::new(window);
     let (results, received) = mpsc::sync_channel::<Message<T>>(window);
     let (reports, reported) = mpsc::channel::<(usize, usize, usize)>();
-    let mut states = (0..running).map(|_| local()).collect::<Vec<_>>();
+    states.truncate(running);
+    while states.len() < running {
+        states.push(local());
+    }
     let (installed, failure, denied) = std::thread::scope(|scope| {
         let work = &work;
         let held = &held;
@@ -208,9 +231,6 @@ where
         while received.recv_timeout(POLL).is_ok() {}
         (installed, failure, denied)
     });
-    for state in states {
-        finish(state);
-    }
     if let Some(detail) = denied {
         return Err(detail);
     }

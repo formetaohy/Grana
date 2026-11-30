@@ -119,9 +119,15 @@ impl Tile<'_> {
         let solid = self.solid;
         let grid = self.grid;
         let detection = self.detection;
-        let field = &mut self.field;
+        let scratch = &mut *self.scratch;
+        let (field, band) = (
+            &mut scratch.field,
+            scratch
+                .band
+                .as_ref()
+                .expect("a surface tile holds its band"),
+        );
         let threshold = pass.plan.threshold;
-        let band = self.band.as_ref().expect("a surface tile holds its band");
         let first = origin[0] + SHIFT;
         let last = first + field_dims[0];
         let head = first / WORD;

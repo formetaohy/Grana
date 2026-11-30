@@ -1,3 +1,5 @@
+use std::sync::atomic::{AtomicU64, Ordering};
+
 use crate::local::BlockField;
 
 pub(super) const SIDE: usize = crate::local::BLOCK as usize;
@@ -12,6 +14,7 @@ fn block_of(voxel: [usize; 3]) -> [i64; 3] {
     ]
 }
 
+#[derive(Default)]
 pub(super) struct Bits {
     dims: [usize; 3],
     rows: usize,
@@ -61,6 +64,18 @@ impl Bits {
             "a bit grid holds the words of its dims"
         );
         Self { dims, rows, words }
+    }
+
+    pub(super) fn reshape(&mut self, dims: [usize; 3]) {
+        let rows = dims[0].div_ceil(WORD);
+        self.dims = dims;
+        self.rows = rows;
+        self.words.clear();
+        self.words.resize(rows * dims[1] * dims[2], 0);
+    }
+
+    pub(super) fn words_mut(&mut self) -> &mut [u64] {
+        &mut self.words
     }
 
     pub(super) fn get(&self, x: usize, y: usize, z: usize) -> bool {
@@ -115,31 +130,6 @@ impl Bits {
         self.words[self.rows * (y + self.dims[1] * z) + x / WORD] |= 1 << (x % WORD);
     }
 
-    pub(super) fn write_row(&mut self, x0: usize, y: usize, z: usize, bits: &[u64], length: usize) {
-        assert!(x0 + length <= self.dims[0], "a bit row fits its array");
-        assert_eq!(
-            bits.len(),
-            length.div_ceil(WORD),
-            "a bit row holds its words"
-        );
-        let row = self.rows * (y + self.dims[1] * z);
-        let base = row + x0 / WORD;
-        let offset = x0 % WORD;
-        if offset == 0 {
-            for (slot, value) in bits.iter().enumerate() {
-                self.words[base + slot] |= *value;
-            }
-            return;
-        }
-        let end = row + self.rows;
-        for (slot, value) in bits.iter().enumerate() {
-            self.words[base + slot] |= value << offset;
-            if base + slot + 1 < end {
-                self.words[base + slot + 1] |= value >> (WORD - offset);
-            }
-        }
-    }
-
     pub(super) fn or_word(&mut self, x: usize, y: usize, z: usize, value: u64, length: usize) {
         if value == 0 {
             return;
@@ -151,6 +141,60 @@ impl Bits {
         if offset + length > WORD && word + 1 < self.rows {
             self.words[row + word + 1] |= value >> (WORD - offset);
         }
+    }
+}
+
+pub(super) struct Board {
+    dims: [usize; 3],
+    rows: usize,
+    words: Vec<AtomicU64>,
+}
+
+impl Board {
+    pub(super) fn new(dims: [usize; 3]) -> Self {
+        let rows = dims[0].div_ceil(WORD);
+        Self {
+            dims,
+            rows,
+            words: (0..rows * dims[1] * dims[2])
+                .map(|_| AtomicU64::new(0))
+                .collect(),
+        }
+    }
+
+    pub(super) fn or_row(&self, x0: usize, y: usize, z: usize, bits: &[u64], length: usize) {
+        assert!(x0 + length <= self.dims[0], "a bit row fits its board");
+        assert_eq!(
+            bits.len(),
+            length.div_ceil(WORD),
+            "a bit row holds its words"
+        );
+        let row = self.rows * (y + self.dims[1] * z);
+        let base = row + x0 / WORD;
+        let offset = x0 % WORD;
+        if offset == 0 {
+            for (slot, value) in bits.iter().enumerate() {
+                self.words[base + slot].fetch_or(*value, Ordering::Relaxed);
+            }
+            return;
+        }
+        let end = row + self.rows;
+        for (slot, value) in bits.iter().enumerate() {
+            self.words[base + slot].fetch_or(value << offset, Ordering::Relaxed);
+            if base + slot + 1 < end {
+                self.words[base + slot + 1].fetch_or(value >> (WORD - offset), Ordering::Relaxed);
+            }
+        }
+    }
+
+    pub(super) fn finish(self) -> Bits {
+        Bits::from_words(
+            self.dims,
+            self.words
+                .into_iter()
+                .map(AtomicU64::into_inner)
+                .collect::<Vec<_>>(),
+        )
     }
 }
 pub(super) struct Grid {

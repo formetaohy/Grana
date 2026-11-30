@@ -5,8 +5,8 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use grana_analysis::localization::{LocalizationFilter, LocalizationSpec};
 use grana_analysis::{
     Budget, ChannelSet, ColocScan, ColocScanConfig, FilamentScan, LabelBuilder, LabelSlab,
-    ObjectShape, Reference, Sources, SpotScanner, SurfaceBuilder, TrackLinker, coloc_sampling,
-    truncated_objects,
+    ObjectShape, Reference, Sources, SpotScanner, SurfaceBuilder, SurfaceWorker, TrackLinker,
+    coloc_sampling, truncated_objects,
 };
 use grana_archive::{Channel as WriteChannel, Fill, ImageSpec};
 use grana_geometry::{Bounds, Mesh, MeshVertex};
@@ -665,6 +665,7 @@ fn extract_surfaces_in(
                 },
                 &SpillStore::memory(),
             ),
+            &mut SurfaceWorker::new(),
         )
         .expect("a surface frame is detected");
     match scan {

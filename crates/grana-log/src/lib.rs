@@ -14,6 +14,7 @@ use tracing_subscriber::registry;
 use tracing_subscriber::util::SubscriberInitExt;
 
 mod macros;
+pub mod memory;
 
 pub use tracing as __tracing;
 

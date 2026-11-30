@@ -1,6 +1,7 @@
 use std::collections::HashMap;
 use std::ops::Range;
 
+use super::tile::TileScratch;
 use super::{EMPTY, Measure, Tile, find, strides_of};
 use crate::label::NEIGHBOURS;
 
@@ -63,8 +64,15 @@ impl Tile<'_> {
 
     fn order_descending(&mut self) {
         let length = self.order.len();
-        self.order_scratch.clear();
-        self.order_scratch.resize(length, 0);
+        let scratch = &mut *self.scratch;
+        let TileScratch {
+            order,
+            order_scratch,
+            chamfer,
+            ..
+        } = scratch;
+        order_scratch.clear();
+        order_scratch.resize(length, 0);
         let mut counts = [0usize; 256];
         let mut offsets = [0usize; 256];
         let mut source_is_order = true;
@@ -72,12 +80,12 @@ impl Tile<'_> {
             counts.fill(0);
             {
                 let source = if source_is_order {
-                    &self.order
+                    &*order
                 } else {
-                    &self.order_scratch
+                    &*order_scratch
                 };
                 for index in source.iter() {
-                    counts[((self.chamfer[*index as usize] >> shift) & 0xFF) as usize] += 1;
+                    counts[((chamfer[*index as usize] >> shift) & 0xFF) as usize] += 1;
                 }
             }
             let mut total = 0usize;
@@ -86,12 +94,12 @@ impl Tile<'_> {
                 total += counts[bucket];
             }
             let (source, target) = if source_is_order {
-                (&self.order, &mut self.order_scratch)
+                (&*order, &mut *order_scratch)
             } else {
-                (&self.order_scratch, &mut self.order)
+                (&*order_scratch, &mut *order)
             };
             for index in source.iter() {
-                let digit = ((self.chamfer[*index as usize] >> shift) & 0xFF) as usize;
+                let digit = ((chamfer[*index as usize] >> shift) & 0xFF) as usize;
                 target[offsets[digit]] = *index;
                 offsets[digit] += 1;
             }
@@ -199,8 +207,10 @@ impl Tile<'_> {
                         if !self.mask[neighbour] {
                             continue;
                         }
-                        let left = find(&mut self.nodes, self.labels[index]);
-                        let right = find(&mut self.nodes, self.labels[neighbour]);
+                        let label = self.labels[index];
+                        let neighbour_label = self.labels[neighbour];
+                        let left = find(&mut self.nodes, label);
+                        let right = find(&mut self.nodes, neighbour_label);
                         if left == right {
                             continue;
                         }

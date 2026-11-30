@@ -64,6 +64,7 @@ struct PlaneKey {
 struct Visibility {
     version: u64,
     structure: u64,
+    geometry: u64,
     styles: u64,
 }
 
@@ -349,17 +350,20 @@ impl Sections {
 
     fn visibility(&mut self, scene: &SceneFrame<'_>) -> Visibility {
         let mut structure = Digest::new();
+        let mut geometry = Digest::new();
         for layer in scene.layers {
             structure.mix(layer.key.digest());
             structure.mix(u64::from(layer.pick_base));
+            geometry.mix(layer.geometry);
         }
         let structure = structure.finish();
+        let geometry = geometry.finish();
         let version = scene.versions.classification();
         if let Some(held) = self.visibility
             && held.version == version
             && held.structure == structure
         {
-            return held;
+            return Visibility { geometry, ..held };
         }
         let mut digest = Digest::new();
         for layer in scene.layers {
@@ -370,6 +374,7 @@ impl Sections {
         let held = Visibility {
             version,
             structure,
+            geometry,
             styles: digest.finish(),
         };
         self.visibility = Some(held);
@@ -513,6 +518,7 @@ fn geometry_stamp(plane: Option<PlaneKey>, visibility: Visibility) -> u64 {
                 digest.mix(u64::from(value));
             }
             digest.mix(visibility.structure);
+            digest.mix(visibility.geometry);
             digest.mix(visibility.styles);
         }
         None => digest.mix(u64::MAX),
