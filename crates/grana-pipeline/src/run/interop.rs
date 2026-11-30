@@ -325,8 +325,8 @@ fn measure(
             let data: VoxelData = reader
                 .read_region(time, 0, channel, &ranges, warps)
                 .map_err(|error| error.to_string())?;
-            let mut samples = vec![0.0f32; data.voxel_count()];
-            data.write_values_absent_as_nan(
+            let mut samples = vec![0.0f64; data.voxel_count()];
+            data.write_wide_values_absent_as_nan(
                 reader.pyramid().channels()[channel].no_data(),
                 &mut samples,
             );

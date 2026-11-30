@@ -171,7 +171,7 @@ impl Kernel {
         );
         assert_eq!(
             values.len(),
-            (dims[0] * dims[1] * dims[2]) as usize,
+            dims[0] as usize * dims[1] as usize * dims[2] as usize,
             "a point spread function holds every voxel of its extent"
         );
         let total: f32 = values.iter().sum();
@@ -418,7 +418,7 @@ impl KernelBank {
     }
 
     pub fn voxels(&self) -> usize {
-        (self.dims[0] * self.dims[1] * self.dims[2]) as usize
+        self.dims[0] as usize * self.dims[1] as usize * self.dims[2] as usize
     }
 
     pub fn taps(&self, layer: u32) -> &[f32] {

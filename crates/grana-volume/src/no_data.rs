@@ -49,8 +49,8 @@ impl NoData {
         (self != Self::zero(self.format())).then_some(self)
     }
 
-    pub fn matches_sample(self, value: f32) -> bool {
-        let held = self.value() as f32;
+    pub fn matches_sample(self, value: f64) -> bool {
+        let held = self.value();
         held == value || (held.is_nan() && value.is_nan())
     }
 

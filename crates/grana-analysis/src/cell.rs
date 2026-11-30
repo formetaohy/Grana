@@ -252,7 +252,7 @@ impl<'a> Growth<'a> {
         let core_low = (core.start - domain.start) as usize;
         let core_high = core_low + core_planes;
         let low = core_low.saturating_sub(trace);
-        let high = (core_high + trace).min(dims[2]);
+        let high = core_high.saturating_add(trace).min(dims[2]);
         assert!(
             core_high <= dims[2],
             "a growth band holds its core inside its domain"

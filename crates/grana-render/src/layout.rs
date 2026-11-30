@@ -241,6 +241,7 @@ impl Layouts {
             entries: &[
                 storage(0, ShaderStages::COMPUTE, false),
                 storage(1, ShaderStages::COMPUTE, false),
+                storage(2, ShaderStages::COMPUTE, false),
             ],
         });
         let pick = device.create_bind_group_layout(&BindGroupLayoutDescriptor {

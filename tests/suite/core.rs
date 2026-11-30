@@ -160,7 +160,7 @@ fn grades_missing_voxels_out_of_statistics_and_derived_levels() {
         level.iter().all(|value| (value - 2.0).abs() < 1.0e-3),
         "every reduced voxel leaves the no-data value out"
     );
-    assert!(NoData::F32(f32::NAN).matches_sample(f32::NAN));
+    assert!(NoData::F32(f32::NAN).matches_sample(f64::NAN));
 }
 
 #[test]

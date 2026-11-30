@@ -216,7 +216,7 @@ impl Member {
                             output.copy_voxel(row + x, &data, at);
                         }
                     } else if let Some(value) = data.sample(dims, position, filter, no_data) {
-                        output.set_value(row + x, value);
+                        output.set_wide_value(row + x, value);
                     }
                     position[0] += step[0][0];
                     position[1] += step[0][1];

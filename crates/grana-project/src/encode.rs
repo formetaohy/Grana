@@ -1,6 +1,6 @@
 use grana_animation::{Keyframe, Timeline};
 use grana_display::{CameraState, Palette, Shading, Stop, TransferFunction};
-use grana_geometry::{Bounds, PackedMesh};
+use grana_geometry::Bounds;
 use grana_measure::{
     ChildField, ChildMetric, ClassifierState, Filter, Grouping, Measurement, TrackMeasurement,
 };
@@ -1258,32 +1258,27 @@ impl Encode for SurfaceSet {
         writer.count(self.level());
         self.ids().encode(writer);
         self.objects().encode(writer);
-        match self.geometry() {
-            Ok(geometry) => geometry.encode(writer),
-            Err(error) => writer.fail(&error.to_string()),
-        }
+        writer.step();
+        writer.blob(&self.geometry_bytes());
         self.intensities().encode(writer);
-        match self.topology() {
+        match self.topology_bytes() {
             None => writer.u8(0),
-            Some(topology) => match topology.load() {
-                Ok(topology) => {
-                    writer.u8(1);
-                    writer.step();
-                    writer.blob(&topology.to_bytes());
-                    writer.count(self.leaves().len());
-                    for leaves in self.leaves() {
-                        writer.count(leaves.len());
-                        for basin in leaves {
-                            writer.u32(*basin);
-                        }
-                    }
-                    writer.count(self.removed().len());
-                    for basin in self.removed() {
+            Some(bytes) => {
+                writer.u8(1);
+                writer.step();
+                writer.blob(&bytes);
+                writer.count(self.leaves().len());
+                for leaves in self.leaves() {
+                    writer.count(leaves.len());
+                    for basin in leaves {
                         writer.u32(*basin);
                     }
                 }
-                Err(error) => writer.fail(&error.to_string()),
-            },
+                writer.count(self.removed().len());
+                for basin in self.removed() {
+                    writer.u32(*basin);
+                }
+            }
         }
     }
 }
@@ -1318,10 +1313,8 @@ impl Encode for FilamentSet {
         self.ids().encode(writer);
         self.objects().encode(writer);
         self.skeletons().encode(writer);
-        match self.geometry() {
-            Ok(geometry) => geometry.encode(writer),
-            Err(error) => writer.fail(&error.to_string()),
-        }
+        writer.step();
+        writer.blob(&self.geometry_bytes());
         self.intensities().encode(writer);
     }
 }
@@ -1375,12 +1368,6 @@ impl Encode for Bounds {
     }
 }
 
-impl Encode for PackedMesh {
-    fn encode(&self, writer: &mut Encoder<'_>) {
-        writer.step();
-        writer.blob(&self.to_bytes());
-    }
-}
 impl Encode for IntensityTable {
     fn encode(&self, writer: &mut Encoder<'_>) {
         writer.count(self.channels());

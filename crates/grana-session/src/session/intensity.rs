@@ -153,7 +153,7 @@ impl<'a> Sampler<'a> {
                 }
                 for (slot, inside) in mask.iter().enumerate() {
                     if *inside {
-                        accumulator.push(data.value(slot));
+                        accumulator.push(data.wide_value(slot));
                     }
                 }
             }
@@ -170,7 +170,7 @@ impl<'a> Sampler<'a> {
                     .channels
                     .read_region(time, index, channel, &ranges, &warps)
                     .map_err(|error| error.to_string())?;
-                accumulator.push(region.value(0));
+                accumulator.push(region.wide_value(0));
             }
         } else {
             measured = true;

@@ -288,7 +288,7 @@ impl Tile<'_> {
                         {
                             continue;
                         }
-                        self.accumulators[node * channels + channel].push(data.value(local));
+                        self.accumulators[node * channels + channel].push(data.wide_value(local));
                     }
                     let voxel = [
                         core[0].start + (x - origin[0]) as u32,

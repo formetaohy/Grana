@@ -79,7 +79,7 @@ const PICK: usize = 2;
 const SHADOW: usize = 3;
 const REGIONS: usize = 4;
 const UNIT: f32 = 65535.0;
-const WORKGROUP: u32 = 64;
+const TILE: u32 = 256;
 
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Pod, Zeroable)]
@@ -204,6 +204,7 @@ pub(crate) struct MeshPasses {
     epoch: u64,
     cull_key: Option<CullKey>,
     cull: ComputePipeline,
+    compact: ComputePipeline,
     normal_pipeline: RenderPipeline,
     opaque_pipeline: RenderPipeline,
     oit_pipeline: RenderPipeline,
@@ -290,7 +291,15 @@ impl MeshPasses {
             label: Some("grana.mesh.cull"),
             layout: Some(&layouts.mesh_cull_pipeline),
             module: &cull_module,
-            entry_point: Some("mesh_cull"),
+            entry_point: Some("mesh_tally"),
+            compilation_options: Default::default(),
+            cache: pipelines.cache(),
+        });
+        let compact = device.create_compute_pipeline(&ComputePipelineDescriptor {
+            label: Some("grana.mesh.compact"),
+            layout: Some(&layouts.mesh_cull_pipeline),
+            module: &cull_module,
+            entry_point: Some("mesh_compact"),
             compilation_options: Default::default(),
             cache: pipelines.cache(),
         });
@@ -312,7 +321,7 @@ impl MeshPasses {
                 buffers: &[Some(vertex_layout())],
             },
             primitive: PrimitiveState::default(),
-            depth_stencil: Some(depth_state(true, CompareFunction::Less)),
+            depth_stencil: Some(depth_state(true, CompareFunction::LessEqual)),
             multisample: MultisampleState::default(),
             fragment: Some(FragmentState {
                 module: &normal_module,
@@ -399,7 +408,7 @@ impl MeshPasses {
                 buffers: &[Some(vertex_layout())],
             },
             primitive: PrimitiveState::default(),
-            depth_stencil: Some(depth_state(true, CompareFunction::Less)),
+            depth_stencil: Some(depth_state(true, CompareFunction::LessEqual)),
             multisample: MultisampleState::default(),
             fragment: Some(FragmentState {
                 module: &forward_module,
@@ -439,6 +448,7 @@ impl MeshPasses {
             epoch: 0,
             cull_key: None,
             cull,
+            compact,
             normal_pipeline,
             opaque_pipeline,
             oit_pipeline,
@@ -634,19 +644,37 @@ impl MeshPasses {
         for (geometry, _) in &self.active {
             self.geometries[geometry].draws.reset(queue);
         }
-        let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
-            label: Some("grana.mesh.cull.pass"),
-            timestamp_writes: None,
-        });
-        pass.set_pipeline(&self.cull);
-        pass.set_bind_group(0, scene, &[]);
-        for (geometry, rows) in &self.active {
-            let geometry = &self.geometries[geometry];
-            let rows = &self.rows[rows];
-            pass.set_bind_group(1, &geometry.object_group, &[]);
-            pass.set_bind_group(2, &rows.style_group, &[]);
-            pass.set_bind_group(3, &geometry.draw_group, &[]);
-            pass.dispatch_workgroups(geometry.object_count.div_ceil(WORKGROUP), 1, 1);
+        {
+            let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
+                label: Some("grana.mesh.tally.pass"),
+                timestamp_writes: None,
+            });
+            pass.set_bind_group(0, scene, &[]);
+            pass.set_pipeline(&self.cull);
+            for (geometry, rows) in &self.active {
+                let geometry = &self.geometries[geometry];
+                let rows = &self.rows[rows];
+                pass.set_bind_group(1, &geometry.object_group, &[]);
+                pass.set_bind_group(2, &rows.style_group, &[]);
+                pass.set_bind_group(3, &geometry.draw_group, &[]);
+                pass.dispatch_workgroups(1, 1, 1);
+            }
+        }
+        {
+            let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
+                label: Some("grana.mesh.compact.pass"),
+                timestamp_writes: None,
+            });
+            pass.set_bind_group(0, scene, &[]);
+            pass.set_pipeline(&self.compact);
+            for (geometry, rows) in &self.active {
+                let geometry = &self.geometries[geometry];
+                let rows = &self.rows[rows];
+                pass.set_bind_group(1, &geometry.object_group, &[]);
+                pass.set_bind_group(2, &rows.style_group, &[]);
+                pass.set_bind_group(3, &geometry.draw_group, &[]);
+                pass.dispatch_workgroups(geometry.object_count.div_ceil(TILE), 1, 1);
+            }
         }
     }
 
@@ -770,6 +798,7 @@ struct MeshGeometry {
     object_group: BindGroup,
     draw_group: BindGroup,
     draws: MultiDraw,
+    tallies: Buffer,
     object_count: u32,
     vertex_count: usize,
     index_count: usize,
@@ -790,6 +819,7 @@ impl MeshGeometry {
             + index_bytes
             + objects * size_of::<ObjectData>() as u64
             + MultiDraw::bytes_for(REGIONS, mesh.object_count() as u32)
+            + tally_bytes(mesh.object_count() as u32)
     }
 
     fn new(device: &Device, queue: &Queue, layouts: &Layouts, mesh: &PackedMesh) -> Self {
@@ -876,6 +906,12 @@ impl MeshGeometry {
         assert!(!grown, "the object table holds every mesh object");
         let object_group = bind_group(device, &layouts.objects, object_table.buffer());
         let draws = MultiDraw::new(device, "grana.mesh.draw", REGIONS, object_count);
+        let tallies = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("grana.mesh.tallies"),
+            size: tally_bytes(object_count),
+            usage: BufferUsages::STORAGE,
+            mapped_at_creation: false,
+        });
         let draw_group = device.create_bind_group(&BindGroupDescriptor {
             label: Some("grana.mesh.draw.group"),
             layout: &layouts.mesh_draw,
@@ -888,18 +924,24 @@ impl MeshGeometry {
                     binding: 1,
                     resource: draws.counts().as_entire_binding(),
                 },
+                BindGroupEntry {
+                    binding: 2,
+                    resource: tallies.as_entire_binding(),
+                },
             ],
         });
         let bytes = (points.len() * size_of::<PointData>()
             + indices.size() as usize
             + object_count as usize * size_of::<ObjectData>()) as u64
-            + draws.bytes();
+            + draws.bytes()
+            + tally_bytes(object_count);
         Self {
             vertices,
             indices,
             object_group,
             draw_group,
             draws,
+            tallies,
             object_count,
             vertex_count: mesh.vertex_count(),
             index_count,
@@ -909,6 +951,11 @@ impl MeshGeometry {
     }
 
     fn holds(&self, mesh: &PackedMesh) -> bool {
+        assert_eq!(
+            self.tallies.size(),
+            tally_bytes(self.object_count),
+            "the tally table covers every block of objects"
+        );
         self.object_count as usize == mesh.object_count()
             && self.vertex_count == mesh.vertex_count()
             && self.index_count == mesh.narrow().len() + mesh.wide().len()
@@ -1018,6 +1065,10 @@ impl MeshRows {
         assert!(!grown, "the pick table holds every mesh object");
         self.pick_base = Some(pick_base);
     }
+}
+
+fn tally_bytes(object_count: u32) -> u64 {
+    u64::from(object_count.div_ceil(TILE)) * 4 * size_of::<u32>() as u64
 }
 
 pub(crate) fn style_data(style: Style) -> StyleData {

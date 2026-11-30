@@ -669,7 +669,7 @@ fn extract_surfaces_in(
         )
         .expect("a surface frame is detected");
     match scan {
-        grana_analysis::SurfaceScan::Set(set) => set,
+        grana_analysis::SurfaceScan::Set(set) => *set,
         grana_analysis::SurfaceScan::Empty => SurfaceSet::empty(0, channels),
         grana_analysis::SurfaceScan::Cancelled => {
             panic!("a scan without a cancelled flag completes")

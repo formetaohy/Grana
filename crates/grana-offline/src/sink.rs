@@ -72,7 +72,7 @@ impl Sink {
                     let mut values = vec![0u16; block.voxels()];
                     for line in 0..extent[1] {
                         let row = picture.row(origin[1] + line).as_chunks::<16>().0;
-                        let start = (line * extent[0]) as usize;
+                        let start = line as usize * extent[0] as usize;
                         let held = &mut values[start..start + extent[0] as usize];
                         for (value, texel) in held.iter_mut().zip(&row[origin[0] as usize..]) {
                             let sample = f32::from_le_bytes(

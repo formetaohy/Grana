@@ -16,13 +16,13 @@ impl Histogram {
         }
     }
 
-    pub(crate) fn add(&mut self, value: f32) {
-        let span = self.range.span();
+    pub(crate) fn add(&mut self, value: f64) {
+        let span = f64::from(self.range.span());
         if span <= 0.0 || !value.is_finite() {
             return;
         }
-        let scaled = (value - self.range.min()) / span * BINS as f32;
-        let bin = (scaled.floor().clamp(0.0, (BINS - 1) as f32)) as usize;
+        let scaled = (value - f64::from(self.range.min())) / span * BINS as f64;
+        let bin = (scaled.floor().clamp(0.0, (BINS - 1) as f64)) as usize;
         self.counts[bin] += 1;
     }
 
@@ -43,8 +43,9 @@ impl Histogram {
             .enumerate()
             .max_by_key(|(_, count)| **count)
             .map_or(0, |(bin, _)| bin);
-        let width = self.range.span() / BINS as f32;
-        (self.range.min() + (bin as f32 + 0.5) * width).clamp(self.range.min(), self.range.max())
+        let width = f64::from(self.range.span()) / BINS as f64;
+        let center = f64::from(self.range.min()) + (bin as f64 + 0.5) * width;
+        center.clamp(f64::from(self.range.min()), f64::from(self.range.max())) as f32
     }
 
     pub(crate) fn rebased(&self, range: Intensity) -> Self {

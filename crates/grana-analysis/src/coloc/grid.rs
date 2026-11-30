@@ -36,8 +36,11 @@ impl Grid {
         let y = (index / self.counts[0]) % self.counts[1];
         let z = index / (self.counts[0] * self.counts[1]);
         [0, 1, 2].map(|axis| {
-            let start = self.ranges[axis].start + [x, y, z][axis] as u32 * TILE[axis];
-            start..(start + TILE[axis]).min(self.ranges[axis].end)
+            let first =
+                u64::from(self.ranges[axis].start) + [x, y, z][axis] as u64 * u64::from(TILE[axis]);
+            let start = u32::try_from(first).expect("a grid tile starts inside its range");
+            let end = (first + u64::from(TILE[axis])).min(u64::from(self.ranges[axis].end)) as u32;
+            start..end
         })
     }
 }

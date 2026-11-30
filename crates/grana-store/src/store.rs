@@ -3,6 +3,8 @@ use std::collections::{BinaryHeap, HashMap};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard};
 
+use rayon::prelude::*;
+
 use crate::digest::Digest;
 use crate::error::Error;
 use crate::page::{Decode, Payload, StoreId};
@@ -50,6 +52,7 @@ struct Inner {
     next: u32,
     entries: HashMap<u32, Slot>,
     lru: BinaryHeap<Reverse<(u64, u32)>>,
+    spilling: HashMap<u32, u64>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -134,6 +137,7 @@ impl Inner {
             next: 0,
             entries: HashMap::new(),
             lru: BinaryHeap::new(),
+            spilling: HashMap::new(),
         }
     }
 
@@ -266,9 +270,7 @@ impl SpillStore {
 
     pub fn insert_encoded<T: Decode>(&self, bytes: Vec<u8>) -> Result<StoreId<T>, Error> {
         if !T::validate(&bytes) {
-            return Err(Error::Format {
-                path: PathBuf::new(),
-            });
+            return Err(Error::Corrupt);
         }
         let digest = Digest::of(&bytes);
         let mut inner = self.inner();
@@ -359,14 +361,15 @@ impl SpillStore {
         if let Some(slot) = inner.entries.get_mut(&raw)
             && matches!(slot, Slot::Spilled { .. })
         {
+            let bytes = payload.stored_bytes();
             *slot = Slot::Resident {
                 payload: Arc::clone(&payload) as Arc<dyn Payload>,
-                bytes: encoded.length,
+                bytes,
                 encoded: Some(encoded),
                 digest: Some(digest),
                 stamp,
             };
-            inner.resident += encoded.length;
+            inner.resident += bytes;
             inner.spilled = inner.spilled.saturating_sub(encoded.length);
             inner.lru.push(Reverse((stamp, raw)));
             inner.compact();
@@ -451,10 +454,15 @@ impl SpillStore {
     fn settle(&self) -> Result<(), Error> {
         let mut inner = self.inner();
         self.reclaim(&mut inner)?;
-        while inner.resident > self.budget {
+        let mut victims: Vec<(u32, Arc<dyn Payload>)> = Vec::new();
+        let mut pending: u64 = inner.spilling.values().sum();
+        while inner.resident.saturating_sub(pending) > self.budget {
             let Some(id) = inner.victim() else {
                 break;
             };
+            if inner.spilling.contains_key(&id) {
+                continue;
+            }
             let (payload, bytes, held, digested) = match inner.entries.get(&id) {
                 Some(Slot::Resident {
                     payload,
@@ -465,40 +473,76 @@ impl SpillStore {
                 }) => (Arc::clone(payload), *bytes, *encoded, *digest),
                 _ => continue,
             };
-            let (encoded, digest, written) = match held {
-                Some(encoded) => (
+            if let Some(encoded) = held {
+                inner.reseat(
+                    id,
                     encoded,
                     digested.expect("an encoded resident carries its digest"),
-                    false,
-                ),
-                None => {
-                    let payload = payload.encode();
-                    let digest = Digest::of(&payload);
-                    let encoded = Encoded {
-                        offset: inner.length,
-                        length: payload.len() as u64,
-                    };
-                    inner.write(encoded, &payload)?;
-                    inner.length += encoded.length;
-                    (encoded, digest, true)
+                );
+                inner.resident = inner.resident.saturating_sub(bytes);
+                inner.spilled += encoded.length;
+                continue;
+            }
+            inner.spilling.insert(id, bytes);
+            pending += bytes;
+            victims.push((id, payload));
+        }
+        drop(inner);
+        let spilled: Vec<(u32, Vec<u8>, Digest)> = victims
+            .into_par_iter()
+            .map(|(id, payload)| {
+                let bytes = payload.encode();
+                let digest = Digest::of(&bytes);
+                (id, bytes, digest)
+            })
+            .collect();
+        let mut inner = self.inner();
+        let mut failure = None;
+        for (id, payload, digest) in spilled {
+            inner.spilling.remove(&id);
+            let verified = matches!(
+                inner.entries.get(&id),
+                Some(Slot::Resident { encoded: None, .. })
+            );
+            if !verified {
+                if inner.entries.contains_key(&id) {
+                    inner.record(id);
                 }
+                continue;
+            }
+            let Some(Slot::Resident { bytes, .. }) = inner.entries.get(&id) else {
+                continue;
             };
+            let bytes = *bytes;
+            let encoded = Encoded {
+                offset: inner.length,
+                length: payload.len() as u64,
+            };
+            if let Err(error) = inner.write(encoded, &payload) {
+                failure.get_or_insert(error);
+                inner.record(id);
+                continue;
+            }
+            inner.length += encoded.length;
+            inner.copies += encoded.length;
             inner.reseat(id, encoded, digest);
             inner.resident = inner.resident.saturating_sub(bytes);
             inner.spilled += encoded.length;
-            if written {
-                inner.copies += encoded.length;
-            }
         }
         inner.compact();
-        Ok(())
+        match failure {
+            Some(error) => Err(error),
+            None => Ok(()),
+        }
     }
 
     fn reclaim(&self, inner: &mut Inner) -> Result<(), Error> {
         if inner.scratch.is_none() {
             return Ok(());
         }
-        if inner.length <= RECLAIM_FACTOR * self.budget || inner.copies * 2 >= inner.length {
+        if inner.length <= self.budget.saturating_mul(RECLAIM_FACTOR)
+            || inner.copies.saturating_mul(2) >= inner.length
+        {
             return Ok(());
         }
         let mut plan = inner

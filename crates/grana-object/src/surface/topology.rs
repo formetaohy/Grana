@@ -537,8 +537,8 @@ impl SurfaceTopology {
             writer.u64(parts.count);
             writer.f64(parts.mean);
             writer.f64(parts.squared);
-            writer.f32(parts.minimum);
-            writer.f32(parts.maximum);
+            writer.f64(parts.minimum);
+            writer.f64(parts.maximum);
             writer.f64(parts.sum);
         }
         writer.count(self.seams.len());
@@ -581,6 +581,130 @@ impl SurfaceTopology {
 
     pub fn from_bytes(bytes: &[u8]) -> Option<Self> {
         Self::decode(bytes).ok()
+    }
+
+    pub fn probe(bytes: &[u8]) -> Option<usize> {
+        let mut reader = Decoder::memory(bytes);
+        reader.count(1).ok()?;
+        let channels = reader.count(1).ok()?;
+        let detection = reader.count(1).ok()?;
+        if channels == 0 || detection >= channels {
+            return None;
+        }
+        for _ in 0..3 {
+            if reader.u32().ok()? == 0 {
+                return None;
+            }
+        }
+        let mut columns = [[0.0f32; 3]; 3];
+        for column in &mut columns {
+            for value in column {
+                *value = reader.f32().ok()?;
+                if !value.is_finite() {
+                    return None;
+                }
+            }
+        }
+        for _ in 0..3 {
+            if !reader.f32().ok()?.is_finite() {
+                return None;
+            }
+        }
+        let matrix = glam::Mat3::from_cols_array_2d(&columns);
+        let volume = matrix.col(0).length() * matrix.col(1).length() * matrix.col(2).length();
+        let determinant = matrix.determinant();
+        if !(volume.is_finite() && determinant.is_finite() && determinant.abs() > 1.0e-6 * volume) {
+            return None;
+        }
+        let span = reader.f32().ok()?;
+        if !span.is_finite() || span < 0.0 {
+            return None;
+        }
+        reader.count(1).ok()?;
+        let basin_count = reader.count(BASIN_BYTES).ok()?;
+        if basin_count as u64 >= u64::from(u32::MAX) {
+            return None;
+        }
+        for _ in 0..basin_count {
+            reader.u32().ok()?;
+            reader.u64().ok()?;
+            for _ in 0..3 {
+                if !reader.f64().ok()?.is_finite() {
+                    return None;
+                }
+            }
+            for _ in 0..8 {
+                reader.u32().ok()?;
+            }
+            reader.bool().ok()?;
+        }
+        let accumulator_count = reader.count(ACCUMULATOR_BYTES).ok()?;
+        if accumulator_count != basin_count.checked_mul(channels)? {
+            return None;
+        }
+        for _ in 0..accumulator_count {
+            let count = reader.u64().ok()?;
+            let mean = reader.f64().ok()?;
+            let squared = reader.f64().ok()?;
+            let minimum = reader.f64().ok()?;
+            let maximum = reader.f64().ok()?;
+            let sum = reader.f64().ok()?;
+            let empty = count == 0
+                && mean == 0.0
+                && squared == 0.0
+                && sum == 0.0
+                && minimum == f64::INFINITY
+                && maximum == f64::NEG_INFINITY;
+            let ordered = count != 0
+                && minimum <= mean
+                && mean <= maximum
+                && mean.is_finite()
+                && squared.is_finite()
+                && squared >= 0.0
+                && sum.is_finite()
+                && minimum.is_finite()
+                && maximum.is_finite();
+            if !empty && !ordered {
+                return None;
+            }
+        }
+        let seam_count = reader.count(SEAM_BYTES).ok()?;
+        for _ in 0..seam_count {
+            let left = reader.u32().ok()?;
+            let right = reader.u32().ok()?;
+            reader.u32().ok()?;
+            if left >= right || right as usize >= basin_count {
+                return None;
+            }
+        }
+        let positions = reader.count(3 * size_of::<f32>()).ok()?;
+        let normals = reader.count(3 * size_of::<f32>()).ok()?;
+        let triangles = reader.count(3 * size_of::<u32>()).ok()?;
+        let tagged = reader.count(size_of::<u32>()).ok()?;
+        if positions != normals || triangles != tagged {
+            return None;
+        }
+        for _ in 0..positions + normals {
+            for _ in 0..3 {
+                if !reader.f32().ok()?.is_finite() {
+                    return None;
+                }
+            }
+        }
+        for _ in 0..triangles {
+            for _ in 0..3 {
+                if reader.u32().ok()? as usize >= positions {
+                    return None;
+                }
+            }
+        }
+        for _ in 0..tagged {
+            if reader.u32().ok()? as usize >= basin_count {
+                return None;
+            }
+        }
+        reader.done().ok()?;
+        Some(basin_count)
     }
 
     fn decode(bytes: &[u8]) -> Result<Self, Fault> {
@@ -661,8 +785,8 @@ impl SurfaceTopology {
                 count: reader.u64()?,
                 mean: reader.f64()?,
                 squared: reader.f64()?,
-                minimum: reader.f32()?,
-                maximum: reader.f32()?,
+                minimum: reader.f64()?,
+                maximum: reader.f64()?,
                 sum: reader.f64()?,
             })
             .ok_or(FAULT_VALUE)?;
@@ -760,8 +884,7 @@ const BASIN_BYTES: usize = size_of::<u32>()
     + 6 * size_of::<u32>()
     + 2 * size_of::<u32>()
     + size_of::<u8>();
-const ACCUMULATOR_BYTES: usize =
-    size_of::<u64>() + 2 * size_of::<f64>() + 2 * size_of::<f32>() + size_of::<f64>();
+const ACCUMULATOR_BYTES: usize = size_of::<u64>() + 5 * size_of::<f64>();
 const SEAM_BYTES: usize = 3 * size_of::<u32>();
 
 fn finite(value: f32) -> Result<f32, Fault> {
@@ -799,6 +922,10 @@ impl Payload for SurfaceTopology {
 impl Decode for SurfaceTopology {
     fn decode(bytes: &[u8]) -> Option<Self> {
         Self::from_bytes(bytes)
+    }
+
+    fn validate(bytes: &[u8]) -> bool {
+        Self::probe(bytes).is_some()
     }
 }
 

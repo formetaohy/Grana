@@ -256,7 +256,8 @@ impl AxisValue for f32 {
 
 fn expand(ranges: &[Range<u32>; 3], by: &[u32; 3], limits: &[u32; 3]) -> [Range<u32>; 3] {
     [0, 1, 2].map(|axis| {
-        ranges[axis].start.saturating_sub(by[axis])..(ranges[axis].end + by[axis]).min(limits[axis])
+        ranges[axis].start.saturating_sub(by[axis])
+            ..ranges[axis].end.saturating_add(by[axis]).min(limits[axis])
     })
 }
 

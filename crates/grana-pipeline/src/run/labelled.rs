@@ -16,7 +16,7 @@ pub(super) struct Surfaces {
 impl Surfaces {
     pub(super) fn new(level: usize, info: Level, no_data: &[Option<NoData>]) -> Self {
         Self {
-            builder: LabelBuilder::new(level, info, no_data),
+            builder: LabelBuilder::membrane(level, info, no_data),
         }
     }
 
@@ -93,7 +93,7 @@ pub(super) fn surfaces(labelled: Labelled<'_>) -> Result<Option<SurfaceSet>, Str
     while z < depth {
         let core = LABEL_SLAB.min(depth - z);
         let low = z.saturating_sub(halo);
-        let high = (z + core + halo).min(depth);
+        let high = z.saturating_add(core).saturating_add(halo).min(depth);
         let span = high - low;
         let start = low as usize * plane;
         let slab = &labels[start..start + span as usize * plane];

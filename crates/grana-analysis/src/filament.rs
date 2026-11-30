@@ -332,8 +332,14 @@ impl FilamentScan {
         let step = self.grid.step;
         let width = extent[0] as usize;
         let height = extent[1] as usize;
-        let low = [0, 1, 2].map(|axis| voxel[axis] as u32 * step[axis]);
-        let high = [0, 1, 2].map(|axis| ((voxel[axis] as u32 + 1) * step[axis]).min(extent[axis]));
+        let low = [0, 1, 2].map(|axis| {
+            u32::try_from(u64::from(voxel[axis] as u32) * u64::from(step[axis]))
+                .expect("a sampled voxel lies inside the extent")
+        });
+        let high = [0, 1, 2].map(|axis| {
+            ((u64::from(voxel[axis] as u32) + 1) * u64::from(step[axis]))
+                .min(u64::from(extent[axis])) as u32
+        });
         for z in low[2]..high[2] {
             for y in low[1]..high[1] {
                 let base = width * (z as usize * height + y as usize);
@@ -342,7 +348,7 @@ impl FilamentScan {
                     if missing.is_some_and(|no_data| no_data.holds(data, index)) {
                         continue;
                     }
-                    accumulator.push(data.value(index));
+                    accumulator.push(data.wide_value(index));
                 }
             }
         }

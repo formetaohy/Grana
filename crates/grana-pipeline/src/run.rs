@@ -682,7 +682,7 @@ fn surfaces(
             let set = match set {
                 SurfaceScan::Cancelled => return Ok(None),
                 SurfaceScan::Empty => SurfaceSet::empty(level_index, pyramid.channel_count()),
-                SurfaceScan::Set(set) => set,
+                SurfaceScan::Set(set) => *set,
             };
             Ok(Some(ObjectFrame::Surfaces(set)))
         },

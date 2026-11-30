@@ -88,9 +88,7 @@ struct Totals {
 }
 
 impl Totals {
-    fn push(&mut self, a: f32, b: f32) {
-        let a = f64::from(a);
-        let b = f64::from(b);
+    fn push(&mut self, a: f64, b: f64) {
         self.count += 1;
         self.a += a;
         self.b += b;
@@ -126,14 +124,14 @@ fn observed_pearson(frames: &[FrameSample]) -> Option<f64> {
 
 struct TestWorker {
     order: Vec<u32>,
-    shuffled: Vec<f32>,
+    shuffled: Vec<f64>,
 }
 
 impl TestWorker {
     fn new(blocks: usize, voxels: usize) -> Self {
         Self {
             order: (0..blocks as u32).collect(),
-            shuffled: vec![0.0f32; voxels],
+            shuffled: vec![0.0f64; voxels],
         }
     }
 
@@ -175,7 +173,7 @@ fn shuffle(order: &mut [u32], rng: &mut SplitMix64) {
     }
 }
 
-fn fill(shuffled: &mut [f32], source: &[f32], dims: [u32; 3], block: [u32; 3], order: &[u32]) {
+fn fill(shuffled: &mut [f64], source: &[f64], dims: [u32; 3], block: [u32; 3], order: &[u32]) {
     let blocks = [
         dims[0].div_ceil(block[0]),
         dims[1].div_ceil(block[1]),

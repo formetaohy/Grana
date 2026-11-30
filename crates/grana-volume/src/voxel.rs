@@ -427,8 +427,7 @@ impl VoxelData {
     pub fn range(&self) -> Intensity {
         let mut minimum = f64::INFINITY;
         let mut maximum = f64::NEG_INFINITY;
-        self.for_each_value(|value| {
-            let value = f64::from(value);
+        self.for_each_wide(|value| {
             if value.is_finite() {
                 if value < minimum {
                     minimum = value;
@@ -485,6 +484,46 @@ impl VoxelData {
                             *slot = match value.is_no_data(no_data) {
                                 true => f32::NAN,
                                 false => value.to_f32(),
+                            };
+                        }
+                    })*
+                }
+            };
+        }
+        held!(U8, U16, U32, U64, I8, I16, I32, I64, F32, F64)
+    }
+
+    pub fn write_wide_values(&self, out: &mut [f64]) {
+        assert_eq!(
+            out.len(),
+            self.voxel_count(),
+            "the destination must hold every voxel"
+        );
+        let mut index = 0;
+        self.for_each_wide(|value| {
+            out[index] = value;
+            index += 1;
+        });
+    }
+
+    pub fn write_wide_values_absent_as_nan(&self, no_data: Option<NoData>, out: &mut [f64]) {
+        assert_eq!(
+            out.len(),
+            self.voxel_count(),
+            "the destination must hold every voxel"
+        );
+        let Some(no_data) = no_data else {
+            self.write_wide_values(out);
+            return;
+        };
+        macro_rules! held {
+            ($($variant:ident),*) => {
+                match self {
+                    $(Self::$variant(data) => {
+                        for (slot, value) in out.iter_mut().zip(data.iter()) {
+                            *slot = match value.is_no_data(no_data) {
+                                true => f64::NAN,
+                                false => value.to_f64(),
                             };
                         }
                     })*
@@ -566,6 +605,36 @@ impl VoxelData {
         }
     }
 
+    fn for_each_wide(&self, visit: impl FnMut(f64)) {
+        match self {
+            Self::U8(data) => for_each_wide(data, visit),
+            Self::U16(data) => for_each_wide(data, visit),
+            Self::U32(data) => for_each_wide(data, visit),
+            Self::U64(data) => for_each_wide(data, visit),
+            Self::I8(data) => for_each_wide(data, visit),
+            Self::I16(data) => for_each_wide(data, visit),
+            Self::I32(data) => for_each_wide(data, visit),
+            Self::I64(data) => for_each_wide(data, visit),
+            Self::F32(data) => for_each_wide(data, visit),
+            Self::F64(data) => for_each_wide(data, visit),
+        }
+    }
+
+    pub fn for_each_present_wide(&self, no_data: Option<NoData>, mut visit: impl FnMut(f64)) {
+        macro_rules! present {
+            ($($variant:ident),*) => {
+                match self {
+                    $(Self::$variant(data) => data.iter().for_each(|value| {
+                        if !no_data.is_some_and(|no_data| value.is_no_data(no_data)) {
+                            visit(value.to_f64());
+                        }
+                    }),)*
+                }
+            };
+        }
+        present!(U8, U16, U32, U64, I8, I16, I32, I64, F32, F64)
+    }
+
     pub fn for_each_present_value(&self, no_data: Option<NoData>, mut visit: impl FnMut(f32)) {
         macro_rules! present {
             ($($variant:ident),*) => {
@@ -587,7 +656,7 @@ impl VoxelData {
         position: [f64; 3],
         filter: crate::Filter,
         no_data: Option<NoData>,
-    ) -> Option<f32> {
+    ) -> Option<f64> {
         macro_rules! held {
             ($($variant:ident),*) => {
                 match self {
@@ -605,6 +674,20 @@ impl VoxelData {
                     $(Self::$variant(data) => {
                         assert!(index < data.len(), "the voxel lies inside the volume");
                         data[index] = VoxelValue::from_f32(value);
+                    })*
+                }
+            };
+        }
+        held!(U8, U16, U32, U64, I8, I16, I32, I64, F32, F64)
+    }
+
+    pub fn set_wide_value(&mut self, index: usize, value: f64) {
+        macro_rules! held {
+            ($($variant:ident),*) => {
+                match self {
+                    $(Self::$variant(data) => {
+                        assert!(index < data.len(), "the voxel lies inside the volume");
+                        data[index] = VoxelValue::from_f64(value);
                     })*
                 }
             };
@@ -660,6 +743,10 @@ impl VoxelUnits<'_> {
 
 fn for_each<T: VoxelValue>(data: &[T], mut visit: impl FnMut(f32)) {
     data.iter().for_each(|value| visit(value.to_f32()));
+}
+
+fn for_each_wide<T: VoxelValue>(data: &[T], mut visit: impl FnMut(f64)) {
+    data.iter().for_each(|value| visit(value.to_f64()));
 }
 
 fn value_of<T: VoxelValue>(data: &[T], index: usize) -> f32 {

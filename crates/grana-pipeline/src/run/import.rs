@@ -86,7 +86,7 @@ pub fn import(
             .basis()
             .untransform(warp.translation())
             .map(|value| value.round() as i64);
-        let mut builder = LabelBuilder::new(image_level, info, &reader.no_data());
+        let mut builder = LabelBuilder::membrane(image_level, info, &reader.no_data());
         let halo = trace_halo(info);
         for (origin, core) in &cores {
             if cancel.load(Ordering::Relaxed) {
@@ -96,7 +96,10 @@ pub fn import(
             for axis in 0..3 {
                 window[axis] = [
                     origin[axis].saturating_sub(halo),
-                    (origin[axis] + core[axis] + halo).min(limits[axis]),
+                    origin[axis]
+                        .saturating_add(core[axis])
+                        .saturating_add(halo)
+                        .min(limits[axis]),
                 ];
             }
             let mut span = [0u32; 3];

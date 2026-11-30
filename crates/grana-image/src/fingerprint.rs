@@ -87,7 +87,7 @@ fn digest_patch(
 
 fn digest_values(hasher: &mut Sha256, data: &VoxelData) {
     for index in 0..data.voxel_count() {
-        integer(hasher, u64::from(data.value(index).to_bits()));
+        integer(hasher, data.wide_value(index).to_bits());
     }
 }
 

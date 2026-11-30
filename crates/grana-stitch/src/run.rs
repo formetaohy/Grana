@@ -418,7 +418,8 @@ impl Mosaic {
                             z as usize,
                         ];
                         let slot = target[0] + width * (target[1] + height * target[2]);
-                        let source = (x + spans[0] * (y + spans[1] * z)) as usize;
+                        let source = x as usize
+                            + spans[0] as usize * (y as usize + spans[1] as usize * z as usize);
                         out[slot] += data.value(source) * weight;
                         weights[slot] += weight;
                     }
@@ -451,7 +452,7 @@ fn plane(image: &Image, time: u32, level: usize, channel: usize) -> Result<Plane
     let data = image
         .read_region(time, level, channel, &ranges, &grana_warp::Warp::IDENTITY)
         .map_err(|error| Error::new(error.to_string()))?;
-    let pixels = (extent.x() * extent.y()) as usize;
+    let pixels = extent.x() as usize * extent.y() as usize;
     let mut values = vec![f32::NEG_INFINITY; pixels];
     for slab in 0..extent.z() as usize {
         for (index, slot) in values.iter_mut().enumerate() {

@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, RwLock};
 
-use grana_geometry::{Digest, Geometry, PackedMesh};
+use grana_geometry::{Digest, MeshGeometry, PackedMesh};
 use grana_object::{IntensityTable, ObjectId, ObjectIds, SurfaceSet, SurfaceStatistics};
 use grana_scene::{Drifts, Scene};
 use grana_store::{SPILL_BUDGET, SpillStore};
@@ -359,7 +359,7 @@ fn restore_set(
     if intensities.channels() != channels {
         return Err("the cached surface measures another set of channels".to_string());
     }
-    let geometry = Geometry::paged(store, mesh).map_err(|error| error.to_string())?;
+    let geometry = MeshGeometry::paged(store, mesh).map_err(|error| error.to_string())?;
     SurfaceSet::from_geometry(0, ids, geometry, objects, intensities)
         .map_err(|error| error.to_string())?
         .ok_or_else(|| "the cached surface does not agree with its measurements".to_string())

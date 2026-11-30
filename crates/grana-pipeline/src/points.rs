@@ -102,7 +102,7 @@ impl PointSampler for Sampler {
                     if absent.is_some_and(|no| no.holds(&data, *at)) {
                         continue;
                     }
-                    let value = data.value(*at);
+                    let value = data.wide_value(*at);
                     if value.is_finite() {
                         accumulator.push(value);
                     }

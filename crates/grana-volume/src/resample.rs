@@ -12,7 +12,7 @@ pub fn resample<T: VoxelValue>(
     position: [f64; 3],
     filter: Filter,
     no_data: Option<NoData>,
-) -> Option<f32> {
+) -> Option<f64> {
     assert_eq!(
         data.len(),
         dims[0] * dims[1] * dims[2],
@@ -38,12 +38,12 @@ fn nearest<T: VoxelValue>(
     dims: [usize; 3],
     position: [f64; 3],
     no_data: Option<NoData>,
-) -> Option<f32> {
+) -> Option<f64> {
     let at = nearest_index(dims, position)?;
     if absent(data[at], no_data) {
         return None;
     }
-    Some(data[at].to_f32())
+    Some(data[at].to_f64())
 }
 
 fn linear<T: VoxelValue>(
@@ -51,7 +51,7 @@ fn linear<T: VoxelValue>(
     dims: [usize; 3],
     position: [f64; 3],
     no_data: Option<NoData>,
-) -> Option<f32> {
+) -> Option<f64> {
     let low = [
         position[0].floor(),
         position[1].floor(),
@@ -90,7 +90,7 @@ fn linear<T: VoxelValue>(
         sum += data[index].to_f64() * factor;
         held += factor;
     }
-    (held > 0.0).then(|| (sum / held) as f32)
+    (held > 0.0).then(|| sum / held)
 }
 
 fn absent<T: VoxelValue>(value: T, no_data: Option<NoData>) -> bool {

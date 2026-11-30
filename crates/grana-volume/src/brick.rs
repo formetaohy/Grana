@@ -89,24 +89,33 @@ impl BrickGrid {
             coord.x < self.counts[0] && coord.y < self.counts[1] && coord.z < self.counts[2],
             "brick coordinate out of bounds"
         );
-        (coord.x + self.counts[0] * (coord.y + self.counts[1] * coord.z)) as usize
+        coord.x as usize
+            + self.counts[0] as usize
+                * (coord.y as usize + self.counts[1] as usize * coord.z as usize)
     }
 
     pub fn coord(self, index: usize) -> BrickCoord {
         assert!(index < self.count(), "brick index out of bounds");
-        let index = index as u32;
+        let columns = self.counts[0] as usize;
+        let rows = self.counts[1] as usize;
+        let coordinate = |value: usize| {
+            u32::try_from(value).expect("a brick coordinate fits the grid it lies in")
+        };
         BrickCoord {
-            x: index % self.counts[0],
-            y: (index / self.counts[0]) % self.counts[1],
-            z: index / (self.counts[0] * self.counts[1]),
+            x: coordinate(index % columns),
+            y: coordinate((index / columns) % rows),
+            z: coordinate(index / (columns * rows)),
         }
     }
 
     pub fn origin(self, coord: BrickCoord) -> [u32; 3] {
         [
-            coord.x * BRICK_SIDE,
-            coord.y * BRICK_SIDE,
-            coord.z * BRICK_SIDE,
+            u32::try_from(u64::from(coord.x) * u64::from(BRICK_SIDE))
+                .expect("a brick origin lies inside the extent"),
+            u32::try_from(u64::from(coord.y) * u64::from(BRICK_SIDE))
+                .expect("a brick origin lies inside the extent"),
+            u32::try_from(u64::from(coord.z) * u64::from(BRICK_SIDE))
+                .expect("a brick origin lies inside the extent"),
         ]
     }
 

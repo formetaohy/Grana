@@ -292,12 +292,12 @@ impl ColocCost {
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct ColocSample {
-    raw: f32,
+    raw: f64,
     unit: f32,
 }
 
 impl ColocSample {
-    pub fn new(raw: f32, unit: f32) -> Self {
+    pub fn new(raw: f64, unit: f32) -> Self {
         assert!(
             raw.is_finite(),
             "a colocalization sample reads a finite intensity"
@@ -309,7 +309,7 @@ impl ColocSample {
         Self { raw, unit }
     }
 
-    pub fn raw(self) -> f32 {
+    pub fn raw(self) -> f64 {
         self.raw
     }
 
@@ -553,9 +553,9 @@ impl ColocFrame {
         let bin_a = bin(a.unit(), bins);
         let bin_b = bin(b.unit(), bins);
         self.moments.push(f64::from(a.unit()), f64::from(b.unit()));
-        self.raw.push(f64::from(a.raw()), f64::from(b.raw()));
-        self.a_by_b[bin_b] += f64::from(a.raw());
-        self.b_by_a[bin_a] += f64::from(b.raw());
+        self.raw.push(a.raw(), b.raw());
+        self.a_by_b[bin_b] += a.raw();
+        self.b_by_a[bin_a] += b.raw();
     }
 
     pub fn merge(&mut self, other: &Self) {

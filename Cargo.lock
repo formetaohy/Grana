@@ -4140,6 +4140,7 @@ version = "0.2.3"
 dependencies = [
  "fs4",
  "memmap2",
+ "rayon",
  "thiserror 2.0.21",
  "xxhash-rust",
 ]

@@ -61,7 +61,7 @@ pub enum SeedPolicy {
 pub enum SurfaceScan {
     Cancelled,
     Empty,
-    Set(SurfaceSet),
+    Set(Box<SurfaceSet>),
 }
 
 static INFLIGHT: AtomicUsize = AtomicUsize::new(0);
@@ -343,8 +343,12 @@ impl SurfaceBuilder {
         assert!(index < self.tile_count, "the tile index is in bounds");
         let position = self.tile_position(index);
         [0, 1, 2].map(|axis| {
-            let start = self.region[axis].start + position[axis] * self.tile[axis];
-            start..(start + self.tile[axis]).min(self.region[axis].end)
+            let first = u64::from(self.region[axis].start)
+                + u64::from(position[axis]) * u64::from(self.tile[axis]);
+            let start = u32::try_from(first).expect("a surface tile starts inside its region");
+            let end =
+                (first + u64::from(self.tile[axis])).min(u64::from(self.region[axis].end)) as u32;
+            start..end
         })
     }
 
@@ -352,7 +356,11 @@ impl SurfaceBuilder {
         let core = self.core_range(index);
         [0, 1, 2].map(|axis| {
             let start = core[axis].start.saturating_sub(pad[axis]);
-            start..(core[axis].end + pad[axis]).min(self.extent[axis])
+            start
+                ..core[axis]
+                    .end
+                    .saturating_add(pad[axis])
+                    .min(self.extent[axis])
         })
     }
 
@@ -628,10 +636,10 @@ impl SurfaceBuilder {
             return Ok(SurfaceScan::Empty);
         };
         progress(step, step);
-        Ok(SurfaceScan::Set(
+        Ok(SurfaceScan::Set(Box::new(
             set.with_topology(topology)
                 .map_err(|error| error.to_string())?,
-        ))
+        )))
     }
 }
 

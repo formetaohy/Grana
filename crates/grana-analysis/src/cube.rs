@@ -13,7 +13,7 @@ pub fn offset(local: [u32; 3]) -> usize {
         local.iter().all(|value| *value <= CUBE),
         "a padded offset lies inside one cube"
     );
-    ((local[2] * PAD + local[1]) * PAD + local[0]) as usize
+    (local[2] as usize * PAD as usize + local[1] as usize) * PAD as usize + local[0] as usize
 }
 
 pub struct CubeSet<L> {
@@ -31,10 +31,11 @@ impl<L: TraceVoxel> CubeSet<L> {
             "a cube set covers at least one voxel"
         );
         let grid = extent.map(|value| value.div_ceil(CUBE));
+        let slots = grid.iter().map(|count| *count as usize).product();
         Self {
             extent,
             grid,
-            slots: vec![0; (grid[0] * grid[1] * grid[2]) as usize],
+            slots: vec![0; slots],
             values: Vec::new(),
             background: L::background(background),
         }
@@ -63,7 +64,7 @@ impl<L: TraceVoxel> CubeSet<L> {
     }
 
     pub fn fill(&mut self, first: u32, planes: &[L]) {
-        let plane = (self.extent[0] * self.extent[1]) as usize;
+        let plane = self.extent[0] as usize * self.extent[1] as usize;
         assert!(
             plane > 0 && planes.len().is_multiple_of(plane),
             "stored planes hold every voxel of their row"
@@ -94,20 +95,22 @@ impl<L: TraceVoxel> CubeSet<L> {
     }
 
     pub fn occupied(&self, layers: Range<u32>) -> impl Iterator<Item = ([u32; 3], &[L])> + '_ {
-        let [columns, rows, _] = self.grid;
+        let [columns, rows, _] = self.grid.map(|count| count as usize);
         let layers = layers.clone();
         self.slots
             .iter()
             .enumerate()
             .filter(|(_, slot)| **slot != 0)
             .map(move |(index, slot)| {
-                let index = index as u32;
                 let slot = (*slot - 1) as usize;
+                let coordinate = |value: usize| {
+                    u32::try_from(value).expect("a cube coordinate fits the grid it lies in")
+                };
                 (
                     [
-                        index % columns,
-                        (index / columns) % rows,
-                        index / (columns * rows),
+                        coordinate(index % columns),
+                        coordinate((index / columns) % rows),
+                        coordinate(index / (columns * rows)),
                     ],
                     &self.values[slot * PAD_VOXELS..(slot + 1) * PAD_VOXELS],
                 )
@@ -134,7 +137,8 @@ impl<L: TraceVoxel> CubeSet<L> {
             (0..3).all(|axis| cube[axis] < self.grid[axis]),
             "a cube lies inside the grid it names"
         );
-        ((cube[2] * self.grid[1] + cube[1]) * self.grid[0] + cube[0]) as usize
+        (cube[2] as usize * self.grid[1] as usize + cube[1] as usize) * self.grid[0] as usize
+            + cube[0] as usize
     }
 
     fn slot_of(&self, cube: [u32; 3]) -> Option<usize> {

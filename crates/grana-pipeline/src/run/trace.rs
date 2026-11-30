@@ -11,7 +11,7 @@ use grana_object::{
 };
 use grana_scene::Drifts;
 use grana_store::SpillStore;
-use grana_volume::{Level, NoData, VoxelData, VoxelFormat, VoxelValue};
+use grana_volume::{Level, NoData, VoxelData, VoxelValue};
 use rayon::prelude::*;
 
 use crate::channels::Channels;
@@ -82,7 +82,6 @@ pub fn trace(
     }
     let channels = pyramid.channel_count();
     let format = info.format();
-    let background = info.statistics().background();
     let plane = u64::from(dims[0]) * u64::from(dims[1]) * format.bytes() as u64;
     let widest_intensity = pyramid
         .channels()
@@ -97,7 +96,8 @@ pub fn trace(
     let concurrent_intensity = channels.saturating_sub(1).min(2) as u64;
     let padded = u64::from(PAD) * u64::from(PAD) * u64::from(PAD);
     let core = u64::from(CUBE) * u64::from(CUBE) * u64::from(CUBE);
-    let cube_plane = plane * padded / core;
+    let labels_plane = u64::from(dims[0]) * u64::from(dims[1]) * size_of::<u32>() as u64;
+    let cube_plane = labels_plane * padded / core;
     let intensity_total = widest_intensity * concurrent_intensity;
     let halo = trace_halo(level);
     let fixed = 4 * u64::from(halo) * cube_plane + intensity_total;
@@ -122,11 +122,12 @@ pub fn trace(
         time: request.time,
         dims,
         windows,
+        level,
         hint: hint.as_deref(),
     };
     let read = |z: u32| {
         let (low, _, high) = band_bounds(z, band, halo, dims[2]);
-        read_band(&source, request.channel, format, background, low, high)
+        read_band(&source, request.channel, low, high)
     };
     let intensity_channels = (0..channels)
         .filter(|channel| *channel != request.channel)
@@ -233,9 +234,9 @@ pub fn trace(
 }
 
 fn band_bounds(z: u32, band: u32, halo: u32, depth: u32) -> (u32, u32, u32) {
-    let top = (z + band).min(depth);
+    let top = z.saturating_add(band).min(depth);
     let low = z.saturating_sub(halo);
-    let high = (top + halo).min(depth);
+    let high = top.saturating_add(halo).min(depth);
     (low, top, high)
 }
 
@@ -245,6 +246,7 @@ struct Reader<'a> {
     time: u32,
     dims: [u32; 3],
     windows: u32,
+    level: Level,
     hint: Option<&'a [u8]>,
 }
 
@@ -283,32 +285,71 @@ fn runs(hint: Option<&[u8]>, window: Range<u32>) -> Vec<Range<u32>> {
     runs
 }
 
-fn read_band(
-    source: &Reader<'_>,
-    channel: usize,
-    format: VoxelFormat,
-    background: f32,
-    low: u32,
-    high: u32,
-) -> Result<Cubes, String> {
-    let mut cubes = Cubes::new(
-        [source.dims[0], source.dims[1], high - low],
-        format,
-        background,
-    );
+fn read_band(source: &Reader<'_>, channel: usize, low: u32, high: u32) -> Result<Cubes, String> {
+    let width = source.dims[0];
+    let height = source.dims[1];
+    let plane = width as usize * height as usize;
+    let mut set = CubeSet::<u32>::new([width, height, high - low], 0.0);
+    let mut stream = grana_analysis::CloseStream::new(width, height, source.level);
+    let zeros = vec![0u32; plane];
     let mut z = low;
     while z < high {
-        let end = (z + source.windows).min(high);
+        let end = z.saturating_add(source.windows).min(high);
         let fetched = runs(source.hint, z..end)
             .into_par_iter()
             .map(|run| source.read(channel, run.clone()).map(|data| (run, data)))
             .collect::<Result<Vec<_>, String>>()?;
-        for (run, data) in fetched {
-            cubes.fill(run.start - low, &data);
+        let mut fetched = fetched.into_iter().peekable();
+        let mut cursor = z;
+        while cursor < end {
+            while let Some((run, _)) = fetched.peek() {
+                if run.end <= cursor {
+                    fetched.next();
+                } else {
+                    break;
+                }
+            }
+            let plane_u32;
+            let labels: &[u32] = match fetched.peek() {
+                Some((run, data)) if run.start <= cursor => {
+                    plane_u32 = plane_labels(data, plane, (cursor - run.start) as usize);
+                    &plane_u32
+                }
+                _ => &zeros,
+            };
+            stream.push(cursor, labels);
+            while let Some((zc, closed)) = stream.pop() {
+                set.fill(zc - low, &closed);
+            }
+            cursor += 1;
         }
         z = end;
     }
-    Ok(cubes)
+    for (zc, closed) in stream.finish() {
+        set.fill(zc - low, &closed);
+    }
+    Ok(Cubes::U32(set))
+}
+
+fn plane_labels(data: &VoxelData, plane: usize, at: usize) -> Vec<u32> {
+    assert_eq!(
+        data.voxel_count() % plane,
+        0,
+        "a read run holds whole planes of its row"
+    );
+    macro_rules! labels {
+        ($($variant:ident),*) => {
+            match data {
+                $(VoxelData::$variant(values) => {
+                    values[at * plane..(at + 1) * plane]
+                        .iter()
+                        .map(|value| value.label())
+                        .collect()
+                })*
+            }
+        };
+    }
+    labels!(U8, U16, U32, U64, I8, I16, I32, I64, F32, F64)
 }
 
 fn for_each_plane_voxel<L: TraceVoxel>(
@@ -334,7 +375,7 @@ fn for_each_plane_voxel<L: TraceVoxel>(
             continue;
         }
         let first_y = row * CUBE;
-        let last_y = (first_y + CUBE).min(extent[1]);
+        let last_y = first_y.saturating_add(CUBE).min(extent[1]);
         for y in first_y..last_y {
             let base = offset([0, y - first_y, local]);
             for (column, held) in held.iter().enumerate() {
@@ -342,7 +383,7 @@ fn for_each_plane_voxel<L: TraceVoxel>(
                     continue;
                 };
                 let first_x = column as u32 * CUBE;
-                let last_x = (first_x + CUBE).min(extent[0]);
+                let last_x = first_x.saturating_add(CUBE).min(extent[0]);
                 for x in first_x..last_x {
                     let value = values[base + (x - first_x) as usize];
                     if value != background {
@@ -383,7 +424,7 @@ fn scan_set<L: TraceVoxel>(
         for_each_plane_voxel(cubes, z, |[x, y], value| {
             let sample = match no_data {
                 Some(no_data) if VoxelValue::is_no_data(value, no_data) => None,
-                _ => Some(value.to_f32()),
+                _ => Some(value.to_f64()),
             };
             if voxels.geometry(value.label(), [x, y, absolute], channel, sample) {
                 voxels.mark(absolute);
@@ -419,11 +460,11 @@ fn measure_set<L: TraceVoxel>(
     voxels: &mut LabelVoxels,
 ) -> Result<(), String> {
     let extent = cubes.extent();
-    let plane = (extent[0] * extent[1]) as usize;
+    let plane = extent[0] as usize * extent[1] as usize;
     let scope = (window.zbase + window.span.start)..(window.zbase + window.span.end);
     let mut z = scope.start;
     while z < scope.end {
-        let end = (z + source.windows).min(scope.end);
+        let end = z.saturating_add(source.windows).min(scope.end);
         for run in runs(source.hint, z..end) {
             let start = run.start;
             let data = source.read(channel, run)?;
@@ -438,7 +479,7 @@ fn measure_set<L: TraceVoxel>(
                     let slot = base + y as usize * extent[0] as usize + x as usize;
                     let sample = match no_data {
                         Some(no_data) if no_data.holds(&data, slot) => None,
-                        _ => Some(data.value(slot)),
+                        _ => Some(data.wide_value(slot)),
                     };
                     voxels.sample(label, channel, sample);
                 });
@@ -541,7 +582,7 @@ impl LabelVoxels {
         label: u32,
         position: [u32; 3],
         channel: usize,
-        sample: Option<f32>,
+        sample: Option<f64>,
     ) -> bool {
         if label == 0 {
             return false;
@@ -558,7 +599,7 @@ impl LabelVoxels {
         true
     }
 
-    fn sample(&mut self, label: u32, channel: usize, sample: Option<f32>) {
+    fn sample(&mut self, label: u32, channel: usize, sample: Option<f64>) {
         let channels = self.channels;
         let object = self
             .objects

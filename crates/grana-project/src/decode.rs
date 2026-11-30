@@ -6,7 +6,7 @@ use grana_animation::{Keyframe, Timeline};
 use grana_display::{
     CameraState, Palette, Shading, Stop, TransferFunction, VolumeMode, VolumeStyle,
 };
-use grana_geometry::{Bounds, Geometry, PackedMesh, SurfaceShape};
+use grana_geometry::{Bounds, Geometry, MeshGeometry, SurfaceShape};
 use grana_measure::{
     Aggregate, ChildField, ChildMetric, ClassifierState, Filter, Group, Grouping, MeasureView,
     Measurement, Quantile, RelationField, Scope, Statistic, Threshold, TrackMeasurement,
@@ -849,7 +849,7 @@ fn decode_frames(
                 let bytes = reader.blob()?;
                 let store = store.get_or_insert_with(grana_scene::spot_store);
                 grana_scene::Frame::paged_bytes(store, bytes).map_err(|error| match error {
-                    grana_store::Error::Format { .. } => FAULT_VALUE,
+                    grana_store::Error::Corrupt => FAULT_VALUE,
                     _ => FAULT_SPILL,
                 })?
             }
@@ -1799,14 +1799,22 @@ impl Decode for CellSet {
     }
 }
 
+fn decode_geometry(reader: &mut Reader<'_>) -> Result<MeshGeometry, &'static str> {
+    reader.step();
+    let bytes = reader.blob()?;
+    MeshGeometry::encoded(reader.store(), bytes).map_err(|error| match error {
+        grana_store::Error::Corrupt => FAULT_SHAPE,
+        _ => FAULT_SPILL,
+    })
+}
+
 impl Decode for SurfaceSet {
     fn decode(reader: &mut Reader<'_>) -> Result<Self, &'static str> {
         let level = reader.count(1)?;
         let ids = decode_ids(reader)?;
         let objects = Vec::<SurfaceStatistics>::decode(reader)?;
         let store = Arc::clone(reader.store());
-        let geometry =
-            Geometry::paged(&store, PackedMesh::decode(reader)?).map_err(|_| FAULT_SPILL)?;
+        let geometry = decode_geometry(reader)?;
         let intensities = IntensityTable::decode(reader)?;
         let Some(set) = Self::from_geometry(level, ids, geometry, objects, intensities)
             .map_err(|_| FAULT_SPILL)?
@@ -1818,8 +1826,7 @@ impl Decode for SurfaceSet {
             1 => {
                 reader.step();
                 let bytes = reader.blob()?;
-                let topology = SurfaceTopology::from_bytes(&bytes).ok_or(FAULT_SHAPE)?;
-                let basins = topology.basins().len() as u32;
+                let basins = SurfaceTopology::probe(&bytes).ok_or(FAULT_SHAPE)? as u32;
                 let groups = reader.count(size_of::<u32>())?;
                 if groups != set.objects().len() {
                     return Err(FAULT_SHAPE);
@@ -1847,7 +1854,10 @@ impl Decode for SurfaceSet {
                     pruned.push(basin);
                 }
                 let set = set.with_cut(leaves, pruned);
-                let topology = Geometry::paged(&store, topology).map_err(|_| FAULT_SPILL)?;
+                let topology = Geometry::encoded(&store, bytes).map_err(|error| match error {
+                    grana_store::Error::Format { .. } => FAULT_SHAPE,
+                    _ => FAULT_SPILL,
+                })?;
                 set.with_topology(topology).map_err(|_| FAULT_SPILL)
             }
             _ => Err(FAULT_TAG),
@@ -1915,9 +1925,7 @@ impl Decode for FilamentSet {
         let ids = decode_ids(reader)?;
         let objects = Vec::<FilamentStatistics>::decode(reader)?;
         let skeletons = Vec::<Skeleton>::decode(reader)?;
-        let store = Arc::clone(reader.store());
-        let geometry =
-            Geometry::paged(&store, PackedMesh::decode(reader)?).map_err(|_| FAULT_SPILL)?;
+        let geometry = decode_geometry(reader)?;
         let intensities = IntensityTable::decode(reader)?;
         match Self::from_geometry(level, ids, geometry, objects, skeletons, intensities) {
             Ok(Some(set)) => Ok(set),
@@ -2006,14 +2014,6 @@ impl Decode for Bounds {
             return Err(FAULT_VALUE);
         }
         Ok(Self::new(minimum, maximum))
-    }
-}
-
-impl Decode for PackedMesh {
-    fn decode(reader: &mut Reader<'_>) -> Result<Self, &'static str> {
-        reader.step();
-        let bytes = reader.blob()?;
-        Self::from_bytes(&bytes).ok_or(FAULT_SHAPE)
     }
 }
 

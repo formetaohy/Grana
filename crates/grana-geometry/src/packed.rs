@@ -924,6 +924,186 @@ impl Decode for PackedMesh {
     fn decode(bytes: &[u8]) -> Option<Self> {
         Self::from_bytes(bytes)
     }
+
+    fn validate(bytes: &[u8]) -> bool {
+        mesh_bytes_valid(bytes)
+    }
+}
+
+fn mesh_bytes_valid(bytes: &[u8]) -> bool {
+    mesh_bytes_sound(bytes).is_some()
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct MeshProbe {
+    pub objects: usize,
+    pub triangles: usize,
+}
+
+impl PackedMesh {
+    pub fn probe(bytes: &[u8]) -> Option<MeshProbe> {
+        mesh_bytes_sound(bytes)
+    }
+}
+
+fn mesh_bytes_sound(bytes: &[u8]) -> Option<MeshProbe> {
+    struct Cursor<'a> {
+        bytes: &'a [u8],
+        at: usize,
+    }
+    impl Cursor<'_> {
+        fn u8(&mut self) -> Option<u8> {
+            let value = *self.bytes.get(self.at)?;
+            self.at += 1;
+            Some(value)
+        }
+
+        fn u32(&mut self) -> Option<u32> {
+            let value = u32::from_le_bytes(self.bytes.get(self.at..self.at + 4)?.try_into().ok()?);
+            self.at += 4;
+            Some(value)
+        }
+
+        fn f32(&mut self) -> Option<f32> {
+            let value = f32::from_le_bytes(self.bytes.get(self.at..self.at + 4)?.try_into().ok()?);
+            self.at += 4;
+            Some(value)
+        }
+
+        fn remaining(&self) -> usize {
+            self.bytes.len() - self.at
+        }
+
+        fn section(&mut self, stride: usize) -> Option<(usize, usize)> {
+            let count = self.u32()? as usize;
+            let length = count.checked_mul(stride)?;
+            if length > self.remaining() {
+                return None;
+            }
+            let start = self.at;
+            self.at += length;
+            Some((count, start))
+        }
+    }
+    let mut reader = Cursor { bytes, at: 0 };
+    let (groups, groups_start) = reader.section(41)?;
+    struct Held {
+        first_vertex: u32,
+        vertex_count: u32,
+        first_index: u32,
+        index_count: u32,
+        wide: bool,
+    }
+    let mut held = Vec::with_capacity(groups);
+    let mut heads = Cursor {
+        bytes,
+        at: groups_start,
+    };
+    for _ in 0..groups {
+        let mut min = [0.0f32; 3];
+        let mut scale = [0.0f32; 3];
+        for value in min.iter_mut().chain(scale.iter_mut()) {
+            *value = heads.f32()?;
+        }
+        let first_vertex = heads.u32()?;
+        let vertex_count = heads.u32()?;
+        let first_index = heads.u32()?;
+        let index_count = heads.u32()?;
+        let wide = match heads.u8()? {
+            0 => false,
+            1 => true,
+            _ => return None,
+        };
+        if vertex_count == 0
+            || index_count == 0
+            || !index_count.is_multiple_of(3)
+            || min
+                .iter()
+                .chain(scale.iter())
+                .any(|value| !value.is_finite())
+            || scale.iter().any(|value| *value < 0.0)
+            || (0..3).any(|axis| !(min[axis] + UNIT * scale[axis]).is_finite())
+        {
+            return None;
+        }
+        held.push(Held {
+            first_vertex,
+            vertex_count,
+            first_index,
+            index_count,
+            wide,
+        });
+    }
+    let (vertices, _) = reader.section(5 * size_of::<u16>())?;
+    let (narrow_len, narrow_start) = reader.section(size_of::<u16>())?;
+    let (wide_len, wide_start) = reader.section(size_of::<u32>())?;
+    if reader.at != bytes.len() {
+        return None;
+    }
+    let mut next_vertex = 0usize;
+    let mut next_narrow = 0usize;
+    let mut next_wide = 0usize;
+    for group in &held {
+        if group.first_vertex as usize != next_vertex {
+            return None;
+        }
+        let vertex_end = next_vertex.checked_add(group.vertex_count as usize)?;
+        if vertex_end > vertices {
+            return None;
+        }
+        if group.wide {
+            if group.first_index as usize != next_wide {
+                return None;
+            }
+            let end = next_wide.checked_add(group.index_count as usize)?;
+            if end > wide_len {
+                return None;
+            }
+            let stride = size_of::<u32>();
+            let mut at = wide_start + next_wide * stride;
+            for _ in next_wide..end {
+                let index = u32::from_le_bytes(bytes.get(at..at + stride)?.try_into().ok()?);
+                if index >= group.vertex_count {
+                    return None;
+                }
+                at += stride;
+            }
+            next_wide = end;
+        } else {
+            if group.vertex_count > u32::from(u16::MAX) {
+                return None;
+            }
+            if group.first_index as usize != next_narrow {
+                return None;
+            }
+            let end = next_narrow.checked_add(group.index_count as usize)?;
+            if end > narrow_len {
+                return None;
+            }
+            let stride = size_of::<u16>();
+            let mut at = narrow_start + next_narrow * stride;
+            for _ in next_narrow..end {
+                let index = u16::from_le_bytes(bytes.get(at..at + stride)?.try_into().ok()?);
+                if u32::from(index) >= group.vertex_count {
+                    return None;
+                }
+                at += stride;
+            }
+            next_narrow = end;
+        }
+        next_vertex = vertex_end;
+    }
+    if next_vertex != vertices || next_narrow != narrow_len || next_wide != wide_len {
+        return None;
+    }
+    let triangles = held
+        .iter()
+        .map(|group| group.index_count as usize / 3)
+        .sum();
+    Some(MeshProbe {
+        objects: held.len(),
+        triangles,
+    })
 }
 
 #[cfg(test)]
@@ -949,6 +1129,29 @@ mod tests {
             assert_eq!(subset.position(0, vertex), packed.position(0, source));
             assert_eq!(subset.normal(0, vertex), packed.normal(0, source));
         }
+    }
+
+    #[test]
+    fn probe_accepts_its_own_bytes() {
+        let mesh = Mesh::new(
+            vec![
+                MeshVertex::new([0.25, 0.5, 0.75], [1.0, 0.0, 0.0], 0),
+                MeshVertex::new([1.25, 0.5, 0.75], [0.0, 1.0, 0.0], 0),
+                MeshVertex::new([0.25, 1.5, 0.75], [0.0, 0.0, 1.0], 0),
+            ],
+            vec![0, 1, 2],
+        );
+        let packed = PackedMesh::new(mesh);
+        let bytes = packed.to_bytes();
+        assert_eq!(
+            PackedMesh::probe(&bytes),
+            Some(MeshProbe {
+                objects: 1,
+                triangles: 1
+            }),
+            "probe rejects bytes len {}",
+            bytes.len()
+        );
     }
 
     #[test]

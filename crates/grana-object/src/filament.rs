@@ -2,7 +2,7 @@ use std::sync::Arc;
 
 use crate::{IntensityTable, ObjectId, ObjectIds};
 use glam::Vec3;
-use grana_geometry::{Bounds, Geometry, Mesh, PackedMesh, Reframe};
+use grana_geometry::{Bounds, Mesh, MeshGeometry, MeshProbe, PackedMesh, Reframe};
 use grana_store::SpillStore;
 use grana_volume::Stretch;
 
@@ -331,7 +331,7 @@ impl FilamentStatistics {
 pub struct FilamentSet {
     level: usize,
     ids: ObjectIds,
-    geometry: Geometry<PackedMesh>,
+    geometry: MeshGeometry,
     objects: Vec<FilamentStatistics>,
     skeletons: Vec<Skeleton>,
     intensities: IntensityTable,
@@ -348,13 +348,19 @@ impl FilamentSet {
     ) -> Self {
         let geometry = PackedMesh::new(mesh);
         assert!(
-            agrees(&geometry, &ids, &objects, &skeletons, &intensities),
+            agrees(
+                &probe_of(&geometry),
+                &ids,
+                &objects,
+                &skeletons,
+                &intensities
+            ),
             "every packed filament names an object"
         );
         Self {
             level,
             ids,
-            geometry: Geometry::resident(geometry),
+            geometry: MeshGeometry::resident(geometry),
             objects,
             skeletons,
             intensities,
@@ -372,13 +378,19 @@ impl FilamentSet {
     ) -> Result<Self, grana_geometry::Error> {
         let geometry = PackedMesh::new(mesh);
         assert!(
-            agrees(&geometry, &ids, &objects, &skeletons, &intensities),
+            agrees(
+                &probe_of(&geometry),
+                &ids,
+                &objects,
+                &skeletons,
+                &intensities
+            ),
             "every packed filament names an object"
         );
         Ok(Self {
             level,
             ids,
-            geometry: Geometry::paged(store, geometry)?,
+            geometry: MeshGeometry::paged(store, geometry)?,
             objects,
             skeletons,
             intensities,
@@ -388,13 +400,12 @@ impl FilamentSet {
     pub fn from_geometry(
         level: usize,
         ids: ObjectIds,
-        geometry: Geometry<PackedMesh>,
+        geometry: MeshGeometry,
         objects: Vec<FilamentStatistics>,
         skeletons: Vec<Skeleton>,
         intensities: IntensityTable,
     ) -> Result<Option<Self>, grana_geometry::Error> {
-        let packed = geometry.load()?;
-        if !agrees(&packed, &ids, &objects, &skeletons, &intensities) {
+        if !agrees(&geometry.probe(), &ids, &objects, &skeletons, &intensities) {
             return Ok(None);
         }
         Ok(Some(Self {
@@ -425,6 +436,12 @@ impl FilamentSet {
 
     pub fn geometry(&self) -> Result<Arc<PackedMesh>, grana_geometry::Error> {
         self.geometry.load()
+    }
+
+    pub fn geometry_bytes(&self) -> Vec<u8> {
+        self.geometry
+            .copy()
+            .expect("a packed mesh geometry re-encodes deterministically")
     }
 
     pub fn reidentified(&self, ids: ObjectIds) -> Self {
@@ -593,9 +610,8 @@ impl FilamentSet {
         let mut skeletons = self.skeletons.clone();
         skeletons.extend_from_slice(&other.skeletons);
         let intensities = self.intensities.merge(&other.intensities);
-        let packed = geometry.load()?;
         assert!(
-            agrees(&packed, &ids, &objects, &skeletons, &intensities),
+            agrees(&geometry.probe(), &ids, &objects, &skeletons, &intensities),
             "a merged filament set names every object it holds"
         );
         Ok(Self {
@@ -610,15 +626,22 @@ impl FilamentSet {
 }
 
 fn agrees(
-    geometry: &PackedMesh,
+    probe: &MeshProbe,
     ids: &ObjectIds,
     objects: &[FilamentStatistics],
     skeletons: &[Skeleton],
     intensities: &IntensityTable,
 ) -> bool {
-    geometry.object_count() == objects.len()
-        && geometry.is_empty() == objects.is_empty()
+    probe.objects == objects.len()
+        && (probe.objects == 0) == objects.is_empty()
         && skeletons.len() == objects.len()
         && intensities.objects() == objects.len()
         && ids.len() == objects.len()
+}
+
+fn probe_of(mesh: &PackedMesh) -> MeshProbe {
+    MeshProbe {
+        objects: mesh.object_count(),
+        triangles: mesh.triangle_count(),
+    }
 }

@@ -154,7 +154,7 @@ fn intensities(
     let mut values = vec![None; spots.len() * channels];
     for (tile, members) in tiles {
         let low = [0, 1, 2].map(|axis| tile[axis] * TILE);
-        let high = [0, 1, 2].map(|axis| (low[axis] + TILE).min(dims[axis]));
+        let high = [0, 1, 2].map(|axis| low[axis].saturating_add(TILE).min(dims[axis]));
         let ranges = [low[0]..high[0], low[1]..high[1], low[2]..high[2]];
         let size = [0, 1, 2].map(|axis| (high[axis] - low[axis]) as usize);
         for channel in 0..channels {
@@ -164,9 +164,9 @@ fn intensities(
             if data.voxel_count() != size.iter().product::<usize>() {
                 return Err("the sampled tile disagrees with its extent".to_string());
             }
-            let mut samples = vec![0.0f32; data.voxel_count()];
+            let mut samples = vec![0.0f64; data.voxel_count()];
             let no_data = reader.pyramid().channels()[channel].no_data();
-            data.write_values_absent_as_nan(no_data, &mut samples);
+            data.write_wide_values_absent_as_nan(no_data, &mut samples);
             for object in &members {
                 let voxel = voxels[*object];
                 let local = [0, 1, 2].map(|axis| (voxel[axis] - low[axis]) as usize);

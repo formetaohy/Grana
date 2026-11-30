@@ -46,6 +46,7 @@ pub struct LabelBuilder {
     index: HashMap<u32, usize>,
     truncated: HashSet<u32>,
     tracer: Tracer,
+    sealing: bool,
 }
 
 impl LabelBuilder {
@@ -63,7 +64,14 @@ impl LabelBuilder {
             index: HashMap::new(),
             truncated: HashSet::new(),
             tracer: Tracer::new(),
+            sealing: false,
         }
+    }
+
+    pub fn membrane(level: usize, info: Level, no_data: &[Option<NoData>]) -> Self {
+        let mut builder = Self::new(level, info, no_data);
+        builder.sealing = true;
+        builder
     }
 
     pub fn push(&mut self, slab: LabelSlab<'_>) {
@@ -101,6 +109,15 @@ impl LabelBuilder {
         for label in truncated {
             self.truncated.insert(*label);
         }
+        let mut owned;
+        let labels = match self.sealing {
+            true => {
+                owned = labels.to_vec();
+                crate::close::slab(&mut owned, extent, self.info);
+                owned.as_slice()
+            }
+            false => labels,
+        };
         self.measure(origin, shift, core, extent, labels, channels);
         let cubes = Cubes::U32(CubeSet::of(extent, 0.0, labels));
         self.tracer.push(TraceBand::new(
@@ -211,7 +228,7 @@ impl LabelBuilder {
                         if no_data[channel].is_some_and(|no_data| no_data.holds(data, slot)) {
                             continue;
                         }
-                        object.accumulators[channel].push(data.value(slot));
+                        object.accumulators[channel].push(data.wide_value(slot));
                     }
                 }
             }

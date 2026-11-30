@@ -544,7 +544,7 @@ impl Lattice {
     }
 
     pub fn nodes(self) -> usize {
-        (self.dims[0] * self.dims[1] * self.dims[2]) as usize
+        self.dims[0] as usize * self.dims[1] as usize * self.dims[2] as usize
     }
 }
 

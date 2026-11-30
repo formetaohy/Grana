@@ -3,7 +3,9 @@ mod topology;
 
 use std::sync::Arc;
 
-use grana_geometry::{Bounds, Geometry, Mesh, PackedMesh, Reframe, SurfaceShape};
+use grana_geometry::{
+    Bounds, Geometry, Mesh, MeshGeometry, MeshProbe, PackedMesh, Reframe, SurfaceShape,
+};
 use grana_lod::{ClusterLod, LodMesh, LodView, SharedLod, worth};
 use grana_store::SpillStore;
 use grana_volume::Stretch;
@@ -145,7 +147,7 @@ impl SurfaceStatistics {
 pub struct SurfaceSet {
     level: usize,
     ids: ObjectIds,
-    geometry: Geometry<PackedMesh>,
+    geometry: MeshGeometry,
     objects: Vec<SurfaceStatistics>,
     intensities: IntensityTable,
     topology: Option<Geometry<SurfaceTopology>>,
@@ -166,13 +168,13 @@ impl SurfaceSet {
         let triangles = mesh.triangle_count();
         let geometry = PackedMesh::new(mesh);
         assert!(
-            agrees(&geometry, &ids, &objects, &intensities),
+            agrees(&probe_of(&geometry), &ids, &objects, &intensities),
             "every packed surface names an object"
         );
         Self {
             level,
             ids,
-            geometry: Geometry::resident(geometry),
+            geometry: MeshGeometry::resident(geometry),
             objects,
             intensities,
             topology: None,
@@ -194,13 +196,13 @@ impl SurfaceSet {
         let triangles = mesh.triangle_count();
         let geometry = PackedMesh::new(mesh);
         assert!(
-            agrees(&geometry, &ids, &objects, &intensities),
+            agrees(&probe_of(&geometry), &ids, &objects, &intensities),
             "every packed surface names an object"
         );
         Ok(Self {
             level,
             ids,
-            geometry: Geometry::paged(store, geometry)?,
+            geometry: MeshGeometry::paged(store, geometry)?,
             objects,
             intensities,
             topology: None,
@@ -214,15 +216,14 @@ impl SurfaceSet {
     pub fn from_geometry(
         level: usize,
         ids: ObjectIds,
-        geometry: Geometry<PackedMesh>,
+        geometry: MeshGeometry,
         objects: Vec<SurfaceStatistics>,
         intensities: IntensityTable,
     ) -> Result<Option<Self>, grana_geometry::Error> {
-        let packed = geometry.load()?;
-        if !agrees(&packed, &ids, &objects, &intensities) {
+        if !agrees(&geometry.probe(), &ids, &objects, &intensities) {
             return Ok(None);
         }
-        let triangles = packed.triangle_count();
+        let triangles = geometry.probe().triangles;
         Ok(Some(Self {
             level,
             ids,
@@ -363,6 +364,20 @@ impl SurfaceSet {
 
     pub fn geometry(&self) -> Result<Arc<PackedMesh>, grana_geometry::Error> {
         self.geometry.load()
+    }
+
+    pub fn geometry_bytes(&self) -> Vec<u8> {
+        self.geometry
+            .copy()
+            .expect("a packed mesh geometry re-encodes deterministically")
+    }
+
+    pub fn topology_bytes(&self) -> Option<Vec<u8>> {
+        self.topology.as_ref().map(|topology| {
+            topology
+                .copy()
+                .expect("a surface topology re-encodes deterministically")
+        })
     }
 
     pub fn triangles(&self) -> usize {
@@ -739,15 +754,22 @@ impl PartialEq for SurfaceSet {
 }
 
 fn agrees(
-    geometry: &PackedMesh,
+    probe: &MeshProbe,
     ids: &ObjectIds,
     objects: &[SurfaceStatistics],
     intensities: &IntensityTable,
 ) -> bool {
-    geometry.object_count() == objects.len()
-        && geometry.is_empty() == objects.is_empty()
+    probe.objects == objects.len()
+        && (probe.objects == 0) == objects.is_empty()
         && intensities.objects() == objects.len()
         && ids.len() == objects.len()
+}
+
+fn probe_of(mesh: &PackedMesh) -> MeshProbe {
+    MeshProbe {
+        objects: mesh.object_count(),
+        triangles: mesh.triangle_count(),
+    }
 }
 
 fn remeasured(

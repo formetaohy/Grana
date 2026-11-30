@@ -79,7 +79,7 @@ impl Restorer {
             );
             assert_eq!(
                 job.source.len(),
-                (job.dims[0] * job.dims[1] * job.dims[2]) as usize,
+                job.dims[0] as usize * job.dims[1] as usize * job.dims[2] as usize,
                 "a restored volume holds every requested voxel"
             );
         }

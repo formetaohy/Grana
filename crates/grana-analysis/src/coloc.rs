@@ -13,9 +13,9 @@ pub use scan::{ColocScan, ColocScanConfig};
 pub type ColocRead<'a> =
     dyn Fn(u32, usize, &[Range<u32>; 3]) -> Result<VoxelData, String> + Sync + 'a;
 
-pub(crate) fn unit(scale: [f32; 2], value: f32) -> f32 {
+pub(crate) fn unit(scale: [f32; 2], value: f64) -> f32 {
     if value.is_finite() {
-        ((value - scale[0]) * scale[1]).clamp(0.0, 1.0)
+        (((value - f64::from(scale[0])) * f64::from(scale[1])).clamp(0.0, 1.0)) as f32
     } else {
         0.0
     }

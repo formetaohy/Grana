@@ -24,7 +24,8 @@ impl Grid {
         for axis in 0..3 {
             cell[axis] = self.source_axis(axis, position[axis], tap[axis]);
         }
-        (cell[0] + self.dims[0] * (cell[1] + self.dims[1] * cell[2])) as usize
+        cell[0] as usize
+            + self.dims[0] as usize * (cell[1] as usize + self.dims[1] as usize * cell[2] as usize)
     }
 
     fn source_axis(&self, axis: usize, position: u32, tap: u32) -> u32 {
@@ -61,7 +62,7 @@ pub fn restore(
     first_plane: u32,
     iterations: u32,
 ) -> Vec<f32> {
-    let voxels = (dims[0] * dims[1] * dims[2]) as usize;
+    let voxels = dims[0] as usize * dims[1] as usize * dims[2] as usize;
     assert_eq!(
         source.len(),
         voxels,
@@ -98,7 +99,8 @@ pub fn restore(
 
 fn blur(grid: &Grid, bank: &KernelBank, first_plane: u32, estimate: &[f32], out: &mut [f32]) {
     let [width, height, _] = grid.dims;
-    out.par_chunks_mut((width * height) as usize)
+    let plane = width as usize * height as usize;
+    out.par_chunks_mut(plane)
         .enumerate()
         .for_each(|(z, slice)| {
             for y in 0..height {
@@ -116,7 +118,7 @@ fn blur(grid: &Grid, bank: &KernelBank, first_plane: u32, estimate: &[f32], out:
                             }
                         }
                     }
-                    slice[(x + width * y) as usize] = sum;
+                    slice[x as usize + width as usize * y as usize] = sum;
                 }
             }
         });
@@ -131,7 +133,8 @@ fn correct(
     out: &mut [f32],
 ) {
     let [width, height, _] = grid.dims;
-    out.par_chunks_mut((width * height) as usize)
+    let plane = width as usize * height as usize;
+    out.par_chunks_mut(plane)
         .enumerate()
         .for_each(|(z, slice)| {
             for y in 0..height {
@@ -149,9 +152,8 @@ fn correct(
                             }
                         }
                     }
-                    let index = (x + width * y) as usize;
-                    let cell = (z as u32 * width * height + index as u32) as usize;
-                    slice[index] = estimate[cell] * sum;
+                    let index = x as usize + width as usize * y as usize;
+                    slice[index] = estimate[z * plane + index] * sum;
                 }
             }
         });

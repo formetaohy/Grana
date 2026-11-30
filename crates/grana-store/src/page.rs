@@ -123,6 +123,10 @@ impl<T: Decode> Stored<T> {
         Ok(Self::Paged(Page::stored(store, payload)?))
     }
 
+    pub fn encoded(store: &Arc<SpillStore>, bytes: Vec<u8>) -> Result<Self, Error> {
+        Ok(Self::Paged(Page::encoded(store, bytes)?))
+    }
+
     pub fn load(&self) -> Result<Arc<T>, Error> {
         match self {
             Self::Resident(payload) => Ok(Arc::clone(payload)),
@@ -134,6 +138,13 @@ impl<T: Decode> Stored<T> {
         match self {
             Self::Resident(payload) => payload.stored_bytes(),
             Self::Paged(page) => page.bytes(),
+        }
+    }
+
+    pub fn copy(&self) -> Option<Vec<u8>> {
+        match self {
+            Self::Resident(payload) => Some(payload.encode()),
+            Self::Paged(page) => page.copy(),
         }
     }
 

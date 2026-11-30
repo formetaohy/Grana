@@ -887,7 +887,10 @@ impl RestoreChannel {
         let counts = [0, 1, 2].map(|axis| limits[axis].div_ceil(TILE));
         let first = [0, 1, 2].map(|axis| ranges[axis].start.saturating_sub(halo[axis]) / TILE);
         let last = [0, 1, 2].map(|axis| {
-            let end = (ranges[axis].end + halo[axis]).min(limits[axis]);
+            let end = ranges[axis]
+                .end
+                .saturating_add(halo[axis])
+                .min(limits[axis]);
             ((end - 1) / TILE).min(counts[axis] - 1)
         });
         let mut pending = Vec::with_capacity(TILE_BATCH);
@@ -939,7 +942,7 @@ impl RestoreChannel {
         };
         let core = [0, 1, 2].map(|axis| {
             let start = coord[axis] * TILE;
-            start..(start + TILE).min(limits[axis])
+            start..start.saturating_add(TILE).min(limits[axis])
         });
         assert!(
             core.iter().all(|range| range.start < range.end),
@@ -1095,7 +1098,8 @@ fn halo(dims: [u32; 3]) -> [u32; 3] {
 
 fn expand(ranges: &[Range<u32>; 3], by: &[u32; 3], limits: &[u32; 3]) -> [Range<u32>; 3] {
     [0, 1, 2].map(|axis| {
-        ranges[axis].start.saturating_sub(by[axis])..(ranges[axis].end + by[axis]).min(limits[axis])
+        ranges[axis].start.saturating_sub(by[axis])
+            ..ranges[axis].end.saturating_add(by[axis]).min(limits[axis])
     })
 }
 
@@ -1172,7 +1176,7 @@ fn mask_values<T: Copy + Default>(
 ) -> Vec<T> {
     assert_eq!(
         values.len(),
-        (width * height * depth) as usize,
+        width as usize * height as usize * depth as usize,
         "the masked channel covers every voxel of the request"
     );
     let mut masked = values.to_vec();

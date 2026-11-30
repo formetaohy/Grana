@@ -31,32 +31,89 @@ struct EdgeKey {
 }
 
 pub trait TraceVoxel: VoxelValue + PartialEq + Send + Sync {
-    fn label(self) -> u32 {
-        self.to_f32().round().max(0.0) as u32
-    }
+    fn label(self) -> u32;
 
     fn background(value: f32) -> Self {
         <Self as VoxelValue>::from_f32((value + BACKGROUND_TOLERANCE).floor().max(f32::MIN))
     }
 }
 
-macro_rules! integer_voxel {
+macro_rules! narrow_voxel {
     ($($format:ty),*) => {
         $(
-            impl TraceVoxel for $format {}
+            impl TraceVoxel for $format {
+                fn label(self) -> u32 {
+                    u32::from(self)
+                }
+            }
         )*
     };
 }
 
-integer_voxel!(u8, u16, u32, u64, i8, i16, i32, i64);
+macro_rules! signed_voxel {
+    ($($format:ty),*) => {
+        $(
+            impl TraceVoxel for $format {
+                fn label(self) -> u32 {
+                    match self <= 0 {
+                        true => BACKGROUND,
+                        false => u32::try_from(self)
+                            .expect("a traced label fits the u32 object range"),
+                    }
+                }
+            }
+        )*
+    };
+}
+
+impl TraceVoxel for u32 {
+    fn label(self) -> u32 {
+        self
+    }
+}
+
+impl TraceVoxel for u64 {
+    fn label(self) -> u32 {
+        u32::try_from(self).expect("a traced label fits the u32 object range")
+    }
+}
+
+impl TraceVoxel for i8 {
+    fn label(self) -> u32 {
+        match self <= 0 {
+            true => BACKGROUND,
+            false => u32::try_from(self).expect("a positive i8 fits the u32 object range"),
+        }
+    }
+}
+
+impl TraceVoxel for i16 {
+    fn label(self) -> u32 {
+        match self <= 0 {
+            true => BACKGROUND,
+            false => u32::try_from(self).expect("a positive i16 fits the u32 object range"),
+        }
+    }
+}
+
+narrow_voxel!(u8, u16);
+signed_voxel!(i32, i64);
 
 impl TraceVoxel for f32 {
+    fn label(self) -> u32 {
+        self.round().max(0.0) as u32
+    }
+
     fn background(value: f32) -> Self {
         value
     }
 }
 
 impl TraceVoxel for f64 {
+    fn label(self) -> u32 {
+        self.round().max(0.0) as u32
+    }
+
     fn background(value: f32) -> Self {
         f64::from(value)
     }
@@ -153,7 +210,7 @@ impl Metric {
     }
 
     fn halo(&self) -> u32 {
-        (self.search_reach[2] + self.kernel_reach[2] + 2) as u32
+        (self.search_reach[2] + self.kernel_reach[2] + 2) as u32 + crate::close::HALO
     }
 }
 
@@ -425,12 +482,14 @@ impl Active {
             low[1] + span[1] as u32 - 1,
             low[2] + span[2] as u32 - 1,
         ];
-        let voxels = [0, 1, 2]
-            .map(|axis| low[axis].saturating_sub(1)..(high[axis] + 2).min(field.extent[axis]));
+        let voxels = [0, 1, 2].map(|axis| {
+            low[axis].saturating_sub(1)..high[axis].saturating_add(2).min(field.extent[axis])
+        });
         let layers = voxels[2].start / CUBE..voxels[2].end.div_ceil(CUBE);
         for (cube, values) in field.cubes.occupied(layers) {
             let first = cube.map(|value| value * CUBE);
-            let last = [0, 1, 2].map(|axis| (first[axis] + CUBE).min(field.extent[axis]));
+            let last =
+                [0, 1, 2].map(|axis| first[axis].saturating_add(CUBE).min(field.extent[axis]));
             let range = [0, 1, 2]
                 .map(|axis| voxels[axis].start.max(first[axis])..voxels[axis].end.min(last[axis]));
             for z in range[2].clone() {
@@ -818,7 +877,7 @@ impl Tracer {
         let ranges = (0..pieces)
             .map(|index| {
                 let start = cells.start + index * step;
-                start..(start + step).min(cells.end)
+                start..start.saturating_add(step).min(cells.end)
             })
             .filter(|range| !range.is_empty())
             .collect::<Vec<_>>();
@@ -1148,6 +1207,63 @@ mod tests {
     }
 
     #[test]
+    fn labels_beyond_the_f32_mantissa_stay_distinct_and_measure_exactly() {
+        const LOW: u32 = (1 << 24) + 3;
+        const HIGH: u32 = LOW + 1;
+        assert_eq!(
+            LOW as f32, HIGH as f32,
+            "the pair collapses to one f32 label"
+        );
+        let mut labels = vec![0u32; (SIDE * SIDE * SIDE) as usize];
+        let mut intensities = vec![0.0f32; (SIDE * SIDE * SIDE) as usize];
+        for z in 4..8u32 {
+            for y in 4..8u32 {
+                for x in 4..8u32 {
+                    let slot = (x + SIDE * (y + SIDE * z)) as usize;
+                    let (label, intensity) = match x < 6 {
+                        true => (LOW, 64.0),
+                        false => (HIGH, 128.0),
+                    };
+                    labels[slot] = label;
+                    intensities[slot] = intensity;
+                }
+            }
+        }
+        let mut builder = crate::label::LabelBuilder::new(0, level(), &[None]);
+        builder.push(crate::label::LabelSlab {
+            origin: [0, 0, 0],
+            shift: [0, 0, 0],
+            core: [SIDE, SIDE, SIDE],
+            extent: [SIDE, SIDE, SIDE],
+            labels: &labels,
+            channels: &[VoxelData::F32(intensities)],
+            truncated: &[],
+        });
+        let set = builder.finish().expect("the labels trace surfaces");
+        assert_eq!(
+            set.object_count(),
+            2,
+            "adjacent labels share no object past the f32 mantissa"
+        );
+        let first = set
+            .intensities()
+            .object(0, 0)
+            .expect("the low object carries intensity statistics");
+        let second = set
+            .intensities()
+            .object(1, 0)
+            .expect("the high object carries intensity statistics");
+        assert_eq!(first.mean(), 64.0, "the low object keeps its exact mean");
+        assert_eq!(second.mean(), 128.0, "the high object keeps its exact mean");
+        assert_eq!(first.sum(), 64.0 * 32.0, "the low object sums every voxel");
+        assert_eq!(
+            second.sum(),
+            128.0 * 32.0,
+            "the high object sums every voxel"
+        );
+    }
+
+    #[test]
     fn separates_neighbouring_labels_and_orients_their_normals_outward() {
         let mut labels = plane_at(8);
         for z in 8..10u32 {
@@ -1262,6 +1378,73 @@ mod tests {
             worst <= 0.25,
             "tilted face vertices stay within 0.25 voxel of the true plane, worst {worst}"
         );
+    }
+
+    #[test]
+    fn closing_seals_membrane_cracks_without_bridging_real_gaps() {
+        let extent = [SIDE, SIDE, SIDE];
+        let intact = sheet(8, 2);
+        let mut cracked = intact.clone();
+        for layer in 8..10u32 {
+            for y in 8..10u32 {
+                for x in 8..10u32 {
+                    cracked[(x + SIDE * (y + SIDE * layer)) as usize] = 0;
+                }
+            }
+        }
+        assert_ne!(cracked, intact, "the crack removes voxels from the sheet");
+        let mut sealed = cracked.clone();
+        crate::close::slab(&mut sealed, extent, level());
+        assert_eq!(
+            sealed, intact,
+            "closing restores a cracked membrane to its intact labels"
+        );
+        let mut streamed = vec![0u32; (SIDE * SIDE * SIDE) as usize];
+        let plane = (SIDE * SIDE) as usize;
+        let mut stream = crate::close::Stream::new(SIDE, SIDE, level());
+        for z in 0..SIDE {
+            stream.push(z, &cracked[z as usize * plane..(z as usize + 1) * plane]);
+            while let Some((zc, closed)) = stream.pop() {
+                streamed[zc as usize * plane..(zc as usize + 1) * plane].copy_from_slice(&closed);
+            }
+        }
+        for (zc, closed) in stream.finish() {
+            streamed[zc as usize * plane..(zc as usize + 1) * plane].copy_from_slice(&closed);
+        }
+        assert_eq!(
+            streamed, intact,
+            "the streaming closure matches the dense slab closure"
+        );
+        let whole = traced_in_bands(&sealed, SIDE);
+        let reference = traced_in_bands(&intact, SIDE);
+        assert_eq!(
+            surface(&whole),
+            surface(&reference),
+            "a sealed membrane traces the intact surface"
+        );
+        let banded = traced_in_bands(&sealed, 4);
+        assert_eq!(
+            surface(&banded),
+            surface(&reference),
+            "a sealed membrane stays bit identical across band boundaries"
+        );
+        let mut paired = sheet(5, 2);
+        for layer in 10..12u32 {
+            for y in 4..12u32 {
+                for x in 4..12u32 {
+                    paired[(x + SIDE * (y + SIDE * layer)) as usize] = 1;
+                }
+            }
+        }
+        let mut held = paired.clone();
+        crate::close::slab(&mut held, extent, level());
+        for layer in 7..10u32 {
+            let plane = &held[(layer * SIDE * SIDE) as usize..((layer + 1) * SIDE * SIDE) as usize];
+            assert!(
+                plane.iter().all(|label| *label == 0),
+                "a three voxel gap survives closing"
+            );
+        }
     }
 
     #[test]

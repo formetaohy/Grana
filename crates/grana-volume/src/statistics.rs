@@ -67,8 +67,7 @@ impl Statistics {
         let mut values = BTreeSet::new();
         let mut minimum = f64::INFINITY;
         let mut maximum = f64::NEG_INFINITY;
-        data.for_each_present_value(no_data, |value| {
-            let value = f64::from(value);
+        data.for_each_present_wide(no_data, |value| {
             if !value.is_finite() {
                 return;
             }
@@ -89,7 +88,7 @@ impl Statistics {
         let distinct = u32::try_from(values.len()).unwrap_or(u32::MAX).max(1);
         let intensity = Intensity::new(minimum as f32, maximum as f32);
         let mut histogram = Histogram::over(intensity);
-        data.for_each_present_value(no_data, |value| histogram.add(value));
+        data.for_each_present_wide(no_data, |value| histogram.add(value));
         let statistics = Self::of(intensity, distinct).with_background(histogram.background());
         Measured {
             statistics,

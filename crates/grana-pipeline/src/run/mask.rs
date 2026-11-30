@@ -200,7 +200,10 @@ fn block(level: Level, base: &Mask, strokes: &[&MaskEdit]) -> Block {
             WAND_MARGIN
         };
         low[axis] = origin[axis].saturating_sub(reach);
-        high[axis] = (origin[axis] + extent[axis] + reach).min(limits[axis]);
+        high[axis] = origin[axis]
+            .saturating_add(extent[axis])
+            .saturating_add(reach)
+            .min(limits[axis]);
     }
     Block {
         origin: low,
@@ -389,7 +392,10 @@ fn rebuild(
     while start < extent[2] {
         let core = SLAB.min(extent[2] - start);
         let low = start.saturating_sub(halo);
-        let high = (start + core + halo).min(extent[2]);
+        let high = start
+            .saturating_add(core)
+            .saturating_add(halo)
+            .min(extent[2]);
         let core_span = [extent[0], extent[1], core];
         let span = [extent[0], extent[1], high - low];
         let ranges = [

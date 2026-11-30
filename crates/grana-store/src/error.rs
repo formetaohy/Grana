@@ -12,6 +12,8 @@ pub enum Error {
     Spill { path: PathBuf, detail: String },
     #[error("the spill file `{path}` does not hold the payload it claims")]
     Format { path: PathBuf },
+    #[error("the payload bytes do not match the format they claim")]
+    Corrupt,
     #[error("the page handle is unknown to the store that issued it")]
     Unknown,
 }

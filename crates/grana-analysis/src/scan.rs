@@ -179,7 +179,7 @@ struct SpotWorker<'a> {
     scan: SpotScan,
     channels: ChannelSet,
     roi: Option<&'a Mask>,
-    values: Vec<f32>,
+    values: Vec<f64>,
     spots: Vec<Spot>,
     accumulators: Vec<SampleAccumulator>,
 }
@@ -250,7 +250,7 @@ impl<'a> SpotWorker<'a> {
         let data = read(channel, range)?;
         self.values.clear();
         self.values.resize(data.voxel_count(), 0.0);
-        data.write_values_absent_as_nan(self.channels.no_data(channel), &mut self.values);
+        data.write_wide_values_absent_as_nan(self.channels.no_data(channel), &mut self.values);
         Ok(())
     }
 }
@@ -404,7 +404,8 @@ impl SpotScan {
     }
 
     fn worker_bytes(&self) -> u64 {
-        let voxel = std::mem::size_of::<f32>() as u64;
+        let narrow = std::mem::size_of::<f32>() as u64;
+        let wide = std::mem::size_of::<f64>() as u64;
         let mut read = 0u64;
         let mut span = 0u64;
         for index in 0..self.block_count() {
@@ -423,7 +424,7 @@ impl SpotScan {
                     .product::<u64>(),
             );
         }
-        (read + 2 * span) * voxel
+        read * wide + 2 * span * narrow
     }
 
     fn worker(&self) -> Self {
@@ -603,7 +604,7 @@ impl SpotScan {
         Ok(spots)
     }
 
-    fn measure(&self, index: usize, spots: &[Spot], values: &[f32]) -> Vec<SampleAccumulator> {
+    fn measure(&self, index: usize, spots: &[Spot], values: &[f64]) -> Vec<SampleAccumulator> {
         let read = self.read_range(index);
         let dims = dimensions(&read);
         assert_eq!(
@@ -752,8 +753,12 @@ impl SpotScan {
         );
         [0, 1, 2].map(|axis| {
             let cell = self.first[axis] + [x, y, z][axis] as u32;
-            let start = (cell * self.core_side).max(self.ranges[axis].start);
-            let end = (cell * self.core_side + self.core_side).min(self.ranges[axis].end);
+            let scaled = u64::from(cell) * u64::from(self.core_side);
+            let start = u32::try_from(scaled)
+                .expect("a core cell lies inside the scanned range")
+                .max(self.ranges[axis].start);
+            let end =
+                (scaled + u64::from(self.core_side)).min(u64::from(self.ranges[axis].end)) as u32;
             start..end
         })
     }

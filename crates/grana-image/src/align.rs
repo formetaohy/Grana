@@ -325,7 +325,7 @@ fn interpolate_field<T: VoxelValue>(
                 let position = (at + offset - first).to_array().map(f64::from);
                 let sampled = grana_volume::resample(data, dims, position, filter, no_data);
                 values.push(match sampled.filter(|value| value.is_finite()) {
-                    Some(value) => T::from_f64(f64::from(value)),
+                    Some(value) => T::from_f64(value),
                     None => fill,
                 });
             }

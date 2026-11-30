@@ -49,8 +49,8 @@ impl ColocScanConfig {
 }
 
 pub(super) struct FrameSample {
-    pub a: Vec<f32>,
-    pub b: Vec<f32>,
+    pub a: Vec<f64>,
+    pub b: Vec<f64>,
     pub included: Vec<u32>,
 }
 
@@ -304,8 +304,8 @@ struct ColocWorker {
     mask: Option<(u32, Option<Mask>)>,
     indices: Vec<u32>,
     included: Vec<u32>,
-    a: Vec<f32>,
-    b: Vec<f32>,
+    a: Vec<f64>,
+    b: Vec<f64>,
 }
 
 struct ColocTile {
@@ -314,8 +314,8 @@ struct ColocTile {
     joint: Vec<ColocCell>,
     indices: Vec<u32>,
     included: Vec<u32>,
-    a: Vec<f32>,
-    b: Vec<f32>,
+    a: Vec<f64>,
+    b: Vec<f64>,
 }
 
 struct TileRead<'a> {
@@ -393,8 +393,8 @@ impl ColocWorker {
                     let compact = compact_x
                         + compact_dims[0] as usize
                             * (compact_y + compact_dims[1] as usize * compact_z);
-                    let raw_a = a.value(voxel);
-                    let raw_b = b.value(voxel);
+                    let raw_a = a.wide_value(voxel);
+                    let raw_b = b.wide_value(voxel);
                     let absent = no_data[0].is_some_and(|no_data| no_data.holds(a, voxel))
                         || no_data[1].is_some_and(|no_data| no_data.holds(b, voxel));
                     if absent {

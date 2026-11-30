@@ -395,7 +395,7 @@ impl<'a> Child<'a> {
                     };
                     let parent = parent_of(parents, *member);
                     counts[parent] += 1;
-                    accumulators[parent].push(metric.value(objects, child));
+                    accumulators[parent].push(f64::from(metric.value(objects, child)));
                 }
                 let mut values = vec![f32::NAN; slots];
                 for parent in 0..slots {
@@ -436,7 +436,8 @@ impl<'a> Child<'a> {
             let parent = parent_of(parents, *member);
             counts[parent] += 1;
             for (slot, (_, metric, _)) in assignments.iter().enumerate() {
-                accumulators[parent * assignments.len() + slot].push(metric.value(objects, child));
+                accumulators[parent * assignments.len() + slot]
+                    .push(f64::from(metric.value(objects, child)));
             }
         }
         if let Some(index) = count {

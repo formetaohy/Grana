@@ -45,9 +45,7 @@ impl Frame {
         store: &Arc<SpillStore>,
         bytes: Vec<u8>,
     ) -> Result<Self, grana_store::Error> {
-        let (_, channels, ids) = SpotPage::probe(&bytes).ok_or(grana_store::Error::Format {
-            path: std::path::PathBuf::new(),
-        })?;
+        let (_, channels, ids) = SpotPage::probe(&bytes).ok_or(grana_store::Error::Corrupt)?;
         let objects = ids.len();
         let page = Page::<SpotPage>::encoded(store, bytes)?;
         Ok(Self::Paged {

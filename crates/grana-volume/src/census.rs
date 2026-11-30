@@ -77,7 +77,7 @@ impl Census {
                     let mut held = Histogram::over(statistics.intensity());
                     for block in &band.blocks {
                         let data = read(time, block.clone())?;
-                        data.for_each_present_value(no_data, |value| held.add(value));
+                        data.for_each_present_wide(no_data, |value| held.add(value));
                     }
                     Ok(held)
                 })
@@ -107,8 +107,7 @@ impl Totals {
     }
 
     fn add(&mut self, data: &VoxelData, no_data: Option<NoData>) {
-        data.for_each_present_value(no_data, |value| {
-            let value = f64::from(value);
+        data.for_each_present_wide(no_data, |value| {
             if !value.is_finite() {
                 return;
             }
@@ -183,6 +182,6 @@ fn span(index: u32, steps: u32, side: u32, limit: u32) -> Range<u32> {
         u64::from(index) * u64::from(limit.saturating_sub(1)) / u64::from(steps)
     } as u32;
     let start = origin.min(limit.saturating_sub(1));
-    let end = (start + side).min(limit);
+    let end = start.saturating_add(side).min(limit);
     start..end
 }

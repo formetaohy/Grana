@@ -170,8 +170,12 @@ fn object_coloc_tiles(
         .into_iter()
         .map(|(x, y, z)| {
             [0, 1, 2].map(|axis| {
-                let start = origin[axis] + [x, y, z][axis] * TILE[axis];
-                start..(start + TILE[axis]).min(ranges[axis].end)
+                let first =
+                    u64::from(origin[axis]) + u64::from([x, y, z][axis]) * u64::from(TILE[axis]);
+                let start =
+                    u32::try_from(first).expect("a colocalization tile starts inside the range");
+                let end = (first + u64::from(TILE[axis])).min(u64::from(ranges[axis].end)) as u32;
+                start..end
             })
         })
         .collect()
@@ -272,8 +276,8 @@ impl Tile {
             if self.sums[base] == 0.0 {
                 self.touched.push(*label);
             }
-            let first = f64::from(a.value(index));
-            let second = f64::from(b.value(index));
+            let first = a.wide_value(index);
+            let second = b.wide_value(index);
             self.sums[base] += 1.0;
             self.sums[base + 1] += first;
             self.sums[base + 2] += second;

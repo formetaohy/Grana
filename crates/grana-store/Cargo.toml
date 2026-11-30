@@ -9,6 +9,7 @@ repository.workspace = true
 [dependencies]
 fs4 = { workspace = true }
 memmap2 = { workspace = true }
+rayon = { workspace = true }
 thiserror = { workspace = true }
 xxhash-rust = { workspace = true }
 

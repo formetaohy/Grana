@@ -56,8 +56,8 @@ pub struct SampleAccumulator {
     count: u64,
     mean: f64,
     squared: f64,
-    minimum: f32,
-    maximum: f32,
+    minimum: f64,
+    maximum: f64,
     sum: f64,
 }
 
@@ -67,23 +67,23 @@ impl SampleAccumulator {
             count: 0,
             mean: 0.0,
             squared: 0.0,
-            minimum: f32::INFINITY,
-            maximum: f32::NEG_INFINITY,
+            minimum: f64::INFINITY,
+            maximum: f64::NEG_INFINITY,
             sum: 0.0,
         }
     }
 
-    pub fn push(&mut self, value: f32) {
+    pub fn push(&mut self, value: f64) {
         if !value.is_finite() {
             return;
         }
         self.count += 1;
-        self.sum += f64::from(value);
+        self.sum += value;
         self.minimum = self.minimum.min(value);
         self.maximum = self.maximum.max(value);
-        let delta = f64::from(value) - self.mean;
+        let delta = value - self.mean;
         self.mean += delta / self.count as f64;
-        self.squared += delta * (f64::from(value) - self.mean);
+        self.squared += delta * (value - self.mean);
     }
 
     pub fn merge(&mut self, other: &Self) {
@@ -109,16 +109,14 @@ impl SampleAccumulator {
         if self.count == 0 {
             return None;
         }
-        let mean = self
-            .mean
-            .clamp(f64::from(self.minimum), f64::from(self.maximum)) as f32;
-        let deviation = (self.squared / self.count as f64).max(0.0).sqrt() as f32;
+        let cap = f64::from(f32::MAX);
+        let minimum = self.minimum.clamp(-cap, cap) as f32;
+        let maximum = self.maximum.clamp(-cap, cap) as f32;
+        let mean = (self.mean.clamp(self.minimum, self.maximum).clamp(-cap, cap) as f32)
+            .clamp(minimum, maximum);
+        let deviation = ((self.squared / self.count as f64).max(0.0).sqrt().min(cap)) as f32;
         Some(SampleStatistics::new(
-            mean,
-            self.minimum,
-            self.maximum,
-            deviation,
-            self.sum,
+            mean, minimum, maximum, deviation, self.sum,
         ))
     }
 
@@ -138,12 +136,12 @@ impl SampleAccumulator {
             let empty = parts.mean == 0.0
                 && parts.squared == 0.0
                 && parts.sum == 0.0
-                && parts.minimum == f32::INFINITY
-                && parts.maximum == f32::NEG_INFINITY;
+                && parts.minimum == f64::INFINITY
+                && parts.maximum == f64::NEG_INFINITY;
             return empty.then(Self::new);
         }
-        let ordered = f64::from(parts.minimum) <= parts.mean
-            && parts.mean <= f64::from(parts.maximum)
+        let ordered = parts.minimum <= parts.mean
+            && parts.mean <= parts.maximum
             && parts.mean.is_finite()
             && parts.squared.is_finite()
             && parts.squared >= 0.0
@@ -166,8 +164,8 @@ pub(crate) struct AccumulatorParts {
     pub(crate) count: u64,
     pub(crate) mean: f64,
     pub(crate) squared: f64,
-    pub(crate) minimum: f32,
-    pub(crate) maximum: f32,
+    pub(crate) minimum: f64,
+    pub(crate) maximum: f64,
     pub(crate) sum: f64,
 }
 

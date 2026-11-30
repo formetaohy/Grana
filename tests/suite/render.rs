@@ -857,6 +857,113 @@ fn rect_difference(left: &[[u8; 4]], right: &[[u8; 4]], rect: [u32; 4]) -> f32 {
 }
 
 #[test]
+fn coplanar_objects_resolve_depth_ties_deterministically() {
+    let Some(gpu) = gpu() else {
+        return;
+    };
+    let volume = Volume::new(
+        EMPTY,
+        Spacing::new(1.0, 1.0, 1.0),
+        vec![Channel::new(
+            "empty",
+            [0.3, 0.6, 1.0],
+            VoxelData::U16(vec![0; EMPTY.voxel_count() as usize]),
+        )],
+    );
+    let pyramid = volume.pyramid();
+    let transfers = [TransferFunction::tinted([0.3, 0.6, 1.0])];
+    let channels = channels(&pyramid, &transfers);
+    let mut camera = Camera::new(35.0);
+    camera.fit(Vec3::from(volume.world_extent()), 1.0);
+    let objects = 300usize;
+    let winner = objects - 1;
+    let placed = (0..objects)
+        .map(|object| {
+            let x = 0.21 * (object % 7) as f32 - 0.63;
+            let y = 0.17 * (object % 5) as f32 - 0.34;
+            let half = 1.4 + 0.11 * (object % 3) as f32;
+            ([x, y, 0.0], half)
+        })
+        .collect::<Vec<_>>();
+    let mesh = Arc::new(PackedMesh::new(placed_quads(&placed)));
+    let palette = |hidden: bool| -> Arc<[Style]> {
+        (0..objects)
+            .map(|object| {
+                Style::new(
+                    [
+                        0.2 + 0.8 * (object % 9) as f32 / 8.0,
+                        0.2 + 0.8 * (object % 7) as f32 / 6.0,
+                        0.2 + 0.8 * (object % 5) as f32 / 4.0,
+                    ],
+                    !(hidden && object == winner),
+                    false,
+                    1.0,
+                )
+            })
+            .collect::<Vec<_>>()
+            .into()
+    };
+    let mut renderer = build_renderer(&gpu, &pyramid);
+    let target = texture(&gpu, SIDE);
+    let view_texture = target.create_view(&Default::default());
+    let stamp = revision();
+    let mut round = 0u64;
+    let mut capture = |styles: Arc<[Style]>| {
+        round += 1;
+        let versions = grana_render::Versions::new(stamp, stamp, stamp + round, stamp);
+        let layers = [Layer::new(
+            LayerKey::new(1, 0, 0),
+            stamp,
+            versions.appearance(),
+            Arc::clone(&mesh),
+            styles,
+            0,
+        )];
+        let scene = SceneFrame {
+            versions,
+            channels: &channels,
+            shading: Shading::default(),
+            step_scale: 1.0,
+            layers: &layers,
+            splats: Splats::empty(),
+            overlays: &[],
+        };
+        let view = View {
+            target: &view_texture,
+            camera: &camera,
+            region: Region::none(),
+            scene: &scene,
+            viewport: WHOLE,
+            delivery: grana_render::Delivery::Immediate,
+        };
+        let info = renderer
+            .draw(gpu.device(), gpu.queue(), frame(&view))
+            .expect("the reculled frame draws");
+        assert_eq!(info.age, 1, "a restyle did not restart the accumulation");
+        read_pixels(&gpu, &target, [SIDE, SIDE])
+    };
+    let reference = capture(palette(false));
+    assert!(
+        reference
+            .iter()
+            .any(|pixel| pixel[..3].iter().any(|channel| *channel > 0)),
+        "the coplanar objects left the frame unlit"
+    );
+    let thinned = capture(palette(true));
+    assert_ne!(
+        reference, thinned,
+        "hiding a coplanar object changed nothing"
+    );
+    for cycle in 0..2 {
+        let restored = capture(palette(false));
+        assert_eq!(
+            reference, restored,
+            "coplanar depth ties resolved differently after re-culling (cycle {cycle})"
+        );
+    }
+}
+
+#[test]
 fn composites_a_mesh_layer() {
     let Some(gpu) = gpu() else {
         return;
