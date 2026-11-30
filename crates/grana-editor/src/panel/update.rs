@@ -82,9 +82,19 @@ pub fn apply(
                 Some(tab) => {
                     workspace.settings.open = true;
                     workspace.settings.tab = tab;
+                    workspace.export_panel.open = false;
                 }
                 None => workspace.settings.open = false,
             },
+            Message::SetExportPanel(tab) => match tab {
+                Some(tab) => {
+                    workspace.export_panel.open = true;
+                    workspace.export_panel.tab = tab;
+                    workspace.settings.open = false;
+                }
+                None => workspace.export_panel.open = false,
+            },
+            Message::SetExportSet(set) => workspace.export_panel.set = Some(set),
             Message::ToggleSidebar => workspace.sidebar_hidden = !workspace.sidebar_hidden,
             Message::SetDockHeight(value) => {
                 let height = if workspace.dock_height > 0.0 {

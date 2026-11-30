@@ -4,7 +4,6 @@ use crate::messages;
 
 labels! {
     no_plate => "No Plate" / "未加载孔板";
-    export_montage => "Export Montage" / "导出拼图";
     no_field => "No fields" / "无视野";
 }
 

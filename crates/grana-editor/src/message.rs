@@ -56,6 +56,8 @@ pub enum Message {
     SetProfiling(bool),
     SettingsAction(crate::state::SettingsRequest),
     SetSettings(Option<crate::state::SettingsTab>),
+    SetExportPanel(Option<crate::state::ExportTab>),
+    SetExportSet(ObjectSetId),
     SetPreviewing(bool),
     SetPlaybackPosition(f32),
     SetPlaybackSelected(Option<usize>),

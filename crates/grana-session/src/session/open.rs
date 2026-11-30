@@ -761,7 +761,7 @@ impl Session {
             .is_none_or(|source| source.generation() != generation)
     }
 
-    fn drain_shed(&mut self) -> bool {
+    pub(super) fn drain_shed(&mut self) -> bool {
         let Some(source) = self.source.as_ref() else {
             return false;
         };

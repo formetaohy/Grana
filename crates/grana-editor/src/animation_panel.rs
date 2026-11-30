@@ -1,35 +1,25 @@
 use glam::Vec2;
-use grana_session::{Command, Export};
+use grana_session::Command;
 use grana_ui::{
-    Align, Axis, BuildContext, Color, Corners, Cursor, Element, Icon, IconStyle, Key, Length,
-    Level, Rect, Role, State, TextStyle, icon,
+    Align, Axis, BuildContext, Color, Corners, Cursor, Element, Icon, Length, Level, Rect, Role,
+    TextStyle,
 };
 
 use crate::message::Message;
 use crate::state::View;
 use crate::view;
 
-const WIDTHS: [u32; 4] = [1280, 1920, 2560, 3840];
-const IMAGE_WIDTHS: [u32; 5] = [0, 1280, 1920, 2560, 3840];
 const TRACK_HEIGHT: f32 = 58.0;
 
 pub fn view<'a>(ctx: &mut BuildContext<'_, Message>, state: &'a View<'a>) -> Element<'a, Message> {
     let timeline_card = grana_ui::column()
-        .width(Length::Fixed(470.0))
-        .gap(8.0)
-        .children([timeline(ctx, state)]);
-    let movie_card = grana_ui::column()
-        .width(Length::Fixed(270.0))
-        .gap(8.0)
-        .children([movie(ctx, state)]);
-    let still_card = grana_ui::column()
         .width(Length::Fill)
         .gap(8.0)
-        .children([still(ctx, state)]);
+        .children([timeline(ctx, state)]);
     grana_ui::row()
         .gap(12.0)
         .align(Align::Start)
-        .children([timeline_card, movie_card, still_card])
+        .children([timeline_card])
 }
 
 fn timeline<'a>(ctx: &mut BuildContext<'_, Message>, state: &'a View<'a>) -> Element<'a, Message> {
@@ -81,6 +71,47 @@ fn timeline<'a>(ctx: &mut BuildContext<'_, Message>, state: &'a View<'a>) -> Ele
             theme.palette.on_surface_variant,
         ),
     ));
+    let fps_value = state.timeline.fps();
+    let frames = state.timeline.frames();
+    let fps = if state.access.author() {
+        let slider = grana_ui::widget::drag_value(&theme, fps_value as f32, 0)
+            .named("animation.fps")
+            .on_drag_value(0.5, |value| {
+                Message::Command(Command::SetTimelineFps(
+                    (value.round() as u32).clamp(1, grana_animation::Timeline::MAX_FPS),
+                ))
+            });
+        form(
+            ctx,
+            slider,
+            &grana_i18n::animation::fps_frames(language, frames),
+        )
+    } else {
+        form(
+            ctx,
+            ctx.caption(&format!("{fps_value} fps")),
+            &grana_i18n::animation::fps_frames(language, frames),
+        )
+    };
+    let interval = state.io.frame_interval;
+    let span = if state.access.author() {
+        let slider = grana_ui::widget::drag_value(&theme, duration, 2)
+            .named("animation.duration")
+            .on_drag_value(0.1, |value| {
+                Message::Command(Command::SetTimelineDuration(value.clamp(0.5, 600.0)))
+            });
+        form(
+            ctx,
+            slider,
+            &grana_i18n::animation::duration_data(language, frames as f32 * interval),
+        )
+    } else {
+        form(
+            ctx,
+            ctx.caption(&format!("{duration:.2} s")),
+            &grana_i18n::animation::duration_data(language, frames as f32 * interval),
+        )
+    };
     let mut children = vec![
         view::card_title(
             ctx,
@@ -92,12 +123,27 @@ fn timeline<'a>(ctx: &mut BuildContext<'_, Message>, state: &'a View<'a>) -> Ele
             .gap(6.0)
             .align(Align::Center)
             .children(controls),
+        view::form_row(ctx, grana_i18n::animation::frame_rate(language), fps),
+        view::form_row(ctx, grana_i18n::animation::duration(language), span),
         keyframe_track(ctx, duration, position, &keys, selected),
     ];
     if !keys.is_empty() {
         children.push(keyframe_list(ctx, &keys, selected, state.access.author()));
     }
     view::card(ctx, 8.0, children)
+}
+
+fn form<'a>(
+    ctx: &mut BuildContext<'_, Message>,
+    control: Element<'a, Message>,
+    detail: &str,
+) -> Element<'a, Message> {
+    let caption = ctx.caption(detail);
+    grana_ui::row()
+        .width(Length::Fill)
+        .gap(6.0)
+        .align(Align::Center)
+        .children([control, caption])
 }
 
 fn keyframe_track<'a>(
@@ -322,318 +368,4 @@ fn keyframe_list<'a>(
         .scroll(Axis::Column, Length::Fixed(88.0), None)
         .clipped()
         .children(rows)
-}
-
-fn movie<'a>(ctx: &mut BuildContext<'_, Message>, state: &'a View<'a>) -> Element<'a, Message> {
-    let language = ctx.language();
-    let export = state.export;
-    let width = export.movie;
-    let fps = state.timeline.fps();
-    let duration = state.timeline.duration();
-    let frames = state.io.frames;
-    let interval = state.io.frame_interval;
-    let running = state.io.exporting;
-    let theme = *ctx.theme();
-    let rects = state.stage.viewport();
-    let stage_width = rects.width().max(1.0);
-    let stage_height = rects.height().max(1.0);
-    let movie_size = [
-        width,
-        even((width as f32 * stage_height / stage_width).round() as u32),
-    ];
-    let labels = WIDTHS
-        .iter()
-        .map(|width| format!("{width} px"))
-        .collect::<Vec<_>>();
-    let selected = WIDTHS.iter().position(|value| *value == width).unwrap_or(1);
-    let width_combo = combo(
-        ctx,
-        "animation.movie.width",
-        150.0,
-        selected,
-        &labels,
-        move |index| match WIDTHS.get(index) {
-            Some(value) => Message::SetExport(Export {
-                movie: *value,
-                ..export
-            }),
-            None => Message::Noop,
-        },
-    );
-    let fps_row = if state.access.author() {
-        let fps_value = grana_ui::widget::drag_value(&theme, fps as f32, 0)
-            .named("animation.fps")
-            .on_drag_value(0.5, move |value| {
-                Message::Command(Command::SetTimelineFps(
-                    (value.round() as u32).clamp(1, grana_animation::Timeline::MAX_FPS),
-                ))
-            });
-        grana_ui::row().gap(6.0).align(Align::Center).children([
-            fps_value,
-            view::caption(
-                ctx,
-                &grana_i18n::animation::fps_frames(language, state.timeline.frames()),
-            ),
-        ])
-    } else {
-        grana_ui::row().gap(6.0).align(Align::Center).children([
-            view::caption(ctx, &format!("{fps} fps")),
-            view::caption(
-                ctx,
-                &grana_i18n::animation::fps_frames(language, state.timeline.frames()),
-            ),
-        ])
-    };
-    let duration_row = if state.access.author() {
-        let duration_value = grana_ui::widget::drag_value(&theme, duration, 2)
-            .named("animation.duration")
-            .on_drag_value(0.1, |value| {
-                Message::Command(Command::SetTimelineDuration(value.clamp(0.5, 600.0)))
-            });
-        grana_ui::row().gap(6.0).align(Align::Center).children([
-            duration_value,
-            view::caption(
-                ctx,
-                &grana_i18n::animation::duration_data(language, frames as f32 * interval),
-            ),
-        ])
-    } else {
-        grana_ui::row().gap(6.0).align(Align::Center).children([
-            view::caption(ctx, &format!("{duration:.2} s")),
-            view::caption(
-                ctx,
-                &grana_i18n::animation::duration_data(language, frames as f32 * interval),
-            ),
-        ])
-    };
-    let mut children = vec![
-        view::card_title(
-            ctx,
-            Icon::Film,
-            grana_i18n::animation::movie(language),
-            Some(&format!("{} × {}", movie_size[0], movie_size[1])),
-        ),
-        view::form_row(ctx, grana_i18n::animation::width(language), width_combo),
-        view::form_row(ctx, grana_i18n::animation::frame_rate(language), fps_row),
-        view::form_row(ctx, grana_i18n::animation::duration(language), duration_row),
-    ];
-    match running {
-        Some((frame, total)) => {
-            let fraction = frame as f32 / total.max(1) as f32;
-            children.push(grana_ui::widget::progress(fraction, 240.0));
-            children.push(
-                grana_ui::row().gap(8.0).align(Align::Center).children([
-                    view::caption(
-                        ctx,
-                        &grana_i18n::animation::exporting(language, frame, total),
-                    ),
-                    view::button(ctx, grana_i18n::common::cancel(language), Role::SurfaceHigh)
-                        .press(Message::Command(Command::CancelExport)),
-                ]),
-            );
-        }
-        None => {
-            let empty = state.timeline.is_empty();
-            let mp4 = grana_ui::widget::button_enabled(
-                &theme,
-                grana_i18n::animation::export_movie(language),
-                Role::Filled,
-                Length::Fill,
-                !empty,
-            )
-            .named("animation.export.mp4");
-            let mov = grana_ui::widget::button_enabled(
-                &theme,
-                grana_i18n::animation::export_transparent(language),
-                Role::SurfaceHigh,
-                Length::Fill,
-                !empty,
-            )
-            .named("animation.export.mov");
-            children.push(if empty {
-                mp4
-            } else {
-                mp4.press(Message::Command(Command::ExportMovie {
-                    transparent: false,
-                }))
-            });
-            children.push(if empty {
-                mov
-            } else {
-                mov.press(Message::Command(Command::ExportMovie { transparent: true }))
-            });
-        }
-    }
-    view::card(ctx, 6.0, children)
-}
-
-fn still<'a>(ctx: &mut BuildContext<'_, Message>, state: &'a View<'a>) -> Element<'a, Message> {
-    let language = ctx.language();
-    let theme = *ctx.theme();
-    let export = state.export;
-    let image_width = export.image;
-    let transparent = export.transparent;
-    let running = state.io.exporting;
-    let frames = state.io.frames;
-    let message = state.io.export_message.clone();
-    let rects = state.stage.viewport();
-    let stage_width = rects.width().max(1.0);
-    let resolved_width = if image_width == 0 {
-        (stage_width * ctx.scale()).round() as u32
-    } else {
-        image_width
-    };
-    let labels = IMAGE_WIDTHS
-        .iter()
-        .map(|width| width_label(language, *width))
-        .collect::<Vec<_>>();
-    let selected = IMAGE_WIDTHS
-        .iter()
-        .position(|value| *value == image_width)
-        .unwrap_or(0);
-    let width_combo = combo(
-        ctx,
-        "animation.image.width",
-        170.0,
-        selected,
-        &labels,
-        move |index| match IMAGE_WIDTHS.get(index) {
-            Some(value) => Message::SetExport(Export {
-                image: *value,
-                ..export
-            }),
-            None => Message::Noop,
-        },
-    );
-    let transparent_row = grana_ui::widget::toggle_row(
-        &theme,
-        grana_i18n::animation::transparent_background(language),
-        transparent,
-    )
-    .named("animation.transparent")
-    .on_toggle(move |value| {
-        Message::SetExport(Export {
-            transparent: value,
-            ..export
-        })
-    });
-    let mut children = vec![
-        view::card_title(
-            ctx,
-            Icon::Camera,
-            grana_i18n::animation::still_sequence(language),
-            Some(&format!("{resolved_width} px")),
-        ),
-        view::form_row(ctx, grana_i18n::animation::width(language), width_combo),
-        transparent_row,
-    ];
-    let idle = running.is_none();
-    let save = grana_ui::widget::button_enabled(
-        &theme,
-        grana_i18n::animation::save_image(language),
-        Role::Filled,
-        Length::Fill,
-        idle,
-    )
-    .named("animation.save.image");
-    children.push(if idle {
-        save.press(Message::Command(Command::SaveSnapshot))
-    } else {
-        save
-    });
-    let figure = grana_ui::widget::button_enabled(
-        &theme,
-        grana_i18n::animation::save_figure(language),
-        Role::SurfaceHigh,
-        Length::Fill,
-        idle,
-    )
-    .named("animation.save.figure");
-    children.push(if idle {
-        figure.press(Message::Command(Command::SaveFigure))
-    } else {
-        figure
-    });
-    let sequence = grana_ui::widget::button_enabled(
-        &theme,
-        grana_i18n::animation::export_sequence(language),
-        Role::SurfaceHigh,
-        Length::Fill,
-        idle && frames > 0,
-    )
-    .named("animation.export.sequence");
-    children.push(if idle && frames > 0 {
-        sequence.press(Message::Command(Command::ExportSequence))
-    } else {
-        sequence
-    });
-    if let Some(message) = message {
-        children.push(view::weak(ctx, &message));
-    }
-    view::card(ctx, 6.0, children)
-}
-
-fn width_label(language: grana_i18n::Language, width: u32) -> String {
-    if width == 0 {
-        grana_i18n::animation::native_screen(language).to_string()
-    } else {
-        format!("{width} px")
-    }
-}
-
-fn even(value: u32) -> u32 {
-    (value.max(2) / 2) * 2
-}
-
-fn combo<'a>(
-    ctx: &mut BuildContext<'_, Message>,
-    key: &str,
-    width: f32,
-    selected: usize,
-    labels: &[String],
-    message: impl Fn(usize) -> Message + 'static,
-) -> Element<'a, Message> {
-    let theme = *ctx.theme();
-    let palette = theme.palette;
-    let label = labels.get(selected).cloned().unwrap_or_default();
-    let style = TextStyle::new(theme.font(Level::Label), palette.on_surface).truncating();
-    let rest = theme.surface(Role::Field, State::Rest);
-    let hover = theme.surface(Role::Field, State::Hover);
-    let anchor = grana_ui::canvas(Length::Fixed(width), 30.0)
-        .view(label, move |label: &String, painter, info| {
-            let surface = if info.hover > 0.5 { hover } else { rest };
-            painter.outlined(info.rect, surface.corners, surface.fill, surface.border);
-            painter.text_in(
-                Rect::from_min_max(
-                    info.rect.min + Vec2::new(10.0, 0.0),
-                    Vec2::new(info.rect.max.x - 22.0, info.rect.max.y),
-                ),
-                label,
-                style,
-                Align::Center,
-            );
-            icon::chevron(
-                painter,
-                Vec2::new(info.rect.max.x - 12.0, info.rect.center().y),
-                16.0,
-                std::f32::consts::FRAC_PI_2,
-                palette.on_surface_variant,
-                IconStyle::REGULAR,
-            );
-        })
-        .named(key)
-        .press(Message::Noop)
-        .cursor(Cursor::Pointing);
-    let mut rows = Vec::with_capacity(labels.len());
-    for (index, label) in labels.iter().enumerate() {
-        rows.push(
-            grana_ui::widget::menu_row(&theme, label, index == selected)
-                .key(Key::index(key, index))
-                .press(message(index)),
-        );
-    }
-    let popup = grana_ui::popover::popup(Key::new(key), width.max(120.0), rows);
-    grana_ui::column()
-        .width(Length::Auto)
-        .children([anchor, popup])
 }

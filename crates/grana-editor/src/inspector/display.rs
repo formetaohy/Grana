@@ -615,16 +615,6 @@ pub(super) fn display<'a>(
                         ]),
                 );
             }
-            ops.push(
-                view::button_with(
-                    ctx,
-                    grana_i18n::inspector::export_dataset(language),
-                    Role::SurfaceHigh,
-                    Length::Fill,
-                )
-                .named("display.export")
-                .press(Message::Command(Command::ExportDataset)),
-            );
         }
         children.push(disclosure(
             ctx,

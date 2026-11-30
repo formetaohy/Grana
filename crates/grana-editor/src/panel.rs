@@ -252,6 +252,7 @@ fn view_elements<'a>(
     elements.extend(crate::panel::remote(ctx, full, state.workspace.remote_open));
     elements.extend(stage::calibration(ctx, full, state));
     elements.extend(crate::settings_panel::view(ctx, full, state.workspace));
+    elements.extend(crate::export_panel::view(ctx, full, state));
     elements.extend(crate::prompt::view(ctx, full, state.workspace));
     elements
 }

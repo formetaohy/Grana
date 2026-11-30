@@ -6,7 +6,6 @@ labels! {
     object_set => "Object Set" / "对象集";
     metric => "Metric" / "指标";
     filter => "Filter" / "筛选";
-    export_pairs => "Export CSV" / "导出 CSV";
     pair_matrix => "Pair Matrix" / "配对矩阵";
     no_pair_filtered => "No matching pairs" / "无匹配配对";
     no_pairs_frame => "No pairs" / "无配对";

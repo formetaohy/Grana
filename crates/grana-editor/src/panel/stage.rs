@@ -1,5 +1,6 @@
 use glam::Vec2;
 use grana_figure::{self as overlay, Handle, Label, Legend, Viewport};
+use grana_session::Shortfall;
 use grana_ui::{
     Align, BuildContext, Color, Corners, Edges, Element, Icon, IconStyle, Key, Layer, Length,
     Level, Rect, Role, State, TextStyle, icon,
@@ -54,28 +55,46 @@ fn shortfall_chip<'a>(
     let shortfall = state.io.shortfall;
     let palette = ctx.theme().palette;
     let language = ctx.language();
-    let (title, detail, tint, symbol, retry) = if shortfall.blocks > 0 {
+    let Shortfall {
+        blocks,
+        demand,
+        resident,
+        capacity,
+        level,
+        truncated,
+        starved,
+        awaiting,
+    } = shortfall;
+    let (title, detail, tint, symbol, retry) = if blocks > 0 {
         (
-            grana_i18n::app::unreadable(language, shortfall.blocks),
-            grana_i18n::app::unreadable_detail(language),
+            grana_i18n::app::unreadable(language, blocks),
+            grana_i18n::app::unreadable_detail(language).to_string(),
             palette.error,
             Icon::Warning,
             true,
         )
-    } else if shortfall.starved {
+    } else if starved {
         (
-            grana_i18n::app::starved(language).to_string(),
-            grana_i18n::app::starved_detail(language),
-            palette.tertiary,
+            grana_i18n::app::starved(language, resident, demand),
+            grana_i18n::app::starved_detail(language, resident, demand),
+            palette.warning,
             Icon::Clock,
             false,
         )
-    } else if shortfall.truncated {
+    } else if truncated {
         (
-            grana_i18n::app::limited(language).to_string(),
-            grana_i18n::app::limited_detail(language),
+            grana_i18n::app::limited(language, level),
+            grana_i18n::app::limited_detail(language, level, capacity),
             palette.warning,
             Icon::Layers,
+            false,
+        )
+    } else if awaiting {
+        (
+            grana_i18n::app::loading(language, resident, demand),
+            grana_i18n::app::loading_detail(language, level, resident, demand),
+            palette.tertiary,
+            Icon::Clock,
             false,
         )
     } else {
@@ -106,7 +125,7 @@ fn shortfall_chip<'a>(
         .at(Rect::from_min_size(origin, Vec2::new(width, 28.0)))
         .background(surface)
         .layer(Layer::Hud)
-        .tooltip(detail)
+        .tooltip(&detail)
         .blocks_pointer();
     vec![match retry {
         true => chip.press(Message::Command(grana_session::Command::RetryUnavailable)),

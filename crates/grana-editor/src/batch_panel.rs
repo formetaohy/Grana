@@ -147,14 +147,6 @@ fn protocol<'a>(ctx: &mut BuildContext<'_, Message>, state: &'a View<'a>) -> Ele
             view::button(ctx, grana_i18n::common::save(language), Role::SurfaceHigh)
                 .press(Message::Command(Command::SaveProtocol)),
         );
-        actions.push(
-            view::button(
-                ctx,
-                grana_i18n::batch::provenance(language),
-                Role::SurfaceHigh,
-            )
-            .press(Message::Command(Command::ExportProvenance)),
-        );
         if has_protocol {
             actions.push(
                 view::button(ctx, grana_i18n::common::apply(language), Role::Tonal)
@@ -587,15 +579,6 @@ fn comparison<'a>(
             &choices,
             Some(metric.key().to_string()),
             Message::SetComparisonMetric,
-        ),
-        view::icon_button(
-            ctx,
-            "comparison.export",
-            Icon::Export,
-            28.0,
-            Role::SurfaceHigh,
-            grana_i18n::batch::export_comparison(language),
-            Message::Command(Command::SaveComparison),
         ),
     ]));
     let groups = group_names(rows);

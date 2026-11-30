@@ -64,6 +64,7 @@ use crate::reads::Reads;
 use crate::recent::{Entry as RecentEntry, Recent};
 use crate::recipe::Recipe;
 use crate::recovery::Recovery;
+use crate::shelf::Shelf;
 use crate::task::Poll;
 use crate::view::{
     BatchComparison, BatchDataset, BatchInteraction, BatchMetric, BatchSignificance, BatchView,
@@ -232,6 +233,7 @@ pub struct Session {
     analysis: Vec<Analysis>,
     progress: Vec<Progress>,
     in_flight: HashSet<BrickRequest>,
+    shelf: Shelf,
     abandoned: Vec<BrickRequest>,
     retries: Vec<BrickRequest>,
     retry_view: bool,
@@ -338,6 +340,7 @@ impl Session {
             analysis: Vec::new(),
             progress: Vec::new(),
             in_flight: HashSet::new(),
+            shelf: Shelf::new(),
             abandoned: Vec::new(),
             retries: Vec::new(),
             retry_view: false,
@@ -515,6 +518,7 @@ impl Session {
         self.retries.clear();
         self.failed.clear();
         self.bricks.clear();
+        self.shelf.clear();
     }
 
     pub(crate) fn reload_streamed(&mut self) {
@@ -763,8 +767,9 @@ impl Session {
     }
     pub fn take_bricks(&mut self) -> Vec<(BrickRequest, PackedBrick)> {
         let bricks = std::mem::take(&mut self.bricks);
-        for (request, _) in &bricks {
+        for (request, brick) in &bricks {
             self.in_flight.remove(request);
+            self.shelf.hold(*request, brick);
         }
         if !bricks.is_empty() && self.in_flight.is_empty() {
             self.report_decode();
@@ -795,6 +800,14 @@ impl Session {
                 "the decode path reports the bytes it read"
             );
         }
+        grana_log::info!(
+            target: "grana::stream",
+            started = self.reads_started,
+            delivered = self.reads_delivered,
+            dropped = self.reads_dropped,
+            held = self.shelf.hits(),
+            "the stream reports the bricks it read and the bricks it kept"
+        );
         report_pools();
     }
     pub fn take_abandoned(&mut self) -> Vec<BrickRequest> {
@@ -831,6 +844,7 @@ impl Session {
             started: self.reads_started,
             delivered: self.reads_delivered,
             dropped: self.reads_dropped,
+            held: self.shelf.hits(),
         }
     }
     pub fn take_damage(&mut self) -> Vec<Damage> {
@@ -964,19 +978,28 @@ impl Session {
         self.tasks.progress()
     }
     pub fn request(&mut self, stream: Stream<'_>) {
+        self.drain_shed();
+        let served = self.plan(stream);
+        self.bricks.extend(served);
+    }
+
+    fn plan(&mut self, stream: Stream<'_>) -> Vec<(BrickRequest, PackedBrick)> {
+        let mut served = Vec::new();
         if self.loading.is_some() {
-            return;
+            return served;
         }
         let Some(channels) = self.source.as_ref().and_then(Loader::channels) else {
-            return;
+            return served;
         };
         let time = stream.time;
         let count = channels.pyramid().channel_count();
         let reel = Reel::new(channels.pyramid().frame_count(), time);
+        self.shelf.enter(time, reel.carried());
         let now = Instant::now();
         let Self {
             source,
             in_flight,
+            shelf,
             failed,
             message,
             reads_started,
@@ -985,7 +1008,7 @@ impl Session {
         failed.retain(|request, _| reel.live(request.time));
         in_flight.retain(|request| reel.live(request.time));
         let Some(loader) = source.as_ref() else {
-            return;
+            return served;
         };
         loader.plan(stream.wanted);
         let bytes = |request: &BrickRequest| packed_bytes(count, request.channels);
@@ -1002,6 +1025,10 @@ impl Session {
         let mut queued = false;
         for request in stream.volume {
             if !reel.live(request.time) || in_flight.contains(request) {
+                continue;
+            }
+            if let Some(brick) = shelf.get(request) {
+                served.push((*request, brick));
                 continue;
             }
             let cost = bytes(request);
@@ -1023,6 +1050,10 @@ impl Session {
                 if !reel.live(request.time) || in_flight.contains(request) {
                     continue;
                 }
+                if let Some(brick) = shelf.get(request) {
+                    served.push((*request, brick));
+                    continue;
+                }
                 let cost = bytes(request);
                 if !prefetch.holds(cost, PREFETCH_BYTES, MAX_PREFETCH) {
                     continue;
@@ -1038,7 +1069,7 @@ impl Session {
             }
         }
         if demand_batch.is_empty() && prefetch_batch.is_empty() {
-            return;
+            return served;
         }
         *reads_started += (demand_batch.len() + prefetch_batch.len()) as u64;
         if !loader.request(&demand_batch, &prefetch_batch) {
@@ -1046,6 +1077,7 @@ impl Session {
             in_flight.clear();
             *message = Some(Message::error("the dataset reader stopped"));
         }
+        served
     }
 
     pub fn retry_wait(&self) -> Option<Duration> {
@@ -1133,6 +1165,72 @@ mod tests {
         let mut reset = Backoff::waiting(now);
         assert!(reset.due(now), "a manual retry is due at once");
         assert!(reset.attempt(now));
+    }
+
+    #[test]
+    fn a_revisited_time_serves_the_bricks_the_session_already_delivered() {
+        let mut session = Session::new();
+        let extent = grana_volume::Extent::new(64, 64, 64);
+        let volumes = (0..2)
+            .map(|time| {
+                grana_volume::Volume::new(
+                    extent,
+                    Spacing::new(1.0, 1.0, 1.0),
+                    vec![grana_volume::Channel::new(
+                        "signal",
+                        [0.3, 0.6, 1.0],
+                        grana_volume::VoxelData::U16(
+                            (0..extent.voxel_count())
+                                .map(|voxel| (voxel as u16).wrapping_mul(37).wrapping_add(time))
+                                .collect(),
+                        ),
+                    )],
+                )
+            })
+            .collect();
+        assert!(matches!(
+            session.open_series("shelf", grana_volume::VolumeSeries::new(volumes, 1.0)),
+            crate::Transfer::Started
+        ));
+        let grid = grana_volume::BrickGrid::new(extent);
+        let requests = (0..grid.count())
+            .map(|index| BrickRequest::new(0, 0, grid.coord(index)))
+            .collect::<Vec<_>>();
+        let deadline = Instant::now() + Duration::from_secs(30);
+        let mut delivered = 0;
+        session.request(crate::Stream {
+            time: 0,
+            wanted: &requests,
+            volume: &requests,
+            prefetch: &[],
+        });
+        while delivered < requests.len() {
+            session.poll();
+            delivered += session.take_bricks().len();
+            assert!(Instant::now() < deadline, "the first visit never filled");
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        let started = session.reads().started;
+        assert_eq!(started, requests.len() as u64);
+        session.set_time(1);
+        session.set_time(0);
+        session.request(crate::Stream {
+            time: 0,
+            wanted: &requests,
+            volume: &requests,
+            prefetch: &[],
+        });
+        assert_eq!(
+            session.reads().started,
+            started,
+            "a revisit of the time the session just left reads nothing"
+        );
+        assert_eq!(
+            session.take_bricks().len(),
+            requests.len(),
+            "the revisit is served at once"
+        );
+        assert_eq!(session.reads().held, requests.len() as u64);
     }
 
     #[test]

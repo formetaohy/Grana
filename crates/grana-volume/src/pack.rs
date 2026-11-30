@@ -1,4 +1,5 @@
 use std::ops::Range;
+use std::sync::Arc;
 
 use rayon::prelude::*;
 
@@ -65,12 +66,13 @@ pub fn fill_is_background(pyramid: &Pyramid, fill: NoData, scope: ChannelSet) ->
         })
 }
 
+#[derive(Clone)]
 pub struct Pack {
     components: usize,
     maximum: f32,
     empty: bool,
-    cells: Vec<f32>,
-    rows: Vec<u16>,
+    cells: [f32; CELL_COUNT],
+    rows: Arc<Vec<u16>>,
 }
 
 impl Pack {
@@ -91,7 +93,7 @@ impl Pack {
     }
 
     pub fn rows(&self) -> &[u16] {
-        &self.rows
+        self.rows.as_slice()
     }
 
     fn new(components: usize) -> Self {
@@ -99,8 +101,8 @@ impl Pack {
             components,
             maximum: 0.0,
             empty: true,
-            cells: vec![0.0; CELL_COUNT],
-            rows: vec![0; PADDED * PADDED * PADDED * texels(components)],
+            cells: [0.0; CELL_COUNT],
+            rows: Arc::new(vec![0; PADDED * PADDED * PADDED * texels(components)]),
         }
     }
 
@@ -121,8 +123,9 @@ impl Pack {
             .collect::<Vec<_>>();
         let stride = texels(self.components);
         let row = PADDED * stride;
-        let (maximum, empty, cells) = self
-            .rows
+        let rows =
+            Arc::get_mut(&mut self.rows).expect("a pack stages its rows while it owns them alone");
+        let (maximum, empty, cells) = rows
             .par_chunks_mut(row * PADDED)
             .enumerate()
             .map(|(slice, chunk)| {
@@ -180,6 +183,7 @@ impl Pack {
     }
 }
 
+#[derive(Clone)]
 pub struct PackedBrick {
     channels: usize,
     packs: Vec<Option<Pack>>,

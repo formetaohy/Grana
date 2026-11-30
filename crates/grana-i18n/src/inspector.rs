@@ -52,7 +52,6 @@ labels! {
     ratio => "Ratio" / "比值";
     bleach => "Bleach" / "漂白";
     channel_operators => "Channel Operators" / "通道算子";
-    export_dataset => "Export Dataset" / "导出数据集";
     remove_channel => "Remove Channel" / "移除通道";
     bead_threshold => "Bead Threshold" / "微球阈值";
     bead_spacing => "Bead Spacing" / "微球间距";

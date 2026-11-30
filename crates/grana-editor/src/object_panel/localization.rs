@@ -189,31 +189,11 @@ pub(super) fn card<'a>(
         tools.push(
             view::button_with(
                 ctx,
-                grana_i18n::localization::export_image(language),
-                Role::SurfaceHigh,
-                Length::Fill,
-            )
-            .press(Message::Command(Command::ExportLocalizationImage(id))),
-        );
-        tools.push(
-            view::button_with(
-                ctx,
                 grana_i18n::localization::clear_image(language),
                 Role::Error,
                 Length::Fill,
             )
             .press(Message::Command(Command::ClearLocalizations(id))),
-        );
-    }
-    if bitmap.is_some() && state.localizations.rendered() > 1 {
-        tools.push(
-            view::button_with(
-                ctx,
-                grana_i18n::localization::export_composite(language),
-                Role::SurfaceHigh,
-                Length::Fill,
-            )
-            .press(Message::Command(Command::ExportLocalizationComposite)),
         );
     }
     if !tools.is_empty() {

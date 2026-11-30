@@ -106,9 +106,6 @@ pub(crate) fn command(language: Language, id: &str) -> &'static str {
         "package.open" => ("Open Share Package", "打开分享包"),
         "save.project" => ("Save Project", "保存项目"),
         "save.as" => ("Save Project As", "项目另存为"),
-        "snapshot" => ("Save Snapshot", "保存快照"),
-        "figure" => ("Save Vector Figure", "保存矢量图"),
-        "labels" => ("Export Labels", "导出标签"),
         _ => panic!("every menu command carries a title"),
     };
     match language {

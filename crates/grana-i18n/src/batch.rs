@@ -5,7 +5,6 @@ use crate::messages;
 labels! {
     capture => "Capture" / "捕获";
     load => "Load" / "加载";
-    provenance => "Provenance" / "溯源";
     copy => "Copy" / "复制";
     protocol => "Protocol" / "协议";
     ready => "Ready" / "就绪";
@@ -37,7 +36,6 @@ labels! {
     running_state => "Running" / "运行中";
     pending => "Pending" / "待处理";
     queued => "Queued" / "排队中";
-    export_comparison => "Export comparison (SVG/PDF)" / "导出比较 (SVG/PDF)";
     output_execution => "Output & Execution" / "输出与执行";
     record_correction => "Record Correction" / "记录修正";
     clear_correction => "Clear Correction" / "清除修正";

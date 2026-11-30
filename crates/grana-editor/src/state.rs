@@ -237,6 +237,44 @@ impl SettingsTab {
     }
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ExportTab {
+    #[default]
+    View,
+    Objects,
+    Tables,
+    Project,
+}
+
+impl ExportTab {
+    pub const ALL: [Self; 4] = [Self::View, Self::Objects, Self::Tables, Self::Project];
+
+    pub fn name(self, language: grana_i18n::Language) -> &'static str {
+        match self {
+            Self::View => grana_i18n::export::view(language),
+            Self::Objects => grana_i18n::export::objects(language),
+            Self::Tables => grana_i18n::export::tables(language),
+            Self::Project => grana_i18n::export::project(language),
+        }
+    }
+
+    pub fn symbol(self) -> grana_ui::Icon {
+        match self {
+            Self::View => grana_ui::Icon::Camera,
+            Self::Objects => grana_ui::Icon::Cube,
+            Self::Tables => grana_ui::Icon::Table,
+            Self::Project => grana_ui::Icon::Folder,
+        }
+    }
+}
+
+#[derive(Default)]
+pub struct ExportPanel {
+    pub open: bool,
+    pub tab: ExportTab,
+    pub set: Option<ObjectSetId>,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SettingsRequest {
     RevealData,
@@ -473,6 +511,7 @@ pub struct Workspace {
     pub comparison_open: Option<(String, String)>,
     pub(crate) batch_chart: crate::batch_panel::Chart,
     pub settings: Settings,
+    pub export_panel: ExportPanel,
     pub storage: StorageView,
     pub system: SystemView,
     pub update: Update,
@@ -528,6 +567,7 @@ impl Default for Workspace {
             comparison_open: None,
             batch_chart: crate::batch_panel::Chart::default(),
             settings: Settings::default(),
+            export_panel: ExportPanel::default(),
             storage: StorageView::default(),
             system: SystemView::default(),
             update: Update::default(),
@@ -601,6 +641,7 @@ impl Workspace {
     pub fn reset_document(&mut self) {
         self.cancel_lineage();
         self.track_set = None;
+        self.export_panel.set = None;
         self.seed = None;
         self.mask = None;
         self.calibration = None;

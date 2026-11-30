@@ -76,6 +76,7 @@ pub struct ViewInfo {
     pub demand: usize,
     pub resident: usize,
     pub unavailable: usize,
+    pub capacity: usize,
 }
 
 #[derive(Clone, Copy, Debug, Default)]

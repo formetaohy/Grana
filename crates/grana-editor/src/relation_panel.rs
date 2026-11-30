@@ -282,19 +282,6 @@ fn header<'a>(
         grana_i18n::relation::filter(language),
         slider,
     ));
-    let choice = choices[selected];
-    let export = view::button_with(
-        ctx,
-        grana_i18n::relation::export_pairs(language),
-        Role::SurfaceHigh,
-        Length::Fill,
-    )
-    .press(Message::Command(Command::ExportRelation {
-        source: choice.source,
-        target: choice.target,
-        shift: choice.shift,
-    }));
-    children.push(export);
     view::card(ctx, 8.0, children)
 }
 

@@ -6,7 +6,6 @@ labels! {
     no_coloc_title => "No Colocalization" / "暂无共定位";
     pair => "Pair" / "配对";
     compute => "Compute" / "计算";
-    export_csv => "Export CSV" / "导出 CSV";
     remove_result => "Remove result" / "移除结果";
     thresholds => "Thresholds" / "阈值";
     scope => "Scope" / "范围";

@@ -106,8 +106,6 @@ labels! {
     add_filter => "Add filter" / "添加筛选";
     remove_filter => "Remove filter" / "移除筛选";
     choose_columns => "Choose columns" / "选择列";
-    export_csv => "Export CSV" / "导出 CSV";
-    export_plot => "Export plot (SVG/PDF)" / "导出图表 (SVG/PDF)";
     show_all_columns => "Show All Columns" / "显示全部列";
     hide_filtered_rows => "Hide Filtered" / "隐藏已筛选";
     extract_filtered => "Extract Filtered" / "提取筛选结果";

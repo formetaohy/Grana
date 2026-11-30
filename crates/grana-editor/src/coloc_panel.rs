@@ -158,17 +158,6 @@ fn header<'a>(
             });
         }
     }
-    if state.scene.coloc.result().is_some() {
-        items.push(view::icon_button(
-            ctx,
-            "coloc.export",
-            Icon::Export,
-            28.0,
-            Role::SurfaceHigh,
-            grana_i18n::coloc::export_csv(language),
-            Message::Command(Command::ExportColoc),
-        ));
-    }
     let results = state.scene.coloc.results();
     for (index, result) in results.iter().enumerate() {
         let stored = result.pair();

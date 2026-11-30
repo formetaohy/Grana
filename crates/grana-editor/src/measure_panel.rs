@@ -232,8 +232,7 @@ fn toolbar<'a>(
     } else {
         0.0
     };
-    let chart = measured && mode != MeasureView::Table;
-    let icon_count = if chart { 4usize } else { 3usize };
+    let icon_count = 2usize;
     let group_gap = ctx.theme().metrics.group_gap;
     let icons_width = icon_count as f32 * 30.0 + (icon_count.saturating_sub(1)) as f32 * group_gap;
     let right_width = view_label_width + view_width + caption_width + icons_width + 24.0;
@@ -299,44 +298,6 @@ fn toolbar<'a>(
             false,
         )),
     );
-    icon_group.push(
-        view::icon_button(
-            ctx,
-            "measure.export",
-            Icon::Export,
-            30.0,
-            Role::SurfaceHigh,
-            grana_i18n::measure::export_csv(language),
-            Message::Command(Command::ExportMeasure),
-        )
-        .shaped(Corners::group_horizontal(
-            2,
-            icon_count,
-            Corners::CAPSULE,
-            inner,
-            false,
-        )),
-    );
-    if chart {
-        icon_group.push(
-            view::icon_button(
-                ctx,
-                "measure.chart",
-                Icon::Chart,
-                30.0,
-                Role::PrimaryContainer,
-                grana_i18n::measure::export_plot(language),
-                Message::Command(Command::SaveChart),
-            )
-            .shaped(Corners::group_horizontal(
-                3,
-                icon_count,
-                Corners::CAPSULE,
-                inner,
-                false,
-            )),
-        );
-    }
     right_items.push(
         grana_ui::row()
             .gap(group_gap)

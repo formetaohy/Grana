@@ -12,6 +12,8 @@ use grana_volume::Reel;
 
 const PREFETCH_LIMIT: usize = 1024;
 
+const PREFETCH_FLOOR: f32 = 0.25;
+
 const RESTORE_BUCKET: u32 = 0;
 
 const STARVE_FRAMES: u32 = 240;
@@ -483,10 +485,11 @@ impl Residence {
         demand.covers(key) && self.missing.absent == 0
     }
 
-    fn view(&self, level: usize) -> ViewInfo {
+    fn view(&self, levels: Levels) -> ViewInfo {
         let Some(demand) = self.demand.as_ref() else {
             return ViewInfo {
-                level,
+                level: levels.level,
+                capacity: levels.capacity,
                 ..Default::default()
             };
         };
@@ -498,6 +501,7 @@ impl Residence {
             demand: demand_count,
             resident: demand_count.saturating_sub(self.missing.absent + unfetchable),
             unavailable: unfetchable,
+            capacity: levels.capacity,
         }
     }
 
@@ -649,9 +653,10 @@ impl Residence {
         }
         let awaiting = volume && covered && !satisfied && !self.starved;
         let view = match covered {
-            true => self.view(planned.levels.level),
+            true => self.view(planned.levels),
             false => ViewInfo {
                 level: planned.levels.level,
+                capacity: planned.levels.capacity,
                 ..Default::default()
             },
         };
@@ -759,7 +764,7 @@ impl Residence {
         let demand = ResidencyDemand { key, demand };
         self.missing.apply(&demand, atlas);
         self.demand = Some(demand);
-        self.measure_prefetch(pyramid, Reel::new(pyramid.frame_count(), key.time));
+        self.measure_prefetch(atlas, Reel::new(pyramid.frame_count(), key.time));
         let digest = key.view_digest();
         if self.digest != Some(digest) {
             self.digest = Some(digest);
@@ -769,7 +774,7 @@ impl Residence {
         self.restaged = false;
     }
 
-    fn measure_prefetch(&mut self, pyramid: &Pyramid, reel: Reel) {
+    fn measure_prefetch(&mut self, atlas: &Atlas, reel: Reel) {
         let time = reel.current();
         let mut requests = Vec::new();
         self.batches.retain_mut(|batch| {
@@ -784,16 +789,17 @@ impl Residence {
         if issued == 0 {
             return;
         }
-        let mut hits = 0u64;
-        for request in &requests {
-            let grid = BrickGrid::new(pyramid.level(request.level).extent());
-            if self
-                .missing
-                .demanded(request.level, grid.index(request.coord) as u32)
-            {
-                hits += 1;
-            }
-        }
+        let hits = requests
+            .iter()
+            .filter(|request| {
+                let Some(grid) = self.grids.get(request.level) else {
+                    return false;
+                };
+                let index = grid.index(request.coord);
+                atlas.slot(time, request.level, index).is_some()
+                    || atlas.is_hollow(time, request.level, index)
+            })
+            .count() as u64;
         self.prefetch_sent += issued as u64;
         self.prefetch_hit += hits;
         let rate = hits as f32 / issued as f32;
@@ -803,8 +809,14 @@ impl Residence {
     fn prefetch_budget(&self, atlas: &Atlas, demand: &ResidencyDemand) -> usize {
         let wanted = demand.demand.indices.len();
         let free = atlas.vacant().saturating_sub(self.prefetched.len());
-        let budget = (free.min(wanted) as f32 * self.prefetch_rate) as usize;
-        budget.min(PREFETCH_LIMIT)
+        let rate = if self.prefetch_rate >= PREFETCH_FLOOR {
+            self.prefetch_rate
+        } else if free >= wanted {
+            1.0
+        } else {
+            return 0;
+        };
+        ((free.min(wanted) as f32 * rate) as usize).min(PREFETCH_LIMIT)
     }
 
     fn carried_left(&self, atlas: &Atlas, pyramid: &Pyramid, time: u32) -> bool {

@@ -34,10 +34,6 @@ labels! {
     read_only_detail => "This viewer shows a recorded analysis. Open the project in grana to edit it." / "查看器仅展示已记录的分析，请在 Grana 中打开项目以编辑。";
     viewer => "Viewer" / "查看器";
     unreadable_detail => "Read these regions again" / "重新读取这些区域";
-    starved => "Still reading" / "仍在读取";
-    starved_detail => "The reads this view waits for have not arrived, so it draws the bricks already here and leaves the rest empty." / "此视图等待的读取尚未返回，因此只画已到的砖，其余留空。";
-    limited => "Detail limited" / "细节受限";
-    limited_detail => "This view needs more bricks than the residency holds, so it draws a coarser level." / "此视图需要的砖超出驻留容量，只能用更粗的层级绘制。";
 }
 
 use crate::messages;
@@ -45,6 +41,12 @@ use crate::messages;
 messages! {
     saved(path: &str) => "saved {path}" / "已保存 {path}";
     unreadable(blocks: usize) => "{blocks} regions unreadable" / "{blocks} 块区域读不出";
+    loading(resident: usize, demand: usize) => "Loading {resident}/{demand}" / "加载中 {resident}/{demand}";
+    loading_detail(level: usize, resident: usize, demand: usize) => "The bricks this view needs at L{level} are still being read: {demand} are wanted and {resident} have arrived." / "此视图在 L{level} 需要的砖仍在读取：需要 {demand} 块，已到 {resident} 块。";
+    starved(resident: usize, demand: usize) => "Still reading {resident}/{demand}" / "仍在读取 {resident}/{demand}";
+    starved_detail(resident: usize, demand: usize) => "The reads this view waits for have not arrived, so it draws the {resident} bricks of {demand} it holds and leaves the rest empty." / "此视图等待的读取尚未返回，因此只画已到的 {resident} 块砖（共需 {demand} 块），其余留空。";
+    limited(level: usize) => "Detail limited to L{level}" / "细节受限至 L{level}";
+    limited_detail(level: usize, capacity: usize) => "Full detail at this view needs more than the {capacity} bricks the residency holds, so it draws L{level} instead. Zoom in or shrink the region for full detail." / "此视图的完整细节超过驻留容量 {capacity} 块砖，因此改为绘制 L{level}。放大或缩小区域即可恢复完整细节。";
     recalibrate_detail(held: &str) => "The scene still holds {held}, so the voxel size cannot change while they stay. Changing it discards them; undo brings them back." / "场景中仍有 {held}，保留它们时无法更改体素尺寸。更改将丢弃这些结果，撤销可恢复。";
     unsaved_field(name: &str) => "The analysis of {name} has unsaved changes. Save it in a project before continuing?" / "{name} 的分析有未保存的更改。是否在继续前保存为项目？";
     unsaved_unsavable(name: &str) => "The analysis of {name} has unsaved changes, and the dataset carries no file source to record them in a project. Discard it?" / "{name} 的分析有未保存的更改，且数据集没有可写入项目的文件来源。是否放弃该分析？";

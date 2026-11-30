@@ -5,7 +5,7 @@ use grana_scene::{
     IntensitySource, Item, Job, ObjectColor, ObjectFrame, ObjectKind, ObjectSet, ObjectSetId,
     ParamField, ParamScale, Provenance, RelationField, SEGMENT_FIELDS, Scene,
 };
-use grana_session::{Command, MeshFormat};
+use grana_session::Command;
 use grana_ui::{
     Align, BuildContext, Color, Corners, Element, Icon, IconStyle, Key, Length, Level, Motion,
     Rect, Role, TextStyle, icon,

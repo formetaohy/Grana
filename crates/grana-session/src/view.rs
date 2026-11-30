@@ -129,8 +129,12 @@ pub struct IoView<'a> {
 pub struct Shortfall {
     pub blocks: usize,
     pub demand: usize,
+    pub resident: usize,
+    pub capacity: usize,
+    pub level: usize,
     pub truncated: bool,
     pub starved: bool,
+    pub awaiting: bool,
 }
 
 #[derive(Clone, Copy, Debug, Default)]

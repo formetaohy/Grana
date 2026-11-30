@@ -60,18 +60,11 @@ fn grid_card<'a>(
         )),
     )
     .width(Length::Fill);
-    let export = view::button(
-        ctx,
-        grana_i18n::plate::export_montage(language),
-        Role::SurfaceHigh,
-    )
-    .named("plate.export")
-    .press(Message::Command(Command::ExportPlate));
     let header = grana_ui::row()
         .width(Length::Fill)
         .gap(8.0)
         .align(Align::Center)
-        .children([title, export]);
+        .children([title]);
 
     let selected = view.selected_well();
     let side = cell_side(plate.columns(), width);

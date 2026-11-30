@@ -14,8 +14,12 @@ fn shortfall(engine: Option<&grana_engine::Engine>) -> grana_session::Shortfall 
     grana_session::Shortfall {
         blocks: info.view.unavailable,
         demand: info.view.demand,
+        resident: info.view.resident,
+        capacity: info.view.capacity,
+        level: info.view.level,
         truncated: info.truncated,
         starved: info.starved,
+        awaiting: info.awaiting,
     }
 }
 

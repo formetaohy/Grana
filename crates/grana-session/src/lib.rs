@@ -13,6 +13,7 @@ mod recent;
 mod recipe;
 mod recovery;
 mod session;
+mod shelf;
 mod stream;
 mod task;
 mod view;

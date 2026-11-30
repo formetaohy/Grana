@@ -43,6 +43,7 @@ mod tests {
                     demand: 1,
                     resident: 1,
                     unavailable: 0,
+                    capacity: 1,
                 },
                 drawn: true,
                 settled: true,

@@ -325,7 +325,12 @@ fn actions<'a>(
     if let Some(network) = transfer(ctx, state) {
         children.push(network);
     }
-    children.extend([history_group, tools_group, analysis(ctx, state)]);
+    children.extend([
+        history_group,
+        tools_group,
+        export(ctx, state),
+        analysis(ctx, state),
+    ]);
     let surface = ctx.theme().surface(Role::FloatingToolbar, State::Rest);
     let actions = grana_ui::row()
         .named("header.actions")
@@ -426,6 +431,24 @@ fn analysis<'a>(ctx: &mut BuildContext<'_, Message>, state: &'a View<'a>) -> Ele
         .press(message)
 }
 
+fn export<'a>(ctx: &mut BuildContext<'_, Message>, state: &'a View<'a>) -> Element<'a, Message> {
+    let open = state.workspace.export_panel.open;
+    let role = if open {
+        Role::Filled
+    } else {
+        Role::SurfaceHigh
+    };
+    let message = if open {
+        Message::SetExportPanel(None)
+    } else {
+        Message::SetExportPanel(Some(state.workspace.export_panel.tab))
+    };
+    let label = grana_i18n::export::title(ctx.language());
+    grana_ui::widget::action_button(ctx.theme(), Icon::Export, label, role)
+        .named("header.export")
+        .press(message)
+}
+
 fn project_menu<'a>(
     ctx: &mut BuildContext<'_, Message>,
     state: &'a View<'a>,
@@ -466,10 +489,6 @@ fn project_menu<'a>(
         rows.push(command_row(ctx, "save.project"));
         rows.push(command_row(ctx, "save.as"));
     }
-    rows.push(grana_ui::spacer(6.0));
-    rows.push(command_row(ctx, "snapshot"));
-    rows.push(command_row(ctx, "figure"));
-    rows.push(command_row(ctx, "labels"));
     menu(ctx, key, 240.0, rows)
 }
 

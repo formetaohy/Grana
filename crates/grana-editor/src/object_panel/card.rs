@@ -312,71 +312,14 @@ pub(super) fn object_menu<'a>(
             Message::Command(Command::ClearMask(id)),
         ));
     }
-    if kind != ObjectKind::Spots {
+    if kind == ObjectKind::Spots && set.localization().is_some() {
         rows.push(action_row(
             ctx,
-            &format!("object.{}.menu.export.obj", id.raw()),
-            Icon::Export,
-            grana_i18n::object::export_mesh_obj(language),
-            Message::Command(Command::ExportMesh {
-                set: id,
-                format: MeshFormat::Obj,
-            }),
+            &format!("object.{}.menu.localization.drift", id.raw()),
+            Icon::Target,
+            grana_i18n::object::correct_localization_drift(language),
+            Message::Command(Command::ComputeLocalizationDrift(id)),
         ));
-        rows.push(action_row(
-            ctx,
-            &format!("object.{}.menu.export.stl", id.raw()),
-            Icon::Export,
-            grana_i18n::object::export_mesh_stl(language),
-            Message::Command(Command::ExportMesh {
-                set: id,
-                format: MeshFormat::Stl,
-            }),
-        ));
-        rows.push(action_row(
-            ctx,
-            &format!("object.{}.menu.export.glb", id.raw()),
-            Icon::Export,
-            grana_i18n::object::export_mesh_glb(language),
-            Message::Command(Command::ExportMesh {
-                set: id,
-                format: MeshFormat::Glb,
-            }),
-        ));
-    }
-    rows.push(action_row(
-        ctx,
-        &format!("object.{}.menu.labels", id.raw()),
-        Icon::Export,
-        grana_i18n::object::export_labels(language),
-        Message::Command(Command::ExportLabels(id)),
-    ));
-    if set.kind().trackable() && set.tracks().is_some() {
-        rows.push(action_row(
-            ctx,
-            &format!("object.{}.menu.geff", id.raw()),
-            Icon::Export,
-            grana_i18n::object::export_geff(language),
-            Message::Command(Command::ExportGeff(id)),
-        ));
-    }
-    if kind == ObjectKind::Spots {
-        rows.push(action_row(
-            ctx,
-            &format!("object.{}.menu.localizations", id.raw()),
-            Icon::Export,
-            grana_i18n::object::export_localizations(language),
-            Message::Command(Command::ExportLocalizations(id)),
-        ));
-        if set.localization().is_some() {
-            rows.push(action_row(
-                ctx,
-                &format!("object.{}.menu.localization.drift", id.raw()),
-                Icon::Target,
-                grana_i18n::object::correct_localization_drift(language),
-                Message::Command(Command::ComputeLocalizationDrift(id)),
-            ));
-        }
     }
     if authoring && !merges.is_empty() {
         rows.push(grana_ui::spacer(8.0));
