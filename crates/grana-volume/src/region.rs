@@ -2,7 +2,7 @@ use std::ops::Range;
 
 use glam::Vec3;
 
-use crate::Level;
+use crate::{Level, Stretch};
 
 const UNIT_TOLERANCE: f32 = 1.0e-3;
 const ORTHOGONAL_TOLERANCE: f32 = 1.0e-3;
@@ -124,15 +124,13 @@ impl Region {
         self.center = center;
     }
 
-    pub fn scaled(self, factor: Vec3) -> Option<Self> {
-        assert!(
-            factor.is_finite() && factor.cmpgt(Vec3::ZERO).all(),
-            "a region scales by positive factors"
-        );
-        let axes = self.axes.map(|axis| axis * factor);
+    pub fn scaled(self, stretch: Stretch) -> Option<Self> {
+        let axes = self
+            .axes
+            .map(|axis| Vec3::from(stretch.dot(axis.to_array())));
         let half = [0, 1, 2].map(|index| self.half[index] * axes[index].length());
         let mut region = Self::checked(
-            (self.center * factor).to_array(),
+            stretch.dot(self.center.to_array()),
             axes.map(|axis| axis.normalize().to_array()),
             half,
         )?;

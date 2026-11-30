@@ -1,4 +1,5 @@
 use crate::Bitmap;
+use grana_volume::Stretch;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Overlay {
@@ -46,11 +47,10 @@ impl Overlay {
         self.opacity
     }
 
-    pub fn scaled(&self, factor: f32) -> Self {
+    pub fn scaled(&self, stretch: Stretch) -> Self {
         Self::new(
             self.bitmap.clone(),
-            self.corners
-                .map(|corner| corner.map(|value| value * factor)),
+            self.corners.map(|corner| stretch.dot(corner)),
             self.tint,
             self.opacity,
         )

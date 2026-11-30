@@ -29,6 +29,6 @@ pub use shape::SurfaceShape;
 pub use slice::{SECTION_QUADS, SectionCutter, SectionIndex, SectionPlane, is_closed};
 pub use tube::{TUBE_SIDES, push_sphere, push_tube};
 pub use union::{Ball, Union};
-pub use volume::{enclosed_volume, signed_volume};
+pub use volume::{enclosed_volume, signed_volume, surface_area};
 
 pub use grana_store::{Decode, Error, Payload};

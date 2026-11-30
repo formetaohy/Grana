@@ -3,6 +3,7 @@ use std::sync::Arc;
 use crate::{IntensityTable, ObjectId, ObjectIds};
 use grana_geometry::{Bounds, Geometry, Mesh, PackedMesh};
 use grana_store::SpillStore;
+use grana_volume::Stretch;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct FilamentTopology {
@@ -130,15 +131,20 @@ impl FilamentStatistics {
         self.bounds
     }
 
-    pub fn scaled(self, factor: f32) -> Self {
+    pub fn scaled(self, stretch: Stretch) -> Self {
+        assert!(
+            stretch.is_uniform(),
+            "a filament length and diameter follow its skeleton, which this set does not keep; a per-axis voxel size would lose them"
+        );
+        let factor = stretch.x();
         let scale = f64::from(factor);
         Self::new(
             self.length * scale,
             self.diameter * scale,
             self.volume * scale * scale * scale,
             self.topology,
-            self.centroid.map(|value| value * factor),
-            self.bounds.scaled(factor),
+            stretch.dot(self.centroid),
+            self.bounds.scaled(stretch),
         )
     }
 }
@@ -248,10 +254,10 @@ impl FilamentSet {
         }
     }
 
-    pub fn scaled(&self, factor: f32) -> Result<Self, grana_geometry::Error> {
+    pub fn scaled(&self, stretch: Stretch) -> Result<Self, grana_geometry::Error> {
         let geometry = self
             .geometry
-            .replace(self.geometry.load()?.scaled(factor))?;
+            .replace(self.geometry.load()?.scaled(stretch))?;
         Ok(Self {
             level: self.level,
             ids: self.ids.clone(),
@@ -259,7 +265,7 @@ impl FilamentSet {
             objects: self
                 .objects
                 .iter()
-                .map(|object| object.scaled(factor))
+                .map(|object| object.scaled(stretch))
                 .collect(),
             intensities: self.intensities.clone(),
         })

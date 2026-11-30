@@ -147,6 +147,7 @@ pub struct Shelf {
     supplied: u64,
     hits: u64,
     bytes: u64,
+    failure: Option<String>,
 }
 
 impl Default for Shelf {
@@ -180,6 +181,7 @@ impl Shelf {
             supplied: 0,
             hits: 0,
             bytes: 0,
+            failure: None,
         }
     }
 
@@ -215,17 +217,37 @@ impl Shelf {
     }
 
     pub fn get(&mut self, request: &BrickRequest) -> Option<PackedBrick> {
-        let held = self
+        if self.failure.is_some() {
+            return None;
+        }
+        let loaded = self
             .slots
             .iter_mut()
-            .find(|slot| slot.time == request.time)?
-            .use_of(request)?;
-        let page = held.page.load().expect("the shelf decodes a brick it kept");
+            .find(|slot| slot.time == request.time)
+            .and_then(|slot| slot.use_of(request))
+            .map(|held| held.page.load())?;
+        let page = match loaded {
+            Ok(page) => page,
+            Err(error) => {
+                self.break_down(error.to_string());
+                return None;
+            }
+        };
         self.hits = self.hits.saturating_add(1);
         if self.prefetch.remove(request) {
             self.prefetch_hits = self.prefetch_hits.saturating_add(1);
         }
         Some(page.0.clone())
+    }
+
+    fn break_down(&mut self, reason: String) {
+        grana_log::error!(
+            target: "grana::cache",
+            reason,
+            "the brick shelf stopped keeping bricks"
+        );
+        self.failure = Some(reason);
+        self.clear();
     }
 
     pub fn holds(&self, request: &BrickRequest) -> bool {
@@ -295,6 +317,9 @@ impl Shelf {
     }
 
     fn keep(&mut self, request: BrickRequest, brick: &PackedBrick, prefetched: bool) -> bool {
+        if self.failure.is_some() {
+            return false;
+        }
         let Some(mut position) = self.slots.iter().position(|slot| slot.time == request.time)
         else {
             return false;
@@ -310,8 +335,13 @@ impl Shelf {
             .iter()
             .position(|slot| slot.time == request.time)
             .expect("a shelf keeps the time it shares bytes with");
-        let page = Stored::paged(&self.store, BrickPage(brick.clone()))
-            .expect("the shelf stores a brick it keeps");
+        let page = match Stored::paged(&self.store, BrickPage(brick.clone())) {
+            Ok(page) => page,
+            Err(error) => {
+                self.break_down(error.to_string());
+                return false;
+            }
+        };
         self.slots[position].insert(request, page, bytes);
         self.held.insert(request);
         self.supplied = self.supplied.saturating_add(1);

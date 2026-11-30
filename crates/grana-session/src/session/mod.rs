@@ -1039,14 +1039,13 @@ impl Session {
         };
         loader.plan(stream.wanted);
         let bytes = |request: &BrickRequest| packed_bytes(count, request.channels);
-        if !stream.volume.is_empty() {
-            let needed = stream
-                .volume
-                .iter()
-                .map(&bytes)
-                .fold(0u64, u64::saturating_add);
-            shelf.demand(time, needed);
-        }
+        let needed = stream
+            .wanted
+            .iter()
+            .filter(|request| request.time == time)
+            .map(&bytes)
+            .fold(0u64, u64::saturating_add);
+        shelf.demand(time, needed);
         let mut demand = Account::of(
             in_flight.iter().filter(|request| request.time == time),
             bytes,

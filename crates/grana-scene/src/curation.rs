@@ -1,4 +1,5 @@
 use grana_object::{ObjectAnchor, ObjectId, assign};
+use grana_volume::Stretch;
 
 use crate::revision::Revision;
 
@@ -76,6 +77,44 @@ impl TrackEdit {
             Self::Detach { child } => vec![child],
         }
     }
+
+    fn scaled(self, stretch: Stretch) -> Self {
+        let scale = |anchor: TrackAnchor| {
+            TrackAnchor::new(anchor.time(), anchor.id(), stretch.dot(anchor.position()))
+        };
+        match self {
+            Self::Cut(node) => Self::Cut(scale(node)),
+            Self::Join { source, target } => Self::Join {
+                source: scale(source),
+                target: scale(target),
+            },
+            Self::Divide {
+                parent,
+                first,
+                second,
+            } => Self::Divide {
+                parent: scale(parent),
+                first: scale(first),
+                second: scale(second),
+            },
+            Self::Merge {
+                first,
+                second,
+                child,
+            } => Self::Merge {
+                first: scale(first),
+                second: scale(second),
+                child: scale(child),
+            },
+            Self::Reparent { child, parent } => Self::Reparent {
+                child: scale(child),
+                parent: scale(parent),
+            },
+            Self::Detach { child } => Self::Detach {
+                child: scale(child),
+            },
+        }
+    }
 }
 
 #[derive(Clone, Debug, Default)]
@@ -100,6 +139,27 @@ impl PartialEq for Curation {
 }
 
 impl Curation {
+    pub(crate) fn scaled(&self, stretch: Stretch) -> Self {
+        let frames = |held: &[Vec<ObjectAnchor>]| {
+            held.iter()
+                .map(|frame| frame.iter().map(|anchor| anchor.scaled(stretch)).collect())
+                .collect()
+        };
+        Self {
+            removed: frames(&self.removed),
+            hidden: frames(&self.hidden),
+            edits: self
+                .edits
+                .iter()
+                .copied()
+                .map(|edit| edit.scaled(stretch))
+                .collect(),
+            applied: self.applied.clone(),
+            dropped: self.dropped,
+            pending: self.pending,
+        }
+    }
+
     pub fn restored(
         frames: usize,
         removed: &[Vec<ObjectAnchor>],

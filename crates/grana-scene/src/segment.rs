@@ -1,4 +1,7 @@
-use crate::object::{ParamField, ParamScale, ParamUnit};
+use grana_measure::Dimension;
+use grana_volume::Stretch;
+
+use crate::object::{ParamField, ParamScale};
 
 const FOREGROUND_MINIMUM: f32 = 0.0;
 const FOREGROUND_MAXIMUM: f32 = 1.0;
@@ -15,21 +18,21 @@ const VOLUME_3D_DEFAULT: f32 = 0.01;
 pub const SEGMENT_FIELDS: [ParamField; 3] = [
     ParamField {
         label: "foreground",
-        unit: ParamUnit::None,
+        unit: Dimension::Count,
         minimum: ParamScale::Absolute(FOREGROUND_MINIMUM),
         maximum: ParamScale::Absolute(FOREGROUND_MAXIMUM),
         logarithmic: false,
     },
     ParamField {
         label: "density",
-        unit: ParamUnit::None,
+        unit: Dimension::Count,
         minimum: ParamScale::Absolute(DENSITY_MINIMUM),
         maximum: ParamScale::Absolute(DENSITY_MAXIMUM),
         logarithmic: false,
     },
     ParamField {
         label: "minimum volume",
-        unit: ParamUnit::Volume,
+        unit: Dimension::Volume,
         minimum: ParamScale::Absolute(VOLUME_MINIMUM),
         maximum: ParamScale::Absolute(VOLUME_MAXIMUM),
         logarithmic: true,
@@ -126,5 +129,13 @@ impl SegmentParams {
             "a segmented object covers a positive physical volume"
         );
         self.minimum_volume = volume;
+    }
+
+    pub fn scaled(&self, stretch: Stretch) -> Self {
+        let mut scaled = self.clone();
+        for (index, field) in SEGMENT_FIELDS.iter().enumerate() {
+            scaled.set_field(index, self.field(index) * field.unit.stretch(stretch));
+        }
+        scaled
     }
 }

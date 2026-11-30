@@ -10,6 +10,7 @@ repository.workspace = true
 bytemuck = { workspace = true }
 grana-codec = { workspace = true }
 grana-store = { workspace = true }
+grana-volume = { workspace = true }
 glam = { workspace = true }
 
 [lints]

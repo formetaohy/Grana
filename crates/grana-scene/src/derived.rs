@@ -3,7 +3,7 @@ use std::sync::{Arc, Mutex};
 use grana_object::{Mask, rasterize};
 use grana_optics::Psf;
 use grana_volume::{
-    ChannelInfo, Intensity, Level, NoData, Statistics, VoxelFormat, VoxelSemantics,
+    ChannelInfo, Intensity, Level, NoData, Statistics, Stretch, VoxelFormat, VoxelSemantics,
 };
 
 use crate::mask::MaskGate;
@@ -155,6 +155,18 @@ impl Operation {
             Self::Background(background) => Some(background.radius()),
             Self::Mask { .. } | Self::Ratio(_) | Self::Bleach => Some(0.0),
             Self::Restore(_) => None,
+        }
+    }
+
+    pub fn scaled(self, stretch: Stretch) -> Self {
+        let length = stretch.mean_length();
+        match self {
+            Self::Smooth(spec) => Self::Smooth(SmoothSpec::new(spec.sigma() * length)),
+            Self::Background(spec) => Self::Background(BackgroundSpec::new(spec.radius() * length)),
+            Self::Mask { set } => Self::Mask { set },
+            Self::Restore(spec) => Self::Restore(spec),
+            Self::Ratio(spec) => Self::Ratio(spec),
+            Self::Bleach => Self::Bleach,
         }
     }
 }
@@ -356,20 +368,13 @@ impl DerivedSpec {
         self.operation.ratio()
     }
 
-    pub fn scaled(&self, factor: f32) -> Self {
-        let operation = match &self.operation {
-            Operation::Restore(spec) => Operation::Restore(RestoreSpec::new(
-                spec.psf().scaled(factor),
-                spec.iterations(),
-            )),
-            other => other.clone(),
-        };
+    pub fn scaled(&self, stretch: Stretch) -> Self {
         Self {
             name: self.name.clone(),
             tint: self.tint,
             intensity: self.intensity,
             source: self.source,
-            operation,
+            operation: self.operation.clone().scaled(stretch),
         }
     }
 
@@ -436,9 +441,9 @@ impl Derived {
         Arc::clone(&self.spec)
     }
 
-    pub fn scaled(&self, factor: f32) -> Self {
+    pub fn scaled(&self, stretch: Stretch) -> Self {
         Self {
-            spec: Arc::new(self.spec.scaled(factor)),
+            spec: Arc::new(self.spec.scaled(stretch)),
             mask: self.mask.clone(),
         }
     }

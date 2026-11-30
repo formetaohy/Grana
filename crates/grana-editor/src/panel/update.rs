@@ -465,7 +465,7 @@ pub fn apply(
                         workspace.recalibration = Some(spacing);
                         workspace.prompt = Some(Prompt::Recalibrate {
                             held: block.work().to_string(),
-                            uniform: block.uniform(),
+                            blocked: block.blocked().map(str::to_string),
                         });
                     }
                     None => commands.push(Command::SetVoxelSize {

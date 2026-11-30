@@ -2,6 +2,7 @@ use std::sync::Arc;
 
 use grana_measure::RelationField;
 use grana_object::{ObjectId, RelationFrame, Roi, Shape};
+use grana_volume::Stretch;
 
 use crate::object_set::ObjectSetId;
 use crate::source::ObjectSource;
@@ -57,6 +58,17 @@ impl MaskFilter {
     pub fn holds(self, frame: &RelationFrame, source: ObjectId) -> bool {
         let value = self.field.measure(frame, source);
         value.is_finite() && value >= self.range[0] && value <= self.range[1]
+    }
+
+    pub fn scaled(self, stretch: Stretch) -> Self {
+        let factor = self.field.unit().dimension().stretch(stretch);
+        Self::new(
+            self.target,
+            self.shift,
+            self.field,
+            self.range[0] * factor,
+            self.range[1] * factor,
+        )
     }
 }
 

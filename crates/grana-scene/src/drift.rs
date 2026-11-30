@@ -1,5 +1,6 @@
 use std::sync::Arc;
 
+use grana_volume::Stretch;
 use grana_warp::Warp;
 
 const LIMIT: f32 = 1_048_576.0;
@@ -136,11 +137,11 @@ impl Drift {
         digest
     }
 
-    pub fn scaled(&self, factor: f32) -> Self {
+    pub fn scaled(&self, stretch: Stretch) -> Self {
         Self::new(
             self.channel,
             self.reference,
-            self.warps.iter().map(|warp| warp.scaled(factor)).collect(),
+            self.warps.iter().map(|warp| warp.scaled(stretch)).collect(),
         )
     }
 }

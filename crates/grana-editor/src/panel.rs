@@ -4,7 +4,7 @@ use grana_ui::{
     Align, Axis, BuildContext, Corners, Edges, Element, Icon, IconStyle, Key, Layout as UiLayout,
     Length, Level, Motion, Rect, Role, State, TextStyle, icon,
 };
-use grana_volume::Calibration;
+use grana_volume::{Calibration, CalibrationOrigin};
 
 use crate::message::Message;
 use crate::stage::Stage;
@@ -422,27 +422,18 @@ fn sidebar<'a>(
         )
     };
     let voxel = dataset.voxel_size();
-    let spacing = match dataset.pyramid().calibration() {
-        Calibration::Recorded => format!("{:.2}×{:.2} µm", voxel.x, voxel.z),
-        Calibration::Inferred => format!(
-            "{:.2}×{:.2} µm ({})",
-            voxel.x,
-            voxel.z,
-            grana_i18n::panel::depth_inferred(language)
-        ),
-        Calibration::Assumed => format!(
-            "{:.2}×{:.2} µm ({})",
-            voxel.x,
-            voxel.z,
-            grana_i18n::panel::depth_assumed(language)
-        ),
-        Calibration::Uncalibrated => grana_i18n::panel::uncalibrated(language).to_string(),
-        Calibration::Declared => format!(
-            "{:.2}×{:.2} µm ({})",
-            voxel.x,
-            voxel.z,
-            grana_i18n::panel::depth_declared(language)
-        ),
+    let calibration = dataset.pyramid().calibration();
+    let note = match (state.scene.calibration_origin(), calibration) {
+        (CalibrationOrigin::Project, _) => Some(grana_i18n::panel::depth_project(language)),
+        (_, Calibration::Recorded | Calibration::Uncalibrated) => None,
+        (_, Calibration::Inferred) => Some(grana_i18n::panel::depth_inferred(language)),
+        (_, Calibration::Assumed) => Some(grana_i18n::panel::depth_assumed(language)),
+        (_, Calibration::Declared) => Some(grana_i18n::panel::depth_declared(language)),
+    };
+    let spacing = match (calibration, note) {
+        (Calibration::Uncalibrated, _) => grana_i18n::panel::uncalibrated(language).to_string(),
+        (_, Some(note)) => format!("{:.2}×{:.2} µm ({note})", voxel.x, voxel.z),
+        (_, None) => format!("{:.2}×{:.2} µm", voxel.x, voxel.z),
     };
     let mono = theme.font(Level::Monospace);
     let authoring = state.access.author();

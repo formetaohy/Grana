@@ -8,6 +8,7 @@ use grana_codec::{Decoder, Encoder, FAULT_TAG, FAULT_VALUE, Fault};
 
 use crate::{Mesh, MeshVertex};
 use grana_store::{Decode, Payload};
+use grana_volume::Stretch;
 
 const UNIT: f32 = 65535.0;
 const NARROW_LIMIT: usize = u16::MAX as usize;
@@ -618,19 +619,16 @@ impl PackedMesh {
         self.edited(&[(object, None)])
     }
 
-    pub fn scaled(&self, factor: f32) -> Self {
-        assert!(
-            factor.is_finite() && factor > 0.0,
-            "a packed mesh scales by a positive ratio"
-        );
+    pub fn scaled(&self, stretch: Stretch) -> Self {
+        let gradient = stretch.gradient();
         Self {
             groups: self
                 .groups
                 .iter()
                 .map(|group| {
                     GeometryGroup::new(
-                        group.min.map(|value| value * factor),
-                        group.scale.map(|value| value * factor),
+                        [0, 1, 2].map(|axis| group.min[axis] * stretch.along(axis)),
+                        [0, 1, 2].map(|axis| group.scale[axis] * stretch.along(axis)),
                         group.first_vertex,
                         group.vertex_count,
                         group.first_index,
@@ -639,7 +637,14 @@ impl PackedMesh {
                     )
                 })
                 .collect(),
-            vertices: self.vertices.clone(),
+            vertices: self
+                .vertices
+                .iter()
+                .map(|vertex| {
+                    let normal = gradient * Vec3::from(decode_normal(vertex.normal));
+                    PackedVertex::new(vertex.position, encode_normal(normal.to_array()))
+                })
+                .collect(),
             narrow: self.narrow.clone(),
             wide: self.wide.clone(),
         }
@@ -770,20 +775,24 @@ impl PackedMesh {
             "the normal lies inside its packed object"
         );
         let packed = self.vertices[group.first_vertex as usize + vertex].normal;
-        let [mut x, mut y] = packed.map(|value| f32::from(value) / UNIT * 2.0 - 1.0);
-        let z = 1.0 - x.abs() - y.abs();
-        if z < 0.0 {
-            let across = (1.0 - y.abs()) * sign(x);
-            let down = (1.0 - x.abs()) * sign(y);
-            x = across;
-            y = down;
-        }
-        let normal = Vec3::new(x, y, z).normalize_or_zero();
-        if normal == Vec3::ZERO {
-            [0.0, 0.0, 1.0]
-        } else {
-            normal.to_array()
-        }
+        decode_normal(packed)
+    }
+}
+
+fn decode_normal(packed: [u16; 2]) -> [f32; 3] {
+    let [mut x, mut y] = packed.map(|value| f32::from(value) / UNIT * 2.0 - 1.0);
+    let z = 1.0 - x.abs() - y.abs();
+    if z < 0.0 {
+        let across = (1.0 - y.abs()) * sign(x);
+        let down = (1.0 - x.abs()) * sign(y);
+        x = across;
+        y = down;
+    }
+    let normal = Vec3::new(x, y, z).normalize_or_zero();
+    if normal == Vec3::ZERO {
+        [0.0, 0.0, 1.0]
+    } else {
+        normal.to_array()
     }
 }
 
@@ -863,6 +872,36 @@ mod tests {
         for (vertex, source) in [2, 1, 0].into_iter().enumerate() {
             assert_eq!(subset.position(0, vertex), packed.position(0, source));
             assert_eq!(subset.normal(0, vertex), packed.normal(0, source));
+        }
+    }
+
+    #[test]
+    fn a_per_axis_stretch_retransforms_the_packed_normals() {
+        let mesh = Mesh::new(
+            vec![
+                MeshVertex::new([1.0, 0.5, 0.25], [0.6, 0.0, 0.8], 0),
+                MeshVertex::new([2.0, 0.5, 0.25], [0.0, 1.0, 0.0], 0),
+                MeshVertex::new([1.0, 2.5, 0.25], [0.0, 0.0, 1.0], 0),
+            ],
+            vec![0, 1, 2],
+        );
+        let packed = PackedMesh::new(mesh);
+        let stretch = Stretch::new(2.0, 1.0, 4.0);
+        let scaled = packed.scaled(stretch);
+        let gradient = stretch.gradient();
+        for vertex in 0..3 {
+            let expected = (gradient * Vec3::from(packed.normal(0, vertex))).normalize();
+            let held = Vec3::from(scaled.normal(0, vertex));
+            assert!(
+                (held - expected).length() <= 1.0e-2,
+                "a stretched mesh re-encodes the normal its faces turn to"
+            );
+            let position = Vec3::from(scaled.position(0, vertex));
+            let expected = Vec3::from(stretch.dot(packed.position(0, vertex)));
+            assert!(
+                (position - expected).length() <= 1.0e-5,
+                "a stretched mesh keeps the vertices its faces stand on"
+            );
         }
     }
 }

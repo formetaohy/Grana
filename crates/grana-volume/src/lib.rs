@@ -22,6 +22,7 @@ mod series;
 mod slice;
 mod spacing;
 mod statistics;
+mod stretch;
 mod volume;
 mod voxel;
 
@@ -55,5 +56,6 @@ pub use series::VolumeSeries;
 pub use slice::SliceFrame;
 pub use spacing::Spacing;
 pub use statistics::{Measured, Statistics};
+pub use stretch::Stretch;
 pub use volume::{Channel, Volume};
 pub use voxel::{Placement, UNIT_MAXIMUM, VoxelData, VoxelFormat, VoxelUnits, VoxelValue};

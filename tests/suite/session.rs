@@ -2790,16 +2790,47 @@ fn converting_a_recalibration_keeps_the_voxels_and_scales_the_results() {
             <= 1.0e-5,
         "the annotation follows the voxels"
     );
+    let aspect = Spacing::new(0.5, 0.5, 0.7);
+    let stretch = [
+        aspect.x() / spacing.x(),
+        aspect.y() / spacing.y(),
+        aspect.z() / spacing.z(),
+    ];
     assert!(
         scene
-            .recalibrate(Spacing::new(0.5, 0.5, 0.7), Retention::Scale)
-            .is_err(),
-        "a voxel size that differs per axis cannot carry the results"
+            .recalibrate(aspect, Retention::Scale)
+            .expect("a voxel size that differs per axis carries the results it re-expresses"),
+        "the results follow a voxel size that differs per axis"
     );
-    assert_eq!(
-        scene.dataset.spacing(),
-        spacing,
-        "a refused conversion leaves the voxel size alone"
+    let spot_frame = scene
+        .objects
+        .get(spots)
+        .and_then(|set| set.frame_shared(0))
+        .expect("the converted set keeps its frame");
+    let ObjectFrame::Spots(held) = spot_frame.as_ref() else {
+        panic!("the converted set stays a spot set");
+    };
+    let center = held.spots()[0].center();
+    assert!(
+        (0..3).all(
+            |axis| (center[axis] / stretch[axis] / spacing.x() - [4.0, 5.0, 6.0][axis]).abs()
+                <= 1.0e-4
+        ),
+        "the converted spot stands on the same voxels on every axis"
+    );
+    let body_frame = scene
+        .objects
+        .get(bodies)
+        .and_then(|set| set.frame_shared(0))
+        .expect("the converted set keeps its frame");
+    let ObjectFrame::Surfaces(held) = body_frame.as_ref() else {
+        panic!("the converted set stays a surface set");
+    };
+    let determinant = f64::from(stretch[0] * stretch[1] * stretch[2]);
+    assert!(
+        (held.objects()[0].volume() - 8.0 * f64::from(factor).powi(3) * determinant).abs()
+            <= 1.0e-3,
+        "the surface volume follows the determinant of the axes"
     );
 }
 

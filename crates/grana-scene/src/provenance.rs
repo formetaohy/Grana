@@ -2,6 +2,7 @@ use std::collections::BTreeSet;
 
 use grana_measure::{Filter, Group, Lasso, Table};
 use grana_object::{MaskEdit, ObjectIds, SurfaceEdit, TrackSet};
+use grana_volume::Stretch;
 
 use crate::curation::Curation;
 use crate::object::{ObjectKind, ObjectParams};
@@ -55,6 +56,11 @@ impl FilterRange {
         })?;
         Ok(Filter::new(column, self.minimum, self.maximum))
     }
+
+    fn scaled(&self, stretch: Stretch) -> Self {
+        let factor = grana_measure::dimension_of(&self.key).stretch(stretch);
+        Self::new(&self.key, self.minimum * factor, self.maximum * factor)
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -98,6 +104,20 @@ impl LassoPath {
         Lasso::new(axis(&self.x)?, axis(&self.y)?, self.points.clone())
             .ok_or_else(|| "the derived object set gates a degenerate polygon".to_string())
     }
+
+    fn scaled(&self, stretch: Stretch) -> Self {
+        let x = grana_measure::dimension_of(&self.x).stretch(stretch);
+        let y = grana_measure::dimension_of(&self.y).stretch(stretch);
+        Self {
+            x: self.x.clone(),
+            y: self.y.clone(),
+            points: self
+                .points
+                .iter()
+                .map(|point| [point[0] * x, point[1] * y])
+                .collect(),
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -134,6 +154,17 @@ impl Criteria {
 
     pub fn lasso(&self) -> Option<&LassoPath> {
         self.lasso.as_ref()
+    }
+
+    fn scaled(&self, stretch: Stretch) -> Self {
+        Self::new(
+            self.group,
+            self.filters
+                .iter()
+                .map(|filter| filter.scaled(stretch))
+                .collect(),
+            self.lasso.as_ref().map(|lasso| lasso.scaled(stretch)),
+        )
     }
 
     pub fn keep(
@@ -505,6 +536,29 @@ impl Provenance {
         }
     }
 
+    pub(crate) fn scaled(&self, stretch: Stretch) -> Self {
+        match self {
+            Self::Segmented { params } => Self::Segmented {
+                params: params.scaled(stretch),
+            },
+            Self::Filtered { source, criteria } => Self::Filtered {
+                source: *source,
+                criteria: criteria.scaled(stretch),
+            },
+            Self::Merged { parts } => Self::Merged {
+                parts: parts.iter().map(|part| part.scaled(stretch)).collect(),
+            },
+            Self::Detection
+            | Self::Traced { .. }
+            | Self::Imported { .. }
+            | Self::Interop { .. }
+            | Self::Attached { .. }
+            | Self::Copied { .. }
+            | Self::Edited { .. }
+            | Self::Masked { .. } => self.clone(),
+        }
+    }
+
     pub fn references(&self, set: ObjectSetId) -> bool {
         match self {
             Self::Detection
@@ -665,6 +719,17 @@ impl Recipe {
 
     pub fn provenance(&self) -> &Provenance {
         &self.provenance
+    }
+
+    pub(crate) fn scaled(&self, stretch: Stretch) -> Self {
+        Self {
+            name: self.name.clone(),
+            channel: self.channel,
+            params: self.params.scaled(stretch),
+            seeds: self.seeds.scaled(stretch),
+            curation: self.curation.scaled(stretch),
+            provenance: self.provenance.scaled(stretch),
+        }
     }
 
     pub(crate) fn forget_copied(&mut self, removed: &[ObjectSetId]) {

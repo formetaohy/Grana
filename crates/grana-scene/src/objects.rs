@@ -4,6 +4,7 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use grana_display::{CATEGORICAL as PALETTE, Extent};
 use grana_measure::{Child, ObjectColoc, RelationField};
 use grana_object::{MaskEdit, ObjectId, RelationFrame, SurfaceEdit, TrackSet};
+use grana_volume::Stretch;
 
 use crate::alignment::LocalizationAlignment;
 use crate::color::ObjectColor;
@@ -317,9 +318,9 @@ impl Objects {
         self.get_mut(id).is_some_and(|set| set.set_key(key))
     }
 
-    pub fn scaled(&mut self, factor: f32, dataset: &Dataset) {
+    pub fn scaled(&mut self, stretch: Stretch, dataset: &Dataset) {
         for set in &mut self.sets {
-            set.scaled(factor, dataset);
+            set.scaled(stretch, dataset);
         }
         self.extents
             .lock()

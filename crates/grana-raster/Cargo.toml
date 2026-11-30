@@ -9,6 +9,7 @@ repository.workspace = true
 [dependencies]
 grana-file = { workspace = true }
 grana-text = { workspace = true }
+grana-volume = { workspace = true }
 png = { workspace = true }
 thiserror = { workspace = true }
 

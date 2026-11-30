@@ -543,16 +543,6 @@ impl Psf {
             Self::Measured(psf) => psf.digest(),
         }
     }
-
-    pub fn scaled(&self, factor: f32) -> Self {
-        match self {
-            Self::Theoretical(_) => self.clone(),
-            Self::Measured(psf) => Self::Measured(MeasuredPsf::new(
-                psf.spacing().scaled(factor),
-                psf.kernels().to_vec(),
-            )),
-        }
-    }
 }
 
 fn params_digest(params: PsfParams) -> u64 {

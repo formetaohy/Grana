@@ -1,3 +1,4 @@
+use grana_volume::Stretch;
 use grana_warp::Warp;
 
 use crate::drift::Drift;
@@ -45,11 +46,11 @@ impl LocalizationAlignment {
         self.drift.is_empty() && self.registration.is_empty()
     }
 
-    pub fn scaled(&self, factor: f32) -> Self {
+    pub fn scaled(&self, stretch: Stretch) -> Self {
         Self::new(
             self.channel,
-            self.drift.scaled(factor),
-            self.registration.scaled(factor),
+            self.drift.scaled(stretch),
+            self.registration.scaled(stretch),
         )
     }
 }

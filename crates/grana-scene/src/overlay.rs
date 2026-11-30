@@ -1,4 +1,5 @@
 use grana_raster::Overlay;
+use grana_volume::Stretch;
 
 use crate::object_set::ObjectSetId;
 
@@ -70,12 +71,12 @@ impl Overlays {
         self.entries.clone()
     }
 
-    pub fn scaled(&self, factor: f32) -> Self {
+    pub fn scaled(&self, stretch: Stretch) -> Self {
         Self {
             entries: self
                 .entries
                 .iter()
-                .map(|(set, overlay)| (*set, overlay.scaled(factor)))
+                .map(|(set, overlay)| (*set, overlay.scaled(stretch)))
                 .collect(),
         }
     }

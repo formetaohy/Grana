@@ -1,5 +1,7 @@
 use std::collections::{HashMap, HashSet};
 
+use grana_volume::Stretch;
+
 use crate::TrackLayout;
 use crate::identity::{ObjectId, TrackId, TrackIdSource, TrackIds};
 use crate::lineage::Lineage;
@@ -508,12 +510,8 @@ impl TrackSet {
         })
     }
 
-    pub fn scaled(&self, factor: f32) -> Self {
-        assert!(
-            factor.is_finite() && factor > 0.0,
-            "a track set scales by a positive ratio"
-        );
-        self.remapped(|_, _, centroid| centroid.map(|value| value * factor))
+    pub fn scaled(&self, stretch: Stretch) -> Self {
+        self.remapped(|_, _, centroid| stretch.dot(centroid))
     }
 
     pub fn renumbered(&self, mut identity: impl FnMut(ObjectId) -> ObjectId) -> Self {

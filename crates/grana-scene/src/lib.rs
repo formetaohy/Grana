@@ -62,9 +62,7 @@ pub use mask::{MaskFilter, MaskGate};
 pub use measure::{
     Installed, MaterializeRequest, Measure, MeasureState, PlotKey, PlotRequest, default_retained,
 };
-pub use object::{
-    ObjectFrame, ObjectKind, ObjectParams, ParamField, ParamScale, ParamUnit, TrackStyle,
-};
+pub use object::{ObjectFrame, ObjectKind, ObjectParams, ParamField, ParamScale, TrackStyle};
 pub use object_set::{ObjectSet, ObjectSetId, Visibility};
 pub use objects::Objects;
 pub use overlay::Overlays;

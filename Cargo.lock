@@ -3672,6 +3672,7 @@ dependencies = [
  "glam",
  "grana-codec",
  "grana-store",
+ "grana-volume",
 ]
 
 [[package]]
@@ -3978,6 +3979,7 @@ version = "0.2.3"
 dependencies = [
  "grana-file",
  "grana-text",
+ "grana-volume",
  "png",
  "thiserror 2.0.21",
 ]
@@ -4226,6 +4228,9 @@ dependencies = [
 [[package]]
 name = "grana-warp"
 version = "0.2.3"
+dependencies = [
+ "grana-volume",
+]
 
 [[package]]
 name = "grana-weight"

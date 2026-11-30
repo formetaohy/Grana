@@ -1,6 +1,7 @@
 use std::fmt;
 
 use grana_profile::Profile;
+use grana_volume::Stretch;
 
 use crate::state::{HASH_OFFSET, mix};
 
@@ -127,8 +128,8 @@ impl AnnotationKind {
         }
     }
 
-    pub fn scaled(self, factor: f32) -> Self {
-        let scale = |point: [f32; 3]| point.map(|value| value * factor);
+    pub fn scaled(self, stretch: Stretch) -> Self {
+        let scale = |point: [f32; 3]| stretch.dot(point);
         match self.shape {
             Shape::Point(at) => Self::point(scale(at)),
             Shape::Distance(from, to) => Self::distance(scale(from), scale(to)),
@@ -218,13 +219,13 @@ impl Annotation {
         self.visible && self.frame.is_none_or(|frame| frame == time)
     }
 
-    pub fn scaled(&self, factor: f32) -> Self {
+    pub fn scaled(&self, stretch: Stretch) -> Self {
         Self {
             name: self.name.clone(),
             visible: self.visible,
             frame: self.frame,
-            kind: self.kind.scaled(factor),
-            profile: self.profile.as_ref().map(|profile| profile.scaled(factor)),
+            kind: self.kind.scaled(stretch),
+            profile: self.profile.as_ref().map(|profile| profile.scaled(stretch)),
         }
     }
 }
@@ -431,12 +432,12 @@ impl Annotations {
         }
     }
 
-    pub fn scaled(&self, factor: f32) -> Self {
+    pub fn scaled(&self, stretch: Stretch) -> Self {
         Self {
             entries: self
                 .entries
                 .iter()
-                .map(|entry| entry.scaled(factor))
+                .map(|entry| entry.scaled(stretch))
                 .collect(),
             selected: self.selected,
             counts: self.counts,

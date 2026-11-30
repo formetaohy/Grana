@@ -1,4 +1,4 @@
-use crate::{Calibration, ChannelInfo, Level, Region, Spacing};
+use crate::{Calibration, ChannelInfo, Level, Region, Spacing, Stretch};
 
 const CALIBRATION_TOLERANCE: f32 = 1.0e-5;
 
@@ -146,16 +146,12 @@ impl Pyramid {
         if base == spacing {
             return self.clone().with_calibration(calibration);
         }
-        let factor = [
-            spacing.x() / base.x(),
-            spacing.y() / base.y(),
-            spacing.z() / base.z(),
-        ];
+        let stretch = Stretch::between(spacing, base);
         Pyramid {
             levels: self
                 .levels
                 .iter()
-                .map(|level| level.rescaled(factor))
+                .map(|level| level.rescaled(stretch))
                 .collect(),
             stored: self.stored,
             channels: self.channels.clone(),

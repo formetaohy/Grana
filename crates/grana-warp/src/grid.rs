@@ -1,5 +1,7 @@
 use std::sync::Arc;
 
+use grana_volume::Stretch;
+
 const LIMIT: f32 = 1_048_576.0;
 const DIGEST: u64 = 0xcbf2_9ce4_8422_2325;
 const DIGEST_PRIME: u64 = 0x0000_0100_0000_01b3;
@@ -156,18 +158,14 @@ impl Grid {
         Self::new(self.dims, self.origin, self.step, values)
     }
 
-    pub fn scaled(&self, factor: f32) -> Self {
-        assert!(
-            factor.is_finite() && factor > 0.0,
-            "a displacement grid scales by a positive ratio"
-        );
+    pub fn scaled(&self, stretch: Stretch) -> Self {
         Self::new(
             self.dims,
-            self.origin.map(|value| value * factor),
-            self.step.map(|value| value * factor),
+            stretch.dot(self.origin),
+            stretch.dot(self.step),
             self.values
                 .iter()
-                .map(|value| value.map(|component| component * factor))
+                .map(|value| stretch.dot(*value))
                 .collect(),
         )
     }

@@ -479,7 +479,11 @@ fn read(
             );
         }
         Err(error) => {
-            if stopped() || !shared.wants(&request) {
+            if stopped() {
+                return;
+            }
+            if !shared.wants(&request) {
+                shared.shed(request);
                 return;
             }
             events.send_until(

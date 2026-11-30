@@ -1,3 +1,5 @@
+use grana_volume::Stretch;
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Bounds {
     min: [f32; 3],
@@ -37,14 +39,10 @@ impl Bounds {
         (0..3).all(|axis| self.min[axis] <= point[axis] && point[axis] <= self.max[axis])
     }
 
-    pub fn scaled(self, factor: f32) -> Self {
-        assert!(
-            factor.is_finite() && factor > 0.0,
-            "bounds scale by a positive ratio"
-        );
+    pub fn scaled(self, stretch: Stretch) -> Self {
         Self::new(
-            self.min.map(|value| value * factor),
-            self.max.map(|value| value * factor),
+            [0, 1, 2].map(|axis| self.min[axis] * stretch.along(axis)),
+            [0, 1, 2].map(|axis| self.max[axis] * stretch.along(axis)),
         )
     }
 }

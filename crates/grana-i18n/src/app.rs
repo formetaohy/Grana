@@ -48,7 +48,6 @@ messages! {
     starved_detail(resident: usize, demand: usize) => "The reads this view waits for have not arrived, so it draws the {resident} bricks of {demand} it holds and leaves the rest empty." / "此视图等待的读取尚未返回，因此只画已到的 {resident} 块砖（共需 {demand} 块），其余留空。";
     limited(level: usize) => "Detail limited to L{level}" / "细节受限至 L{level}";
     limited_detail(level: usize, capacity: usize) => "Full detail at this view needs more than the {capacity} bricks the residency holds, so it draws L{level} instead. Zoom in or shrink the region for full detail." / "此视图的完整细节超过驻留容量 {capacity} 块砖，因此改为绘制 L{level}。放大或缩小区域即可恢复完整细节。";
-    recalibrate_detail(held: &str) => "The scene still holds {held}, so the voxel size cannot change while they stay. Changing it discards them; undo brings them back." / "场景中仍有 {held}，保留它们时无法更改体素尺寸。更改将丢弃这些结果，撤销可恢复。";
     recalibrate_convert(held: &str) => "The scene still holds {held}. Converting keeps the same voxels and rescales their lengths, areas and volumes; discarding drops them. Undo restores either." / "场景中仍有 {held}。换算保留同一批体素，按新标定重算长度、面积与体积；放弃则丢弃它们。两者都可撤销。";
     unsaved_field(name: &str) => "The analysis of {name} has unsaved changes. Save it in a project before continuing?" / "{name} 的分析有未保存的更改。是否在继续前保存为项目？";
     unsaved_unsavable(name: &str) => "The analysis of {name} has unsaved changes, and the dataset carries no file source to record them in a project. Discard it?" / "{name} 的分析有未保存的更改，且数据集没有可写入项目的文件来源。是否放弃该分析？";

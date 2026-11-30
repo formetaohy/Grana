@@ -11,6 +11,7 @@ use grana_object::{
     ObjectId, ObjectIdSource, ObjectIds, RelationFrame, SpotSet, TrackId, TrackIds, TrackSet,
 };
 use grana_store::SpillStore;
+use grana_volume::Stretch;
 
 use crate::alignment::LocalizationAlignment;
 use crate::color::ObjectColor;
@@ -2860,14 +2861,14 @@ impl ObjectSet {
         self.spill(&store);
     }
 
-    pub(crate) fn scaled(&mut self, factor: f32, dataset: &Dataset) {
+    pub(crate) fn scaled(&mut self, stretch: Stretch, dataset: &Dataset) {
         let frames = self
             .frames
             .iter()
             .map(|slot| {
                 slot.frame.as_ref().map(|frame| {
                     frame
-                        .scaled(factor)
+                        .scaled(stretch)
                         .expect("a scaled frame reloads its geometry")
                 })
             })
@@ -2878,11 +2879,7 @@ impl ObjectSet {
             }
         }
         if let Some(style) = self.track_style {
-            self.track_style = Some(Self::styled(
-                style.params(),
-                style.thickness() * factor,
-                style.visible(),
-            ));
+            self.track_style = Some(style.scaled(stretch));
         }
         if let Some(layer) = self.tracks.as_ref() {
             let thickness = self
@@ -2890,20 +2887,23 @@ impl ObjectSet {
                 .expect("a tracked set styles its tracks")
                 .thickness();
             self.tracks = Some(TrackLayer::new(
-                layer.set().scaled(factor),
+                layer.set().scaled(stretch),
                 thickness,
                 Revision::mint(),
             ));
         }
-        self.seeds = self.seeds.scaled(factor);
+        self.params = self.params.scaled(stretch);
+        self.seeds = self.seeds.scaled(stretch);
         self.relations = self
             .relations
             .iter()
-            .map(|relation| relation.scaled(factor))
+            .map(|relation| relation.scaled(stretch))
             .collect();
         if let Some(localization) = self.localization.as_ref() {
-            self.localization = Some(localization.scaled(factor));
+            self.localization = Some(localization.scaled(stretch));
         }
+        self.curation = Arc::new(self.curation.scaled(stretch));
+        self.provenance = self.provenance.scaled(stretch);
         self.voxel = dataset.voxel_size().min_element();
         *self.lock_track_bounds() = None;
         self.shape = Revision::mint();

@@ -461,7 +461,12 @@ fn facts(
             format!("{} of {}", series.0 + 1, series.1),
         ));
     }
-    if !dataset.pyramid().calibration().recorded() {
+    if scene.calibration_origin() == CalibrationOrigin::Project {
+        facts.push((
+            "calibration".to_string(),
+            "the project overrides the voxel size the file records".to_string(),
+        ));
+    } else if !dataset.pyramid().calibration().recorded() {
         facts.push((
             "calibration".to_string(),
             match dataset.pyramid().calibration() {

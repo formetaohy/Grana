@@ -1,5 +1,7 @@
 use glam::Vec3;
 
+use crate::Stretch;
+
 const UNIT_TOLERANCE: f32 = 1.0e-3;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -73,19 +75,12 @@ impl Clip {
         }
     }
 
-    pub fn scaled(self, factor: Vec3) -> Self {
-        assert!(
-            factor.is_finite() && factor.cmpgt(Vec3::ZERO).all(),
-            "a clip plane scales by positive factors"
-        );
+    pub fn scaled(self, stretch: Stretch) -> Self {
         if !self.enabled() {
             return self;
         }
-        let normal = Vec3::new(
-            self.normal.x / factor.x,
-            self.normal.y / factor.y,
-            self.normal.z / factor.z,
-        );
+        let normal = stretch.inverse().dot(self.normal.to_array());
+        let normal = Vec3::from(normal);
         let length = normal.length();
         Self {
             normal: normal / length,

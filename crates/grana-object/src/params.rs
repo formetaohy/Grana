@@ -1,3 +1,5 @@
+use grana_volume::Stretch;
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct SurfaceCut {
     split: f32,
@@ -588,6 +590,17 @@ impl TrackEvents {
             ..self
         }
     }
+
+    pub fn scaled(self, stretch: Stretch) -> Self {
+        let length = stretch.mean_length();
+        Self::new(
+            self.division,
+            self.division_range * length,
+            self.merge,
+            self.merge_range * length,
+            self.merge_overlap,
+        )
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -656,5 +669,13 @@ impl TrackParams {
 
     pub fn with_events(self, events: TrackEvents) -> Self {
         Self { events, ..self }
+    }
+
+    pub fn scaled(self, stretch: Stretch) -> Self {
+        Self {
+            max_step: self.max_step * stretch.mean_length(),
+            max_gap: self.max_gap,
+            events: self.events.scaled(stretch),
+        }
     }
 }

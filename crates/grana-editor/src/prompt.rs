@@ -21,9 +21,15 @@ const SYMBOL_GAP: f32 = 10.0;
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Prompt {
     Unsaved,
-    UnsavedField { name: String, savable: bool },
+    UnsavedField {
+        name: String,
+        savable: bool,
+    },
     ExportRunning,
-    Recalibrate { held: String, uniform: bool },
+    Recalibrate {
+        held: String,
+        blocked: Option<String>,
+    },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -62,12 +68,11 @@ pub fn view<'a>(
             grana_i18n::app::export_running(language),
             grana_i18n::app::export_running_detail(language).to_string(),
         ),
-        Some(Prompt::Recalibrate { held, uniform }) => (
+        Some(Prompt::Recalibrate { held, blocked }) => (
             grana_i18n::app::recalibrate(language),
-            if *uniform {
-                grana_i18n::app::recalibrate_convert(language, held)
-            } else {
-                grana_i18n::app::recalibrate_detail(language, held)
+            match blocked {
+                None => grana_i18n::app::recalibrate_convert(language, held),
+                Some(reason) => reason.clone(),
             },
         ),
         None => ("", String::new()),
@@ -180,8 +185,10 @@ pub fn view<'a>(
     let actions = match prompt {
         Prompt::Unsaved | Prompt::UnsavedField { savable: true, .. } => vec![cancel, discard, save],
         Prompt::UnsavedField { savable: false, .. } => vec![cancel, discard],
-        Prompt::Recalibrate { uniform: true, .. } => vec![cancel, discard, convert],
-        Prompt::Recalibrate { uniform: false, .. } => vec![cancel, discard],
+        Prompt::Recalibrate { blocked: None, .. } => vec![cancel, discard, convert],
+        Prompt::Recalibrate {
+            blocked: Some(_), ..
+        } => vec![cancel, discard],
         Prompt::ExportRunning => vec![acknowledge],
     };
     let actions = grana_ui::row()

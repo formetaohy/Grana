@@ -1,5 +1,7 @@
 use std::sync::Arc;
 
+use grana_volume::Stretch;
+
 use crate::grid::{DIGEST_BASIS, Grid, mix};
 
 #[derive(Clone, Debug)]
@@ -128,14 +130,10 @@ impl Warp {
         }
     }
 
-    pub fn scaled(&self, factor: f32) -> Self {
-        assert!(
-            factor.is_finite() && factor > 0.0,
-            "a warp scales by a positive ratio"
-        );
+    pub fn scaled(&self, stretch: Stretch) -> Self {
         match self {
-            Self::Shift(offset) => Self::Shift(offset.map(|value| value * factor)),
-            Self::Field(grid) => Self::Field(Arc::new(grid.scaled(factor))),
+            Self::Shift(offset) => Self::Shift(stretch.dot(*offset)),
+            Self::Field(grid) => Self::Field(Arc::new(grid.scaled(stretch))),
         }
     }
 }

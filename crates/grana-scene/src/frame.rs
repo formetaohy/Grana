@@ -3,6 +3,8 @@ use std::sync::Arc;
 use grana_object::{SpotPage, SpotSet};
 use grana_store::{Page, SpillStore};
 
+use grana_volume::Stretch;
+
 use crate::object::{ObjectFrame, ObjectKind};
 
 const SPOT_BUDGET: u64 = 64 << 20;
@@ -37,11 +39,11 @@ impl Frame {
         }
     }
 
-    pub fn scaled(&self, factor: f32) -> Result<Self, String> {
+    pub fn scaled(&self, stretch: Stretch) -> Result<Self, String> {
         match self {
-            Self::Resident(frame) => Ok(Self::Resident(Arc::new(frame.scaled(factor)?))),
+            Self::Resident(frame) => Ok(Self::Resident(Arc::new(frame.scaled(stretch)?))),
             Self::Paged { page, .. } => {
-                let spots = self.load(page).spots().scaled(factor);
+                let spots = self.load(page).spots().scaled(stretch);
                 Ok(Self::paged(&page.store(), Arc::new(spots)))
             }
         }

@@ -1,4 +1,5 @@
 use crate::identity::{ObjectId, ObjectIds};
+use grana_volume::Stretch;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct RelationPair {
@@ -226,7 +227,13 @@ impl RelationFrame {
         &self.pairs
     }
 
-    pub fn scaled(&self, factor: f32) -> Self {
+    pub fn scaled(&self, stretch: Stretch) -> Self {
+        assert!(
+            stretch.is_uniform(),
+            "a relation reading keeps scalar distances and contacts, so it only follows a uniform voxel size"
+        );
+        let factor = stretch.x();
+        let area = factor * factor;
         let readings = self
             .readings
             .iter()
@@ -235,7 +242,7 @@ impl RelationFrame {
                     reading.distance() * factor,
                     reading.center() * factor,
                     reading.inside(),
-                    reading.contact() * factor * factor,
+                    reading.contact() * area,
                     reading.overlapping(),
                     reading.partner(),
                 )
@@ -248,7 +255,7 @@ impl RelationFrame {
                 RelationPair::new(
                     pair.source(),
                     pair.target(),
-                    pair.contact() * factor * factor,
+                    pair.contact() * area,
                     pair.distance() * factor,
                     pair.inside(),
                     pair.center() * factor,

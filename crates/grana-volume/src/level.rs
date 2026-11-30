@@ -1,6 +1,6 @@
 use glam::Vec3;
 
-use crate::{Basis, Extent, Spacing};
+use crate::{Basis, Extent, Spacing, Stretch};
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Level {
@@ -156,13 +156,13 @@ impl Level {
         )
     }
 
-    pub fn rescaled(self, factor: [f32; 3]) -> Self {
+    pub fn rescaled(self, stretch: Stretch) -> Self {
         let columns = std::array::from_fn(|axis| {
             let column = self.basis.column(axis);
             [
-                column[0] * factor[axis],
-                column[1] * factor[axis],
-                column[2] * factor[axis],
+                column[0] * stretch.along(axis),
+                column[1] * stretch.along(axis),
+                column[2] * stretch.along(axis),
             ]
         });
         let basis = Basis::new(columns);
@@ -174,13 +174,5 @@ impl Level {
         let center = Vec3::from(self.center());
         let origin = center - basis.matrix() * (0.5 * reach);
         Self::placed(self.extent, basis, origin.to_array())
-    }
-
-    pub fn scaled(self, factor: f32) -> Self {
-        assert!(
-            factor.is_finite() && factor > 0.0,
-            "a level scales by a positive ratio"
-        );
-        self.rescaled([factor; 3])
     }
 }

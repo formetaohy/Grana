@@ -1,5 +1,7 @@
 use grana_object::{ClusterSpec, LocalizationSpec};
 
+use grana_volume::Stretch;
+
 use crate::alignment::LocalizationAlignment;
 
 #[derive(Clone, Debug, PartialEq)]
@@ -141,9 +143,26 @@ impl LocalizationSource {
         self.applied = applied;
     }
 
-    pub fn scaled(&self, factor: f32) -> Self {
+    pub fn scaled(&self, stretch: Stretch) -> Self {
+        let length = stretch.mean_length();
+        let filter = self.spec.filter();
+        let precision = if filter.precision() > 0.0 {
+            (filter.precision() * length).min(grana_object::LocalizationFilter::PRECISION_MAXIMUM)
+        } else {
+            0.0
+        };
+        let clusters = self.clusters;
+        let radius = (clusters.radius() * length).clamp(
+            grana_object::ClusterSpec::RADIUS_MINIMUM,
+            grana_object::ClusterSpec::RADIUS_MAXIMUM,
+        );
         Self {
-            applied: self.applied.scaled(factor),
+            spec: self.spec.at_filter(grana_object::LocalizationFilter::new(
+                filter.photons(),
+                precision,
+            )),
+            clusters: clusters.at_radius(radius),
+            applied: self.applied.scaled(stretch),
             ..self.clone()
         }
     }

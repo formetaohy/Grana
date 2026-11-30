@@ -1,5 +1,7 @@
 use grana_warp::{Warp, Warps};
 
+use grana_volume::Stretch;
+
 use crate::drift::Drift;
 
 const DIGEST: u64 = 0xcbf2_9ce4_8422_2325;
@@ -91,12 +93,12 @@ impl Drifts {
         digest
     }
 
-    pub fn scaled(&self, factor: f32) -> Self {
+    pub fn scaled(&self, stretch: Stretch) -> Self {
         Self {
             entries: self
                 .entries
                 .iter()
-                .map(|entry| entry.as_ref().map(|drift| drift.scaled(factor)))
+                .map(|entry| entry.as_ref().map(|drift| drift.scaled(stretch)))
                 .collect(),
         }
     }

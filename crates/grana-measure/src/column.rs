@@ -1,5 +1,37 @@
-use grana_volume::Space;
+use grana_volume::{Space, Stretch};
 use serde::{Deserialize, Serialize};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Dimension {
+    Count,
+    Ratio,
+    Length,
+    Area,
+    Volume,
+    Speed,
+}
+
+impl Dimension {
+    pub fn stretch(self, stretch: Stretch) -> f32 {
+        match self {
+            Self::Count | Self::Ratio => 1.0,
+            Self::Length | Self::Speed => stretch.mean_length(),
+            Self::Area => stretch.mean_area(),
+            Self::Volume => stretch.volume(),
+        }
+    }
+
+    pub fn suffix(self, space: Space) -> String {
+        match self {
+            Self::Count => String::new(),
+            Self::Ratio => "×".to_string(),
+            Self::Length => format!(" {}", Unit::length(space).suffix()),
+            Self::Area => format!(" {}", Unit::area(space).suffix()),
+            Self::Volume => format!(" {}", Unit::volume(space).suffix()),
+            Self::Speed => format!(" {}", Unit::speed(space).suffix()),
+        }
+    }
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -89,6 +121,17 @@ impl Unit {
                 | Self::VoxelPerSecond
         )
     }
+
+    pub fn dimension(self) -> Dimension {
+        match self {
+            Self::Count | Self::Second => Dimension::Count,
+            Self::Percent => Dimension::Ratio,
+            Self::Micrometer | Self::Voxel => Dimension::Length,
+            Self::SquareMicrometer | Self::SquareVoxel => Dimension::Area,
+            Self::CubicMicrometer | Self::CubicVoxel => Dimension::Volume,
+            Self::MicrometerPerSecond | Self::VoxelPerSecond => Dimension::Speed,
+        }
+    }
 }
 
 pub fn length_key(name: &str) -> String {
@@ -105,6 +148,20 @@ pub fn volume_key(name: &str) -> String {
 
 pub fn speed_key(name: &str) -> String {
     format!("{name}_um_s")
+}
+
+pub fn dimension_of(key: &str) -> Dimension {
+    if key.ends_with("_um3") {
+        Dimension::Volume
+    } else if key.ends_with("_um2") {
+        Dimension::Area
+    } else if key.ends_with("_um_s") {
+        Dimension::Speed
+    } else if key.ends_with("_um") {
+        Dimension::Length
+    } else {
+        Dimension::Count
+    }
 }
 
 pub fn header_of(key: &str, unit: Unit) -> String {

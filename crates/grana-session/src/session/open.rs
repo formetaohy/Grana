@@ -551,6 +551,12 @@ impl Session {
                     );
                     scene.restore(pending.project.scene);
                     scene.set_calibration_origin(CalibrationOrigin::Project);
+                    grana_log::info!(
+                        target: "grana::calibration",
+                        spacing = ?scene.dataset.spacing(),
+                        origin = ?CalibrationOrigin::Project,
+                        "the project set the voxel size"
+                    );
                     self.measure.restore(pending.project.measure, &scene);
                     let view = pending.project.view;
                     self.views = pending.project.views;

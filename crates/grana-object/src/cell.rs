@@ -2,6 +2,7 @@ use std::sync::Arc;
 
 use grana_geometry::PackedMesh;
 use grana_lod::{LodMesh, LodView};
+use grana_volume::Stretch;
 
 use crate::intensity::IntensityTable;
 use crate::surface::{SurfaceSet, SurfaceStatistics};
@@ -77,12 +78,16 @@ impl CellSet {
         Self::new(self.bodies.reidentified(ids), self.nuclei.clone())
     }
 
-    pub fn scaled(&self, factor: f32) -> Result<Self, grana_geometry::Error> {
+    pub fn scaled(&self, stretch: Stretch) -> Result<Self, grana_geometry::Error> {
+        assert!(
+            stretch.is_uniform(),
+            "a cell keeps a copy of its nucleus statistics rather than the nucleus geometry; a per-axis voxel size would lose its nucleus area and shape"
+        );
         Ok(Self::new(
-            self.bodies.scaled(factor)?,
+            self.bodies.scaled(stretch)?,
             self.nuclei
                 .iter()
-                .map(|nucleus| nucleus.scaled(factor))
+                .map(|nucleus| nucleus.scaled(stretch))
                 .collect(),
         ))
     }

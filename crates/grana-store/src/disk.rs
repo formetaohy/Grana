@@ -96,22 +96,28 @@ impl DiskCache {
             let _ = std::fs::remove_file(&staging);
             return;
         }
-        if path.exists() {
-            if std::fs::read(&path).is_ok_and(|held| held == payload) {
-                let _ = std::fs::remove_file(&staging);
-                return;
+        let replaced = match std::fs::metadata(&path) {
+            Ok(metadata) if metadata.is_file() => {
+                if std::fs::read(&path).is_ok_and(|held| held == payload) {
+                    let _ = std::fs::remove_file(&staging);
+                    self.touch(&path);
+                    return;
+                }
+                let length = metadata.len();
+                if std::fs::remove_file(&path).is_err() {
+                    let _ = std::fs::remove_file(&staging);
+                    return;
+                }
+                length
             }
-            if std::fs::remove_file(&path).is_err() {
-                let _ = std::fs::remove_file(&staging);
-                return;
-            }
-        }
+            _ => 0,
+        };
         if std::fs::rename(&staging, &path).is_err() {
             let _ = std::fs::remove_file(&staging);
             return;
         }
         self.touch(&path);
-        self.grow(payload.len() as u64);
+        self.grow(payload.len() as u64, replaced);
     }
 
     pub fn clear(root: &Path) -> std::io::Result<u64> {
@@ -157,10 +163,10 @@ impl DiskCache {
             .remove(path);
     }
 
-    fn grow(&self, length: u64) {
+    fn grow(&self, length: u64, replaced: u64) {
         let mut guard = self.bytes.lock().unwrap_or_else(|error| error.into_inner());
         let total = guard.get_or_insert_with(|| self.scan());
-        *total = total.saturating_add(length);
+        *total = total.saturating_sub(replaced).saturating_add(length);
         if *total > self.budget {
             self.evict(total);
         }

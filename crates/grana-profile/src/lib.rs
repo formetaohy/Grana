@@ -1,7 +1,7 @@
 use std::ops::Range;
 
 use glam::Vec3;
-use grana_volume::{Extent, VoxelData};
+use grana_volume::{Extent, Stretch, VoxelData};
 
 const SAMPLE_LIMIT: usize = 4096;
 const CHUNK_SPAN: f32 = 64.0;
@@ -40,11 +40,8 @@ impl Line {
         (Vec3::from(self.to) - Vec3::from(self.from)) / self.length()
     }
 
-    pub fn scaled(self, factor: f32) -> Self {
-        Self::new(
-            self.from.map(|value| value * factor),
-            self.to.map(|value| value * factor),
-        )
+    pub fn scaled(self, stretch: Stretch) -> Self {
+        Self::new(stretch.dot(self.from), stretch.dot(self.to))
     }
 }
 
@@ -128,14 +125,15 @@ impl Profile {
         self.samples.last().map_or(0.0, |sample| sample.offset)
     }
 
-    pub fn scaled(&self, factor: f32) -> Self {
+    pub fn scaled(&self, stretch: Stretch) -> Self {
+        let ratio = stretch.stretched_length(self.line.direction().to_array());
         Self::new(
-            self.line.scaled(factor),
-            self.spacing * factor,
+            self.line.scaled(stretch),
+            self.spacing * ratio,
             self.names.clone(),
             self.samples
                 .iter()
-                .map(|sample| Sample::new(sample.offset * factor, sample.values.clone()))
+                .map(|sample| Sample::new(sample.offset * ratio, sample.values.clone()))
                 .collect(),
         )
     }

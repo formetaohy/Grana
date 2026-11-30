@@ -23,5 +23,6 @@ labels! {
     depth_inferred => "inferred" / "推算";
     depth_assumed => "assumed" / "假定";
     depth_declared => "declared" / "声明";
+    depth_project => "from project" / "来自项目";
     uncalibrated => "uncalibrated" / "未标定";
 }

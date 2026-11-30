@@ -1,4 +1,5 @@
 use grana_geometry::Bounds;
+use grana_volume::Stretch;
 
 const SNAP_VOXELS: f32 = 3.0;
 const SNAP_SHARE: f32 = 0.5;
@@ -24,6 +25,10 @@ impl ObjectAnchor {
 
     pub fn bounds(self) -> Bounds {
         self.bounds
+    }
+
+    pub fn scaled(self, stretch: Stretch) -> Self {
+        Self::new(stretch.dot(self.position), self.bounds.scaled(stretch))
     }
 
     pub fn scale(self) -> f32 {

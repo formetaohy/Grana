@@ -1,9 +1,11 @@
 use std::any::Any;
 use std::sync::Arc;
 
+use glam::Vec3;
 use grana_codec::{Decoder, Encoder, FAULT_VALUE, Fault};
 use grana_geometry::{Decode, Payload};
-use grana_volume::{Basis, Extent, Level};
+
+use grana_volume::{Basis, Extent, Level, Stretch};
 
 use crate::intensity::{AccumulatorParts, SampleAccumulator};
 
@@ -204,12 +206,12 @@ impl TopologyInfo {
             && self.span == other.span
     }
 
-    pub fn scaled(self, factor: f32) -> Self {
+    pub fn scaled(self, stretch: Stretch) -> Self {
         Self::new(
             self.resolution,
             self.channels,
             self.detection,
-            self.placement.scaled(factor),
+            self.placement.rescaled(stretch),
         )
         .with_sampling(self.span, self.seeds)
     }
@@ -278,13 +280,21 @@ impl SurfacePatches {
         &self.basins
     }
 
-    pub fn scaled(&self, factor: f32) -> Self {
+    pub fn scaled(&self, stretch: Stretch) -> Self {
+        let gradient = stretch.gradient();
         Self::new(
             self.positions
                 .iter()
-                .map(|position| position.map(|value| value * factor))
+                .map(|position| stretch.dot(*position))
                 .collect(),
-            self.normals.clone(),
+            self.normals
+                .iter()
+                .map(|normal| {
+                    (gradient * Vec3::from(*normal))
+                        .normalize_or_zero()
+                        .to_array()
+                })
+                .collect(),
             self.triangles.clone(),
             self.basins.clone(),
         )
@@ -385,13 +395,13 @@ impl SurfaceTopology {
         &self.patches
     }
 
-    pub fn scaled(&self, factor: f32) -> Self {
+    pub fn scaled(&self, stretch: Stretch) -> Self {
         Self::new(
-            self.info.scaled(factor),
+            self.info.scaled(stretch),
             self.basins.clone(),
             self.accumulators.clone(),
             self.seams.clone(),
-            self.patches.scaled(factor),
+            self.patches.scaled(stretch),
         )
     }
 

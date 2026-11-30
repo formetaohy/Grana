@@ -6,6 +6,7 @@ use std::sync::Arc;
 use grana_geometry::{Bounds, Geometry, Mesh, PackedMesh, SurfaceShape};
 use grana_lod::{ClusterLod, LodMesh, LodView, SharedLod, worth};
 use grana_store::SpillStore;
+use grana_volume::Stretch;
 
 use crate::{IntensityTable, ObjectId, ObjectIds};
 
@@ -109,14 +110,19 @@ impl SurfaceStatistics {
         self.truncation.truncated()
     }
 
-    pub fn scaled(self, factor: f32) -> Self {
+    pub fn scaled(self, stretch: Stretch) -> Self {
+        assert!(
+            stretch.is_uniform(),
+            "a surface statistic only follows a uniform voxel size; a per-axis change remeasures its geometry"
+        );
+        let factor = stretch.x();
         let scale = f64::from(factor);
         Self::new(
             self.voxel_count,
             self.volume * scale * scale * scale,
             self.area * scale * scale,
-            self.centroid.map(|value| value * factor),
-            self.bounds.scaled(factor),
+            stretch.dot(self.centroid),
+            self.bounds.scaled(stretch),
             self.shape.map(|shape| shape.scaled(factor)),
             self.truncation,
         )
@@ -231,23 +237,26 @@ impl SurfaceSet {
         }
     }
 
-    pub fn scaled(&self, factor: f32) -> Result<Self, grana_geometry::Error> {
-        let geometry = self
-            .geometry
-            .replace(self.geometry.load()?.scaled(factor))?;
+    pub fn scaled(&self, stretch: Stretch) -> Result<Self, grana_geometry::Error> {
+        let packed = self.geometry.load()?;
+        let geometry = self.geometry.replace(packed.scaled(stretch))?;
+        let objects = match stretch.is_uniform() {
+            true => self
+                .objects
+                .iter()
+                .map(|object| object.scaled(stretch))
+                .collect(),
+            false => remeasured(&packed, stretch, &self.objects),
+        };
         let topology = match self.topology.as_ref() {
-            Some(topology) => Some(topology.replace(topology.load()?.scaled(factor))?),
+            Some(topology) => Some(topology.replace(topology.load()?.scaled(stretch))?),
             None => None,
         };
         Ok(Self {
             level: self.level,
             ids: self.ids.clone(),
             geometry,
-            objects: self
-                .objects
-                .iter()
-                .map(|object| object.scaled(factor))
-                .collect(),
+            objects,
             intensities: self.intensities.clone(),
             topology,
             leaves: self.leaves.clone(),
@@ -701,4 +710,33 @@ fn agrees(
         && geometry.is_empty() == objects.is_empty()
         && intensities.objects() == objects.len()
         && ids.len() == objects.len()
+}
+
+fn remeasured(
+    packed: &PackedMesh,
+    stretch: Stretch,
+    held: &[SurfaceStatistics],
+) -> Vec<SurfaceStatistics> {
+    let groups = packed.groups();
+    held.iter()
+        .enumerate()
+        .map(|(object, held)| {
+            let group = groups[object];
+            let positions = (0..group.vertex_count() as usize)
+                .map(|vertex| stretch.dot(packed.position(object, vertex)))
+                .collect::<Vec<_>>();
+            let triangles = (0..group.index_count() as usize / 3)
+                .map(|triangle| packed.triangle_vertices(object, triangle))
+                .collect::<Vec<_>>();
+            SurfaceStatistics::new(
+                held.voxel_count(),
+                held.volume() * f64::from(stretch.volume()),
+                grana_geometry::surface_area(&positions, &triangles),
+                stretch.dot(held.centroid()),
+                held.bounds().scaled(stretch),
+                SurfaceShape::of(&positions, &triangles),
+                held.truncation(),
+            )
+        })
+        .collect()
 }
