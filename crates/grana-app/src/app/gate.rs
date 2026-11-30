@@ -45,6 +45,7 @@ mod tests {
                     unavailable: 0,
                 },
                 drawn: true,
+                settled: true,
                 converged: true,
                 ..FrameInfo::default()
             },
@@ -71,7 +72,7 @@ mod tests {
         );
 
         let mut missing = settled();
-        missing.info.view.resident = 0;
+        missing.info.settled = false;
         assert!(
             !missing.allows(),
             "a frame that still misses a brick is never captured"

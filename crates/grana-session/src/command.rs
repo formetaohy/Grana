@@ -10,8 +10,8 @@ use grana_object::{MaskMode, MaskTool, ObjectAnchor, ObjectId, TrackId, TrackPar
 use grana_optics::Psf;
 
 use grana_scene::{
-    MaskFilter, ObjectColor, ObjectKind, ObjectParams, ObjectSetId, SegmentParams, Selection,
-    TrackColor,
+    MaskFilter, ObjectColor, ObjectKind, ObjectParams, ObjectSetId, Retention, SegmentParams,
+    Selection, TrackColor,
 };
 use grana_volume::{Clip, Intensity, Region, Spacing};
 
@@ -326,7 +326,10 @@ pub enum Command {
     },
     SetRegion(Region),
     SetClip(Clip),
-    SetVoxelSize(Spacing),
+    SetVoxelSize {
+        spacing: Spacing,
+        retention: Retention,
+    },
     SetExposure(f32),
     SetStepScale(f32),
     SetShading(Shading),
@@ -864,7 +867,7 @@ impl Command {
                 Nature::View(Some(Edit::targeted(Action::TrackColoring, set.raw())))
             }
             Self::SetRegion(_) => Nature::View(Some(Edit::new(Action::Region))),
-            Self::SetVoxelSize(_) => Nature::Edit(Edit::new(Action::Calibration)),
+            Self::SetVoxelSize { .. } => Nature::Edit(Edit::new(Action::Calibration)),
             Self::SetClip(_) => Nature::View(Some(Edit::new(Action::Clip))),
             Self::SetExposure(_) => Nature::View(Some(Edit::new(Action::Exposure))),
             Self::SetStepScale(_) => Nature::View(Some(Edit::new(Action::StepScale))),

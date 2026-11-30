@@ -78,12 +78,6 @@ pub struct ViewInfo {
     pub unavailable: usize,
 }
 
-impl ViewInfo {
-    pub fn complete(self) -> bool {
-        self.resident.saturating_add(self.unavailable) >= self.demand
-    }
-}
-
 #[derive(Clone, Copy, Debug, Default)]
 pub struct FrameInfo {
     pub view: ViewInfo,
@@ -94,6 +88,7 @@ pub struct FrameInfo {
     pub history: bool,
     pub rebuilt: bool,
     pub settled: bool,
+    pub awaiting: bool,
     pub truncated: bool,
     pub starved: bool,
     pub fading: bool,
@@ -108,11 +103,7 @@ impl FrameInfo {
     }
 
     pub fn presentable(self) -> bool {
-        self.drawn
-            && self.refined()
-            && self.view.complete()
-            && !self.fading
-            && self.surfaces.complete()
+        self.drawn && self.refined() && self.settled && !self.fading && self.surfaces.complete()
     }
 }
 
@@ -123,7 +114,6 @@ pub struct Requests {
     pub prefetch: Vec<BrickRequest>,
     pub wanted: Vec<BrickRequest>,
     pub unavailable: Vec<BrickRequest>,
-    pub view: ViewInfo,
 }
 
 #[derive(Clone, Copy)]
@@ -155,7 +145,7 @@ impl Delivery {
     }
 
     pub fn prefetches(self) -> bool {
-        self == Self::Playback
+        self != Self::Assured
     }
 }
 
@@ -199,7 +189,7 @@ pub struct Renderer {
     mesh_budget: u64,
     demand: budget::Demand,
     residence: Residence,
-    prefetch: bool,
+    delivery: Delivery,
     transparent: bool,
     transparency: Option<(u64, bool)>,
     exporting: bool,
@@ -301,7 +291,7 @@ impl Renderer {
             mesh_budget: 0,
             demand: budget::Demand::full(),
             residence: Residence::new(),
-            prefetch: false,
+            delivery: Delivery::Immediate,
             transparent: false,
             transparency: None,
             exporting: false,
@@ -859,28 +849,27 @@ impl Renderer {
             return Ok(None);
         }
         let time = self.time;
-        let prefetch = self.prefetch;
+        let delivery = self.delivery;
         let Some(resources) = self.resources.as_mut() else {
             return Ok(None);
         };
-        let requests = self.residence.poll(plan::Poll {
+        self.residence.poll(plan::Poll {
             device,
             pyramid: &resources.pyramid,
             planner: &resources.planner,
             atlas: &mut resources.atlas,
             time,
-            prefetch,
+            delivery,
             pending,
-        })?;
-        let Some(requests) = requests else {
-            return Ok(None);
-        };
-        self.info.view = requests.view;
-        Ok(Some(requests))
+        })
     }
 
     pub fn requests_pending(&self) -> bool {
         self.demand.volume && self.residence.pending()
+    }
+
+    pub fn prefetch_pending(&self) -> bool {
+        self.residence.prefetch_pending()
     }
 
     pub fn upload(&mut self, bricks: &[(BrickRequest, PackedBrick)]) {
@@ -952,10 +941,13 @@ impl Renderer {
     }
 
     pub fn statistics(&self) -> Statistics {
-        let evictions = self
-            .resources
-            .as_ref()
-            .map_or(0, |resources| resources.atlas.evictions());
+        let (evictions, resident, times) = self.resources.as_ref().map_or((0, 0, 0), |resources| {
+            (
+                resources.atlas.evictions(),
+                resources.atlas.occupied() as u64,
+                resources.atlas.times(),
+            )
+        });
         let unavailable = self.info.view.unavailable as u64;
         let (prefetched, prefetch_hits) = self.residence.prefetch_counts();
         let (residency, atlas, records, surfaces) =
@@ -989,6 +981,8 @@ impl Renderer {
             splat_instances: self.splats.as_ref().map_or(0, SplatPasses::instances),
             residency,
             atlas,
+            resident,
+            times,
             records,
             surfaces,
             unavailable,

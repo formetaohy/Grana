@@ -73,7 +73,7 @@ pub use registration::Registration;
 pub use relation::Relation;
 pub use revision::{GeometryId, Revision, Revisions};
 pub use row::{RowSpec, Rows, RowsRequest};
-pub use scene::{Item, MaskExtent, Scene, Selection};
+pub use scene::{Item, MaskExtent, Retention, Scene, Selection};
 pub use seed::Seeds;
 pub use segment::{SEGMENT_FIELDS, SegmentParams};
 pub use slug::slug;

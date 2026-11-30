@@ -94,7 +94,6 @@ impl SliceKey {
 pub(super) struct ViewKey {
     pub(super) epoch: u64,
     pub(super) data: u64,
-    pub(super) prefetch: bool,
     pub(super) assured: bool,
     pub(super) time: u32,
     pub(super) size: [u32; 2],
@@ -109,7 +108,6 @@ pub(super) struct ViewKey {
 
 #[derive(Clone, Copy, PartialEq)]
 pub(super) struct Mode {
-    pub(super) prefetch: bool,
     pub(super) assured: bool,
 }
 
@@ -133,7 +131,6 @@ impl ViewKey {
         Self {
             epoch,
             data,
-            prefetch: mode.prefetch,
             assured: mode.assured,
             time,
             size,
@@ -149,7 +146,6 @@ impl ViewKey {
 
     pub(super) fn same_view(&self, other: &Self) -> bool {
         self.epoch == other.epoch
-            && self.prefetch == other.prefetch
             && self.assured == other.assured
             && self.time == other.time
             && self.size == other.size
@@ -162,10 +158,9 @@ impl ViewKey {
             && self.slice == other.slice
     }
 
-    pub(super) fn prefetch_digest(&self) -> u64 {
+    pub(super) fn view_digest(&self) -> u64 {
         let mut hasher = DefaultHasher::new();
         self.epoch.hash(&mut hasher);
-        self.prefetch.hash(&mut hasher);
         self.assured.hash(&mut hasher);
         self.size.hash(&mut hasher);
         self.levels.level.hash(&mut hasher);

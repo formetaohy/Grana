@@ -71,7 +71,7 @@ fn play(delivery: Delivery) -> Option<Played> {
         session.poll();
         let current = session.scene().expect("a scene").time();
         if let Some(requests) = engine
-            .poll_requests(gpu.device(), current, session.pending_requests())
+            .poll_requests(gpu.device(), session.pending_requests())
             .expect("the demand polls")
             && session
                 .scene()
@@ -112,10 +112,9 @@ fn play(delivery: Delivery) -> Option<Played> {
         let info = engine.info();
         if info.drawn {
             assert!(
-                info.view.complete(),
+                info.settled,
                 "frame {current} presented {} of its {} bricks",
-                info.view.resident,
-                info.view.demand
+                info.view.resident, info.view.demand
             );
             presented[current as usize] = true;
         }
@@ -412,6 +411,101 @@ fn crowd(time: u32) -> SpotSet {
         .collect::<Vec<_>>();
     let statistics = vec![Some(SampleStatistics::new(20.0, 10.0, 30.0, 0.0, 20.0)); spots.len()];
     spot_set(0, spots, IntensityTable::new(1, statistics))
+}
+
+#[test]
+fn a_time_change_keeps_only_the_frame_it_draws_and_the_one_it_carries() {
+    let Some(gpu) = gpu() else {
+        return;
+    };
+    let path = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("assets/data/zebrafish_neuromast.ome.tif");
+    let mut session = Session::new();
+    load(&mut session, path);
+    let deadline = Instant::now() + Duration::from_secs(120);
+    while session.scene().is_none() {
+        session.poll();
+        std::thread::sleep(Duration::from_millis(10));
+        assert!(Instant::now() < deadline, "the dataset never opened");
+    }
+    let mut engine = Engine::new(
+        gpu.device(),
+        gpu.queue(),
+        wgpu::TextureFormat::Rgba8Unorm,
+        &crate::support::ledger(),
+        256 << 20,
+        gpu.pipelines(),
+    );
+    let pyramid = session.scene().expect("a scene").dataset.pyramid().clone();
+    engine
+        .set_dataset(
+            gpu.device(),
+            &pyramid,
+            budget(256 << 20, [320, 320]),
+            [320, 320],
+            grana_render::Demand::full(),
+        )
+        .expect("the test budget holds the series");
+    let mut camera = Camera::new(35.0);
+    camera.fit(session.scene().expect("a scene").dataset.world_size(), 1.0);
+    let frames = session.scene().expect("a scene").frame_count();
+    let mut holds = Vec::new();
+    for time in 0..frames.min(3) {
+        session.set_time(time);
+        let deadline = Instant::now() + Duration::from_secs(120);
+        loop {
+            session.poll();
+            let current = session.scene().expect("a scene").time();
+            if let Some(requests) = engine
+                .poll_requests(gpu.device(), session.pending_requests())
+                .expect("the demand polls")
+            {
+                session.request(grana_session::Stream {
+                    time: current,
+                    wanted: &requests.wanted,
+                    volume: &requests.volume,
+                    prefetch: &requests.prefetch,
+                });
+            }
+            let bricks = session.take_bricks();
+            if !bricks.is_empty() {
+                engine.upload(&bricks);
+            }
+            engine
+                .draw(
+                    gpu.device(),
+                    gpu.queue(),
+                    grana_engine::View {
+                        scene: session.scene().expect("a scene"),
+                        camera: &camera,
+                        size: [320, 320],
+                        delivery: Delivery::Immediate,
+                        overlays: &[],
+                    },
+                )
+                .expect("the viewport draws");
+            let info = engine.info();
+            if info.drawn && info.settled {
+                break;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "frame {time} never settled: {info:?}"
+            );
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        let statistics = engine.statistics();
+        assert!(
+            statistics.times <= 2,
+            "frame {time} keeps the bricks of {} times resident",
+            statistics.times
+        );
+        holds.push(statistics.resident);
+    }
+    assert!(
+        holds.iter().all(|held| *held > 0),
+        "the drawn frames hold their bricks"
+    );
 }
 
 fn load(session: &mut Session, path: std::path::PathBuf) {

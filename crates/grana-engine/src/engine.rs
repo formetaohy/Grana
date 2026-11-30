@@ -164,19 +164,16 @@ impl Engine {
         self.renderer.requests_pending()
     }
 
+    pub fn prefetch_pending(&self) -> bool {
+        self.renderer.prefetch_pending()
+    }
+
     pub fn poll_requests(
         &mut self,
         device: &Device,
-        time: u32,
         pending: &HashSet<BrickRequest>,
     ) -> Result<Option<Requests>, String> {
-        let Some(requests) = self.renderer.poll_requests(device, pending)? else {
-            return Ok(None);
-        };
-        if requests.time == time {
-            self.info.view = requests.view;
-        }
-        Ok(Some(requests))
+        self.renderer.poll_requests(device, pending)
     }
 
     pub fn retry(&mut self, requests: &[BrickRequest]) {
@@ -392,7 +389,7 @@ impl Engine {
         if delivery.awaits() {
             return !info.fading;
         }
-        info.refined() && !info.fading && info.view.complete()
+        info.refined() && !info.fading && info.settled
     }
 
     pub fn request_pick(&mut self, device: &Device, queue: &Queue, point: [u32; 2]) -> bool {

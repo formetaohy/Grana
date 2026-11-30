@@ -41,23 +41,46 @@ pub(super) fn view<'a>(
     }
     elements.extend(recording_chip(ctx, layout, state));
     elements.extend(viewer_chip(ctx, layout, state));
-    elements.extend(unreadable_chip(ctx, layout, state));
+    elements.extend(shortfall_chip(ctx, layout, state));
     elements.extend(mask_bar(ctx, state, layout));
     elements
 }
 
-fn unreadable_chip<'a>(
+fn shortfall_chip<'a>(
     ctx: &mut BuildContext<'_, Message>,
     layout: &Layout,
     state: &'a View<'a>,
 ) -> Vec<Element<'a, Message>> {
-    let unreadable = state.io.unreadable;
-    if unreadable.blocks == 0 {
-        return Vec::new();
-    }
+    let shortfall = state.io.shortfall;
+    let palette = ctx.theme().palette;
     let language = ctx.language();
-    let title = grana_i18n::app::unreadable(language, unreadable.blocks);
-    let tint = ctx.theme().palette.error;
+    let (title, detail, tint, symbol, retry) = if shortfall.blocks > 0 {
+        (
+            grana_i18n::app::unreadable(language, shortfall.blocks),
+            grana_i18n::app::unreadable_detail(language),
+            palette.error,
+            Icon::Warning,
+            true,
+        )
+    } else if shortfall.starved {
+        (
+            grana_i18n::app::starved(language).to_string(),
+            grana_i18n::app::starved_detail(language),
+            palette.tertiary,
+            Icon::Clock,
+            false,
+        )
+    } else if shortfall.truncated {
+        (
+            grana_i18n::app::limited(language).to_string(),
+            grana_i18n::app::limited_detail(language),
+            palette.warning,
+            Icon::Layers,
+            false,
+        )
+    } else {
+        return Vec::new();
+    };
     let style = TextStyle::new(ctx.theme().font(Level::Label), tint);
     let safe = layout.safe.shrink(STAGE_INSET);
     let maximum = (safe.width() - 64.0).max(96.0);
@@ -66,28 +89,29 @@ fn unreadable_chip<'a>(
     let origin = Vec2::new(safe.max.x - width, safe.min.y);
     let surface = ctx.theme().surface(Role::FloatingToolbar, State::Rest);
     let key = title.clone();
-    vec![
-        grana_ui::canvas(Length::Fixed(width), 28.0)
-            .view((tint, key), move |_, painter, info| {
-                let rect = info.rect;
-                icon::paint(
-                    Icon::Warning,
-                    painter,
-                    Vec2::new(rect.min.x + 14.0, rect.center().y),
-                    14.0,
-                    tint,
-                    IconStyle::FILLED,
-                );
-                painter.text(&text, Vec2::new(rect.min.x + 25.0, rect.min.y + 6.0), tint);
-            })
-            .named("stage.unreadable")
-            .at(Rect::from_min_size(origin, Vec2::new(width, 28.0)))
-            .background(surface)
-            .layer(Layer::Hud)
-            .tooltip(grana_i18n::app::unreadable_detail(language))
-            .blocks_pointer()
-            .press(Message::Command(grana_session::Command::RetryUnavailable)),
-    ]
+    let chip = grana_ui::canvas(Length::Fixed(width), 28.0)
+        .view((tint, key), move |_, painter, info| {
+            let rect = info.rect;
+            icon::paint(
+                symbol,
+                painter,
+                Vec2::new(rect.min.x + 14.0, rect.center().y),
+                14.0,
+                tint,
+                IconStyle::FILLED,
+            );
+            painter.text(&text, Vec2::new(rect.min.x + 25.0, rect.min.y + 6.0), tint);
+        })
+        .named("stage.shortfall")
+        .at(Rect::from_min_size(origin, Vec2::new(width, 28.0)))
+        .background(surface)
+        .layer(Layer::Hud)
+        .tooltip(detail)
+        .blocks_pointer();
+    vec![match retry {
+        true => chip.press(Message::Command(grana_session::Command::RetryUnavailable)),
+        false => chip,
+    }]
 }
 
 fn viewer_chip<'a>(

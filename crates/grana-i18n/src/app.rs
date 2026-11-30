@@ -3,6 +3,7 @@ use crate::labels;
 labels! {
     unsaved_analysis => "Unsaved analysis" / "未保存的分析";
     unsaved_detail => "The analysis has unsaved changes. Save them before continuing?" / "分析中有未保存的更改。是否在继续前保存？";
+    recalibrate => "Change the voxel size?" / "更改体素尺寸？";
     device_lost => "Graphics device lost" / "图形设备丢失";
     device_lost_detail => "The graphics device was lost, so grana stopped. The analysis was written to the recovery store; reopen grana to restore it." / "图形设备已丢失，Grana 已停止。分析已写入恢复存储，重新打开 Grana 即可恢复。";
     open_anything => "Open a dataset, project or image" / "打开数据集、项目或图像";
@@ -33,6 +34,10 @@ labels! {
     read_only_detail => "This viewer shows a recorded analysis. Open the project in grana to edit it." / "查看器仅展示已记录的分析，请在 Grana 中打开项目以编辑。";
     viewer => "Viewer" / "查看器";
     unreadable_detail => "Read these regions again" / "重新读取这些区域";
+    starved => "Still reading" / "仍在读取";
+    starved_detail => "The reads this view waits for have not arrived, so it draws the bricks already here and leaves the rest empty." / "此视图等待的读取尚未返回，因此只画已到的砖，其余留空。";
+    limited => "Detail limited" / "细节受限";
+    limited_detail => "This view needs more bricks than the residency holds, so it draws a coarser level." / "此视图需要的砖超出驻留容量，只能用更粗的层级绘制。";
 }
 
 use crate::messages;
@@ -40,6 +45,7 @@ use crate::messages;
 messages! {
     saved(path: &str) => "saved {path}" / "已保存 {path}";
     unreadable(blocks: usize) => "{blocks} regions unreadable" / "{blocks} 块区域读不出";
+    recalibrate_detail(held: &str) => "The scene still holds {held}, so the voxel size cannot change while they stay. Changing it discards them; undo brings them back." / "场景中仍有 {held}，保留它们时无法更改体素尺寸。更改将丢弃这些结果，撤销可恢复。";
     unsaved_field(name: &str) => "The analysis of {name} has unsaved changes. Save it in a project before continuing?" / "{name} 的分析有未保存的更改。是否在继续前保存为项目？";
     unsaved_unsavable(name: &str) => "The analysis of {name} has unsaved changes, and the dataset carries no file source to record them in a project. Discard it?" / "{name} 的分析有未保存的更改，且数据集没有可写入项目的文件来源。是否放弃该分析？";
 }

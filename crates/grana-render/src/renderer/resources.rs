@@ -228,6 +228,36 @@ impl Resources {
             })
     }
 
+    pub(super) fn evict_other_times(&mut self, time: u32) {
+        let carried = Reel::new(self.pyramid.frame_count(), time).carried();
+        self.evict(|held| held == time || Some(held) == carried);
+    }
+
+    fn evict(&mut self, keep: impl Fn(u32) -> bool) {
+        let Self {
+            atlas,
+            bricks,
+            arena,
+            shadow,
+            upload,
+            ..
+        } = self;
+        let evicted = atlas.evict(keep);
+        if evicted.is_empty() {
+            return;
+        }
+        for brick in &evicted {
+            if let Some(table) = bricks[brick.level].as_mut()
+                && table.drop_record(arena, brick.index, brick.time)
+            {
+                shadow.mark(brick.level, brick.index);
+            }
+        }
+        for table in bricks.iter_mut().flatten() {
+            table.flush(upload, arena);
+        }
+    }
+
     pub(super) fn damage(
         &mut self,
         scopes: &[(Region, ChannelSet)],
@@ -248,7 +278,7 @@ impl Resources {
         let mut released = Vec::new();
         let mut resident = Vec::new();
         let mut dropped = Vec::new();
-        for brick in atlas.evict_other_frames(time) {
+        for brick in atlas.evict(|held| held == time) {
             if let Some(table) = bricks[brick.level].as_mut()
                 && table.drop_record(arena, brick.index, brick.time)
             {
@@ -547,7 +577,8 @@ impl Resources {
     }
 
     pub(super) fn retire(&mut self, time: u32, level: usize) {
-        self.atlas.retire(time, level);
+        self.atlas
+            .retire(Reel::new(self.pyramid.frame_count(), time), level);
     }
 
     pub(super) fn forget_unavailable(&mut self, requests: &[BrickRequest]) {

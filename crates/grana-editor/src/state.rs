@@ -450,6 +450,7 @@ pub struct Workspace {
     pub seed: Option<ObjectSetId>,
     pub mask: Option<MaskBrush>,
     pub calibration: Option<CalibrationSheet>,
+    pub recalibration: Option<Spacing>,
     pub annotation_tool: Option<AnnotationTool>,
     pub annotation_pending: Option<[f32; 3]>,
     pub annotation_drag: Option<(usize, grana_figure::AnnotationPart)>,
@@ -504,6 +505,7 @@ impl Default for Workspace {
             seed: None,
             mask: None,
             calibration: None,
+            recalibration: None,
             annotation_tool: None,
             annotation_pending: None,
             annotation_drag: None,
@@ -602,6 +604,7 @@ impl Workspace {
         self.seed = None;
         self.mask = None;
         self.calibration = None;
+        self.recalibration = None;
         self.annotation_tool = None;
         self.annotation_pending = None;
         self.annotation_drag = None;

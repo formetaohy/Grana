@@ -16,6 +16,8 @@ pub struct Statistics {
     pub splat_instances: u64,
     pub residency: u64,
     pub atlas: u64,
+    pub resident: u64,
+    pub times: usize,
     pub records: u64,
     pub surfaces: u64,
     pub unavailable: u64,

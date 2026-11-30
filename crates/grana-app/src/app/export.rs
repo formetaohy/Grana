@@ -378,7 +378,7 @@ impl App {
             export.progress(),
             output.as_deref(),
             None,
-            grana_session::Unreadable::default(),
+            grana_session::Shortfall::default(),
         );
         let Some(page) = build(&view, workspace) else {
             return false;

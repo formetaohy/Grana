@@ -122,14 +122,15 @@ pub struct IoView<'a> {
     pub label: Option<(&'a str, usize, usize)>,
     pub store: StoreView,
     pub network: Option<Network>,
-    pub unreadable: Unreadable,
+    pub shortfall: Shortfall,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct Unreadable {
+pub struct Shortfall {
     pub blocks: usize,
     pub demand: usize,
-    pub retrying: bool,
+    pub truncated: bool,
+    pub starved: bool,
 }
 
 #[derive(Clone, Copy, Debug, Default)]

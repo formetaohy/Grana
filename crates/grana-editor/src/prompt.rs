@@ -23,6 +23,7 @@ pub enum Prompt {
     Unsaved,
     UnsavedField { name: String, savable: bool },
     ExportRunning,
+    Recalibrate { held: String },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -60,6 +61,10 @@ pub fn view<'a>(
             grana_i18n::app::export_running(language),
             grana_i18n::app::export_running_detail(language).to_string(),
         ),
+        Some(Prompt::Recalibrate { held }) => (
+            grana_i18n::app::recalibrate(language),
+            grana_i18n::app::recalibrate_detail(language, held),
+        ),
         None => ("", String::new()),
     };
     let width = (full.width() - 2.0 * GUTTER)
@@ -93,7 +98,9 @@ pub fn view<'a>(
     );
     let (symbol, tint) = match prompt {
         Prompt::ExportRunning => (Icon::Info, palette.tertiary),
-        Prompt::Unsaved | Prompt::UnsavedField { .. } => (Icon::Warning, palette.warning),
+        Prompt::Unsaved | Prompt::UnsavedField { .. } | Prompt::Recalibrate { .. } => {
+            (Icon::Warning, palette.warning)
+        }
     };
     let backdrop = crate::dialog::scrim(ctx, full, "prompt.scrim", open, Layer::Hud, None);
     let title_element = grana_ui::canvas(Length::Fill, title_height)
@@ -158,10 +165,9 @@ pub fn view<'a>(
         open,
     );
     let actions = match prompt {
-        Prompt::Unsaved | Prompt::UnsavedField { savable: true, .. } => {
-            vec![cancel, discard, save]
-        }
+        Prompt::Unsaved | Prompt::UnsavedField { savable: true, .. } => vec![cancel, discard, save],
         Prompt::UnsavedField { savable: false, .. } => vec![cancel, discard],
+        Prompt::Recalibrate { .. } => vec![cancel, discard],
         Prompt::ExportRunning => vec![acknowledge],
     };
     let actions = grana_ui::row()

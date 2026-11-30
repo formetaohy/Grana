@@ -62,7 +62,7 @@ impl App {
         }
         let time = session.scene().map_or(0, |scene| scene.time());
         if let Some(requests) =
-            engine.poll_requests(surface.device(), time, session.pending_requests())?
+            engine.poll_requests(surface.device(), session.pending_requests())?
         {
             let current = session
                 .scene()
@@ -217,8 +217,10 @@ impl App {
             || self.session.working()
             || self.session.inquiry_pending()
             || self.session.retrying()
-            || engine.is_some_and(|engine| engine.requests_pending() || engine.pick_pending())
-            || (self.session.scene().is_some() && (!info.drawn || !info.view.complete()))
+            || engine.is_some_and(|engine| {
+                engine.requests_pending() || engine.pick_pending() || engine.prefetch_pending()
+            })
+            || (self.session.scene().is_some() && (!info.drawn || info.awaiting))
     }
 
     pub(super) fn stream_poll(&self) -> Duration {

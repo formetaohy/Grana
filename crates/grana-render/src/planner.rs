@@ -8,7 +8,6 @@ use wgpu::{
     ShaderModuleDescriptor, ShaderSource,
 };
 
-use crate::ViewInfo;
 use crate::brick::BrickArena;
 use crate::frame::ScheduleData;
 use crate::layout::Layouts;
@@ -69,9 +68,16 @@ pub(crate) struct Schedule {
     pub base: u32,
 }
 
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct DemandInfo {
+    pub(crate) level: usize,
+    pub(crate) visible: usize,
+    pub(crate) demand: usize,
+}
+
 #[derive(Default)]
 pub(crate) struct Demand {
-    pub info: ViewInfo,
+    pub counts: DemandInfo,
     pub requests: Vec<BrickRequest>,
     pub missing: Vec<(u32, u32)>,
     pub indices: Vec<u32>,
@@ -333,12 +339,10 @@ pub(crate) fn decode_plan(
         }
     }
     Some(Demand {
-        info: ViewInfo {
+        counts: DemandInfo {
             level,
             visible,
             demand,
-            resident: demand - requests.len(),
-            unavailable: 0,
         },
         requests,
         missing,

@@ -187,8 +187,9 @@ impl Renderer {
         shot: Shot,
     ) -> Result<Prepared, Halt> {
         let view = shot.view;
+        let switched = self.time != frame.time;
         self.time = frame.time;
-        self.prefetch = frame.delivery.prefetches();
+        self.delivery = frame.delivery;
         self.viewport = Some(frame.viewport);
         self.present_region = Some(view.region);
         self.sequence = self.sequence.wrapping_add(1);
@@ -243,6 +244,9 @@ impl Renderer {
         );
         let forgotten = resources.atlas.remember(frame.time);
         resources.drop_hollows(&forgotten);
+        if switched {
+            resources.evict_other_times(frame.time);
+        }
         let outlook = residence.adapt(Adapt {
             volume: shot.volume,
             pyramid: &resources.pyramid,
@@ -256,7 +260,6 @@ impl Renderer {
             versions: scene.versions,
             assured: shot.assured,
             awaits: frame.delivery.awaits(),
-            prefetch: frame.delivery.prefetches(),
             hollow: Some(crate::hollow::Cursor::new(&resources.atlas, frame.time)),
         });
         resources.retire(frame.time, outlook.levels.level);
@@ -273,7 +276,8 @@ impl Renderer {
         }
         let stale = residence.passes_outdated(scene.versions);
         info.settled = outlook.settled;
-        info.view = residence.coverage(outlook.levels.level);
+        info.awaiting = outlook.awaiting;
+        info.view = outlook.view;
         info.truncated = outlook.truncated;
         info.starved = outlook.starved;
         info.surfaces = SurfaceInfo::default();

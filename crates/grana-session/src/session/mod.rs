@@ -67,8 +67,8 @@ use crate::recovery::Recovery;
 use crate::task::Poll;
 use crate::view::{
     BatchComparison, BatchDataset, BatchInteraction, BatchMetric, BatchSignificance, BatchView,
-    Held, HistoryView, ImportNote, IoView, Message, PlateView, SeriesView, StoreView, Transfer,
-    Unreadable,
+    Held, HistoryView, ImportNote, IoView, Message, PlateView, SeriesView, Shortfall, StoreView,
+    Transfer,
 };
 use crate::{Action, Analysis, Command, Inquiry, Series, Source, Stream};
 use edit::{Edits, Follow, Rollback};
@@ -86,7 +86,11 @@ use tasks::Tasks;
 
 const MAX_IN_FLIGHT: usize = 8192;
 
-const READ_BYTES: u64 = 256 << 20;
+const MAX_PREFETCH: usize = MAX_IN_FLIGHT / 4;
+
+const DEMAND_BYTES: u64 = 256 << 20;
+
+const PREFETCH_BYTES: u64 = DEMAND_BYTES / 4;
 
 const DRAIN: Duration = Duration::from_millis(2);
 
@@ -161,6 +165,34 @@ impl Backoff {
 struct Pending {
     path: PathBuf,
     project: Project,
+}
+
+#[derive(Clone, Copy, Default)]
+struct Account {
+    held: usize,
+    bytes: u64,
+}
+
+impl Account {
+    fn of<'a>(
+        requests: impl Iterator<Item = &'a BrickRequest>,
+        bytes: impl Fn(&BrickRequest) -> u64,
+    ) -> Self {
+        let mut account = Self::default();
+        for request in requests {
+            account.add(bytes(request));
+        }
+        account
+    }
+
+    fn holds(&self, cost: u64, ceiling: u64, limit: usize) -> bool {
+        self.held < limit && self.bytes.saturating_add(cost) <= ceiling
+    }
+
+    fn add(&mut self, cost: u64) {
+        self.held += 1;
+        self.bytes = self.bytes.saturating_add(cost);
+    }
 }
 
 type Answer = Box<dyn FnOnce(&mut Session, Option<PathBuf>)>;
@@ -626,7 +658,7 @@ impl Session {
         exporting: Option<(u32, u32)>,
         export_message: Option<String>,
         failure: Option<&'a str>,
-        unreadable: Unreadable,
+        shortfall: Shortfall,
     ) -> IoView<'a> {
         let frames = self.scene.as_ref().map_or(0, |scene| scene.frame_count());
         let interval = self
@@ -636,10 +668,7 @@ impl Session {
         let stats = self.store.stats();
         let document = self.tasks.document();
         IoView {
-            unreadable: Unreadable {
-                retrying: self.retrying(),
-                ..unreadable
-            },
+            shortfall,
             loading: self.loading.as_deref(),
             document,
             message: self.message.as_ref(),
@@ -960,20 +989,42 @@ impl Session {
         };
         loader.plan(stream.wanted);
         let bytes = |request: &BrickRequest| packed_bytes(count, request.channels);
-        let mut used = in_flight.iter().map(bytes).sum::<u64>();
-        let mut held = in_flight.len();
+        let mut demand = Account::of(
+            in_flight.iter().filter(|request| request.time == time),
+            bytes,
+        );
+        let mut prefetch = Account::of(
+            in_flight.iter().filter(|request| request.time != time),
+            bytes,
+        );
         let mut demand_batch = Vec::with_capacity(stream.volume.len().min(MAX_IN_FLIGHT));
-        let mut prefetch_batch = Vec::with_capacity(stream.prefetch.len().min(MAX_IN_FLIGHT));
-        for (bricks, batch) in [
-            (stream.volume, &mut demand_batch),
-            (stream.prefetch, &mut prefetch_batch),
-        ] {
-            for request in bricks {
+        let mut prefetch_batch = Vec::with_capacity(stream.prefetch.len().min(MAX_PREFETCH));
+        let mut queued = false;
+        for request in stream.volume {
+            if !reel.live(request.time) || in_flight.contains(request) {
+                continue;
+            }
+            let cost = bytes(request);
+            if !demand.holds(cost, DEMAND_BYTES, MAX_IN_FLIGHT) {
+                queued = true;
+                continue;
+            }
+            if let Some(state) = failed.get_mut(request)
+                && !state.attempt(now)
+            {
+                continue;
+            }
+            demand.add(cost);
+            in_flight.insert(*request);
+            demand_batch.push(*request);
+        }
+        if !queued {
+            for request in stream.prefetch {
                 if !reel.live(request.time) || in_flight.contains(request) {
                     continue;
                 }
                 let cost = bytes(request);
-                if held >= MAX_IN_FLIGHT || used.saturating_add(cost) > READ_BYTES {
+                if !prefetch.holds(cost, PREFETCH_BYTES, MAX_PREFETCH) {
                     continue;
                 }
                 if let Some(state) = failed.get_mut(request)
@@ -981,16 +1032,14 @@ impl Session {
                 {
                     continue;
                 }
-                held += 1;
-                used += cost;
-                batch.push(*request);
+                prefetch.add(cost);
+                in_flight.insert(*request);
+                prefetch_batch.push(*request);
             }
         }
         if demand_batch.is_empty() && prefetch_batch.is_empty() {
             return;
         }
-        in_flight.extend(demand_batch.iter().copied());
-        in_flight.extend(prefetch_batch.iter().copied());
         *reads_started += (demand_batch.len() + prefetch_batch.len()) as u64;
         if !loader.request(&demand_batch, &prefetch_batch) {
             *source = None;

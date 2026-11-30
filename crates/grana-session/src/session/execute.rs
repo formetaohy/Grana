@@ -621,7 +621,7 @@ impl Session {
                     scene.set_clip(clip);
                 }
             }
-            Command::SetVoxelSize(spacing) => {
+            Command::SetVoxelSize { spacing, retention } => {
                 if !self.analysis.is_empty() || self.tasks.writing() {
                     self.message = Some(Message::error(
                         "wait for the running analysis or export before changing the voxel size",
@@ -632,7 +632,7 @@ impl Session {
                     self.message = Some(Message::error("no dataset is open"));
                     return Effects::default();
                 };
-                let changed = match scene.recalibrate(spacing) {
+                let changed = match scene.recalibrate(spacing, retention) {
                     Ok(changed) => changed,
                     Err(detail) => {
                         self.message = Some(Message::error(detail));

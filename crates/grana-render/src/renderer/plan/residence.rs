@@ -39,7 +39,7 @@ pub(crate) struct Poll<'a> {
     pub(crate) planner: &'a Planner,
     pub(crate) atlas: &'a mut Atlas,
     pub(crate) time: u32,
-    pub(crate) prefetch: bool,
+    pub(crate) delivery: Delivery,
     pub(crate) pending: &'a HashSet<BrickRequest>,
 }
 
@@ -68,8 +68,7 @@ pub(crate) struct Residence {
     content: u32,
     generation: u64,
     prefetched: HashSet<BrickRequest>,
-    prefetch_key: Option<u64>,
-    prefetch_stable: bool,
+    digest: Option<u64>,
     batches: Vec<Batch>,
     refreshes: HashSet<BrickRequest>,
     denial: Vec<usize>,
@@ -77,12 +76,14 @@ pub(crate) struct Residence {
     prefetch_sent: u64,
     prefetch_hit: u64,
     planned: Option<ViewKey>,
+    current: Option<ViewKey>,
+    delivery: Delivery,
+    prefetch_due: bool,
     demand: Option<ResidencyDemand>,
     missing: Missing,
     restaged: bool,
     passes: Option<Passes>,
     grids: Vec<BrickGrid>,
-    view: ViewInfo,
     kept: Option<usize>,
 }
 
@@ -280,7 +281,6 @@ pub(crate) struct Adapt<'a> {
     pub(crate) versions: Versions,
     pub(crate) assured: bool,
     pub(crate) awaits: bool,
-    pub(crate) prefetch: bool,
     pub(crate) hollow: Option<Cursor<'a>>,
 }
 
@@ -289,9 +289,11 @@ pub(crate) struct Outlook {
     pub(crate) key: ViewKey,
     pub(crate) replan: bool,
     pub(crate) settled: bool,
+    pub(crate) awaiting: bool,
     pub(crate) truncated: bool,
     pub(crate) starved: bool,
     pub(crate) ready: bool,
+    pub(crate) view: ViewInfo,
 }
 
 impl Residence {
@@ -310,8 +312,7 @@ impl Residence {
             content: 0,
             generation: 0,
             prefetched: HashSet::new(),
-            prefetch_key: None,
-            prefetch_stable: false,
+            digest: None,
             batches: Vec::new(),
             refreshes: HashSet::new(),
             denial: Vec::new(),
@@ -319,12 +320,14 @@ impl Residence {
             prefetch_sent: 0,
             prefetch_hit: 0,
             planned: None,
+            current: None,
+            delivery: Delivery::Immediate,
+            prefetch_due: false,
             demand: None,
             missing: Missing::default(),
             restaged: false,
             passes: None,
             grids: Vec::new(),
-            view: ViewInfo::default(),
             kept: None,
         }
     }
@@ -363,8 +366,7 @@ impl Residence {
         self.waited_time = None;
         self.starved = false;
         self.prefetched.clear();
-        self.prefetch_key = None;
-        self.prefetch_stable = false;
+        self.digest = None;
         self.batches.clear();
         self.refreshes.clear();
         self.denial.fill(0);
@@ -372,11 +374,11 @@ impl Residence {
         self.prefetch_sent = 0;
         self.prefetch_hit = 0;
         self.planned = None;
+        self.current = None;
         self.demand = None;
         self.missing.clear();
         self.restaged = false;
         self.passes = None;
-        self.view = ViewInfo::default();
         self.kept = None;
     }
 
@@ -388,12 +390,12 @@ impl Residence {
         self.starved = false;
         self.frames.fill(None);
         self.planned = None;
+        self.current = None;
         self.demand = None;
         self.missing.clear();
         self.restaged = false;
         self.prefetched.clear();
-        self.prefetch_key = None;
-        self.prefetch_stable = false;
+        self.digest = None;
         self.batches.clear();
         self.refreshes.clear();
         self.denial.fill(0);
@@ -410,18 +412,17 @@ impl Residence {
         self.missing.clear();
         self.restaged = false;
         self.planned = None;
+        self.current = None;
         self.shown = None;
         self.waited = 0;
         self.starved = false;
         self.prefetched.clear();
-        self.prefetch_key = None;
-        self.prefetch_stable = false;
+        self.digest = None;
         self.batches.clear();
         self.refreshes.clear();
         self.denial.fill(0);
         self.prefetch_rate = 1.0;
         self.frames.fill(None);
-        self.view = ViewInfo::default();
     }
 
     pub(crate) fn content(&self) -> u32 {
@@ -482,15 +483,18 @@ impl Residence {
         demand.covers(key) && self.missing.absent == 0
     }
 
-    pub(crate) fn coverage(&self, level: usize) -> ViewInfo {
+    fn view(&self, level: usize) -> ViewInfo {
         let Some(demand) = self.demand.as_ref() else {
-            return self.view;
+            return ViewInfo {
+                level,
+                ..Default::default()
+            };
         };
-        let unfetchable = self.missing.unfetchable(level);
-        let demand_count = demand.demand.info.demand;
+        let unfetchable = self.missing.unfetchable(demand.key.levels.level);
+        let demand_count = demand.demand.counts.demand;
         ViewInfo {
-            level,
-            visible: demand.demand.info.visible,
+            level: demand.key.levels.level,
+            visible: demand.demand.counts.visible,
             demand: demand_count,
             resident: demand_count.saturating_sub(self.missing.absent + unfetchable),
             unavailable: unfetchable,
@@ -572,7 +576,6 @@ impl Residence {
             versions,
             assured,
             awaits,
-            prefetch,
             hollow,
         } = adapt;
         let target = volume_target(TargetView {
@@ -609,7 +612,7 @@ impl Residence {
         let key = ViewKey::of(
             self.epoch,
             self.stamp(versions.topology()),
-            Mode { prefetch, assured },
+            Mode { assured },
             time,
             ViewState {
                 camera,
@@ -619,12 +622,17 @@ impl Residence {
                 quantum,
             },
         );
+        self.current = Some(key);
         let replan = self.planned.as_ref() != Some(&key);
         if self.waited_time != Some(time) {
             self.waited_time = Some(time);
             self.waited = 0;
             self.starved = false;
         }
+        let covered = self
+            .demand
+            .as_ref()
+            .is_some_and(|demand| demand.covers(&key));
         let settled = !volume || self.complete(&key);
         let satisfied = settled && !planned.truncated;
         let shown = !volume || self.shown.is_none_or(|held| held == time);
@@ -639,14 +647,24 @@ impl Residence {
                 ready = true;
             }
         }
+        let awaiting = volume && covered && !satisfied && !self.starved;
+        let view = match covered {
+            true => self.view(planned.levels.level),
+            false => ViewInfo {
+                level: planned.levels.level,
+                ..Default::default()
+            },
+        };
         Outlook {
             levels: planned.levels,
             key,
             replan,
             settled,
+            awaiting,
             truncated: planned.truncated,
             starved: self.starved,
             ready,
+            view,
         }
     }
 
@@ -692,13 +710,14 @@ impl Residence {
             planner,
             atlas,
             time,
-            prefetch,
+            delivery,
             pending,
         } = stage;
+        self.delivery = delivery;
         while let Some((key, demand)) = self.decode(device, pyramid, planner)? {
             self.accept(pyramid, key, demand, atlas);
         }
-        Ok(self.emit(pyramid, atlas, time, prefetch, pending))
+        Ok(self.emit(pyramid, atlas, time, pending))
     }
 
     fn decode(
@@ -732,17 +751,18 @@ impl Residence {
             return;
         }
         atlas.advance_holds();
-        atlas.touch(key.time, demand.info.level, demand.indices.iter().copied());
+        atlas.touch(
+            key.time,
+            demand.counts.level,
+            demand.indices.iter().copied(),
+        );
         let demand = ResidencyDemand { key, demand };
         self.missing.apply(&demand, atlas);
         self.demand = Some(demand);
         self.measure_prefetch(pyramid, Reel::new(pyramid.frame_count(), key.time));
-        let preview = key.prefetch_digest();
-        if self.prefetch_key == Some(preview) {
-            self.prefetch_stable = true;
-        } else {
-            self.prefetch_key = Some(preview);
-            self.prefetch_stable = false;
+        let digest = key.view_digest();
+        if self.digest != Some(digest) {
+            self.digest = Some(digest);
             self.prefetched.clear();
             self.batches.clear();
         }
@@ -782,9 +802,49 @@ impl Residence {
 
     fn prefetch_budget(&self, atlas: &Atlas, demand: &ResidencyDemand) -> usize {
         let wanted = demand.demand.indices.len();
-        let free = atlas.available().saturating_sub(self.prefetched.len());
+        let free = atlas.vacant().saturating_sub(self.prefetched.len());
         let budget = (free.min(wanted) as f32 * self.prefetch_rate) as usize;
         budget.min(PREFETCH_LIMIT)
+    }
+
+    fn carried_left(&self, atlas: &Atlas, pyramid: &Pyramid, time: u32) -> bool {
+        let Some(next) = Reel::new(pyramid.frame_count(), time).carried() else {
+            return false;
+        };
+        let Some(demand) = self.demand.as_ref() else {
+            return false;
+        };
+        let level = demand.key.levels.level;
+        let grid = BrickGrid::new(pyramid.level(level).extent());
+        demand.demand.indices.iter().any(|index| {
+            let index = *index as usize;
+            atlas.slot(next, level, index).is_none()
+                && !atlas.is_hollow(next, level, index)
+                && !atlas.is_unavailable(next, level, index)
+                && !self
+                    .prefetched
+                    .contains(&BrickRequest::new(next, level, grid.coord(index)))
+        })
+    }
+
+    fn prefetch_ready(&self, atlas: &Atlas, pyramid: &Pyramid, time: u32) -> bool {
+        if self.delivery == Delivery::Assured || self.missing.absent != 0 {
+            return false;
+        }
+        let Some(demand) = self.demand.as_ref() else {
+            return false;
+        };
+        if self.current.as_ref().is_none_or(|key| !demand.covers(key)) {
+            return false;
+        }
+        if Reel::new(pyramid.frame_count(), time).carried().is_none() {
+            return false;
+        }
+        self.prefetch_budget(atlas, demand) > 0 && self.carried_left(atlas, pyramid, time)
+    }
+
+    pub(crate) fn prefetch_pending(&self) -> bool {
+        self.prefetch_due
     }
 
     fn observe(&mut self, reel: Reel) {
@@ -803,7 +863,6 @@ impl Residence {
         pyramid: &Pyramid,
         atlas: &Atlas,
         time: u32,
-        prefetch: bool,
         pending: &HashSet<BrickRequest>,
     ) -> Option<Requests> {
         if self
@@ -811,6 +870,7 @@ impl Residence {
             .as_ref()
             .is_none_or(|demand| demand.key.time != time)
         {
+            self.prefetch_due = false;
             return None;
         }
         if self.restaged {
@@ -828,22 +888,14 @@ impl Residence {
         let reel = Reel::new(pyramid.frame_count(), time);
         self.observe(reel);
         self.prefetched.retain(|request| pending.contains(request));
+        let prefetch = self.prefetch_ready(atlas, pyramid, time);
+        self.prefetch_due = prefetch;
         let demand = self.demand.as_ref().expect("the demand is staged");
         let mut requests = Requests {
             time: demand.key.time,
             unavailable: self.missing.marked.clone(),
             ..Default::default()
         };
-        let mut view = ViewInfo::default();
-        let level = demand.demand.info.level;
-        let unfetchable = self.missing.unfetchable(level);
-        view.level = level;
-        view.visible = demand.demand.info.visible;
-        view.demand = demand.demand.info.demand;
-        view.unavailable = unfetchable;
-        view.resident = view
-            .demand
-            .saturating_sub(self.missing.absent + unfetchable);
         self.refreshes.retain(|request| {
             let grid = BrickGrid::new(pyramid.level(request.level).extent());
             let index = grid.index(request.coord);
@@ -860,11 +912,7 @@ impl Residence {
                 requests.volume.push(*request);
             }
         }
-        if prefetch
-            && self.missing.absent == 0
-            && self.prefetch_stable
-            && let Some(next) = reel.carried()
-        {
+        if prefetch && let Some(next) = reel.carried() {
             let budget = self.prefetch_budget(atlas, demand);
             if budget > 0 {
                 let issued = {
@@ -894,8 +942,6 @@ impl Residence {
         wanted.extend(self.missing.requests().iter().copied());
         wanted.extend(self.prefetched.iter().copied());
         requests.wanted = wanted;
-        self.view = view;
-        requests.view = view;
         Some(requests)
     }
 

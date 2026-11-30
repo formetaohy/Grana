@@ -1,8 +1,10 @@
+use grana_scene::Retention;
 use grana_session::{Command, SessionView};
 
 use super::{DOCK_DEFAULT, DOCK_MINIMUM, Frame, Panel, Stage};
 use crate::message::{Message, UpdateAction};
-use crate::state::{UpdateRequest, Workspace};
+use crate::prompt::{Choice as PromptChoice, Prompt};
+use crate::state::{CalibrationSheet, UpdateRequest, Workspace};
 
 pub fn apply(
     ui: &mut grana_ui::Ui<Message>,
@@ -445,8 +447,18 @@ pub fn apply(
                     continue;
                 };
                 sheet.open = false;
-                if view.scene.is_some() {
-                    commands.push(Command::SetVoxelSize(spacing));
+                let Some(scene) = view.scene else {
+                    continue;
+                };
+                match scene.recalibration_block(spacing) {
+                    Some(held) => {
+                        workspace.recalibration = Some(spacing);
+                        workspace.prompt = Some(Prompt::Recalibrate { held });
+                    }
+                    None => commands.push(Command::SetVoxelSize {
+                        spacing,
+                        retention: Retention::Results,
+                    }),
                 }
             }
             Message::DismissCalibration => {
@@ -456,6 +468,16 @@ pub fn apply(
             }
             Message::ResolvePrompt(choice) => {
                 workspace.prompt = None;
+                if let Some(spacing) = workspace.recalibration.take() {
+                    match choice {
+                        PromptChoice::Discard => commands.push(Command::SetVoxelSize {
+                            spacing,
+                            retention: Retention::None,
+                        }),
+                        _ => workspace.calibration = view.scene.map(CalibrationSheet::of),
+                    }
+                    continue;
+                }
                 frame.prompt = Some(choice);
             }
             Message::Window(action) => frame.window.push(action),

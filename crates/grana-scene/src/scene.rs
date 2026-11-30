@@ -39,6 +39,13 @@ use grana_volume::{
 
 pub type MaskExtent = ([f32; 3], [f32; 3]);
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Retention {
+    #[default]
+    Results,
+    None,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Selection {
     pub set: ObjectSetId,
@@ -1210,7 +1217,7 @@ impl Scene {
         self.clip = clip;
     }
 
-    pub fn recalibrate(&mut self, spacing: Spacing) -> Result<bool, String> {
+    pub fn recalibrate(&mut self, spacing: Spacing, retention: Retention) -> Result<bool, String> {
         let calibration = self.dataset.pyramid().calibration();
         let calibration = match calibration.measured() {
             true => calibration,
@@ -1220,10 +1227,10 @@ impl Scene {
         {
             return Ok(false);
         }
-        if let Some(work) = self.recorded_work() {
-            return Err(format!(
-                "the voxel size cannot change while the scene holds {work}; delete it first"
-            ));
+        if retention == Retention::Results
+            && let Some(work) = self.recalibration_block(spacing)
+        {
+            return Err(work);
         }
         let previous = self.dataset.spacing();
         let factor = Vec3::new(
@@ -1238,6 +1245,9 @@ impl Scene {
             );
         };
         let clip = self.clip.scaled(factor);
+        if retention == Retention::None {
+            self.discard_results();
+        }
         self.dataset = self.dataset.with_calibration(spacing, calibration);
         self.region = region;
         self.clip = clip;
@@ -1247,7 +1257,19 @@ impl Scene {
         Ok(true)
     }
 
-    fn recorded_work(&self) -> Option<String> {
+    fn discard_results(&mut self) {
+        self.annotations.clear();
+        self.drifts = Drifts::new();
+        self.registration = Registration::default();
+        self.overlays.clear();
+        self.derived.clear();
+    }
+
+    pub fn recalibration_block(&self, spacing: Spacing) -> Option<String> {
+        let previous = self.dataset.spacing();
+        let uniform = spacing.x() == previous.x()
+            && spacing.y() == previous.y()
+            && spacing.z() == previous.z();
         let mut work = Vec::new();
         let analysed = self
             .objects
@@ -1275,7 +1297,18 @@ impl Scene {
         if !self.overlays.is_empty() {
             work.push("object overlays".to_string());
         }
-        (!work.is_empty()).then(|| work.join(", "))
+        if work.is_empty() {
+            return None;
+        }
+        let held = work.join(", ");
+        Some(match uniform {
+            true => format!(
+                "the voxel size cannot change while the scene holds {held}; delete it first"
+            ),
+            false => format!(
+                "the voxel size cannot change while the scene holds {held}, and results cannot follow a voxel size that differs per axis; delete it first"
+            ),
+        })
     }
 
     pub fn drifts(&self) -> &Drifts {

@@ -4,7 +4,8 @@ use glam::{Vec2, Vec3, Vec4};
 use grana_display::{Camera, Shading, Slice, TransferFunction, VolumeStyle};
 use grana_geometry::{Mesh, MeshVertex, PackedMesh};
 use grana_render::{
-    Frame, Layer, LayerKey, PickId, Renderer, Requests, SceneFrame, SplatChunk, Splats, Style,
+    Frame, FrameInfo, Layer, LayerKey, PickId, Renderer, Requests, SceneFrame, SplatChunk, Splats,
+    Style,
 };
 use grana_volume::{
     BrickCoord, BrickGrid, BrickRequest, Calibration, Channel, ChannelSet, Clip, Damage, Extent,
@@ -167,8 +168,8 @@ fn pack(volume: &Volume, requests: &[BrickRequest]) -> Vec<(BrickRequest, Packed
         .collect()
 }
 
-fn settle(gpu: &Gpu, renderer: &mut Renderer, view: &View<'_>, volume: &Volume) -> Requests {
-    settle_with(gpu, renderer, || frame(view), volume)
+fn settle(gpu: &Gpu, renderer: &mut Renderer, view: &View<'_>, volume: &Volume) -> FrameInfo {
+    settle_with(gpu, renderer, || frame(view), volume).1
 }
 
 fn settle_with<'a, 'b: 'a>(
@@ -176,7 +177,7 @@ fn settle_with<'a, 'b: 'a>(
     renderer: &mut Renderer,
     build: impl Fn() -> Frame<'a, 'b>,
     volume: &Volume,
-) -> Requests {
+) -> (Requests, FrameInfo) {
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(120);
     let mut latest = Requests::default();
     let mut refilled = false;
@@ -200,7 +201,7 @@ fn settle_with<'a, 'b: 'a>(
                 latest = requests;
             }
         } else if info.drawn && info.settled && info.age >= FRAMES && !info.fading {
-            return latest;
+            return (latest, info);
         }
         assert!(
             std::time::Instant::now() < deadline,
@@ -329,10 +330,10 @@ fn streams_and_shades_two_channels() {
         viewport: WHOLE,
         delivery: grana_render::Delivery::Immediate,
     };
-    let requests = settle_with(&gpu, &mut renderer, || frame(&view), &volume);
-    assert!(requests.view.visible > 0, "the view sees no brick");
+    let (_, info) = settle_with(&gpu, &mut renderer, || frame(&view), &volume);
+    assert!(info.view.visible > 0, "the view sees no brick");
     assert_eq!(
-        requests.view.resident, requests.view.demand,
+        info.view.resident, info.view.demand,
         "the stream never completed"
     );
     let shot = snapshot(&gpu, &mut renderer, &view, &target, &volume);

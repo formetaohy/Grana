@@ -6,12 +6,25 @@ use grana_session::{Session, SessionView};
 
 use super::App;
 
+fn shortfall(engine: Option<&grana_engine::Engine>) -> grana_session::Shortfall {
+    let Some(engine) = engine else {
+        return grana_session::Shortfall::default();
+    };
+    let info = engine.info();
+    grana_session::Shortfall {
+        blocks: info.view.unavailable,
+        demand: info.view.demand,
+        truncated: info.truncated,
+        starved: info.starved,
+    }
+}
+
 pub(super) fn session_view<'a>(
     session: &'a Session,
     export: Option<(u32, u32)>,
     export_message: Option<&str>,
     failure: Option<&'a str>,
-    unreadable: grana_session::Unreadable,
+    shortfall: grana_session::Shortfall,
 ) -> SessionView<'a> {
     SessionView {
         access: session.access(),
@@ -26,7 +39,7 @@ pub(super) fn session_view<'a>(
             export,
             export_message.map(str::to_owned),
             failure,
-            unreadable,
+            shortfall,
         ),
         batch: session.batch(),
         stitch: session.stitch().map(|stitch| stitch.view()),
@@ -67,23 +80,13 @@ impl App {
             .ui
             .update(points, size.scale(), self.start.elapsed().as_secs_f64());
         let failure = engine.as_ref().and_then(grana_engine::Engine::failure);
-        let unreadable =
-            engine
-                .as_ref()
-                .map_or_else(grana_session::Unreadable::default, |engine| {
-                    let view = engine.info().view;
-                    grana_session::Unreadable {
-                        blocks: view.unavailable,
-                        demand: view.demand,
-                        retrying: false,
-                    }
-                });
+        let shortfall = shortfall(engine.as_ref());
         let view = session_view(
             session,
             export.progress(),
             output.as_deref(),
             failure,
-            unreadable,
+            shortfall,
         );
         stage.set_surface(size);
         let frame = grana_editor::build(&mut surface.ui, actions, &view, camera, stage, workspace);
@@ -109,23 +112,13 @@ impl App {
             };
             let size = surface.size();
             let failure = engine.as_ref().and_then(grana_engine::Engine::failure);
-            let unreadable =
-                engine
-                    .as_ref()
-                    .map_or_else(grana_session::Unreadable::default, |engine| {
-                        let view = engine.info().view;
-                        grana_session::Unreadable {
-                            blocks: view.unavailable,
-                            demand: view.demand,
-                            retrying: false,
-                        }
-                    });
+            let shortfall = shortfall(engine.as_ref());
             let view = session_view(
                 session,
                 export.progress(),
                 output.as_deref(),
                 failure,
-                unreadable,
+                shortfall,
             );
             stage.set_surface(size);
             let mut frame = Frame::default();

@@ -14,7 +14,7 @@ use grana_project::{Export, NamedView, Project, Source, ViewState};
 use grana_protocol::{NamedViewSpec, Protocol, ViewSpec};
 use grana_render::Delivery;
 use grana_scene::{
-    Dataset, Item, Measure, ObjectFrame, ObjectKind, ObjectParams, Scene, Selection,
+    Dataset, Item, Measure, ObjectFrame, ObjectKind, ObjectParams, Retention, Scene, Selection,
 };
 use grana_session::{Command, Session};
 use grana_store::SpillStore;
@@ -1607,7 +1607,10 @@ fn marks_edits_unsaved_and_recovers_an_autosaved_analysis() {
     {
         session.execute(Command::RemoveObject(set));
     }
-    session.execute(Command::SetVoxelSize(Spacing::new(0.42, 0.42, 1.2)));
+    session.execute(Command::SetVoxelSize {
+        spacing: Spacing::new(0.42, 0.42, 1.2),
+        retention: Retention::Results,
+    });
     assert_eq!(
         session
             .scene()
@@ -2126,7 +2129,7 @@ fn a_mask_radius_restreams_the_engine_without_rebuilding_the_dataset() {
                 session.poll();
                 let time = session.scene().expect("the series opens").time();
                 if let Some(requests) = engine
-                    .poll_requests(gpu.device(), time, session.pending_requests())
+                    .poll_requests(gpu.device(), session.pending_requests())
                     .expect("the demand polls")
                 {
                     *streamed += requests.volume.len();
@@ -2249,7 +2252,7 @@ fn reads_each_streamed_brick_once() {
             engine.upload(&bricks);
         }
         if let Some(requests) = engine
-            .poll_requests(gpu.device(), time, session.pending_requests())
+            .poll_requests(gpu.device(), session.pending_requests())
             .expect("the demand polls")
         {
             for request in &requests.volume {
@@ -2279,7 +2282,7 @@ fn reads_each_streamed_brick_once() {
             )
             .expect("the viewport draws");
         let info = engine.info();
-        if info.drawn && info.view.demand > 0 && info.view.complete() {
+        if info.drawn && info.view.demand > 0 && info.settled {
             break;
         }
         assert!(
@@ -2612,7 +2615,10 @@ fn recalibrating_rescales_the_scope_and_refuses_to_discard_results() {
     open_series(&mut session, "scope", series());
     let scope = Region::axis_aligned(Vec3::new(-1.0, -2.0, -3.0), Vec3::new(3.0, 6.0, 9.0));
     session.execute(Command::SetRegion(scope));
-    session.execute(Command::SetVoxelSize(Spacing::new(0.2, 0.2, 0.2)));
+    session.execute(Command::SetVoxelSize {
+        spacing: Spacing::new(0.2, 0.2, 0.2),
+        retention: Retention::Results,
+    });
     let scene = session.scene().expect("the series opens");
     assert_eq!(scene.dataset.spacing(), Spacing::new(0.2, 0.2, 0.2));
     assert_eq!(
@@ -2626,7 +2632,10 @@ fn recalibrating_rescales_the_scope_and_refuses_to_discard_results() {
         "the scope keeps the voxels it covers"
     );
     session.execute(Command::AddObject(ObjectKind::Spots));
-    session.execute(Command::SetVoxelSize(Spacing::new(0.3, 0.3, 0.3)));
+    session.execute(Command::SetVoxelSize {
+        spacing: Spacing::new(0.3, 0.3, 0.3),
+        retention: Retention::Results,
+    });
     let scene = session.scene().expect("the series stays open");
     assert_eq!(
         scene.dataset.spacing(),
@@ -2642,6 +2651,44 @@ fn recalibrating_rescales_the_scope_and_refuses_to_discard_results() {
         session.message().map(|message| message.kind()),
         Some(grana_session::Kind::Error),
         "the refusal says what blocks the voxel size"
+    );
+    session.execute(Command::SetVoxelSize {
+        spacing: Spacing::new(0.3, 0.3, 0.3),
+        retention: Retention::None,
+    });
+    let scene = session.scene().expect("the series stays open");
+    assert_eq!(
+        scene.dataset.spacing(),
+        Spacing::new(0.3, 0.3, 0.3),
+        "a confirmed recalibration discards the results and takes the new voxel size"
+    );
+    assert_eq!(
+        scene.region.center(),
+        Vec3::new(3.0, 6.0, 9.0),
+        "the scope follows the voxels it kept"
+    );
+    assert!(
+        scene.objects.iter().all(|set| set.provenance().is_traced()),
+        "the discarded recalibration keeps only the object sets its channels derive"
+    );
+    session.execute(Command::Undo);
+    let scene = session.scene().expect("undo keeps the series open");
+    assert_eq!(
+        scene.dataset.spacing(),
+        Spacing::new(0.2, 0.2, 0.2),
+        "undo brings the voxel size back"
+    );
+    assert_eq!(
+        scene.region.center(),
+        Vec3::new(2.0, 4.0, 6.0),
+        "undo brings the scope back with it"
+    );
+    assert!(
+        scene
+            .objects
+            .iter()
+            .any(|set| !set.provenance().is_traced()),
+        "undo brings the object sets the recalibration discarded back"
     );
 }
 
@@ -2665,7 +2712,10 @@ fn recalibrating_a_label_dataset_retraces_its_surface() {
     };
     let original = volume(&session).expect("the indexed channel traces its first frame");
     let spacing = Spacing::new(0.42, 0.42, 1.2);
-    session.execute(Command::SetVoxelSize(spacing));
+    session.execute(Command::SetVoxelSize {
+        spacing,
+        retention: Retention::Results,
+    });
     assert!(
         session
             .scene()

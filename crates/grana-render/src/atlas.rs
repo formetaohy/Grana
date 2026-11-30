@@ -1,6 +1,7 @@
 use std::collections::HashMap;
 
 use grana_volume::PADDED_SIDE;
+use grana_volume::Reel;
 use wgpu::{
     BindGroup, BindGroupDescriptor, BindGroupEntry, BindGroupLayout, BindingResource,
     CommandEncoder, Device, Extent3d, Sampler, TexelCopyTextureInfo, Texture, TextureAspect,
@@ -562,6 +563,17 @@ impl Atlas {
         self.evictions
     }
 
+    pub fn occupied(&self) -> usize {
+        self.space.free.abs_diff(self.slots.len())
+    }
+
+    pub fn times(&self) -> usize {
+        let mut times = self.frames.keys().map(|frame| frame.0).collect::<Vec<_>>();
+        times.sort_unstable();
+        times.dedup();
+        times.len()
+    }
+
     pub fn affect(
         &mut self,
         level: usize,
@@ -591,7 +603,7 @@ impl Atlas {
         }
     }
 
-    pub fn evict_other_frames(&mut self, time: u32) -> Vec<ResidentBrick> {
+    pub fn evict(&mut self, keep: impl Fn(u32) -> bool) -> Vec<ResidentBrick> {
         let Self {
             slots,
             frames,
@@ -602,7 +614,7 @@ impl Atlas {
         let doomed = frames
             .keys()
             .copied()
-            .filter(|frame| frame.0 != time)
+            .filter(|frame| !keep(frame.0))
             .collect::<Vec<_>>();
         let mut evicted = Vec::new();
         for key in doomed {
@@ -653,9 +665,10 @@ impl Atlas {
         self.unavailable.clear_time(time);
     }
 
-    pub fn retire(&mut self, time: u32, level: usize) {
-        self.unavailable
-            .retain(|held, held_level| held > time || (held == time && held_level == level));
+    pub fn retire(&mut self, reel: Reel, level: usize) {
+        self.unavailable.retain(|held, held_level| {
+            reel.live(held) && (held != reel.current() || held_level == level)
+        });
     }
 
     pub fn remember(&mut self, time: u32) -> Vec<u32> {
@@ -859,12 +872,8 @@ impl Atlas {
         slots
     }
 
-    pub fn available(&self) -> usize {
-        self.slots
-            .iter()
-            .enumerate()
-            .filter(|(slot, held)| held.brick.is_none() || !self.held(*slot as u32))
-            .count()
+    pub fn vacant(&self) -> usize {
+        self.space.free
     }
 
     pub fn reserve_vacant(&mut self, count: usize) -> Vec<u32> {
