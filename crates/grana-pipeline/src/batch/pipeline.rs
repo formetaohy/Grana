@@ -1082,7 +1082,6 @@ impl Run<'_, '_> {
             grana_scene::Provenance::Masked { strokes, .. } => {
                 let request = crate::run::MaskRequest {
                     channel,
-                    ids: &ids,
                     strokes,
                     drifts: self.scene.drifts(),
                 };
@@ -1124,6 +1123,7 @@ impl Run<'_, '_> {
             detections[time as usize] = frame.detections();
         }
         let frame_interval = self.scene.dataset.frame_interval();
+        let spacing = self.scene.dataset.spacing();
         let task = self.task;
         let _ = task.events.send(Event::Step {
             index: task.index,
@@ -1135,7 +1135,14 @@ impl Run<'_, '_> {
                 tracks = Some(set);
             }
         };
-        run::tracks(detections, params, frame_interval, task.cancel, &mut sink);
+        run::tracks(
+            detections,
+            params,
+            spacing,
+            frame_interval,
+            task.cancel,
+            &mut sink,
+        );
         if task.cancel.load(Ordering::Relaxed) {
             return Err("cancelled".to_string());
         }

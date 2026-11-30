@@ -2,7 +2,7 @@ use std::collections::{HashMap, HashSet};
 
 use grana_geometry::{Bounds, Mesh, SurfaceShape};
 use grana_object::{
-    IntensityTable, ObjectIdSource, SampleAccumulator, SurfaceSet, SurfaceStatistics, Truncation,
+    IntensityTable, ObjectIds, SampleAccumulator, SurfaceSet, SurfaceStatistics, Truncation,
 };
 use grana_volume::{Level, NoData, VoxelData};
 
@@ -109,7 +109,7 @@ impl LabelBuilder {
         ));
     }
 
-    pub fn finish(self, ids: &ObjectIdSource) -> Option<SurfaceSet> {
+    pub fn finish(self) -> Option<SurfaceSet> {
         let Self {
             level,
             info,
@@ -162,7 +162,7 @@ impl LabelBuilder {
         }
         Some(SurfaceSet::new(
             level,
-            ids.allocate(statistics.len()),
+            ObjectIds::placeholder(statistics.len()),
             traced.mesh,
             statistics,
             IntensityTable::new(channels, intensities),

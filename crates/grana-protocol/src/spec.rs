@@ -1869,16 +1869,44 @@ fn mask_mode_of(mode: &str) -> Result<grana_object::MaskMode, String> {
 #[serde(deny_unknown_fields)]
 pub struct TrackSpec {
     pub max_step: f32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_step_z: Option<f32>,
     pub max_gap: u32,
     pub division: bool,
     pub division_range: f32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub division_range_z: Option<f32>,
     pub merge: bool,
     pub merge_range: f32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub merge_range_z: Option<f32>,
     #[serde(default, skip_serializing_if = "is_f32_zero")]
     pub merge_overlap: f32,
     pub thickness: f32,
     #[serde(default = "truth", skip_serializing_if = "is_true")]
     pub visible: bool,
+}
+
+impl TrackSpec {
+    pub fn params(&self) -> TrackParams {
+        TrackParams::new(
+            Reach::new(self.max_step, self.max_step_z.unwrap_or(self.max_step)),
+            self.max_gap,
+            grana_object::TrackEvents::new(
+                self.division,
+                Reach::new(
+                    self.division_range,
+                    self.division_range_z.unwrap_or(self.division_range),
+                ),
+                self.merge,
+                Reach::new(
+                    self.merge_range,
+                    self.merge_range_z.unwrap_or(self.merge_range),
+                ),
+                self.merge_overlap,
+            ),
+        )
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -2992,19 +3020,7 @@ impl SetSpec {
     }
 
     pub fn track_params(&self) -> Option<TrackParams> {
-        self.track.map(|track| {
-            TrackParams::new(
-                track.max_step,
-                track.max_gap,
-                grana_object::TrackEvents::new(
-                    track.division,
-                    track.division_range,
-                    track.merge,
-                    track.merge_range,
-                    track.merge_overlap,
-                ),
-            )
-        })
+        self.track.map(|track| track.params())
     }
 
     pub fn thickness(&self) -> Option<f32> {
@@ -3736,17 +3752,28 @@ impl TrackSpec {
                 "the track of {set} {detail}"
             )))
         };
-        if !(self.max_step.is_finite() && self.max_step > 0.0) {
-            return invalid("needs a positive step".to_string());
+        let step = Reach::new(self.max_step, self.max_step_z.unwrap_or(self.max_step));
+        let division = Reach::new(
+            self.division_range,
+            self.division_range_z.unwrap_or(self.division_range),
+        );
+        let merge = Reach::new(
+            self.merge_range,
+            self.merge_range_z.unwrap_or(self.merge_range),
+        );
+        if !(step.xy() > 0.0 && step.z() > 0.0) {
+            return invalid("needs a positive step on every axis".to_string());
         }
-        if !(self.division_range.is_finite() && self.division_range > 0.0) {
-            return invalid("needs a positive division range".to_string());
+        if !(division.xy() > 0.0 && division.z() > 0.0) {
+            return invalid("needs a positive division range on every axis".to_string());
         }
-        if self.division && self.division_range < self.max_step {
-            return invalid("needs a division range that covers the step".to_string());
+        if self.division && (division.xy() < step.xy() || division.z() < step.z()) {
+            return invalid(
+                "needs a division range that covers the step on every axis".to_string(),
+            );
         }
-        if !(self.merge_range.is_finite() && self.merge_range > 0.0) {
-            return invalid("needs a positive merge range".to_string());
+        if !(merge.xy() > 0.0 && merge.z() > 0.0) {
+            return invalid("needs a positive merge range on every axis".to_string());
         }
         if !(0.0..=1.0).contains(&self.merge_overlap) {
             return invalid("needs a merge overlap within [0, 1]".to_string());

@@ -655,7 +655,6 @@ impl Session {
                     progress(0, 1);
                     let request = grana_pipeline::run::MaskRequest {
                         channel,
-                        ids: &ids,
                         strokes: &strokes,
                         drifts: &drifts,
                     };

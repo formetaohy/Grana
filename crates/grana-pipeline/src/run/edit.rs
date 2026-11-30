@@ -30,9 +30,12 @@ pub fn edit(
         let mut next: Option<SurfaceSet> = None;
         for edit in edits {
             let base = next.as_ref().unwrap_or(set);
-            next = Some(grana_analysis::apply(base, edit, voxel, store, ids)?);
+            next = Some(grana_analysis::apply(base, edit, voxel, store)?);
         }
-        edited.push((frame, next.map(|set| Arc::new(ObjectFrame::Surfaces(set)))));
+        edited.push((
+            frame,
+            next.map(|set| Arc::new(ObjectFrame::Surfaces(set).committed(ids))),
+        ));
     }
     Ok(edited)
 }
@@ -45,5 +48,6 @@ fn grouped(edits: &[SurfaceEdit]) -> Vec<(u32, Vec<&SurfaceEdit>)> {
             None => frames.push((edit.frame(), vec![edit])),
         }
     }
+    frames.sort_unstable_by_key(|(frame, _)| *frame);
     frames
 }

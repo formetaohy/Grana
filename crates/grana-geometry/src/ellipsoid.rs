@@ -52,13 +52,17 @@ impl Ellipsoid {
         high / low
     }
 
-    pub fn contains(self, point: [f32; 3]) -> bool {
+    pub fn normalized(self, point: [f32; 3]) -> f32 {
         let mut total = 0.0f32;
         for axis in 0..3 {
             let offset = (point[axis] - self.center[axis]) / self.radii[axis];
             total += offset * offset;
         }
-        total <= 1.0
+        total.sqrt()
+    }
+
+    pub fn contains(self, point: [f32; 3]) -> bool {
+        self.normalized(point) <= 1.0
     }
 
     pub fn distance(self, point: [f32; 3]) -> f32 {

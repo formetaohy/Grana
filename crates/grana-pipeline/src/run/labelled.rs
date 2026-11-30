@@ -48,8 +48,8 @@ impl Surfaces {
         });
     }
 
-    pub(super) fn finish(self, ids: &grana_object::ObjectIdSource) -> Option<SurfaceSet> {
-        self.builder.finish(ids)
+    pub(super) fn finish(self) -> Option<SurfaceSet> {
+        self.builder.finish()
     }
 }
 
@@ -61,7 +61,6 @@ pub(super) struct Labelled<'a> {
     pub(super) labels: &'a [u32],
     pub(super) truncated: &'a [u32],
     pub(super) drifts: &'a Drifts,
-    pub(super) ids: &'a grana_object::ObjectIdSource,
 }
 
 pub(super) fn surfaces(labelled: Labelled<'_>) -> Result<Option<SurfaceSet>, String> {
@@ -73,7 +72,6 @@ pub(super) fn surfaces(labelled: Labelled<'_>) -> Result<Option<SurfaceSet>, Str
         labels,
         truncated,
         drifts,
-        ids,
     } = labelled;
     let width = ranges[0].end - ranges[0].start;
     let height = ranges[1].end - ranges[1].start;
@@ -115,5 +113,5 @@ pub(super) fn surfaces(labelled: Labelled<'_>) -> Result<Option<SurfaceSet>, Str
         );
         z += core;
     }
-    Ok(builder.finish(ids))
+    Ok(builder.finish())
 }

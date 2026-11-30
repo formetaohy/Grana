@@ -884,12 +884,15 @@ impl Encode for ObjectParams {
 impl Encode for TrackStyle {
     fn encode(&self, writer: &mut Encoder<'_>) {
         let params = self.params();
-        writer.f32(params.max_step());
+        writer.f32(params.max_step().xy());
+        writer.f32(params.max_step().z());
         writer.u32(params.max_gap());
         writer.bool(params.division());
-        writer.f32(params.division_range());
+        writer.f32(params.division_range().xy());
+        writer.f32(params.division_range().z());
         writer.bool(params.merge());
-        writer.f32(params.merge_range());
+        writer.f32(params.merge_range().xy());
+        writer.f32(params.merge_range().z());
         writer.f32(params.merge_overlap());
         writer.f32(self.thickness());
         writer.bool(self.visible());

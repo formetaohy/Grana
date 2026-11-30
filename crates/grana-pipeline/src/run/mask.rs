@@ -16,7 +16,6 @@ const BLOCK_LIMIT: u64 = 512 << 20;
 
 pub struct MaskRequest<'a> {
     pub channel: usize,
-    pub ids: &'a grana_object::ObjectIdSource,
     pub strokes: &'a [MaskEdit],
     pub drifts: &'a Drifts,
 }
@@ -76,6 +75,7 @@ fn grouped(strokes: &[MaskEdit]) -> Vec<(u32, Vec<&MaskEdit>)> {
             None => frames.push((stroke.frame(), vec![stroke])),
         }
     }
+    frames.sort_unstable_by_key(|(frame, _)| *frame);
     frames
 }
 
@@ -417,7 +417,7 @@ fn rebuild(
         });
         start += core;
     }
-    let built = builder.finish(request.ids);
+    let built = builder.finish();
     built.ok_or_else(|| "the edited mask closes no surface".to_string())
 }
 

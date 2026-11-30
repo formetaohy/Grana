@@ -1,6 +1,5 @@
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use grana_scene::ObjectFrame;
 use grana_volume::Level;
 
 use crate::event::Event;
@@ -52,11 +51,8 @@ pub(super) fn segment(
                 break;
             }
             found += components.len();
-            if let Some(set) = slicer.surfaces(time, &assembly)? {
-                sink(Event::Frame {
-                    time,
-                    frame: ObjectFrame::Surfaces(set),
-                });
+            if let Some(frame) = slicer.surfaces(time, &assembly)? {
+                sink(Event::Frame { time, frame });
             }
             prompts = components
                 .iter()

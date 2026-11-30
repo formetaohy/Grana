@@ -39,11 +39,14 @@ labels! {
     single_time_frame => "Single Time Frame" / "单一时间帧";
     no_trajectories => "No Trajectories" / "暂无轨迹";
     max_step => "Max step" / "最大步长";
+    max_step_z => "Max step z" / "Z 最大步长";
     max_gap => "Max gap" / "最大间隔";
     allow_division => "Allow Division" / "允许分裂";
     division_range => "Div. range" / "分裂范围";
+    division_range_z => "Div. range z" / "Z 分裂范围";
     allow_merge => "Allow Merge" / "允许融合";
     merge_range => "Merge range" / "融合范围";
+    merge_range_z => "Merge range z" / "Z 融合范围";
     merge_overlap => "Overlap" / "重叠";
     show_tubes => "Show Tubes" / "显示管道";
     tube_width => "Tube width" / "管道宽度";

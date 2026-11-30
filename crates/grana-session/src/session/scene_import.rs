@@ -111,7 +111,7 @@ impl Session {
             return;
         };
         let count = scene.dataset.channels().len();
-        let voxel = scene.dataset.voxel_size().min_element();
+        let spacing = scene.dataset.spacing();
         let frames = scene.dataset.frame_count();
         let store = Arc::clone(&self.store);
         let mut sampler = channels
@@ -119,7 +119,7 @@ impl Session {
             .map(|channels| Sampler::new(channels, imported_objects(&imported)));
         let geometry = Geometry {
             channels: count,
-            voxel,
+            spacing,
             frames,
         };
         let mut report = Report::default();
@@ -280,7 +280,7 @@ type Install<'a> = &'a mut dyn FnMut(u32, ObjectFrame);
 
 struct Geometry {
     channels: usize,
-    voxel: f32,
+    spacing: Spacing,
     frames: u32,
 }
 
@@ -318,7 +318,7 @@ fn surfaces(
     install: Install<'_>,
     ids: &ObjectIdSource,
 ) -> Result<usize, String> {
-    let (channels, voxel, frames) = (geometry.channels, geometry.voxel, geometry.frames);
+    let (channels, spacing, frames) = (geometry.channels, geometry.spacing, geometry.frames);
     let mut installed = 0;
     for (time, frame) in object.frames() {
         if *time >= frames {
@@ -332,7 +332,7 @@ fn surfaces(
         let mut objects = Vec::new();
         let mut intensities = Vec::new();
         for (index, surface) in surfaces.iter().enumerate() {
-            let statistics = statistics_of(surface, voxel)?;
+            let statistics = statistics_of(surface, spacing)?;
             let samples = match surface.intensities() {
                 Some(samples) if samples.len() == channels => samples
                     .iter()
@@ -365,7 +365,7 @@ fn surfaces(
         }
         let mesh = Mesh::new(vertices, indices);
         let table = IntensityTable::new(channels, intensities);
-        let ids = ids.allocate(objects.len());
+        let ids = ids.commit(objects.len());
         let set = SurfaceSet::paged(0, ids, store, mesh, objects, table)
             .map_err(|error| error.to_string())?;
         install(*time, ObjectFrame::Surfaces(set));
@@ -412,7 +412,7 @@ fn spots(
             *time,
             ObjectFrame::Spots(Arc::new(SpotSet::new(
                 0,
-                ids.allocate(held.len()),
+                ids.commit(held.len()),
                 held,
                 table,
             ))),
@@ -477,7 +477,7 @@ fn filaments(
         }
         let mesh = Mesh::new(vertices, indices);
         let table = IntensityTable::new(channels, intensities);
-        let ids = ids.allocate(objects.len());
+        let ids = ids.commit(objects.len());
         let set = FilamentSet::paged(0, ids, store, mesh, objects, table)
             .map_err(|error| error.to_string())?;
         install(*time, ObjectFrame::Filaments(set));
@@ -596,7 +596,7 @@ fn statistics_sample(sample: ImportedSample) -> SampleStatistics {
     )
 }
 
-fn statistics_of(surface: &ImportedSurface, voxel: f32) -> Result<SurfaceStatistics, String> {
+fn statistics_of(surface: &ImportedSurface, spacing: Spacing) -> Result<SurfaceStatistics, String> {
     let vertices = surface.vertices();
     let triangles = surface.triangles();
     if vertices.is_empty() || triangles.is_empty() {
@@ -639,7 +639,7 @@ fn statistics_of(surface: &ImportedSurface, voxel: f32) -> Result<SurfaceStatist
     if !centroid.is_finite() || !low.iter().chain(high.iter()).all(|value| value.is_finite()) {
         return Err("the surface names a degenerate extent".to_string());
     }
-    let voxels = (volume / f64::from(voxel.max(1.0e-9)).powi(3))
+    let voxels = (volume / f64::from(spacing.volume().max(1.0e-9)))
         .round()
         .max(1.0) as u64;
     Ok(SurfaceStatistics::new(
@@ -668,10 +668,11 @@ mod tests {
         let normals = vec![[0.0, 1.0, 0.0]; 4];
         let triangles = vec![[0, 2, 1], [0, 1, 3], [0, 3, 2], [1, 2, 3]];
         let surface = ImportedSurface::new(vertices, normals, triangles, Vec::new());
-        let statistics = statistics_of(&surface, 1.0).expect("the tetrahedron has a volume");
+        let statistics = statistics_of(&surface, Spacing::new(0.5, 0.5, 2.0))
+            .expect("the tetrahedron has a volume");
         assert!((statistics.volume() - 4.0 / 3.0).abs() <= 1.0e-4);
         assert!(statistics.area() > 6.0);
         assert_eq!(statistics.centroid(), [0.5, 0.5, 0.5]);
-        assert_eq!(statistics.voxel_count(), 1);
+        assert_eq!(statistics.voxel_count(), 3);
     }
 }

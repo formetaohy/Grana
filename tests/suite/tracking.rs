@@ -3,11 +3,16 @@ use std::sync::atomic::AtomicBool;
 use grana_analysis::TrackLinker;
 use grana_evaluation::{Evaluation, Phantom, Spec};
 use grana_object::{TrackEvents, TrackParams, TrackSet};
+use grana_volume::{Reach, Spacing};
 
 const PRE_CHANGE_TRACKING: f64 = 0.8033;
 
 fn params() -> TrackParams {
-    TrackParams::new(1.5, 1, TrackEvents::new(true, 4.5, true, 1.5, 0.0))
+    TrackParams::new(
+        Reach::uniform(1.5),
+        1,
+        TrackEvents::new(true, Reach::uniform(4.5), true, Reach::uniform(1.5), 0.0),
+    )
 }
 
 fn link(phantom: &Phantom, params: TrackParams) -> TrackSet {
@@ -16,7 +21,7 @@ fn link(phantom: &Phantom, params: TrackParams) -> TrackSet {
         .iter()
         .map(Vec::as_slice)
         .collect::<Vec<_>>();
-    TrackLinker::new(params)
+    TrackLinker::new(params, Spacing::new(1.0, 1.0, 1.0))
         .link(&frames, 1.0, &AtomicBool::new(false), &mut |_, _| {})
         .expect("the tracker solves the phantom")
 }

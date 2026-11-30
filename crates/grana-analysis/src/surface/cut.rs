@@ -4,7 +4,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use glam::Vec3;
 use grana_geometry::{Bounds, Mesh, MeshVertex, SurfaceShape};
 use grana_object::{
-    Basin, IntensityTable, ObjectIdSource, SampleAccumulator, SampleStatistics, SurfaceSet,
+    Basin, IntensityTable, ObjectIds, SampleAccumulator, SampleStatistics, SurfaceSet,
     SurfaceStatistics, SurfaceTopology,
 };
 use grana_store::SpillStore;
@@ -29,7 +29,6 @@ pub(super) fn cut(
     workers: usize,
     store: Option<&Arc<SpillStore>>,
     cancel: Option<&AtomicBool>,
-    ids: &ObjectIdSource,
 ) -> Result<Option<SurfaceSet>, String> {
     let info = topology.info();
     let seeded = info.seeds() > 0;
@@ -107,7 +106,6 @@ pub(super) fn cut(
         leaves,
         removed,
         store,
-        ids,
     )?))
 }
 
@@ -540,7 +538,6 @@ pub(super) fn assemble(
     leaves: Vec<Vec<u32>>,
     removed: &[u32],
     store: Option<&Arc<SpillStore>>,
-    ids: &ObjectIdSource,
 ) -> Result<SurfaceSet, String> {
     assert_eq!(
         leaves.len(),
@@ -564,7 +561,7 @@ pub(super) fn assemble(
     let mesh = Mesh::new(vertices, indices);
     let intensities = IntensityTable::new(channels, intensities);
     let removed = removed.to_vec();
-    let ids = ids.allocate(objects.len());
+    let ids = ObjectIds::placeholder(objects.len());
     match store {
         Some(store) => SurfaceSet::paged(level, ids, store, mesh, objects, intensities)
             .map(|set| set.with_cut(leaves, removed))

@@ -63,6 +63,10 @@ impl ObjectIds {
         Self::new(ids)
     }
 
+    pub fn placeholder(count: usize) -> Self {
+        Self::block(ObjectId::FIRST, count)
+    }
+
     pub fn len(&self) -> usize {
         self.ids.len()
     }
@@ -241,7 +245,7 @@ impl TrackIdSource {
         }
     }
 
-    pub fn allocate(&self, count: usize) -> TrackIds {
+    pub fn commit(&self, count: usize) -> TrackIds {
         let count = u32::try_from(count).expect("a track id block fits the id space");
         let first = self.next.fetch_add(count, Ordering::Relaxed);
         assert!(
@@ -276,7 +280,7 @@ impl ObjectIdSource {
         }
     }
 
-    pub fn allocate(&self, count: usize) -> ObjectIds {
+    pub fn commit(&self, count: usize) -> ObjectIds {
         let count = u32::try_from(count).expect("an object id block fits the id space");
         let first = self.next.fetch_add(count, Ordering::Relaxed);
         assert!(

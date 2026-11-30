@@ -2295,7 +2295,7 @@ impl ObjectSet {
                 absorbed_frames.push(None);
                 continue;
             };
-            let ids = self.source.allocate(frame.object_count());
+            let ids = self.source.commit(frame.object_count());
             for (held, next) in frame.ids().as_slice().iter().zip(ids.as_slice()) {
                 renumber.insert(*held, *next);
             }

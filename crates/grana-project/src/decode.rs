@@ -1344,21 +1344,25 @@ impl Decode for ObjectParams {
 
 impl Decode for TrackStyle {
     fn decode(reader: &mut Reader<'_>) -> Result<Self, &'static str> {
-        let max_step = positive(reader.f32()?)?;
+        let step = grana_volume::Reach::new(positive(reader.f32()?)?, positive(reader.f32()?)?);
         let max_gap = reader.u32()?;
         let division = reader.bool()?;
-        let division_range = positive(reader.f32()?)?;
+        let division_range =
+            grana_volume::Reach::new(positive(reader.f32()?)?, positive(reader.f32()?)?);
         let merge = reader.bool()?;
-        let merge_range = positive(reader.f32()?)?;
+        let merge_range =
+            grana_volume::Reach::new(positive(reader.f32()?)?, positive(reader.f32()?)?);
         let merge_overlap = reader.f32()?;
         let thickness = positive(reader.f32()?)?;
         let visible = reader.bool()?;
-        if (division && division_range < max_step) || !(0.0..=1.0).contains(&merge_overlap) {
+        if (division && (division_range.xy() < step.xy() || division_range.z() < step.z()))
+            || !(0.0..=1.0).contains(&merge_overlap)
+        {
             return Err(FAULT_VALUE);
         }
         let mut style = Self::new(
             grana_object::TrackParams::new(
-                max_step,
+                step,
                 max_gap,
                 grana_object::TrackEvents::new(
                     division,

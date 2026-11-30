@@ -128,7 +128,6 @@ fn scan_spots(
             intensity: data.range(),
             channels: ChannelSet::new(0, &[None]),
             budget: Budget::new(2),
-            ids: crate::support::id_source(),
         },
         params,
         Region::none(),
@@ -559,7 +558,6 @@ fn floods_a_wand_past_the_high_side_of_its_block() {
         object.voxel(),
         &grana_pipeline::run::MaskRequest {
             channel: 0,
-            ids: &crate::support::id_source(),
             strokes: &[stroke],
             drifts: &drifts,
         },
@@ -665,7 +663,6 @@ fn extract_surfaces_in(
                 },
                 &SpillStore::memory(),
             ),
-            &crate::support::id_source(),
         )
         .expect("a surface frame is detected");
     match scan {
@@ -936,13 +933,7 @@ fn traces_a_dim_filament_on_a_coarse_grid() {
         Budget::new(1),
     );
     let set = scan
-        .frame(
-            &data,
-            None,
-            &SpillStore::memory(),
-            |_| Ok(data.clone()),
-            &crate::support::id_source(),
-        )
+        .frame(&data, None, &SpillStore::memory(), |_| Ok(data.clone()))
         .expect("the filament scan traces the frame");
     assert_eq!(set.object_count(), 1, "the dim filament survives");
     let filament = set.object(0).expect("the filament exists");
@@ -1370,7 +1361,7 @@ fn links_divisions_and_merges_jointly() {
             (&[[0.5, 0.0, 0.0]][..], 1.0),
             (&[[1.0, 0.0, 0.0], [5.2, 0.0, 0.0]][..], 1.0),
         ],
-        TrackParams::new(1.0, 1, events(false, 2.0, 2.0, 0.0)),
+        TrackParams::new(Reach::uniform(1.0), 1, events(false, 2.0, 2.0, 0.0)),
         1.0,
     );
     assert_eq!(set.len(), 3);
@@ -1393,7 +1384,7 @@ fn links_divisions_and_merges_jointly() {
 
     let apart = tracked(
         &[(&[[0.0, 0.0, 0.0]][..], 1.0), (&[[0.8, 0.0, 0.0]][..], 1.0)],
-        TrackParams::new(1.0, 0, events(false, 2.0, 2.0, 0.0)),
+        TrackParams::new(Reach::uniform(1.0), 0, events(false, 2.0, 2.0, 0.0)),
         1.0,
     );
     assert_eq!(
@@ -1408,7 +1399,7 @@ fn links_divisions_and_merges_jointly() {
 
     let carried = tracked(
         &[(&[[0.0, 0.0, 0.0]][..], 3.0), (&[[2.0, 0.0, 0.0]][..], 3.0)],
-        TrackParams::new(1.0, 0, events(false, 2.0, 2.0, 0.0)),
+        TrackParams::new(Reach::uniform(1.0), 0, events(false, 2.0, 2.0, 0.0)),
         1.0,
     );
     assert_eq!(
@@ -1423,7 +1414,7 @@ fn links_divisions_and_merges_jointly() {
             (&[[-0.3, 0.0, 0.0], [0.3, 0.0, 0.0]][..], 0.5),
             (&[[-0.6, 0.0, 0.0], [0.6, 0.0, 0.0]][..], 0.5),
         ],
-        TrackParams::new(0.5, 0, events(true, 1.5, 2.0, 0.0)),
+        TrackParams::new(Reach::uniform(0.5), 0, events(true, 1.5, 2.0, 0.0)),
         1.0,
     );
     assert_eq!(
@@ -1446,7 +1437,7 @@ fn links_divisions_and_merges_jointly() {
             ),
             (&[[0.5, 0.0, 0.0], [-0.5, 0.0, 0.0]][..], 0.5),
         ],
-        TrackParams::new(0.5, 0, events(true, 2.0, 2.0, 0.0)),
+        TrackParams::new(Reach::uniform(0.5), 0, events(true, 2.0, 2.0, 0.0)),
         1.0,
     );
     assert_eq!(
@@ -1474,7 +1465,7 @@ fn links_divisions_and_merges_jointly() {
     };
     let merged = tracked(
         &frames(),
-        TrackParams::new(2.0, 0, events(false, 2.0, 2.0, 0.0)),
+        TrackParams::new(Reach::uniform(2.0), 0, events(false, 2.0, 2.0, 0.0)),
         1.0,
     );
     assert_eq!(merged.merges(), 1);
@@ -1497,7 +1488,7 @@ fn links_divisions_and_merges_jointly() {
     );
     let overlapping = tracked(
         &frames(),
-        TrackParams::new(2.0, 0, events(false, 2.0, 2.0, 0.35)),
+        TrackParams::new(Reach::uniform(2.0), 0, events(false, 2.0, 2.0, 0.35)),
         1.0,
     );
     assert_eq!(
@@ -1510,13 +1501,53 @@ fn links_divisions_and_merges_jointly() {
             (&[[0.0, 0.0, 0.0], [2.0, 0.0, 0.0]][..], 1.2),
             (&[[3.9, 0.0, 0.0]][..], 1.5),
         ],
-        TrackParams::new(2.0, 0, events(false, 2.0, 2.0, 0.0)),
+        TrackParams::new(Reach::uniform(2.0), 0, events(false, 2.0, 2.0, 0.0)),
         1.0,
     );
     assert_eq!(gated.merges(), 0);
 }
 
+#[test]
+fn links_a_depth_jump_the_lateral_step_would_reject() {
+    let spacing = Spacing::new(0.3, 0.3, 1.0);
+    let params = ObjectKind::Spots
+        .track_style(spacing)
+        .expect("spots carry track parameters")
+        .params();
+    let step = params.max_step();
+    assert!(
+        (step.xy() - 2.4).abs() <= 1.0e-6,
+        "the lateral step spans eight narrow voxels, not {:.4}",
+        step.xy()
+    );
+    assert_eq!(step.z(), 8.0, "the depth step spans eight coarse voxels");
+    let set = tracked_in(
+        &[
+            (&[[0.0, 0.0, 0.0]][..], 0.15),
+            (&[[0.0, 0.0, 5.0]][..], 0.15),
+        ],
+        params,
+        spacing,
+        1.0,
+    );
+    assert_eq!(
+        set.len(),
+        1,
+        "a five voxel depth jump stays inside the per-axis gate"
+    );
+    assert_eq!(set.tracks()[0].nodes().len(), 2);
+}
+
 fn tracked(frames: &[(&[[f32; 3]], f32)], params: TrackParams, frame_interval: f32) -> TrackSet {
+    tracked_in(frames, params, Spacing::new(1.0, 1.0, 1.0), frame_interval)
+}
+
+fn tracked_in(
+    frames: &[(&[[f32; 3]], f32)],
+    params: TrackParams,
+    spacing: Spacing,
+    frame_interval: f32,
+) -> TrackSet {
     let frames = frames
         .iter()
         .map(|(centroids, radius)| detections(centroids, *radius))
@@ -1524,13 +1555,19 @@ fn tracked(frames: &[(&[[f32; 3]], f32)], params: TrackParams, frame_interval: f
     let slices = frames.iter().map(Vec::as_slice).collect::<Vec<_>>();
     let cancel = AtomicBool::new(false);
     let mut quiet = |_: usize, _: usize| {};
-    TrackLinker::new(params)
+    TrackLinker::new(params, spacing)
         .link(&slices, frame_interval, &cancel, &mut quiet)
         .expect("the linker completes")
 }
 
 fn events(division: bool, division_range: f32, merge_range: f32, overlap: f32) -> TrackEvents {
-    TrackEvents::new(division, division_range, true, merge_range, overlap)
+    TrackEvents::new(
+        division,
+        Reach::uniform(division_range),
+        true,
+        Reach::uniform(merge_range),
+        overlap,
+    )
 }
 
 fn detections(centroids: &[[f32; 3]], radius: f32) -> Vec<TrackDetection> {
@@ -2140,9 +2177,7 @@ fn tiled_label_surfaces_keep_their_seams_and_voxel_boundaries() {
         [SIDE - 1, SIDE - 1, SIDE - 1],
         [SIDE, SIDE, SIDE],
     );
-    let whole = whole_builder
-        .finish(&grana_object::ObjectIdSource::new())
-        .expect("the sheet closes a surface");
+    let whole = whole_builder.finish().expect("the sheet closes a surface");
     let mut tiled_builder = LabelBuilder::new(0, level, &[None]);
     push(
         &mut tiled_builder,
@@ -2159,7 +2194,7 @@ fn tiled_label_surfaces_keep_their_seams_and_voxel_boundaries() {
         [8, SIDE, SIDE],
     );
     let tiled = tiled_builder
-        .finish(&grana_object::ObjectIdSource::new())
+        .finish()
         .expect("the tiled sheet closes a surface");
     let whole_statistics = whole.object(0).expect("the whole sheet is measured");
     let tiled_statistics = tiled.object(0).expect("the tiled sheet is measured");
@@ -2253,9 +2288,7 @@ fn flags_the_objects_a_label_domain_cuts() {
         channels: &[values],
         truncated: &truncated,
     });
-    let set = builder
-        .finish(&grana_object::ObjectIdSource::new())
-        .expect("both boxes close a surface");
+    let set = builder.finish().expect("both boxes close a surface");
     assert_eq!(set.object_count(), 2);
     assert!(
         set.object(0).expect("the cut box exists").truncated(),

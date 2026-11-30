@@ -134,10 +134,10 @@ pub fn import(
             done += 1;
             sink(Event::Progress { time, done, total });
         }
-        if let Some(set) = builder.finish(&request.ids) {
+        if let Some(set) = builder.finish() {
             sink(Event::Frame {
                 time,
-                frame: ObjectFrame::Surfaces(set),
+                frame: ObjectFrame::Surfaces(set).committed(&request.ids),
             });
         }
     }

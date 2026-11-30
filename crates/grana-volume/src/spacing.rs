@@ -40,8 +40,8 @@ impl Spacing {
         self.x.max(self.y).max(self.z)
     }
 
-    pub fn mean_element(self) -> f32 {
-        (self.x + self.y + self.z) / 3.0
+    pub fn volume(self) -> f32 {
+        self.x * self.y * self.z
     }
 
     pub fn voxels(self, delta: [f32; 3]) -> [f32; 3] {

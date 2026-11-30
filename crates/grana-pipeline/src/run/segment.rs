@@ -3,7 +3,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use grana_gpu::{Consumer, Ledger};
-use grana_object::{Mask, ObjectIdSource, Roi, SurfaceSet};
+use grana_object::{Mask, ObjectIdSource, Roi};
 use grana_scene::{Drifts, ObjectFrame, SegmentParams};
 use grana_segment::{Segmenter, Settings, Volume};
 use grana_volume::{Level, Region};
@@ -139,11 +139,8 @@ fn dense(
         if assembly.volume.count() == 0 {
             continue;
         }
-        if let Some(set) = slicer.surfaces(time, &assembly)? {
-            sink(Event::Frame {
-                time,
-                frame: ObjectFrame::Surfaces(set),
-            });
+        if let Some(frame) = slicer.surfaces(time, &assembly)? {
+            sink(Event::Frame { time, frame });
         }
     }
     if cancel.load(Ordering::Relaxed) {
@@ -308,8 +305,8 @@ impl Slicer<'_> {
         &self,
         time: u32,
         assembly: &Assembly,
-    ) -> Result<Option<SurfaceSet>, String> {
-        labelled::surfaces(labelled::Labelled {
+    ) -> Result<Option<ObjectFrame>, String> {
+        let Some(set) = labelled::surfaces(labelled::Labelled {
             reader: self.reader,
             time,
             level: 0,
@@ -317,8 +314,13 @@ impl Slicer<'_> {
             labels: assembly.volume.labels(),
             truncated: &assembly.truncated,
             drifts: &self.request.drifts,
-            ids: &self.request.ids,
-        })
+        })?
+        else {
+            return Ok(None);
+        };
+        Ok(Some(
+            ObjectFrame::Surfaces(set).committed(&self.request.ids),
+        ))
     }
 }
 

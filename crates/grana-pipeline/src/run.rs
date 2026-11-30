@@ -75,7 +75,10 @@ fn voxel_count(level: grana_volume::Level, region: grana_volume::Region) -> u64 
     })
 }
 
-fn install(sink: &mut dyn FnMut(Event)) -> impl FnMut(Notice<ObjectFrame>) + '_ {
+fn install<'a>(
+    ids: &'a ObjectIdSource,
+    sink: &'a mut dyn FnMut(Event),
+) -> impl FnMut(Notice<ObjectFrame>) + 'a {
     move |notice| match notice {
         Notice::Progress { frame, done, total } => sink(Event::Progress {
             time: frame,
@@ -84,7 +87,7 @@ fn install(sink: &mut dyn FnMut(Event)) -> impl FnMut(Notice<ObjectFrame>) + '_ 
         }),
         Notice::Frame { frame, value } => sink(Event::Frame {
             time: frame,
-            frame: value,
+            frame: value.committed(ids),
         }),
     }
 }
@@ -159,6 +162,7 @@ pub fn detect(
 pub fn tracks(
     frames: Vec<Vec<grana_object::TrackDetection>>,
     params: grana_object::TrackParams,
+    spacing: grana_volume::Spacing,
     frame_interval: f32,
     cancel: &AtomicBool,
     sink: &mut dyn FnMut(Event),
@@ -170,7 +174,7 @@ pub fn tracks(
         total,
     });
     let slices = frames.iter().map(Vec::as_slice).collect::<Vec<_>>();
-    let linker = grana_analysis::TrackLinker::new(params);
+    let linker = grana_analysis::TrackLinker::new(params, spacing);
     let mut progress = |done: usize, total: usize| {
         sink(Event::Progress {
             time: 0,
@@ -563,7 +567,6 @@ fn spots(
             intensity,
             channels: ChannelSet::new(channel, &no_data),
             budget: share,
-            ids,
         },
         params,
         region,
@@ -592,7 +595,7 @@ fn spots(
             })?;
             Ok(set.map(|set| ObjectFrame::Spots(Arc::new(set))))
         },
-        &mut install(sink),
+        &mut install(&ids, sink),
     )?;
     if completed {
         sink(Event::Done);
@@ -692,7 +695,6 @@ fn surfaces(
                     },
                     &store,
                 ),
-                &ids,
             )?;
             let set = match set {
                 SurfaceScan::Cancelled => return Ok(None),
@@ -701,7 +703,7 @@ fn surfaces(
             };
             Ok(Some(ObjectFrame::Surfaces(set)))
         },
-        &mut install(sink),
+        &mut install(&ids, sink),
     )?;
     if completed {
         sink(Event::Done);
@@ -776,25 +778,19 @@ fn filaments(
                 drifts.warp(channel, time),
             )?;
             let mask = domain.mask(roi.as_ref(), time)?;
-            let set = scan.frame(
-                &detection,
-                mask.as_ref(),
-                &store,
-                |measured| {
-                    full_region(
-                        reader,
-                        pyramid,
-                        time,
-                        level,
-                        measured,
-                        drifts.warp(measured, time),
-                    )
-                },
-                &ids,
-            )?;
+            let set = scan.frame(&detection, mask.as_ref(), &store, |measured| {
+                full_region(
+                    reader,
+                    pyramid,
+                    time,
+                    level,
+                    measured,
+                    drifts.warp(measured, time),
+                )
+            })?;
             Ok(Some(ObjectFrame::Filaments(set)))
         },
-        &mut |notice| match notice {
+        &mut |notice: Notice<ObjectFrame>| match notice {
             Notice::Progress { frame, done, total } => sink(Event::Progress {
                 time: frame,
                 done,
@@ -808,7 +804,7 @@ fn filaments(
                 });
                 sink(Event::Frame {
                     time: frame,
-                    frame: value,
+                    frame: value.committed(&ids),
                 });
             }
         },

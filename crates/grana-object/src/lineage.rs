@@ -433,7 +433,7 @@ impl Lineage {
             chosen.iter().flatten().copied().collect::<Vec<_>>(),
         ));
         let missing = chosen.iter().filter(|id| id.is_none()).count();
-        let allocated = source.allocate(missing);
+        let allocated = source.commit(missing);
         let mut allocated = allocated.as_slice().iter();
         for id in &mut chosen {
             if id.is_none() {

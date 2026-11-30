@@ -1539,13 +1539,15 @@ impl Session {
             .expect("a trackable object carries track parameters")
             .params();
         let frame_interval = scene.dataset.frame_interval();
+        let spacing = scene.dataset.spacing();
         self.message = None;
         self.record_progress(Job::Track(set), 0, 0, detections.len());
         let Some(input) = self.track_input(set) else {
             return;
         };
-        self.analysis
-            .push(crate::track(Job::Track(set), detections, params, frame_interval).keyed(input));
+        self.analysis.push(
+            crate::track(Job::Track(set), detections, params, spacing, frame_interval).keyed(input),
+        );
     }
 
     pub(super) fn start_coloc(&mut self) {

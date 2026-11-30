@@ -3,6 +3,7 @@ use std::ops::Range;
 
 use glam::Vec3;
 use grana_object::{ObjectId, TrackDetection};
+use grana_volume::{Reach, Spacing};
 
 pub(super) struct Detection {
     centroid: Vec3,
@@ -14,11 +15,12 @@ pub(super) struct Detection {
 pub(super) struct Detections {
     detections: Vec<Detection>,
     spans: Vec<Range<usize>>,
+    spacing: Spacing,
     largest: f32,
 }
 
 impl Detections {
-    pub fn new(frames: &[&[TrackDetection]]) -> Self {
+    pub fn new(frames: &[&[TrackDetection]], spacing: Spacing) -> Self {
         let mut detections = Vec::new();
         let mut spans = Vec::with_capacity(frames.len());
         let mut largest = 0.0f32;
@@ -39,6 +41,7 @@ impl Detections {
         Self {
             detections,
             spans,
+            spacing,
             largest: largest.max(f32::MIN_POSITIVE),
         }
     }
@@ -67,22 +70,27 @@ impl Detections {
         self.detection(index).centroid
     }
 
+    pub fn radii(&self, index: usize) -> [f32; 3] {
+        self.detection(index).radii
+    }
+
     pub fn radius(&self, index: usize) -> f32 {
         let radii = self.detection(index).radii;
         (radii[0] * radii[1] * radii[2]).cbrt()
     }
 
-    pub fn gate(&self, index: usize, reach: f32, step: f32) -> Vec3 {
-        let radii = self.detection(index).radii;
-        Vec3::new(
-            reach * step.max(radii[0]),
-            reach * step.max(radii[1]),
-            reach * step.max(radii[2]),
-        )
+    pub fn voxels(&self, offset: Vec3) -> Vec3 {
+        Vec3::from(self.spacing.voxels(offset.to_array()))
     }
 
-    pub fn grid(&self, frame: usize, step: f32) -> Grid<'_> {
-        Grid::new(self, frame, step.max(self.largest))
+    pub fn gate(&self, index: usize, reach: u32, step: Reach) -> Vec3 {
+        let radii = self.detection(index).radii;
+        Vec3::from([0, 1, 2].map(|axis| reach as f32 * step.along(axis).max(radii[axis])))
+    }
+
+    pub fn grid(&self, frame: usize, step: Reach) -> Grid<'_> {
+        let cell = (0..3).fold(self.largest, |held, axis| held.max(step.along(axis)));
+        Grid::new(self, frame, cell)
     }
 
     fn detection(&self, index: usize) -> &Detection {

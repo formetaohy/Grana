@@ -574,7 +574,7 @@ impl TrackSet {
         }
         let inherited = TrackIds::new(chosen.iter().flatten().copied().collect::<Vec<_>>());
         self.source.observe(&inherited);
-        let allocated = self.source.allocate(fresh.len());
+        let allocated = self.source.commit(fresh.len());
         for (slot, id) in fresh.into_iter().zip(allocated.as_slice()) {
             chosen[slot] = Some(*id);
         }
@@ -835,7 +835,7 @@ impl TrackSet {
             "a merged track set spans one frame interval"
         );
         let source = self.source.clone();
-        let allocated = source.allocate(other.tracks.len());
+        let allocated = source.commit(other.tracks.len());
         let mut rename = HashMap::with_capacity(other.tracks.len());
         for (track, id) in other.tracks.iter().zip(allocated.as_slice()) {
             rename.insert(track.id(), *id);

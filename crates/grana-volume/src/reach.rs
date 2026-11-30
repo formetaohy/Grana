@@ -59,7 +59,7 @@ impl Reach {
     }
 
     pub fn scaled(self, stretch: Stretch) -> Self {
-        Self::new(self.xy * stretch.mean_length(), self.z * stretch.z())
+        Self::new(self.xy * stretch.lateral(), self.z * stretch.z())
     }
 
     pub fn is_uniform(self) -> bool {

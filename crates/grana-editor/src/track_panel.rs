@@ -1095,7 +1095,9 @@ fn parameter_rows<'a>(
     let params = style.params();
     let language = ctx.language();
     let length = grana_measure::Unit::length(state.scene.space()).suffix();
-    let voxel = state.scene.dataset.voxel_size().min_element();
+    let spacing = state.scene.dataset.spacing();
+    let lateral_voxel = spacing.x().max(spacing.y());
+    let depth_voxel = spacing.z();
     let world = state.scene.dataset.world_size().max_element();
     let visible = style.visible();
     let thickness = style.thickness();
@@ -1104,63 +1106,63 @@ fn parameter_rows<'a>(
     let step = params.max_step();
     let gap = params.max_gap() as f32;
     let division = params.division();
-    let range = params.division_range();
     let merge = params.merge();
-    let merge_range = params.merge_range();
     let overlap = params.merge_overlap();
-    let step_max = (0.25 * world).max(step * 4.0).max(16.0 * voxel);
-    let minimum = step;
-    let maximum = (4.0 * step).max(minimum);
-    let mut children = vec![
-        view::slider_readout(
-            ctx,
-            &format!("{prefix}.step"),
-            Some(grana_i18n::track::max_step(language)),
-            step,
-            (voxel..=step_max, true),
-            &format!("{step:.3} {length}"),
-            move |value| Command::SetTrackParams {
-                set: id,
-                params: params.with_max_step(value),
-            },
+    let step_lateral_max = (0.25 * world)
+        .max(step.xy() * 4.0)
+        .max(16.0 * lateral_voxel);
+    let step_depth_max = (0.25 * world).max(step.z() * 4.0).max(16.0 * depth_voxel);
+    let mut children = ReachRow {
+        prefix: format!("{prefix}.step"),
+        param: LengthParam::Step,
+        labels: (
+            grana_i18n::track::max_step(language),
+            grana_i18n::track::max_step_z(language),
         ),
-        view::slider_readout(
-            ctx,
-            &format!("{prefix}.gap"),
-            Some(grana_i18n::track::max_gap(language)),
-            gap,
-            (0.0..=10.0, false),
-            &format!("{gap:.0} f"),
-            move |value| Command::SetTrackParams {
-                set: id,
-                params: params.with_max_gap(value.round() as u32),
-            },
-        ),
-        view::toggle_row(
-            ctx,
-            &format!("{prefix}.division"),
-            grana_i18n::track::allow_division(language),
-            division,
-            move |value| Command::SetTrackParams {
-                set: id,
-                params: params.with_events(params.events().with_division(value)),
-            },
-        ),
-    ];
+        reach: step,
+        lateral: lateral_voxel..=step_lateral_max,
+        depth: depth_voxel..=step_depth_max,
+    }
+    .rows(ctx, id, params, length)
+    .into_iter()
+    .collect::<Vec<_>>();
+    children.push(view::slider_readout(
+        ctx,
+        &format!("{prefix}.gap"),
+        Some(grana_i18n::track::max_gap(language)),
+        gap,
+        (0.0..=10.0, false),
+        &format!("{gap:.0} f"),
+        move |value| Command::SetTrackParams {
+            set: id,
+            params: params.with_max_gap(value.round() as u32),
+        },
+    ));
+    children.push(view::toggle_row(
+        ctx,
+        &format!("{prefix}.division"),
+        grana_i18n::track::allow_division(language),
+        division,
+        move |value| Command::SetTrackParams {
+            set: id,
+            params: params.with_events(params.events().with_division(value)),
+        },
+    ));
     if division {
-        let clamped = range.clamp(minimum, maximum);
-        children.push(view::slider_readout(
-            ctx,
-            &format!("{prefix}.division.range"),
-            Some(grana_i18n::track::division_range(language)),
-            clamped,
-            (minimum..=maximum, false),
-            &format!("{clamped:.2} {length}"),
-            move |value| Command::SetTrackParams {
-                set: id,
-                params: params.with_events(params.events().with_division_range(value.max(minimum))),
-            },
-        ));
+        children.extend(
+            ReachRow {
+                prefix: format!("{prefix}.division.range"),
+                param: LengthParam::Division,
+                labels: (
+                    grana_i18n::track::division_range(language),
+                    grana_i18n::track::division_range_z(language),
+                ),
+                reach: params.division_range(),
+                lateral: step.xy()..=(4.0 * step.xy()),
+                depth: step.z()..=(4.0 * step.z()),
+            }
+            .rows(ctx, id, params, length),
+        );
     }
     children.push(view::toggle_row(
         ctx,
@@ -1173,21 +1175,22 @@ fn parameter_rows<'a>(
         },
     ));
     if merge {
-        let merge_min = voxel.max(1.0e-4);
-        let merge_max = (4.0 * step).max(merge_min * 2.0);
-        let merge_range = merge_range.clamp(merge_min, merge_max);
-        children.push(view::slider_readout(
-            ctx,
-            &format!("{prefix}.merge.range"),
-            Some(grana_i18n::track::merge_range(language)),
-            merge_range,
-            (merge_min..=merge_max, false),
-            &format!("{merge_range:.2} {length}"),
-            move |value| Command::SetTrackParams {
-                set: id,
-                params: params.with_events(params.events().with_merge_range(value)),
-            },
-        ));
+        let merge_lateral_max = (4.0 * step.xy()).max(lateral_voxel * 2.0);
+        let merge_depth_max = (4.0 * step.z()).max(depth_voxel * 2.0);
+        children.extend(
+            ReachRow {
+                prefix: format!("{prefix}.merge.range"),
+                param: LengthParam::Merge,
+                labels: (
+                    grana_i18n::track::merge_range(language),
+                    grana_i18n::track::merge_range_z(language),
+                ),
+                reach: params.merge_range(),
+                lateral: lateral_voxel.max(1.0e-4)..=merge_lateral_max,
+                depth: depth_voxel.max(1.0e-4)..=merge_depth_max,
+            }
+            .rows(ctx, id, params, length),
+        );
         let overlap = overlap.clamp(0.0, 1.0);
         children.push(view::slider_readout(
             ctx,
@@ -1225,6 +1228,81 @@ fn parameter_rows<'a>(
         },
     ));
     children
+}
+
+#[derive(Clone, Copy)]
+enum LengthParam {
+    Step,
+    Division,
+    Merge,
+}
+
+struct ReachRow {
+    prefix: String,
+    param: LengthParam,
+    labels: (&'static str, &'static str),
+    reach: grana_volume::Reach,
+    lateral: std::ops::RangeInclusive<f32>,
+    depth: std::ops::RangeInclusive<f32>,
+}
+
+impl ReachRow {
+    fn rows<'a>(
+        self,
+        ctx: &mut BuildContext<'_, Message>,
+        id: ObjectSetId,
+        params: grana_object::TrackParams,
+        length: &'static str,
+    ) -> [Element<'a, Message>; 2] {
+        let Self {
+            prefix,
+            param,
+            labels,
+            reach,
+            lateral: lateral_bounds,
+            depth: depth_bounds,
+        } = self;
+        let apply = move |reach: grana_volume::Reach| match param {
+            LengthParam::Step => params.with_max_step(reach),
+            LengthParam::Division => params.with_events(params.events().with_division_range(reach)),
+            LengthParam::Merge => params.with_events(params.events().with_merge_range(reach)),
+        };
+        let lateral = reach
+            .xy()
+            .clamp(*lateral_bounds.start(), *lateral_bounds.end());
+        let depth = reach.z().clamp(*depth_bounds.start(), *depth_bounds.end());
+        [
+            view::slider_readout(
+                ctx,
+                &format!("{prefix}.lateral"),
+                Some(labels.0),
+                lateral,
+                (lateral_bounds.clone(), true),
+                &format!("{lateral:.3} {length}"),
+                move |value| Command::SetTrackParams {
+                    set: id,
+                    params: apply(
+                        reach
+                            .scaled_xy(value.clamp(*lateral_bounds.start(), *lateral_bounds.end())),
+                    ),
+                },
+            ),
+            view::slider_readout(
+                ctx,
+                &format!("{prefix}.depth"),
+                Some(labels.1),
+                depth,
+                (depth_bounds.clone(), true),
+                &format!("{depth:.3} {length}"),
+                move |value| Command::SetTrackParams {
+                    set: id,
+                    params: apply(
+                        reach.with_z(value.clamp(*depth_bounds.start(), *depth_bounds.end())),
+                    ),
+                },
+            ),
+        ]
+    }
 }
 
 fn appearance<'a>(

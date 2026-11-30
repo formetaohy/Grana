@@ -94,7 +94,7 @@ fn spots_scene() -> Scene {
     let pyramid = Pyramid::new(vec![level], 1, channels, 1, 1.0, Calibration::Recorded);
     let mut scene = Scene::new(Dataset::synthetic("spots", pyramid));
     let set = scene.add_object(ObjectKind::Spots, 0);
-    let ids = ObjectIdSource::new().allocate(4);
+    let ids = ObjectIdSource::new().commit(4);
     let spots = (0..4)
         .map(|index| grana_object::Spot::new([index as f32, 0.0, 0.0], 1.0, 0.5))
         .collect::<Vec<_>>();

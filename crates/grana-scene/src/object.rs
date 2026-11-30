@@ -4,8 +4,8 @@ use grana_geometry::{Bounds, PackedMesh};
 use grana_measure::{Dimension, Measurement, Objects};
 use grana_object::{
     CellParams, CellSet, FilamentParams, FilamentSet, IntensityTable, ObjectAnchor, ObjectId,
-    ObjectIds, Shape, Spot, SpotParams, SpotSet, SurfaceFilter, SurfaceParams, SurfaceSet,
-    TrackDetection, TrackEvents, TrackParams,
+    ObjectIdSource, ObjectIds, Shape, Spot, SpotParams, SpotSet, SurfaceFilter, SurfaceParams,
+    SurfaceSet, TrackDetection, TrackEvents, TrackParams,
 };
 use grana_volume::{Reach, Spacing, Stretch};
 
@@ -313,17 +313,23 @@ impl ObjectKind {
 
     pub fn track_style(self, spacing: Spacing) -> Option<TrackStyle> {
         let voxel = spacing.min_element();
-        let (step, thickness) = match self {
+        let (voxels, thickness) = match self {
             Self::Spots => (SPOT_STEP, SPOT_THICKNESS),
             Self::Surfaces | Self::Cells => (SURFACE_STEP, SURFACE_THICKNESS),
             Self::Filaments => (FILAMENT_STEP, FILAMENT_THICKNESS),
         };
-        let step = step * voxel;
+        let step = Reach::voxels(spacing, voxels);
         Some(TrackStyle::new(
             TrackParams::new(
                 step,
                 MAX_GAP,
-                TrackEvents::new(true, DIVISION_SCALE * step, true, step, 0.0),
+                TrackEvents::new(
+                    true,
+                    Reach::voxels(spacing, DIVISION_SCALE * voxels),
+                    true,
+                    step,
+                    0.0,
+                ),
             ),
             thickness * voxel,
         ))
@@ -494,6 +500,10 @@ impl ObjectFrame {
             Self::Filaments(set) => Self::Filaments(set.reidentified(ids)),
             Self::Cells(set) => Self::Cells(set.reidentified(ids)),
         }
+    }
+
+    pub fn committed(&self, ids: &ObjectIdSource) -> Self {
+        self.reidentified(ids.commit(self.object_count()))
     }
 
     pub fn anchors(&self) -> Vec<ObjectAnchor> {

@@ -483,27 +483,27 @@ impl CellParams {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct TrackEvents {
     division: bool,
-    division_range: f32,
+    division_range: Reach,
     merge: bool,
-    merge_range: f32,
+    merge_range: Reach,
     merge_overlap: f32,
 }
 
 impl TrackEvents {
     pub fn new(
         division: bool,
-        division_range: f32,
+        division_range: Reach,
         merge: bool,
-        merge_range: f32,
+        merge_range: Reach,
         merge_overlap: f32,
     ) -> Self {
         assert!(
-            division_range.is_finite() && division_range > 0.0,
-            "a division range must be a positive length"
+            division_range.xy() > 0.0 && division_range.z() > 0.0,
+            "a division range is a positive length on every axis"
         );
         assert!(
-            merge_range.is_finite() && merge_range > 0.0,
-            "a merge range must be a positive length"
+            merge_range.xy() > 0.0 && merge_range.z() > 0.0,
+            "a merge range is a positive length on every axis"
         );
         assert!(
             (0.0..=1.0).contains(&merge_overlap),
@@ -522,7 +522,7 @@ impl TrackEvents {
         self.division
     }
 
-    pub fn division_range(self) -> f32 {
+    pub fn division_range(self) -> Reach {
         self.division_range
     }
 
@@ -530,7 +530,7 @@ impl TrackEvents {
         self.merge
     }
 
-    pub fn merge_range(self) -> f32 {
+    pub fn merge_range(self) -> Reach {
         self.merge_range
     }
 
@@ -542,10 +542,10 @@ impl TrackEvents {
         Self { division, ..self }
     }
 
-    pub fn with_division_range(self, division_range: f32) -> Self {
+    pub fn with_division_range(self, division_range: Reach) -> Self {
         assert!(
-            division_range.is_finite() && division_range > 0.0,
-            "a division range must be a positive length"
+            division_range.xy() > 0.0 && division_range.z() > 0.0,
+            "a division range is a positive length on every axis"
         );
         Self {
             division_range,
@@ -557,10 +557,10 @@ impl TrackEvents {
         Self { merge, ..self }
     }
 
-    pub fn with_merge_range(self, merge_range: f32) -> Self {
+    pub fn with_merge_range(self, merge_range: Reach) -> Self {
         assert!(
-            merge_range.is_finite() && merge_range > 0.0,
-            "a merge range must be a positive length"
+            merge_range.xy() > 0.0 && merge_range.z() > 0.0,
+            "a merge range is a positive length on every axis"
         );
         Self {
             merge_range,
@@ -580,12 +580,11 @@ impl TrackEvents {
     }
 
     pub fn scaled(self, stretch: Stretch) -> Self {
-        let length = stretch.mean_length();
         Self::new(
             self.division,
-            self.division_range * length,
+            self.division_range.scaled(stretch),
             self.merge,
-            self.merge_range * length,
+            self.merge_range.scaled(stretch),
             self.merge_overlap,
         )
     }
@@ -593,16 +592,16 @@ impl TrackEvents {
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct TrackParams {
-    max_step: f32,
+    max_step: Reach,
     max_gap: u32,
     events: TrackEvents,
 }
 
 impl TrackParams {
-    pub fn new(max_step: f32, max_gap: u32, events: TrackEvents) -> Self {
+    pub fn new(max_step: Reach, max_gap: u32, events: TrackEvents) -> Self {
         assert!(
-            max_step.is_finite() && max_step > 0.0,
-            "a tracking step must be a positive length"
+            max_step.xy() > 0.0 && max_step.z() > 0.0,
+            "a tracking step is a positive length on every axis"
         );
         Self {
             max_step,
@@ -611,7 +610,7 @@ impl TrackParams {
         }
     }
 
-    pub fn max_step(self) -> f32 {
+    pub fn max_step(self) -> Reach {
         self.max_step
     }
 
@@ -627,7 +626,7 @@ impl TrackParams {
         self.events.division()
     }
 
-    pub fn division_range(self) -> f32 {
+    pub fn division_range(self) -> Reach {
         self.events.division_range()
     }
 
@@ -635,7 +634,7 @@ impl TrackParams {
         self.events.merge()
     }
 
-    pub fn merge_range(self) -> f32 {
+    pub fn merge_range(self) -> Reach {
         self.events.merge_range()
     }
 
@@ -643,10 +642,10 @@ impl TrackParams {
         self.events.merge_overlap()
     }
 
-    pub fn with_max_step(self, max_step: f32) -> Self {
+    pub fn with_max_step(self, max_step: Reach) -> Self {
         assert!(
-            max_step.is_finite() && max_step > 0.0,
-            "a tracking step must be a positive length"
+            max_step.xy() > 0.0 && max_step.z() > 0.0,
+            "a tracking step is a positive length on every axis"
         );
         Self { max_step, ..self }
     }
@@ -661,7 +660,7 @@ impl TrackParams {
 
     pub fn scaled(self, stretch: Stretch) -> Self {
         Self {
-            max_step: self.max_step * stretch.mean_length(),
+            max_step: self.max_step.scaled(stretch),
             max_gap: self.max_gap,
             events: self.events.scaled(stretch),
         }

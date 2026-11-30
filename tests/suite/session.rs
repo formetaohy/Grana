@@ -2816,6 +2816,14 @@ fn converting_a_recalibration_keeps_the_voxels_and_scales_the_results() {
         aspect.y() / spacing.y(),
         aspect.z() / spacing.z(),
     ];
+    let ObjectParams::Spots(before) = scene
+        .objects
+        .get(spots)
+        .expect("the converted set survives")
+        .params()
+    else {
+        panic!("the spot set keeps its parameters");
+    };
     assert!(
         scene
             .recalibrate(aspect, Retention::Scale)
@@ -2851,6 +2859,20 @@ fn converting_a_recalibration_keeps_the_voxels_and_scales_the_results() {
         (held.objects()[0].volume() - 8.0 * f64::from(factor).powi(3) * determinant).abs()
             <= 1.0e-3,
         "the surface volume follows the determinant of the axes"
+    );
+    let ObjectParams::Spots(params) = scene
+        .objects
+        .get(spots)
+        .expect("the converted set survives")
+        .params()
+    else {
+        panic!("the spot set keeps its parameters");
+    };
+    assert!(
+        (params.diameter().xy() - before.diameter().xy() * stretch[0]).abs() <= 1.0e-5
+            && (params.diameter().z() - before.diameter().z() * stretch[2]).abs() <= 1.0e-5,
+        "the spot diameter follows its own axis, not the mean of all three: {:?}",
+        params.diameter()
     );
 }
 

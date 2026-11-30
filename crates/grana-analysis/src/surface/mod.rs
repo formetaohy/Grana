@@ -17,7 +17,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use grana_geometry::Geometry;
-use grana_object::{ObjectIdSource, SurfaceSet};
+use grana_object::SurfaceSet;
 use grana_store::SpillStore;
 use grana_volume::{Intensity, Level, Pyramid, Region, VoxelData};
 
@@ -175,7 +175,7 @@ pub struct SurfaceBuilder {
     kernels: [Vec<f32>; 3],
     opening: Option<Element>,
     closing: Option<Element>,
-    morph_radius: u32,
+    morph_reach: [u32; 3],
     seeds: Vec<[f32; 3]>,
     seed_policy: SeedPolicy,
 }
@@ -207,11 +207,13 @@ impl SurfaceBuilder {
             [0, 1, 2].map(|axis| gaussian((grain.along(axis) / spacing[axis]).min(GRAIN_LIMIT)));
         let opening = Element::new(level, params.opening());
         let closing = Element::new(level, params.closing());
-        let morph_radius = [opening.as_ref(), closing.as_ref()]
+        let morph_reach = [opening.as_ref(), closing.as_ref()]
             .into_iter()
             .flatten()
-            .map(|element| element.reach())
-            .fold(0, u32::max);
+            .map(Element::reach)
+            .fold([0; 3], |held, reach| {
+                [0, 1, 2].map(|axis| held[axis].max(reach[axis]))
+            });
         let anchor = [
             region[0].start as i64,
             region[1].start as i64,
@@ -235,7 +237,7 @@ impl SurfaceBuilder {
             kernels,
             opening,
             closing,
-            morph_radius,
+            morph_reach,
             seeds: Vec::new(),
             seed_policy: SeedPolicy::Unseeded,
         }
@@ -317,7 +319,7 @@ impl SurfaceBuilder {
     }
 
     pub(super) fn pad_morph(&self) -> [u32; 3] {
-        [0; 3].map(|_| align(self.morph_radius + 1))
+        self.morph_reach.map(|reach| align(reach + 1))
     }
 
     fn restrict(&mut self, roi: Option<&Mask>) -> bool {
@@ -464,7 +466,6 @@ impl SurfaceBuilder {
         roi: Option<&Mask>,
         progress: &mut dyn FnMut(usize, usize),
         sources: Sources<'_>,
-        ids: &ObjectIdSource,
     ) -> Result<SurfaceScan, String> {
         self.plan_tiles(budget);
         if !self.restrict(roi) {
@@ -543,7 +544,6 @@ impl SurfaceBuilder {
             desired,
             Some(store),
             Some(cancel),
-            ids,
         )?
         else {
             return Ok(SurfaceScan::Empty);
@@ -567,14 +567,13 @@ pub fn recut(
     spec: SurfaceCut,
     workers: usize,
     store: Option<&Arc<SpillStore>>,
-    ids: &ObjectIdSource,
 ) -> Result<Option<SurfaceSet>, String> {
     let Some(topology) = set.topology() else {
         return Ok(None);
     };
     let workers = crate::schedule::workers(workers);
     let loaded = topology.load().map_err(|error| error.to_string())?;
-    let Some(cut) = cut::cut(&loaded, spec, set.removed(), workers, store, None, ids)? else {
+    let Some(cut) = cut::cut(&loaded, spec, set.removed(), workers, store, None)? else {
         return Ok(None);
     };
     let cut = cut

@@ -1,7 +1,7 @@
-use std::ops::Range;
+﻿use std::ops::Range;
 use std::sync::atomic::AtomicBool;
 
-use grana_object::{IntensityTable, ObjectIdSource, ObjectIds, SampleAccumulator, Spot, SpotSet};
+use grana_object::{IntensityTable, ObjectIds, SampleAccumulator, Spot, SpotSet};
 use grana_volume::{Intensity, Level, Pyramid, Region as VolumeRegion, VoxelData};
 
 use grana_object::{Mask, SpotParams};
@@ -59,7 +59,6 @@ pub fn spot_level(
 
 pub struct SpotScanner {
     level_index: usize,
-    ids: ObjectIdSource,
     channels: ChannelSet,
     budget: Budget,
     template: SpotScan,
@@ -71,7 +70,6 @@ pub struct SpotSetup {
     pub intensity: Intensity,
     pub channels: ChannelSet,
     pub budget: Budget,
-    pub ids: ObjectIdSource,
 }
 
 impl SpotScanner {
@@ -82,11 +80,9 @@ impl SpotScanner {
             intensity,
             channels,
             budget,
-            ids,
         } = setup;
         Self {
             level_index,
-            ids,
             channels,
             budget,
             template: SpotScan::new(level, intensity, params, region, budget),
@@ -171,7 +167,7 @@ impl SpotScanner {
             .collect::<Vec<_>>();
         Ok(Some(SpotSet::new(
             self.level_index,
-            self.ids.allocate(spots.len()),
+            ObjectIds::placeholder(spots.len()),
             spots,
             IntensityTable::new(channels, intensities),
         )))

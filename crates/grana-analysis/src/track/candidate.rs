@@ -1,7 +1,9 @@
 use std::collections::BTreeMap;
 
 use glam::Vec3;
+use grana_geometry::Ellipsoid;
 use grana_object::TrackParams;
+use grana_volume::Reach;
 
 use super::chain::Chains;
 use super::detection::Detections;
@@ -17,6 +19,7 @@ const LINK_ZONE: f64 = 0.7;
 const PAIRS: usize = 24;
 const EVENT_FLOOR: f64 = 0.3;
 const SCORE_CEILING: f64 = 1.0 - 1.0e-6;
+const RADIUS_FLOOR: f32 = 1.0e-6;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Choice {
@@ -68,7 +71,7 @@ pub(super) fn candidates(
         let chain = chains.chain(source);
         let reach = time - chain.end();
         let predicted = predict(detections, chains, source, time);
-        let gate = detections.gate(chain.last(), reach as f32, step);
+        let gate = detections.gate(chain.last(), reach, step);
         let motion = steadiness(detections, chains.points(source));
         grid.near(predicted, gate, |target, distance| {
             reachable
@@ -113,8 +116,7 @@ fn divisions(
         let predicted = predict(detections, chains, source, time);
         let last = chain.last();
         let position = detections.centroid(last);
-        let radius = detections.radius(last);
-        let gate = detections.gate(last, reach as f32, step) + Vec3::splat(range);
+        let gate = detections.gate(last, reach, step) + Vec3::from(range.axes());
         let mut nearby = Vec::new();
         grid.near(predicted, gate, |target, distance| {
             nearby.push((distance, target))
@@ -137,22 +139,19 @@ fn divisions(
                     continue;
                 }
                 let midpoint = (near + seat) * 0.5;
-                let middle = centred(position, midpoint, radius);
+                let middle = centred(position, midpoint, detections.radii(last));
                 if middle <= 0.0 {
                     continue;
                 }
-                let offset = Vec3::distance(near, seat);
-                let radii = detections.radius(daughter) + detections.radius(other);
-                if !(0.2..=1.8).contains(&(offset / radii)) {
+                let offset = near - seat;
+                let radii = summed_radii(detections.radii(daughter), detections.radii(other));
+                let ratio = spread_ratio(offset, radii);
+                if !(0.2..=1.8).contains(&ratio) {
                     continue;
                 }
-                let opening = separation(
-                    offset,
-                    detections.radius(daughter),
-                    detections.radius(other),
-                );
+                let opening = separation(ratio);
                 let volume = conserved(
-                    volume(radius),
+                    volume(detections.radius(last)),
                     volume(detections.radius(daughter)) + volume(detections.radius(other)),
                     DIVISION_VOLUME_SPREAD,
                 );
@@ -194,7 +193,7 @@ fn merges(
             .sort_unstable_by(|left, right| left.1.total_cmp(&right.1).then(left.0.cmp(&right.0)));
         members.truncate(PAIRS);
         let seat = detections.centroid(target);
-        let radius = detections.radius(target);
+        let radii = detections.radii(target);
         for first in 0..members.len() {
             for second in first + 1..members.len() {
                 let (left, _) = members[first];
@@ -211,9 +210,9 @@ fn merges(
                 }
                 let overlap = overlapping(
                     left_position,
-                    detections.radius(left_last),
+                    detections.radii(left_last),
                     right_position,
-                    detections.radius(right_last),
+                    detections.radii(right_last),
                 );
                 if overlap < overlap_gate {
                     continue;
@@ -224,10 +223,10 @@ fn merges(
                 }
                 let volume = conserved(
                     volume(detections.radius(left_last)) + volume(detections.radius(right_last)),
-                    volume(radius),
+                    volume(detections.radius(target)),
                     MERGE_VOLUME_SPREAD,
                 );
-                let middle = centred(seat, (left_position + right_position) * 0.5, radius);
+                let middle = centred(seat, (left_position + right_position) * 0.5, radii);
                 if middle <= 0.0 {
                     continue;
                 }
@@ -273,18 +272,34 @@ fn volume(radius: f32) -> f64 {
     4.0 / 3.0 * std::f64::consts::PI * radius * radius * radius
 }
 
-fn within(position: Vec3, at: Vec3, range: f32) -> bool {
-    Vec3::distance(position, at) <= range
+fn sphere(center: Vec3, radii: [f32; 3]) -> Ellipsoid {
+    Ellipsoid::new(
+        center.to_array(),
+        radii.map(|value| value.max(RADIUS_FLOOR)),
+    )
 }
 
-fn centred(position: Vec3, midpoint: Vec3, radius: f32) -> f64 {
-    let reach = f64::from(radius.max(1.0e-6));
-    (1.0 - f64::from(Vec3::distance(position, midpoint)) / reach).clamp(0.0, 1.0)
+fn summed_radii(first: [f32; 3], second: [f32; 3]) -> [f32; 3] {
+    [0, 1, 2].map(|axis| first[axis].max(RADIUS_FLOOR) + second[axis].max(RADIUS_FLOOR))
 }
 
-fn reached(predicted: Vec3, at: Vec3, range: f32) -> f64 {
-    let range = f64::from(range.max(1.0e-6));
-    (1.0 - f64::from(Vec3::distance(predicted, at)) / range).clamp(0.0, 1.0)
+fn spread_ratio(offset: Vec3, radii: [f32; 3]) -> f32 {
+    sphere(Vec3::ZERO, radii).normalized(offset.to_array())
+}
+
+fn within(position: Vec3, at: Vec3, range: Reach) -> bool {
+    Ellipsoid::new(at.to_array(), range.axes()).contains(position.to_array())
+}
+
+fn centred(position: Vec3, midpoint: Vec3, radii: [f32; 3]) -> f64 {
+    let ratio = f64::from(sphere(midpoint, radii).normalized(position.to_array()));
+    (1.0 - ratio).clamp(0.0, 1.0)
+}
+
+fn reached(predicted: Vec3, at: Vec3, range: Reach) -> f64 {
+    let ratio =
+        f64::from(Ellipsoid::new(at.to_array(), range.axes()).normalized(predicted.to_array()));
+    (1.0 - ratio).clamp(0.0, 1.0)
 }
 
 fn conserved(expected: f64, observed: f64, spread: f64) -> f64 {
@@ -295,15 +310,15 @@ fn conserved(expected: f64, observed: f64, spread: f64) -> f64 {
     (-0.5 * (ratio / spread).powi(2)).exp()
 }
 
-fn separation(distance: f32, first: f32, second: f32) -> f64 {
-    let reach = f64::from((first + second).max(1.0e-6));
-    let ratio = f64::from(distance) / reach;
+fn separation(ratio: f32) -> f64 {
+    let ratio = f64::from(ratio);
     (-0.5 * ((ratio - DIVISION_SEPARATION) / DIVISION_SPREAD).powi(2)).exp()
 }
 
-fn overlapping(first: Vec3, first_radius: f32, second: Vec3, second_radius: f32) -> f64 {
-    let reach = f64::from((first_radius + second_radius).max(1.0e-6));
-    (reach - f64::from(Vec3::distance(first, second))) / reach
+fn overlapping(first: Vec3, first_radii: [f32; 3], second: Vec3, second_radii: [f32; 3]) -> f64 {
+    let radii = summed_radii(first_radii, second_radii);
+    let ratio = f64::from(sphere(first, radii).normalized(second.to_array()));
+    (1.0 - ratio).clamp(0.0, 1.0)
 }
 
 fn fused(overlap: f64) -> f64 {
@@ -324,8 +339,10 @@ fn steadiness(detections: &Detections, points: &[usize]) -> f64 {
             1.0e-6,
         )
     };
-    let leaving = (detections.centroid(middle) - detections.centroid(first)) / span(first, middle);
-    let arriving = (detections.centroid(last) - detections.centroid(middle)) / span(middle, last);
+    let leaving = detections.voxels(detections.centroid(middle) - detections.centroid(first))
+        / span(first, middle);
+    let arriving = detections.voxels(detections.centroid(last) - detections.centroid(middle))
+        / span(middle, last);
     let speed = 0.5 * (leaving.length() + arriving.length());
     if speed <= 1.0e-6 {
         return 1.0;

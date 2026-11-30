@@ -120,11 +120,11 @@ pub fn recut(
             let ObjectFrame::Surfaces(set) = frame.as_ref() else {
                 continue;
             };
-            let frame = grana_analysis::recut(set, cut, workers, Some(&store), &ids)?
+            let frame = grana_analysis::recut(set, cut, workers, Some(&store))?
                 .unwrap_or_else(|| SurfaceSet::empty(set.level(), set.intensities().channels()));
             sink(Event::Frame {
                 time: time as u32,
-                frame: ObjectFrame::Surfaces(frame),
+                frame: ObjectFrame::Surfaces(frame).committed(&ids),
             });
             if time % 8 == 0 || time + 1 == total {
                 sink(Event::Progress {
@@ -146,10 +146,11 @@ pub fn track(
     job: Job,
     frames: Vec<Vec<grana_object::TrackDetection>>,
     params: TrackParams,
+    spacing: grana_volume::Spacing,
     frame_interval: f32,
 ) -> Analysis {
     analyse(job, move |cancel, sink| {
-        run::tracks(frames, params, frame_interval, cancel, sink);
+        run::tracks(frames, params, spacing, frame_interval, cancel, sink);
         Ok(())
     })
 }

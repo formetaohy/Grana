@@ -7,7 +7,7 @@ const CAP: u32 = u32::MAX / 4;
 pub(crate) struct Element {
     offsets: Vec<([isize; 3], u32)>,
     radius: u32,
-    reach: u32,
+    reach: [u32; 3],
 }
 
 impl Element {
@@ -40,11 +40,11 @@ impl Element {
         Some(Self {
             offsets,
             radius: (radius / narrowest * SCALE).round() as u32,
-            reach: (radius / narrowest).ceil() as u32,
+            reach: [0, 1, 2].map(|axis| (radius / spacing[axis]).ceil() as u32),
         })
     }
 
-    pub(crate) fn reach(&self) -> u32 {
+    pub(crate) fn reach(&self) -> [u32; 3] {
         self.reach
     }
 }

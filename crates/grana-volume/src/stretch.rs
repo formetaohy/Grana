@@ -76,6 +76,10 @@ impl Stretch {
         self.factor.x == self.factor.y && self.factor.y == self.factor.z
     }
 
+    pub fn lateral(self) -> f32 {
+        self.factor.x.max(self.factor.y)
+    }
+
     pub fn mean_length(self) -> f32 {
         (self.factor.x + self.factor.y + self.factor.z) / 3.0
     }

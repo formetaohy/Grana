@@ -128,7 +128,7 @@ fn spots(
     let intensities = intensities(reader, time, &spots, warp)?;
     Ok(Some(SpotSet::new(
         0,
-        ids.allocate(spots.len()),
+        ids.commit(spots.len()),
         spots,
         intensities,
     )))

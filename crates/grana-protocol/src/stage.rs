@@ -888,17 +888,7 @@ impl Builder<'_> {
         if !kind.trackable() {
             return;
         }
-        let params = grana_object::TrackParams::new(
-            track.max_step,
-            track.max_gap,
-            grana_object::TrackEvents::new(
-                track.division,
-                track.division_range,
-                track.merge,
-                track.merge_range,
-                track.merge_overlap,
-            ),
-        );
+        let params = track.params();
         self.scene.set_track_style(id, params, track.thickness);
         if let Some(set) = self.scene.objects.get_mut(id) {
             set.set_track_visible(track.visible);

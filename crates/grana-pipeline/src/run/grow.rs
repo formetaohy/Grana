@@ -237,7 +237,7 @@ pub fn grow(
         if halted {
             return Ok(());
         }
-        let Some(bodies) = surfaces.finish(&request.ids) else {
+        let Some(bodies) = surfaces.finish() else {
             sink(Event::Progress {
                 time,
                 done: time as usize + 1,
@@ -248,7 +248,7 @@ pub fn grow(
         let cells = cells(nuclei, bodies, &growth.nuclei());
         sink(Event::Frame {
             time,
-            frame: ObjectFrame::Cells(cells),
+            frame: ObjectFrame::Cells(cells).committed(&request.ids),
         });
         sink(Event::Progress {
             time,
