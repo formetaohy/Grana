@@ -155,6 +155,43 @@ impl GeometryKey {
     }
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct SurfaceInfo {
+    requested: usize,
+    drawn: usize,
+    dropped: usize,
+    version: u64,
+}
+
+impl SurfaceInfo {
+    pub fn absent(requested: usize) -> Self {
+        Self {
+            requested,
+            ..Self::default()
+        }
+    }
+
+    pub fn requested(self) -> usize {
+        self.requested
+    }
+
+    pub fn drawn(self) -> usize {
+        self.drawn
+    }
+
+    pub fn dropped(self) -> usize {
+        self.dropped
+    }
+
+    pub fn version(self) -> u64 {
+        self.version
+    }
+
+    pub fn complete(self) -> bool {
+        self.drawn == self.requested && self.dropped == 0
+    }
+}
+
 pub(crate) struct MeshPasses {
     geometries: HashMap<GeometryKey, MeshGeometry>,
     rows: HashMap<LayerKey, MeshRows>,
@@ -162,6 +199,7 @@ pub(crate) struct MeshPasses {
     order: u64,
     budget: u64,
     resident: u64,
+    surface: SurfaceInfo,
     cull: ComputePipeline,
     normal_pipeline: RenderPipeline,
     opaque_pipeline: RenderPipeline,
@@ -394,6 +432,7 @@ impl MeshPasses {
             order: 0,
             budget,
             resident: 0,
+            surface: SurfaceInfo::default(),
             cull,
             normal_pipeline,
             opaque_pipeline,
@@ -414,6 +453,11 @@ impl MeshPasses {
         self.rows.clear();
         self.active.clear();
         self.resident = 0;
+        self.surface = SurfaceInfo::default();
+    }
+
+    pub fn surface(&self) -> SurfaceInfo {
+        self.surface
     }
 
     pub fn set(
@@ -422,7 +466,7 @@ impl MeshPasses {
         queue: &Queue,
         layouts: &Layouts,
         scene: &SceneFrame<'_>,
-    ) {
+    ) -> SurfaceInfo {
         self.active.clear();
         self.order += 1;
         let order = self.order;
@@ -430,6 +474,7 @@ impl MeshPasses {
         let mut accepted = Vec::new();
         let mut active_bytes = 0u64;
         let mut active_geometries = HashSet::new();
+        let mut dropped = 0usize;
         for layer in scene.layers {
             let geometry_key = GeometryKey::of(layer);
             let geometry_bytes = if active_geometries.contains(&geometry_key) {
@@ -443,6 +488,7 @@ impl MeshPasses {
                 active_geometries.insert(geometry_key);
                 accepted.push(layer);
             } else {
+                dropped += 1;
                 grana_log::warn!(
                     target: "grana::render",
                     bytes,
@@ -501,6 +547,13 @@ impl MeshPasses {
             self.active.push((geometry_key, layer.key));
         }
         self.evict();
+        self.surface = SurfaceInfo {
+            requested: scene.layers.len(),
+            drawn: self.active.len(),
+            dropped,
+            version: scene.versions.topology(),
+        };
+        self.surface
     }
 
     fn evict(&mut self) {

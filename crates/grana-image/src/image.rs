@@ -11,6 +11,7 @@ use rayon::prelude::*;
 
 use crate::Error;
 use crate::align;
+use crate::read::Read;
 use crate::reader::{Format, Reader};
 use crate::slice::{Store, Vault, default_root, mix, modified, stamp};
 use crate::{Series, Source};
@@ -222,20 +223,19 @@ impl Image {
         if warp.identity() {
             return self
                 .vault
-                .window(&self.pyramid, time, level, channel, ranges, fill);
+                .window(&self.pyramid, Read::new(time, level, channel, ranges, fill));
         }
-        self.aligned(time, level, channel, ranges, warp, fill)
+        self.aligned(Read::new(time, level, channel, ranges, fill), warp)
     }
 
-    fn aligned(
-        &self,
-        time: u32,
-        level: usize,
-        channel: usize,
-        ranges: &[Range<u32>; 3],
-        warp: &Warp,
-        fill: NoData,
-    ) -> Result<VoxelData, Error> {
+    fn aligned(&self, read: Read<'_>, warp: &Warp) -> Result<VoxelData, Error> {
+        let Read {
+            level,
+            channel,
+            ranges,
+            fill,
+            ..
+        } = read;
         let extent = self.level_extent(level)?;
         let info = self.pyramid.level(level);
         let semantics = self.pyramid.channels()[channel].semantics();
@@ -244,9 +244,7 @@ impl Image {
         if plan.source().iter().any(|range| range.start >= range.end) {
             return Ok(align::filled(fill, ranges));
         }
-        let data = self
-            .vault
-            .window(&self.pyramid, time, level, channel, plan.source(), fill)?;
+        let data = self.vault.window(&self.pyramid, read.at(plan.source()))?;
         Ok(align::resample(&data, &plan, ranges, semantics, fill))
     }
 

@@ -299,6 +299,15 @@ impl Export {
         if info.truncated {
             return self.fail(truncation(renderer));
         }
+        if info.drawn && !info.surfaces.complete() {
+            return self.fail(format!(
+                "frame {} of the export draws {} of the {} surface layers its scene carries and drops {} of them; the surface budget cannot hold the layers this frame promises",
+                self.frame + 1,
+                info.surfaces.drawn(),
+                info.surfaces.requested(),
+                info.surfaces.dropped()
+            ));
+        }
         if info.drawn
             && let Some(needed) = self.levels.get(self.frame)
             && info.view.level > *needed

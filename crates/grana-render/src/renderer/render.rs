@@ -256,6 +256,7 @@ impl Renderer {
             time: frame.time,
             versions: scene.versions,
             assured: shot.assured,
+            awaits: frame.delivery.awaits(),
             prefetch: frame.delivery.prefetches(),
             hollow: Some(crate::hollow::Cursor::new(&resources.atlas, frame.time)),
         });
@@ -273,9 +274,9 @@ impl Renderer {
         }
         let stale = residence.passes_outdated(scene.versions);
         info.settled = outlook.settled;
-        info.view = residence.view();
-        info.view.level = outlook.levels.level;
+        info.view = residence.coverage(outlook.levels.level);
         info.truncated = outlook.truncated;
+        info.surfaces = SurfaceInfo::default();
         plan::prepare(plan::Tables {
             bricks: &mut resources.bricks,
             pyramid: &resources.pyramid,
@@ -414,6 +415,13 @@ impl Renderer {
         if stale {
             residence.load_passes(scene.versions);
         }
+        info.surfaces = match shot.surfaces && !shot.slice {
+            true => meshes.as_ref().map_or_else(
+                || SurfaceInfo::absent(scene.layers.len()),
+                MeshPasses::surface,
+            ),
+            false => SurfaceInfo::default(),
+        };
         Ok(Prepared {
             shot,
             levels: outlook.levels,

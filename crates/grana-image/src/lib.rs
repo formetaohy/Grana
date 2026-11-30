@@ -3,6 +3,7 @@ mod error;
 mod fingerprint;
 mod image;
 mod metric;
+mod read;
 mod reader;
 mod region;
 mod series;

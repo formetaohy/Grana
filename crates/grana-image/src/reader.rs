@@ -181,6 +181,26 @@ impl Reader {
         }
     }
 
+    pub(crate) fn read_region(
+        &self,
+        level: usize,
+        time: u32,
+        channel: usize,
+        ranges: &[Range<u32>; 3],
+    ) -> Result<VoxelData, Error> {
+        let extent = self.stored_extent(level);
+        let x = ranges[0].start..ranges[0].end.min(extent.x());
+        let y = ranges[1].start..ranges[1].end.min(extent.y());
+        let z = ranges[2].start..ranges[2].end.min(extent.z());
+        match self {
+            Self::Memory(series) => Ok(series.region(time, channel, x, y, z)),
+            Self::Zarr(image) => Ok(image.read_region(time, level, channel, x, y, z)?),
+            Self::Tiff(image) => Ok(image.read_region(time, level, channel, x, y, z)?),
+            Self::Czi(image) => Ok(image.read_region(time, level, channel, x, y, z)?),
+            Self::Readout(image) => Ok(image.read_region(time, level, channel, x, y, z)?),
+        }
+    }
+
     pub(crate) fn read_plane(
         &self,
         level: usize,
@@ -189,16 +209,12 @@ impl Reader {
         z: u32,
     ) -> Result<VoxelData, Error> {
         let extent = self.stored_extent(level);
-        let x = 0..extent.x();
-        let y = 0..extent.y();
-        let plane = z..z + 1;
-        match self {
-            Self::Memory(series) => Ok(series.region(time, channel, x, y, plane)),
-            Self::Zarr(image) => Ok(image.read_region(time, level, channel, x, y, plane)?),
-            Self::Tiff(image) => Ok(image.read_region(time, level, channel, x, y, plane)?),
-            Self::Czi(image) => Ok(image.read_region(time, level, channel, x, y, plane)?),
-            Self::Readout(image) => Ok(image.read_region(time, level, channel, x, y, plane)?),
-        }
+        self.read_region(
+            level,
+            time,
+            channel,
+            &[0..extent.x(), 0..extent.y(), z..z + 1],
+        )
     }
 
     pub(crate) fn stamp(

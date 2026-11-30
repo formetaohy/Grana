@@ -60,6 +60,88 @@ pub(crate) fn copy_plane(
     copy_arms!(U8, U16, U32, U64, I8, I16, I32, I64, F32, F64)
 }
 
+pub(crate) fn copy_region(
+    out: &mut VoxelData,
+    out_ranges: &[Range<u32>; 3],
+    source: &VoxelData,
+    source_dims: [u32; 3],
+    origin: [u32; 3],
+) {
+    assert_eq!(
+        out.format(),
+        source.format(),
+        "a region carries the format of the volume it serves"
+    );
+    assert_eq!(
+        source.voxel_count() as u64,
+        u64::from(source_dims[0]) * u64::from(source_dims[1]) * u64::from(source_dims[2]),
+        "a region holds the voxels its dimensions name"
+    );
+    let out_dims = dims(out_ranges);
+    let out_origin = origin_of(out_ranges);
+    let x = out_ranges[0].start.max(origin[0])..out_ranges[0].end.min(origin[0] + source_dims[0]);
+    let y = out_ranges[1].start.max(origin[1])..out_ranges[1].end.min(origin[1] + source_dims[1]);
+    let z = out_ranges[2].start.max(origin[2])..out_ranges[2].end.min(origin[2] + source_dims[2]);
+    if x.start >= x.end || y.start >= y.end || z.start >= z.end {
+        return;
+    }
+    macro_rules! copy_arms {
+        ($($variant:ident),*) => {
+            match (out, source) {
+                $(
+                    (VoxelData::$variant(out), VoxelData::$variant(source)) => {
+                        for layer in z.clone() {
+                            region_rows(
+                                out,
+                                out_dims,
+                                out_origin,
+                                source,
+                                source_dims,
+                                origin,
+                                &x,
+                                &y,
+                                layer,
+                            );
+                        }
+                    }
+                )*
+                _ => panic!("a region carries the format of the volume it serves"),
+            }
+        };
+    }
+    copy_arms!(U8, U16, U32, U64, I8, I16, I32, I64, F32, F64);
+}
+
+#[allow(clippy::too_many_arguments)]
+fn region_rows<T: Copy>(
+    out: &mut [T],
+    out_dims: [u32; 3],
+    out_origin: [u32; 3],
+    source: &[T],
+    source_dims: [u32; 3],
+    origin: [u32; 3],
+    x: &Range<u32>,
+    y: &Range<u32>,
+    z: u32,
+) {
+    let width = (x.end - x.start) as usize;
+    for line in y.clone() {
+        let source_at = (x.start - origin[0]) as usize
+            + source_dims[0] as usize
+                * ((line - origin[1]) as usize
+                    + source_dims[1] as usize * (z - origin[2]) as usize);
+        let out_at = (x.start - out_origin[0]) as usize
+            + out_dims[0] as usize
+                * ((line - out_origin[1]) as usize
+                    + out_dims[1] as usize * (z - out_origin[2]) as usize);
+        out[out_at..out_at + width].copy_from_slice(&source[source_at..source_at + width]);
+    }
+}
+
+fn origin_of(ranges: &[Range<u32>; 3]) -> [u32; 3] {
+    [ranges[0].start, ranges[1].start, ranges[2].start]
+}
+
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn plane_rows<T: Copy>(
     out: &mut [T],

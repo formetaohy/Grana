@@ -43,7 +43,7 @@ pub(crate) fn scan(scan: Scan<'_>) -> Result<Option<Probe>, String> {
     } = scan;
     assert!(limit > 0, "an export that probes holds at least one brick");
     let size = plan.size.to_array();
-    let views = plan
+    let mut views = plan
         .poses
         .iter()
         .map(|pose| {
@@ -54,6 +54,9 @@ pub(crate) fn scan(scan: Scan<'_>) -> Result<Option<Probe>, String> {
             )
         })
         .collect::<Vec<_>>();
+    for (_, visible) in views.iter_mut() {
+        visible.bricks.sort_unstable();
+    }
     let total = views
         .iter()
         .map(|(_, visible)| visible.bricks.len())

@@ -43,6 +43,7 @@ pub use fragment::{Fragment, fit as fragment_fit};
 pub use image::{
     Pixels, bytes as picture_bytes, stride as picture_stride, target as picture_target,
 };
+pub use mesh::SurfaceInfo;
 pub use pick::PickId;
 pub use profile::Profile;
 pub use renderer::{Delivery, Frame, FrameInfo, Renderer, Requests, ViewInfo};

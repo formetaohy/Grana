@@ -37,7 +37,7 @@ use crate::brick::{BrickArena, BrickTable};
 use crate::budget;
 use crate::frame::{FrameData, VolumeView};
 use crate::layout::Layouts;
-use crate::mesh::MeshPasses;
+use crate::mesh::{MeshPasses, SurfaceInfo};
 use crate::oit::Oit;
 use crate::oit_resolve::OitResolve;
 use crate::overlay::Overlays;
@@ -87,6 +87,7 @@ impl ViewInfo {
 #[derive(Clone, Copy, Debug, Default)]
 pub struct FrameInfo {
     pub view: ViewInfo,
+    pub surfaces: SurfaceInfo,
     pub drawn: bool,
     pub age: u32,
     pub history: bool,
@@ -102,6 +103,14 @@ pub struct FrameInfo {
 impl FrameInfo {
     pub fn refined(self) -> bool {
         self.converged || self.exhausted
+    }
+
+    pub fn presentable(self) -> bool {
+        self.drawn
+            && self.refined()
+            && self.view.complete()
+            && !self.fading
+            && self.surfaces.complete()
     }
 }
 
@@ -826,12 +835,9 @@ impl Renderer {
         let transparent = self.transparency(&frame);
         let shot = render::Shot::of(&frame, transparent);
         self.fit(device, queue, size, shot.demand())?;
-        let (mut target, created) = self
+        let (mut target, _created) = self
             .targets
             .take(device, &self.layouts, &self.present, size);
-        if created {
-            self.residence.forget_settled();
-        }
         let info = self.render(device, queue, &mut target, frame, shot);
         self.targets.put(target);
         assert!(

@@ -2,10 +2,11 @@ use std::ops::Range;
 use std::sync::Arc;
 
 use grana_store::{LruCache, Pool};
-use grana_volume::{Extent, NoData, Pyramid, VoxelData};
+use grana_volume::{Extent, Pyramid, VoxelData};
 use rayon::prelude::*;
 
 use crate::Error;
+use crate::read::Read;
 use crate::reader::Reader;
 use crate::region;
 use crate::slice::store::{Shape, Store};
@@ -32,25 +33,26 @@ impl Vault {
         &self.reader
     }
 
-    pub(crate) fn window(
-        &self,
-        pyramid: &Pyramid,
-        time: u32,
-        level: usize,
-        channel: usize,
-        ranges: &[Range<u32>; 3],
-        fill: NoData,
-    ) -> Result<VoxelData, Error> {
-        let extent = pyramid
-            .levels()
-            .get(level)
-            .ok_or_else(|| Error::Resolved {
-                detail: "the requested resolution level does not exist".to_string(),
-            })?
-            .extent();
+    pub(crate) fn window(&self, pyramid: &Pyramid, read: Read<'_>) -> Result<VoxelData, Error> {
+        let Read {
+            time,
+            level,
+            channel,
+            ranges,
+            fill,
+        } = read;
+        let info = pyramid.levels().get(level).ok_or_else(|| Error::Resolved {
+            detail: "the requested resolution level does not exist".to_string(),
+        })?;
+        let extent = info.extent();
         let clipped = clip(ranges, extent);
         let mut out = region::allocate(fill, ranges);
         if clipped.iter().any(|range| range.start >= range.end) {
+            return Ok(out);
+        }
+        if level < pyramid.stored() {
+            let held = self.reader.read_region(level, time, channel, &clipped)?;
+            place_box(&mut out, ranges, &clipped, &held);
             return Ok(out);
         }
         let rows = clipped[2].clone();
@@ -160,6 +162,21 @@ fn key(namespace: u64, time: u32, level: usize, channel: usize, z: u32) -> Key {
         channel: u32::try_from(channel).expect("a pyramid holds fewer than 4G channels"),
         z,
     }
+}
+
+fn place_box(
+    out: &mut VoxelData,
+    ranges: &[Range<u32>; 3],
+    clipped: &[Range<u32>; 3],
+    source: &VoxelData,
+) {
+    let source_dims = [
+        clipped[0].end - clipped[0].start,
+        clipped[1].end - clipped[1].start,
+        clipped[2].end - clipped[2].start,
+    ];
+    let origin = [clipped[0].start, clipped[1].start, clipped[2].start];
+    region::copy_region(out, ranges, source, source_dims, origin);
 }
 
 fn place(

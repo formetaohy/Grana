@@ -17,7 +17,15 @@ use grana_volume::{
 
 use crate::support::{budget, gpu, spot_set};
 
-fn play(delivery: Delivery) -> Option<(usize, usize, Vec<Duration>, usize)> {
+struct Played {
+    draws: usize,
+    frames: usize,
+    beats: Vec<Duration>,
+    stepped: usize,
+    presented: Vec<bool>,
+}
+
+fn play(delivery: Delivery) -> Option<Played> {
     let gpu = gpu()?;
     let path = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("assets/data/zebrafish_neuromast.ome.tif");
@@ -58,7 +66,7 @@ fn play(delivery: Delivery) -> Option<(usize, usize, Vec<Duration>, usize)> {
     let mut stepped = 0u32;
     let mut draws = 0usize;
     let mut beats = Vec::new();
-    let mut unpresented = 0usize;
+    let mut presented = vec![false; frames as usize];
     while stepped < frames {
         session.poll();
         let current = session.scene().expect("a scene").time();
@@ -76,13 +84,11 @@ fn play(delivery: Delivery) -> Option<(usize, usize, Vec<Duration>, usize)> {
             engine.upload(&bricks);
         }
         let now = Instant::now();
-        let mut advanced = false;
-        if now.duration_since(last) >= BEAT {
+        if now.duration_since(last) >= BEAT && engine.info().drawn {
             session.set_time((current + 1) % frames);
             beats.push(now.duration_since(last));
             last = now;
             stepped += 1;
-            advanced = true;
         }
         engine
             .draw(
@@ -98,29 +104,52 @@ fn play(delivery: Delivery) -> Option<(usize, usize, Vec<Duration>, usize)> {
             )
             .expect("the viewport draws");
         draws += 1;
-        if advanced && !engine.info().drawn {
-            unpresented += 1;
+        let info = engine.info();
+        if info.drawn {
+            assert!(
+                info.view.complete(),
+                "frame {current} presented {} of its {} bricks",
+                info.view.resident,
+                info.view.demand
+            );
+            presented[current as usize] = true;
         }
         assert!(
             Instant::now() < deadline,
-            "playback stalled at frame {current} after {stepped} of {frames} advances with {draws} draws"
+            "playback stalled at frame {current} after {stepped} of {frames} advances with {draws} draws: {:?}",
+            engine.info()
         );
         std::thread::sleep(Duration::from_millis(2));
     }
-    Some((draws, frames as usize, beats, unpresented))
+    Some(Played {
+        draws,
+        frames: frames as usize,
+        beats,
+        stepped: stepped as usize,
+        presented,
+    })
 }
 
 const BEAT: Duration = Duration::from_millis(90);
 
 #[test]
-fn playback_advances_through_the_time_series() {
-    let Some((draws, frames, beats, unpresented)) = play(Delivery::Playback) else {
+fn playback_presents_only_the_frames_its_bricks_fill() {
+    let Some(Played {
+        draws,
+        frames,
+        beats,
+        stepped,
+        presented,
+    }) = play(Delivery::Playback)
+    else {
         return;
     };
+    let shown = presented.iter().filter(|shown| **shown).count();
     assert_eq!(
-        unpresented, 0,
-        "the {unpresented} beats after the {frames} draws waited for residency instead of presenting the frame they moved to"
+        shown, frames,
+        "the {draws} draws presented {shown} of the {frames} frames over {stepped} advances"
     );
+    assert_eq!(beats.len(), stepped, "every advance follows a beat");
     let mut sorted = beats;
     sorted.sort_unstable();
     let median = sorted[sorted.len() / 2];

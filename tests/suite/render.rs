@@ -865,6 +865,120 @@ fn composites_a_mesh_layer() {
     assert_eq!(picked(&gpu, &mut renderer), PickId::None);
 }
 
+#[test]
+fn reports_the_surface_layers_its_budget_drops() {
+    let Some(gpu) = gpu() else {
+        return;
+    };
+    let volume = Volume::new(
+        EMPTY,
+        Spacing::new(1.0, 1.0, 1.0),
+        vec![Channel::new(
+            "empty",
+            [0.3, 0.6, 1.0],
+            VoxelData::U16(vec![0; EMPTY.voxel_count() as usize]),
+        )],
+    );
+    let pyramid = volume.pyramid();
+    let transfers = [TransferFunction::tinted([0.3, 0.6, 1.0])];
+    let channels = channels(&pyramid, &transfers);
+    let mut camera = Camera::new(35.0);
+    camera.fit(Vec3::from(volume.world_extent()), 1.0);
+    let quads = 60_000u32;
+    let centers = (0..quads)
+        .map(|index| {
+            let column = (index % 200) as f32;
+            let row = (index / 200) as f32;
+            ([column * 0.01, row * 0.01, 0.0], 0.002)
+        })
+        .collect::<Vec<_>>();
+    let mesh = Arc::new(PackedMesh::new(placed_quads(&centers)));
+    let styles = (0..quads)
+        .map(|_| Style::new([1.0, 0.1, 0.1], true, false, 1.0))
+        .collect::<Vec<_>>();
+    let layers = [Layer::new(
+        LayerKey::new(1, 0, 0),
+        1,
+        1,
+        mesh,
+        Arc::from(styles),
+        0,
+    )];
+    let scene = SceneFrame {
+        versions: versions(),
+        channels: &channels,
+        shading: Shading::default(),
+        step_scale: 1.0,
+        layers: &layers,
+        splats: Splats::empty(),
+        overlays: &[],
+    };
+    let target = texture(&gpu, SIDE);
+    let view_texture = target.create_view(&Default::default());
+    let lean = 32 << 20;
+    let mut renderer = Renderer::new(
+        gpu.device(),
+        gpu.queue(),
+        wgpu::TextureFormat::Rgba8Unorm,
+        &crate::support::ledger(),
+        lean,
+        gpu.pipelines(),
+    );
+    renderer
+        .set_dataset(
+            gpu.device(),
+            &pyramid,
+            budget(lean, [SIDE, SIDE]),
+            [SIDE, SIDE],
+            grana_render::Demand::full(),
+        )
+        .expect("the lean budget holds the volume");
+    let view = View {
+        target: &view_texture,
+        camera: &camera,
+        region: Region::none(),
+        scene: &scene,
+        viewport: WHOLE,
+        delivery: grana_render::Delivery::Immediate,
+    };
+    let info = renderer
+        .draw(gpu.device(), gpu.queue(), frame(&view))
+        .expect("the frame draws");
+    assert_eq!(info.surfaces.requested(), 1, "the scene carries one layer");
+    assert_eq!(
+        info.surfaces.drawn(),
+        0,
+        "a layer larger than the surface budget is not drawn"
+    );
+    assert_eq!(
+        info.surfaces.dropped(),
+        1,
+        "the layer the budget dropped is counted"
+    );
+    assert!(
+        !info.surfaces.complete(),
+        "a dropped layer completes nothing"
+    );
+    assert!(
+        !info.presentable(),
+        "a frame without the layers its scene carries is not presentable"
+    );
+
+    let mut roomy = build_renderer(&gpu, &pyramid);
+    let info = roomy
+        .draw(gpu.device(), gpu.queue(), frame(&view))
+        .expect("the roomy frame draws");
+    assert_eq!(
+        info.surfaces.drawn(),
+        1,
+        "the same layer fits a budget that holds it"
+    );
+    assert!(
+        info.surfaces.complete(),
+        "every layer the scene carries is drawn"
+    );
+}
+
 fn empty_channel(pyramid: &Pyramid, visible: bool) -> Vec<grana_render::ChannelRow> {
     pyramid
         .channels()

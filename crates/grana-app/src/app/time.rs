@@ -8,7 +8,11 @@ use super::{App, PLAYBACK_INTERVAL, STREAM_POLL};
 impl App {
     pub(super) fn playback_wait(&self) -> Duration {
         self.last_advance.map_or(Duration::ZERO, |last| {
-            PLAYBACK_INTERVAL.saturating_sub(last.elapsed())
+            let elapsed = last.elapsed();
+            match elapsed < PLAYBACK_INTERVAL {
+                true => PLAYBACK_INTERVAL - elapsed,
+                false => STREAM_POLL,
+            }
         })
     }
 
@@ -53,6 +57,9 @@ impl App {
         let frames = scene.frame_count();
         if frames <= 1 {
             self.workspace.playback.playing = false;
+            return;
+        }
+        if !self.frame_info().drawn {
             return;
         }
         let current = scene.time();

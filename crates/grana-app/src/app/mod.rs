@@ -506,6 +506,7 @@ impl App {
             streaming: self.streaming(),
             requested: self.requested_dataset,
             loaded: self.session.scene().is_some(),
+            traced: self.session.surfaces_settled(),
             info: self.frame_info(),
         }
         .allows()
@@ -527,11 +528,15 @@ impl App {
             },
             Some(_) => {
                 let info = self.frame_info();
+                let surfaces = info.surfaces;
                 format!(
-                    "level {}, {} of {} bricks resident, {} samples, converged {}, fading {}",
+                    "level {}, {} of {} bricks resident, {} of {} surface layers drawn with {} dropped, {} samples, converged {}, fading {}",
                     info.view.level,
                     info.view.resident,
                     info.view.demand,
+                    surfaces.drawn(),
+                    surfaces.requested(),
+                    surfaces.dropped(),
                     info.age,
                     info.converged,
                     info.fading
@@ -573,10 +578,12 @@ impl App {
     }
     pub(super) fn write_capture(&mut self, path: &Path) {
         let state = self.capture_state();
+        let scene = self.engine.as_ref().and_then(grana_engine::Engine::view);
         let Some(surface) = self.surface.as_mut() else {
             return;
         };
-        let (pixels, size, format) = match surface.ui.capture() {
+        let captured = surface.ui.capture(scene);
+        let (pixels, size, format) = match captured {
             Ok(captured) => captured,
             Err(detail) => {
                 self.fail(detail);

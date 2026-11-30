@@ -245,6 +245,7 @@ impl Engine {
                     content,
                     detail: detail.clone(),
                 });
+                self.info = FrameInfo::default();
                 Err(detail)
             }
         }

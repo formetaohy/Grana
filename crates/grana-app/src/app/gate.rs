@@ -6,6 +6,7 @@ pub(super) struct Gate {
     pub(super) streaming: bool,
     pub(super) requested: bool,
     pub(super) loaded: bool,
+    pub(super) traced: bool,
     pub(super) info: FrameInfo,
 }
 
@@ -17,13 +18,13 @@ impl Gate {
         if !self.loaded {
             return !self.requested;
         }
-        self.info.drawn && self.info.refined() && self.info.view.complete() && !self.info.fading
+        self.traced && self.info.presentable()
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use grana_render::ViewInfo;
+    use grana_render::{SurfaceInfo, ViewInfo};
 
     use super::*;
 
@@ -34,6 +35,7 @@ mod tests {
             streaming: false,
             requested: true,
             loaded: true,
+            traced: true,
             info: FrameInfo {
                 view: ViewInfo {
                     level: 0,
@@ -87,6 +89,20 @@ mod tests {
         assert!(
             !streaming.allows(),
             "a capture waits for the stream the frame needs"
+        );
+
+        let mut tracing = settled();
+        tracing.traced = false;
+        assert!(
+            !tracing.allows(),
+            "a capture waits for the surfaces the scene asks for"
+        );
+
+        let mut coarse = settled();
+        coarse.info.surfaces = SurfaceInfo::absent(1);
+        assert!(
+            !coarse.allows(),
+            "a frame without the surface layers its scene carries is never captured"
         );
     }
 }

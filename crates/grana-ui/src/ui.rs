@@ -44,7 +44,6 @@ pub struct Ui<A = ()> {
     pub(crate) damage: crate::paint::Damage,
     pub(crate) scene_bounds: Rect,
     pub(crate) scene_seen: bool,
-    pub(crate) scene_view: Option<wgpu::TextureView>,
     pub(crate) change: Change,
     pub(crate) scale: f32,
     pub(crate) size: Vec2,
@@ -103,7 +102,6 @@ impl<A: Clone> Ui<A> {
             damage: crate::paint::Damage::None,
             scene_bounds: Rect::ZERO,
             scene_seen: false,
-            scene_view: None,
             change: Change::default(),
             scale: 1.0,
             size: Vec2::ZERO,
@@ -432,7 +430,6 @@ impl<A: Clone> Ui<A> {
             damage.full();
         }
         let damage = paint_damage(damage, self.scale, self.size);
-        self.scene_view = scene.cloned();
         {
             let Self {
                 renderer,
@@ -467,7 +464,10 @@ impl<A: Clone> Ui<A> {
         self.damage = crate::paint::Damage::None;
     }
 
-    pub fn capture(&mut self) -> Result<(Vec<u8>, [u32; 2], wgpu::TextureFormat), String> {
+    pub fn capture(
+        &mut self,
+        scene: Option<&wgpu::TextureView>,
+    ) -> Result<(Vec<u8>, [u32; 2], wgpu::TextureFormat), String> {
         let mut encoder =
             self.renderer
                 .device()
@@ -481,7 +481,7 @@ impl<A: Clone> Ui<A> {
                 images: &self.images,
             },
             layer_set(&self.layers, &self.overlay),
-            self.scene_view.as_ref(),
+            scene,
         );
         self.renderer.read_color(encoder, &image)
     }
