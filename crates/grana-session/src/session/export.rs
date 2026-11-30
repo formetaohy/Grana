@@ -285,6 +285,66 @@ impl Session {
         self.tasks.defer_csv(path, request.key(), name);
     }
 
+    pub(super) fn export_points(&mut self) {
+        if self.tasks.writing() {
+            self.message = Some(Message::error("an export is already running"));
+            return;
+        }
+        let Some(scene) = self.scene.as_ref() else {
+            self.message = Some(Message::error(
+                "open a dataset before exporting its measurement points",
+            ));
+            return;
+        };
+        let points = point_count(scene);
+        if points == 0 {
+            self.message = Some(Message::info(
+                "place a measurement point before exporting them",
+            ));
+            return;
+        }
+        let file_name = format!("{}-points.csv", crate::slug(scene.dataset.name()));
+        self.ask(
+            Inquiry::save("Export measurement points", file_name).filter("CSV", &["csv"]),
+            |session, path| {
+                if let Some(path) = path {
+                    session.write_points(path);
+                }
+            },
+        );
+    }
+
+    fn write_points(&mut self, path: PathBuf) {
+        let Some(scene) = self.scene.as_ref() else {
+            self.message = Some(Message::error(
+                "open a dataset before exporting its measurement points",
+            ));
+            return;
+        };
+        let Some(channels) = self.analysis_channels() else {
+            self.message = Some(Message::error(
+                "the dataset decodes before it exports its measurement points",
+            ));
+            return;
+        };
+        let source = Arc::new(grana_scene::PointsSource::new(
+            scene,
+            Arc::new(grana_pipeline::points::Sampler::new(channels)),
+            scene.point_reach(),
+        ));
+        let interval = scene.dataset.frame_interval();
+        let label = format!("Exporting {} measurement points", point_count(scene));
+        self.message = None;
+        self.tasks.csv = Some((
+            Writer::start(label, path, move |_, progress, path| {
+                let table = grana_pipeline::points::build(source, interval)?;
+                let rows = (0..table.rows() as u32).collect::<Vec<_>>();
+                write(path, &table, &rows, progress).map(|_| ())
+            }),
+            "measurement point".to_string(),
+        ));
+    }
+
     fn export_spatial(&mut self) {
         let Some(scene) = self.scene.as_ref() else {
             return;
@@ -621,6 +681,14 @@ impl Session {
         });
         self.touch();
     }
+}
+
+fn point_count(scene: &Scene) -> usize {
+    scene
+        .annotations
+        .iter()
+        .filter(|annotation| annotation.kind().tag() == grana_scene::AnnotationTag::Point)
+        .count()
 }
 
 fn mesh_name(scene: &Scene, set: ObjectSetId, format: MeshFormat) -> Option<String> {

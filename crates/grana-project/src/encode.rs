@@ -123,6 +123,23 @@ impl Encode for DerivedSpec {
             grana_scene::Operation::Bleach => {
                 writer.u8(5);
             }
+            grana_scene::Operation::Linear(linear) => {
+                writer.u8(6);
+                writer.u32(linear.terms().len() as u32);
+                for term in linear.terms() {
+                    writer.u32(term.channel() as u32);
+                    writer.f32(term.coefficient());
+                }
+                writer.f32(linear.offset());
+            }
+            grana_scene::Operation::Boolean(boolean) => {
+                writer.u8(7);
+                writer.u8(boolean.operator().code());
+                writer.u32(boolean.channels().len() as u32);
+                for channel in boolean.channels() {
+                    writer.u32(*channel as u32);
+                }
+            }
         }
     }
 }

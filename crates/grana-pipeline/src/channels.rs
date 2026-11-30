@@ -8,10 +8,10 @@ use grana_image::{Format, Image, Labels, Metric};
 use grana_object::Mask;
 use grana_optics::{KernelBank, Psf};
 use grana_restore::{Job as RestoreJob, Restorer};
-use grana_scene::{DerivedSpec, MaskChannel, Operation, Registration, Scene};
+use grana_scene::{DerivedSpec, MaskChannel, Operation, Registration, Scene, Term};
 use grana_volume::{
-    BrickCoord, BrickData, BrickGrid, ChannelSet, Extent, Intensity, Level, NoData, Pyramid,
-    VoxelData, blank_brick, pad_brick,
+    BrickCoord, BrickData, BrickGrid, ChannelInfo, ChannelSet, Extent, Intensity, Level, NoData,
+    Pyramid, VoxelData, blank_brick, pad_brick,
 };
 use grana_warp::{Warp, Warps};
 
@@ -154,6 +154,19 @@ fn spec_digest<'a>(specs: impl IntoIterator<Item = &'a DerivedSpec>) -> u64 {
             Operation::Smooth(smooth) => smooth.sigma().to_bits().hash(&mut hasher),
             Operation::Background(background) => background.radius().to_bits().hash(&mut hasher),
             Operation::Ratio(ratio) => ratio.denominator().hash(&mut hasher),
+            Operation::Linear(linear) => {
+                for term in linear.terms() {
+                    term.channel().hash(&mut hasher);
+                    term.coefficient().to_bits().hash(&mut hasher);
+                }
+                linear.offset().to_bits().hash(&mut hasher);
+            }
+            Operation::Boolean(boolean) => {
+                boolean.operator().code().hash(&mut hasher);
+                for channel in boolean.channels() {
+                    channel.hash(&mut hasher);
+                }
+            }
             Operation::Bleach => 0u8.hash(&mut hasher),
         }
     }
@@ -360,6 +373,61 @@ impl Channels {
             }
         }
         Ok(Intensity::new(0.0, if max > 0.0 { max } else { 1.0 }))
+    }
+
+    pub fn linear_range(&self, terms: &[Term], offset: f32) -> Result<Intensity, ChannelsError> {
+        let channels = self.channels();
+        if terms.is_empty() {
+            return Err(ChannelsError::Derived {
+                detail: "a linear channel sums the channels it names".to_string(),
+            });
+        }
+        if terms.iter().any(|term| term.channel() >= channels) {
+            return Err(ChannelsError::Derived {
+                detail: "a linear channel sums channels of the dataset".to_string(),
+            });
+        }
+        let info = self.level(0)?;
+        let extent = info.extent();
+        let limits = [extent.x(), extent.y(), extent.z()];
+        let ranges = [0, 1, 2].map(|axis| {
+            let window = limits[axis].min(TILE);
+            let start = (limits[axis] - window) / 2;
+            start..start + window
+        });
+        let count = Extent::new(
+            ranges[0].end - ranges[0].start,
+            ranges[1].end - ranges[1].start,
+            ranges[2].end - ranges[2].start,
+        )
+        .voxel_count() as usize;
+        let mut values = vec![offset; count];
+        let mut operand = vec![0.0f32; count];
+        for term in terms {
+            let no_data = self
+                .pyramid
+                .channels()
+                .get(term.channel())
+                .and_then(ChannelInfo::no_data);
+            let data = self.read_region(0, 0, term.channel(), &ranges, &Warp::IDENTITY)?;
+            data.write_values_absent_as_nan(no_data, &mut operand);
+            for (value, operand) in values.iter_mut().zip(&operand) {
+                *value = match operand.is_finite() {
+                    true => *value + term.coefficient() * operand,
+                    false => f32::NAN,
+                };
+            }
+        }
+        let mut min = f32::INFINITY;
+        let mut max = f32::NEG_INFINITY;
+        for value in values.iter().copied().filter(|value| value.is_finite()) {
+            min = min.min(value);
+            max = max.max(value);
+        }
+        Ok(match min < max {
+            true => Intensity::new(min, max),
+            false => Intensity::new(0.0, 1.0),
+        })
     }
 
     fn channels(&self) -> usize {
@@ -641,9 +709,11 @@ impl Channels {
                             .bleach_factors(spec.source(), scene.drifts())
                             .map_err(|error| error.to_string()),
                     },
-                    Operation::Smooth(_) | Operation::Background(_) | Operation::Ratio(_) => {
-                        Kind::Operator
-                    }
+                    Operation::Smooth(_)
+                    | Operation::Background(_)
+                    | Operation::Ratio(_)
+                    | Operation::Linear(_)
+                    | Operation::Boolean(_) => Kind::Operator,
                 };
                 Node { spec, kind }
             })

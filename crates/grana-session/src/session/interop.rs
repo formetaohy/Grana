@@ -373,7 +373,7 @@ fn lineage(
                 next,
                 row.time,
                 anchor.position(),
-                radius,
+                [radius; 3],
                 quality,
             ));
             ids.insert(

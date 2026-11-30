@@ -1,9 +1,14 @@
 use grana_optics::{Kernel, MeasuredPsf, Psf, PsfParams};
-use grana_scene::{DerivedSpec as SceneDerivedSpec, Scene, mask_info, mask_intensity};
+use grana_scene::{
+    DerivedSpec as SceneDerivedSpec, Scene, Term as SceneTerm, mask_info, mask_intensity,
+    presence_info,
+};
 use grana_volume::{ChannelInfo, Intensity, Spacing};
 
 use crate::stage::Staged;
-use crate::{DerivedSpec, Protocol, ProtocolError, RestoreSpec as ProtocolRestoreSpec};
+use crate::{
+    BooleanOperator, DerivedSpec, Protocol, ProtocolError, RestoreSpec as ProtocolRestoreSpec,
+};
 
 impl Protocol {
     pub fn derived_infos(&self, base: &[ChannelInfo]) -> Result<Vec<ChannelInfo>, ProtocolError> {
@@ -17,6 +22,23 @@ impl Protocol {
                     spec.channel()
                 ))
             })?;
+            for operand in spec.operands() {
+                let Some(at) = position(&channels, operand) else {
+                    return Err(ProtocolError::Invalid(format!(
+                        "the derived channel {} reads the missing channel {}",
+                        spec.name(),
+                        operand
+                    )));
+                };
+                if matches!(spec, DerivedSpec::Boolean(_))
+                    && channels[at].semantics() != grana_volume::VoxelSemantics::Presence
+                {
+                    return Err(ProtocolError::Invalid(format!(
+                        "the boolean channel {} combines the channel {operand}, which carries no presence",
+                        spec.name()
+                    )));
+                }
+            }
             let info = match spec {
                 DerivedSpec::Mask(mask) => mask_info(&mask.name, mask.tint, &channels[source]),
                 DerivedSpec::Restore(restore) => restore_info(restore),
@@ -27,17 +49,15 @@ impl Protocol {
                     operator_info(&background.name, background.tint, background.intensity)
                 }
                 DerivedSpec::Ratio(ratio) => {
-                    if position(&channels, &ratio.denominator).is_none() {
-                        return Err(ProtocolError::Invalid(format!(
-                            "the ratio channel {} divides the missing channel {}",
-                            ratio.name, ratio.denominator
-                        )));
-                    }
                     operator_info(&ratio.name, ratio.tint, ratio.intensity)
                 }
                 DerivedSpec::Bleach(bleach) => {
                     operator_info(&bleach.name, bleach.tint, bleach.intensity)
                 }
+                DerivedSpec::Linear(linear) => {
+                    operator_info(&linear.name, linear.tint, linear.intensity)
+                }
+                DerivedSpec::Boolean(boolean) => presence_info(&boolean.name, boolean.tint),
             };
             channels.push(info.clone());
             infos.push(info);
@@ -63,18 +83,22 @@ impl Protocol {
             .iter()
             .enumerate()
             .map(|(index, spec)| {
-                let source = position(channels, spec.channel()).ok_or_else(|| {
-                    ProtocolError::Invalid(format!(
-                        "the derived channel {} derives from a channel of the dataset that the protocol does not stage",
-                        spec.name()
-                    ))
-                })?;
-                if source >= base + index {
-                    return Err(ProtocolError::Invalid(format!(
-                        "the derived channel {} derives from a channel that follows it",
-                        spec.name()
-                    )));
-                }
+                let operand = |name: &str| -> Result<usize, ProtocolError> {
+                    let at = position(channels, name).ok_or_else(|| {
+                        ProtocolError::Invalid(format!(
+                            "the derived channel {} reads a channel of the dataset that the protocol does not stage",
+                            spec.name()
+                        ))
+                    })?;
+                    if at >= base + index {
+                        return Err(ProtocolError::Invalid(format!(
+                            "the derived channel {} reads a channel that follows it",
+                            spec.name()
+                        )));
+                    }
+                    Ok(at)
+                };
+                let source = operand(spec.channel())?;
                 Ok(match spec {
                     DerivedSpec::Mask(mask) => {
                         let position = self
@@ -120,19 +144,7 @@ impl Protocol {
                         )
                     }
                     DerivedSpec::Ratio(ratio) => {
-                        let denominator =
-                            position(channels, &ratio.denominator).ok_or_else(|| {
-                                ProtocolError::Invalid(format!(
-                                    "the ratio channel {} divides a channel of the dataset that the protocol does not stage",
-                                    ratio.name
-                                ))
-                            })?;
-                        if denominator >= base + index || denominator == source {
-                            return Err(ProtocolError::Invalid(format!(
-                                "the ratio channel {} divides a channel that follows it",
-                                ratio.name
-                            )));
-                        }
+                        let denominator = operand(&ratio.denominator)?;
                         SceneDerivedSpec::ratio(
                             source,
                             denominator,
@@ -147,9 +159,40 @@ impl Protocol {
                         bleach.tint,
                         Intensity::new(bleach.intensity[0], bleach.intensity[1]),
                     ),
+                    DerivedSpec::Linear(linear) => SceneDerivedSpec::linear(
+                        linear
+                            .terms
+                            .iter()
+                            .map(|term| {
+                                operand(&term.channel)
+                                    .map(|at| SceneTerm::new(at, term.coefficient))
+                            })
+                            .collect::<Result<Vec<SceneTerm>, ProtocolError>>()?,
+                        linear.offset,
+                        linear.name.clone(),
+                        linear.tint,
+                        Intensity::new(linear.intensity[0], linear.intensity[1]),
+                    ),
+                    DerivedSpec::Boolean(boolean) => SceneDerivedSpec::boolean(
+                        operator(boolean.operator),
+                        boolean
+                            .channels
+                            .iter()
+                            .map(|channel| operand(channel))
+                            .collect::<Result<Vec<usize>, ProtocolError>>()?,
+                        boolean.name.clone(),
+                        boolean.tint,
+                    ),
                 })
             })
             .collect()
+    }
+}
+
+fn operator(operator: BooleanOperator) -> grana_scene::BooleanOperator {
+    match operator {
+        BooleanOperator::And => grana_scene::BooleanOperator::And,
+        BooleanOperator::Or => grana_scene::BooleanOperator::Or,
     }
 }
 

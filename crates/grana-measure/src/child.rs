@@ -218,6 +218,9 @@ impl ChildMetric {
                     }
                 }
             }
+            Objects::Points(_) => {
+                panic!("the child metric {self:?} is read from measurement points")
+            }
         }
     }
 }

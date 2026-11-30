@@ -54,6 +54,13 @@ labels! {
     background => "Background" / "背景";
     ratio => "Ratio" / "比值";
     bleach => "Bleach" / "漂白";
+    arithmetic => "Arithmetic" / "算术";
+    boolean => "Boolean" / "布尔";
+    and => "AND" / "与";
+    or => "OR" / "或";
+    coefficient => "Coefficient" / "系数";
+    add_term => "Add Term" / "添加项";
+    remove_term => "Remove term" / "移除项";
     channel_operators => "Channel Operators" / "通道算子";
     remove_channel => "Remove Channel" / "移除通道";
     bead_threshold => "Bead Threshold" / "微球阈值";

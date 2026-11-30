@@ -2995,13 +2995,6 @@ impl ObjectSet {
         self.tracks = None;
     }
 
-    pub fn centrelines(&self) -> bool {
-        self.frames
-            .iter()
-            .filter_map(|slot| slot.frame.as_ref())
-            .all(Frame::centrelines)
-    }
-
     pub fn tracks(&self) -> Option<&TrackLayer> {
         self.tracks.as_ref()
     }

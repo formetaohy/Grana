@@ -297,6 +297,19 @@ impl Scene {
                 Operation::Ratio(ratio) => {
                     hash = mix(hash, ratio.denominator() as u64);
                 }
+                Operation::Linear(linear) => {
+                    for term in linear.terms() {
+                        hash = mix(hash, term.channel() as u64);
+                        hash = mix(hash, u64::from(term.coefficient().to_bits()));
+                    }
+                    hash = mix(hash, u64::from(linear.offset().to_bits()));
+                }
+                Operation::Boolean(boolean) => {
+                    hash = mix(hash, u64::from(boolean.operator().code()));
+                    for channel in boolean.channels() {
+                        hash = mix(hash, *channel as u64);
+                    }
+                }
                 Operation::Bleach => {}
             }
         }

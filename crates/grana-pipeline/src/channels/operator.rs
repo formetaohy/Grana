@@ -1,6 +1,8 @@
 use std::ops::Range;
 
-use grana_scene::{DerivedSpec, GAUSSIAN_REACH, Operation};
+use grana_scene::{
+    BooleanOperator, BooleanSpec, DerivedSpec, GAUSSIAN_REACH, LinearSpec, Operation,
+};
 use grana_volume::{ChannelInfo, Level, Spacing, VoxelData};
 
 use super::ChannelsError;
@@ -27,7 +29,9 @@ pub(super) fn halo(spec: &DerivedSpec, info: Level) -> Result<[u32; 3], Channels
         Operation::Ratio(_)
         | Operation::Mask { .. }
         | Operation::Restore(_)
-        | Operation::Bleach => [0; 3],
+        | Operation::Bleach
+        | Operation::Linear(_)
+        | Operation::Boolean(_) => [0; 3],
     };
     for axis in 0..3 {
         if result[axis] > HALO_LIMIT || result[axis] >= limits[axis] {
@@ -57,6 +61,8 @@ pub(super) fn read(
         Operation::Ratio(ratio) => {
             ratio_channel(spec, reader, ranges, channels, ratio.denominator())
         }
+        Operation::Linear(linear) => linear_channel(spec, reader, ranges, channels, linear),
+        Operation::Boolean(boolean) => boolean_channel(spec, reader, ranges, channels, boolean),
         Operation::Mask { .. } | Operation::Restore(_) | Operation::Bleach => {
             Err(ChannelsError::Derived {
                 detail: format!("{} is not an operator channel", spec.name()),
@@ -68,15 +74,14 @@ pub(super) fn read(
 fn channel_info<'a>(
     channels: &'a [ChannelInfo],
     spec: &DerivedSpec,
+    channel: usize,
 ) -> Result<&'a ChannelInfo, ChannelsError> {
-    channels
-        .get(spec.source())
-        .ok_or_else(|| ChannelsError::Derived {
-            detail: format!(
-                "the operator channel {} reads a channel of the dataset",
-                spec.name()
-            ),
-        })
+    channels.get(channel).ok_or_else(|| ChannelsError::Derived {
+        detail: format!(
+            "the operator channel {} reads a channel of the dataset",
+            spec.name()
+        ),
+    })
 }
 
 fn smooth_channel(
@@ -95,7 +100,7 @@ fn smooth_channel(
     let dims = dims(&expanded);
     let sigmas = sigma.map_axis(info.spacing(), |sigma, step| sigma / step);
     let kernels = [0, 1, 2].map(|axis| gaussian(sigmas[axis]));
-    let source = channel_info(channels, spec)?;
+    let source = channel_info(channels, spec, spec.source())?;
     let mut values = vec![0.0f32; dims[0] * dims[1] * dims[2]];
     data.write_values_absent_as_nan(source.no_data(), &mut values);
     let present = values
@@ -132,7 +137,7 @@ fn background_channel(
     let expanded = expand(ranges, &halo, &limits);
     let data = reader.read(spec.source(), &expanded)?;
     let dims = dims(&expanded);
-    let source = channel_info(channels, spec)?;
+    let source = channel_info(channels, spec, spec.source())?;
     let mut values = vec![0.0f32; dims[0] * dims[1] * dims[2]];
     data.write_values_absent_as_nan(source.no_data(), &mut values);
     let present = values
@@ -168,15 +173,8 @@ fn ratio_channel(
     let dims = dims(ranges);
     let numerator = reader.read(spec.source(), ranges)?;
     let divisor = reader.read(denominator, ranges)?;
-    let up = channel_info(channels, spec)?;
-    let down = channels
-        .get(denominator)
-        .ok_or_else(|| ChannelsError::Derived {
-            detail: format!(
-                "the ratio channel {} divides a channel of the dataset",
-                spec.name()
-            ),
-        })?;
+    let up = channel_info(channels, spec, spec.source())?;
+    let down = channel_info(channels, spec, denominator)?;
     let mut values = vec![0.0f32; dims[0] * dims[1] * dims[2]];
     let mut divisors = vec![0.0f32; values.len()];
     numerator.write_values_absent_as_nan(up.no_data(), &mut values);
@@ -188,6 +186,61 @@ fn ratio_channel(
             f32::NAN
         };
     }
+    Ok(VoxelData::F32(values))
+}
+
+fn linear_channel(
+    spec: &DerivedSpec,
+    reader: &dyn RegionSource,
+    ranges: &[Range<u32>; 3],
+    channels: &[ChannelInfo],
+    linear: &LinearSpec,
+) -> Result<VoxelData, ChannelsError> {
+    let dims = dims(ranges);
+    let mut values = vec![linear.offset(); dims[0] * dims[1] * dims[2]];
+    let mut operand = vec![0.0f32; values.len()];
+    for term in linear.terms() {
+        let info = channel_info(channels, spec, term.channel())?;
+        let data = reader.read(term.channel(), ranges)?;
+        data.write_values_absent_as_nan(info.no_data(), &mut operand);
+        for (value, operand) in values.iter_mut().zip(&operand) {
+            *value = match operand.is_finite() {
+                true => *value + term.coefficient() * operand,
+                false => f32::NAN,
+            };
+        }
+    }
+    Ok(VoxelData::F32(values))
+}
+
+fn boolean_channel(
+    spec: &DerivedSpec,
+    reader: &dyn RegionSource,
+    ranges: &[Range<u32>; 3],
+    channels: &[ChannelInfo],
+    boolean: &BooleanSpec,
+) -> Result<VoxelData, ChannelsError> {
+    let dims = dims(ranges);
+    let operator = boolean.operator();
+    let mut present = vec![operator == BooleanOperator::And; dims[0] * dims[1] * dims[2]];
+    let mut operand = vec![0.0f32; present.len()];
+    for channel in boolean.channels() {
+        let info = channel_info(channels, spec, *channel)?;
+        let data = reader.read(*channel, ranges)?;
+        data.write_values_absent_as_nan(info.no_data(), &mut operand);
+        let fill = info.fill().value() as f32;
+        for (present, value) in present.iter_mut().zip(&operand) {
+            let holds = value.is_finite() && *value != fill;
+            *present = match operator {
+                BooleanOperator::And => *present && holds,
+                BooleanOperator::Or => *present || holds,
+            };
+        }
+    }
+    let values = present
+        .iter()
+        .map(|present| if *present { 1.0 } else { 0.0 })
+        .collect();
     Ok(VoxelData::F32(values))
 }
 
@@ -396,6 +449,78 @@ mod tests {
         .with_no_data(NoData::F32(-1.0))
     }
 
+    struct Pair;
+
+    impl RegionSource for Pair {
+        fn read(
+            &self,
+            channel: usize,
+            ranges: &[std::ops::Range<u32>; 3],
+        ) -> Result<VoxelData, ChannelsError> {
+            let dims = dims(ranges);
+            let mut values =
+                vec![if channel == 0 { 3.0f32 } else { 1.5f32 }; dims[0] * dims[1] * dims[2]];
+            for z in ranges[2].clone() {
+                for y in ranges[1].clone() {
+                    for x in ranges[0].clone() {
+                        let index = (x - ranges[0].start) as usize
+                            + dims[0]
+                                * ((y - ranges[1].start) as usize
+                                    + dims[1] * (z - ranges[2].start) as usize);
+                        if x == 0 && y == 0 && z == 0 {
+                            values[index] = if channel == 0 { -1.0 } else { 0.0 };
+                        } else if channel == 1 && y == 0 && z == 0 && x <= 2 {
+                            values[index] = if x == 2 { -1.0 } else { 0.0 };
+                        }
+                    }
+                }
+            }
+            Ok(VoxelData::F32(values))
+        }
+    }
+
+    fn presence(name: &str) -> ChannelInfo {
+        ChannelInfo::new(
+            name,
+            [1.0, 1.0, 1.0],
+            Statistics::declared(Intensity::new(0.0, 1.0), VoxelSemantics::Presence),
+            VoxelFormat::F32,
+        )
+    }
+
+    struct Presence;
+
+    impl RegionSource for Presence {
+        fn read(
+            &self,
+            channel: usize,
+            ranges: &[std::ops::Range<u32>; 3],
+        ) -> Result<VoxelData, ChannelsError> {
+            let dims = dims(ranges);
+            let mut values = vec![1.0f32; dims[0] * dims[1] * dims[2]];
+            for z in ranges[2].clone() {
+                for y in ranges[1].clone() {
+                    for x in ranges[0].clone() {
+                        let index = (x - ranges[0].start) as usize
+                            + dims[0]
+                                * ((y - ranges[1].start) as usize
+                                    + dims[1] * (z - ranges[2].start) as usize);
+                        let empty = (x == 0 && y == 0 && z == 0)
+                            || (channel == 0 && x == 3 && y == 0 && z == 0)
+                            || (channel == 1 && x == 1 && y == 0 && z == 0);
+                        let missing = channel == 0 && x == 2 && y == 0 && z == 0;
+                        values[index] = match (empty, missing) {
+                            (_, true) => f32::NAN,
+                            (true, false) => 0.0,
+                            (false, false) => 1.0,
+                        };
+                    }
+                }
+            }
+            Ok(VoxelData::F32(values))
+        }
+    }
+
     #[test]
     fn keeps_missing_voxels_out_of_smoothed_and_ratio_channels() {
         let extent = Extent::new(24, 24, 24);
@@ -445,6 +570,106 @@ mod tests {
         assert!(
             (at(&values, 8, 8, 8) - 1.0).abs() < 1.0e-6,
             "a valid ratio divides its two channels"
+        );
+    }
+
+    #[test]
+    fn combines_missing_voxels_through_arithmetic_and_boolean_channels() {
+        let extent = Extent::new(24, 24, 24);
+        let info = Level::new(extent, Spacing::new(1.0, 1.0, 1.0));
+        let source = Pair;
+        let channels = [channel("minuend"), channel("subtrahend")];
+        let ranges = [0..24, 0..24, 0..24];
+        let at = |values: &[f32], x: usize, y: usize, z: usize| values[x + 24 * (y + 24 * z)];
+
+        let linear = DerivedSpec::linear(
+            vec![
+                grana_scene::Term::new(0, 1.0),
+                grana_scene::Term::new(1, -1.0),
+            ],
+            0.5,
+            "difference",
+            [1.0, 1.0, 1.0],
+            Intensity::new(0.0, 4.0),
+        );
+        let data = read(&linear, &source, &ranges, info, &channels).expect("the difference reads");
+        let VoxelData::F32(values) = data else {
+            panic!("an operator writes f32");
+        };
+        assert!(
+            (at(&values, 8, 8, 8) - 2.0).abs() < 1.0e-6,
+            "the difference scales each channel and adds the offset"
+        );
+        assert!(
+            (at(&values, 1, 0, 0) - 3.5).abs() < 1.0e-6,
+            "a zero operand subtracts nothing"
+        );
+        assert!(
+            at(&values, 0, 0, 0).is_nan(),
+            "a missing minuend leaves the difference absent"
+        );
+        assert!(
+            at(&values, 2, 0, 0).is_nan(),
+            "a missing subtrahend leaves the difference absent"
+        );
+
+        let presence_source = Presence;
+        let presence_channels = [presence("first"), presence("second")];
+        let and =
+            DerivedSpec::boolean(BooleanOperator::And, vec![0, 1], "overlap", [1.0, 1.0, 1.0]);
+        let data = read(&and, &presence_source, &ranges, info, &presence_channels)
+            .expect("the overlap reads");
+        let VoxelData::F32(values) = data else {
+            panic!("an operator writes f32");
+        };
+        assert_eq!(at(&values, 8, 8, 8), 1.0, "both operands carry the voxel");
+        assert_eq!(
+            at(&values, 0, 0, 0),
+            0.0,
+            "a voxel absent from both operands clears the overlap"
+        );
+        assert_eq!(
+            at(&values, 1, 0, 0),
+            0.0,
+            "a zero operand clears the overlap"
+        );
+        assert_eq!(
+            at(&values, 2, 0, 0),
+            0.0,
+            "a missing operand clears the overlap"
+        );
+        assert_eq!(
+            at(&values, 3, 0, 0),
+            0.0,
+            "one absent operand clears the overlap"
+        );
+
+        let or = DerivedSpec::boolean(BooleanOperator::Or, vec![0, 1], "union", [1.0, 1.0, 1.0]);
+        let data = read(&or, &presence_source, &ranges, info, &presence_channels)
+            .expect("the union reads");
+        let VoxelData::F32(values) = data else {
+            panic!("an operator writes f32");
+        };
+        assert_eq!(at(&values, 8, 8, 8), 1.0, "both operands carry the voxel");
+        assert_eq!(
+            at(&values, 0, 0, 0),
+            0.0,
+            "a voxel absent from both operands stays absent"
+        );
+        assert_eq!(
+            at(&values, 1, 0, 0),
+            1.0,
+            "one present operand joins the union"
+        );
+        assert_eq!(
+            at(&values, 2, 0, 0),
+            1.0,
+            "a missing operand never clears the union"
+        );
+        assert_eq!(
+            at(&values, 3, 0, 0),
+            1.0,
+            "the other present operand joins the union"
         );
     }
 }

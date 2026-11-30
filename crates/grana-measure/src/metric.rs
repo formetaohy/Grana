@@ -171,6 +171,10 @@ impl Measurement {
         )
     }
 
+    pub fn points(channels: usize) -> Vec<Self> {
+        Self::tail(channels, &[])
+    }
+
     pub fn label(self, channels: &[String]) -> String {
         match self {
             Self::Position(axis) => ["x", "y", "z"][axis].to_string(),
@@ -328,6 +332,13 @@ impl Measurement {
                     _ => self.unsupported("filaments"),
                 }
             }
+            Objects::Points(points) => match self {
+                Self::Position(axis) => points.position(object)[axis],
+                Self::Intensity { channel, statistic } => {
+                    statistic.value(intensities.object(object, channel))
+                }
+                _ => self.unsupported("points"),
+            },
         }
     }
 

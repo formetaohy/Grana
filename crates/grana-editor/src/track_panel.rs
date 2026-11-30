@@ -1096,8 +1096,9 @@ fn parameter_rows<'a>(
     let language = ctx.language();
     let length = grana_measure::Unit::length(state.scene.space()).suffix();
     let spacing = state.scene.dataset.spacing();
-    let lateral_voxel = spacing.x().max(spacing.y());
-    let depth_voxel = spacing.z();
+    let x_voxel = spacing.x();
+    let y_voxel = spacing.y();
+    let z_voxel = spacing.z();
     let world = state.scene.dataset.world_size().max_element();
     let visible = style.visible();
     let thickness = style.thickness();
@@ -1108,24 +1109,27 @@ fn parameter_rows<'a>(
     let division = params.division();
     let merge = params.merge();
     let overlap = params.merge_overlap();
-    let step_lateral_max = (0.25 * world)
-        .max(step.x().max(step.y()) * 4.0)
-        .max(16.0 * lateral_voxel);
-    let step_depth_max = (0.25 * world).max(step.z() * 4.0).max(16.0 * depth_voxel);
+    let step_x_max = (0.25 * world).max(step.x() * 4.0).max(16.0 * x_voxel);
+    let step_y_max = (0.25 * world).max(step.y() * 4.0).max(16.0 * y_voxel);
+    let step_z_max = (0.25 * world).max(step.z() * 4.0).max(16.0 * z_voxel);
     let mut children = ReachRow {
         prefix: format!("{prefix}.step"),
         param: LengthParam::Step,
-        labels: (
-            grana_i18n::track::max_step(language),
-            grana_i18n::track::max_step_z(language),
-        ),
+        labels: ReachLabels {
+            together: grana_i18n::track::max_step(language),
+            x: grana_i18n::track::max_step_x(language),
+            y: grana_i18n::track::max_step_y(language),
+            z: grana_i18n::track::max_step_z(language),
+        },
         reach: step,
-        lateral: lateral_voxel..=step_lateral_max,
-        depth: depth_voxel..=step_depth_max,
+        bounds: [
+            x_voxel..=step_x_max,
+            y_voxel..=step_y_max,
+            z_voxel..=step_z_max,
+        ],
+        merge: step.x() == step.y(),
     }
-    .rows(ctx, id, params, length)
-    .into_iter()
-    .collect::<Vec<_>>();
+    .rows(ctx, id, params, length);
     children.push(view::slider_readout(
         ctx,
         &format!("{prefix}.gap"),
@@ -1149,17 +1153,24 @@ fn parameter_rows<'a>(
         },
     ));
     if division {
+        let range = params.division_range();
         children.extend(
             ReachRow {
                 prefix: format!("{prefix}.division.range"),
                 param: LengthParam::Division,
-                labels: (
-                    grana_i18n::track::division_range(language),
-                    grana_i18n::track::division_range_z(language),
-                ),
-                reach: params.division_range(),
-                lateral: step.x().max(step.y())..=(4.0 * step.x().max(step.y())),
-                depth: step.z()..=(4.0 * step.z()),
+                labels: ReachLabels {
+                    together: grana_i18n::track::division_range(language),
+                    x: grana_i18n::track::division_range_x(language),
+                    y: grana_i18n::track::division_range_y(language),
+                    z: grana_i18n::track::division_range_z(language),
+                },
+                reach: range,
+                bounds: [
+                    step.x()..=(4.0 * step.x()),
+                    step.y()..=(4.0 * step.y()),
+                    step.z()..=(4.0 * step.z()),
+                ],
+                merge: range.x() == range.y(),
             }
             .rows(ctx, id, params, length),
         );
@@ -1175,19 +1186,27 @@ fn parameter_rows<'a>(
         },
     ));
     if merge {
-        let merge_lateral_max = (4.0 * step.x().max(step.y())).max(lateral_voxel * 2.0);
-        let merge_depth_max = (4.0 * step.z()).max(depth_voxel * 2.0);
+        let range = params.merge_range();
+        let merge_x_max = (4.0 * step.x()).max(x_voxel * 2.0);
+        let merge_y_max = (4.0 * step.y()).max(y_voxel * 2.0);
+        let merge_z_max = (4.0 * step.z()).max(z_voxel * 2.0);
         children.extend(
             ReachRow {
                 prefix: format!("{prefix}.merge.range"),
                 param: LengthParam::Merge,
-                labels: (
-                    grana_i18n::track::merge_range(language),
-                    grana_i18n::track::merge_range_z(language),
-                ),
-                reach: params.merge_range(),
-                lateral: lateral_voxel.max(1.0e-4)..=merge_lateral_max,
-                depth: depth_voxel.max(1.0e-4)..=merge_depth_max,
+                labels: ReachLabels {
+                    together: grana_i18n::track::merge_range(language),
+                    x: grana_i18n::track::merge_range_x(language),
+                    y: grana_i18n::track::merge_range_y(language),
+                    z: grana_i18n::track::merge_range_z(language),
+                },
+                reach: range,
+                bounds: [
+                    x_voxel.max(1.0e-4)..=merge_x_max,
+                    y_voxel.max(1.0e-4)..=merge_y_max,
+                    z_voxel.max(1.0e-4)..=merge_z_max,
+                ],
+                merge: range.x() == range.y(),
             }
             .rows(ctx, id, params, length),
         );
@@ -1237,13 +1256,21 @@ enum LengthParam {
     Merge,
 }
 
+#[derive(Clone, Copy)]
+struct ReachLabels {
+    together: &'static str,
+    x: &'static str,
+    y: &'static str,
+    z: &'static str,
+}
+
 struct ReachRow {
     prefix: String,
     param: LengthParam,
-    labels: (&'static str, &'static str),
+    labels: ReachLabels,
     reach: grana_volume::Reach,
-    lateral: std::ops::RangeInclusive<f32>,
-    depth: std::ops::RangeInclusive<f32>,
+    bounds: [std::ops::RangeInclusive<f32>; 3],
+    merge: bool,
 }
 
 impl ReachRow {
@@ -1253,56 +1280,84 @@ impl ReachRow {
         id: ObjectSetId,
         params: grana_object::TrackParams,
         length: &'static str,
-    ) -> [Element<'a, Message>; 2] {
+    ) -> Vec<Element<'a, Message>> {
         let Self {
             prefix,
             param,
             labels,
             reach,
-            lateral: lateral_bounds,
-            depth: depth_bounds,
+            bounds: [x_bounds, y_bounds, z_bounds],
+            merge,
         } = self;
         let apply = move |reach: grana_volume::Reach| match param {
             LengthParam::Step => params.with_max_step(reach),
             LengthParam::Division => params.with_events(params.events().with_division_range(reach)),
             LengthParam::Merge => params.with_events(params.events().with_merge_range(reach)),
         };
-        let lateral = reach
-            .x()
-            .clamp(*lateral_bounds.start(), *lateral_bounds.end());
-        let depth = reach.z().clamp(*depth_bounds.start(), *depth_bounds.end());
-        [
-            view::slider_readout(
+        let mut rows = Vec::with_capacity(3);
+        if merge {
+            let together =
+                (*x_bounds.start()).max(*y_bounds.start())..=(*x_bounds.end()).max(*y_bounds.end());
+            let value = reach.x().clamp(*together.start(), *together.end());
+            let written = together.clone();
+            rows.push(view::slider_readout(
                 ctx,
                 &format!("{prefix}.lateral"),
-                Some(labels.0),
-                lateral,
-                (lateral_bounds.clone(), true),
-                &format!("{lateral:.3} {length}"),
-                move |value| Command::SetTrackParams {
-                    set: id,
-                    params: apply(
-                        reach.with_lateral(
-                            value.clamp(*lateral_bounds.start(), *lateral_bounds.end()),
-                        ),
-                    ),
+                Some(labels.together),
+                value,
+                (together, true),
+                &format!("{value:.3} {length}"),
+                move |value| {
+                    let value = value.clamp(*written.start(), *written.end());
+                    Command::SetTrackParams {
+                        set: id,
+                        params: apply(reach.with_axis(0, value).with_axis(1, value)),
+                    }
                 },
-            ),
-            view::slider_readout(
+            ));
+            let value = reach.z().clamp(*z_bounds.start(), *z_bounds.end());
+            let write = z_bounds.clone();
+            rows.push(view::slider_readout(
                 ctx,
                 &format!("{prefix}.depth"),
-                Some(labels.1),
-                depth,
-                (depth_bounds.clone(), true),
-                &format!("{depth:.3} {length}"),
+                Some(labels.z),
+                value,
+                (z_bounds, true),
+                &format!("{value:.3} {length}"),
                 move |value| Command::SetTrackParams {
                     set: id,
-                    params: apply(
-                        reach.with_z(value.clamp(*depth_bounds.start(), *depth_bounds.end())),
-                    ),
+                    params: apply(reach.with_axis(2, value.clamp(*write.start(), *write.end()))),
                 },
-            ),
-        ]
+            ));
+        } else {
+            for (axis, (label, bounds)) in [
+                (labels.x, x_bounds),
+                (labels.y, y_bounds),
+                (labels.z, z_bounds),
+            ]
+            .into_iter()
+            .enumerate()
+            {
+                let value = reach.along(axis).clamp(*bounds.start(), *bounds.end());
+                let written = bounds.clone();
+                let name = ["x", "y", "depth"][axis];
+                rows.push(view::slider_readout(
+                    ctx,
+                    &format!("{prefix}.{name}"),
+                    Some(label),
+                    value,
+                    (bounds, true),
+                    &format!("{value:.3} {length}"),
+                    move |value| Command::SetTrackParams {
+                        set: id,
+                        params: apply(
+                            reach.with_axis(axis, value.clamp(*written.start(), *written.end())),
+                        ),
+                    },
+                ));
+            }
+        }
+        rows
     }
 }
 

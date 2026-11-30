@@ -1,5 +1,7 @@
 use super::*;
 
+use grana_scene::Scene;
+
 const DEFAULT_APERTURE: f32 = 1.4;
 const DEFAULT_WAVELENGTH: f32 = 0.52;
 const DEFAULT_IMMERSION: f32 = 1.515;
@@ -390,6 +392,12 @@ pub(super) fn display<'a>(
                     ),
                 ));
             }
+            grana_scene::Operation::Linear(linear) => {
+                children.extend(arithmetic_fields(ctx, index, linear, scene, width));
+            }
+            grana_scene::Operation::Boolean(boolean) => {
+                children.extend(boolean_fields(ctx, index, boolean, scene));
+            }
             grana_scene::Operation::Mask { .. } => {}
             grana_scene::Operation::Bleach => {}
         }
@@ -486,7 +494,7 @@ pub(super) fn display<'a>(
                                 grana_i18n::inspector::ratio(language),
                                 Role::SurfaceHigh,
                                 Length::Fixed(half),
-                                Corners::new(inner, inner, inner, outer),
+                                Corners::new(inner, inner, inner, inner),
                             )
                             .named("display.ratio")
                             .press(Message::Noop),
@@ -495,12 +503,35 @@ pub(super) fn display<'a>(
                                 grana_i18n::inspector::bleach(language),
                                 Role::SurfaceHigh,
                                 Length::Fixed(half),
-                                Corners::new(inner, inner, outer, inner),
+                                Corners::new(inner, inner, inner, inner),
                             )
                             .named("operator.bleach")
                             .press(Message::Command(
                                 Command::AddBleachChannel { source: index },
                             )),
+                        ]),
+                    grana_ui::row()
+                        .gap(group_gap)
+                        .align(Align::Center)
+                        .children([
+                            view::button_shaped(
+                                ctx,
+                                grana_i18n::inspector::arithmetic(language),
+                                Role::SurfaceHigh,
+                                Length::Fixed(half),
+                                Corners::new(inner, inner, inner, outer),
+                            )
+                            .named("display.arithmetic")
+                            .press(arithmetic_message(scene, index)),
+                            view::button_shaped(
+                                ctx,
+                                grana_i18n::inspector::boolean(language),
+                                Role::SurfaceHigh,
+                                Length::Fixed(half),
+                                Corners::new(inner, inner, outer, inner),
+                            )
+                            .named("display.boolean")
+                            .press(Message::Noop),
                         ]),
                 ]),
             );
@@ -538,6 +569,7 @@ pub(super) fn display<'a>(
                 220.0,
                 ratio_rows,
             ));
+            ops.push(boolean_menu(ctx, scene, index));
             if derived.is_none() {
                 let depth = scene.dataset.world_size().z * 0.5;
                 let psf_key = Key::new("display.psf");
@@ -650,4 +682,273 @@ pub(super) fn transfer_colors(transfer: &TransferFunction) -> Vec<Color> {
             .map(|[red, green, blue]| Color::rgba(*red, *green, *blue, 1.0))
             .collect(),
     }
+}
+
+fn arithmetic_message(scene: &Scene, index: usize) -> Message {
+    let channels = scene.dataset.channels().len();
+    if channels < 2 {
+        return Message::Noop;
+    }
+    Message::Command(Command::AddArithmeticChannel {
+        terms: vec![
+            grana_scene::Term::new(index, 1.0),
+            grana_scene::Term::new((index + 1) % channels, -1.0),
+        ],
+    })
+}
+
+fn presence_channels(scene: &Scene, limit: usize) -> Vec<usize> {
+    (0..limit)
+        .filter(|candidate| {
+            scene.channel(*candidate).semantics() == grana_volume::VoxelSemantics::Presence
+        })
+        .collect()
+}
+
+fn boolean_operands(candidates: &[usize], index: usize) -> Option<Vec<usize>> {
+    let first = candidates
+        .iter()
+        .copied()
+        .find(|candidate| *candidate == index)
+        .or_else(|| candidates.first().copied())?;
+    let second = candidates
+        .iter()
+        .copied()
+        .find(|candidate| *candidate != first)?;
+    Some(vec![first, second])
+}
+
+fn boolean_menu<'a>(
+    ctx: &mut BuildContext<'_, Message>,
+    scene: &Scene,
+    index: usize,
+) -> crate::view::View<'a> {
+    let language = ctx.language();
+    let operands = boolean_operands(
+        &presence_channels(scene, scene.dataset.channels().len()),
+        index,
+    );
+    let and = view::menu_row(
+        ctx,
+        "display.boolean.and",
+        grana_i18n::inspector::and(language),
+        false,
+        operands.as_ref().map(|operands| {
+            Message::Command(Command::AddBooleanChannel {
+                operator: grana_scene::BooleanOperator::And,
+                channels: operands.clone(),
+            })
+        }),
+    );
+    let or = view::menu_row(
+        ctx,
+        "display.boolean.or",
+        grana_i18n::inspector::or(language),
+        false,
+        operands.as_ref().map(|operands| {
+            Message::Command(Command::AddBooleanChannel {
+                operator: grana_scene::BooleanOperator::Or,
+                channels: operands.clone(),
+            })
+        }),
+    );
+    view::menu(ctx, Key::new("display.boolean"), 220.0, vec![and, or])
+}
+
+fn arithmetic_fields<'a>(
+    ctx: &mut BuildContext<'_, Message>,
+    channel: usize,
+    spec: &grana_scene::LinearSpec,
+    scene: &Scene,
+    width: f32,
+) -> Vec<crate::view::View<'a>> {
+    let language = ctx.language();
+    let terms = spec.terms().to_vec();
+    let offset = spec.offset();
+    let gap = ctx.theme().metrics.group_gap;
+    let choices = (0..channel)
+        .map(|candidate| (candidate, scene.channel(candidate).name().to_string()))
+        .collect::<Vec<(usize, String)>>();
+    let combo_width = ((width - 28.0 - 2.0 * gap) * 0.42).max(64.0);
+    let removals = terms
+        .iter()
+        .enumerate()
+        .map(|(slot, _)| {
+            let remaining = terms
+                .iter()
+                .enumerate()
+                .filter(|(index, _)| *index != slot)
+                .map(|(_, term)| *term)
+                .collect::<Vec<_>>();
+            !remaining.is_empty() && !grana_scene::linear_is_identity(&remaining, offset)
+        })
+        .collect::<Vec<bool>>();
+    let mut rows = Vec::with_capacity(terms.len() + 2);
+    for (slot, term) in terms.iter().copied().enumerate() {
+        let base = terms.clone();
+        let selector = combo(
+            ctx,
+            &format!("display.arithmetic.{channel}.{slot}"),
+            Length::Fixed(combo_width),
+            combo_width,
+            &choices,
+            Some(term.channel()),
+            move |candidate| {
+                let mut next = base.clone();
+                next[slot] = grana_scene::Term::new(candidate, next[slot].coefficient());
+                Message::Command(Command::SetArithmeticChannel {
+                    channel,
+                    terms: next,
+                    offset,
+                })
+            },
+        );
+        let base = terms.clone();
+        let coefficient = view::slider_readout(
+            ctx,
+            &format!("display.arithmetic.{channel}.{slot}.coefficient"),
+            Some(grana_i18n::inspector::coefficient(language)),
+            term.coefficient(),
+            (-8.0..=8.0, false),
+            &format!("{:.2}", term.coefficient()),
+            move |value| {
+                let mut next = base.clone();
+                next[slot] = grana_scene::Term::new(next[slot].channel(), value);
+                Command::SetArithmeticChannel {
+                    channel,
+                    terms: next,
+                    offset,
+                }
+            },
+        );
+        let mut row = vec![selector, coefficient];
+        if removals[slot] {
+            let base = terms.clone();
+            row.push(view::icon_button(
+                ctx,
+                &format!("display.arithmetic.{channel}.{slot}.remove"),
+                Icon::Close,
+                28.0,
+                Role::Standard,
+                grana_i18n::inspector::remove_term(language),
+                Message::Command(Command::SetArithmeticChannel {
+                    channel,
+                    offset,
+                    terms: base
+                        .into_iter()
+                        .enumerate()
+                        .filter(|(index, _)| *index != slot)
+                        .map(|(_, term)| term)
+                        .collect(),
+                }),
+            ));
+        }
+        rows.push(grana_ui::row().gap(gap).align(Align::Center).children(row));
+    }
+    let intensity = scene.channel(channel).intensity();
+    let magnitude = intensity.span().max(1.0);
+    let range = (intensity.min() - magnitude)..=(intensity.max() + magnitude);
+    let base = terms.clone();
+    rows.push(view::slider_readout(
+        ctx,
+        &format!("display.arithmetic.{channel}.offset"),
+        Some(grana_i18n::inspector::offset(language)),
+        offset.clamp(*range.start(), *range.end()),
+        (range, false),
+        &format!("{offset:.2}"),
+        move |value| Command::SetArithmeticChannel {
+            channel,
+            terms: base.clone(),
+            offset: value,
+        },
+    ));
+    let used = spec
+        .terms()
+        .iter()
+        .map(|term| term.channel())
+        .collect::<Vec<usize>>();
+    let candidate = (0..channel).find(|candidate| !used.contains(candidate));
+    if let Some(candidate) = candidate {
+        let mut extended = terms;
+        extended.push(grana_scene::Term::new(candidate, 1.0));
+        rows.push(
+            view::button_with(
+                ctx,
+                grana_i18n::inspector::add_term(language),
+                Role::Tonal,
+                Length::Fill,
+            )
+            .named(&format!("display.arithmetic.{channel}.add"))
+            .press(Message::Command(Command::SetArithmeticChannel {
+                channel,
+                terms: extended,
+                offset,
+            })),
+        );
+    }
+    rows
+}
+
+fn boolean_fields<'a>(
+    ctx: &mut BuildContext<'_, Message>,
+    channel: usize,
+    spec: &grana_scene::BooleanSpec,
+    scene: &Scene,
+) -> Vec<crate::view::View<'a>> {
+    let language = ctx.language();
+    let operator = spec.operator();
+    let operands = spec.channels().to_vec();
+    let options = [
+        grana_i18n::inspector::and(language),
+        grana_i18n::inspector::or(language),
+    ];
+    let selected = match operator {
+        grana_scene::BooleanOperator::And => 0,
+        grana_scene::BooleanOperator::Or => 1,
+    };
+    let current = operands.clone();
+    let mut rows = vec![view::segmented_fill(
+        ctx,
+        "display.boolean.operator",
+        &options,
+        selected,
+        move |choice| {
+            Message::Command(Command::SetBooleanChannel {
+                channel,
+                operator: match choice {
+                    0 => grana_scene::BooleanOperator::And,
+                    _ => grana_scene::BooleanOperator::Or,
+                },
+                channels: current.clone(),
+            })
+        },
+    )];
+    for candidate in presence_channels(scene, channel) {
+        let checked = operands.contains(&candidate);
+        let base = operands.clone();
+        rows.push(
+            grana_ui::widget::checkbox(ctx.theme(), scene.channel(candidate).name(), checked)
+                .key(Key::new(format!("display.boolean.{channel}.{candidate}")))
+                .on_toggle(move |value| {
+                    if value == checked {
+                        return Message::Noop;
+                    }
+                    let mut next = base.clone();
+                    if value {
+                        next.push(candidate);
+                    } else if base.len() > 2 {
+                        next.retain(|operand| *operand != candidate);
+                    } else {
+                        return Message::Noop;
+                    }
+                    next.sort_unstable();
+                    Message::Command(Command::SetBooleanChannel {
+                        channel,
+                        operator,
+                        channels: next,
+                    })
+                }),
+        );
+    }
+    rows
 }

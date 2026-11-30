@@ -50,9 +50,10 @@ pub enum ParamScale {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ParamAxis {
-    All,
-    Lateral,
-    Depth,
+    X,
+    Y,
+    Z,
+    Scalar,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -71,15 +72,23 @@ const SPOT_FIELDS: [ParamField; SpotParams::FIELD_COUNT] = [
         unit: Dimension::Length,
         minimum: ParamScale::Voxel(1.0),
         maximum: ParamScale::Voxel(16.0),
-        axis: ParamAxis::Lateral,
+        axis: ParamAxis::X,
         logarithmic: true,
     },
     ParamField {
-        label: "diameter z",
+        label: "diameter",
         unit: Dimension::Length,
         minimum: ParamScale::Voxel(1.0),
         maximum: ParamScale::Voxel(16.0),
-        axis: ParamAxis::Depth,
+        axis: ParamAxis::Y,
+        logarithmic: true,
+    },
+    ParamField {
+        label: "diameter",
+        unit: Dimension::Length,
+        minimum: ParamScale::Voxel(1.0),
+        maximum: ParamScale::Voxel(16.0),
+        axis: ParamAxis::Z,
         logarithmic: true,
     },
     ParamField {
@@ -87,7 +96,7 @@ const SPOT_FIELDS: [ParamField; SpotParams::FIELD_COUNT] = [
         unit: Dimension::Count,
         minimum: ParamScale::Absolute(0.0),
         maximum: ParamScale::Absolute(1.0),
-        axis: ParamAxis::All,
+        axis: ParamAxis::Scalar,
         logarithmic: false,
     },
 ];
@@ -98,7 +107,7 @@ const SURFACE_FIELDS: [ParamField; SurfaceParams::FIELD_COUNT] = [
         unit: Dimension::Count,
         minimum: ParamScale::Absolute(0.0),
         maximum: ParamScale::Absolute(1.0),
-        axis: ParamAxis::All,
+        axis: ParamAxis::Scalar,
         logarithmic: false,
     },
     ParamField {
@@ -106,15 +115,23 @@ const SURFACE_FIELDS: [ParamField; SurfaceParams::FIELD_COUNT] = [
         unit: Dimension::Length,
         minimum: ParamScale::Absolute(0.0),
         maximum: ParamScale::Voxel(3.0),
-        axis: ParamAxis::Lateral,
+        axis: ParamAxis::X,
         logarithmic: false,
     },
     ParamField {
-        label: "grain z",
+        label: "grain",
         unit: Dimension::Length,
         minimum: ParamScale::Absolute(0.0),
         maximum: ParamScale::Voxel(3.0),
-        axis: ParamAxis::Depth,
+        axis: ParamAxis::Y,
+        logarithmic: false,
+    },
+    ParamField {
+        label: "grain",
+        unit: Dimension::Length,
+        minimum: ParamScale::Absolute(0.0),
+        maximum: ParamScale::Voxel(3.0),
+        axis: ParamAxis::Z,
         logarithmic: false,
     },
     ParamField {
@@ -122,7 +139,7 @@ const SURFACE_FIELDS: [ParamField; SurfaceParams::FIELD_COUNT] = [
         unit: Dimension::Ratio,
         minimum: ParamScale::Absolute(0.0),
         maximum: ParamScale::Absolute(1.0),
-        axis: ParamAxis::All,
+        axis: ParamAxis::Scalar,
         logarithmic: false,
     },
     ParamField {
@@ -130,7 +147,7 @@ const SURFACE_FIELDS: [ParamField; SurfaceParams::FIELD_COUNT] = [
         unit: Dimension::Volume,
         minimum: ParamScale::Absolute(0.0),
         maximum: ParamScale::Absolute(200.0),
-        axis: ParamAxis::All,
+        axis: ParamAxis::Scalar,
         logarithmic: false,
     },
     ParamField {
@@ -138,7 +155,7 @@ const SURFACE_FIELDS: [ParamField; SurfaceParams::FIELD_COUNT] = [
         unit: Dimension::Length,
         minimum: ParamScale::Absolute(0.0),
         maximum: ParamScale::Voxel(8.0),
-        axis: ParamAxis::All,
+        axis: ParamAxis::Scalar,
         logarithmic: false,
     },
     ParamField {
@@ -146,7 +163,7 @@ const SURFACE_FIELDS: [ParamField; SurfaceParams::FIELD_COUNT] = [
         unit: Dimension::Length,
         minimum: ParamScale::Absolute(0.0),
         maximum: ParamScale::Voxel(8.0),
-        axis: ParamAxis::All,
+        axis: ParamAxis::Scalar,
         logarithmic: false,
     },
     ParamField {
@@ -154,7 +171,7 @@ const SURFACE_FIELDS: [ParamField; SurfaceParams::FIELD_COUNT] = [
         unit: Dimension::Ratio,
         minimum: ParamScale::Absolute(0.0),
         maximum: ParamScale::Absolute(1.0),
-        axis: ParamAxis::All,
+        axis: ParamAxis::Scalar,
         logarithmic: false,
     },
     ParamField {
@@ -162,7 +179,7 @@ const SURFACE_FIELDS: [ParamField; SurfaceParams::FIELD_COUNT] = [
         unit: Dimension::Ratio,
         minimum: ParamScale::Absolute(0.0),
         maximum: ParamScale::Absolute(1.0),
-        axis: ParamAxis::All,
+        axis: ParamAxis::Scalar,
         logarithmic: false,
     },
 ];
@@ -173,7 +190,7 @@ const FILAMENT_FIELDS: [ParamField; 2] = [
         unit: Dimension::Count,
         minimum: ParamScale::Absolute(0.0),
         maximum: ParamScale::Absolute(1.0),
-        axis: ParamAxis::All,
+        axis: ParamAxis::Scalar,
         logarithmic: false,
     },
     ParamField {
@@ -181,7 +198,7 @@ const FILAMENT_FIELDS: [ParamField; 2] = [
         unit: Dimension::Length,
         minimum: ParamScale::Voxel(1.0),
         maximum: ParamScale::World(0.25),
-        axis: ParamAxis::All,
+        axis: ParamAxis::Scalar,
         logarithmic: true,
     },
 ];
@@ -192,7 +209,7 @@ const CELL_FIELDS: [ParamField; CellParams::FIELD_COUNT] = [
         unit: Dimension::Ratio,
         minimum: ParamScale::Absolute(0.5),
         maximum: ParamScale::Absolute(4.0),
-        axis: ParamAxis::All,
+        axis: ParamAxis::Scalar,
         logarithmic: false,
     },
     ParamField {
@@ -200,15 +217,23 @@ const CELL_FIELDS: [ParamField; CellParams::FIELD_COUNT] = [
         unit: Dimension::Length,
         minimum: ParamScale::Absolute(0.0),
         maximum: ParamScale::Voxel(3.0),
-        axis: ParamAxis::Lateral,
+        axis: ParamAxis::X,
         logarithmic: false,
     },
     ParamField {
-        label: "grain z",
+        label: "grain",
         unit: Dimension::Length,
         minimum: ParamScale::Absolute(0.0),
         maximum: ParamScale::Voxel(3.0),
-        axis: ParamAxis::Depth,
+        axis: ParamAxis::Y,
+        logarithmic: false,
+    },
+    ParamField {
+        label: "grain",
+        unit: Dimension::Length,
+        minimum: ParamScale::Absolute(0.0),
+        maximum: ParamScale::Voxel(3.0),
+        axis: ParamAxis::Z,
         logarithmic: false,
     },
 ];
@@ -380,9 +405,13 @@ impl TrackStyle {
     }
 
     pub fn scaled(self, stretch: Stretch) -> Self {
+        let thickness = match stretch.scalar() {
+            Some(factor) => self.thickness * factor,
+            None => self.thickness,
+        };
         Self {
             params: self.params.scaled(stretch),
-            thickness: self.thickness * stretch.scalar().unwrap_or(1.0),
+            thickness,
             visible: self.visible,
         }
     }

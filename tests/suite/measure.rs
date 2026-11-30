@@ -9,7 +9,7 @@ use grana_object::{
     IntensityTable, SampleAccumulator, SampleStatistics, Spot, SpotSet, Track, TrackNode, TrackSet,
 };
 use grana_scene::{Dataset, Installed, Measure, ObjectFrame, ObjectKind, Scene};
-use grana_volume::{Extent, Region, Spacing};
+use grana_volume::{Channel, Extent, Intensity, Region, Spacing, Volume, VolumeSeries, VoxelData};
 
 use crate::support::{id, measure_source, measure_source_in, node, spheres, spot_set, track};
 
@@ -1057,4 +1057,104 @@ fn measures_multi_class_neighbourhood_enrichment() {
         .plot(MeasureView::Enrichment, [0, 0], &mask, window, None)
         .expect("the enrichment repeats");
     assert_eq!(Plot::Enrichment(enrichment), repeated);
+}
+
+#[test]
+fn measures_the_intensities_of_a_measurement_point() {
+    let extent = Extent::new(16, 16, 16);
+    let mut values = vec![0u16; extent.voxel_count() as usize];
+    for z in 0..extent.z() {
+        for y in 0..extent.y() {
+            for x in 0..extent.x() {
+                values[extent.index(x, y, z) as usize] = (x + 10 * y + 100 * z) as u16;
+            }
+        }
+    }
+    let volume = Volume::new(
+        extent,
+        Spacing::new(1.0, 1.0, 1.0),
+        vec![Channel::new(
+            "signal",
+            [1.0, 0.0, 0.0],
+            VoxelData::U16(values),
+        )],
+    );
+    let image = Arc::new(
+        grana_image::Image::open(&grana_image::Source::memory(VolumeSeries::new(
+            vec![volume],
+            1.0,
+        )))
+        .expect("the synthetic volume opens"),
+    );
+    let mut scene = Scene::new(Dataset::synthetic("points", image.pyramid().clone()));
+    let level = image.pyramid().level(0);
+    scene
+        .annotations
+        .add_point(level.voxel_center([4.0, 4.0, 4.0]), None);
+    scene
+        .annotations
+        .add_point(level.voxel_center([8.0, 8.0, 8.0]), None);
+    let channels = Arc::new(grana_pipeline::Channels::analysis(
+        Arc::clone(&image),
+        &scene,
+    ));
+    let table = grana_pipeline::points::table(&scene, &channels).expect("the points tabulate");
+    assert_eq!(table.rows(), 2, "every measurement point becomes a row");
+    assert_eq!(value(&table, 0, "x_um"), -3.5);
+    assert_eq!(value(&table, 0, "signal_intensity_mean"), 444.0);
+    assert_eq!(value(&table, 0, "signal_intensity_min"), 344.0);
+    assert_eq!(value(&table, 0, "signal_intensity_max"), 544.0);
+    assert_eq!(value(&table, 1, "signal_intensity_mean"), 888.0);
+    assert!(
+        (value(&table, 0, "nearest_distance_um") - 48.0f32.sqrt()).abs() < 1.0e-5,
+        "the measurement points measure their spacing"
+    );
+    let layout = scene.channel_layout();
+    let sampler = grana_pipeline::points::Sampler::new(Arc::clone(&channels));
+    let intensities = grana_scene::PointSampler::sample(
+        &sampler,
+        0,
+        &[level.voxel_center([4.0, 4.0, 4.0])],
+        scene.point_reach(),
+    )
+    .expect("the point samples its frame");
+    let statistics = (0..intensities.channels())
+        .map(|channel| intensities.object(0, channel))
+        .collect::<Vec<_>>();
+    scene
+        .annotations
+        .set_sample(0, 0, grana_scene::PointSample::new(layout, statistics));
+    let sampled = scene
+        .annotations
+        .get(0)
+        .and_then(|annotation| annotation.sample(0))
+        .expect("the point samples its frame")
+        .layout();
+    assert_eq!(sampled, layout, "the sample binds the channel layout");
+    scene
+        .add_derived(grana_scene::DerivedSpec::smoothed(
+            0,
+            "smooth",
+            [0.0, 0.0, 1.0],
+            Intensity::new(0.0, 2000.0),
+            1.0,
+        ))
+        .expect("the derived channel binds");
+    assert_ne!(
+        scene.channel_layout(),
+        layout,
+        "the layout follows the channels"
+    );
+    assert_ne!(
+        sampled,
+        scene.channel_layout(),
+        "a sample taken before the channels changed is stale"
+    );
+    assert!(
+        scene
+            .annotations
+            .get(0)
+            .is_some_and(|annotation| annotation.sample(0).is_some()),
+        "a stale sample stays cached until it is sampled again"
+    );
 }

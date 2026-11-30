@@ -5,6 +5,7 @@ pub mod event;
 pub mod export;
 pub mod label;
 pub mod mesh;
+pub mod points;
 pub mod profile;
 pub mod run;
 pub mod surface;

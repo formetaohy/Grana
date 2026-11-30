@@ -6,8 +6,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use grana_geometry::{Bounds, Mesh, MeshVertex, SurfaceShape};
 use grana_interop::{Kind, Objects, Shape};
 use grana_object::{
-    FilamentSet, FilamentStatistics, FilamentTopology, IntensityTable, ObjectIds, SampleStatistics,
-    Skeleton, Spot, SpotSet, SurfaceSet, SurfaceStatistics,
+    FilamentSet, FilamentStatistics, FilamentTopology, IntensityTable, ObjectIds, RADIUS_PER_SIGMA,
+    SampleStatistics, Skeleton, Spot, SpotSet, SurfaceSet, SurfaceStatistics,
 };
 use grana_scene::{Drifts, ObjectFrame};
 use grana_store::SpillStore;
@@ -44,8 +44,8 @@ pub fn interop(
     sink: &mut dyn FnMut(Event),
 ) -> Result<(), String> {
     let spacing = reader.pyramid().level(0).spacing();
-    let radius = spacing.x().min(spacing.y()).min(spacing.z());
-    let (lineage, objects) = grana_interop::geff::read_objects(Path::new(&request.file), radius)
+    let fallback = spacing.axes();
+    let (lineage, objects) = grana_interop::geff::read_objects(Path::new(&request.file), fallback)
         .map_err(|error| error.to_string())?;
     let tracks = lineage
         .tracks(reader.pyramid().frame_interval())
@@ -73,14 +73,7 @@ pub fn interop(
             Kind::Points => {
                 let spots = slots
                     .iter()
-                    .map(|slot| {
-                        let detection = &detections[*slot];
-                        Spot::new(
-                            detection.position(),
-                            detection.radius(),
-                            detection.quality(),
-                        )
-                    })
+                    .map(|slot| spot(&detections[*slot]))
                     .collect::<Vec<_>>();
                 let table = intensities(
                     reader, &request, *time, slots, detections, &objects, &samples,
@@ -122,6 +115,14 @@ pub fn interop(
     sink(Event::Tracks(tracks));
     sink(Event::Done);
     Ok(())
+}
+
+fn spot(detection: &grana_interop::Detection) -> Spot {
+    Spot::gaussian(
+        detection.position(),
+        detection.radii().map(|radius| radius / RADIUS_PER_SIGMA),
+        detection.quality(),
+    )
 }
 
 fn group(lineage: &grana_interop::Lineage) -> Vec<(u32, Vec<usize>)> {
@@ -274,14 +275,7 @@ fn intensities(
     }
     let spots = slots
         .iter()
-        .map(|slot| {
-            let detection = &detections[*slot];
-            Spot::new(
-                detection.position(),
-                detection.radius(),
-                detection.quality(),
-            )
-        })
+        .map(|slot| spot(&detections[*slot]))
         .collect::<Vec<_>>();
     measure(
         reader,

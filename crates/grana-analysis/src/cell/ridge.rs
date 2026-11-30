@@ -5,8 +5,6 @@ use grana_volume::{Level, Reach};
 
 use super::{TOP, schedule};
 
-const SIGMA_LIMIT: f32 = 4.0;
-const SIGMA_FLOOR: f32 = 0.5;
 const KERNEL_LIMIT: usize = 16;
 const MARGIN: u32 = 3;
 pub(crate) const BINS: usize = 256;
@@ -33,11 +31,10 @@ impl Smoothing {
                 weights: [0.0; 3],
             };
         }
-        let scaled = [0, 1, 2]
-            .map(|axis| (grain.along(axis) / spacing[axis]).clamp(SIGMA_FLOOR, SIGMA_LIMIT));
+        let scaled = crate::applied::nucleus(level.spacing(), grain);
         let kernels = [0, 1, 2].map(|axis| {
-            let sigma = (grain.along(axis) / spacing[axis]).min(SIGMA_LIMIT);
-            if sigma < SIGMA_FLOOR {
+            let sigma = scaled.voxels(axis);
+            if sigma == 0.0 {
                 return vec![1.0];
             }
             let radius = ((3.0 * sigma).ceil() as usize).min(KERNEL_LIMIT);
@@ -54,7 +51,7 @@ impl Smoothing {
             kernel
         });
         let radii = kernels.each_ref().map(|kernel| (kernel.len() - 1) / 2);
-        let weights = scaled.map(|sigma| sigma * sigma);
+        let weights = [0, 1, 2].map(|axis| scaled.voxels(axis) * scaled.voxels(axis));
         Self {
             kernels,
             radii,

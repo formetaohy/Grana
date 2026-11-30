@@ -58,7 +58,7 @@ pub struct SpotParams {
 }
 
 impl SpotParams {
-    pub const FIELD_COUNT: usize = 3;
+    pub const FIELD_COUNT: usize = 4;
 
     pub fn new(diameter: Reach, threshold: f32) -> Self {
         assert!(
@@ -85,19 +85,17 @@ impl SpotParams {
 
     pub fn field(&self, index: usize) -> f32 {
         match index {
-            0 => self.diameter.x(),
-            1 => self.diameter.z(),
-            2 => self.threshold,
-            _ => panic!("a spot carries three parameters"),
+            0..=2 => self.diameter.along(index),
+            3 => self.threshold,
+            _ => panic!("a spot carries four parameters"),
         }
     }
 
     pub fn set_field(&mut self, index: usize, value: f32) {
         match index {
-            0 => self.diameter = self.diameter.with_lateral(value),
-            1 => self.diameter = self.diameter.with_z(value),
-            2 => self.set_threshold(value),
-            _ => panic!("a spot carries three parameters"),
+            0..=2 => self.diameter = self.diameter.with_axis(index, value),
+            3 => self.set_threshold(value),
+            _ => panic!("a spot carries four parameters"),
         }
     }
 
@@ -160,26 +158,6 @@ impl SurfaceFilter {
         self.min_mean_intensity
     }
 
-    pub fn field(self, index: usize) -> f32 {
-        match index {
-            0 => self.opening,
-            1 => self.closing,
-            2 => self.min_sphericity,
-            3 => self.min_mean_intensity,
-            _ => panic!("a surface filter carries four parameters"),
-        }
-    }
-
-    pub fn set_field(&mut self, index: usize, value: f32) {
-        match index {
-            0 => self.set_opening(value),
-            1 => self.set_closing(value),
-            2 => self.set_min_sphericity(value),
-            3 => self.set_min_mean_intensity(value),
-            _ => panic!("a surface filter carries four parameters"),
-        }
-    }
-
     pub fn set_opening(&mut self, opening: f32) {
         assert!(
             opening.is_finite() && opening >= 0.0,
@@ -205,7 +183,13 @@ impl SurfaceFilter {
     }
 
     pub fn scaled(self, stretch: Stretch) -> Self {
-        let length = stretch.scalar().unwrap_or(1.0);
+        let length = match stretch.scalar() {
+            Some(length) => length,
+            None if self.opening == 0.0 && self.closing == 0.0 => 1.0,
+            None => {
+                panic!("a non-uniform voxel size cannot carry a surface opening or closing radius")
+            }
+        };
         Self::new(
             self.opening * length,
             self.closing * length,
@@ -233,7 +217,7 @@ pub struct SurfaceParams {
 }
 
 impl SurfaceParams {
-    pub const FIELD_COUNT: usize = 9;
+    pub const FIELD_COUNT: usize = 10;
     pub fn new(
         threshold: f32,
         grain: Reach,
@@ -310,24 +294,28 @@ impl SurfaceParams {
     pub fn field(&self, index: usize) -> f32 {
         match index {
             0 => self.threshold,
-            1 => self.grain.x(),
-            2 => self.grain.z(),
-            3 => self.split,
-            4 => self.min_volume,
-            5..=8 => self.filter.field(index - 5),
-            _ => panic!("a surface carries nine parameters"),
+            1..=3 => self.grain.along(index - 1),
+            4 => self.split,
+            5 => self.min_volume,
+            6 => self.filter.opening(),
+            7 => self.filter.closing(),
+            8 => self.filter.min_sphericity(),
+            9 => self.filter.min_mean_intensity(),
+            _ => panic!("a surface carries ten parameters"),
         }
     }
 
     pub fn set_field(&mut self, index: usize, value: f32) {
         match index {
             0 => self.set_threshold(value),
-            1 => self.grain = self.grain.with_lateral(value),
-            2 => self.grain = self.grain.with_z(value),
-            3 => self.set_split(value),
-            4 => self.set_min_volume(value),
-            5..=8 => self.filter.set_field(index - 5, value),
-            _ => panic!("a surface carries nine parameters"),
+            1..=3 => self.grain = self.grain.with_axis(index - 1, value),
+            4 => self.set_split(value),
+            5 => self.set_min_volume(value),
+            6 => self.filter.set_opening(value),
+            7 => self.filter.set_closing(value),
+            8 => self.filter.set_min_sphericity(value),
+            9 => self.filter.set_min_mean_intensity(value),
+            _ => panic!("a surface carries ten parameters"),
         }
     }
 
@@ -416,10 +404,10 @@ impl FilamentParams {
     }
 
     pub fn scaled(self, stretch: Stretch) -> Self {
-        Self::new(
-            self.threshold,
-            self.min_length * stretch.scalar().unwrap_or(1.0),
-        )
+        let length = stretch
+            .scalar()
+            .expect("a non-uniform voxel size cannot carry a filament length");
+        Self::new(self.threshold, self.min_length * length)
     }
 
     pub fn set_min_length(&mut self, min_length: f32) {
@@ -438,7 +426,7 @@ pub struct CellParams {
 }
 
 impl CellParams {
-    pub const FIELD_COUNT: usize = 3;
+    pub const FIELD_COUNT: usize = 4;
 
     pub fn new(reach: f32, grain: Reach) -> Self {
         assert!(
@@ -459,18 +447,16 @@ impl CellParams {
     pub fn field(&self, index: usize) -> f32 {
         match index {
             0 => self.reach,
-            1 => self.grain.x(),
-            2 => self.grain.z(),
-            _ => panic!("a cell carries three parameters"),
+            1..=3 => self.grain.along(index - 1),
+            _ => panic!("a cell carries four parameters"),
         }
     }
 
     pub fn set_field(&mut self, index: usize, value: f32) {
         match index {
             0 => self.set_reach(value),
-            1 => self.grain = self.grain.with_lateral(value),
-            2 => self.grain = self.grain.with_z(value),
-            _ => panic!("a cell carries three parameters"),
+            1..=3 => self.grain = self.grain.with_axis(index - 1, value),
+            _ => panic!("a cell carries four parameters"),
         }
     }
 

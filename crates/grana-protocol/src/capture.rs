@@ -8,13 +8,14 @@ use grana_scene::{
 use grana_volume::{Fingerprint, Reach};
 
 use crate::{
-    AnnotationSpec, BackgroundSpec, BleachSpec, ChannelSpec, ClassifierSpec, ColocPairSpec,
-    ColocSettingsSpec, ColocSpec, ColorSpec, CurationSpec, DerivedSpec, DriftSpec, FilterSpec,
-    GroupSpec, LassoSpec, LatticeSpec, MaskEditSpec, MaskFilterSpec, MaskSpec, MaterialSpec,
-    MeasureSpec, MeasuredSpec, MetricSpec, NamedViewSpec, OriginSpec, PairSpec, PartSpec, Protocol,
-    ProtocolError, RatioSpec, RegionSpec, RegistrationSpec, RelationSpec, RenderSpec, RestoreSpec,
-    SetSpec, SmoothSpec, SnapshotSpec, SortSpec, SourceSpec, SurfaceEditSpec, TrackSpec,
-    TransferSpec, ViewSpec, VolumeSpec, WarpSpec, WindowSpec,
+    AnnotationSpec, BackgroundSpec, BleachSpec, BooleanOperator, BooleanSpec, ChannelSpec,
+    ClassifierSpec, ColocPairSpec, ColocSettingsSpec, ColocSpec, ColorSpec, CurationSpec,
+    DerivedSpec, DriftSpec, FilterSpec, GroupSpec, LassoSpec, LatticeSpec, LinearSpec,
+    MaskEditSpec, MaskFilterSpec, MaskSpec, MaterialSpec, MeasureSpec, MeasuredSpec, MetricSpec,
+    NamedViewSpec, OriginSpec, PairSpec, PartSpec, Protocol, ProtocolError, RatioSpec, RegionSpec,
+    RegistrationSpec, RelationSpec, RenderSpec, RestoreSpec, SetSpec, SmoothSpec, SnapshotSpec,
+    SortSpec, SourceSpec, SurfaceEditSpec, TermSpec, TrackSpec, TransferSpec, ViewSpec, VolumeSpec,
+    WarpSpec, WindowSpec,
 };
 
 impl Protocol {
@@ -141,6 +142,62 @@ impl Protocol {
                         tint: spec.tint(),
                         intensity: [intensity.min(), intensity.max()],
                     }),
+                    grana_scene::Operation::Linear(linear) => {
+                        let terms = linear
+                            .terms()
+                            .iter()
+                            .map(|term| {
+                                let channel = scene
+                                    .dataset
+                                    .channels()
+                                    .get(term.channel())
+                                    .ok_or_else(|| {
+                                        ProtocolError::Invalid(format!(
+                                            "the linear channel {} reads a channel of the dataset that left the scene",
+                                            spec.name()
+                                        ))
+                                    })?
+                                    .name()
+                                    .to_string();
+                                Ok(TermSpec {
+                                    channel,
+                                    coefficient: term.coefficient(),
+                                })
+                            })
+                            .collect::<Result<Vec<TermSpec>, ProtocolError>>()?;
+                        DerivedSpec::Linear(LinearSpec {
+                            terms,
+                            offset: linear.offset(),
+                            name: spec.name().to_string(),
+                            tint: spec.tint(),
+                            intensity: [intensity.min(), intensity.max()],
+                        })
+                    }
+                    grana_scene::Operation::Boolean(boolean) => {
+                        let channels = boolean
+                            .channels()
+                            .iter()
+                            .map(|operand| {
+                                scene
+                                    .dataset
+                                    .channels()
+                                    .get(*operand)
+                                    .ok_or_else(|| {
+                                        ProtocolError::Invalid(format!(
+                                            "the boolean channel {} combines a channel of the dataset that left the scene",
+                                            spec.name()
+                                        ))
+                                    })
+                                    .map(|channel| channel.name().to_string())
+                            })
+                            .collect::<Result<Vec<String>, ProtocolError>>()?;
+                        DerivedSpec::Boolean(BooleanSpec {
+                            operator: operator(boolean.operator()),
+                            channels,
+                            name: spec.name().to_string(),
+                            tint: spec.tint(),
+                        })
+                    }
                 })
             })
             .collect::<Result<Vec<_>, ProtocolError>>()?;
@@ -949,4 +1006,11 @@ fn lattice(warps: &[grana_warp::Warp]) -> Result<Option<LatticeSpec>, ProtocolEr
         origin: grid.origin(),
         step: grid.step(),
     }))
+}
+
+fn operator(operator: grana_scene::BooleanOperator) -> BooleanOperator {
+    match operator {
+        grana_scene::BooleanOperator::And => BooleanOperator::And,
+        grana_scene::BooleanOperator::Or => BooleanOperator::Or,
+    }
 }

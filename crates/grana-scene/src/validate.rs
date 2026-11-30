@@ -128,12 +128,20 @@ impl SceneState {
                 ));
             }
             if spec
-                .ratio_denominator()
-                .is_some_and(|denominator| denominator >= channel || denominator == spec.source())
+                .operation()
+                .operands()
+                .into_iter()
+                .any(|operand| operand >= channel)
             {
                 return Err(fault(
-                    "a ratio channel divides itself or a channel that follows it",
+                    "a derived channel reads itself or a channel that follows it",
                 ));
+            }
+            if spec
+                .ratio_denominator()
+                .is_some_and(|denominator| denominator == spec.source())
+            {
+                return Err(fault("a ratio channel divides itself"));
             }
             if spec
                 .mask()

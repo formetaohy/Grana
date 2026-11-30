@@ -16,6 +16,15 @@ labels! {
     empty_profile => "No profile sampled" / "未采样剖面";
     resample => "Resample" / "重新采样";
     sample_profile => "Sample Profile" / "采样剖面";
+    measurement_point => "Measurement Point" / "测量点";
+    sample_point => "Sample" / "采样";
+    not_sampled => "Not sampled" / "未采样";
+    stale_sample => "Channels changed" / "通道已变更";
+    outside_dataset => "Outside the dataset" / "在数据集外";
+    point_mean => "mean" / "均值";
+    point_minimum => "min" / "最小";
+    point_maximum => "max" / "最大";
+    point_deviation => "SD" / "标准差";
     region_of_interest => "Region of Interest" / "感兴趣区域";
     restrict_region => "Restrict to region" / "限制在区域内";
     whole_volume => "whole volume" / "整个体数据";
@@ -30,6 +39,8 @@ messages! {
     placed(count: usize) => "{count}" / "{count}";
     point_detail(scope: &str) => "{scope}" / "{scope}";
     distance_detail(length: &str, scope: &str) => "{length} · {scope}" / "{length} · {scope}";
+    point_sample_detail(scope: &str, mean: &str) => "{scope} · {mean}" / "{scope} · {mean}";
+    reach_voxels(radius: f32) => "{radius:.0} vx" / "{radius:.0} 体素";
     frame_scope(frame: u32, total: u32) => "F{frame}/{total}" / "F{frame}/{total}";
     profile_detail(samples: usize, channels: usize) => "{samples} · {channels}C" / "{samples} · {channels}C";
     profile_span(span: f32, unit: &str, spacing: f32) => "0 – {span:.2} {unit} · Δ{spacing:.3} {unit}" / "0 – {span:.2} {unit} · Δ{spacing:.3} {unit}";

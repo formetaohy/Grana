@@ -10,8 +10,8 @@ use grana_object::{MaskMode, MaskTool, ObjectAnchor, ObjectId, TrackId, TrackPar
 use grana_optics::Psf;
 
 use grana_scene::{
-    MaskFilter, ObjectColor, ObjectKind, ObjectParams, ObjectSetId, Retention, SegmentParams,
-    Selection, TrackColor,
+    BooleanOperator, MaskFilter, ObjectColor, ObjectKind, ObjectParams, ObjectSetId, Retention,
+    SegmentParams, Selection, Term, TrackColor,
 };
 use grana_volume::{Clip, Intensity, Region, Spacing};
 
@@ -115,6 +115,13 @@ pub enum Command {
         numerator: usize,
         denominator: usize,
     },
+    AddArithmeticChannel {
+        terms: Vec<Term>,
+    },
+    AddBooleanChannel {
+        operator: BooleanOperator,
+        channels: Vec<usize>,
+    },
     AddBleachChannel {
         source: usize,
     },
@@ -129,6 +136,16 @@ pub enum Command {
     SetRatioChannel {
         channel: usize,
         denominator: usize,
+    },
+    SetArithmeticChannel {
+        channel: usize,
+        terms: Vec<Term>,
+        offset: f32,
+    },
+    SetBooleanChannel {
+        channel: usize,
+        operator: BooleanOperator,
+        channels: Vec<usize>,
     },
     CalibratePsf {
         source: usize,
@@ -275,6 +292,9 @@ pub enum Command {
         frame: Option<u32>,
     },
     SampleProfile {
+        index: usize,
+    },
+    SamplePoint {
         index: usize,
     },
     RemoveAnnotation(usize),
@@ -434,6 +454,7 @@ pub enum Command {
     ClearRegistration,
     ExportColoc,
     ExportMeasure,
+    ExportPoints,
     ExportProvenance,
     ExportPackage,
     ExportRelation {
@@ -709,6 +730,8 @@ impl Command {
             Self::AddSmoothChannel { .. } => Nature::Edit(Edit::new(Action::Derived)),
             Self::AddBackgroundChannel { .. } => Nature::Edit(Edit::new(Action::Derived)),
             Self::AddRatioChannel { .. } => Nature::Edit(Edit::new(Action::Derived)),
+            Self::AddArithmeticChannel { .. } => Nature::Edit(Edit::new(Action::Derived)),
+            Self::AddBooleanChannel { .. } => Nature::Edit(Edit::new(Action::Derived)),
             Self::AddBleachChannel { .. } => Nature::Edit(Edit::new(Action::Derived)),
             Self::SetSmoothChannel { channel, .. } => {
                 Nature::Edit(Edit::targeted(Action::Derived, *channel as u64))
@@ -717,6 +740,12 @@ impl Command {
                 Nature::Edit(Edit::targeted(Action::Derived, *channel as u64))
             }
             Self::SetRatioChannel { channel, .. } => {
+                Nature::Edit(Edit::targeted(Action::Derived, *channel as u64))
+            }
+            Self::SetArithmeticChannel { channel, .. } => {
+                Nature::Edit(Edit::targeted(Action::Derived, *channel as u64))
+            }
+            Self::SetBooleanChannel { channel, .. } => {
                 Nature::Edit(Edit::targeted(Action::Derived, *channel as u64))
             }
             Self::CalibratePsf { .. } => Nature::Edit(Edit::new(Action::Derived)),
@@ -770,6 +799,7 @@ impl Command {
             Self::SampleProfile { index } => {
                 Nature::Edit(Edit::targeted(Action::Annotation, *index as u64))
             }
+            Self::SamplePoint { .. } => Nature::View(None),
             Self::RemoveAnnotation(_) => Nature::Edit(Edit::new(Action::Annotation)),
             Self::ClearAnnotations => Nature::Edit(Edit::new(Action::Annotation)),
             Self::SetTrackParams { set, .. } => {
@@ -950,6 +980,7 @@ impl Command {
             Self::CancelRegistration => Nature::View(None),
             Self::ExportColoc => Nature::View(None),
             Self::ExportMeasure => Nature::View(None),
+            Self::ExportPoints => Nature::View(None),
             Self::ExportProvenance => Nature::View(None),
             Self::ExportPackage => Nature::View(None),
             Self::ExportRelation { .. } => Nature::View(None),

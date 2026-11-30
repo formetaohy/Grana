@@ -1,5 +1,6 @@
 mod analysis;
 mod appearance;
+mod channels;
 mod command;
 mod core;
 mod evaluation;

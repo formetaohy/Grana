@@ -1,5 +1,7 @@
 use std::fmt;
+use std::sync::Arc;
 
+use grana_object::SampleStatistics;
 use grana_profile::Profile;
 use grana_volume::Stretch;
 
@@ -146,12 +148,33 @@ fn finite(point: [f32; 3]) -> bool {
 }
 
 #[derive(Clone, Debug, PartialEq)]
+pub struct PointSample {
+    layout: u64,
+    channels: Vec<Option<SampleStatistics>>,
+}
+
+impl PointSample {
+    pub fn new(layout: u64, channels: Vec<Option<SampleStatistics>>) -> Self {
+        Self { layout, channels }
+    }
+
+    pub fn layout(&self) -> u64 {
+        self.layout
+    }
+
+    pub fn channels(&self) -> &[Option<SampleStatistics>] {
+        &self.channels
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
 pub struct Annotation {
     name: String,
     visible: bool,
     frame: Option<u32>,
     kind: AnnotationKind,
     profile: Option<Profile>,
+    samples: Vec<Option<Arc<PointSample>>>,
 }
 
 impl Annotation {
@@ -167,6 +190,7 @@ impl Annotation {
             frame,
             kind,
             profile: None,
+            samples: Vec::new(),
         }
     }
 
@@ -219,6 +243,27 @@ impl Annotation {
         self.visible && self.frame.is_none_or(|frame| frame == time)
     }
 
+    pub fn samples(&self) -> &[Option<Arc<PointSample>>] {
+        &self.samples
+    }
+
+    pub fn sample(&self, frame: u32) -> Option<&PointSample> {
+        self.samples.get(frame as usize)?.as_deref()
+    }
+
+    pub fn set_sample(&mut self, frame: u32, sample: PointSample) {
+        assert_eq!(
+            self.kind.tag(),
+            AnnotationTag::Point,
+            "a measurement point samples its own frame"
+        );
+        let index = frame as usize;
+        if self.samples.len() <= index {
+            self.samples.resize_with(index + 1, || None);
+        }
+        self.samples[index] = Some(Arc::new(sample));
+    }
+
     pub fn scaled(&self, stretch: Stretch) -> Self {
         Self {
             name: self.name.clone(),
@@ -226,6 +271,7 @@ impl Annotation {
             frame: self.frame,
             kind: self.kind.scaled(stretch),
             profile: self.profile.as_ref().map(|profile| profile.scaled(stretch)),
+            samples: self.samples.clone(),
         }
     }
 }
@@ -356,6 +402,17 @@ impl Annotations {
         entry.set_profile(profile)
     }
 
+    pub fn set_sample(&mut self, index: usize, frame: u32, sample: PointSample) -> bool {
+        let Some(entry) = self.entries.get_mut(index) else {
+            return false;
+        };
+        if entry.kind.tag() != AnnotationTag::Point {
+            return false;
+        }
+        entry.set_sample(frame, sample);
+        true
+    }
+
     pub fn set_kind(&mut self, index: usize, kind: AnnotationKind) -> bool {
         let Some(entry) = self.entries.get_mut(index) else {
             return false;
@@ -370,6 +427,7 @@ impl Annotations {
         }
         entry.kind = kind;
         entry.profile = None;
+        entry.samples.clear();
         true
     }
 

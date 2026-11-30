@@ -913,6 +913,51 @@ fn undoes_and_replays_object_edits() {
 }
 
 #[test]
+fn samples_a_measurement_point_when_it_is_added() {
+    let mut session = Session::new();
+    open_series(&mut session, "points", series());
+    let at = session
+        .scene()
+        .expect("the series opens")
+        .dataset
+        .pyramid()
+        .level(0)
+        .voxel_center([26.0, 16.0, 16.0]);
+    session.execute(Command::AddPoint { at });
+    let scene = session.scene().expect("the series opens");
+    let index = scene
+        .annotations
+        .selected()
+        .expect("the added point is selected");
+    let sample = scene
+        .annotations
+        .get(index)
+        .and_then(|annotation| annotation.sample(scene.time()))
+        .expect("the added point samples its frame");
+    assert_eq!(sample.layout(), scene.channel_layout());
+    let mean = sample
+        .channels()
+        .first()
+        .copied()
+        .flatten()
+        .map(|statistics| statistics.mean())
+        .expect("the sphere holds data");
+    assert!(
+        (mean - f32::from(HIGH)).abs() < 1.0e-3,
+        "the point reads the intensity of the sphere it sits in: {mean}"
+    );
+    session.execute(Command::SamplePoint { index });
+    let scene = session.scene().expect("the series opens");
+    assert!(
+        scene
+            .annotations
+            .get(index)
+            .is_some_and(|annotation| annotation.sample(scene.time()).is_some()),
+        "sampling again keeps the cached statistics"
+    );
+}
+
+#[test]
 fn undoes_a_named_view_with_its_timeline() {
     let mut session = Session::new();
     open_series(&mut session, "views", series());

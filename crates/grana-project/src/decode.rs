@@ -26,13 +26,14 @@ use grana_object::{
 use grana_optics::{Kernel, MeasuredPsf, Psf, PsfParams};
 use grana_profile::{Line, Profile, Sample};
 use grana_scene::{
-    Annotation, AnnotationKind, AnnotationState, BackgroundSpec, ChannelState, ColocResult,
-    ColocState, ColorState, Criteria, Curation, DerivedSpec, Drift, Drifts, FilterRange, ItemState,
-    LabelExport, LassoPath, LocalizationAlignment, LocalizationSource, MaskFilter, MeasureState,
-    ObjectAnchor, ObjectColor, ObjectFrame, ObjectKind, ObjectParams, ObjectSetId, ObjectSetKey,
-    Operation, Provenance, RatioSpec, Recipe, Registration, RelationState, RestoreSpec, SceneState,
-    Seeds, SelectionState, SetState, SmoothSpec, SurfaceEdit, SurfaceEditKind, TrackAnchor,
-    TrackColor, TrackEdit, TrackStyle, Visibility,
+    Annotation, AnnotationKind, AnnotationState, BackgroundSpec, BooleanSpec, ChannelState,
+    ColocResult, ColocState, ColorState, Criteria, Curation, DerivedSpec, Drift, Drifts,
+    FilterRange, ItemState, LabelExport, LassoPath, LinearSpec, LocalizationAlignment,
+    LocalizationSource, MaskFilter, MeasureState, ObjectAnchor, ObjectColor, ObjectFrame,
+    ObjectKind, ObjectParams, ObjectSetId, ObjectSetKey, Operation, Provenance, RatioSpec, Recipe,
+    Registration, RelationState, RestoreSpec, SceneState, Seeds, SelectionState, SetState,
+    SmoothSpec, SurfaceEdit, SurfaceEditKind, TrackAnchor, TrackColor, TrackEdit, TrackStyle,
+    Visibility,
 };
 use grana_volume::{
     CHANNEL_LIMIT, Calibration, CalibrationOrigin, Clip, Fingerprint, Intensity, Region, Spacing,
@@ -126,6 +127,45 @@ impl Decode for DerivedSpec {
             }
             4 => Operation::Ratio(RatioSpec::new(reader.u32()? as usize)),
             5 => Operation::Bleach,
+            6 => {
+                let count = reader.count(8)?;
+                if count == 0 {
+                    return Err(FAULT_VALUE);
+                }
+                let mut terms = Vec::with_capacity(reserve(count));
+                for _ in 0..count {
+                    let channel = reader.u32()? as usize;
+                    let coefficient = reader.f32()?;
+                    if !coefficient.is_finite() {
+                        return Err(FAULT_VALUE);
+                    }
+                    terms.push(grana_scene::Term::new(channel, coefficient));
+                }
+                let offset = reader.f32()?;
+                if !offset.is_finite() {
+                    return Err(FAULT_VALUE);
+                }
+                if grana_scene::linear_is_identity(&terms, offset) || terms[0].channel() != source {
+                    return Err(FAULT_VALUE);
+                }
+                Operation::Linear(LinearSpec::new(terms, offset))
+            }
+            7 => {
+                let operator =
+                    grana_scene::BooleanOperator::from_code(reader.u8()?).ok_or(FAULT_TAG)?;
+                let count = reader.count(4)?;
+                if count < 2 {
+                    return Err(FAULT_VALUE);
+                }
+                let mut channels = Vec::with_capacity(reserve(count));
+                for _ in 0..count {
+                    channels.push(reader.u32()? as usize);
+                }
+                if channels[0] != source {
+                    return Err(FAULT_VALUE);
+                }
+                Operation::Boolean(BooleanSpec::new(operator, channels))
+            }
             _ => return Err(FAULT_TAG),
         };
         Ok(Self::new(

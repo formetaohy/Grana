@@ -337,10 +337,12 @@ fn store(
     Ok(())
 }
 
-pub fn read(path: &Path, default_radius: f32) -> Result<Lineage, Error> {
+pub fn read(path: &Path, fallback: [f32; 3]) -> Result<Lineage, Error> {
     assert!(
-        default_radius.is_finite() && default_radius > 0.0,
-        "a graph read names a positive fallback radius"
+        fallback
+            .iter()
+            .all(|value| value.is_finite() && *value > 0.0),
+        "a graph read names a positive fallback radius on every axis"
     );
     let store = Arc::new(FilesystemStore::new(path).map_err(|error| Error::Read {
         detail: format!("{}: {error}", path.display()),
@@ -436,11 +438,14 @@ pub fn read(path: &Path, default_radius: f32) -> Result<Lineage, Error> {
     }
     let mut detections = Vec::with_capacity(ids.len());
     for (slot, id) in ids.iter().enumerate() {
-        let radius = radii
+        let radii = radii
             .as_ref()
             .filter(|_| !missing.get(slot).copied().unwrap_or(false))
-            .map_or(default_radius, |values| values[slot] as f32);
-        if !radius.is_finite() || radius <= 0.0 {
+            .map_or(fallback, |values| [values[slot] as f32; 3]);
+        if radii
+            .iter()
+            .any(|radius| !radius.is_finite() || *radius <= 0.0)
+        {
             return Err(Error::Format {
                 detail: format!("the node {id} carries a degenerate radius"),
             });
@@ -459,7 +464,7 @@ pub fn read(path: &Path, default_radius: f32) -> Result<Lineage, Error> {
                 positions[1][slot] as f32,
                 positions[2][slot] as f32,
             ],
-            radius,
+            radii,
             quality,
         ));
     }
@@ -511,8 +516,8 @@ pub fn kind(path: &Path) -> Result<Kind, Error> {
     graph_kind(metadata)
 }
 
-pub fn read_objects(path: &Path, default_radius: f32) -> Result<(Lineage, Objects), Error> {
-    let lineage = read(path, default_radius)?;
+pub fn read_objects(path: &Path, fallback: [f32; 3]) -> Result<(Lineage, Objects), Error> {
+    let lineage = read(path, fallback)?;
     let store = Arc::new(FilesystemStore::new(path).map_err(|error| Error::Read {
         detail: format!("{}: {error}", path.display()),
     })?);
@@ -1989,22 +1994,23 @@ fn footprint(detection: &Detection, shape: &Shape) -> Vec<[f32; 3]> {
             .map(|position| [position[0] - origin[0], position[1] - origin[1]])
             .collect::<Vec<_>>(),
         None => {
-            let radius = detection.radius();
+            let radii = detection.radii();
             (0..12)
                 .map(|step| {
                     let angle = std::f32::consts::TAU * step as f32 / 12.0;
-                    [radius * angle.cos(), radius * angle.sin()]
+                    [radii[0] * angle.cos(), radii[1] * angle.sin()]
                 })
                 .collect()
         }
     };
     let mut hull = convex_hull(projected);
     if hull.len() < 3 {
+        let radius = detection.radius();
         hull = vec![
-            [-detection.radius(), -detection.radius()],
-            [detection.radius(), -detection.radius()],
-            [detection.radius(), detection.radius()],
-            [-detection.radius(), detection.radius()],
+            [-radius, -radius],
+            [radius, -radius],
+            [radius, radius],
+            [-radius, radius],
         ];
     }
     if hull.len() > POLYGON_LIMIT {

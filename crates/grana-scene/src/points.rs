@@ -1,0 +1,123 @@
+use std::sync::{Arc, OnceLock};
+
+use grana_measure::{Child, Frame, FrameSource, Kind, Objects, Points, RelationRow};
+use grana_object::IntensityTable;
+use grana_volume::{Reach, Space};
+
+use crate::annotation::AnnotationTag;
+use crate::scene::Scene;
+
+pub trait PointSampler: Send + Sync {
+    fn sample(
+        &self,
+        time: u32,
+        points: &[[f32; 3]],
+        reach: Reach,
+    ) -> Result<IntensityTable, String>;
+}
+
+pub struct PointsSource {
+    frames: u32,
+    channels: Vec<String>,
+    space: Space,
+    sampler: Arc<dyn PointSampler>,
+    reach: Reach,
+    entries: Vec<(Option<u32>, [f32; 3])>,
+    fault: OnceLock<String>,
+}
+
+impl PointsSource {
+    pub fn new(scene: &Scene, sampler: Arc<dyn PointSampler>, reach: Reach) -> Self {
+        let entries = scene
+            .annotations
+            .iter()
+            .filter(|annotation| annotation.kind().tag() == AnnotationTag::Point)
+            .map(|annotation| (annotation.frame(), annotation.kind().anchor()))
+            .collect();
+        Self {
+            frames: scene.frame_count(),
+            channels: scene
+                .dataset
+                .channels()
+                .iter()
+                .map(|channel| channel.name().to_string())
+                .collect(),
+            space: scene.space(),
+            sampler,
+            reach,
+            entries,
+            fault: OnceLock::new(),
+        }
+    }
+
+    pub fn fault(&self) -> Option<&str> {
+        self.fault.get().map(String::as_str)
+    }
+
+    fn points(&self, time: u32) -> Points {
+        let positions = self
+            .entries
+            .iter()
+            .filter(|(frame, _)| frame.is_none_or(|frame| frame == time))
+            .map(|(_, position)| *position)
+            .collect::<Vec<_>>();
+        if positions.is_empty() {
+            return self.unsampled();
+        }
+        match self.sampler.sample(time, &positions, self.reach) {
+            Ok(intensities) => {
+                if intensities.channels() != self.channels.len() {
+                    let _ = self.fault.set(format!(
+                        "the point sampler measured {} channels where the dataset holds {}",
+                        intensities.channels(),
+                        self.channels.len()
+                    ));
+                    return self.unsampled();
+                }
+                Points::new(Arc::from(positions), intensities)
+            }
+            Err(detail) => {
+                let _ = self.fault.set(detail);
+                self.unsampled()
+            }
+        }
+    }
+
+    fn unsampled(&self) -> Points {
+        Points::new(
+            Arc::from(Vec::new()),
+            IntensityTable::empty(self.channels.len()),
+        )
+    }
+}
+
+impl FrameSource for PointsSource {
+    fn frames(&self) -> u32 {
+        self.frames
+    }
+
+    fn kind(&self) -> Kind {
+        Kind::Points
+    }
+
+    fn channels(&self) -> &[String] {
+        &self.channels
+    }
+
+    fn space(&self) -> Space {
+        self.space
+    }
+
+    fn relations(&self) -> Vec<RelationRow<'_>> {
+        Vec::new()
+    }
+
+    fn children(&self) -> Vec<Child<'_>> {
+        Vec::new()
+    }
+
+    fn visit(&self, time: u32, visit: &mut dyn FnMut(Frame<'_>)) {
+        let points = self.points(time);
+        visit(Frame::new(time, Objects::Points(&points), &[], &[]));
+    }
+}

@@ -16,6 +16,7 @@ mod metric;
 mod nearest;
 mod pair;
 mod plot;
+mod points;
 mod random;
 mod relation;
 mod sample;
@@ -54,6 +55,7 @@ pub use plot::{
     DENSITY_POINTS, Distribution, DistributionGroup, DistributionSeries, Histogram, MeasureView,
     Plot, PlotAxis, Population, Scatter, Summary, Trend, TrendPoint,
 };
+pub use points::Points;
 pub use random::SplitMix64;
 pub use relation::{RelationField, RelationRow, relation_keys};
 pub use sample::Sample;

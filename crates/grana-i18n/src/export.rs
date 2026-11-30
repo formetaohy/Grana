@@ -32,6 +32,7 @@ labels! {
     layer => "Image" / "图像";
     composite => "Composite" / "合成图";
     measurements => "Measurements" / "测量";
+    measurement_points => "Measurement Points" / "测量点";
     chart => "Chart" / "图表";
     coloc => "Colocalization" / "共定位";
     relation => "Relations" / "关系";

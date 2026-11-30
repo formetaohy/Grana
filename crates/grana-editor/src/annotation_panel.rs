@@ -1,6 +1,6 @@
 use glam::Vec2;
 use grana_i18n::Language;
-use grana_scene::AnnotationTag;
+use grana_scene::{Annotation, AnnotationTag, POINT_REACH_VOXELS, PointSample};
 use grana_session::Command;
 use grana_ui::{
     Align, Axis, BuildContext, Corners, Element, Icon, IconStyle, Key, Length, Level, Rect, Role,
@@ -14,6 +14,9 @@ use crate::view;
 const ROW_HEIGHT: f32 = 34.0;
 const ROW_PAD: f32 = 4.0;
 const VISIBLE_ROWS: usize = 12;
+const POINT_HEADER: f32 = 15.0;
+const POINT_ROW: f32 = 17.0;
+const POINT_COLUMN: f32 = 44.0;
 
 pub fn view<'a>(ctx: &mut BuildContext<'_, Message>, state: &'a View<'a>) -> Element<'a, Message> {
     if !state.access.author() {
@@ -22,6 +25,9 @@ pub fn view<'a>(ctx: &mut BuildContext<'_, Message>, state: &'a View<'a>) -> Ele
     let mut left_cards = vec![tools_card(ctx, state), region_card(ctx, state)];
     if let Some(selected) = selected_card(ctx, state) {
         left_cards.push(selected);
+    }
+    if let Some(measurement) = measurement_card(ctx, state) {
+        left_cards.push(measurement);
     }
     let left = grana_ui::column()
         .width(Length::Fixed(316.0))
@@ -199,7 +205,10 @@ fn row<'a>(
     let kind = annotation.kind();
     let placement = scope(state, language, annotation.frame());
     let detail = match kind.tag() {
-        AnnotationTag::Point => grana_i18n::annotation::point_detail(language, &placement),
+        AnnotationTag::Point => match point_mean(state, annotation) {
+            Some(mean) => grana_i18n::annotation::point_sample_detail(language, &placement, &mean),
+            None => grana_i18n::annotation::point_detail(language, &placement),
+        },
         AnnotationTag::Distance => grana_i18n::annotation::distance_detail(
             language,
             &grana_figure::value(
@@ -434,6 +443,184 @@ fn profile_card<'a>(
             .press(Message::Command(Command::SampleProfile { index })),
     );
     Some(view::card(ctx, 8.0, children))
+}
+
+#[derive(Hash)]
+struct PointTable {
+    headings: [String; 4],
+    rows: Vec<PointRow>,
+}
+
+#[derive(Hash)]
+struct PointRow {
+    name: String,
+    values: Option<[u32; 4]>,
+}
+
+fn measurement_card<'a>(
+    ctx: &mut BuildContext<'_, Message>,
+    state: &'a View<'a>,
+) -> Option<Element<'a, Message>> {
+    let index = state.scene.annotations.selected()?;
+    let annotation = state.scene.annotations.get(index)?;
+    if annotation.kind().tag() != AnnotationTag::Point {
+        return None;
+    }
+    let language = ctx.language();
+    let sample = annotation.sample(state.scene.time());
+    let current = sample.filter(|sample| sample.layout() == state.scene.channel_layout());
+    let placement = scope(
+        state,
+        language,
+        Some(annotation.frame().unwrap_or(state.scene.time())),
+    );
+    let detail = format!(
+        "{placement} · {}",
+        grana_i18n::annotation::reach_voxels(language, POINT_REACH_VOXELS)
+    );
+    let title = view::card_title(
+        ctx,
+        Icon::Target,
+        grana_i18n::annotation::measurement_point(language),
+        Some(&detail),
+    );
+    let mut children = vec![title];
+    match current {
+        Some(sample) if sample.channels().iter().any(Option::is_some) => {
+            children.push(point_table_card(ctx, state, sample));
+        }
+        Some(_) => children.push(view::weak(
+            ctx,
+            grana_i18n::annotation::outside_dataset(language),
+        )),
+        None => children.push(view::weak(
+            ctx,
+            match sample.is_some() {
+                true => grana_i18n::annotation::stale_sample(language),
+                false => grana_i18n::annotation::not_sampled(language),
+            },
+        )),
+    }
+    let label = match current {
+        Some(_) => grana_i18n::annotation::resample(language),
+        None => grana_i18n::annotation::sample_point(language),
+    };
+    children.push(
+        view::button_with(ctx, label, Role::SurfaceHigh, Length::Fill)
+            .named("annotation.point.sample")
+            .press(Message::Command(Command::SamplePoint { index })),
+    );
+    Some(view::card(ctx, 8.0, children))
+}
+
+fn point_table_card<'a>(
+    ctx: &mut BuildContext<'_, Message>,
+    state: &'a View<'a>,
+    sample: &PointSample,
+) -> Element<'a, Message> {
+    let theme = *ctx.theme();
+    let language = ctx.language();
+    let channels = state.scene.dataset.channels();
+    let rows = sample
+        .channels()
+        .iter()
+        .enumerate()
+        .map(|(index, statistics)| PointRow {
+            name: channels.get(index).map_or_else(
+                || (index + 1).to_string(),
+                |channel| channel.name().to_string(),
+            ),
+            values: statistics.map(|statistics| {
+                [
+                    statistics.mean().to_bits(),
+                    statistics.minimum().to_bits(),
+                    statistics.maximum().to_bits(),
+                    statistics.deviation().to_bits(),
+                ]
+            }),
+        })
+        .collect::<Vec<_>>();
+    let table = PointTable {
+        headings: [
+            grana_i18n::annotation::point_mean(language).to_string(),
+            grana_i18n::annotation::point_minimum(language).to_string(),
+            grana_i18n::annotation::point_maximum(language).to_string(),
+            grana_i18n::annotation::point_deviation(language).to_string(),
+        ],
+        rows,
+    };
+    let height = POINT_HEADER + table.rows.len() as f32 * POINT_ROW;
+    let font = theme.font(Level::Caption);
+    grana_ui::canvas(Length::Fill, height).view(table, move |table, painter, info| {
+        let rect = info.rect;
+        let heading = TextStyle::new(font, theme.palette.on_surface_variant)
+            .aligned(Align::End)
+            .truncating();
+        for (column, text) in table.headings.iter().enumerate() {
+            painter.text_in(cell(rect, rect.min.y, column), text, heading, Align::Center);
+        }
+        for (row, entry) in table.rows.iter().enumerate() {
+            let top = rect.min.y + POINT_HEADER + row as f32 * POINT_ROW;
+            painter.text_in(
+                Rect::from_min_max(
+                    Vec2::new(rect.min.x, top),
+                    Vec2::new(rect.max.x - 4.0 * POINT_COLUMN, top + POINT_ROW),
+                ),
+                &entry.name,
+                TextStyle::new(font, theme.palette.on_surface).truncating(),
+                Align::Center,
+            );
+            let Some(values) = entry.values else {
+                painter.text_in(
+                    cell(rect, top, 0),
+                    "\u{2014}",
+                    TextStyle::new(font, theme.palette.on_surface_variant).aligned(Align::End),
+                    Align::Center,
+                );
+                continue;
+            };
+            for (column, value) in values.into_iter().enumerate() {
+                painter.text_in(
+                    cell(rect, top, column),
+                    &number(f32::from_bits(value)),
+                    TextStyle::new(font, theme.palette.on_surface).aligned(Align::End),
+                    Align::Center,
+                );
+            }
+        }
+    })
+}
+
+fn cell(rect: Rect, top: f32, column: usize) -> Rect {
+    let right = rect.max.x - (3 - column) as f32 * POINT_COLUMN;
+    Rect::from_min_max(
+        Vec2::new(right - POINT_COLUMN, top),
+        Vec2::new(right, top + POINT_ROW),
+    )
+}
+
+fn number(value: f32) -> String {
+    let magnitude = value.abs();
+    if magnitude >= 1.0e5 {
+        format!("{value:.1e}")
+    } else if magnitude >= 1.0e3 {
+        format!("{value:.0}")
+    } else {
+        format!("{value:.2}")
+    }
+}
+
+fn point_mean(state: &View<'_>, annotation: &Annotation) -> Option<String> {
+    if state.scene.dataset.channels().len() != 1 {
+        return None;
+    }
+    let frame = annotation.frame().unwrap_or(state.scene.time());
+    let sample = annotation.sample(frame)?;
+    if sample.layout() != state.scene.channel_layout() {
+        return None;
+    }
+    let statistics = sample.channels().first().copied().flatten()?;
+    Some(number(statistics.mean()))
 }
 
 fn region_card<'a>(

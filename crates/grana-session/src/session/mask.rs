@@ -1,6 +1,6 @@
 use grana_pipeline::Channels;
-use grana_scene::{DerivedSpec, ObjectSetId};
-use grana_volume::{ChannelSet, Damage, Intensity};
+use grana_scene::{BooleanOperator, BooleanSpec, DerivedSpec, ObjectSetId, Operation, Term};
+use grana_volume::{ChannelInfo, ChannelSet, Damage, Intensity, VoxelSemantics};
 
 use super::derived::{PendingChannel, calibrate};
 
@@ -216,9 +216,7 @@ impl Session {
             let name = scene.unique_channel_name(&format!("{} / {}", up.name(), down.name()));
             (up, down, name)
         };
-        let tint = [0, 1, 2]
-            .map(|axis| 0.5 * (up.tint()[axis] + down.tint()[axis]))
-            .map(|value| value.clamp(0.0, 1.0));
+        let tint = mixed_tint(&[up.tint(), down.tint()]);
         let task = calibrate(Arc::clone(&channels), move |channels| {
             channels
                 .ratio_range(numerator, denominator)
@@ -233,6 +231,198 @@ impl Session {
             tint,
             task,
         });
+    }
+
+    pub(super) fn add_arithmetic_channel(&mut self, terms: Vec<Term>) {
+        if self.recipe.is_some() {
+            self.message = Some(Message::error(
+                "a protocol replay builds its own derived channels",
+            ));
+            return;
+        }
+        let Some(channels) = self.source.as_ref().and_then(Loader::channels) else {
+            self.message = Some(Message::error(
+                "open a dataset before deriving a channel arithmetic",
+            ));
+            return;
+        };
+        let prepared = (|| {
+            let scene = self.scene.as_ref()?;
+            let held = scene.dataset.channels();
+            if terms.is_empty() || grana_scene::linear_is_identity(&terms, 0.0) {
+                return None;
+            }
+            let operands = terms
+                .iter()
+                .map(|term| {
+                    held.get(term.channel())
+                        .map(|info| (info, term.coefficient()))
+                })
+                .collect::<Option<Vec<(&ChannelInfo, f32)>>>()?;
+            let name = scene.unique_channel_name(&arithmetic_name(&operands));
+            let tints = operands
+                .iter()
+                .map(|(info, _)| info.tint())
+                .collect::<Vec<[f32; 3]>>();
+            Some((name, mixed_tint(&tints)))
+        })();
+        let Some((name, tint)) = prepared else {
+            self.message = Some(Message::error(
+                "a linear channel sums the channels it names and differs from them",
+            ));
+            return;
+        };
+        let offset = 0.0;
+        let requested = terms.clone();
+        let task = calibrate(Arc::clone(&channels), move |channels| {
+            channels
+                .linear_range(&requested, offset)
+                .map_err(|error| error.to_string())
+        });
+        self.message = Some(Message::info(format!("calibrating linear channel {name}")));
+        self.tasks.start_channel(PendingChannel::AddArithmetic {
+            channels,
+            terms,
+            offset,
+            name,
+            tint,
+            task,
+        });
+    }
+
+    pub(super) fn set_arithmetic_channel(&mut self, channel: usize, terms: Vec<Term>, offset: f32) {
+        if self.recipe.is_some() {
+            self.message = Some(Message::error(
+                "a protocol replay builds its own derived channels",
+            ));
+            return;
+        }
+        let Some(channels) = self.source.as_ref().and_then(Loader::channels) else {
+            self.message = Some(Message::error(
+                "open a dataset before deriving a channel arithmetic",
+            ));
+            return;
+        };
+        let valid = (|| {
+            let scene = self.scene.as_ref()?;
+            let index = channel.checked_sub(scene.base_channels())?;
+            scene.derived().get(index)?.spec().operation().linear()?;
+            if terms.is_empty() || grana_scene::linear_is_identity(&terms, offset) {
+                return None;
+            }
+            let held = scene.dataset.channels();
+            if terms
+                .iter()
+                .any(|term| term.channel() >= channel || held.get(term.channel()).is_none())
+            {
+                return None;
+            }
+            Some(scene.derived()[index].spec().name().to_string())
+        })();
+        let Some(name) = valid else {
+            self.message = Some(Message::error(
+                "a linear channel sums earlier channels of the dataset and differs from them",
+            ));
+            return;
+        };
+        let requested = terms.clone();
+        let task = calibrate(Arc::clone(&channels), move |channels| {
+            channels
+                .linear_range(&requested, offset)
+                .map_err(|error| error.to_string())
+        });
+        self.tasks.start_channel(PendingChannel::SetArithmetic {
+            channels,
+            channel,
+            name,
+            terms,
+            offset,
+            task,
+        });
+    }
+
+    pub(super) fn add_boolean_channel(&mut self, operator: BooleanOperator, operands: Vec<usize>) {
+        if self.recipe.is_some() {
+            self.message = Some(Message::error(
+                "a protocol replay builds its own derived channels",
+            ));
+            return;
+        }
+        let prepared = (|| {
+            let scene = self.scene.as_ref()?;
+            let held = presence_channels(scene.dataset.channels(), &operands)?;
+            let name = scene.unique_channel_name(&boolean_name(operator, &held));
+            let tints = held
+                .iter()
+                .map(|info| info.tint())
+                .collect::<Vec<[f32; 3]>>();
+            Some((name, mixed_tint(&tints)))
+        })();
+        let Some((name, tint)) = prepared else {
+            self.message = Some(Message::error(
+                "a boolean channel combines two presence channels of the dataset",
+            ));
+            return;
+        };
+        let outcome = match self.scene.as_mut() {
+            Some(scene) => {
+                scene.add_derived(DerivedSpec::boolean(operator, operands, name.clone(), tint))
+            }
+            None => return,
+        };
+        match outcome {
+            Ok(_) => {
+                self.message = None;
+                self.relayout_channels();
+                self.message = Some(Message::info(format!(
+                    "boolean channel {name} combines its channels"
+                )));
+            }
+            Err(detail) => self.message = Some(Message::error(detail)),
+        }
+    }
+
+    pub(super) fn set_boolean_channel(
+        &mut self,
+        channel: usize,
+        operator: BooleanOperator,
+        operands: Vec<usize>,
+    ) {
+        if self.recipe.is_some() {
+            self.message = Some(Message::error(
+                "a protocol replay builds its own derived channels",
+            ));
+            return;
+        }
+        let valid = (|| {
+            let scene = self.scene.as_ref()?;
+            let index = channel.checked_sub(scene.base_channels())?;
+            scene.derived().get(index)?.spec().operation().boolean()?;
+            if operands.iter().any(|operand| *operand >= channel) {
+                return None;
+            }
+            presence_channels(scene.dataset.channels(), &operands)?;
+            Some(())
+        })();
+        if valid.is_none() {
+            self.message = Some(Message::error(
+                "a boolean channel combines two earlier presence channels of the dataset",
+            ));
+            return;
+        }
+        let outcome = self.scene.as_mut().map(|scene| {
+            scene.set_operation(
+                channel,
+                Operation::Boolean(BooleanSpec::new(operator, operands)),
+                None,
+            )
+        });
+        match outcome {
+            Some(Ok(true)) => self.relayout_channels(),
+            Some(Ok(false)) => {}
+            Some(Err(detail)) => self.message = Some(Message::error(detail)),
+            None => {}
+        }
     }
 
     pub(super) fn add_bleach_channel(&mut self, source: usize) {
@@ -642,6 +832,126 @@ impl Session {
                     None => {}
                 }
             }
+            PendingChannel::AddArithmetic {
+                terms,
+                offset,
+                name,
+                tint,
+                ..
+            } => {
+                let Some(scene) = self.scene.as_mut() else {
+                    return;
+                };
+                match scene.add_derived(DerivedSpec::linear(
+                    terms,
+                    offset,
+                    name.clone(),
+                    tint,
+                    intensity,
+                )) {
+                    Ok(_) => {
+                        self.message = None;
+                        self.relayout_channels();
+                        self.message = Some(Message::info(format!(
+                            "linear channel {name} combines its channels"
+                        )));
+                    }
+                    Err(detail) => self.message = Some(Message::error(detail)),
+                }
+            }
+            PendingChannel::SetArithmetic {
+                channel,
+                name,
+                terms,
+                offset,
+                ..
+            } => {
+                let held = self.scene.as_ref().is_some_and(|scene| {
+                    channel
+                        .checked_sub(scene.base_channels())
+                        .and_then(|index| scene.derived().get(index))
+                        .is_some_and(|entry| {
+                            entry.spec().name() == name
+                                && entry.spec().operation().linear().is_some()
+                        })
+                });
+                if !held {
+                    self.message = Some(Message::error(
+                        "the linear channel changed while it was calibrating",
+                    ));
+                    return;
+                }
+                let outcome = self.scene.as_mut().map(|scene| {
+                    scene.set_operation(
+                        channel,
+                        Operation::Linear(grana_scene::LinearSpec::new(terms, offset)),
+                        Some(intensity),
+                    )
+                });
+                match outcome {
+                    Some(Ok(true)) => self.relayout_channels(),
+                    Some(Ok(false)) => {}
+                    Some(Err(detail)) => self.message = Some(Message::error(detail)),
+                    None => {}
+                }
+            }
         }
     }
+}
+
+fn arithmetic_name(operands: &[(&ChannelInfo, f32)]) -> String {
+    let mut name = String::new();
+    for (index, (info, coefficient)) in operands.iter().enumerate() {
+        let negative = coefficient.is_sign_negative();
+        match (index, negative) {
+            (0, false) => {}
+            (0, true) => name.push_str("- "),
+            (_, false) => name.push_str(" + "),
+            (_, true) => name.push_str(" - "),
+        }
+        let magnitude = coefficient.abs();
+        if (magnitude - 1.0).abs() > f32::EPSILON {
+            name.push_str(&format!("{magnitude} "));
+        }
+        name.push_str(info.name());
+    }
+    name
+}
+
+fn boolean_name(operator: BooleanOperator, operands: &[&ChannelInfo]) -> String {
+    let word = match operator {
+        BooleanOperator::And => "and",
+        BooleanOperator::Or => "or",
+    };
+    operands
+        .iter()
+        .map(|info| info.name())
+        .collect::<Vec<&str>>()
+        .join(&format!(" {word} "))
+}
+
+fn presence_channels<'a>(
+    channels: &'a [ChannelInfo],
+    operands: &[usize],
+) -> Option<Vec<&'a ChannelInfo>> {
+    if operands.len() < 2 {
+        return None;
+    }
+    let held = operands
+        .iter()
+        .map(|operand| channels.get(*operand))
+        .collect::<Option<Vec<&ChannelInfo>>>()?;
+    held.iter()
+        .all(|info| info.semantics() == VoxelSemantics::Presence)
+        .then_some(held)
+}
+
+fn mixed_tint(tints: &[[f32; 3]]) -> [f32; 3] {
+    assert!(
+        !tints.is_empty(),
+        "a derived channel mixes the tints of the channels it reads"
+    );
+    [0, 1, 2].map(|axis| {
+        (tints.iter().map(|tint| tint[axis]).sum::<f32>() / tints.len() as f32).clamp(0.0, 1.0)
+    })
 }

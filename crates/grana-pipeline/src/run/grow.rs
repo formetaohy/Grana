@@ -112,6 +112,7 @@ pub fn grow(
         return Err("the dataset is too large to grow cells at any resolution level".to_string());
     };
     let info = pyramid.level(level);
+    grana_analysis::applied::nucleus(info.spacing(), request.params.grain()).report("cell grain");
     let ranges = request
         .region
         .voxel_range(info)

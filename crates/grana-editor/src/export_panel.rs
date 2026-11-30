@@ -1,5 +1,5 @@
 use glam::Vec2;
-use grana_scene::{ObjectKind, ObjectSet, ObjectSetId};
+use grana_scene::{AnnotationTag, ObjectKind, ObjectSet, ObjectSetId};
 use grana_session::{Command, Export, MeshFormat, MeshScope, MeshView};
 use grana_ui::{
     Align, BuildContext, Corners, Cursor, Edges, Element, Fill, Icon, IconStyle, Key, Layer,
@@ -708,6 +708,29 @@ fn tables_tab<'a>(
         grana_i18n::export::measurements(language),
         None,
         vec![measure_buttons],
+    ));
+    let points = state
+        .scene
+        .annotations
+        .iter()
+        .filter(|annotation| annotation.kind().tag() == AnnotationTag::Point)
+        .count();
+    let points_detail = (points > 0).then(|| points.to_string());
+    let points_action = action(
+        ctx,
+        "export.points.csv",
+        grana_i18n::export::csv(language),
+        Role::SurfaceHigh,
+        open && points > 0,
+        Message::Command(Command::ExportPoints),
+    );
+    sections.push(card(
+        ctx,
+        "export.points",
+        Icon::Target,
+        grana_i18n::export::measurement_points(language),
+        points_detail.as_deref(),
+        vec![points_action],
     ));
     let coloc = action(
         ctx,

@@ -1,4 +1,4 @@
-﻿use std::ops::Range;
+use std::ops::Range;
 use std::sync::atomic::AtomicBool;
 
 use grana_object::{IntensityTable, ObjectIds, SampleAccumulator, Spot, SpotSet};
@@ -12,8 +12,6 @@ use crate::detection::{DetectionImage, Plan as DetectionPlan};
 use crate::local::BlockField;
 use crate::schedule::Delivery;
 
-const FWHM_PER_SIGMA: f32 = 2.354_82;
-const MIN_SIGMA: f32 = 0.5;
 const SIGMA_FLOOR: f32 = 1.0;
 const FIT_REACH: f32 = 1.5;
 const FIT_REACH_LIMIT: i64 = 8;
@@ -37,10 +35,7 @@ pub fn spot_level(
     params: SpotParams,
     budget: Budget,
 ) -> Result<usize, String> {
-    let sigma = params
-        .diameter()
-        .axes()
-        .map(|diameter| diameter / FWHM_PER_SIGMA);
+    let sigma = crate::applied::sigma(params.diameter()).axes();
     let resolvable = (0..pyramid.level_count())
         .rev()
         .find(|index| {
@@ -256,6 +251,7 @@ struct SpotScan {
     level: Level,
     spacing: [f32; 3],
     sigma: [f32; 3],
+    sigma_index: [f32; 3],
     scale: f32,
     halo: [u32; 3],
     core_side: u32,
@@ -288,11 +284,9 @@ impl SpotScan {
         let extent = [extent.x(), extent.y(), extent.z()];
         let spacing = level.spacing();
         let spacing = [spacing.x(), spacing.y(), spacing.z()];
-        let sigma = params
-            .diameter()
-            .axes()
-            .map(|diameter| diameter / FWHM_PER_SIGMA);
-        let sigma_index = [0, 1, 2].map(|axis| (sigma[axis] / spacing[axis]).max(MIN_SIGMA));
+        let applied = crate::applied::spot(level.spacing(), params.diameter());
+        let sigma = [0, 1, 2].map(|axis| applied.sigma(axis));
+        let sigma_index = [0, 1, 2].map(|axis| applied.voxels(axis));
         let truncate = sigma_index.map(|value| (3.0 * value).ceil() as usize);
         let halo = truncate.map(|value| value as u32 + RESPONSE_REACH);
         let maximum = sigma_index.iter().copied().fold(0.0f32, f32::max);
@@ -327,6 +321,7 @@ impl SpotScan {
             level,
             spacing,
             sigma,
+            sigma_index,
             scale,
             halo,
             core_side,
@@ -395,6 +390,7 @@ impl SpotScan {
             level: self.level,
             spacing: self.spacing,
             sigma: self.sigma,
+            sigma_index: self.sigma_index,
             scale: self.scale,
             halo: self.halo,
             core_side: self.core_side,
@@ -632,7 +628,7 @@ impl SpotScan {
     ) -> [f32; 3] {
         let peak = [0, 1, 2].map(|axis| voxel[axis].round() as i64);
         let reach = [0, 1, 2].map(|axis| {
-            let sigma = (self.sigma[axis] / self.spacing[axis]).max(MIN_SIGMA);
+            let sigma = self.sigma_index[axis];
             ((FIT_REACH * sigma).ceil() as i64).clamp(1, FIT_REACH_LIMIT)
         });
         let center = self.level.voxel_center(voxel);

@@ -1,6 +1,8 @@
 use std::collections::HashMap;
 
-use grana_object::{LinkConfidence, ObjectId, SolvedConfidence, Spot, TrackLink, TrackSet};
+use grana_object::{
+    LinkConfidence, ObjectId, RADIUS_PER_SIGMA, SolvedConfidence, Spot, TrackLink, TrackSet,
+};
 
 use crate::error::Error;
 
@@ -9,19 +11,19 @@ pub struct Detection {
     id: u64,
     time: u32,
     position: [f32; 3],
-    radius: f32,
+    radii: [f32; 3],
     quality: f32,
 }
 
 impl Detection {
-    pub fn new(id: u64, time: u32, position: [f32; 3], radius: f32, quality: f32) -> Self {
+    pub fn new(id: u64, time: u32, position: [f32; 3], radii: [f32; 3], quality: f32) -> Self {
         assert!(
             position.iter().all(|value| value.is_finite()),
             "a detection lies at a finite position"
         );
         assert!(
-            radius.is_finite() && radius > 0.0,
-            "a detection spans a positive radius"
+            radii.iter().all(|value| value.is_finite() && *value > 0.0),
+            "a detection spans a positive radius on every axis"
         );
         assert!(
             quality.is_finite(),
@@ -31,7 +33,7 @@ impl Detection {
             id,
             time,
             position,
-            radius,
+            radii,
             quality,
         }
     }
@@ -48,8 +50,12 @@ impl Detection {
         self.position
     }
 
+    pub fn radii(self) -> [f32; 3] {
+        self.radii
+    }
+
     pub fn radius(self) -> f32 {
-        self.radius
+        self.radii[0].max(self.radii[1]).max(self.radii[2])
     }
 
     pub fn quality(self) -> f32 {
@@ -189,7 +195,11 @@ impl Lineage {
     pub fn spots(&self) -> Vec<(u32, Vec<Spot>, Vec<ObjectId>)> {
         let mut frames: Vec<(u32, Vec<Spot>, Vec<ObjectId>)> = Vec::new();
         for (slot, detection) in self.detections.iter().enumerate() {
-            let spot = Spot::new(detection.position, detection.radius, detection.quality);
+            let spot = Spot::gaussian(
+                detection.position,
+                detection.radii.map(|radius| radius / RADIUS_PER_SIGMA),
+                detection.quality,
+            );
             match frames.last_mut() {
                 Some((time, spots, ids)) if *time == detection.time => {
                     spots.push(spot);

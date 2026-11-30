@@ -118,6 +118,7 @@ pub(super) fn params<'a>(
         return Vec::new();
     };
     let kind = set.kind();
+    let space = state.scene.space();
     let spacing = state.scene.dataset.spacing();
     let world = state.scene.dataset.world_size().max_element();
     let params = set.params();
@@ -127,7 +128,7 @@ pub(super) fn params<'a>(
         for (index, field) in SEGMENT_FIELDS.iter().enumerate() {
             let (minimum, maximum) = bounds(field, spacing, world);
             let value = segment.field(index).clamp(minimum, maximum);
-            let readout = format!("{value:.3}{}", field.unit.suffix(state.scene.space()));
+            let readout = format!("{value:.3}{}", field.unit.suffix(space));
             let label = capitalized(&grana_i18n::object::parameter(language, field.label));
             let segment = segment.clone();
             children.push(crate::view::slider_readout(
@@ -149,29 +150,187 @@ pub(super) fn params<'a>(
         }
         return children;
     }
-    for (index, field) in kind.fields().iter().enumerate() {
-        let (minimum, maximum) = bounds(field, spacing, world);
-        let value = params.value(index).clamp(minimum, maximum);
-        let readout = format!("{value:.3}{}", field.unit.suffix(state.scene.space()));
-        let label = capitalized(&grana_i18n::object::parameter(language, field.label));
-        children.push(crate::view::slider_readout(
-            ctx,
-            &format!("object.{}.param.{index}", id.raw()),
-            Some(&label),
-            value,
-            (minimum..=maximum, field.logarithmic),
-            &readout,
-            move |value: f32| {
-                let mut next = params;
-                next.set_value(index, value.clamp(minimum, maximum));
-                Command::SetObjectParams {
-                    set: id,
-                    params: next,
+    let fields = kind.fields();
+    let mut index = 0;
+    while index < fields.len() {
+        if lateral_pair(fields, index) {
+            let x = params.value(index);
+            let y = params.value(index + 1);
+            if spacing.x() == spacing.y() && x == y {
+                let field = fields[index];
+                let (minimum, maximum) = pair_bounds(&field, spacing, world);
+                let value = x.clamp(minimum, maximum);
+                let applied = limited(kind, params, spacing, index, 0);
+                let readout = readout_text(language, x, value, applied, field.unit, space);
+                let label = capitalized(&grana_i18n::object::parameter(language, field.label));
+                children.push(crate::view::slider_readout(
+                    ctx,
+                    &format!("object.{}.param.{index}", id.raw()),
+                    Some(&label),
+                    value,
+                    (minimum..=maximum, field.logarithmic),
+                    &readout,
+                    move |value: f32| {
+                        let value = value.clamp(minimum, maximum);
+                        let mut next = params;
+                        next.set_value(index, value);
+                        next.set_value(index + 1, value);
+                        Command::SetObjectParams {
+                            set: id,
+                            params: next,
+                        }
+                    },
+                ));
+            } else {
+                for (offset, field) in fields[index..index + 2].iter().enumerate() {
+                    let slot = index + offset;
+                    let field = *field;
+                    let axis = axis_index(field.axis);
+                    let (minimum, maximum) = bounds(&field, spacing, world);
+                    let requested = params.value(slot);
+                    let value = requested.clamp(minimum, maximum);
+                    let applied = limited(kind, params, spacing, slot, axis);
+                    let readout =
+                        readout_text(language, requested, value, applied, field.unit, space);
+                    let label = capitalized(&grana_i18n::object::parameter_axis(
+                        language,
+                        field.label,
+                        axis,
+                    ));
+                    children.push(crate::view::slider_readout(
+                        ctx,
+                        &format!("object.{}.param.{slot}", id.raw()),
+                        Some(&label),
+                        value,
+                        (minimum..=maximum, field.logarithmic),
+                        &readout,
+                        move |value: f32| {
+                            let mut next = params;
+                            next.set_value(slot, value.clamp(minimum, maximum));
+                            Command::SetObjectParams {
+                                set: id,
+                                params: next,
+                            }
+                        },
+                    ));
                 }
-            },
-        ));
+            }
+            index += 2;
+        } else {
+            let field = fields[index];
+            let (minimum, maximum) = bounds(&field, spacing, world);
+            let requested = params.value(index);
+            let value = requested.clamp(minimum, maximum);
+            let applied = limited(kind, params, spacing, index, axis_index(field.axis));
+            let readout = readout_text(language, requested, value, applied, field.unit, space);
+            let label = match field.axis {
+                ParamAxis::X | ParamAxis::Y | ParamAxis::Z => {
+                    capitalized(&grana_i18n::object::parameter_axis(
+                        language,
+                        field.label,
+                        axis_index(field.axis),
+                    ))
+                }
+                ParamAxis::Scalar => {
+                    capitalized(&grana_i18n::object::parameter(language, field.label))
+                }
+            };
+            children.push(crate::view::slider_readout(
+                ctx,
+                &format!("object.{}.param.{index}", id.raw()),
+                Some(&label),
+                value,
+                (minimum..=maximum, field.logarithmic),
+                &readout,
+                move |value: f32| {
+                    let mut next = params;
+                    next.set_value(index, value.clamp(minimum, maximum));
+                    Command::SetObjectParams {
+                        set: id,
+                        params: next,
+                    }
+                },
+            ));
+            index += 1;
+        }
     }
     children
+}
+
+fn lateral_pair(fields: &[ParamField], index: usize) -> bool {
+    fields[index].axis == ParamAxis::X
+        && fields
+            .get(index + 1)
+            .is_some_and(|field| field.axis == ParamAxis::Y)
+}
+
+fn axis_index(axis: ParamAxis) -> usize {
+    match axis {
+        ParamAxis::X | ParamAxis::Scalar => 0,
+        ParamAxis::Y => 1,
+        ParamAxis::Z => 2,
+    }
+}
+
+fn limited(
+    kind: ObjectKind,
+    params: ObjectParams,
+    spacing: Spacing,
+    index: usize,
+    axis: usize,
+) -> Option<(f32, Limit)> {
+    let (value, limit) = match (kind, params) {
+        (ObjectKind::Spots, ObjectParams::Spots(params)) if index <= 2 => {
+            let applied = grana_analysis::applied::spot(spacing, params.diameter());
+            (applied.value(axis), applied.limit(axis))
+        }
+        (ObjectKind::Surfaces, ObjectParams::Surfaces(params)) if (1..=3).contains(&index) => {
+            let applied = grana_analysis::applied::grain(spacing, params.grain());
+            (applied.value(axis), applied.limit(axis))
+        }
+        (ObjectKind::Surfaces, ObjectParams::Surfaces(params)) if index == 6 || index == 7 => {
+            let requested = if index == 6 {
+                params.opening()
+            } else {
+                params.closing()
+            };
+            let applied = grana_analysis::applied::radius(spacing, requested)?;
+            (applied.value(), applied.limit())
+        }
+        (ObjectKind::Cells, ObjectParams::Cells(params)) if (1..=3).contains(&index) => {
+            let applied = grana_analysis::applied::nucleus(spacing, params.grain());
+            (applied.value(axis), applied.limit(axis))
+        }
+        _ => return None,
+    };
+    limit.map(|limit| (value, limit))
+}
+
+fn readout_text(
+    language: Language,
+    requested: f32,
+    value: f32,
+    applied: Option<(f32, Limit)>,
+    unit: Dimension,
+    space: Space,
+) -> String {
+    let suffix = unit.suffix(space);
+    match applied {
+        Some((applied, limit)) => format!(
+            "{requested:.3} → {applied:.3}{suffix} · {}",
+            limit_label(language, limit)
+        ),
+        None => format!("{value:.3}{suffix}"),
+    }
+}
+
+fn limit_label(language: Language, limit: Limit) -> &'static str {
+    match limit {
+        Limit::Grain => grana_i18n::object::grain_limit(language),
+        Limit::Radius => grana_i18n::object::radius_limit(language),
+        Limit::Floor => grana_i18n::object::voxel_floor(language),
+        Limit::Ceiling => grana_i18n::object::sigma_ceiling(language),
+    }
 }
 
 pub(super) fn capitalized(label: &str) -> String {
@@ -189,11 +348,22 @@ pub(super) fn bounds(field: &ParamField, spacing: Spacing, world: f32) -> (f32, 
     )
 }
 
+fn pair_bounds(field: &ParamField, spacing: Spacing, world: f32) -> (f32, f32) {
+    let voxel = spacing.x().max(spacing.y());
+    let apply = |scale: ParamScale| match scale {
+        ParamScale::Voxel(factor) => factor * voxel,
+        ParamScale::World(fraction) => fraction * world,
+        ParamScale::Absolute(value) => value,
+    };
+    (apply(field.minimum), apply(field.maximum))
+}
+
 pub(super) fn scale(scale: ParamScale, axis: ParamAxis, spacing: Spacing, world: f32) -> f32 {
     let voxel = match axis {
-        ParamAxis::All => spacing.min_element(),
-        ParamAxis::Lateral => spacing.x().max(spacing.y()),
-        ParamAxis::Depth => spacing.z(),
+        ParamAxis::X => spacing.x(),
+        ParamAxis::Y => spacing.y(),
+        ParamAxis::Z => spacing.z(),
+        ParamAxis::Scalar => spacing.min_element(),
     };
     match scale {
         ParamScale::Voxel(factor) => factor * voxel,

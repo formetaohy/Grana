@@ -126,6 +126,10 @@ impl Session {
                 numerator,
                 denominator,
             } => self.add_ratio_channel(numerator, denominator),
+            Command::AddArithmeticChannel { terms } => self.add_arithmetic_channel(terms),
+            Command::AddBooleanChannel { operator, channels } => {
+                self.add_boolean_channel(operator, channels);
+            }
             Command::AddBleachChannel { source } => self.add_bleach_channel(source),
             Command::SetSmoothChannel { channel, sigma } => {
                 self.set_smooth_channel(channel, sigma);
@@ -137,6 +141,16 @@ impl Session {
                 channel,
                 denominator,
             } => self.set_ratio_channel(channel, denominator),
+            Command::SetArithmeticChannel {
+                channel,
+                terms,
+                offset,
+            } => self.set_arithmetic_channel(channel, terms, offset),
+            Command::SetBooleanChannel {
+                channel,
+                operator,
+                channels,
+            } => self.set_boolean_channel(channel, operator, channels),
             Command::CalibratePsf {
                 source,
                 threshold,
@@ -471,10 +485,14 @@ impl Session {
                 }
             }
             Command::AddPoint { at } => {
-                if let Some(scene) = self.scene.as_mut() {
+                let index = self.scene.as_mut().map(|scene| {
                     let frame = Some(scene.time());
                     let index = scene.annotations.add_point(at, frame);
                     scene.annotations.select(Some(index));
+                    index
+                });
+                if let Some(index) = index {
+                    self.sample_point(index);
                 }
             }
             Command::AddDistance { from, to } => {
@@ -493,6 +511,11 @@ impl Session {
                 if let Some(frame) = frame {
                     self.set_time(frame);
                 }
+                if let Some(index) = index
+                    && self.point_sample_stale(index)
+                {
+                    self.sample_point(index);
+                }
             }
             Command::SetAnnotationVisible { index, visible } => {
                 if let Some(scene) = self.scene.as_mut() {
@@ -510,6 +533,7 @@ impl Session {
                 }
             }
             Command::SampleProfile { index } => self.sample_profile(index),
+            Command::SamplePoint { index } => self.sample_point(index),
             Command::RemoveAnnotation(index) => {
                 if let Some(scene) = self.scene.as_mut() {
                     scene.annotations.remove(index);
@@ -827,6 +851,7 @@ impl Session {
             Command::ClearRegistration => self.clear_registration(),
             Command::ExportColoc => self.export_coloc(),
             Command::ExportMeasure => self.export_measure(),
+            Command::ExportPoints => self.export_points(),
             Command::ExportProvenance => self.export_provenance(),
             Command::ExportPackage => self.export_package(),
             Command::ExportRelation {

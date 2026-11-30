@@ -2,6 +2,7 @@ use std::sync::Arc;
 
 use grana_optics::Psf;
 use grana_pipeline::Channels;
+use grana_scene::Term;
 use grana_volume::Intensity;
 
 use crate::task::Task;
@@ -31,6 +32,22 @@ pub(super) enum PendingChannel {
         denominator: usize,
         task: Task<Result<Intensity, String>>,
     },
+    AddArithmetic {
+        channels: Arc<Channels>,
+        terms: Vec<Term>,
+        offset: f32,
+        name: String,
+        tint: [f32; 3],
+        task: Task<Result<Intensity, String>>,
+    },
+    SetArithmetic {
+        channels: Arc<Channels>,
+        channel: usize,
+        name: String,
+        terms: Vec<Term>,
+        offset: f32,
+        task: Task<Result<Intensity, String>>,
+    },
     AddBleach {
         channels: Arc<Channels>,
         source: usize,
@@ -46,6 +63,8 @@ impl PendingChannel {
             Self::AddRestore { task, .. } => task,
             Self::AddRatio { task, .. } => task,
             Self::SetRatio { task, .. } => task,
+            Self::AddArithmetic { task, .. } => task,
+            Self::SetArithmetic { task, .. } => task,
             Self::AddBleach { task, .. } => task,
         }
     }
@@ -55,6 +74,8 @@ impl PendingChannel {
             Self::AddRestore { channels, .. } => channels,
             Self::AddRatio { channels, .. } => channels,
             Self::SetRatio { channels, .. } => channels,
+            Self::AddArithmetic { channels, .. } => channels,
+            Self::SetArithmetic { channels, .. } => channels,
             Self::AddBleach { channels, .. } => channels,
         }
     }

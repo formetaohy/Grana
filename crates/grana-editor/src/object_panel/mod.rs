@@ -1,16 +1,18 @@
 use glam::Vec2;
+use grana_analysis::applied::Limit;
 use grana_i18n::Language;
-use grana_measure::{ChildField, ColocMetric, Group, Measurement};
+use grana_measure::{ChildField, ColocMetric, Dimension, Group, Measurement};
 use grana_scene::{
-    IntensitySource, Item, Job, ObjectColor, ObjectFrame, ObjectKind, ObjectSet, ObjectSetId,
-    ParamAxis, ParamField, ParamScale, Provenance, RelationField, SEGMENT_FIELDS, Scene,
+    IntensitySource, Item, Job, ObjectColor, ObjectFrame, ObjectKind, ObjectParams, ObjectSet,
+    ObjectSetId, ParamAxis, ParamField, ParamScale, Provenance, RelationField, SEGMENT_FIELDS,
+    Scene,
 };
 use grana_session::Command;
 use grana_ui::{
     Align, BuildContext, Color, Corners, Element, Icon, IconStyle, Key, Length, Level, Motion,
     Rect, Role, TextStyle, icon,
 };
-use grana_volume::Spacing;
+use grana_volume::{Space, Spacing};
 
 use crate::message::Message;
 use crate::state::View;

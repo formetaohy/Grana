@@ -19,6 +19,7 @@ mod object;
 mod object_set;
 mod objects;
 mod overlay;
+mod points;
 mod provenance;
 mod registration;
 mod relation;
@@ -38,15 +39,18 @@ mod track_layer;
 mod validate;
 
 pub use alignment::LocalizationAlignment;
-pub use annotation::{Annotation, AnnotationKind, AnnotationState, AnnotationTag, Annotations};
+pub use annotation::{
+    Annotation, AnnotationKind, AnnotationState, AnnotationTag, Annotations, PointSample,
+};
 pub use channel::Channel;
 pub use coloc::{Coloc, ColocResult, ColocState, MaskKey};
 pub use color::ObjectColor;
 pub use curation::{Curation, TrackAnchor, TrackEdit};
 pub use dataset::{Dataset, Origin};
 pub use derived::{
-    BackgroundSpec, Derived, DerivedSpec, GAUSSIAN_REACH, MaskChannel, Operation, RatioSpec,
-    RestoreSpec, SmoothSpec, derived_infos, mask_info, mask_intensity,
+    BackgroundSpec, BooleanOperator, BooleanSpec, Derived, DerivedSpec, GAUSSIAN_REACH, LinearSpec,
+    MaskChannel, Operation, RatioSpec, RestoreSpec, SmoothSpec, Term, derived_infos,
+    linear_is_identity, mask_info, mask_intensity, presence_info,
 };
 pub use drift::Drift;
 pub use drifts::Drifts;
@@ -68,12 +72,15 @@ pub use object::{
 pub use object_set::{ObjectSet, ObjectSetId, Visibility};
 pub use objects::Objects;
 pub use overlay::Overlays;
+pub use points::{PointSampler, PointsSource};
 pub use provenance::{Criteria, FilterRange, IntensitySource, LassoPath, Provenance, Recipe};
 pub use registration::Registration;
 pub use relation::Relation;
 pub use revision::{GeometryId, Revision, Revisions};
 pub use row::{RowSpec, Rows, RowsRequest};
-pub use scene::{Item, MaskExtent, Retention, RetentionBlock, Scene, Selection};
+pub use scene::{
+    Item, MaskExtent, POINT_REACH_VOXELS, Retention, RetentionBlock, Scene, Selection,
+};
 pub use seed::Seeds;
 pub use segment::{SEGMENT_FIELDS, SegmentParams};
 pub use slug::slug;

@@ -15,15 +15,16 @@ use thiserror::Error;
 pub use origin::{AlgorithmSpec, ExpectedSpec, OriginSpec};
 
 pub use spec::{
-    AnchorSpec, AnnotationSpec, BackgroundSpec, BleachSpec, CameraSpec, ChannelSpec,
-    ClassifierSpec, ColocPairSpec, ColocSettingsSpec, ColocSpec, ColorSpec, CompositionSpec,
-    CurationSpec, DerivedSpec, DriftSpec, EditSpec, ExportSpec, FilterSpec, GroupSpec, HiddenSpec,
-    KeySpec, LassoSpec, LatticeSpec, MaskEditSpec, MaskFilterSpec, MaskSpec, MaterialSpec,
-    MeasureSpec, MeasuredSpec, MetricSpec, MoleculesSpec, NamedViewSpec, NodeSpec, PairSpec,
-    PartSpec, ProfileSampleSpec, ProfileSpec, RatioSpec, RegionSpec, RegistrationSpec,
-    RelationSpec, RemovalSpec, RenderSpec, RestoreSpec, SetSpec, ShadingSpec, SliceSpec,
-    SmoothSpec, SnapshotSpec, SortSpec, SourceSpec, StitchSpec, StopSpec, SurfaceEditSpec,
-    TimelineSpec, TrackSpec, TransferSpec, ViewSpec, VolumeSpec, WarpSpec, WindowSpec,
+    AnchorSpec, AnnotationSpec, BackgroundSpec, BleachSpec, BooleanOperator, BooleanSpec,
+    CameraSpec, ChannelSpec, ClassifierSpec, ColocPairSpec, ColocSettingsSpec, ColocSpec,
+    ColorSpec, CompositionSpec, CurationSpec, DerivedSpec, DriftSpec, EditSpec, ExportSpec,
+    FilterSpec, GroupSpec, HiddenSpec, KeySpec, LassoSpec, LatticeSpec, LinearSpec, MaskEditSpec,
+    MaskFilterSpec, MaskSpec, MaterialSpec, MeasureSpec, MeasuredSpec, MetricSpec, MoleculesSpec,
+    NamedViewSpec, NodeSpec, PairSpec, PartSpec, ProfileSampleSpec, ProfileSpec, RatioSpec,
+    RegionSpec, RegistrationSpec, RelationSpec, RemovalSpec, RenderSpec, RestoreSpec, SetSpec,
+    ShadingSpec, SliceSpec, SmoothSpec, SnapshotSpec, SortSpec, SourceSpec, StitchSpec, StopSpec,
+    SurfaceEditSpec, TermSpec, TimelineSpec, TrackSpec, TransferSpec, ViewSpec, VolumeSpec,
+    WarpSpec, WindowSpec,
 };
 pub use stage::Staged;
 pub use step::Step;

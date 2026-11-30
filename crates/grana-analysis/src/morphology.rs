@@ -1,7 +1,7 @@
 use grana_volume::Level;
 
-const SCALE: f32 = 16.0;
-const RADIUS_LIMIT: f32 = 8.0;
+use crate::applied::AppliedRadius;
+
 const CAP: u32 = u32::MAX / 4;
 
 pub(crate) struct Element {
@@ -11,15 +11,15 @@ pub(crate) struct Element {
 }
 
 impl Element {
-    pub(crate) fn new(level: Level, radius: f32) -> Option<Self> {
-        if !(radius.is_finite() && radius > 0.0) {
-            return None;
-        }
+    pub(crate) fn new(level: Level, radius: AppliedRadius) -> Self {
         let spacing = level.spacing();
         let spacing = [spacing.x(), spacing.y(), spacing.z()];
         let narrowest = spacing.iter().copied().fold(f32::INFINITY, f32::min);
-        let radius = radius.min(RADIUS_LIMIT * narrowest);
-        let weights = spacing.map(|value| (value / narrowest * SCALE).round().max(1.0) as i64);
+        let weights = spacing.map(|value| {
+            (value / narrowest * crate::applied::RADIUS_QUANTUM)
+                .round()
+                .max(1.0) as i64
+        });
         let mut offsets = Vec::with_capacity(13);
         for z in -1isize..=1 {
             for y in -1isize..=1 {
@@ -37,11 +37,11 @@ impl Element {
                 }
             }
         }
-        Some(Self {
+        Self {
             offsets,
-            radius: (radius / narrowest * SCALE).round() as u32,
-            reach: [0, 1, 2].map(|axis| (radius / spacing[axis]).ceil() as u32),
-        })
+            radius: radius.quantum(),
+            reach: radius.reach(),
+        }
     }
 
     pub(crate) fn reach(&self) -> [u32; 3] {

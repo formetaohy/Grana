@@ -67,6 +67,116 @@ impl RatioSpec {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Term {
+    channel: usize,
+    coefficient: f32,
+}
+
+impl Term {
+    pub fn new(channel: usize, coefficient: f32) -> Self {
+        assert!(
+            coefficient.is_finite(),
+            "a linear term scales its channel by a finite coefficient"
+        );
+        Self {
+            channel,
+            coefficient,
+        }
+    }
+
+    pub fn channel(self) -> usize {
+        self.channel
+    }
+
+    pub fn coefficient(self) -> f32 {
+        self.coefficient
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct LinearSpec {
+    terms: Vec<Term>,
+    offset: f32,
+}
+
+impl LinearSpec {
+    pub fn new(terms: Vec<Term>, offset: f32) -> Self {
+        assert!(
+            offset.is_finite(),
+            "a linear combination offsets its sum by a finite value"
+        );
+        assert!(
+            !terms.is_empty(),
+            "a linear combination sums the channels it names"
+        );
+        assert!(
+            !linear_is_identity(&terms, offset),
+            "a linear combination is not the identity of one channel"
+        );
+        Self { terms, offset }
+    }
+
+    pub fn terms(&self) -> &[Term] {
+        &self.terms
+    }
+
+    pub fn offset(&self) -> f32 {
+        self.offset
+    }
+}
+
+pub fn linear_is_identity(terms: &[Term], offset: f32) -> bool {
+    terms.len() == 1 && offset == 0.0 && terms[0].coefficient() == 1.0
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BooleanOperator {
+    And,
+    Or,
+}
+
+impl BooleanOperator {
+    pub fn code(self) -> u8 {
+        match self {
+            Self::And => 0,
+            Self::Or => 1,
+        }
+    }
+
+    pub fn from_code(code: u8) -> Option<Self> {
+        match code {
+            0 => Some(Self::And),
+            1 => Some(Self::Or),
+            _ => None,
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct BooleanSpec {
+    operator: BooleanOperator,
+    channels: Vec<usize>,
+}
+
+impl BooleanSpec {
+    pub fn new(operator: BooleanOperator, channels: Vec<usize>) -> Self {
+        assert!(
+            channels.len() >= 2,
+            "a boolean combination combines two channels"
+        );
+        Self { operator, channels }
+    }
+
+    pub fn operator(&self) -> BooleanOperator {
+        self.operator
+    }
+
+    pub fn channels(&self) -> &[usize] {
+        &self.channels
+    }
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct RestoreSpec {
     psf: Psf,
@@ -99,6 +209,8 @@ pub enum Operation {
     Background(BackgroundSpec),
     Ratio(RatioSpec),
     Bleach,
+    Linear(LinearSpec),
+    Boolean(BooleanSpec),
 }
 
 impl Operation {
@@ -109,7 +221,9 @@ impl Operation {
             | Self::Smooth(_)
             | Self::Background(_)
             | Self::Ratio(_)
-            | Self::Bleach => None,
+            | Self::Bleach
+            | Self::Linear(_)
+            | Self::Boolean(_) => None,
         }
     }
 
@@ -120,7 +234,9 @@ impl Operation {
             | Self::Smooth(_)
             | Self::Background(_)
             | Self::Ratio(_)
-            | Self::Bleach => None,
+            | Self::Bleach
+            | Self::Linear(_)
+            | Self::Boolean(_) => None,
         }
     }
 
@@ -145,6 +261,33 @@ impl Operation {
         }
     }
 
+    pub fn linear(&self) -> Option<&LinearSpec> {
+        match self {
+            Self::Linear(spec) => Some(spec),
+            _ => None,
+        }
+    }
+
+    pub fn boolean(&self) -> Option<&BooleanSpec> {
+        match self {
+            Self::Boolean(spec) => Some(spec),
+            _ => None,
+        }
+    }
+
+    pub fn operands(&self) -> Vec<usize> {
+        match self {
+            Self::Ratio(spec) => vec![spec.denominator()],
+            Self::Linear(spec) => spec.terms().iter().map(|term| term.channel()).collect(),
+            Self::Boolean(spec) => spec.channels().to_vec(),
+            Self::Mask { .. }
+            | Self::Restore(_)
+            | Self::Smooth(_)
+            | Self::Background(_)
+            | Self::Bleach => Vec::new(),
+        }
+    }
+
     pub fn bleach(&self) -> bool {
         matches!(self, Self::Bleach)
     }
@@ -154,7 +297,12 @@ impl Operation {
         match self {
             Self::Smooth(spec) => Self::Smooth(SmoothSpec::new(spec.sigma() * length)),
             Self::Background(spec) => Self::Background(BackgroundSpec::new(spec.radius() * length)),
-            Self::Mask { .. } | Self::Restore(_) | Self::Ratio(_) | Self::Bleach => self.clone(),
+            Self::Mask { .. }
+            | Self::Restore(_)
+            | Self::Ratio(_)
+            | Self::Bleach
+            | Self::Linear(_)
+            | Self::Boolean(_) => self.clone(),
         }
     }
 
@@ -162,7 +310,11 @@ impl Operation {
         match self {
             Self::Smooth(smooth) => Some(GAUSSIAN_REACH * smooth.sigma()),
             Self::Background(background) => Some(background.radius()),
-            Self::Mask { .. } | Self::Ratio(_) | Self::Bleach => Some(0.0),
+            Self::Mask { .. }
+            | Self::Ratio(_)
+            | Self::Bleach
+            | Self::Linear(_)
+            | Self::Boolean(_) => Some(0.0),
             Self::Restore(_) => None,
         }
     }
@@ -295,6 +447,46 @@ impl DerivedSpec {
         Self::new(source, name, tint, intensity, Operation::Bleach)
     }
 
+    pub fn linear(
+        terms: Vec<Term>,
+        offset: f32,
+        name: impl Into<String>,
+        tint: [f32; 3],
+        intensity: Intensity,
+    ) -> Self {
+        let source = terms
+            .first()
+            .copied()
+            .expect("a linear combination sums the channels it names")
+            .channel();
+        Self::new(
+            source,
+            name,
+            tint,
+            intensity,
+            Operation::Linear(LinearSpec::new(terms, offset)),
+        )
+    }
+
+    pub fn boolean(
+        operator: BooleanOperator,
+        channels: Vec<usize>,
+        name: impl Into<String>,
+        tint: [f32; 3],
+    ) -> Self {
+        let source = channels
+            .first()
+            .copied()
+            .expect("a boolean combination combines the channels it names");
+        Self::new(
+            source,
+            name,
+            tint,
+            presence_intensity(),
+            Operation::Boolean(BooleanSpec::new(operator, channels)),
+        )
+    }
+
     pub fn name(&self) -> &str {
         &self.name
     }
@@ -316,19 +508,44 @@ impl DerivedSpec {
     }
 
     pub fn replacing(&self, operation: Operation, intensity: Intensity) -> Self {
-        Self::new(
-            self.source,
-            self.name.clone(),
-            self.tint,
-            intensity,
-            operation,
-        )
+        let source = match &operation {
+            Operation::Linear(spec) => spec
+                .terms()
+                .first()
+                .copied()
+                .expect("a linear combination carries the channels it sums")
+                .channel(),
+            Operation::Boolean(spec) => spec
+                .channels()
+                .first()
+                .copied()
+                .expect("a boolean combination carries the channels it combines"),
+            _ => self.source,
+        };
+        Self::new(source, self.name.clone(), self.tint, intensity, operation)
     }
 
-    pub fn rebased(&self, source: usize, denominator: Option<usize>) -> Self {
-        let operation = match self.operation {
-            Operation::Ratio(_) => Operation::Ratio(RatioSpec::new(
-                denominator.expect("a ratio channel keeps its denominator"),
+    pub fn rebased(&self, removed: usize) -> Option<Self> {
+        let operation = match &self.operation {
+            Operation::Ratio(spec) => {
+                Operation::Ratio(RatioSpec::new(rebased(spec.denominator(), removed)?))
+            }
+            Operation::Linear(spec) => Operation::Linear(LinearSpec::new(
+                spec.terms()
+                    .iter()
+                    .map(|term| {
+                        rebased(term.channel(), removed)
+                            .map(|channel| Term::new(channel, term.coefficient()))
+                    })
+                    .collect::<Option<Vec<Term>>>()?,
+                spec.offset(),
+            )),
+            Operation::Boolean(spec) => Operation::Boolean(BooleanSpec::new(
+                spec.operator(),
+                spec.channels()
+                    .iter()
+                    .map(|channel| rebased(*channel, removed))
+                    .collect::<Option<Vec<usize>>>()?,
             )),
             Operation::Mask { .. }
             | Operation::Restore(_)
@@ -336,13 +553,13 @@ impl DerivedSpec {
             | Operation::Background(_)
             | Operation::Bleach => self.operation.clone(),
         };
-        Self {
+        Some(Self {
             name: self.name.clone(),
             tint: self.tint,
             intensity: self.intensity,
-            source,
+            source: rebased(self.source, removed)?,
             operation,
-        }
+        })
     }
 
     pub fn mask(&self) -> Option<ObjectSetId> {
@@ -375,29 +592,48 @@ impl DerivedSpec {
         self.operation.ratio()
     }
 
+    pub fn reads(&self, channel: usize) -> bool {
+        self.source == channel || self.operation.operands().contains(&channel)
+    }
+
     pub fn info(&self, source: &ChannelInfo) -> ChannelInfo {
-        let format = if self.mask().is_some() {
-            source.format()
-        } else {
-            VoxelFormat::F32
-        };
-        let semantics = if self.operation.mask().is_some() {
-            VoxelSemantics::Presence
-        } else {
-            VoxelSemantics::Scalar
-        };
-        let info = ChannelInfo::new(
-            self.name.clone(),
-            self.tint,
-            Statistics::declared(self.intensity, semantics),
-            format,
-        );
         match self.operation {
-            Operation::Smooth(_) | Operation::Background(_) | Operation::Ratio(_) => {
-                info.with_no_data(NoData::F32(f32::NAN))
-            }
-            Operation::Mask { .. } | Operation::Restore(_) | Operation::Bleach => info,
+            Operation::Mask { .. } => ChannelInfo::new(
+                self.name.clone(),
+                self.tint,
+                Statistics::declared(self.intensity, VoxelSemantics::Presence),
+                source.format(),
+            ),
+            Operation::Boolean(_) => presence_info(&self.name, self.tint),
+            Operation::Restore(_) | Operation::Bleach => ChannelInfo::new(
+                self.name.clone(),
+                self.tint,
+                Statistics::declared(self.intensity, VoxelSemantics::Scalar),
+                VoxelFormat::F32,
+            ),
+            Operation::Smooth(_)
+            | Operation::Background(_)
+            | Operation::Ratio(_)
+            | Operation::Linear(_) => ChannelInfo::new(
+                self.name.clone(),
+                self.tint,
+                Statistics::declared(self.intensity, VoxelSemantics::Scalar),
+                VoxelFormat::F32,
+            )
+            .with_no_data(NoData::F32(f32::NAN)),
         }
+    }
+}
+
+fn presence_intensity() -> Intensity {
+    Intensity::new(0.0, 1.0)
+}
+
+fn rebased(channel: usize, removed: usize) -> Option<usize> {
+    match channel.cmp(&removed) {
+        std::cmp::Ordering::Equal => None,
+        std::cmp::Ordering::Greater => Some(channel - 1),
+        std::cmp::Ordering::Less => Some(channel),
     }
 }
 
@@ -449,8 +685,14 @@ impl Derived {
         self.mask.as_ref()
     }
 
-    pub(crate) fn rebase(&mut self, source: usize, denominator: Option<usize>) {
-        let spec = self.spec.rebased(source, denominator);
+    pub(crate) fn rebase(&mut self, removed: usize) {
+        let spec = self
+            .spec
+            .rebased(removed)
+            .expect("a surviving derived channel reads channels the scene keeps");
+        if *self.spec == spec {
+            return;
+        }
         if let Some(mask) = self.mask.as_ref() {
             let channel = MaskChannel::new(spec.source(), mask.gate(), mask.radius(), mask.stamp());
             self.mask = Some(Arc::new(channel));
@@ -472,11 +714,14 @@ pub fn derived_infos(
                 spec.name()
             )
         })?;
-        if let Some(denominator) = spec.ratio_denominator()
-            && denominator >= channels.len()
+        if let Some(operand) = spec
+            .operation()
+            .operands()
+            .into_iter()
+            .find(|operand| *operand >= channels.len())
         {
             return Err(format!(
-                "the ratio channel {} divides a channel the dataset does not hold",
+                "the derived channel {} reads the channel {operand} the dataset does not hold",
                 spec.name()
             ));
         }
@@ -494,6 +739,15 @@ pub fn mask_info(name: &str, tint: [f32; 3], source: &ChannelInfo) -> ChannelInf
         tint,
         Statistics::declared(intensity, VoxelSemantics::Presence),
         source.format(),
+    )
+}
+
+pub fn presence_info(name: &str, tint: [f32; 3]) -> ChannelInfo {
+    ChannelInfo::new(
+        name.to_string(),
+        tint,
+        Statistics::declared(presence_intensity(), VoxelSemantics::Presence),
+        VoxelFormat::F32,
     )
 }
 

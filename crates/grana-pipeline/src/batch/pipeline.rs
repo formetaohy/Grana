@@ -159,6 +159,7 @@ fn write_dataset(task: &Task<'_>, dataset: &DatasetEntry, folder: &Path) -> Resu
         channels,
         ..
     } = run;
+    let channels = Arc::new(channels);
     scene.sync_masks();
     if task.channels {
         channel::write(task, &scene, &channels, folder)?;
@@ -273,6 +274,19 @@ fn write_dataset(task: &Task<'_>, dataset: &DatasetEntry, folder: &Path) -> Resu
         }
     }
     let mut pages = Vec::new();
+    if scene
+        .annotations
+        .iter()
+        .any(|annotation| annotation.kind().tag() == grana_scene::AnnotationTag::Point)
+    {
+        let _ = task.events.send(Event::Step {
+            index: task.index,
+            label: format!("measuring the points of {}", reader.name()),
+        });
+        let table = crate::points::table(&scene, &channels)?;
+        let rows = (0..table.rows() as u32).collect::<Vec<_>>();
+        stream(&folder.join("points-objects.csv"), &table, &rows)?;
+    }
     if scene
         .annotations
         .iter()
@@ -1621,6 +1635,13 @@ pub(super) fn artifacts(
             artifacts.push(format!("{stem}.csv"));
             artifacts.push(format!("{stem}.svg"));
         }
+    }
+    if protocol
+        .annotations()
+        .iter()
+        .any(|annotation| annotation.kind().as_point().is_some())
+    {
+        artifacts.push("points-objects.csv".to_string());
     }
     if let Some(coloc) = protocol.coloc() {
         for pair in &coloc.pairs {

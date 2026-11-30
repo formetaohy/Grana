@@ -82,6 +82,10 @@ labels! {
     shift => "Shift" / "偏移";
     same_frame => "Same frame" / "同一帧";
     relate_to_set => "Relate to Object Set…" / "关联到对象集…";
+    grain_limit => "3 voxels" / "3 体素";
+    radius_limit => "8 voxels of the narrowest axis" / "最窄轴 8 体素";
+    voxel_floor => "half a voxel" / "半个体素";
+    sigma_ceiling => "4 voxels" / "4 体素";
 }
 
 messages! {
@@ -150,16 +154,30 @@ pub fn property(language: Language, english: &str) -> String {
     chinese.to_string()
 }
 
+pub fn parameter_axis(language: Language, english: &str, axis: usize) -> String {
+    let suffixed = match axis {
+        0 => format!("{english} x"),
+        1 => format!("{english} y"),
+        2 => format!("{english} z"),
+        _ => return parameter(language, english),
+    };
+    parameter(language, &suffixed)
+}
+
 pub fn parameter(language: Language, english: &str) -> String {
     if language == Language::English {
         return english.to_string();
     }
     let chinese = match english {
         "diameter" => "直径",
+        "diameter x" => "X 直径",
+        "diameter y" => "Y 直径",
         "diameter z" => "Z 直径",
         "contrast" => "对比度",
         "threshold" => "阈值",
         "grain" => "粒度",
+        "grain x" => "X 粒度",
+        "grain y" => "Y 粒度",
         "grain z" => "Z 粒度",
         "splitting" => "分裂度",
         "min volume" => "最小体积",

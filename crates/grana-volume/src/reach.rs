@@ -60,14 +60,6 @@ impl Reach {
         Self::of(axes)
     }
 
-    pub fn with_lateral(self, lateral: f32) -> Self {
-        Self::of([lateral, lateral, self.axes[2]])
-    }
-
-    pub fn with_z(self, z: f32) -> Self {
-        Self::of([self.axes[0], self.axes[1], z])
-    }
-
     pub fn scaled(self, stretch: Stretch) -> Self {
         Self::of([0, 1, 2].map(|axis| self.axes[axis] * stretch.along(axis)))
     }

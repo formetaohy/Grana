@@ -542,6 +542,8 @@ pub enum DerivedSpec {
     Background(BackgroundSpec),
     Ratio(RatioSpec),
     Bleach(BleachSpec),
+    Linear(LinearSpec),
+    Boolean(BooleanSpec),
 }
 
 impl DerivedSpec {
@@ -553,6 +555,8 @@ impl DerivedSpec {
             Self::Background(spec) => &spec.name,
             Self::Ratio(spec) => &spec.name,
             Self::Bleach(spec) => &spec.name,
+            Self::Linear(spec) => &spec.name,
+            Self::Boolean(spec) => &spec.name,
         }
     }
 
@@ -564,6 +568,25 @@ impl DerivedSpec {
             Self::Background(spec) => &spec.channel,
             Self::Ratio(spec) => &spec.channel,
             Self::Bleach(spec) => &spec.channel,
+            Self::Linear(spec) => spec.terms.first().map_or("", |term| term.channel.as_str()),
+            Self::Boolean(spec) => spec.channels.first().map_or("", String::as_str),
+        }
+    }
+
+    pub fn operands(&self) -> Vec<&str> {
+        match self {
+            Self::Ratio(spec) => vec![spec.denominator.as_str()],
+            Self::Linear(spec) => spec
+                .terms
+                .iter()
+                .map(|term| term.channel.as_str())
+                .collect(),
+            Self::Boolean(spec) => spec.channels.iter().map(String::as_str).collect(),
+            Self::Mask(_)
+            | Self::Restore(_)
+            | Self::Smooth(_)
+            | Self::Background(_)
+            | Self::Bleach(_) => Vec::new(),
         }
     }
 
@@ -575,6 +598,8 @@ impl DerivedSpec {
             Self::Background(spec) => spec.checked(),
             Self::Ratio(spec) => spec.checked(),
             Self::Bleach(spec) => spec.checked(),
+            Self::Linear(spec) => spec.checked(),
+            Self::Boolean(spec) => spec.checked(),
         }
     }
 }
@@ -780,6 +805,21 @@ fn derived_common(
     intensity: [f32; 2],
     label: &str,
 ) -> Result<(), ProtocolError> {
+    derived_named(channel, name, tint, label)?;
+    if !(intensity[0].is_finite() && intensity[1].is_finite()) || intensity[0] >= intensity[1] {
+        return Err(ProtocolError::Invalid(format!(
+            "the intensity range of the {label} channel {name} is unordered"
+        )));
+    }
+    Ok(())
+}
+
+fn derived_named(
+    channel: &str,
+    name: &str,
+    tint: [f32; 3],
+    label: &str,
+) -> Result<(), ProtocolError> {
     for (field, value) in [("channel", channel), ("name", name)] {
         if value.trim().is_empty() {
             return Err(ProtocolError::Invalid(format!(
@@ -792,12 +832,106 @@ fn derived_common(
             "the tint of the {label} channel {name} is not an srgb triple"
         )));
     }
-    if !(intensity[0].is_finite() && intensity[1].is_finite()) || intensity[0] >= intensity[1] {
-        return Err(ProtocolError::Invalid(format!(
-            "the intensity range of the {label} channel {name} is unordered"
-        )));
-    }
     Ok(())
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct TermSpec {
+    pub channel: String,
+    pub coefficient: f32,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct LinearSpec {
+    pub terms: Vec<TermSpec>,
+    #[serde(default, skip_serializing_if = "is_f32_zero")]
+    pub offset: f32,
+    pub name: String,
+    pub tint: [f32; 3],
+    pub intensity: [f32; 2],
+}
+
+impl LinearSpec {
+    fn checked(&self) -> Result<(), ProtocolError> {
+        derived_common(
+            self.terms.first().map_or("", |term| term.channel.as_str()),
+            &self.name,
+            self.tint,
+            self.intensity,
+            "linear",
+        )?;
+        if self.terms.is_empty()
+            || (self.terms.len() == 1 && self.offset == 0.0 && self.terms[0].coefficient == 1.0)
+        {
+            return Err(ProtocolError::Invalid(format!(
+                "the linear channel {} is not the identity of one channel",
+                self.name
+            )));
+        }
+        for term in &self.terms {
+            if term.channel.trim().is_empty() {
+                return Err(ProtocolError::Invalid(
+                    "a linear channel names a channel".to_string(),
+                ));
+            }
+            if !term.coefficient.is_finite() {
+                return Err(ProtocolError::Invalid(format!(
+                    "the linear channel {} weights a channel by a finite coefficient",
+                    self.name
+                )));
+            }
+        }
+        Ok(())
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum BooleanOperator {
+    And,
+    Or,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BooleanSpec {
+    pub operator: BooleanOperator,
+    pub channels: Vec<String>,
+    pub name: String,
+    pub tint: [f32; 3],
+}
+
+impl BooleanSpec {
+    fn checked(&self) -> Result<(), ProtocolError> {
+        derived_named(
+            self.channels.first().map_or("", String::as_str),
+            &self.name,
+            self.tint,
+            "boolean",
+        )?;
+        if self.channels.len() < 2 {
+            return Err(ProtocolError::Invalid(format!(
+                "the boolean channel {} combines two channels",
+                self.name
+            )));
+        }
+        for (index, channel) in self.channels.iter().enumerate() {
+            if channel.trim().is_empty() {
+                return Err(ProtocolError::Invalid(
+                    "a boolean channel names a channel".to_string(),
+                ));
+            }
+            if self.channels[..index].contains(channel) {
+                return Err(ProtocolError::Invalid(format!(
+                    "the boolean channel {} combines the channel {channel} twice",
+                    self.name
+                )));
+            }
+        }
+        Ok(())
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

@@ -83,38 +83,20 @@ impl Protocol {
                         mask.name
                     )));
                 }
-                let Some(source) = self
-                    .channels
-                    .iter()
-                    .position(|channel| channel.name == spec.channel())
-                else {
-                    return Err(ProtocolError::Invalid(format!(
-                        "the derived channel {} derives from the missing channel {}",
-                        spec.name(),
-                        spec.channel()
-                    )));
-                };
-                if source >= base + index {
-                    return Err(ProtocolError::Invalid(format!(
-                        "the derived channel {} derives from a channel that follows it",
-                        spec.name()
-                    )));
-                }
-                if let DerivedSpec::Ratio(ratio) = spec {
-                    let Some(denominator) = self
+                for operand in std::iter::once(spec.channel()).chain(spec.operands()) {
+                    let Some(source) = self
                         .channels
                         .iter()
-                        .position(|channel| channel.name == ratio.denominator)
+                        .position(|channel| channel.name == operand)
                     else {
                         return Err(ProtocolError::Invalid(format!(
-                            "the ratio channel {} divides the missing channel {}",
-                            spec.name(),
-                            ratio.denominator
+                            "the derived channel {} derives from the missing channel {operand}",
+                            spec.name()
                         )));
                     };
-                    if denominator >= base + index || denominator == source {
+                    if source >= base + index {
                         return Err(ProtocolError::Invalid(format!(
-                            "the ratio channel {} divides a channel that follows it",
+                            "the derived channel {} derives from a channel that follows it",
                             spec.name()
                         )));
                     }

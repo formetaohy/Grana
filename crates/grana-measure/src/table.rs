@@ -16,6 +16,7 @@ use crate::lasso::Lasso;
 use crate::mask::Mask;
 use crate::measured::Measured;
 use crate::metric::{Measurement, TrackMeasurement};
+use crate::points::Points;
 use crate::relation::{RelationField, RelationRow};
 use crate::sample::Sample;
 use crate::spatial;
@@ -308,6 +309,7 @@ pub enum Objects<'a> {
     Surfaces(&'a SurfaceSet),
     Cells(&'a CellSet),
     Filaments(&'a FilamentSet),
+    Points(&'a Points),
 }
 
 impl<'a> Objects<'a> {
@@ -317,6 +319,7 @@ impl<'a> Objects<'a> {
             Self::Surfaces(set) => set.object_count(),
             Self::Cells(set) => set.object_count(),
             Self::Filaments(set) => set.object_count(),
+            Self::Points(points) => points.len(),
         }
     }
 
@@ -327,14 +330,14 @@ impl<'a> Objects<'a> {
     pub fn spots(self) -> Option<&'a SpotSet> {
         match self {
             Self::Spots(set) => Some(set),
-            Self::Surfaces(_) | Self::Cells(_) | Self::Filaments(_) => None,
+            Self::Surfaces(_) | Self::Cells(_) | Self::Filaments(_) | Self::Points(_) => None,
         }
     }
 
     pub fn molecule(self, object: usize) -> Option<u32> {
         match self {
             Self::Spots(set) => set.spots()[object].group(),
-            Self::Surfaces(_) | Self::Cells(_) | Self::Filaments(_) => None,
+            Self::Surfaces(_) | Self::Cells(_) | Self::Filaments(_) | Self::Points(_) => None,
         }
     }
 
@@ -344,6 +347,7 @@ impl<'a> Objects<'a> {
             Self::Surfaces(set) => set.id(object),
             Self::Cells(set) => set.id(object),
             Self::Filaments(set) => set.id(object),
+            Self::Points(points) => points.ids().get(object),
         }
         .expect("every object of a frame carries its id")
     }
@@ -354,6 +358,7 @@ impl<'a> Objects<'a> {
             Self::Surfaces(set) => set.ids(),
             Self::Cells(set) => set.ids(),
             Self::Filaments(set) => set.ids(),
+            Self::Points(points) => points.ids(),
         }
     }
 
@@ -363,6 +368,7 @@ impl<'a> Objects<'a> {
             Self::Surfaces(set) => set.intensities(),
             Self::Cells(set) => set.intensities(),
             Self::Filaments(set) => set.intensities(),
+            Self::Points(points) => points.intensities(),
         }
     }
 }

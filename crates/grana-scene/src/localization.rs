@@ -144,7 +144,9 @@ impl LocalizationSource {
     }
 
     pub fn scaled(&self, stretch: Stretch) -> Self {
-        let length = stretch.scalar().unwrap_or(1.0);
+        let length = stretch.scalar().expect(
+            "a non-uniform voxel size cannot carry a localization precision or cluster radius",
+        );
         let filter = self.spec.filter();
         let precision = if filter.precision() > 0.0 {
             (filter.precision() * length).min(grana_object::LocalizationFilter::PRECISION_MAXIMUM)

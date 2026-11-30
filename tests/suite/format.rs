@@ -2899,14 +2899,14 @@ fn round_trips_a_typed_geff_lineage() {
     let temp = Temp::new("suite-geff");
     let path = temp.path().join("graph.geff");
     let detections = vec![
-        Detection::new(1, 0, [0.0, 0.0, 0.0], 0.8, 0.9),
-        Detection::new(2, 0, [2.0, 0.0, 0.0], 0.8, 0.7),
-        Detection::new(3, 1, [1.0, 0.0, 0.0], 1.0, 0.6),
-        Detection::new(5, 2, [1.1, 0.0, 0.0], 1.0, 0.5),
-        Detection::new(6, 3, [0.7, 0.0, 0.0], 0.9, 0.4),
-        Detection::new(7, 3, [1.5, 0.0, 0.0], 0.9, 0.3),
-        Detection::new(8, 4, [0.75, 0.0, 0.0], 0.9, 0.2),
-        Detection::new(9, 6, [0.8, 0.0, 0.0], 0.9, 0.1),
+        Detection::new(1, 0, [0.0, 0.0, 0.0], [0.8; 3], 0.9),
+        Detection::new(2, 0, [2.0, 0.0, 0.0], [0.8; 3], 0.7),
+        Detection::new(3, 1, [1.0, 0.0, 0.0], [1.0; 3], 0.6),
+        Detection::new(5, 2, [1.1, 0.0, 0.0], [1.0; 3], 0.5),
+        Detection::new(6, 3, [0.7, 0.0, 0.0], [0.9; 3], 0.4),
+        Detection::new(7, 3, [1.5, 0.0, 0.0], [0.9; 3], 0.3),
+        Detection::new(8, 4, [0.75, 0.0, 0.0], [0.9; 3], 0.2),
+        Detection::new(9, 6, [0.8, 0.0, 0.0], [0.9; 3], 0.1),
     ];
     let edges = vec![
         Edge::new(1, 3),
@@ -2924,7 +2924,7 @@ fn round_trips_a_typed_geff_lineage() {
     let lineage = Lineage::new(detections, edges).expect("the lineage is consistent");
     let axes = geff::Axes::new([0.25, 0.25, 0.5], 2.0);
     geff::write(&path, &lineage, &axes).expect("the graph writes");
-    let read = geff::read(&path, 0.5).expect("the graph reads");
+    let read = geff::read(&path, [0.5; 3]).expect("the graph reads");
     assert_eq!(read.len(), 8);
     assert_eq!(read.edges().len(), 7);
     assert_eq!(read.frames(), vec![0, 1, 2, 3, 4, 6]);
@@ -2979,13 +2979,13 @@ fn round_trips_a_typed_geff_lineage() {
         1
     );
     let empty = Lineage::new(
-        vec![Detection::new(1, 0, [0.0, 0.0, 0.0], 1.0, 0.0)],
+        vec![Detection::new(1, 0, [0.0, 0.0, 0.0], [1.0; 3], 0.0)],
         Vec::new(),
     )
     .expect("a single detection is a lineage");
     let path = temp.path().join("empty.geff");
     geff::write(&path, &empty, &axes).expect("an edgeless graph writes");
-    let read = geff::read(&path, 0.5).expect("an edgeless graph reads");
+    let read = geff::read(&path, [0.5; 3]).expect("an edgeless graph reads");
     assert_eq!(read.len(), 1);
     assert!(read.edges().is_empty());
     let path = temp.path().join("mismatched.geff");
@@ -2999,7 +2999,7 @@ fn round_trips_a_typed_geff_lineage() {
         .store_chunk(&[0], &[0u8; 7])
         .expect("the edge kinds overwrite");
     assert!(
-        geff::read(&path, 0.5).is_err(),
+        geff::read(&path, [0.5; 3]).is_err(),
         "the graph rejects edge kinds that contradict its topology"
     );
     let path = temp.path().join("invalid-confidence.geff");
@@ -3015,7 +3015,7 @@ fn round_trips_a_typed_geff_lineage() {
         .store_chunk(&[0], &invalid)
         .expect("the edge confidences overwrite");
     assert!(
-        geff::read(&path, 0.5).is_err(),
+        geff::read(&path, [0.5; 3]).is_err(),
         "the graph rejects an edge confidence outside (0, 1]"
     );
 }

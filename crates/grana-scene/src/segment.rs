@@ -21,7 +21,7 @@ pub const SEGMENT_FIELDS: [ParamField; 3] = [
         unit: Dimension::Count,
         minimum: ParamScale::Absolute(FOREGROUND_MINIMUM),
         maximum: ParamScale::Absolute(FOREGROUND_MAXIMUM),
-        axis: ParamAxis::All,
+        axis: ParamAxis::Scalar,
         logarithmic: false,
     },
     ParamField {
@@ -29,7 +29,7 @@ pub const SEGMENT_FIELDS: [ParamField; 3] = [
         unit: Dimension::Count,
         minimum: ParamScale::Absolute(DENSITY_MINIMUM),
         maximum: ParamScale::Absolute(DENSITY_MAXIMUM),
-        axis: ParamAxis::All,
+        axis: ParamAxis::Scalar,
         logarithmic: false,
     },
     ParamField {
@@ -37,7 +37,7 @@ pub const SEGMENT_FIELDS: [ParamField; 3] = [
         unit: Dimension::Volume,
         minimum: ParamScale::Absolute(VOLUME_MINIMUM),
         maximum: ParamScale::Absolute(VOLUME_MAXIMUM),
-        axis: ParamAxis::All,
+        axis: ParamAxis::Scalar,
         logarithmic: true,
     },
 ];

@@ -555,6 +555,7 @@ fn spots(
     }
     let level_index = spot_level(pyramid, region, params, budget)?;
     let level = pyramid.level(level_index);
+    grana_analysis::applied::spot(level.spacing(), params.diameter()).report("spot diameter");
     let domain = Domain::new(region, level);
     let totals = pyramid.frame_count();
     let window = budget.window(field_bytes(level, region, budget));
@@ -635,6 +636,16 @@ fn surfaces(
     }
     let level_index = surface_level(pyramid, region, budget)?;
     let level = pyramid.level(level_index);
+    let spacing = level.spacing();
+    grana_analysis::applied::grain(spacing, params.grain()).report("surface grain");
+    for (parameter, radius) in [
+        ("surface opening radius", params.opening()),
+        ("surface closing radius", params.closing()),
+    ] {
+        if let Some(applied) = grana_analysis::applied::radius(spacing, radius) {
+            applied.report(parameter);
+        }
+    }
     let domain = Domain::new(region, level);
     let totals = pyramid.frame_count();
     let window = budget.window(

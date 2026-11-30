@@ -45,7 +45,6 @@ const DISTANCE_LIMIT: u32 = 12;
 pub(super) const METRIC_SCALE: u32 = 64;
 
 const DISTANCE_LIMIT_MAX: u32 = 48 * METRIC_SCALE;
-const GRAIN_LIMIT: f32 = 3.0;
 const GRAIN_SUPPORT: f32 = 3.0;
 const ANISOTROPY_LIMIT: u32 = 16;
 const PAD_ALIGN: u32 = 8;
@@ -196,17 +195,18 @@ impl SurfaceBuilder {
         let region = region.voxel_range(level);
         let region = region.unwrap_or([0..0, 0..0, 0..0]);
         let narrowest = spacing.iter().copied().fold(f32::INFINITY, f32::min);
-        let grain = params.grain();
+        let grain = crate::applied::grain(level.spacing(), params.grain());
         let metric = spacing.map(|value| {
             ((value / narrowest) * METRIC_SCALE as f32).round().clamp(
                 METRIC_SCALE as f32,
                 (ANISOTROPY_LIMIT * METRIC_SCALE) as f32,
             ) as u32
         });
-        let kernels =
-            [0, 1, 2].map(|axis| gaussian((grain.along(axis) / spacing[axis]).min(GRAIN_LIMIT)));
-        let opening = Element::new(level, params.opening());
-        let closing = Element::new(level, params.closing());
+        let kernels = [0, 1, 2].map(|axis| gaussian(grain.voxels(axis)));
+        let opening = crate::applied::radius(level.spacing(), params.opening())
+            .map(|radius| Element::new(level, radius));
+        let closing = crate::applied::radius(level.spacing(), params.closing())
+            .map(|radius| Element::new(level, radius));
         let morph_reach = [opening.as_ref(), closing.as_ref()]
             .into_iter()
             .flatten()

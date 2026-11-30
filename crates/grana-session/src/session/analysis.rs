@@ -75,6 +75,90 @@ impl Session {
         }
     }
 
+    pub(super) fn point_sample_stale(&self, index: usize) -> bool {
+        let Some(scene) = self.scene.as_ref() else {
+            return false;
+        };
+        let Some(annotation) = scene.annotations.get(index) else {
+            return false;
+        };
+        if annotation.kind().tag() != grana_scene::AnnotationTag::Point {
+            return false;
+        }
+        match annotation.sample(scene.time()) {
+            Some(sample) => sample.layout() != scene.channel_layout(),
+            None => true,
+        }
+    }
+
+    pub(super) fn sample_point(&mut self, index: usize) {
+        let prepared = self.scene.as_ref().and_then(|scene| {
+            let annotation = scene.annotations.get(index)?;
+            let at = annotation.kind().as_point()?;
+            let names = scene
+                .dataset
+                .channels()
+                .iter()
+                .map(|channel| channel.name().to_string())
+                .collect::<Vec<_>>();
+            Some((
+                at,
+                scene.time(),
+                scene.point_reach(),
+                scene.channel_layout(),
+                names,
+            ))
+        });
+        let Some((at, time, reach, layout, names)) = prepared else {
+            self.message = Some(Message::error(
+                "choose a measurement point to sample its intensities",
+            ));
+            return;
+        };
+        let Some(channels) = self.analysis_channels() else {
+            self.message = Some(Message::error(
+                "open a dataset before sampling a measurement point",
+            ));
+            return;
+        };
+        let sampler = grana_pipeline::points::Sampler::new(channels);
+        let table = match grana_scene::PointSampler::sample(&sampler, time, &[at], reach) {
+            Ok(table) => table,
+            Err(detail) => {
+                self.message = Some(Message::error(detail));
+                return;
+            }
+        };
+        if table.channels() != names.len() {
+            self.message = Some(Message::error(
+                "the point sampler measured another channel layout than the dataset holds",
+            ));
+            return;
+        }
+        let values = (0..names.len())
+            .map(|channel| table.object(0, channel))
+            .collect::<Vec<_>>();
+        let means = names
+            .iter()
+            .zip(&values)
+            .filter_map(|(name, statistics)| {
+                statistics.map(|statistics| format!("{name} {:.2}", statistics.mean()))
+            })
+            .collect::<Vec<_>>();
+        let sample = grana_scene::PointSample::new(layout, values);
+        let stored = self
+            .scene
+            .as_mut()
+            .is_some_and(|scene| scene.annotations.set_sample(index, time, sample));
+        self.message = Some(match (stored, means.is_empty()) {
+            (false, _) => Message::error("the measurement point left the scene before it sampled"),
+            (true, true) => {
+                Message::error("the point samples no voxel of the dataset at this frame")
+            }
+            (true, false) => Message::info(format!("F{} · {}", time + 1, means.join(" · "))),
+        });
+    }
+
     pub(super) fn analysable(&mut self) -> bool {
         if self.scene.is_none() {
             self.message = Some(Message::error("open a dataset before analysing it"));

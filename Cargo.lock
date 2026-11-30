@@ -3466,6 +3466,7 @@ dependencies = [
  "grana-display",
  "grana-evaluation",
  "grana-geometry",
+ "grana-log",
  "grana-measure",
  "grana-object",
  "grana-store",
@@ -3595,6 +3596,7 @@ name = "grana-editor"
 version = "0.2.3"
 dependencies = [
  "glam",
+ "grana-analysis",
  "grana-animation",
  "grana-brand",
  "grana-chart",

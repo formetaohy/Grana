@@ -13,7 +13,7 @@ use crate::drifts::Drifts;
 use crate::key::ObjectSetKey;
 use crate::label_export::LabelExport;
 use crate::mask::{MaskFilter, MaskGate, RelationGate};
-use crate::object::{ObjectFrame, ObjectKind};
+use crate::object::{ObjectFrame, ObjectKind, ObjectParams};
 use crate::object_set::{ObjectSet, ObjectSetId, Readoption};
 use crate::objects::Objects;
 use crate::overlay::Overlays;
@@ -35,10 +35,12 @@ use grana_object::{
 use grana_optics::Psf;
 use grana_volume::{
     CHANNEL_LIMIT, Calibration, CalibrationOrigin, ChannelInfo, ChannelSet, Clip, Intensity, Reach,
-    Region, Space, Spacing, Stretch,
+    Region, Space, Spacing, Statistics, Stretch,
 };
 
 pub type MaskExtent = ([f32; 3], [f32; 3]);
+
+pub const POINT_REACH_VOXELS: f32 = 1.0;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Retention {
@@ -166,6 +168,21 @@ impl Scene {
 
     pub fn base_channels(&self) -> usize {
         self.base_channels
+    }
+
+    pub fn channel_layout(&self) -> u64 {
+        let mut hash = HASH_OFFSET;
+        for channel in &self.dataset.channels()[..self.base_channels] {
+            hash = mix_name(hash, channel.name());
+        }
+        for entry in &self.derived {
+            hash = mix_name(hash, entry.spec().name());
+        }
+        hash
+    }
+
+    pub fn point_reach(&self) -> Reach {
+        Reach::voxels(self.dataset.spacing(), POINT_REACH_VOXELS)
     }
 
     pub fn stored_dataset(&self) -> Dataset {
@@ -381,11 +398,12 @@ impl Scene {
             return Err("only a derived channel can be removed".to_string());
         }
         let index = channel - self.base_channels;
-        if self.derived.iter().enumerate().any(|(position, entry)| {
-            position > index
-                && (entry.spec().source() == channel
-                    || entry.spec().ratio_denominator() == Some(channel))
-        }) {
+        if self
+            .derived
+            .iter()
+            .enumerate()
+            .any(|(position, entry)| position > index && entry.spec().reads(channel))
+        {
             return Err("a derived channel reads this derived channel".to_string());
         }
         if self.objects.iter().any(|set| {
@@ -419,14 +437,7 @@ impl Scene {
 
     fn rebase_derived(&mut self, removed: usize) {
         for entry in &mut self.derived {
-            let source = entry.spec().source();
-            let denominator = entry.spec().ratio_denominator();
-            let next_source = if source > removed { source - 1 } else { source };
-            let next_denominator =
-                denominator.map(|value| if value > removed { value - 1 } else { value });
-            if next_source != source || next_denominator != denominator {
-                entry.rebase(next_source, next_denominator);
-            }
+            entry.rebase(removed);
         }
     }
 
@@ -474,6 +485,18 @@ impl Scene {
         })
     }
 
+    pub fn set_operation(
+        &mut self,
+        channel: usize,
+        operation: Operation,
+        intensity: Option<Intensity>,
+    ) -> Result<bool, String> {
+        let kind = std::mem::discriminant(&operation);
+        self.replace_operation(channel, operation, intensity, |held| {
+            std::mem::discriminant(held) == kind
+        })
+    }
+
     fn replace_operation(
         &mut self,
         channel: usize,
@@ -501,9 +524,25 @@ impl Scene {
         let spec = entry.spec().replacing(operation, intensity);
         let changed = spec != *entry.spec();
         if changed {
+            let intensity = spec.intensity();
             self.derived[index] = Derived::plain(spec);
+            if intensity != self.dataset.channels()[channel].intensity() {
+                self.refresh_derived_info(channel);
+            }
         }
         Ok(changed)
+    }
+
+    fn refresh_derived_info(&mut self, channel: usize) {
+        let info = self.dataset.channels()[channel].clone();
+        let intensity = self.derived[channel - self.base_channels]
+            .spec()
+            .intensity();
+        let statistics = Statistics::declared(intensity, info.statistics().semantics());
+        let mut channels = self.dataset.channels().to_vec();
+        channels[channel] = info.with_statistics(statistics);
+        self.dataset = self.dataset.with_channels(channels);
+        self.reset_window(channel);
     }
 
     fn derived_source(&self, channel: usize) -> Result<usize, String> {
@@ -545,11 +584,7 @@ impl Scene {
         let mut channels = roots;
         for (index, entry) in self.derived.iter().enumerate() {
             let spec = entry.spec();
-            let reads = channels.contains(spec.source())
-                || spec
-                    .ratio_denominator()
-                    .is_some_and(|denominator| channels.contains(denominator));
-            if reads {
+            if channels.iter().any(|channel| spec.reads(channel)) {
                 channels = channels.with(self.base_channels + index);
             }
         }
@@ -1274,6 +1309,12 @@ impl Scene {
         {
             return Err(reason);
         }
+        if !stretch.is_uniform() && self.mask_radius > 0.0 {
+            return Err(
+                "the analysis mask radius is one length for every axis, and a per-axis voxel size cannot carry it; set the mask radius to 0 or change the axes together"
+                    .to_string(),
+            );
+        }
         let Some(region) = self.region.scaled(stretch) else {
             return Err(
                 "the region is rotated away from the voxel axes and the new voxel size cannot re-express it; align the region to the axes first"
@@ -1287,7 +1328,16 @@ impl Scene {
         self.dataset = self.dataset.with_calibration(spacing, calibration);
         self.region = region;
         self.clip = clip;
-        self.mask_radius *= stretch.scalar().unwrap_or(1.0);
+        self.mask_radius = match stretch.scalar() {
+            Some(factor) => self.mask_radius * factor,
+            None => {
+                assert!(
+                    self.mask_radius == 0.0,
+                    "a non-uniform voxel size cannot carry an analysis mask radius"
+                );
+                0.0
+            }
+        };
 
         match retention {
             Retention::Scale => self.scale_results(stretch),
@@ -1325,14 +1375,40 @@ impl Scene {
                 .iter()
                 .any(|set| set.kind() == kind && set.detected() > 0)
         };
-        if holds(ObjectKind::Filaments)
-            && self
-                .objects
-                .iter()
-                .any(|set| set.kind() == ObjectKind::Filaments && !set.centrelines())
+        if self
+            .derived
+            .iter()
+            .any(|entry| entry.spec().smooth().is_some() || entry.spec().background().is_some())
         {
             blocked
-                .push("a filament object set that keeps no centreline for its lengths".to_string());
+                .push("a derived channel with a scalar smoothing or background length".to_string());
+        }
+        if self.mask_radius > 0.0 {
+            blocked.push("an analysis mask with a positive radius".to_string());
+        }
+        if self.objects.iter().any(|set| {
+            set.kind() == ObjectKind::Surfaces
+                && matches!(
+                    set.params(),
+                    ObjectParams::Surfaces(params)
+                        if params.opening() > 0.0 || params.closing() > 0.0
+                )
+        }) {
+            blocked
+                .push("a surface object set with a positive opening or closing radius".to_string());
+        }
+        if self
+            .objects
+            .iter()
+            .any(|set| set.kind() == ObjectKind::Filaments)
+        {
+            blocked
+                .push("a filament object set whose length filter is a scalar length".to_string());
+        }
+        if self.objects.iter().any(|set| set.localization().is_some()) {
+            blocked.push(
+                "a localization object set with a scalar precision or cluster radius".to_string(),
+            );
         }
         if holds(ObjectKind::Cells)
             && let Some(fault) = self.objects.nucleus_fault()
@@ -1923,31 +1999,10 @@ impl Scene {
         while let Some(index) = specs.iter().position(|spec| spec.mask() == Some(set)) {
             let removed = self.base_channels + index;
             specs.remove(index);
-            let mut surviving = Vec::with_capacity(specs.len());
-            for spec in specs {
-                let source = match spec.source().cmp(&removed) {
-                    std::cmp::Ordering::Equal => None,
-                    std::cmp::Ordering::Greater => Some(spec.source() - 1),
-                    std::cmp::Ordering::Less => Some(spec.source()),
-                };
-                let had_denominator = spec.ratio_denominator().is_some();
-                let denominator =
-                    spec.ratio_denominator().and_then(|denominator| {
-                        match denominator.cmp(&removed) {
-                            std::cmp::Ordering::Equal => None,
-                            std::cmp::Ordering::Greater => Some(denominator - 1),
-                            std::cmp::Ordering::Less => Some(denominator),
-                        }
-                    });
-                let Some(source) = source else {
-                    continue;
-                };
-                if had_denominator && denominator.is_none() {
-                    continue;
-                }
-                surviving.push(spec.rebased(source, denominator));
-            }
-            specs = surviving;
+            specs = specs
+                .into_iter()
+                .filter_map(|spec| spec.rebased(removed))
+                .collect();
         }
         let infos =
             crate::derived::derived_infos(&specs, &self.dataset.channels()[..self.base_channels])
@@ -2316,6 +2371,14 @@ impl Scene {
             self.objects.set_object_coloc(id, None);
         }
     }
+}
+
+fn mix_name(hash: u64, name: &str) -> u64 {
+    let mut hash = mix(hash, name.len() as u64);
+    for byte in name.bytes() {
+        hash = mix(hash, u64::from(byte));
+    }
+    hash
 }
 
 fn filter_stamp(filter: Option<MaskFilter>) -> u64 {
