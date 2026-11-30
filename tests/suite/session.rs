@@ -934,7 +934,7 @@ fn samples_a_measurement_point_when_it_is_added() {
         .get(index)
         .and_then(|annotation| annotation.sample(scene.time()))
         .expect("the added point samples its frame");
-    assert_eq!(sample.layout(), scene.channel_layout());
+    assert_eq!(sample.context(), scene.sampling_context(scene.time()));
     let mean = sample
         .channels()
         .first()

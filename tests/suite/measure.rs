@@ -1109,7 +1109,7 @@ fn measures_the_intensities_of_a_measurement_point() {
         (value(&table, 0, "nearest_distance_um") - 48.0f32.sqrt()).abs() < 1.0e-5,
         "the measurement points measure their spacing"
     );
-    let layout = scene.channel_layout();
+    let context = scene.sampling_context(0);
     let sampler = grana_pipeline::points::Sampler::new(Arc::clone(&channels));
     let intensities = grana_scene::PointSampler::sample(
         &sampler,
@@ -1124,14 +1124,14 @@ fn measures_the_intensities_of_a_measurement_point() {
         .collect::<Vec<_>>();
     scene
         .annotations
-        .set_sample(0, 0, grana_scene::PointSample::new(layout, statistics));
+        .set_sample(0, 0, grana_scene::PointSample::new(context, statistics));
     let sampled = scene
         .annotations
         .get(0)
         .and_then(|annotation| annotation.sample(0))
         .expect("the point samples its frame")
-        .layout();
-    assert_eq!(sampled, layout, "the sample binds the channel layout");
+        .context();
+    assert_eq!(sampled, context, "the sample binds the sampling context");
     scene
         .add_derived(grana_scene::DerivedSpec::smoothed(
             0,
@@ -1142,13 +1142,13 @@ fn measures_the_intensities_of_a_measurement_point() {
         ))
         .expect("the derived channel binds");
     assert_ne!(
-        scene.channel_layout(),
-        layout,
-        "the layout follows the channels"
+        scene.sampling_context(0),
+        context,
+        "the context follows the channels"
     );
     assert_ne!(
         sampled,
-        scene.channel_layout(),
+        scene.sampling_context(0),
         "a sample taken before the channels changed is stale"
     );
     assert!(

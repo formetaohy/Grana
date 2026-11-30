@@ -261,6 +261,20 @@ mod tests {
         scene
             .annotations
             .add_point(level.voxel_center([5.0, 8.0, 8.0]), None);
+        let steady = scene.sampling_context(0);
+        assert!(
+            scene.set_drift(grana_scene::Drift::new(
+                0,
+                0,
+                vec![grana_warp::Warp::IDENTITY, grana_warp::Warp::IDENTITY],
+            )),
+            "the sequence holds its first drift correction"
+        );
+        assert_eq!(
+            scene.sampling_context(0),
+            steady,
+            "a drift correction that moves nothing leaves the sampling context alone"
+        );
         assert!(
             scene.set_drift(grana_scene::Drift::new(
                 0,
@@ -271,6 +285,11 @@ mod tests {
                 ],
             )),
             "the sequence holds a drift correction"
+        );
+        assert_ne!(
+            scene.sampling_context(1),
+            steady,
+            "the aligned frame samples under another context than no drift at all"
         );
         let channels = Arc::new(Channels::analysis(Arc::clone(&image), &scene));
         let table = table(&scene, &channels).expect("the measurement points tabulate");

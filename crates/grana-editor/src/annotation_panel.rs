@@ -468,7 +468,8 @@ fn measurement_card<'a>(
     }
     let language = ctx.language();
     let sample = annotation.sample(state.scene.time());
-    let current = sample.filter(|sample| sample.layout() == state.scene.channel_layout());
+    let current = sample
+        .filter(|sample| sample.context() == state.scene.sampling_context(state.scene.time()));
     let placement = scope(
         state,
         language,
@@ -616,7 +617,7 @@ fn point_mean(state: &View<'_>, annotation: &Annotation) -> Option<String> {
     }
     let frame = annotation.frame().unwrap_or(state.scene.time());
     let sample = annotation.sample(frame)?;
-    if sample.layout() != state.scene.channel_layout() {
+    if sample.context() != state.scene.sampling_context(frame) {
         return None;
     }
     let statistics = sample.channels().first().copied().flatten()?;

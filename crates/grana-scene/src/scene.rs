@@ -185,6 +185,26 @@ impl Scene {
         Reach::voxels(self.dataset.spacing(), POINT_REACH_VOXELS)
     }
 
+    pub fn sampling_context(&self, time: u32) -> u64 {
+        let warps = self.drift_warps(time);
+        let registration = self.registration();
+        let mut context = mix(HASH_OFFSET, self.channel_layout());
+        context = mix(
+            context,
+            match warps.identity() {
+                true => 0,
+                false => warps.digest(),
+            },
+        );
+        mix(
+            context,
+            match registration.aligned() {
+                true => registration.digest(),
+                false => 0,
+            },
+        )
+    }
+
     pub fn stored_dataset(&self) -> Dataset {
         self.dataset
             .with_channels(self.dataset.channels()[..self.base_channels].to_vec())

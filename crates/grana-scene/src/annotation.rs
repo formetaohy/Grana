@@ -149,17 +149,17 @@ fn finite(point: [f32; 3]) -> bool {
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct PointSample {
-    layout: u64,
+    context: u64,
     channels: Vec<Option<SampleStatistics>>,
 }
 
 impl PointSample {
-    pub fn new(layout: u64, channels: Vec<Option<SampleStatistics>>) -> Self {
-        Self { layout, channels }
+    pub fn new(context: u64, channels: Vec<Option<SampleStatistics>>) -> Self {
+        Self { context, channels }
     }
 
-    pub fn layout(&self) -> u64 {
-        self.layout
+    pub fn context(&self) -> u64 {
+        self.context
     }
 
     pub fn channels(&self) -> &[Option<SampleStatistics>] {

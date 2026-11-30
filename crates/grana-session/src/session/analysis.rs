@@ -87,8 +87,9 @@ impl Session {
         if annotation.kind().tag() != grana_scene::AnnotationTag::Point {
             return false;
         }
-        match annotation.sample(scene.time()) {
-            Some(sample) => sample.layout() != scene.channel_layout(),
+        let time = annotation.frame().unwrap_or(scene.time());
+        match annotation.sample(time) {
+            Some(sample) => sample.context() != scene.sampling_context(time),
             None => true,
         }
     }
@@ -107,12 +108,12 @@ impl Session {
                 at,
                 scene.time(),
                 scene.point_reach(),
-                scene.channel_layout(),
+                scene.sampling_context(scene.time()),
                 names,
                 scene.drift_warps(scene.time()),
             ))
         });
-        let Some((at, time, reach, layout, names, warps)) = prepared else {
+        let Some((at, time, reach, context, names, warps)) = prepared else {
             self.message = Some(Message::error(
                 "choose a measurement point to sample its intensities",
             ));
@@ -148,7 +149,7 @@ impl Session {
                 statistics.map(|statistics| format!("{name} {:.2}", statistics.mean()))
             })
             .collect::<Vec<_>>();
-        let sample = grana_scene::PointSample::new(layout, values);
+        let sample = grana_scene::PointSample::new(context, values);
         let stored = self
             .scene
             .as_mut()
