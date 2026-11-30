@@ -1,4 +1,5 @@
 use grana_object::{IntensityTable, SampleStatistics, SurfaceStatistics, TrackId, TrackSet};
+use grana_volume::Stretch;
 
 use crate::column::{Column, Unit, area_key, length_key, speed_key, volume_key};
 use crate::table::Objects;
@@ -92,6 +93,8 @@ pub enum Measurement {
     Nodes,
     BranchDepth,
     Strahler,
+    ShollPeakRadius,
+    ShollPeakIntersections,
     NucleusVolume,
     NucleusArea,
     NucleusSphericity,
@@ -148,6 +151,8 @@ impl Measurement {
                 Self::Nodes,
                 Self::BranchDepth,
                 Self::Strahler,
+                Self::ShollPeakRadius,
+                Self::ShollPeakIntersections,
             ],
         )
     }
@@ -200,6 +205,8 @@ impl Measurement {
             Self::Nodes => "nodes".to_string(),
             Self::BranchDepth => "branch depth".to_string(),
             Self::Strahler => "Strahler".to_string(),
+            Self::ShollPeakRadius => "Sholl peak radius".to_string(),
+            Self::ShollPeakIntersections => "Sholl peak intersections".to_string(),
             Self::NucleusVolume => "nucleus volume".to_string(),
             Self::NucleusArea => "nucleus area".to_string(),
             Self::NucleusSphericity => "nucleus sphericity".to_string(),
@@ -232,6 +239,8 @@ impl Measurement {
             Self::Nodes => "nodes".to_string(),
             Self::BranchDepth => "branch_depth".to_string(),
             Self::Strahler => "strahler".to_string(),
+            Self::ShollPeakRadius => length_key("sholl_peak_radius"),
+            Self::ShollPeakIntersections => "sholl_peak_intersections".to_string(),
             Self::NucleusVolume => volume_key("nucleus_volume"),
             Self::NucleusArea => area_key("nucleus_area"),
             Self::NucleusSphericity => "nucleus_sphericity".to_string(),
@@ -250,7 +259,8 @@ impl Measurement {
             | Self::Length
             | Self::MaxDiameter
             | Self::Ellipsoid(_)
-            | Self::Precision(_) => Unit::Micrometer,
+            | Self::Precision(_)
+            | Self::ShollPeakRadius => Unit::Micrometer,
             Self::Volume | Self::HullVolume | Self::NucleusVolume | Self::CytoplasmVolume => {
                 Unit::CubicMicrometer
             }
@@ -267,20 +277,26 @@ impl Measurement {
             | Self::Nodes
             | Self::BranchDepth
             | Self::Strahler
+            | Self::ShollPeakIntersections
             | Self::Intensity { .. } => Unit::Count,
         }
     }
 
     pub fn decimals(self) -> u8 {
         match self {
-            Self::Position(_) | Self::Diameter | Self::Length => 3,
+            Self::Position(_) | Self::Diameter | Self::Length | Self::ShollPeakRadius => 3,
             Self::MaxDiameter | Self::Ellipsoid(_) | Self::HullVolume => 3,
             Self::Precision(_) => 4,
             Self::Contrast | Self::Sphericity | Self::NucleusSphericity => 4,
             Self::NuclearRatio => 3,
             Self::Volume | Self::Area | Self::NucleusVolume | Self::NucleusArea => 3,
             Self::CytoplasmVolume => 3,
-            Self::Voxels | Self::Branches | Self::Terminals | Self::Junctions | Self::Nodes => 0,
+            Self::Voxels
+            | Self::Branches
+            | Self::Terminals
+            | Self::Junctions
+            | Self::Nodes
+            | Self::ShollPeakIntersections => 0,
             Self::BranchDepth | Self::Strahler => 0,
             Self::Truncated => 0,
             Self::Intensity { .. } => 2,
@@ -295,7 +311,11 @@ impl Measurement {
         !matches!(self, Self::Position(_))
     }
 
-    pub fn value(self, objects: Objects<'_>, object: usize) -> f32 {
+    pub fn value(self, objects: Objects<'_>, object: usize, step: f32) -> f32 {
+        assert!(
+            step.is_finite() && step > 0.0,
+            "a Sholl analysis steps a positive radius"
+        );
         let intensities = objects.intensities();
         match objects {
             Objects::Spots(set) => {
@@ -342,6 +362,13 @@ impl Measurement {
                         .map_or(f32::NAN, |branching| match self {
                             Self::Strahler => branching.strahler() as f32,
                             _ => branching.depth() as f32,
+                        }),
+                    Self::ShollPeakRadius | Self::ShollPeakIntersections => set.skeletons()[object]
+                        .sholl(Stretch::UNITY, step)
+                        .and_then(|sholl| sholl.peak())
+                        .map_or(f32::NAN, |(radius, intersections)| match self {
+                            Self::ShollPeakRadius => radius,
+                            _ => intersections as f32,
                         }),
                     Self::Intensity { channel, statistic } => {
                         statistic.value(intensities.object(object, channel))

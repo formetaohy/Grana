@@ -1000,6 +1000,59 @@ fn traces_a_dim_filament_on_a_coarse_grid() {
 }
 
 #[test]
+fn keeps_each_traced_filament_in_its_own_mesh() {
+    let extent = Extent::new(40, 40, 30);
+    let spacing = Spacing::new(0.3, 0.3, 0.1);
+    let mut values = vec![0u16; extent.voxel_count() as usize];
+    for z in 0..extent.z() {
+        for y in 0..extent.y() {
+            for x in 0..extent.x() {
+                let across = (y as f32 - 10.0).abs().min((y as f32 - 30.0).abs());
+                let offset = across.hypot(z as f32 - 15.0);
+                let intensity = 100.0 + 3_000.0 * (-0.5 * (offset / 1.0).powi(2)).exp();
+                values[extent.index(x, y, z) as usize] = intensity as u16;
+            }
+        }
+    }
+    let data = VoxelData::U16(values);
+    let level = Level::new(extent, spacing);
+    let intensity = Intensity::new(0.0, f32::from(HIGH));
+    let mut scan = FilamentScan::new(
+        0,
+        level,
+        FilamentParams::new(1_000.0 / f32::from(HIGH), 2.0),
+        ChannelSet::new(0, &[None]),
+        Region::none(),
+        intensity,
+        Budget::new(1),
+    );
+    let set = scan
+        .frame(&data, None, &SpillStore::memory(), |_| Ok(data.clone()))
+        .expect("the filament scan traces the frame");
+    assert_eq!(set.object_count(), 2, "the two tubes stay two filaments");
+    let geometry = set.geometry().expect("the set keeps its mesh");
+    assert_eq!(
+        geometry.object_count(),
+        2,
+        "each filament keeps its own mesh"
+    );
+    let mut centres = (0..2)
+        .map(|object| {
+            let triangle = geometry.triangle(object, 0);
+            triangle.iter().map(|point| point[1]).sum::<f32>() / 3.0
+        })
+        .collect::<Vec<_>>();
+    centres.sort_by(f32::total_cmp);
+    let tubes = [10.0f32, 30.0].map(|y| (y - extent.y() as f32 * 0.5) * spacing.y());
+    for (centre, tube) in centres.iter().zip(tubes) {
+        assert!(
+            (centre - tube).abs() < 3.0 * spacing.y(),
+            "the mesh of the tube at {tube} stays with it, not at {centre}"
+        );
+    }
+}
+
+#[test]
 fn rescales_a_filament_along_the_axis_its_centreline_follows() {
     let along_x = Skeleton::new(
         vec![
@@ -2424,5 +2477,38 @@ fn flags_the_objects_a_label_domain_cuts() {
     assert!(
         !set.object(1).expect("the whole box exists").truncated(),
         "a box inside the domain reports a complete object"
+    );
+}
+
+#[test]
+fn picks_a_surface_level_that_holds_its_detection_image() {
+    let levels = vec![
+        Level::new(Extent::new(1024, 1024, 256), Spacing::new(0.1, 0.1, 0.3)),
+        Level::new(Extent::new(512, 512, 128), Spacing::new(0.2, 0.2, 0.6)),
+    ];
+    let pyramid = Pyramid::new(
+        levels,
+        2,
+        vec![ChannelInfo::new(
+            "GFP",
+            [0.0, 1.0, 0.0],
+            Statistics::declared(Intensity::new(0.0, 255.0), VoxelSemantics::Scalar),
+            VoxelFormat::U16,
+        )],
+        1,
+        1.0,
+        Calibration::Recorded,
+    );
+    let region = Region::none();
+    let budget = Budget::with_bytes(4, 1 << 30);
+    let level = grana_analysis::surface_level(&pyramid, region, budget)
+        .expect("a coarser level holds the whole volume");
+    let voxels = region
+        .voxels(pyramid.level(level))
+        .expect("the chosen level overlaps the region");
+    assert!(
+        voxels * 4 <= budget.bytes(),
+        "the chosen level keeps its detection image inside the budget: {voxels} voxels of {} bytes",
+        budget.bytes()
     );
 }

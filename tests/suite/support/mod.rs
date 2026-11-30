@@ -252,6 +252,10 @@ impl grana_measure::FrameSource for MeasureSource {
         self.space
     }
 
+    fn step(&self) -> f32 {
+        1.0
+    }
+
     fn relations(&self) -> Vec<grana_measure::RelationRow<'_>> {
         Vec::new()
     }

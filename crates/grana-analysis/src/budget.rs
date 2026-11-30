@@ -1,4 +1,5 @@
 use crate::schedule;
+use crate::work;
 
 const ANALYSIS_BYTES: u64 = 2 << 30;
 
@@ -47,6 +48,28 @@ impl Budget {
 
     pub fn voxels(&self) -> u64 {
         self.bytes / 2
+    }
+
+    pub fn surface_voxels(&self) -> u64 {
+        (self.bytes.saturating_sub(work::SURFACE_FRAME_FLOOR_BYTES)
+            / work::SURFACE_VOLUME_BYTES_PER_VOXEL)
+            .max(1)
+    }
+
+    pub fn surface_volume(&self, voxels: u64) -> u64 {
+        voxels.saturating_mul(work::SURFACE_VOLUME_BYTES_PER_VOXEL)
+    }
+
+    pub fn surface_frames(&self, voxels: u64) -> usize {
+        self.window(
+            self.surface_volume(voxels)
+                .saturating_add(work::SURFACE_FRAME_FLOOR_BYTES),
+        )
+    }
+
+    pub fn surface_frame(&self, volume: u64) -> Option<Self> {
+        let bytes = self.bytes.checked_sub(volume)?;
+        (bytes >= work::SURFACE_FRAME_FLOOR_BYTES).then(|| Self::with_bytes(self.workers, bytes))
     }
 
     pub fn detection_bytes(&self) -> u64 {

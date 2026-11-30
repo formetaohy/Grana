@@ -26,6 +26,7 @@ pub(crate) struct Plan<'a> {
     pub(crate) region: [Range<u32>; 3],
     pub(crate) intensity: Intensity,
     pub(crate) no_data: Option<NoData>,
+    pub(crate) image_bytes: u64,
     pub(crate) budget: Budget,
     pub(crate) cancel: &'a AtomicBool,
     pub(crate) read: &'a Read<'a>,
@@ -82,6 +83,7 @@ impl Plan<'_> {
             region,
             intensity,
             no_data,
+            image_bytes,
             budget,
             cancel,
             read,
@@ -93,7 +95,7 @@ impl Plan<'_> {
         let plane = dims[0] * dims[1];
         let total = plane * dims[2];
         let bytes = total as u64 * size_of::<f32>() as u64;
-        let storage = if bytes <= budget.detection_bytes() {
+        let storage = if bytes <= image_bytes {
             Storage::Memory(vec![0.0; total])
         } else {
             spill::acquire(bytes)?

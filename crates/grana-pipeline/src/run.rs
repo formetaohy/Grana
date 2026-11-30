@@ -633,10 +633,7 @@ fn surfaces(
     }
     let domain = Domain::new(region, level);
     let totals = pyramid.frame_count();
-    let window = budget.window(
-        field_bytes(level, region, budget)
-            .max(voxel_count(level, region) * std::mem::size_of::<f32>() as u64),
-    );
+    let window = budget.surface_frames(voxel_count(level, region));
     let share = budget.split(window, totals);
     let no_data = reader.no_data();
     let warps = frame_warps(&drifts, pyramid.channel_count(), totals);

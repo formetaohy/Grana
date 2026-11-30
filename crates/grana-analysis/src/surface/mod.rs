@@ -244,8 +244,9 @@ impl SurfaceBuilder {
     }
 
     fn plan_tiles(&mut self, budget: Budget) {
-        let plane = u64::from(self.extent[0]) * u64::from(self.extent[1]);
-        let slab = (budget.tile_bytes() / (work::SURFACE_PLANE_BYTES_PER_VOXEL * plane.max(1)))
+        let plane = (self.region[0].end - self.region[0].start) as u64
+            * (self.region[1].end - self.region[1].start) as u64;
+        let slab = (budget.tile_bytes() / (work::SURFACE_TILE_BYTES_PER_VOXEL * plane.max(1)))
             .max(1) as u32;
         let tile_z = slab.clamp(TILE_Z_FLOOR, TILE_SIDE).div_ceil(TILE_Z_FLOOR) * TILE_Z_FLOOR;
         self.tile = [TILE_SIDE, TILE_SIDE, tile_z];
@@ -253,6 +254,10 @@ impl SurfaceBuilder {
     }
 
     fn recount(&mut self) {
+        assert!(
+            self.tile.iter().all(|side| *side > 0),
+            "the surface tiles are planned before they are counted"
+        );
         self.tiles = [0, 1, 2].map(|axis| {
             let count = self.region[axis].end - self.region[axis].start;
             count.div_ceil(self.tile[axis])
@@ -352,7 +357,6 @@ impl SurfaceBuilder {
             self.region[1].start as i64,
             self.region[2].start as i64,
         ];
-        self.recount();
         true
     }
 
@@ -467,11 +471,24 @@ impl SurfaceBuilder {
         progress: &mut dyn FnMut(usize, usize),
         sources: Sources<'_>,
     ) -> Result<SurfaceScan, String> {
-        self.plan_tiles(budget);
         if !self.restrict(roi) {
             return Ok(SurfaceScan::Empty);
         }
-        let desired = budget.workers();
+        let voxels = self
+            .dims()
+            .iter()
+            .map(|value| *value as u64)
+            .product::<u64>();
+        let volume = budget.surface_volume(voxels);
+        let Some(frame) = budget.surface_frame(volume) else {
+            return Err(format!(
+                "the surface detection needs {volume} bytes of volume state and {} bytes of working set, and its budget holds {} bytes",
+                work::SURFACE_FRAME_FLOOR_BYTES,
+                budget.bytes()
+            ));
+        };
+        self.plan_tiles(frame);
+        let desired = frame.workers();
         let store = sources.store;
         let total = self.tile_count;
         let step = total * 2 + 1;
@@ -485,6 +502,7 @@ impl SurfaceBuilder {
                 region: self.region.clone(),
                 intensity: self.intensity,
                 no_data: self.channels.no_data(self.channels.detection()),
+                image_bytes: volume,
                 budget,
                 cancel,
                 read: sources.read,
@@ -516,9 +534,20 @@ impl SurfaceBuilder {
         let limit = (distance.reach().ceil() as u32)
             .saturating_add(margin)
             .clamp(base, ceiling);
-        let pass = Pass::new(&self, limit, seeds, &distance, budget);
-        let window = budget.window(budget.worker_bytes() + work::SURFACE_FRAGMENT_BYTES);
+        let pass = Pass::new(&self, limit, seeds, &distance, frame);
+        let window = frame.window(frame.worker_bytes() + work::SURFACE_FRAGMENT_BYTES);
         let workers = desired.min(pass.total().max(1));
+        grana_log::info!(
+            target: "grana::analysis",
+            level = self.level_index,
+            voxels,
+            volume,
+            working = frame.bytes(),
+            tiles = total,
+            window,
+            peak = volume + frame.bytes(),
+            "the surface detection plans its memory"
+        );
         let topology = {
             let mut report = band(progress, step, 78, 100);
             let mut inputs = Inputs {
@@ -557,9 +586,11 @@ impl SurfaceBuilder {
 }
 
 pub fn surface_level(pyramid: &Pyramid, region: Region, budget: Budget) -> Result<usize, String> {
-    pyramid.fit_level(region, budget.voxels()).ok_or_else(|| {
-        "the dataset is too large to detect surfaces at any resolution level".to_string()
-    })
+    pyramid
+        .fit_level(region, budget.surface_voxels())
+        .ok_or_else(|| {
+            "the dataset is too large to detect surfaces at any resolution level".to_string()
+        })
 }
 
 pub fn recut(
@@ -622,7 +653,9 @@ impl<'a> Pass<'a> {
             }
             assert!(
                 reach > 0,
-                "a surface tile fits its array budget at the smallest pad"
+                "a surface tile needs {} bytes at its smallest pad, and a worker holds {} bytes",
+                array_bytes(plan, index, [PAD_ALIGN; 3]),
+                self.budget.worker_bytes()
             );
             reach = reach.saturating_sub(PAD_ALIGN);
         }
@@ -643,7 +676,7 @@ fn array_bytes(plan: &SurfaceBuilder, index: usize, pad: [u32; 3]) -> u64 {
     let field = plan
         .field_range(&core)
         .map(|range| u64::from(range.end - range.start));
-    array.iter().product::<u64>() * work::SURFACE_ARRAY_BYTES_PER_VOXEL
+    array.iter().product::<u64>() * work::SURFACE_TILE_BYTES_PER_VOXEL
         + field.iter().product::<u64>() * work::SURFACE_FIELD_BYTES_PER_VOXEL
 }
 

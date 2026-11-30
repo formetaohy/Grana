@@ -30,6 +30,8 @@ pub fn term(language: Language, english: &str) -> Option<String> {
         "nodes" => "节点数",
         "branch depth" => "分支级数",
         "Strahler" => "Strahler 级数",
+        "Sholl peak radius" => "Sholl 峰值半径",
+        "Sholl peak intersections" => "Sholl 峰值交点数",
         "first frame" => "首帧",
         "last frame" => "末帧",
         "daughters" => "子轨迹数",

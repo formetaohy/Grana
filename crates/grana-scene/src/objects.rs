@@ -1278,6 +1278,7 @@ impl Objects {
     fn compute_values(&self, id: ObjectSetId, metric: ObjectColor, time: u32) -> Option<Vec<f32>> {
         let set = self.get(id)?;
         let frame = set.frame_shared(time)?;
+        let step = set.sholl_step();
         match metric {
             ObjectColor::Identity => Some(
                 (0..frame.object_count())
@@ -1286,7 +1287,7 @@ impl Objects {
             ),
             ObjectColor::Measurement(measurement) => Some(
                 (0..frame.object_count())
-                    .map(|object| measurement.value(frame.objects(), object))
+                    .map(|object| measurement.value(frame.objects(), object, step))
                     .collect(),
             ),
             ObjectColor::Relation {
@@ -1331,7 +1332,7 @@ impl Objects {
                 let classifier = set.classifier()?;
                 Some(
                     (0..frame.object_count())
-                        .map(|object| classifier.score(frame.objects(), object))
+                        .map(|object| classifier.score(frame.objects(), object, step))
                         .collect(),
                 )
             }
@@ -1538,7 +1539,7 @@ impl Objects {
                     .relation()
                     .and_then(|(target, shift)| set.relation(target, shift))
                     .and_then(|relation| relation.frame(time));
-                metric.extent(&frame, relation)
+                metric.extent(&frame, relation, set.sholl_step())
             }
         }
     }

@@ -460,9 +460,10 @@ fn filaments(
             let Some(union) = Union::new(balls.clone()) else {
                 continue;
             };
-            let (mut shaped, mut faces) = union.mesh(index);
+            let (mut shaped, faces) = union.mesh(index);
+            let base = vertices.len() as u32;
             vertices.append(&mut shaped);
-            indices.append(&mut faces);
+            indices.extend(faces.into_iter().map(|vertex| vertex + base));
             let skeleton = centreline(filament, &edges);
             objects.push(measures(filament, &edges, &union, &skeleton)?);
             skeletons.push(skeleton);

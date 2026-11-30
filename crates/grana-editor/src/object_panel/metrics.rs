@@ -166,12 +166,11 @@ pub(super) fn measure<'a>(
     }) else {
         return Vec::new();
     };
-    let Some(frame) = state
-        .scene
-        .objects
-        .get(id)
-        .and_then(|object| object.frame_shared(time))
-    else {
+    let Some(set) = state.scene.objects.get(id) else {
+        return Vec::new();
+    };
+    let step = set.sholl_step();
+    let Some(frame) = set.frame_shared(time) else {
         return Vec::new();
     };
     let frame = frame.clone();
@@ -337,10 +336,7 @@ pub(super) fn measure<'a>(
             let size = object.bounds().size();
             let skeleton = &filaments.skeletons()[index];
             let branching = skeleton.branching();
-            sholl = skeleton.sholl(
-                Stretch::UNITY,
-                state.scene.dataset.voxel_size().min_element().max(1.0e-4),
-            );
+            sholl = skeleton.sholl(Stretch::UNITY, step);
             vec![
                 (property("Object"), format!("#{}", object_id.raw())),
                 (
@@ -387,6 +383,17 @@ pub(super) fn measure<'a>(
     }
     if let Some(sholl) = sholl {
         children.push(sholl_chart(ctx, state, &sholl));
+    }
+    if matches!(frame.as_ref(), ObjectFrame::Filaments(_)) {
+        children.push(
+            view::button_with(
+                ctx,
+                grana_i18n::object::export_sholl(language),
+                Role::SurfaceHigh,
+                Length::Fill,
+            )
+            .press(Message::Command(Command::ExportSholl(id))),
+        );
     }
     children.push(
         view::button_with(

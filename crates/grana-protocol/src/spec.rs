@@ -2833,8 +2833,6 @@ impl CameraSpec {
             || self.focus > grana_display::FOCUS_LIMIT
             || self.mode().is_none()
             || self.slice.is_some_and(|slice| slice.slice().is_none())
-            || (self.slice.is_some()
-                && self.mode() != Some(grana_display::CameraProjection::Orthographic))
         {
             return Err(ProtocolError::Invalid(
                 "a view describes a plausible camera".to_string(),

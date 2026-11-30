@@ -324,6 +324,10 @@ impl ObjectSet {
         self.voxel
     }
 
+    pub fn sholl_step(&self) -> f32 {
+        self.voxel.min_element()
+    }
+
     pub fn provenance(&self) -> &Provenance {
         &self.provenance
     }

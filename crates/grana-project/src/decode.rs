@@ -387,8 +387,6 @@ impl Decode for CameraState {
             || state.fov_y >= 179.0f32.to_radians()
             || state.aperture > grana_display::APERTURE_LIMIT
             || state.focus > grana_display::FOCUS_LIMIT
-            || (state.slice.is_some()
-                && state.projection != grana_display::CameraProjection::Orthographic)
         {
             return Err(FAULT_VALUE);
         }
@@ -1554,6 +1552,8 @@ impl Decode for Measurement {
             22 => Self::Truncated,
             23 => Self::BranchDepth,
             24 => Self::Strahler,
+            25 => Self::ShollPeakRadius,
+            26 => Self::ShollPeakIntersections,
             _ => return Err(FAULT_SHAPE),
         };
         if let Self::Position(axis) = measurement

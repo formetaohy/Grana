@@ -74,6 +74,8 @@ pub trait FrameSource: Send + Sync {
 
     fn space(&self) -> Space;
 
+    fn step(&self) -> f32;
+
     fn relations(&self) -> Vec<RelationRow<'_>>;
 
     fn children(&self) -> Vec<Child<'_>>;

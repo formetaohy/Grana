@@ -851,6 +851,7 @@ impl Session {
             Command::ClearRegistration => self.clear_registration(),
             Command::ExportColoc => self.export_coloc(),
             Command::ExportMeasure => self.export_measure(),
+            Command::ExportSholl(set) => self.export_sholl(set),
             Command::ExportPoints => self.export_points(),
             Command::ExportProvenance => self.export_provenance(),
             Command::ExportPackage => self.export_package(),

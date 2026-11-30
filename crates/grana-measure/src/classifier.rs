@@ -134,10 +134,10 @@ impl Classifier {
         )
     }
 
-    pub fn score(&self, objects: Objects<'_>, object: usize) -> f32 {
+    pub fn score(&self, objects: Objects<'_>, object: usize, step: f32) -> f32 {
         let mut logit = self.bias;
         for (slot, feature) in self.features.iter().enumerate() {
-            let value = f64::from(feature.value(objects, object));
+            let value = f64::from(feature.value(objects, object, step));
             if !value.is_finite() {
                 return f32::NAN;
             }

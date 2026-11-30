@@ -8,6 +8,7 @@ mod profile;
 mod resume;
 mod ro_crate;
 mod sheet;
+mod sholl;
 mod stitch;
 
 use std::path::PathBuf;

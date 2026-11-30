@@ -70,10 +70,11 @@ impl ObjectColor {
         objects: Objects<'_>,
         relation: Option<&RelationFrame>,
         object: usize,
+        step: f32,
     ) -> f32 {
         match self {
             Self::Identity => object as f32,
-            Self::Measurement(measurement) => measurement.value(objects, object),
+            Self::Measurement(measurement) => measurement.value(objects, object, step),
             Self::Relation { field, .. } => {
                 relation_value(field, relation, Some(objects.id(object)))
             }
@@ -91,13 +92,14 @@ impl ObjectColor {
         self,
         frame: &ObjectFrame,
         relation: Option<&RelationFrame>,
+        step: f32,
     ) -> Option<Extent> {
         if matches!(self, Self::Score | Self::Coloc { .. }) {
             return None;
         }
         let objects = frame.objects();
         (0..frame.object_count()).fold(None, |accumulated, object| {
-            let value = self.value(objects, relation, object);
+            let value = self.value(objects, relation, object, step);
             if !value.is_finite() {
                 return accumulated;
             }

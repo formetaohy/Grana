@@ -45,6 +45,8 @@ impl ChildMetric {
             | Measurement::Truncated
             | Measurement::BranchDepth
             | Measurement::Strahler
+            | Measurement::ShollPeakRadius
+            | Measurement::ShollPeakIntersections
             | Measurement::NucleusVolume
             | Measurement::NucleusArea
             | Measurement::NucleusSphericity

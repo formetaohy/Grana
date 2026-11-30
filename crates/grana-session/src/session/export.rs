@@ -345,6 +345,74 @@ impl Session {
         ));
     }
 
+    pub(super) fn export_sholl(&mut self, set: ObjectSetId) {
+        if self.tasks.writing() {
+            self.message = Some(Message::error("an export is already running"));
+            return;
+        }
+        let Some(scene) = self.scene.as_ref() else {
+            self.message = Some(Message::error(
+                "open a dataset before exporting its Sholl analysis",
+            ));
+            return;
+        };
+        let Some(object) = scene.objects.get(set) else {
+            return;
+        };
+        if object.kind() != ObjectKind::Filaments {
+            self.message = Some(Message::error(
+                "only a filament set carries a Sholl analysis",
+            ));
+            return;
+        }
+        let file_name = format!(
+            "{}-{}-sholl.csv",
+            crate::slug(scene.dataset.name()),
+            crate::slug(object.key().as_str())
+        );
+        self.ask(
+            Inquiry::save("Export the Sholl analysis", file_name).filter("CSV", &["csv"]),
+            move |session, path| {
+                if let Some(path) = path {
+                    session.write_sholl(set, path);
+                }
+            },
+        );
+    }
+
+    fn write_sholl(&mut self, set: ObjectSetId, path: PathBuf) {
+        let Some(scene) = self.scene.as_ref() else {
+            return;
+        };
+        let Some(object) = scene.objects.get(set) else {
+            return;
+        };
+        let name = object.name().to_string();
+        let Some(sweep) = grana_pipeline::sholl::sweep(scene, set) else {
+            self.message = Some(Message::error(format!(
+                "{name} holds no filament to analyse with Sholl"
+            )));
+            return;
+        };
+        let text = sweep.text();
+        self.message = None;
+        let label = format!("Exporting the Sholl analysis of {name}");
+        self.tasks.csv = Some((
+            Writer::start(label, path, move |_, progress, path| {
+                progress(0, 1);
+                grana_file::write(path, text.as_bytes()).map_err(|error| {
+                    format!(
+                        "failed to export the Sholl analysis to {}: {error}",
+                        path.display()
+                    )
+                })?;
+                progress(1, 1);
+                Ok(())
+            }),
+            name,
+        ));
+    }
+
     fn export_spatial(&mut self) {
         let Some(scene) = self.scene.as_ref() else {
             return;

@@ -22,6 +22,7 @@ pub struct PointsSource {
     frames: u32,
     channels: Vec<String>,
     space: Space,
+    step: f32,
     sampler: Arc<dyn PointSampler>,
     reach: Reach,
     warps: Vec<Warps>,
@@ -46,6 +47,7 @@ impl PointsSource {
                 .map(|channel| channel.name().to_string())
                 .collect(),
             space: scene.space(),
+            step: scene.dataset.voxel_size().min_element(),
             sampler,
             reach,
             warps: (0..scene.frame_count())
@@ -115,6 +117,10 @@ impl FrameSource for PointsSource {
 
     fn space(&self) -> Space {
         self.space
+    }
+
+    fn step(&self) -> f32 {
+        self.step
     }
 
     fn relations(&self) -> Vec<RelationRow<'_>> {

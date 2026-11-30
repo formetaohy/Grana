@@ -9,7 +9,9 @@ use grana_image::{Format, Image, Source};
 use grana_measure::{ColocPair, ColocSeries, Lasso};
 use grana_mesh::Format as MeshFormat;
 use grana_project::{Export, NamedView, Project, Source as ProjectSource, ViewState};
-use grana_scene::{Dataset, MaskFilter, Measure, ObjectParams, ObjectSetId, Scene, slug};
+use grana_scene::{
+    Dataset, MaskFilter, Measure, ObjectKind, ObjectParams, ObjectSetId, Scene, slug,
+};
 use grana_store::SPILL_BUDGET;
 use grana_store::SpillStore;
 use grana_volume::Pyramid;
@@ -25,6 +27,7 @@ use grana_protocol::{Protocol, ProtocolError, SnapshotSpec, SourceSpec, Step, Vi
 use super::channel;
 use super::profile;
 use super::resume::{Record, build};
+use super::sholl;
 use super::{DatasetEntry, Event, Progress, RESULT, Task};
 
 pub(super) struct Report {
@@ -297,6 +300,17 @@ fn write_dataset(task: &Task<'_>, dataset: &DatasetEntry, folder: &Path) -> Resu
             label: format!("exporting the intensity profiles of {}", reader.name()),
         });
         pages.extend(profile::write(&scene, folder, language())?);
+    }
+    if scene
+        .objects
+        .iter()
+        .any(|set| set.kind() == ObjectKind::Filaments && set.detected() > 0)
+    {
+        let _ = task.events.send(Event::Step {
+            index: task.index,
+            label: format!("analysing the Sholl shells of {}", reader.name()),
+        });
+        pages.extend(sholl::write(&scene, folder, language())?);
     }
     if task.protocol.coloc().is_some() {
         let channels = scene
@@ -1574,6 +1588,19 @@ fn movie_name(stem: &str, transparent: bool) -> String {
     format!("movie{stem}.{}", format.extension())
 }
 
+fn filament(protocol: &Protocol, key: &str) -> bool {
+    let Some(set) = protocol.sets().iter().find(|set| set.key == key) else {
+        return false;
+    };
+    match &set.source {
+        SourceSpec::Filaments { .. } => true,
+        SourceSpec::Copy { source } | SourceSpec::Filtered { source, .. } => {
+            filament(protocol, source)
+        }
+        _ => false,
+    }
+}
+
 fn capture_stems(protocol: &Protocol) -> Vec<String> {
     let Some(snapshot) = protocol.snapshot() else {
         return Vec::new();
@@ -1612,7 +1639,13 @@ pub(super) fn artifacts(
     let mut artifacts = protocol
         .sets()
         .iter()
-        .map(|set| format!("{}-{}.csv", set.key(), set.group().key()))
+        .flat_map(|set| {
+            let mut files = vec![format!("{}-{}.csv", set.key(), set.group().key())];
+            if filament(protocol, &set.key) {
+                files.push(format!("{}-sholl.csv", set.key()));
+            }
+            files
+        })
         .collect::<Vec<_>>();
     for set in protocol.sets() {
         if matches!(set.source, SourceSpec::Localizations { .. }) {

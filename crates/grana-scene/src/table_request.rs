@@ -73,6 +73,7 @@ struct TableSource {
     kind: Kind,
     channels: Vec<String>,
     space: Space,
+    step: f32,
     relations: Vec<RelationSource>,
     children: Vec<ChildSource>,
     objects: ObjectSource,
@@ -93,6 +94,10 @@ impl FrameSource for TableSource {
 
     fn space(&self) -> Space {
         self.space
+    }
+
+    fn step(&self) -> f32 {
+        self.step
     }
 
     fn relations(&self) -> Vec<RelationRow<'_>> {
@@ -228,6 +233,7 @@ impl TableRequest {
                 kind: kind_of(set.kind()),
                 channels,
                 space: scene.space(),
+                step: set.sholl_step(),
                 relations,
                 children,
                 objects: set.plain_source(),
@@ -377,7 +383,11 @@ fn aggregate_scores(
                     let Some(row) = table.row_of_track(track) else {
                         continue;
                     };
-                    collected[row as usize].push(classifier.score(frame.objects(), object));
+                    collected[row as usize].push(classifier.score(
+                        frame.objects(),
+                        object,
+                        table.step(),
+                    ));
                 }
             });
             collected
@@ -396,7 +406,7 @@ fn aggregate_scores(
                 };
                 let values = &mut collected[row];
                 for object in 0..frame.objects().count() {
-                    values.push(classifier.score(frame.objects(), object));
+                    values.push(classifier.score(frame.objects(), object, table.step()));
                 }
             });
             collected
@@ -405,7 +415,7 @@ fn aggregate_scores(
                 .collect()
         }
         Group::Molecule => aggregate_members(source, aggregate, table, |_, objects, index| {
-            Some(classifier.score(objects, index))
+            Some(classifier.score(objects, index, table.step()))
         }),
     }
 }

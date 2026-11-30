@@ -420,6 +420,7 @@ impl ObjectCell {
         object: usize,
         tracks: Option<&TrackSet>,
         frame_interval: f32,
+        step: f32,
     ) -> f32 {
         let id = frame.objects().id(object);
         match self {
@@ -429,7 +430,7 @@ impl ObjectCell {
             Self::Track => tracks
                 .and_then(|set| set.track_at(frame.time(), id))
                 .map_or(0.0, |track| track.raw() as f32),
-            Self::Measure(measurement) => measurement.value(frame.objects(), object),
+            Self::Measure(measurement) => measurement.value(frame.objects(), object, step),
             Self::Relation { index, field } => field.value(frame.relations()[*index], id),
             Self::Child { .. } => {
                 panic!("a child cell reads its frame columns outside one object at a time")
@@ -586,6 +587,7 @@ pub struct Table {
     frame_interval: f32,
     channels: usize,
     space: Space,
+    step: f32,
     lookup: Lookup,
     molecules: Option<Arc<Vec<Molecule>>>,
     store: RwLock<Store>,
@@ -638,6 +640,7 @@ impl Draft {
         let columns_count = columns.len();
         let lookup = Lookup::of(&observations, group, source.frames());
         let channels = source.channels().len();
+        let step = source.step();
         let store = Store {
             values: vec![None; columns_count],
             extents: vec![None; columns_count],
@@ -657,6 +660,7 @@ impl Draft {
             frame_interval,
             channels,
             space,
+            step,
             lookup,
             molecules,
             store: RwLock::new(store),
@@ -941,7 +945,7 @@ impl Table {
                 };
                 let row = row as usize;
                 for (slot, (_, value)) in entries.iter().enumerate() {
-                    collected[slot][row].push(value.of(&frame, object));
+                    collected[slot][row].push(value.of(&frame, object, self.step));
                 }
             }
         });
@@ -967,7 +971,7 @@ impl Table {
                 let values = &mut collected[slot][row];
                 values.clear();
                 for object in 0..frame.objects().count() {
-                    values.push(value.of(&frame, object));
+                    values.push(value.of(&frame, object, self.step));
                 }
             }
         });
@@ -996,7 +1000,7 @@ impl Table {
                 };
                 let row = row as usize;
                 for (slot, (_, value)) in entries.iter().enumerate() {
-                    collected[slot][row].push(value.of(&frame, object));
+                    collected[slot][row].push(value.of(&frame, object, self.step));
                 }
             }
         });
@@ -1128,7 +1132,8 @@ impl Table {
                 return;
             }
             for object in 0..parents {
-                values[row] = read(cell.value(&frame, object, tracks, self.frame_interval));
+                values[row] =
+                    read(cell.value(&frame, object, tracks, self.frame_interval, self.step));
                 row += 1;
             }
         });
@@ -1169,7 +1174,7 @@ impl Table {
                             .get(object)
                             .map_or(Measured::ABSENT, |value| read(*value)),
                         Plan::Object(cell) => {
-                            read(cell.value(&frame, object, tracks, self.frame_interval))
+                            read(cell.value(&frame, object, tracks, self.frame_interval, self.step))
                         }
                         _ => unreachable!("an object block holds object columns"),
                     };
@@ -1213,7 +1218,7 @@ impl Table {
                 let Some(row) = self.row_of_track(track) else {
                     continue;
                 };
-                collected[row as usize].push(measurement.value(frame.objects(), object));
+                collected[row as usize].push(measurement.value(frame.objects(), object, self.step));
             }
         });
         self.aggregate_columns(collected)
@@ -1283,7 +1288,7 @@ impl Table {
         self.source.visit_all(&mut |frame: Frame<'_>| {
             let mut collected = Vec::with_capacity(frame.objects().count());
             for object in 0..frame.objects().count() {
-                collected.push(measurement.value(frame.objects(), object));
+                collected.push(measurement.value(frame.objects(), object, self.step));
             }
             aggregated.insert(frame.time(), self.aggregate.apply(&collected));
         });
@@ -1376,7 +1381,7 @@ impl Table {
                 let Some(row) = self.row_of_molecule(group) else {
                     continue;
                 };
-                collected[row as usize].push(measurement.value(frame.objects(), object));
+                collected[row as usize].push(measurement.value(frame.objects(), object, self.step));
             }
         });
         self.aggregate_columns(collected)
@@ -1502,6 +1507,10 @@ impl Table {
 
     pub fn space(&self) -> Space {
         self.space
+    }
+
+    pub fn step(&self) -> f32 {
+        self.step
     }
 
     pub fn rows(&self) -> usize {
@@ -1820,9 +1829,9 @@ enum Value {
 }
 
 impl Value {
-    fn of(self, frame: &Frame<'_>, object: usize) -> f32 {
+    fn of(self, frame: &Frame<'_>, object: usize, step: f32) -> f32 {
         match self {
-            Self::Measurement(measurement) => measurement.value(frame.objects(), object),
+            Self::Measurement(measurement) => measurement.value(frame.objects(), object, step),
             Self::Relation { index, field } => {
                 field.value(frame.relations()[index], frame.objects().id(object))
             }

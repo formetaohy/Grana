@@ -1054,6 +1054,8 @@ impl Encode for Measurement {
             Self::Truncated => writer.u8(22),
             Self::BranchDepth => writer.u8(23),
             Self::Strahler => writer.u8(24),
+            Self::ShollPeakRadius => writer.u8(25),
+            Self::ShollPeakIntersections => writer.u8(26),
         }
     }
 }

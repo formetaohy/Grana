@@ -1,8 +1,10 @@
-pub(crate) const SURFACE_PLANE_BYTES_PER_VOXEL: u64 = 8;
+pub(crate) const SURFACE_VOLUME_BYTES_PER_VOXEL: u64 = 5;
 
-pub(crate) const SURFACE_ARRAY_BYTES_PER_VOXEL: u64 = 17;
+pub(crate) const SURFACE_TILE_BYTES_PER_VOXEL: u64 = 24;
 
 pub(crate) const SURFACE_FIELD_BYTES_PER_VOXEL: u64 = 4;
+
+pub(crate) const SURFACE_FRAME_FLOOR_BYTES: u64 = 128 << 20;
 
 pub(crate) const SURFACE_FRAGMENT_BYTES: u64 = 96 << 20;
 

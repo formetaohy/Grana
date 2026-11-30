@@ -72,6 +72,7 @@ labels! {
     selected_object => "Selected Object" / "选中对象";
     sholl => "Sholl" / "Sholl";
     sholl_intersections => "intersections" / "交点数";
+    export_sholl => "Export Sholl" / "导出 Sholl";
     delete_object => "Delete Object" / "删除对象";
     count => "count" / "数量";
     overlap => "Overlap" / "重叠度";

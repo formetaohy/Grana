@@ -8,6 +8,7 @@ pub mod mesh;
 pub mod points;
 pub mod profile;
 pub mod run;
+pub mod sholl;
 pub mod surface;
 
 pub use batch::{
@@ -26,4 +27,5 @@ pub use profile::ProfileSource;
 pub use run::{
     ColocRequest, DetectRequest, DetectSources, DriftRequest, ObjectColocRequest, RegisterRequest,
 };
+pub use sholl::Sweep;
 pub use surface::Surface;

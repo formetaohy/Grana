@@ -266,13 +266,18 @@ impl FilamentScan {
         let mut skeletons = Vec::with_capacity(traced.len());
         for (index, filament) in traced.iter().enumerate() {
             let object = index as u32;
-            let Some((mut shaped, mut faces)) = graph::mesh(filament, object) else {
+            let Some((mut shaped, faces)) = graph::mesh(filament, object) else {
                 return Err(format!(
                     "the filament {index} outruns the cells an implicit body may hold"
                 ));
             };
+            let base = vertices.len() as u32;
             vertices.append(&mut shaped);
-            indices.append(&mut faces);
+            indices.extend(faces.into_iter().map(|index| index + base));
+            assert!(
+                vertices.len() <= u32::MAX as usize,
+                "a filament mesh addresses its vertices with 32-bit indices"
+            );
             skeletons.push(filament.skeleton.clone());
         }
         let objects = traced

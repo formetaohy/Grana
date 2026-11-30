@@ -120,6 +120,7 @@ impl SpotScanner {
             region: self.template.ranges.clone(),
             intensity: self.template.intensity,
             no_data: self.channels.no_data(detection),
+            image_bytes: self.budget.detection_bytes(),
             budget: self.budget,
             cancel,
             read: &detection_read,

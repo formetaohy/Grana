@@ -118,7 +118,14 @@ impl Camera {
     }
 
     pub fn projection(&self) -> CameraProjection {
-        self.projection
+        self.effective_projection()
+    }
+
+    fn effective_projection(&self) -> CameraProjection {
+        match self.slice {
+            Some(_) => CameraProjection::Orthographic,
+            None => self.projection,
+        }
     }
 
     pub fn set_projection(&mut self, projection: CameraProjection) {
@@ -133,7 +140,6 @@ impl Camera {
 
     pub fn set_slice(&mut self, slice: Slice) {
         self.slice = Some(slice);
-        self.projection = CameraProjection::Orthographic;
     }
 
     pub fn clear_slice(&mut self) {
@@ -230,14 +236,14 @@ impl Camera {
 
     pub fn pixels_per_world_at(&self, height: f32) -> f32 {
         let height = height.max(1.0);
-        match self.projection {
+        match self.effective_projection() {
             CameraProjection::Perspective => 0.5 * height / (0.5 * self.fov_y).tan(),
             CameraProjection::Orthographic => height / (2.0 * self.half_height().max(1.0e-6)),
         }
     }
 
     pub fn world_per_point(&self, height: f32, distance: f32) -> f32 {
-        let reach = match self.projection {
+        let reach = match self.effective_projection() {
             CameraProjection::Perspective => distance.abs(),
             CameraProjection::Orthographic => 1.0,
         };
@@ -256,7 +262,7 @@ impl Camera {
             return projection * Mat4::look_at_rh(self.eye(), self.pivot, self.up());
         }
         let far = self.distance + scene_radius * 4.0;
-        let projection = match self.projection {
+        let projection = match self.effective_projection() {
             CameraProjection::Perspective => {
                 let near = (self.distance - scene_radius)
                     .max(scene_radius * 0.01)
@@ -284,7 +290,7 @@ impl Camera {
     pub fn ray(&self, ndc: Vec2, aspect: f32) -> Ray {
         assert!(aspect > 0.0, "aspect ratio must be positive");
         let eye = self.eye();
-        match self.projection {
+        match self.effective_projection() {
             CameraProjection::Perspective => {
                 let projection = self.view_projection(aspect, self.distance.max(1.0e-4));
                 let clipped = projection.inverse() * Vec4::new(ndc.x, ndc.y, 1.0, 1.0);
@@ -357,7 +363,14 @@ impl Camera {
     }
 
     pub fn clamp_focus(&mut self, half: Vec3) {
-        self.pivot = self.pivot.clamp(-half, half);
+        let clamped = self.pivot.clamp(-half, half);
+        match self.slice {
+            Some(slice) => {
+                let normal = slice.normal();
+                self.pivot = clamped + normal * normal.dot(self.pivot - clamped);
+            }
+            None => self.pivot = clamped,
+        }
     }
 
     pub fn digest(&self) -> u64 {
@@ -426,11 +439,7 @@ impl Camera {
         self.pitch = pitch.clamp(-PITCH_LIMIT, PITCH_LIMIT);
         self.distance = distance;
         self.fov_y = fov_y;
-        self.projection = if slice.is_some() {
-            CameraProjection::Orthographic
-        } else {
-            projection
-        };
+        self.projection = projection;
         self.aperture = aperture;
         self.focus = focus;
         self.slice = slice;
