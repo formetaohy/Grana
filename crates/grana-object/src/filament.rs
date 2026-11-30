@@ -1,6 +1,7 @@
 use std::sync::Arc;
 
 use crate::{IntensityTable, ObjectId, ObjectIds};
+use glam::Vec3;
 use grana_geometry::{Bounds, Geometry, Mesh, PackedMesh};
 use grana_store::SpillStore;
 use grana_volume::Stretch;
@@ -43,6 +44,91 @@ impl FilamentTopology {
 
     pub fn nodes(self) -> u32 {
         self.nodes
+    }
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Skeleton {
+    nodes: Vec<[f32; 4]>,
+    edges: Vec<[u32; 2]>,
+}
+
+impl Skeleton {
+    pub fn new(nodes: Vec<[f32; 4]>, edges: Vec<[u32; 2]>) -> Self {
+        assert!(
+            nodes
+                .iter()
+                .all(|node| node.iter().all(|value| value.is_finite())),
+            "a skeleton node lies at a finite position with a finite radius"
+        );
+        assert!(
+            nodes.iter().all(|node| node[3] > 0.0),
+            "a skeleton node carries a positive radius"
+        );
+        assert!(
+            edges.iter().all(|edge| {
+                edge[0] != edge[1]
+                    && (edge[0] as usize) < nodes.len()
+                    && (edge[1] as usize) < nodes.len()
+            }),
+            "a skeleton edge joins two nodes it holds"
+        );
+        Self { nodes, edges }
+    }
+
+    pub fn nodes(&self) -> &[[f32; 4]] {
+        &self.nodes
+    }
+
+    pub fn edges(&self) -> &[[u32; 2]] {
+        &self.edges
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.edges.is_empty()
+    }
+
+    pub fn measures(&self, stretch: Stretch) -> (f64, f64) {
+        let determinant = f64::from(stretch.volume());
+        let mut length = 0.0f64;
+        let mut weighted = 0.0f64;
+        for edge in &self.edges {
+            let first = self.nodes[edge[0] as usize];
+            let second = self.nodes[edge[1] as usize];
+            let delta = Vec3::new(
+                second[0] - first[0],
+                second[1] - first[1],
+                second[2] - first[2],
+            );
+            let reach = delta.length();
+            if !(reach.is_finite() && reach > 0.0) {
+                continue;
+            }
+            let measured = f64::from(
+                stretch
+                    .dot(delta.to_array())
+                    .iter()
+                    .map(|value| value * value)
+                    .sum::<f32>()
+                    .sqrt(),
+            );
+            if !(measured.is_finite() && measured > 0.0) {
+                continue;
+            }
+            let across = (0..3)
+                .map(|axis| {
+                    let value = f64::from(delta[axis]) / f64::from(stretch.along(axis));
+                    value * value
+                })
+                .sum::<f64>()
+                .sqrt()
+                / f64::from(reach);
+            let radius = f64::from(0.5 * (first[3] + second[3]));
+            let equivalent = radius * (determinant * across).sqrt();
+            length += measured;
+            weighted += measured * 2.0 * equivalent;
+        }
+        (length, weighted / length)
     }
 }
 
@@ -134,7 +220,7 @@ impl FilamentStatistics {
     pub fn scaled(self, stretch: Stretch) -> Self {
         assert!(
             stretch.is_uniform(),
-            "a filament length and diameter follow its skeleton, which this set does not keep; a per-axis voxel size would lose them"
+            "a filament without a centreline only follows a uniform voxel size"
         );
         let factor = stretch.x();
         let scale = f64::from(factor);
@@ -142,6 +228,18 @@ impl FilamentStatistics {
             self.length * scale,
             self.diameter * scale,
             self.volume * scale * scale * scale,
+            self.topology,
+            stretch.dot(self.centroid),
+            self.bounds.scaled(stretch),
+        )
+    }
+
+    pub fn remeasured(self, stretch: Stretch, skeleton: &Skeleton) -> Self {
+        let (length, diameter) = skeleton.measures(stretch);
+        Self::new(
+            length,
+            diameter,
+            self.volume * f64::from(stretch.volume()),
             self.topology,
             stretch.dot(self.centroid),
             self.bounds.scaled(stretch),
@@ -155,6 +253,7 @@ pub struct FilamentSet {
     ids: ObjectIds,
     geometry: Geometry<PackedMesh>,
     objects: Vec<FilamentStatistics>,
+    skeletons: Vec<Skeleton>,
     intensities: IntensityTable,
 }
 
@@ -164,11 +263,12 @@ impl FilamentSet {
         ids: ObjectIds,
         mesh: Mesh,
         objects: Vec<FilamentStatistics>,
+        skeletons: Vec<Skeleton>,
         intensities: IntensityTable,
     ) -> Self {
         let geometry = PackedMesh::new(mesh);
         assert!(
-            agrees(&geometry, &ids, &objects, &intensities),
+            agrees(&geometry, &ids, &objects, &skeletons, &intensities),
             "every packed filament names an object"
         );
         Self {
@@ -176,6 +276,7 @@ impl FilamentSet {
             ids,
             geometry: Geometry::resident(geometry),
             objects,
+            skeletons,
             intensities,
         }
     }
@@ -186,11 +287,12 @@ impl FilamentSet {
         store: &Arc<SpillStore>,
         mesh: Mesh,
         objects: Vec<FilamentStatistics>,
+        skeletons: Vec<Skeleton>,
         intensities: IntensityTable,
     ) -> Result<Self, grana_geometry::Error> {
         let geometry = PackedMesh::new(mesh);
         assert!(
-            agrees(&geometry, &ids, &objects, &intensities),
+            agrees(&geometry, &ids, &objects, &skeletons, &intensities),
             "every packed filament names an object"
         );
         Ok(Self {
@@ -198,6 +300,7 @@ impl FilamentSet {
             ids,
             geometry: Geometry::paged(store, geometry)?,
             objects,
+            skeletons,
             intensities,
         })
     }
@@ -207,10 +310,11 @@ impl FilamentSet {
         ids: ObjectIds,
         geometry: Geometry<PackedMesh>,
         objects: Vec<FilamentStatistics>,
+        skeletons: Vec<Skeleton>,
         intensities: IntensityTable,
     ) -> Result<Option<Self>, grana_geometry::Error> {
         let packed = geometry.load()?;
-        if !agrees(&packed, &ids, &objects, &intensities) {
+        if !agrees(&packed, &ids, &objects, &skeletons, &intensities) {
             return Ok(None);
         }
         Ok(Some(Self {
@@ -218,6 +322,7 @@ impl FilamentSet {
             ids,
             geometry,
             objects,
+            skeletons,
             intensities,
         }))
     }
@@ -254,21 +359,42 @@ impl FilamentSet {
         }
     }
 
-    pub fn scaled(&self, stretch: Stretch) -> Result<Self, grana_geometry::Error> {
+    pub fn scaled(&self, stretch: Stretch) -> Result<Self, String> {
         let geometry = self
             .geometry
-            .replace(self.geometry.load()?.scaled(stretch))?;
+            .replace(
+                self.geometry
+                    .load()
+                    .map_err(|error| error.to_string())?
+                    .scaled(stretch),
+            )
+            .map_err(|error| error.to_string())?;
+        let mut objects = Vec::with_capacity(self.objects.len());
+        for (object, skeleton) in self.objects.iter().zip(&self.skeletons) {
+            let remeasured = match skeleton.is_empty() {
+                false => object.remeasured(stretch, skeleton),
+                true if stretch.is_uniform() => object.scaled(stretch),
+                true => {
+                    return Err(
+                        "the filament set keeps no centreline to measure its lengths from, so a per-axis voxel size cannot carry it"
+                            .to_string(),
+                    );
+                }
+            };
+            objects.push(remeasured);
+        }
         Ok(Self {
             level: self.level,
             ids: self.ids.clone(),
             geometry,
-            objects: self
-                .objects
-                .iter()
-                .map(|object| object.scaled(stretch))
-                .collect(),
+            objects,
+            skeletons: self.skeletons.clone(),
             intensities: self.intensities.clone(),
         })
+    }
+
+    pub fn skeletons(&self) -> &[Skeleton] {
+        &self.skeletons
     }
 
     pub fn bytes(&self) -> u64 {
@@ -307,11 +433,14 @@ impl FilamentSet {
         };
         let mut objects = self.objects.clone();
         objects.remove(object);
+        let mut skeletons = self.skeletons.clone();
+        skeletons.remove(object);
         Self::from_geometry(
             self.level,
             ids,
             geometry,
             objects,
+            skeletons,
             self.intensities.without(object),
         )
     }
@@ -324,9 +453,11 @@ impl FilamentSet {
         );
         let geometry = self.geometry.retain(keep)?;
         let mut objects = Vec::with_capacity(keep.iter().filter(|kept| **kept).count());
+        let mut skeletons = Vec::with_capacity(objects.capacity());
         for (object, kept) in keep.iter().enumerate() {
             if *kept {
                 objects.push(self.objects[object]);
+                skeletons.push(self.skeletons[object].clone());
             }
         }
         Ok(Self {
@@ -334,6 +465,7 @@ impl FilamentSet {
             ids: self.ids.retained(keep),
             geometry,
             objects,
+            skeletons,
             intensities: self.intensities.retain(keep),
         })
     }
@@ -350,10 +482,12 @@ impl FilamentSet {
         let geometry = self.geometry.merge(&other.geometry)?;
         let mut objects = self.objects.clone();
         objects.extend_from_slice(&other.objects);
+        let mut skeletons = self.skeletons.clone();
+        skeletons.extend_from_slice(&other.skeletons);
         let intensities = self.intensities.merge(&other.intensities);
         let packed = geometry.load()?;
         assert!(
-            agrees(&packed, &ids, &objects, &intensities),
+            agrees(&packed, &ids, &objects, &skeletons, &intensities),
             "a merged filament set names every object it holds"
         );
         Ok(Self {
@@ -361,6 +495,7 @@ impl FilamentSet {
             ids,
             geometry,
             objects,
+            skeletons,
             intensities,
         })
     }
@@ -370,10 +505,12 @@ fn agrees(
     geometry: &PackedMesh,
     ids: &ObjectIds,
     objects: &[FilamentStatistics],
+    skeletons: &[Skeleton],
     intensities: &IntensityTable,
 ) -> bool {
     geometry.object_count() == objects.len()
         && geometry.is_empty() == objects.is_empty()
+        && skeletons.len() == objects.len()
         && intensities.objects() == objects.len()
         && ids.len() == objects.len()
 }

@@ -3,7 +3,8 @@ use std::sync::atomic::AtomicBool;
 
 use glam::Vec3;
 use grana_geometry::{Bvh, PackedMesh, Primitive};
-use grana_object::{ObjectIds, RelationFrame, RelationPair, RelationReading, Shape};
+use grana_object::{ObjectIds, RelationFrame, RelationPair, RelationReading, Shape, Spot};
+use grana_volume::Reach;
 
 use crate::schedule::Delivery;
 
@@ -111,11 +112,7 @@ impl Reference {
         self.bvh.is_empty()
     }
 
-    pub fn relate(&self, source: &ObjectShape, gate: f32, same: bool) -> RelationFrame {
-        assert!(
-            gate.is_finite() && gate >= 0.0,
-            "the contact gate of a relation is a length"
-        );
+    pub fn relate(&self, source: &ObjectShape, gate: Reach, same: bool) -> RelationFrame {
         let ObjectShape { shape, ids } = source;
         if self.is_empty() {
             return RelationFrame::empty(ids.clone(), self.ids.clone());
@@ -128,9 +125,9 @@ impl Reference {
 
     fn relate_spots(
         &self,
-        spots: &[grana_object::Spot],
+        spots: &[Spot],
         ids: &ObjectIds,
-        gate: f32,
+        gate: Reach,
         same: bool,
     ) -> RelationFrame {
         let targets = self.ids.as_slice();
@@ -140,12 +137,11 @@ impl Reference {
         for (index, spot) in spots.iter().enumerate() {
             let point = Vec3::from(spot.center());
             let skipped = same.then_some(index as u32);
-            let (reach, object, contained) = self.measure(point, skipped);
+            let (reach, object, contained, at) = self.measure(point, skipped);
             let measured = reach.is_finite();
-            let touched = if contained {
-                0.0
-            } else {
-                cap(spot.equivalent_radius(), reach, gate)
+            let touched = match contained {
+                true => 0.0,
+                false => contact_of(spot, at - point, gate),
             };
             let center = if measured {
                 point.distance(self.centers[object as usize])
@@ -180,7 +176,7 @@ impl Reference {
         &self,
         mesh: &PackedMesh,
         ids: &ObjectIds,
-        gate: f32,
+        gate: Reach,
         same: bool,
     ) -> RelationFrame {
         let sources = ids.as_slice();
@@ -189,6 +185,7 @@ impl Reference {
         let mut pairs = Vec::new();
         let mut votes: HashMap<u32, u32> = HashMap::new();
         let mut touches: HashMap<u32, Touch> = HashMap::new();
+        let mut within_gate: Vec<bool> = Vec::new();
         let mut reaches: Vec<f32> = Vec::new();
         let mut nearest_of: Vec<u32> = Vec::new();
         let mut contained: Vec<bool> = Vec::new();
@@ -196,6 +193,7 @@ impl Reference {
             let group = mesh.groups()[object];
             let vertices = group.vertex_count() as usize;
             let triangles = group.index_count() as usize / 3;
+            within_gate.clear();
             reaches.clear();
             nearest_of.clear();
             contained.clear();
@@ -209,8 +207,9 @@ impl Reference {
             for vertex in 0..vertices {
                 let point = Vec3::from(mesh.position(object, vertex));
                 sum += point;
-                let (value, target, holds) = self.measure(point, skipped);
+                let (value, target, holds, at) = self.measure(point, skipped);
                 reaches.push(value);
+                within_gate.push(holds || gate.holds((at - point).to_array()));
                 nearest_of.push(target);
                 contained.push(holds);
                 if holds {
@@ -230,10 +229,7 @@ impl Reference {
             let mut area = 0.0f64;
             for triangle in 0..triangles {
                 let corners = mesh.triangle_vertices(object, triangle);
-                if corners
-                    .iter()
-                    .any(|corner| contained[*corner as usize] || reaches[*corner as usize] > gate)
-                {
+                if corners.iter().any(|corner| !within_gate[*corner as usize]) {
                     continue;
                 }
                 let owner = corners.iter().copied().min_by(|left, right| {
@@ -284,21 +280,21 @@ impl Reference {
         RelationFrame::new(ids.clone(), self.ids.clone(), readings, pairs)
     }
 
-    fn measure(&self, point: Vec3, skipped: Option<u32>) -> (f32, u32, bool) {
+    fn measure(&self, point: Vec3, skipped: Option<u32>) -> (f32, u32, bool, Vec3) {
         let contained = match skipped {
             Some(object) => self.bvh.contains_other(point, object),
             None => self.bvh.contains(point),
         };
         if let Some(object) = contained {
-            return (0.0, object, true);
+            return (0.0, object, true, point);
         }
         let nearest = match skipped {
-            Some(object) => self.bvh.nearest_other(point, object),
-            None => self.bvh.nearest(point),
+            Some(object) => self.bvh.nearest_other_at(point, object),
+            None => self.bvh.nearest_at(point),
         };
         match nearest {
-            Some((distance, object)) => (distance, object, false),
-            None => (f32::INFINITY, 0, false),
+            Some((distance, object, at)) => (distance, object, false, at),
+            None => (f32::INFINITY, 0, false, point),
         }
     }
 }
@@ -310,17 +306,44 @@ fn area_of(points: [[f32; 3]; 3]) -> f64 {
     0.5 * f64::from((second - first).cross(third - first).length())
 }
 
-fn cap(radius: f32, reach: f32, gate: f32) -> f32 {
-    if !(radius.is_finite() && radius > 0.0) {
-        return 0.0;
+fn contact_of(spot: &Spot, offset: Vec3, gate: Reach) -> f32 {
+    let reach = offset.length();
+    let direction = match reach > 0.0 {
+        true => offset / reach,
+        false => Vec3::Z,
+    };
+    let radius = support(Vec3::from(spot.radii()), direction);
+    let reachable = support(Vec3::from(gate.axes()), direction);
+    let height = (radius + reachable - reach).clamp(0.0, 2.0 * radius);
+    let side = direction.any_orthonormal_vector();
+    let across = direction.cross(side);
+    let radii = Vec3::from(spot.radii());
+    let spread = (support(radii, side) * support(radii, across)).sqrt();
+    std::f32::consts::TAU * spread * height
+}
+
+fn support(axes: Vec3, direction: Vec3) -> f32 {
+    let mut total = 0.0f32;
+    for axis in 0..3 {
+        let extent = axes[axis];
+        let along = direction[axis];
+        if extent == 0.0 {
+            if along != 0.0 {
+                return 0.0;
+            }
+            continue;
+        }
+        total += (along / extent) * (along / extent);
     }
-    let height = (radius + gate - reach).clamp(0.0, 2.0 * radius);
-    std::f32::consts::TAU * radius * height
+    match total > 0.0 {
+        true => 1.0 / total.sqrt(),
+        false => 0.0,
+    }
 }
 
 pub struct RelationRun<'a> {
     pub shift: i32,
-    pub gate: f32,
+    pub gate: Reach,
     pub same: bool,
     pub workers: usize,
     pub cancel: &'a AtomicBool,

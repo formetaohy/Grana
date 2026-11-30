@@ -273,5 +273,13 @@ fn cells(nuclei: &SurfaceSet, bodies: SurfaceSet, grown: &[usize]) -> CellSet {
         .iter()
         .map(|nucleus| nuclei.objects()[*nucleus])
         .collect::<Vec<_>>();
-    CellSet::new(bodies, held)
+    let ids = grown
+        .iter()
+        .map(|nucleus| {
+            nuclei
+                .id(*nucleus)
+                .expect("a grown cell names the nucleus it grew from")
+        })
+        .collect::<Vec<_>>();
+    CellSet::new(bodies, held, ids)
 }

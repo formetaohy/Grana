@@ -34,7 +34,7 @@ use grana_object::{
 };
 use grana_optics::Psf;
 use grana_volume::{
-    CHANNEL_LIMIT, Calibration, CalibrationOrigin, ChannelInfo, ChannelSet, Clip, Intensity,
+    CHANNEL_LIMIT, Calibration, CalibrationOrigin, ChannelInfo, ChannelSet, Clip, Intensity, Reach,
     Region, Space, Spacing, Stretch,
 };
 
@@ -1287,7 +1287,8 @@ impl Scene {
         self.dataset = self.dataset.with_calibration(spacing, calibration);
         self.region = region;
         self.clip = clip;
-        self.mask_radius *= stretch.mean_length();
+        self.mask_radius *= stretch.scalar().unwrap_or(1.0);
+
         match retention {
             Retention::Scale => self.scale_results(stretch),
             Retention::Results | Retention::None => self.derive_objects(),
@@ -1308,6 +1309,7 @@ impl Scene {
             .iter()
             .map(|entry| entry.scaled(stretch))
             .collect();
+
         self.mask_filter = self.mask_filter.map(|filter| filter.scaled(stretch));
         self.objects.scaled(stretch, &self.dataset);
         self.sync_masks();
@@ -1317,28 +1319,27 @@ impl Scene {
         if stretch.is_uniform() {
             return None;
         }
-        let mut blocked = Vec::new();
+        let mut blocked: Vec<String> = Vec::new();
         let holds = |kind: ObjectKind| {
             self.objects
                 .iter()
                 .any(|set| set.kind() == kind && set.detected() > 0)
         };
-        if holds(ObjectKind::Filaments) {
-            blocked
-                .push("a filament object set, whose lengths come from a skeleton it does not keep");
-        }
-        if holds(ObjectKind::Cells) {
-            blocked.push(
-                "a cell object set, whose nucleus areas come from a nucleus geometry it does not keep",
-            );
-        }
-        if self
-            .objects
-            .iter()
-            .any(|set| set.relations().iter().any(|relation| relation.measured()))
+        if holds(ObjectKind::Filaments)
+            && self
+                .objects
+                .iter()
+                .any(|set| set.kind() == ObjectKind::Filaments && !set.centrelines())
         {
-            blocked.push("a relation measurement, which keeps scalar distances and contacts");
+            blocked
+                .push("a filament object set that keeps no centreline for its lengths".to_string());
         }
+        if holds(ObjectKind::Cells)
+            && let Some(fault) = self.objects.nucleus_fault()
+        {
+            blocked.push(fault);
+        }
+
         if blocked.is_empty() {
             return None;
         }
@@ -1599,18 +1600,17 @@ impl Scene {
         stamp
     }
 
-    pub fn relation_gate(&self, source: ObjectSetId, target: ObjectSetId) -> f32 {
-        let voxel = |set: ObjectSetId| {
+    pub fn relation_gate(&self, source: ObjectSetId, target: ObjectSetId) -> Reach {
+        let spacing = |set: ObjectSetId| {
             let set = self.objects.get(set)?;
             let (_, frame) = set.frames().next()?;
-            let spacing = self.dataset.pyramid().level(frame.level()).spacing();
-            Some(spacing.x().min(spacing.y()).min(spacing.z()))
+            Some(self.dataset.pyramid().level(frame.level()).spacing())
         };
-        [source, target]
-            .into_iter()
-            .filter_map(voxel)
-            .fold(0.0, f32::max)
-            .max(self.dataset.voxel_size().min_element())
+        let mut gate = self.dataset.spacing().axes();
+        for spacing in [source, target].into_iter().filter_map(spacing) {
+            gate = [0, 1, 2].map(|axis| gate[axis].max(spacing.along(axis)));
+        }
+        Reach::of(gate)
     }
 
     pub fn add_relation(&mut self, source: ObjectSetId, target: ObjectSetId, shift: i32) -> bool {

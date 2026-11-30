@@ -31,6 +31,7 @@ const FILAMENT_THRESHOLD: f32 = 0.5;
 const FILAMENT_MIN_LENGTH: f32 = 2.0;
 const CELL_REACH: f32 = 2.0;
 const CELL_GRAIN: f32 = 3.0;
+const TRACK_EXTENT_FLOOR: f32 = 1.0e-3;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ObjectKind {
@@ -336,8 +337,10 @@ impl ObjectKind {
     }
 }
 
-fn equivalent_radius(volume: f64) -> f32 {
-    (3.0 * volume / (4.0 * std::f64::consts::PI)).cbrt() as f32
+fn extent(bounds: Bounds) -> [f32; 3] {
+    bounds
+        .size()
+        .map(|value| 0.5 * value.max(TRACK_EXTENT_FLOOR))
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -379,7 +382,7 @@ impl TrackStyle {
     pub fn scaled(self, stretch: Stretch) -> Self {
         Self {
             params: self.params.scaled(stretch),
-            thickness: self.thickness * stretch.mean_length(),
+            thickness: self.thickness * stretch.scalar().unwrap_or(1.0),
             visible: self.visible,
         }
     }
@@ -462,11 +465,12 @@ impl ObjectFrame {
             Self::Surfaces(set) => {
                 Self::Surfaces(set.scaled(stretch).map_err(|error| error.to_string())?)
             }
-            Self::Filaments(set) => {
-                Self::Filaments(set.scaled(stretch).map_err(|error| error.to_string())?)
-            }
-            Self::Cells(set) => {
-                Self::Cells(set.scaled(stretch).map_err(|error| error.to_string())?)
+            Self::Filaments(set) => Self::Filaments(set.scaled(stretch)?),
+            Self::Cells(_) => {
+                return Err(
+                    "a cell frame is rescaled with the nucleus statistics of the set it grew from"
+                        .to_string(),
+                );
             }
         })
     }
@@ -666,11 +670,7 @@ impl ObjectFrame {
                 .iter()
                 .enumerate()
                 .map(|(object, held)| {
-                    TrackDetection::new(
-                        id(object),
-                        held.centroid(),
-                        [equivalent_radius(held.volume()); 3],
-                    )
+                    TrackDetection::new(id(object), held.centroid(), extent(held.bounds()))
                 })
                 .collect(),
             Self::Filaments(set) => set
@@ -691,11 +691,7 @@ impl ObjectFrame {
                 .iter()
                 .enumerate()
                 .map(|(object, held)| {
-                    TrackDetection::new(
-                        id(object),
-                        held.centroid(),
-                        [equivalent_radius(held.volume()); 3],
-                    )
+                    TrackDetection::new(id(object), held.centroid(), extent(held.bounds()))
                 })
                 .collect(),
         }

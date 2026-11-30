@@ -193,7 +193,7 @@ pub fn tracks(
 pub struct RelationRequest {
     pub shift: i32,
     pub same: bool,
-    pub gate: f32,
+    pub gate: grana_volume::Reach,
     pub workers: usize,
 }
 

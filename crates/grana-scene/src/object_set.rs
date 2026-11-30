@@ -8,7 +8,8 @@ use grana_measure::{
 use grana_object::TrackParams;
 use grana_object::match_anchor;
 use grana_object::{
-    ObjectId, ObjectIdSource, ObjectIds, RelationFrame, SpotSet, TrackId, TrackIds, TrackSet,
+    ObjectId, ObjectIdSource, ObjectIds, RelationFrame, SpotSet, SurfaceStatistics, TrackId,
+    TrackIds, TrackSet,
 };
 use grana_store::SpillStore;
 use grana_volume::{Spacing, Stretch};
@@ -1289,6 +1290,14 @@ impl ObjectSet {
             .iter()
             .filter(|slot| slot.frame.is_some())
             .count()
+    }
+
+    pub fn nucleus_frame(&self, time: u32) -> Option<(ObjectIds, Vec<SurfaceStatistics>)> {
+        let frame = self.frame_shared(time)?;
+        let ObjectFrame::Surfaces(set) = frame.as_ref() else {
+            return None;
+        };
+        Some((set.ids().clone(), set.objects().to_vec()))
     }
 
     pub fn frame_count(&self) -> u32 {
@@ -2873,6 +2882,44 @@ impl ObjectSet {
                 })
             })
             .collect::<Vec<_>>();
+        self.rescaled(frames, stretch, dataset);
+    }
+
+    pub(crate) fn scaled_cells(
+        &mut self,
+        stretch: Stretch,
+        dataset: &Dataset,
+        nuclei: &[Option<(ObjectIds, Vec<SurfaceStatistics>)>],
+    ) {
+        let frames = self
+            .frames
+            .iter()
+            .enumerate()
+            .map(|(time, slot)| {
+                let frame = slot.frame.as_ref()?;
+                let Frame::Resident(frame) = frame else {
+                    panic!("a cell frame stays resident");
+                };
+                let ObjectFrame::Cells(set) = frame.as_ref() else {
+                    panic!("a cell set holds cell frames");
+                };
+                let bodies = set
+                    .scaled_bodies(stretch)
+                    .expect("a cell body reloads its geometry");
+                let (ids, objects) = nuclei
+                    .get(time)
+                    .and_then(Option::as_ref)
+                    .expect("a cell frame keeps the nuclei of the set it grew from");
+                let rebuilt = bodies
+                    .renucleated(ids, objects)
+                    .expect("a cell keeps the nuclei it grew from");
+                Some(Frame::resident(Arc::new(ObjectFrame::Cells(rebuilt))))
+            })
+            .collect::<Vec<_>>();
+        self.rescaled(frames, stretch, dataset);
+    }
+
+    fn rescaled(&mut self, frames: Vec<Option<Frame>>, stretch: Stretch, dataset: &Dataset) {
         for (time, frame) in frames.into_iter().enumerate() {
             if let Some(frame) = frame {
                 self.install_frame(time as u32, frame, Revision::mint());
@@ -2897,7 +2944,7 @@ impl ObjectSet {
         self.relations = self
             .relations
             .iter()
-            .map(|relation| relation.scaled(stretch))
+            .map(|relation| relation.invalidated())
             .collect();
         if let Some(localization) = self.localization.as_ref() {
             self.localization = Some(localization.scaled(stretch));
@@ -2946,6 +2993,13 @@ impl ObjectSet {
         self.document = Revision::mint();
         self.visibility = Visibility::All;
         self.tracks = None;
+    }
+
+    pub fn centrelines(&self) -> bool {
+        self.frames
+            .iter()
+            .filter_map(|slot| slot.frame.as_ref())
+            .all(Frame::centrelines)
     }
 
     pub fn tracks(&self) -> Option<&TrackLayer> {

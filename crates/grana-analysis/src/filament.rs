@@ -183,6 +183,7 @@ impl FilamentScan {
                 ObjectIds::empty(),
                 Mesh::new(Vec::new(), Vec::new()),
                 Vec::new(),
+                Vec::new(),
                 IntensityTable::empty(self.channels.count()),
             ));
         }
@@ -261,6 +262,7 @@ impl FilamentScan {
         }
         let mut vertices = Vec::new();
         let mut indices = Vec::new();
+        let mut skeletons = Vec::with_capacity(traced.len());
         for (index, filament) in traced.iter().enumerate() {
             let object = index as u32;
             let Some((mut shaped, mut faces)) = graph::mesh(filament, object) else {
@@ -270,6 +272,7 @@ impl FilamentScan {
             };
             vertices.append(&mut shaped);
             indices.append(&mut faces);
+            skeletons.push(filament.skeleton.clone());
         }
         let objects = traced
             .into_iter()
@@ -288,6 +291,7 @@ impl FilamentScan {
             store,
             Mesh::new(vertices, indices),
             objects,
+            skeletons,
             intensities,
         )
         .map_err(|error| error.to_string())

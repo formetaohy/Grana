@@ -144,15 +144,14 @@ impl LocalizationSource {
     }
 
     pub fn scaled(&self, stretch: Stretch) -> Self {
-        let length = stretch.mean_length();
+        let length = stretch.scalar().unwrap_or(1.0);
         let filter = self.spec.filter();
         let precision = if filter.precision() > 0.0 {
             (filter.precision() * length).min(grana_object::LocalizationFilter::PRECISION_MAXIMUM)
         } else {
             0.0
         };
-        let clusters = self.clusters;
-        let radius = (clusters.radius() * length).clamp(
+        let radius = (self.clusters.radius() * length).clamp(
             grana_object::ClusterSpec::RADIUS_MINIMUM,
             grana_object::ClusterSpec::RADIUS_MAXIMUM,
         );
@@ -161,7 +160,7 @@ impl LocalizationSource {
                 filter.photons(),
                 precision,
             )),
-            clusters: clusters.at_radius(radius),
+            clusters: self.clusters.at_radius(radius),
             applied: self.applied.scaled(stretch),
             ..self.clone()
         }

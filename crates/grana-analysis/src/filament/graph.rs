@@ -2,7 +2,8 @@ use std::collections::HashMap;
 
 use glam::Vec3;
 use grana_geometry::{Ball, Bounds, Union};
-use grana_object::{FilamentStatistics, FilamentTopology};
+use grana_object::{FilamentStatistics, FilamentTopology, Skeleton};
+use grana_volume::Stretch;
 
 use super::Grid;
 use super::spanning::Spanning;
@@ -15,6 +16,7 @@ pub(super) struct Point {
 pub(super) struct Filament {
     pub nodes: Vec<usize>,
     pub balls: Vec<Ball>,
+    pub skeleton: Skeleton,
     pub statistics: FilamentStatistics,
 }
 
@@ -370,6 +372,8 @@ impl Graph {
         if balls.is_empty() {
             return None;
         }
+        let skeleton = centreline(&shaped);
+        let (length, diameter) = skeleton.measures(Stretch::UNITY);
         let mut alive = Vec::new();
         let mut low = [f32::INFINITY; 3];
         let mut high = [f32::NEG_INFINITY; 3];
@@ -399,8 +403,8 @@ impl Graph {
         }
         let centroid = [0, 1, 2].map(|axis| (sum[axis] / voxels as f64) as f32);
         let statistics = FilamentStatistics::new(
-            length(&shaped),
-            diameter(&shaped),
+            length,
+            diameter,
             Union::new(balls.clone()).map_or(0.0, |union| union.volume()),
             FilamentTopology::new(
                 shaped.len() as u32,
@@ -414,6 +418,7 @@ impl Graph {
         Some(Filament {
             nodes: alive,
             balls,
+            skeleton,
             statistics,
         })
     }
@@ -446,28 +451,24 @@ fn body(paths: &[Vec<Point>]) -> Vec<Ball> {
     balls
 }
 
-fn length(paths: &[Vec<Point>]) -> f64 {
-    paths
-        .iter()
-        .flat_map(|path| path.windows(2))
-        .map(|pair| f64::from(Vec3::from(pair[1].position).distance(Vec3::from(pair[0].position))))
-        .sum()
-}
-
-fn diameter(paths: &[Vec<Point>]) -> f64 {
-    let mut length = 0.0f64;
-    let mut weighted = 0.0f64;
+fn centreline(paths: &[Vec<Point>]) -> Skeleton {
+    let mut nodes = Vec::new();
+    let mut edges = Vec::new();
     for path in paths {
-        for pair in path.windows(2) {
-            let distance =
-                f64::from(Vec3::from(pair[1].position).distance(Vec3::from(pair[0].position)));
-            if distance > 0.0 {
-                length += distance;
-                weighted += distance * f64::from(pair[0].radius + pair[1].radius);
+        let base = nodes.len() as u32;
+        for (index, point) in path.iter().enumerate() {
+            nodes.push([
+                point.position[0],
+                point.position[1],
+                point.position[2],
+                point.radius,
+            ]);
+            if index > 0 {
+                edges.push([base + index as u32 - 1, base + index as u32]);
             }
         }
     }
-    weighted / length
+    Skeleton::new(nodes, edges)
 }
 
 fn smooth(points: &mut [Point]) {

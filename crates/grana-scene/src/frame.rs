@@ -49,6 +49,18 @@ impl Frame {
         }
     }
 
+    pub fn centrelines(&self) -> bool {
+        match self {
+            Self::Resident(frame) => match frame.as_ref() {
+                ObjectFrame::Filaments(set) => {
+                    set.skeletons().iter().all(|skeleton| !skeleton.is_empty())
+                }
+                _ => true,
+            },
+            Self::Paged { .. } => true,
+        }
+    }
+
     pub fn objects(&self) -> usize {
         match self {
             Self::Resident(frame) => frame.object_count(),

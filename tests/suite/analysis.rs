@@ -13,7 +13,8 @@ use grana_geometry::{Bounds, Mesh, MeshVertex};
 use grana_image::Source;
 use grana_measure::{ColocPair, ColocSeries, ColocSettings, ColocThresholds};
 use grana_object::{
-    FilamentParams, Link, MaskEdit, MaskMode, ObjectAnchor, Shape, Spot, SpotParams, SurfaceFilter,
+    FilamentParams, FilamentSet, FilamentStatistics, FilamentTopology, Link, MaskEdit, MaskMode,
+    ObjectAnchor, ObjectId, ObjectIds, Shape, Skeleton, Spot, SpotParams, SurfaceFilter,
     SurfaceParams, SurfaceSet, SurfaceStatistics, TrackDetection, TrackEvents, TrackParams,
     TrackSet, Truncation,
 };
@@ -23,7 +24,8 @@ use grana_scene::{Dataset, Drifts, ObjectFrame, ObjectKind, ObjectParams, Scene}
 use grana_store::SpillStore;
 use grana_volume::{
     Basis, Calibration, Channel, ChannelInfo, Extent, Intensity, Level, NoData, Pyramid, Reach,
-    Region, Spacing, Statistics, Volume, VolumeSeries, VoxelData, VoxelFormat, VoxelSemantics,
+    Region, Spacing, Statistics, Stretch, Volume, VolumeSeries, VoxelData, VoxelFormat,
+    VoxelSemantics,
 };
 use grana_zarr::write_image;
 
@@ -91,7 +93,7 @@ fn detects_a_blob_whose_depth_spans_more_voxels_than_its_width() {
     };
     let diameter = params.diameter();
     assert_eq!(
-        (diameter.xy(), diameter.z()),
+        (diameter.x(), diameter.z()),
         (0.4, 1.2),
         "the default spot spans four voxels along every axis"
     );
@@ -682,7 +684,7 @@ fn relates_objects_by_surface_centre_and_neighbours() {
     let mesh = pair.geometry().expect("the pair carries geometry");
     let neighbours = Reference::new(&Shape::mesh(mesh.clone()), ids.clone()).relate(
         &ObjectShape::new(Shape::mesh(mesh), ids.clone()),
-        0.0,
+        Reach::uniform(0.0),
         true,
     );
     assert_eq!(neighbours.sources().len(), 2);
@@ -740,7 +742,11 @@ fn relates_objects_by_surface_centre_and_neighbours() {
         &Shape::mesh(second.geometry().expect("the target carries geometry")),
         second.ids().clone(),
     )
-    .relate(&ObjectShape::new(source, first.ids().clone()), 0.0, false);
+    .relate(
+        &ObjectShape::new(source, first.ids().clone()),
+        Reach::uniform(0.0),
+        false,
+    );
     let reading = overlap
         .reading(source_id)
         .expect("the overlap reads its source");
@@ -789,7 +795,7 @@ fn relates_objects_by_surface_centre_and_neighbours() {
             Shape::mesh(first.geometry().expect("the source carries geometry")),
             first.ids().clone(),
         ),
-        0.0,
+        Reach::uniform(0.0),
         false,
     );
     let reading = apart
@@ -822,7 +828,7 @@ fn relates_objects_by_surface_centre_and_neighbours() {
     let measure = |reach: f32, gate: f32| {
         let frame = surface.relate(
             &ObjectShape::new(Shape::spots(approaching(reach)), beads.clone()),
-            gate,
+            Reach::uniform(gate),
             false,
         );
         let reading = frame
@@ -852,6 +858,48 @@ fn relates_objects_by_surface_centre_and_neighbours() {
 const BALL: f32 = 8.0;
 const BEAD: f32 = 1.2;
 const BALL_SPACING: f32 = 0.2;
+
+#[test]
+fn relates_a_bead_a_coarse_depth_voxel_away() {
+    let target = Spot::new([0.0, 0.0, 0.0], 0.6, 1.0);
+    let reference = Reference::new(
+        &Shape::spots(Arc::from(vec![target])),
+        ObjectIds::block(ObjectId::FIRST, 1),
+    );
+    let bead = Spot::new([0.0, 0.0, 1.3], 0.6, 1.0);
+    let ids = ObjectIds::block(ObjectId::FIRST, 1);
+    let frame = reference.relate(
+        &ObjectShape::new(Shape::spots(Arc::from(vec![bead])), ids.clone()),
+        Reach::new(0.3, 1.0),
+        false,
+    );
+    let reading = frame
+        .reading(ids.get(0).expect("the bead carries its id"))
+        .expect("the bead lies in the measured frame");
+    let reach = reading.distance();
+    assert!(
+        (reach - 0.7).abs() < 1.0e-5,
+        "the bead sits {reach:.3} µm above the target"
+    );
+    assert!(
+        reading.contact() > 0.0,
+        "a gap of {reach:.3} µm reaches into a depth voxel of 1 µm"
+    );
+    let tight = reference.relate(
+        &ObjectShape::new(Shape::spots(Arc::from(vec![bead])), ids.clone()),
+        Reach::uniform(0.3),
+        false,
+    );
+    let lateral = tight
+        .reading(ids.get(0).expect("the bead carries its id"))
+        .expect("the bead lies in the measured frame")
+        .contact();
+    assert!(
+        reading.contact() > 2.0 * lateral,
+        "the depth voxel shares {:.3} µm² against the lateral gate's {lateral:.3}",
+        reading.contact()
+    );
+}
 
 fn approach_grid() -> Level {
     Level::new(
@@ -948,6 +996,79 @@ fn traces_a_dim_filament_on_a_coarse_grid() {
         filament.volume() > 0.95 * cylinder && filament.volume() < 1.2 * cylinder,
         "the volume {} follows the tapered tube that keeps {cylinder}, not a mean radius cylinder",
         filament.volume()
+    );
+}
+
+#[test]
+fn rescales_a_filament_along_the_axis_its_centreline_follows() {
+    let along_x = Skeleton::new(
+        vec![
+            [0.0, 0.0, 0.0, 0.25],
+            [1.0, 0.0, 0.0, 0.25],
+            [2.0, 0.0, 0.0, 0.25],
+        ],
+        vec![[0, 1], [1, 2]],
+    );
+    let along_z = Skeleton::new(
+        vec![
+            [0.0, 0.0, 0.0, 0.25],
+            [0.0, 0.0, 1.0, 0.25],
+            [0.0, 0.0, 2.0, 0.25],
+        ],
+        vec![[0, 1], [1, 2]],
+    );
+    let stretch = Stretch::new(1.0, 1.0, 2.0);
+    let scaled = |skeleton: Skeleton| {
+        let (length, diameter) = skeleton.measures(Stretch::UNITY);
+        assert!((length - 2.0).abs() < 1.0e-6 && (diameter - 0.5).abs() < 1.0e-6);
+        let set = FilamentSet::new(
+            0,
+            ObjectIds::block(ObjectId::FIRST, 1),
+            Mesh::new(
+                vec![
+                    MeshVertex::new([0.0, 0.0, 0.0], [0.0, 0.0, 1.0], 0),
+                    MeshVertex::new([1.0, 0.0, 0.0], [0.0, 0.0, 1.0], 0),
+                    MeshVertex::new([0.0, 1.0, 0.0], [0.0, 0.0, 1.0], 0),
+                ],
+                vec![0u32, 1, 2],
+            ),
+            vec![FilamentStatistics::new(
+                length,
+                diameter,
+                1.0,
+                FilamentTopology::new(1, 2, 0, 3),
+                [1.0, 0.0, 0.0],
+                Bounds::new([0.0; 3], [2.0, 0.0, 0.0]),
+            )],
+            vec![skeleton],
+            IntensityTable::new(1, vec![None]),
+        );
+        set.scaled(stretch)
+            .expect("a filament follows the centreline it keeps")
+            .object(0)
+            .expect("the filament survives")
+    };
+    let held = scaled(along_x);
+    assert!(
+        (held.length() - 2.0).abs() < 1.0e-6,
+        "a tube along the lateral axis keeps its length, not {}",
+        held.length()
+    );
+    assert!(
+        (held.diameter() - 0.5 * 2.0f64.sqrt()).abs() < 1.0e-6,
+        "the depth stretch widens a lateral tube by its square root, not {}",
+        held.diameter()
+    );
+    let held = scaled(along_z);
+    assert!(
+        (held.length() - 4.0).abs() < 1.0e-6,
+        "a tube along the depth axis doubles its length, not {}",
+        held.length()
+    );
+    assert!(
+        (held.diameter() - 0.5).abs() < 1.0e-6,
+        "the same depth stretch leaves a depth tube as wide, not {}",
+        held.diameter()
     );
 }
 
@@ -1516,9 +1637,9 @@ fn links_a_depth_jump_the_lateral_step_would_reject() {
         .params();
     let step = params.max_step();
     assert!(
-        (step.xy() - 2.4).abs() <= 1.0e-6,
+        (step.x() - 2.4).abs() <= 1.0e-6,
         "the lateral step spans eight narrow voxels, not {:.4}",
-        step.xy()
+        step.x()
     );
     assert_eq!(step.z(), 8.0, "the depth step spans eight coarse voxels");
     let set = tracked_in(

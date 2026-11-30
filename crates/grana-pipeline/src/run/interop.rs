@@ -7,7 +7,7 @@ use grana_geometry::{Bounds, Mesh, MeshVertex, SurfaceShape};
 use grana_interop::{Kind, Objects, Shape};
 use grana_object::{
     FilamentSet, FilamentStatistics, FilamentTopology, IntensityTable, ObjectIds, SampleStatistics,
-    Spot, SpotSet, SurfaceSet, SurfaceStatistics,
+    Skeleton, Spot, SpotSet, SurfaceSet, SurfaceStatistics,
 };
 use grana_scene::{Drifts, ObjectFrame};
 use grana_store::SpillStore;
@@ -102,8 +102,9 @@ pub fn interop(
                 let table = intensities(
                     reader, &request, *time, slots, detections, &objects, &samples,
                 )?;
+                let skeletons = vec![Skeleton::default(); statistics.len()];
                 ObjectFrame::Filaments(
-                    FilamentSet::paged(0, ids, &request.store, mesh, statistics, table)
+                    FilamentSet::paged(0, ids, &request.store, mesh, statistics, skeletons, table)
                         .map_err(|error| error.to_string())?,
                 )
             }

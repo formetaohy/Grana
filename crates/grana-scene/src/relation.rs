@@ -2,8 +2,6 @@ use std::sync::Arc;
 
 use grana_object::RelationFrame;
 
-use grana_volume::Stretch;
-
 use crate::object_set::ObjectSetId;
 
 #[derive(Debug, PartialEq)]
@@ -112,15 +110,12 @@ impl Relation {
         )
     }
 
-    pub(crate) fn scaled(&self, stretch: Stretch) -> Self {
+    pub(crate) fn invalidated(&self) -> Self {
         Self::new(
             self.target,
             self.shift,
             self.key.clone(),
-            self.frames
-                .iter()
-                .map(|frame| frame.as_ref().map(|frame| Arc::new(frame.scaled(stretch))))
-                .collect(),
+            vec![None; self.frames.len()],
         )
     }
 }

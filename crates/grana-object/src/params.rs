@@ -62,7 +62,7 @@ impl SpotParams {
 
     pub fn new(diameter: Reach, threshold: f32) -> Self {
         assert!(
-            diameter.xy() > 0.0 && diameter.z() > 0.0,
+            diameter.positive(),
             "a spot diameter must be a positive length on every axis"
         );
         assert!(
@@ -85,7 +85,7 @@ impl SpotParams {
 
     pub fn field(&self, index: usize) -> f32 {
         match index {
-            0 => self.diameter.xy(),
+            0 => self.diameter.x(),
             1 => self.diameter.z(),
             2 => self.threshold,
             _ => panic!("a spot carries three parameters"),
@@ -94,7 +94,7 @@ impl SpotParams {
 
     pub fn set_field(&mut self, index: usize, value: f32) {
         match index {
-            0 => self.diameter = self.diameter.scaled_xy(value),
+            0 => self.diameter = self.diameter.with_lateral(value),
             1 => self.diameter = self.diameter.with_z(value),
             2 => self.set_threshold(value),
             _ => panic!("a spot carries three parameters"),
@@ -204,22 +204,22 @@ impl SurfaceFilter {
         self.min_sphericity = min_sphericity;
     }
 
-    pub fn set_min_mean_intensity(&mut self, min_mean_intensity: f32) {
-        assert!(
-            (0.0..=1.0).contains(&min_mean_intensity),
-            "a surface intensity filter is a unit fraction"
-        );
-        self.min_mean_intensity = min_mean_intensity;
-    }
-
     pub fn scaled(self, stretch: Stretch) -> Self {
-        let length = stretch.mean_length();
+        let length = stretch.scalar().unwrap_or(1.0);
         Self::new(
             self.opening * length,
             self.closing * length,
             self.min_sphericity,
             self.min_mean_intensity,
         )
+    }
+
+    pub fn set_min_mean_intensity(&mut self, min_mean_intensity: f32) {
+        assert!(
+            (0.0..=1.0).contains(&min_mean_intensity),
+            "a surface intensity filter is a unit fraction"
+        );
+        self.min_mean_intensity = min_mean_intensity;
     }
 }
 
@@ -310,7 +310,7 @@ impl SurfaceParams {
     pub fn field(&self, index: usize) -> f32 {
         match index {
             0 => self.threshold,
-            1 => self.grain.xy(),
+            1 => self.grain.x(),
             2 => self.grain.z(),
             3 => self.split,
             4 => self.min_volume,
@@ -322,7 +322,7 @@ impl SurfaceParams {
     pub fn set_field(&mut self, index: usize, value: f32) {
         match index {
             0 => self.set_threshold(value),
-            1 => self.grain = self.grain.scaled_xy(value),
+            1 => self.grain = self.grain.with_lateral(value),
             2 => self.grain = self.grain.with_z(value),
             3 => self.set_split(value),
             4 => self.set_min_volume(value),
@@ -415,16 +415,19 @@ impl FilamentParams {
         self.threshold = threshold;
     }
 
+    pub fn scaled(self, stretch: Stretch) -> Self {
+        Self::new(
+            self.threshold,
+            self.min_length * stretch.scalar().unwrap_or(1.0),
+        )
+    }
+
     pub fn set_min_length(&mut self, min_length: f32) {
         assert!(
             min_length.is_finite() && min_length > 0.0,
             "a filament length filter must be a positive length"
         );
         self.min_length = min_length;
-    }
-
-    pub fn scaled(self, stretch: Stretch) -> Self {
-        Self::new(self.threshold, self.min_length * stretch.mean_length())
     }
 }
 
@@ -456,7 +459,7 @@ impl CellParams {
     pub fn field(&self, index: usize) -> f32 {
         match index {
             0 => self.reach,
-            1 => self.grain.xy(),
+            1 => self.grain.x(),
             2 => self.grain.z(),
             _ => panic!("a cell carries three parameters"),
         }
@@ -465,7 +468,7 @@ impl CellParams {
     pub fn set_field(&mut self, index: usize, value: f32) {
         match index {
             0 => self.set_reach(value),
-            1 => self.grain = self.grain.scaled_xy(value),
+            1 => self.grain = self.grain.with_lateral(value),
             2 => self.grain = self.grain.with_z(value),
             _ => panic!("a cell carries three parameters"),
         }
@@ -498,11 +501,11 @@ impl TrackEvents {
         merge_overlap: f32,
     ) -> Self {
         assert!(
-            division_range.xy() > 0.0 && division_range.z() > 0.0,
+            division_range.positive(),
             "a division range is a positive length on every axis"
         );
         assert!(
-            merge_range.xy() > 0.0 && merge_range.z() > 0.0,
+            merge_range.positive(),
             "a merge range is a positive length on every axis"
         );
         assert!(
@@ -544,7 +547,7 @@ impl TrackEvents {
 
     pub fn with_division_range(self, division_range: Reach) -> Self {
         assert!(
-            division_range.xy() > 0.0 && division_range.z() > 0.0,
+            division_range.positive(),
             "a division range is a positive length on every axis"
         );
         Self {
@@ -559,7 +562,7 @@ impl TrackEvents {
 
     pub fn with_merge_range(self, merge_range: Reach) -> Self {
         assert!(
-            merge_range.xy() > 0.0 && merge_range.z() > 0.0,
+            merge_range.positive(),
             "a merge range is a positive length on every axis"
         );
         Self {
@@ -600,7 +603,7 @@ pub struct TrackParams {
 impl TrackParams {
     pub fn new(max_step: Reach, max_gap: u32, events: TrackEvents) -> Self {
         assert!(
-            max_step.xy() > 0.0 && max_step.z() > 0.0,
+            max_step.positive(),
             "a tracking step is a positive length on every axis"
         );
         Self {
@@ -644,7 +647,7 @@ impl TrackParams {
 
     pub fn with_max_step(self, max_step: Reach) -> Self {
         assert!(
-            max_step.xy() > 0.0 && max_step.z() > 0.0,
+            max_step.positive(),
             "a tracking step is a positive length on every axis"
         );
         Self { max_step, ..self }

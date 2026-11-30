@@ -192,14 +192,17 @@ impl Protocol {
                     source: source(scene, &channels, set)?,
                     mask: None,
                     track: set.track_style().map(|style| TrackSpec {
-                        max_step: style.params().max_step().xy(),
+                        max_step: lateral(style.params().max_step()),
+                        max_step_y: width(style.params().max_step()),
                         max_step_z: depth(style.params().max_step()),
                         max_gap: style.params().max_gap(),
                         division: style.params().division(),
-                        division_range: style.params().division_range().xy(),
+                        division_range: lateral(style.params().division_range()),
+                        division_range_y: width(style.params().division_range()),
                         division_range_z: depth(style.params().division_range()),
                         merge: style.params().merge(),
-                        merge_range: style.params().merge_range().xy(),
+                        merge_range: lateral(style.params().merge_range()),
+                        merge_range_y: width(style.params().merge_range()),
                         merge_range_z: depth(style.params().merge_range()),
                         merge_overlap: style.params().merge_overlap(),
                         thickness: style.thickness(),
@@ -565,7 +568,8 @@ fn detection(
     match params {
         ObjectParams::Spots(params) => Ok(SourceSpec::Spots {
             channel: channel.to_string(),
-            diameter: params.diameter().xy(),
+            diameter: lateral(params.diameter()),
+            diameter_y: width(params.diameter()),
             diameter_z: depth(params.diameter()),
             contrast: params.threshold(),
         }),
@@ -574,7 +578,8 @@ fn detection(
             Ok(SourceSpec::Surfaces {
                 channel: channel.to_string(),
                 threshold: params.threshold(),
-                grain: params.grain().xy(),
+                grain: lateral(params.grain()),
+                grain_y: width(params.grain()),
                 grain_z: depth(params.grain()),
                 split: params.split(),
                 min_volume: params.min_volume(),
@@ -605,12 +610,21 @@ fn detection(
             Ok(SourceSpec::Cells {
                 channel: channel.to_string(),
                 reach: params.reach(),
-                grain: params.grain().xy(),
+                grain: lateral(params.grain()),
+                grain_y: width(params.grain()),
                 grain_z: depth(params.grain()),
                 seed_source: source.key().as_str().to_string(),
             })
         }
     }
+}
+
+fn lateral(reach: Reach) -> f32 {
+    reach.x()
+}
+
+fn width(reach: Reach) -> Option<f32> {
+    (reach.y() != reach.x()).then(|| reach.y())
 }
 
 fn depth(reach: Reach) -> Option<f32> {

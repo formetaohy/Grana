@@ -1304,6 +1304,8 @@ pub enum SourceSpec {
         channel: String,
         diameter: f32,
         #[serde(default, skip_serializing_if = "Option::is_none")]
+        diameter_y: Option<f32>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
         diameter_z: Option<f32>,
         contrast: f32,
     },
@@ -1311,6 +1313,8 @@ pub enum SourceSpec {
         channel: String,
         threshold: f32,
         grain: f32,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        grain_y: Option<f32>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         grain_z: Option<f32>,
         split: f32,
@@ -1333,6 +1337,8 @@ pub enum SourceSpec {
         channel: String,
         reach: f32,
         grain: f32,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        grain_y: Option<f32>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         grain_z: Option<f32>,
         seed_source: String,
@@ -1870,14 +1876,20 @@ fn mask_mode_of(mode: &str) -> Result<grana_object::MaskMode, String> {
 pub struct TrackSpec {
     pub max_step: f32,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_step_y: Option<f32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub max_step_z: Option<f32>,
     pub max_gap: u32,
     pub division: bool,
     pub division_range: f32,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub division_range_y: Option<f32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub division_range_z: Option<f32>,
     pub merge: bool,
     pub merge_range: f32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub merge_range_y: Option<f32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub merge_range_z: Option<f32>,
     #[serde(default, skip_serializing_if = "is_f32_zero")]
@@ -1890,19 +1902,17 @@ pub struct TrackSpec {
 impl TrackSpec {
     pub fn params(&self) -> TrackParams {
         TrackParams::new(
-            Reach::new(self.max_step, self.max_step_z.unwrap_or(self.max_step)),
+            reach_of(self.max_step, self.max_step_y, self.max_step_z),
             self.max_gap,
             grana_object::TrackEvents::new(
                 self.division,
-                Reach::new(
+                reach_of(
                     self.division_range,
-                    self.division_range_z.unwrap_or(self.division_range),
+                    self.division_range_y,
+                    self.division_range_z,
                 ),
                 self.merge,
-                Reach::new(
-                    self.merge_range,
-                    self.merge_range_z.unwrap_or(self.merge_range),
-                ),
+                reach_of(self.merge_range, self.merge_range_y, self.merge_range_z),
                 self.merge_overlap,
             ),
         )
@@ -3275,16 +3285,18 @@ impl SourceSpec {
         Some(match *self {
             Self::Spots {
                 diameter,
+                diameter_y,
                 diameter_z,
                 contrast,
                 ..
             } => ObjectParams::Spots(SpotParams::new(
-                Reach::new(diameter, diameter_z.unwrap_or(diameter)),
+                reach_of(diameter, diameter_y, diameter_z),
                 contrast,
             )),
             Self::Surfaces {
                 threshold,
                 grain,
+                grain_y,
                 grain_z,
                 split,
                 min_volume,
@@ -3295,7 +3307,7 @@ impl SourceSpec {
                 ..
             } => ObjectParams::Surfaces(SurfaceParams::new(
                 threshold,
-                Reach::new(grain, grain_z.unwrap_or(grain)),
+                reach_of(grain, grain_y, grain_z),
                 split,
                 min_volume,
                 SurfaceFilter::new(opening, closing, min_sphericity, min_mean_intensity),
@@ -3308,12 +3320,10 @@ impl SourceSpec {
             Self::Cells {
                 reach,
                 grain,
+                grain_y,
                 grain_z,
                 ..
-            } => ObjectParams::Cells(CellParams::new(
-                reach,
-                Reach::new(grain, grain_z.unwrap_or(grain)),
-            )),
+            } => ObjectParams::Cells(CellParams::new(reach, reach_of(grain, grain_y, grain_z))),
             Self::Labels { .. }
             | Self::Segments { .. }
             | Self::External { .. }
@@ -3387,12 +3397,16 @@ impl SourceSpec {
             Self::Spots {
                 channel,
                 diameter,
+                diameter_y,
                 diameter_z,
                 contrast,
             } => {
                 validate(channel, &format!("the channel of {set}"))?;
                 if !(diameter.is_finite() && *diameter > 0.0) {
                     return invalid("needs a positive spot diameter".to_string());
+                }
+                if !diameter_y.is_none_or(|y| y.is_finite() && y > 0.0) {
+                    return invalid("needs a positive spot width".to_string());
                 }
                 if !diameter_z.is_none_or(|z| z.is_finite() && z > 0.0) {
                     return invalid("needs a positive spot depth".to_string());
@@ -3405,6 +3419,7 @@ impl SourceSpec {
                 channel,
                 threshold,
                 grain,
+                grain_y,
                 grain_z,
                 split,
                 min_volume,
@@ -3421,6 +3436,9 @@ impl SourceSpec {
                 }
                 if !(grain.is_finite() && *grain >= 0.0) {
                     return invalid("needs a non-negative surface grain".to_string());
+                }
+                if !grain_y.is_none_or(|y| y.is_finite() && y >= 0.0) {
+                    return invalid("needs a non-negative surface width grain".to_string());
                 }
                 if !grain_z.is_none_or(|z| z.is_finite() && z >= 0.0) {
                     return invalid("needs a non-negative surface depth grain".to_string());
@@ -3477,6 +3495,7 @@ impl SourceSpec {
                 channel,
                 reach,
                 grain,
+                grain_y,
                 grain_z,
                 seed_source,
             } => {
@@ -3486,6 +3505,9 @@ impl SourceSpec {
                 }
                 if !(grain.is_finite() && *grain >= 0.0) {
                     return invalid("needs a non-negative cell grain".to_string());
+                }
+                if !grain_y.is_none_or(|y| y.is_finite() && y >= 0.0) {
+                    return invalid("needs a non-negative cell width grain".to_string());
                 }
                 if !grain_z.is_none_or(|z| z.is_finite() && z >= 0.0) {
                     return invalid("needs a non-negative cell depth grain".to_string());
@@ -3752,27 +3774,25 @@ impl TrackSpec {
                 "the track of {set} {detail}"
             )))
         };
-        let step = Reach::new(self.max_step, self.max_step_z.unwrap_or(self.max_step));
-        let division = Reach::new(
+        let step = reach_of(self.max_step, self.max_step_y, self.max_step_z);
+        let division = reach_of(
             self.division_range,
-            self.division_range_z.unwrap_or(self.division_range),
+            self.division_range_y,
+            self.division_range_z,
         );
-        let merge = Reach::new(
-            self.merge_range,
-            self.merge_range_z.unwrap_or(self.merge_range),
-        );
-        if !(step.xy() > 0.0 && step.z() > 0.0) {
+        let merge = reach_of(self.merge_range, self.merge_range_y, self.merge_range_z);
+        if !step.positive() {
             return invalid("needs a positive step on every axis".to_string());
         }
-        if !(division.xy() > 0.0 && division.z() > 0.0) {
+        if !division.positive() {
             return invalid("needs a positive division range on every axis".to_string());
         }
-        if self.division && (division.xy() < step.xy() || division.z() < step.z()) {
+        if self.division && (0..3).any(|axis| division.along(axis) < step.along(axis)) {
             return invalid(
                 "needs a division range that covers the step on every axis".to_string(),
             );
         }
-        if !(merge.xy() > 0.0 && merge.z() > 0.0) {
+        if !merge.positive() {
             return invalid("needs a positive merge range on every axis".to_string());
         }
         if !(0.0..=1.0).contains(&self.merge_overlap) {
@@ -3900,6 +3920,10 @@ fn check_anchors(entries: &[(u32, &[AnchorSpec])], verb: &str) -> Result<(), Str
 
 fn objects() -> String {
     "objects".to_string()
+}
+
+fn reach_of(lateral: f32, y: Option<f32>, z: Option<f32>) -> Reach {
+    Reach::of([lateral, y.unwrap_or(lateral), z.unwrap_or(lateral)])
 }
 
 fn is_objects(value: &str) -> bool {

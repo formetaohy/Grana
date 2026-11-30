@@ -876,6 +876,21 @@ impl Session {
         self.resume.extend(pairs);
     }
 
+    pub(super) fn remeasure_relations(&mut self) -> usize {
+        let Some(scene) = self.scene.as_ref() else {
+            return 0;
+        };
+        let sets = scene.objects.iter().map(|set| set.id()).collect::<Vec<_>>();
+        for set in &sets {
+            self.defer_relations(*set);
+        }
+        let queued = self.resume.len();
+        for set in sets {
+            self.resume_relations(set);
+        }
+        queued
+    }
+
     pub(super) fn resume_relations(&mut self, set: ObjectSetId) {
         let Some(scene) = self.scene.as_ref() else {
             return;

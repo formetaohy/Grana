@@ -137,7 +137,8 @@ impl SegmentParams {
     pub fn scaled(&self, stretch: Stretch) -> Self {
         let mut scaled = self.clone();
         for (index, field) in SEGMENT_FIELDS.iter().enumerate() {
-            scaled.set_field(index, self.field(index) * field.unit.stretch(stretch));
+            let factor = field.unit.migrate(stretch).unwrap_or(1.0);
+            scaled.set_field(index, self.field(index) * factor);
         }
         scaled
     }

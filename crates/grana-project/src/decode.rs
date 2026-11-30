@@ -19,7 +19,7 @@ use grana_measure::{
 use grana_object::{
     CellSet, FilamentSet, FilamentStatistics, FilamentTopology, IntensityTable, Link,
     LinkConfidence, MaskEdit, MaskMode, MaskTool, ObjectId, ObjectIds, RelationFrame, RelationPair,
-    RelationReading, SampleStatistics, SolvedConfidence, Spot, SpotSet, SurfaceSet,
+    RelationReading, SampleStatistics, Skeleton, SolvedConfidence, Spot, SpotSet, SurfaceSet,
     SurfaceStatistics, SurfaceTopology, Track, TrackId, TrackIds, TrackLink, TrackNode, TrackSet,
     Truncation,
 };
@@ -1291,73 +1291,75 @@ impl Decode for ObjectParams {
             3 => ObjectKind::Cells,
             _ => return Err(FAULT_SHAPE),
         };
-        const FIELDS: usize = 9;
-        let count = kind.fields().len();
-        if count > FIELDS {
-            return Err(FAULT_SHAPE);
-        }
-        let mut values = [0.0f32; FIELDS];
-        for slot in values.iter_mut().take(count) {
-            *slot = finite(reader.f32()?)?;
-        }
-        let unit = |value: f32| (0.0..=1.0).contains(&value);
-        let length = |value: f32| value >= 0.0;
+
         match kind {
-            ObjectKind::Spots if values[0] > 0.0 && values[1] > 0.0 && unit(values[2]) => {
+            ObjectKind::Spots => {
+                let diameter = reach(reader)?;
+                if !diameter.positive() {
+                    return Err(FAULT_VALUE);
+                }
+                let threshold = unit(reader.f32()?)?;
                 Ok(Self::Spots(grana_object::SpotParams::new(
-                    grana_volume::Reach::new(values[0], values[1]),
-                    values[2],
+                    diameter, threshold,
                 )))
             }
-            ObjectKind::Surfaces
-                if unit(values[0])
-                    && length(values[1])
-                    && length(values[2])
-                    && unit(values[3])
-                    && length(values[4])
-                    && length(values[5])
-                    && length(values[6])
-                    && unit(values[7])
-                    && unit(values[8]) =>
-            {
+            ObjectKind::Surfaces => {
+                let threshold = unit(reader.f32()?)?;
+                let grain = reach(reader)?;
+                let split = unit(reader.f32()?)?;
+                let min_volume = non_negative(reader.f32()?)?;
+                let opening = non_negative(reader.f32()?)?;
+                let closing = non_negative(reader.f32()?)?;
+                let min_sphericity = unit(reader.f32()?)?;
+                let min_mean_intensity = unit(reader.f32()?)?;
                 Ok(Self::Surfaces(grana_object::SurfaceParams::new(
-                    values[0],
-                    grana_volume::Reach::new(values[1], values[2]),
-                    values[3],
-                    values[4],
-                    grana_object::SurfaceFilter::new(values[5], values[6], values[7], values[8]),
+                    threshold,
+                    grain,
+                    split,
+                    min_volume,
+                    grana_object::SurfaceFilter::new(
+                        opening,
+                        closing,
+                        min_sphericity,
+                        min_mean_intensity,
+                    ),
                 )))
             }
-            ObjectKind::Filaments if unit(values[0]) && values[1] > 0.0 => Ok(Self::Filaments(
-                grana_object::FilamentParams::new(values[0], values[1]),
-            )),
-            ObjectKind::Cells if values[0] > 0.0 && length(values[1]) && length(values[2]) => {
+            ObjectKind::Filaments => {
+                let threshold = unit(reader.f32()?)?;
+                let min_length = positive(reader.f32()?)?;
+                Ok(Self::Filaments(grana_object::FilamentParams::new(
+                    threshold, min_length,
+                )))
+            }
+            ObjectKind::Cells => {
+                let reach_value = positive(reader.f32()?)?;
+                let grain = reach(reader)?;
                 Ok(Self::Cells(grana_object::CellParams::new(
-                    values[0],
-                    grana_volume::Reach::new(values[1], values[2]),
+                    reach_value,
+                    grain,
                 )))
             }
-            _ => Err(FAULT_VALUE),
         }
     }
 }
 
 impl Decode for TrackStyle {
     fn decode(reader: &mut Reader<'_>) -> Result<Self, &'static str> {
-        let step = grana_volume::Reach::new(positive(reader.f32()?)?, positive(reader.f32()?)?);
+        let step = reach(reader)?;
         let max_gap = reader.u32()?;
         let division = reader.bool()?;
-        let division_range =
-            grana_volume::Reach::new(positive(reader.f32()?)?, positive(reader.f32()?)?);
+        let division_range = reach(reader)?;
         let merge = reader.bool()?;
-        let merge_range =
-            grana_volume::Reach::new(positive(reader.f32()?)?, positive(reader.f32()?)?);
+        let merge_range = reach(reader)?;
         let merge_overlap = reader.f32()?;
         let thickness = positive(reader.f32()?)?;
         let visible = reader.bool()?;
-        if (division && (division_range.xy() < step.xy() || division_range.z() < step.z()))
-            || !(0.0..=1.0).contains(&merge_overlap)
-        {
+        if !step.positive() || !division_range.positive() || !merge_range.positive() {
+            return Err(FAULT_VALUE);
+        }
+        let reached = (0..3).all(|axis| division_range.along(axis) >= step.along(axis));
+        if (division && !reached) || !(0.0..=1.0).contains(&merge_overlap) {
             return Err(FAULT_VALUE);
         }
         let mut style = Self::new(
@@ -1705,10 +1707,15 @@ impl Decode for CellSet {
     fn decode(reader: &mut Reader<'_>) -> Result<Self, &'static str> {
         let bodies = SurfaceSet::decode(reader)?;
         let nuclei = Vec::<SurfaceStatistics>::decode(reader)?;
-        if nuclei.len() != bodies.object_count() {
+        let count = reader.count(1)?;
+        let mut nucleus_ids = Vec::with_capacity(reserve(count));
+        for _ in 0..count {
+            nucleus_ids.push(decode_id(reader)?);
+        }
+        if nuclei.len() != bodies.object_count() || nucleus_ids.len() != nuclei.len() {
             return Err(FAULT_SHAPE);
         }
-        Ok(Self::new(bodies, nuclei))
+        Ok(Self::new(bodies, nuclei, nucleus_ids))
     }
 }
 
@@ -1860,14 +1867,44 @@ impl Decode for FilamentSet {
         let level = reader.count(1)?;
         let ids = decode_ids(reader)?;
         let objects = Vec::<FilamentStatistics>::decode(reader)?;
+        let skeletons = Vec::<Skeleton>::decode(reader)?;
         let store = Arc::clone(reader.store());
         let geometry =
             Geometry::paged(&store, PackedMesh::decode(reader)?).map_err(|_| FAULT_SPILL)?;
         let intensities = IntensityTable::decode(reader)?;
-        match Self::from_geometry(level, ids, geometry, objects, intensities) {
+        match Self::from_geometry(level, ids, geometry, objects, skeletons, intensities) {
             Ok(Some(set)) => Ok(set),
             Ok(None) => Err(FAULT_SHAPE),
             Err(_) => Err(FAULT_SPILL),
+        }
+    }
+}
+
+impl Decode for Skeleton {
+    fn decode(reader: &mut Reader<'_>) -> Result<Self, &'static str> {
+        let count = reader.count(16)?;
+        let mut nodes = Vec::with_capacity(reserve(count));
+        for _ in 0..count {
+            nodes.push([
+                finite(reader.f32()?)?,
+                finite(reader.f32()?)?,
+                finite(reader.f32()?)?,
+                positive(reader.f32()?)?,
+            ]);
+        }
+        let count = reader.count(8)?;
+        let mut edges = Vec::with_capacity(reserve(count));
+        for _ in 0..count {
+            edges.push([reader.u32()?, reader.u32()?]);
+        }
+        let holds = edges.iter().all(|edge| {
+            edge[0] != edge[1]
+                && (edge[0] as usize) < nodes.len()
+                && (edge[1] as usize) < nodes.len()
+        });
+        match holds {
+            true => Ok(Skeleton::new(nodes, edges)),
+            false => Err(FAULT_VALUE),
         }
     }
 }
@@ -2454,6 +2491,13 @@ fn finite(value: f32) -> Result<f32, &'static str> {
     }
 }
 
+fn reach(reader: &mut Reader<'_>) -> Result<grana_volume::Reach, &'static str> {
+    Ok(grana_volume::Reach::of([
+        non_negative(reader.f32()?)?,
+        non_negative(reader.f32()?)?,
+        non_negative(reader.f32()?)?,
+    ]))
+}
 fn positive(value: f32) -> Result<f32, &'static str> {
     if value.is_finite() && value > 0.0 {
         Ok(value)

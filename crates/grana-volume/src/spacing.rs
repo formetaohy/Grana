@@ -32,6 +32,18 @@ impl Spacing {
         self.z
     }
 
+    pub fn along(self, axis: usize) -> f32 {
+        match axis {
+            0 => self.x,
+            1 => self.y,
+            _ => self.z,
+        }
+    }
+
+    pub fn axes(self) -> [f32; 3] {
+        [self.x, self.y, self.z]
+    }
+
     pub fn min_element(self) -> f32 {
         self.x.min(self.y).min(self.z)
     }

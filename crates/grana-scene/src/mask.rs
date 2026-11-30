@@ -61,7 +61,12 @@ impl MaskFilter {
     }
 
     pub fn scaled(self, stretch: Stretch) -> Self {
-        let factor = self.field.unit().dimension().stretch(stretch);
+        let factor = self
+            .field
+            .unit()
+            .dimension()
+            .migrate(stretch)
+            .unwrap_or(1.0);
         Self::new(
             self.target,
             self.shift,

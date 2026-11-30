@@ -319,8 +319,32 @@ impl Objects {
     }
 
     pub fn scaled(&mut self, stretch: Stretch, dataset: &Dataset) {
+        let cells = self
+            .sets
+            .iter()
+            .filter(|set| set.kind() == ObjectKind::Cells && set.detected() > 0)
+            .filter_map(|set| set.seed_source().map(|source| (set.id(), source)))
+            .collect::<Vec<_>>();
         for set in &mut self.sets {
+            if set.kind() == ObjectKind::Cells {
+                continue;
+            }
             set.scaled(stretch, dataset);
+        }
+        for (set, source) in cells {
+            let nuclei = self
+                .sets
+                .iter()
+                .find(|candidate| candidate.id() == source)
+                .map(|source| {
+                    (0..source.frame_count())
+                        .map(|time| source.nucleus_frame(time))
+                        .collect::<Vec<_>>()
+                })
+                .unwrap_or_default();
+            if let Some(cells) = self.get_mut(set) {
+                cells.scaled_cells(stretch, dataset, &nuclei);
+            }
         }
         self.extents
             .lock()
@@ -622,6 +646,45 @@ impl Objects {
         }
         self.clear_relations(source);
         Ok(())
+    }
+
+    pub fn nucleus_fault(&self) -> Option<String> {
+        for set in &self.sets {
+            if set.kind() != ObjectKind::Cells || set.detected() == 0 {
+                continue;
+            }
+            let Some(source) = set.seed_source().and_then(|id| self.get(id)) else {
+                return Some(format!(
+                    "the cell object set {} names no nucleus set the scene still holds",
+                    set.name()
+                ));
+            };
+            for (time, frame) in set.frames() {
+                let ObjectFrame::Cells(cells) = frame.as_ref() else {
+                    continue;
+                };
+                let Some((ids, objects)) = source.nucleus_frame(time) else {
+                    return Some(format!(
+                        "the cell object set {} grows from a nucleus set that holds no frame {time}",
+                        set.name()
+                    ));
+                };
+                let missing = cells
+                    .nucleus_ids()
+                    .iter()
+                    .enumerate()
+                    .find(|(_, id)| ids.index_of(**id).is_none())
+                    .map(|(cell, id)| (cell, *id, objects.len()));
+                if let Some((cell, id, held)) = missing {
+                    return Some(format!(
+                        "the cell object set {} names the nucleus {} of cell {cell} at frame {time}, and the set it grew from holds {held} other nuclei",
+                        set.name(),
+                        id.raw()
+                    ));
+                }
+            }
+        }
+        None
     }
 
     pub fn dependents(&self, id: ObjectSetId) -> Vec<ObjectSetId> {

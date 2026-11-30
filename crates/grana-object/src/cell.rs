@@ -12,22 +12,38 @@ use crate::{ObjectId, ObjectIds};
 pub struct CellSet {
     bodies: SurfaceSet,
     nuclei: Vec<SurfaceStatistics>,
+    nucleus_ids: Vec<ObjectId>,
 }
 
 impl PartialEq for CellSet {
     fn eq(&self, other: &Self) -> bool {
-        self.bodies == other.bodies && self.nuclei == other.nuclei
+        self.bodies == other.bodies
+            && self.nuclei == other.nuclei
+            && self.nucleus_ids == other.nucleus_ids
     }
 }
 
 impl CellSet {
-    pub fn new(bodies: SurfaceSet, nuclei: Vec<SurfaceStatistics>) -> Self {
+    pub fn new(
+        bodies: SurfaceSet,
+        nuclei: Vec<SurfaceStatistics>,
+        nucleus_ids: Vec<ObjectId>,
+    ) -> Self {
         assert_eq!(
             nuclei.len(),
             bodies.object_count(),
             "every cell body holds exactly one nucleus"
         );
-        Self { bodies, nuclei }
+        assert_eq!(
+            nucleus_ids.len(),
+            nuclei.len(),
+            "every nucleus is named by its object id"
+        );
+        Self {
+            bodies,
+            nuclei,
+            nucleus_ids,
+        }
     }
 
     pub fn level(&self) -> usize {
@@ -54,6 +70,10 @@ impl CellSet {
         &self.nuclei
     }
 
+    pub fn nucleus_ids(&self) -> &[ObjectId] {
+        &self.nucleus_ids
+    }
+
     pub fn object_count(&self) -> usize {
         self.bodies.object_count()
     }
@@ -75,21 +95,49 @@ impl CellSet {
     }
 
     pub fn reidentified(&self, ids: ObjectIds) -> Self {
-        Self::new(self.bodies.reidentified(ids), self.nuclei.clone())
+        Self::new(
+            self.bodies.reidentified(ids),
+            self.nuclei.clone(),
+            self.nucleus_ids.clone(),
+        )
     }
 
-    pub fn scaled(&self, stretch: Stretch) -> Result<Self, grana_geometry::Error> {
-        assert!(
-            stretch.is_uniform(),
-            "a cell keeps a copy of its nucleus statistics rather than the nucleus geometry; a per-axis voxel size would lose its nucleus area and shape"
+    pub fn scaled_bodies(&self, stretch: Stretch) -> Result<Self, String> {
+        Ok(Self {
+            bodies: self
+                .bodies
+                .scaled(stretch)
+                .map_err(|error| error.to_string())?,
+            nuclei: self.nuclei.clone(),
+            nucleus_ids: self.nucleus_ids.clone(),
+        })
+    }
+
+    pub fn renucleated(
+        &self,
+        ids: &ObjectIds,
+        objects: &[SurfaceStatistics],
+    ) -> Result<Self, String> {
+        assert_eq!(
+            ids.len(),
+            objects.len(),
+            "the nucleus ids name every object of the set they come from"
         );
-        Ok(Self::new(
-            self.bodies.scaled(stretch)?,
-            self.nuclei
-                .iter()
-                .map(|nucleus| nucleus.scaled(stretch))
-                .collect(),
-        ))
+        let mut nuclei = Vec::with_capacity(self.nucleus_ids.len());
+        for (cell, nucleus) in self.nucleus_ids.iter().enumerate() {
+            let index = ids.index_of(*nucleus).ok_or_else(|| {
+                format!(
+                    "the nucleus {} of cell {cell} left the object set it grew from",
+                    nucleus.raw()
+                )
+            })?;
+            nuclei.push(objects[index]);
+        }
+        Ok(Self {
+            bodies: self.bodies.clone(),
+            nuclei,
+            nucleus_ids: self.nucleus_ids.clone(),
+        })
     }
 
     pub fn lod_ready(&self) -> bool {
@@ -118,7 +166,9 @@ impl CellSet {
         };
         let mut nuclei = self.nuclei.clone();
         nuclei.remove(object);
-        Ok(Some(Self::new(bodies, nuclei)))
+        let mut nucleus_ids = self.nucleus_ids.clone();
+        nucleus_ids.remove(object);
+        Ok(Some(Self::new(bodies, nuclei, nucleus_ids)))
     }
 
     pub fn retain(&self, keep: &[bool]) -> Result<Self, grana_geometry::Error> {
@@ -128,14 +178,15 @@ impl CellSet {
             "the kept cells cover every cell of the frame"
         );
         let bodies = self.bodies.retain(keep)?;
-        let nuclei = self
-            .nuclei
-            .iter()
-            .zip(keep)
-            .filter(|(_, kept)| **kept)
-            .map(|(nucleus, _)| *nucleus)
-            .collect::<Vec<_>>();
-        Ok(Self::new(bodies, nuclei))
+        let mut nuclei = Vec::with_capacity(keep.iter().filter(|kept| **kept).count());
+        let mut nucleus_ids = Vec::with_capacity(nuclei.capacity());
+        for (object, kept) in keep.iter().enumerate() {
+            if *kept {
+                nuclei.push(self.nuclei[object]);
+                nucleus_ids.push(self.nucleus_ids[object]);
+            }
+        }
+        Ok(Self::new(bodies, nuclei, nucleus_ids))
     }
 
     pub fn merge(&self, other: &Self) -> Result<Self, grana_geometry::Error> {
@@ -147,6 +198,8 @@ impl CellSet {
         let bodies = self.bodies.merge(&other.bodies)?;
         let mut nuclei = self.nuclei.clone();
         nuclei.extend_from_slice(&other.nuclei);
-        Ok(Self::new(bodies, nuclei))
+        let mut nucleus_ids = self.nucleus_ids.clone();
+        nucleus_ids.extend_from_slice(&other.nucleus_ids);
+        Ok(Self::new(bodies, nuclei, nucleus_ids))
     }
 }

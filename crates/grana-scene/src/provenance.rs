@@ -57,10 +57,18 @@ impl FilterRange {
         Ok(Filter::new(column, self.minimum, self.maximum))
     }
 
-    fn scaled(&self, stretch: Stretch) -> Self {
-        let factor = grana_measure::dimension_of(&self.key).stretch(stretch);
-        Self::new(&self.key, self.minimum * factor, self.maximum * factor)
+    fn migrate(&self, stretch: Stretch) -> Option<Self> {
+        let factor = factor_of(&self.key, stretch)?;
+        Some(Self::new(
+            &self.key,
+            self.minimum * factor,
+            self.maximum * factor,
+        ))
     }
+}
+
+fn factor_of(key: &str, stretch: Stretch) -> Option<f32> {
+    grana_measure::dimension_of(key).migrate(stretch)
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -105,10 +113,10 @@ impl LassoPath {
             .ok_or_else(|| "the derived object set gates a degenerate polygon".to_string())
     }
 
-    fn scaled(&self, stretch: Stretch) -> Self {
-        let x = grana_measure::dimension_of(&self.x).stretch(stretch);
-        let y = grana_measure::dimension_of(&self.y).stretch(stretch);
-        Self {
+    fn migrate(&self, stretch: Stretch) -> Option<Self> {
+        let x = factor_of(&self.x, stretch)?;
+        let y = factor_of(&self.y, stretch)?;
+        Some(Self {
             x: self.x.clone(),
             y: self.y.clone(),
             points: self
@@ -116,7 +124,7 @@ impl LassoPath {
                 .iter()
                 .map(|point| [point[0] * x, point[1] * y])
                 .collect(),
-        }
+        })
     }
 }
 
@@ -156,15 +164,17 @@ impl Criteria {
         self.lasso.as_ref()
     }
 
-    fn scaled(&self, stretch: Stretch) -> Self {
-        Self::new(
-            self.group,
-            self.filters
-                .iter()
-                .map(|filter| filter.scaled(stretch))
-                .collect(),
-            self.lasso.as_ref().map(|lasso| lasso.scaled(stretch)),
-        )
+    fn migrate(&self, stretch: Stretch) -> Option<Self> {
+        let filters = self
+            .filters
+            .iter()
+            .map(|filter| filter.migrate(stretch))
+            .collect::<Option<Vec<_>>>()?;
+        let lasso = match &self.lasso {
+            Some(lasso) => Some(lasso.migrate(stretch)?),
+            None => None,
+        };
+        Some(Self::new(self.group, filters, lasso))
     }
 
     pub fn keep(
@@ -541,9 +551,12 @@ impl Provenance {
             Self::Segmented { params } => Self::Segmented {
                 params: params.scaled(stretch),
             },
-            Self::Filtered { source, criteria } => Self::Filtered {
-                source: *source,
-                criteria: criteria.scaled(stretch),
+            Self::Filtered { source, criteria } => match criteria.migrate(stretch) {
+                Some(criteria) => Self::Filtered {
+                    source: *source,
+                    criteria,
+                },
+                None => Self::Copied { source: *source },
             },
             Self::Merged { parts } => Self::Merged {
                 parts: parts.iter().map(|part| part.scaled(stretch)).collect(),

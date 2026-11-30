@@ -1109,7 +1109,7 @@ fn parameter_rows<'a>(
     let merge = params.merge();
     let overlap = params.merge_overlap();
     let step_lateral_max = (0.25 * world)
-        .max(step.xy() * 4.0)
+        .max(step.x().max(step.y()) * 4.0)
         .max(16.0 * lateral_voxel);
     let step_depth_max = (0.25 * world).max(step.z() * 4.0).max(16.0 * depth_voxel);
     let mut children = ReachRow {
@@ -1158,7 +1158,7 @@ fn parameter_rows<'a>(
                     grana_i18n::track::division_range_z(language),
                 ),
                 reach: params.division_range(),
-                lateral: step.xy()..=(4.0 * step.xy()),
+                lateral: step.x().max(step.y())..=(4.0 * step.x().max(step.y())),
                 depth: step.z()..=(4.0 * step.z()),
             }
             .rows(ctx, id, params, length),
@@ -1175,7 +1175,7 @@ fn parameter_rows<'a>(
         },
     ));
     if merge {
-        let merge_lateral_max = (4.0 * step.xy()).max(lateral_voxel * 2.0);
+        let merge_lateral_max = (4.0 * step.x().max(step.y())).max(lateral_voxel * 2.0);
         let merge_depth_max = (4.0 * step.z()).max(depth_voxel * 2.0);
         children.extend(
             ReachRow {
@@ -1268,7 +1268,7 @@ impl ReachRow {
             LengthParam::Merge => params.with_events(params.events().with_merge_range(reach)),
         };
         let lateral = reach
-            .xy()
+            .x()
             .clamp(*lateral_bounds.start(), *lateral_bounds.end());
         let depth = reach.z().clamp(*depth_bounds.start(), *depth_bounds.end());
         [
@@ -1282,8 +1282,9 @@ impl ReachRow {
                 move |value| Command::SetTrackParams {
                     set: id,
                     params: apply(
-                        reach
-                            .scaled_xy(value.clamp(*lateral_bounds.start(), *lateral_bounds.end())),
+                        reach.with_lateral(
+                            value.clamp(*lateral_bounds.start(), *lateral_bounds.end()),
+                        ),
                     ),
                 },
             ),

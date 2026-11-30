@@ -35,6 +35,13 @@ impl Primitive {
         .max(0.0)
     }
 
+    pub fn nearest(self, point: Vec3) -> Vec3 {
+        match self {
+            Self::Triangle(points) => closest(points, point),
+            Self::Ellipsoid(ellipsoid) => Vec3::from(ellipsoid.nearest(point.to_array())),
+        }
+    }
+
     fn extent(self) -> (Vec3, Vec3) {
         match self {
             Self::Triangle(points) => points.iter().copied().fold(
@@ -138,18 +145,29 @@ impl Bvh {
 
     pub fn nearest(&self, point: Vec3) -> Option<(f32, u32)> {
         self.nearest_skipping(point, None)
+            .map(|(distance, object, _)| (distance, object))
     }
 
     pub fn nearest_other(&self, point: Vec3, skipped: u32) -> Option<(f32, u32)> {
         self.nearest_skipping(point, Some(skipped))
+            .map(|(distance, object, _)| (distance, object))
     }
 
-    fn nearest_skipping(&self, point: Vec3, skipped: Option<u32>) -> Option<(f32, u32)> {
+    pub fn nearest_at(&self, point: Vec3) -> Option<(f32, u32, Vec3)> {
+        self.nearest_skipping(point, None)
+    }
+
+    pub fn nearest_other_at(&self, point: Vec3, skipped: u32) -> Option<(f32, u32, Vec3)> {
+        self.nearest_skipping(point, Some(skipped))
+    }
+
+    fn nearest_skipping(&self, point: Vec3, skipped: Option<u32>) -> Option<(f32, u32, Vec3)> {
         if self.nodes.is_empty() {
             return None;
         }
         let mut best = f32::INFINITY;
         let mut object = 0;
+        let mut at = Vec3::ZERO;
         let mut stack = [0u32; DEPTH];
         let mut depth = 1usize;
         stack[0] = 0;
@@ -170,6 +188,7 @@ impl Bvh {
                     if distance < best {
                         best = distance;
                         object = entry.object;
+                        at = entry.primitive.nearest(point);
                     }
                 }
                 continue;
@@ -177,7 +196,7 @@ impl Bvh {
             push(&mut stack, &mut depth, index + 1);
             push(&mut stack, &mut depth, node.right);
         }
-        best.is_finite().then_some((best, object))
+        best.is_finite().then_some((best, object, at))
     }
 
     pub fn ray(&self, origin: Vec3, direction: Vec3, reach: f32) -> Option<(f32, u32)> {

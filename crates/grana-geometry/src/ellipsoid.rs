@@ -70,9 +70,15 @@ impl Ellipsoid {
         if self.contains(point) {
             return 0.0;
         }
+        offset.distance(Vec3::from(self.nearest(point)))
+    }
+
+    pub fn nearest(self, point: [f32; 3]) -> [f32; 3] {
+        let offset = Vec3::from(point) - Vec3::from(self.center);
         let radii = Vec3::from(self.radii);
         if self.eccentricity() <= 1.0 + 1.0e-4 {
-            return (offset.length() - self.equivalent_radius()).max(0.0);
+            return (Vec3::from(self.center) + offset.normalize() * self.equivalent_radius())
+                .to_array();
         }
         let square = radii * radii;
         let scaled = square * offset;
@@ -88,8 +94,7 @@ impl Ellipsoid {
             }
         }
         let reach = Vec3::splat(0.5 * (low + high)) + square;
-        let nearest = radii * (square * offset / reach);
-        offset.distance(nearest)
+        (Vec3::from(self.center) + radii * (square * offset / reach)).to_array()
     }
 
     pub fn span(self, origin: Vec3, direction: Vec3) -> Option<(f32, f32)> {

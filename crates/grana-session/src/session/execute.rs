@@ -654,7 +654,14 @@ impl Session {
                     self.mask_stamps = scene.mask_stamps();
                     self.mask_extents = scene.mask_extents(scene.time());
                 }
-                self.message = Some(Message::info(voxel_size_line(spacing)));
+                let remeasured = self.remeasure_relations();
+                self.message = Some(Message::info(match remeasured {
+                    0 => voxel_size_line(spacing),
+                    count => format!(
+                        "{}; {count} relation measurements are re-running",
+                        voxel_size_line(spacing)
+                    ),
+                }));
             }
             Command::SetExposure(exposure) => {
                 if let Some(scene) = self.scene.as_mut() {

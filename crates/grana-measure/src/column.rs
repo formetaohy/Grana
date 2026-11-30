@@ -12,12 +12,13 @@ pub enum Dimension {
 }
 
 impl Dimension {
-    pub fn stretch(self, stretch: Stretch) -> f32 {
+    pub fn migrate(self, stretch: Stretch) -> Option<f32> {
+        let factor = stretch.x();
         match self {
-            Self::Count | Self::Ratio => 1.0,
-            Self::Length | Self::Speed => stretch.mean_length(),
-            Self::Area => stretch.mean_area(),
-            Self::Volume => stretch.volume(),
+            Self::Count | Self::Ratio => Some(1.0),
+            Self::Volume => Some(stretch.volume()),
+            Self::Length | Self::Speed => stretch.is_uniform().then_some(factor),
+            Self::Area => stretch.is_uniform().then_some(factor * factor),
         }
     }
 

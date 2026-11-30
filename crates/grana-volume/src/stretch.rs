@@ -76,17 +76,8 @@ impl Stretch {
         self.factor.x == self.factor.y && self.factor.y == self.factor.z
     }
 
-    pub fn lateral(self) -> f32 {
-        self.factor.x.max(self.factor.y)
-    }
-
-    pub fn mean_length(self) -> f32 {
-        (self.factor.x + self.factor.y + self.factor.z) / 3.0
-    }
-
-    pub fn mean_area(self) -> f32 {
-        let [x, y, z] = self.factor.to_array();
-        (x * y + y * z + z * x) / 3.0
+    pub fn scalar(self) -> Option<f32> {
+        self.is_uniform().then_some(self.factor.x)
     }
 
     pub fn volume(self) -> f32 {

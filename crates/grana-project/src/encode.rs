@@ -11,8 +11,8 @@ use grana_measure::{
 };
 use grana_object::{
     CellSet, FilamentSet, FilamentStatistics, FilamentTopology, IntensityTable, Link,
-    LinkConfidence, ObjectIds, RelationFrame, SampleStatistics, Spot, SpotSet, SurfaceSet,
-    SurfaceStatistics, Track, TrackIds, TrackLink, TrackNode, TrackSet,
+    LinkConfidence, ObjectIds, RelationFrame, SampleStatistics, Skeleton, Spot, SpotSet,
+    SurfaceSet, SurfaceStatistics, Track, TrackIds, TrackLink, TrackNode, TrackSet,
 };
 use grana_scene::{
     Annotation, AnnotationKind, AnnotationState, ChannelState, ColocResult, ColocState, ColorState,
@@ -873,10 +873,36 @@ impl Encode for RelationFrame {
 
 impl Encode for ObjectParams {
     fn encode(&self, writer: &mut Encoder<'_>) {
-        let kind = self.kind();
-        writer.u8(kind.index() as u8);
-        for index in 0..kind.fields().len() {
-            writer.f32(self.value(index));
+        writer.u8(self.kind().index() as u8);
+        match self {
+            Self::Spots(params) => {
+                for value in params.diameter().axes() {
+                    writer.f32(value);
+                }
+                writer.f32(params.threshold());
+            }
+            Self::Surfaces(params) => {
+                writer.f32(params.threshold());
+                for value in params.grain().axes() {
+                    writer.f32(value);
+                }
+                writer.f32(params.split());
+                writer.f32(params.min_volume());
+                writer.f32(params.opening());
+                writer.f32(params.closing());
+                writer.f32(params.min_sphericity());
+                writer.f32(params.min_mean_intensity());
+            }
+            Self::Filaments(params) => {
+                writer.f32(params.threshold());
+                writer.f32(params.min_length());
+            }
+            Self::Cells(params) => {
+                writer.f32(params.reach());
+                for value in params.grain().axes() {
+                    writer.f32(value);
+                }
+            }
         }
     }
 }
@@ -884,15 +910,18 @@ impl Encode for ObjectParams {
 impl Encode for TrackStyle {
     fn encode(&self, writer: &mut Encoder<'_>) {
         let params = self.params();
-        writer.f32(params.max_step().xy());
-        writer.f32(params.max_step().z());
+        for value in params.max_step().axes() {
+            writer.f32(value);
+        }
         writer.u32(params.max_gap());
         writer.bool(params.division());
-        writer.f32(params.division_range().xy());
-        writer.f32(params.division_range().z());
+        for value in params.division_range().axes() {
+            writer.f32(value);
+        }
         writer.bool(params.merge());
-        writer.f32(params.merge_range().xy());
-        writer.f32(params.merge_range().z());
+        for value in params.merge_range().axes() {
+            writer.f32(value);
+        }
         writer.f32(params.merge_overlap());
         writer.f32(self.thickness());
         writer.bool(self.visible());
@@ -1171,6 +1200,10 @@ impl Encode for CellSet {
         for nucleus in self.nuclei() {
             nucleus.encode(writer);
         }
+        writer.count(self.nucleus_ids().len());
+        for id in self.nucleus_ids() {
+            writer.u32(id.raw());
+        }
     }
 }
 
@@ -1284,6 +1317,7 @@ impl Encode for FilamentSet {
         writer.count(self.level());
         self.ids().encode(writer);
         self.objects().encode(writer);
+        self.skeletons().encode(writer);
         match self.geometry() {
             Ok(geometry) => geometry.encode(writer),
             Err(error) => writer.fail(&error.to_string()),
@@ -1302,6 +1336,22 @@ impl Encode for FilamentStatistics {
             writer.f32(value);
         }
         self.bounds().encode(writer);
+    }
+}
+
+impl Encode for Skeleton {
+    fn encode(&self, writer: &mut Encoder<'_>) {
+        writer.count(self.nodes().len());
+        for node in self.nodes() {
+            for value in node {
+                writer.f32(*value);
+            }
+        }
+        writer.count(self.edges().len());
+        for edge in self.edges() {
+            writer.u32(edge[0]);
+            writer.u32(edge[1]);
+        }
     }
 }
 

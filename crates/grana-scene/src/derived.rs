@@ -149,24 +149,21 @@ impl Operation {
         matches!(self, Self::Bleach)
     }
 
+    pub fn scaled(&self, stretch: Stretch) -> Self {
+        let length = stretch.scalar().unwrap_or(1.0);
+        match self {
+            Self::Smooth(spec) => Self::Smooth(SmoothSpec::new(spec.sigma() * length)),
+            Self::Background(spec) => Self::Background(BackgroundSpec::new(spec.radius() * length)),
+            Self::Mask { .. } | Self::Restore(_) | Self::Ratio(_) | Self::Bleach => self.clone(),
+        }
+    }
+
     pub fn spread(&self) -> Option<f32> {
         match self {
             Self::Smooth(smooth) => Some(GAUSSIAN_REACH * smooth.sigma()),
             Self::Background(background) => Some(background.radius()),
             Self::Mask { .. } | Self::Ratio(_) | Self::Bleach => Some(0.0),
             Self::Restore(_) => None,
-        }
-    }
-
-    pub fn scaled(self, stretch: Stretch) -> Self {
-        let length = stretch.mean_length();
-        match self {
-            Self::Smooth(spec) => Self::Smooth(SmoothSpec::new(spec.sigma() * length)),
-            Self::Background(spec) => Self::Background(BackgroundSpec::new(spec.radius() * length)),
-            Self::Mask { set } => Self::Mask { set },
-            Self::Restore(spec) => Self::Restore(spec),
-            Self::Ratio(spec) => Self::Ratio(spec),
-            Self::Bleach => Self::Bleach,
         }
     }
 }
@@ -364,18 +361,18 @@ impl DerivedSpec {
         self.operation.background()
     }
 
-    pub fn ratio_denominator(&self) -> Option<usize> {
-        self.operation.ratio()
-    }
-
     pub fn scaled(&self, stretch: Stretch) -> Self {
         Self {
             name: self.name.clone(),
             tint: self.tint,
             intensity: self.intensity,
             source: self.source,
-            operation: self.operation.clone().scaled(stretch),
+            operation: self.operation.scaled(stretch),
         }
+    }
+
+    pub fn ratio_denominator(&self) -> Option<usize> {
+        self.operation.ratio()
     }
 
     pub fn info(&self, source: &ChannelInfo) -> ChannelInfo {

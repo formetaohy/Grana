@@ -98,7 +98,7 @@ impl Input {
         source: ObjectSetId,
         target: ObjectSetId,
         shift: i32,
-        gate: f32,
+        gate: grana_volume::Reach,
         frames: Vec<(Option<Revision>, Option<Revision>)>,
     ) -> Self {
         Self::Relation(RelationInput {
@@ -150,7 +150,7 @@ pub struct RelationInput {
     pub source: ObjectSetId,
     pub target: ObjectSetId,
     pub shift: i32,
-    pub gate: f32,
+    pub gate: grana_volume::Reach,
     pub frames: Vec<(Option<Revision>, Option<Revision>)>,
 }
 

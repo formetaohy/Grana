@@ -2,7 +2,7 @@ use glam::Vec3;
 use grana_geometry::{Ball, Bounds, Mesh, MeshVertex, SurfaceShape, Union, ends};
 use grana_object::{
     FilamentSet, FilamentStatistics, FilamentTopology, IntensityTable, ObjectIdSource,
-    SampleStatistics, Spot, SpotSet, SurfaceSet, SurfaceStatistics, Truncation,
+    SampleStatistics, Skeleton, Spot, SpotSet, SurfaceSet, SurfaceStatistics, Truncation,
 };
 use grana_readout::{
     Imported, ImportedFilament, ImportedFrame, ImportedKind, ImportedObject, ImportedSample,
@@ -10,6 +10,7 @@ use grana_readout::{
 };
 use grana_scene::{IntensitySource, ObjectKind};
 use grana_store::SpillStore;
+use grana_volume::Stretch;
 
 use super::intensity::{Sampled, Sampler};
 use super::*;
@@ -442,6 +443,7 @@ fn filaments(
         let mut vertices = Vec::new();
         let mut indices = Vec::new();
         let mut objects = Vec::new();
+        let mut skeletons = Vec::new();
         let mut intensities = Vec::new();
         for filament in filaments {
             let edges = filament
@@ -461,7 +463,9 @@ fn filaments(
             let (mut shaped, mut faces) = union.mesh(index);
             vertices.append(&mut shaped);
             indices.append(&mut faces);
-            objects.push(measures(filament, &edges, &union)?);
+            let skeleton = centreline(filament, &edges);
+            objects.push(measures(filament, &edges, &union, &skeleton)?);
+            skeletons.push(skeleton);
             let samples = match filament.intensities() {
                 Some(samples) if samples.len() == channels => samples
                     .iter()
@@ -478,7 +482,7 @@ fn filaments(
         let mesh = Mesh::new(vertices, indices);
         let table = IntensityTable::new(channels, intensities);
         let ids = ids.commit(objects.len());
-        let set = FilamentSet::paged(0, ids, store, mesh, objects, table)
+        let set = FilamentSet::paged(0, ids, store, mesh, objects, skeletons, table)
             .map_err(|error| error.to_string())?;
         install(*time, ObjectFrame::Filaments(set));
         installed += 1;
@@ -527,15 +531,24 @@ fn balls(filament: &ImportedFilament, edges: &[[u32; 2]]) -> Vec<Ball> {
     balls
 }
 
+fn centreline(filament: &ImportedFilament, edges: &[[u32; 2]]) -> Skeleton {
+    let positions = filament.positions();
+    let radii = filament.radii();
+    let nodes = positions
+        .iter()
+        .zip(radii)
+        .map(|(position, radius)| [position[0], position[1], position[2], *radius])
+        .collect::<Vec<_>>();
+    Skeleton::new(nodes, edges.to_vec())
+}
+
 fn measures(
     filament: &ImportedFilament,
     edges: &[[u32; 2]],
     union: &Union,
+    skeleton: &Skeleton,
 ) -> Result<FilamentStatistics, String> {
     let positions = filament.positions();
-    let radii = filament.radii();
-    let mut length = 0.0f64;
-    let mut weighted = 0.0f64;
     let mut moment = Vec3::ZERO;
     for edge in edges {
         let (first, second) = (
@@ -546,10 +559,9 @@ fn measures(
         if !(distance.is_finite() && distance > 0.0) {
             continue;
         }
-        length += distance;
-        weighted += distance * f64::from(radii[edge[0] as usize] + radii[edge[1] as usize]);
         moment += (first + second) * (0.5 * distance as f32);
     }
+    let (length, diameter) = skeleton.measures(Stretch::UNITY);
     let mut degree = vec![0u32; positions.len()];
     for edge in edges {
         degree[edge[0] as usize] += 1;
@@ -573,7 +585,7 @@ fn measures(
     let centroid = moment / length as f32;
     Ok(FilamentStatistics::new(
         length,
-        weighted / length,
+        diameter,
         volume,
         FilamentTopology::new(
             branches.max(1) as u32,

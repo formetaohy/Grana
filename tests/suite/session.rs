@@ -2869,7 +2869,7 @@ fn converting_a_recalibration_keeps_the_voxels_and_scales_the_results() {
         panic!("the spot set keeps its parameters");
     };
     assert!(
-        (params.diameter().xy() - before.diameter().xy() * stretch[0]).abs() <= 1.0e-5
+        (params.diameter().x() - before.diameter().x() * stretch[0]).abs() <= 1.0e-5
             && (params.diameter().z() - before.diameter().z() * stretch[2]).abs() <= 1.0e-5,
         "the spot diameter follows its own axis, not the mean of all three: {:?}",
         params.diameter()

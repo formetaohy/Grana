@@ -161,7 +161,7 @@ pub fn relation(
     target: ObjectSource,
     shift: i32,
     same: bool,
-    gate: f32,
+    gate: grana_volume::Reach,
     workers: usize,
 ) -> Analysis {
     analyse(job, move |cancel, sink| {
