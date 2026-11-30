@@ -678,6 +678,71 @@ fn extract_surfaces_in(
 }
 
 #[test]
+fn refuses_a_surface_tile_that_overruns_its_worker_budget() {
+    let extent = Extent::new(96, 96, 96);
+    let spacing = Spacing::new(1.0, 1.0, 1.0);
+    let level = Level::new(extent, spacing);
+    let volume = Volume::new(
+        extent,
+        spacing,
+        vec![Channel::new(
+            "signal",
+            [0.3, 0.6, 1.0],
+            VoxelData::U16(vec![HIGH; 96 * 96 * 96]),
+        )],
+    );
+    let builder = SurfaceBuilder::new(
+        0,
+        level,
+        SurfaceParams::new(
+            0.5,
+            Reach::uniform(0.0),
+            0.0,
+            0.0,
+            SurfaceFilter::new(0.0, 0.0, 0.0, 0.0),
+        ),
+        ChannelSet::new(0, &[None]),
+        Region::none(),
+        Intensity::new(0.0, f32::from(HIGH)),
+    );
+    let cancel = AtomicBool::new(false);
+    let result = builder.scan(
+        Budget::with_bytes(16, (128 << 20) + 96 * 96 * 96 * 5 + (1 << 20)),
+        &cancel,
+        None,
+        &mut |_done, _total| {},
+        Sources::new(
+            &|ranges| {
+                Ok(volume.channels()[0].data().region(
+                    extent,
+                    ranges[0].clone(),
+                    ranges[1].clone(),
+                    ranges[2].clone(),
+                ))
+            },
+            &|channel, core| {
+                Ok(volume.channels()[channel].data().region(
+                    extent,
+                    core[0].clone(),
+                    core[1].clone(),
+                    core[2].clone(),
+                ))
+            },
+            &SpillStore::memory(),
+        ),
+        &mut SurfaceWorker::new(),
+    );
+    let error = match result {
+        Err(detail) => detail,
+        _ => panic!("a worker budget smaller than one tile is not detected"),
+    };
+    assert!(
+        error.contains("surface tile"),
+        "a surface whose smallest tile overruns the worker budget reports it, found `{error}`"
+    );
+}
+
+#[test]
 fn relates_objects_by_surface_centre_and_neighbours() {
     let pair = relation_surfaces(&[([20.0, 32.0, 24.0], 8.0), ([52.0, 32.0, 24.0], 8.0)]);
     assert_eq!(pair.object_count(), 2, "each ball is one object");

@@ -1,7 +1,5 @@
-use std::io::Read;
 use std::path::Path;
 
-use flate2::read::{DeflateDecoder, ZlibDecoder};
 use grana_volume::VoxelFormat;
 use weezl::BitOrder;
 use weezl::decode::Decoder as LzwDecoder;
@@ -56,15 +54,20 @@ impl Compression {
         self == Self::Jpeg
     }
 
-    pub(crate) fn decode(self, input: &[u8], block: &Block<'_>) -> Result<Vec<u8>, String> {
+    pub(crate) fn decode(
+        self,
+        input: &[u8],
+        block: &Block<'_>,
+        scratch: &mut Scratch,
+    ) -> Result<Vec<u8>, String> {
         match self {
             Self::None => Ok(input.to_vec()),
             Self::Lzw => lzw(input),
             Self::Fax { group } => fax(input, block, group),
-            Self::Deflate => deflate(input, block.expected),
+            Self::Deflate => scratch.inflate(input, block.expected),
             Self::PackBits => packbits(input, block.expected),
             Self::Jpeg => jpeg(input, block),
-            Self::Zstd => zstd(input),
+            Self::Zstd => scratch.expand(input, block.expected),
             Self::Other(code) => Err(format!(
                 "the TIFF compression {code} is not supported; Grana reads uncompressed, LZW, Deflate, PackBits, JPEG, ZSTD and CCITT Group 4 blocks"
             )),
@@ -72,33 +75,73 @@ impl Compression {
     }
 }
 
+#[derive(Default)]
+pub(crate) struct Scratch {
+    inflate: Option<flate2::Decompress>,
+    zstd: Option<zstd::bulk::Decompressor<'static>>,
+}
+
+impl Scratch {
+    fn inflate(&mut self, input: &[u8], expected: usize) -> Result<Vec<u8>, String> {
+        let state = self
+            .inflate
+            .get_or_insert_with(|| flate2::Decompress::new(true));
+        match run(state, true, input, expected) {
+            Ok(decoded) => Ok(decoded),
+            Err(header) if input.len() >= 2 => {
+                run(state, false, input, expected).map_err(|detail| {
+                    format!("the TIFF deflate stream is invalid: {header}, and as a raw stream: {detail}")
+                })
+            }
+            Err(detail) => Err(format!("the TIFF deflate stream is invalid: {detail}")),
+        }
+    }
+
+    fn expand(&mut self, input: &[u8], expected: usize) -> Result<Vec<u8>, String> {
+        let state = match &mut self.zstd {
+            Some(state) => state,
+            None => self.zstd.insert(
+                zstd::bulk::Decompressor::new()
+                    .map_err(|error| format!("the ZSTD decoder does not start: {error}"))?,
+            ),
+        };
+        state
+            .decompress(input, expected + 1)
+            .map_err(|error| format!("the TIFF ZSTD stream is invalid: {error}"))
+    }
+}
+
+fn run(
+    state: &mut flate2::Decompress,
+    zlib: bool,
+    input: &[u8],
+    expected: usize,
+) -> Result<Vec<u8>, String> {
+    use flate2::{FlushDecompress, Status};
+    state.reset(zlib);
+    let mut decoded = Vec::with_capacity(expected + 1);
+    let mut read = 0usize;
+    loop {
+        let before = state.total_in() as usize;
+        let produced = decoded.len();
+        let status = state
+            .decompress_vec(&input[read..], &mut decoded, FlushDecompress::None)
+            .map_err(|error| error.to_string())?;
+        let consumed = state.total_in() as usize - before;
+        read += consumed;
+        let idle = consumed == 0 && decoded.len() == produced;
+        if status == Status::StreamEnd || read >= input.len() || decoded.len() > expected || idle {
+            break;
+        }
+    }
+    decoded.truncate(expected);
+    Ok(decoded)
+}
+
 fn lzw(input: &[u8]) -> Result<Vec<u8>, String> {
     LzwDecoder::with_tiff_size_switch(BitOrder::Msb, 8)
         .decode(input)
         .map_err(|error| format!("the TIFF LZW stream is invalid: {error}"))
-}
-
-fn deflate(input: &[u8], expected: usize) -> Result<Vec<u8>, String> {
-    let limit = expected as u64 + 1;
-    let mut decoded = Vec::new();
-    if ZlibDecoder::new(input)
-        .take(limit)
-        .read_to_end(&mut decoded)
-        .is_ok()
-    {
-        return Ok(decoded);
-    }
-    decoded.clear();
-    DeflateDecoder::new(input)
-        .take(limit)
-        .read_to_end(&mut decoded)
-        .map_err(|error| format!("the TIFF deflate stream is invalid: {error}"))?;
-    Ok(decoded)
-}
-
-fn zstd(input: &[u8]) -> Result<Vec<u8>, String> {
-    zstd::stream::decode_all(input)
-        .map_err(|error| format!("the TIFF ZSTD stream is invalid: {error}"))
 }
 
 fn packbits(input: &[u8], expected: usize) -> Result<Vec<u8>, String> {

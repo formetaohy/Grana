@@ -120,7 +120,10 @@ impl<'a> Tile<'a> {
     ) -> TileResult {
         let pass = self.pass;
         let core = pass.plan.core_range(index);
-        let array = pass.plan.array_range(index, pass.pad(index));
+        let array = match pass.pad(index) {
+            Ok(pad) => pass.plan.array_range(index, pad),
+            Err(detail) => return TileResult::Failed(detail),
+        };
         self.array = array.clone();
         self.dims = super::dims_of(&array);
         self.start = [

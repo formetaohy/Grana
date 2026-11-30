@@ -134,8 +134,9 @@ impl Layout {
         width: u32,
         height: u32,
         sample: u32,
-    ) -> Vec<Block> {
-        let mut blocks = Vec::new();
+        blocks: &mut Vec<Block>,
+    ) {
+        blocks.clear();
         match self {
             Self::Strips { rows, .. } => {
                 let first = region[1].0 / rows;
@@ -162,7 +163,6 @@ impl Layout {
                 }
             }
         }
-        blocks
     }
 
     pub(crate) fn bytes(&self) -> u64 {

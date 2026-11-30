@@ -4,8 +4,8 @@ use std::ops::Range;
 use std::path::{Path, PathBuf};
 
 use grana_volume::{
-    Calibration, Census, ChannelInfo, Extent, Intensity, Level, Measured, NoData, Placement,
-    Pyramid, Spacing, Statistics, VoxelData, VoxelFormat, name_of, tint_of,
+    Calibration, Census, ChannelInfo, Extent, Intensity, Level, Measured, NoData, Pyramid, Spacing,
+    Statistics, VoxelData, VoxelFormat, name_of, tint_of,
 };
 
 use grana_ome::{Image as OmeImage, TiffData};
@@ -14,7 +14,7 @@ use crate::directory::{self, Directory};
 use crate::error::Error;
 use crate::fileset::{File, Fileset};
 use crate::imagej::ImageJ;
-use crate::page::{Page, Plane, Source as PageSource};
+use crate::page::{Page, Plane, Scratch, Source as PageSource};
 use crate::planes::{Dialect, Planes};
 use crate::store::Store;
 use crate::tag::{TAG_IMAGE_DESCRIPTION, TAG_RESOLUTION_UNIT, TAG_X_RESOLUTION, TAG_Y_RESOLUTION};
@@ -425,6 +425,7 @@ impl Image {
             (ranges[1].start, ranges[1].end),
         ];
         let mut blank = NoData::zero(held.format);
+        let mut blocks = Vec::new();
         for channel in 0..held.planes.channels() {
             for z in ranges[2].clone() {
                 let plane = held.planes.index(time, channel, z);
@@ -436,7 +437,13 @@ impl Image {
                 blank = page.blank();
                 let layout = file.layout(slot.page, held.depth)?;
                 let sample = if page.planar { channel } else { 0 };
-                let blocks = layout.covering(&region, held.extent.x(), held.extent.y(), sample);
+                layout.covering(
+                    &region,
+                    held.extent.x(),
+                    held.extent.y(),
+                    sample,
+                    &mut blocks,
+                );
                 if blocks.iter().any(|block| block.count > 0) {
                     return Ok(None);
                 }
@@ -1079,6 +1086,7 @@ fn region(files: &Fileset, levels: &[LevelPages], request: &Request) -> Result<V
         detail: "the region holds more voxels than this platform addresses".to_string(),
     })?;
     let mut data = VoxelData::filled(NoData::zero(level.format), count);
+    let mut scratch = Scratch::default();
     for z in request.z.clone() {
         let raster = level.planes.index(request.time, request.channel, z);
         let slot = *level.slots.get(raster).ok_or_else(|| Error::Region {
@@ -1103,15 +1111,12 @@ fn region(files: &Fileset, levels: &[LevelPages], request: &Request) -> Result<V
             x: (request.x.start, request.x.end),
             y: (request.y.start, request.y.end),
         };
-        let mut held = VoxelData::filled(NoData::zero(level.format), (width * height) as usize);
-        page.read_plane(&plane, &mut held)?;
-        data.blit(
-            &held,
-            Placement::new(width, [0, 0]),
-            Placement::new(width, [0, (z - request.z.start) * height]),
-            width,
-            height,
-        );
+        page.read_plane(
+            &plane,
+            &mut data,
+            (z - request.z.start) * height,
+            &mut scratch,
+        )?;
     }
     Ok(data)
 }

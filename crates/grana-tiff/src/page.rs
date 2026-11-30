@@ -24,6 +24,13 @@ const PREDICTOR_FLOATING: u64 = 3;
 
 type Cache = LruCache<(u64, usize, usize, u32, usize), VoxelData>;
 
+#[derive(Default)]
+pub(crate) struct Scratch {
+    raw: Vec<u8>,
+    blocks: Vec<Block>,
+    codec: crate::codec::Scratch,
+}
+
 fn blocks() -> &'static Cache {
     static BLOCKS: OnceLock<Cache> = OnceLock::new();
     BLOCKS.get_or_init(|| Cache::pooled(Pool::Decode, VoxelData::bytes))
@@ -253,7 +260,13 @@ impl Page {
         }
     }
 
-    pub(crate) fn read_plane(&self, plane: &Plane<'_>, out: &mut VoxelData) -> Result<(), Error> {
+    pub(crate) fn read_plane(
+        &self,
+        plane: &Plane<'_>,
+        out: &mut VoxelData,
+        row: u32,
+        scratch: &mut Scratch,
+    ) -> Result<(), Error> {
         assert_eq!(
             out.format(),
             self.format,
@@ -261,10 +274,11 @@ impl Page {
         );
         let sample = if self.planar { plane.channel } else { 0 };
         let region = [(plane.x.0, plane.x.1), (plane.y.0, plane.y.1)];
-        for block in plane
+        let Scratch { raw, blocks, codec } = scratch;
+        plane
             .layout
-            .covering(&region, self.width, self.height, sample)
-        {
+            .covering(&region, self.width, self.height, sample, blocks);
+        for block in blocks.iter() {
             let left = block.origin.0.max(plane.x.0);
             let right = (block.origin.0 + block.width).min(plane.x.1);
             let top = block.origin.1.max(plane.y.0);
@@ -272,7 +286,7 @@ impl Page {
             if left >= right || top >= bottom {
                 continue;
             }
-            let held = self.block(plane, sample, &block)?;
+            let held = self.block(plane, sample, block, raw, codec)?;
             let pixels = block.width as usize * block.rows as usize;
             let channels = (held.voxel_count() / pixels) as u32;
             let index = if self.planar || !plane.chunky {
@@ -312,7 +326,10 @@ impl Page {
             out.blit(
                 source,
                 from,
-                Placement::new(plane.x.1 - plane.x.0, [left - plane.x.0, top - plane.y.0]),
+                Placement::new(
+                    plane.x.1 - plane.x.0,
+                    [left - plane.x.0, top - plane.y.0 + row],
+                ),
                 width,
                 bottom - top,
             );
@@ -325,6 +342,8 @@ impl Page {
         plane: &Plane<'_>,
         sample: u32,
         block: &Block,
+        raw: &mut Vec<u8>,
+        codec: &mut crate::codec::Scratch,
     ) -> Result<Arc<VoxelData>, Error> {
         let key = (
             plane.source.identity,
@@ -334,7 +353,7 @@ impl Page {
             block.index,
         );
         blocks().load(key, || {
-            let mut data = self.decode(plane.source, block)?;
+            let mut data = self.decode(plane.source, block, raw, codec)?;
             if self.color.inverted() && self.components == 1 {
                 self.invert(&mut data);
             }
@@ -342,7 +361,13 @@ impl Page {
         })
     }
 
-    fn decode(&self, source: &Source<'_>, block: &Block) -> Result<VoxelData, Error> {
+    fn decode(
+        &self,
+        source: &Source<'_>,
+        block: &Block,
+        raw: &mut Vec<u8>,
+        scratch: &mut crate::codec::Scratch,
+    ) -> Result<VoxelData, Error> {
         let path = source.path;
         let pixels = block.width as usize * block.rows as usize;
         let samples = if self.planar {
@@ -353,7 +378,9 @@ impl Page {
         if block.count == 0 {
             return Ok(self.missing(pixels, samples));
         }
-        let raw = source.store.read(block.offset, block.count as usize)?;
+        raw.clear();
+        raw.resize(block.count as usize, 0);
+        source.store.read_into(raw, block.offset)?;
         let expected = if self.sample_type.packed() {
             (block.width as usize * samples * self.sample_type.bits as usize).div_ceil(8)
                 * block.rows as usize
@@ -363,7 +390,7 @@ impl Page {
         let decoded = self
             .compression
             .decode(
-                &raw,
+                raw,
                 &CodecBlock {
                     expected,
                     width: block.width,
@@ -371,6 +398,7 @@ impl Page {
                     lsb_first: self.fill_order == FillOrder::Lsb,
                     tables: self.tables.as_deref(),
                 },
+                scratch,
             )
             .map_err(|detail| Error::read(path, detail))?;
         if matches!(self.compression, Compression::Fax { .. }) && self.sample_type.bits != 1 {

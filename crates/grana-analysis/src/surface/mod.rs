@@ -14,7 +14,7 @@ mod tile;
 
 use std::ops::Range;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
 use grana_geometry::Geometry;
 use grana_object::SurfaceSet;
@@ -62,6 +62,27 @@ pub enum SurfaceScan {
     Cancelled,
     Empty,
     Set(SurfaceSet),
+}
+
+static INFLIGHT: AtomicUsize = AtomicUsize::new(0);
+
+struct Inflight;
+
+impl Inflight {
+    fn enter() -> Self {
+        INFLIGHT.fetch_add(1, Ordering::Relaxed);
+        Self
+    }
+
+    fn count() -> usize {
+        INFLIGHT.load(Ordering::Relaxed)
+    }
+}
+
+impl Drop for Inflight {
+    fn drop(&mut self) {
+        INFLIGHT.fetch_sub(1, Ordering::Relaxed);
+    }
 }
 
 pub(crate) const EMPTY: u32 = u32::MAX;
@@ -484,6 +505,7 @@ impl SurfaceBuilder {
         sources: Sources<'_>,
         worker: &mut SurfaceWorker,
     ) -> Result<SurfaceScan, String> {
+        let _inflight = Inflight::enter();
         if !self.restrict(roi) {
             return Ok(SurfaceScan::Empty);
         }
@@ -585,6 +607,7 @@ impl SurfaceBuilder {
             level = self.level_index,
             tiles = total,
             window,
+            concurrent = Inflight::count(),
             allocations = measured.allocations,
             allocated = measured.allocated,
             live = measured.bytes,
@@ -669,21 +692,25 @@ impl<'a> Pass<'a> {
         self.plan.tile_count
     }
 
-    fn pad(&self, index: usize) -> [u32; 3] {
+    fn pad(&self, index: usize) -> Result<[u32; 3], String> {
         let plan = self.plan;
-        let bound = self.distance.bound(&plan.core_range(index)).min(self.limit);
+        let bound = self
+            .distance
+            .bound(&plan.core_range(index))
+            .min(self.limit / METRIC_SCALE);
         let mut reach = bound;
         loop {
             let pad = [0, 1, 2].map(|axis| align(reach + radius(plan, axis) + 1));
-            if array_bytes(plan, index, pad) <= self.budget.worker_bytes() {
-                return pad;
+            let bytes = array_bytes(plan, index, pad);
+            if bytes <= self.budget.worker_bytes() {
+                return Ok(pad);
             }
-            assert!(
-                reach > 0,
-                "a surface tile needs {} bytes at its smallest pad, and a worker holds {} bytes",
-                array_bytes(plan, index, [PAD_ALIGN; 3]),
-                self.budget.worker_bytes()
-            );
+            if reach == 0 {
+                return Err(format!(
+                    "the surface tile {index} needs {bytes} bytes at its smallest pad, and a worker holds {} bytes",
+                    self.budget.worker_bytes()
+                ));
+            }
             reach = reach.saturating_sub(PAD_ALIGN);
         }
     }
