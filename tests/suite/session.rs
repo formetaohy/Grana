@@ -56,7 +56,13 @@ fn detects_surfaces_masks_a_channel_and_captures() {
         assert_eq!(scene.derived()[0].spec().source(), 0);
     }
 
-    session.request(0, &[BrickRequest::new(0, 0, BrickCoord::new(1, 0, 0))], &[]);
+    let brick = BrickRequest::new(0, 0, BrickCoord::new(1, 0, 0));
+    session.request(grana_session::Stream {
+        time: 0,
+        wanted: &[brick],
+        volume: &[brick],
+        prefetch: &[],
+    });
     let deadline = Instant::now() + Duration::from_secs(30);
     let bricks = loop {
         session.poll();
@@ -2124,7 +2130,12 @@ fn a_mask_radius_restreams_the_engine_without_rebuilding_the_dataset() {
                     .expect("the demand polls")
                 {
                     *streamed += requests.volume.len();
-                    session.request(requests.time, &requests.volume, &requests.prefetch);
+                    session.request(grana_session::Stream {
+                        time,
+                        wanted: &requests.wanted,
+                        volume: &requests.volume,
+                        prefetch: &requests.prefetch,
+                    });
                 }
                 let bricks = session.take_bricks();
                 if !bricks.is_empty() {
@@ -2247,7 +2258,12 @@ fn reads_each_streamed_brick_once() {
                     "the stream asked again for a brick it had already read"
                 );
             }
-            session.request(requests.time, &requests.volume, &requests.prefetch);
+            session.request(grana_session::Stream {
+                time,
+                wanted: &requests.wanted,
+                volume: &requests.volume,
+                prefetch: &requests.prefetch,
+            });
         }
         engine
             .draw(
@@ -2348,7 +2364,12 @@ fn drops_volume_reads_that_predate_a_content_change() {
     let bricks = (0..64)
         .map(|_| BrickRequest::new(0, 0, BrickCoord::new(0, 0, 0)))
         .collect::<Vec<_>>();
-    session.request(0, &bricks, &[]);
+    session.request(grana_session::Stream {
+        time: 0,
+        wanted: &bricks,
+        volume: &bricks,
+        prefetch: &[],
+    });
     assert!(session.pending() > 0, "the brick reads are in flight");
     session.execute(Command::Undo);
     let deadline = Instant::now() + Duration::from_secs(2);
@@ -2360,7 +2381,12 @@ fn drops_volume_reads_that_predate_a_content_change() {
         );
         std::thread::sleep(Duration::from_millis(2));
     }
-    session.request(0, &bricks[..1], &[]);
+    session.request(grana_session::Stream {
+        time: 0,
+        wanted: &bricks[..1],
+        volume: &bricks[..1],
+        prefetch: &[],
+    });
     let deadline = Instant::now() + Duration::from_secs(30);
     loop {
         session.poll();

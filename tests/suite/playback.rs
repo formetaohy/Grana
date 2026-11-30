@@ -77,7 +77,12 @@ fn play(delivery: Delivery) -> Option<Played> {
                 .scene()
                 .is_some_and(|scene| scene.time() == requests.time)
         {
-            session.request(requests.time, &requests.volume, &requests.prefetch);
+            session.request(grana_session::Stream {
+                time: current,
+                wanted: &requests.wanted,
+                volume: &requests.volume,
+                prefetch: &requests.prefetch,
+            });
         }
         let bricks = session.take_bricks();
         if !bricks.is_empty() {

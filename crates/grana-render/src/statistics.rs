@@ -3,6 +3,8 @@ pub struct Statistics {
     pub plans: u64,
     pub waits: u64,
     pub uploads: u64,
+    pub superseded: u64,
+    pub discarded: u64,
     pub evictions: u64,
     pub copies: u64,
     pub staged: u64,

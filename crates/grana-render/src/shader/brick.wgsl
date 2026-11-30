@@ -31,13 +31,6 @@ fn brick_slot(record: BrickRecord) -> u32 {
     return select(0u, record.slot, brick_holds(record));
 }
 
-fn brick_display_slot(record: BrickRecord) -> u32 {
-    if (frame.tag.y != 0u && record.content == frame.tag.w) {
-        return record.slot;
-    }
-    return brick_slot(record);
-}
-
 fn brick_of(grid: vec3<u32>, dims: vec3<f32>, voxel: vec3<f32>) -> vec3<u32> {
     let cell = floor(clamp(voxel, vec3<f32>(0.0), dims) / BRICK_SIDE);
     let last = vec3<f32>(grid) - vec3<f32>(1.0);

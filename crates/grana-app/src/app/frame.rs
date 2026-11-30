@@ -67,11 +67,15 @@ impl App {
             let current = session
                 .scene()
                 .is_some_and(|scene| scene.time() == requests.time);
-            session.request(
+            session.request(grana_session::Stream {
                 time,
-                if current { &requests.volume } else { &[] },
-                &requests.prefetch,
-            );
+                wanted: &requests.wanted,
+                volume: match current {
+                    true => requests.volume.as_slice(),
+                    false => &[],
+                },
+                prefetch: &requests.prefetch,
+            });
         }
         let view = session.take_view();
         if let Some(view) = view {
@@ -214,7 +218,7 @@ impl App {
             || self.session.inquiry_pending()
             || self.session.retrying()
             || engine.is_some_and(|engine| engine.requests_pending() || engine.pick_pending())
-            || (self.session.scene().is_some() && !info.view.complete())
+            || (self.session.scene().is_some() && (!info.drawn || !info.view.complete()))
     }
 
     pub(super) fn stream_poll(&self) -> Duration {

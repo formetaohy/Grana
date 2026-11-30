@@ -386,11 +386,11 @@ impl Engine {
 
     fn resolved(&self, delivery: Delivery) -> bool {
         let info = self.info;
-        if self.image.is_none() {
+        if self.image.is_none() || !info.drawn {
             return false;
         }
         if delivery.awaits() {
-            return info.drawn && !info.fading;
+            return !info.fading;
         }
         info.refined() && !info.fading && info.view.complete()
     }

@@ -9,8 +9,8 @@ use crate::brick::BrickRecord;
 use crate::occupancy::{CELL_WORDS, Occupancy};
 use crate::reserve::Plan;
 
+use super::plan::Arrival;
 use super::*;
-
 const APRON: u32 = 1;
 
 pub(super) enum Shortfall {
@@ -325,8 +325,14 @@ impl Resources {
         let mut missing = Vec::new();
         let mut dropped = Vec::new();
         let mut forgotten = Vec::new();
+        let mut superseded = 0usize;
+        let mut discarded = 0u64;
         let total = *channels;
         let mut values = [0.0f32; CELL_WORDS];
+        let arrivals = bricks
+            .iter()
+            .map(|(request, _)| residence.arrival(request, time))
+            .collect::<Vec<_>>();
         {
             let placement = Placement {
                 pyramid,
@@ -335,7 +341,15 @@ impl Resources {
                 reel: Reel::new(pyramid.frame_count(), time),
             };
             let (prefetched, refreshes) = residence.streams();
-            for (position, (request, packed)) in bricks.iter().enumerate() {
+            for (position, ((request, packed), arrival)) in bricks.iter().zip(arrivals).enumerate()
+            {
+                if arrival == Arrival::Superseded {
+                    prefetched.remove(request);
+                    superseded += 1;
+                    discarded += packed.bytes();
+                    dropped.push(*request);
+                    continue;
+                }
                 let BrickRequest {
                     time: held,
                     level,
@@ -484,6 +498,8 @@ impl Resources {
             written: uploaded,
             denied,
             dropped,
+            superseded,
+            discarded,
         }
     }
 
@@ -580,6 +596,8 @@ pub(super) struct Uploaded {
     pub(super) written: usize,
     pub(super) denied: Vec<BrickRequest>,
     pub(super) dropped: Vec<BrickRequest>,
+    pub(super) superseded: usize,
+    pub(super) discarded: u64,
 }
 
 struct Placement<'a> {

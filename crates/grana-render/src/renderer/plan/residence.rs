@@ -14,6 +14,15 @@ const PREFETCH_LIMIT: usize = 1024;
 
 const RESTORE_BUCKET: u32 = 0;
 
+const STARVE_FRAMES: u32 = 240;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Arrival {
+    Demand,
+    Prefetch,
+    Superseded,
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 struct Passes {
     layers: u64,
@@ -51,6 +60,10 @@ pub(crate) struct Residence {
     words: usize,
     bytes: u64,
     epoch: u64,
+    shown: Option<u32>,
+    waited: u32,
+    waited_time: Option<u32>,
+    starved: bool,
     style: Option<u64>,
     content: u32,
     generation: u64,
@@ -277,6 +290,7 @@ pub(crate) struct Outlook {
     pub(crate) replan: bool,
     pub(crate) settled: bool,
     pub(crate) truncated: bool,
+    pub(crate) starved: bool,
     pub(crate) ready: bool,
 }
 
@@ -288,6 +302,10 @@ impl Residence {
             words: 0,
             bytes: 0,
             epoch: 0,
+            shown: None,
+            waited: 0,
+            waited_time: None,
+            starved: false,
             style: None,
             content: 0,
             generation: 0,
@@ -340,6 +358,10 @@ impl Residence {
         self.style = None;
         self.content = 0;
         self.generation = 0;
+        self.shown = None;
+        self.waited = 0;
+        self.waited_time = None;
+        self.starved = false;
         self.prefetched.clear();
         self.prefetch_key = None;
         self.prefetch_stable = false;
@@ -361,6 +383,9 @@ impl Residence {
     pub(crate) fn invalidate(&mut self) {
         self.content = self.content.wrapping_add(1);
         self.style = None;
+        self.shown = None;
+        self.waited = 0;
+        self.starved = false;
         self.frames.fill(None);
         self.planned = None;
         self.demand = None;
@@ -385,6 +410,9 @@ impl Residence {
         self.missing.clear();
         self.restaged = false;
         self.planned = None;
+        self.shown = None;
+        self.waited = 0;
+        self.starved = false;
         self.prefetched.clear();
         self.prefetch_key = None;
         self.prefetch_stable = false;
@@ -406,6 +434,45 @@ impl Residence {
 
     pub(crate) fn epoch(&self) -> u64 {
         self.epoch
+    }
+
+    pub(crate) fn shown(&self) -> Option<u32> {
+        self.shown
+    }
+
+    pub(crate) fn mark_shown(&mut self, time: u32) {
+        self.shown = Some(time);
+    }
+
+    pub(crate) fn arrival(&self, request: &BrickRequest, time: u32) -> Arrival {
+        if self.refreshes.contains(request) {
+            return Arrival::Demand;
+        }
+        let demanded = self
+            .grids
+            .get(request.level)
+            .filter(|_| self.missing.time == Some(request.time))
+            .is_some_and(|grid| {
+                let counts = grid.counts();
+                let coord = request.coord;
+                coord.x() < counts[0]
+                    && coord.y() < counts[1]
+                    && coord.z() < counts[2]
+                    && self
+                        .missing
+                        .demanded(request.level, grid.index(coord) as u32)
+            });
+        if demanded {
+            return Arrival::Demand;
+        }
+        if self.prefetched.contains(request) {
+            return if request.time == time {
+                Arrival::Demand
+            } else {
+                Arrival::Prefetch
+            };
+        }
+        Arrival::Superseded
     }
 
     fn complete(&self, key: &ViewKey) -> bool {
@@ -553,14 +620,32 @@ impl Residence {
             },
         );
         let replan = self.planned.as_ref() != Some(&key);
+        if self.waited_time != Some(time) {
+            self.waited_time = Some(time);
+            self.waited = 0;
+            self.starved = false;
+        }
         let settled = !volume || self.complete(&key);
-        let ready = !volume || (!awaits || (settled && !planned.truncated));
+        let satisfied = settled && !planned.truncated;
+        let shown = !volume || self.shown.is_none_or(|held| held == time);
+        let mut ready = satisfied || planned.truncated || (!awaits && shown);
+        if ready {
+            self.waited = 0;
+            self.starved = false;
+        } else {
+            self.waited = self.waited.saturating_add(1);
+            if self.waited > STARVE_FRAMES {
+                self.starved = true;
+                ready = true;
+            }
+        }
         Outlook {
             levels: planned.levels,
             key,
             replan,
             settled,
             truncated: planned.truncated,
+            starved: self.starved,
             ready,
         }
     }
@@ -805,6 +890,10 @@ impl Residence {
                 }
             }
         }
+        let mut wanted = self.refreshes.iter().copied().collect::<Vec<_>>();
+        wanted.extend(self.missing.requests().iter().copied());
+        wanted.extend(self.prefetched.iter().copied());
+        requests.wanted = wanted;
         self.view = view;
         requests.view = view;
         Some(requests)

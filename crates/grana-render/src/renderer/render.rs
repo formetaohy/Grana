@@ -14,7 +14,6 @@ use glam::Mat4;
 pub(super) struct Shot {
     pub(super) view: View,
     pub(super) assured: bool,
-    pub(super) stale: bool,
     pub(super) slice: bool,
     pub(super) transparent: bool,
     pub(super) translucent: bool,
@@ -35,7 +34,6 @@ impl Shot {
                 frame.time,
             ),
             assured: frame.delivery.assures(),
-            stale: frame.delivery.shows_stale(),
             slice,
             transparent,
             translucent: transparent && !slice,
@@ -93,6 +91,7 @@ impl Renderer {
             label: Some("grana.frame"),
         });
         self.info.drawn = false;
+        self.info.presented = self.residence.shown();
         if let Some(profiler) = self.profiler.as_mut() {
             profiler.begin();
             profiler.mark(&mut encoder);
@@ -276,6 +275,7 @@ impl Renderer {
         info.settled = outlook.settled;
         info.view = residence.coverage(outlook.levels.level);
         info.truncated = outlook.truncated;
+        info.starved = outlook.starved;
         info.surfaces = SurfaceInfo::default();
         plan::prepare(plan::Tables {
             bricks: &mut resources.bricks,
@@ -330,7 +330,6 @@ impl Renderer {
             channel,
             time: frame.time,
             content: residence.content(),
-            stale: shot.stale,
         });
         let shadow = &mut resources.shadow;
         if scene.shading.shadows > 0.0 && !shot.slice {
@@ -353,7 +352,6 @@ impl Renderer {
             },
             space: planned.space,
             translucent: shot.translucent,
-            stale: shot.stale,
             content: residence.content(),
             channels: &resources.scene,
             oit: target.oit.as_ref(),
@@ -370,7 +368,6 @@ impl Renderer {
             size: target.size,
             step: scene.step_scale,
             level: outlook.levels.level,
-            stale: shot.stale,
         };
         let started = timing::begin(Begin {
             target,
@@ -457,6 +454,7 @@ impl Renderer {
             splats,
             sections,
             info,
+            residence,
             dummy_ao,
             dummy_oit,
             dummy_normal,
@@ -582,6 +580,8 @@ impl Renderer {
         target.phase = target.phase.wrapping_add(1);
         info.drawn = true;
         info.age = target.age;
+        info.presented = Some(frame.time);
+        residence.mark_shown(frame.time);
     }
 
     fn judge(

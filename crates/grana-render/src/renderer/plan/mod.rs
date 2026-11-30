@@ -142,7 +142,6 @@ pub(super) struct Frame<'a> {
     pub(super) ray: crate::frame::Ray,
     pub(super) space: ShadowSpace,
     pub(super) translucent: bool,
-    pub(super) stale: bool,
     pub(super) content: u32,
     pub(super) channels: &'a SceneTable,
     pub(super) oit: Option<&'a Oit>,
@@ -160,7 +159,6 @@ pub(super) fn data(frame: Frame<'_>) -> FrameData {
         ray,
         space,
         translucent,
-        stale,
         content,
         channels,
         oit,
@@ -181,7 +179,6 @@ pub(super) fn data(frame: Frame<'_>) -> FrameData {
     );
     data.viewport = view.region.map(|value| value as f32);
     data.oit = [u32::from(translucent), 0, 0, 0];
-    data.tag[1] = u32::from(stale);
     data.tag[3] = content;
     data.occupancy[0] = channels.threshold_floor();
     data.packs = channels.packs();
@@ -201,7 +198,6 @@ pub(super) struct ShadowFrame<'a> {
     pub(super) channel: u64,
     pub(super) time: u32,
     pub(super) content: u32,
-    pub(super) stale: bool,
 }
 
 #[derive(Clone, Copy)]
@@ -231,7 +227,6 @@ pub(super) fn shadow(frame: ShadowFrame<'_>) -> ShadowPlan {
         channel,
         time,
         content,
-        stale,
     } = frame;
     let finest = pyramid.level(0);
     let world = Vec3::from(finest.world_extent());
@@ -255,7 +250,6 @@ pub(super) fn shadow(frame: ShadowFrame<'_>) -> ShadowPlan {
         ShadowVolume {
             time,
             content,
-            stale,
             style: channel,
             level,
         },
@@ -266,4 +260,4 @@ pub(super) fn shadow(frame: ShadowFrame<'_>) -> ShadowPlan {
 
 mod residence;
 
-pub(crate) use residence::{Adapt, Poll, Residence};
+pub(crate) use residence::{Adapt, Arrival, Poll, Residence};

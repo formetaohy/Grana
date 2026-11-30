@@ -86,7 +86,7 @@ fn exit_layer(
 fn block_at(column: Column, voxel: vec3<f32>, layer: u32) -> Block {
     let g = volume_frame();
     let cell = brick_of(g.grid, g.dims, voxel);
-    let slot = brick_display_slot(volume_record(brick_index(g.grid, cell)));
+    let slot = brick_slot(volume_record(brick_index(g.grid, cell)));
     let base = brick_origin(cell);
     let far = min(base + vec3<f32>(BRICK_SIDE), g.dims);
     if (slot == 0u) {

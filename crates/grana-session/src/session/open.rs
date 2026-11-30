@@ -612,7 +612,7 @@ impl Session {
     }
 
     pub(super) fn poll_source(&mut self) -> bool {
-        let mut repaint = false;
+        let mut repaint = self.drain_shed();
         let deadline = Instant::now() + DRAIN;
         while Instant::now() < deadline {
             let Some(event) = self.source.as_ref().and_then(Loader::poll) else {
@@ -759,6 +759,22 @@ impl Session {
         self.source
             .as_ref()
             .is_none_or(|source| source.generation() != generation)
+    }
+
+    fn drain_shed(&mut self) -> bool {
+        let Some(source) = self.source.as_ref() else {
+            return false;
+        };
+        let shed = source.take_shed();
+        if shed.is_empty() {
+            return false;
+        }
+        for request in shed {
+            if self.in_flight.remove(&request) {
+                self.reads_dropped += 1;
+            }
+        }
+        true
     }
 
     fn remember_open(&mut self, source: Option<&Source>, name: &str, series: usize) {

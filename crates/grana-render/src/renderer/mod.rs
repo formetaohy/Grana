@@ -89,11 +89,13 @@ pub struct FrameInfo {
     pub view: ViewInfo,
     pub surfaces: SurfaceInfo,
     pub drawn: bool,
+    pub presented: Option<u32>,
     pub age: u32,
     pub history: bool,
     pub rebuilt: bool,
     pub settled: bool,
     pub truncated: bool,
+    pub starved: bool,
     pub fading: bool,
     pub converged: bool,
     pub exhausted: bool,
@@ -119,6 +121,7 @@ pub struct Requests {
     pub time: u32,
     pub volume: Vec<BrickRequest>,
     pub prefetch: Vec<BrickRequest>,
+    pub wanted: Vec<BrickRequest>,
     pub unavailable: Vec<BrickRequest>,
     pub view: ViewInfo,
 }
@@ -153,10 +156,6 @@ impl Delivery {
 
     pub fn prefetches(self) -> bool {
         self == Self::Playback
-    }
-
-    pub fn shows_stale(self) -> bool {
-        self == Self::Immediate
     }
 }
 
@@ -228,6 +227,8 @@ pub struct Renderer {
     plans: u64,
     waits: u64,
     uploads: u64,
+    superseded: u64,
+    discarded: u64,
     profiler: Option<Profiler>,
     transfer: Transfer,
     claim: Claim,
@@ -328,6 +329,8 @@ impl Renderer {
             plans: 0,
             waits: 0,
             uploads: 0,
+            superseded: 0,
+            discarded: 0,
             profiler: Profiler::new(device, queue),
             transfer: Transfer::default(),
             claim,
@@ -886,6 +889,8 @@ impl Renderer {
         };
         let uploaded = resources.upload(bricks, &mut self.residence, self.time);
         self.uploads += uploaded.written as u64;
+        self.superseded += uploaded.superseded as u64;
+        self.discarded += uploaded.discarded;
         if !uploaded.denied.is_empty() {
             self.residence.denied(&uploaded.denied);
             if self.exporting {
@@ -971,6 +976,8 @@ impl Renderer {
             plans: self.plans,
             waits: self.waits,
             uploads: self.uploads,
+            superseded: self.superseded,
+            discarded: self.discarded,
             evictions,
             copies: self.transfer.copies,
             staged: self.transfer.staged,

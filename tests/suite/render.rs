@@ -452,6 +452,95 @@ fn revisits_a_hollow_frame_without_asking_for_its_bricks_again() {
     );
 }
 
+#[test]
+fn a_frame_of_a_new_time_waits_for_its_own_bricks() {
+    let Some(gpu) = gpu() else {
+        return;
+    };
+    let extent = Extent::new(64, 64, 32);
+    let spacing = Spacing::new(0.1, 0.1, 0.2);
+    let frames = [
+        ([18.0f32, 18.0, 12.0], 9.0f32),
+        ([46.0f32, 46.0, 20.0], 9.0f32),
+    ]
+    .map(|(centre, radius)| spheres(extent, spacing, &[(centre, radius)], 60_000))
+    .to_vec();
+    let pyramid = VolumeSeries::new(frames.clone(), 1.0).pyramid().clone();
+    let transfers = pyramid
+        .channels()
+        .iter()
+        .map(|channel| TransferFunction::tinted(channel.tint()))
+        .collect::<Vec<_>>();
+    let rows = channels(&pyramid, &transfers);
+    let mut camera = Camera::new(35.0);
+    camera.fit(Vec3::from(frames[0].world_extent()), 1.0);
+    let scene = SceneFrame {
+        versions: versions(),
+        channels: &rows,
+        shading: Shading::default(),
+        step_scale: 0.5,
+        layers: &[],
+        splats: Splats::empty(),
+        overlays: &[],
+    };
+    let mut renderer = build_renderer(&gpu, &pyramid);
+    let target = texture(&gpu, SIDE);
+    let view_texture = target.create_view(&Default::default());
+    let view = View {
+        target: &view_texture,
+        camera: &camera,
+        region: Region::none(),
+        scene: &scene,
+        viewport: WHOLE,
+        delivery: grana_render::Delivery::Immediate,
+    };
+    let read = stream_frame(&gpu, &mut renderer, &view, &frames, 0);
+    assert!(read > 0, "the first time reads its bricks");
+    let mut held = 0;
+    for _ in 0..4 {
+        let info = renderer
+            .draw(
+                gpu.device(),
+                gpu.queue(),
+                Frame {
+                    time: 1,
+                    ..frame(&view)
+                },
+            )
+            .expect("the held frame draws");
+        if info.drawn {
+            break;
+        }
+        assert_eq!(
+            info.presented,
+            Some(0),
+            "a frame held for the bricks of another time presents the time it completed"
+        );
+        held += 1;
+    }
+    assert!(
+        held > 0,
+        "a frame of a new time drew before its own bricks arrived"
+    );
+    stream_frame(&gpu, &mut renderer, &view, &frames, 1);
+    let info = renderer
+        .draw(
+            gpu.device(),
+            gpu.queue(),
+            Frame {
+                time: 1,
+                ..frame(&view)
+            },
+        )
+        .expect("the drawn frame draws");
+    assert!(info.drawn, "the frame of the new time never drew");
+    assert_eq!(
+        info.presented,
+        Some(1),
+        "a drawn frame presents the time its bricks belong to"
+    );
+}
+
 fn stream_frame(
     gpu: &Gpu,
     renderer: &mut Renderer,
@@ -459,8 +548,9 @@ fn stream_frame(
     frames: &[Volume],
     time: u32,
 ) -> usize {
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(120);
     let mut requested = 0;
-    for _ in 0..8 {
+    loop {
         let info = renderer
             .draw(
                 gpu.device(),
@@ -471,13 +561,22 @@ fn stream_frame(
                 },
             )
             .expect("the frame draws");
-        assert!(info.drawn, "the frame draws");
-        if let Some(requests) = next_demand(gpu, renderer) {
+        if let Some(requests) = next_demand(gpu, renderer)
+            && !requests.volume.is_empty()
+        {
             requested += requests.volume.len();
             renderer.upload(&pack(&frames[requests.time as usize], &requests.volume));
+            continue;
         }
+        if info.drawn {
+            return requested;
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "the frame {time} never completed its bricks: {:?}",
+            info.view
+        );
     }
-    requested
 }
 
 fn brick_region(pyramid: &Pyramid, level: usize, coord: BrickCoord) -> Region {

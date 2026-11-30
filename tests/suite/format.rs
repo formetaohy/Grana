@@ -647,6 +647,39 @@ fn writes_a_sharded_ome_zarr_level() {
         "a level writes one file per shard, not per chunk"
     );
     let image = grana_zarr::Image::open(&path).expect("the sharded image opens");
+    let cold = image.decode();
+    image
+        .read_region(0, 0, 0, 130..150, 130..150, 20..30)
+        .expect("a window inside one chunk reads");
+    let one = image.decode();
+    assert_eq!(
+        one.decoded_bytes() - cold.decoded_bytes(),
+        64 * 64 * 16 * 4,
+        "a window smaller than a chunk decodes the chunk it sits in, not the plane it sits in"
+    );
+    assert_eq!(
+        one.requested_bytes() - cold.requested_bytes(),
+        20 * 20 * 10 * 4,
+        "the window asks for its own voxels"
+    );
+    image
+        .read_region(0, 0, 0, 130..150, 130..150, 20..30)
+        .expect("the same window reads again");
+    let again = image.decode();
+    assert_eq!(
+        again.decoded_bytes(),
+        one.decoded_bytes(),
+        "a repeated window reuses the chunk it decoded"
+    );
+    image
+        .read_region(0, 0, 0, 200..220, 130..150, 20..30)
+        .expect("the neighbouring window reads");
+    let neighbour = image.decode();
+    assert_eq!(
+        neighbour.decoded_bytes() - again.decoded_bytes(),
+        64 * 64 * 16 * 4,
+        "a window over the next chunk decodes only that chunk"
+    );
     let data = image
         .read_region(0, 0, 0, 250..262, 250..258, 30..34)
         .expect("a region across every shard boundary reads");

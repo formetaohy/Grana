@@ -15,7 +15,6 @@ pub(super) struct Signature<'a> {
     pub(super) size: [u32; 2],
     pub(super) step: f32,
     pub(super) level: usize,
-    pub(super) stale: bool,
 }
 
 impl Signature<'_> {
@@ -52,7 +51,7 @@ impl Signature<'_> {
     }
 
     pub(super) fn detail(self) -> u64 {
-        digest(&[self.level as u64, u64::from(self.stale)])
+        digest(&[self.level as u64])
     }
 
     pub(super) fn classification(self) -> u64 {
@@ -120,7 +119,6 @@ pub(super) struct ShadowKeys {
 pub(super) struct ShadowVolume {
     pub(super) time: u32,
     pub(super) content: u32,
-    pub(super) stale: bool,
     pub(super) style: u64,
     pub(super) level: usize,
 }
@@ -130,7 +128,6 @@ impl ShadowKeys {
         let ShadowVolume {
             time,
             content,
-            stale,
             style,
             level,
         } = volume;
@@ -141,7 +138,6 @@ impl ShadowKeys {
                 level as u64,
                 u64::from(time),
                 u64::from(content),
-                u64::from(stale),
                 space,
             ]),
             objects: digest(&[layers, space]),

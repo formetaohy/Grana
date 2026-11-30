@@ -109,7 +109,7 @@ fn tap_sample(pack: u32, voxel: vec3<f32>) -> vec4<f32> {
     let g = volume_frame();
     let cell = brick_of(g.grid, g.dims, voxel);
     let record = volume_record(brick_index(g.grid, cell));
-    let slot = brick_display_slot(record);
+    let slot = brick_slot(record);
     if (slot == 0u) {
         return vec4<f32>(0.0);
     }

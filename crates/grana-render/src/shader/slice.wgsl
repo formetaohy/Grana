@@ -3,7 +3,7 @@ fn slice_color(point: vec3<f32>) -> vec4<f32> {
     let voxel = volume_local(point) * g.dims;
     let cell = brick_of(g.grid, g.dims, voxel);
     let record = volume_record(brick_index(g.grid, cell));
-    if (brick_hollow(record) || brick_display_slot(record) == 0u) {
+    if (brick_hollow(record) || brick_slot(record) == 0u) {
         return vec4<f32>(0.0);
     }
     var radiance = vec3<f32>(0.0);

@@ -25,7 +25,7 @@ fn volume_sight(origin: vec3<f32>, t: f32, direction: vec3<f32>) -> Sight {
     let voxel = voxel_at(voxel_ray(origin, direction), t);
     let cell = brick_of(g.grid, g.dims, voxel);
     let record = volume_record(brick_index(g.grid, cell));
-    let slot = brick_display_slot(record);
+    let slot = brick_slot(record);
     var usable = false;
     if (slot != 0u) {
         usable = occupied_brick(slot - 1u);

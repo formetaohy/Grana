@@ -70,7 +70,7 @@ use crate::view::{
     Held, HistoryView, ImportNote, IoView, Message, PlateView, SeriesView, StoreView, Transfer,
     Unreadable,
 };
-use crate::{Action, Analysis, Command, Inquiry, Series, Source};
+use crate::{Action, Analysis, Command, Inquiry, Series, Source, Stream};
 use edit::{Edits, Follow, Rollback};
 use field::{Fields, Recovered};
 use grana_pipeline::run::DetectRequest;
@@ -205,6 +205,7 @@ pub struct Session {
     retry_view: bool,
     reads_started: u64,
     reads_delivered: u64,
+    reads_dropped: u64,
     decode_reported: Option<Instant>,
     failed: HashMap<BrickRequest, Backoff>,
     bricks: Vec<(BrickRequest, PackedBrick)>,
@@ -310,6 +311,7 @@ impl Session {
             retry_view: false,
             reads_started: 0,
             reads_delivered: 0,
+            reads_dropped: 0,
             decode_reported: None,
             failed: HashMap::new(),
             bricks: Vec::new(),
@@ -799,6 +801,7 @@ impl Session {
         Reads {
             started: self.reads_started,
             delivered: self.reads_delivered,
+            dropped: self.reads_dropped,
         }
     }
     pub fn take_damage(&mut self) -> Vec<Damage> {
@@ -931,13 +934,14 @@ impl Session {
     pub fn write_progress(&self) -> Option<(&str, usize, usize)> {
         self.tasks.progress()
     }
-    pub fn request(&mut self, time: u32, demand: &[BrickRequest], prefetch: &[BrickRequest]) {
+    pub fn request(&mut self, stream: Stream<'_>) {
         if self.loading.is_some() {
             return;
         }
         let Some(channels) = self.source.as_ref().and_then(Loader::channels) else {
             return;
         };
+        let time = stream.time;
         let count = channels.pyramid().channel_count();
         let reel = Reel::new(channels.pyramid().frame_count(), time);
         let now = Instant::now();
@@ -954,12 +958,16 @@ impl Session {
         let Some(loader) = source.as_ref() else {
             return;
         };
+        loader.plan(stream.wanted);
         let bytes = |request: &BrickRequest| packed_bytes(count, request.channels);
         let mut used = in_flight.iter().map(bytes).sum::<u64>();
         let mut held = in_flight.len();
-        let mut demand_batch = Vec::with_capacity(demand.len().min(MAX_IN_FLIGHT));
-        let mut prefetch_batch = Vec::with_capacity(prefetch.len().min(MAX_IN_FLIGHT));
-        for (bricks, batch) in [(demand, &mut demand_batch), (prefetch, &mut prefetch_batch)] {
+        let mut demand_batch = Vec::with_capacity(stream.volume.len().min(MAX_IN_FLIGHT));
+        let mut prefetch_batch = Vec::with_capacity(stream.prefetch.len().min(MAX_IN_FLIGHT));
+        for (bricks, batch) in [
+            (stream.volume, &mut demand_batch),
+            (stream.prefetch, &mut prefetch_batch),
+        ] {
             for request in bricks {
                 if !reel.live(request.time) || in_flight.contains(request) {
                     continue;
@@ -1100,7 +1108,12 @@ mod tests {
         session
             .failed
             .insert(brick, Backoff::failed(None, Instant::now(), true));
-        session.request(0, &[], &[]);
+        session.request(crate::Stream {
+            time: 0,
+            wanted: &[brick],
+            volume: &[brick],
+            prefetch: &[],
+        });
         assert!(
             matches!(
                 session.failed.get(&brick),

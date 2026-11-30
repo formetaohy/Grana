@@ -1,6 +1,7 @@
+use std::collections::HashSet;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering as AtomicOrdering};
-use std::sync::{Arc, RwLock};
+use std::sync::{Arc, Mutex, RwLock};
 
 use grana_exec::{Cancel, Executor, Pipe, Poll, Priority, Role, Sender};
 use grana_image::{Format, Image, Plate, Series, Source};
@@ -62,6 +63,8 @@ struct Shared {
     drifts: RwLock<Drifts>,
     channels: RwLock<Option<Arc<Channels>>>,
     generation: AtomicU64,
+    wanted: RwLock<HashSet<BrickRequest>>,
+    shed: Mutex<Vec<BrickRequest>>,
     closed: AtomicBool,
 }
 
@@ -73,6 +76,29 @@ impl Shared {
 
     fn live(&self, time: u32) -> bool {
         self.reel().is_none_or(|reel| reel.live(time))
+    }
+
+    fn set_plan(&self, wanted: &[BrickRequest]) {
+        let mut held = self
+            .wanted
+            .write()
+            .unwrap_or_else(|error| error.into_inner());
+        held.clear();
+        held.extend(wanted.iter().copied());
+    }
+
+    fn wants(&self, request: &BrickRequest) -> bool {
+        self.wanted
+            .read()
+            .unwrap_or_else(|error| error.into_inner())
+            .contains(request)
+    }
+
+    fn shed(&self, request: BrickRequest) {
+        self.shed
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .push(request);
     }
 }
 
@@ -119,6 +145,8 @@ impl Loader {
                     drifts: RwLock::new(Drifts::new()),
                     channels: RwLock::new(Some(channels)),
                     generation: AtomicU64::new(0),
+                    wanted: RwLock::new(HashSet::new()),
+                    shed: Mutex::new(Vec::new()),
                     closed: AtomicBool::new(false),
                 }),
                 source,
@@ -152,6 +180,8 @@ impl Loader {
             drifts: RwLock::new(Drifts::new()),
             channels: RwLock::new(None),
             generation: AtomicU64::new(0),
+            wanted: RwLock::new(HashSet::new()),
+            shed: Mutex::new(Vec::new()),
             closed: AtomicBool::new(false),
         });
         let reader = Executor::lane(Role::Read);
@@ -191,6 +221,20 @@ impl Loader {
 
     pub fn invalidate(&self) {
         self.shared.generation.fetch_add(1, AtomicOrdering::Relaxed);
+    }
+
+    pub fn plan(&self, wanted: &[BrickRequest]) {
+        self.shared.set_plan(wanted);
+    }
+
+    pub fn take_shed(&self) -> Vec<BrickRequest> {
+        std::mem::take(
+            &mut *self
+                .shared
+                .shed
+                .lock()
+                .unwrap_or_else(|error| error.into_inner()),
+        )
     }
 
     pub fn request(&self, demand: &[BrickRequest], prefetch: &[BrickRequest]) -> bool {
@@ -375,6 +419,10 @@ fn read(
     if stopped() {
         return;
     }
+    if !shared.wants(&request) {
+        shared.shed(request);
+        return;
+    }
     let Some(channels) = shared
         .channels
         .read()
@@ -400,6 +448,10 @@ fn read(
             if stopped() {
                 return;
             }
+            if !shared.wants(&request) {
+                shared.shed(request);
+                return;
+            }
             let bytes = data.bytes();
             let packed = PackedBrick::of(&data, channels.pyramid(), request.channels);
             events.send_until(
@@ -413,7 +465,7 @@ fn read(
             );
         }
         Err(error) => {
-            if stopped() {
+            if stopped() || !shared.wants(&request) {
                 return;
             }
             events.send_until(
@@ -426,5 +478,86 @@ fn read(
                 stopped,
             );
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::{Duration, Instant};
+
+    use grana_volume::{BrickGrid, Channel, Extent, Spacing, Volume, VoxelData};
+
+    use super::*;
+
+    fn opened() -> (Loader, Vec<BrickRequest>) {
+        let extent = Extent::new(128, 128, 64);
+        let volume = Volume::new(
+            extent,
+            Spacing::new(1.0, 1.0, 1.0),
+            vec![Channel::new(
+                "signal",
+                [0.3, 0.6, 1.0],
+                VoxelData::U16(vec![0; extent.voxel_count() as usize]),
+            )],
+        );
+        let (loader, _) = Loader::memory(VolumeSeries::new(vec![volume], 1.0));
+        let grid = BrickGrid::new(extent);
+        let requests = (0..grid.count())
+            .map(|index| BrickRequest::new(0, 0, grid.coord(index)))
+            .collect();
+        (loader, requests)
+    }
+
+    fn drain(loader: &Loader) -> (Vec<BrickRequest>, Vec<BrickRequest>, bool) {
+        let mut delivered = Vec::new();
+        let mut failed = false;
+        while let Some(event) = loader.poll() {
+            match event {
+                Event::Brick { request, .. } => delivered.push(request),
+                Event::ReadFailed { .. } => failed = true,
+                Event::Opened(_) | Event::Failed(_) => {}
+            }
+        }
+        (delivered, loader.take_shed(), failed)
+    }
+
+    fn settle(loader: &Loader, expected: usize) -> (Vec<BrickRequest>, Vec<BrickRequest>) {
+        let deadline = Instant::now() + Duration::from_secs(60);
+        let mut delivered = Vec::new();
+        let mut shed = Vec::new();
+        while delivered.len() + shed.len() < expected {
+            let (held, dropped, failed) = drain(loader);
+            assert!(!failed, "an in-memory brick never fails to read");
+            delivered.extend(held);
+            shed.extend(dropped);
+            assert!(
+                Instant::now() < deadline,
+                "the loader settled {} of {expected} reads",
+                delivered.len() + shed.len()
+            );
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        (delivered, shed)
+    }
+
+    #[test]
+    fn a_read_a_plan_lets_go_costs_no_bytes() {
+        let (loader, requests) = opened();
+        loader.plan(&[]);
+        assert!(loader.request(&requests, &[]));
+        let (delivered, shed) = settle(&loader, requests.len());
+        assert!(
+            delivered.is_empty(),
+            "{} reads ran under a plan that wanted none of them",
+            delivered.len()
+        );
+        assert_eq!(shed.len(), requests.len(), "every read was let go");
+
+        let wanted = &requests[..1];
+        loader.plan(wanted);
+        assert!(loader.request(wanted, &[]));
+        let (delivered, shed) = settle(&loader, wanted.len());
+        assert_eq!(delivered, wanted, "the read the plan wants is delivered");
+        assert!(shed.is_empty(), "a wanted read is never let go");
     }
 }

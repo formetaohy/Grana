@@ -296,7 +296,7 @@ impl Export {
             Err(detail) => return self.fail(detail),
         };
         self.attempts += 1;
-        if info.truncated {
+        if info.truncated || info.starved {
             return self.fail(truncation(renderer));
         }
         if info.drawn && !info.surfaces.complete() {
