@@ -48,5 +48,5 @@ pub use surface::{
     SeedPolicy, Sources, SurfaceBuilder, SurfaceScan, SurfaceWorker, apply, merge, recut, split,
     surface_level,
 };
-pub use trace::{TraceBand, TraceVoxel, Traced, Tracer};
+pub use trace::{TraceBand, TraceVoxel, Traced, Tracer, trace_halo};
 pub use track::TrackLinker;

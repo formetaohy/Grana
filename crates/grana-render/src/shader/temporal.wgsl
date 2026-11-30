@@ -112,16 +112,39 @@ fn encode_reach(held: Specimen) -> f32 {
     return clamp(0.5 * held.reach * temporal.depth.y, 0.0, ENCODED_CEILING);
 }
 
-fn survives(encoded: f32, world: Specimen) -> bool {
+struct Matched {
+    statistics: vec4<f32>,
+    valid: bool,
+}
+
+fn depth_difference(encoded: f32, world: Specimen) -> f32 {
     if (!world.known) {
-        return encoded >= NO_SURFACE_EDGE;
+        return select(1.0e20, 0.0, encoded >= NO_SURFACE_EDGE);
     }
     if (encoded >= NO_SURFACE_EDGE) {
-        return false;
+        return 1.0e20;
     }
     let held = encoded * 2.0 * temporal.depth.z;
-    let margin = max(DEPTH_MARGIN * pixel_world(world.reach), temporal.quantum.x);
-    return abs(held - world.reach) <= margin;
+    return abs(held - world.reach);
+}
+
+fn matched_statistics(uv: vec2<f32>, extent: vec2<f32>, low: vec2<i32>, high: vec2<i32>, world: Specimen, strict: bool) -> Matched {
+    let nearest = clamp(vec2<i32>(uv * extent), low, high);
+    let statistics = textureLoad(history_statistics, nearest, 0);
+    if (!strict) {
+        return Matched(statistics, true);
+    }
+    let base = vec2<i32>(floor(uv * extent - 0.5));
+    var score = depth_difference(statistics.w, world);
+    for (var y = 0; y <= 1; y += 1) {
+        for (var x = 0; x <= 1; x += 1) {
+            let at = clamp(base + vec2<i32>(x, y), low, high);
+            let candidate = textureLoad(history_statistics, at, 0);
+            score = min(score, depth_difference(candidate.w, world));
+        }
+    }
+    let margin = max(DEPTH_MARGIN * pixel_world(world.reach), temporal.quantum.x) + temporal.quantum.y;
+    return Matched(statistics, score <= margin);
 }
 
 fn reproject(world: vec3<f32>, extent: vec2<f32>) -> Reprojection {
@@ -162,11 +185,11 @@ fn fs_main(input: VertexOutput) -> TemporalOutput {
     if (!projection.valid) {
         return fresh(colour, world);
     }
-    let at = clamp(vec2<i32>(projection.uv * extent), origin, last);
-    let stored = textureLoad(history_statistics, pixel, 0);
-    if (temporal.flags.y > 0.5 && !survives(textureLoad(history_statistics, at, 0).w, world)) {
+    let matched = matched_statistics(projection.uv, extent, origin, last, world, temporal.flags.y > 0.5);
+    if (!matched.valid) {
         return fresh(colour, world);
     }
+    let stored = matched.statistics;
     var held = textureSampleLevel(history_color, history_sampler, projection.uv, 0.0);
     var odd = stored.z;
     if (temporal.flags.y > 0.5) {

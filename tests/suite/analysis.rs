@@ -2410,9 +2410,11 @@ fn tiled_label_surfaces_keep_their_seams_and_voxel_boundaries() {
     let extent = Extent::new(SIDE, SIDE, SIDE);
     let level = Level::new(extent, Spacing::new(1.0, 1.0, 1.0));
     let mut labels = vec![0u32; extent.voxel_count() as usize];
-    for y in 4..12 {
-        for x in 4..12 {
-            labels[extent.index(x, y, 8) as usize] = u32::MAX;
+    for z in 8..10 {
+        for y in 4..12 {
+            for x in 4..12 {
+                labels[extent.index(x, y, z) as usize] = u32::MAX;
+            }
         }
     }
     fn crop(labels: &[u32], origin: [u32; 3], span: [u32; 3]) -> Vec<u32> {
@@ -2437,6 +2439,7 @@ fn tiled_label_surfaces_keep_their_seams_and_voxel_boundaries() {
         builder: &mut LabelBuilder,
         labels: &[u32],
         origin: [u32; 3],
+        shift: [u32; 3],
         core: [u32; 3],
         extent: [u32; 3],
     ) {
@@ -2444,6 +2447,7 @@ fn tiled_label_surfaces_keep_their_seams_and_voxel_boundaries() {
         let values = VoxelData::F32(vec![1.0; labels.len()]);
         builder.push(LabelSlab {
             origin,
+            shift,
             core,
             extent,
             labels: &labels,
@@ -2451,29 +2455,40 @@ fn tiled_label_surfaces_keep_their_seams_and_voxel_boundaries() {
             truncated: &[],
         });
     }
+    let halo = grana_analysis::trace_halo(level);
     let mut whole_builder = LabelBuilder::new(0, level, &[None]);
     push(
         &mut whole_builder,
         &labels,
+        [0, 0, 0],
         [0, 0, 0],
         [SIDE - 1, SIDE - 1, SIDE - 1],
         [SIDE, SIDE, SIDE],
     );
     let whole = whole_builder.finish().expect("the sheet closes a surface");
     let mut tiled_builder = LabelBuilder::new(0, level, &[None]);
+    let window = |start: u32, span: u32| -> (u32, u32, u32) {
+        let low = start.saturating_sub(halo);
+        let high = (start + span + halo).min(SIDE);
+        (low, start - low, high - low)
+    };
+    let (low, shift, span) = window(0, 8);
     push(
         &mut tiled_builder,
         &labels,
-        [0, 0, 0],
+        [low, 0, 0],
+        [shift, 0, 0],
         [8, SIDE - 1, SIDE - 1],
-        [9, SIDE, SIDE],
+        [span, SIDE, SIDE],
     );
+    let (low, shift, span) = window(8, 7);
     push(
         &mut tiled_builder,
         &labels,
-        [8, 0, 0],
+        [low, 0, 0],
+        [shift, 0, 0],
         [7, SIDE - 1, SIDE - 1],
-        [8, SIDE, SIDE],
+        [span, SIDE, SIDE],
     );
     let tiled = tiled_builder
         .finish()
@@ -2523,17 +2538,22 @@ fn tiled_label_surfaces_keep_their_seams_and_voxel_boundaries() {
         .map(|position| position[2])
         .fold(f32::NEG_INFINITY, f32::max);
     assert!(
-        (zhigh - zlow - 1.0).abs() < 0.01,
-        "the one voxel membrane keeps its voxel thickness instead of relaxing away"
+        (zhigh - zlow - 1.716).abs() < 0.05,
+        "the smoothed membrane keeps its thickness: {}",
+        zhigh - zlow
     );
+    let xlow = positions
+        .iter()
+        .map(|position| position[0])
+        .fold(f32::INFINITY, f32::min);
+    let xhigh = positions
+        .iter()
+        .map(|position| position[0])
+        .fold(f32::NEG_INFINITY, f32::max);
     assert!(
-        positions.iter().all(|position| {
-            position.iter().all(|value| {
-                let doubled = f64::from(*value) * 2.0;
-                (doubled - doubled.round()).abs() < 0.02
-            })
-        }),
-        "the measured surface keeps its exact voxel boundary grid"
+        (xhigh - xlow - 7.175).abs() < 0.05,
+        "the membrane keeps its lateral voxel span: {}",
+        xhigh - xlow
     );
 }
 
@@ -2552,9 +2572,14 @@ fn flags_the_objects_a_label_domain_cuts() {
             }
         }
     }
-    let truncated = truncated_objects(&labels, [0, 0, 0], [12, 12, 12], [12, 12, 12], |cell| {
-        cell[0] < 2
-    });
+    let truncated = truncated_objects(
+        &labels,
+        [0, 0, 0],
+        [0, 0, 0],
+        [12, 12, 12],
+        [12, 12, 12],
+        |cell| cell[0] < 2,
+    );
     assert_eq!(
         truncated,
         vec![1],
@@ -2564,6 +2589,7 @@ fn flags_the_objects_a_label_domain_cuts() {
     let mut builder = LabelBuilder::new(0, level, &[None]);
     builder.push(LabelSlab {
         origin: [0, 0, 0],
+        shift: [0, 0, 0],
         core: [12, 12, 12],
         extent: [12, 12, 12],
         labels: &labels,

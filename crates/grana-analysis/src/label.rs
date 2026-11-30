@@ -29,6 +29,7 @@ struct Object {
 
 pub struct LabelSlab<'a> {
     pub origin: [u32; 3],
+    pub shift: [u32; 3],
     pub core: [u32; 3],
     pub extent: [u32; 3],
     pub labels: &'a [u32],
@@ -68,6 +69,7 @@ impl LabelBuilder {
     pub fn push(&mut self, slab: LabelSlab<'_>) {
         let LabelSlab {
             origin,
+            shift,
             core,
             extent,
             labels,
@@ -75,8 +77,8 @@ impl LabelBuilder {
             truncated,
         } = slab;
         assert!(
-            (0..3).all(|axis| core[axis] <= extent[axis]),
-            "a label slab holds its core"
+            (0..3).all(|axis| shift[axis] + core[axis] <= extent[axis]),
+            "a label slab holds its shifted core"
         );
         let volume = extent[0] as usize * extent[1] as usize * extent[2] as usize;
         assert_eq!(
@@ -99,12 +101,16 @@ impl LabelBuilder {
         for label in truncated {
             self.truncated.insert(*label);
         }
-        self.measure(origin, core, extent, labels, channels);
+        self.measure(origin, shift, core, extent, labels, channels);
         let cubes = Cubes::U32(CubeSet::of(extent, 0.0, labels));
         self.tracer.push(TraceBand::new(
             self.info,
             origin,
-            [0..core[0], 0..core[1], 0..core[2]],
+            [
+                shift[0]..shift[0] + core[0],
+                shift[1]..shift[1] + core[1],
+                shift[2]..shift[2] + core[2],
+            ],
             &cubes,
         ));
     }
@@ -172,6 +178,7 @@ impl LabelBuilder {
     fn measure(
         &mut self,
         origin: [u32; 3],
+        shift: [u32; 3],
         core: [u32; 3],
         extent: [u32; 3],
         labels: &[u32],
@@ -185,7 +192,11 @@ impl LabelBuilder {
                 for x in 0..extent[0] {
                     let slot = x as usize + width * (y as usize + height * z as usize);
                     let label = labels[slot];
-                    if label == 0 || x >= core[0] || y >= core[1] || z >= core[2] {
+                    let outside = (0..3).any(|axis| {
+                        let cell = [x, y, z][axis];
+                        cell < shift[axis] || cell >= shift[axis] + core[axis]
+                    });
+                    if label == 0 || outside {
                         continue;
                     }
                     let object = self.object(label, self.channels);
@@ -258,13 +269,14 @@ fn shapes(mesh: &Mesh, objects: usize) -> Vec<Option<SurfaceShape>> {
 pub fn truncated_objects(
     labels: &[u32],
     origin: [u32; 3],
+    shift: [u32; 3],
     core: [u32; 3],
     extent: [u32; 3],
     mut beyond: impl FnMut([u32; 3]) -> bool,
 ) -> Vec<u32> {
     assert!(
-        (0..3).all(|axis| core[axis] <= extent[axis]),
-        "a label slab holds its core"
+        (0..3).all(|axis| shift[axis] + core[axis] <= extent[axis]),
+        "a label slab holds its shifted core"
     );
     assert_eq!(
         labels.len(),
@@ -277,9 +289,9 @@ pub fn truncated_objects(
     let width = extent[0] as usize;
     let height = extent[1] as usize;
     let mut objects = Vec::new();
-    for z in 0..core[2] {
-        for y in 0..core[1] {
-            for x in 0..core[0] {
+    for z in shift[2]..shift[2] + core[2] {
+        for y in shift[1]..shift[1] + core[1] {
+            for x in shift[0]..shift[0] + core[0] {
                 let label = labels[x as usize + width * (y as usize + height * z as usize)];
                 if label == 0 {
                     continue;

@@ -1,6 +1,6 @@
 use std::ops::Range;
 
-use grana_analysis::{LabelBuilder, LabelSlab};
+use grana_analysis::{LabelBuilder, LabelSlab, trace_halo};
 use grana_object::SurfaceSet;
 use grana_scene::Drifts;
 use grana_volume::{Level, NoData, VoxelData};
@@ -23,6 +23,7 @@ impl Surfaces {
     pub(super) fn push(
         &mut self,
         origin: [u32; 3],
+        shift: [u32; 3],
         core: [u32; 3],
         labels: &[u32],
         channels: &[VoxelData],
@@ -35,11 +36,12 @@ impl Surfaces {
         );
         let span = (labels.len() / plane) as u32;
         assert!(
-            span >= core[2],
-            "a label slab holds its core and the plane above it"
+            shift[2] + core[2] <= span,
+            "a label slab holds its shifted core"
         );
         self.builder.push(LabelSlab {
             origin,
+            shift,
             core,
             extent: [core[0], core[1], span],
             labels,
@@ -86,16 +88,19 @@ pub(super) fn surfaces(labelled: Labelled<'_>) -> Result<Option<SurfaceSet>, Str
     let info = reader.pyramid().level(level);
     let warps = drifts.warps(time, channels);
     let mut builder = Surfaces::new(level, info, &reader.no_data());
+    let halo = trace_halo(info);
     let mut z = 0u32;
     while z < depth {
         let core = LABEL_SLAB.min(depth - z);
-        let span = (core + 1).min(depth - z);
-        let start = z as usize * plane;
+        let low = z.saturating_sub(halo);
+        let high = (z + core + halo).min(depth);
+        let span = high - low;
+        let start = low as usize * plane;
         let slab = &labels[start..start + span as usize * plane];
         let extent = [
             ranges[0].clone(),
             ranges[1].clone(),
-            ranges[2].start + z..ranges[2].start + z + span,
+            ranges[2].start + low..ranges[2].start + high,
         ];
         let mut data = Vec::with_capacity(channels);
         for channel in 0..channels {
@@ -106,7 +111,8 @@ pub(super) fn surfaces(labelled: Labelled<'_>) -> Result<Option<SurfaceSet>, Str
             );
         }
         builder.push(
-            [ranges[0].start, ranges[1].start, ranges[2].start + z],
+            [ranges[0].start, ranges[1].start, ranges[2].start + low],
+            [0, 0, z - low],
             [width, height, core],
             slab,
             &data,

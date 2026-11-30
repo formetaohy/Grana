@@ -208,8 +208,13 @@ impl Image {
                 ));
             }
         }
-        let (spacing, derived) =
-            spacing(ome, imagej.as_ref(), files.file(base_file), path, sizes[2])?;
+        let (spacing, derived) = spacing(
+            ome,
+            imagej.as_ref(),
+            files.file(base_file),
+            path,
+            [page.width, page.height, sizes[2]],
+        )?;
         let extents = levels.iter().map(|level| level.extent).collect::<Vec<_>>();
         let lookup = |key: &str| ome.and_then(|ome| ome.annotation(key));
         let calibration = grana_archive::calibration_from(lookup)
@@ -798,7 +803,7 @@ fn spacing(
     imagej: Option<&ImageJ>,
     volume: &File,
     path: &Path,
-    depth: u32,
+    extent: [u32; 3],
 ) -> Result<(Spacing, Calibration), Error> {
     let physical = ome.map(|ome| ome.physical).unwrap_or([None; 3]);
     let declared = imagej.and_then(ImageJ::unit);
@@ -806,11 +811,19 @@ fn spacing(
     let y_tag = scale(volume, TAG_Y_RESOLUTION, path, declared)?;
     let lateral = physical[0].is_some() || x_tag.is_some();
     if !lateral {
-        return Ok((Spacing::new(1.0, 1.0, 1.0), Calibration::Uncalibrated));
+        let bounded = volume
+            .directory()
+            .ascii(&volume.store, TAG_IMAGE_DESCRIPTION, path)?
+            .and_then(|text| crate::bounding::bounding_box(&text, extent));
+        return Ok(match bounded {
+            Some(spacing) => (spacing, Calibration::Inferred),
+            None => (Spacing::new(1.0, 1.0, 1.0), Calibration::Uncalibrated),
+        });
     }
     let x = physical[0].or(x_tag).unwrap_or(1.0);
     let y = physical[1].or(y_tag).unwrap_or(x);
     let axial = physical[2].or_else(|| imagej.and_then(ImageJ::spacing));
+    let depth = extent[2];
     let Some(z) = axial else {
         if depth <= 1 {
             return Ok((Spacing::new(x, y, x), Calibration::Recorded));

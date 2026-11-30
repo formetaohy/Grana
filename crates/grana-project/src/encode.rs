@@ -11,8 +11,8 @@ use grana_measure::{
 };
 use grana_object::{
     CellSet, FilamentSet, FilamentStatistics, FilamentTopology, IntensityTable, Link,
-    LinkConfidence, ObjectIds, RelationFrame, SampleStatistics, Skeleton, Spot, SpotSet,
-    SurfaceSet, SurfaceStatistics, Track, TrackIds, TrackLink, TrackNode, TrackSet,
+    LinkConfidence, ObjectIds, RelationFrame, SampleStatistics, Skeleton, SurfaceSet,
+    SurfaceStatistics, Track, TrackIds, TrackLink, TrackNode, TrackSet,
 };
 use grana_scene::{
     Alignment, Annotation, AnnotationKind, AnnotationState, ChannelState, ColocResult, ColocState,
@@ -25,6 +25,7 @@ use grana_volume::{Clip, Fingerprint, Intensity, Region};
 use grana_warp::Warp;
 
 use grana_codec::Encoder;
+use grana_store::Payload;
 
 use crate::codec::Encode;
 use crate::project::{Export, NamedView, Project, Shape, Source, ViewState};
@@ -1188,30 +1189,34 @@ impl Encode for TrackColor {
 
 impl Encode for grana_scene::Frame {
     fn encode(&self, writer: &mut Encoder<'_>) {
-        self.shared().encode(writer);
-    }
-}
-
-impl Encode for ObjectFrame {
-    fn encode(&self, writer: &mut Encoder<'_>) {
         writer.step();
         match self {
-            Self::Spots(set) => {
+            grana_scene::Frame::Paged { page, .. } => {
                 writer.u8(TAG_SPOTS);
-                set.encode(writer);
+                match page.copy() {
+                    Some(bytes) => writer.blob(&bytes),
+                    None => writer.fail("a paged localization frame keeps its bytes"),
+                }
             }
-            Self::Surfaces(set) => {
-                writer.u8(TAG_SURFACES);
-                set.encode(writer);
-            }
-            Self::Filaments(set) => {
-                writer.u8(TAG_FILAMENTS);
-                set.encode(writer);
-            }
-            Self::Cells(set) => {
-                writer.u8(TAG_CELLS);
-                set.encode(writer);
-            }
+            grana_scene::Frame::Resident(frame) => match frame.as_ref() {
+                ObjectFrame::Spots(set) => {
+                    writer.u8(TAG_SPOTS);
+                    let bytes = grana_object::SpotPage::new(std::sync::Arc::clone(set)).encode();
+                    writer.blob(&bytes);
+                }
+                ObjectFrame::Surfaces(set) => {
+                    writer.u8(TAG_SURFACES);
+                    set.encode(writer);
+                }
+                ObjectFrame::Filaments(set) => {
+                    writer.u8(TAG_FILAMENTS);
+                    set.encode(writer);
+                }
+                ObjectFrame::Cells(set) => {
+                    writer.u8(TAG_CELLS);
+                    set.encode(writer);
+                }
+            },
         }
     }
 }
@@ -1244,34 +1249,6 @@ impl Encode for TrackIds {
         writer.count(self.len());
         for id in self.as_slice() {
             writer.u32(id.raw());
-        }
-    }
-}
-
-impl Encode for SpotSet {
-    fn encode(&self, writer: &mut Encoder<'_>) {
-        writer.count(self.level());
-        self.ids().encode(writer);
-        self.spots().encode(writer);
-        self.intensities().encode(writer);
-    }
-}
-
-impl Encode for Spot {
-    fn encode(&self, writer: &mut Encoder<'_>) {
-        for value in self.center() {
-            writer.f32(value);
-        }
-        for value in self.sigma() {
-            writer.f32(value);
-        }
-        writer.f32(self.quality());
-        match self.group() {
-            None => writer.u8(0),
-            Some(group) => {
-                writer.u8(1);
-                writer.u32(group);
-            }
         }
     }
 }

@@ -121,7 +121,9 @@ impl Offline {
         }
         let pyramid = scene.dataset.pyramid().clone();
         let size = plan.size.to_array();
-        let needed = match plan::residency(&plan, &pyramid) {
+        let mut demand = grana_engine::demand(&scene);
+        demand.transparent |= plan.transparent;
+        let needed = match plan::residency(&plan, &pyramid, demand.volume) {
             Ok(needed) => needed,
             Err(detail) => return Outcome::Failed { detail },
         };
@@ -145,8 +147,6 @@ impl Offline {
         };
         let ceiling =
             EXPORT_CEILING.min(self.ledger.spare().saturating_add(self.renderer.claimed()));
-        let mut demand = grana_engine::demand(&scene);
-        demand.transparent |= plan.transparent;
         let samples = match demand.volume {
             true => crate::export::SAMPLES,
             false => 1,

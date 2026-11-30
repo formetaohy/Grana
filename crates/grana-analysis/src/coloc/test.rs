@@ -181,6 +181,11 @@ fn fill(shuffled: &mut [f32], source: &[f32], dims: [u32; 3], block: [u32; 3], o
         dims[1].div_ceil(block[1]),
         dims[2].div_ceil(block[2]),
     ];
+    let strides = [
+        1usize,
+        dims[0] as usize,
+        dims[0] as usize * dims[1] as usize,
+    ];
     for (destination, origin) in order.iter().enumerate() {
         let origin = decode(*origin, blocks);
         let target = decode(destination as u32, blocks);
@@ -202,9 +207,11 @@ fn fill(shuffled: &mut [f32], source: &[f32], dims: [u32; 3], block: [u32; 3], o
                         break;
                     }
                     let source_x = mirror(origin[0] * block[0] + local_x, dims[0]);
-                    let target_index = (x + dims[0] * (y + dims[1] * z)) as usize;
-                    let source_index =
-                        (source_x + dims[0] * (source_y + dims[1] * source_z)) as usize;
+                    let target_index =
+                        x as usize + strides[1] * y as usize + strides[2] * z as usize;
+                    let source_index = source_x as usize
+                        + strides[1] * source_y as usize
+                        + strides[2] * source_z as usize;
                     shuffled[target_index] = source[source_index];
                 }
             }

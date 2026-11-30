@@ -584,7 +584,9 @@ fn object_geometry_follows_the_drift_and_the_registration() {
     assert_eq!(spot, expected(origin), "a detected spot follows the drift");
     let state = scene.state();
     let mut restored = Scene::new(Dataset::synthetic("drift", image.pyramid().clone()));
-    restored.restore(state);
+    restored
+        .restore(state)
+        .expect("a drifting scene restores into its dataset");
     let kept = match restored
         .objects
         .get(surfaces)

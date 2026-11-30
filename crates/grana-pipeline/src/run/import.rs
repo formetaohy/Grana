@@ -1,7 +1,7 @@
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use crate::channels::Channels;
-use grana_analysis::{LabelBuilder, LabelSlab};
+use grana_analysis::{LabelBuilder, LabelSlab, trace_halo};
 use grana_object::ObjectIdSource;
 use grana_scene::{Drifts, ObjectFrame};
 use grana_volume::{Pyramid, VoxelData};
@@ -87,18 +87,28 @@ pub fn import(
             .untransform(warp.translation())
             .map(|value| value.round() as i64);
         let mut builder = LabelBuilder::new(image_level, info, &reader.no_data());
+        let halo = trace_halo(info);
         for (origin, core) in &cores {
             if cancel.load(Ordering::Relaxed) {
                 return Ok(());
             }
-            let mut span = [0u32; 3];
+            let mut window = [[0u32; 2]; 3];
             for axis in 0..3 {
-                span[axis] = (core[axis] + 1).min(limits[axis] - origin[axis]);
+                window[axis] = [
+                    origin[axis].saturating_sub(halo),
+                    (origin[axis] + core[axis] + halo).min(limits[axis]),
+                ];
+            }
+            let mut span = [0u32; 3];
+            let mut shift = [0u32; 3];
+            for axis in 0..3 {
+                span[axis] = window[axis][1] - window[axis][0];
+                shift[axis] = origin[axis] - window[axis][0];
             }
             let ranges = [
-                origin[0]..origin[0] + span[0],
-                origin[1]..origin[1] + span[1],
-                origin[2]..origin[2] + span[2],
+                window[0][0]..window[0][1],
+                window[1][0]..window[1][1],
+                window[2][0]..window[2][1],
             ];
             let data = match warp.field_grid() {
                 None => label
@@ -114,12 +124,17 @@ pub fn import(
                     .map_err(|error| error.to_string())?;
                 channels.push(values);
             }
-            let truncated =
-                grana_analysis::truncated_objects(&data, *origin, *core, span, |cell| {
-                    (0..3).any(|axis| cell[axis] >= limits[axis])
-                });
+            let truncated = grana_analysis::truncated_objects(
+                &data,
+                [window[0][0], window[1][0], window[2][0]],
+                shift,
+                *core,
+                span,
+                |cell| (0..3).any(|axis| cell[axis] >= limits[axis]),
+            );
             builder.push(LabelSlab {
-                origin: *origin,
+                origin: [window[0][0], window[1][0], window[2][0]],
+                shift,
                 core: *core,
                 extent: span,
                 labels: &data,

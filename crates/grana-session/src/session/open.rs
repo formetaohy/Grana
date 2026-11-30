@@ -550,22 +550,36 @@ impl Session {
                         Spacing::new(shape.spacing[0], shape.spacing[1], shape.spacing[2]),
                         shape.calibration,
                     );
-                    scene.restore(pending.project.scene);
-                    scene.set_calibration_origin(CalibrationOrigin::Project);
-                    grana_log::info!(
-                        target: "grana::calibration",
-                        spacing = ?scene.dataset.spacing(),
-                        origin = ?CalibrationOrigin::Project,
-                        "the project set the voxel size"
-                    );
-                    self.measure.restore(pending.project.measure, &scene);
-                    let view = pending.project.view;
-                    self.views = pending.project.views;
-                    self.timeline = view.timeline.clone();
-                    self.export = view.export;
-                    self.view = Some(view);
-                    self.project = Some(pending.path);
-                    imports = false;
+                    match scene.restore(pending.project.scene) {
+                        Ok(()) => {
+                            scene.set_calibration_origin(CalibrationOrigin::Project);
+                            grana_log::info!(
+                                target: "grana::calibration",
+                                spacing = ?scene.dataset.spacing(),
+                                origin = ?CalibrationOrigin::Project,
+                                "the project set the voxel size"
+                            );
+                            self.measure.restore(pending.project.measure, &scene);
+                            let view = pending.project.view;
+                            self.views = pending.project.views;
+                            self.timeline = view.timeline.clone();
+                            self.export = view.export;
+                            self.view = Some(view);
+                            self.project = Some(pending.path);
+                            imports = false;
+                        }
+                        Err(fault) => {
+                            restored = Restored::Mismatch;
+                            grana_log::error!(
+                                target: "grana::project",
+                                detail = fault.detail(),
+                                "the project analysis does not fit the dataset"
+                            );
+                            self.message = Some(Message::error(
+                                "the project analysis does not fit this dataset, so it opens without its recorded state",
+                            ));
+                        }
+                    }
                 }
                 Err(mismatch) => {
                     restored = Restored::Mismatch;

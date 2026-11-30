@@ -213,6 +213,7 @@ pub fn grow(
             let truncated = grana_analysis::truncated_objects(
                 band.labels(),
                 [ranges[0].start, ranges[1].start, band.start()],
+                [0, 0, band.shift()],
                 [width, height, band.core()],
                 [width, height, span],
                 |cell| {
@@ -223,6 +224,7 @@ pub fn grow(
             );
             surfaces.push(
                 [ranges[0].start, ranges[1].start, band.start()],
+                [0, 0, band.shift()],
                 [width, height, band.core()],
                 band.labels(),
                 &data,

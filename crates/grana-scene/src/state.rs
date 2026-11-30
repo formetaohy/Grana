@@ -167,14 +167,12 @@ impl Scene {
         }
     }
 
-    pub fn restore(&mut self, state: SceneState) {
-        let shape = SceneShape::new(self.base_channels(), self.frame_count());
-        if let Err(fault) = state.validate(shape) {
-            panic!(
-                "a scene state matches the dataset it was captured from: {}",
-                fault.detail()
-            );
-        }
+    pub fn restore(&mut self, state: SceneState) -> Result<(), crate::validate::SceneFault> {
+        let shape = SceneShape::new(
+            &self.dataset.channels()[..self.base_channels()],
+            self.frame_count(),
+        );
+        state.validate(shape)?;
         let derived = state.derived != self.derived_shared();
         if derived {
             let specs = state
@@ -261,6 +259,7 @@ impl Scene {
         );
         self.validate_selections();
         self.sync_masks();
+        Ok(())
     }
 
     pub fn document_hash(&self) -> u64 {
@@ -405,7 +404,7 @@ impl Scene {
                 .get(selection.set)
                 .is_some_and(|set| match selection.item {
                     Item::Object(id) => (0..set.frame_count())
-                        .filter_map(|time| set.frame_shared(time))
+                        .filter_map(|time| set.frame_handle(time))
                         .any(|frame| frame.index_of(id).is_some()),
                     Item::Track(track) => set
                         .tracks()

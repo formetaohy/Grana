@@ -1,4 +1,5 @@
 mod archive;
+mod bounding;
 mod codec;
 mod color;
 mod directory;

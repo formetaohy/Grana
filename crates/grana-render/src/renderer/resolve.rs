@@ -68,13 +68,14 @@ pub(super) fn accumulate(stage: Accumulate<'_>) -> bool {
         queue,
         temporal::State {
             previous: target.temporal.camera().unwrap_or(current),
-            eye: target.temporal.eye().unwrap_or(eye),
+            eye,
             intact,
             clamp,
             ceiling: temporal::SAMPLE_BUDGET as f32,
             exposure,
             reach,
             history: target.temporal.reach(),
+            shift: (eye - target.temporal.eye().unwrap_or(eye)).length(),
         },
     );
     let geometry = target.geometry(device, layouts, dummy_normal, dummy_volume, volume);

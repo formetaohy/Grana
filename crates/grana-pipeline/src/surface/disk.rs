@@ -5,7 +5,7 @@ use grana_object::{IntensityTable, SampleStatistics, SurfaceStatistics, Truncati
 use grana_store::{Crc32, DiskCache, DiskEntry};
 
 const MAGIC: [u8; 8] = *b"GRANASRF";
-const VERSION: u32 = 3;
+const VERSION: u32 = 4;
 const HEADER: usize = 80;
 const TRAILER: usize = 4;
 const SUFFIX: &str = "surface";

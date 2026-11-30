@@ -271,10 +271,11 @@ pub fn plan_with(scene: &Scene, lens: Option<Lens<'_>>, cache: &mut Cache) -> Ta
         });
     }
     let lod = lens.map(|lens| {
-        LodView::new(
+        LodView::snap(
             lens.camera.eye().to_array(),
             lens.camera.pixels_per_world(lens.height),
             lens.camera.projection().orthographic(),
+            lens.camera.distance(),
         )
     });
     Targets {
@@ -456,7 +457,7 @@ pub fn frame(
                 base,
             );
             topology.mix(layer.key.digest());
-            topology.mix(layer.geometry);
+            topology.mix(geometry_id.raw());
             topology.mix(stamp.raw());
             topology.mix(count as u64);
             topology.mix(u64::from(base));

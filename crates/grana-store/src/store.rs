@@ -3,6 +3,7 @@ use std::collections::{BinaryHeap, HashMap};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard};
 
+use crate::digest::Digest;
 use crate::error::Error;
 use crate::page::{Decode, Payload, StoreId};
 use crate::scratch::Scratch;
@@ -62,10 +63,12 @@ enum Slot {
         payload: Arc<dyn Payload>,
         bytes: u64,
         encoded: Option<Encoded>,
+        digest: Option<Digest>,
         stamp: u64,
     },
     Spilled {
         encoded: Encoded,
+        digest: Digest,
         stamp: u64,
     },
 }
@@ -206,10 +209,17 @@ impl Inner {
         Ok(())
     }
 
-    fn reseat(&mut self, id: u32, encoded: Encoded) {
+    fn reseat(&mut self, id: u32, encoded: Encoded, digest: Digest) {
         self.stamp += 1;
         let stamp = self.stamp;
-        self.entries.insert(id, Slot::Spilled { encoded, stamp });
+        self.entries.insert(
+            id,
+            Slot::Spilled {
+                encoded,
+                digest,
+                stamp,
+            },
+        );
     }
 }
 
@@ -243,6 +253,7 @@ impl SpillStore {
                 payload: Arc::new(payload),
                 bytes,
                 encoded: None,
+                digest: None,
                 stamp,
             },
         );
@@ -251,6 +262,68 @@ impl SpillStore {
         drop(inner);
         self.settle()?;
         Ok(StoreId::new(id))
+    }
+
+    pub fn insert_encoded<T: Decode>(&self, bytes: Vec<u8>) -> Result<StoreId<T>, Error> {
+        if !T::validate(&bytes) {
+            return Err(Error::Format {
+                path: PathBuf::new(),
+            });
+        }
+        let digest = Digest::of(&bytes);
+        let mut inner = self.inner();
+        let id = inner.next;
+        inner.next += 1;
+        inner.stamp += 1;
+        let stamp = inner.stamp;
+        let encoded = Encoded {
+            offset: inner.length,
+            length: bytes.len() as u64,
+        };
+        inner.write(encoded, &bytes)?;
+        inner.length += encoded.length;
+        inner.spilled += encoded.length;
+        inner.copies += encoded.length;
+        inner.entries.insert(
+            id,
+            Slot::Spilled {
+                encoded,
+                digest,
+                stamp,
+            },
+        );
+        Ok(StoreId::new(id))
+    }
+
+    pub fn encoded(&self, id: u32) -> Option<Vec<u8>> {
+        let mut inner = self.inner();
+        inner.stamp += 1;
+        let stamp = inner.stamp;
+        enum Source {
+            Scratch(Encoded),
+            Payload(Arc<dyn Payload>),
+        }
+        let (source, resident) = {
+            let slot = inner.entries.get_mut(&id)?;
+            slot.touch(stamp);
+            let resident = matches!(slot, Slot::Resident { .. });
+            let source = match slot {
+                Slot::Resident {
+                    encoded: Some(encoded),
+                    ..
+                } => Source::Scratch(*encoded),
+                Slot::Resident { payload, .. } => Source::Payload(Arc::clone(payload)),
+                Slot::Spilled { encoded, .. } => Source::Scratch(*encoded),
+            };
+            (source, resident)
+        };
+        if resident {
+            inner.lru.push(Reverse((stamp, id)));
+        }
+        match source {
+            Source::Scratch(encoded) => inner.bytes(encoded).ok().map(<[u8]>::to_vec),
+            Source::Payload(payload) => Some(payload.encode()),
+        }
     }
 
     pub fn load<T: Decode>(&self, id: StoreId<T>) -> Result<Arc<T>, Error> {
@@ -274,10 +347,14 @@ impl SpillStore {
             let outcome = payload.into_any().downcast::<T>();
             return outcome.map_err(|_| inner.format());
         }
-        let Some(Slot::Spilled { encoded, .. }) = inner.entries.get(&raw) else {
+        let Some(Slot::Spilled {
+            encoded, digest, ..
+        }) = inner.entries.get(&raw)
+        else {
             return Err(Error::Unknown);
         };
         let encoded = *encoded;
+        let digest = *digest;
         let payload = Arc::new(T::decode(inner.bytes(encoded)?).ok_or_else(|| inner.format())?);
         if let Some(slot) = inner.entries.get_mut(&raw)
             && matches!(slot, Slot::Spilled { .. })
@@ -286,6 +363,7 @@ impl SpillStore {
                 payload: Arc::clone(&payload) as Arc<dyn Payload>,
                 bytes: encoded.length,
                 encoded: Some(encoded),
+                digest: Some(digest),
                 stamp,
             };
             inner.resident += encoded.length;
@@ -309,6 +387,30 @@ impl SpillStore {
             inner.lru.push(Reverse((stamp, id)));
         }
         Some(bytes)
+    }
+
+    pub fn digest(&self, id: u32) -> Option<Digest> {
+        let mut inner = self.inner();
+        inner.stamp += 1;
+        let stamp = inner.stamp;
+        let slot = inner.entries.get_mut(&id)?;
+        slot.touch(stamp);
+        let resident = matches!(slot, Slot::Resident { .. });
+        let digest = match slot {
+            Slot::Resident {
+                payload, digest, ..
+            } => {
+                if digest.is_none() {
+                    *digest = Some(Digest::of(&payload.encode()));
+                }
+                digest.expect("a digested slot carries its digest")
+            }
+            Slot::Spilled { digest, .. } => *digest,
+        };
+        if resident {
+            inner.lru.push(Reverse((stamp, id)));
+        }
+        Some(digest)
     }
 
     pub fn release(&self, id: u32) {
@@ -353,29 +455,35 @@ impl SpillStore {
             let Some(id) = inner.victim() else {
                 break;
             };
-            let (payload, bytes, held) = match inner.entries.get(&id) {
+            let (payload, bytes, held, digested) = match inner.entries.get(&id) {
                 Some(Slot::Resident {
                     payload,
                     bytes,
                     encoded,
+                    digest,
                     ..
-                }) => (Arc::clone(payload), *bytes, *encoded),
+                }) => (Arc::clone(payload), *bytes, *encoded, *digest),
                 _ => continue,
             };
-            let (encoded, written) = match held {
-                Some(encoded) => (encoded, false),
+            let (encoded, digest, written) = match held {
+                Some(encoded) => (
+                    encoded,
+                    digested.expect("an encoded resident carries its digest"),
+                    false,
+                ),
                 None => {
                     let payload = payload.encode();
+                    let digest = Digest::of(&payload);
                     let encoded = Encoded {
                         offset: inner.length,
                         length: payload.len() as u64,
                     };
                     inner.write(encoded, &payload)?;
                     inner.length += encoded.length;
-                    (encoded, true)
+                    (encoded, digest, true)
                 }
             };
-            inner.reseat(id, encoded);
+            inner.reseat(id, encoded, digest);
             inner.resident = inner.resident.saturating_sub(bytes);
             inner.spilled += encoded.length;
             if written {

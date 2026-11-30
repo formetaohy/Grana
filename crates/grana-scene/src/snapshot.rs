@@ -24,7 +24,9 @@ impl Scene {
 impl Snapshot {
     pub fn into_scene(self) -> Scene {
         let mut scene = Scene::new(self.dataset);
-        scene.restore(self.state);
+        scene
+            .restore(self.state)
+            .expect("a scene snapshot matches the dataset it captured");
         for (set, overlay) in self.overlays {
             scene.overlays.set(set, overlay);
         }

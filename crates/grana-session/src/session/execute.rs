@@ -1108,7 +1108,17 @@ impl Session {
         let recalibrated = scene.dataset.pyramid() != &pyramid;
         scene.dataset = scene.dataset.with_pyramid(pyramid);
         let derived = scene.derived_shared();
-        scene.restore(state);
+        if let Err(fault) = scene.restore(state) {
+            grana_log::error!(
+                target: "grana::history",
+                detail = fault.detail(),
+                "the recorded state does not fit the scene"
+            );
+            self.message = Some(Message::error(
+                "the recorded state no longer fits this scene, so it was not restored",
+            ));
+            return;
+        }
         let derived = scene.derived_shared() != derived;
         self.measure.restore(measure, scene);
         self.measure.set_roi(scene.region_scope());

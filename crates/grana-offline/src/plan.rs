@@ -59,7 +59,7 @@ pub(crate) struct Needed {
     pub levels: Vec<usize>,
 }
 
-pub(crate) fn residency(plan: &Plan, pyramid: &Pyramid) -> Result<Needed, String> {
+pub(crate) fn residency(plan: &Plan, pyramid: &Pyramid, volume: bool) -> Result<Needed, String> {
     if plan.poses.is_empty() {
         return Err("an export holds at least one pose".to_string());
     }
@@ -68,6 +68,15 @@ pub(crate) fn residency(plan: &Plan, pyramid: &Pyramid) -> Result<Needed, String
         !movie || plan.size.height().is_multiple_of(2) && plan.size.width().is_multiple_of(2),
         "a movie frame holds an even number of pixels"
     );
+    if !volume {
+        return Ok(Needed {
+            detail: grana_render::Detail {
+                level: pyramid.level_count() - 1,
+                bricks: 0,
+            },
+            levels: Vec::new(),
+        });
+    }
     let size = plan.size.to_array();
     let mut detail = grana_render::Detail {
         level: pyramid.level_count() - 1,

@@ -54,7 +54,7 @@ pub use derived::{
 };
 pub use drift::Drift;
 pub use drifts::Drifts;
-pub use frame::Frame;
+pub use frame::{Frame, spot_store};
 pub use grana_display::{ColorState, Coloring, Extent};
 pub use grana_measure::RelationField;
 pub use grana_object::{ObjectAnchor, SurfaceEdit, SurfaceEditKind};

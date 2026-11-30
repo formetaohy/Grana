@@ -7,22 +7,33 @@ use crate::object_set::ObjectSetId;
 use crate::state::{ItemState, SceneState, SetState};
 use crate::{ObjectColor, ObjectKind, Seeds, TrackColor};
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SceneShape {
-    base_channels: usize,
+    palettes: Vec<bool>,
     frame_count: u32,
 }
 
 impl SceneShape {
-    pub fn new(base_channels: usize, frame_count: u32) -> Self {
+    pub fn new(channels: &[grana_volume::ChannelInfo], frame_count: u32) -> Self {
         assert!(
-            base_channels > 0 && frame_count > 0,
+            !channels.is_empty() && frame_count > 0,
             "a dataset holds a channel and a frame"
         );
         Self {
-            base_channels,
+            palettes: channels
+                .iter()
+                .map(|channel| channel.color_table().is_some())
+                .collect(),
             frame_count,
         }
+    }
+
+    fn base_channels(&self) -> usize {
+        self.palettes.len()
+    }
+
+    fn palette(&self, channel: usize) -> bool {
+        self.palettes.get(channel).copied().unwrap_or(false)
     }
 }
 
@@ -48,9 +59,19 @@ impl SceneState {
 
     pub fn validate(&self, shape: SceneShape) -> Result<(), SceneFault> {
         self.check()?;
-        if self.channels.len() != shape.base_channels + self.derived.len() {
+        if self.channels.len() != shape.base_channels() + self.derived.len() {
             return Err(fault(
                 "the scene state carries another channel layout than its dataset",
+            ));
+        }
+        if self
+            .channels
+            .iter()
+            .enumerate()
+            .any(|(index, channel)| channel.transfer.is_none() && !shape.palette(index))
+        {
+            return Err(fault(
+                "the scene state drops the transfer of a plain channel",
             ));
         }
         if self.time >= shape.frame_count {
@@ -73,15 +94,15 @@ impl SceneState {
         if self.drifts.held().any(|drift| {
             drift.frames() != shape.frame_count
                 || drift.reference() >= shape.frame_count
-                || drift.channel() >= shape.base_channels
-        }) || self.drifts.channels() > shape.base_channels
+                || drift.channel() >= shape.base_channels()
+        }) || self.drifts.channels() > shape.base_channels()
         {
             return Err(fault(
                 "the drift correction covers another time series than its dataset",
             ));
         }
         if !self.registration.is_empty()
-            && (self.registration.channels() != shape.base_channels
+            && (self.registration.channels() != shape.base_channels()
                 || self.registration.reference() >= self.registration.channels())
         {
             return Err(fault(
@@ -235,6 +256,14 @@ impl SceneState {
                     "an object set derives from a set the scene does not hold",
                 ));
             }
+            if set.relations.iter().any(|relation| {
+                !ids.contains(&relation.target)
+                    || (relation.target == set.id && relation.shift == 0)
+            }) {
+                return Err(fault(
+                    "a relation names an object set the scene does not hold",
+                ));
+            }
         }
         Ok(())
     }
@@ -344,7 +373,7 @@ impl SceneState {
     fn set_seeds(&self, set: &SetState) -> Result<(), SceneFault> {
         match &set.seeds {
             Seeds::Points(frames) => {
-                if !frames.is_empty() && frames.len() != set.frames.len() {
+                if frames.len() != set.frames.len() {
                     return Err(fault("the seeds cover another set of frames"));
                 }
                 if frames.iter().any(|frame| {
@@ -396,18 +425,36 @@ impl SceneState {
 
     fn set_metrics(&self, set: &SetState) -> Result<(), SceneFault> {
         let channels = self.channels.len();
-        if let Some(classifier) = &set.classifier
-            && classifier.features.iter().any(|feature| {
+        if let Some(classifier) = &set.classifier {
+            if classifier.features.is_empty()
+                || classifier.mean.len() != classifier.features.len()
+                || classifier.scale.len() != classifier.features.len()
+                || classifier.weights.len() != classifier.features.len()
+                || !classifier
+                    .mean
+                    .iter()
+                    .chain(&classifier.scale)
+                    .chain(&classifier.weights)
+                    .chain([&classifier.bias])
+                    .all(|value| value.is_finite())
+                || !classifier.accuracy.is_finite()
+                || classifier.scale.iter().any(|value| *value <= 0.0)
+            {
+                return Err(fault(
+                    "a classifier keeps finite coefficients per measurement",
+                ));
+            }
+            if classifier.features.iter().any(|feature| {
                 !set.kind.measurements(channels).contains(feature)
                     || match feature {
                         Measurement::Intensity { channel, .. } => *channel >= channels,
                         _ => false,
                     }
-            })
-        {
-            return Err(fault(
-                "a classifier names a measurement its set does not carry",
-            ));
+            }) {
+                return Err(fault(
+                    "a classifier names a measurement its set does not carry",
+                ));
+            }
         }
         if let Grouping::Quantile(quantile) = &set.grouping
             && !set
@@ -502,6 +549,7 @@ impl SceneState {
             if pair.a() >= channels
                 || pair.b() >= channels
                 || frames.is_some_and(|frames| result.series().frames().len() != frames)
+                || result.mask() != self.mask
                 || result
                     .mask()
                     .is_some_and(|mask| !self.sets.iter().any(|set| set.id == mask))

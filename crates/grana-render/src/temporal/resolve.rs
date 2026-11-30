@@ -45,6 +45,7 @@ pub(crate) struct State {
     pub(crate) exposure: f32,
     pub(crate) reach: f32,
     pub(crate) history: f32,
+    pub(crate) shift: f32,
 }
 
 #[repr(C)]
@@ -202,7 +203,7 @@ impl Resolve {
                 state.exposure,
             ],
             depth: [1.0 / history, 1.0 / state.reach, history, state.reach],
-            quantum: [history * DEPTH_QUANTUM, 0.0, 0.0, 0.0],
+            quantum: [history * DEPTH_QUANTUM, state.shift, 0.0, 0.0],
         };
         queue.write_buffer(&self.uniforms, 0, bytemuck::bytes_of(&uniforms));
     }

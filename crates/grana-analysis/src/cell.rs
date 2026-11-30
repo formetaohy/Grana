@@ -5,6 +5,7 @@ use grana_object::{CellParams, Mask};
 use grana_volume::{Level, Pyramid, Region};
 
 use crate::schedule;
+use crate::trace::trace_halo;
 
 mod barrier;
 mod flood;
@@ -58,6 +59,7 @@ pub struct GrowField<'a> {
 
 pub struct Band {
     start: u32,
+    shift: u32,
     core: u32,
     planes: u32,
     labels: Vec<u32>,
@@ -66,6 +68,10 @@ pub struct Band {
 impl Band {
     pub fn start(&self) -> u32 {
         self.start
+    }
+
+    pub fn shift(&self) -> u32 {
+        self.shift
     }
 
     pub fn core(&self) -> u32 {
@@ -242,22 +248,27 @@ impl<'a> Growth<'a> {
             return Ok(None);
         }
         let core_planes = (core.end - core.start) as usize;
-        let planes = core_planes + usize::from(core.end < range_z.end);
-        let start = (core.start - domain.start) as usize;
+        let trace = usize::try_from(trace_halo(self.level)).unwrap_or(usize::MAX);
+        let core_low = (core.start - domain.start) as usize;
+        let core_high = core_low + core_planes;
+        let low = core_low.saturating_sub(trace);
+        let high = (core_high + trace).min(dims[2]);
         assert!(
-            start + planes <= dims[2],
-            "a growth band holds its core and the plane above it"
+            core_high <= dims[2],
+            "a growth band holds its core inside its domain"
         );
-        let held = &labels[start * plane..(start + planes) * plane];
-        for label in &held[..core_planes * plane] {
+        let held = &labels[low * plane..high * plane];
+        let shift = core_low - low;
+        for label in &held[shift * plane..(shift + core_planes) * plane] {
             if *label != 0 {
                 self.present[*label as usize - 1] = true;
             }
         }
         Ok(Some(Band {
-            start: core.start,
+            start: domain.start + low as u32,
+            shift: shift as u32,
             core: core_planes as u32,
-            planes: planes as u32,
+            planes: (high - low) as u32,
             labels: held.to_vec(),
         }))
     }

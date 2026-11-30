@@ -1327,8 +1327,8 @@ impl ObjectSet {
     pub fn ids(&self, time: u32) -> ObjectIds {
         self.frames
             .get(time as usize)
-            .and_then(FrameSlot::shared)
-            .map_or_else(ObjectIds::empty, |frame| frame.ids().clone())
+            .and_then(|slot| slot.frame.as_ref())
+            .map_or_else(ObjectIds::empty, Frame::ids)
     }
 
     pub fn id_frames(&self) -> Vec<ObjectIds> {
@@ -1545,8 +1545,8 @@ impl ObjectSet {
             }
         }
         for slot in &set.frames {
-            if let Some(frame) = slot.shared() {
-                set.source.observe(frame.ids());
+            if let Some(frame) = &slot.frame {
+                set.source.observe(&frame.ids());
             }
         }
         set.settle_pages();
@@ -1574,7 +1574,7 @@ impl ObjectSet {
         if let Some(channels) = set
             .frames
             .iter()
-            .find_map(|slot| slot.shared().map(|frame| frame.objects().channels()))
+            .find_map(|slot| slot.frame.as_ref().map(Frame::intensity_channels))
         {
             assert!(
                 channels <= dataset.channels().len(),

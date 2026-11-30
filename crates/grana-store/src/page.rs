@@ -2,6 +2,7 @@ use std::any::Any;
 use std::marker::PhantomData;
 use std::sync::Arc;
 
+use crate::digest::Digest;
 use crate::error::Error;
 use crate::store::SpillStore;
 
@@ -15,6 +16,10 @@ pub trait Payload: Send + Sync + 'static {
 
 pub trait Decode: Payload + Sized {
     fn decode(bytes: &[u8]) -> Option<Self>;
+
+    fn validate(bytes: &[u8]) -> bool {
+        Self::decode(bytes).is_some()
+    }
 }
 
 pub struct StoreId<T> {
@@ -77,12 +82,24 @@ impl<T: Decode> Page<T> {
         }))
     }
 
+    pub fn encoded(store: &Arc<SpillStore>, bytes: Vec<u8>) -> Result<Arc<Self>, Error> {
+        let id = store.insert_encoded::<T>(bytes)?;
+        Ok(Arc::new(Self {
+            store: Arc::clone(store),
+            id,
+        }))
+    }
+
     pub fn load(&self) -> Result<Arc<T>, Error> {
         self.store.load(self.id)
     }
 
     pub fn bytes(&self) -> u64 {
         self.store.bytes(self.id.raw()).unwrap_or_default()
+    }
+
+    pub fn copy(&self) -> Option<Vec<u8>> {
+        self.store.encoded(self.id.raw())
     }
 }
 
@@ -132,6 +149,12 @@ impl<T> Page<T> {
     pub fn store(&self) -> Arc<SpillStore> {
         Arc::clone(&self.store)
     }
+
+    pub fn digest(&self) -> Digest {
+        self.store
+            .digest(self.id.raw())
+            .expect("a page holds its entry in the store")
+    }
 }
 
 impl<T> Clone for Stored<T> {
@@ -155,11 +178,19 @@ impl<T: Decode + std::fmt::Debug> std::fmt::Debug for Stored<T> {
     }
 }
 
-impl<T: Decode + PartialEq> PartialEq for Stored<T> {
+impl<T: Payload + PartialEq> PartialEq for Stored<T> {
     fn eq(&self, other: &Self) -> bool {
-        match (self.load(), other.load()) {
-            (Ok(left), Ok(right)) => left == right,
-            _ => false,
+        match (self, other) {
+            (Self::Resident(left), Self::Resident(right)) => {
+                Arc::ptr_eq(left, right) || left == right
+            }
+            (Self::Paged(left), Self::Paged(right)) => {
+                Arc::ptr_eq(left, right) || left.digest() == right.digest()
+            }
+            (Self::Resident(payload), Self::Paged(page))
+            | (Self::Paged(page), Self::Resident(payload)) => {
+                page.digest() == Digest::of(&payload.encode())
+            }
         }
     }
 }

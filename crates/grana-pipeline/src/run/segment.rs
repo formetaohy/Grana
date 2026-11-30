@@ -280,6 +280,7 @@ impl Slicer<'_> {
         let truncated = grana_analysis::truncated_objects(
             volume.labels(),
             [core[0].start, core[1].start, core[2].start],
+            [0, 0, 0],
             extent,
             extent,
             |cell| {

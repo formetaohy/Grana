@@ -19,9 +19,8 @@ use grana_measure::{
 use grana_object::{
     CellSet, FilamentSet, FilamentStatistics, FilamentTopology, IntensityTable, Link,
     LinkConfidence, MaskEdit, MaskMode, MaskTool, ObjectId, ObjectIds, RelationFrame, RelationPair,
-    RelationReading, SampleStatistics, Skeleton, SolvedConfidence, Spot, SpotSet, SurfaceSet,
-    SurfaceStatistics, SurfaceTopology, Track, TrackId, TrackIds, TrackLink, TrackNode, TrackSet,
-    Truncation,
+    RelationReading, SampleStatistics, Skeleton, SolvedConfidence, SurfaceSet, SurfaceStatistics,
+    SurfaceTopology, Track, TrackId, TrackIds, TrackLink, TrackNode, TrackSet, Truncation,
 };
 use grana_optics::{Kernel, MeasuredPsf, Psf, PsfParams};
 use grana_profile::{Line, Profile, Sample, SampleContext};
@@ -745,10 +744,7 @@ impl Decode for SetState {
         let localization = Option::<LocalizationSource>::decode(reader)?;
         let alignment = Alignment::decode(reader)?;
         let seeds = decode_seeds(reader)?;
-        let frames = Vec::<Option<ObjectFrame>>::decode(reader)?
-            .into_iter()
-            .map(|frame| frame.map(|frame| grana_scene::Frame::resident(Arc::new(frame))))
-            .collect::<Vec<_>>();
+        let frames = decode_frames(reader, kind)?;
         let relations = Vec::<RelationState>::decode(reader)?;
         let provenance = Provenance::decode(reader)?;
         let version = reader.u32()?;
@@ -830,6 +826,60 @@ impl Decode for Visibility {
             _ => Err(FAULT_SHAPE),
         }
     }
+}
+
+fn decode_frames(
+    reader: &mut Reader<'_>,
+    kind: ObjectKind,
+) -> Result<Vec<Option<grana_scene::Frame>>, &'static str> {
+    let frames = reader.count(1)?;
+    let mut decoded = Vec::with_capacity(frames.min(4096));
+    let mut store = None::<Arc<grana_store::SpillStore>>;
+    for _ in 0..frames {
+        if !reader.bool()? {
+            decoded.push(None);
+            continue;
+        }
+        reader.step();
+        let frame = match reader.u8()? {
+            TAG_SPOTS => {
+                if kind != ObjectKind::Spots {
+                    return Err(FAULT_SHAPE);
+                }
+                let bytes = reader.blob()?;
+                let store = store.get_or_insert_with(grana_scene::spot_store);
+                grana_scene::Frame::paged_bytes(store, bytes).map_err(|error| match error {
+                    grana_store::Error::Format { .. } => FAULT_VALUE,
+                    _ => FAULT_SPILL,
+                })?
+            }
+            TAG_SURFACES => {
+                if kind != ObjectKind::Surfaces {
+                    return Err(FAULT_SHAPE);
+                }
+                grana_scene::Frame::resident(Arc::new(ObjectFrame::Surfaces(SurfaceSet::decode(
+                    reader,
+                )?)))
+            }
+            TAG_FILAMENTS => {
+                if kind != ObjectKind::Filaments {
+                    return Err(FAULT_SHAPE);
+                }
+                grana_scene::Frame::resident(Arc::new(ObjectFrame::Filaments(FilamentSet::decode(
+                    reader,
+                )?)))
+            }
+            TAG_CELLS => {
+                if kind != ObjectKind::Cells {
+                    return Err(FAULT_SHAPE);
+                }
+                grana_scene::Frame::resident(Arc::new(ObjectFrame::Cells(CellSet::decode(reader)?)))
+            }
+            _ => return Err(FAULT_SHAPE),
+        };
+        decoded.push(Some(frame));
+    }
+    Ok(decoded)
 }
 
 fn validate_visibility(
@@ -1733,19 +1783,6 @@ impl Decode for TrackMeasurement {
     }
 }
 
-impl Decode for ObjectFrame {
-    fn decode(reader: &mut Reader<'_>) -> Result<Self, &'static str> {
-        reader.step();
-        match reader.u8()? {
-            TAG_SPOTS => Ok(Self::Spots(Arc::new(SpotSet::decode(reader)?))),
-            TAG_SURFACES => Ok(Self::Surfaces(SurfaceSet::decode(reader)?)),
-            TAG_FILAMENTS => Ok(Self::Filaments(FilamentSet::decode(reader)?)),
-            TAG_CELLS => Ok(Self::Cells(CellSet::decode(reader)?)),
-            _ => Err(FAULT_SHAPE),
-        }
-    }
-}
-
 impl Decode for CellSet {
     fn decode(reader: &mut Reader<'_>) -> Result<Self, &'static str> {
         let bodies = SurfaceSet::decode(reader)?;
@@ -1759,39 +1796,6 @@ impl Decode for CellSet {
             return Err(FAULT_SHAPE);
         }
         Ok(Self::new(bodies, nuclei, nucleus_ids))
-    }
-}
-
-impl Decode for SpotSet {
-    fn decode(reader: &mut Reader<'_>) -> Result<Self, &'static str> {
-        let level = reader.count(1)?;
-        let ids = decode_ids(reader)?;
-        let spots = Vec::<Spot>::decode(reader)?;
-        let intensities = IntensityTable::decode(reader)?;
-        if intensities.objects() != spots.len() || ids.len() != spots.len() {
-            return Err(FAULT_SHAPE);
-        }
-        Ok(Self::new(level, ids, spots, intensities))
-    }
-}
-
-impl Decode for Spot {
-    fn decode(reader: &mut Reader<'_>) -> Result<Self, &'static str> {
-        let mut center = [0.0; 3];
-        for value in &mut center {
-            *value = finite(reader.f32()?)?;
-        }
-        let mut sigma = [0.0; 3];
-        for value in &mut sigma {
-            *value = positive(reader.f32()?)?;
-        }
-        let quality = finite(reader.f32()?)?;
-        let group = match reader.u8()? {
-            0 => None,
-            1 => Some(reader.u32()?),
-            _ => return Err(FAULT_TAG),
-        };
-        Ok(Self::grouped(center, sigma, quality, group))
     }
 }
 

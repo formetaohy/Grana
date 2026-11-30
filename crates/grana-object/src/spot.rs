@@ -42,6 +42,11 @@ impl Spot {
             quality.is_finite(),
             "a spot quality must be a finite contrast"
         );
+        assert_ne!(
+            group,
+            Some(u32::MAX),
+            "a spot group never collides with the absent molecule marker"
+        );
         Self {
             center,
             sigma,

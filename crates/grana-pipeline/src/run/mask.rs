@@ -1,6 +1,6 @@
 use std::sync::Arc;
 
-use grana_analysis::{LabelBuilder, LabelSlab};
+use grana_analysis::{LabelBuilder, LabelSlab, trace_halo};
 use grana_object::{
     Mask, MaskEdit, MaskMode, MaskTool, ObjectAnchor, Roi, Shape, SurfaceSet, assign,
 };
@@ -384,17 +384,20 @@ fn rebuild(
     let channels = reader.pyramid().channel_count();
     let no_data = reader.no_data();
     let mut builder = LabelBuilder::new(level, inspected, &no_data);
+    let halo = trace_halo(inspected);
     let mut start = 0;
     while start < extent[2] {
         let core = SLAB.min(extent[2] - start);
+        let low = start.saturating_sub(halo);
+        let high = (start + core + halo).min(extent[2]);
         let core_span = [extent[0], extent[1], core];
-        let span = [extent[0], extent[1], (core + 1).min(extent[2] - start)];
+        let span = [extent[0], extent[1], high - low];
         let ranges = [
             origin[0]..origin[0] + extent[0],
             origin[1]..origin[1] + extent[1],
-            origin[2] + start..origin[2] + start + span[2],
+            origin[2] + low..origin[2] + high,
         ];
-        let labels = labels(mask, origin, span, start);
+        let labels = labels(mask, origin, span, low);
         let warps = request.drifts.warps(frame, channels);
         let mut data = Vec::with_capacity(channels);
         for channel in 0..channels {
@@ -405,7 +408,8 @@ fn rebuild(
             );
         }
         builder.push(LabelSlab {
-            origin: [origin[0], origin[1], origin[2] + start],
+            origin: [origin[0], origin[1], origin[2] + low],
+            shift: [0, 0, start - low],
             core: core_span,
             extent: span,
             labels: &labels,

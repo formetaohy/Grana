@@ -170,15 +170,21 @@ impl SharedLod {
             .selection
             .lock()
             .unwrap_or_else(|error| error.into_inner());
-        selection.current = Some((view, mesh));
-        self.revision.fetch_add(1, Ordering::AcqRel);
-        match selection.requested {
-            Some(requested) if requested != view => Some(requested),
-            Some(_) => {
-                selection.requested = None;
-                selection.running = false;
-                None
+        if selection.requested == Some(view) {
+            let unchanged = selection
+                .current
+                .as_ref()
+                .is_some_and(|(installed, held)| *installed == view && held.key() == key);
+            if !unchanged {
+                selection.current = Some((view, mesh));
+                self.revision.fetch_add(1, Ordering::AcqRel);
             }
+            selection.requested = None;
+            selection.running = false;
+            return None;
+        }
+        match selection.requested {
+            Some(requested) => Some(requested),
             None => {
                 selection.running = false;
                 None

@@ -2,7 +2,9 @@ use std::ops::Range;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use grana_analysis::{CUBE, CubeSet, Cubes, PAD, TraceBand, TraceVoxel, Tracer, offset};
+use grana_analysis::{
+    CUBE, CubeSet, Cubes, PAD, TraceBand, TraceVoxel, Tracer, offset, trace_halo,
+};
 use grana_object::{
     IntensityTable, ObjectId, ObjectIds, SampleAccumulator, SampleStatistics, SurfaceSet,
     SurfaceStatistics, Truncation,
@@ -95,8 +97,13 @@ pub fn trace(
     let concurrent_intensity = channels.saturating_sub(1).min(2) as u64;
     let padded = u64::from(PAD) * u64::from(PAD) * u64::from(PAD);
     let core = u64::from(CUBE) * u64::from(CUBE) * u64::from(CUBE);
-    let resident = 2 * (plane * padded / core) + widest_intensity * concurrent_intensity;
-    let band = (2 * BAND_BYTES / resident.max(1)).clamp(1, u64::from(BAND)) as u32;
+    let cube_plane = plane * padded / core;
+    let intensity_total = widest_intensity * concurrent_intensity;
+    let halo = trace_halo(level);
+    let fixed = 4 * u64::from(halo) * cube_plane + intensity_total;
+    let budget = 2 * BAND_BYTES;
+    let band =
+        (budget.saturating_sub(fixed) / (2 * cube_plane.max(1))).clamp(1, u64::from(BAND)) as u32;
     let windows = (READ_BYTES / plane.max(1)).clamp(1, u64::from(band)) as u32;
     let hint = request
         .occupancy
@@ -118,7 +125,7 @@ pub fn trace(
         hint: hint.as_deref(),
     };
     let read = |z: u32| {
-        let (low, _, high) = band_bounds(z, band, dims[2]);
+        let (low, _, high) = band_bounds(z, band, halo, dims[2]);
         read_band(&source, request.channel, format, background, low, high)
     };
     let intensity_channels = (0..channels)
@@ -138,7 +145,7 @@ pub fn trace(
         if cancel.load(Ordering::Relaxed) {
             return Ok(());
         }
-        let (low, top, high) = band_bounds(z, band, dims[2]);
+        let (low, top, high) = band_bounds(z, band, halo, dims[2]);
         let span = high - low;
         let cubes = following
             .take()
@@ -225,10 +232,10 @@ pub fn trace(
     Ok(())
 }
 
-fn band_bounds(z: u32, band: u32, depth: u32) -> (u32, u32, u32) {
+fn band_bounds(z: u32, band: u32, halo: u32, depth: u32) -> (u32, u32, u32) {
     let top = (z + band).min(depth);
-    let low = z.saturating_sub(1);
-    let high = (top + 1).min(depth);
+    let low = z.saturating_sub(halo);
+    let high = (top + halo).min(depth);
     (low, top, high)
 }
 
