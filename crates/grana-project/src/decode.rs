@@ -1291,7 +1291,7 @@ impl Decode for ObjectParams {
             3 => ObjectKind::Cells,
             _ => return Err(FAULT_SHAPE),
         };
-        const FIELDS: usize = 8;
+        const FIELDS: usize = 9;
         let count = kind.fields().len();
         if count > FIELDS {
             return Err(FAULT_SHAPE);
@@ -1303,33 +1303,40 @@ impl Decode for ObjectParams {
         let unit = |value: f32| (0.0..=1.0).contains(&value);
         let length = |value: f32| value >= 0.0;
         match kind {
-            ObjectKind::Spots if values[0] > 0.0 && values[1] >= 0.0 => Ok(Self::Spots(
-                grana_object::SpotParams::new(values[0], values[1]),
-            )),
+            ObjectKind::Spots if values[0] > 0.0 && values[1] > 0.0 && unit(values[2]) => {
+                Ok(Self::Spots(grana_object::SpotParams::new(
+                    grana_volume::Reach::new(values[0], values[1]),
+                    values[2],
+                )))
+            }
             ObjectKind::Surfaces
                 if unit(values[0])
                     && length(values[1])
-                    && unit(values[2])
-                    && length(values[3])
+                    && length(values[2])
+                    && unit(values[3])
                     && length(values[4])
                     && length(values[5])
-                    && unit(values[6])
-                    && unit(values[7]) =>
+                    && length(values[6])
+                    && unit(values[7])
+                    && unit(values[8]) =>
             {
                 Ok(Self::Surfaces(grana_object::SurfaceParams::new(
                     values[0],
-                    values[1],
-                    values[2],
+                    grana_volume::Reach::new(values[1], values[2]),
                     values[3],
-                    grana_object::SurfaceFilter::new(values[4], values[5], values[6], values[7]),
+                    values[4],
+                    grana_object::SurfaceFilter::new(values[5], values[6], values[7], values[8]),
                 )))
             }
             ObjectKind::Filaments if unit(values[0]) && values[1] > 0.0 => Ok(Self::Filaments(
                 grana_object::FilamentParams::new(values[0], values[1]),
             )),
-            ObjectKind::Cells if values[0] > 0.0 && length(values[1]) => Ok(Self::Cells(
-                grana_object::CellParams::new(values[0], values[1]),
-            )),
+            ObjectKind::Cells if values[0] > 0.0 && length(values[1]) && length(values[2]) => {
+                Ok(Self::Cells(grana_object::CellParams::new(
+                    values[0],
+                    grana_volume::Reach::new(values[1], values[2]),
+                )))
+            }
             _ => Err(FAULT_VALUE),
         }
     }

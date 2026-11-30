@@ -7,7 +7,7 @@ use grana_object::{
     ObjectIds, Shape, Spot, SpotParams, SpotSet, SurfaceFilter, SurfaceParams, SurfaceSet,
     TrackDetection, TrackEvents, TrackParams,
 };
-use grana_volume::Stretch;
+use grana_volume::{Reach, Spacing, Stretch};
 
 const SPOT_STEP: f32 = 8.0;
 const SURFACE_STEP: f32 = 12.0;
@@ -47,21 +47,38 @@ pub enum ParamScale {
     Absolute(f32),
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ParamAxis {
+    All,
+    Lateral,
+    Depth,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct ParamField {
     pub label: &'static str,
     pub unit: Dimension,
     pub minimum: ParamScale,
     pub maximum: ParamScale,
+    pub axis: ParamAxis,
     pub logarithmic: bool,
 }
 
-const SPOT_FIELDS: [ParamField; 2] = [
+const SPOT_FIELDS: [ParamField; SpotParams::FIELD_COUNT] = [
     ParamField {
         label: "diameter",
         unit: Dimension::Length,
         minimum: ParamScale::Voxel(1.0),
         maximum: ParamScale::Voxel(16.0),
+        axis: ParamAxis::Lateral,
+        logarithmic: true,
+    },
+    ParamField {
+        label: "diameter z",
+        unit: Dimension::Length,
+        minimum: ParamScale::Voxel(1.0),
+        maximum: ParamScale::Voxel(16.0),
+        axis: ParamAxis::Depth,
         logarithmic: true,
     },
     ParamField {
@@ -69,6 +86,7 @@ const SPOT_FIELDS: [ParamField; 2] = [
         unit: Dimension::Count,
         minimum: ParamScale::Absolute(0.0),
         maximum: ParamScale::Absolute(1.0),
+        axis: ParamAxis::All,
         logarithmic: false,
     },
 ];
@@ -79,6 +97,7 @@ const SURFACE_FIELDS: [ParamField; SurfaceParams::FIELD_COUNT] = [
         unit: Dimension::Count,
         minimum: ParamScale::Absolute(0.0),
         maximum: ParamScale::Absolute(1.0),
+        axis: ParamAxis::All,
         logarithmic: false,
     },
     ParamField {
@@ -86,6 +105,15 @@ const SURFACE_FIELDS: [ParamField; SurfaceParams::FIELD_COUNT] = [
         unit: Dimension::Length,
         minimum: ParamScale::Absolute(0.0),
         maximum: ParamScale::Voxel(3.0),
+        axis: ParamAxis::Lateral,
+        logarithmic: false,
+    },
+    ParamField {
+        label: "grain z",
+        unit: Dimension::Length,
+        minimum: ParamScale::Absolute(0.0),
+        maximum: ParamScale::Voxel(3.0),
+        axis: ParamAxis::Depth,
         logarithmic: false,
     },
     ParamField {
@@ -93,6 +121,7 @@ const SURFACE_FIELDS: [ParamField; SurfaceParams::FIELD_COUNT] = [
         unit: Dimension::Ratio,
         minimum: ParamScale::Absolute(0.0),
         maximum: ParamScale::Absolute(1.0),
+        axis: ParamAxis::All,
         logarithmic: false,
     },
     ParamField {
@@ -100,6 +129,7 @@ const SURFACE_FIELDS: [ParamField; SurfaceParams::FIELD_COUNT] = [
         unit: Dimension::Volume,
         minimum: ParamScale::Absolute(0.0),
         maximum: ParamScale::Absolute(200.0),
+        axis: ParamAxis::All,
         logarithmic: false,
     },
     ParamField {
@@ -107,6 +137,7 @@ const SURFACE_FIELDS: [ParamField; SurfaceParams::FIELD_COUNT] = [
         unit: Dimension::Length,
         minimum: ParamScale::Absolute(0.0),
         maximum: ParamScale::Voxel(8.0),
+        axis: ParamAxis::All,
         logarithmic: false,
     },
     ParamField {
@@ -114,6 +145,7 @@ const SURFACE_FIELDS: [ParamField; SurfaceParams::FIELD_COUNT] = [
         unit: Dimension::Length,
         minimum: ParamScale::Absolute(0.0),
         maximum: ParamScale::Voxel(8.0),
+        axis: ParamAxis::All,
         logarithmic: false,
     },
     ParamField {
@@ -121,6 +153,7 @@ const SURFACE_FIELDS: [ParamField; SurfaceParams::FIELD_COUNT] = [
         unit: Dimension::Ratio,
         minimum: ParamScale::Absolute(0.0),
         maximum: ParamScale::Absolute(1.0),
+        axis: ParamAxis::All,
         logarithmic: false,
     },
     ParamField {
@@ -128,6 +161,7 @@ const SURFACE_FIELDS: [ParamField; SurfaceParams::FIELD_COUNT] = [
         unit: Dimension::Ratio,
         minimum: ParamScale::Absolute(0.0),
         maximum: ParamScale::Absolute(1.0),
+        axis: ParamAxis::All,
         logarithmic: false,
     },
 ];
@@ -138,6 +172,7 @@ const FILAMENT_FIELDS: [ParamField; 2] = [
         unit: Dimension::Count,
         minimum: ParamScale::Absolute(0.0),
         maximum: ParamScale::Absolute(1.0),
+        axis: ParamAxis::All,
         logarithmic: false,
     },
     ParamField {
@@ -145,6 +180,7 @@ const FILAMENT_FIELDS: [ParamField; 2] = [
         unit: Dimension::Length,
         minimum: ParamScale::Voxel(1.0),
         maximum: ParamScale::World(0.25),
+        axis: ParamAxis::All,
         logarithmic: true,
     },
 ];
@@ -155,6 +191,7 @@ const CELL_FIELDS: [ParamField; CellParams::FIELD_COUNT] = [
         unit: Dimension::Ratio,
         minimum: ParamScale::Absolute(0.5),
         maximum: ParamScale::Absolute(4.0),
+        axis: ParamAxis::All,
         logarithmic: false,
     },
     ParamField {
@@ -162,6 +199,15 @@ const CELL_FIELDS: [ParamField; CellParams::FIELD_COUNT] = [
         unit: Dimension::Length,
         minimum: ParamScale::Absolute(0.0),
         maximum: ParamScale::Voxel(3.0),
+        axis: ParamAxis::Lateral,
+        logarithmic: false,
+    },
+    ParamField {
+        label: "grain z",
+        unit: Dimension::Length,
+        minimum: ParamScale::Absolute(0.0),
+        maximum: ParamScale::Voxel(3.0),
+        axis: ParamAxis::Depth,
         logarithmic: false,
     },
 ];
@@ -236,19 +282,20 @@ impl ObjectKind {
         }
     }
 
-    pub fn default_params(self, voxel: f32) -> ObjectParams {
+    pub fn default_params(self, spacing: Spacing) -> ObjectParams {
         match self {
-            Self::Spots => {
-                ObjectParams::Spots(SpotParams::new(SPOT_DIAMETER * voxel, SPOT_CONTRAST))
-            }
+            Self::Spots => ObjectParams::Spots(SpotParams::new(
+                Reach::voxels(spacing, SPOT_DIAMETER),
+                SPOT_CONTRAST,
+            )),
             Self::Surfaces => ObjectParams::Surfaces(SurfaceParams::new(
                 SURFACE_THRESHOLD,
-                SURFACE_GRAIN * voxel,
+                Reach::voxels(spacing, SURFACE_GRAIN),
                 SURFACE_SPLIT,
                 SURFACE_MIN_VOLUME,
                 SurfaceFilter::new(
-                    SURFACE_OPENING * voxel,
-                    SURFACE_CLOSING * voxel,
+                    SURFACE_OPENING * spacing.min_element(),
+                    SURFACE_CLOSING * spacing.min_element(),
                     SURFACE_MIN_SPHERICITY,
                     SURFACE_MIN_MEAN_INTENSITY,
                 ),
@@ -257,11 +304,15 @@ impl ObjectKind {
                 FILAMENT_THRESHOLD,
                 FILAMENT_MIN_LENGTH,
             )),
-            Self::Cells => ObjectParams::Cells(CellParams::new(CELL_REACH, CELL_GRAIN * voxel)),
+            Self::Cells => ObjectParams::Cells(CellParams::new(
+                CELL_REACH,
+                Reach::voxels(spacing, CELL_GRAIN),
+            )),
         }
     }
 
-    pub fn track_style(self, voxel: f32) -> Option<TrackStyle> {
+    pub fn track_style(self, spacing: Spacing) -> Option<TrackStyle> {
+        let voxel = spacing.min_element();
         let (step, thickness) = match self {
             Self::Spots => (SPOT_STEP, SPOT_THICKNESS),
             Self::Surfaces | Self::Cells => (SURFACE_STEP, SURFACE_THICKNESS),
@@ -365,11 +416,24 @@ impl ObjectParams {
     }
 
     pub fn scaled(self, stretch: Stretch) -> Self {
-        let mut scaled = self;
-        for (index, field) in self.kind().fields().iter().enumerate() {
-            scaled.set_value(index, self.value(index) * field.unit.stretch(stretch));
+        match self {
+            Self::Spots(params) => Self::Spots(SpotParams::new(
+                params.diameter().scaled(stretch),
+                params.threshold(),
+            )),
+            Self::Surfaces(params) => Self::Surfaces(SurfaceParams::new(
+                params.threshold(),
+                params.grain().scaled(stretch),
+                params.split(),
+                params.min_volume() * stretch.volume(),
+                params.filter().scaled(stretch),
+            )),
+            Self::Filaments(params) => Self::Filaments(params.scaled(stretch)),
+            Self::Cells(params) => Self::Cells(CellParams::new(
+                params.reach(),
+                params.grain().scaled(stretch),
+            )),
         }
-        scaled
     }
 }
 

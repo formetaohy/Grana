@@ -5,7 +5,7 @@ use grana_scene::{
     Measure, ObjectColor, ObjectParams, ObjectSet, Provenance, Recipe, Scene, Seeds, SegmentParams,
     TrackColor,
 };
-use grana_volume::Fingerprint;
+use grana_volume::{Fingerprint, Reach};
 
 use crate::{
     AnnotationSpec, BackgroundSpec, BleachSpec, ChannelSpec, ClassifierSpec, ColocPairSpec,
@@ -562,7 +562,8 @@ fn detection(
     match params {
         ObjectParams::Spots(params) => Ok(SourceSpec::Spots {
             channel: channel.to_string(),
-            diameter: params.diameter(),
+            diameter: params.diameter().xy(),
+            diameter_z: depth(params.diameter()),
             contrast: params.threshold(),
         }),
         ObjectParams::Surfaces(params) => {
@@ -570,7 +571,8 @@ fn detection(
             Ok(SourceSpec::Surfaces {
                 channel: channel.to_string(),
                 threshold: params.threshold(),
-                grain: params.grain(),
+                grain: params.grain().xy(),
+                grain_z: depth(params.grain()),
                 split: params.split(),
                 min_volume: params.min_volume(),
                 opening: params.opening(),
@@ -600,11 +602,16 @@ fn detection(
             Ok(SourceSpec::Cells {
                 channel: channel.to_string(),
                 reach: params.reach(),
-                grain: params.grain(),
+                grain: params.grain().xy(),
+                grain_z: depth(params.grain()),
                 seed_source: source.key().as_str().to_string(),
             })
         }
     }
+}
+
+fn depth(reach: Reach) -> Option<f32> {
+    (!reach.is_uniform()).then(|| reach.z())
 }
 
 fn seed_spec(scene: &Scene, seeds: &Seeds) -> Result<SeedSpec, ProtocolError> {

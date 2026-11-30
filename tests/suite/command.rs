@@ -5,6 +5,7 @@ use grana_animation::Timeline;
 use grana_display::Camera;
 use grana_project::{Export, Project, Source as ProjectSource, ViewState};
 use grana_scene::{Dataset, Measure, Scene};
+use grana_volume::Reach;
 
 use crate::support::Temp;
 
@@ -103,7 +104,7 @@ fn keeps_previous_results_when_a_batch_rerun_fails() {
         .get_mut(spots)
         .expect("the set exists")
         .set_params(grana_scene::ObjectParams::Spots(
-            grana_object::SpotParams::new(0.5, 0.1),
+            grana_object::SpotParams::new(Reach::uniform(0.5), 0.1),
         ));
     let mut capture = toml::from_str::<toml::Value>(
         &grana_protocol::Protocol::capture(&scene, &Measure::new(), None, Vec::new(), None)

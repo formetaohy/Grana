@@ -64,6 +64,6 @@ messages! {
     residency_window(resident: u64, peak: u64, mean: u64, blocked: u64, frames: usize) => "resident {resident} bricks · peak {peak} · mean {mean} · {blocked} blocked / {frames} frames" / "驻留 {resident} 块 · 峰值 {peak} · 均值 {mean} · {frames} 帧中受阻 {blocked}";
     prefetch_line(hits: u64, total: u64, evictions: u64) => "{hits} of {total} prefetches hit · {evictions} evicted" / "预取命中 {hits}/{total} · 驱逐 {evictions}";
     prefetch_window(last: u64, peak: u64, mean: &str, frames: usize) => "hits per frame {last} · peak {peak} · mean {mean} over {frames} frames" / "每帧命中 {last} · 峰值 {peak} · 均值 {mean}（{frames} 帧）";
-    shelf_line(held: &str, spilled: &str, times: usize) => "{held} held · {spilled} spilled · {times} times" / "持有 {held} · 落盘 {spilled} · {times} 个时刻";
+    shelf_line(held: &str, times: usize) => "{held} held · {times} times" / "持有 {held} · {times} 个时刻";
     shelf_window(hits: u64, served: u64, demand: &str, share: &str) => "revisits {hits}/{served} hit · demand {demand} of {share}" / "回拖命中 {hits}/{served} · 需求 {demand}／{share}";
 }

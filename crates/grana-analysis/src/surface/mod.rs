@@ -196,14 +196,15 @@ impl SurfaceBuilder {
         let region = region.voxel_range(level);
         let region = region.unwrap_or([0..0, 0..0, 0..0]);
         let narrowest = spacing.iter().copied().fold(f32::INFINITY, f32::min);
-        let grain = params.grain().min(GRAIN_LIMIT * narrowest);
+        let grain = params.grain();
         let metric = spacing.map(|value| {
             ((value / narrowest) * METRIC_SCALE as f32).round().clamp(
                 METRIC_SCALE as f32,
                 (ANISOTROPY_LIMIT * METRIC_SCALE) as f32,
             ) as u32
         });
-        let kernels = spacing.map(|value| gaussian((grain / value).min(GRAIN_LIMIT)));
+        let kernels =
+            [0, 1, 2].map(|axis| gaussian((grain.along(axis) / spacing[axis]).min(GRAIN_LIMIT)));
         let opening = Element::new(level, params.opening());
         let closing = Element::new(level, params.closing());
         let morph_radius = [opening.as_ref(), closing.as_ref()]

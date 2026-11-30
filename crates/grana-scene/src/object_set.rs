@@ -198,8 +198,8 @@ impl ObjectSet {
         dataset: &Dataset,
     ) -> Self {
         let voxel = dataset.spacing();
-        let params = kind.default_params(voxel.min_element());
-        let track_style = kind.track_style(voxel.min_element());
+        let params = kind.default_params(voxel);
+        let track_style = kind.track_style(voxel);
         let frames = (0..dataset.frame_count())
             .map(|_| FrameSlot::new())
             .collect::<Vec<_>>();

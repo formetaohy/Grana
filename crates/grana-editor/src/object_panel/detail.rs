@@ -118,14 +118,14 @@ pub(super) fn params<'a>(
         return Vec::new();
     };
     let kind = set.kind();
-    let voxel = state.scene.dataset.voxel_size().min_element();
+    let spacing = state.scene.dataset.spacing();
     let world = state.scene.dataset.world_size().max_element();
     let params = set.params();
     let language = ctx.language();
     let mut children = Vec::new();
     if let Some(segment) = set.provenance().segment() {
         for (index, field) in SEGMENT_FIELDS.iter().enumerate() {
-            let (minimum, maximum) = bounds(field, voxel, world);
+            let (minimum, maximum) = bounds(field, spacing, world);
             let value = segment.field(index).clamp(minimum, maximum);
             let readout = format!("{value:.3}{}", field.unit.suffix(state.scene.space()));
             let label = capitalized(&grana_i18n::object::parameter(language, field.label));
@@ -150,7 +150,7 @@ pub(super) fn params<'a>(
         return children;
     }
     for (index, field) in kind.fields().iter().enumerate() {
-        let (minimum, maximum) = bounds(field, voxel, world);
+        let (minimum, maximum) = bounds(field, spacing, world);
         let value = params.value(index).clamp(minimum, maximum);
         let readout = format!("{value:.3}{}", field.unit.suffix(state.scene.space()));
         let label = capitalized(&grana_i18n::object::parameter(language, field.label));
@@ -182,14 +182,19 @@ pub(super) fn capitalized(label: &str) -> String {
     }
 }
 
-pub(super) fn bounds(field: &ParamField, voxel: f32, world: f32) -> (f32, f32) {
+pub(super) fn bounds(field: &ParamField, spacing: Spacing, world: f32) -> (f32, f32) {
     (
-        scale(field.minimum, voxel, world),
-        scale(field.maximum, voxel, world),
+        scale(field.minimum, field.axis, spacing, world),
+        scale(field.maximum, field.axis, spacing, world),
     )
 }
 
-pub(super) fn scale(scale: ParamScale, voxel: f32, world: f32) -> f32 {
+pub(super) fn scale(scale: ParamScale, axis: ParamAxis, spacing: Spacing, world: f32) -> f32 {
+    let voxel = match axis {
+        ParamAxis::All => spacing.min_element(),
+        ParamAxis::Lateral => spacing.x().max(spacing.y()),
+        ParamAxis::Depth => spacing.z(),
+    };
     match scale {
         ParamScale::Voxel(factor) => factor * voxel,
         ParamScale::World(fraction) => fraction * world,

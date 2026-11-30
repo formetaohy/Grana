@@ -1,11 +1,6 @@
-use std::any::Any;
 use std::collections::{HashMap, HashSet, VecDeque};
-use std::sync::Arc;
 
-use grana_store::{Decode, Payload, SpillStore, Stored};
 use grana_volume::{BrickRequest, PackedBrick};
-
-const RESIDENT: u64 = 96 << 20;
 
 const TOTAL: u64 = 128 << 20;
 
@@ -15,30 +10,8 @@ const HEADROOM: u64 = 8;
 
 const ORDER_SLACK: usize = 64;
 
-struct BrickPage(PackedBrick);
-
-impl Payload for BrickPage {
-    fn encode(&self) -> Vec<u8> {
-        self.0.encode()
-    }
-
-    fn stored_bytes(&self) -> u64 {
-        self.0.stored_bytes()
-    }
-
-    fn into_any(self: Arc<Self>) -> Arc<dyn Any + Send + Sync> {
-        self
-    }
-}
-
-impl Decode for BrickPage {
-    fn decode(bytes: &[u8]) -> Option<Self> {
-        PackedBrick::decode(bytes).map(Self)
-    }
-}
-
 struct Held {
-    page: Stored<BrickPage>,
+    brick: PackedBrick,
     bytes: u64,
     stamp: u64,
 }
@@ -62,9 +35,16 @@ impl Slot {
         }
     }
 
-    fn insert(&mut self, request: BrickRequest, page: Stored<BrickPage>, bytes: u64) {
+    fn insert(&mut self, request: BrickRequest, brick: PackedBrick, bytes: u64) {
         let stamp = self.touch();
-        self.held.insert(request, Held { page, bytes, stamp });
+        self.held.insert(
+            request,
+            Held {
+                brick,
+                bytes,
+                stamp,
+            },
+        );
         self.order.push_back((request, stamp));
         self.bytes = self.bytes.saturating_add(bytes);
     }
@@ -123,8 +103,6 @@ impl Slot {
 pub struct ShelfReads {
     pub bricks: usize,
     pub bytes: u64,
-    pub resident: u64,
-    pub spilled: u64,
     pub times: usize,
     pub supplied: u64,
     pub hits: u64,
@@ -133,7 +111,6 @@ pub struct ShelfReads {
 }
 
 pub struct Shelf {
-    store: Arc<SpillStore>,
     total: u64,
     time: u64,
     slots: Vec<Slot>,
@@ -147,12 +124,11 @@ pub struct Shelf {
     supplied: u64,
     hits: u64,
     bytes: u64,
-    failure: Option<String>,
 }
 
 impl Default for Shelf {
     fn default() -> Self {
-        Self::with_budget(TOTAL, TIME, RESIDENT)
+        Self::with_budget(TOTAL, TIME)
     }
 }
 
@@ -161,13 +137,12 @@ impl Shelf {
         Self::default()
     }
 
-    pub(crate) fn with_budget(total: u64, time: u64, resident: u64) -> Self {
+    pub(crate) fn with_budget(total: u64, time: u64) -> Self {
         assert!(
             total >= time && time > 0,
             "a shelf shares its bytes among the times it keeps"
         );
         Self {
-            store: SpillStore::temporary(resident).expect("the shelf brings its own spill file"),
             total,
             time,
             slots: Vec::new(),
@@ -181,7 +156,6 @@ impl Shelf {
             supplied: 0,
             hits: 0,
             bytes: 0,
-            failure: None,
         }
     }
 
@@ -205,11 +179,11 @@ impl Shelf {
         self.demand.insert(time, bytes);
     }
 
-    pub fn hold(&mut self, request: BrickRequest, brick: &PackedBrick) {
+    pub fn hold(&mut self, request: BrickRequest, brick: PackedBrick) {
         self.keep(request, brick, false);
     }
 
-    pub fn hold_prefetched(&mut self, request: BrickRequest, brick: &PackedBrick) {
+    pub fn hold_prefetched(&mut self, request: BrickRequest, brick: PackedBrick) {
         if self.keep(request, brick, true) {
             self.prefetched_holds = self.prefetched_holds.saturating_add(1);
             self.prefetch.insert(request);
@@ -217,37 +191,17 @@ impl Shelf {
     }
 
     pub fn get(&mut self, request: &BrickRequest) -> Option<PackedBrick> {
-        if self.failure.is_some() {
-            return None;
-        }
-        let loaded = self
+        let brick = self
             .slots
             .iter_mut()
             .find(|slot| slot.time == request.time)
             .and_then(|slot| slot.use_of(request))
-            .map(|held| held.page.load())?;
-        let page = match loaded {
-            Ok(page) => page,
-            Err(error) => {
-                self.break_down(error.to_string());
-                return None;
-            }
-        };
+            .map(|held| held.brick.clone())?;
         self.hits = self.hits.saturating_add(1);
         if self.prefetch.remove(request) {
             self.prefetch_hits = self.prefetch_hits.saturating_add(1);
         }
-        Some(page.0.clone())
-    }
-
-    fn break_down(&mut self, reason: String) {
-        grana_log::error!(
-            target: "grana::cache",
-            reason,
-            "the brick shelf stopped keeping bricks"
-        );
-        self.failure = Some(reason);
-        self.clear();
+        Some(brick)
     }
 
     pub fn holds(&self, request: &BrickRequest) -> bool {
@@ -270,14 +224,6 @@ impl Shelf {
         self.prefetch_hits
     }
 
-    pub fn resident(&self) -> u64 {
-        self.store.stats().resident()
-    }
-
-    pub fn spilled(&self) -> u64 {
-        self.store.stats().spilled()
-    }
-
     pub fn times(&self) -> usize {
         self.slots
             .iter()
@@ -290,8 +236,6 @@ impl Shelf {
         ShelfReads {
             bricks: self.held.len(),
             bytes: self.bytes,
-            resident: self.resident(),
-            spilled: self.spilled(),
             times: self.times(),
             supplied: self.supplied,
             hits: self.hits,
@@ -316,10 +260,7 @@ impl Shelf {
         grown.max(self.time).min(self.total)
     }
 
-    fn keep(&mut self, request: BrickRequest, brick: &PackedBrick, prefetched: bool) -> bool {
-        if self.failure.is_some() {
-            return false;
-        }
+    fn keep(&mut self, request: BrickRequest, brick: PackedBrick, prefetched: bool) -> bool {
         let Some(mut position) = self.slots.iter().position(|slot| slot.time == request.time)
         else {
             return false;
@@ -335,14 +276,7 @@ impl Shelf {
             .iter()
             .position(|slot| slot.time == request.time)
             .expect("a shelf keeps the time it shares bytes with");
-        let page = match Stored::paged(&self.store, BrickPage(brick.clone())) {
-            Ok(page) => page,
-            Err(error) => {
-                self.break_down(error.to_string());
-                return false;
-            }
-        };
-        self.slots[position].insert(request, page, bytes);
+        self.slots[position].insert(request, brick, bytes);
         self.held.insert(request);
         self.supplied = self.supplied.saturating_add(1);
         self.bytes = self.bytes.saturating_add(bytes);
@@ -462,27 +396,22 @@ mod tests {
     }
 
     #[test]
-    fn a_spilled_shelf_serves_its_bricks_and_evicts_by_age() {
+    fn a_shelf_serves_its_bricks_and_evicts_by_age() {
         let (volume, grid) = volume();
         let sample = brick(&volume, grid, 0);
         let bytes = sample.stored_bytes();
-        let mut shelf = Shelf::with_budget(4 * bytes, 4 * bytes, 1);
+        let mut shelf = Shelf::with_budget(4 * bytes, 4 * bytes);
         let request = |time: u32, index: usize| BrickRequest::new(time, 0, grid.coord(index));
         shelf.enter(0, Some(1));
         let first = request(0, 0);
-        shelf.hold_prefetched(first, &sample);
-        assert_eq!(
-            shelf.spilled(),
-            bytes,
-            "the store spills the brick it keeps"
-        );
+        shelf.hold_prefetched(first, sample.clone());
         let loaded = shelf
             .get(&first)
-            .expect("a spilled brick decodes back from the shelf");
+            .expect("a kept brick serves the visit that revisits it");
         assert_eq!(
             loaded.encode(),
             sample.encode(),
-            "a spilled brick keeps every byte it held"
+            "a kept brick holds every byte it was given"
         );
         assert_eq!(
             shelf.prefetched(),
@@ -499,27 +428,27 @@ mod tests {
         let prior = request(1, 0);
         let drawn = request(2, 0);
         let carried = request(3, 0);
-        shelf.hold(prior, &brick(&volume, grid, 1));
-        shelf.hold(drawn, &brick(&volume, grid, 2));
-        shelf.hold(carried, &brick(&volume, grid, 3));
+        shelf.hold(prior, brick(&volume, grid, 1));
+        shelf.hold(drawn, brick(&volume, grid, 2));
+        shelf.hold(carried, brick(&volume, grid, 3));
         assert_eq!(
             shelf.summary(None).bytes,
             4 * bytes,
             "four times fill the shelf"
         );
-        shelf.hold(request(2, 1), &brick(&volume, grid, 4));
+        shelf.hold(request(2, 1), brick(&volume, grid, 4));
         assert!(
             !shelf.holds(&first) && shelf.get(&first).is_none(),
             "the oldest time leaves the shelf first"
         );
         assert_eq!(shelf.summary(None).bytes, 4 * bytes);
-        shelf.hold(request(2, 2), &brick(&volume, grid, 5));
+        shelf.hold(request(2, 2), brick(&volume, grid, 5));
         assert!(
             !shelf.holds(&carried),
             "the carried time leaves before the time it will draw"
         );
         assert_eq!(shelf.summary(None).bytes, 4 * bytes);
-        shelf.hold(request(2, 3), &brick(&volume, grid, 6));
+        shelf.hold(request(2, 3), brick(&volume, grid, 6));
         assert_eq!(
             shelf
                 .held()
@@ -531,7 +460,7 @@ mod tests {
         );
         assert!(shelf.holds(&prior));
         assert_eq!(shelf.summary(None).bytes, 4 * bytes);
-        shelf.hold(request(1, 1), &brick(&volume, grid, 7));
+        shelf.hold(request(1, 1), brick(&volume, grid, 7));
         assert!(
             shelf.holds(&prior) && shelf.holds(&request(1, 1)),
             "the time just left leaves the shelf last"
@@ -552,15 +481,15 @@ mod tests {
         let (volume, grid) = volume();
         let sample = brick(&volume, grid, 0);
         let bytes = sample.stored_bytes();
-        let mut shelf = Shelf::with_budget(8 * bytes, bytes, 1);
+        let mut shelf = Shelf::with_budget(8 * bytes, bytes);
         shelf.enter(0, None);
-        shelf.hold_prefetched(BrickRequest::new(0, 0, grid.coord(0)), &sample);
+        shelf.hold_prefetched(BrickRequest::new(0, 0, grid.coord(0)), sample.clone());
         assert_eq!(
             shelf.summary(Some(0)).share,
             bytes,
             "the shelf shares the bytes its time already needs"
         );
-        shelf.hold_prefetched(BrickRequest::new(0, 0, grid.coord(1)), &sample);
+        shelf.hold_prefetched(BrickRequest::new(0, 0, grid.coord(1)), sample.clone());
         assert_eq!(
             shelf
                 .held()
@@ -571,7 +500,7 @@ mod tests {
             "a time over its share leaves the least recently used brick"
         );
         shelf.demand(0, 6 * bytes);
-        shelf.hold_prefetched(BrickRequest::new(0, 0, grid.coord(2)), &sample);
+        shelf.hold_prefetched(BrickRequest::new(0, 0, grid.coord(2)), sample);
         assert_eq!(
             shelf
                 .held()

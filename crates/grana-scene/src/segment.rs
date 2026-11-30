@@ -1,7 +1,7 @@
 use grana_measure::Dimension;
 use grana_volume::Stretch;
 
-use crate::object::{ParamField, ParamScale};
+use crate::object::{ParamAxis, ParamField, ParamScale};
 
 const FOREGROUND_MINIMUM: f32 = 0.0;
 const FOREGROUND_MAXIMUM: f32 = 1.0;
@@ -21,6 +21,7 @@ pub const SEGMENT_FIELDS: [ParamField; 3] = [
         unit: Dimension::Count,
         minimum: ParamScale::Absolute(FOREGROUND_MINIMUM),
         maximum: ParamScale::Absolute(FOREGROUND_MAXIMUM),
+        axis: ParamAxis::All,
         logarithmic: false,
     },
     ParamField {
@@ -28,6 +29,7 @@ pub const SEGMENT_FIELDS: [ParamField; 3] = [
         unit: Dimension::Count,
         minimum: ParamScale::Absolute(DENSITY_MINIMUM),
         maximum: ParamScale::Absolute(DENSITY_MAXIMUM),
+        axis: ParamAxis::All,
         logarithmic: false,
     },
     ParamField {
@@ -35,6 +37,7 @@ pub const SEGMENT_FIELDS: [ParamField; 3] = [
         unit: Dimension::Volume,
         minimum: ParamScale::Absolute(VOLUME_MINIMUM),
         maximum: ParamScale::Absolute(VOLUME_MAXIMUM),
+        axis: ParamAxis::All,
         logarithmic: true,
     },
 ];

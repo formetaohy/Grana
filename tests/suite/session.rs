@@ -21,8 +21,8 @@ use grana_scene::{
 use grana_session::{Command, Session};
 use grana_store::SpillStore;
 use grana_volume::{
-    BrickCoord, BrickRequest, Calibration, Channel, Extent, Fingerprint, Region, Spacing, Volume,
-    VolumeSeries, VoxelData,
+    BrickCoord, BrickRequest, Calibration, Channel, Extent, Fingerprint, Reach, Region, Spacing,
+    Volume, VolumeSeries, VoxelData,
 };
 
 use crate::support::{self, Temp, open_path, spot_set, wait_for_scene};
@@ -40,7 +40,7 @@ fn detects_surfaces_masks_a_channel_and_captures() {
         set,
         params: ObjectParams::Surfaces(SurfaceParams::new(
             0.5,
-            0.0,
+            Reach::uniform(0.0),
             0.0,
             0.0,
             SurfaceFilter::new(0.0, 0.0, 0.0, 0.0),
@@ -115,7 +115,7 @@ fn nuclei_volume() -> Volume {
 fn nuclei_params() -> ObjectParams {
     ObjectParams::Surfaces(SurfaceParams::new(
         0.5,
-        0.0,
+        Reach::uniform(0.0),
         0.0,
         0.0,
         SurfaceFilter::new(0.0, 0.0, 0.0, 0.0),
@@ -559,7 +559,7 @@ fn round_trips_detected_surfaces_through_geff() {
         set,
         params: ObjectParams::Surfaces(SurfaceParams::new(
             0.5,
-            0.0,
+            Reach::uniform(0.0),
             0.0,
             0.0,
             SurfaceFilter::new(0.0, 0.0, 0.0, 0.0),
@@ -1076,6 +1076,18 @@ fn round_trips_a_project() {
     measure.select(spots, &scene);
     measure.set_target(Some(other), &scene);
     measure.set_view(grana_measure::MeasureView::Ripley);
+    let shells = scene.add_object(ObjectKind::Surfaces, 0);
+    scene
+        .objects
+        .get_mut(shells)
+        .expect("the set exists")
+        .set_params(ObjectParams::Surfaces(SurfaceParams::new(
+            0.4,
+            Reach::new(0.3, 0.9),
+            0.5,
+            1.5,
+            SurfaceFilter::new(0.2, 0.3, 0.4, 0.1),
+        )));
     let mut view = view_state();
     view.camera.yaw = 0.55;
     view.camera.distance = 12.0;
@@ -1131,7 +1143,8 @@ fn replays_a_captured_protocol() {
     scene.set_region(region);
     let spots = scene.add_object(ObjectKind::Spots, 0);
     let set = scene.objects.get_mut(spots).expect("the set exists");
-    set.set_params(ObjectParams::Spots(SpotParams::new(0.5, 0.1)));
+    let params = ObjectParams::Spots(SpotParams::new(Reach::new(0.6, 1.8), 0.1));
+    set.set_params(params);
     set.set_color([0.2, 0.4, 0.8]);
     scene.set_label_export(
         spots,
@@ -1199,7 +1212,11 @@ fn replays_a_captured_protocol() {
         .expect("the staged set exists");
     assert_eq!(staged.kind(), ObjectKind::Spots);
     assert_eq!(staged.color(), [0.2, 0.4, 0.8]);
-    assert!(matches!(staged.params(), ObjectParams::Spots(_)));
+    assert_eq!(
+        staged.params(),
+        params,
+        "the protocol keeps the depth reach of the spots"
+    );
 }
 
 #[test]
@@ -1217,7 +1234,10 @@ fn replays_an_analysis_box_that_still_covers_the_dataset() {
         .objects
         .get_mut(spots)
         .expect("the set exists")
-        .set_params(ObjectParams::Spots(SpotParams::new(0.5, 0.1)));
+        .set_params(ObjectParams::Spots(SpotParams::new(
+            Reach::uniform(0.5),
+            0.1,
+        )));
     let protocol = Protocol::capture(&scene, &Measure::new(), None, Vec::new(), None)
         .expect("a scene without an analysis box captures");
     let restored = Protocol::from_toml(
@@ -1415,7 +1435,7 @@ fn paints_erases_and_undoes_a_voxel_mask() {
         set,
         params: ObjectParams::Surfaces(SurfaceParams::new(
             0.5,
-            0.0,
+            Reach::uniform(0.0),
             0.0,
             0.0,
             SurfaceFilter::new(0.0, 0.0, 0.0, 0.0),
@@ -2082,7 +2102,7 @@ fn a_mask_radius_restreams_the_engine_without_rebuilding_the_dataset() {
         set,
         params: ObjectParams::Surfaces(SurfaceParams::new(
             0.5,
-            0.0,
+            Reach::uniform(0.0),
             0.0,
             0.0,
             SurfaceFilter::new(0.0, 0.0, 0.0, 0.0),

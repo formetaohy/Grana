@@ -323,7 +323,6 @@ pub struct RenderStatistics {
     pub times: usize,
     pub payload: u64,
     pub shelf_bytes: u64,
-    pub shelf_spilled: u64,
     pub shelf_times: usize,
     pub shelf_hits: u64,
     pub shelf_supplied: u64,

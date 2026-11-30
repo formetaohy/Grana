@@ -286,7 +286,6 @@ fn shelf_detail(workspace: &Workspace, language: grana_i18n::Language) -> Vec<St
         grana_i18n::settings::shelf_line(
             language,
             &super::bytes(statistics.shelf_bytes),
-            &super::bytes(statistics.shelf_spilled),
             statistics.shelf_times,
         ),
         grana_i18n::settings::shelf_window(

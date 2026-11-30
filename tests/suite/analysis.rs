@@ -22,8 +22,8 @@ use grana_pipeline::Channels;
 use grana_scene::{Dataset, Drifts, ObjectFrame, ObjectKind, ObjectParams, Scene};
 use grana_store::SpillStore;
 use grana_volume::{
-    Basis, Calibration, Channel, ChannelInfo, Extent, Intensity, Level, NoData, Pyramid, Region,
-    Spacing, Statistics, Volume, VolumeSeries, VoxelData, VoxelFormat, VoxelSemantics,
+    Basis, Calibration, Channel, ChannelInfo, Extent, Intensity, Level, NoData, Pyramid, Reach,
+    Region, Spacing, Statistics, Volume, VolumeSeries, VoxelData, VoxelFormat, VoxelSemantics,
 };
 use grana_zarr::write_image;
 
@@ -35,44 +35,21 @@ const HIGH: u16 = 65_535;
 fn detects_and_localises_bright_spots() {
     let extent = Extent::new(96, 64, 32);
     let spacing = Spacing::new(0.1, 0.1, 0.1);
-    let data = spot_volume(extent, spacing);
-    let level = Level::new(extent, spacing);
-    let scanner = SpotScanner::new(
-        grana_analysis::SpotSetup {
-            level_index: 0,
-            level,
-            intensity: data.range(),
-            channels: ChannelSet::new(0, &[None]),
-            budget: Budget::new(2),
-            ids: crate::support::id_source(),
-        },
-        SpotParams::new(0.5, 0.2),
-        Region::none(),
+    let sigma = 0.5 / 2.35482;
+    let data = spot_volume(extent, spacing, Reach::uniform(sigma));
+    let (spots, read) = scan_spots(
+        extent,
+        spacing,
+        SpotParams::new(Reach::uniform(0.5), 0.2),
+        &data,
     );
-    let voxels = AtomicU64::new(0);
-    let read = |channel: usize, ranges: &[std::ops::Range<u32>; 3]| {
-        assert_eq!(channel, 0, "the spot scan reads its detection channel");
-        let region = data.region(
-            level.extent(),
-            ranges[0].clone(),
-            ranges[1].clone(),
-            ranges[2].clone(),
-        );
-        voxels.fetch_add(region.voxel_count() as u64, Ordering::Relaxed);
-        Ok(region)
-    };
-    let set = scanner
-        .frame(&AtomicBool::new(false), None, &read, &mut |_, _| {})
-        .expect("the spot frame is detected")
-        .expect("the spot frame is not cancelled");
-    let spots = set.spots();
     assert_eq!(spots.len(), 2, "each bright blob is one spot");
     let volume = extent.voxel_count();
-    let read = voxels.load(Ordering::Relaxed);
     assert!(
         read < 3 * volume,
         "the detection channel is read once into the detection image plus once per block, {read} voxels for a {volume} voxel region"
     );
+    let level = Level::new(extent, spacing);
     let world = level.world_extent();
     for centre in [[24.0f32, 32.0, 16.0], [66.0, 32.0, 16.0]] {
         let expected = [0, 1, 2].map(|axis| {
@@ -104,8 +81,78 @@ fn detects_and_localises_bright_spots() {
     }
 }
 
-fn spot_volume(extent: Extent, spacing: Spacing) -> VoxelData {
-    let sigma = 0.5 / 2.35482;
+#[test]
+fn detects_a_blob_whose_depth_spans_more_voxels_than_its_width() {
+    let extent = Extent::new(96, 64, 32);
+    let spacing = Spacing::new(0.1, 0.1, 0.3);
+    let params = match ObjectKind::Spots.default_params(spacing) {
+        ObjectParams::Spots(params) => params,
+        _ => panic!("a spot set carries spot parameters"),
+    };
+    let diameter = params.diameter();
+    assert_eq!(
+        (diameter.xy(), diameter.z()),
+        (0.4, 1.2),
+        "the default spot spans four voxels along every axis"
+    );
+    let sigma = diameter.axes().map(|diameter| diameter / 2.35482);
+    let data = spot_volume(extent, spacing, Reach::new(sigma[0], sigma[2]));
+    let (spots, _) = scan_spots(extent, spacing, params, &data);
+    assert_eq!(spots.len(), 2, "each bright blob is one spot");
+    let spot = spots
+        .iter()
+        .min_by(|left, right| left.center()[0].total_cmp(&right.center()[0]))
+        .expect("a spot was detected");
+    let radii = spot.radii();
+    assert!(
+        radii[0] < 0.3 && radii[2] > 2.0 * radii[0],
+        "a blob sampled three times coarser in depth keeps its depth reach: {radii:?}"
+    );
+    assert!(
+        (radii[2] / radii[0] - 3.0).abs() < 0.6,
+        "the fitted depth reach follows the depth spacing: {radii:?}"
+    );
+}
+
+fn scan_spots(
+    extent: Extent,
+    spacing: Spacing,
+    params: SpotParams,
+    data: &VoxelData,
+) -> (Vec<Spot>, u64) {
+    let level = Level::new(extent, spacing);
+    let scanner = SpotScanner::new(
+        grana_analysis::SpotSetup {
+            level_index: 0,
+            level,
+            intensity: data.range(),
+            channels: ChannelSet::new(0, &[None]),
+            budget: Budget::new(2),
+            ids: crate::support::id_source(),
+        },
+        params,
+        Region::none(),
+    );
+    let voxels = AtomicU64::new(0);
+    let read = |channel: usize, ranges: &[std::ops::Range<u32>; 3]| {
+        assert_eq!(channel, 0, "the spot scan reads its detection channel");
+        let region = data.region(
+            level.extent(),
+            ranges[0].clone(),
+            ranges[1].clone(),
+            ranges[2].clone(),
+        );
+        voxels.fetch_add(region.voxel_count() as u64, Ordering::Relaxed);
+        Ok(region)
+    };
+    let set = scanner
+        .frame(&AtomicBool::new(false), None, &read, &mut |_, _| {})
+        .expect("the spot frame is detected")
+        .expect("the spot frame is not cancelled");
+    (set.spots().to_vec(), voxels.load(Ordering::Relaxed))
+}
+
+fn spot_volume(extent: Extent, spacing: Spacing, sigma: Reach) -> VoxelData {
     let mut values = vec![200.0f32; extent.voxel_count() as usize];
     for centre in [[24.0f32, 32.0, 16.0], [66.0, 32.0, 16.0]] {
         for z in 0..extent.z() {
@@ -116,8 +163,10 @@ fn spot_volume(extent: Extent, spacing: Spacing) -> VoxelData {
                         (y as f32 - centre[1]) * spacing.y(),
                         (z as f32 - centre[2]) * spacing.z(),
                     ];
-                    let squared = offset.iter().map(|value| value * value).sum::<f32>();
-                    let value = 12_000.0 * (-squared / (2.0 * sigma * sigma)).exp();
+                    let squared = (0..3)
+                        .map(|axis| (offset[axis] / sigma.along(axis)).powi(2))
+                        .sum::<f32>();
+                    let value = 12_000.0 * (-0.5 * squared).exp();
                     values[extent.index(x, y, z) as usize] += value;
                 }
             }
@@ -151,7 +200,13 @@ fn extracts_measured_surfaces_from_two_balls() {
     );
     let set = extract_surfaces(
         &volume,
-        SurfaceParams::new(0.5, 0.0, 0.0, 0.0, SurfaceFilter::new(0.0, 0.0, 0.0, 0.0)),
+        SurfaceParams::new(
+            0.5,
+            Reach::uniform(0.0),
+            0.0,
+            0.0,
+            SurfaceFilter::new(0.0, 0.0, 0.0, 0.0),
+        ),
     );
     assert_eq!(set.object_count(), 2, "each ball is one object");
     assert!(
@@ -235,7 +290,13 @@ fn extracts_measured_surfaces_from_two_balls() {
     let filled = extract_surfaces_at(
         &holey,
         level,
-        SurfaceParams::new(0.5, 0.0, 0.0, 0.0, SurfaceFilter::new(0.0, 0.0, 0.0, 0.0)),
+        SurfaceParams::new(
+            0.5,
+            Reach::uniform(0.0),
+            0.0,
+            0.0,
+            SurfaceFilter::new(0.0, 0.0, 0.0, 0.0),
+        ),
         None,
         Some(NoData::U16(fill)),
     );
@@ -275,7 +336,13 @@ fn extracts_measured_surfaces_from_two_balls() {
     let severed = extract_surfaces_at(
         &gapped,
         level,
-        SurfaceParams::new(0.5, 0.0, 0.0, 0.0, SurfaceFilter::new(0.0, 0.0, 0.0, 0.0)),
+        SurfaceParams::new(
+            0.5,
+            Reach::uniform(0.0),
+            0.0,
+            0.0,
+            SurfaceFilter::new(0.0, 0.0, 0.0, 0.0),
+        ),
         None,
         Some(NoData::U16(fill)),
     );
@@ -302,7 +369,13 @@ fn extracts_measured_surfaces_from_two_balls() {
     let boxed = extract_surfaces_in(
         &volume,
         level,
-        SurfaceParams::new(0.5, 0.0, 0.0, 0.0, SurfaceFilter::new(0.0, 0.0, 0.0, 0.0)),
+        SurfaceParams::new(
+            0.5,
+            Reach::uniform(0.0),
+            0.0,
+            0.0,
+            SurfaceFilter::new(0.0, 0.0, 0.0, 0.0),
+        ),
         region,
         None,
         None,
@@ -333,7 +406,13 @@ fn extracts_measured_surfaces_from_two_balls() {
     let masked = extract_surfaces_at(
         &volume,
         level,
-        SurfaceParams::new(0.5, 0.0, 0.0, 0.0, SurfaceFilter::new(0.0, 0.0, 0.0, 0.0)),
+        SurfaceParams::new(
+            0.5,
+            Reach::uniform(0.0),
+            0.0,
+            0.0,
+            SurfaceFilter::new(0.0, 0.0, 0.0, 0.0),
+        ),
         Some(&roi),
         None,
     );
@@ -354,7 +433,13 @@ fn extracts_measured_surfaces_from_two_balls() {
     let small = extract_surfaces_at(
         &volume,
         level,
-        SurfaceParams::new(0.5, 0.0, 0.0, 0.0, SurfaceFilter::new(0.0, 0.0, 0.0, 0.0)),
+        SurfaceParams::new(
+            0.5,
+            Reach::uniform(0.0),
+            0.0,
+            0.0,
+            SurfaceFilter::new(0.0, 0.0, 0.0, 0.0),
+        ),
         Some(&tiny),
         None,
     );
@@ -801,7 +886,13 @@ fn relation_surfaces(balls: &[([f32; 3], f32)]) -> SurfaceSet {
     );
     extract_surfaces(
         &volume,
-        SurfaceParams::new(0.5, 0.0, 0.0, 0.0, SurfaceFilter::new(0.0, 0.0, 0.0, 0.0)),
+        SurfaceParams::new(
+            0.5,
+            Reach::uniform(0.0),
+            0.0,
+            0.0,
+            SurfaceFilter::new(0.0, 0.0, 0.0, 0.0),
+        ),
     )
 }
 
@@ -1560,7 +1651,7 @@ fn measures_a_sheared_placement_on_a_metric_grid() {
 fn spots_of(channels: &Channels) -> Vec<Spot> {
     let request = grana_pipeline::run::DetectRequest::new(
         0,
-        ObjectParams::Spots(SpotParams::new(1.5, 0.01)),
+        ObjectParams::Spots(SpotParams::new(Reach::uniform(1.5), 0.01)),
         Region::none(),
         grana_pipeline::DetectSources {
             roi: None,

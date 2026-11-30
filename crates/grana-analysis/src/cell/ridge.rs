@@ -1,7 +1,7 @@
 use std::ops::Range;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use grana_volume::Level;
+use grana_volume::{Level, Reach};
 
 use super::{TOP, schedule};
 
@@ -21,13 +21,11 @@ struct Smoothing {
 }
 
 impl Smoothing {
-    fn new(level: Level, grain: f32) -> Self {
+    fn new(level: Level, grain: Reach) -> Self {
         let spacing = level.voxel();
-        let valid = grain.is_finite()
-            && grain > 0.0
-            && spacing
-                .iter()
-                .all(|value| value.is_finite() && *value > 0.0);
+        let valid = spacing
+            .iter()
+            .all(|value| value.is_finite() && *value > 0.0);
         if !valid {
             return Self {
                 kernels: std::array::from_fn(|_| vec![1.0]),
@@ -35,9 +33,10 @@ impl Smoothing {
                 weights: [0.0; 3],
             };
         }
-        let scaled = spacing.map(|step| (grain / step).clamp(SIGMA_FLOOR, SIGMA_LIMIT));
-        let kernels = spacing.map(|step| {
-            let sigma = (grain / step).min(SIGMA_LIMIT);
+        let scaled = [0, 1, 2]
+            .map(|axis| (grain.along(axis) / spacing[axis]).clamp(SIGMA_FLOOR, SIGMA_LIMIT));
+        let kernels = [0, 1, 2].map(|axis| {
+            let sigma = (grain.along(axis) / spacing[axis]).min(SIGMA_LIMIT);
             if sigma < SIGMA_FLOOR {
                 return vec![1.0];
             }
@@ -120,7 +119,7 @@ impl Smoothing {
     }
 }
 
-pub(crate) fn halo(level: Level, grain: f32) -> u32 {
+pub(crate) fn halo(level: Level, grain: Reach) -> u32 {
     Smoothing::new(level, grain)
         .radius()
         .saturating_add(MARGIN as usize) as u32
@@ -130,7 +129,7 @@ pub(crate) fn elevations(
     values: &[f32],
     dims: [usize; 3],
     level: Level,
-    grain: f32,
+    grain: Reach,
     workers: usize,
     cancel: &AtomicBool,
 ) -> Option<Vec<u16>> {

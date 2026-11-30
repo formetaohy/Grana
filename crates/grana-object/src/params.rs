@@ -1,4 +1,4 @@
-use grana_volume::Stretch;
+use grana_volume::{Reach, Stretch};
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct SurfaceCut {
@@ -53,17 +53,17 @@ impl SurfaceCut {
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct SpotParams {
-    diameter: f32,
+    diameter: Reach,
     threshold: f32,
 }
 
 impl SpotParams {
-    pub const FIELD_COUNT: usize = 2;
+    pub const FIELD_COUNT: usize = 3;
 
-    pub fn new(diameter: f32, threshold: f32) -> Self {
+    pub fn new(diameter: Reach, threshold: f32) -> Self {
         assert!(
-            diameter.is_finite() && diameter > 0.0,
-            "a spot diameter must be a positive length"
+            diameter.xy() > 0.0 && diameter.z() > 0.0,
+            "a spot diameter must be a positive length on every axis"
         );
         assert!(
             threshold.is_finite() && threshold >= 0.0,
@@ -75,7 +75,7 @@ impl SpotParams {
         }
     }
 
-    pub fn diameter(self) -> f32 {
+    pub fn diameter(self) -> Reach {
         self.diameter
     }
 
@@ -85,26 +85,20 @@ impl SpotParams {
 
     pub fn field(&self, index: usize) -> f32 {
         match index {
-            0 => self.diameter,
-            1 => self.threshold,
-            _ => panic!("a spot carries two parameters"),
+            0 => self.diameter.xy(),
+            1 => self.diameter.z(),
+            2 => self.threshold,
+            _ => panic!("a spot carries three parameters"),
         }
     }
 
     pub fn set_field(&mut self, index: usize, value: f32) {
         match index {
-            0 => self.set_diameter(value),
-            1 => self.set_threshold(value),
-            _ => panic!("a spot carries two parameters"),
+            0 => self.diameter = self.diameter.scaled_xy(value),
+            1 => self.diameter = self.diameter.with_z(value),
+            2 => self.set_threshold(value),
+            _ => panic!("a spot carries three parameters"),
         }
-    }
-
-    pub fn set_diameter(&mut self, diameter: f32) {
-        assert!(
-            diameter.is_finite() && diameter > 0.0,
-            "a spot diameter must be a positive length"
-        );
-        self.diameter = diameter;
     }
 
     pub fn set_threshold(&mut self, threshold: f32) {
@@ -217,22 +211,32 @@ impl SurfaceFilter {
         );
         self.min_mean_intensity = min_mean_intensity;
     }
+
+    pub fn scaled(self, stretch: Stretch) -> Self {
+        let length = stretch.mean_length();
+        Self::new(
+            self.opening * length,
+            self.closing * length,
+            self.min_sphericity,
+            self.min_mean_intensity,
+        )
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct SurfaceParams {
     threshold: f32,
-    grain: f32,
+    grain: Reach,
     split: f32,
     min_volume: f32,
     filter: SurfaceFilter,
 }
 
 impl SurfaceParams {
-    pub const FIELD_COUNT: usize = 8;
+    pub const FIELD_COUNT: usize = 9;
     pub fn new(
         threshold: f32,
-        grain: f32,
+        grain: Reach,
         split: f32,
         min_volume: f32,
         filter: SurfaceFilter,
@@ -240,10 +244,6 @@ impl SurfaceParams {
         assert!(
             (0.0..=1.0).contains(&threshold),
             "a surface threshold is a fraction of the local intensity range"
-        );
-        assert!(
-            grain.is_finite() && grain >= 0.0,
-            "a surface grain is a non-negative length"
         );
         assert!(
             (0.0..=1.0).contains(&split),
@@ -266,7 +266,7 @@ impl SurfaceParams {
         self.threshold
     }
 
-    pub fn grain(self) -> f32 {
+    pub fn grain(self) -> Reach {
         self.grain
     }
 
@@ -310,22 +310,24 @@ impl SurfaceParams {
     pub fn field(&self, index: usize) -> f32 {
         match index {
             0 => self.threshold,
-            1 => self.grain,
-            2 => self.split,
-            3 => self.min_volume,
-            4..=7 => self.filter.field(index - 4),
-            _ => panic!("a surface carries eight parameters"),
+            1 => self.grain.xy(),
+            2 => self.grain.z(),
+            3 => self.split,
+            4 => self.min_volume,
+            5..=8 => self.filter.field(index - 5),
+            _ => panic!("a surface carries nine parameters"),
         }
     }
 
     pub fn set_field(&mut self, index: usize, value: f32) {
         match index {
             0 => self.set_threshold(value),
-            1 => self.set_grain(value),
-            2 => self.set_split(value),
-            3 => self.set_min_volume(value),
-            4..=7 => self.filter.set_field(index - 4, value),
-            _ => panic!("a surface carries eight parameters"),
+            1 => self.grain = self.grain.scaled_xy(value),
+            2 => self.grain = self.grain.with_z(value),
+            3 => self.set_split(value),
+            4 => self.set_min_volume(value),
+            5..=8 => self.filter.set_field(index - 5, value),
+            _ => panic!("a surface carries nine parameters"),
         }
     }
 
@@ -335,14 +337,6 @@ impl SurfaceParams {
             "a surface threshold is a fraction of the local intensity range"
         );
         self.threshold = threshold;
-    }
-
-    pub fn set_grain(&mut self, grain: f32) {
-        assert!(
-            grain.is_finite() && grain >= 0.0,
-            "a surface grain is a non-negative length"
-        );
-        self.grain = grain;
     }
 
     pub fn set_split(&mut self, split: f32) {
@@ -428,25 +422,25 @@ impl FilamentParams {
         );
         self.min_length = min_length;
     }
+
+    pub fn scaled(self, stretch: Stretch) -> Self {
+        Self::new(self.threshold, self.min_length * stretch.mean_length())
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct CellParams {
     reach: f32,
-    grain: f32,
+    grain: Reach,
 }
 
 impl CellParams {
-    pub const FIELD_COUNT: usize = 2;
+    pub const FIELD_COUNT: usize = 3;
 
-    pub fn new(reach: f32, grain: f32) -> Self {
+    pub fn new(reach: f32, grain: Reach) -> Self {
         assert!(
             reach.is_finite() && reach > 0.0,
             "a cell reach is a positive multiple of the nucleus radius"
-        );
-        assert!(
-            grain.is_finite() && grain >= 0.0,
-            "a cell grain is a non-negative length"
         );
         Self { reach, grain }
     }
@@ -455,23 +449,25 @@ impl CellParams {
         self.reach
     }
 
-    pub fn grain(self) -> f32 {
+    pub fn grain(self) -> Reach {
         self.grain
     }
 
     pub fn field(&self, index: usize) -> f32 {
         match index {
             0 => self.reach,
-            1 => self.grain,
-            _ => panic!("a cell carries two parameters"),
+            1 => self.grain.xy(),
+            2 => self.grain.z(),
+            _ => panic!("a cell carries three parameters"),
         }
     }
 
     pub fn set_field(&mut self, index: usize, value: f32) {
         match index {
             0 => self.set_reach(value),
-            1 => self.set_grain(value),
-            _ => panic!("a cell carries two parameters"),
+            1 => self.grain = self.grain.scaled_xy(value),
+            2 => self.grain = self.grain.with_z(value),
+            _ => panic!("a cell carries three parameters"),
         }
     }
 
@@ -481,14 +477,6 @@ impl CellParams {
             "a cell reach must be a positive length"
         );
         self.reach = reach;
-    }
-
-    pub fn set_grain(&mut self, grain: f32) {
-        assert!(
-            grain.is_finite() && grain >= 0.0,
-            "a cell grain is a non-negative length"
-        );
-        self.grain = grain;
     }
 }
 

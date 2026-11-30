@@ -784,7 +784,7 @@ impl Session {
         let bricks = std::mem::take(&mut self.bricks);
         for (request, brick) in &bricks {
             self.in_flight.remove(request);
-            self.shelf.hold(*request, brick);
+            self.shelf.hold(*request, brick.clone());
         }
         if !bricks.is_empty() && self.in_flight.is_empty() {
             self.report_decode();
@@ -829,8 +829,6 @@ impl Session {
             shelf_demand = shelf.demand,
             shelf_share = shelf.share,
             shelf_times = shelf.times,
-            shelf_resident = shelf.resident,
-            shelf_spilled = shelf.spilled,
             store_resident = self.store.stats().resident(),
             store_spilled = self.store.stats().spilled(),
             "the stream reports the bricks it read and the bricks it kept"
@@ -1237,7 +1235,7 @@ mod tests {
         let requests = (0..grid.count())
             .map(|index| BrickRequest::new(0, 0, grid.coord(index)))
             .collect::<Vec<_>>();
-        session.shelf = Shelf::with_budget(16 << 20, 8 << 20, 1);
+        session.shelf = Shelf::with_budget(16 << 20, 8 << 20);
         let deadline = Instant::now() + Duration::from_secs(30);
         let mut delivered = 0;
         session.request(crate::Stream {
@@ -1252,9 +1250,10 @@ mod tests {
             assert!(Instant::now() < deadline, "the first visit never filled");
             std::thread::sleep(Duration::from_millis(1));
         }
-        assert!(
-            session.shelf.spilled() > 0,
-            "the shelf spilled the bricks it kept"
+        assert_eq!(
+            session.shelf.summary(None).bricks,
+            requests.len(),
+            "the shelf kept every brick it served"
         );
         let started = session.reads().started;
         assert_eq!(started, requests.len() as u64);

@@ -1,7 +1,7 @@
 use std::ops::Range;
 
 use grana_object::CellParams;
-use grana_volume::{Level, Pyramid, Region};
+use grana_volume::{Level, Pyramid, Reach, Region};
 
 use super::ridge;
 use crate::work;
@@ -17,7 +17,7 @@ pub(crate) fn pad(level: Level, reach: f32) -> u32 {
         .max(1)
 }
 
-pub(crate) fn halo(level: Level, grain: f32) -> u32 {
+pub(crate) fn halo(level: Level, grain: Reach) -> u32 {
     ridge::halo(level, grain)
 }
 

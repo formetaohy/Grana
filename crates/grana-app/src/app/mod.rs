@@ -328,7 +328,6 @@ impl App {
             times: statistics.times,
             payload: statistics.payload,
             shelf_bytes: reads.shelf.bytes,
-            shelf_spilled: reads.shelf.spilled,
             shelf_times: reads.shelf.times,
             shelf_hits: reads.shelf.hits,
             shelf_supplied: reads.shelf.supplied,

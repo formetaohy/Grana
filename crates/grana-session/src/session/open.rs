@@ -719,7 +719,7 @@ impl Session {
                             .as_ref()
                             .is_some_and(|scene| scene.time() == request.time);
                         if prefetched && !current {
-                            self.shelf.hold_prefetched(request, &data);
+                            self.shelf.hold_prefetched(request, data.clone());
                         } else {
                             self.bricks.push((request, data));
                         }

@@ -16,7 +16,7 @@ use grana_project::{Export, ViewState};
 use grana_scene::{
     Annotation, ObjectColor, ObjectKind, ObjectParams, ObjectSet, Scene, SegmentParams,
 };
-use grana_volume::Clip;
+use grana_volume::{Clip, Reach};
 use grana_warp::{Grid, Warp};
 use serde::{Deserialize, Serialize};
 
@@ -1303,12 +1303,16 @@ pub enum SourceSpec {
     Spots {
         channel: String,
         diameter: f32,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        diameter_z: Option<f32>,
         contrast: f32,
     },
     Surfaces {
         channel: String,
         threshold: f32,
         grain: f32,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        grain_z: Option<f32>,
         split: f32,
         min_volume: f32,
         opening: f32,
@@ -1329,6 +1333,8 @@ pub enum SourceSpec {
         channel: String,
         reach: f32,
         grain: f32,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        grain_z: Option<f32>,
         seed_source: String,
     },
     Segments {
@@ -3252,11 +3258,18 @@ impl SourceSpec {
     pub fn params(&self) -> Option<ObjectParams> {
         Some(match *self {
             Self::Spots {
-                diameter, contrast, ..
-            } => ObjectParams::Spots(SpotParams::new(diameter, contrast)),
+                diameter,
+                diameter_z,
+                contrast,
+                ..
+            } => ObjectParams::Spots(SpotParams::new(
+                Reach::new(diameter, diameter_z.unwrap_or(diameter)),
+                contrast,
+            )),
             Self::Surfaces {
                 threshold,
                 grain,
+                grain_z,
                 split,
                 min_volume,
                 opening,
@@ -3266,7 +3279,7 @@ impl SourceSpec {
                 ..
             } => ObjectParams::Surfaces(SurfaceParams::new(
                 threshold,
-                grain,
+                Reach::new(grain, grain_z.unwrap_or(grain)),
                 split,
                 min_volume,
                 SurfaceFilter::new(opening, closing, min_sphericity, min_mean_intensity),
@@ -3276,7 +3289,15 @@ impl SourceSpec {
                 min_length,
                 ..
             } => ObjectParams::Filaments(FilamentParams::new(threshold, min_length)),
-            Self::Cells { reach, grain, .. } => ObjectParams::Cells(CellParams::new(reach, grain)),
+            Self::Cells {
+                reach,
+                grain,
+                grain_z,
+                ..
+            } => ObjectParams::Cells(CellParams::new(
+                reach,
+                Reach::new(grain, grain_z.unwrap_or(grain)),
+            )),
             Self::Labels { .. }
             | Self::Segments { .. }
             | Self::External { .. }
@@ -3350,11 +3371,15 @@ impl SourceSpec {
             Self::Spots {
                 channel,
                 diameter,
+                diameter_z,
                 contrast,
             } => {
                 validate(channel, &format!("the channel of {set}"))?;
                 if !(diameter.is_finite() && *diameter > 0.0) {
                     return invalid("needs a positive spot diameter".to_string());
+                }
+                if !diameter_z.is_none_or(|z| z.is_finite() && z > 0.0) {
+                    return invalid("needs a positive spot depth".to_string());
                 }
                 if !(0.0..=1.0).contains(contrast) {
                     return invalid("needs a unit contrast threshold".to_string());
@@ -3364,6 +3389,7 @@ impl SourceSpec {
                 channel,
                 threshold,
                 grain,
+                grain_z,
                 split,
                 min_volume,
                 opening,
@@ -3379,6 +3405,9 @@ impl SourceSpec {
                 }
                 if !(grain.is_finite() && *grain >= 0.0) {
                     return invalid("needs a non-negative surface grain".to_string());
+                }
+                if !grain_z.is_none_or(|z| z.is_finite() && z >= 0.0) {
+                    return invalid("needs a non-negative surface depth grain".to_string());
                 }
                 if !(0.0..=1.0).contains(split) {
                     return invalid("needs a unit surface split".to_string());
@@ -3432,6 +3461,7 @@ impl SourceSpec {
                 channel,
                 reach,
                 grain,
+                grain_z,
                 seed_source,
             } => {
                 validate(channel, &format!("the channel of {set}"))?;
@@ -3440,6 +3470,9 @@ impl SourceSpec {
                 }
                 if !(grain.is_finite() && *grain >= 0.0) {
                     return invalid("needs a non-negative cell grain".to_string());
+                }
+                if !grain_z.is_none_or(|z| z.is_finite() && z >= 0.0) {
+                    return invalid("needs a non-negative cell depth grain".to_string());
                 }
                 validate(seed_source, "a cell nucleus source")?;
                 if seed_source == set {

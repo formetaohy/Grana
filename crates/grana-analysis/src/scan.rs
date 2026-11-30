@@ -37,14 +37,18 @@ pub fn spot_level(
     params: SpotParams,
     budget: Budget,
 ) -> Result<usize, String> {
-    let sigma = params.diameter() / FWHM_PER_SIGMA;
+    let sigma = params
+        .diameter()
+        .axes()
+        .map(|diameter| diameter / FWHM_PER_SIGMA);
     let resolvable = (0..pyramid.level_count())
         .rev()
         .find(|index| {
             let spacing = pyramid.level(*index).spacing();
             [spacing.x(), spacing.y(), spacing.z()]
                 .into_iter()
-                .all(|step| sigma / step >= SIGMA_FLOOR)
+                .zip(sigma)
+                .all(|(step, sigma)| sigma / step >= SIGMA_FLOOR)
         })
         .unwrap_or(0);
     let affordable = pyramid
@@ -255,7 +259,8 @@ struct SpotScan {
     extent: [u32; 3],
     level: Level,
     spacing: [f32; 3],
-    sigma_world: f32,
+    sigma: [f32; 3],
+    scale: f32,
     halo: [u32; 3],
     core_side: u32,
     first: [u32; 3],
@@ -266,7 +271,6 @@ struct SpotScan {
     threshold: f32,
     intensity: Intensity,
     span: f32,
-    radius: f32,
     blurred: Vec<f32>,
     response: Vec<f32>,
 }
@@ -288,11 +292,14 @@ impl SpotScan {
         let extent = [extent.x(), extent.y(), extent.z()];
         let spacing = level.spacing();
         let spacing = [spacing.x(), spacing.y(), spacing.z()];
-        let sigma_world = params.diameter() / FWHM_PER_SIGMA;
-        let sigma = spacing.map(|step| (sigma_world / step).max(MIN_SIGMA));
-        let truncate = sigma.map(|value| (3.0 * value).ceil() as usize);
+        let sigma = params
+            .diameter()
+            .axes()
+            .map(|diameter| diameter / FWHM_PER_SIGMA);
+        let sigma_index = [0, 1, 2].map(|axis| (sigma[axis] / spacing[axis]).max(MIN_SIGMA));
+        let truncate = sigma_index.map(|value| (3.0 * value).ceil() as usize);
         let halo = truncate.map(|value| value as u32 + RESPONSE_REACH);
-        let maximum = sigma.iter().copied().fold(0.0f32, f32::max);
+        let maximum = sigma_index.iter().copied().fold(0.0f32, f32::max);
         let core_side = ((CORE_VOXELS_PER_SIGMA * maximum).ceil() as u32)
             .clamp(CORE_MIN, CORE_MAX)
             .div_ceil(CORE_STEP)
@@ -316,13 +323,15 @@ impl SpotScan {
                 budget.read_voxels()
             );
         }
-        let kernels = [0, 1, 2].map(|axis| gaussian(sigma[axis], truncate[axis]));
+        let kernels = [0, 1, 2].map(|axis| gaussian(sigma_index[axis], truncate[axis]));
         let weights = spacing.map(|step| 1.0 / (step * step));
+        let scale = (sigma[0] * sigma[1] * sigma[2]).powf(2.0 / 3.0);
         Self {
             extent,
             level,
             spacing,
-            sigma_world,
+            sigma,
+            scale,
             halo,
             core_side,
             first,
@@ -333,7 +342,6 @@ impl SpotScan {
             threshold: params.threshold(),
             intensity,
             span,
-            radius: 0.5 * params.diameter(),
             blurred: Vec::new(),
             response: Vec::new(),
         }
@@ -390,7 +398,8 @@ impl SpotScan {
             extent: self.extent,
             level: self.level,
             spacing: self.spacing,
-            sigma_world: self.sigma_world,
+            sigma: self.sigma,
+            scale: self.scale,
             halo: self.halo,
             core_side: self.core_side,
             first: self.first,
@@ -401,7 +410,6 @@ impl SpotScan {
             threshold: self.threshold,
             intensity: self.intensity,
             span: self.span,
-            radius: self.radius,
             blurred: Vec::new(),
             response: Vec::new(),
         }
@@ -483,8 +491,7 @@ impl SpotScan {
                             * (self.blurred[cell + stride] - 2.0 * center
                                 + self.blurred[cell - stride]);
                     }
-                    self.response[cell] =
-                        -self.sigma_world * self.sigma_world * laplacian / self.span;
+                    self.response[cell] = -self.scale * laplacian / self.span;
                 }
             }
         }
@@ -546,14 +553,14 @@ impl SpotScan {
                     if roi.is_some_and(|roi| !roi.contains(center)) {
                         continue;
                     }
-                    let radius = self.fit_radius(
+                    let sigma = self.fit_sigma(
                         &origin,
                         &dims,
                         &response,
                         voxel,
                         self.background(field, voxel),
                     );
-                    spots.push(Spot::new(center, radius, contrast.clamp(0.0, 1.0)));
+                    spots.push(Spot::gaussian(center, sigma, contrast.clamp(0.0, 1.0)));
                 }
             }
         }
@@ -619,17 +626,17 @@ impl SpotScan {
             .collect()
     }
 
-    fn fit_radius(
+    fn fit_sigma(
         &self,
         origin: &[i64; 3],
         desired: &[usize; 3],
         response: &Region,
         voxel: [f32; 3],
         background: f32,
-    ) -> f32 {
+    ) -> [f32; 3] {
         let peak = [0, 1, 2].map(|axis| voxel[axis].round() as i64);
         let reach = [0, 1, 2].map(|axis| {
-            let sigma = (self.sigma_world / self.spacing[axis]).max(MIN_SIGMA);
+            let sigma = (self.sigma[axis] / self.spacing[axis]).max(MIN_SIGMA);
             ((FIT_REACH * sigma).ceil() as i64).clamp(1, FIT_REACH_LIMIT)
         });
         let center = self.level.voxel_center(voxel);
@@ -664,7 +671,11 @@ impl SpotScan {
                     }
                     let sample = self.level.voxel_center([x as f32, y as f32, z as f32]);
                     let squared = (0..3)
-                        .map(|axis| f64::from(sample[axis] - center[axis]).powi(2))
+                        .map(|axis| {
+                            let offset = f64::from(sample[axis] - center[axis]);
+                            let sigma = f64::from(self.sigma[axis]);
+                            (offset / sigma).powi(2)
+                        })
                         .sum::<f64>();
                     let logarithm = f64::from(value.ln());
                     count += 1.0;
@@ -677,19 +688,18 @@ impl SpotScan {
         }
         let denominator = count * squares - sum * sum;
         if count < FIT_SAMPLES || denominator.abs() <= 1.0e-12 {
-            return self.radius;
+            return self.sigma;
         }
         let slope = (count * crosses - sum * logs) / denominator;
         if slope >= 0.0 {
-            return self.radius;
+            return self.sigma;
         }
-        let fitted = -0.5 / slope - f64::from(self.sigma_world) * f64::from(self.sigma_world);
-        if fitted <= 0.0 {
-            return self.radius;
+        let ratio = (-0.5 / slope - 1.0).sqrt();
+        if !ratio.is_finite() {
+            return self.sigma;
         }
-        let diameter = FWHM_PER_SIGMA as f64 * fitted.sqrt();
-        let nominal = 2.0 * f64::from(self.radius);
-        (0.5 * diameter.clamp(FIT_MINIMUM * nominal, FIT_MAXIMUM * nominal)) as f32
+        let ratio = ratio.clamp(FIT_MINIMUM, FIT_MAXIMUM) as f32;
+        self.sigma.map(|sigma| sigma * ratio)
     }
 
     fn core(&self, index: usize) -> [Range<u32>; 3] {

@@ -156,9 +156,11 @@ pub fn parameter(language: Language, english: &str) -> String {
     }
     let chinese = match english {
         "diameter" => "直径",
+        "diameter z" => "Z 直径",
         "contrast" => "对比度",
         "threshold" => "阈值",
         "grain" => "粒度",
+        "grain z" => "Z 粒度",
         "splitting" => "分裂度",
         "min volume" => "最小体积",
         "opening radius" => "开运算半径",
