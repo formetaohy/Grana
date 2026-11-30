@@ -2,21 +2,27 @@ use std::ops::Range;
 
 use grana_profile::{Line, Profile, Source};
 use grana_volume::{Extent, VoxelData};
+use grana_warp::Warps;
 
 use crate::channels::Channels;
 
 pub struct ProfileSource<'a> {
     channels: &'a Channels,
     time: u32,
+    warps: Warps,
 }
 
 impl<'a> ProfileSource<'a> {
-    pub fn new(channels: &'a Channels, time: u32) -> Self {
+    pub fn new(channels: &'a Channels, time: u32, warps: Warps) -> Self {
         assert!(
             time < channels.pyramid().frame_count(),
             "a profile samples a frame the dataset holds"
         );
-        Self { channels, time }
+        Self {
+            channels,
+            time,
+            warps,
+        }
     }
 
     pub fn profile(&self, line: Line, spacing: f32, names: &[String]) -> Result<Profile, String> {
@@ -36,7 +42,7 @@ impl Source for ProfileSource<'_> {
 
     fn read(&self, channel: usize, ranges: &[Range<u32>; 3]) -> Result<VoxelData, String> {
         self.channels
-            .read_region(self.time, 0, channel, ranges, &grana_warp::Warp::IDENTITY)
+            .read_region(self.time, 0, channel, ranges, &self.warps)
             .map_err(|error| error.to_string())
     }
 }

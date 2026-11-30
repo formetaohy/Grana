@@ -123,6 +123,7 @@ impl FilamentScan {
         let spacing = info.spacing();
         let spacing = [spacing.x(), spacing.y(), spacing.z()];
         let (step, dims) = sampling(info);
+        crate::applied::step(info.spacing(), step);
         let working = [0, 1, 2].map(|axis| spacing[axis] * step[axis] as f32);
         assert!(
             dims.iter().all(|value| *value >= 3),

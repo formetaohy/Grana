@@ -314,7 +314,7 @@ impl Channels {
             start..start + window
         });
         let restore = RestoreChannel::new(source, psf, iterations, self.registration.digest());
-        let identity = Warps::single(Warp::IDENTITY);
+        let identity = Warps::default();
         let reader = ChannelSource {
             channels: self,
             time: 0,
@@ -360,8 +360,8 @@ impl Channels {
             let start = (limits[axis] - window) / 2;
             start..start + window
         });
-        let up = self.read_region(0, 0, numerator, &ranges, &Warp::IDENTITY)?;
-        let down = self.read_region(0, 0, denominator, &ranges, &Warp::IDENTITY)?;
+        let up = self.read_region(0, 0, numerator, &ranges, &Warps::default())?;
+        let down = self.read_region(0, 0, denominator, &ranges, &Warps::default())?;
         let mut up_values = vec![0.0f32; up.voxel_count()];
         up.write_values(&mut up_values);
         let mut down_values = vec![0.0f32; down.voxel_count()];
@@ -409,7 +409,7 @@ impl Channels {
                 .channels()
                 .get(term.channel())
                 .and_then(ChannelInfo::no_data);
-            let data = self.read_region(0, 0, term.channel(), &ranges, &Warp::IDENTITY)?;
+            let data = self.read_region(0, 0, term.channel(), &ranges, &Warps::default())?;
             data.write_values_absent_as_nan(no_data, &mut operand);
             for (value, operand) in values.iter_mut().zip(&operand) {
                 *value = match operand.is_finite() {
@@ -449,17 +449,6 @@ impl Channels {
     }
 
     pub fn read_region(
-        &self,
-        time: u32,
-        level: usize,
-        channel: usize,
-        ranges: &[Range<u32>; 3],
-        warp: &Warp,
-    ) -> Result<VoxelData, ChannelsError> {
-        self.read_aligned(time, level, channel, ranges, &Warps::single(warp.clone()))
-    }
-
-    fn read_aligned(
         &self,
         time: u32,
         level: usize,
@@ -552,7 +541,7 @@ impl Channels {
         let mut channels = data.channels().to_vec();
         for index in 0..self.derived.len() {
             let ranges = grid.padded_range(coord);
-            let region = self.read_aligned(time, level, stored + index, &ranges, warps)?;
+            let region = self.read_region(time, level, stored + index, &ranges, warps)?;
             let origin = [ranges[0].start, ranges[1].start, ranges[2].start];
             let covered = Extent::new(
                 ranges[0].end - ranges[0].start,
@@ -624,7 +613,7 @@ impl Channels {
                 bricks.push(blank_brick(no_data));
                 continue;
             }
-            let region = self.read_aligned(time, level, channel, &ranges, warps)?;
+            let region = self.read_region(time, level, channel, &ranges, warps)?;
             bricks.push(pad_brick(
                 &region,
                 origin,
@@ -833,7 +822,7 @@ struct ChannelSource<'a> {
 impl RegionSource for ChannelSource<'_> {
     fn read(&self, channel: usize, ranges: &[Range<u32>; 3]) -> Result<VoxelData, ChannelsError> {
         self.channels
-            .read_aligned(self.time, self.level, channel, ranges, self.warps)
+            .read_region(self.time, self.level, channel, ranges, self.warps)
     }
 }
 

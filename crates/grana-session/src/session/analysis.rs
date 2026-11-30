@@ -45,9 +45,11 @@ impl Session {
                 .map(|channel| channel.name().to_string())
                 .collect::<Vec<_>>();
             let spacing = scene.dataset.voxel_size().min_element().max(1.0e-4);
-            Some((line, names, spacing, scene.time()))
+            let time = scene.time();
+            let warps = scene.drift_warps(time);
+            Some((line, names, spacing, time, warps))
         });
-        let Some((line, names, spacing, time)) = prepared else {
+        let Some((line, names, spacing, time, warps)) = prepared else {
             self.message = Some(Message::error(
                 "choose a distance annotation to sample a profile",
             ));
@@ -57,7 +59,7 @@ impl Session {
             self.message = Some(Message::error("open a dataset before sampling a profile"));
             return;
         };
-        let source = grana_pipeline::ProfileSource::new(&channels, time);
+        let source = grana_pipeline::ProfileSource::new(&channels, time, warps);
         match source.profile(line, spacing, &names) {
             Ok(profile) => {
                 let samples = profile.samples().len();
@@ -107,9 +109,10 @@ impl Session {
                 scene.point_reach(),
                 scene.channel_layout(),
                 names,
+                scene.drift_warps(scene.time()),
             ))
         });
-        let Some((at, time, reach, layout, names)) = prepared else {
+        let Some((at, time, reach, layout, names, warps)) = prepared else {
             self.message = Some(Message::error(
                 "choose a measurement point to sample its intensities",
             ));
@@ -122,7 +125,7 @@ impl Session {
             return;
         };
         let sampler = grana_pipeline::points::Sampler::new(channels);
-        let table = match grana_scene::PointSampler::sample(&sampler, time, &[at], reach) {
+        let table = match grana_scene::PointSampler::sample(&sampler, time, &[at], reach, &warps) {
             Ok(table) => table,
             Err(detail) => {
                 self.message = Some(Message::error(detail));

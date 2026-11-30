@@ -24,6 +24,8 @@ const CORE_STEP: u32 = 32;
 const CORE_VOXELS_PER_SIGMA: f32 = 8.0;
 const PROGRESS_STRIDE: usize = 4;
 const RESPONSE_REACH: u32 = 2;
+const FIT_WINDOW_RULE: &str = "8 voxels of the widest sigma";
+const FIT_RATIO_RULE: &str = "a factor of two around the requested sigma";
 
 pub type ChannelRead<'a> = dyn Fn(usize, &[Range<u32>; 3]) -> Result<VoxelData, String> + Sync + 'a;
 
@@ -129,6 +131,7 @@ impl SpotScanner {
         };
         let mut spots = Vec::new();
         let mut accumulators = Vec::new();
+        let mut limits = FitLimits::default();
         let mut done = 0usize;
         let completed = crate::schedule::ordered(
             crate::schedule::Run {
@@ -143,6 +146,7 @@ impl SpotScanner {
                 Delivery::Progress { .. } => Ok(()),
                 Delivery::Unit { value: block, .. } => {
                     spots.extend(block.spots);
+                    limits.record(block.limits);
                     accumulators.extend(block.accumulators);
                     done += 1;
                     if done.is_multiple_of(PROGRESS_STRIDE) || done == total {
@@ -156,6 +160,7 @@ impl SpotScanner {
         if !completed {
             return Ok(None);
         }
+        limits.report();
         let intensities = accumulators
             .into_iter()
             .map(SampleAccumulator::statistics)
@@ -180,6 +185,7 @@ struct SpotWorker<'a> {
 
 struct SpotBlock {
     spots: Vec<Spot>,
+    limits: FitLimits,
     accumulators: Vec<SampleAccumulator>,
 }
 
@@ -209,6 +215,7 @@ impl<'a> SpotWorker<'a> {
         self.spots.clear();
         self.spots
             .extend(self.scan.detect(index, image, field, self.roi)?);
+        let limits = self.scan.limits;
         self.accumulators.clear();
         self.accumulators
             .resize(self.spots.len() * channels, SampleAccumulator::new());
@@ -228,6 +235,7 @@ impl<'a> SpotWorker<'a> {
         }
         Ok(SpotBlock {
             spots: std::mem::take(&mut self.spots),
+            limits,
             accumulators: std::mem::take(&mut self.accumulators),
         })
     }
@@ -265,6 +273,38 @@ struct SpotScan {
     span: f32,
     blurred: Vec<f32>,
     response: Vec<f32>,
+    limits: FitLimits,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+struct FitLimits {
+    window: u32,
+    ratio: u32,
+}
+
+impl FitLimits {
+    fn record(&mut self, other: Self) {
+        self.window += other.window;
+        self.ratio += other.ratio;
+    }
+
+    fn limited(self) -> bool {
+        self.window > 0 || self.ratio > 0
+    }
+
+    fn report(self) {
+        if !self.limited() {
+            return;
+        }
+        grana_log::warn!(
+            target: "grana::analysis",
+            window_limited = self.window,
+            ratio_limited = self.ratio,
+            window_rule = FIT_WINDOW_RULE,
+            ratio_rule = FIT_RATIO_RULE,
+            "the spot fit reached a guard"
+        );
+    }
 }
 
 impl SpotScan {
@@ -335,6 +375,7 @@ impl SpotScan {
             span,
             blurred: Vec::new(),
             response: Vec::new(),
+            limits: FitLimits::default(),
         }
     }
 
@@ -404,6 +445,7 @@ impl SpotScan {
             span: self.span,
             blurred: Vec::new(),
             response: Vec::new(),
+            limits: FitLimits::default(),
         }
     }
 
@@ -432,6 +474,7 @@ impl SpotScan {
         field: &BlockField,
         roi: Option<&Mask>,
     ) -> Result<Vec<Spot>, String> {
+        self.limits = FitLimits::default();
         let core = self.core(index);
         let patch = image.patch(&[0, 1, 2].map(|axis| {
             let start = core[axis].start.saturating_sub(RESPONSE_REACH);
@@ -619,7 +662,7 @@ impl SpotScan {
     }
 
     fn fit_sigma(
-        &self,
+        &mut self,
         origin: &[i64; 3],
         desired: &[usize; 3],
         response: &Region,
@@ -627,10 +670,11 @@ impl SpotScan {
         background: f32,
     ) -> [f32; 3] {
         let peak = [0, 1, 2].map(|axis| voxel[axis].round() as i64);
-        let reach = [0, 1, 2].map(|axis| {
-            let sigma = self.sigma_index[axis];
-            ((FIT_REACH * sigma).ceil() as i64).clamp(1, FIT_REACH_LIMIT)
-        });
+        let requested = [0, 1, 2].map(|axis| (FIT_REACH * self.sigma_index[axis]).ceil() as i64);
+        if requested.iter().any(|value| *value > FIT_REACH_LIMIT) {
+            self.limits.window += 1;
+        }
+        let reach = requested.map(|value| value.clamp(1, FIT_REACH_LIMIT));
         let center = self.level.voxel_center(voxel);
         let mut count = 0.0f64;
         let mut sum = 0.0f64;
@@ -689,6 +733,9 @@ impl SpotScan {
         let ratio = (-0.5 / slope - 1.0).sqrt();
         if !ratio.is_finite() {
             return self.sigma;
+        }
+        if !(FIT_MINIMUM..=FIT_MAXIMUM).contains(&ratio) {
+            self.limits.ratio += 1;
         }
         let ratio = ratio.clamp(FIT_MINIMUM, FIT_MAXIMUM) as f32;
         self.sigma.map(|sigma| sigma * ratio)

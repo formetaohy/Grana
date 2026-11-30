@@ -14,8 +14,14 @@ impl Warps {
         }
     }
 
-    pub fn single(warp: Warp) -> Self {
-        Self::new(vec![warp])
+    pub fn pinned(channel: usize, warp: Warp) -> Self {
+        let mut warps = vec![Warp::IDENTITY; channel + 1];
+        warps[channel] = warp;
+        Self::new(warps)
+    }
+
+    pub fn uniform(channels: usize, warp: Warp) -> Self {
+        Self::new(vec![warp; channels])
     }
 
     pub fn get(&self, channel: usize) -> &Warp {

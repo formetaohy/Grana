@@ -330,6 +330,7 @@ fn limit_label(language: Language, limit: Limit) -> &'static str {
         Limit::Radius => grana_i18n::object::radius_limit(language),
         Limit::Floor => grana_i18n::object::voxel_floor(language),
         Limit::Ceiling => grana_i18n::object::sigma_ceiling(language),
+        Limit::Step => grana_i18n::object::step_limit(language),
     }
 }
 

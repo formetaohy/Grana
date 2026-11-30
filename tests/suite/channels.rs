@@ -13,7 +13,7 @@ use grana_volume::{
     Channel, Extent, Fingerprint, Intensity, NoData, Spacing, Volume, VolumeSeries, VoxelData,
     VoxelFormat, VoxelSemantics,
 };
-use grana_warp::Warp;
+use grana_warp::Warps;
 
 const EXTENT: (u32, u32, u32) = (8, 4, 2);
 
@@ -92,7 +92,7 @@ fn voxels(session: &Session, channel: usize) -> Vec<f32> {
     let channels = Channels::render(image, scene);
     let ranges = [0..EXTENT.0, 0..EXTENT.1, 0..EXTENT.2];
     let data = channels
-        .read_region(0, 0, channel, &ranges, &Warp::IDENTITY)
+        .read_region(0, 0, channel, &ranges, &Warps::default())
         .expect("the derived channel reads");
     let VoxelData::F32(values) = data else {
         panic!("an operator writes f32");

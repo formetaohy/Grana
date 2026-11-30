@@ -209,7 +209,10 @@ impl Slicer<'_> {
             allowance = self.ledger.total(),
             "the segmentation reserves the graphics memory its block needs"
         );
-        let warp = self.request.drifts.warp(self.request.channel, time);
+        let warps = self
+            .request
+            .drifts
+            .warps(time, self.reader.pyramid().channel_count());
         let no_data = self.reader.pyramid().channels()[self.request.channel].no_data();
         let width = ranges[0].end - ranges[0].start;
         let height = ranges[1].end - ranges[1].start;
@@ -222,7 +225,7 @@ impl Slicer<'_> {
             let slice = [ranges[0].clone(), ranges[1].clone(), z..z + 1];
             let values = self
                 .reader
-                .read_region(time, 0, self.request.channel, &slice, warp)
+                .read_region(time, 0, self.request.channel, &slice, &warps)
                 .map_err(|error| error.to_string())?;
             let mut plane = vec![0.0f32; values.voxel_count()];
             values.write_values_absent_as_nan(no_data, &mut plane);

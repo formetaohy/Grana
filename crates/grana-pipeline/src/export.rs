@@ -272,11 +272,9 @@ pub fn write_dataset(
             start[1]..start[1] + block.extent[1],
             start[2]..start[2] + block.extent[2],
         ];
-        let warp = drift
-            .get(block.frame as usize)
-            .map_or(&grana_warp::Warp::IDENTITY, |warps| warps.get(index));
+        let warps = drift.get(block.frame as usize).cloned().unwrap_or_default();
         channels
-            .read_region(block.frame, block.level, index, &ranges, warp)
+            .read_region(block.frame, block.level, index, &ranges, &warps)
             .map_err(|error| error.to_string())
     };
     let mut image_total = 0usize;

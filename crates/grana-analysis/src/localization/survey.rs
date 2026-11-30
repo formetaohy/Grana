@@ -57,7 +57,7 @@ impl LocalizationSurvey {
                 let sigma = spot.sigma();
                 tally.push(
                     spot.group(),
-                    0.5 * (f64::from(sigma[0]) + f64::from(sigma[1])),
+                    (f64::from(sigma[0]) * f64::from(sigma[1])).sqrt(),
                     f64::from(spot.quality()),
                 );
                 samples.push(
@@ -76,7 +76,7 @@ impl LocalizationSurvey {
         let held = samples.into_values();
         let mut lateral = held
             .iter()
-            .map(|sample| 0.5 * (sample.sigma[0] + sample.sigma[1]))
+            .map(|sample| (sample.sigma[0] * sample.sigma[1]).sqrt())
             .collect::<Vec<_>>();
         let mut photons = held
             .iter()

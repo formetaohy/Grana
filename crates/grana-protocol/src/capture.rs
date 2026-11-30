@@ -685,7 +685,7 @@ fn width(reach: Reach) -> Option<f32> {
 }
 
 fn depth(reach: Reach) -> Option<f32> {
-    (!reach.is_uniform()).then(|| reach.z())
+    (reach.z() != reach.x()).then(|| reach.z())
 }
 
 fn seed_spec(scene: &Scene, seeds: &Seeds) -> Result<SeedSpec, ProtocolError> {

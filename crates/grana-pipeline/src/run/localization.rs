@@ -141,6 +141,7 @@ fn intensities(
     warp: &Warp,
 ) -> Result<IntensityTable, String> {
     let channels = reader.pyramid().channel_count();
+    let warps = grana_warp::Warps::uniform(channels, warp.clone());
     let level = reader.pyramid().level(SAMPLE_LEVEL);
     let extent = level.extent();
     let dims = [extent.x(), extent.y(), extent.z()];
@@ -167,7 +168,7 @@ fn intensities(
         let size = [0, 1, 2].map(|axis| (high[axis] - low[axis]) as usize);
         for channel in 0..channels {
             let data = reader
-                .read_region(time, SAMPLE_LEVEL, channel, &ranges, warp)
+                .read_region(time, SAMPLE_LEVEL, channel, &ranges, &warps)
                 .map_err(|error| error.to_string())?;
             if data.voxel_count() != size.iter().product::<usize>() {
                 return Err("the sampled tile disagrees with its extent".to_string());

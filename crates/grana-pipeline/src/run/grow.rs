@@ -5,7 +5,7 @@ use grana_analysis::{CellField, CellSeed, GrowField, Growth, cell_band, cell_lev
 use grana_object::{CellParams, CellSet, ObjectIdSource, Roi, SurfaceSet};
 use grana_scene::{Drifts, ObjectFrame, ObjectSource};
 use grana_volume::Region;
-use grana_warp::Warp;
+use grana_warp::Warps;
 
 use crate::channels::Channels;
 use crate::event::Event;
@@ -51,7 +51,7 @@ struct Field<'a> {
     level: usize,
     channel: usize,
     no_data: Option<grana_volume::NoData>,
-    warp: &'a Warp,
+    warps: &'a Warps,
     leveling: &'a Leveling,
 }
 
@@ -59,7 +59,7 @@ impl CellField for Field<'_> {
     fn values(&self, ranges: &[Range<u32>; 3]) -> Result<Vec<f32>, String> {
         let values = self
             .reader
-            .read_region(self.time, self.level, self.channel, ranges, self.warp)
+            .read_region(self.time, self.level, self.channel, ranges, self.warps)
             .map_err(|error| error.to_string())?;
         Ok(self.leveling.apply(&values, self.no_data))
     }
@@ -141,7 +141,7 @@ pub fn grow(
             continue;
         }
         let mask = domain.mask(request.roi.as_ref(), time)?;
-        let warp = request.drifts.warp(request.channel, time);
+        let warps = request.drifts.warps(time, channels);
         let leveling = Leveling::at(
             reader,
             time,
@@ -149,7 +149,7 @@ pub fn grow(
             level,
             &ranges,
             mask.as_ref(),
-            warp,
+            &warps,
         )?;
         let seeds = frame
             .detections()
@@ -162,7 +162,7 @@ pub fn grow(
             level,
             channel: request.channel,
             no_data: reader.pyramid().channels()[request.channel].no_data(),
-            warp,
+            warps: &warps,
             leveling: &leveling,
         };
         let Some(mut growth) = Growth::new(
@@ -205,13 +205,7 @@ pub fn grow(
             for channel in 0..channels {
                 data.push(
                     reader
-                        .read_region(
-                            time,
-                            level,
-                            channel,
-                            &extent,
-                            request.drifts.warp(channel, time),
-                        )
+                        .read_region(time, level, channel, &extent, &warps)
                         .map_err(|error| error.to_string())?,
                 );
             }

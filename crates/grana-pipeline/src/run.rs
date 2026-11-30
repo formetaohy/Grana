@@ -339,18 +339,13 @@ pub fn coloc(
     let randomization_units = settings.permutations() as usize;
     let total = scan_units + randomization_units;
     let scan_domain = Domain::new(region, scan_info);
+    let warps = frame_warps(&drifts, channels, frames);
     let scanned = scan.scan(
         workers,
         cancel,
         &|time, channel, ranges| {
             reader
-                .read_region(
-                    time,
-                    scan_level,
-                    channel,
-                    ranges,
-                    drifts.warp(channel, time),
-                )
+                .read_region(time, scan_level, channel, ranges, &warps[time as usize])
                 .map_err(String::from)
         },
         &|time| scan_domain.mask(roi.as_ref(), time),
@@ -459,6 +454,7 @@ pub fn object_coloc(
     let window = budget.workers();
     let share = budget.split(window, totals).workers();
     let mut collected: Vec<Option<Vec<ObjectColocValue>>> = vec![None; totals as usize];
+    let warps = frame_warps(&drifts, channels, totals);
     let completed = pipeline(
         totals,
         budget.workers(),
@@ -490,13 +486,7 @@ pub fn object_coloc(
             };
             let read = |time: u32, channel: usize, ranges: &[std::ops::Range<u32>; 3]| {
                 reader
-                    .read_region(
-                        time,
-                        level_index,
-                        channel,
-                        ranges,
-                        drifts.warp(channel, time),
-                    )
+                    .read_region(time, level_index, channel, ranges, &warps[time as usize])
                     .map_err(String::from)
             };
             let mut notify = |done: usize, blocks: usize| report(done, blocks);
@@ -572,6 +562,7 @@ fn spots(
         params,
         region,
     );
+    let warps = frame_warps(&drifts, pyramid.channel_count(), totals);
     let completed = pipeline(
         totals,
         budget.workers(),
@@ -582,13 +573,7 @@ fn spots(
             let mask = domain.mask(roi.as_ref(), time)?;
             let read = |measured: usize, ranges: &[Range<u32>; 3]| {
                 reader
-                    .read_region(
-                        time,
-                        level_index,
-                        measured,
-                        ranges,
-                        drifts.warp(measured, time),
-                    )
+                    .read_region(time, level_index, measured, ranges, &warps[time as usize])
                     .map_err(String::from)
             };
             let set = scanner.frame(cancel, mask.as_ref(), &read, &mut |done, total| {
@@ -654,6 +639,7 @@ fn surfaces(
     );
     let share = budget.split(window, totals);
     let no_data = reader.no_data();
+    let warps = frame_warps(&drifts, pyramid.channel_count(), totals);
     let completed = pipeline(
         totals,
         budget.workers(),
@@ -684,24 +670,12 @@ fn surfaces(
                 Sources::new(
                     &|ranges| {
                         reader
-                            .read_region(
-                                time,
-                                level_index,
-                                channel,
-                                ranges,
-                                drifts.warp(channel, time),
-                            )
+                            .read_region(time, level_index, channel, ranges, &warps[time as usize])
                             .map_err(String::from)
                     },
                     &|measured, core| {
                         reader
-                            .read_region(
-                                time,
-                                level_index,
-                                measured,
-                                core,
-                                drifts.warp(measured, time),
-                            )
+                            .read_region(time, level_index, measured, core, &warps[time as usize])
                             .map_err(String::from)
                     },
                     &store,
@@ -763,6 +737,7 @@ fn filaments(
     let window = budget.window(voxels * FILAMENT_VOXEL_BYTES);
     let intensity = pyramid.channels()[channel].intensity();
     let no_data = reader.no_data();
+    let warps = frame_warps(&drifts, pyramid.channel_count(), totals);
     let completed = pipeline(
         totals,
         budget.workers(),
@@ -780,24 +755,11 @@ fn filaments(
             )
         },
         |scan, time, _report| {
-            let detection = full_region(
-                reader,
-                pyramid,
-                time,
-                level,
-                channel,
-                drifts.warp(channel, time),
-            )?;
+            let warps = &warps[time as usize];
+            let detection = full_region(reader, pyramid, time, level, channel, warps)?;
             let mask = domain.mask(roi.as_ref(), time)?;
             let set = scan.frame(&detection, mask.as_ref(), &store, |measured| {
-                full_region(
-                    reader,
-                    pyramid,
-                    time,
-                    level,
-                    measured,
-                    drifts.warp(measured, time),
-                )
+                full_region(reader, pyramid, time, level, measured, warps)
             })?;
             Ok(Some(ObjectFrame::Filaments(set)))
         },
@@ -832,7 +794,7 @@ fn full_region(
     time: u32,
     level: usize,
     channel: usize,
-    warp: &grana_warp::Warp,
+    warps: &grana_warp::Warps,
 ) -> Result<VoxelData, String> {
     let extent = pyramid.level(level).extent();
     reader
@@ -841,7 +803,7 @@ fn full_region(
             level,
             channel,
             &[0..extent.x(), 0..extent.y(), 0..extent.z()],
-            warp,
+            warps,
         )
         .map_err(String::from)
 }
@@ -999,6 +961,12 @@ fn window_dims(ranges: &[Range<u32>; 3]) -> [usize; 3] {
     [0, 1, 2].map(|axis| (ranges[axis].end - ranges[axis].start) as usize)
 }
 
+fn frame_warps(drifts: &Drifts, channels: usize, frames: u32) -> Vec<grana_warp::Warps> {
+    (0..frames)
+        .map(|time| drifts.warps(time, channels))
+        .collect()
+}
+
 fn drift_window(
     reader: &Channels,
     time: u32,
@@ -1007,8 +975,9 @@ fn drift_window(
     ranges: &[Range<u32>; 3],
     warp: &Warp,
 ) -> Result<Vec<f32>, String> {
+    let warps = grana_warp::Warps::pinned(channel, warp.clone());
     let data = reader
-        .read_region(time, level, channel, ranges, warp)
+        .read_region(time, level, channel, ranges, &warps)
         .map_err(String::from)?;
     Ok(grana_analysis::drift_window(
         &data,

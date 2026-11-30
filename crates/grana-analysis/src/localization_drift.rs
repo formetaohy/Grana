@@ -242,7 +242,7 @@ impl Reach {
             for point in &points {
                 if seen.is_multiple_of(stride) {
                     let precision = point.precision();
-                    lateral.push(0.5 * (precision[0] + precision[1]));
+                    lateral.push((precision[0] * precision[1]).sqrt());
                     axial.push(precision[2]);
                     low = low.min(point.center[2]);
                     high = high.max(point.center[2]);

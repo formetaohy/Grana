@@ -1116,6 +1116,7 @@ fn measures_the_intensities_of_a_measurement_point() {
         0,
         &[level.voxel_center([4.0, 4.0, 4.0])],
         scene.point_reach(),
+        &scene.drift_warps(0),
     )
     .expect("the point samples its frame");
     let statistics = (0..intensities.channels())

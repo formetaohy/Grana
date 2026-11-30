@@ -106,16 +106,11 @@ pub fn import(
                     .map_err(|error| error.to_string())?,
                 Some(_) => warped(label, time, label_level, &ranges, info, warp, limits)?,
             };
+            let warps = request.drifts.warps(time, pyramid.channel_count());
             let mut channels = Vec::with_capacity(pyramid.channel_count());
             for channel in 0..pyramid.channel_count() {
                 let values: VoxelData = reader
-                    .read_region(
-                        time,
-                        image_level,
-                        channel,
-                        &ranges,
-                        request.drifts.warp(channel, time),
-                    )
+                    .read_region(time, image_level, channel, &ranges, &warps)
                     .map_err(|error| error.to_string())?;
                 channels.push(values);
             }

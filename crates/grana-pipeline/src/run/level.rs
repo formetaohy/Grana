@@ -2,7 +2,7 @@ use std::ops::Range;
 
 use grana_object::Mask;
 use grana_volume::{Intensity, NoData, VoxelData};
-use grana_warp::Warp;
+use grana_warp::Warps;
 
 use crate::channels::Channels;
 
@@ -24,9 +24,9 @@ impl Leveling {
         level: usize,
         ranges: &[Range<u32>; 3],
         mask: Option<&Mask>,
-        warp: &Warp,
+        warps: &Warps,
     ) -> Result<Self, String> {
-        Self::collect(reader, time, channel, level, ranges, mask, warp)
+        Self::collect(reader, time, channel, level, ranges, mask, warps)
     }
 
     fn collect(
@@ -36,7 +36,7 @@ impl Leveling {
         level: usize,
         ranges: &[Range<u32>; 3],
         mask: Option<&Mask>,
-        warp: &Warp,
+        warps: &Warps,
     ) -> Result<Self, String> {
         let intensity = reader.pyramid().channels()[channel].intensity();
         let no_data = reader.pyramid().channels()[channel].no_data();
@@ -51,7 +51,7 @@ impl Leveling {
         while z < ranges[2].end {
             let slice = [ranges[0].clone(), ranges[1].clone(), z..z + 1];
             let values = reader
-                .read_region(time, level, channel, &slice, warp)
+                .read_region(time, level, channel, &slice, warps)
                 .map_err(|error| error.to_string())?;
             let mut voxels = vec![0.0f32; values.voxel_count()];
             values.write_values_absent_as_nan(no_data, &mut voxels);

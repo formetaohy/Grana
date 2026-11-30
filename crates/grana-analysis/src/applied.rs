@@ -15,6 +15,7 @@ pub enum Limit {
     Radius,
     Floor,
     Ceiling,
+    Step,
 }
 
 impl Limit {
@@ -24,6 +25,7 @@ impl Limit {
             Self::Radius => "8 voxels of the narrowest axis",
             Self::Floor => "half a voxel",
             Self::Ceiling => "4 voxels",
+            Self::Step => "32 voxels of the narrowest axis",
         }
     }
 }
@@ -205,4 +207,21 @@ impl AppliedRadius {
 
 pub(crate) fn sigma(diameter: Reach) -> Reach {
     Reach::of(diameter.axes().map(|value| value / FWHM_PER_SIGMA))
+}
+
+pub fn step(spacing: Spacing, step: [u32; 3]) {
+    let axes = [spacing.x(), spacing.y(), spacing.z()];
+    let maximum = axes.iter().copied().fold(0.0f32, f32::max);
+    let requested = axes.map(|value| ((maximum / value).round() as u32).max(1));
+    if (0..3).all(|axis| requested[axis] <= step[axis]) {
+        return;
+    }
+    grana_log::warn!(
+        target: "grana::analysis",
+        parameter = "filament working voxel",
+        ?requested,
+        applied = ?step,
+        rule = Limit::Step.constant(),
+        "the voxel grid limited a request"
+    );
 }

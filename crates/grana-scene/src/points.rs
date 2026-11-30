@@ -3,6 +3,7 @@ use std::sync::{Arc, OnceLock};
 use grana_measure::{Child, Frame, FrameSource, Kind, Objects, Points, RelationRow};
 use grana_object::IntensityTable;
 use grana_volume::{Reach, Space};
+use grana_warp::Warps;
 
 use crate::annotation::AnnotationTag;
 use crate::scene::Scene;
@@ -13,6 +14,7 @@ pub trait PointSampler: Send + Sync {
         time: u32,
         points: &[[f32; 3]],
         reach: Reach,
+        warps: &Warps,
     ) -> Result<IntensityTable, String>;
 }
 
@@ -22,6 +24,7 @@ pub struct PointsSource {
     space: Space,
     sampler: Arc<dyn PointSampler>,
     reach: Reach,
+    warps: Vec<Warps>,
     entries: Vec<(Option<u32>, [f32; 3])>,
     fault: OnceLock<String>,
 }
@@ -45,6 +48,9 @@ impl PointsSource {
             space: scene.space(),
             sampler,
             reach,
+            warps: (0..scene.frame_count())
+                .map(|time| scene.drift_warps(time))
+                .collect(),
             entries,
             fault: OnceLock::new(),
         }
@@ -64,7 +70,10 @@ impl PointsSource {
         if positions.is_empty() {
             return self.unsampled();
         }
-        match self.sampler.sample(time, &positions, self.reach) {
+        match self
+            .sampler
+            .sample(time, &positions, self.reach, &self.warps[time as usize])
+        {
             Ok(intensities) => {
                 if intensities.channels() != self.channels.len() {
                     let _ = self.fault.set(format!(

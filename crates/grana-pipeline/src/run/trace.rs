@@ -243,10 +243,12 @@ struct Reader<'a> {
 
 impl Reader<'_> {
     fn read(&self, channel: usize, z: Range<u32>) -> Result<VoxelData, String> {
-        let warp = self.drifts.warp(channel, self.time);
+        let warps = self
+            .drifts
+            .warps(self.time, self.reader.pyramid().channel_count());
         let ranges = [0..self.dims[0], 0..self.dims[1], z];
         self.reader
-            .read_region(self.time, 0, channel, &ranges, warp)
+            .read_region(self.time, 0, channel, &ranges, &warps)
             .map_err(|error| error.to_string())
     }
 }

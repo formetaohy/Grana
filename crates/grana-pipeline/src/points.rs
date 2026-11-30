@@ -78,6 +78,7 @@ impl PointSampler for Sampler {
         time: u32,
         points: &[[f32; 3]],
         reach: Reach,
+        warps: &grana_warp::Warps,
     ) -> Result<IntensityTable, String> {
         let level = self.channels.pyramid().level(0);
         let channels = self.channels.pyramid().channels().len();
@@ -92,13 +93,9 @@ impl PointSampler for Sampler {
                 continue;
             }
             for channel in 0..channels {
-                let data = self.channels.read_region(
-                    time,
-                    0,
-                    channel,
-                    &ranges,
-                    &grana_warp::Warp::IDENTITY,
-                )?;
+                let data = self
+                    .channels
+                    .read_region(time, 0, channel, &ranges, warps)?;
                 let absent = no_data[channel];
                 let mut accumulator = SampleAccumulator::new();
                 for at in &inside {
@@ -232,6 +229,63 @@ mod tests {
             value(&table, 2, "signal_intensity_mean"),
             None,
             "a point outside the dataset measures no intensity"
+        );
+    }
+
+    #[test]
+    fn samples_the_frame_where_the_drift_displays_it() {
+        let extent = Extent::new(24, 16, 16);
+        let spacing = Spacing::new(1.0, 1.0, 1.0);
+        let spot = |at: [u32; 3]| {
+            let mut values = vec![0.0f32; extent.voxel_count() as usize];
+            values[extent.index(at[0], at[1], at[2]) as usize] = 1000.0;
+            Volume::new(
+                extent,
+                spacing,
+                vec![Channel::new(
+                    "signal",
+                    [1.0, 0.0, 0.0],
+                    VoxelData::F32(values),
+                )],
+            )
+        };
+        let image = Arc::new(
+            Image::open(&Source::memory(VolumeSeries::new(
+                vec![spot([5, 8, 8]), spot([10, 8, 8])],
+                1.0,
+            )))
+            .expect("the drifting sequence opens"),
+        );
+        let mut scene = Scene::new(Dataset::synthetic("points", image.pyramid().clone()));
+        let level = image.pyramid().level(0);
+        scene
+            .annotations
+            .add_point(level.voxel_center([5.0, 8.0, 8.0]), None);
+        assert!(
+            scene.set_drift(grana_scene::Drift::new(
+                0,
+                0,
+                vec![
+                    grana_warp::Warp::IDENTITY,
+                    grana_warp::Warp::shift([5.0, 0.0, 0.0])
+                ],
+            )),
+            "the sequence holds a drift correction"
+        );
+        let channels = Arc::new(Channels::analysis(Arc::clone(&image), &scene));
+        let table = table(&scene, &channels).expect("the measurement points tabulate");
+        assert_eq!(table.rows(), 2, "the point is measured on every frame");
+        let still =
+            value(&table, 0, "signal_intensity_mean").expect("the reference frame holds data");
+        let drifted =
+            value(&table, 1, "signal_intensity_mean").expect("the aligned frame holds data");
+        assert!(
+            (still - 1000.0 / 7.0).abs() < 1.0e-3,
+            "the reference frame samples the spot under the point: {still}"
+        );
+        assert!(
+            (drifted - still).abs() < 1.0e-3,
+            "the aligned frame samples the spot the drift displays under the point: {drifted}"
         );
     }
 }

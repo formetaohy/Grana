@@ -257,7 +257,9 @@ fn flood(
                 level,
                 request.channel,
                 &ranges,
-                request.drifts.warp(request.channel, frame),
+                &request
+                    .drifts
+                    .warps(frame, reader.pyramid().channel_count()),
             )
             .map_err(|error| error.to_string())?;
         let region = grow(
@@ -393,17 +395,12 @@ fn rebuild(
             origin[2] + start..origin[2] + start + span[2],
         ];
         let labels = labels(mask, origin, span, start);
+        let warps = request.drifts.warps(frame, channels);
         let mut data = Vec::with_capacity(channels);
         for channel in 0..channels {
             data.push(
                 reader
-                    .read_region(
-                        frame,
-                        level,
-                        channel,
-                        &ranges,
-                        request.drifts.warp(channel, frame),
-                    )
+                    .read_region(frame, level, channel, &ranges, &warps)
                     .map_err(|error| error.to_string())?,
             );
         }

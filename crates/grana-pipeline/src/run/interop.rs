@@ -323,7 +323,7 @@ fn measure(
                 low[2]..high[2] + 1,
             ];
             let data: VoxelData = reader
-                .read_region(time, 0, channel, &ranges, warps.get(channel))
+                .read_region(time, 0, channel, &ranges, warps)
                 .map_err(|error| error.to_string())?;
             let mut samples = vec![0.0f32; data.voxel_count()];
             data.write_values_absent_as_nan(

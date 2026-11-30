@@ -86,6 +86,7 @@ labels! {
     radius_limit => "8 voxels of the narrowest axis" / "最窄轴 8 体素";
     voxel_floor => "half a voxel" / "半个体素";
     sigma_ceiling => "4 voxels" / "4 体素";
+    step_limit => "32 voxels of the narrowest axis" / "最窄轴 32 体素";
 }
 
 messages! {

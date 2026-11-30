@@ -1915,7 +1915,13 @@ fn aligns_a_sequence_with_a_deformation_field() {
     let ranges = [8..120u32, 8..120, 2..30];
     let read = |time: u32, warp: &grana_warp::Warp| {
         let data = channels
-            .read_region(time, 0, 0, &ranges, warp)
+            .read_region(
+                time,
+                0,
+                0,
+                &ranges,
+                &grana_warp::Warps::pinned(0, warp.clone()),
+            )
             .expect("the frame reads");
         let mut values = vec![0.0f32; data.voxel_count()];
         data.write_values(&mut values);

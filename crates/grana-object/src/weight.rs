@@ -43,7 +43,7 @@ impl SpotWeight {
 
 fn lateral(spot: &Spot) -> f32 {
     let sigma = spot.sigma();
-    0.5 * (sigma[0] + sigma[1])
+    (sigma[0] * sigma[1]).sqrt()
 }
 
 pub struct SpotWeightSampler {

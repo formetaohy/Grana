@@ -302,7 +302,7 @@ impl Precision {
     }
 
     fn reach(&self, radius: f32) -> [f32; 3] {
-        let lateral = 0.5 * (self.axis[0] + self.axis[1]);
+        let lateral = (self.axis[0] * self.axis[1]).sqrt();
         let stretch = 1.0 / STRETCH_LIMIT;
         [0, 1, 2].map(|axis| {
             let scale = if lateral > 0.0 {

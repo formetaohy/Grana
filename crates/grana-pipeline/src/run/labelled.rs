@@ -84,6 +84,7 @@ pub(super) fn surfaces(labelled: Labelled<'_>) -> Result<Option<SurfaceSet>, Str
     );
     let channels = reader.pyramid().channel_count();
     let info = reader.pyramid().level(level);
+    let warps = drifts.warps(time, channels);
     let mut builder = Surfaces::new(level, info, &reader.no_data());
     let mut z = 0u32;
     while z < depth {
@@ -100,7 +101,7 @@ pub(super) fn surfaces(labelled: Labelled<'_>) -> Result<Option<SurfaceSet>, Str
         for channel in 0..channels {
             data.push(
                 reader
-                    .read_region(time, level, channel, &extent, drifts.warp(channel, time))
+                    .read_region(time, level, channel, &extent, &warps)
                     .map_err(|error| error.to_string())?,
             );
         }
