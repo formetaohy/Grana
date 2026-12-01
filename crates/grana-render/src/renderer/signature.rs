@@ -232,6 +232,10 @@ pub(super) fn channel_style(channels: &[crate::ChannelRow]) -> u64 {
                 row = row.rotate_left(11) ^ (component.to_bits() as u64);
             }
         }
+        for label in channel.labels.iter().flat_map(crate::label::Labels::rows) {
+            row = row.rotate_left(7) ^ (label.alpha().to_bits() as u64);
+            row = row.rotate_left(7) ^ u64::from(label.selected());
+        }
         key = key.rotate_left(13) ^ row;
     }
     key

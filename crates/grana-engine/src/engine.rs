@@ -12,7 +12,7 @@ use wgpu::{Device, Queue, TextureFormat, TextureView};
 use crate::frame::{self, View};
 use crate::image::ViewportImage;
 use crate::splat::SplatMembers;
-use crate::view::{self, Cache, PickRows, RenderedScene};
+use crate::view::{self, Cache, LabelRows, PickRows, RenderedScene};
 
 #[derive(Clone, Copy, PartialEq)]
 struct Content {
@@ -49,6 +49,7 @@ pub enum Picked {
 #[derive(Clone, Default)]
 struct Identities {
     picks: Vec<PickRows>,
+    labels: Vec<LabelRows>,
     members: Vec<SplatMembers>,
 }
 
@@ -417,6 +418,7 @@ impl Engine {
         }
         *pending_pick = Some(Identities {
             picks: prepared.rendered.picks().to_vec(),
+            labels: prepared.rendered.label_rows().to_vec(),
             members: prepared.rendered.members.clone(),
         });
         true
@@ -435,6 +437,11 @@ impl Engine {
             PickId::Expired => Picked::Abandoned,
             PickId::Style(index) => identities
                 .picks
+                .iter()
+                .find_map(|rows| rows.resolve(index))
+                .map_or(Picked::Miss, Picked::Hit),
+            PickId::Label(index) => identities
+                .labels
                 .iter()
                 .find_map(|rows| rows.resolve(index))
                 .map_or(Picked::Miss, Picked::Hit),

@@ -1,5 +1,6 @@
 use std::sync::Arc;
 
+use crate::label::Labels;
 use crate::splat::Splats;
 use grana_display::{Material, Shading, TransferFunction, VolumeStyle};
 use grana_geometry::PackedMesh;
@@ -152,6 +153,7 @@ pub struct ChannelRow {
     pub intensity: grana_volume::Intensity,
     pub transfer: TransferFunction,
     pub volume: VolumeStyle,
+    pub labels: Option<Labels>,
 }
 
 #[derive(Clone)]

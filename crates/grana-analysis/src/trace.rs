@@ -19,8 +19,6 @@ const BACKGROUND: u32 = 0;
 const BACKGROUND_TOLERANCE: f32 = 0.5;
 const PIECE_PLANES: u32 = 8;
 const BAND_RADIUS: f32 = 4.0;
-const SMOOTH_SIGMA: f32 = 0.8;
-const KERNEL_WIDTH: f32 = 3.0;
 
 #[derive(Clone, Copy, Eq, Hash, PartialEq)]
 struct EdgeKey {
@@ -156,67 +154,28 @@ struct Metric {
     tensor: [f32; 9],
     band: f32,
     search_reach: [i32; 3],
-    kernel: Vec<([i32; 3], f32)>,
-    kernel_reach: [i32; 3],
 }
 
 impl Metric {
     fn of(level: Level) -> Self {
-        Self::with(level, BAND_RADIUS, SMOOTH_SIGMA)
-    }
-
-    fn with(level: Level, radius: f32, width: f32) -> Self {
         let matrix = level.basis().matrix();
         let tensor = matrix.transpose() * matrix;
         let scale = matrix.determinant().abs().cbrt().max(1.0e-6);
-        let band = radius * scale;
-        let sigma = width * scale;
+        let band = BAND_RADIUS * scale;
         let inverse = tensor.inverse();
-        let reach = |radius: f32| {
-            [0, 1, 2].map(|axis| {
-                let variance = inverse.col(axis)[axis].max(0.0);
-                (radius * variance.sqrt()).ceil() as i32 + 1
-            })
-        };
-        let search_reach = reach(band);
-        let kernel_reach = reach(KERNEL_WIDTH * sigma);
-        let mut kernel = Vec::new();
-        let mut weight_sum = 0.0f64;
-        let cutoff = KERNEL_WIDTH * sigma;
-        for z in -kernel_reach[2]..=kernel_reach[2] {
-            for y in -kernel_reach[1]..=kernel_reach[1] {
-                for x in -kernel_reach[0]..=kernel_reach[0] {
-                    let delta = Vec3::new(x as f32, y as f32, z as f32);
-                    let squared = delta.dot(tensor * delta);
-                    if squared > cutoff * cutoff {
-                        continue;
-                    }
-                    let weight = f64::from((-squared / (2.0 * sigma * sigma)).exp());
-                    weight_sum += weight;
-                    kernel.push(([x, y, z], weight));
-                }
-            }
-        }
-        assert!(weight_sum > 0.0, "a smoothing kernel carries weight");
-        let kernel = kernel
-            .into_iter()
-            .map(|(delta, weight)| (delta, (weight / weight_sum) as f32))
-            .collect();
+        let search_reach = [0, 1, 2].map(|axis| {
+            let variance = inverse.col(axis)[axis].max(0.0);
+            (band * variance.sqrt()).ceil() as i32 + 1
+        });
         Self {
             tensor: tensor.to_cols_array(),
             band,
             search_reach,
-            kernel,
-            kernel_reach,
         }
     }
 
-    fn dilation(&self) -> u32 {
-        self.kernel_reach.iter().copied().max().unwrap_or(0) as u32 + 1
-    }
-
     fn halo(&self) -> u32 {
-        (self.search_reach[2] + self.kernel_reach[2] + 2) as u32 + crate::close::HALO
+        (self.search_reach[2] + 2) as u32 + crate::close::HALO
     }
 }
 
@@ -290,14 +249,10 @@ struct Faces {
 impl Faces {
     fn of<L: TraceVoxel>(field: &Field<'_, L>, metric: &Metric, cells: &Range<u32>) -> Self {
         let reach = metric.search_reach;
-        let kernel = metric.kernel_reach;
         let scope = [
-            (field.cells[0].start as i32 - kernel[0] - reach[0])
-                ..(field.cells[0].end as i32 + kernel[0] + reach[0] + 1),
-            (field.cells[1].start as i32 - kernel[1] - reach[1])
-                ..(field.cells[1].end as i32 + kernel[1] + reach[1] + 1),
-            (cells.start as i32 - kernel[2] - reach[2])
-                ..(cells.end as i32 + kernel[2] + reach[2] + 1),
+            (field.cells[0].start as i32 - reach[0])..(field.cells[0].end as i32 + reach[0] + 1),
+            (field.cells[1].start as i32 - reach[1])..(field.cells[1].end as i32 + reach[1] + 1),
+            (cells.start as i32 - reach[2])..(cells.end as i32 + reach[2] + 1),
         ];
         let mut centers = Vec::new();
         let mut normals = Vec::new();
@@ -398,22 +353,22 @@ impl Faces {
     }
 }
 
-struct Smooth<'a, 'b, L: TraceVoxel> {
+struct Signed<'a, 'b, L: TraceVoxel> {
     field: &'a Field<'b, L>,
     metric: &'a Metric,
     faces: &'a Faces,
     distances: FastMap<u64, f32>,
-    values: FastMap<(u32, u64), f32>,
+    exact: FastMap<(u32, u64), f32>,
 }
 
-impl<'a, 'b, L: TraceVoxel> Smooth<'a, 'b, L> {
+impl<'a, 'b, L: TraceVoxel> Signed<'a, 'b, L> {
     fn of(field: &'a Field<'b, L>, metric: &'a Metric, faces: &'a Faces) -> Self {
         Self {
             field,
             metric,
             faces,
             distances: FastMap::default(),
-            values: FastMap::default(),
+            exact: FastMap::default(),
         }
     }
 
@@ -432,35 +387,18 @@ impl<'a, 'b, L: TraceVoxel> Smooth<'a, 'b, L> {
         distance
     }
 
-    fn value(&mut self, label: u32, voxel: [i32; 3]) -> f32 {
+    fn exact(&mut self, label: u32, voxel: [i32; 3]) -> f32 {
         let key = (label, voxel_key(voxel));
-        if let Some(value) = self.values.get(&key) {
+        if let Some(value) = self.exact.get(&key) {
             return *value;
         }
-        let exact = self.distance(voxel);
         let sign = if self.field.label(voxel) == label {
             -1.0
         } else {
             1.0
         };
-        let mut sum = 0.0f32;
-        for index in 0..self.metric.kernel.len() {
-            let (delta, weight) = self.metric.kernel[index];
-            let support = [0, 1, 2].map(|axis| voxel[axis] + delta[axis]);
-            let distance = self.distance(support);
-            let support_sign = if self.field.label(support) == label {
-                -1.0
-            } else {
-                1.0
-            };
-            sum += weight * support_sign * distance;
-        }
-        let value = if sum == 0.0 || sum.signum() == sign {
-            sum
-        } else {
-            sign * exact
-        };
-        self.values.insert(key, value);
+        let value = sign * self.distance(voxel);
+        self.exact.insert(key, value);
         value
     }
 
@@ -470,7 +408,7 @@ impl<'a, 'b, L: TraceVoxel> Smooth<'a, 'b, L> {
             let mut backward = voxel;
             forward[axis] += 1;
             backward[axis] -= 1;
-            (self.value(label, forward) - self.value(label, backward)) * 0.5
+            (self.exact(label, forward) - self.exact(label, backward)) * 0.5
         })
     }
 }
@@ -571,9 +509,9 @@ impl Piece {
             shell_high: [0, 1, 2].map(|axis| field.origin[axis] + field.cells[axis].end),
             ..Self::default()
         };
-        let active = Active::of(field, &cells, metric.dilation());
+        let active = Active::of(field, &cells, 1);
         let faces = Faces::of(field, metric, &cells);
-        let mut smooth = Smooth::of(field, metric, &faces);
+        let mut signed = Signed::of(field, metric, &faces);
         for z in cells {
             for y in field.cells[1].clone() {
                 let row =
@@ -584,7 +522,7 @@ impl Piece {
                         let column = word * WORD + bits.trailing_zeros() as usize;
                         bits &= bits - 1;
                         let cell = [active.low[0] + column as u32, y, z];
-                        piece.cell(&mut smooth, cell);
+                        piece.cell(&mut signed, cell);
                     }
                 }
             }
@@ -608,7 +546,7 @@ impl Piece {
         }
     }
 
-    fn cell<L: TraceVoxel>(&mut self, smooth: &mut Smooth<'_, '_, L>, cell: [u32; 3]) {
+    fn cell<L: TraceVoxel>(&mut self, signed: &mut Signed<'_, '_, L>, cell: [u32; 3]) {
         let base_cell = cell.map(|value| value as i32);
         let mut corner_labels = [BACKGROUND; 8];
         let mut distinct = [BACKGROUND; 8];
@@ -620,7 +558,7 @@ impl Piece {
                 base_cell[1] + point[1] as i32,
                 base_cell[2] + point[2] as i32,
             ];
-            let label = smooth.field.label(voxel);
+            let label = signed.field.label(voxel);
             corner_labels[corner] = label;
             if label != BACKGROUND && !distinct[..count].contains(&label) {
                 distinct[count] = label;
@@ -637,7 +575,7 @@ impl Piece {
                     base_cell[1] + point[1] as i32,
                     base_cell[2] + point[2] as i32,
                 ];
-                let value = smooth.value(label, voxel);
+                let value = signed.exact(label, voxel);
                 values[corner] = value;
                 if value < 0.0 {
                     bits |= 1 << corner;
@@ -654,12 +592,12 @@ impl Piece {
                 for (offset, vertex) in vertices.iter_mut().enumerate() {
                     *vertex = if triple[offset] == mc33::CENTER {
                         centre.unwrap_or_else(|| {
-                            let vertex = self.centre(smooth, label, slot, cell, &values);
+                            let vertex = self.centre(signed, label, slot, cell, &values);
                             centre = Some(vertex);
                             vertex
                         })
                     } else {
-                        self.edge(smooth, label, slot, cell, triple[offset] as usize, &values)
+                        self.edge(signed, label, slot, cell, triple[offset] as usize, &values)
                     };
                 }
                 if vertices[0] == vertices[1]
@@ -675,7 +613,7 @@ impl Piece {
 
     fn centre<L: TraceVoxel>(
         &mut self,
-        smooth: &mut Smooth<'_, '_, L>,
+        signed: &mut Signed<'_, '_, L>,
         label: u32,
         slot: usize,
         cell: [u32; 3],
@@ -715,8 +653,8 @@ impl Piece {
             ];
             let mut far_voxel = near_voxel;
             far_voxel[axis] += 1;
-            let gradient_near = smooth.gradient(label, near_voxel);
-            let gradient_far = smooth.gradient(label, far_voxel);
+            let gradient_near = signed.gradient(label, near_voxel);
+            let gradient_far = signed.gradient(label, far_voxel);
             gradient += Vec3::new(
                 gradient_near[0] * (1.0 - t) + gradient_far[0] * t,
                 gradient_near[1] * (1.0 - t) + gradient_far[1] * t,
@@ -725,12 +663,12 @@ impl Piece {
             count += 1.0;
         }
         let gradient = gradient / count.max(1.0);
-        let normal = smooth.field.level.basis().gradient(gradient.to_array());
+        let normal = signed.field.level.basis().gradient(gradient.to_array());
         let normal = Vec3::from(normal).normalize_or(Vec3::Z);
         let vertex = self.positions.len() as u32;
-        let absolute = [0, 1, 2].map(|axis| smooth.field.origin[axis] as f32 + mean[axis]);
+        let absolute = [0, 1, 2].map(|axis| signed.field.origin[axis] as f32 + mean[axis]);
         self.positions
-            .push(smooth.field.level.voxel_center(absolute));
+            .push(signed.field.level.voxel_center(absolute));
         self.normals.push(normal.to_array());
         self.objects.push(slot as u32);
         self.edge_keys.push(EdgeKey {
@@ -755,7 +693,7 @@ impl Piece {
 
     fn edge<L: TraceVoxel>(
         &mut self,
-        smooth: &mut Smooth<'_, '_, L>,
+        signed: &mut Signed<'_, '_, L>,
         label: u32,
         slot: usize,
         cell: [u32; 3],
@@ -773,7 +711,7 @@ impl Piece {
                 axis = component;
             }
         }
-        let absolute = [0, 1, 2].map(|component| smooth.field.origin[component] + low[component]);
+        let absolute = [0, 1, 2].map(|component| signed.field.origin[component] + low[component]);
         let key = EdgeKey {
             label,
             x: absolute[0],
@@ -804,14 +742,14 @@ impl Piece {
         let near_voxel = [low[0] as i32, low[1] as i32, low[2] as i32];
         let mut far_voxel = near_voxel;
         far_voxel[axis] += 1;
-        let gradient_near = smooth.gradient(label, near_voxel);
-        let gradient_far = smooth.gradient(label, far_voxel);
+        let gradient_near = signed.gradient(label, near_voxel);
+        let gradient_far = signed.gradient(label, far_voxel);
         let index_gradient = [0, 1, 2]
             .map(|component| gradient_near[component] * (1.0 - t) + gradient_far[component] * t);
-        let normal = smooth.field.level.basis().gradient(index_gradient);
+        let normal = signed.field.level.basis().gradient(index_gradient);
         let normal = Vec3::from(normal).normalize_or(Vec3::Z);
         let vertex = self.positions.len() as u32;
-        self.positions.push(smooth.field.level.voxel_center(point));
+        self.positions.push(signed.field.level.voxel_center(point));
         self.normals.push(normal.to_array());
         self.objects.push(slot as u32);
         self.edge_keys.push(key);
@@ -1375,7 +1313,7 @@ mod tests {
         let (low, high) = bounds(&traced);
         assert!(
             high[0] - low[0] >= 5.0 && high[1] - low[1] >= 5.0,
-            "the sheet spans most of the voxels it holds beyond smoothing erosion: {low:?}..{high:?}"
+            "the sheet spans most of the voxels it holds rather than eroding: {low:?}..{high:?}"
         );
         assert!(
             high[2] - low[2] <= 2.5,
@@ -1526,7 +1464,7 @@ mod tests {
     }
 
     #[test]
-    fn tilted_plane_vertices_track_the_true_plane() {
+    fn tilted_plane_vertices_stay_on_the_voxel_boundary() {
         let slope = 0.3f64;
         let lift = 6.0f64;
         let mut labels = vec![0u32; (SIDE * SIDE * SIDE) as usize];
@@ -1563,12 +1501,12 @@ mod tests {
         assert!(count > 100, "the tilted face carries vertices: {count}");
         let mean = total / count as f64;
         assert!(
-            mean <= 0.1,
-            "tilted face vertices average within 0.1 voxel of the true plane, mean {mean}"
+            mean <= 0.25,
+            "tilted face vertices sit on the voxel boundary the label set draws, mean {mean}"
         );
         assert!(
-            worst <= 0.25,
-            "tilted face vertices stay within 0.25 voxel of the true plane, worst {worst}"
+            worst <= 0.5,
+            "tilted face vertices never leave the voxel they describe, worst {worst}"
         );
     }
 

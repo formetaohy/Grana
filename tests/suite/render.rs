@@ -75,6 +75,7 @@ fn channels(pyramid: &Pyramid, transfers: &[TransferFunction]) -> Vec<grana_rend
             intensity: channel.intensity(),
             transfer: transfer.clone(),
             volume: VolumeStyle::default(),
+            labels: None,
         })
         .collect()
 }
@@ -250,6 +251,7 @@ fn background(
             intensity: row.intensity,
             transfer: row.transfer.clone(),
             volume: row.volume,
+            labels: None,
         })
         .collect::<Vec<_>>();
     let scene = SceneFrame {
@@ -1198,6 +1200,7 @@ fn empty_channel(pyramid: &Pyramid, visible: bool) -> Vec<grana_render::ChannelR
             intensity: channel.intensity(),
             transfer: TransferFunction::tinted(channel.tint()),
             volume: VolumeStyle::default(),
+            labels: None,
         })
         .collect()
 }
@@ -1595,6 +1598,7 @@ fn render_volume_with(
         intensity: pyramid.channels()[0].intensity(),
         transfer,
         volume: style,
+        labels: None,
     }];
     let scene = SceneFrame {
         versions: versions(),
@@ -3854,5 +3858,118 @@ fn the_profiler_segments_a_frame_into_its_passes() {
     assert!(
         renderer.profile().is_none(),
         "a disabled profiler reports no frame"
+    );
+}
+
+fn label_volume() -> Volume {
+    let extent = Extent::new(16, 16, 8);
+    let mut values = vec![0u8; extent.voxel_count() as usize];
+    for z in 1..7 {
+        for y in 2..14 {
+            for x in 2..7 {
+                values[extent.index(x, y, z) as usize] = 1;
+            }
+            for x in 9..14 {
+                values[extent.index(x, y, z) as usize] = 2;
+            }
+        }
+    }
+    let table =
+        grana_volume::ColorTable::new(vec![[0.0, 0.0, 0.0], [0.2, 0.6, 1.0], [1.0, 0.4, 0.2]]);
+    Volume::new(
+        extent,
+        Spacing::new(1.0, 1.0, 1.0),
+        vec![
+            Channel::new("labels", [1.0, 1.0, 1.0], VoxelData::U8(values)).with_color_table(table),
+        ],
+    )
+}
+
+fn label_rows(hidden: Option<usize>) -> grana_render::Labels {
+    let mut rows = vec![grana_render::Label::new(1.0, false); grana_render::LABEL_LIMIT];
+    rows[0] = grana_render::Label::hidden();
+    if let Some(hidden) = hidden {
+        rows[hidden] = grana_render::Label::hidden();
+    }
+    grana_render::Labels::new(rows.into())
+}
+
+#[test]
+fn picks_and_hides_the_objects_a_categorical_channel_paints() {
+    let Some(gpu) = gpu() else {
+        return;
+    };
+    let volume = label_volume();
+    let pyramid = volume.pyramid();
+    let tint = pyramid.channels()[0].tint();
+    let mut row = channels(&pyramid, &[TransferFunction::tinted(tint)]);
+    row[0].labels = Some(label_rows(None));
+    let shown = row.clone();
+    let scene = SceneFrame {
+        versions: versions(),
+        channels: &shown,
+        shading: Shading::default(),
+        step_scale: 1.0,
+        layers: &[],
+        splats: Splats::empty(),
+        overlays: &[],
+    };
+    let camera = axis_camera(&volume);
+    let mut renderer = build_renderer(&gpu, &pyramid);
+    let target = texture(&gpu, SIDE);
+    let view_texture = target.create_view(&Default::default());
+    let view = View {
+        target: &view_texture,
+        camera: &camera,
+        region: Region::none(),
+        scene: &scene,
+        viewport: WHOLE,
+        delivery: grana_render::Delivery::Immediate,
+    };
+    settle(&gpu, &mut renderer, &view, &volume);
+    let level = pyramid.level(0);
+    let first = project(&camera, level.voxel_center([4.0, 8.0, 4.0]));
+    let second = project(&camera, level.voxel_center([11.0, 8.0, 4.0]));
+    assert!(renderer.request_pick(gpu.device(), gpu.queue(), first));
+    assert_eq!(
+        picked(&gpu, &mut renderer),
+        PickId::Label(1),
+        "a click on the first label names the object it carries"
+    );
+    assert!(renderer.request_pick(gpu.device(), gpu.queue(), second));
+    assert_eq!(
+        picked(&gpu, &mut renderer),
+        PickId::Label(2),
+        "a click on the second label names that object"
+    );
+    let painted = read_pixels(&gpu, &target, [SIDE, SIDE]);
+    row[0].labels = Some(label_rows(Some(2)));
+    let hidden = SceneFrame {
+        versions: versions(),
+        channels: &row,
+        shading: Shading::default(),
+        step_scale: 1.0,
+        layers: &[],
+        splats: Splats::empty(),
+        overlays: &[],
+    };
+    let hidden_view = View {
+        scene: &hidden,
+        ..view
+    };
+    settle(&gpu, &mut renderer, &hidden_view, &volume);
+    assert!(
+        renderer.request_pick(gpu.device(), gpu.queue(), second),
+        "the hidden label no longer answers a pick"
+    );
+    assert_eq!(
+        picked(&gpu, &mut renderer),
+        PickId::None,
+        "a hidden object leaves nothing to pick"
+    );
+    let concealed = read_pixels(&gpu, &target, [SIDE, SIDE]);
+    assert_ne!(
+        painted, concealed,
+        "hiding an object redraws the volume without it"
     );
 }

@@ -1027,11 +1027,19 @@ impl Renderer {
         let Some(resources) = self.resources.as_ref() else {
             return false;
         };
+        let Some(objects) = self
+            .targets
+            .current()
+            .map(|target| target.scene.depth_group())
+        else {
+            return false;
+        };
         let group = resources.scene.group();
         let Self {
             meshes,
             splats,
             sections,
+            volume: volume_pass,
             pick_target,
             pick_readback,
             pick_pending,
@@ -1143,6 +1151,17 @@ impl Renderer {
                 1.0,
             );
             pass.set_scissor_rect(0, 0, 1, 1);
+            volume_pass.pick(
+                &mut pass,
+                crate::volume::PickFrame {
+                    scene: resources.scene.group(),
+                    level: &resources.level_group,
+                    atlas: resources.atlas.group(),
+                    object: objects,
+                    occupancy: &resources.occupancy_group,
+                    shadow: resources.shadow.group(),
+                },
+            );
             if let Some(meshes) = meshes.as_ref() {
                 meshes.draw_pick(&mut pass);
             }
@@ -1179,6 +1198,7 @@ impl Renderer {
         Ok(Some(match raw {
             pick::Raw::None => PickId::None,
             pick::Raw::Style(index) => PickId::Style(index),
+            pick::Raw::Label(index) => PickId::Label(index),
             pick::Raw::Splat(index) => match self.pick_ranges.take().as_deref() {
                 Some(ranges) => match SplatPasses::resolve(ranges, index) {
                     Some((key, level, index)) => PickId::Splat { key, level, index },

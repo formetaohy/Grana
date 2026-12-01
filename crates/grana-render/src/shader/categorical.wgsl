@@ -10,10 +10,12 @@ struct Hit {
     reach: f32,
     albedo: vec3<f32>,
     normal: vec3<f32>,
+    row: u32,
+    selected: f32,
 }
 
 fn no_hit() -> Hit {
-    return Hit(0.0, UNREACHED_DEPTH, vec3<f32>(0.0), vec3<f32>(0.0));
+    return Hit(0.0, UNREACHED_DEPTH, vec3<f32>(0.0), vec3<f32>(0.0), NO_CLASS, 0.0);
 }
 
 fn categorical_texel(tap: BrickTap, local: vec3<f32>) -> vec3<u32> {
@@ -33,7 +35,7 @@ fn categorical_class(tap: BrickTap, local: vec3<f32>) -> Class {
                 continue;
             }
             let value = values[component];
-            if (channel_empty(channel, value)) {
+            if (label_alpha(channel, value) <= 0.0) {
                 continue;
             }
             return Class(channel, value);
@@ -45,7 +47,7 @@ fn categorical_class(tap: BrickTap, local: vec3<f32>) -> Class {
 fn categorical_presence(tap: BrickTap, local: vec3<f32>, channel: u32) -> f32 {
     let texel = categorical_texel(tap, local);
     let value = textureLoad(atlases[channel / PACK], texel, 0)[channel % PACK];
-    return select(0.0, 1.0, !channel_empty(channel, value));
+    return select(0.0, 1.0, label_alpha(channel, value) > 0.0);
 }
 
 fn categorical_normal(tap: BrickTap, local: vec3<f32>, channel: u32) -> vec3<f32> {
@@ -63,7 +65,7 @@ fn categorical_normal(tap: BrickTap, local: vec3<f32>, channel: u32) -> vec3<f32
     return normalize(-gradient);
 }
 
-fn categorical_lighting(albedo: vec3<f32>, normal: vec3<f32>, world: vec3<f32>) -> vec3<f32> {
+fn categorical_lighting(albedo: vec3<f32>, normal: vec3<f32>, world: vec3<f32>, selected: f32) -> vec3<f32> {
     let cosine = max(dot(normal, frame.light.xyz), 0.0);
     var visibility = 1.0;
     let strength = clamp(frame.march.y, 0.0, 1.0);
@@ -75,7 +77,11 @@ fn categorical_lighting(albedo: vec3<f32>, normal: vec3<f32>, world: vec3<f32>) 
         );
         visibility = mix(1.0, sun, strength);
     }
-    return albedo * min(frame.shading.x + frame.shading.y * cosine * visibility, 1.0);
+    var color = albedo * min(frame.shading.x + frame.shading.y * cosine * visibility, 1.0);
+    if (selected > 0.5) {
+        color = mix(color, vec3<f32>(1.0, 0.86, 0.45), 0.55);
+    }
+    return color;
 }
 
 fn categorical_trace(
@@ -128,10 +134,12 @@ fn categorical_trace(
         let found = categorical_class(walk.tap, local);
         if (found.channel != NO_CLASS) {
             return Hit(
-                channel_opacity(found.channel),
+                label_alpha(found.channel, found.value) * channel_opacity(found.channel),
                 t,
                 channel_tau(found.channel, found.value).rgb,
                 categorical_normal(walk.tap, local, found.channel),
+                label_index(found.channel, found.value),
+                label_selected(found.channel, found.value),
             );
         }
         samples += 1u;

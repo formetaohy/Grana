@@ -17,6 +17,12 @@ fn object_distance(origin: vec3<f32>, depth: f32, ndc: vec2<f32>) -> f32 {
     return length(unproject(vec3<f32>(ndc, depth)) - origin);
 }
 
+fn scene_pixel(ndc: vec2<f32>) -> vec2<i32> {
+    let size = vec2<f32>(textureDimensions(object_depth));
+    let uv = vec2<f32>(ndc.x * 0.5 + 0.5, 0.5 - ndc.y * 0.5);
+    return vec2<i32>(uv * size);
+}
+
 fn region_interval(origin: vec3<f32>, direction: vec3<f32>) -> vec2<f32> {
     if (!region_active()) {
         return vec2<f32>(-1.0e20, 1.0e20);

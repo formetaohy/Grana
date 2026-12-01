@@ -11,6 +11,7 @@ mod frame;
 mod hollow;
 mod image;
 mod jitter;
+mod label;
 mod layout;
 mod material;
 mod mesh;
@@ -44,6 +45,7 @@ pub use fragment::{Fragment, fit as fragment_fit};
 pub use image::{
     Pixels, bytes as picture_bytes, stride as picture_stride, target as picture_target,
 };
+pub use label::{LABEL_IDENTITY, LABEL_LIMIT, Label, Labels};
 pub use mesh::SurfaceInfo;
 pub use pick::PickId;
 pub use profile::Profile;

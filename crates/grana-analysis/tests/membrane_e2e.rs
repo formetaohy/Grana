@@ -9,6 +9,7 @@ const DEPTH: u32 = 24;
 const SIZE: usize = (WIDTH * HEIGHT * DEPTH) as usize;
 const LOW: u32 = 6;
 const HIGH: u32 = 26;
+const MEMBRANE_VOLUME: f64 = 400.0 * 0.3 * 0.3 * 1.0;
 
 fn level() -> Level {
     Level::new(
@@ -366,9 +367,14 @@ fn intact_membrane_control_surfaces() {
     );
     assert_eq!(flat.components, 1, "a flat intact membrane is one surface");
     assert_eq!(flat.boundary, 0, "a flat intact membrane is watertight");
-    for (name, membrane, expect) in [
-        ("control.ripple1", plate(1.0, 8.0), 8usize),
-        ("control.ripple2", plate(2.0, 16.0), 6usize),
+    assert!(
+        flat.volume >= 0.85 * MEMBRANE_VOLUME,
+        "a flat membrane encloses its voxels: {:.2} of {MEMBRANE_VOLUME:.2}",
+        flat.volume
+    );
+    for (name, membrane, least) in [
+        ("control.ripple1", plate(1.0, 8.0), 0.60),
+        ("control.ripple2", plate(2.0, 16.0), 0.60),
     ] {
         let direct = mesh(&traced(&membrane));
         println!(
@@ -382,11 +388,16 @@ fn intact_membrane_control_surfaces() {
         );
         assert_eq!(
             direct.boundary, 0,
-            "{name}: every stepped membrane fragment is individually watertight"
+            "{name}: a stepped membrane stays watertight"
         );
         assert_eq!(
-            direct.components, expect,
-            "{name}: the stepped thin membrane fragments in the tracer"
+            direct.components, 1,
+            "{name}: a stepped membrane traces as one surface: corner adjacent voxels stay joined"
+        );
+        assert!(
+            direct.volume >= least * MEMBRANE_VOLUME,
+            "{name}: the traced membrane keeps its voxel volume: {:.2} of {MEMBRANE_VOLUME:.2}",
+            direct.volume
         );
         assert_eq!(
             voxel_components(&membrane),
@@ -803,4 +814,19 @@ fn anisotropy_attribution_for_fragmentation_and_thickening() {
         0,
         "closing never thickens an intact anisotropic membrane"
     );
+    for (spacing, solid) in [
+        ("anisotropic", &aniso_direct),
+        ("isotropic", &iso_direct),
+        ("anisotropic closed", &aniso_after),
+        ("isotropic closed", &iso_after),
+    ] {
+        assert_eq!(
+            solid.components, 1,
+            "a {spacing} stepped membrane traces as one surface"
+        );
+        assert_eq!(
+            solid.boundary, 0,
+            "a {spacing} stepped membrane is watertight"
+        );
+    }
 }

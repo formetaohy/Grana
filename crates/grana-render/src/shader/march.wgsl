@@ -1,6 +1,7 @@
 const SEGMENT_ERROR: f32 = 0.02;
 const SEGMENT_STRIDE: f32 = 8.0;
 const SURFACE_OPACITY: f32 = 0.1;
+const PICK_LABEL: u32 = 3u;
 
 struct March {
     radiance: vec3<f32>,
@@ -15,6 +16,11 @@ struct VolumeOutput {
     @location(2) normal: vec4<f32>,
 }
 
+struct PickOutput {
+    @location(0) identity: vec2<u32>,
+    @builtin(frag_depth) depth: f32,
+}
+
 fn empty_march() -> March {
     return March(
         vec3<f32>(0.0),
@@ -27,7 +33,9 @@ fn empty_march() -> March {
 fn composite_class(march: March, resolution: Resolution, hit: Hit) -> March {
     var result = march;
     let world = resolution.origin + resolution.direction * hit.reach;
-    result.radiance += march.transmittance * hit.alpha * categorical_lighting(hit.albedo, hit.normal, world);
+    result.radiance += march.transmittance
+        * hit.alpha
+        * categorical_lighting(hit.albedo, hit.normal, world, hit.selected);
     result.transmittance = march.transmittance * (1.0 - hit.alpha);
     let depth = clip_depth(world);
     if (result.surface.x >= UNREACHED_DEPTH) {
@@ -194,4 +202,21 @@ fn fs_main(input: VertexOutput) -> VolumeOutput {
         march.surface,
         march.normal,
     );
+}
+
+@fragment
+fn fs_pick(input: VertexOutput) -> PickOutput {
+    let pixel = scene_pixel(input.ndc);
+    let resolution = resolve(pixel, input.ndc);
+    let hit = categorical_trace(
+        resolution.origin,
+        resolution.start,
+        resolution.exit,
+        resolution.direction,
+    );
+    if (hit.alpha <= 0.0) {
+        discard;
+    }
+    let world = resolution.origin + resolution.direction * hit.reach;
+    return PickOutput(vec2<u32>(PICK_LABEL, hit.row + 1u), clip_depth(world));
 }

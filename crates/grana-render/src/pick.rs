@@ -13,6 +13,7 @@ pub enum PickId {
     None,
     Expired,
     Style(u32),
+    Label(u32),
     Splat { key: u64, level: u8, index: u32 },
 }
 
@@ -20,6 +21,7 @@ pub enum PickId {
 pub(crate) enum Raw {
     None,
     Style(u32),
+    Label(u32),
     Splat(u32),
 }
 
@@ -89,6 +91,7 @@ pub(crate) fn decode(bytes: &[u8]) -> Raw {
     match (kind, value) {
         (1, 1..) => Raw::Style(value - 1),
         (2, 1..) => Raw::Splat(value - 1),
+        (3, 1..) => Raw::Label(value - 1),
         _ => Raw::None,
     }
 }

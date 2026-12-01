@@ -2538,8 +2538,8 @@ fn tiled_label_surfaces_keep_their_seams_and_voxel_boundaries() {
         .map(|position| position[2])
         .fold(f32::NEG_INFINITY, f32::max);
     assert!(
-        (zhigh - zlow - 1.828).abs() < 0.05,
-        "the smoothed membrane keeps its thickness: {}",
+        (zhigh - zlow - 2.0).abs() < 0.05,
+        "the membrane keeps its voxel thickness: {}",
         zhigh - zlow
     );
     let xlow = positions
@@ -2551,7 +2551,7 @@ fn tiled_label_surfaces_keep_their_seams_and_voxel_boundaries() {
         .map(|position| position[0])
         .fold(f32::NEG_INFINITY, f32::max);
     assert!(
-        (xhigh - xlow - 7.825).abs() < 0.05,
+        (xhigh - xlow - 8.0).abs() < 0.05,
         "the membrane keeps its lateral voxel span: {}",
         xhigh - xlow
     );

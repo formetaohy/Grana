@@ -9,6 +9,7 @@ use wgpu::{
 };
 
 use crate::frame::FrameData;
+use crate::label::{LABEL_LIMIT, Labels};
 use crate::layout::Layouts;
 use crate::schema::ChannelRow;
 use crate::upload::Upload;
@@ -33,6 +34,8 @@ struct ChannelData {
     material: f32,
     mode: f32,
     nearest: f32,
+    value_min: f32,
+    value_span: f32,
 }
 
 #[repr(C)]
@@ -42,7 +45,7 @@ struct NeutralData {
 }
 
 const _: () = {
-    assert!(size_of::<ChannelData>() == 32);
+    assert!(size_of::<ChannelData>() == 40);
     assert!(size_of::<NeutralData>() == 432);
 };
 
@@ -51,14 +54,21 @@ pub(crate) fn bytes(channels: usize) -> u64 {
     let neutral = size_of::<NeutralData>() as u64;
     let rows = 2 * (CHANNEL_LIMIT * size_of::<ChannelData>()) as u64;
     let lut = LUT_SIZE as u64 * channels as u64 * size_of::<[u16; 4]>() as u64;
-    frames + neutral + rows + lut
+    let labels = labels_bytes() as u64;
+    frames + neutral + rows + lut + labels
+}
+
+pub(crate) fn labels_bytes() -> usize {
+    CHANNEL_LIMIT * LABEL_LIMIT * size_of::<[f32; 2]>()
 }
 
 pub(crate) struct SceneTable {
     frame: Buffer,
     channels: Table<ChannelData>,
+    labels: Table<[f32; 2]>,
     shadow_frame: Buffer,
     shadow_channels: Table<ChannelData>,
+    shadow_labels: Table<[f32; 2]>,
     shadow_group: BindGroup,
     lut: Texture,
     transfers: Vec<Option<TransferFunction>>,
@@ -86,6 +96,7 @@ impl SceneTable {
             usage: BufferUsages::UNIFORM,
         });
         let table = Table::with_capacity(device, "grana.channels", CHANNEL_LIMIT);
+        let labels = Table::with_capacity(device, "grana.labels", CHANNEL_LIMIT * LABEL_LIMIT);
         let lut = transfer_texture(device, "grana.transfer.lut", channels);
         let lut_view = lut.create_view(&TextureViewDescriptor {
             label: Some("grana.transfer.lut.view"),
@@ -106,6 +117,7 @@ impl SceneTable {
             channels: table.buffer(),
             sampler: &lut_sampler,
             extinction: &lut_view,
+            labels: labels.buffer(),
         };
         let group = scene_group(device, layouts, &binding);
         let shadow_frame = uniform_buffer(
@@ -114,19 +126,24 @@ impl SceneTable {
             size_of::<FrameData>(),
         );
         let shadow_channels = Table::with_capacity(device, "grana.shadow.channels", CHANNEL_LIMIT);
+        let shadow_labels =
+            Table::with_capacity(device, "grana.shadow.labels", CHANNEL_LIMIT * LABEL_LIMIT);
         let shadow_binding = SceneBinding {
             frame: &shadow_frame,
             neutral: &neutral,
             channels: shadow_channels.buffer(),
             sampler: &lut_sampler,
             extinction: &lut_view,
+            labels: shadow_labels.buffer(),
         };
         let shadow_group = scene_group(device, layouts, &shadow_binding);
         Self {
             frame,
             channels: table,
+            labels,
             shadow_frame,
             shadow_channels,
+            shadow_labels,
             shadow_group,
             lut,
             transfers: vec![None; channels],
@@ -172,6 +189,9 @@ impl SceneTable {
         let data = channel_data(rows, &self.thresholds, pyramid);
         let _ = self.shadow_channels.write(device, queue, &data.rows);
         self.channels.write(device, queue, &data.rows);
+        let labels = label_data(rows);
+        let _ = self.shadow_labels.write(device, queue, &labels);
+        self.labels.write(device, queue, &labels);
         self.floor = data.floor;
         self.packs = data.packs;
     }
@@ -222,6 +242,7 @@ struct SceneBinding<'a> {
     channels: &'a Buffer,
     sampler: &'a Sampler,
     extinction: &'a TextureView,
+    labels: &'a Buffer,
 }
 
 fn scene_group(device: &Device, layouts: &Layouts, binding: &SceneBinding<'_>) -> BindGroup {
@@ -249,6 +270,10 @@ fn scene_group(device: &Device, layouts: &Layouts, binding: &SceneBinding<'_>) -
                 binding: 5,
                 resource: BindingResource::TextureView(binding.extinction),
             },
+            BindGroupEntry {
+                binding: 6,
+                resource: binding.labels.as_entire_binding(),
+            },
         ],
     })
 }
@@ -260,6 +285,21 @@ fn uniform_buffer(device: &Device, label: &'static str, size: usize) -> Buffer {
         usage: BufferUsages::UNIFORM | BufferUsages::COPY_DST,
         mapped_at_creation: false,
     })
+}
+
+fn label_data(rows: &[ChannelRow]) -> Vec<[f32; 2]> {
+    let opaque = Labels::opaque();
+    let mut table = Vec::with_capacity(CHANNEL_LIMIT * LABEL_LIMIT);
+    for index in 0..CHANNEL_LIMIT {
+        let labels = rows
+            .get(index)
+            .and_then(|row| row.labels.as_ref())
+            .unwrap_or(&opaque);
+        for label in labels.rows() {
+            table.push([label.alpha(), f32::from(u8::from(label.selected()))]);
+        }
+    }
+    table
 }
 
 struct ChannelTable {
@@ -326,6 +366,8 @@ fn channel_data(
                 material: f32::from(u8::from(categorical)),
                 mode: mode.index() as f32,
                 nearest: f32::from(u8::from(categorical)),
+                value_min: range.min(),
+                value_span: range.span(),
             }
         })
         .collect();

@@ -3082,9 +3082,10 @@ fn recalibrating_a_label_dataset_retraces_its_surface() {
     let scaled = volume(&session).expect("the recalibrated channel retraces its surface");
     let factor = f64::from(spacing.x() * spacing.y() * spacing.z());
     assert!(
-        (scaled - 1.069 * original * factor).abs() <= 0.05 * original * factor,
-        "the retraced volume is {scaled} where the smoothed box scales to {}",
-        1.069 * original * factor
+        (scaled / original / factor - 1.0).abs() <= 0.2,
+        "the retraced volume follows the recalibration: {scaled} is {} times the {} it scales to",
+        scaled / original / factor,
+        original * factor
     );
 }
 

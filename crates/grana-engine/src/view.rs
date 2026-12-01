@@ -4,8 +4,8 @@ use grana_display::{Camera, Shading, srgb_to_linear};
 
 use grana_lod::{LodMesh, LodView};
 use grana_render::{
-    ChannelRow, Digest, Layer, LayerKey, SceneFrame, Splat, SplatChunk, SplatLevel, Splats, Style,
-    Versions,
+    ChannelRow, Digest, LABEL_IDENTITY, LABEL_LIMIT, Label, Labels, Layer, LayerKey, SceneFrame,
+    Splat, SplatChunk, SplatLevel, Splats, Style, Versions,
 };
 use grana_scene::{Item, ObjectFrame, ObjectSet, Scene, Selection};
 
@@ -75,6 +75,19 @@ impl PickRows {
     }
 }
 
+#[derive(Clone)]
+pub struct LabelRows {
+    base: u32,
+    ids: Arc<[Option<Selection>]>,
+}
+
+impl LabelRows {
+    pub fn resolve(&self, index: u32) -> Option<Selection> {
+        let offset = index.checked_sub(self.base)?;
+        self.ids.get(offset as usize).copied().flatten()
+    }
+}
+
 pub struct RenderedScene {
     pub versions: Versions,
     pub channels: Vec<ChannelRow>,
@@ -84,6 +97,7 @@ pub struct RenderedScene {
     shading: Shading,
     step_scale: f32,
     picks: Vec<PickRows>,
+    labels: Vec<LabelRows>,
 }
 
 impl RenderedScene {
@@ -120,6 +134,14 @@ impl RenderedScene {
 
     pub fn picks(&self) -> &[PickRows] {
         &self.picks
+    }
+
+    pub fn label(&self, index: u32) -> Option<Selection> {
+        self.labels.iter().find_map(|rows| rows.resolve(index))
+    }
+
+    pub fn label_rows(&self) -> &[LabelRows] {
+        &self.labels
     }
 }
 
@@ -522,7 +544,6 @@ pub fn frame(
         appearance.mix(selection.set.raw());
         appearance.mix(item_digest(selection.item));
     }
-    let channels = channel_rows(scene);
     assert_eq!(
         ordinal,
         targets.splats.len(),
@@ -532,6 +553,7 @@ pub fn frame(
     let present = scene.objects.iter().map(|set| set.id()).collect::<Vec<_>>();
     cache.splats.retain(&present);
     cache.styles.retain(&present);
+    let (tables, label_picks) = label_tables(scene);
     Ok(RenderedScene {
         versions: Versions::new(
             topology.finish(),
@@ -539,17 +561,19 @@ pub fn frame(
             appearance.finish(),
             splat_versions.finish(),
         ),
-        channels,
+        channels: channel_rows(scene, tables),
         layers,
         splats,
         members,
         shading: scene.shading,
         step_scale: scene.step_scale,
         picks,
+        labels: label_picks,
     })
 }
 
-fn channel_rows(scene: &Scene) -> Vec<ChannelRow> {
+fn channel_rows(scene: &Scene, labels: Vec<Option<Labels>>) -> Vec<ChannelRow> {
+    let mut labels = labels.into_iter();
     scene
         .channels
         .iter()
@@ -559,8 +583,70 @@ fn channel_rows(scene: &Scene) -> Vec<ChannelRow> {
             intensity: channel.window,
             transfer: channel.transfer().clone(),
             volume: channel.volume(),
+            labels: labels.next().flatten(),
         })
         .collect()
+}
+
+fn label_tables(scene: &Scene) -> (Vec<Option<Labels>>, Vec<LabelRows>) {
+    let mut tables = (0..scene.channels.len()).map(|_| None).collect::<Vec<_>>();
+    let mut rows = Vec::new();
+    for (channel, table) in tables.iter_mut().enumerate() {
+        let Some(set) = scene
+            .traced_object(channel)
+            .and_then(|id| scene.objects.get(id))
+        else {
+            continue;
+        };
+        let (labels, picks) = label_table(scene, set);
+        *table = Some(labels);
+        rows.push(picks);
+    }
+    (tables, rows)
+}
+
+fn label_table(scene: &Scene, set: &ObjectSet) -> (Labels, LabelRows) {
+    let mut rows = vec![Label::new(1.0, false); LABEL_LIMIT];
+    rows[0] = Label::hidden();
+    let mut ids = vec![None; LABEL_LIMIT];
+    if scene.shown(set) {
+        let time = scene.time();
+        let opacity = set.opacity();
+        let frame = set.frame_shared(time);
+        for (object, id) in frame
+            .iter()
+            .flat_map(|frame| frame.ids().as_slice())
+            .enumerate()
+        {
+            let label = id.raw() as usize;
+            if label == 0 || label >= LABEL_IDENTITY {
+                continue;
+            }
+            let visible = set.visible_object(time, object);
+            rows[label] = Label::new(
+                match visible {
+                    true => opacity,
+                    false => 0.0,
+                },
+                scene.object_selected(set.id(), object),
+            );
+            ids[label] = Some(Selection {
+                set: set.id(),
+                item: Item::Object(*id),
+            });
+        }
+    } else {
+        rows.fill(Label::hidden());
+    }
+    let table = Labels::new(rows.into());
+    let base = set.channel() as u32 * LABEL_LIMIT as u32;
+    (
+        table,
+        LabelRows {
+            base,
+            ids: ids.into(),
+        },
+    )
 }
 
 fn seed_stamp(scene: &Scene, set: &ObjectSet) -> u64 {

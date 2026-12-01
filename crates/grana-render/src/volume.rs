@@ -2,14 +2,15 @@ use grana_gpu::Pipelines;
 use wgpu::{
     BindGroup, BlendComponent, BlendFactor, BlendOperation, BlendState, ColorTargetState,
     ColorWrites, CommandEncoder, CompareFunction, DepthStencilState, Device, FragmentState, LoadOp,
-    MultisampleState, Operations, PipelineLayout, PrimitiveState, RenderPassColorAttachment,
-    RenderPassDescriptor, RenderPipeline, RenderPipelineDescriptor, ShaderModuleDescriptor,
-    ShaderSource, StencilState, StoreOp, TextureView, VertexState,
+    MultisampleState, Operations, PipelineLayout, PrimitiveState, RenderPass,
+    RenderPassColorAttachment, RenderPassDescriptor, RenderPipeline, RenderPipelineDescriptor,
+    ShaderModuleDescriptor, ShaderSource, StencilState, StoreOp, TextureView, VertexState,
 };
 
 use crate::layout::Layouts;
 use crate::target::{
-    DEPTH_FORMAT, SCENE_FORMAT, VOLUME_FORMAT, VOLUME_NORMAL_FORMAT, VOLUME_SURFACE_FORMAT,
+    DEPTH_FORMAT, PICK_FORMAT, SCENE_FORMAT, VOLUME_FORMAT, VOLUME_NORMAL_FORMAT,
+    VOLUME_SURFACE_FORMAT,
 };
 
 const MARCH: &str = concat!(
@@ -98,12 +99,22 @@ pub(crate) struct VolumePass {
     march: RenderPipeline,
     composite: RenderPipeline,
     slice: RenderPipeline,
+    pick: RenderPipeline,
 }
 
 pub(crate) struct MarchFrame<'a> {
     pub radiance: &'a TextureView,
     pub surface: &'a TextureView,
     pub normal: &'a TextureView,
+    pub scene: &'a BindGroup,
+    pub level: &'a BindGroup,
+    pub atlas: &'a BindGroup,
+    pub object: &'a BindGroup,
+    pub occupancy: &'a BindGroup,
+    pub shadow: &'a BindGroup,
+}
+
+pub(crate) struct PickFrame<'a> {
     pub scene: &'a BindGroup,
     pub level: &'a BindGroup,
     pub atlas: &'a BindGroup,
@@ -133,38 +144,60 @@ impl VolumePass {
         let march = pipeline(
             device,
             &layouts.volume_march,
-            "grana.volume.march",
-            "fs_main",
-            MARCH,
-            &[
-                (VOLUME_FORMAT, None),
-                (VOLUME_SURFACE_FORMAT, None),
-                (VOLUME_NORMAL_FORMAT, None),
-            ],
             pipelines,
+            Spec {
+                label: "grana.volume.march",
+                fragment: "fs_main",
+                source: MARCH,
+                targets: &[
+                    (VOLUME_FORMAT, None),
+                    (VOLUME_SURFACE_FORMAT, None),
+                    (VOLUME_NORMAL_FORMAT, None),
+                ],
+                depth: None,
+            },
         );
         let composite = pipeline(
             device,
             &layouts.volume_composite,
-            "grana.volume.composite",
-            "fs_main",
-            &composite_shader(),
-            &[(SCENE_FORMAT, Some(BLEND))],
             pipelines,
+            Spec {
+                label: "grana.volume.composite",
+                fragment: "fs_main",
+                source: &composite_shader(),
+                targets: &[(SCENE_FORMAT, Some(BLEND))],
+                depth: None,
+            },
         );
         let slice = pipeline(
             device,
             &layouts.volume_slice,
-            "grana.volume.slice",
-            "fs_main",
-            SLICE,
-            &[(SCENE_FORMAT, Some(BLEND))],
             pipelines,
+            Spec {
+                label: "grana.volume.slice",
+                fragment: "fs_main",
+                source: SLICE,
+                targets: &[(SCENE_FORMAT, Some(BLEND))],
+                depth: None,
+            },
+        );
+        let pick = pipeline(
+            device,
+            &layouts.volume_march,
+            pipelines,
+            Spec {
+                label: "grana.volume.pick",
+                fragment: "fs_pick",
+                source: MARCH,
+                targets: &[(PICK_FORMAT, None)],
+                depth: Some(depth_state(true, CompareFunction::LessEqual)),
+            },
         );
         Self {
             march,
             composite,
             slice,
+            pick,
         }
     }
 
@@ -181,6 +214,17 @@ impl VolumePass {
         });
         crate::target::viewport(&mut pass, region);
         pass.set_pipeline(&self.march);
+        pass.set_bind_group(0, frame.scene, &[]);
+        pass.set_bind_group(1, frame.level, &[]);
+        pass.set_bind_group(2, frame.atlas, &[]);
+        pass.set_bind_group(3, frame.object, &[]);
+        pass.set_bind_group(5, frame.occupancy, &[]);
+        pass.set_bind_group(6, frame.shadow, &[]);
+        pass.draw(0..3, 0..1);
+    }
+
+    pub fn pick(&self, pass: &mut RenderPass<'_>, frame: PickFrame<'_>) {
+        pass.set_pipeline(&self.pick);
         pass.set_bind_group(0, frame.scene, &[]);
         pass.set_bind_group(1, frame.level, &[]);
         pass.set_bind_group(2, frame.atlas, &[]);
@@ -247,15 +291,27 @@ fn load(view: &TextureView) -> RenderPassColorAttachment<'_> {
     }
 }
 
+struct Spec<'a> {
+    label: &'a str,
+    fragment: &'a str,
+    source: &'a str,
+    targets: &'a [(wgpu::TextureFormat, Option<BlendState>)],
+    depth: Option<DepthStencilState>,
+}
+
 fn pipeline(
     device: &Device,
     layout: &PipelineLayout,
-    label: &str,
-    fragment: &str,
-    source: &str,
-    targets: &[(wgpu::TextureFormat, Option<BlendState>)],
     pipelines: &Pipelines,
+    spec: Spec<'_>,
 ) -> RenderPipeline {
+    let Spec {
+        label,
+        fragment,
+        source,
+        targets,
+        depth,
+    } = spec;
     let shader = device.create_shader_module(ShaderModuleDescriptor {
         label: Some(label),
         source: ShaderSource::Wgsl(source.into()),
@@ -280,7 +336,7 @@ fn pipeline(
             buffers: &[],
         },
         primitive: PrimitiveState::default(),
-        depth_stencil: None,
+        depth_stencil: depth,
         multisample: MultisampleState::default(),
         fragment: Some(FragmentState {
             module: &shader,

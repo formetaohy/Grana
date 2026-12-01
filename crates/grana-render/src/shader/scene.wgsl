@@ -45,12 +45,15 @@ struct ChannelData {
     material: f32,
     mode: f32,
     nearest: f32,
+    value_min: f32,
+    value_span: f32,
 }
 
 @group(0) @binding(0) var<uniform> frame: FrameData;
 @group(0) @binding(2) var<storage, read> channels: array<ChannelData>;
 @group(0) @binding(4) var lut_sampler: sampler;
 @group(0) @binding(5) var extinction_lut: texture_2d<f32>;
+@group(0) @binding(6) var<storage, read> labels: array<vec2<f32>>;
 
 const MINIMUM_TRANSMITTANCE: f32 = 0.003;
 
@@ -221,6 +224,22 @@ fn pack_active(pack: u32) -> bool {
 
 fn channel_nearest(index: u32) -> bool {
     return channels[index].nearest > 0.5;
+}
+
+const LABEL_LIMIT: u32 = 256u;
+
+fn label_index(index: u32, unit: f32) -> u32 {
+    let channel = channels[index];
+    let value = round(unit * channel.value_span + channel.value_min);
+    return index * LABEL_LIMIT + u32(clamp(value, 0.0, f32(LABEL_LIMIT - 1u)));
+}
+
+fn label_alpha(index: u32, unit: f32) -> f32 {
+    return labels[label_index(index, unit)].x;
+}
+
+fn label_selected(index: u32, unit: f32) -> f32 {
+    return labels[label_index(index, unit)].y;
 }
 
 fn channel_categorical(index: u32) -> bool {
