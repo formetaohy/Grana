@@ -367,7 +367,7 @@ impl Renderer {
             versions: scene.versions,
             channels: channel,
             content: residence.content(),
-            stamp: residence.stamp(scene.versions.topology()),
+            stamp: residence.visible_stamp(scene.versions.topology()),
             time: frame.time,
             epoch: residence.epoch(),
             size: target.size,

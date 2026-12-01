@@ -177,7 +177,6 @@ impl FrameData {
         let first = ladder.table(window.target);
         let mut levels = [LevelField::EMPTY; LEVEL_LIMIT];
         let mut span = 0u32;
-        let mut streamed = 0u32;
         for (rank, level) in window.levels().enumerate() {
             let table = ladder.table(level);
             let (scale, shift) = table.relation(first);
@@ -191,9 +190,6 @@ impl FrameData {
                 span: [span, count, level as u32, 0],
             };
             span += count;
-            if window.streamed().any(|held| held == level) {
-                streamed += count;
-            }
         }
         let view_projection = camera.view_projection(aspect, 0.5 * first.world.length());
         let (slice, slice_view) = match camera.slice() {
@@ -256,7 +252,7 @@ impl FrameData {
             axes: std::array::from_fn(|axis| first.axes[axis].extend(0.0).to_array()),
             inverses: std::array::from_fn(|axis| first.inverses[axis].extend(0.0).to_array()),
             levels,
-            window: [window.count() as u32, streamed, 0, 0],
+            window: [window.count() as u32, span, 0, 0],
             projection: [
                 f32::from(u8::from(orthographic)),
                 0.0,

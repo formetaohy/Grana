@@ -1964,6 +1964,80 @@ fn a_residency_that_cannot_hold_the_finest_level_draws_its_coarse_tail() {
     );
 }
 
+#[test]
+fn streams_the_coarsest_level_of_its_window_first() {
+    let Some(gpu) = gpu() else {
+        return;
+    };
+    let volumes = ladder_volumes();
+    let pyramid = ladder_pyramid(&volumes);
+    let transfers = [TransferFunction::tinted([0.4, 0.8, 1.0])];
+    let channels = channels(&pyramid, &transfers);
+    let mut camera = Camera::new(35.0);
+    camera.fit(Vec3::from(pyramid.level(0).world_extent()), 1.0);
+    let scene = SceneFrame {
+        versions: versions(),
+        channels: &channels,
+        shading: Shading::default(),
+        step_scale: 0.5,
+        layers: &[],
+        splats: Splats::empty(),
+        overlays: &[],
+    };
+    let mut renderer = Renderer::new(
+        gpu.device(),
+        gpu.queue(),
+        wgpu::TextureFormat::Rgba8Unorm,
+        &crate::support::ledger(),
+        BUDGET,
+        gpu.pipelines(),
+    );
+    renderer
+        .set_dataset(
+            gpu.device(),
+            &pyramid,
+            budget(BUDGET, [SIDE, SIDE]),
+            [SIDE, SIDE],
+            grana_render::Demand::full(),
+        )
+        .expect("the budget holds the volume");
+    let target = texture(&gpu, SIDE);
+    let view_texture = target.create_view(&Default::default());
+    let view = ladder_view(&view_texture, &camera, &scene);
+    let mut levels = Vec::new();
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(120);
+    for _ in 0..3 {
+        let _ = renderer
+            .draw(gpu.device(), gpu.queue(), frame(&view))
+            .expect("the frame draws");
+        let Some(requests) = next_demand(&gpu, &mut renderer) else {
+            continue;
+        };
+        levels.extend(requests.volume.iter().map(|request| request.level));
+        for request in requests.volume.iter().take(1) {
+            let volume = &volumes[request.level];
+            let grid = BrickGrid::new(volume.extent());
+            let data = volume.brick(&grid, request.coord);
+            let packed = PackedBrick::of(&data, &volume.pyramid(), request.channels);
+            renderer.upload(&[(*request, packed)]);
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "the demand never named a brick"
+        );
+    }
+    assert_eq!(
+        levels.first().copied(),
+        Some(pyramid.level_count() - 1),
+        "the coarsest level of the window is not the first brick the loader reads"
+    );
+    let coarse = levels.partition_point(|level| *level > 0);
+    assert!(
+        coarse >= levels.len().min(3),
+        "the window asked for its finest level after {coarse} coarser bricks: {levels:?}"
+    );
+}
+
 fn lit(pixels: &[[u8; 4]]) -> usize {
     pixels
         .iter()

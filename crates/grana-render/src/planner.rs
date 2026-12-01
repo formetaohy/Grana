@@ -399,7 +399,7 @@ pub(crate) fn bucket_scale(camera: &Camera, origin: [f32; 3], world: [f32; 3]) -
 
 pub(crate) fn volume_dispatch(window: Window, bricks: &[Option<BrickTable>]) -> u32 {
     window
-        .streamed()
+        .levels()
         .map(|level| {
             bricks[level]
                 .as_ref()

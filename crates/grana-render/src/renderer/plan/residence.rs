@@ -11,11 +11,13 @@ use grana_volume::Reel;
 
 const PREFETCH_LIMIT: usize = 1024;
 
-const TAIL_BUCKET: u32 = 0;
+const TAIL_BUCKET: u32 = crate::planner::BUCKET_COUNT as u32;
 
 const RESTORE_BUCKET: u32 = 1;
 
 const STARVE_FRAMES: u32 = 240;
+
+const TAIL_BATCH: usize = 256;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Arrival {
@@ -99,6 +101,7 @@ pub(crate) struct Residence {
     style: Option<u64>,
     content: u32,
     generation: u64,
+    visible: u64,
     prefetched: HashSet<BrickRequest>,
     digest: Option<u64>,
     refreshes: HashSet<BrickRequest>,
@@ -120,12 +123,14 @@ struct Missing {
     window: Option<Window>,
     epoch: u32,
     demanded: HashMap<usize, Vec<Word>>,
+    viewed: HashMap<usize, Vec<Word>>,
     wanted: HashMap<(usize, u32), Wanted>,
     tail: HashSet<(usize, u32)>,
     scanned: HashSet<usize>,
     order: Vec<BrickRequest>,
     ordered: bool,
     absent: usize,
+    tail_wants: usize,
     unfetchable: HashMap<usize, usize>,
     marked: Vec<BrickRequest>,
 }
@@ -148,12 +153,14 @@ impl Missing {
         self.window = window;
         self.epoch = self.epoch.wrapping_add(1);
         self.demanded.clear();
+        self.viewed.clear();
         self.wanted.clear();
         self.tail.clear();
         self.scanned.clear();
         self.order.clear();
         self.ordered = true;
         self.absent = 0;
+        self.tail_wants = 0;
         self.unfetchable.clear();
         self.marked.clear();
     }
@@ -176,6 +183,7 @@ impl Missing {
         for level in &demand.demand.levels {
             for index in &level.indices {
                 self.demands(level.level, *index);
+                self.view(level.level, *index);
             }
         }
         self.gather(window, pyramid, atlas);
@@ -230,61 +238,85 @@ impl Missing {
     }
 
     fn unfetchable_mark(&mut self, level: usize, index: u32) {
-        if self.wanted.remove(&(level, index)).is_some() {
-            self.absent = self.absent.saturating_sub(1);
+        if let Some(held) = self.wanted.remove(&(level, index)) {
+            match held.bucket == TAIL_BUCKET {
+                true => self.tail_wants = self.tail_wants.saturating_sub(1),
+                false => self.absent = self.absent.saturating_sub(1),
+            }
             self.ordered = false;
         }
         *self.unfetchable.entry(level).or_default() += 1;
     }
 
     fn demands(&mut self, level: usize, index: u32) {
-        let word = index as usize / u64::BITS as usize;
-        let words = self.demanded.entry(level).or_default();
-        let fitted = word + 1;
-        if words.len() < fitted {
-            words.resize(fitted, Word::default());
-        }
-        let stamp = &mut words[word];
-        if stamp.epoch != self.epoch {
-            *stamp = Word {
-                epoch: self.epoch,
-                bits: 0,
-            };
-        }
-        stamp.bits |= 1 << (index % u64::BITS);
+        mark(&mut self.demanded, self.epoch, level, index);
     }
 
     fn demanded(&self, level: usize, index: u32) -> bool {
-        let word = index as usize / u64::BITS as usize;
-        self.demanded.get(&level).is_some_and(|words| {
-            words.get(word).is_some_and(|stamp| {
-                stamp.epoch == self.epoch && stamp.bits & (1 << (index % u64::BITS)) != 0
-            })
-        })
+        holds(&self.demanded, self.epoch, level, index)
+    }
+
+    fn view(&mut self, level: usize, index: u32) {
+        mark(&mut self.viewed, self.epoch, level, index);
+    }
+
+    fn viewed(&self, level: usize, index: u32) -> bool {
+        holds(&self.viewed, self.epoch, level, index)
     }
 
     fn want(&mut self, bucket: u32, level: usize, index: u32, request: BrickRequest) {
-        match self.wanted.entry((level, index)) {
+        let tail = bucket == TAIL_BUCKET;
+        let previous = match self.wanted.entry((level, index)) {
             std::collections::hash_map::Entry::Occupied(mut held) => {
-                if held.get().bucket == bucket {
+                let previous = held.get().bucket;
+                if previous == bucket || (tail && previous != TAIL_BUCKET) {
                     return;
                 }
                 held.get_mut().bucket = bucket;
+                Some(previous)
             }
             std::collections::hash_map::Entry::Vacant(held) => {
                 held.insert(Wanted { bucket, request });
-                self.absent += 1;
+                None
             }
+        };
+        match previous {
+            None if tail => self.tail_wants += 1,
+            None => self.absent += 1,
+            Some(previous) if (previous == TAIL_BUCKET) != tail => {
+                if tail {
+                    self.tail_wants += 1;
+                    self.absent = self.absent.saturating_sub(1);
+                } else {
+                    self.absent += 1;
+                    self.tail_wants = self.tail_wants.saturating_sub(1);
+                }
+            }
+            Some(_) => {}
         }
         self.ordered = false;
     }
 
     fn supply(&mut self, level: usize, index: u32) {
-        if self.wanted.remove(&(level, index)).is_some() {
-            self.absent = self.absent.saturating_sub(1);
+        if let Some(held) = self.wanted.remove(&(level, index)) {
+            match held.bucket == TAIL_BUCKET {
+                true => self.tail_wants = self.tail_wants.saturating_sub(1),
+                false => self.absent = self.absent.saturating_sub(1),
+            }
             self.ordered = false;
         }
         self.tail.remove(&(level, index));
+    }
+
+    fn recount(&mut self) {
+        let tail = self
+            .wanted
+            .values()
+            .filter(|held| held.bucket == TAIL_BUCKET)
+            .count();
+        self.tail_wants = tail;
+        self.absent = self.wanted.len() - tail;
+        self.ordered = false;
     }
 
     fn prune(&mut self) {
@@ -302,8 +334,7 @@ impl Missing {
         if self.wanted.len() == before {
             return;
         }
-        self.absent = self.wanted.len();
-        self.ordered = false;
+        self.recount();
     }
 
     fn requests(&mut self) -> &[BrickRequest] {
@@ -315,20 +346,66 @@ impl Missing {
                 .collect::<Vec<_>>();
             pairs.sort_unstable_by_key(|(bucket, request)| {
                 (
+                    u8::from(*bucket == TAIL_BUCKET),
+                    usize::MAX - request.level,
                     *bucket,
-                    request.level,
                     request.coord.z(),
                     request.coord.y(),
                     request.coord.x(),
                 )
             });
+            let mut room = match self.absent == 0 {
+                true => TAIL_BATCH,
+                false => 0,
+            };
             self.order.clear();
             self.order
-                .extend(pairs.into_iter().map(|(_, request)| request));
+                .extend(pairs.into_iter().filter_map(|(bucket, request)| {
+                    if bucket != TAIL_BUCKET {
+                        return Some(request);
+                    }
+                    if room == 0 {
+                        return None;
+                    }
+                    room -= 1;
+                    Some(request)
+                }));
+            debug_assert!(
+                self.order.len()
+                    >= self
+                        .wanted
+                        .values()
+                        .filter(|held| held.bucket != TAIL_BUCKET)
+                        .count(),
+                "a demand brick is never withheld behind the tail"
+            );
             self.ordered = true;
         }
         &self.order
     }
+}
+
+fn mark(mask: &mut HashMap<usize, Vec<Word>>, epoch: u32, level: usize, index: u32) {
+    let word = index as usize / u64::BITS as usize;
+    let words = mask.entry(level).or_default();
+    let fitted = word + 1;
+    if words.len() < fitted {
+        words.resize(fitted, Word::default());
+    }
+    let stamp = &mut words[word];
+    if stamp.epoch != epoch {
+        *stamp = Word { epoch, bits: 0 };
+    }
+    stamp.bits |= 1 << (index % u64::BITS);
+}
+
+fn holds(mask: &HashMap<usize, Vec<Word>>, epoch: u32, level: usize, index: u32) -> bool {
+    let word = index as usize / u64::BITS as usize;
+    mask.get(&level).is_some_and(|words| {
+        words.get(word).is_some_and(|stamp| {
+            stamp.epoch == epoch && stamp.bits & (1 << (index % u64::BITS)) != 0
+        })
+    })
 }
 
 pub(crate) struct Adapt<'a> {
@@ -371,6 +448,7 @@ impl Residence {
             style: None,
             content: 0,
             generation: 0,
+            visible: 0,
             prefetched: HashSet::new(),
             digest: None,
             refreshes: HashSet::new(),
@@ -415,6 +493,7 @@ impl Residence {
         self.style = None;
         self.content = 0;
         self.generation = 0;
+        self.visible = 0;
         self.shown = None;
         self.pacing.restart();
         self.prefetched.clear();
@@ -521,7 +600,7 @@ impl Residence {
         demand.covers(key) && self.missing.absent == 0
     }
 
-    fn view(&self, window: Window, tail: usize) -> ViewInfo {
+    fn view(&self, window: Window) -> ViewInfo {
         let Some(demand) = self.demand.as_ref() else {
             return ViewInfo {
                 level: window.target,
@@ -533,12 +612,15 @@ impl Residence {
             .levels()
             .map(|level| self.missing.unfetchable(level))
             .sum::<usize>();
-        let demand_count = demand.demand.counts.demand + tail;
         ViewInfo {
             level: demand.key.window.target,
-            visible: demand.demand.counts.visible + tail,
-            demand: demand_count,
-            resident: demand_count.saturating_sub(self.missing.absent + unfetchable),
+            visible: demand.demand.counts.visible,
+            demand: demand.demand.counts.demand,
+            resident: demand
+                .demand
+                .counts
+                .demand
+                .saturating_sub(self.missing.absent + unfetchable),
             unavailable: unfetchable,
             capacity: window.capacity,
         }
@@ -577,6 +659,33 @@ impl Residence {
 
     pub(crate) fn stamp(&self, data: u64) -> u64 {
         digest(&[data, self.generation, u64::from(self.content)])
+    }
+
+    pub(crate) fn visible_stamp(&self, data: u64) -> u64 {
+        digest(&[data, self.visible, u64::from(self.content)])
+    }
+
+    pub(crate) fn bump_visible(&mut self, bricks: u64) {
+        self.visible = self.visible.wrapping_add(bricks);
+    }
+
+    pub(crate) fn is_visible(&self, request: &BrickRequest) -> bool {
+        if self
+            .demand
+            .as_ref()
+            .is_none_or(|demand| demand.demand.counts.demand == 0)
+        {
+            return true;
+        }
+        self.grids.get(request.level).is_some_and(|grid| {
+            let counts = grid.counts();
+            let coord = request.coord;
+            coord.x() < counts[0]
+                && coord.y() < counts[1]
+                && coord.z() < counts[2]
+                && self.missing.time == Some(request.time)
+                && self.missing.viewed(request.level, grid.index(coord) as u32)
+        })
     }
 
     pub(crate) fn passes_outdated(&self, versions: Versions) -> bool {
@@ -649,9 +758,8 @@ impl Residence {
         let shown = !volume || self.shown.is_none_or(|held| held == time);
         let ready = satisfied || starved || window.truncates() || (!awaits && shown);
         let awaiting = volume && covered && !satisfied && !starved;
-        let tail = window.tail(pyramid);
         let info = match covered {
-            true => self.view(window, tail),
+            true => self.view(window),
             false => ViewInfo {
                 level: window.target,
                 capacity: window.capacity,
@@ -660,10 +768,11 @@ impl Residence {
         };
         if std::env::var_os("GRANA_TRACE").is_some() {
             eprintln!(
-                "adapt t{} settled {settled} starved {starved} trunc {} shown {shown} ready {ready} absent {} demand {} visible {} {window:?}",
+                "adapt t{} settled {settled} starved {starved} trunc {} shown {shown} ready {ready} absent {} tail {} demand {} visible {} {window:?}",
                 key.time,
                 window.truncates(),
                 self.missing.absent,
+                self.missing.tail_wants,
                 info.demand,
                 info.visible,
             );

@@ -89,8 +89,11 @@ impl Window {
             .sum()
     }
 
-    pub(crate) fn streamed(self) -> impl Iterator<Item = usize> {
-        self.target..self.pin.min(self.last + 1)
+    pub(crate) fn reserves(self, pyramid: &Pyramid) -> usize {
+        match self.pinned(self.target) {
+            true => 0,
+            false => self.tail(pyramid),
+        }
     }
 }
 
@@ -144,7 +147,14 @@ mod tests {
             window.pin, 0,
             "a residency holding every level pins them all"
         );
-        assert_eq!(window.streamed().count(), 0);
+        assert_eq!(
+            window.tail(&sampled),
+            window
+                .levels()
+                .map(|level| BrickGrid::new(sampled.level(level).extent()).count())
+                .sum::<usize>(),
+            "a window pinned from the finest level holds every brick of every level"
+        );
     }
 
     #[test]
@@ -152,7 +162,11 @@ mod tests {
         let sampled = pyramid(12);
         let window = Window::assured(&sampled, 3, 4096);
         assert_eq!((window.target, window.last, window.pin), (3, 3, 3));
-        assert_eq!(window.streamed().count(), 0);
+        assert_eq!(
+            window.levels().count(),
+            1,
+            "an assured window holds one level"
+        );
         assert_eq!(
             window.tail(&sampled),
             BrickGrid::new(sampled.level(3).extent()).count()
@@ -169,7 +183,7 @@ mod tests {
             !window.truncates(),
             "an assured frame reports no truncation"
         );
-        assert_eq!(window.streamed().count(), 1);
+        assert_eq!(window.levels().count(), 1);
     }
 
     #[test]

@@ -74,7 +74,7 @@ pub(super) fn schedule(
         queue,
         Schedule {
             time,
-            capacity: window.capacity.saturating_sub(window.tail(pyramid)) as u32,
+            capacity: window.capacity.saturating_sub(window.reserves(pyramid)) as u32,
             dispatch: volume_dispatch(window, bricks),
             bucket_scale: scale,
         },
