@@ -2,13 +2,13 @@ use std::collections::BTreeSet;
 
 use crate::{Histogram, Intensity, NoData, VoxelData, VoxelSemantics};
 
-const DISTINCT_LIMIT: usize = 1024;
+const DISTINCT_LIMIT: usize = 65536;
 
 const ADJACENCY_AGREEMENT: f64 = 0.75;
 
 const ADJACENCY_FLOOR: u64 = 64;
 
-pub const LABEL_LIMIT: u32 = 254;
+pub const LABEL_LIMIT: u32 = 65535;
 
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Evidence {
@@ -244,5 +244,46 @@ fn infer(intensity: Intensity, distinct: u32) -> VoxelSemantics {
         VoxelSemantics::Presence
     } else {
         VoxelSemantics::Scalar
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn plateaus(values: &[f64]) -> Evidence {
+        let mut evidence = Evidence::empty();
+        let mut previous = None;
+        for value in values.iter().cycle().take(values.len() * 40) {
+            evidence.observe(*value);
+            evidence.neighbour(&mut previous, *value);
+        }
+        evidence
+    }
+
+    #[test]
+    fn a_label_domain_holds_far_more_than_the_old_ceiling() {
+        let mut values = Vec::new();
+        for label in 0..=600u32 {
+            for _ in 0..5 {
+                values.push(f64::from(label));
+            }
+        }
+        let held = plateaus(&values);
+        assert_eq!(
+            held.domain(0.0, 600.0, 601),
+            Some(600),
+            "a thousand object ids stay a label domain"
+        );
+        assert_eq!(
+            held.domain(0.0, 70_000.0, 70_001),
+            None,
+            "an id past the unit space holds no label table"
+        );
+        assert_eq!(
+            plateaus(&[0.0, 0.0, 1.0, 1.0, 999.0, 999.0]).domain(0.0, 999.0, 3),
+            None,
+            "ids with holes stay scalar until the row table follows their span"
+        );
     }
 }
