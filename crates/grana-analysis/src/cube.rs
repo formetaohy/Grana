@@ -1,7 +1,5 @@
 use std::ops::Range;
 
-use grana_volume::{VoxelData, VoxelFormat};
-
 use crate::trace::TraceVoxel;
 
 pub const CUBE: u32 = 8;
@@ -20,6 +18,7 @@ pub struct CubeSet<L> {
     extent: [u32; 3],
     grid: [u32; 3],
     slots: Vec<u32>,
+    free: Vec<u32>,
     values: Vec<L>,
     background: L,
 }
@@ -36,6 +35,7 @@ impl<L: TraceVoxel> CubeSet<L> {
             extent,
             grid,
             slots: vec![0; slots],
+            free: Vec::new(),
             values: Vec::new(),
             background: L::background(background),
         }
@@ -53,14 +53,6 @@ impl<L: TraceVoxel> CubeSet<L> {
 
     pub fn background(&self) -> L {
         self.background
-    }
-
-    pub fn bytes(&self) -> u64 {
-        (self.values.len() * size_of::<L>() + self.slots.len() * size_of::<u32>()) as u64
-    }
-
-    pub fn cubes(&self) -> usize {
-        self.values.len() / PAD_VOXELS
     }
 
     pub fn fill(&mut self, first: u32, planes: &[L]) {
@@ -92,6 +84,21 @@ impl<L: TraceVoxel> CubeSet<L> {
     pub fn core(&self, cube: [u32; 3]) -> Option<&[L]> {
         let slot = self.slot_of(cube)?;
         Some(&self.values[slot * PAD_VOXELS..(slot + 1) * PAD_VOXELS])
+    }
+
+    pub fn release(&mut self, layers: Range<u32>) {
+        let [columns, rows, depth] = self.grid.map(|count| count as usize);
+        let start = (layers.start as usize).min(depth);
+        let end = (layers.end as usize).min(depth);
+        for index in start * columns * rows..end * columns * rows {
+            let held = std::mem::take(&mut self.slots[index]);
+            if held == 0 {
+                continue;
+            }
+            let slot = held as usize - 1;
+            self.values[slot * PAD_VOXELS..(slot + 1) * PAD_VOXELS].fill(self.background);
+            self.free.push(held - 1);
+        }
     }
 
     pub fn occupied(&self, layers: Range<u32>) -> impl Iterator<Item = ([u32; 3], &[L])> + '_ {
@@ -151,11 +158,17 @@ impl<L: TraceVoxel> CubeSet<L> {
     fn slot(&mut self, cube: [u32; 3]) -> usize {
         let index = self.index_of(cube);
         if self.slots[index] == 0 {
-            let slot = self.values.len() / PAD_VOXELS;
-            self.values
-                .extend(std::iter::repeat_n(self.background, PAD_VOXELS));
-            self.slots[index] =
-                u32::try_from(slot + 1).expect("a region holds fewer than 4G cubes");
+            let slot = match self.free.pop() {
+                Some(slot) => slot,
+                None => {
+                    let slot = u32::try_from(self.values.len() / PAD_VOXELS)
+                        .expect("a region holds fewer than 4G cubes");
+                    self.values
+                        .extend(std::iter::repeat_n(self.background, PAD_VOXELS));
+                    slot
+                }
+            };
+            self.slots[index] = slot + 1;
         }
         (self.slots[index] - 1) as usize
     }
@@ -164,75 +177,4 @@ impl<L: TraceVoxel> CubeSet<L> {
 fn shares(local: u32, owner: u32) -> impl Iterator<Item = (u32, u32)> {
     let previous = (local == 0 && owner > 0).then(|| (owner - 1, CUBE));
     std::iter::once((owner, local)).chain(previous)
-}
-
-pub enum Cubes {
-    U8(CubeSet<u8>),
-    U16(CubeSet<u16>),
-    U32(CubeSet<u32>),
-    U64(CubeSet<u64>),
-    I8(CubeSet<i8>),
-    I16(CubeSet<i16>),
-    I32(CubeSet<i32>),
-    I64(CubeSet<i64>),
-    F32(CubeSet<f32>),
-    F64(CubeSet<f64>),
-}
-
-impl Cubes {
-    pub fn new(extent: [u32; 3], format: VoxelFormat, background: f32) -> Self {
-        macro_rules! new {
-            ($($variant:ident : $type:ty),*) => {
-                match format {
-                    $(VoxelFormat::$variant => Self::$variant(CubeSet::<$type>::new(extent, background)),)*
-                }
-            };
-        }
-        new!(U8: u8, U16: u16, U32: u32, U64: u64, I8: i8, I16: i16, I32: i32, I64: i64, F32: f32, F64: f64)
-    }
-
-    pub fn of(extent: [u32; 3], background: f32, data: &VoxelData) -> Self {
-        macro_rules! of {
-            ($($variant:ident),*) => {
-                match data {
-                    $(VoxelData::$variant(values) => Self::$variant(CubeSet::of(extent, background, values)),)*
-                }
-            };
-        }
-        of!(U8, U16, U32, U64, I8, I16, I32, I64, F32, F64)
-    }
-
-    pub fn fill(&mut self, first: u32, planes: &VoxelData) {
-        macro_rules! fill {
-            ($($variant:ident),*) => {
-                match (self, planes) {
-                    $((Self::$variant(set), VoxelData::$variant(values)) => set.fill(first, values),)*
-                    _ => panic!("a cube set stores the format of the volume it holds"),
-                }
-            };
-        }
-        fill!(U8, U16, U32, U64, I8, I16, I32, I64, F32, F64);
-    }
-
-    pub fn bytes(&self) -> u64 {
-        macro_rules! bytes {
-            ($($variant:ident),*) => {
-                match self {
-                    $(Self::$variant(set) => set.bytes(),)*
-                }
-            };
-        }
-        bytes!(U8, U16, U32, U64, I8, I16, I32, I64, F32, F64)
-    }
-
-    pub fn extent(&self) -> [u32; 3] {
-        macro_rules! extent {
-            ($($variant:ident),*) => {
-                match self {
-                    $(Self::$variant(set) => set.extent(),)*
-                }
-            };
-        }
-        extent!(U8, U16, U32, U64, I8, I16, I32, I64, F32, F64)
-    }
 }

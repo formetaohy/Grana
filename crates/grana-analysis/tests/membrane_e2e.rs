@@ -1,7 +1,7 @@
 use std::collections::VecDeque;
 
-use grana_analysis::{Cubes, TraceBand, Traced, Tracer, close_slab};
-use grana_volume::{Extent, Level, Spacing, VoxelData};
+use grana_analysis::{CubeSet, TraceBand, Traced, Tracer, close_slab};
+use grana_volume::{Extent, Level, Spacing};
 
 const WIDTH: u32 = 32;
 const HEIGHT: u32 = 32;
@@ -100,8 +100,8 @@ fn closed_volume(labels: &[u32]) -> Vec<u32> {
 }
 
 fn closed_with(labels: &[u32], spacing: Level) -> Vec<u32> {
-    let mut out = labels.to_vec();
-    close_slab(&mut out, [WIDTH, HEIGHT, DEPTH], spacing);
+    let mut out = vec![0u32; labels.len()];
+    close_slab(labels, &mut out, [WIDTH, HEIGHT, DEPTH], spacing, 0..DEPTH);
     out
 }
 
@@ -250,11 +250,7 @@ fn traced(labels: &[u32]) -> Traced {
 }
 
 fn traced_with(labels: &[u32], spacing: Level) -> Traced {
-    let cubes = Cubes::of(
-        [WIDTH, HEIGHT, DEPTH],
-        0.0,
-        &VoxelData::U32(labels.to_vec()),
-    );
+    let cubes = CubeSet::of([WIDTH, HEIGHT, DEPTH], 0.0, labels);
     let mut tracer = Tracer::new();
     tracer.push(TraceBand::new(
         spacing,

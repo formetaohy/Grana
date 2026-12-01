@@ -12,7 +12,7 @@ use grana_geometry::{Mesh, MeshVertex};
 use grana_volume::{Level, VoxelValue};
 use rayon::prelude::*;
 
-use crate::cube::{CUBE, CubeSet, Cubes, offset};
+use crate::cube::{CUBE, CubeSet, offset};
 
 const WORD: usize = 64;
 const BACKGROUND: u32 = 0;
@@ -120,16 +120,21 @@ impl TraceVoxel for f64 {
     }
 }
 
-pub struct TraceBand<'a> {
+pub struct TraceBand<'a, L: TraceVoxel> {
     level: Level,
     origin: [u32; 3],
     extent: [u32; 3],
     cells: [Range<u32>; 3],
-    cubes: &'a Cubes,
+    cubes: &'a CubeSet<L>,
 }
 
-impl<'a> TraceBand<'a> {
-    pub fn new(level: Level, origin: [u32; 3], cells: [Range<u32>; 3], cubes: &'a Cubes) -> Self {
+impl<'a, L: TraceVoxel> TraceBand<'a, L> {
+    pub fn new(
+        level: Level,
+        origin: [u32; 3],
+        cells: [Range<u32>; 3],
+        cubes: &'a CubeSet<L>,
+    ) -> Self {
         let extent = cubes.extent();
         for axis in 0..3 {
             assert!(
@@ -849,7 +854,7 @@ impl Tracer {
         self.positions.len()
     }
 
-    pub fn push(&mut self, band: TraceBand<'_>) {
+    pub fn push<L: TraceVoxel>(&mut self, band: TraceBand<'_, L>) {
         let TraceBand {
             level,
             origin,
@@ -857,23 +862,7 @@ impl Tracer {
             cells,
             cubes,
         } = band;
-        macro_rules! field {
-            ($set:expr) => {
-                Field::of(level, origin, extent, cells, $set)
-            };
-        }
-        match cubes {
-            Cubes::U8(set) => self.band(field!(set)),
-            Cubes::U16(set) => self.band(field!(set)),
-            Cubes::U32(set) => self.band(field!(set)),
-            Cubes::U64(set) => self.band(field!(set)),
-            Cubes::I8(set) => self.band(field!(set)),
-            Cubes::I16(set) => self.band(field!(set)),
-            Cubes::I32(set) => self.band(field!(set)),
-            Cubes::I64(set) => self.band(field!(set)),
-            Cubes::F32(set) => self.band(field!(set)),
-            Cubes::F64(set) => self.band(field!(set)),
-        }
+        self.band(Field::of(level, origin, extent, cells, cubes));
     }
 
     fn band<L: TraceVoxel>(&mut self, field: Field<'_, L>) {
@@ -1107,7 +1096,7 @@ mod tests {
         labels
     }
 
-    fn sliced(labels: &[u32], low: u32, high: u32) -> VoxelData {
+    fn sliced(labels: &[u32], low: u32, high: u32) -> Vec<u32> {
         let mut data = Vec::with_capacity(((high - low) * SIDE * SIDE) as usize);
         for z in low..high {
             for y in 0..SIDE {
@@ -1115,11 +1104,11 @@ mod tests {
                 data.extend_from_slice(&labels[row as usize..(row + SIDE) as usize]);
             }
         }
-        VoxelData::U32(data)
+        data
     }
 
-    fn band(labels: &[u32], low: u32, high: u32) -> Cubes {
-        Cubes::of([SIDE, SIDE, high - low], 0.0, &sliced(labels, low, high))
+    fn band(labels: &[u32], low: u32, high: u32) -> CubeSet<u32> {
+        CubeSet::of([SIDE, SIDE, high - low], 0.0, &sliced(labels, low, high))
     }
 
     fn traced_in_bands(labels: &[u32], span: u32) -> Traced {
@@ -1144,7 +1133,7 @@ mod tests {
         tracer.finish().expect("the labels trace a surface")
     }
 
-    fn x_slab(labels: &[u32], low: u32, high: u32) -> VoxelData {
+    fn x_slab(labels: &[u32], low: u32, high: u32) -> Vec<u32> {
         let mut data = Vec::with_capacity(((high - low) * SIDE * SIDE) as usize);
         for z in 0..SIDE {
             for y in 0..SIDE {
@@ -1153,7 +1142,7 @@ mod tests {
                 }
             }
         }
-        VoxelData::U32(data)
+        data
     }
 
     fn traced_in_x_slabs(labels: &[u32], slab: u32) -> Traced {
@@ -1164,7 +1153,7 @@ mod tests {
             let top = (x + slab).min(SIDE);
             let low = x.saturating_sub(halo);
             let high = (top + halo).min(SIDE);
-            let cubes = Cubes::of([high - low, SIDE, SIDE], 0.0, &x_slab(labels, low, high));
+            let cubes = CubeSet::of([high - low, SIDE, SIDE], 0.0, &x_slab(labels, low, high));
             let core = (x - low)..(top - low).min(high - low - 1);
             tracer.push(TraceBand::new(
                 level(),
@@ -1596,28 +1585,23 @@ mod tests {
             }
         }
         assert_ne!(cracked, intact, "the crack removes voxels from the sheet");
-        let mut sealed = cracked.clone();
-        crate::close::slab(&mut sealed, extent, level());
+        let mut sealed = vec![0u32; cracked.len()];
+        crate::close::slab(&cracked, &mut sealed, extent, level(), 0..SIDE);
         assert_eq!(
             sealed, intact,
             "closing restores a cracked membrane to its intact labels"
         );
-        let mut streamed = vec![0u32; (SIDE * SIDE * SIDE) as usize];
+        let mut partial = vec![0u32; (2 * SIDE * SIDE) as usize];
+        crate::close::slab(&cracked, &mut partial, extent, level(), 10..12);
         let plane = (SIDE * SIDE) as usize;
-        let mut stream = crate::close::Stream::new(SIDE, SIDE, level());
-        for z in 0..SIDE {
-            stream.push(z, &cracked[z as usize * plane..(z as usize + 1) * plane]);
-            while let Some((zc, closed)) = stream.pop() {
-                streamed[zc as usize * plane..(zc as usize + 1) * plane].copy_from_slice(&closed);
-            }
+        for z in 10..12u32 {
+            let kept = (z - 10) as usize * plane..((z - 10) as usize + 1) * plane;
+            let wanted = z as usize * plane..(z as usize + 1) * plane;
+            assert_eq!(
+                partial[kept], intact[wanted],
+                "a kept plane closes as it does inside a whole slab"
+            );
         }
-        for (zc, closed) in stream.finish() {
-            streamed[zc as usize * plane..(zc as usize + 1) * plane].copy_from_slice(&closed);
-        }
-        assert_eq!(
-            streamed, intact,
-            "the streaming closure matches the dense slab closure"
-        );
         let whole = traced_in_bands(&sealed, SIDE);
         let reference = traced_in_bands(&intact, SIDE);
         assert_eq!(
@@ -1639,8 +1623,8 @@ mod tests {
                 }
             }
         }
-        let mut held = paired.clone();
-        crate::close::slab(&mut held, extent, level());
+        let mut held = vec![0u32; paired.len()];
+        crate::close::slab(&paired, &mut held, extent, level(), 0..SIDE);
         for layer in 7..10u32 {
             let plane = &held[(layer * SIDE * SIDE) as usize..((layer + 1) * SIDE * SIDE) as usize];
             assert!(

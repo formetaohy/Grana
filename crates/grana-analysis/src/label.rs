@@ -6,7 +6,7 @@ use grana_object::{
 };
 use grana_volume::{Level, NoData, VoxelData};
 
-use crate::cube::{CubeSet, Cubes};
+use crate::cube::CubeSet;
 use crate::trace::{TraceBand, Tracer};
 
 pub(crate) const NEIGHBOURS: [[i64; 3]; 6] = [
@@ -109,17 +109,17 @@ impl LabelBuilder {
         for label in truncated {
             self.truncated.insert(*label);
         }
-        let mut owned;
+        let mut sealed;
         let labels = match self.sealing {
             true => {
-                owned = labels.to_vec();
-                crate::close::slab(&mut owned, extent, self.info);
-                owned.as_slice()
+                sealed = vec![0u32; labels.len()];
+                crate::close::slab(labels, &mut sealed, extent, self.info, 0..extent[2]);
+                sealed.as_slice()
             }
             false => labels,
         };
         self.measure(origin, shift, core, extent, labels, channels);
-        let cubes = Cubes::U32(CubeSet::of(extent, 0.0, labels));
+        let cubes = CubeSet::of(extent, 0.0, labels);
         self.tracer.push(TraceBand::new(
             self.info,
             origin,

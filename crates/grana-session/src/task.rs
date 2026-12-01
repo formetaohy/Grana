@@ -1,4 +1,5 @@
-use std::sync::atomic::AtomicBool;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
 use grana_exec::{Executor, Job, Pipe, Role};
 
@@ -38,15 +39,10 @@ impl<T> Drop for Task<T> {
 }
 
 pub struct Progress<T> {
-    task: Task<Update<T>>,
-    done: usize,
-    total: usize,
-    steps: bool,
-}
-
-enum Update<T> {
-    Step(usize, usize),
-    Done(T),
+    task: Task<T>,
+    done: Arc<AtomicUsize>,
+    total: Arc<AtomicUsize>,
+    stepped: Arc<AtomicBool>,
 }
 
 impl<T: Send + 'static> Progress<T> {
@@ -54,38 +50,39 @@ impl<T: Send + 'static> Progress<T> {
         role: Role,
         work: impl FnOnce(&AtomicBool, &mut dyn FnMut(usize, usize)) -> T + Send + 'static,
     ) -> Self {
+        let done = Arc::new(AtomicUsize::new(0));
+        let total = Arc::new(AtomicUsize::new(0));
+        let stepped = Arc::new(AtomicBool::new(false));
+        let (reported, counted, flagged) =
+            (Arc::clone(&done), Arc::clone(&total), Arc::clone(&stepped));
         let task = Task::spawn(role, move |cancel, sink| {
-            let outcome = work(cancel, &mut |done, total| sink(Update::Step(done, total)));
-            sink(Update::Done(outcome));
+            let outcome = work(cancel, &mut |done, total| {
+                reported.store(done, Ordering::Relaxed);
+                counted.store(total, Ordering::Relaxed);
+                flagged.store(true, Ordering::Relaxed);
+            });
+            sink(outcome);
         });
         Self {
             task,
-            done: 0,
-            total: 0,
-            steps: false,
+            done,
+            total,
+            stepped,
         }
     }
 
     pub fn poll(&mut self) -> Poll<T> {
-        loop {
-            match self.task.poll() {
-                Poll::Event(Update::Step(done, total)) => {
-                    self.steps = true;
-                    self.done = done;
-                    self.total = total;
-                }
-                Poll::Event(Update::Done(outcome)) => return Poll::Event(outcome),
-                Poll::Empty => return Poll::Empty,
-                Poll::Closed => return Poll::Closed,
-            }
-        }
+        self.task.poll()
     }
 
     pub fn stepped(&mut self) -> bool {
-        std::mem::take(&mut self.steps)
+        self.stepped.swap(false, Ordering::Relaxed)
     }
 
     pub fn progress(&self) -> (usize, usize) {
-        (self.done, self.total)
+        (
+            self.done.load(Ordering::Relaxed),
+            self.total.load(Ordering::Relaxed),
+        )
     }
 }

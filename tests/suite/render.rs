@@ -3729,11 +3729,7 @@ fn paints_a_traced_surface_where_its_labels_are() {
         }
     }
     let mut tracer = grana_analysis::Tracer::new();
-    let cubes = grana_analysis::Cubes::of(
-        [extent.x(), extent.y(), extent.z()],
-        0.0,
-        &VoxelData::U32(labels),
-    );
+    let cubes = grana_analysis::CubeSet::of([extent.x(), extent.y(), extent.z()], 0.0, &labels);
     tracer.push(grana_analysis::TraceBand::new(
         pyramid.level(0),
         [0, 0, 0],

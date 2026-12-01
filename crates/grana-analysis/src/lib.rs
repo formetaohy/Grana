@@ -27,9 +27,9 @@ mod work;
 pub use budget::Budget;
 pub use cell::{Band, CellField, CellSeed, GrowField, Growth, cell_band, cell_level};
 pub use channel::ChannelSet;
-pub use close::{HALO as CLOSE_HALO, Stream as CloseStream, slab as close_slab};
+pub use close::{HALO as CLOSE_HALO, slab as close_slab};
 pub use coloc::{ColocRead, ColocSampling, ColocScan, ColocScanConfig, coloc_sampling};
-pub use cube::{CUBE, CubeSet, Cubes, PAD, offset};
+pub use cube::{CUBE, CubeSet, PAD, offset};
 pub use drift::{
     BLOCK, Blocks, Lattice, Sample, Smoothing, blocks as drift_blocks,
     correlation as drift_correlation, deform as drift_deform, mean as drift_mean,

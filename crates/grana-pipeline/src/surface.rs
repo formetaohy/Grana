@@ -1,4 +1,5 @@
 mod disk;
+pub(crate) mod occupancy;
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -258,7 +259,10 @@ impl Cache {
         if let Some(planes) = occupancy.as_ref() {
             self.occupancy_hits.fetch_add(1, Ordering::Relaxed);
             self.skipped_planes.fetch_add(
-                planes.iter().filter(|plane| **plane == 0).count() as u64,
+                planes
+                    .iter()
+                    .filter(|plane| occupancy::empty(**plane))
+                    .count() as u64,
                 Ordering::Relaxed,
             );
         }
