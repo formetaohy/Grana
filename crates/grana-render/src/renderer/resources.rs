@@ -30,7 +30,6 @@ pub(super) struct Resources {
     pub(super) upload: crate::upload::Upload,
     pub(super) staged: Vec<(usize, u32, usize)>,
     pub(super) level_group: BindGroup,
-    pub(super) planner: Planner,
     pub(super) shadow: Shadow,
     pub(super) scene: crate::table::SceneTable,
     pub(super) channels: usize,
@@ -111,8 +110,6 @@ impl Resources {
                 resource: occupancy.buffer().as_entire_binding(),
             }],
         });
-        let mut planner = Planner::new(device, layouts, slots, pipelines);
-        planner.bind_arena(device, layouts, &arena);
         let shadow = Shadow::new(device, layouts, pipelines, pyramid);
         let scene = crate::table::SceneTable::new(device, layouts, channels);
         let upload = crate::upload::Upload::new(device);
@@ -128,7 +125,6 @@ impl Resources {
             upload,
             staged: Vec::new(),
             level_group,
-            planner,
             shadow,
             scene,
             channels,
@@ -137,7 +133,7 @@ impl Resources {
             summary: None,
         };
         assert_eq!(
-            resources.bytes() + planner::readback_bytes(slots),
+            resources.bytes(),
             plan.dataset(),
             "the renderer's resources hold exactly the bytes its plan charges"
         );
@@ -149,7 +145,6 @@ impl Resources {
             + self.arena.bytes()
             + self.occupancy.bytes()
             + self.bake.bytes()
-            + self.planner.bytes()
             + self.shadow.bytes()
             + self.scene.bytes()
             + crate::upload::Upload::bytes()
@@ -326,7 +321,6 @@ impl Resources {
         for table in bricks.iter_mut().flatten() {
             table.flush(upload, arena);
         }
-        residence.revalidate();
     }
 
     pub(super) fn upload(
@@ -505,9 +499,6 @@ impl Resources {
         let uploaded = settled.len();
         for request in settled {
             residence.supply(request);
-        }
-        for (held, level, index) in released {
-            residence.release(pyramid, held, level, index);
         }
         forget_hollows(tables, arena, upload, &forgotten);
         for table in tables.iter_mut().flatten() {

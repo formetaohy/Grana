@@ -12,9 +12,6 @@ use grana_volume::PACK_LIMIT;
 pub(crate) struct Layouts {
     pub scene: BindGroupLayout,
     pub level: BindGroupLayout,
-    pub level_write: BindGroupLayout,
-    pub plan_storage: BindGroupLayout,
-    pub plan_data: BindGroupLayout,
     pub atlas: BindGroupLayout,
     pub depth: BindGroupLayout,
     pub shadow: BindGroupLayout,
@@ -43,8 +40,6 @@ pub(crate) struct Layouts {
     pub volume_march: PipelineLayout,
     pub volume_composite: PipelineLayout,
     pub volume_slice: PipelineLayout,
-    pub cull: PipelineLayout,
-    pub plan_pipeline: PipelineLayout,
     pub mesh_cull_pipeline: PipelineLayout,
     pub splat_slice: PipelineLayout,
     pub splat_oit: PipelineLayout,
@@ -111,24 +106,6 @@ impl Layouts {
                 ShaderStages::FRAGMENT.union(ShaderStages::COMPUTE),
                 true,
             )],
-        });
-        let level_write = device.create_bind_group_layout(&BindGroupLayoutDescriptor {
-            label: Some("grana.level.write.layout"),
-            entries: &[
-                storage(0, ShaderStages::COMPUTE, false),
-                uniform(1, ShaderStages::COMPUTE),
-            ],
-        });
-        let plan_storage = device.create_bind_group_layout(&BindGroupLayoutDescriptor {
-            label: Some("grana.plan.storage.layout"),
-            entries: &[storage(0, ShaderStages::COMPUTE, false)],
-        });
-        let plan_data = device.create_bind_group_layout(&BindGroupLayoutDescriptor {
-            label: Some("grana.plan.data.layout"),
-            entries: &[
-                uniform(0, ShaderStages::COMPUTE),
-                storage(1, ShaderStages::COMPUTE, false),
-            ],
         });
         let atlas = device.create_bind_group_layout(&BindGroupLayoutDescriptor {
             label: Some("grana.atlas.layout"),
@@ -403,12 +380,6 @@ impl Layouts {
             ],
             immediate_size: 0,
         });
-        let cull = pipeline_layout(
-            device,
-            "grana.cull.layout",
-            &[&scene, &level_write, &plan_storage],
-        );
-        let plan_pipeline = pipeline_layout(device, "grana.plan.layout", &[&plan_data]);
         let mesh_cull_pipeline = pipeline_layout(
             device,
             "grana.mesh.cull.pipeline.layout",
@@ -494,9 +465,6 @@ impl Layouts {
         Self {
             scene,
             level,
-            level_write,
-            plan_storage,
-            plan_data,
             atlas,
             depth,
             shadow,
@@ -525,8 +493,6 @@ impl Layouts {
             volume_march,
             volume_composite,
             volume_slice,
-            cull,
-            plan_pipeline,
             mesh_cull_pipeline,
             splat_slice,
             splat_oit,

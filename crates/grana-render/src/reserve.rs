@@ -4,7 +4,6 @@ use crate::atlas;
 use crate::bake;
 use crate::brick::{self, BrickArena};
 use crate::occupancy;
-use crate::planner;
 use crate::shadow;
 use crate::slots::Slots;
 use crate::table;
@@ -23,8 +22,6 @@ pub(crate) enum Charge {
     Records,
     Occupancy,
     Bake,
-    Plan,
-    Feedback,
     Shadow,
     Scene,
     Upload,
@@ -35,7 +32,7 @@ pub(crate) enum Charge {
 }
 
 impl Charge {
-    pub(crate) const COUNT: usize = 13;
+    pub(crate) const COUNT: usize = 11;
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -262,8 +259,6 @@ fn dataset(pyramid: &Pyramid, slots: Slots, record_limit: usize) -> Charges {
     charges.set(Charge::Records, brick::size(records));
     charges.set(Charge::Occupancy, occupancy::bytes(capacity));
     charges.set(Charge::Bake, bake::bytes(capacity));
-    charges.set(Charge::Plan, planner::bytes(capacity));
-    charges.set(Charge::Feedback, planner::readback_bytes(capacity));
     charges.set(Charge::Shadow, shadow::bytes(pyramid));
     charges.set(Charge::Scene, table::bytes(pyramid.channel_count()));
     charges.set(Charge::Upload, Upload::bytes());
@@ -271,17 +266,11 @@ fn dataset(pyramid: &Pyramid, slots: Slots, record_limit: usize) -> Charges {
 }
 
 fn per_slot(slot_bytes: u64) -> u64 {
-    slot_bytes + occupancy::bytes(1) + bake::bytes(1) + planner::bytes(1) - planner::bytes(0)
-        + planner::readback_bytes(1)
-        - planner::readback_bytes(0)
+    slot_bytes + occupancy::bytes(1) + bake::bytes(1)
 }
 
 fn floor(pyramid: &Pyramid) -> u64 {
-    planner::bytes(0)
-        + planner::readback_bytes(0)
-        + shadow::bytes(pyramid)
-        + table::bytes(pyramid.channel_count())
-        + Upload::bytes()
+    shadow::bytes(pyramid) + table::bytes(pyramid.channel_count()) + Upload::bytes()
 }
 
 pub(crate) fn slot_bytes(pyramid: &Pyramid) -> u64 {

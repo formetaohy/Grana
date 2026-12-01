@@ -171,11 +171,10 @@ impl Engine {
 
     pub fn poll_requests(
         &mut self,
-        device: &Device,
         pending: &HashSet<BrickRequest>,
         held: &HashSet<BrickRequest>,
-    ) -> Result<Option<Requests>, String> {
-        self.renderer.poll_requests(device, pending, held)
+    ) -> Option<Requests> {
+        self.renderer.poll_requests(pending, held)
     }
 
     pub fn retry(&mut self, requests: &[BrickRequest]) {

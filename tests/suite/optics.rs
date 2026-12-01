@@ -226,14 +226,10 @@ fn copy<'a, 'b>(frame: &Frame<'a, 'b>) -> Frame<'a, 'b> {
 
 fn demand(gpu: &Gpu, renderer: &mut Renderer) -> Option<Requests> {
     for _ in 0..4 {
-        match renderer
-            .poll_requests(
-                gpu.device(),
-                &std::collections::HashSet::new(),
-                &std::collections::HashSet::new(),
-            )
-            .expect("the demand polls")
-        {
+        match renderer.poll_requests(
+            &std::collections::HashSet::new(),
+            &std::collections::HashSet::new(),
+        ) {
             Some(requests) => return Some(requests),
             None => {
                 gpu.device()

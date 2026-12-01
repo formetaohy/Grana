@@ -215,14 +215,10 @@ fn settle_with<'a, 'b: 'a>(
 
 fn next_demand(gpu: &Gpu, renderer: &mut Renderer) -> Option<Requests> {
     for _ in 0..4 {
-        match renderer
-            .poll_requests(
-                gpu.device(),
-                &std::collections::HashSet::new(),
-                &std::collections::HashSet::new(),
-            )
-            .expect("the demand polls")
-        {
+        match renderer.poll_requests(
+            &std::collections::HashSet::new(),
+            &std::collections::HashSet::new(),
+        ) {
             Some(requests) => return Some(requests),
             None => {
                 gpu.device()
@@ -2049,6 +2045,66 @@ fn lit(pixels: &[[u8; 4]]) -> usize {
                 > 60
         })
         .count()
+}
+
+#[test]
+fn reads_only_the_bricks_a_view_shows() {
+    let Some(gpu) = gpu() else {
+        return;
+    };
+    let volumes = ladder_volumes();
+    let pyramid = ladder_pyramid(&volumes);
+    let transfers = [TransferFunction::tinted([0.4, 0.8, 1.0])];
+    let channels = channels(&pyramid, &transfers);
+    let mut camera = Camera::new(35.0);
+    camera.fit(Vec3::from(pyramid.level(0).world_extent()) * 0.04, 1.0);
+    let scene = SceneFrame {
+        versions: versions(),
+        channels: &channels,
+        shading: Shading::default(),
+        step_scale: 0.5,
+        layers: &[],
+        splats: Splats::empty(),
+        overlays: &[],
+    };
+    let mut renderer = Renderer::new(
+        gpu.device(),
+        gpu.queue(),
+        wgpu::TextureFormat::Rgba8Unorm,
+        &crate::support::ledger(),
+        BUDGET,
+        gpu.pipelines(),
+    );
+    renderer
+        .set_dataset(
+            gpu.device(),
+            &pyramid,
+            budget(BUDGET, [SIDE, SIDE]),
+            [SIDE, SIDE],
+            grana_render::Demand::full(),
+        )
+        .expect("the test budget holds the volatile volume");
+    let target = texture(&gpu, SIDE);
+    let view_texture = target.create_view(&Default::default());
+    let view = ladder_view(&view_texture, &camera, &scene);
+    let info = stream_levels(&gpu, &mut renderer, &view, &volumes);
+    assert!(info.settled, "the partial view never settled");
+    let total = pyramid
+        .levels()
+        .iter()
+        .map(|level| BrickGrid::new(level.extent()).count())
+        .sum::<usize>();
+    assert!(
+        info.view.visible * 2 < total,
+        "the test view shows {} of the {total} bricks the pyramid holds",
+        info.view.visible
+    );
+    let uploads = renderer.statistics().uploads;
+    assert!(
+        uploads <= info.view.visible as u64 * 2,
+        "a view of {} bricks read {uploads} of the {total} the pyramid holds",
+        info.view.visible
+    );
 }
 
 fn holds_a_settled_frame(gpu: &Gpu, renderer: &mut Renderer, view: &View<'_>) {

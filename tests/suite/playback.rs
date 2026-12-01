@@ -70,13 +70,8 @@ fn play(delivery: Delivery) -> Option<Played> {
     while stepped < frames {
         session.poll();
         let current = session.scene().expect("a scene").time();
-        if let Some(requests) = engine
-            .poll_requests(
-                gpu.device(),
-                session.pending_requests(),
-                session.held_requests(),
-            )
-            .expect("the demand polls")
+        if let Some(requests) =
+            engine.poll_requests(session.pending_requests(), session.held_requests())
             && session
                 .scene()
                 .is_some_and(|scene| scene.time() == requests.time)
@@ -460,13 +455,8 @@ fn a_time_change_keeps_only_the_frame_it_draws() {
         loop {
             session.poll();
             let current = session.scene().expect("a scene").time();
-            if let Some(requests) = engine
-                .poll_requests(
-                    gpu.device(),
-                    session.pending_requests(),
-                    session.held_requests(),
-                )
-                .expect("the demand polls")
+            if let Some(requests) =
+                engine.poll_requests(session.pending_requests(), session.held_requests())
             {
                 session.request(grana_session::Stream {
                     time: current,

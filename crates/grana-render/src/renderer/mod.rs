@@ -10,7 +10,7 @@ mod timing;
 mod view;
 
 use plan::Residence;
-use residency::{FrameTarget, TargetCache, ViewKey};
+use residency::{FrameTarget, TargetCache};
 use resources::Resources;
 use signature::Signature;
 use std::collections::HashSet;
@@ -22,7 +22,7 @@ use bytemuck::cast_slice;
 use glam::Vec3;
 use grana_display::Camera;
 use grana_gpu::{Claim, Consumer, Ledger, Pipelines, Readback};
-use grana_volume::{BrickGrid, BrickRequest, Clip, Damage, Level, PackedBrick, Pyramid, Region};
+use grana_volume::{BrickRequest, Clip, Damage, Level, PackedBrick, Pyramid, Region};
 use wgpu::{
     BindGroup, BindGroupDescriptor, BindGroupEntry, CommandEncoder, Device, Extent3d, LoadOp,
     Operations, Queue, RenderPassColorAttachment, RenderPassDepthStencilAttachment,
@@ -42,7 +42,6 @@ use crate::oit::Oit;
 use crate::oit_resolve::OitResolve;
 use crate::overlay::Overlays;
 use crate::pick::{self, PICK_ROW, PickId, PickTarget};
-use crate::planner::{self, Planner, Schedule, TargetView, bucket_scale, volume_target};
 use crate::present::Present;
 use crate::profile::Profiler;
 use crate::reserve;
@@ -454,6 +453,10 @@ impl Renderer {
     }
 
     fn degrade(&mut self, slot_bytes: u64) {
+        eprintln!(
+            "DEGRADE wanted {} deficit {} reclaim {}",
+            self.wanted, self.deficit, self.reclaim
+        );
         if self.degraded.is_some() {
             return;
         }
@@ -575,7 +578,7 @@ impl Renderer {
         {
             resources.carry(device, queue, old);
         }
-        self.residence.setup(device, resources.slots(), pyramid);
+        self.residence.setup(pyramid);
         assert_eq!(
             resources.bytes() + self.residence.bytes(),
             plan.dataset(),
@@ -843,23 +846,18 @@ impl Renderer {
 
     pub fn poll_requests(
         &mut self,
-        device: &Device,
         pending: &HashSet<BrickRequest>,
         held: &HashSet<BrickRequest>,
-    ) -> Result<Option<Requests>, String> {
+    ) -> Option<Requests> {
         if !self.demand.volume {
-            return Ok(None);
+            return None;
         }
         let time = self.time;
         let delivery = self.delivery;
-        let Some(resources) = self.resources.as_mut() else {
-            return Ok(None);
-        };
+        let resources = self.resources.as_mut()?;
         self.residence.poll(plan::Poll {
-            device,
-            pyramid: &resources.pyramid,
-            planner: &resources.planner,
             atlas: &mut resources.atlas,
+            pyramid: &resources.pyramid,
             time,
             delivery,
             pending,
@@ -913,7 +911,7 @@ impl Renderer {
             return;
         };
         resources.forget_unavailable(requests);
-        self.residence.revalidate();
+        self.residence.retry(requests);
     }
 
     pub fn retry_all(&mut self) {
@@ -922,7 +920,7 @@ impl Renderer {
             return;
         };
         resources.forget_unavailable_time(time);
-        self.residence.revalidate();
+        self.residence.retry_all();
     }
 
     pub fn set_profiling(&mut self, enabled: bool) {

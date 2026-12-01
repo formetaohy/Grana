@@ -323,9 +323,9 @@ impl Offline {
         scene: &Scene,
         held: &mut probe::Cache,
     ) -> Result<(), String> {
-        let Some(requests) =
-            self.renderer
-                .poll_requests(&self.device, &HashSet::new(), &HashSet::new())?
+        let Some(requests) = self
+            .renderer
+            .poll_requests(&HashSet::new(), &HashSet::new())
         else {
             return Ok(());
         };

@@ -66,34 +66,12 @@ impl Window {
         self.last - self.target + 1
     }
 
-    pub(crate) fn holds(self, level: usize) -> bool {
-        level >= self.target && level <= self.last
-    }
-
-    pub(crate) fn pinned(self, level: usize) -> bool {
-        level >= self.pin && level <= self.last
-    }
-
     pub(crate) fn truncates(self) -> bool {
         self.ladder && self.pin > self.last
     }
 
     pub(crate) fn levels(self) -> impl Iterator<Item = usize> {
         self.target..=self.last
-    }
-
-    pub(crate) fn tail(self, pyramid: &Pyramid) -> usize {
-        self.levels()
-            .filter(|level| self.pinned(*level))
-            .map(|level| BrickGrid::new(pyramid.level(level).extent()).count())
-            .sum()
-    }
-
-    pub(crate) fn reserves(self, pyramid: &Pyramid) -> usize {
-        match self.pinned(self.target) {
-            true => 0,
-            false => self.tail(pyramid),
-        }
     }
 }
 
@@ -132,29 +110,6 @@ mod tests {
         assert_eq!(window.last, LEVEL_LIMIT - 1);
         assert!(!window.truncates(), "the coarsest level of the window fits");
         assert_eq!(window.pin, 2, "level two and coarser form the pinned tail");
-        assert_eq!(window.tail(&sampled), 599);
-        assert!(
-            window.tail(&sampled) + BrickGrid::new(sampled.level(1).extent()).count() > 1024,
-            "the level above the tail overflows the pin budget"
-        );
-    }
-
-    #[test]
-    fn a_residency_that_holds_every_level_pins_them_all() {
-        let sampled = pyramid(2);
-        let window = Window::progressive(&sampled, 0, 1 << 20);
-        assert_eq!(
-            window.pin, 0,
-            "a residency holding every level pins them all"
-        );
-        assert_eq!(
-            window.tail(&sampled),
-            window
-                .levels()
-                .map(|level| BrickGrid::new(sampled.level(level).extent()).count())
-                .sum::<usize>(),
-            "a window pinned from the finest level holds every brick of every level"
-        );
     }
 
     #[test]
@@ -167,23 +122,6 @@ mod tests {
             1,
             "an assured window holds one level"
         );
-        assert_eq!(
-            window.tail(&sampled),
-            BrickGrid::new(sampled.level(3).extent()).count()
-        );
-    }
-
-    #[test]
-    fn an_assured_window_too_small_for_its_level_streams_without_pinning() {
-        let sampled = pyramid(12);
-        let window = Window::assured(&sampled, 3, 8);
-        assert_eq!((window.target, window.last), (3, 3));
-        assert_eq!(window.pin, 4, "nothing is pinned when the level cannot fit");
-        assert!(
-            !window.truncates(),
-            "an assured frame reports no truncation"
-        );
-        assert_eq!(window.levels().count(), 1);
     }
 
     #[test]

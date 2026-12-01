@@ -2291,13 +2291,8 @@ fn a_mask_radius_restreams_the_engine_without_rebuilding_the_dataset() {
                 );
                 session.poll();
                 let time = session.scene().expect("the series opens").time();
-                if let Some(requests) = engine
-                    .poll_requests(
-                        gpu.device(),
-                        session.pending_requests(),
-                        session.held_requests(),
-                    )
-                    .expect("the demand polls")
+                if let Some(requests) =
+                    engine.poll_requests(session.pending_requests(), session.held_requests())
                 {
                     *streamed += requests.volume.len();
                     session.request(grana_session::Stream {
@@ -2418,13 +2413,8 @@ fn reads_each_streamed_brick_once() {
         if !bricks.is_empty() {
             engine.upload(&bricks);
         }
-        if let Some(requests) = engine
-            .poll_requests(
-                gpu.device(),
-                session.pending_requests(),
-                session.held_requests(),
-            )
-            .expect("the demand polls")
+        if let Some(requests) =
+            engine.poll_requests(session.pending_requests(), session.held_requests())
         {
             for request in &requests.volume {
                 assert!(

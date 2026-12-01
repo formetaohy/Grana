@@ -63,10 +63,7 @@ struct Prepared {
     window: Window,
     data: FrameData,
     started: timing::Started,
-    reserved: Option<usize>,
-    residency: ViewKey,
     shadow: plan::ShadowPlan,
-    replan: bool,
     rebuilt: bool,
     ready: bool,
     stride: u32,
@@ -140,7 +137,6 @@ impl Renderer {
         let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
             label: Some("grana.present"),
         });
-        self.stage(&mut encoder, &prepared);
         self.show(device, queue, &mut encoder, target, &frame, prepared.ready);
         if let Some(profiler) = self.profiler.as_mut() {
             profiler.mark(&mut encoder);
@@ -154,7 +150,6 @@ impl Renderer {
     }
 
     fn register(&mut self) {
-        self.residence.register();
         self.convergence.register();
     }
 
@@ -254,7 +249,6 @@ impl Renderer {
             camera: frame.camera,
             region: frame.region,
             view,
-            arena: &resources.arena,
             budget: resources.atlas.slots(),
             size: frame.size,
             time: frame.time,
@@ -317,11 +311,7 @@ impl Renderer {
         ) {
             return Err(Halt::Fail(detail));
         }
-        let reserved = match shot.volume {
-            true => residence.reserve(outlook.replan),
-            false => None,
-        };
-        if shot.assured && !outlook.ready && reserved.is_none() {
+        if shot.assured && !outlook.ready {
             info.rebuilt = false;
             info.fading = false;
             return Err(Halt::Hold(*info));
@@ -429,10 +419,7 @@ impl Renderer {
             window: outlook.window,
             data,
             started,
-            reserved,
-            residency: outlook.key,
             shadow: planned,
-            replan: outlook.replan,
             rebuilt: stale,
             ready: outlook.ready,
             stride,
@@ -493,18 +480,6 @@ impl Renderer {
         }
         data.tag[2] = splats.as_ref().map_or(0, SplatPasses::count);
         resources.scene.write_frame(queue, *data);
-        if std::mem::take(&mut prepared.replan) {
-            plan::schedule(
-                &mut resources.planner,
-                queue,
-                frame.camera,
-                &resources.pyramid,
-                &resources.bricks,
-                window,
-                frame.time,
-            );
-            resources.planner.encode(encoder, resources.scene.group());
-        }
         info.rebuilt = prepared.rebuilt;
         if !prepared.ready {
             return;
@@ -619,20 +594,6 @@ impl Renderer {
         info.converged = convergence.converged();
         info.exhausted = target.age >= temporal::SAMPLE_BUDGET;
         Ok(())
-    }
-
-    fn stage(&mut self, encoder: &mut CommandEncoder, prepared: &Prepared) {
-        let Self {
-            resources,
-            residence,
-            plans,
-            ..
-        } = self;
-        let (Some(resources), Some(slot)) = (resources.as_ref(), prepared.reserved) else {
-            return;
-        };
-        *plans += 1;
-        residence.stage(encoder, slot, &resources.planner, prepared.residency);
     }
 
     fn accumulate(

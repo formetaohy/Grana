@@ -3,7 +3,6 @@ use super::view::View;
 use super::*;
 use crate::brick::BrickTable;
 use crate::frame::Ladder;
-use crate::planner::volume_dispatch;
 use crate::schema::Versions;
 use crate::table::SceneTable;
 use crate::window::Window;
@@ -57,28 +56,6 @@ pub(super) fn table(bricks: &[Option<BrickTable>], window: Window) -> &BrickTabl
     bricks[window.target]
         .as_ref()
         .expect("the target level carries a brick table")
-}
-
-pub(super) fn schedule(
-    planner: &mut Planner,
-    queue: &Queue,
-    camera: &Camera,
-    pyramid: &Pyramid,
-    bricks: &[Option<BrickTable>],
-    window: Window,
-    time: u32,
-) {
-    let table = table(bricks, window);
-    let scale = bucket_scale(camera, table.bounds.0.to_array(), table.world.to_array());
-    planner.plan.prepare(
-        queue,
-        Schedule {
-            time,
-            capacity: window.capacity.saturating_sub(window.reserves(pyramid)) as u32,
-            dispatch: volume_dispatch(window, bricks),
-            bucket_scale: scale,
-        },
-    );
 }
 
 pub(super) fn ray(

@@ -88,15 +88,6 @@ impl CullKey {
     }
 }
 
-#[repr(C)]
-#[derive(Clone, Copy, Debug, Pod, Zeroable)]
-pub(crate) struct ScheduleData {
-    pub time: u32,
-    pub capacity: u32,
-    pub bucket_scale: f32,
-    pub reserved: u32,
-}
-
 const _: () = {
     assert!(size_of::<FrameData>() == 1552);
     assert!(std::mem::offset_of!(FrameData, region_axis) == 224);
@@ -117,7 +108,6 @@ const _: () = {
     assert!(std::mem::offset_of!(FrameData, levels) == 896);
     assert!(std::mem::offset_of!(FrameData, window) == 1536);
     assert!(size_of::<LevelField>() == 80);
-    assert!(size_of::<ScheduleData>() == 16);
 };
 
 pub(crate) struct Ladder<'a> {

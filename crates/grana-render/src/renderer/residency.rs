@@ -138,40 +138,6 @@ impl ViewKey {
             slice: camera.slice().map(|slice| SliceKey::of(slice, quantum)),
         }
     }
-
-    pub(super) fn same_view(&self, other: &Self) -> bool {
-        self.epoch == other.epoch
-            && self.assured == other.assured
-            && self.time == other.time
-            && self.size == other.size
-            && self.window == other.window
-            && self.region == other.region
-            && self.eye == other.eye
-            && self.focus == other.focus
-            && self.field_of_view == other.field_of_view
-            && self.projection == other.projection
-            && self.slice == other.slice
-    }
-
-    pub(super) fn view_digest(&self) -> u64 {
-        let mut hasher = DefaultHasher::new();
-        self.epoch.hash(&mut hasher);
-        self.assured.hash(&mut hasher);
-        self.size.hash(&mut hasher);
-        self.window.hash(&mut hasher);
-        self.region.enabled.hash(&mut hasher);
-        self.region.center.hash(&mut hasher);
-        self.region.half.hash(&mut hasher);
-        self.region.axes.hash(&mut hasher);
-        self.eye.hash(&mut hasher);
-        self.focus.hash(&mut hasher);
-        self.field_of_view.hash(&mut hasher);
-        self.projection.index().hash(&mut hasher);
-        self.slice
-            .map(|slice| (slice.axis, slice.right, slice.up, slice.step))
-            .hash(&mut hasher);
-        hasher.finish()
-    }
 }
 
 pub(super) struct TargetCache {

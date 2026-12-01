@@ -33,12 +33,9 @@ impl App {
             }
         }
         let App {
-            surface,
-            engine,
-            session,
-            ..
+            engine, session, ..
         } = self;
-        let (Some(surface), Some(engine)) = (surface.as_mut(), engine.as_mut()) else {
+        let Some(engine) = engine.as_mut() else {
             return Ok(());
         };
         let damages = session.take_damage();
@@ -61,11 +58,9 @@ impl App {
             engine.retry_all();
         }
         let time = session.scene().map_or(0, |scene| scene.time());
-        if let Some(requests) = engine.poll_requests(
-            surface.device(),
-            session.pending_requests(),
-            session.held_requests(),
-        )? {
+        if let Some(requests) =
+            engine.poll_requests(session.pending_requests(), session.held_requests())
+        {
             let current = session
                 .scene()
                 .is_some_and(|scene| scene.time() == requests.time);
