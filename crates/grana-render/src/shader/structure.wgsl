@@ -15,6 +15,8 @@ fn structure_density(texel: vec3<i32>) -> f32 {
     let count = u32(frame.march.z);
     let packs = (count + PACK - 1u) / PACK;
     var total = 0.0;
+    let field = label_density(vec3<u32>(texel));
+    total = max(total, field);
     for (var pack = 0u; pack < packs; pack += 1u) {
         let values = textureLoad(atlases[pack], texel, 0);
         for (var component = 0u; component < PACK; component += 1u) {

@@ -36,7 +36,7 @@ fn categorical_class(spot: Spot, voxel: vec3<f32>) -> Class {
                 continue;
             }
             let value = values[component];
-            if (label_alpha(channel, value) <= 0.0) {
+            if (label_presence(channel, value) <= 0.0) {
                 continue;
             }
             return Class(channel, value);
@@ -45,25 +45,13 @@ fn categorical_class(spot: Spot, voxel: vec3<f32>) -> Class {
     return Class(NO_CLASS, 0.0);
 }
 
-fn categorical_presence(spot: Spot, local: vec3<f32>, channel: u32) -> f32 {
-    let texel = categorical_texel(spot, local);
-    let value = textureLoad(atlases[channel / PACK], texel, 0)[channel % PACK];
-    return select(0.0, 1.0, label_alpha(channel, value) > 0.0);
-}
-
-fn categorical_normal(spot: Spot, voxel: vec3<f32>, channel: u32) -> vec3<f32> {
-    let centre = floor(spot_local(spot, voxel)) + vec3<f32>(0.5);
-    let x = categorical_presence(spot, centre + vec3<f32>(1.0, 0.0, 0.0), channel)
-        - categorical_presence(spot, centre - vec3<f32>(1.0, 0.0, 0.0), channel);
-    let y = categorical_presence(spot, centre + vec3<f32>(0.0, 1.0, 0.0), channel)
-        - categorical_presence(spot, centre - vec3<f32>(0.0, 1.0, 0.0), channel);
-    let z = categorical_presence(spot, centre + vec3<f32>(0.0, 0.0, 1.0), channel)
-        - categorical_presence(spot, centre - vec3<f32>(0.0, 0.0, 1.0), channel);
-    let gradient = volume_gradient(vec3<f32>(x, y, z));
-    if (dot(gradient, gradient) <= 1.0e-20) {
-        return frame.forward.xyz;
+fn categorical_normal(spot: Spot, voxel: vec3<f32>, fallback: vec3<f32>) -> vec3<f32> {
+    let local = spot_local(spot, voxel);
+    let structure = structure_sample_normal(structure_tap(spot.tap, local));
+    if (structure.w < 0.5) {
+        return fallback;
     }
-    return normalize(-gradient);
+    return structure.xyz;
 }
 
 fn categorical_lighting(albedo: vec3<f32>, normal: vec3<f32>, world: vec3<f32>, selected: f32) -> vec3<f32> {
@@ -145,7 +133,7 @@ fn categorical_trace(
                 label_alpha(found.channel, found.value) * channel_opacity(found.channel),
                 dda.t,
                 channel_tau(found.channel, found.value).rgb,
-                categorical_normal(spot, voxel, found.channel),
+                categorical_normal(spot, voxel, frame.forward.xyz),
                 label_index(found.channel, found.value),
                 label_selected(found.channel, found.value),
             );

@@ -22,6 +22,8 @@ const SHADER: &str = concat!(
     "\n",
     include_str!("shader/volume_sample.wgsl"),
     "\n",
+    include_str!("shader/label_field.wgsl"),
+    "\n",
     include_str!("shader/structure.wgsl")
 );
 

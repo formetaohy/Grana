@@ -33,6 +33,8 @@ const MARCH: &str = concat!(
     "\n",
     include_str!("shader/structure_tap.wgsl"),
     "\n",
+    include_str!("shader/label_field.wgsl"),
+    "\n",
     include_str!("shader/tau_codec.wgsl"),
     "\n",
     include_str!("shader/shadow_sample.wgsl"),

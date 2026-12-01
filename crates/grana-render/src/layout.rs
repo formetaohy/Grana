@@ -72,7 +72,7 @@ impl Layouts {
                 storage(2, ShaderStages::FRAGMENT.union(ShaderStages::COMPUTE), true),
                 sampler(4, ShaderStages::FRAGMENT.union(ShaderStages::COMPUTE)),
                 texture(5, ShaderStages::FRAGMENT.union(ShaderStages::COMPUTE)),
-                storage(6, ShaderStages::FRAGMENT, true),
+                storage(6, ShaderStages::FRAGMENT.union(ShaderStages::COMPUTE), true),
             ],
         });
         let level = device.create_bind_group_layout(&BindGroupLayoutDescriptor {
