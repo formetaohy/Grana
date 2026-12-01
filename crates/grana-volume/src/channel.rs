@@ -144,8 +144,34 @@ impl ChannelInfo {
         measured: Measured,
         format: VoxelFormat,
     ) -> Self {
+        let labels = measured.labels();
         let (statistics, histogram) = measured.into_parts();
-        Self::new(name, tint, statistics, format).with_histogram(histogram)
+        let info = Self::new(name, tint, statistics, format);
+        match labels {
+            Some(labels) => info.with_label_domain(labels),
+            None => info.with_histogram(histogram),
+        }
+    }
+
+    pub fn with_label_domain(mut self, labels: u32) -> Self {
+        assert!(
+            self.color_table.is_none() && self.window.is_none(),
+            "a label domain shows the palette of its indices"
+        );
+        self.statistics = Statistics::labelled(labels);
+        self.histogram = None;
+        self
+    }
+
+    pub fn labels(&self) -> Option<u32> {
+        match &self.color_table {
+            Some(color_table) => Some(color_table.colors().len() as u32 - 1),
+            None => self.statistics.labels(),
+        }
+    }
+
+    pub fn indexed(&self) -> bool {
+        self.labels().is_some()
     }
 
     pub fn with_histogram(mut self, histogram: Histogram) -> Self {

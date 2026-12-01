@@ -17,6 +17,13 @@ pub fn categorical(index: usize) -> [f32; 3] {
     CATEGORICAL[index % CATEGORICAL.len()]
 }
 
+pub fn label_colors(labels: u32) -> Vec<[f32; 3]> {
+    let mut colors = Vec::with_capacity(labels as usize + 1);
+    colors.push([0.0, 0.0, 0.0]);
+    colors.extend((1..=labels).map(identity));
+    colors
+}
+
 pub fn identity(identity: u32) -> [f32; 3] {
     assert!(identity != 0, "an object identity is positive");
     let mixed = mix(u64::from(identity));

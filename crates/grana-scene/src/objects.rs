@@ -83,7 +83,7 @@ impl Objects {
             dataset
                 .channels()
                 .get(channel)
-                .is_some_and(|info| info.color_table().is_some()),
+                .is_some_and(|info| info.indexed()),
             "a traced object set names an indexed channel"
         );
         let id = ObjectSetId::new(self.next_id);

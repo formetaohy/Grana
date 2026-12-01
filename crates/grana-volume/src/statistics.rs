@@ -4,10 +4,64 @@ use crate::{Histogram, Intensity, NoData, VoxelData, VoxelSemantics};
 
 const DISTINCT_LIMIT: usize = 1024;
 
+const ADJACENCY_AGREEMENT: f64 = 0.75;
+
+const ADJACENCY_FLOOR: u64 = 64;
+
+pub const LABEL_LIMIT: u32 = 254;
+
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Evidence {
+    integral: bool,
+    pairs: u64,
+    equal: u64,
+}
+
+impl Evidence {
+    pub(crate) fn empty() -> Self {
+        Self {
+            integral: true,
+            pairs: 0,
+            equal: 0,
+        }
+    }
+
+    pub(crate) fn observe(&mut self, value: f64) {
+        self.integral &= value.fract() == 0.0;
+    }
+
+    pub(crate) fn neighbour(&mut self, previous: &mut Option<f64>, value: f64) {
+        if let Some(last) = *previous {
+            self.pairs += 1;
+            self.equal += u64::from(last.to_bits() == value.to_bits());
+        }
+        *previous = Some(value);
+    }
+
+    pub(crate) fn merge(&mut self, other: Self) {
+        self.integral &= other.integral;
+        self.pairs += other.pairs;
+        self.equal += other.equal;
+    }
+
+    pub(crate) fn domain(self, low: f64, high: f64, distinct: u32) -> Option<u32> {
+        if !self.integral || low != 0.0 || self.pairs < ADJACENCY_FLOOR {
+            return None;
+        }
+        let labels = distinct.checked_sub(1)?;
+        if !(2..=LABEL_LIMIT).contains(&labels) || high != f64::from(labels) {
+            return None;
+        }
+        let agreeing = self.equal as f64 >= ADJACENCY_AGREEMENT * self.pairs as f64;
+        agreeing.then_some(labels)
+    }
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct Measured {
     statistics: Statistics,
     histogram: Histogram,
+    labels: Option<u32>,
 }
 
 impl Measured {
@@ -15,7 +69,19 @@ impl Measured {
         Self {
             statistics,
             histogram,
+            labels: None,
         }
+    }
+
+    pub(crate) fn labelled(self, labels: u32) -> Self {
+        Self {
+            labels: Some(labels),
+            ..self
+        }
+    }
+
+    pub fn labels(&self) -> Option<u32> {
+        self.labels
     }
 
     pub fn statistics(&self) -> Statistics {
@@ -41,6 +107,7 @@ pub struct Statistics {
     distinct: u32,
     semantics: VoxelSemantics,
     background: f32,
+    labels: Option<u32>,
 }
 
 impl Statistics {
@@ -51,6 +118,7 @@ impl Statistics {
             distinct,
             semantics: infer(intensity, distinct),
             background: intensity.min(),
+            labels: None,
         }
     }
 
@@ -60,11 +128,32 @@ impl Statistics {
             distinct: 0,
             semantics,
             background: intensity.min(),
+            labels: None,
         }
+    }
+
+    pub fn labelled(labels: u32) -> Self {
+        assert!(
+            (2..=LABEL_LIMIT).contains(&labels),
+            "a label domain names between two and {LABEL_LIMIT} labels"
+        );
+        Self {
+            intensity: Intensity::new(-0.5, labels as f32 + 0.5),
+            distinct: 0,
+            semantics: VoxelSemantics::Label,
+            background: 0.0,
+            labels: Some(labels),
+        }
+    }
+
+    pub fn labels(self) -> Option<u32> {
+        self.labels
     }
 
     pub fn census(data: &VoxelData, no_data: Option<NoData>) -> Measured {
         let mut values = BTreeSet::new();
+        let mut evidence = Evidence::empty();
+        let mut previous = None;
         let mut minimum = f64::INFINITY;
         let mut maximum = f64::NEG_INFINITY;
         data.for_each_present_wide(no_data, |value| {
@@ -73,6 +162,8 @@ impl Statistics {
             }
             minimum = minimum.min(value);
             maximum = maximum.max(value);
+            evidence.observe(value);
+            evidence.neighbour(&mut previous, value);
             if values.len() <= DISTINCT_LIMIT {
                 values.insert(value.to_bits());
             }
@@ -83,6 +174,7 @@ impl Statistics {
             return Measured {
                 statistics,
                 histogram,
+                labels: None,
             };
         }
         let distinct = u32::try_from(values.len()).unwrap_or(u32::MAX).max(1);
@@ -90,9 +182,14 @@ impl Statistics {
         let mut histogram = Histogram::over(intensity);
         data.for_each_present_wide(no_data, |value| histogram.add(value));
         let statistics = Self::of(intensity, distinct).with_background(histogram.background());
-        Measured {
+        let measured = Measured {
             statistics,
             histogram,
+            labels: None,
+        };
+        match evidence.domain(minimum, maximum, distinct) {
+            Some(labels) => measured.labelled(labels),
+            None => measured,
         }
     }
 
@@ -136,6 +233,7 @@ impl Statistics {
             distinct: self.distinct.max(other.distinct),
             semantics,
             background: self.background.min(other.background),
+            labels: self.labels.filter(|held| Some(*held) == other.labels),
         }
     }
 }

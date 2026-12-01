@@ -144,7 +144,7 @@ impl Scene {
 
     pub fn ensure_traced_objects(&mut self) {
         for channel in 0..self.dataset.channels().len() {
-            if self.dataset.channels()[channel].color_table().is_none()
+            if !self.dataset.channels()[channel].indexed()
                 || self
                     .objects
                     .iter()
@@ -722,7 +722,7 @@ impl Scene {
     }
 
     pub fn set_window(&mut self, index: usize, start: f32, end: f32) {
-        if self.channel(index).color_table().is_some() {
+        if self.channel(index).indexed() {
             self.channels[index].window = self.channel(index).display();
             return;
         }
@@ -1201,19 +1201,20 @@ impl Scene {
 
     pub fn object_colors(&self, set: &ObjectSet) -> Option<Vec<[f32; 3]>> {
         if let Some(channel) = set.provenance().traced_channel() {
-            let frame = set.frame_shared(self.time)?;
             let info = self.dataset.channels().get(channel)?;
-            let table = info.color_table()?;
-            let colors = table.colors();
-            let fallback = colors.last().copied().unwrap_or(info.tint());
-            return Some(
-                frame
-                    .ids()
-                    .as_slice()
-                    .iter()
-                    .map(|id| colors.get(id.raw() as usize).copied().unwrap_or(fallback))
-                    .collect(),
-            );
+            if let Some(table) = info.color_table() {
+                let colors = table.colors();
+                let fallback = colors.last().copied().unwrap_or(info.tint());
+                let frame = set.frame_shared(self.time)?;
+                return Some(
+                    frame
+                        .ids()
+                        .as_slice()
+                        .iter()
+                        .map(|id| colors.get(id.raw() as usize).copied().unwrap_or(fallback))
+                        .collect(),
+                );
+            }
         }
         let metric = set.object_coloring().metric()?;
         if metric == ObjectColor::Identity {
@@ -2420,9 +2421,10 @@ fn filter_stamp(filter: Option<MaskFilter>) -> u64 {
 }
 
 pub(crate) fn initial_transfer(info: &ChannelInfo) -> TransferFunction {
-    match info.color_table() {
-        Some(color_table) => TransferFunction::indexed(color_table.colors()),
-        None => TransferFunction::anchored(
+    match (info.color_table(), info.labels()) {
+        (Some(color_table), _) => TransferFunction::indexed(color_table.colors()),
+        (None, Some(labels)) => TransferFunction::indexed(grana_display::label_colors(labels)),
+        (None, None) => TransferFunction::anchored(
             info.tint(),
             info.display().unit(info.statistics().background()),
         ),

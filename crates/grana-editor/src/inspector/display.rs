@@ -183,7 +183,7 @@ pub(super) fn display<'a>(
     let index = scene.selected;
     let channel_name = scene.channel(index).name().to_string();
     let tint = scene.channel(index).tint();
-    let indexed = scene.channel(index).color_table().is_some();
+    let indexed = scene.channel(index).indexed();
     let data = scene.channel(index).intensity();
     let current = scene.channels[index].window;
     let start = current.min();

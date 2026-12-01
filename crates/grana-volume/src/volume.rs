@@ -21,12 +21,18 @@ impl Channel {
             tint.iter().all(|component| (0.0..=1.0).contains(component)),
             "a channel tint is an srgb triple"
         );
-        let (statistics, histogram) = Statistics::census(&data, None).into_parts();
+        let measured = Statistics::census(&data, None);
+        let labels = measured.labels();
+        let (statistics, histogram) = measured.into_parts();
+        let statistics = match labels {
+            Some(labels) => Statistics::labelled(labels),
+            None => statistics,
+        };
         Self {
             name: name.into(),
             tint,
             statistics,
-            histogram: Some(histogram),
+            histogram: labels.is_none().then_some(histogram),
             data,
             no_data: None,
             color_table: None,
@@ -58,9 +64,14 @@ impl Channel {
         );
         let declared = no_data.declared();
         if declared.is_some() {
-            let (statistics, histogram) = Statistics::census(&self.data, declared).into_parts();
-            self.statistics = statistics;
-            self.histogram = Some(histogram);
+            let measured = Statistics::census(&self.data, declared);
+            let labels = measured.labels();
+            let (statistics, histogram) = measured.into_parts();
+            self.statistics = match labels {
+                Some(labels) => Statistics::labelled(labels),
+                None => statistics,
+            };
+            self.histogram = labels.is_none().then_some(histogram);
         }
         self.no_data = declared;
         self

@@ -3,6 +3,7 @@ use std::ops::Range;
 
 use rayon::prelude::*;
 
+use crate::statistics::Evidence;
 use crate::{Extent, Histogram, Intensity, Measured, NoData, Statistics, VoxelData};
 
 const VOXEL_BUDGET: u64 = 4 << 20;
@@ -66,6 +67,7 @@ impl Census {
                 totals.merge(held);
             }
         }
+        let labels = totals.domain();
         let statistics = totals.statistics();
         let mut histogram = Histogram::over(statistics.intensity());
         for sample in 0..self.samples {
@@ -87,7 +89,11 @@ impl Census {
             }
         }
         let statistics = statistics.with_background(histogram.background());
-        Ok(Measured::of(statistics, histogram))
+        let measured = Measured::of(statistics, histogram);
+        Ok(match labels {
+            Some(labels) => measured.labelled(labels),
+            None => measured,
+        })
     }
 }
 
@@ -95,6 +101,7 @@ struct Totals {
     minimum: f64,
     maximum: f64,
     distinct: BTreeSet<u64>,
+    evidence: Evidence,
 }
 
 impl Totals {
@@ -103,16 +110,21 @@ impl Totals {
             minimum: f64::INFINITY,
             maximum: f64::NEG_INFINITY,
             distinct: BTreeSet::new(),
+            evidence: Evidence::empty(),
         }
     }
 
     fn add(&mut self, data: &VoxelData, no_data: Option<NoData>) {
+        let evidence = &mut self.evidence;
+        let mut previous = None;
         data.for_each_present_wide(no_data, |value| {
             if !value.is_finite() {
                 return;
             }
             self.minimum = self.minimum.min(value);
             self.maximum = self.maximum.max(value);
+            evidence.observe(value);
+            evidence.neighbour(&mut previous, value);
             if self.distinct.len() <= DISTINCT_LIMIT {
                 self.distinct.insert(value.to_bits());
             }
@@ -122,9 +134,15 @@ impl Totals {
     fn merge(&mut self, other: Self) {
         self.minimum = self.minimum.min(other.minimum);
         self.maximum = self.maximum.max(other.maximum);
+        self.evidence.merge(other.evidence);
         if self.distinct.len() <= DISTINCT_LIMIT {
             self.distinct.extend(other.distinct);
         }
+    }
+
+    fn domain(&self) -> Option<u32> {
+        let distinct = u32::try_from(self.distinct.len()).unwrap_or(u32::MAX);
+        self.evidence.domain(self.minimum, self.maximum, distinct)
     }
 
     fn statistics(self) -> Statistics {

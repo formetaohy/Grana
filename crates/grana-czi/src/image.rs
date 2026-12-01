@@ -147,13 +147,6 @@ impl Image {
                     index as u32,
                 )?),
             };
-            let statistics = match &sampled {
-                Some(sampled) => sampled.statistics(),
-                None => Statistics::declared(
-                    embedded.expect("a channel either declares its window or is probed"),
-                    VoxelSemantics::Scalar,
-                ),
-            };
             let source = metadata.channels.get(index);
             let name = display
                 .and_then(|display| display.name.clone())
@@ -164,10 +157,17 @@ impl Image {
                 .and_then(|channel| channel.tint)
                 .or_else(|| display.and_then(|display| display.tint))
                 .unwrap_or_else(|| tint_of(index as u32));
-            let info = ChannelInfo::new(name, tint, statistics, format);
             channels.push(match sampled {
-                Some(sampled) => info.with_measured(sampled),
-                None => info,
+                Some(sampled) => ChannelInfo::measured(name, tint, sampled, format),
+                None => ChannelInfo::new(
+                    name,
+                    tint,
+                    Statistics::declared(
+                        embedded.expect("a channel either declares its window or is probed"),
+                        VoxelSemantics::Scalar,
+                    ),
+                    format,
+                ),
             });
         }
         let stored = selected.levels.len();

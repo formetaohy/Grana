@@ -3,6 +3,7 @@ use std::time::{Duration, Instant};
 
 use grana_animation::Timeline;
 use grana_display::{CameraProjection, CameraState};
+use grana_object::ObjectId;
 use grana_pipeline::Channels;
 use grana_project::{Export, Project, Source, ViewState};
 use grana_protocol::Protocol;
@@ -322,6 +323,145 @@ channel = "a"
 diameter = 1.0
 contrast = 0.2
 "#;
+
+#[test]
+fn a_label_volume_without_a_palette_earns_its_object_identity() {
+    let extent = Extent::new(24, 24, 24);
+    let mut labels = vec![0u16; extent.voxel_count() as usize];
+    for z in 2..10u32 {
+        for y in 2..10u32 {
+            for x in 2..10u32 {
+                labels[extent.index(x, y, z) as usize] = 1;
+            }
+        }
+    }
+    for z in 12..20u32 {
+        for y in 12..20u32 {
+            for x in 12..20u32 {
+                labels[extent.index(x, y, z) as usize] = 2;
+            }
+        }
+    }
+    let mut session = Session::new();
+    assert!(
+        matches!(
+            session.open_series(
+                "masks",
+                VolumeSeries::new(
+                    vec![Volume::new(
+                        extent,
+                        Spacing::new(1.0, 1.0, 1.0),
+                        vec![Channel::new(
+                            "masks",
+                            [0.3, 0.8, 0.4],
+                            VoxelData::U16(labels)
+                        )],
+                    )],
+                    1.0,
+                )
+            ),
+            Transfer::Started
+        ),
+        "the session opens the label volume"
+    );
+    let deadline = Instant::now() + Duration::from_secs(120);
+    while session.scene().is_none() {
+        assert!(Instant::now() < deadline, "the label volume never opens");
+        session.poll();
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    let traced_frame = |session: &Session| {
+        session.scene().and_then(|scene| {
+            let set = scene.traced_object(0)?;
+            scene.objects.get(set).and_then(|set| {
+                set.frame_shared(0)
+                    .map(|frame| (set.id(), frame.object_count()))
+            })
+        })
+    };
+    while traced_frame(&session).is_none() {
+        assert!(
+            Instant::now() < deadline,
+            "the label surface never traces its objects"
+        );
+        session.poll();
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    let scene = session.scene().expect("the label volume opens");
+    let info = &scene.dataset.channels()[0];
+    assert_eq!(
+        info.semantics(),
+        VoxelSemantics::Label,
+        "a dense integer volume of labels is a label domain without a colour table"
+    );
+    assert_eq!(info.labels(), Some(2));
+    assert_eq!(
+        info.intensity(),
+        Intensity::new(-0.5, 2.5),
+        "a label domain spans the centres of its labels"
+    );
+    let traced = scene
+        .traced_object(0)
+        .expect("a label domain carries a traced object set");
+    assert_eq!(
+        scene.objects.get(traced).map(|set| set.kind()),
+        Some(ObjectKind::Surfaces)
+    );
+    let frame = scene
+        .objects
+        .get(traced)
+        .and_then(|set| set.frame_shared(0))
+        .expect("the label surface traces its objects");
+    assert_eq!(frame.object_count(), 2, "each label becomes one object");
+    assert_eq!(
+        (frame.id_of(0), frame.id_of(1)),
+        (Some(ObjectId::new(1)), Some(ObjectId::new(2))),
+        "the label value is the object identity"
+    );
+    assert_eq!(
+        scene.channels[0].transfer().colors().len(),
+        3,
+        "the palette holds the background and one colour per label"
+    );
+    assert_eq!(
+        scene.channels[0].transfer().colors()[0],
+        [0.0, 0.0, 0.0],
+        "the background label carries no colour"
+    );
+
+    let mut state = 7u64;
+    let noise = (0..extent.voxel_count() as usize)
+        .map(|_| {
+            state = state
+                .wrapping_mul(6364136223846793005)
+                .wrapping_add(1442695040888963407);
+            ((state >> 40) % 200) as u16
+        })
+        .collect::<Vec<u16>>();
+    let noisy = Scene::new(grana_scene::Dataset::synthetic(
+        "noise",
+        Volume::new(
+            extent,
+            Spacing::new(1.0, 1.0, 1.0),
+            vec![Channel::new(
+                "noise",
+                [0.8, 0.8, 0.8],
+                VoxelData::U16(noise),
+            )],
+        )
+        .pyramid(),
+    ));
+    assert_eq!(
+        noisy.dataset.channels()[0].semantics(),
+        VoxelSemantics::Scalar,
+        "an integer intensity volume is no label domain"
+    );
+    assert_eq!(
+        noisy.traced_object(0),
+        None,
+        "an intensity volume carries no traced object set"
+    );
+}
 
 #[test]
 fn parses_a_boolean_channel_out_of_a_protocol() {

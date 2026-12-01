@@ -380,7 +380,7 @@ impl Session {
                     && channel < scene.channels.len()
                 {
                     assert!(
-                        scene.dataset.channels()[channel].color_table().is_none(),
+                        !scene.dataset.channels()[channel].indexed(),
                         "an indexed channel shows the palette of its source"
                     );
                     scene.channels[channel].set_transfer(transfer);

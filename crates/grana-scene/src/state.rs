@@ -129,9 +129,9 @@ impl Scene {
                     enabled: channel.enabled,
                     opacity: channel.opacity,
                     window: channel.window,
-                    transfer: match self.dataset.channels()[index].color_table() {
-                        Some(_) => None,
-                        None => Some(channel.transfer().clone()),
+                    transfer: match self.dataset.channels()[index].indexed() {
+                        true => None,
+                        false => Some(channel.transfer().clone()),
                     },
                     volume: channel.volume(),
                 })
@@ -193,16 +193,18 @@ impl Scene {
             channel.enabled = source.enabled;
             channel.opacity = source.opacity;
             channel.set_volume(source.volume);
-            match (info.color_table(), source.transfer) {
-                (Some(_), _) => {
+            match (info.indexed(), source.transfer) {
+                (true, _) => {
                     channel.window = info.display();
                     channel.set_transfer(crate::scene::initial_transfer(info));
                 }
-                (None, Some(transfer)) => {
+                (false, Some(transfer)) => {
                     channel.window = source.window;
                     channel.set_transfer(transfer);
                 }
-                (None, None) => panic!("a scene state carries the transfer of every plain channel"),
+                (false, None) => {
+                    panic!("a scene state carries the transfer of every plain channel")
+                }
             }
         }
         self.selected = state.selected;

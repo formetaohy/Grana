@@ -9,7 +9,7 @@ use crate::{ObjectColor, ObjectKind, Seeds, TrackColor};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SceneShape {
-    palettes: Vec<bool>,
+    indexed: Vec<bool>,
     frame_count: u32,
 }
 
@@ -20,20 +20,17 @@ impl SceneShape {
             "a dataset holds a channel and a frame"
         );
         Self {
-            palettes: channels
-                .iter()
-                .map(|channel| channel.color_table().is_some())
-                .collect(),
+            indexed: channels.iter().map(|channel| channel.indexed()).collect(),
             frame_count,
         }
     }
 
     fn base_channels(&self) -> usize {
-        self.palettes.len()
+        self.indexed.len()
     }
 
-    fn palette(&self, channel: usize) -> bool {
-        self.palettes.get(channel).copied().unwrap_or(false)
+    fn is_indexed(&self, channel: usize) -> bool {
+        self.indexed.get(channel).copied().unwrap_or(false)
     }
 }
 
@@ -68,7 +65,7 @@ impl SceneState {
             .channels
             .iter()
             .enumerate()
-            .any(|(index, channel)| channel.transfer.is_none() && !shape.palette(index))
+            .any(|(index, channel)| channel.transfer.is_none() && !shape.is_indexed(index))
         {
             return Err(fault(
                 "the scene state drops the transfer of a plain channel",

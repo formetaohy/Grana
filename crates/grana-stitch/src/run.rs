@@ -177,11 +177,7 @@ impl Mosaic {
             images.push(image);
         }
         let base = images[0].pyramid();
-        if base
-            .channels()
-            .iter()
-            .any(|channel| channel.color_table().is_some())
-        {
+        if base.channels().iter().any(|channel| channel.indexed()) {
             return Err(Error::new(
                 "a mosaic blends overlapping tiles by weight while a label channel carries indices; stitch the intensities of the tiles instead",
             ));

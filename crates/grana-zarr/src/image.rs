@@ -875,7 +875,10 @@ fn channels(
                 ),
             };
             let statistics = match &sampled {
-                Some(sampled) => Statistics::declared(sampled.statistics().intensity(), semantics),
+                Some(sampled) => match (sampled.labels(), semantics) {
+                    (Some(labels), VoxelSemantics::Scalar) => Statistics::labelled(labels),
+                    _ => Statistics::declared(sampled.statistics().intensity(), semantics),
+                },
                 None => Statistics::declared(
                     data_range.expect("a declared channel names its own range"),
                     semantics,
