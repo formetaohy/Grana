@@ -12,6 +12,7 @@ mod reads;
 mod recent;
 mod recipe;
 mod recovery;
+mod schedule;
 mod session;
 mod shelf;
 mod stream;

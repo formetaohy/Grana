@@ -4,8 +4,6 @@ const DEFAULT_TOTAL: u64 = 16 << 30;
 
 const PARTS: u64 = 256;
 
-const READ_WINDOW: u64 = 256 << 20;
-
 pub struct Budget {
     total: AtomicU64,
     configured: AtomicBool,
@@ -72,15 +70,7 @@ impl Pool {
     }
 
     pub fn share(self) -> u64 {
-        let share = Budget::shared().total().saturating_mul(self.parts()) / PARTS;
-        share.min(self.ceiling())
-    }
-
-    fn ceiling(self) -> u64 {
-        match self {
-            Self::Decode => READ_WINDOW,
-            Self::Plane | Self::Remote | Self::Readout | Self::Page => u64::MAX,
-        }
+        Budget::shared().total().saturating_mul(self.parts()) / PARTS
     }
 
     pub fn meter(self) -> &'static Meter {

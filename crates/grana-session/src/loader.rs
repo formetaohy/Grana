@@ -257,14 +257,15 @@ impl Loader {
         }
         let generation = self.generation();
         for (priority, requests) in [(Priority::Demand, demand), (Priority::Background, prefetch)] {
-            let batch = requests
+            let live = requests
                 .iter()
                 .copied()
                 .filter(|request| self.shared.live(request.time))
                 .collect::<Vec<_>>();
-            if batch.is_empty() {
+            if live.is_empty() {
                 continue;
             }
+            let batch = crate::schedule::order(&live);
             let shared = Arc::clone(&self.shared);
             let events = self.sender.clone();
             self.reader
