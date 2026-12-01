@@ -143,7 +143,6 @@ fn hidden(pyramid: &Pyramid) -> Vec<ChannelRow> {
             intensity: channel.intensity(),
             transfer: TransferFunction::tinted(channel.tint()),
             volume: VolumeStyle::default(),
-            surface: false,
         })
         .collect()
 }

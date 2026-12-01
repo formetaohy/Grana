@@ -208,7 +208,12 @@ impl FrameData {
                 half_height,
             ],
             lens: [0.0, 0.0, camera.focus(), camera.aperture()],
-            sampling: [pixel_scale, pixel_scale, 0.0, 0.0],
+            sampling: [
+                pixel_scale,
+                pixel_scale,
+                step_length(camera, table, CLASS_STEP),
+                0.0,
+            ],
             slice,
             slice_view,
             occupancy: [1.0, 0.0, 0.0, 0.0],
@@ -255,6 +260,8 @@ pub(super) fn reach(camera: &Camera, table: &BrickTable) -> f32 {
 }
 
 pub(super) const REACH_MARGIN: f32 = 1.25;
+
+const CLASS_STEP: f32 = 0.5;
 
 pub(super) fn step_length(camera: &Camera, table: &BrickTable, step_scale: f32) -> f32 {
     let direction = camera.forward();

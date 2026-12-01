@@ -75,7 +75,6 @@ fn channels(pyramid: &Pyramid, transfers: &[TransferFunction]) -> Vec<grana_rend
             intensity: channel.intensity(),
             transfer: transfer.clone(),
             volume: VolumeStyle::default(),
-            surface: false,
         })
         .collect()
 }
@@ -251,7 +250,6 @@ fn background(
             intensity: row.intensity,
             transfer: row.transfer.clone(),
             volume: row.volume,
-            surface: row.surface,
         })
         .collect::<Vec<_>>();
     let scene = SceneFrame {
@@ -1200,7 +1198,6 @@ fn empty_channel(pyramid: &Pyramid, visible: bool) -> Vec<grana_render::ChannelR
             intensity: channel.intensity(),
             transfer: TransferFunction::tinted(channel.tint()),
             volume: VolumeStyle::default(),
-            surface: false,
         })
         .collect()
 }
@@ -1598,7 +1595,6 @@ fn render_volume_with(
         intensity: pyramid.channels()[0].intensity(),
         transfer,
         volume: style,
-        surface: false,
     }];
     let scene = SceneFrame {
         versions: versions(),

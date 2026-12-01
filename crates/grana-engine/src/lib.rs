@@ -9,7 +9,7 @@ mod style;
 mod view;
 mod viewport;
 
-pub use demand::{demand, surface_channel};
+pub use demand::demand;
 pub use engine::{Engine, Picked};
 pub use frame::View;
 pub use grana_render::Overlay;

@@ -836,14 +836,7 @@ fn paints_each_frame_surface_where_that_frame_labels_lie() {
         "the export traces the next frame while the current frame renders"
     );
     let mut invisible_scene = scene.snapshot().into_scene();
-    let invisible = invisible_scene
-        .traced_object(0)
-        .expect("the invisible comparison holds the same traced object set");
-    invisible_scene
-        .objects
-        .get_mut(invisible)
-        .expect("the invisible comparison can restyle its objects")
-        .set_opacity(0.0);
+    invisible_scene.channels[0].opacity = 0.0;
     let empty_stage = Stage {
         gpu: &gpu,
         scene: &invisible_scene,
@@ -861,7 +854,7 @@ fn paints_each_frame_surface_where_that_frame_labels_lie() {
         let pixels = painted(&traced[time], &empty[time]);
         assert!(
             pixels.len() > 32,
-            "frame {time} paints the surface of its labels: {} pixels",
+            "frame {time} paints the labels of its indexed channel: {} pixels",
             pixels.len()
         );
         let out = pixels
@@ -873,7 +866,7 @@ fn paints_each_frame_surface_where_that_frame_labels_lie() {
         assert_eq!(
             out,
             0,
-            "frame {time} paints {} of its {} surface pixels away from the labels it traced: {rect:?}",
+            "frame {time} paints {} of its {} label pixels away from the labels it holds: {rect:?}",
             out,
             pixels.len()
         );

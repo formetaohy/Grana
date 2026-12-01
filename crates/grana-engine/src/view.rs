@@ -401,7 +401,9 @@ pub fn frame(
                 members.push(SplatMembers::new(key, set.id(), highlight.members));
             }
         }
+        let traced = set.provenance().is_traced();
         let geometry = match frame.as_ref() {
+            ObjectFrame::Surfaces(_) if traced => None,
             ObjectFrame::Surfaces(surfaces) => surfaces
                 .adaptive_mesh(targets.lod)
                 .map(Some)
@@ -551,14 +553,12 @@ fn channel_rows(scene: &Scene) -> Vec<ChannelRow> {
     scene
         .channels
         .iter()
-        .enumerate()
-        .map(|(index, channel)| ChannelRow {
+        .map(|channel| ChannelRow {
             visible: channel.enabled,
             opacity: channel.opacity,
             intensity: channel.window,
             transfer: channel.transfer().clone(),
             volume: channel.volume(),
-            surface: crate::demand::surface_channel(scene, index),
         })
         .collect()
 }

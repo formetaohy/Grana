@@ -30,7 +30,7 @@ struct ChannelData {
     inverse: f32,
     lut_row: f32,
     threshold: f32,
-    ceiling: f32,
+    material: f32,
     mode: f32,
     nearest: f32,
 }
@@ -276,7 +276,7 @@ fn channel_data(
     let mut floor = f32::INFINITY;
     let mut channels = 0u32;
     let mut peaks = 0u32;
-    let mut surfaces = 0u32;
+    let mut categoricals = 0u32;
     let rows = rows
         .iter()
         .enumerate()
@@ -286,7 +286,7 @@ fn channel_data(
                 "a channel opacity lies in the unit interval"
             );
             let info = &pyramid.channels()[index];
-            let surface = row.surface;
+            let categorical = crate::material::categorical(info);
             let range = info.intensity();
             let (start, inverse) = window(range, row.intensity);
             let opaque = thresholds[index];
@@ -294,7 +294,7 @@ fn channel_data(
             let visible =
                 opaque.map_or(f32::INFINITY, |position| unit_at(start, inverse, position));
             let threshold = match mode {
-                VolumeMode::Isosurface if surface => visible,
+                VolumeMode::Isosurface if categorical => visible,
                 VolumeMode::Isosurface => unit_at(start, inverse, row.volume.isovalue()),
                 VolumeMode::Blend | VolumeMode::Maximum => match opaque {
                     Some(position) if position <= 0.0 => f32::NEG_INFINITY,
@@ -302,26 +302,20 @@ fn channel_data(
                     None => f32::INFINITY,
                 },
             };
-            let background = info.statistics().background();
-            let (threshold, ceiling) = match surface {
-                true => (range.unit(background - 0.5), range.unit(background + 0.5)),
-                false => (threshold, f32::INFINITY),
-            };
             let opacity = if row.visible { row.opacity } else { 0.0 };
-            if surface {
-                surfaces |= 1 << index;
-            }
             if opacity > 0.0 {
                 channels |= 1 << index;
-                let reach = match mode {
-                    VolumeMode::Maximum => {
-                        peaks |= 1 << index;
-                        start
-                    }
-                    VolumeMode::Blend | VolumeMode::Isosurface if surface => 0.0,
-                    VolumeMode::Blend | VolumeMode::Isosurface => threshold,
-                };
-                floor = floor.min(reach);
+                if categorical {
+                    categoricals |= 1 << index;
+                }
+                let peak = !categorical && mode == VolumeMode::Maximum;
+                if peak {
+                    peaks |= 1 << index;
+                }
+                floor = floor.min(match peak {
+                    true => start,
+                    false => threshold,
+                });
             }
             ChannelData {
                 opacity,
@@ -329,9 +323,9 @@ fn channel_data(
                 inverse,
                 lut_row: (index as f32 + 0.5) / rows.len() as f32,
                 threshold,
-                ceiling,
+                material: f32::from(u8::from(categorical)),
                 mode: mode.index() as f32,
-                nearest: f32::from(u8::from(surface)),
+                nearest: f32::from(u8::from(categorical)),
             }
         })
         .collect();
@@ -344,7 +338,7 @@ fn channel_data(
     ChannelTable {
         rows,
         floor,
-        packs: [channels, packs, peaks, surfaces],
+        packs: [channels, packs, peaks, categoricals],
     }
 }
 

@@ -1,19 +1,12 @@
 use grana_render::Demand;
 use grana_scene::{ObjectKind, ObjectSet, Scene};
 
-pub fn surface_channel(scene: &Scene, index: usize) -> bool {
-    scene
-        .dataset
-        .channels()
-        .get(index)
-        .is_some_and(|info| info.color_table().is_some())
-}
-
 pub fn demand(scene: &Scene) -> Demand {
     let mut demand = Demand::none();
-    demand.volume = scene.channels.iter().enumerate().any(|(index, channel)| {
-        channel.enabled && channel.opacity > 0.0 && !surface_channel(scene, index)
-    });
+    demand.volume = scene
+        .channels
+        .iter()
+        .any(|channel| channel.enabled && channel.opacity > 0.0);
     for set in scene.objects.iter() {
         if !scene.shown(set) {
             continue;
@@ -26,12 +19,12 @@ pub fn demand(scene: &Scene) -> Demand {
 }
 
 fn layers(set: &ObjectSet) -> bool {
-    (set.provenance().is_traced() && set.kind() == ObjectKind::Surfaces)
-        || (set.detected() > 0
-            && matches!(
-                set.kind(),
-                ObjectKind::Surfaces | ObjectKind::Cells | ObjectKind::Filaments
-            ))
+    (!set.provenance().is_traced()
+        && set.detected() > 0
+        && matches!(
+            set.kind(),
+            ObjectKind::Surfaces | ObjectKind::Cells | ObjectKind::Filaments
+        ))
         || set.tracks().is_some_and(|tracks| !tracks.set().is_empty())
 }
 
@@ -67,14 +60,14 @@ mod tests {
     }
 
     #[test]
-    fn an_indexed_channel_demands_no_volume() {
+    fn an_indexed_channel_marches_its_class_boundary() {
         assert!(
-            !demand(&scene(true)).volume,
-            "an indexed channel traces its boundary geometry instead of marching a volume"
+            demand(&scene(true)).volume,
+            "an indexed channel marches its class boundary instead of uploading traced geometry"
         );
         assert!(
             demand(&scene(false)).volume,
-            "a scalar channel still marches its volume"
+            "a scalar channel marches its volume"
         );
     }
 }

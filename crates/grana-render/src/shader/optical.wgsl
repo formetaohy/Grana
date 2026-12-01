@@ -1,5 +1,7 @@
 const OPTICAL_MINIMUM_TAU: f32 = 1.0e-8;
 
+const CATEGORICAL_EXTINCTION: f32 = 32.0;
+
 struct Optical {
     emission: vec3<f32>,
     extinction: f32,
@@ -36,10 +38,16 @@ fn channel_optical(channel: u32, value: f32) -> ChannelSample {
 }
 
 fn channel_extinction(channel: u32, value: f32) -> f32 {
-    if (channel_maximum(channel) || channel_surface(channel)) {
+    if (channel_maximum(channel)) {
         return 0.0;
     }
     let opacity = channel_opacity(channel);
+    if (channel_categorical(channel)) {
+        if (channel_empty(channel, value)) {
+            return 0.0;
+        }
+        return CATEGORICAL_EXTINCTION * opacity;
+    }
     if (channel_isosurface(channel)) {
         return iso_density(channel, value) * opacity;
     }
@@ -70,7 +78,7 @@ fn optical_sample(
                 }
                 continue;
             }
-            if (!channel_active(channel) || channel_surface(channel)) {
+            if (!channel_active(channel) || channel_categorical(channel)) {
                 continue;
             }
             let row = channel_optical(channel, values[component]);

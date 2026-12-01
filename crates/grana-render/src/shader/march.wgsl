@@ -15,6 +15,31 @@ struct VolumeOutput {
     @location(2) normal: vec4<f32>,
 }
 
+fn empty_march() -> March {
+    return March(
+        vec3<f32>(0.0),
+        1.0,
+        vec2<f32>(UNREACHED_DEPTH, UNREACHED_DEPTH),
+        vec4<f32>(0.0),
+    );
+}
+
+fn composite_class(march: March, resolution: Resolution, hit: Hit) -> March {
+    var result = march;
+    let world = resolution.origin + resolution.direction * hit.reach;
+    result.radiance += march.transmittance * hit.alpha * categorical_lighting(hit.albedo, hit.normal, world);
+    result.transmittance = march.transmittance * (1.0 - hit.alpha);
+    let depth = clip_depth(world);
+    if (result.surface.x >= UNREACHED_DEPTH) {
+        result.surface.x = depth;
+    }
+    if (result.surface.y >= 1.0) {
+        result.surface.y = depth;
+        result.normal = vec4<f32>(hit.normal, 1.0);
+    }
+    return result;
+}
+
 fn march_volume(
     origin: vec3<f32>,
     begin: f32,
@@ -140,21 +165,29 @@ fn fs_main(input: VertexOutput) -> VolumeOutput {
     let ndc = input.ndc - frame.jitter.xy;
     let pixel = vec2<i32>(input.clip_position.xy);
     let resolution = resolve(pixel, ndc);
-    var peaks: array<f32, CHANNEL_LIMIT>;
-    if (projection()) {
-        for (var channel = 0u; channel < CHANNEL_LIMIT; channel += 1u) {
-            peaks[channel] = -1.0;
-        }
-    }
-    var march = march_volume(
+    let hit = categorical_trace(
         resolution.origin,
-        resolution.start + min(resolution.jitter, max(resolution.exit - resolution.start, 0.0)),
+        resolution.start,
         resolution.exit,
         resolution.direction,
-        &peaks,
     );
-    if (projection()) {
-        march = march_peaks(march, peaks);
+    let finish = select(resolution.exit, min(resolution.exit, hit.reach), hit.alpha > 0.0);
+    let begin = resolution.start + min(resolution.jitter, max(finish - resolution.start, 0.0));
+    var peaks: array<f32, CHANNEL_LIMIT>;
+    var march = empty_march();
+    if (blended_active()) {
+        if (projection()) {
+            for (var channel = 0u; channel < CHANNEL_LIMIT; channel += 1u) {
+                peaks[channel] = -1.0;
+            }
+        }
+        march = march_volume(resolution.origin, begin, finish, resolution.direction, &peaks);
+        if (projection()) {
+            march = march_peaks(march, peaks);
+        }
+    }
+    if (hit.alpha > 0.0) {
+        march = composite_class(march, resolution, hit);
     }
     return VolumeOutput(
         vec4<f32>(march.radiance, 1.0 - march.transmittance),

@@ -24,7 +24,7 @@ fn slice_color(point: vec3<f32>) -> vec4<f32> {
             let opacity = channel_opacity(channel);
             let extinction = channel_tau(channel, values[component]);
             var alpha = opacity;
-            if (!channel_isosurface(channel) && !channel_maximum(channel)) {
+            if (!channel_categorical(channel) && !channel_isosurface(channel) && !channel_maximum(channel)) {
                 alpha = 1.0 - exp(-extinction.a * opacity);
             }
             alpha = clamp(alpha, 0.0, 0.999);

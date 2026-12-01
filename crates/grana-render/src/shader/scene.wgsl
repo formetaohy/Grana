@@ -42,7 +42,7 @@ struct ChannelData {
     inverse: f32,
     lut_row: f32,
     threshold: f32,
-    ceiling: f32,
+    material: f32,
     mode: f32,
     nearest: f32,
 }
@@ -164,14 +164,7 @@ fn channel_threshold(index: u32) -> f32 {
     return channels[index].threshold;
 }
 
-fn channel_ceiling(index: u32) -> f32 {
-    return channels[index].ceiling;
-}
-
 fn channel_empty(index: u32, unit: f32) -> bool {
-    if (channel_surface(index)) {
-        return unit >= channel_threshold(index) && unit <= channel_ceiling(index);
-    }
     return unit < channel_threshold(index);
 }
 
@@ -230,8 +223,27 @@ fn channel_nearest(index: u32) -> bool {
     return channels[index].nearest > 0.5;
 }
 
-fn channel_surface(index: u32) -> bool {
-    return (frame.packs.w & (1u << index)) != 0u;
+fn channel_categorical(index: u32) -> bool {
+    return channels[index].material > 0.5;
+}
+
+fn pack_categorical(pack: u32) -> bool {
+    let low = pack * PACK;
+    for (var component = 0u; component < PACK; component += 1u) {
+        let channel = low + component;
+        if (channel_categorical(channel) && channel_active(channel)) {
+            return true;
+        }
+    }
+    return false;
+}
+
+fn categorical_active() -> bool {
+    return frame.packs.w != 0u;
+}
+
+fn blended_active() -> bool {
+    return (frame.packs.x & ~frame.packs.w) != 0u || frame.packs.z != 0u;
 }
 
 fn pack_nearest(pack: u32) -> u32 {

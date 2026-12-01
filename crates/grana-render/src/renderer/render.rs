@@ -43,7 +43,7 @@ impl Shot {
                 .scene
                 .channels
                 .iter()
-                .any(|row| row.visible && row.opacity > 0.0 && !row.surface),
+                .any(|row| row.visible && row.opacity > 0.0),
         }
     }
 

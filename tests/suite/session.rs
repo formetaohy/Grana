@@ -2680,13 +2680,9 @@ fn keeps_the_channel_surface_of_a_frame_it_has_already_traced() {
             .expect("the traced object prepares its surface");
         (scene.dataset.clone(), rendered)
     };
-    assert_eq!(
-        rendered.picks()[0].resolve(0),
-        Some(Selection {
-            set: object,
-            item: Item::Object(ObjectId::new(1)),
-        }),
-        "the surface pick row names the traced label"
+    assert!(
+        rendered.picks().is_empty(),
+        "the traced label draws through its indexed channel, not through a mesh of its own"
     );
     assert!(
         !session.dirty(),
