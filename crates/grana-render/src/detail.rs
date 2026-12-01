@@ -44,7 +44,7 @@ fn target(pyramid: &Pyramid, camera: &Camera, size: [u32; 2]) -> usize {
 pub fn residency(pyramid: &Pyramid, camera: &Camera, size: [u32; 2], region: Region) -> Residency {
     let level = target(pyramid, camera, size);
     let aspect = size[0] as f32 / size[1] as f32;
-    let bricks = volume_count(pyramid, camera, region, aspect, level, None);
+    let bricks = volume_count(pyramid, camera, region, aspect, level);
     Residency {
         detail: Detail { level, bricks },
         slots: (bricks + 1).max(1),

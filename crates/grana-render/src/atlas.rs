@@ -346,12 +346,6 @@ impl Hollows {
     }
 }
 
-impl crate::hollow::Source for Atlas {
-    fn hollow(&self, time: u32, level: usize) -> Option<&[u64]> {
-        self.hollow.words(time, level)
-    }
-}
-
 pub(crate) struct AtlasBinding<'a> {
     pub layout: &'a BindGroupLayout,
     pub source: &'a BindGroupLayout,
@@ -377,6 +371,7 @@ pub(crate) struct Atlas {
     evictions: u64,
     now: u32,
     identity: HashMap<(u32, usize, usize), u32>,
+    pin: usize,
     bytes: u64,
 }
 
@@ -514,8 +509,17 @@ impl Atlas {
             evictions: 0,
             now: 0,
             identity: HashMap::new(),
+            pin: usize::MAX,
             bytes: bytes(slots, channel_count),
         }
+    }
+
+    pub fn pin(&mut self, level: usize) {
+        assert!(
+            level < usize::MAX,
+            "a residency pins the levels from a reachable one onwards"
+        );
+        self.pin = level;
     }
 
     pub fn bytes(&self) -> u64 {
@@ -685,6 +689,7 @@ impl Atlas {
         self.hand = 0;
         self.hold_generation = 0;
         self.identity.clear();
+        self.pin = usize::MAX;
     }
 
     pub fn hollow_words(&self) -> Vec<(u32, usize, Vec<u64>)> {
@@ -916,7 +921,13 @@ impl Atlas {
             let slot = self.hand;
             self.hand = (self.hand + 1) % self.slots.len();
             let candidate = self.slots[slot];
-            if candidate.brick.is_none() || self.held(slot as u32) {
+            let Some(brick) = candidate.brick else {
+                continue;
+            };
+            if brick.level >= self.pin {
+                continue;
+            }
+            if self.held(slot as u32) {
                 continue;
             }
             if self.future(slot as u32) != future {

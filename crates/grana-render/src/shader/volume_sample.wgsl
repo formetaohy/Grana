@@ -8,22 +8,20 @@ const CELL_SIDE: f32 = 8.0;
 const CELL_GRID: u32 = 4u;
 const LEVEL_EXIT: f32 = 1.0e20;
 
-struct VolumeFrame {
-    dims: vec3<f32>,
-    grid: vec3<u32>,
+const SPOT_NONE: u32 = 0u;
+const SPOT_EMPTY: u32 = 1u;
+const SPOT_DATA: u32 = 2u;
+
+struct Spot {
+    tap: BrickTap,
+    scale: vec3<f32>,
+    shift: vec3<f32>,
+    kind: u32,
 }
 
 struct VoxelRay {
     start: vec3<f32>,
     rate: vec3<f32>,
-}
-
-fn volume_frame() -> VolumeFrame {
-    return VolumeFrame(frame.dims.xyz, frame.grids.xyz);
-}
-
-fn volume_record(index: u32) -> BrickRecord {
-    return bricks[frame.base.x + index];
 }
 
 fn voxel_ray(origin: vec3<f32>, direction: vec3<f32>) -> VoxelRay {
@@ -33,6 +31,61 @@ fn voxel_ray(origin: vec3<f32>, direction: vec3<f32>) -> VoxelRay {
 
 fn voxel_at(ray: VoxelRay, t: f32) -> vec3<f32> {
     return ray.start + ray.rate * t;
+}
+
+fn volume_record(index: u32) -> BrickRecord {
+    return bricks[index];
+}
+
+fn volume_spot(voxel: vec3<f32>) -> Spot {
+    let count = window_count();
+    for (var rank = 0u; rank < count; rank += 1u) {
+        let field = level_field(rank);
+        let position = level_position(field, voxel);
+        let cell = brick_of(field.grid.xyz, field.dims.xyz, position);
+        let record = volume_record(field.grid.w + brick_index(field.grid.xyz, cell));
+        let slot = brick_slot(record);
+        let base = brick_origin(cell);
+        if (slot != 0u) {
+            return Spot(brick_tap(slot - 1u, base), field.scale.xyz, field.shift.xyz, SPOT_DATA);
+        }
+        if (brick_hollow(record)) {
+            return Spot(brick_tap(NO_SLOT, base), field.scale.xyz, field.shift.xyz, SPOT_EMPTY);
+        }
+    }
+    let field = level_field(0u);
+    let cell = brick_of(field.grid.xyz, field.dims.xyz, level_position(field, voxel));
+    return Spot(
+        brick_tap(NO_SLOT, brick_origin(cell)),
+        field.scale.xyz,
+        field.shift.xyz,
+        SPOT_NONE,
+    );
+}
+
+fn spot_local(spot: Spot, voxel: vec3<f32>) -> vec3<f32> {
+    return tap_local(spot.tap, voxel * spot.scale + spot.shift);
+}
+
+fn spot_cell(spot: Spot, voxel: vec3<f32>) -> vec3<u32> {
+    return cell_coord(spot_local(spot, voxel));
+}
+
+fn spot_middle(spot: Spot, voxel: vec3<f32>) -> vec3<f32> {
+    return floor(spot_local(spot, voxel)) + vec3<f32>(0.5);
+}
+
+fn spot_box(spot: Spot) -> array<vec3<f32>, 2> {
+    let low = (spot.tap.base - spot.shift) / spot.scale;
+    return array<vec3<f32>, 2>(low, low + vec3<f32>(BRICK_SIDE) / spot.scale);
+}
+
+fn spot_cell_box(spot: Spot, voxel: vec3<f32>) -> array<vec3<f32>, 2> {
+    let local = clamp(voxel * spot.scale + spot.shift, spot.tap.base, spot.tap.base + vec3<f32>(BRICK_SIDE));
+    let coord = cell_coord(local - spot.tap.base);
+    let low = spot.tap.base + vec3<f32>(coord) * CELL_SIDE;
+    let high = min(low + vec3<f32>(CELL_SIDE), spot.tap.base + vec3<f32>(BRICK_SIDE));
+    return array<vec3<f32>, 2>((low - spot.shift) / spot.scale, (high - spot.shift) / spot.scale);
 }
 
 fn box_exit(low: vec3<f32>, high: vec3<f32>, voxel: vec3<f32>, rate: vec3<f32>) -> f32 {
@@ -59,12 +112,6 @@ fn cell_coord(local: vec3<f32>) -> vec3<u32> {
 
 fn cell_index(cell: vec3<u32>) -> u32 {
     return cell.x + CELL_GRID * (cell.y + CELL_GRID * cell.z);
-}
-
-fn cell_span(base: vec3<f32>, coord: vec3<u32>, far: vec3<f32>, voxel: vec3<f32>, rate: vec3<f32>) -> f32 {
-    let low = base + vec3<f32>(coord) * CELL_SIDE;
-    let high = min(low + vec3<f32>(CELL_SIDE), far);
-    return box_exit(low, high, voxel, rate);
 }
 
 fn tap_blend(pack: u32, texel: vec3<u32>, local: vec3<f32>) -> vec4<f32> {
@@ -105,14 +152,13 @@ fn tap_fetch(pack: u32, texel: vec3<u32>, local: vec3<f32>) -> vec4<f32> {
     return select(tap_blend(pack, texel, local), exact, nearest_components(mask));
 }
 
-fn tap_sample(pack: u32, voxel: vec3<f32>) -> vec4<f32> {
-    let g = volume_frame();
-    let cell = brick_of(g.grid, g.dims, voxel);
-    let record = volume_record(brick_index(g.grid, cell));
-    let slot = brick_slot(record);
-    if (slot == 0u) {
+fn spot_fetch(pack: u32, spot: Spot, voxel: vec3<f32>) -> vec4<f32> {
+    if (spot.kind != SPOT_DATA) {
         return vec4<f32>(0.0);
     }
-    let tap = brick_tap(slot - 1u, brick_origin(cell));
-    return tap_fetch(pack, tap_atlas_texel(tap), tap_local(tap, voxel));
+    return tap_fetch(pack, tap_atlas_texel(spot.tap), spot_local(spot, voxel));
+}
+
+fn spot_texel(spot: Spot, voxel: vec3<f32>) -> vec3<u32> {
+    return tap_atlas_texel(spot.tap) + vec3<u32>(floor(spot_local(spot, voxel)));
 }

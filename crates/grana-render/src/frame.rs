@@ -4,7 +4,28 @@ use grana_volume::{Clip, Region};
 
 use crate::brick::BrickTable;
 use crate::shadow::ShadowSpace;
+use crate::window::{LEVEL_LIMIT, Window};
 use grana_display::{Camera, Shading};
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Pod, Zeroable)]
+pub(crate) struct LevelField {
+    pub scale: [f32; 4],
+    pub shift: [f32; 4],
+    pub grid: [u32; 4],
+    pub dims: [f32; 4],
+    pub span: [u32; 4],
+}
+
+impl LevelField {
+    const EMPTY: Self = Self {
+        scale: [1.0; 4],
+        shift: [0.0; 4],
+        grid: [0; 4],
+        dims: [0.0; 4],
+        span: [0; 4],
+    };
+}
 
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Pod, Zeroable)]
@@ -31,11 +52,9 @@ pub(crate) struct FrameData {
     pub clip: [f32; 4],
     pub tag: [u32; 4],
     pub dims: [f32; 4],
-    pub grids: [u32; 4],
     pub origin: [f32; 4],
     pub axes: [[f32; 4]; 3],
     pub inverses: [[f32; 4]; 3],
-    pub base: [u32; 4],
     pub projection: [f32; 4],
     pub lens: [f32; 4],
     pub sampling: [f32; 4],
@@ -44,6 +63,8 @@ pub(crate) struct FrameData {
     pub occupancy: [f32; 4],
     pub bounds: [u32; 4],
     pub packs: [u32; 4],
+    pub levels: [LevelField; LEVEL_LIMIT],
+    pub window: [u32; 4],
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -73,30 +94,44 @@ pub(crate) struct ScheduleData {
     pub time: u32,
     pub capacity: u32,
     pub bucket_scale: f32,
-    pub base: u32,
+    pub reserved: u32,
 }
 
 const _: () = {
-    assert!(size_of::<FrameData>() == 928);
+    assert!(size_of::<FrameData>() == 1552);
     assert!(std::mem::offset_of!(FrameData, region_axis) == 224);
     assert!(std::mem::offset_of!(FrameData, planes) == 352);
     assert!(std::mem::offset_of!(FrameData, light_view) == 448);
     assert!(std::mem::offset_of!(FrameData, dims) == 640);
-    assert!(std::mem::offset_of!(FrameData, grids) == 656);
-    assert!(std::mem::offset_of!(FrameData, origin) == 672);
-    assert!(std::mem::offset_of!(FrameData, axes) == 688);
-    assert!(std::mem::offset_of!(FrameData, inverses) == 736);
-    assert!(std::mem::offset_of!(FrameData, base) == 784);
-    assert!(std::mem::offset_of!(FrameData, projection) == 800);
-    assert!(std::mem::offset_of!(FrameData, lens) == 816);
-    assert!(std::mem::offset_of!(FrameData, sampling) == 832);
-    assert!(std::mem::offset_of!(FrameData, slice) == 848);
-    assert!(std::mem::offset_of!(FrameData, slice_view) == 864);
-    assert!(std::mem::offset_of!(FrameData, occupancy) == 880);
-    assert!(std::mem::offset_of!(FrameData, bounds) == 896);
-    assert!(std::mem::offset_of!(FrameData, packs) == 912);
+    assert!(std::mem::offset_of!(FrameData, origin) == 656);
+    assert!(std::mem::offset_of!(FrameData, axes) == 672);
+    assert!(std::mem::offset_of!(FrameData, inverses) == 720);
+    assert!(std::mem::offset_of!(FrameData, projection) == 768);
+    assert!(std::mem::offset_of!(FrameData, lens) == 784);
+    assert!(std::mem::offset_of!(FrameData, sampling) == 800);
+    assert!(std::mem::offset_of!(FrameData, slice) == 816);
+    assert!(std::mem::offset_of!(FrameData, slice_view) == 832);
+    assert!(std::mem::offset_of!(FrameData, occupancy) == 848);
+    assert!(std::mem::offset_of!(FrameData, bounds) == 864);
+    assert!(std::mem::offset_of!(FrameData, packs) == 880);
+    assert!(std::mem::offset_of!(FrameData, levels) == 896);
+    assert!(std::mem::offset_of!(FrameData, window) == 1536);
+    assert!(size_of::<LevelField>() == 80);
     assert!(size_of::<ScheduleData>() == 16);
 };
+
+pub(crate) struct Ladder<'a> {
+    pub(crate) window: Window,
+    pub(crate) bricks: &'a [Option<BrickTable>],
+}
+
+impl Ladder<'_> {
+    fn table(&self, level: usize) -> &BrickTable {
+        self.bricks[level]
+            .as_ref()
+            .expect("a window level carries a brick table")
+    }
+}
 
 pub(crate) struct VolumeView<'a> {
     pub camera: &'a Camera,
@@ -116,7 +151,7 @@ pub(crate) struct Ray {
 impl FrameData {
     pub fn new(
         view: VolumeView<'_>,
-        table: &BrickTable,
+        ladder: Ladder<'_>,
         shading: Shading,
         ray: Ray,
         space: ShadowSpace,
@@ -129,6 +164,7 @@ impl FrameData {
             ray.bounds[0] > 0 && ray.bounds[1] >= ray.bounds[0],
             "a frame carries a usable ray bound"
         );
+        assert!(ray.bounds[2] > 0, "a frame carries a categorical ray bound");
         let VolumeView {
             camera,
             region,
@@ -137,7 +173,28 @@ impl FrameData {
             height,
             time,
         } = view;
-        let first = table;
+        let window = ladder.window;
+        let first = ladder.table(window.target);
+        let mut levels = [LevelField::EMPTY; LEVEL_LIMIT];
+        let mut span = 0u32;
+        let mut streamed = 0u32;
+        for (rank, level) in window.levels().enumerate() {
+            let table = ladder.table(level);
+            let (scale, shift) = table.relation(first);
+            let counts = table.grid.counts();
+            let count = table.grid.count() as u32;
+            levels[rank] = LevelField {
+                scale: [scale.x, scale.y, scale.z, 1.0],
+                shift: [shift.x, shift.y, shift.z, 0.0],
+                grid: [counts[0], counts[1], counts[2], table.record_base()],
+                dims: [table.dims.x, table.dims.y, table.dims.z, 0.0],
+                span: [span, count, level as u32, 0],
+            };
+            span += count;
+            if window.streamed().any(|held| held == level) {
+                streamed += count;
+            }
+        }
         let view_projection = camera.view_projection(aspect, 0.5 * first.world.length());
         let (slice, slice_view) = match camera.slice() {
             Some(frame) => {
@@ -161,7 +218,6 @@ impl FrameData {
         };
         let eye = camera.eye();
         let light = shading.light();
-        let counts = first.grid.counts();
         Self {
             view_projection: view_projection.to_cols_array_2d(),
             inv_view_projection: view_projection.inverse().to_cols_array_2d(),
@@ -196,11 +252,11 @@ impl FrameData {
             },
             tag: [time, 0, 0, 0],
             dims: [first.dims.x, first.dims.y, first.dims.z, 0.0],
-            grids: [counts[0], counts[1], counts[2], 0],
             origin: [first.origin.x, first.origin.y, first.origin.z, 0.0],
             axes: std::array::from_fn(|axis| first.axes[axis].extend(0.0).to_array()),
             inverses: std::array::from_fn(|axis| first.inverses[axis].extend(0.0).to_array()),
-            base: [first.record_base(), 0, 0, 0],
+            levels,
+            window: [window.count() as u32, streamed, 0, 0],
             projection: [
                 f32::from(u8::from(orthographic)),
                 0.0,
@@ -208,12 +264,7 @@ impl FrameData {
                 half_height,
             ],
             lens: [0.0, 0.0, camera.focus(), camera.aperture()],
-            sampling: [
-                pixel_scale,
-                pixel_scale,
-                step_length(camera, table, CLASS_STEP),
-                0.0,
-            ],
+            sampling: [pixel_scale, pixel_scale, 0.0, 0.0],
             slice,
             slice_view,
             occupancy: [1.0, 0.0, 0.0, 0.0],
@@ -261,8 +312,6 @@ pub(super) fn reach(camera: &Camera, table: &BrickTable) -> f32 {
 
 pub(super) const REACH_MARGIN: f32 = 1.25;
 
-const CLASS_STEP: f32 = 0.5;
-
 pub(super) fn step_length(camera: &Camera, table: &BrickTable, step_scale: f32) -> f32 {
     let direction = camera.forward();
     let mut voxel_world = f32::INFINITY;
@@ -281,6 +330,17 @@ pub(super) fn step_length(camera: &Camera, table: &BrickTable, step_scale: f32) 
 }
 
 pub(super) const SAMPLE_CEILING: u32 = 8192;
+
+fn categorical_samples(table: &BrickTable) -> u32 {
+    let dims = table.dims;
+    let crossings = dims.x + dims.y + dims.z;
+    assert!(
+        crossings > 0.0 && crossings.is_finite(),
+        "a volume spans a positive number of voxels"
+    );
+    let skips = crossings / 8.0;
+    (crossings + skips).ceil() as u32 + 8
+}
 
 pub(super) fn sample_bounds(
     camera: &Camera,
@@ -309,7 +369,12 @@ pub(super) fn sample_bounds(
             "a ray crosses {samples} samples at this step, above the {SAMPLE_CEILING} sample ceiling; raise the step scale or zoom out"
         ));
     }
-    Ok([samples, samples.saturating_mul(4).saturating_add(8), 0, 0])
+    Ok([
+        samples,
+        samples.saturating_mul(4).saturating_add(8),
+        categorical_samples(table),
+        0,
+    ])
 }
 
 pub(crate) fn planes(view_projection: Mat4) -> [[f32; 4]; 6] {

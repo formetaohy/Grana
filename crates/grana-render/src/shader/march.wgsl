@@ -64,54 +64,47 @@ fn march_volume(
     if (finish <= begin) {
         return march;
     }
+    let ray = voxel_ray(origin, direction);
     var t = begin;
-    var walk = walk_open(
-        direction,
-        begin,
-        finish,
-        volume_sight(origin, begin, direction),
-    );
+    var walk = walk_open(ray, begin, finish);
     var held = 0xffffffffu;
     var occupied = true;
     var samples = 0u;
     var cells = 0u;
     while (t < finish && samples < frame.bounds.x && cells < frame.bounds.y) {
-        if (!inside_volume(walk.sight)) {
+        if (!inside_volume(walk_voxel(walk, t))) {
             break;
         }
         if (t >= walk.exit) {
-            let sight = volume_sight(origin, t, direction);
-            walk = walk_open(direction, t, finish, sight);
+            walk = walk_open(ray, t, finish);
             held = 0xffffffffu;
             occupied = true;
             continue;
         }
-        if (!walk.sight.usable) {
+        if (walk.spot.kind != SPOT_DATA) {
             cells += 1u;
             t = walk.exit;
             continue;
         }
-        let slot = walk.sight.slot - 1u;
+        let slot = walk.spot.tap.slot;
         var cursor = t;
         let limit = min(walk.exit, finish);
         while (cursor < limit && samples < frame.bounds.x && cells < frame.bounds.y) {
             cells += 1u;
             let stride = walk_stride(cursor);
             let voxel = walk_voxel(walk, cursor);
-            let coord = walk_cell(walk, voxel);
-            let cell = cell_index(coord);
+            let cell = cell_index(cell_coord(walk_local(walk, voxel)));
             if (cell != held) {
                 held = cell;
                 occupied = occupied_cell(slot, cell);
             }
             if (!occupied) {
-                let cell_reach = walk_cell_span(walk, coord, voxel);
-                let gap = stride * ceil(max(cell_reach, 0.0) / stride);
+                let gap = walk_cell_span(walk, voxel);
                 cursor = min(cursor + max(gap, stride), limit);
                 continue;
             }
             let local = walk_local(walk, voxel);
-            let sample = optical_sample(walk.tap, local, peaks);
+            let sample = optical_sample(walk.spot, voxel, peaks);
             let ceiling = select(
                 stride * SEGMENT_STRIDE,
                 stride,
@@ -130,7 +123,7 @@ fn march_volume(
                 let albedo = sample.emission / max(sample.extinction, OPTICAL_MINIMUM_TAU);
                 let lit = structure_lighting(
                     albedo,
-                    structure_tap(walk.tap, local),
+                    structure_tap(walk.spot.tap, local),
                     world,
                 );
                 march.radiance += march.transmittance * alpha * lit;
@@ -142,7 +135,7 @@ fn march_volume(
             if (march.surface.y >= 1.0
                 && (1.0 - march.transmittance >= SURFACE_OPACITY || sample.peak)) {
                 march.surface.y = clip_depth(origin + direction * cursor);
-                march.normal = structure_sample_normal(structure_tap(walk.tap, local));
+                march.normal = structure_sample_normal(structure_tap(walk.spot.tap, local));
             }
             cursor += segment;
             samples += 1u;

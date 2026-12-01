@@ -1,14 +1,6 @@
 use glam::Vec3;
 use grana_volume::{BRICK_SIDE, BrickGrid, Level, Region};
 
-use crate::hollow::Mask;
-
-struct Query<'a> {
-    level: Level,
-    grid: [u32; 3],
-    hollow: Option<&'a Mask<'a>>,
-}
-
 pub(crate) struct Frustum {
     planes: [[f32; 4]; 6],
     region: Region,
@@ -19,17 +11,12 @@ impl Frustum {
         Self { planes, region }
     }
 
-    pub(crate) fn count(&self, level: Level, hollow: Option<&Mask<'_>>) -> usize {
+    pub(crate) fn count(&self, level: Level) -> usize {
         let grid = BrickGrid::new(level.extent()).counts();
         if grid.contains(&0) {
             return 0;
         }
-        let query = Query {
-            level,
-            grid,
-            hollow,
-        };
-        self.visit(&query, [0; 3], grid)
+        self.visit(level, [0; 3], grid)
     }
 
     pub(crate) fn gather(&self, level: Level) -> Vec<u32> {
@@ -88,12 +75,12 @@ impl Frustum {
         self.collect(level, grid, right, high, indices);
     }
 
-    fn visit(&self, query: &Query<'_>, low: [u32; 3], high: [u32; 3]) -> usize {
-        let extent = query.level.extent();
+    fn visit(&self, level: Level, low: [u32; 3], high: [u32; 3]) -> usize {
+        let extent = level.extent();
         let limits = [extent.x(), extent.y(), extent.z()];
         let first = low.map(|value| value * BRICK_SIDE);
         let last = [0, 1, 2].map(|axis| (high[axis] * BRICK_SIDE).min(limits[axis]));
-        let (low_world, high_world) = query.level.cell_bounds(first, last);
+        let (low_world, high_world) = level.cell_bounds(first, last);
         let low_world = Vec3::from(low_world);
         let high_world = Vec3::from(high_world);
         if self.beyond_frustum(low_world, high_world) || self.outside_region(low_world, high_world)
@@ -101,19 +88,11 @@ impl Frustum {
             return 0;
         }
         let bricks = brick_count(low, high);
-        let contained =
-            self.within_frustum(low_world, high_world) && self.within_region(low_world, high_world);
-        if contained {
-            return query
-                .hollow
-                .map_or(bricks, |mask| bricks - mask.count(low, high));
+        if self.within_frustum(low_world, high_world) && self.within_region(low_world, high_world) {
+            return bricks;
         }
         if bricks == 1 {
-            let occupied = query.hollow.is_none_or(|mask| {
-                let index = low[0] + query.grid[0] * (low[1] + query.grid[1] * low[2]);
-                !mask.holds(index as usize)
-            });
-            return usize::from(occupied);
+            return 1;
         }
         let axis = (0..3)
             .max_by_key(|axis| high[*axis] - low[*axis])
@@ -123,7 +102,7 @@ impl Frustum {
         left[axis] = middle;
         let mut right = low;
         right[axis] = middle;
-        self.visit(query, low, left) + self.visit(query, right, high)
+        self.visit(level, low, left) + self.visit(level, right, high)
     }
 
     fn beyond_frustum(&self, low: Vec3, high: Vec3) -> bool {

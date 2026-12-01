@@ -1,9 +1,10 @@
 use super::*;
+use crate::window::Window;
 use glam::Mat4;
 
 pub(super) struct Begin<'a> {
     pub(super) target: &'a mut FrameTarget,
-    pub(super) level: usize,
+    pub(super) window: Window,
     pub(super) layers: u64,
     pub(super) content: u64,
     pub(super) classification: u64,
@@ -41,7 +42,7 @@ impl Started {
 pub(super) fn begin(begin: Begin<'_>) -> Started {
     let Begin {
         target,
-        level,
+        window,
         layers,
         content,
         classification,
@@ -59,12 +60,12 @@ pub(super) fn begin(begin: Begin<'_>) -> Started {
     if moved || changed {
         *fade = None;
     }
-    let snapshot = target.levels.is_some_and(|previous| previous != level)
+    let snapshot = target.window.is_some_and(|previous| previous != window)
         && !moved
         && !exporting
         && !assured
         && target.camera.is_some();
-    target.levels = Some(level);
+    target.window = Some(window);
     let restart = target.layers != Some(layers);
     let restaged = target.classification != Some(classification);
     let restyled = target.appearance != Some(appearance);

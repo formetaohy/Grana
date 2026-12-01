@@ -1853,7 +1853,7 @@ fn ladder_view<'a>(
 }
 
 #[test]
-fn fits_the_volume_level_to_the_residency_budget() {
+fn a_residency_that_cannot_hold_the_finest_level_draws_its_coarse_tail() {
     let Some(gpu) = gpu() else {
         return;
     };
@@ -1872,7 +1872,7 @@ fn fits_the_volume_level_to_the_residency_budget() {
         splats: Splats::empty(),
         overlays: &[],
     };
-    let generous = {
+    let (generous, fine) = {
         let mut renderer = Renderer::new(
             gpu.device(),
             gpu.queue(),
@@ -1893,7 +1893,10 @@ fn fits_the_volume_level_to_the_residency_budget() {
         let target = texture(&gpu, SIDE);
         let view_texture = target.create_view(&Default::default());
         let view = ladder_view(&view_texture, &camera, &scene);
-        stream_levels(&gpu, &mut renderer, &view, &volumes)
+        let info = stream_levels(&gpu, &mut renderer, &view, &volumes);
+        holds_a_settled_frame(&gpu, &mut renderer, &view);
+        let pixels = read_pixels(&gpu, &target, [SIDE, SIDE]);
+        (info, lit(&pixels))
     };
     assert!(
         generous.drawn,
@@ -1903,6 +1906,14 @@ fn fits_the_volume_level_to_the_residency_budget() {
         generous.view.level, 0,
         "a static camera stayed at the coarse level {}",
         generous.view.level
+    );
+    assert!(
+        !generous.truncated,
+        "the generous budget reports truncation"
+    );
+    assert_eq!(
+        generous.view.resident, generous.view.demand,
+        "the generous budget leaves demanded bricks unread"
     );
     let mut renderer = Renderer::new(
         gpu.device(),
@@ -1927,15 +1938,43 @@ fn fits_the_volume_level_to_the_residency_budget() {
     let info = stream_levels(&gpu, &mut renderer, &view, &volumes);
     assert!(info.drawn, "the constrained view never resolved");
     assert!(
-        info.view.level > 0,
-        "the budget still asks for the finest level"
+        info.settled,
+        "a residency of {} slots never settles",
+        info.view.capacity
     );
     assert_eq!(
-        info.view.visible, info.view.demand,
-        "the fitting level still truncates its bricks"
+        info.view.level, 0,
+        "the constrained view dropped to level {} instead of falling back per brick",
+        info.view.level
     );
-    assert!(!info.truncated, "the fitting level reports truncation");
-    holds_a_settled_frame(&gpu, &mut renderer, &view);
+    assert!(
+        info.truncated,
+        "a residency of {} slots reports the finest level as complete",
+        info.view.capacity
+    );
+    assert_eq!(
+        info.view.resident, info.view.demand,
+        "the constrained residency leaves demanded bricks unread"
+    );
+    let pixels = read_pixels(&gpu, &target, [SIDE, SIDE]);
+    let coarse = lit(&pixels);
+    assert!(
+        coarse * 2 > fine,
+        "the coarse tail paints {coarse} texels of the {fine} the finest level paints"
+    );
+}
+
+fn lit(pixels: &[[u8; 4]]) -> usize {
+    pixels
+        .iter()
+        .filter(|pixel| {
+            pixel[..3]
+                .iter()
+                .map(|value| u16::from(*value))
+                .sum::<u16>()
+                > 60
+        })
+        .count()
 }
 
 fn holds_a_settled_frame(gpu: &Gpu, renderer: &mut Renderer, view: &View<'_>) {
@@ -3488,11 +3527,9 @@ fn keeps_the_fitted_level_across_a_camera_move() {
         "the close view settles on level {} instead of the finest one",
         fitted.view.level
     );
-    let bricks = BrickGrid::new(pyramid.level(0).extent()).count();
     assert!(
-        fitted.view.visible * 3 < bricks,
-        "the close view counts {} of {bricks} bricks as occupied, so it holds too few hollow bricks to fit a level",
-        fitted.view.visible
+        fitted.settled,
+        "the close view never settles on the level it fits"
     );
     let mut overview = camera.clone();
     let mut state = overview.state();
@@ -3972,4 +4009,90 @@ fn picks_and_hides_the_objects_a_categorical_channel_paints() {
         painted, concealed,
         "hiding an object redraws the volume without it"
     );
+}
+
+fn sheet_volume() -> Volume {
+    let extent = Extent::new(48, 48, 48);
+    let mut values = vec![0u8; extent.voxel_count() as usize];
+    for z in 0..extent.z() {
+        for y in 0..extent.y() {
+            for x in 0..extent.x() {
+                let sheet = x + y + z == SHEET_SUM;
+                let filament = x == 24 && y == 12;
+                if sheet || filament {
+                    values[extent.index(x, y, z) as usize] = 1;
+                }
+            }
+        }
+    }
+    let table = grana_volume::ColorTable::new(vec![[0.0, 0.0, 0.0], [0.2, 0.6, 1.0]]);
+    Volume::new(
+        extent,
+        Spacing::new(1.0, 1.0, 1.0),
+        vec![
+            Channel::new("labels", [1.0, 1.0, 1.0], VoxelData::U8(values)).with_color_table(table),
+        ],
+    )
+}
+
+const SHEET_SUM: u32 = 72;
+
+#[test]
+fn a_one_voxel_sheet_is_hit_from_every_angle_and_step_scale() {
+    let Some(gpu) = gpu() else {
+        return;
+    };
+    let volume = sheet_volume();
+    let pyramid = volume.pyramid();
+    let tint = pyramid.channels()[0].tint();
+    let mut row = channels(&pyramid, &[TransferFunction::tinted(tint)]);
+    row[0].labels = Some(label_rows(None));
+    let target = texture(&gpu, SIDE);
+    let view_texture = target.create_view(&Default::default());
+    let mut camera = Camera::new(35.0);
+    camera.fit(Vec3::from(pyramid.level(0).world_extent()), 1.0);
+    let mut state = camera.state();
+    state.aperture = 0.0;
+    for (yaw, pitch) in [(0.0f32, 0.0f32), (0.6, 0.4), (-1.1, -0.5), (2.4, 0.9)] {
+        let mut seen = Vec::new();
+        for scale in [0.25f32, 1.0] {
+            state.yaw = yaw;
+            state.pitch = pitch;
+            camera.restore(state);
+            let scene = SceneFrame {
+                versions: versions(),
+                channels: &row,
+                shading: Shading::default(),
+                step_scale: scale,
+                layers: &[],
+                splats: Splats::empty(),
+                overlays: &[],
+            };
+            let view = View {
+                target: &view_texture,
+                camera: &camera,
+                region: Region::none(),
+                scene: &scene,
+                viewport: WHOLE,
+                delivery: grana_render::Delivery::Immediate,
+            };
+            let mut renderer = build_renderer(&gpu, &pyramid);
+            settle(&gpu, &mut renderer, &view, &volume);
+            let pixels = read_pixels(&gpu, &target, [SIDE, SIDE]);
+            let lit = pixels
+                .iter()
+                .filter(|pixel| pixel[..3].iter().any(|value| *value > 8))
+                .count();
+            assert!(
+                lit > 0,
+                "the sheet is invisible at yaw {yaw} pitch {pitch} and step {scale}"
+            );
+            seen.push(pixels);
+        }
+        assert_eq!(
+            max_difference(&seen[0], &seen[1]),
+            0,
+            "the sheet moves between step scales at yaw {yaw} pitch {pitch}"
+        );
+    }
 }

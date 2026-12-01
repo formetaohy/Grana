@@ -43,9 +43,7 @@ pub(super) fn encode(stage: Stage<'_>) {
     if meshes.is_none() && !features.volume {
         return;
     }
-    let tau_table = bricks[keys.level]
-        .as_ref()
-        .expect("the shadow band carries a table");
+    let tau_table = bricks;
     let groups = ShadowGroups {
         scene: table.shadow_group(),
         level,
@@ -60,7 +58,7 @@ pub(super) fn encode(stage: Stage<'_>) {
             meshes.draw_shadow(encoder, shadow.objects());
         }
     }
-    if shadow.pending(keys.level, keys.volume()) {
+    if shadow.pending(keys.window, keys.volume()) {
         table.write_shadow_frame(queue, *data);
     }
     shadow.encode_tau(TauStage {
@@ -68,8 +66,8 @@ pub(super) fn encode(stage: Stage<'_>) {
         queue,
         groups,
         key: keys.volume(),
-        level: keys.level,
-        table: tau_table,
+        window: keys.window,
+        bricks: tau_table,
         space: &keys.space,
     });
 }

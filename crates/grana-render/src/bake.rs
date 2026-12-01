@@ -10,6 +10,7 @@ use wgpu::{
 
 use crate::atlas::{Atlas, Resident};
 use crate::layout::Layouts;
+use crate::window::Window;
 
 const SHADER: &str = concat!(
     "enable wgpu_binding_array;\n",
@@ -147,7 +148,7 @@ struct Stamp {
     writes: u64,
     time: u32,
     content: u32,
-    level: usize,
+    window: Window,
 }
 
 impl BakeQueue {
@@ -168,7 +169,7 @@ impl BakeQueue {
     pub fn collect(
         &mut self,
         atlas: &Atlas,
-        level: usize,
+        window: Window,
         time: u32,
         content: u32,
         capacity: usize,
@@ -178,38 +179,43 @@ impl BakeQueue {
             writes: atlas.writes(),
             time,
             content,
-            level,
+            window,
         };
         if self.collected == Some(stamp) {
             return &[];
         }
         self.entries.clear();
         let mut complete = true;
-        atlas.residents(time, level, &mut self.residents);
-        for resident in &self.residents {
-            let Some(slot) = resident.slot else {
-                continue;
-            };
-            let key = stamp_key(
-                time,
-                content,
-                level as u32,
-                resident.index as u32,
-                atlas.version(slot),
-            );
-            if self.staged.get(&slot) == Some(&key) {
-                continue;
+        for level in window.levels() {
+            atlas.residents(time, level, &mut self.residents);
+            for resident in &self.residents {
+                let Some(slot) = resident.slot else {
+                    continue;
+                };
+                let key = stamp_key(
+                    time,
+                    content,
+                    level as u32,
+                    resident.index as u32,
+                    atlas.version(slot),
+                );
+                if self.staged.get(&slot) == Some(&key) {
+                    continue;
+                }
+                if self.entries.len() == capacity {
+                    complete = false;
+                    break;
+                }
+                self.staged.insert(slot, key);
+                self.entries.push(BakeEntry {
+                    slot,
+                    brick: resident.index as u32,
+                    reserved: 0,
+                });
             }
-            if self.entries.len() == capacity {
-                complete = false;
+            if !complete {
                 break;
             }
-            self.staged.insert(slot, key);
-            self.entries.push(BakeEntry {
-                slot,
-                brick: resident.index as u32,
-                reserved: 0,
-            });
         }
         if complete {
             self.collected = Some(stamp);

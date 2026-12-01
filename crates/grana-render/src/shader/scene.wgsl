@@ -1,3 +1,13 @@
+const LEVEL_LIMIT: u32 = 8u;
+
+struct LevelField {
+    scale: vec4<f32>,
+    shift: vec4<f32>,
+    grid: vec4<u32>,
+    dims: vec4<f32>,
+    span: vec4<u32>,
+}
+
 struct FrameData {
     view_projection: mat4x4<f32>,
     inv_view_projection: mat4x4<f32>,
@@ -21,11 +31,9 @@ struct FrameData {
     clip: vec4<f32>,
     tag: vec4<u32>,
     dims: vec4<f32>,
-    grids: vec4<u32>,
     origin: vec4<f32>,
     axes: array<vec4<f32>, 3>,
     inverses: array<vec4<f32>, 3>,
-    base: vec4<u32>,
     projection: vec4<f32>,
     lens: vec4<f32>,
     sampling: vec4<f32>,
@@ -34,6 +42,8 @@ struct FrameData {
     occupancy: vec4<f32>,
     bounds: vec4<u32>,
     packs: vec4<u32>,
+    levels: array<LevelField, LEVEL_LIMIT>,
+    window: vec4<u32>,
 }
 
 struct ChannelData {
@@ -157,6 +167,22 @@ fn volume_gradient(gradient: vec3<f32>) -> vec3<f32> {
     return gradient.x * volume_inverse(0u)
         + gradient.y * volume_inverse(1u)
         + gradient.z * volume_inverse(2u);
+}
+
+fn window_count() -> u32 {
+    return frame.window.x;
+}
+
+fn level_field(rank: u32) -> LevelField {
+    return frame.levels[rank];
+}
+
+fn level_position(field: LevelField, voxel: vec3<f32>) -> vec3<f32> {
+    return voxel * field.scale.xyz + field.shift.xyz;
+}
+
+fn level_voxel(field: LevelField, position: vec3<f32>) -> vec3<f32> {
+    return (position - field.shift.xyz) / field.scale.xyz;
 }
 
 fn channel_opacity(index: u32) -> f32 {

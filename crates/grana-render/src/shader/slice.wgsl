@@ -1,9 +1,7 @@
 fn slice_color(point: vec3<f32>) -> vec4<f32> {
-    let g = volume_frame();
-    let voxel = volume_local(point) * g.dims;
-    let cell = brick_of(g.grid, g.dims, voxel);
-    let record = volume_record(brick_index(g.grid, cell));
-    if (brick_hollow(record) || brick_slot(record) == 0u) {
+    let voxel = volume_local(point) * frame.dims.xyz;
+    let spot = volume_spot(voxel);
+    if (spot.kind != SPOT_DATA) {
         return vec4<f32>(0.0);
     }
     var radiance = vec3<f32>(0.0);
@@ -12,7 +10,7 @@ fn slice_color(point: vec3<f32>) -> vec4<f32> {
         if (!pack_active(pack)) {
             continue;
         }
-        let values = tap_sample(pack, voxel);
+        let values = spot_fetch(pack, spot, voxel);
         for (var component = 0u; component < PACK; component += 1u) {
             let channel = pack * PACK + component;
             if (!channel_active(channel)) {

@@ -10,7 +10,7 @@ mod timing;
 mod view;
 
 use plan::Residence;
-use residency::{FrameTarget, Levels, TargetCache, ViewKey};
+use residency::{FrameTarget, TargetCache, ViewKey};
 use resources::Resources;
 use signature::Signature;
 use std::collections::HashSet;
@@ -883,20 +883,17 @@ impl Renderer {
         self.uploads += uploaded.written as u64;
         self.superseded += uploaded.superseded as u64;
         self.discarded += uploaded.discarded;
-        if !uploaded.denied.is_empty() {
-            self.residence.denied(&uploaded.denied);
-            if self.exporting {
-                self.deficit = self.deficit.max(uploaded.denied.len());
-                let slot_bytes = self.resources.as_ref().map_or(0, |held| held.slot_bytes);
-                if self
-                    .resources
-                    .as_ref()
-                    .is_some_and(|held| held.slots() < self.wanted)
-                {
-                    self.reclaim = true;
-                } else {
-                    self.degrade(slot_bytes);
-                }
+        if !uploaded.denied.is_empty() && self.exporting {
+            self.deficit = self.deficit.max(uploaded.denied.len());
+            let slot_bytes = self.resources.as_ref().map_or(0, |held| held.slot_bytes);
+            if self
+                .resources
+                .as_ref()
+                .is_some_and(|held| held.slots() < self.wanted)
+            {
+                self.reclaim = true;
+            } else {
+                self.degrade(slot_bytes);
             }
         }
         let mut unplaced = uploaded.dropped;

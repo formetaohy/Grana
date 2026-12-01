@@ -1,4 +1,5 @@
 use super::*;
+use crate::window::Window;
 use glam::Mat4;
 
 const QUANTUM_BRICK: f32 = 0.5;
@@ -6,12 +7,6 @@ const QUANTUM_BRICK: f32 = 0.5;
 const QUANTUM_FLOOR: f32 = 0.5;
 
 const QUANTUM_CEILING: f32 = 24.0;
-
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub(super) struct Levels {
-    pub(super) level: usize,
-    pub(super) capacity: usize,
-}
 
 #[derive(Clone, Copy)]
 pub(super) struct Resolution {
@@ -97,7 +92,7 @@ pub(super) struct ViewKey {
     pub(super) assured: bool,
     pub(super) time: u32,
     pub(super) size: [u32; 2],
-    pub(super) levels: Levels,
+    pub(super) window: Window,
     region: RegionKey,
     eye: [i32; 3],
     focus: [i32; 3],
@@ -115,7 +110,7 @@ pub(super) struct ViewState<'a> {
     pub(super) camera: &'a Camera,
     pub(super) size: [u32; 2],
     pub(super) region: Region,
-    pub(super) levels: Levels,
+    pub(super) window: Window,
     pub(super) quantum: Resolution,
 }
 
@@ -125,7 +120,7 @@ impl ViewKey {
             camera,
             size,
             region,
-            levels,
+            window,
             quantum,
         } = view;
         Self {
@@ -134,7 +129,7 @@ impl ViewKey {
             assured: mode.assured,
             time,
             size,
-            levels,
+            window,
             region: RegionKey::of(region, quantum),
             eye: quantum.position(camera.eye().to_array()),
             focus: quantum.position(camera.pivot().to_array()),
@@ -149,7 +144,7 @@ impl ViewKey {
             && self.assured == other.assured
             && self.time == other.time
             && self.size == other.size
-            && self.levels == other.levels
+            && self.window == other.window
             && self.region == other.region
             && self.eye == other.eye
             && self.focus == other.focus
@@ -163,8 +158,7 @@ impl ViewKey {
         self.epoch.hash(&mut hasher);
         self.assured.hash(&mut hasher);
         self.size.hash(&mut hasher);
-        self.levels.level.hash(&mut hasher);
-        self.levels.capacity.hash(&mut hasher);
+        self.window.hash(&mut hasher);
         self.region.enabled.hash(&mut hasher);
         self.region.center.hash(&mut hasher);
         self.region.half.hash(&mut hasher);
@@ -258,7 +252,7 @@ pub(super) struct FrameTarget {
     pub(super) detail: Option<u64>,
     pub(super) lens: Option<u64>,
     pub(super) camera: Option<Mat4>,
-    pub(super) levels: Option<usize>,
+    pub(super) window: Option<Window>,
     pub(super) age: u32,
     pub(super) phase: u32,
 }
@@ -312,7 +306,7 @@ impl FrameTarget {
             detail: None,
             lens: None,
             camera: None,
-            levels: None,
+            window: None,
             age: 0,
             phase: 0,
         }

@@ -5,21 +5,7 @@ use crate::shadow::ShadowSpace;
 
 pub(crate) const REGION_LIMIT: usize = 64;
 
-pub(crate) fn regions(
-    table: &BrickTable,
-    indices: &[u32],
-    space: &ShadowSpace,
-    dims: [u32; 3],
-) -> Vec<[u32; 4]> {
-    let mut rects = indices
-        .iter()
-        .filter_map(|index| brick(table, *index as usize, space, dims))
-        .collect::<Vec<_>>();
-    merge(&mut rects);
-    rects
-}
-
-fn brick(
+pub(crate) fn brick(
     table: &BrickTable,
     index: usize,
     space: &ShadowSpace,
@@ -67,7 +53,7 @@ fn brick(
     Some([x0, y0, x1, y1])
 }
 
-fn merge(rects: &mut Vec<[u32; 4]>) {
+pub(crate) fn merge(rects: &mut Vec<[u32; 4]>) {
     rects.sort_unstable();
     let mut merged: Vec<[u32; 4]> = Vec::with_capacity(rects.len());
     for rect in rects.drain(..) {

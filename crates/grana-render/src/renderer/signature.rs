@@ -1,5 +1,6 @@
 use super::*;
 use crate::schema::{Digest, Layer, Versions};
+use crate::window::Window;
 use grana_display::CameraState;
 
 #[derive(Clone, Copy)]
@@ -14,7 +15,7 @@ pub(super) struct Signature<'a> {
     pub(super) epoch: u64,
     pub(super) size: [u32; 2],
     pub(super) step: f32,
-    pub(super) level: usize,
+    pub(super) window: Window,
 }
 
 impl Signature<'_> {
@@ -51,7 +52,13 @@ impl Signature<'_> {
     }
 
     pub(super) fn detail(self) -> u64 {
-        digest(&[self.level as u64])
+        let window = self.window;
+        digest(&[
+            window.target as u64,
+            window.last as u64,
+            window.pin as u64,
+            window.capacity as u64,
+        ])
     }
 
     pub(super) fn classification(self) -> u64 {
@@ -120,7 +127,7 @@ pub(super) struct ShadowVolume {
     pub(super) time: u32,
     pub(super) content: u32,
     pub(super) style: u64,
-    pub(super) level: usize,
+    pub(super) window: Window,
 }
 
 impl ShadowKeys {
@@ -129,13 +136,14 @@ impl ShadowKeys {
             time,
             content,
             style,
-            level,
+            window,
         } = volume;
         let space = space.digest();
         Self {
             volume: digest(&[
                 style,
-                level as u64,
+                window.target as u64,
+                window.last as u64,
                 u64::from(time),
                 u64::from(content),
                 space,

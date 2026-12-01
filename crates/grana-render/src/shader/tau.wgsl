@@ -27,18 +27,18 @@ struct Column {
 }
 
 struct Block {
-    base: vec3<f32>,
-    tap: BrickTap,
+    box: array<vec3<f32>, 2>,
+    spot: Spot,
     packs: u32,
     end: u32,
 }
 
 fn column_of(uv: vec2<f32>, stride: f32, count: u32) -> Column {
-    let g = volume_frame();
+    let dims = frame.dims.xyz;
     let origin = (frame.light_inverse * vec4<f32>(uv, 0.0, 1.0)).xyz;
     let advance = (frame.light_inverse * vec4<f32>(0.0, 0.0, 1.0, 0.0)).xyz;
-    let rate = volume_rate(advance) * g.dims * stride;
-    return Column(volume_local(origin) * g.dims + rate * 0.5, rate, g.dims, count);
+    let rate = volume_rate(advance) * dims * stride;
+    return Column(volume_local(origin) * dims + rate * 0.5, rate, dims, count);
 }
 
 fn reach_layers(column: Column) -> vec2<u32> {
@@ -67,15 +67,14 @@ fn reach_layers(column: Column) -> vec2<u32> {
 fn exit_layer(
     column: Column,
     voxel: vec3<f32>,
-    low: vec3<f32>,
-    high: vec3<f32>,
+    box: array<vec3<f32>, 2>,
     layer: u32,
 ) -> u32 {
     var exit = COLUMN_REACH;
     for (var axis = 0u; axis < 3u; axis += 1u) {
         let rate = column.rate[axis];
         if (abs(rate) > COLUMN_EPSILON) {
-            let bound = select(low[axis], high[axis], rate > 0.0);
+            let bound = select(box[0][axis], box[1][axis], rate > 0.0);
             exit = min(exit, (bound - voxel[axis]) / rate);
         }
     }
@@ -84,42 +83,32 @@ fn exit_layer(
 }
 
 fn block_at(column: Column, voxel: vec3<f32>, layer: u32) -> Block {
-    let g = volume_frame();
-    let cell = brick_of(g.grid, g.dims, voxel);
-    let slot = brick_slot(volume_record(brick_index(g.grid, cell)));
-    let base = brick_origin(cell);
-    let far = min(base + vec3<f32>(BRICK_SIDE), g.dims);
-    if (slot == 0u) {
-        return Block(base, brick_tap(NO_SLOT, base), 0u, exit_layer(column, voxel, base, far, layer));
+    let spot = volume_spot(voxel);
+    let whole = spot_box(spot);
+    if (spot.kind != SPOT_DATA || !occupied_brick(spot.tap.slot)) {
+        return Block(whole, spot, 0u, exit_layer(column, voxel, whole, layer));
     }
-    let tap = brick_tap(slot - 1u, base);
-    if (!occupied_brick(slot - 1u)) {
-        return Block(base, tap, 0u, exit_layer(column, voxel, base, far, layer));
-    }
-    let coord = cell_coord(clamp(voxel, base, far) - base);
-    let index = cell_index(coord);
-    let low = min(base + vec3<f32>(coord) * CELL_SIDE, far);
-    let high = min(low + vec3<f32>(CELL_SIDE), far);
+    let index = cell_index(cell_coord(spot_local(spot, voxel)));
     var packs = 0u;
-    if (occupied_cell(slot - 1u, index)) {
-        packs = occupied_packs(slot - 1u, index) & frame.packs.y;
+    if (occupied_cell(spot.tap.slot, index)) {
+        packs = occupied_packs(spot.tap.slot, index) & frame.packs.y;
     }
+    let cell = spot_cell_box(spot, voxel);
     let end = select(
-        exit_layer(column, voxel, low, high, layer),
-        exit_layer(column, voxel, base, far, layer),
+        exit_layer(column, voxel, cell, layer),
+        exit_layer(column, voxel, whole, layer),
         packs == 0u,
     );
-    return Block(base, tap, packs, end);
+    return Block(whole, spot, packs, end);
 }
 
-fn source_extinction(packs: u32, tap: BrickTap, local: vec3<f32>) -> f32 {
+fn source_extinction(packs: u32, spot: Spot, voxel: vec3<f32>) -> f32 {
     var extinction = 0.0;
-    let texel = tap_atlas_texel(tap);
     for (var pack = 0u; pack < PACK_LIMIT; pack += 1u) {
         if ((packs & (1u << pack)) == 0u) {
             continue;
         }
-        let values = tap_fetch(pack, texel, local);
+        let values = spot_fetch(pack, spot, voxel);
         for (var component = 0u; component < PACK; component += 1u) {
             let channel = pack * PACK + component;
             if (!channel_active(channel)) {
@@ -168,11 +157,9 @@ fn tau_main(@builtin(global_invocation_id) id: vec3<u32>) {
             }
             continue;
         }
-        let far = block.base + vec3<f32>(BRICK_SIDE);
         while (layer < stop) {
             let voxel = column.start + column.rate * f32(layer);
-            let local = clamp(voxel, block.base, far) - block.base;
-            tau += source_extinction(block.packs, block.tap, local) * scale;
+            tau += source_extinction(block.packs, block.spot, voxel) * scale;
             textureStore(
                 tau_output,
                 vec3<u32>(id.xy, layer),

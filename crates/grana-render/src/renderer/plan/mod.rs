@@ -2,65 +2,16 @@ use super::signature::{SceneSummary, ShadowKeys, ShadowVolume, digest};
 use super::view::View;
 use super::*;
 use crate::brick::BrickTable;
-use crate::hollow::Cursor;
-use crate::planner::{volume_count, volume_dispatch};
+use crate::frame::Ladder;
+use crate::planner::volume_dispatch;
 use crate::schema::Versions;
 use crate::table::SceneTable;
-
-pub(super) struct Input<'a> {
-    pub(super) pyramid: &'a Pyramid,
-    pub(super) camera: &'a Camera,
-    pub(super) region: Region,
-    pub(super) view: View,
-    pub(super) target: usize,
-    pub(super) hollow: Option<Cursor<'a>>,
-    pub(super) denial: &'a [usize],
-    pub(super) budget: usize,
-}
-
-#[derive(Clone, Copy)]
-pub(super) struct Planned {
-    pub(super) levels: Levels,
-    pub(super) truncated: bool,
-}
-
-pub(super) fn levels(input: Input<'_>) -> Planned {
-    let Input {
-        pyramid,
-        camera,
-        region,
-        view,
-        target,
-        hollow,
-        denial,
-        budget,
-    } = input;
-    let level_count = pyramid.level_count();
-    let budget = budget.max(1);
-    let mut level = level_count - 1;
-    let mut truncated = true;
-    for candidate in target..level_count {
-        let denied = denial.get(candidate).copied().unwrap_or(0);
-        let needed = volume_count(pyramid, camera, region, view.aspect, candidate, hollow) + denied;
-        if needed <= budget {
-            level = candidate;
-            truncated = false;
-            break;
-        }
-    }
-    Planned {
-        levels: Levels {
-            level,
-            capacity: budget,
-        },
-        truncated,
-    }
-}
+use crate::window::Window;
 
 pub(super) struct Tables<'a> {
     pub(super) bricks: &'a mut [Option<BrickTable>],
     pub(super) pyramid: &'a Pyramid,
-    pub(super) levels: Levels,
+    pub(super) window: Window,
     pub(super) atlas: &'a Atlas,
     pub(super) arena: &'a BrickArena,
     pub(super) upload: &'a mut crate::upload::Upload,
@@ -72,50 +23,60 @@ pub(super) fn prepare(tables: Tables<'_>) {
     let Tables {
         bricks,
         pyramid,
-        levels,
+        window,
         atlas,
         arena,
         upload,
         time,
         content,
     } = tables;
-    let level = levels.level;
-    ensure_brick(
-        bricks,
-        pyramid.level(level),
-        level,
-        atlas.slot_grid(),
-        arena,
-    );
-    let table = bricks[level].as_mut().expect("the brick table exists");
-    if table.time() != Some(time) {
-        table.rebase(upload, time, content, atlas, arena);
+    for level in window.levels() {
+        ensure_brick(
+            bricks,
+            pyramid.level(level),
+            level,
+            atlas.slot_grid(),
+            arena,
+        );
+        let table = bricks[level].as_mut().expect("the brick table exists");
+        if table.time() != Some(time) || table.content() != content {
+            table.rebase(upload, time, content, atlas, arena);
+        }
     }
 }
 
-pub(super) fn table(bricks: &[Option<BrickTable>], levels: Levels) -> &BrickTable {
-    bricks[levels.level]
+pub(super) fn ladder<'a>(bricks: &'a [Option<BrickTable>], window: Window) -> Ladder<'a> {
+    assert!(
+        window.levels().all(|level| bricks[level].is_some()),
+        "every level of the window carries a brick table"
+    );
+    Ladder { window, bricks }
+}
+
+pub(super) fn table(bricks: &[Option<BrickTable>], window: Window) -> &BrickTable {
+    bricks[window.target]
         .as_ref()
-        .expect("the brick table exists")
+        .expect("the target level carries a brick table")
 }
 
 pub(super) fn schedule(
     planner: &mut Planner,
     queue: &Queue,
     camera: &Camera,
-    table: &BrickTable,
-    levels: Levels,
+    pyramid: &Pyramid,
+    bricks: &[Option<BrickTable>],
+    window: Window,
     time: u32,
 ) {
+    let table = table(bricks, window);
     let scale = bucket_scale(camera, table.bounds.0.to_array(), table.world.to_array());
     planner.plan.prepare(
         queue,
         Schedule {
             time,
-            capacity: levels.capacity as u32,
-            dispatch: volume_dispatch(table),
+            capacity: window.capacity.saturating_sub(window.tail(pyramid)) as u32,
+            dispatch: volume_dispatch(window, bricks),
             bucket_scale: scale,
-            base: table.record_base(),
         },
     );
 }
@@ -137,7 +98,7 @@ pub(super) struct Frame<'a> {
     pub(super) clip: Clip,
     pub(super) view: View,
     pub(super) time: u32,
-    pub(super) table: &'a BrickTable,
+    pub(super) ladder: Ladder<'a>,
     pub(super) scene: &'a SceneFrame<'a>,
     pub(super) ray: crate::frame::Ray,
     pub(super) space: ShadowSpace,
@@ -154,7 +115,7 @@ pub(super) fn data(frame: Frame<'_>) -> FrameData {
         clip,
         view,
         time,
-        table,
+        ladder,
         scene,
         ray,
         space,
@@ -172,7 +133,7 @@ pub(super) fn data(frame: Frame<'_>) -> FrameData {
             height: view.height,
             time,
         },
-        table,
+        ladder,
         scene.shading,
         ray,
         space,
@@ -192,7 +153,7 @@ pub(super) fn data(frame: Frame<'_>) -> FrameData {
 pub(super) struct ShadowFrame<'a> {
     pub(super) scene: &'a SceneFrame<'a>,
     pub(super) pyramid: &'a Pyramid,
-    pub(super) level: usize,
+    pub(super) window: Window,
     pub(super) versions: Versions,
     pub(super) summary: &'a mut Option<SceneSummary>,
     pub(super) channel: u64,
@@ -204,7 +165,7 @@ pub(super) struct ShadowFrame<'a> {
 pub(super) struct ShadowPlan {
     pub(super) space: ShadowSpace,
     pub(super) keys: ShadowKeys,
-    pub(super) level: usize,
+    pub(super) window: Window,
 }
 
 impl ShadowPlan {
@@ -221,7 +182,7 @@ pub(super) fn shadow(frame: ShadowFrame<'_>) -> ShadowPlan {
     let ShadowFrame {
         scene,
         pyramid,
-        level,
+        window,
         versions,
         summary,
         channel,
@@ -251,11 +212,15 @@ pub(super) fn shadow(frame: ShadowFrame<'_>) -> ShadowPlan {
             time,
             content,
             style: channel,
-            level,
+            window,
         },
         &space,
     );
-    ShadowPlan { space, keys, level }
+    ShadowPlan {
+        space,
+        keys,
+        window,
+    }
 }
 
 mod residence;

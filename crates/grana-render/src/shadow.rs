@@ -12,6 +12,7 @@ use wgpu::{
 
 use crate::brick::BrickTable;
 use crate::layout::Layouts;
+use crate::window::Window;
 
 const OBJECT_SIDE: u32 = 2048;
 const SIDE: u32 = 256;
@@ -152,8 +153,8 @@ pub(crate) struct TauStage<'a> {
     pub queue: &'a Queue,
     pub groups: ShadowGroups<'a>,
     pub key: u64,
-    pub level: usize,
-    pub table: &'a BrickTable,
+    pub window: Window,
+    pub bricks: &'a [Option<BrickTable>],
     pub space: &'a ShadowSpace,
 }
 
@@ -397,8 +398,11 @@ impl Shadow {
         }
     }
 
-    pub fn pending(&self, level: usize, key: u64) -> bool {
-        self.tau_key != Some(key) || self.whole[level] || !self.dirty[level].is_empty()
+    pub fn pending(&self, window: Window, key: u64) -> bool {
+        self.tau_key != Some(key)
+            || window
+                .levels()
+                .any(|level| self.whole[level] || !self.dirty[level].is_empty())
     }
 
     pub fn encode_tau(&mut self, stage: TauStage<'_>) {
@@ -407,24 +411,36 @@ impl Shadow {
             queue,
             groups,
             key,
-            level,
-            table,
+            window,
+            bricks,
             space,
         } = stage;
         let mut rects = Vec::new();
-        let mut full = std::mem::take(&mut self.whole[level]);
+        let mut full = false;
+        for level in window.levels() {
+            full |= std::mem::take(&mut self.whole[level]);
+        }
         if self.tau_key != Some(key) {
             self.forget();
             full = true;
         } else if !full {
-            let indices = std::mem::take(&mut self.dirty[level]);
-            for index in &indices {
-                self.seen[level][*index as usize] = false;
+            for level in window.levels() {
+                let indices = std::mem::take(&mut self.dirty[level]);
+                for index in &indices {
+                    self.seen[level][*index as usize] = false;
+                }
+                let table = bricks[level]
+                    .as_ref()
+                    .expect("a window level carries a brick table");
+                rects.extend(indices.iter().filter_map(|index| {
+                    crate::tau::brick(table, *index as usize, space, self.dims)
+                }));
+                if rects.len() > crate::tau::REGION_LIMIT {
+                    full = true;
+                    break;
+                }
             }
-            rects = crate::tau::regions(table, &indices, space, self.dims);
-            if rects.len() > crate::tau::REGION_LIMIT {
-                full = true;
-            }
+            crate::tau::merge(&mut rects);
         }
         if !full && rects.is_empty() {
             return;

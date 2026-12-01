@@ -8,9 +8,10 @@ use wgpu::{
     ShaderModuleDescriptor, ShaderSource,
 };
 
-use crate::brick::BrickArena;
+use crate::brick::{BrickArena, BrickTable};
 use crate::frame::ScheduleData;
 use crate::layout::Layouts;
+use crate::window::Window;
 use grana_display::{Camera, CameraProjection};
 use grana_volume::BrickRequest;
 
@@ -22,6 +23,9 @@ const BASE_BASE: usize = VISIBLE_BASE + BUCKET_COUNT;
 const FILL_BASE: usize = BASE_BASE + BUCKET_COUNT;
 const DEMAND_BASE: usize = FILL_BASE + BUCKET_COUNT;
 const MISSING: u32 = 0x8000_0000;
+pub(crate) const LEVEL_SHIFT: u32 = 28;
+const RANK_MASK: u32 = (1 << (u32::BITS - 1 - LEVEL_SHIFT)) - 1;
+const CELL_MASK: u32 = (1 << LEVEL_SHIFT) - 1;
 const EXCLUDED: u32 = u32::MAX;
 const WORKGROUP: u32 = 64;
 const CULL_SHADER: &str = concat!(
@@ -65,22 +69,41 @@ pub(crate) struct Schedule {
     pub capacity: u32,
     pub dispatch: u32,
     pub bucket_scale: f32,
-    pub base: u32,
 }
 
 #[derive(Clone, Copy, Debug, Default)]
 pub(crate) struct DemandInfo {
-    pub(crate) level: usize,
     pub(crate) visible: usize,
     pub(crate) demand: usize,
 }
 
 #[derive(Default)]
+pub(crate) struct LevelDemand {
+    pub(crate) level: usize,
+    pub(crate) indices: Vec<u32>,
+    pub(crate) missing: Vec<(u32, u32)>,
+    pub(crate) requests: Vec<BrickRequest>,
+}
+
+#[derive(Default)]
 pub(crate) struct Demand {
-    pub counts: DemandInfo,
-    pub requests: Vec<BrickRequest>,
-    pub missing: Vec<(u32, u32)>,
-    pub indices: Vec<u32>,
+    pub(crate) counts: DemandInfo,
+    pub(crate) levels: Vec<LevelDemand>,
+}
+
+impl Demand {
+    pub(crate) fn level(&self, level: usize) -> Option<&LevelDemand> {
+        self.levels.iter().find(|held| held.level == level)
+    }
+
+    pub(crate) fn level_mut(&mut self, level: usize) -> &mut LevelDemand {
+        let position = self
+            .levels
+            .iter()
+            .position(|held| held.level == level)
+            .expect("a demand holds the level it names");
+        &mut self.levels[position]
+    }
 }
 
 pub(crate) struct Plan {
@@ -172,7 +195,7 @@ impl Plan {
             time: schedule.time,
             capacity: schedule.capacity.min(self.capacity as u32),
             bucket_scale: schedule.bucket_scale,
-            base: schedule.base,
+            reserved: 0,
         };
         queue.write_buffer(&self.uniform, 0, bytes_of(&data));
         let header = [0u32; HEADER_WORDS + BUCKET_COUNT];
@@ -294,7 +317,7 @@ pub(crate) fn decode_plan(
     bytes: &[u8],
     capacity: usize,
     time: u32,
-    level: usize,
+    window: Window,
     pyramid: &Pyramid,
 ) -> Option<Demand> {
     if bytes.len() < DEMAND_BASE * size_of::<u32>() {
@@ -325,29 +348,39 @@ pub(crate) fn decode_plan(
             *entry = bucket as u32;
         }
     }
-    let grid = BrickGrid::new(pyramid.level(level).extent());
-    let mut requests = Vec::new();
-    let mut missing = Vec::new();
-    let mut indices = Vec::with_capacity(demand);
+    let mut grid = Vec::new();
+    for level in window.levels() {
+        grid.push((level, BrickGrid::new(pyramid.level(level).extent())));
+    }
+    let mut decoded = Demand {
+        counts: DemandInfo { visible, demand },
+        levels: Vec::new(),
+    };
+    for held in window.levels() {
+        decoded.levels.push(LevelDemand {
+            level: held,
+            ..Default::default()
+        });
+    }
     for (position, bucket) in bucket_of.iter().enumerate() {
         let entry = word(DEMAND_BASE + position);
-        let index = entry & !MISSING;
-        indices.push(index);
-        if entry & MISSING != 0 {
-            missing.push((index, *bucket));
-            requests.push(BrickRequest::new(time, level, grid.coord(index as usize)));
+        let cell = entry & CELL_MASK;
+        let rank = (entry >> LEVEL_SHIFT) & RANK_MASK;
+        let level = window.target + rank as usize;
+        let slot = decoded.level_mut(level);
+        slot.indices.push(cell);
+        if entry & MISSING == 0 {
+            continue;
         }
+        let coord = grid
+            .iter()
+            .find(|(held, _)| *held == level)
+            .map(|(_, grid)| grid.coord(cell as usize))
+            .expect("a scheduled brick names a level of the window");
+        slot.missing.push((cell, *bucket));
+        slot.requests.push(BrickRequest::new(time, level, coord));
     }
-    Some(Demand {
-        counts: DemandInfo {
-            level,
-            visible,
-            demand,
-        },
-        requests,
-        missing,
-        indices,
-    })
+    Some(decoded)
 }
 
 pub(crate) fn bucket_scale(camera: &Camera, origin: [f32; 3], world: [f32; 3]) -> f32 {
@@ -364,8 +397,15 @@ pub(crate) fn bucket_scale(camera: &Camera, origin: [f32; 3], world: [f32; 3]) -
     BUCKET_COUNT as f32 / far.max(1.0e-6)
 }
 
-pub(crate) fn volume_dispatch(table: &crate::brick::BrickTable) -> u32 {
-    table.grid.count() as u32
+pub(crate) fn volume_dispatch(window: Window, bricks: &[Option<BrickTable>]) -> u32 {
+    window
+        .streamed()
+        .map(|level| {
+            bricks[level]
+                .as_ref()
+                .map_or(0, |table| table.grid.count() as u32)
+        })
+        .sum()
 }
 
 pub(crate) fn volume_bricks(
@@ -388,16 +428,12 @@ pub(crate) fn volume_count(
     region: Region,
     aspect: f32,
     level: usize,
-    hollow: Option<crate::hollow::Cursor<'_>>,
 ) -> usize {
     assert!(aspect > 0.0, "a view has a positive aspect");
     let radius = 0.5 * Vec3::from(pyramid.level(0).world_extent()).length();
     let planes = crate::frame::planes(camera.view_projection(aspect, radius));
     let frustum = crate::culling::Frustum::new(planes, region);
-    let source = pyramid.level(level);
-    let grid = BrickGrid::new(source.extent()).counts();
-    let mask = hollow.and_then(|hollow| hollow.mask(level, grid));
-    frustum.count(source, mask.as_ref())
+    frustum.count(pyramid.level(level))
 }
 
 #[derive(Clone, Copy)]

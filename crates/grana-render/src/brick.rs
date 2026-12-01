@@ -149,6 +149,7 @@ pub(crate) struct BrickTable {
     level: usize,
     base: u32,
     time: Option<u32>,
+    content: u32,
     records: Vec<BrickRecord>,
     dirty: Vec<Range<usize>>,
     residents: Vec<crate::atlas::Resident>,
@@ -183,6 +184,7 @@ impl BrickTable {
             level,
             base,
             time: None,
+            content: 0,
             records: vec![BrickRecord::MISSING; grid.count()],
             dirty: Vec::new(),
             residents: Vec::new(),
@@ -192,6 +194,28 @@ impl BrickTable {
 
     pub fn record_base(&self) -> u32 {
         self.base
+    }
+
+    pub fn relation(&self, target: &Self) -> (Vec3, Vec3) {
+        for (row, column) in [(0, 1), (0, 2), (1, 2)] {
+            let cross = self.inverses[row].dot(target.axes[column]);
+            assert!(
+                cross.abs() <= 1.0e-5,
+                "a coarse level aligns with the axes of the level it stands in for"
+            );
+        }
+        let scale = Vec3::new(
+            self.inverses[0].dot(target.axes[0]),
+            self.inverses[1].dot(target.axes[1]),
+            self.inverses[2].dot(target.axes[2]),
+        );
+        let offset = target.origin - self.origin;
+        let shift = Vec3::new(
+            self.inverses[0].dot(offset),
+            self.inverses[1].dot(offset),
+            self.inverses[2].dot(offset),
+        );
+        (scale, shift)
     }
 
     pub fn rebase(
@@ -222,6 +246,11 @@ impl BrickTable {
         }
         self.flush(upload, arena);
         self.time = Some(time);
+        self.content = content;
+    }
+
+    pub fn content(&self) -> u32 {
+        self.content
     }
 
     fn mark(&mut self, index: usize) {

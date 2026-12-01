@@ -18,12 +18,13 @@ fn no_hit() -> Hit {
     return Hit(0.0, UNREACHED_DEPTH, vec3<f32>(0.0), vec3<f32>(0.0), NO_CLASS, 0.0);
 }
 
-fn categorical_texel(tap: BrickTap, local: vec3<f32>) -> vec3<u32> {
-    return tap_atlas_texel(tap) + vec3<u32>(floor(clamp(local, vec3<f32>(0.0), vec3<f32>(BRICK_SIDE))));
+fn categorical_texel(spot: Spot, local: vec3<f32>) -> vec3<u32> {
+    return tap_atlas_texel(spot.tap)
+        + vec3<u32>(floor(clamp(local, vec3<f32>(0.0), vec3<f32>(BRICK_SIDE))));
 }
 
-fn categorical_class(tap: BrickTap, local: vec3<f32>) -> Class {
-    let texel = categorical_texel(tap, local);
+fn categorical_class(spot: Spot, voxel: vec3<f32>) -> Class {
+    let texel = categorical_texel(spot, spot_local(spot, voxel));
     for (var pack = 0u; pack < PACK_LIMIT; pack += 1u) {
         if (!pack_active(pack) || !pack_categorical(pack)) {
             continue;
@@ -44,20 +45,20 @@ fn categorical_class(tap: BrickTap, local: vec3<f32>) -> Class {
     return Class(NO_CLASS, 0.0);
 }
 
-fn categorical_presence(tap: BrickTap, local: vec3<f32>, channel: u32) -> f32 {
-    let texel = categorical_texel(tap, local);
+fn categorical_presence(spot: Spot, local: vec3<f32>, channel: u32) -> f32 {
+    let texel = categorical_texel(spot, local);
     let value = textureLoad(atlases[channel / PACK], texel, 0)[channel % PACK];
     return select(0.0, 1.0, label_alpha(channel, value) > 0.0);
 }
 
-fn categorical_normal(tap: BrickTap, local: vec3<f32>, channel: u32) -> vec3<f32> {
-    let centre = floor(clamp(local, vec3<f32>(0.0), vec3<f32>(BRICK_SIDE))) + vec3<f32>(0.5);
-    let x = categorical_presence(tap, centre + vec3<f32>(1.0, 0.0, 0.0), channel)
-        - categorical_presence(tap, centre - vec3<f32>(1.0, 0.0, 0.0), channel);
-    let y = categorical_presence(tap, centre + vec3<f32>(0.0, 1.0, 0.0), channel)
-        - categorical_presence(tap, centre - vec3<f32>(0.0, 1.0, 0.0), channel);
-    let z = categorical_presence(tap, centre + vec3<f32>(0.0, 0.0, 1.0), channel)
-        - categorical_presence(tap, centre - vec3<f32>(0.0, 0.0, 1.0), channel);
+fn categorical_normal(spot: Spot, voxel: vec3<f32>, channel: u32) -> vec3<f32> {
+    let centre = floor(spot_local(spot, voxel)) + vec3<f32>(0.5);
+    let x = categorical_presence(spot, centre + vec3<f32>(1.0, 0.0, 0.0), channel)
+        - categorical_presence(spot, centre - vec3<f32>(1.0, 0.0, 0.0), channel);
+    let y = categorical_presence(spot, centre + vec3<f32>(0.0, 1.0, 0.0), channel)
+        - categorical_presence(spot, centre - vec3<f32>(0.0, 1.0, 0.0), channel);
+    let z = categorical_presence(spot, centre + vec3<f32>(0.0, 0.0, 1.0), channel)
+        - categorical_presence(spot, centre - vec3<f32>(0.0, 0.0, 1.0), channel);
     let gradient = volume_gradient(vec3<f32>(x, y, z));
     if (dot(gradient, gradient) <= 1.0e-20) {
         return frame.forward.xyz;
@@ -93,57 +94,52 @@ fn categorical_trace(
     if (!categorical_active() || finish <= begin) {
         return no_hit();
     }
-    let stride = frame.sampling.z;
-    var t = begin;
-    var walk = walk_open(direction, begin, finish, volume_sight(origin, begin, direction));
-    var cell_key = NO_CLASS;
-    var occupied = true;
-    var samples = 0u;
-    var cells = 0u;
-    while (t < finish && samples < frame.bounds.x && cells < frame.bounds.y) {
-        if (!inside_volume(walk.sight)) {
+    let ray = voxel_ray(origin, direction);
+    var dda = dda_open(voxel_at(ray, begin), begin, ray.rate);
+    var spot = volume_spot(dda.voxel);
+    var key = vec3<u32>(0xffffffffu);
+    var steps = 0u;
+    while (dda.t < finish && steps < frame.bounds.z) {
+        if (!inside_volume(dda.voxel)) {
             break;
         }
-        if (t >= walk.exit) {
-            walk = walk_open(direction, t, finish, volume_sight(origin, t, direction));
-            cell_key = NO_CLASS;
-            occupied = true;
+        steps += 1u;
+        let voxel = volume_cell(dda.voxel);
+        let field = level_field(0u);
+        let cell = brick_of(field.grid.xyz, field.dims.xyz, voxel);
+        if (any(cell != key)) {
+            key = cell;
+            spot = volume_spot(voxel);
+        }
+        if (spot.kind != SPOT_DATA) {
+            let box = spot_box(spot);
+            dda = dda_skip(dda, ray, box_exit(box[0], box[1], dda.voxel, ray.rate), finish);
             continue;
         }
-        if (!walk.sight.usable) {
-            cells += 1u;
-            t = walk.exit;
+        let slot = spot.tap.slot;
+        if (!occupied_brick(slot)) {
+            let box = spot_box(spot);
+            dda = dda_skip(dda, ray, box_exit(box[0], box[1], dda.voxel, ray.rate), finish);
             continue;
         }
-        let slot = walk.sight.slot - 1u;
-        let voxel = walk_voxel(walk, t);
-        let coord = walk_cell(walk, voxel);
-        let cell = cell_index(coord);
-        if (cell != cell_key) {
-            cell_key = cell;
-            occupied = occupied_cell(slot, cell);
-        }
-        cells += 1u;
-        if (!occupied) {
-            let reach = walk_cell_span(walk, coord, voxel);
-            let gap = stride * ceil(max(reach, 0.0) / stride);
-            t = min(t + max(gap, stride), walk.exit);
+        let index = cell_index(cell_coord(spot_local(spot, voxel)));
+        if (!occupied_cell(slot, index)) {
+            let box = spot_cell_box(spot, voxel);
+            dda = dda_skip(dda, ray, box_exit(box[0], box[1], dda.voxel, ray.rate), finish);
             continue;
         }
-        let local = walk_local(walk, voxel);
-        let found = categorical_class(walk.tap, local);
+        let found = categorical_class(spot, voxel);
         if (found.channel != NO_CLASS) {
             return Hit(
                 label_alpha(found.channel, found.value) * channel_opacity(found.channel),
-                t,
+                dda.t,
                 channel_tau(found.channel, found.value).rgb,
-                categorical_normal(walk.tap, local, found.channel),
+                categorical_normal(spot, voxel, found.channel),
                 label_index(found.channel, found.value),
                 label_selected(found.channel, found.value),
             );
         }
-        samples += 1u;
-        t = min(t + stride, finish);
+        dda = dda_advance(dda, ray);
     }
     return no_hit();
 }

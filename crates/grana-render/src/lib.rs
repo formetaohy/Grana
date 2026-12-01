@@ -8,7 +8,6 @@ mod culling;
 mod detail;
 mod fragment;
 mod frame;
-mod hollow;
 mod image;
 mod jitter;
 mod label;
@@ -38,6 +37,7 @@ mod tau;
 mod temporal;
 mod upload;
 mod volume;
+mod window;
 
 pub use budget::{Demand, FrameBudget, splat_budget, target_bytes, texture_budget};
 pub use detail::{Detail, EXPORT_CEILING, Residency, Visible, residency, visible};

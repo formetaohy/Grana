@@ -8,6 +8,7 @@ use super::view::View;
 use super::*;
 use crate::jitter;
 use crate::temporal;
+use crate::window::Window;
 use glam::Mat4;
 
 #[derive(Clone, Copy)]
@@ -59,7 +60,7 @@ impl Shot {
 
 struct Prepared {
     shot: Shot,
-    levels: Levels,
+    window: Window,
     data: FrameData,
     started: timing::Started,
     reserved: Option<usize>,
@@ -260,9 +261,9 @@ impl Renderer {
             versions: scene.versions,
             assured: shot.assured,
             awaits: frame.delivery.awaits(),
-            hollow: Some(crate::hollow::Cursor::new(&resources.atlas, frame.time)),
         });
-        resources.retire(frame.time, outlook.levels.level);
+        resources.retire(frame.time, outlook.window.target);
+        resources.atlas.pin(outlook.window.pin);
         let channel = channel_style(scene.channels);
         if residence.style_outdated(channel) {
             resources.scene.publish(
@@ -284,7 +285,7 @@ impl Renderer {
         plan::prepare(plan::Tables {
             bricks: &mut resources.bricks,
             pyramid: &resources.pyramid,
-            levels: outlook.levels,
+            window: outlook.window,
             atlas: &resources.atlas,
             arena: &resources.arena,
             upload: &mut resources.upload,
@@ -292,7 +293,7 @@ impl Renderer {
             content: residence.content(),
         });
         transfer.add(resources.upload.flush(device, queue));
-        let table = plan::table(&resources.bricks, outlook.levels);
+        let table = plan::table(&resources.bricks, outlook.window);
         let reach = crate::frame::reach(frame.camera, table);
         let (step, ray_bounds) = match plan::ray(frame.camera, table, scene.step_scale, view.height)
         {
@@ -328,7 +329,7 @@ impl Renderer {
         let planned = plan::shadow(plan::ShadowFrame {
             scene,
             pyramid: &resources.pyramid,
-            level: outlook.levels.level,
+            window: outlook.window,
             versions: scene.versions,
             summary: &mut resources.summary,
             channel,
@@ -337,7 +338,7 @@ impl Renderer {
         });
         let shadow = &mut resources.shadow;
         if scene.shading.shadows > 0.0 && !shot.slice {
-            let voxel = resources.pyramid.level(planned.level).voxel();
+            let voxel = resources.pyramid.level(planned.window.target).voxel();
             let unit = voxel.into_iter().fold(f32::INFINITY, f32::min);
             shadow.resize(device, layouts, shadow::extent(&planned.space, unit));
         }
@@ -347,7 +348,7 @@ impl Renderer {
             clip: frame.clip,
             view,
             time: frame.time,
-            table,
+            ladder: plan::ladder(&resources.bricks, outlook.window),
             scene,
             ray: crate::frame::Ray {
                 step,
@@ -371,11 +372,11 @@ impl Renderer {
             epoch: residence.epoch(),
             size: target.size,
             step: scene.step_scale,
-            level: outlook.levels.level,
+            window: outlook.window,
         };
         let started = timing::begin(Begin {
             target,
-            level: outlook.levels.level,
+            window: outlook.window,
             layers: signature.layers(),
             content: signature.content(),
             classification: signature.classification(),
@@ -425,7 +426,7 @@ impl Renderer {
         };
         Ok(Prepared {
             shot,
-            levels: outlook.levels,
+            window: outlook.window,
             data,
             started,
             reserved,
@@ -471,7 +472,7 @@ impl Renderer {
         let shot = prepared.shot;
         let view = shot.view;
         let started = prepared.started;
-        let level = prepared.levels.level;
+        let window = prepared.window;
         let data = &mut prepared.data;
         let phase = target.phase;
         let offset = jitter::offset(phase, [view.region[2], view.region[3]]);
@@ -493,13 +494,13 @@ impl Renderer {
         data.tag[2] = splats.as_ref().map_or(0, SplatPasses::count);
         resources.scene.write_frame(queue, *data);
         if std::mem::take(&mut prepared.replan) {
-            let table = plan::table(&resources.bricks, prepared.levels);
             plan::schedule(
                 &mut resources.planner,
                 queue,
                 frame.camera,
-                table,
-                prepared.levels,
+                &resources.pyramid,
+                &resources.bricks,
+                window,
                 frame.time,
             );
             resources.planner.encode(encoder, resources.scene.group());
@@ -512,7 +513,7 @@ impl Renderer {
         if shot.volume && !shot.slice {
             let entries = resources.baked.collect(
                 &resources.atlas,
-                level,
+                window,
                 frame.time,
                 content,
                 resources.bake.capacity(),
