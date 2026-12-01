@@ -11,7 +11,7 @@ use grana_volume::{
     BrickRequest, CHANNEL_LIMIT, Fingerprint, PackedBrick, Pyramid, Reel, VolumeSeries,
 };
 
-const INBOX: usize = 64;
+const INBOX: usize = 1024;
 
 const BATCH: usize = 8;
 

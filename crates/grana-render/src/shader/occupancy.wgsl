@@ -27,3 +27,15 @@ fn occupied_cell(slot: u32, cell: u32) -> bool {
 fn occupied_packs(slot: u32, cell: u32) -> u32 {
     return occupancy_packs(occupancy_word(slot, 1u + cell));
 }
+
+fn occupancy_holds_packs(slot: u32, word: u32, packs: u32) -> bool {
+    return (occupancy_packs(occupancy_word(slot, word)) & packs) != 0u;
+}
+
+fn categorical_brick(slot: u32, packs: u32) -> bool {
+    return occupancy_holds_packs(slot, 0u, packs);
+}
+
+fn categorical_cell(slot: u32, cell: u32, packs: u32) -> bool {
+    return occupancy_holds_packs(slot, 1u + cell, packs);
+}

@@ -85,6 +85,16 @@ fn categorical_lighting(albedo: vec3<f32>, normal: vec3<f32>, world: vec3<f32>, 
     return color;
 }
 
+fn categorical_packs() -> u32 {
+    var mask = 0u;
+    for (var pack = 0u; pack < PACK_LIMIT; pack += 1u) {
+        if (pack_active(pack) && pack_categorical(pack)) {
+            mask |= 1u << pack;
+        }
+    }
+    return mask;
+}
+
 fn categorical_trace(
     origin: vec3<f32>,
     begin: f32,
@@ -94,6 +104,7 @@ fn categorical_trace(
     if (!categorical_active() || finish <= begin) {
         return no_hit();
     }
+    let packs = categorical_packs();
     let ray = voxel_ray(origin, direction);
     var dda = dda_open(voxel_at(ray, begin), begin, ray.rate);
     var spot = volume_spot(dda.voxel);
@@ -117,13 +128,13 @@ fn categorical_trace(
             continue;
         }
         let slot = spot.tap.slot;
-        if (!occupied_brick(slot)) {
+        if (!categorical_brick(slot, packs)) {
             let box = spot_box(spot);
             dda = dda_skip(dda, ray, box_exit(box[0], box[1], dda.voxel, ray.rate), finish);
             continue;
         }
         let index = cell_index(cell_coord(spot_local(spot, voxel)));
-        if (!occupied_cell(slot, index)) {
+        if (!categorical_cell(slot, index, packs)) {
             let box = spot_cell_box(spot, voxel);
             dda = dda_skip(dda, ray, box_exit(box[0], box[1], dda.voxel, ray.rate), finish);
             continue;

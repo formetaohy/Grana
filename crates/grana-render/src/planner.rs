@@ -58,7 +58,7 @@ pub(crate) fn volume_target(view: TargetView<'_>) -> usize {
         }
         CameraProjection::Orthographic => 2.0 * camera.half_height() / height.max(1.0),
     };
-    let footprint = pixel_world / crate::material::samples_per_voxel(pyramid);
+    let footprint = pixel_world;
     let wanted = finest_for(pyramid, first, footprint);
     match kept {
         Some(kept)

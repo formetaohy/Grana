@@ -183,6 +183,7 @@ pub(crate) struct Residence {
     paced: Pacing,
     planned: bool,
     verified: bool,
+    plan: Vec<BrickRequest>,
 }
 
 impl Residence {
@@ -211,6 +212,7 @@ impl Residence {
             paced: Pacing::default(),
             planned: false,
             verified: false,
+            plan: Vec::new(),
         }
     }
 
@@ -367,7 +369,7 @@ impl Residence {
     }
 
     pub(crate) fn stamp(&self, data: u64) -> u64 {
-        digest(&[data, self.generation, u64::from(self.content)])
+        digest(&[data, u64::from(self.content)])
     }
 
     pub(crate) fn visible_stamp(&self, data: u64) -> u64 {
@@ -464,6 +466,17 @@ impl Residence {
         }
         self.verified = false;
         self.visible_total = total;
+        self.plan.clear();
+        for level in descending(window) {
+            let grid = self.grids[level];
+            for index in &self.visible[level].ranked[..self.visible[level].kept] {
+                self.plan.push(BrickRequest::new(
+                    self.time.unwrap_or(0),
+                    level,
+                    grid.coord(*index as usize),
+                ));
+            }
+        }
     }
 
     pub(crate) fn adapt(&mut self, adapt: Adapt<'_>) -> Outlook {
@@ -644,9 +657,10 @@ impl Residence {
                 requests.volume.push(request);
             }
         }
-        let mut wanted = Vec::with_capacity(requests.volume.len() + self.refreshes.len());
+        let mut wanted =
+            Vec::with_capacity(self.plan.len() + self.refreshes.len() + self.prefetched.len());
         wanted.extend(self.refreshes.iter().copied());
-        wanted.extend(requests.volume.iter().copied());
+        wanted.extend(self.plan.iter().copied());
         if self.prefetch_ready(delivery) {
             let reel = Reel::new(pyramid.frame_count(), time);
             if let Some(next) = reel.carried()
