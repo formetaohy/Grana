@@ -6,7 +6,8 @@ use foldhash::fast::RandomState;
 type FastMap<K, V> = StdHashMap<K, V, RandomState>;
 
 use glam::Vec3;
-use grana_geometry::marching::{CORNER, EDGE_CORNER, EDGE_TABLE, TRIANGLE_TABLE};
+use grana_geometry::marching::{CORNER, EDGE_CORNER};
+use grana_geometry::mc33;
 use grana_geometry::{Mesh, MeshVertex};
 use grana_volume::{Level, VoxelValue};
 use rayon::prelude::*;
@@ -303,11 +304,14 @@ impl Faces {
                     }
                     let label = field.at([x, y, z]).label();
                     for axis in 0..3 {
-                        let mut neighbour = [x, y, z];
-                        neighbour[axis] += 1;
-                        if field.at(neighbour).label() != label {
+                        for direction in [-1i32, 1] {
+                            let mut neighbour = [x, y, z];
+                            neighbour[axis] += direction;
+                            if field.at(neighbour).label() == label {
+                                continue;
+                            }
                             let mut centre = [x as f32 + 0.5, y as f32 + 0.5, z as f32 + 0.5];
-                            centre[axis] += 0.5;
+                            centre[axis] += direction as f32 * 0.5;
                             centers.push(centre);
                             normals.push(axis);
                         }
@@ -428,20 +432,31 @@ impl<'a, 'b, L: TraceVoxel> Smooth<'a, 'b, L> {
         if let Some(value) = self.values.get(&key) {
             return *value;
         }
+        let exact = self.distance(voxel);
+        let sign = if self.field.label(voxel) == label {
+            -1.0
+        } else {
+            1.0
+        };
         let mut sum = 0.0f32;
         for index in 0..self.metric.kernel.len() {
             let (delta, weight) = self.metric.kernel[index];
             let support = [0, 1, 2].map(|axis| voxel[axis] + delta[axis]);
             let distance = self.distance(support);
-            let sign = if self.field.label(support) == label {
+            let support_sign = if self.field.label(support) == label {
                 -1.0
             } else {
                 1.0
             };
-            sum += weight * sign * distance;
+            sum += weight * support_sign * distance;
         }
-        self.values.insert(key, sum);
-        sum
+        let value = if sum == 0.0 || sum.signum() == sign {
+            sum
+        } else {
+            sign * exact
+        };
+        self.values.insert(key, value);
+        value
     }
 
     fn gradient(&mut self, label: u32, voxel: [i32; 3]) -> [f32; 3] {
@@ -522,81 +537,6 @@ impl Active {
             }
         }
     }
-}
-
-fn refine_root(values: &[f32; 8], near: usize, axis: usize, linear: f32) -> f32 {
-    let transverse = (0..3)
-        .filter(|component| *component != axis)
-        .collect::<Vec<_>>();
-    let corner_index = |point: [i64; 3]| -> usize {
-        (0..8)
-            .find(|corner| CORNER[*corner] == point)
-            .expect("a unit corner names a table entry")
-    };
-    let at = |axis0: i64, axis1: i64, t: f32| {
-        let mut low_point = CORNER[near];
-        let mut high_point = low_point;
-        high_point[axis] = 1;
-        low_point[transverse[0]] = axis0;
-        low_point[transverse[1]] = axis1;
-        high_point[transverse[0]] = axis0;
-        high_point[transverse[1]] = axis1;
-        let low = values[corner_index(low_point)];
-        let high = values[corner_index(high_point)];
-        low * (1.0 - t) + high * t
-    };
-    let fixed = [CORNER[near][transverse[0]], CORNER[near][transverse[1]]];
-    let base00 = at(0, 0, 0.0);
-    let base10 = at(1, 0, 0.0);
-    let base01 = at(0, 1, 0.0);
-    let base11 = at(1, 1, 0.0);
-    let shift10 = at(1, 0, 1.0) - base10;
-    let shift01 = at(0, 1, 1.0) - base01;
-    let shift00 = at(0, 0, 1.0) - base00;
-    let shift11 = at(1, 1, 1.0) - base11;
-    let [u, v] = [fixed[0] as f32, fixed[1] as f32];
-    let blend = |w00: f32, w10: f32, w01: f32, w11: f32| {
-        w00 * (1.0 - u) * (1.0 - v) + w10 * u * (1.0 - v) + w01 * (1.0 - u) * v + w11 * u * v
-    };
-    let c0 = blend(base00, base10, base01, base11);
-    let c1 = blend(shift00, shift10, shift01, shift11);
-    let c2 = {
-        let mixed00 = at(0, 0, 0.5) - base00 - 0.5 * shift00;
-        let mixed10 = at(1, 0, 0.5) - base10 - 0.5 * shift10;
-        let mixed01 = at(0, 1, 0.5) - base01 - 0.5 * shift01;
-        let mixed11 = at(1, 1, 0.5) - base11 - 0.5 * shift11;
-        4.0 * blend(mixed00, mixed10, mixed01, mixed11)
-    };
-    let quad = move |t: f32| c0 + c1 * t + c2 * t * t;
-    let deriv = move |t: f32| c1 + 2.0 * c2 * t;
-    if quad(0.0) * quad(1.0) > 0.0 {
-        return linear;
-    }
-    let mut t = linear.clamp(0.0, 1.0);
-    let mut low = 0.0f32;
-    let mut high = 1.0f32;
-    for _ in 0..16 {
-        let value = quad(t);
-        if value == 0.0 {
-            break;
-        }
-        if quad(0.0) * value > 0.0 {
-            low = t;
-        } else {
-            high = t;
-        }
-        let slope = deriv(t);
-        let newton = if slope != 0.0 { t - value / slope } else { t };
-        t = if newton > low && newton < high {
-            newton
-        } else {
-            (low + high) * 0.5
-        };
-        if high - low < 1.0e-6 {
-            break;
-        }
-    }
-    t
 }
 
 #[derive(Default)]
@@ -694,29 +634,29 @@ impl Piece {
                 ];
                 let value = smooth.value(label, voxel);
                 values[corner] = value;
-                if value > 0.0 {
+                if value < 0.0 {
                     bits |= 1 << corner;
                 }
             }
-            if EDGE_TABLE[bits] == 0 {
+            if bits == 0 || bits == 0xFF {
                 continue;
             }
             let slot = self.slot(label);
-            let table = TRIANGLE_TABLE[bits];
-            let mut entry = 0usize;
-            while entry < 16 && table[entry] >= 0 {
+            let facet = mc33::triangles(&values);
+            let mut centre = None;
+            for triple in &facet.triples[..facet.count] {
                 let mut vertices = [0u32; 3];
                 for (offset, vertex) in vertices.iter_mut().enumerate() {
-                    *vertex = self.edge(
-                        smooth,
-                        label,
-                        slot,
-                        cell,
-                        table[entry + offset] as usize,
-                        &values,
-                    );
+                    *vertex = if triple[offset] == mc33::CENTER {
+                        centre.unwrap_or_else(|| {
+                            let vertex = self.centre(smooth, label, slot, cell, &values);
+                            centre = Some(vertex);
+                            vertex
+                        })
+                    } else {
+                        self.edge(smooth, label, slot, cell, triple[offset] as usize, &values)
+                    };
                 }
-                entry += 3;
                 if vertices[0] == vertices[1]
                     || vertices[1] == vertices[2]
                     || vertices[2] == vertices[0]
@@ -726,6 +666,76 @@ impl Piece {
                 self.indices.extend_from_slice(&vertices);
             }
         }
+    }
+
+    fn centre<L: TraceVoxel>(
+        &mut self,
+        smooth: &mut Smooth<'_, '_, L>,
+        label: u32,
+        slot: usize,
+        cell: [u32; 3],
+        values: &[f32; 8],
+    ) -> u32 {
+        let mean = Vec3::new(
+            cell[0] as f32 + 0.5,
+            cell[1] as f32 + 0.5,
+            cell[2] as f32 + 0.5,
+        );
+        let mut gradient = Vec3::ZERO;
+        let mut count = 0.0f32;
+        let base_cell = cell.map(|value| value as i32);
+        for edge in EDGE_CORNER {
+            let [first, second] = edge;
+            if values[first] * values[second] >= 0.0 {
+                continue;
+            }
+            let start = values[first];
+            let end = values[second];
+            let denominator = start - end;
+            let t = if denominator == 0.0 {
+                0.5
+            } else {
+                (start / denominator).clamp(0.0, 1.0)
+            };
+            let mut axis = 0usize;
+            for component in 0..3 {
+                if CORNER[first][component] != CORNER[second][component] {
+                    axis = component;
+                }
+            }
+            let near_voxel = [
+                base_cell[0] + CORNER[first][0].min(CORNER[second][0]) as i32,
+                base_cell[1] + CORNER[first][1].min(CORNER[second][1]) as i32,
+                base_cell[2] + CORNER[first][2].min(CORNER[second][2]) as i32,
+            ];
+            let mut far_voxel = near_voxel;
+            far_voxel[axis] += 1;
+            let gradient_near = smooth.gradient(label, near_voxel);
+            let gradient_far = smooth.gradient(label, far_voxel);
+            gradient += Vec3::new(
+                gradient_near[0] * (1.0 - t) + gradient_far[0] * t,
+                gradient_near[1] * (1.0 - t) + gradient_far[1] * t,
+                gradient_near[2] * (1.0 - t) + gradient_far[2] * t,
+            );
+            count += 1.0;
+        }
+        let gradient = gradient / count.max(1.0);
+        let normal = smooth.field.level.basis().gradient(gradient.to_array());
+        let normal = Vec3::from(normal).normalize_or(Vec3::Z);
+        let vertex = self.positions.len() as u32;
+        let absolute = [0, 1, 2].map(|axis| smooth.field.origin[axis] as f32 + mean[axis]);
+        self.positions
+            .push(smooth.field.level.voxel_center(absolute));
+        self.normals.push(normal.to_array());
+        self.objects.push(slot as u32);
+        self.edge_keys.push(EdgeKey {
+            label,
+            x: 0,
+            y: 0,
+            z: 0,
+            axis: u8::MAX,
+        });
+        vertex
     }
 
     fn slot(&mut self, label: u32) -> usize {
@@ -777,12 +787,11 @@ impl Piece {
         let start = values[near];
         let end = values[far];
         let denominator = start - end;
-        let linear = if denominator == 0.0 {
+        let t = if denominator == 0.0 {
             0.5
         } else {
             (start / denominator).clamp(0.0, 1.0)
         };
-        let t = refine_root(values, near, axis, linear);
         let point = [0, 1, 2].map(|component| {
             let along = if component == axis { t } else { 0.0 };
             absolute[component] as f32 + along
@@ -928,6 +937,12 @@ impl Tracer {
         let mut remap = Vec::with_capacity(vertex_count);
         for (local, (position, normal)) in positions.into_iter().zip(normals).enumerate() {
             let key = edge_keys[local];
+            let object = mapped[objects[local] as usize] as u32;
+            if key.axis == u8::MAX {
+                let global = self.push_vertex(position, normal, object);
+                remap.push(global);
+                continue;
+            }
             assert!(
                 key.x >= shell_low[0]
                     && key.x <= shell_high[0]
@@ -947,7 +962,6 @@ impl Tracer {
                 || key.y == shell_high[1]
                 || key.z == shell_low[2]
                 || key.z == shell_high[2];
-            let object = mapped[objects[local] as usize] as u32;
             let cached = if shell {
                 self.keys.get(&key).copied()
             } else {
@@ -1173,6 +1187,195 @@ mod tests {
             }
         }
         (low, high)
+    }
+
+    fn diagonal_sheet(thickness: u32) -> Vec<u32> {
+        let mut labels = vec![0u32; (SIDE * SIDE * SIDE) as usize];
+        for z in 2..SIDE - 2 {
+            for y in 4..SIDE - 4 {
+                for x in 2..SIDE - 2 {
+                    let depth = x as i32 - z as i32;
+                    if depth >= 0 && depth < thickness as i32 {
+                        labels[(x + SIDE * (y + SIDE * z)) as usize] = 1;
+                    }
+                }
+            }
+        }
+        labels
+    }
+
+    fn components(traced: &Traced) -> (usize, usize) {
+        let vertices = traced.mesh.vertex_count();
+        let mut adjacency = vec![Vec::<u32>::new(); vertices];
+        let mut edges = FastMap::<(u32, u32), usize>::default();
+        for triangle in traced.mesh.indices().as_chunks::<3>().0 {
+            for pair in [(0, 1), (1, 2), (2, 0)] {
+                let (a, b) = (triangle[pair.0], triangle[pair.1]);
+                if !adjacency[a as usize].contains(&b) {
+                    adjacency[a as usize].push(b);
+                }
+                if !adjacency[b as usize].contains(&a) {
+                    adjacency[b as usize].push(a);
+                }
+                let key = (a.min(b), a.max(b));
+                *edges.entry(key).or_default() += 1;
+            }
+        }
+        let mut seen = vec![false; vertices];
+        let mut count = 0usize;
+        let mut queue = std::collections::VecDeque::new();
+        for seed in 0..vertices {
+            if seen[seed] {
+                continue;
+            }
+            count += 1;
+            seen[seed] = true;
+            queue.push_back(seed as u32);
+            while let Some(vertex) = queue.pop_front() {
+                for next in &adjacency[vertex as usize] {
+                    if !seen[*next as usize] {
+                        seen[*next as usize] = true;
+                        queue.push_back(*next);
+                    }
+                }
+            }
+        }
+        let boundary = edges.values().filter(|uses| **uses == 1).count();
+        (count, boundary)
+    }
+
+    fn random_field(seed: u64) -> Vec<u32> {
+        let mut labels = vec![0u32; (SIDE * SIDE * SIDE) as usize];
+        let mut state = seed;
+        for z in 2..SIDE - 2 {
+            for y in 2..SIDE - 2 {
+                for x in 2..SIDE - 2 {
+                    state = state
+                        .wrapping_mul(6364136223846793005)
+                        .wrapping_add(1442695040888963407);
+                    if ((state >> 33) as usize).is_multiple_of(4) {
+                        labels[(x + SIDE * (y + SIDE * z)) as usize] = 1;
+                    }
+                }
+            }
+        }
+        labels
+    }
+
+    fn winding_error(traced: &Traced) -> f64 {
+        let mut centre = [0.0f64; 3];
+        let vertices = traced.mesh.vertices();
+        for vertex in vertices {
+            for (axis, value) in vertex.position().into_iter().enumerate() {
+                centre[axis] += f64::from(value);
+            }
+        }
+        for axis in centre.iter_mut() {
+            *axis /= vertices.len() as f64;
+        }
+        let mut wrong = 0.0f64;
+        let mut total = 0.0f64;
+        for triangle in traced.mesh.indices().as_chunks::<3>().0 {
+            let points = triangle.map(|index| vertices[index as usize].position());
+            let cross = (Vec3::from(points[1]) - Vec3::from(points[0]))
+                .cross(Vec3::from(points[2]) - Vec3::from(points[0]));
+            let middle = [0, 1, 2].map(|axis| {
+                f64::from(points[0][axis] + points[1][axis] + points[2][axis]) / 3.0 - centre[axis]
+            });
+            let alignment = cross.x as f64 * middle[0]
+                + cross.y as f64 * middle[1]
+                + cross.z as f64 * middle[2];
+            total += 1.0;
+            if alignment < 0.0 {
+                wrong += 1.0;
+            }
+        }
+        wrong / total
+    }
+
+    #[test]
+    fn noisy_fields_trace_watertight_shells_without_boundary_edges() {
+        for seed in [7u64, 19, 101] {
+            let labels = random_field(seed);
+            let Some(traced) = ({
+                let mut tracer = Tracer::new();
+                let low = 0u32;
+                let high = SIDE;
+                let cubes = band(&labels, low, high);
+                tracer.push(TraceBand::new(
+                    level(),
+                    [0, 0, low],
+                    [0..SIDE - 1, 0..SIDE - 1, 0..(high - low).min(SIDE - 1)],
+                    &cubes,
+                ));
+                tracer.finish()
+            }) else {
+                continue;
+            };
+            let (_, boundary) = components(&traced);
+            assert_eq!(
+                boundary, 0,
+                "a noisy field closes every surface edge, seed {seed} left {boundary} open"
+            );
+        }
+    }
+
+    #[test]
+    fn a_solid_blob_orients_every_triangle_outward() {
+        let traced = traced_in_bands(&cube(), SIDE);
+        let error = winding_error(&traced);
+        assert_eq!(
+            error, 0.0,
+            "every cube triangle faces outward, {error} of them do not"
+        );
+    }
+
+    #[test]
+    fn a_diagonal_thin_membrane_traces_one_watertight_shell() {
+        for thickness in [1u32, 2] {
+            let labels = diagonal_sheet(thickness);
+            let traced = traced_in_bands(&labels, SIDE);
+            let (count, boundary) = components(&traced);
+            println!(
+                "diagonal t{thickness}: triangles {} vertices {} components {count} boundary {boundary}",
+                traced.mesh.triangle_count(),
+                traced.mesh.vertex_count()
+            );
+        }
+        let labels = diagonal_sheet(1);
+        let traced = traced_in_bands(&labels, SIDE);
+        assert!(
+            traced.mesh.triangle_count() > 0,
+            "a one voxel membrane keeps its surface"
+        );
+        let (count, boundary) = components(&traced);
+        assert_eq!(
+            count, 1,
+            "a one voxel diagonal membrane stays one connected surface, not {count} fragments"
+        );
+        assert_eq!(
+            boundary, 0,
+            "the membrane shell closes without {boundary} boundary edges"
+        );
+    }
+
+    #[test]
+    fn an_axis_thin_membrane_traces_one_watertight_shell() {
+        let labels = sheet(8, 1);
+        let traced = traced_in_bands(&labels, SIDE);
+        assert!(
+            traced.mesh.triangle_count() > 0,
+            "a one voxel membrane keeps its surface"
+        );
+        let (count, boundary) = components(&traced);
+        assert_eq!(
+            count, 1,
+            "a one voxel axis membrane stays one connected surface, not {count} fragments"
+        );
+        assert_eq!(
+            boundary, 0,
+            "the membrane shell closes without {boundary} boundary edges"
+        );
     }
 
     #[test]

@@ -6,6 +6,8 @@ mod geometry;
 mod graph;
 mod hull;
 pub mod marching;
+pub mod mc33;
+mod mc33_table;
 mod mesh;
 mod packed;
 mod ray;

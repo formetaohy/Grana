@@ -2,7 +2,8 @@ use std::collections::HashMap;
 
 use glam::Vec3;
 
-use crate::marching::{CORNER, EDGE_CORNER, EDGE_TABLE, TRIANGLE_TABLE};
+use crate::marching::{CORNER, EDGE_CORNER};
+use crate::mc33;
 use crate::mesh::MeshVertex;
 
 const CELL_LIMIT: usize = 1 << 21;
@@ -135,28 +136,36 @@ impl Union {
                     bits |= 1 << corner;
                 }
             }
-            if EDGE_TABLE[bits as usize] == 0 {
+            if bits == 0 || bits == 0xFF {
                 continue;
             }
-            let table = TRIANGLE_TABLE[bits as usize];
-            let mut corner = 0;
-            while corner < 16 && table[corner] >= 0 {
+            let facet = mc33::triangles(&values);
+            let mut center = None;
+            for triple in &facet.triples[..facet.count] {
                 let mut triangle = [0u32; 3];
                 for (offset, vertex) in triangle.iter_mut().enumerate() {
-                    let edge = EDGE_CORNER[table[corner + offset] as usize];
-                    *vertex = self.vertex(
-                        &mut vertices,
-                        &mut edges,
-                        &values,
-                        &candidates,
-                        anchor,
-                        key,
-                        edge,
-                        object,
-                    );
+                    *vertex = if triple[offset] == mc33::CENTER {
+                        center.unwrap_or_else(|| {
+                            let vertex =
+                                self.centre(&mut vertices, &values, &candidates, anchor, object);
+                            center = Some(vertex);
+                            vertex
+                        })
+                    } else {
+                        let edge = EDGE_CORNER[triple[offset] as usize];
+                        self.vertex(
+                            &mut vertices,
+                            &mut edges,
+                            &values,
+                            &candidates,
+                            anchor,
+                            key,
+                            edge,
+                            object,
+                        )
+                    };
                 }
                 self.push(&vertices, &mut indices, triangle);
-                corner += 3;
             }
         }
         (vertices, indices)
@@ -222,6 +231,48 @@ impl Union {
         let vertex = vertices.len() as u32;
         vertices.push(MeshVertex::new(point.to_array(), normal.to_array(), object));
         edges.insert((lower, axis), vertex);
+        vertex
+    }
+
+    fn centre(
+        &self,
+        vertices: &mut Vec<MeshVertex>,
+        values: &[f32; 8],
+        candidates: &[u32],
+        anchor: Vec3,
+        object: u32,
+    ) -> u32 {
+        let mut normal = Vec3::ZERO;
+        for edge in EDGE_CORNER {
+            if values[edge[0]] * values[edge[1]] >= 0.0 {
+                continue;
+            }
+            let corner_a = CORNER[edge[0]];
+            let corner_b = CORNER[edge[1]];
+            let start = Vec3::new(corner_a[0] as f32, corner_a[1] as f32, corner_a[2] as f32);
+            let end = Vec3::new(corner_b[0] as f32, corner_b[1] as f32, corner_b[2] as f32);
+            let low = values[edge[0]];
+            let high = values[edge[1]];
+            let fraction = if (high - low).abs() > EPSILON {
+                (-low / (high - low)).clamp(0.0, 1.0)
+            } else {
+                0.5
+            };
+            let point = anchor + (start + (end - start) * fraction) * self.cell;
+            normal += self.normal(point, candidates, end - start);
+        }
+        let centre = anchor + Vec3::splat(0.5) * self.cell;
+        let normal = if normal.length_squared() > 1.0e-20 {
+            normal.normalize()
+        } else {
+            Vec3::Z
+        };
+        let vertex = vertices.len() as u32;
+        vertices.push(MeshVertex::new(
+            centre.to_array(),
+            normal.to_array(),
+            object,
+        ));
         vertex
     }
 

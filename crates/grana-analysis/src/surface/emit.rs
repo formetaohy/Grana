@@ -5,7 +5,8 @@ use grana_geometry::MeshVertex;
 
 use super::tile::Contact;
 use super::{EMPTY, OUTSIDE, Tile, find};
-use grana_geometry::marching::{CORNER, EDGE_CORNER, EDGE_TABLE, TRIANGLE_TABLE};
+use grana_geometry::marching::{CORNER, EDGE_CORNER, EDGE_TABLE};
+use grana_geometry::mc33;
 
 const WORD: usize = 64;
 const SHIFT: usize = 1;
@@ -108,17 +109,63 @@ impl Tile<'_> {
             return;
         }
         self.record_contact(object, &candidates, &values);
-        let table = TRIANGLE_TABLE[index as usize];
-        let mut corner = 0;
-        while corner < 16 && table[corner] >= 0 {
+        let shifted = values.map(|value| value - threshold);
+        let facet = mc33::triangles(&shifted);
+        let mut centre = None;
+        for triple in &facet.triples[..facet.count] {
             let mut triangle = [0u32; 3];
             for (offset, vertex) in triangle.iter_mut().enumerate() {
-                let edge = EDGE_CORNER[table[corner + offset] as usize];
-                *vertex = self.edge_vertex(edge[0], edge[1], &values, &corners, object);
+                *vertex = if triple[offset] == mc33::CENTER {
+                    centre.unwrap_or_else(|| {
+                        let vertex = self.centre_vertex(&values, &corners, object);
+                        centre = Some(vertex);
+                        vertex
+                    })
+                } else {
+                    let edge = EDGE_CORNER[triple[offset] as usize];
+                    self.edge_vertex(edge[0], edge[1], &values, &corners, object)
+                };
             }
             self.push_triangle(triangle, object);
-            corner += 3;
         }
+    }
+
+    fn centre_vertex(&mut self, values: &[f32; 8], corners: &[[i64; 3]; 8], object: u32) -> u32 {
+        let plan = self.pass.plan;
+        let mut gradient = Vec3::ZERO;
+        let mut count = 0.0f32;
+        for edge in EDGE_CORNER {
+            let low = values[edge[0]];
+            let high = values[edge[1]];
+            if (low - plan.threshold) * (high - plan.threshold) >= 0.0 {
+                continue;
+            }
+            let lower = [0, 1, 2].map(|axis| corners[edge[0]][axis].min(corners[edge[1]][axis]));
+            let direction =
+                [0, 1, 2].map(|axis| (corners[edge[1]][axis] - corners[edge[0]][axis]).abs());
+            let fraction = if (high - low).abs() > f32::EPSILON {
+                ((plan.threshold - low) / (high - low)).clamp(0.0, 1.0)
+            } else {
+                0.5
+            };
+            let point =
+                [0, 1, 2].map(|axis| lower[axis] as f32 + direction[axis] as f32 * fraction);
+            gradient += self.normal(point, Vec3::ZERO);
+            count += 1.0;
+        }
+        let centre = [0, 1, 2].map(|axis| (corners[0][axis] + corners[6][axis]) as f32 * 0.5);
+        let gradient = gradient / count.max(1.0);
+        let normal = if gradient.length_squared() > 1.0e-20 {
+            gradient.normalize()
+        } else {
+            Vec3::Z
+        };
+        let world = plan.placement().voxel_center(centre);
+        let vertex = self.vertices.len() as u32;
+        self.vertices
+            .push(MeshVertex::new(world, normal.to_array(), object));
+        self.keys.push(u64::MAX);
+        vertex
     }
 
     fn record_contact(&mut self, object: u32, candidates: &[u32; 8], values: &[f32; 8]) {

@@ -159,14 +159,22 @@ impl<'a> Assembler<'a> {
         let mut normals: Vec<[f32; 3]> = Vec::with_capacity(vertices.len());
         let mut welded = Vec::with_capacity(vertices.len());
         for (index, vertex) in vertices.iter().enumerate() {
-            let slot = match weld.get(&keys[index]) {
-                Some(slot) => *slot,
-                None => {
-                    let slot = positions.len() as u32;
-                    weld.insert(keys[index], slot);
-                    positions.push(vertex.position());
-                    normals.push([0.0; 3]);
-                    slot
+            let key = keys[index];
+            let slot = if key == u64::MAX {
+                let slot = positions.len() as u32;
+                positions.push(vertex.position());
+                normals.push([0.0; 3]);
+                slot
+            } else {
+                match weld.get(&key) {
+                    Some(slot) => *slot,
+                    None => {
+                        let slot = positions.len() as u32;
+                        weld.insert(key, slot);
+                        positions.push(vertex.position());
+                        normals.push([0.0; 3]);
+                        slot
+                    }
                 }
             };
             let normal = &mut normals[slot as usize];

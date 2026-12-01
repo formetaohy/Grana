@@ -32,12 +32,6 @@ fn noise(seed: u32) -> impl FnMut() -> f32 {
     }
 }
 
-static SERIAL: std::sync::Mutex<()> = std::sync::Mutex::new(());
-
-fn serial() -> std::sync::MutexGuard<'static, ()> {
-    SERIAL.lock().unwrap_or_else(|error| error.into_inner())
-}
-
 struct Bench {
     weights: PathBuf,
     ledger: Arc<Ledger>,
@@ -55,6 +49,11 @@ fn bench() -> Option<Bench> {
 }
 
 impl Bench {
+    fn budget(&self) -> u64 {
+        let external = self.ledger.measured().unwrap_or(0);
+        self.ledger.spare().saturating_sub(external)
+    }
+
     fn run(&self, segmenter: &Segmenter, depth: u32, plan: Plan) -> Volume {
         let planes = planes(SIDE, SIDE, depth);
         let mut progress = |_| {};
@@ -86,14 +85,13 @@ fn shallow_volumes_keep_their_labels() {
         println!("no graphics device or weights, skipping");
         return;
     };
-    let _serial = serial();
     let settings =
         Settings::new(0.5, 0.0, 0.0).expect("the shallow decode keeps every foreground voxel");
     let mut failures = Vec::new();
     for depth in [1u32, 2, 4, 8] {
         let segmenter =
             Segmenter::open(&bench.weights, settings).expect("the weights stay resident");
-        let spare = bench.ledger.spare();
+        let spare = bench.budget();
         let plan = segmenter
             .plan(depth, spare)
             .expect("the planner fits the shallow volume inside the budget");
@@ -119,7 +117,6 @@ fn splitting_the_decode_keeps_every_label() {
         println!("no graphics device or weights, skipping");
         return;
     };
-    let _serial = serial();
     let depth = 8;
     let settings =
         Settings::new(0.5, 0.0, 0.0).expect("the striped decode keeps every foreground voxel");
@@ -148,8 +145,7 @@ fn deep_volumes_segment_inside_the_budget() {
         println!("no graphics device or weights, skipping");
         return;
     };
-    let _serial = serial();
-    let spare = bench.ledger.spare();
+    let spare = bench.budget();
     for depth in [16u32, 32, 64] {
         let segmenter = bench.opened(depth);
         let Ok(plan) = segmenter.plan(depth, spare) else {
@@ -173,7 +169,6 @@ fn tiled_volumes_hold_together_across_the_seams() {
         println!("no graphics device or weights, skipping");
         return;
     };
-    let _serial = serial();
     let (width, height, depth) = (1280u32, 1280u32, 8u32);
     let voxels = (width * height) as usize;
     let radius = 60.0f32;
@@ -202,7 +197,7 @@ fn tiled_volumes_hold_together_across_the_seams() {
         })
         .collect();
     let segmenter = bench.opened(depth);
-    let spare = bench.ledger.spare();
+    let spare = bench.budget();
     let Ok(plan) = segmenter.plan(depth, spare) else {
         println!("the planner finds no split inside the budget");
         return;
