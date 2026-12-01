@@ -182,6 +182,7 @@ pub(crate) struct Residence {
     lost: usize,
     paced: Pacing,
     planned: bool,
+    verified: bool,
 }
 
 impl Residence {
@@ -209,6 +210,7 @@ impl Residence {
             lost: 0,
             paced: Pacing::default(),
             planned: false,
+            verified: false,
         }
     }
 
@@ -460,8 +462,7 @@ impl Residence {
             held.kept = allowed;
             room -= allowed;
         }
-        self.absent = self.visible.iter().map(|held| held.kept).sum();
-        self.unfetchable = 0;
+        self.verified = false;
         self.visible_total = total;
     }
 
@@ -550,11 +551,11 @@ impl Residence {
     }
 
     fn complete(&self) -> bool {
-        self.planned && self.absent == 0
+        self.planned && self.verified && self.absent == 0
     }
 
     pub(crate) fn pending(&self) -> bool {
-        self.planned && (self.absent > 0 || !self.refreshes.is_empty())
+        self.planned && (!self.verified || self.absent > 0 || !self.refreshes.is_empty())
     }
 
     fn prefetch_ready(&self, delivery: Delivery) -> bool {
@@ -637,6 +638,7 @@ impl Residence {
         self.absent = absent;
         self.unfetchable = unfetchable;
         self.lost = lost;
+        self.verified = true;
         for request in self.refreshes.iter().copied() {
             if !pending.contains(&request) {
                 requests.volume.push(request);
