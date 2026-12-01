@@ -265,7 +265,7 @@ fn dataset(pyramid: &Pyramid, slots: Slots, record_limit: usize, labels: usize) 
     charges.set(Charge::Shadow, shadow::bytes(pyramid));
     charges.set(
         Charge::Scene,
-        table::bytes(pyramid.channel_count(), labels, table::lut_width(pyramid)),
+        table::bytes(labels, palette_entries(pyramid)),
     );
     charges.set(Charge::Upload, Upload::bytes());
     charges
@@ -276,9 +276,11 @@ fn per_slot(slot_bytes: u64) -> u64 {
 }
 
 fn floor(pyramid: &Pyramid, labels: usize) -> u64 {
-    shadow::bytes(pyramid)
-        + table::bytes(pyramid.channel_count(), labels, table::lut_width(pyramid))
-        + Upload::bytes()
+    shadow::bytes(pyramid) + table::bytes(labels, palette_entries(pyramid)) + Upload::bytes()
+}
+
+fn palette_entries(pyramid: &Pyramid) -> usize {
+    crate::table::Coverage::of(pyramid).entries()
 }
 
 pub(crate) fn slot_bytes(pyramid: &Pyramid) -> u64 {

@@ -50,7 +50,6 @@ struct ChannelData {
     opacity: f32,
     start: f32,
     inverse: f32,
-    lut_row: f32,
     threshold: f32,
     material: f32,
     mode: f32,
@@ -59,12 +58,13 @@ struct ChannelData {
     value_span: f32,
     label_base: f32,
     label_span: f32,
+    palette_base: f32,
+    palette_width: f32,
 }
 
 @group(0) @binding(0) var<uniform> frame: FrameData;
 @group(0) @binding(2) var<storage, read> channels: array<ChannelData>;
-@group(0) @binding(4) var lut_sampler: sampler;
-@group(0) @binding(5) var extinction_lut: texture_2d<f32>;
+@group(0) @binding(4) var<storage, read> palette: array<vec4<f32>>;
 @group(0) @binding(6) var<storage, read> labels: array<vec2<f32>>;
 
 const MINIMUM_TRANSMITTANCE: f32 = 0.003;
@@ -218,12 +218,15 @@ fn channel_position(index: u32, unit: f32) -> f32 {
 }
 
 fn channel_tau(index: u32, unit: f32) -> vec4<f32> {
-    return textureSampleLevel(
-        extinction_lut,
-        lut_sampler,
-        vec2<f32>(channel_position(index, unit), channels[index].lut_row),
-        0.0,
-    );
+    let channel = channels[index];
+    let width = channel.palette_width;
+    let position = channel_position(index, unit) * width - 0.5;
+    let lower = floor(position);
+    let fraction = position - lower;
+    let base = u32(channel.palette_base);
+    let low = base + u32(clamp(lower, 0.0, width - 1.0));
+    let high = base + u32(clamp(lower + 1.0, 0.0, width - 1.0));
+    return mix(palette[low], palette[high], fraction);
 }
 
 const PACK: u32 = 4u;

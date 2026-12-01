@@ -111,12 +111,13 @@ impl Resources {
             }],
         });
         let shadow = Shadow::new(device, layouts, pipelines, pyramid);
+        let coverage = crate::table::Coverage::of(pyramid);
         let scene = crate::table::SceneTable::new(
             device,
             layouts,
-            channels,
+            coverage,
             crate::label::label_capacity(pyramid),
-            crate::table::lut_width(pyramid),
+            coverage.entries(),
         );
         let upload = crate::upload::Upload::new(device);
         let resources = Self {

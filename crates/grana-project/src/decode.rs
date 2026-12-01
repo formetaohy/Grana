@@ -588,9 +588,6 @@ impl Decode for TransferFunction {
             }
             1 => {
                 let count = reader.count(2)?;
-                if count > 256 {
-                    return Err(FAULT_VALUE);
-                }
                 let mut colors = Vec::with_capacity(count);
                 for _ in 0..count {
                     let mut color = [0.0; 3];

@@ -1,11 +1,9 @@
 use bytemuck::cast_slice;
 use grana_gpu::Table;
-use grana_volume::{CHANNEL_LIMIT, Intensity, PACK, PACK_LIMIT, Pyramid};
-use half::f16;
+use grana_volume::{CHANNEL_LIMIT, ChannelInfo, Intensity, PACK, PACK_LIMIT, Pyramid};
 use wgpu::{
-    BindGroup, BindGroupDescriptor, BindGroupEntry, BindingResource, Buffer, BufferUsages, Device,
-    Queue, Sampler, SamplerDescriptor, Texture, TextureDescriptor, TextureDimension, TextureFormat,
-    TextureUsages, TextureView, TextureViewDescriptor, util::DeviceExt,
+    BindGroup, BindGroupDescriptor, BindGroupEntry, Buffer, BufferUsages, Device, Queue,
+    util::DeviceExt,
 };
 
 use crate::frame::FrameData;
@@ -15,7 +13,7 @@ use crate::schema::ChannelRow;
 use crate::upload::Upload;
 use grana_display::{TransferFunction, VolumeMode};
 
-const LUT_SIZE: usize = 1024;
+const RAMP_ENTRIES: usize = 1024;
 
 const TRANSPARENT_ALPHA: f32 = 0.999;
 
@@ -29,7 +27,6 @@ struct ChannelData {
     opacity: f32,
     start: f32,
     inverse: f32,
-    lut_row: f32,
     threshold: f32,
     material: f32,
     mode: f32,
@@ -38,6 +35,8 @@ struct ChannelData {
     value_span: f32,
     label_base: f32,
     label_span: f32,
+    palette_base: f32,
+    palette_width: f32,
 }
 
 #[repr(C)]
@@ -47,28 +46,70 @@ struct NeutralData {
 }
 
 const _: () = {
-    assert!(size_of::<ChannelData>() == 48);
+    assert!(size_of::<ChannelData>() == 52);
     assert!(size_of::<NeutralData>() == 432);
 };
 
-pub(crate) fn bytes(channels: usize, labels: usize, lut: usize) -> u64 {
+#[derive(Clone, Copy, Debug)]
+pub struct Coverage {
+    channels: usize,
+    bases: [usize; CHANNEL_LIMIT],
+    widths: [usize; CHANNEL_LIMIT],
+}
+
+impl Coverage {
+    pub fn of(pyramid: &Pyramid) -> Self {
+        let channels = pyramid.channel_count();
+        assert!(
+            (1..=CHANNEL_LIMIT).contains(&channels),
+            "a scene binds one to {CHANNEL_LIMIT} channels"
+        );
+        let mut bases = [0; CHANNEL_LIMIT];
+        let mut widths = [0; CHANNEL_LIMIT];
+        let mut base = 0;
+        for (index, channel) in pyramid.channels().iter().enumerate() {
+            let width = width_of(channel);
+            bases[index] = base;
+            widths[index] = width;
+            base += width;
+        }
+        Self {
+            channels,
+            bases,
+            widths,
+        }
+    }
+
+    pub fn channels(self) -> usize {
+        self.channels
+    }
+
+    pub fn entries(self) -> usize {
+        self.bases[self.channels - 1] + self.widths[self.channels - 1]
+    }
+
+    pub fn base(self, channel: usize) -> usize {
+        self.bases[channel]
+    }
+
+    pub fn width(self, channel: usize) -> usize {
+        self.widths[channel]
+    }
+}
+
+fn width_of(channel: &ChannelInfo) -> usize {
+    channel
+        .labels()
+        .map_or(RAMP_ENTRIES, |labels| labels as usize + 1)
+}
+
+pub(crate) fn bytes(labels: usize, palette: usize) -> u64 {
     let frames = 2 * size_of::<FrameData>() as u64;
     let neutral = size_of::<NeutralData>() as u64;
     let rows = 2 * (CHANNEL_LIMIT * size_of::<ChannelData>()) as u64;
-    let lut = lut as u64 * channels as u64 * size_of::<[u16; 4]>() as u64;
+    let palette = palette as u64 * size_of::<[f32; 4]>() as u64;
     let labels = 2 * labels_bytes(labels) as u64;
-    frames + neutral + rows + lut + labels
-}
-
-pub fn lut_width(pyramid: &Pyramid) -> usize {
-    pyramid
-        .channels()
-        .iter()
-        .map(|channel| match channel.labels() {
-            Some(labels) => labels as usize + 1,
-            None => LUT_SIZE,
-        })
-        .fold(LUT_SIZE, usize::max)
+    frames + neutral + rows + palette + labels
 }
 
 pub(crate) fn labels_bytes(capacity: usize) -> usize {
@@ -78,39 +119,42 @@ pub(crate) fn labels_bytes(capacity: usize) -> usize {
 pub(crate) struct SceneTable {
     frame: Buffer,
     channels: Table<ChannelData>,
+    palette: Table<[f32; 4]>,
     labels: Table<[f32; 2]>,
     shadow_frame: Buffer,
     shadow_channels: Table<ChannelData>,
+    shadow_palette: Table<[f32; 4]>,
     shadow_labels: Table<[f32; 2]>,
     shadow_group: BindGroup,
-    lut: Texture,
-    transfers: Vec<Option<TransferFunction>>,
+    transforms: Vec<Option<TransferFunction>>,
     thresholds: Vec<Option<f32>>,
+    coverage: Coverage,
     floor: f32,
     packs: [u32; 4],
     group: BindGroup,
-    channels_count: usize,
     labels_capacity: usize,
-    lut_width: usize,
 }
 
 impl SceneTable {
     pub fn new(
         device: &Device,
         layouts: &Layouts,
-        channels: usize,
+        coverage: Coverage,
         labels: usize,
-        lut: usize,
+        palette: usize,
     ) -> Self {
-        assert!(
-            (1..=CHANNEL_LIMIT).contains(&channels),
-            "a scene binds one to {} channels",
-            CHANNEL_LIMIT
-        );
+        let channels = coverage.channels();
         assert!(labels > 0, "a scene reserves at least one label row");
         assert!(
-            lut >= LUT_SIZE,
-            "a transfer lookup table spans at least {LUT_SIZE} entries"
+            palette >= coverage.entries(),
+            "a scene reserves every entry of its palette"
+        );
+        assert!(
+            palette as u64 * size_of::<[f32; 4]>() as u64
+                <= device.limits().max_storage_buffer_binding_size,
+            "the palette of this dataset needs {} bytes and the graphics device binds at most {}",
+            palette * size_of::<[f32; 4]>(),
+            device.limits().max_storage_buffer_binding_size
         );
         let frame = uniform_buffer(device, "grana.frame.uniforms", size_of::<FrameData>());
         let neutral = NeutralData {
@@ -122,27 +166,13 @@ impl SceneTable {
             usage: BufferUsages::UNIFORM,
         });
         let table = Table::with_capacity(device, "grana.channels", CHANNEL_LIMIT);
+        let palette_table = Table::with_capacity(device, "grana.palette", palette);
         let labels_table = Table::with_capacity(device, "grana.labels", labels);
-        let lut_texture = transfer_texture(device, "grana.transfer.lut", channels, lut);
-        let lut_view = lut_texture.create_view(&TextureViewDescriptor {
-            label: Some("grana.transfer.lut.view"),
-            ..Default::default()
-        });
-        let lut_sampler = device.create_sampler(&SamplerDescriptor {
-            label: Some("grana.transfer.lut.sampler"),
-            address_mode_u: wgpu::AddressMode::ClampToEdge,
-            address_mode_v: wgpu::AddressMode::ClampToEdge,
-            address_mode_w: wgpu::AddressMode::ClampToEdge,
-            mag_filter: wgpu::FilterMode::Linear,
-            min_filter: wgpu::FilterMode::Linear,
-            ..Default::default()
-        });
         let binding = SceneBinding {
             frame: &frame,
             neutral: &neutral,
             channels: table.buffer(),
-            sampler: &lut_sampler,
-            extinction: &lut_view,
+            palette: palette_table.buffer(),
             labels: labels_table.buffer(),
         };
         let group = scene_group(device, layouts, &binding);
@@ -152,33 +182,33 @@ impl SceneTable {
             size_of::<FrameData>(),
         );
         let shadow_channels = Table::with_capacity(device, "grana.shadow.channels", CHANNEL_LIMIT);
+        let shadow_palette = Table::with_capacity(device, "grana.shadow.palette", palette);
         let shadow_labels = Table::with_capacity(device, "grana.shadow.labels", labels);
         let shadow_binding = SceneBinding {
             frame: &shadow_frame,
             neutral: &neutral,
             channels: shadow_channels.buffer(),
-            sampler: &lut_sampler,
-            extinction: &lut_view,
+            palette: shadow_palette.buffer(),
             labels: shadow_labels.buffer(),
         };
         let shadow_group = scene_group(device, layouts, &shadow_binding);
         Self {
             frame,
             channels: table,
+            palette: palette_table,
             labels: labels_table,
             shadow_frame,
             shadow_channels,
+            shadow_palette,
             shadow_labels,
             shadow_group,
-            lut: lut_texture,
-            transfers: vec![None; channels],
+            transforms: vec![None; channels],
             thresholds: vec![None; channels],
+            coverage,
             floor: 0.0,
             packs: [0; 4],
             group,
-            channels_count: channels,
             labels_capacity: labels,
-            lut_width: lut,
         }
     }
 
@@ -187,7 +217,7 @@ impl SceneTable {
     }
 
     pub fn bytes(&self) -> u64 {
-        bytes(self.channels_count, self.labels_capacity, self.lut_width)
+        bytes(self.labels_capacity, self.coverage.entries())
     }
 
     pub fn shadow_group(&self) -> &BindGroup {
@@ -204,18 +234,21 @@ impl SceneTable {
     ) {
         assert_eq!(
             rows.len(),
-            self.channels_count,
+            self.coverage.channels(),
             "the scene carries one row per channel"
         );
         for (index, row) in rows.iter().enumerate() {
-            if self.transfers[index].as_ref() != Some(&row.transfer) {
+            if self.transforms[index].as_ref() != Some(&row.transfer) {
                 self.write_transfer(upload, index, &row.transfer);
-                self.transfers[index] = Some(row.transfer.clone());
+                self.transforms[index] = Some(row.transfer.clone());
             }
         }
-        let data = channel_data(rows, &self.thresholds, pyramid);
+        let data = channel_data(rows, &self.thresholds, pyramid, self.coverage);
         let _ = self.shadow_channels.write(device, queue, &data.rows);
         self.channels.write(device, queue, &data.rows);
+        let palette = palette_data(rows, self.coverage);
+        let _ = self.shadow_palette.write(device, queue, &palette);
+        self.palette.write(device, queue, &palette);
         let labels = label_data(rows);
         assert!(
             labels.len() <= self.labels_capacity,
@@ -244,27 +277,17 @@ impl SceneTable {
     }
 
     fn write_transfer(&mut self, upload: &mut Upload, row: usize, transfer: &TransferFunction) {
+        let width = self.coverage.width(row);
         assert!(
-            transfer.table_len().is_none_or(|len| len <= self.lut_width),
-            "an indexed transfer function holds at most {} colours, the width of its lookup table",
-            self.lut_width
+            transfer.table_len().is_none_or(|len| len <= width),
+            "an indexed transfer function of a channel holds at most {width} colours, the width of its palette row"
         );
-        let width = self.lut_width;
         let lut = transfer.lut(width);
-        let mut extinction = Vec::with_capacity(lut.len() * 4);
-        for [red, green, blue, alpha] in lut.iter() {
-            let opacity = alpha.clamp(0.0, TRANSPARENT_ALPHA);
-            for channel in [*red, *green, *blue, -(1.0 - opacity).ln()] {
-                extinction.push(f16::from_f32(channel).to_bits());
-            }
-        }
-        upload.texture(
-            &self.lut,
-            [0, row as u32, 0],
-            [width as u32, 1, 1],
-            (width as u32) * 8,
-            1,
-            cast_slice(&extinction),
+        let entries = palette_entries(&lut);
+        upload.buffer(
+            self.palette.buffer(),
+            (self.coverage.base(row) * size_of::<[f32; 4]>()) as u64,
+            cast_slice(&entries),
         );
         self.thresholds[row] = lut
             .iter()
@@ -277,8 +300,7 @@ struct SceneBinding<'a> {
     frame: &'a Buffer,
     neutral: &'a Buffer,
     channels: &'a Buffer,
-    sampler: &'a Sampler,
-    extinction: &'a TextureView,
+    palette: &'a Buffer,
     labels: &'a Buffer,
 }
 
@@ -301,11 +323,7 @@ fn scene_group(device: &Device, layouts: &Layouts, binding: &SceneBinding<'_>) -
             },
             BindGroupEntry {
                 binding: 4,
-                resource: BindingResource::Sampler(binding.sampler),
-            },
-            BindGroupEntry {
-                binding: 5,
-                resource: BindingResource::TextureView(binding.extinction),
+                resource: binding.palette.as_entire_binding(),
             },
             BindGroupEntry {
                 binding: 6,
@@ -337,6 +355,29 @@ fn label_data(rows: &[ChannelRow]) -> Vec<[f32; 2]> {
     table
 }
 
+fn palette_entries(lut: &[[f32; 4]]) -> Vec<[f32; 4]> {
+    lut.iter()
+        .map(|[red, green, blue, alpha]| {
+            let opacity = alpha.clamp(0.0, TRANSPARENT_ALPHA);
+            [*red, *green, *blue, -(1.0 - opacity).ln()]
+        })
+        .collect()
+}
+
+fn palette_data(rows: &[ChannelRow], coverage: Coverage) -> Vec<[f32; 4]> {
+    let mut table = vec![[0.0f32; 4]; coverage.entries()];
+    for (index, row) in rows.iter().enumerate() {
+        let base = coverage.base(index);
+        for (offset, entry) in palette_entries(&row.transfer.lut(coverage.width(index)))
+            .into_iter()
+            .enumerate()
+        {
+            table[base + offset] = entry;
+        }
+    }
+    table
+}
+
 struct ChannelTable {
     rows: Vec<ChannelData>,
     floor: f32,
@@ -347,13 +388,13 @@ fn channel_data(
     rows: &[ChannelRow],
     thresholds: &[Option<f32>],
     pyramid: &Pyramid,
+    coverage: Coverage,
 ) -> ChannelTable {
     let mut floor = f32::INFINITY;
     let mut channels = 0u32;
     let mut peaks = 0u32;
     let mut categoricals = 0u32;
     let mut label_base = 0u32;
-    let mut label_spans = vec![0u32; rows.len()];
     let rows = rows
         .iter()
         .enumerate()
@@ -369,7 +410,6 @@ fn channel_data(
             let opaque = thresholds[index];
             let mode = row.volume.mode();
             let span = row.labels.as_ref().map_or(0, Labels::span);
-            label_spans[index] = span;
             let base = label_base;
             label_base += span;
             let visible =
@@ -402,7 +442,6 @@ fn channel_data(
                 opacity,
                 start,
                 inverse,
-                lut_row: (index as f32 + 0.5) / rows.len() as f32,
                 threshold,
                 material: f32::from(u8::from(categorical)),
                 mode: mode.index() as f32,
@@ -411,6 +450,8 @@ fn channel_data(
                 value_span: range.span(),
                 label_base: base as f32,
                 label_span: span as f32,
+                palette_base: coverage.base(index) as f32,
+                palette_width: coverage.width(index) as f32,
             }
         })
         .collect();
@@ -425,23 +466,6 @@ fn channel_data(
         floor,
         packs: [channels, packs, peaks, categoricals],
     }
-}
-
-fn transfer_texture(device: &Device, label: &str, channels: usize, lut: usize) -> Texture {
-    device.create_texture(&TextureDescriptor {
-        label: Some(label),
-        size: wgpu::Extent3d {
-            width: lut as u32,
-            height: channels as u32,
-            depth_or_array_layers: 1,
-        },
-        mip_level_count: 1,
-        sample_count: 1,
-        dimension: TextureDimension::D2,
-        format: TextureFormat::Rgba16Float,
-        usage: TextureUsages::TEXTURE_BINDING | TextureUsages::COPY_DST,
-        view_formats: &[],
-    })
 }
 
 fn unit_at(start: f32, inverse: f32, position: f32) -> f32 {

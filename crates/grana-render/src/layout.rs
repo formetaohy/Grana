@@ -70,8 +70,7 @@ impl Layouts {
                     ShaderStages::VERTEX_FRAGMENT.union(ShaderStages::COMPUTE),
                 ),
                 storage(2, ShaderStages::FRAGMENT.union(ShaderStages::COMPUTE), true),
-                sampler(4, ShaderStages::FRAGMENT.union(ShaderStages::COMPUTE)),
-                texture(5, ShaderStages::FRAGMENT.union(ShaderStages::COMPUTE)),
+                storage(4, ShaderStages::FRAGMENT.union(ShaderStages::COMPUTE), true),
                 storage(6, ShaderStages::FRAGMENT.union(ShaderStages::COMPUTE), true),
             ],
         });

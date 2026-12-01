@@ -574,9 +574,46 @@ fn a_label_domain_past_the_palette_width_keeps_its_colours() {
         Some(1230),
         "the volume declares the labels it holds"
     );
+    let coverage = grana_render::PaletteCoverage::of(&pyramid);
     assert!(
-        grana_render::table_lut_width(&pyramid) >= 1231,
+        coverage.width(0) >= 1231,
         "the palette table spans the labels the channel holds"
+    );
+    let scene = Scene::new(grana_scene::Dataset::synthetic("wide", pyramid.clone()));
+    let transfer = scene.channels[0].transfer();
+    assert_eq!(
+        transfer.table_len(),
+        Some(1231),
+        "the palette of a label channel carries an entry per label"
+    );
+    let width = coverage.width(0);
+    let display = pyramid.channels()[0].display();
+    let entries = transfer.lut(width);
+    let palette = |label: usize| {
+        let position = (label as f32 - display.min()) / display.span();
+        let x = position * width as f32 - 0.5;
+        let lower = (x.floor().max(0.0) as usize).min(entries.len() - 1);
+        let upper = (lower + 1).min(entries.len() - 1);
+        let fraction = (x - lower as f32).clamp(0.0, 1.0);
+        std::array::from_fn(|component| {
+            entries[lower][component]
+                + (entries[upper][component] - entries[lower][component]) * fraction
+        })
+    };
+    let last = 1230usize;
+    let expected = grana_display::srgb_to_linear(grana_display::identity(last as u32));
+    let held: [f32; 4] = palette(last);
+    for channel in 0..3 {
+        assert!(
+            (held[channel] - expected[channel]).abs() < 1.0e-3,
+            "the last label {last} channel {channel} reads {} against {}",
+            held[channel],
+            expected[channel]
+        );
+    }
+    assert!(
+        palette(0)[3] <= 1.0e-4,
+        "the background of a label channel stays transparent"
     );
 }
 

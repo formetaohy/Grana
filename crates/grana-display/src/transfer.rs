@@ -63,8 +63,6 @@ impl Stop {
     }
 }
 
-const TABLE_LIMIT: usize = 1024;
-
 #[derive(Clone, Debug, PartialEq)]
 pub enum TransferFunction {
     Ramp { stops: Vec<Stop> },
@@ -128,8 +126,8 @@ impl TransferFunction {
     pub fn indexed(colors: impl Into<Vec<[f32; 3]>>) -> Self {
         let colors = colors.into();
         assert!(
-            (2..=TABLE_LIMIT).contains(&colors.len()),
-            "an indexed transfer function holds two to {TABLE_LIMIT} colours"
+            colors.len() >= 2,
+            "an indexed transfer function holds at least two colours"
         );
         assert!(
             colors

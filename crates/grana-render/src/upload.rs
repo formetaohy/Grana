@@ -72,37 +72,6 @@ impl Upload {
         STAGING_BYTES
     }
 
-    pub fn texture(
-        &mut self,
-        texture: &Texture,
-        origin: [u32; 3],
-        extent: [u32; 3],
-        row_bytes: u32,
-        rows: u32,
-        bytes: &[u8],
-    ) {
-        assert!(
-            row_bytes.is_multiple_of(wgpu::COPY_BYTES_PER_ROW_ALIGNMENT),
-            "an uploaded image row keeps the copy row alignment"
-        );
-        assert_eq!(
-            bytes.len() as u64,
-            u64::from(row_bytes) * u64::from(rows) * u64::from(extent[2].max(1)),
-            "an uploaded image covers its rows"
-        );
-        let offset = self.reserve(bytes, ALIGNMENT) as u64;
-        self.payload += bytes.len() as u64;
-        self.commanded += 1;
-        self.copies.push(Copy::Texture {
-            texture: texture.clone(),
-            origin,
-            extent,
-            rows,
-            row_bytes,
-            offset,
-        });
-    }
-
     pub fn bricks(
         &mut self,
         texture: &Texture,

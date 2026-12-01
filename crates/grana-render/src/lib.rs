@@ -58,4 +58,4 @@ pub use splat::{
     SplatLevel, SplatStyle, Splats,
 };
 pub use statistics::Statistics;
-pub use table::lut_width as table_lut_width;
+pub use table::Coverage as PaletteCoverage;
