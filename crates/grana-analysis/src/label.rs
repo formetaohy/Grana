@@ -172,7 +172,7 @@ impl LabelBuilder {
             };
             statistics.push(SurfaceStatistics::new(
                 object.voxels,
-                traced.volumes[slot],
+                count * f64::from(info.basis().determinant().abs()),
                 traced.areas[slot],
                 centroid,
                 Bounds::new(low, high),

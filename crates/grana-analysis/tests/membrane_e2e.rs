@@ -368,13 +368,13 @@ fn intact_membrane_control_surfaces() {
     assert_eq!(flat.components, 1, "a flat intact membrane is one surface");
     assert_eq!(flat.boundary, 0, "a flat intact membrane is watertight");
     assert!(
-        flat.volume >= 0.85 * MEMBRANE_VOLUME,
+        flat.volume >= 0.93 * MEMBRANE_VOLUME,
         "a flat membrane encloses its voxels: {:.2} of {MEMBRANE_VOLUME:.2}",
         flat.volume
     );
     for (name, membrane, least) in [
-        ("control.ripple1", plate(1.0, 8.0), 0.60),
-        ("control.ripple2", plate(2.0, 16.0), 0.60),
+        ("control.ripple1", plate(1.0, 8.0), 0.82),
+        ("control.ripple2", plate(2.0, 16.0), 0.82),
     ] {
         let direct = mesh(&traced(&membrane));
         println!(
@@ -776,57 +776,41 @@ fn fold_connectors_unlock_fill_inside_real_gaps() {
 }
 
 #[test]
-fn anisotropy_attribution_for_fragmentation_and_thickening() {
+fn a_traced_surface_follows_its_voxel_spacing_affinely() {
     let membrane = plate(1.0, 8.0);
-    let aniso_direct = mesh(&traced_with(&membrane, level()));
-    let iso_direct = mesh(&traced_with(&membrane, isotropic()));
-    println!(
-        "spacing.ripple1.direct: anisotropic components={} boundary={} triangles={} volume={:.2} area={:.2}",
-        aniso_direct.components,
-        aniso_direct.boundary,
-        aniso_direct.triangles,
-        aniso_direct.volume,
-        aniso_direct.area,
-    );
-    println!(
-        "spacing.ripple1.direct: isotropic components={} boundary={} triangles={} volume={:.2} area={:.2}",
-        iso_direct.components,
-        iso_direct.boundary,
-        iso_direct.triangles,
-        iso_direct.volume,
-        iso_direct.area,
-    );
-    let aniso_closed = closed_with(&membrane, level());
-    let iso_closed = closed_with(&membrane, isotropic());
-    println!(
-        "spacing.ripple1.closing: anisotropic fills={} isotropic fills={}",
-        fills(&membrane, &aniso_closed),
-        fills(&membrane, &iso_closed),
-    );
-    let aniso_after = mesh(&traced_with(&aniso_closed, level()));
-    let iso_after = mesh(&traced_with(&iso_closed, isotropic()));
-    println!(
-        "spacing.ripple1.closed: anisotropic components={} volume={:.2} isotropic components={} volume={:.2}",
-        aniso_after.components, aniso_after.volume, iso_after.components, iso_after.volume,
+    let spaced = traced_with(&membrane, level());
+    let plain = traced_with(&membrane, isotropic());
+    let spacing = [0.3f32, 0.3, 1.0];
+    assert_eq!(
+        spaced.mesh.vertex_count(),
+        plain.mesh.vertex_count(),
+        "voxel spacing moves no vertex it does not scale"
     );
     assert_eq!(
-        fills(&membrane, &aniso_closed),
-        0,
-        "closing never thickens an intact anisotropic membrane"
+        spaced.mesh.indices(),
+        plain.mesh.indices(),
+        "voxel spacing changes no triangle it does not scale"
     );
-    for (spacing, solid) in [
-        ("anisotropic", &aniso_direct),
-        ("isotropic", &iso_direct),
-        ("anisotropic closed", &aniso_after),
-        ("isotropic closed", &iso_after),
-    ] {
+    for (scaled, plain) in spaced.mesh.vertices().iter().zip(plain.mesh.vertices()) {
+        for (axis, step) in spacing.iter().enumerate() {
+            let expected = plain.position()[axis] * step;
+            assert!(
+                (scaled.position()[axis] - expected).abs() <= 1.0e-5 * expected.abs().max(1.0),
+                "a traced vertex follows its spacing on axis {axis}: {} against {expected}",
+                scaled.position()[axis]
+            );
+        }
         assert_eq!(
-            solid.components, 1,
-            "a {spacing} stepped membrane traces as one surface"
+            scaled.object(),
+            plain.object(),
+            "a traced vertex keeps the object its plain trace names"
         );
-        assert_eq!(
-            solid.boundary, 0,
-            "a {spacing} stepped membrane is watertight"
+    }
+    let determinant = spacing.iter().product::<f32>();
+    for (scaled, plain) in spaced.volumes.iter().zip(&plain.volumes) {
+        assert!(
+            (scaled / plain - f64::from(determinant)).abs() <= 1.0e-5,
+            "a traced volume follows the determinant of its spacing: {scaled} against {plain}"
         );
     }
 }

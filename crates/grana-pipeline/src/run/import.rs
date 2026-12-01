@@ -87,7 +87,7 @@ pub fn import(
             .untransform(warp.translation())
             .map(|value| value.round() as i64);
         let mut builder = LabelBuilder::membrane(image_level, info, &reader.no_data());
-        let halo = trace_halo(info);
+        let halo = trace_halo();
         for (origin, core) in &cores {
             if cancel.load(Ordering::Relaxed) {
                 return Ok(());

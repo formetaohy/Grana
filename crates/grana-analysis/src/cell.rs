@@ -248,7 +248,7 @@ impl<'a> Growth<'a> {
             return Ok(None);
         }
         let core_planes = (core.end - core.start) as usize;
-        let trace = usize::try_from(trace_halo(self.level)).unwrap_or(usize::MAX);
+        let trace = usize::try_from(trace_halo()).unwrap_or(usize::MAX);
         let core_low = (core.start - domain.start) as usize;
         let core_high = core_low + core_planes;
         let low = core_low.saturating_sub(trace);

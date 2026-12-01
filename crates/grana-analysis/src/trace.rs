@@ -19,6 +19,7 @@ const BACKGROUND: u32 = 0;
 const BACKGROUND_TOLERANCE: f32 = 0.5;
 const PIECE_PLANES: u32 = 8;
 const BAND_RADIUS: f32 = 4.0;
+const BIN_SCALE: f32 = BAND_RADIUS * 0.75;
 
 #[derive(Clone, Copy, Eq, Hash, PartialEq)]
 struct EdgeKey {
@@ -150,37 +151,10 @@ impl<'a, L: TraceVoxel> TraceBand<'a, L> {
     }
 }
 
-struct Metric {
-    tensor: [f32; 9],
-    band: f32,
-    search_reach: [i32; 3],
-}
+const SEARCH_REACH: i32 = BAND_RADIUS as i32 + 1;
 
-impl Metric {
-    fn of(level: Level) -> Self {
-        let matrix = level.basis().matrix();
-        let tensor = matrix.transpose() * matrix;
-        let scale = matrix.determinant().abs().cbrt().max(1.0e-6);
-        let band = BAND_RADIUS * scale;
-        let inverse = tensor.inverse();
-        let search_reach = [0, 1, 2].map(|axis| {
-            let variance = inverse.col(axis)[axis].max(0.0);
-            (band * variance.sqrt()).ceil() as i32 + 1
-        });
-        Self {
-            tensor: tensor.to_cols_array(),
-            band,
-            search_reach,
-        }
-    }
-
-    fn halo(&self) -> u32 {
-        (self.search_reach[2] + 2) as u32 + crate::close::HALO
-    }
-}
-
-pub fn trace_halo(level: Level) -> u32 {
-    Metric::of(level).halo()
+pub fn trace_halo() -> u32 {
+    (SEARCH_REACH as u32 + 2) + crate::close::HALO
 }
 
 struct Field<'a, L: TraceVoxel> {
@@ -242,17 +216,16 @@ struct Faces {
     bins: FastMap<u64, Vec<usize>>,
     centers: Vec<[f32; 3]>,
     normals: Vec<usize>,
-    tensor: [f32; 9],
     bin_scale: f32,
 }
 
 impl Faces {
-    fn of<L: TraceVoxel>(field: &Field<'_, L>, metric: &Metric, cells: &Range<u32>) -> Self {
-        let reach = metric.search_reach;
+    fn of<L: TraceVoxel>(field: &Field<'_, L>, cells: &Range<u32>) -> Self {
+        let reach = SEARCH_REACH;
         let scope = [
-            (field.cells[0].start as i32 - reach[0])..(field.cells[0].end as i32 + reach[0] + 1),
-            (field.cells[1].start as i32 - reach[1])..(field.cells[1].end as i32 + reach[1] + 1),
-            (cells.start as i32 - reach[2])..(cells.end as i32 + reach[2] + 1),
+            (field.cells[0].start as i32 - reach)..(field.cells[0].end as i32 + reach + 1),
+            (field.cells[1].start as i32 - reach)..(field.cells[1].end as i32 + reach + 1),
+            (cells.start as i32 - reach)..(cells.end as i32 + reach + 1),
         ];
         let mut centers = Vec::new();
         let mut normals = Vec::new();
@@ -283,8 +256,7 @@ impl Faces {
             bins: FastMap::default(),
             centers,
             normals,
-            tensor: metric.tensor,
-            bin_scale: metric.band * 0.75,
+            bin_scale: BIN_SCALE,
         };
         for index in 0..faces.centers.len() {
             let key = faces.bin_key(faces.centers[index]);
@@ -304,8 +276,8 @@ impl Faces {
         key
     }
 
-    fn query(&self, centre: [f32; 3], metric: &Metric) -> f32 {
-        let mut best = metric.band * metric.band;
+    fn query(&self, centre: [f32; 3]) -> f32 {
+        let mut best = BAND_RADIUS * BAND_RADIUS;
         let base = [0, 1, 2].map(|axis| (centre[axis] / self.bin_scale).floor() as i64);
         for bz in -1..=1i64 {
             for by in -1..=1i64 {
@@ -330,24 +302,19 @@ impl Faces {
                 }
             }
         }
-        best.sqrt().min(metric.band)
+        best.sqrt().min(BAND_RADIUS)
     }
 
     fn squared_point_face(&self, point: [f32; 3], centre: [f32; 3], normal: usize) -> f32 {
-        let mut excess = [0.0f32; 3];
+        let mut squared = 0.0f32;
         for axis in 0..3 {
             let delta = (point[axis] - centre[axis]).abs();
-            excess[axis] = if axis == normal {
+            let excess = if axis == normal {
                 delta
             } else {
                 (delta - 0.5).max(0.0)
             };
-        }
-        let mut squared = 0.0f32;
-        for row in 0..3 {
-            for column in 0..3 {
-                squared += excess[row] * self.tensor[row * 3 + column] * excess[column];
-            }
+            squared += excess * excess;
         }
         squared
     }
@@ -355,17 +322,15 @@ impl Faces {
 
 struct Signed<'a, 'b, L: TraceVoxel> {
     field: &'a Field<'b, L>,
-    metric: &'a Metric,
     faces: &'a Faces,
     distances: FastMap<u64, f32>,
     exact: FastMap<(u32, u64), f32>,
 }
 
 impl<'a, 'b, L: TraceVoxel> Signed<'a, 'b, L> {
-    fn of(field: &'a Field<'b, L>, metric: &'a Metric, faces: &'a Faces) -> Self {
+    fn of(field: &'a Field<'b, L>, faces: &'a Faces) -> Self {
         Self {
             field,
-            metric,
             faces,
             distances: FastMap::default(),
             exact: FastMap::default(),
@@ -382,7 +347,7 @@ impl<'a, 'b, L: TraceVoxel> Signed<'a, 'b, L> {
             voxel[1] as f32 + 0.5,
             voxel[2] as f32 + 0.5,
         ];
-        let distance = self.faces.query(centre, self.metric);
+        let distance = self.faces.query(centre);
         self.distances.insert(key, distance);
         distance
     }
@@ -501,7 +466,7 @@ struct Piece {
 }
 
 impl Piece {
-    fn trace<L: TraceVoxel>(field: &Field<'_, L>, metric: &Metric, cells: Range<u32>) -> Self {
+    fn trace<L: TraceVoxel>(field: &Field<'_, L>, cells: Range<u32>) -> Self {
         let mut piece = Self {
             base: field.origin[2] + cells.start,
             frontier: field.origin[2] + cells.end,
@@ -510,8 +475,8 @@ impl Piece {
             ..Self::default()
         };
         let active = Active::of(field, &cells, 1);
-        let faces = Faces::of(field, metric, &cells);
-        let mut signed = Signed::of(field, metric, &faces);
+        let faces = Faces::of(field, &cells);
+        let mut signed = Signed::of(field, &faces);
         for z in cells {
             for y in field.cells[1].clone() {
                 let row =
@@ -804,7 +769,6 @@ impl Tracer {
     }
 
     fn band<L: TraceVoxel>(&mut self, field: Field<'_, L>) {
-        let metric = Metric::of(field.level);
         let cells = field.cells[2].clone();
         let planes = cells.end - cells.start;
         let threads = rayon::current_num_threads().max(1) as u32;
@@ -819,7 +783,7 @@ impl Tracer {
             .collect::<Vec<_>>();
         let traced = ranges
             .into_par_iter()
-            .map(|range| Piece::trace(&field, &metric, range))
+            .map(|range| Piece::trace(&field, range))
             .collect::<Vec<_>>();
         for piece in traced {
             let frontier = piece.frontier;
@@ -1051,7 +1015,7 @@ mod tests {
 
     fn traced_in_bands(labels: &[u32], span: u32) -> Traced {
         let mut tracer = Tracer::new();
-        let halo = trace_halo(level());
+        let halo = trace_halo();
         let mut z = 0u32;
         while z < SIDE {
             let top = (z + span).min(SIDE);
@@ -1085,7 +1049,7 @@ mod tests {
 
     fn traced_in_x_slabs(labels: &[u32], slab: u32) -> Traced {
         let mut tracer = Tracer::new();
-        let halo = trace_halo(level());
+        let halo = trace_halo();
         let mut x = 0u32;
         while x < SIDE {
             let top = (x + slab).min(SIDE);

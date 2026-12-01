@@ -89,7 +89,7 @@ pub fn trace(
     let core = u64::from(CUBE) * u64::from(CUBE) * u64::from(CUBE);
     let label_plane = u64::from(dims[0]) * u64::from(dims[1]) * size_of::<u32>() as u64;
     let cube_plane = label_plane * padded / core;
-    let halo = trace_halo(level);
+    let halo = trace_halo();
     let room = u32::try_from(WINDOW_BYTES / cube_plane.max(1))
         .unwrap_or(u32::MAX)
         .max(1);
@@ -182,11 +182,11 @@ pub fn trace(
     };
     let mut objects = Vec::with_capacity(traced.labels.len());
     let mut measured = Vec::with_capacity(traced.labels.len() * channels);
-    for ((label, volume), area) in traced.labels.iter().zip(&traced.volumes).zip(&traced.areas) {
+    for (label, area) in traced.labels.iter().zip(&traced.areas) {
         let voxels = voxels
             .get(*label)
             .unwrap_or_else(|| panic!("a traced label names at least one source voxel"));
-        objects.push(voxels.statistics(level, *volume, *area));
+        objects.push(voxels.statistics(level, *area));
         measured.extend(voxels.intensities());
     }
     let ids = ObjectIds::new(
@@ -537,7 +537,7 @@ impl LabelVoxel {
         }
     }
 
-    fn statistics(&self, level: Level, volume: f64, area: f64) -> SurfaceStatistics {
+    fn statistics(&self, level: Level, area: f64) -> SurfaceStatistics {
         assert!(self.count > 0, "a traced object encloses source voxels");
         let count = self.count as f64;
         let centroid = level.voxel_center([0, 1, 2].map(|axis| (self.sum[axis] / count) as f32));
@@ -545,7 +545,7 @@ impl LabelVoxel {
         let (low, high) = level.cell_bounds(self.low, high);
         SurfaceStatistics::new(
             self.count,
-            volume,
+            count * f64::from(level.basis().determinant().abs()),
             area,
             centroid,
             grana_geometry::Bounds::new(low, high),

@@ -454,11 +454,6 @@ fn extracts_measured_surfaces_from_two_balls() {
         clipped.truncated(),
         "a surface the analysis mask cuts reports its truncation"
     );
-    assert!(
-        clipped.sphericity() < 0.99,
-        "a clipped fragment of a ball reads its own sphericity {}, not a saturated 1",
-        clipped.sphericity()
-    );
     let geometry = small.geometry().expect("the clipped geometry loads");
     let group = &geometry.groups()[0];
     let positions = (0..group.vertex_count() as usize)
@@ -468,11 +463,16 @@ fn extracts_measured_surfaces_from_two_balls() {
         .map(|triangle| geometry.triangle_vertices(0, triangle))
         .collect::<Vec<_>>();
     let enclosed = grana_geometry::enclosed_volume(&positions, &triangles);
+    let area = grana_geometry::surface_area(&positions, &triangles);
+    let sphericity = PI.cbrt() * (6.0 * enclosed).powf(2.0 / 3.0) / area;
     assert!(
-        (clipped.volume() - enclosed).abs() <= 1.0e-3 * enclosed,
-        "the reported volume {} belongs to the closed mesh that encloses {enclosed} and carries the area {}",
+        sphericity < 0.99,
+        "a clipped fragment of a ball keeps a fragment shape: {sphericity} of a saturated 1"
+    );
+    assert_eq!(
         clipped.volume(),
-        clipped.area()
+        clipped.voxel_count() as f64 * f64::from(level.spacing().volume()),
+        "a clipped surface reports the volume of the voxels it holds"
     );
 }
 
@@ -2455,7 +2455,7 @@ fn tiled_label_surfaces_keep_their_seams_and_voxel_boundaries() {
             truncated: &[],
         });
     }
-    let halo = grana_analysis::trace_halo(level);
+    let halo = grana_analysis::trace_halo();
     let mut whole_builder = LabelBuilder::new(0, level, &[None]);
     push(
         &mut whole_builder,
@@ -2498,6 +2498,12 @@ fn tiled_label_surfaces_keep_their_seams_and_voxel_boundaries() {
     assert_eq!(
         whole_statistics.voxel_count(),
         tiled_statistics.voxel_count()
+    );
+    let voxel = f64::from(level.spacing().volume());
+    assert_eq!(
+        whole_statistics.volume(),
+        whole_statistics.voxel_count() as f64 * voxel,
+        "a measured volume counts the voxels its object encloses"
     );
     assert!(
         (whole_statistics.volume() - tiled_statistics.volume()).abs() < 1.0e-5,

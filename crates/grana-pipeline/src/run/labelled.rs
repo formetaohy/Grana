@@ -88,7 +88,7 @@ pub(super) fn surfaces(labelled: Labelled<'_>) -> Result<Option<SurfaceSet>, Str
     let info = reader.pyramid().level(level);
     let warps = drifts.warps(time, channels);
     let mut builder = Surfaces::new(level, info, &reader.no_data());
-    let halo = trace_halo(info);
+    let halo = trace_halo();
     let mut z = 0u32;
     while z < depth {
         let core = LABEL_SLAB.min(depth - z);
