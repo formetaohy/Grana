@@ -18,17 +18,28 @@ fn slice_color(point: vec3<f32>) -> vec4<f32> {
             if (!channel_active(channel)) {
                 continue;
             }
-            if (channel_empty(channel, values[component])) {
+            let value = values[component];
+            let extinction = channel_tau(channel, value);
+            var alpha = channel_opacity(channel);
+            if (channel_categorical(channel)) {
+                alpha *= label_alpha(channel, value);
+            } else {
+                if (channel_empty(channel, value)) {
+                    continue;
+                }
+                if (!channel_isosurface(channel) && !channel_maximum(channel)) {
+                    alpha = 1.0 - exp(-extinction.a * alpha);
+                }
+            }
+            if (alpha <= 0.0) {
                 continue;
             }
-            let opacity = channel_opacity(channel);
-            let extinction = channel_tau(channel, values[component]);
-            var alpha = opacity;
-            if (!channel_categorical(channel) && !channel_isosurface(channel) && !channel_maximum(channel)) {
-                alpha = 1.0 - exp(-extinction.a * opacity);
-            }
             alpha = clamp(alpha, 0.0, 0.999);
-            radiance += transmittance * alpha * extinction.rgb;
+            var color = extinction.rgb;
+            if (channel_categorical(channel) && label_selected(channel, value) > 0.5) {
+                color = mix(color, vec3<f32>(1.0, 0.86, 0.45), 0.55);
+            }
+            radiance += transmittance * alpha * color;
             transmittance *= 1.0 - alpha;
         }
     }
