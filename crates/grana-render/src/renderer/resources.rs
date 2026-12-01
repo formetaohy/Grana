@@ -111,7 +111,13 @@ impl Resources {
             }],
         });
         let shadow = Shadow::new(device, layouts, pipelines, pyramid);
-        let scene = crate::table::SceneTable::new(device, layouts, channels);
+        let scene = crate::table::SceneTable::new(
+            device,
+            layouts,
+            channels,
+            crate::label::label_capacity(pyramid),
+            crate::table::lut_width(pyramid),
+        );
         let upload = crate::upload::Upload::new(device);
         let resources = Self {
             pyramid: pyramid.clone(),

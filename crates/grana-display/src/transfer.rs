@@ -63,7 +63,7 @@ impl Stop {
     }
 }
 
-const TABLE_LIMIT: usize = 256;
+const TABLE_LIMIT: usize = 1024;
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum TransferFunction {
@@ -199,6 +199,13 @@ impl TransferFunction {
                     [red, green, blue, f32::from(u8::from(entry > 0))]
                 })
                 .collect(),
+        }
+    }
+
+    pub fn table_len(&self) -> Option<usize> {
+        match self {
+            Self::Ramp { .. } => None,
+            Self::Table { colors } => Some(colors.len()),
         }
     }
 }

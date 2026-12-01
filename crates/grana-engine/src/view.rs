@@ -4,8 +4,8 @@ use grana_display::{Camera, Shading, srgb_to_linear};
 
 use grana_lod::{LodMesh, LodView};
 use grana_render::{
-    ChannelRow, Digest, LABEL_IDENTITY, LABEL_LIMIT, Label, Labels, Layer, LayerKey, SceneFrame,
-    Splat, SplatChunk, SplatLevel, Splats, Style, Versions,
+    ChannelRow, Digest, Label, Labels, Layer, LayerKey, SceneFrame, Splat, SplatChunk, SplatLevel,
+    Splats, Style, Versions,
 };
 use grana_scene::{Item, ObjectFrame, ObjectSet, Scene, Selection};
 
@@ -606,9 +606,11 @@ fn label_tables(scene: &Scene) -> (Vec<Option<Labels>>, Vec<LabelRows>) {
 }
 
 fn label_table(scene: &Scene, set: &ObjectSet) -> (Labels, LabelRows) {
-    let mut rows = vec![Label::new(1.0, false); LABEL_LIMIT];
+    let span = label_span(scene.channel(set.channel()));
+    let width = span as usize;
+    let mut rows = vec![Label::new(1.0, false); width];
     rows[0] = Label::hidden();
-    let mut ids = vec![None; LABEL_LIMIT];
+    let mut ids = vec![None; width];
     if scene.shown(set) {
         let time = scene.time();
         let opacity = set.opacity();
@@ -619,7 +621,7 @@ fn label_table(scene: &Scene, set: &ObjectSet) -> (Labels, LabelRows) {
             .enumerate()
         {
             let label = id.raw() as usize;
-            if label == 0 || label >= LABEL_IDENTITY {
+            if label == 0 || label + 1 >= width {
                 continue;
             }
             let visible = set.visible_object(time, object);
@@ -638,15 +640,17 @@ fn label_table(scene: &Scene, set: &ObjectSet) -> (Labels, LabelRows) {
     } else {
         rows.fill(Label::hidden());
     }
-    let table = Labels::new(rows.into());
-    let base = set.channel() as u32 * LABEL_LIMIT as u32;
     (
-        table,
+        Labels::new(span, rows.into()),
         LabelRows {
-            base,
+            base: set.channel() as u32 * span,
             ids: ids.into(),
         },
     )
+}
+
+fn label_span(channel: &grana_volume::ChannelInfo) -> u32 {
+    grana_render::label_span(channel).max(2)
 }
 
 fn seed_stamp(scene: &Scene, set: &ObjectSet) -> u64 {

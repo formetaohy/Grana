@@ -4052,13 +4052,39 @@ fn label_volume() -> Volume {
     )
 }
 
-fn label_rows(hidden: Option<usize>) -> grana_render::Labels {
-    let mut rows = vec![grana_render::Label::new(1.0, false); grana_render::LABEL_LIMIT];
+fn label_rows(span: u32, hidden: Option<usize>) -> grana_render::Labels {
+    let mut rows = vec![grana_render::Label::new(1.0, false); span as usize];
     rows[0] = grana_render::Label::hidden();
     if let Some(hidden) = hidden {
         rows[hidden] = grana_render::Label::hidden();
     }
-    grana_render::Labels::new(rows.into())
+    grana_render::Labels::new(span, rows.into())
+}
+
+fn label_volume_of(high: u8, second: u8) -> Volume {
+    let extent = Extent::new(16, 16, 8);
+    let mut values = vec![0u8; extent.voxel_count() as usize];
+    for z in 1..7 {
+        for y in 2..14 {
+            for x in 2..7 {
+                values[extent.index(x, y, z) as usize] = high;
+            }
+            for x in 9..14 {
+                values[extent.index(x, y, z) as usize] = second;
+            }
+        }
+    }
+    let mut colors = vec![[0.0, 0.0, 0.0]; usize::from(high) + 1];
+    colors[usize::from(high)] = [0.2, 0.6, 1.0];
+    colors[usize::from(second)] = [1.0, 0.4, 0.2];
+    let table = grana_volume::ColorTable::new(colors);
+    Volume::new(
+        extent,
+        Spacing::new(1.0, 1.0, 1.0),
+        vec![
+            Channel::new("labels", [1.0, 1.0, 1.0], VoxelData::U8(values)).with_color_table(table),
+        ],
+    )
 }
 
 #[test]
@@ -4070,7 +4096,10 @@ fn picks_and_hides_the_objects_a_categorical_channel_paints() {
     let pyramid = volume.pyramid();
     let tint = pyramid.channels()[0].tint();
     let mut row = channels(&pyramid, &[TransferFunction::tinted(tint)]);
-    row[0].labels = Some(label_rows(None));
+    row[0].labels = Some(label_rows(
+        grana_render::label_span(&pyramid.channels()[0]),
+        None,
+    ));
     let shown = row.clone();
     let scene = SceneFrame {
         versions: versions(),
@@ -4110,7 +4139,10 @@ fn picks_and_hides_the_objects_a_categorical_channel_paints() {
         "a click on the second label names that object"
     );
     let painted = read_pixels(&gpu, &target, [SIDE, SIDE]);
-    row[0].labels = Some(label_rows(Some(2)));
+    row[0].labels = Some(label_rows(
+        grana_render::label_span(&pyramid.channels()[0]),
+        Some(2),
+    ));
     let hidden = SceneFrame {
         versions: versions(),
         channels: &row,
@@ -4138,6 +4170,91 @@ fn picks_and_hides_the_objects_a_categorical_channel_paints() {
     assert_ne!(
         painted, concealed,
         "hiding an object redraws the volume without it"
+    );
+}
+
+#[test]
+fn picks_and_hides_the_objects_of_a_label_domain_past_a_byte() {
+    let Some(gpu) = gpu() else {
+        return;
+    };
+    let volume = label_volume_of(200, 3);
+    let pyramid = volume.pyramid();
+    let tint = pyramid.channels()[0].tint();
+    let span = grana_render::label_span(&pyramid.channels()[0]) as usize;
+    assert_eq!(
+        span, 202,
+        "the label table spans the domain the channel declares"
+    );
+    let mut rows = vec![grana_render::Label::new(1.0, false); span];
+    rows[0] = grana_render::Label::hidden();
+    let mut row = channels(&pyramid, &[TransferFunction::tinted(tint)]);
+    row[0].labels = Some(grana_render::Labels::new(span as u32, rows.clone().into()));
+    let shown = row.clone();
+    let scene = SceneFrame {
+        versions: versions(),
+        channels: &shown,
+        shading: Shading::default(),
+        step_scale: 1.0,
+        layers: &[],
+        splats: Splats::empty(),
+        overlays: &[],
+    };
+    let camera = axis_camera(&volume);
+    let mut renderer = build_renderer(&gpu, &pyramid);
+    let target = texture(&gpu, SIDE);
+    let view_texture = target.create_view(&Default::default());
+    let view = View {
+        target: &view_texture,
+        camera: &camera,
+        region: Region::none(),
+        scene: &scene,
+        viewport: WHOLE,
+        delivery: grana_render::Delivery::Immediate,
+    };
+    settle(&gpu, &mut renderer, &view, &volume);
+    let level = pyramid.level(0);
+    let high = project(&camera, level.voxel_center([4.0, 8.0, 4.0]));
+    let low = project(&camera, level.voxel_center([11.0, 8.0, 4.0]));
+    assert!(renderer.request_pick(gpu.device(), gpu.queue(), high));
+    assert_eq!(
+        picked(&gpu, &mut renderer),
+        PickId::Label(200),
+        "a click on a label past a byte names its object"
+    );
+    assert!(renderer.request_pick(gpu.device(), gpu.queue(), low));
+    assert_eq!(
+        picked(&gpu, &mut renderer),
+        PickId::Label(3),
+        "the low label of the same domain still names its object"
+    );
+    let painted = read_pixels(&gpu, &target, [SIDE, SIDE]);
+    rows[200] = grana_render::Label::hidden();
+    row[0].labels = Some(grana_render::Labels::new(span as u32, rows.into()));
+    let hidden = SceneFrame {
+        versions: versions(),
+        channels: &row,
+        shading: Shading::default(),
+        step_scale: 1.0,
+        layers: &[],
+        splats: Splats::empty(),
+        overlays: &[],
+    };
+    let hidden_view = View {
+        scene: &hidden,
+        ..view
+    };
+    settle(&gpu, &mut renderer, &hidden_view, &volume);
+    assert!(renderer.request_pick(gpu.device(), gpu.queue(), high));
+    assert_eq!(
+        picked(&gpu, &mut renderer),
+        PickId::None,
+        "hiding a label past a byte leaves nothing to pick"
+    );
+    assert_ne!(
+        painted,
+        read_pixels(&gpu, &target, [SIDE, SIDE]),
+        "hiding a label past a byte redraws the volume without it"
     );
 }
 
@@ -4176,7 +4293,10 @@ fn a_one_voxel_sheet_is_hit_from_every_angle_and_step_scale() {
     let pyramid = volume.pyramid();
     let tint = pyramid.channels()[0].tint();
     let mut row = channels(&pyramid, &[TransferFunction::tinted(tint)]);
-    row[0].labels = Some(label_rows(None));
+    row[0].labels = Some(label_rows(
+        grana_render::label_span(&pyramid.channels()[0]),
+        None,
+    ));
     let target = texture(&gpu, SIDE);
     let view_texture = target.create_view(&Default::default());
     let mut camera = Camera::new(35.0);

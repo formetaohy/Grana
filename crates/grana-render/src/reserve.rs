@@ -98,14 +98,15 @@ impl Plan {
         pyramid: &Pyramid,
         allocation: Allocation,
         footprint: Footprint,
+        labels: usize,
         max_dimension: u32,
     ) -> Result<Self, String> {
         let slot_bytes = slot_bytes(pyramid);
         match allocation {
             Allocation::Display { budget, volume } => {
                 let (slots, record_limit, surface) =
-                    display(pyramid, budget, slot_bytes, max_dimension, volume)?;
-                let charges = dataset(pyramid, slots, record_limit);
+                    display(pyramid, budget, slot_bytes, labels, max_dimension, volume)?;
+                let charges = dataset(pyramid, slots, record_limit, labels);
                 Ok(Self::assemble(
                     budget,
                     slots,
@@ -122,6 +123,7 @@ impl Plan {
                     pyramid,
                     Slots::covering(MINIMUM_SLOTS as usize, max_dimension)?,
                     record_limit,
+                    labels,
                 );
                 let surface = (ceiling / SURFACE_SHARE).min(ceiling.saturating_sub(least.total()));
                 let mut slots = slots
@@ -130,7 +132,7 @@ impl Plan {
                     .min(brick_count(pyramid));
                 loop {
                     let grid = Slots::covering(slots, max_dimension)?;
-                    let charges = dataset(pyramid, grid, record_limit);
+                    let charges = dataset(pyramid, grid, record_limit, labels);
                     let total = charges.total() + surface;
                     if total <= ceiling {
                         return Ok(Self::assemble(
@@ -222,6 +224,7 @@ fn display(
     pyramid: &Pyramid,
     budget: u64,
     slot_bytes: u64,
+    labels: usize,
     max_dimension: u32,
     volume: bool,
 ) -> Result<(Slots, usize, u64), String> {
@@ -237,7 +240,7 @@ fn display(
     let held = budget
         .saturating_sub(brick::size(records))
         .saturating_sub(surface)
-        .saturating_sub(floor(pyramid));
+        .saturating_sub(floor(pyramid, labels));
     let affordable = (held / per_slot(slot_bytes)).max(1);
     let affordable = usize::try_from(affordable).unwrap_or(usize::MAX);
     let slots = match volume {
@@ -250,7 +253,7 @@ fn display(
     Ok((slots, record_limit, surface))
 }
 
-fn dataset(pyramid: &Pyramid, slots: Slots, record_limit: usize) -> Charges {
+fn dataset(pyramid: &Pyramid, slots: Slots, record_limit: usize, labels: usize) -> Charges {
     let capacity = slots.capacity();
     let (_, records) = BrickArena::plan(pyramid, record_limit)
         .expect("a planned arena holds the records of its levels");
@@ -260,7 +263,10 @@ fn dataset(pyramid: &Pyramid, slots: Slots, record_limit: usize) -> Charges {
     charges.set(Charge::Occupancy, occupancy::bytes(capacity));
     charges.set(Charge::Bake, bake::bytes(capacity));
     charges.set(Charge::Shadow, shadow::bytes(pyramid));
-    charges.set(Charge::Scene, table::bytes(pyramid.channel_count()));
+    charges.set(
+        Charge::Scene,
+        table::bytes(pyramid.channel_count(), labels, table::lut_width(pyramid)),
+    );
     charges.set(Charge::Upload, Upload::bytes());
     charges
 }
@@ -269,8 +275,10 @@ fn per_slot(slot_bytes: u64) -> u64 {
     slot_bytes + occupancy::bytes(1) + bake::bytes(1)
 }
 
-fn floor(pyramid: &Pyramid) -> u64 {
-    shadow::bytes(pyramid) + table::bytes(pyramid.channel_count()) + Upload::bytes()
+fn floor(pyramid: &Pyramid, labels: usize) -> u64 {
+    shadow::bytes(pyramid)
+        + table::bytes(pyramid.channel_count(), labels, table::lut_width(pyramid))
+        + Upload::bytes()
 }
 
 pub(crate) fn slot_bytes(pyramid: &Pyramid) -> u64 {
@@ -283,8 +291,10 @@ pub(crate) fn slot_bytes(pyramid: &Pyramid) -> u64 {
     source + atlas::STRUCTURE_BYTES
 }
 
-pub(crate) fn least(pyramid: &Pyramid, slot_bytes: u64) -> u64 {
-    slot_bytes * MINIMUM_SLOTS + coarsest_count(pyramid) as u64 * brick::RECORD_BYTES
+pub(crate) fn least(pyramid: &Pyramid, slot_bytes: u64, labels: usize) -> u64 {
+    slot_bytes * MINIMUM_SLOTS
+        + coarsest_count(pyramid) as u64 * brick::RECORD_BYTES
+        + floor(pyramid, labels)
 }
 
 fn coarsest_count(pyramid: &Pyramid) -> usize {

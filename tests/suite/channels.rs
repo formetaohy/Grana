@@ -464,6 +464,123 @@ fn a_label_volume_without_a_palette_earns_its_object_identity() {
 }
 
 #[test]
+fn a_label_domain_past_a_byte_keeps_its_object_identity() {
+    let extent = Extent::new(180, 60, 8);
+    let mut labels = vec![0u16; extent.voxel_count() as usize];
+    for z in 1..extent.z() {
+        for y in 0..extent.y() {
+            for x in 0..extent.x() {
+                let value = 1 + (x / 6) + 30 * (y / 6);
+                labels[extent.index(x, y, z) as usize] = value as u16;
+            }
+        }
+    }
+    let volume = Volume::new(
+        extent,
+        Spacing::new(1.0, 1.0, 1.0),
+        vec![Channel::new(
+            "masks",
+            [0.3, 0.8, 0.4],
+            VoxelData::U16(labels),
+        )],
+    );
+    let scene = Scene::new(grana_scene::Dataset::synthetic("wide", volume.pyramid()));
+    let declared = scene.dataset.channels()[0].labels();
+    assert_eq!(
+        declared,
+        Some(300),
+        "the volume declares the labels it holds"
+    );
+    let mut scene = scene;
+    let set = scene
+        .traced_object(0)
+        .expect("a label domain carries a traced object set");
+    scene.install(set, 0, labelled_frame(300));
+    let targets = grana_engine::plan(&scene, None);
+    let mut cache = grana_engine::Cache::new();
+    let rendered = grana_engine::frame(&scene, &targets, &mut cache, u64::MAX)
+        .expect("the label scene prepares its frame");
+    let rows = rendered.label_rows();
+    assert_eq!(rows.len(), 1, "the label channel carries one row block");
+    assert!(
+        rows[0]
+            .resolve(300)
+            .is_some_and(|selection| match selection.item {
+                grana_scene::Item::Object(id) => id.raw() == 300,
+                _ => false,
+            }),
+        "the last label of the domain names its object"
+    );
+}
+
+fn labelled_frame(label: u32) -> grana_scene::ObjectFrame {
+    let object = grana_object::ObjectId::new(label);
+    let vertices = (0..8)
+        .map(|bits: usize| {
+            let sign = |bit: usize| if bits & (1 << bit) == 0 { -1.0 } else { 1.0 };
+            grana_geometry::MeshVertex::new(
+                [sign(0) * 0.1, sign(1) * 0.1, sign(2) * 0.1],
+                [0.0, 0.0, 1.0],
+                0,
+            )
+        })
+        .collect();
+    let indices = vec![
+        0u32, 1, 3, 0, 3, 2, 4, 6, 7, 4, 7, 5, 0, 4, 5, 0, 5, 1, 2, 3, 7, 2, 7, 6, 0, 2, 6, 0, 6,
+        4, 1, 5, 7, 1, 7, 3,
+    ];
+    grana_scene::ObjectFrame::Surfaces(grana_object::SurfaceSet::new(
+        0,
+        grana_object::ObjectIds::new(vec![object]),
+        grana_geometry::Mesh::new(vertices, indices),
+        vec![grana_object::SurfaceStatistics::new(
+            1,
+            8.0,
+            24.0,
+            [0.0; 3],
+            grana_geometry::Bounds::new([-0.1; 3], [0.1; 3]),
+            None,
+            grana_object::Truncation::Complete,
+        )],
+        grana_object::IntensityTable::new(1, vec![None]),
+    ))
+}
+
+#[test]
+fn a_label_domain_past_the_palette_width_keeps_its_colours() {
+    let extent = Extent::new(246, 180, 8);
+    let mut labels = vec![0u16; extent.voxel_count() as usize];
+    for z in 1..extent.z() {
+        for y in 0..extent.y() {
+            for x in 0..extent.x() {
+                let value = 1 + (x / 6) + 41 * (y / 6);
+                labels[extent.index(x, y, z) as usize] = value as u16;
+            }
+        }
+    }
+    let volume = Volume::new(
+        extent,
+        Spacing::new(1.0, 1.0, 1.0),
+        vec![Channel::new(
+            "masks",
+            [0.3, 0.8, 0.4],
+            VoxelData::U16(labels),
+        )],
+    );
+    let pyramid = volume.pyramid();
+    let labels = pyramid.channels()[0].labels();
+    assert_eq!(
+        labels,
+        Some(1230),
+        "the volume declares the labels it holds"
+    );
+    assert!(
+        grana_render::table_lut_width(&pyramid) >= 1231,
+        "the palette table spans the labels the channel holds"
+    );
+}
+
+#[test]
 fn parses_a_boolean_channel_out_of_a_protocol() {
     let protocol = Protocol::from_toml(BOOLEAN_PROTOCOL).expect("the boolean protocol parses");
     let base = [

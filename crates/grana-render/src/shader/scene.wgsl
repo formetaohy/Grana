@@ -57,6 +57,8 @@ struct ChannelData {
     nearest: f32,
     value_min: f32,
     value_span: f32,
+    label_base: f32,
+    label_span: f32,
 }
 
 @group(0) @binding(0) var<uniform> frame: FrameData;
@@ -252,12 +254,12 @@ fn channel_nearest(index: u32) -> bool {
     return channels[index].nearest > 0.5;
 }
 
-const LABEL_LIMIT: u32 = 256u;
-
 fn label_index(index: u32, unit: f32) -> u32 {
     let channel = channels[index];
     let value = round(unit * channel.value_span + channel.value_min);
-    return index * LABEL_LIMIT + u32(clamp(value, 0.0, f32(LABEL_LIMIT - 1u)));
+    let span = u32(channel.label_span);
+    let base = u32(channel.label_base);
+    return base + u32(clamp(value, 0.0, f32(span - 1u)));
 }
 
 fn label_alpha(index: u32, unit: f32) -> f32 {

@@ -388,6 +388,7 @@ impl Renderer {
                 splats: budget::splat_reservation(total, frame.demand),
                 support: self.support(),
             },
+            self.labels_capacity(pyramid),
             device.limits().max_texture_dimension_3d,
         )?;
         Ok(plan.slots().capacity())
@@ -503,7 +504,8 @@ impl Renderer {
         reset: Reset,
     ) -> Result<usize, String> {
         let max_dimension = device.limits().max_texture_dimension_3d;
-        let least = reserve::least(pyramid, reserve::slot_bytes(pyramid));
+        let labels = self.labels_capacity(pyramid);
+        let least = reserve::least(pyramid, reserve::slot_bytes(pyramid), labels);
         let mut allocation = allocation;
         let mut shrunk = false;
         let mut held = self.resources.take();
@@ -518,8 +520,13 @@ impl Renderer {
             });
         let mut peak = held.as_ref().map_or(0, Resources::bytes);
         let outcome = loop {
-            let plan = match reserve::Plan::of(pyramid, allocation, self.footprint(), max_dimension)
-            {
+            let plan = match reserve::Plan::of(
+                pyramid,
+                allocation,
+                self.footprint(),
+                labels,
+                max_dimension,
+            ) {
                 Ok(plan) => plan,
                 Err(detail) => break Err(detail),
             };
@@ -694,6 +701,10 @@ impl Renderer {
             + self.overlay.bytes()
             + self.sections.bytes()
             + self.convergence.bytes()
+    }
+
+    fn labels_capacity(&self, pyramid: &Pyramid) -> usize {
+        crate::label::label_capacity(pyramid)
     }
 
     fn footprint(&self) -> reserve::Footprint {

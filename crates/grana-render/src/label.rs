@@ -1,8 +1,24 @@
 use std::sync::Arc;
 
-pub const LABEL_LIMIT: usize = 256;
+use grana_volume::{ChannelInfo, Pyramid};
 
-pub const LABEL_IDENTITY: usize = LABEL_LIMIT - 1;
+pub const LABEL_LIMIT: usize = 65537;
+
+pub fn label_span(channel: &ChannelInfo) -> u32 {
+    channel
+        .labels()
+        .map_or(2, |labels| u64::from(labels).saturating_add(2))
+        .min(LABEL_LIMIT as u64) as u32
+}
+
+pub fn label_capacity(pyramid: &Pyramid) -> usize {
+    let spans = pyramid
+        .channels()
+        .iter()
+        .map(|channel| label_span(channel) as usize)
+        .sum::<usize>();
+    spans.max(2)
+}
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Label {
@@ -37,14 +53,20 @@ impl Label {
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Labels {
+    span: usize,
     rows: Arc<[Label]>,
 }
 
 impl Labels {
-    pub fn new(rows: Arc<[Label]>) -> Self {
+    pub fn new(span: u32, rows: Arc<[Label]>) -> Self {
+        let span = span as usize;
+        assert!(
+            (2..=LABEL_LIMIT).contains(&span),
+            "a label table spans between two and {LABEL_LIMIT} labels"
+        );
         assert_eq!(
             rows.len(),
-            LABEL_LIMIT,
+            span,
             "a label table names every label of its channel"
         );
         assert_eq!(
@@ -53,17 +75,15 @@ impl Labels {
             "the background of a label channel carries no object"
         );
         assert_eq!(
-            rows[LABEL_IDENTITY],
+            rows[span - 1],
             Label::new(1.0, false),
             "the last row carries every label beyond the indexed ones and names no object"
         );
-        Self { rows }
+        Self { span, rows }
     }
 
-    pub fn opaque() -> Self {
-        let mut rows = vec![Label::new(1.0, false); LABEL_LIMIT];
-        rows[0] = Label::hidden();
-        Self::new(rows.into())
+    pub fn span(&self) -> u32 {
+        self.span as u32
     }
 
     pub fn rows(&self) -> &[Label] {
