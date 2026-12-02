@@ -3,7 +3,7 @@ use grana_volume::{NoData, Reduction, VoxelData, VoxelSemantics, VoxelValue};
 use crate::slice::Plane;
 use crate::slice::store::mix;
 
-const REVISION: u32 = 1;
+const REVISION: u32 = 2;
 
 pub(crate) fn stamp(state: u64) -> u64 {
     let mut hash = mix(state, &REVISION.to_le_bytes());
@@ -19,42 +19,63 @@ pub(crate) fn stamp(state: u64) -> u64 {
 
 pub(crate) fn reduce(
     lower: &Plane,
-    upper: &Plane,
+    upper: Option<&Plane>,
     width: u32,
     height: u32,
     reduction: Reduction,
     fill: NoData,
 ) -> Plane {
-    assert_eq!(
-        lower.width(),
-        upper.width(),
-        "the two slices of a reduction share their width"
-    );
-    assert_eq!(
-        lower.height(),
-        upper.height(),
-        "the two slices of a reduction share their height"
-    );
+    if let Some(upper) = upper {
+        assert_eq!(
+            lower.width(),
+            upper.width(),
+            "the two slices of a reduction share their width"
+        );
+        assert_eq!(
+            lower.height(),
+            upper.height(),
+            "the two slices of a reduction share their height"
+        );
+    }
     assert!(
         width <= lower.width() && height <= lower.height(),
         "a reduced slice holds fewer pixels than the slices it averages"
     );
     let declared = fill.declared();
     let format = lower.data().format();
-    assert_eq!(
-        format,
-        upper.data().format(),
-        "the two slices of a reduction share their format"
-    );
+    if let Some(upper) = upper {
+        assert_eq!(
+            format,
+            upper.data().format(),
+            "the two slices of a reduction share their format"
+        );
+    }
     let child = [lower.width(), lower.height()];
     macro_rules! arms {
         ($($variant:ident),*) => {
-            match (lower.data(), upper.data()) {
+            match (lower.data(), upper.map(Plane::data)) {
                 $(
-                    (VoxelData::$variant(lower), VoxelData::$variant(upper)) => {
+                    (VoxelData::$variant(lower), None) => {
                         let data = reduced(
                             lower,
-                            upper,
+                            None,
+                            child[0],
+                            child[1],
+                            width,
+                            height,
+                            reduction,
+                            match fill {
+                                NoData::$variant(value) => value,
+                                _ => unreachable!("a reduction fills with the format of its level"),
+                            },
+                            declared,
+                        );
+                        Plane::new(width, height, VoxelData::$variant(data))
+                    }
+                    (VoxelData::$variant(lower), Some(VoxelData::$variant(upper))) => {
+                        let data = reduced(
+                            lower,
+                            Some(upper),
                             child[0],
                             child[1],
                             width,
@@ -84,7 +105,7 @@ fn index(width: u32, height: u32, x: u32, y: u32) -> usize {
 #[allow(clippy::too_many_arguments)]
 fn reduced<T: VoxelValue>(
     lower: &[T],
-    upper: &[T],
+    upper: Option<&[T]>,
     width: u32,
     height: u32,
     out_width: u32,
@@ -93,17 +114,19 @@ fn reduced<T: VoxelValue>(
     fill: T,
     no_data: Option<NoData>,
 ) -> Vec<T> {
+    let x_step = if out_width < width { 2u32 } else { 1u32 };
+    let y_step = if out_height < height { 2u32 } else { 1u32 };
     let mut held = Vec::with_capacity((out_width as usize) * (out_height as usize));
     for y in 0..out_height {
+        let line = (y_step * y).min(height - 1);
         for x in 0..out_width {
-            let base = (2 * x).min(width - 1);
-            let line = (2 * y).min(height - 1);
+            let base = (x_step * x).min(width - 1);
             let mut values = [0.0f64; 8];
             let mut present = 0usize;
-            for slice in [lower, upper] {
-                for offset in 0..2u32 {
+            for slice in [Some(lower), upper].into_iter().flatten() {
+                for offset in 0..y_step {
                     let at = (line + offset).min(height - 1);
-                    for step in 0..2u32 {
+                    for step in 0..x_step {
                         let value = slice[index(width, height, (base + step).min(width - 1), at)];
                         if no_data.is_some_and(|no_data| value.is_no_data(no_data)) {
                             continue;

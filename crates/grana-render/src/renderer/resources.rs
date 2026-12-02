@@ -25,8 +25,6 @@ pub(super) struct Resources {
     pub(super) bricks: Vec<Option<BrickTable>>,
     pub(super) occupancy: Occupancy,
     pub(super) occupancy_group: BindGroup,
-    pub(super) bake: Bake,
-    pub(super) baked: BakeQueue,
     pub(super) upload: crate::upload::Upload,
     pub(super) staged: Vec<(usize, u32, usize)>,
     pub(super) level_group: BindGroup,
@@ -82,7 +80,6 @@ impl Resources {
             device,
             crate::atlas::AtlasBinding {
                 layout: &layouts.atlas,
-                source: &layouts.source,
                 dummy,
                 sampler,
             },
@@ -91,7 +88,6 @@ impl Resources {
         );
         let slots = atlas.slots();
         let occupancy = Occupancy::new(device, slots);
-        let bake = Bake::new(device, layouts, atlas.structure(), slots, pipelines);
         let arena = BrickArena::new(device, pyramid, plan.record_limit())
             .expect("the record share holds the coarsest level");
         let level_group = device.create_bind_group(&BindGroupDescriptor {
@@ -127,8 +123,6 @@ impl Resources {
             bricks: (0..pyramid.level_count()).map(|_| None).collect(),
             occupancy,
             occupancy_group,
-            bake,
-            baked: BakeQueue::new(),
             upload,
             staged: Vec::new(),
             level_group,
@@ -151,7 +145,6 @@ impl Resources {
         self.atlas.bytes()
             + self.arena.bytes()
             + self.occupancy.bytes()
-            + self.bake.bytes()
             + self.shadow.bytes()
             + self.scene.bytes()
             + crate::upload::Upload::bytes()
@@ -204,7 +197,6 @@ impl Resources {
     pub(super) fn invalidate(&mut self) {
         self.upload.discard();
         self.atlas.reset();
-        self.baked.forget();
         self.shadow.forget();
         self.summary = None;
     }
@@ -413,7 +405,6 @@ impl Resources {
                             occupy(&mut values, occupancy, slot, pack, block);
                         }
                         occupancy.flush(upload, slot);
-                        atlas.written(slot);
                         generation += 1;
                         drawn += u64::from(shown[position]);
                         if bound {

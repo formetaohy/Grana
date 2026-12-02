@@ -17,12 +17,6 @@ const HOLLOW_BYTES: u64 = 8 << 20;
 
 const ABSENT: u32 = u32::MAX;
 
-pub(crate) const STRUCTURE_FORMAT: TextureFormat = TextureFormat::Rgba8Unorm;
-
-pub(crate) const STRUCTURE_SIDE: u32 = PADDED_SIDE / 2 + 2;
-
-pub(crate) const STRUCTURE_BYTES: u64 = (STRUCTURE_SIDE as u64).pow(3) * 4;
-
 fn pack_format(components: usize) -> TextureFormat {
     match components {
         1 => TextureFormat::R16Unorm,
@@ -36,12 +30,11 @@ pub(crate) fn bytes(slots: crate::slots::Slots, channels: usize) -> u64 {
     let texels = slots.grid().iter().fold(1u64, |held, count| {
         held * u64::from(*count) * u64::from(PADDED_SIDE)
     });
-    let source = (0..grana_volume::pack_count(channels))
+    (0..grana_volume::pack_count(channels))
         .map(|pack| {
             texels * (grana_volume::texels(components(channels, pack)) * size_of::<u16>()) as u64
         })
-        .sum::<u64>();
-    source + slots.capacity() as u64 * STRUCTURE_BYTES
+        .sum()
 }
 
 #[derive(Clone, Copy)]
@@ -348,15 +341,12 @@ impl Hollows {
 
 pub(crate) struct AtlasBinding<'a> {
     pub layout: &'a BindGroupLayout,
-    pub source: &'a BindGroupLayout,
     pub dummy: &'a TextureView,
     pub sampler: &'a Sampler,
 }
 
 pub(crate) struct Atlas {
     textures: Vec<Texture>,
-    structure_storage: TextureView,
-    source: BindGroup,
     group: BindGroup,
     slot_grid: [u32; 3],
     space: Space,
@@ -366,8 +356,6 @@ pub(crate) struct Atlas {
     unavailable: Frames,
     hand: usize,
     hold_generation: u8,
-    versions: Vec<u32>,
-    writes: u64,
     evictions: u64,
     now: u32,
     identity: HashMap<(u32, usize, usize), u32>,
@@ -384,7 +372,6 @@ impl Atlas {
     ) -> Self {
         let AtlasBinding {
             layout,
-            source: source_layout,
             dummy,
             sampler,
         } = binding;
@@ -434,45 +421,6 @@ impl Atlas {
             .collect::<Vec<_>>();
         let mut bindings = views.iter().collect::<Vec<&TextureView>>();
         bindings.resize(PACK_LIMIT, dummy);
-        let structure_dims = slot_grid.map(|count| count * STRUCTURE_SIDE);
-        let structure = device.create_texture(&TextureDescriptor {
-            label: Some("grana.atlas.structure"),
-            size: wgpu::Extent3d {
-                width: structure_dims[0],
-                height: structure_dims[1],
-                depth_or_array_layers: structure_dims[2],
-            },
-            mip_level_count: 1,
-            sample_count: 1,
-            dimension: TextureDimension::D3,
-            format: STRUCTURE_FORMAT,
-            usage: TextureUsages::TEXTURE_BINDING | TextureUsages::STORAGE_BINDING,
-            view_formats: &[],
-        });
-        let structure_view = structure.create_view(&TextureViewDescriptor {
-            label: Some("grana.atlas.structure.view"),
-            dimension: Some(TextureViewDimension::D3),
-            ..Default::default()
-        });
-        let structure_storage = structure.create_view(&TextureViewDescriptor {
-            label: Some("grana.atlas.structure.storage"),
-            dimension: Some(TextureViewDimension::D3),
-            ..Default::default()
-        });
-        let source = device.create_bind_group(&BindGroupDescriptor {
-            label: Some("grana.atlas.source.group"),
-            layout: source_layout,
-            entries: &[
-                BindGroupEntry {
-                    binding: 0,
-                    resource: BindingResource::TextureViewArray(&bindings),
-                },
-                BindGroupEntry {
-                    binding: 1,
-                    resource: BindingResource::Sampler(sampler),
-                },
-            ],
-        });
         let group = device.create_bind_group(&BindGroupDescriptor {
             label: Some("grana.atlas.group"),
             layout,
@@ -485,16 +433,10 @@ impl Atlas {
                     binding: 1,
                     resource: BindingResource::Sampler(sampler),
                 },
-                BindGroupEntry {
-                    binding: 2,
-                    resource: BindingResource::TextureView(&structure_view),
-                },
             ],
         });
         Self {
             textures,
-            structure_storage,
-            source,
             group,
             slot_grid,
             space: Space::new(capacity),
@@ -504,8 +446,6 @@ impl Atlas {
             unavailable: Frames::default(),
             hand: 0,
             hold_generation: 0,
-            versions: vec![0; capacity],
-            writes: 0,
             evictions: 0,
             now: 0,
             identity: HashMap::new(),
@@ -530,14 +470,6 @@ impl Atlas {
         &self.group
     }
 
-    pub fn source(&self) -> &BindGroup {
-        &self.source
-    }
-
-    pub fn structure(&self) -> &TextureView {
-        &self.structure_storage
-    }
-
     pub fn slot_grid(&self) -> [u32; 3] {
         self.slot_grid
     }
@@ -548,19 +480,6 @@ impl Atlas {
 
     pub fn slot(&self, time: u32, level: usize, index: usize) -> Option<u32> {
         self.identity.get(&(time, level, index)).copied()
-    }
-
-    pub fn version(&self, slot: u32) -> u32 {
-        self.versions[slot as usize]
-    }
-
-    pub fn written(&mut self, slot: u32) {
-        self.versions[slot as usize] = self.versions[slot as usize].wrapping_add(1);
-        self.writes = self.writes.wrapping_add(1);
-    }
-
-    pub fn writes(&self) -> u64 {
-        self.writes
     }
 
     pub fn evictions(&self) -> u64 {
@@ -961,7 +880,6 @@ impl Atlas {
         self.hollow.release(brick.time, brick.level, brick.index);
         self.unavailable.clear(brick.time, brick.level, brick.index);
         self.link(slot, brick, hold);
-        self.written(slot);
     }
 
     fn link(&mut self, slot: u32, brick: ResidentBrick, hold: bool) {

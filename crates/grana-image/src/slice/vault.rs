@@ -126,15 +126,26 @@ impl Vault {
             return Ok(Plane::new(extent.x(), extent.y(), data));
         }
         let child = pyramid.level(level - 1).extent();
-        let lower = self.plane(pyramid, key.with_level(key.level - 1).with_z(2 * key.z))?;
-        let upper = self.plane(
+        let halved_z = extent.z() < child.z();
+        let lower = self.plane(
             pyramid,
             key.with_level(key.level - 1)
-                .with_z((2 * key.z + 1).min(child.z() - 1)),
+                .with_z(if halved_z { 2 * key.z } else { key.z }),
         )?;
+        let upper = if halved_z {
+            Some(
+                self.plane(
+                    pyramid,
+                    key.with_level(key.level - 1)
+                        .with_z((2 * key.z + 1).min(child.z() - 1)),
+                )?,
+            )
+        } else {
+            None
+        };
         let held = mip::reduce(
             &lower,
-            &upper,
+            upper.as_deref(),
             extent.x(),
             extent.y(),
             channel.semantics().reduction(),
@@ -149,7 +160,12 @@ impl Vault {
     fn stamp(&self, pyramid: &Pyramid, key: Key) -> Result<Option<u64>, Error> {
         let level = key.level as usize;
         let source = level.min(pyramid.stored().saturating_sub(1));
-        let factor = 1u32 << (level - source);
+        let mut factor = 1u32;
+        for step in source..level {
+            if pyramid.level(step + 1).extent().z() < pyramid.level(step).extent().z() {
+                factor = factor.saturating_mul(2);
+            }
+        }
         let extent = pyramid.level(source).extent();
         let start = key.z.saturating_mul(factor);
         let end = start.saturating_add(factor).min(extent.z());

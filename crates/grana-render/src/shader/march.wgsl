@@ -1,5 +1,3 @@
-const SEGMENT_ERROR: f32 = 0.02;
-const SEGMENT_STRIDE: f32 = 8.0;
 const SURFACE_OPACITY: f32 = 0.1;
 const PICK_LABEL: u32 = 3u;
 
@@ -30,22 +28,10 @@ fn empty_march() -> March {
     );
 }
 
-fn composite_class(march: March, resolution: Resolution, hit: Hit) -> March {
-    var result = march;
-    let world = resolution.origin + resolution.direction * hit.reach;
-    result.radiance += march.transmittance
-        * hit.alpha
-        * categorical_lighting(hit.albedo, hit.normal, world, hit.selected);
-    result.transmittance = march.transmittance * (1.0 - hit.alpha);
-    let depth = clip_depth(world);
-    if (result.surface.x >= UNREACHED_DEPTH) {
-        result.surface.x = depth;
+fn reset_iso(prev_iso: ptr<function, array<f32, CHANNEL_LIMIT>>) {
+    for (var channel = 0u; channel < CHANNEL_LIMIT; channel += 1u) {
+        (*prev_iso)[channel] = 0.0;
     }
-    if (result.surface.y >= 1.0) {
-        result.surface.y = depth;
-        result.normal = vec4<f32>(hit.normal, 1.0);
-    }
-    return result;
 }
 
 fn march_volume(
@@ -53,17 +39,13 @@ fn march_volume(
     begin: f32,
     finish: f32,
     direction: vec3<f32>,
-    peaks: ptr<function, array<f32, CHANNEL_LIMIT>>,
+    peaks: ptr<function, array<vec4<f32>, CHANNEL_LIMIT>>,
 ) -> March {
-    var march = March(
-        vec3<f32>(0.0),
-        1.0,
-        vec2<f32>(UNREACHED_DEPTH, UNREACHED_DEPTH),
-        vec4<f32>(0.0),
-    );
+    var march = empty_march();
     if (finish <= begin) {
         return march;
     }
+    let cat_packs = categorical_pack_mask();
     let ray = voxel_ray(origin, direction);
     var t = begin;
     var walk = walk_open(ray, begin, finish);
@@ -71,6 +53,10 @@ fn march_volume(
     var occupied = true;
     var samples = 0u;
     var cells = 0u;
+    var prev_iso: array<f32, CHANNEL_LIMIT>;
+    reset_iso(&prev_iso);
+    var prev_t = begin;
+    var has_prev = false;
     while (t < finish && samples < frame.bounds.x && cells < frame.bounds.y) {
         if (!inside_volume(walk_voxel(walk, t))) {
             break;
@@ -83,10 +69,21 @@ fn march_volume(
         }
         if (walk.spot.kind != SPOT_DATA) {
             cells += 1u;
+            reset_iso(&prev_iso);
+            prev_t = walk.exit;
+            has_prev = true;
             t = walk.exit;
             continue;
         }
         let slot = walk.spot.tap.slot;
+        if (!volume_brick_occupied(slot, cat_packs)) {
+            cells += 1u;
+            reset_iso(&prev_iso);
+            prev_t = walk.exit;
+            has_prev = true;
+            t = walk.exit;
+            continue;
+        }
         var cursor = t;
         let limit = min(walk.exit, finish);
         while (cursor < limit && samples < frame.bounds.x && cells < frame.bounds.y) {
@@ -96,47 +93,81 @@ fn march_volume(
             let cell = cell_index(cell_coord(walk_local(walk, voxel)));
             if (cell != held) {
                 held = cell;
-                occupied = occupied_cell(slot, cell);
+                occupied = volume_cell_occupied(slot, cell, cat_packs);
             }
             if (!occupied) {
                 let gap = walk_cell_span(walk, voxel);
-                cursor = min(cursor + max(gap, stride), limit);
+                let next_cursor = min(cursor + max(gap, stride), limit);
+                reset_iso(&prev_iso);
+                prev_t = max(cursor, next_cursor - stride);
+                has_prev = true;
+                cursor = next_cursor;
                 continue;
             }
             let local = walk_local(walk, voxel);
-            let sample = optical_sample(walk.spot, voxel, peaks);
-            let ceiling = select(
-                stride * SEGMENT_STRIDE,
-                stride,
-                projection(),
-            );
-            let advance = clamp(
-                SEGMENT_ERROR / max(sample.extinction * walk.voxels, 1.0e-9),
-                stride,
-                ceiling,
-            );
-            let segment = min(advance, limit - cursor);
+            let sample = optical_sample(walk.spot, voxel, has_prev, peaks, &prev_iso);
+            let segment = min(stride, limit - cursor);
             let tau = sample.extinction * segment * walk.voxels;
             let alpha = 1.0 - exp(-tau);
             if (alpha > 0.0) {
                 let world = origin + direction * cursor;
                 let albedo = sample.emission / max(sample.extinction, OPTICAL_MINIMUM_TAU);
-                let lit = structure_lighting(
-                    albedo,
-                    structure_tap(walk.spot.tap, local),
-                    world,
-                );
+                let normal = sample_normal(walk.spot, sample.gradient);
+                let lit = volume_lighting(albedo, normal, world);
                 march.radiance += march.transmittance * alpha * lit;
                 march.transmittance *= 1.0 - alpha;
                 if (march.surface.x >= UNREACHED_DEPTH) {
                     march.surface.x = clip_depth(world);
                 }
+                if (march.surface.y >= 1.0 && 1.0 - march.transmittance >= SURFACE_OPACITY) {
+                    march.surface.y = clip_depth(world);
+                    march.normal = normal;
+                }
             }
-            if (march.surface.y >= 1.0
-                && (1.0 - march.transmittance >= SURFACE_OPACITY || sample.peak)) {
+            if (sample.iso.found) {
+                let channel = sample.iso.channel;
+                let threshold = iso_threshold(channel);
+                var low = prev_t;
+                var high = cursor;
+                for (var step = 0u; step < 6u; step += 1u) {
+                    let middle = 0.5 * (low + high);
+                    let probe = walk_local(walk, walk_voxel(walk, middle));
+                    let held = spot_field(walk.spot, probe, channel);
+                    if (iso_position(held, channel) >= threshold) {
+                        high = middle;
+                    } else {
+                        low = middle;
+                    }
+                }
+                let hit_t = high;
+                let hit_local = walk_local(walk, walk_voxel(walk, hit_t));
+                let hit_world = origin + direction * hit_t;
+                let field = spot_field(walk.spot, hit_local, channel);
+                let albedo = select(
+                    channel_tau(channel, threshold).rgb,
+                    label_colour(channel, field.label),
+                    channel_categorical(channel),
+                );
+                let normal = sample_normal(walk.spot, field.gradient);
+                let opacity = channel_opacity(channel);
+                let lit = volume_lighting(albedo, normal, hit_world);
+                march.radiance += march.transmittance * opacity * lit;
+                march.transmittance *= 1.0 - opacity;
+                let depth = clip_depth(hit_world);
+                if (march.surface.x >= UNREACHED_DEPTH) {
+                    march.surface.x = depth;
+                }
+                if (march.surface.y >= 1.0) {
+                    march.surface.y = depth;
+                    march.normal = normal;
+                }
+            }
+            if (march.surface.y >= 1.0 && sample.peak) {
                 march.surface.y = clip_depth(origin + direction * cursor);
-                march.normal = structure_sample_normal(structure_tap(walk.spot.tap, local));
+                march.normal = sample_normal(walk.spot, sample.gradient);
             }
+            prev_t = cursor;
+            has_prev = true;
             cursor += segment;
             samples += 1u;
             if (march.transmittance < MINIMUM_TRANSMITTANCE) {
@@ -148,15 +179,21 @@ fn march_volume(
     return march;
 }
 
-fn march_peaks(march: March, peaks: array<f32, CHANNEL_LIMIT>) -> March {
+fn march_peaks(march: March, peaks: array<vec4<f32>, CHANNEL_LIMIT>) -> March {
     var result = march;
     for (var channel = 0u; channel < CHANNEL_LIMIT; channel += 1u) {
-        if (!channel_peak(channel) || peaks[channel] < 0.0) {
+        if (!channel_peak(channel) || peaks[channel].a <= 0.0) {
             continue;
         }
-        let opacity = channel_opacity(channel);
-        result.radiance += result.transmittance * opacity * channel_tau(channel, peaks[channel]).rgb;
-        result.transmittance *= 1.0 - opacity;
+        if (channel_categorical(channel)) {
+            let opacity = peaks[channel].a;
+            result.radiance += result.transmittance * opacity * peaks[channel].rgb;
+            result.transmittance *= 1.0 - opacity;
+        } else {
+            let opacity = channel_opacity(channel);
+            result.radiance += result.transmittance * opacity * channel_tau(channel, peaks[channel].x).rgb;
+            result.transmittance *= 1.0 - opacity;
+        }
     }
     return result;
 }
@@ -166,29 +203,19 @@ fn fs_main(input: VertexOutput) -> VolumeOutput {
     let ndc = input.ndc - frame.jitter.xy;
     let pixel = vec2<i32>(input.clip_position.xy);
     let resolution = resolve(pixel, ndc);
-    let hit = categorical_trace(
-        resolution.origin,
-        resolution.start,
-        resolution.exit,
-        resolution.direction,
-    );
-    let finish = select(resolution.exit, min(resolution.exit, hit.reach), hit.alpha > 0.0);
-    let begin = resolution.start + min(resolution.jitter, max(finish - resolution.start, 0.0));
-    var peaks: array<f32, CHANNEL_LIMIT>;
+    let begin = resolution.start + min(resolution.jitter, max(resolution.exit - resolution.start, 0.0));
+    var peaks: array<vec4<f32>, CHANNEL_LIMIT>;
     var march = empty_march();
-    if (blended_active()) {
+    if (volume_active()) {
         if (projection()) {
             for (var channel = 0u; channel < CHANNEL_LIMIT; channel += 1u) {
-                peaks[channel] = -1.0;
+                peaks[channel] = vec4<f32>(-1.0, 0.0, 0.0, 0.0);
             }
         }
-        march = march_volume(resolution.origin, begin, finish, resolution.direction, &peaks);
+        march = march_volume(resolution.origin, begin, resolution.exit, resolution.direction, &peaks);
         if (projection()) {
             march = march_peaks(march, peaks);
         }
-    }
-    if (hit.alpha > 0.0) {
-        march = composite_class(march, resolution, hit);
     }
     return VolumeOutput(
         vec4<f32>(march.radiance, 1.0 - march.transmittance),
@@ -201,13 +228,13 @@ fn fs_main(input: VertexOutput) -> VolumeOutput {
 fn fs_pick(input: VertexOutput) -> PickOutput {
     let pixel = scene_pixel(input.ndc);
     let resolution = resolve(pixel, input.ndc);
-    let hit = categorical_trace(
+    let hit = pick_categorical(
         resolution.origin,
         resolution.start,
         resolution.exit,
         resolution.direction,
     );
-    if (hit.alpha <= 0.0) {
+    if (!hit.found) {
         discard;
     }
     let world = resolution.origin + resolution.direction * hit.reach;

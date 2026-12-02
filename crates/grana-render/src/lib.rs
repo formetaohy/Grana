@@ -1,6 +1,5 @@
 mod ao;
 mod atlas;
-mod bake;
 mod brick;
 mod budget;
 mod clear;

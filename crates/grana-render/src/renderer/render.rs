@@ -8,7 +8,6 @@ use super::view::View;
 use super::*;
 use crate::jitter;
 use crate::temporal;
-use crate::window::Window;
 use glam::Mat4;
 
 #[derive(Clone, Copy)]
@@ -60,7 +59,6 @@ impl Shot {
 
 struct Prepared {
     shot: Shot,
-    window: Window,
     data: FrameData,
     started: timing::Started,
     shadow: plan::ShadowPlan,
@@ -416,7 +414,6 @@ impl Renderer {
         };
         Ok(Prepared {
             shot,
-            window: outlook.window,
             data,
             started,
             shadow: planned,
@@ -459,7 +456,6 @@ impl Renderer {
         let shot = prepared.shot;
         let view = shot.view;
         let started = prepared.started;
-        let window = prepared.window;
         let data = &mut prepared.data;
         let phase = target.phase;
         let offset = jitter::offset(phase, [view.region[2], view.region[3]]);
@@ -483,26 +479,6 @@ impl Renderer {
         info.rebuilt = prepared.rebuilt;
         if !prepared.ready {
             return;
-        }
-        let content = data.tag[3];
-        if shot.volume && !shot.slice {
-            let entries = resources.baked.collect(
-                &resources.atlas,
-                window,
-                frame.time,
-                content,
-                resources.bake.capacity(),
-            );
-            if !entries.is_empty() {
-                resources.bake.stage(queue, entries);
-                resources.bake.encode(
-                    encoder,
-                    entries.len() as u32,
-                    resources.scene.group(),
-                    &resources.level_group,
-                    resources.atlas.source(),
-                );
-            }
         }
         if let Some(passes) = meshes.as_mut() {
             passes.write_uniforms(queue, data, frame.scene.shading);

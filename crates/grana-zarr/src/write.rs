@@ -180,6 +180,13 @@ fn derive_level(
     let report = progress.base;
     let total = progress.total;
     let cancel = progress.cancel;
+    let factor = [0, 1, 2].map(|axis| {
+        if plan.extent()[axis] < source.extent()[axis] {
+            2u32
+        } else {
+            1u32
+        }
+    });
     parallel::write_each(
         plan.count(),
         &mut |done, _| (progress.progress)(report + done, total),
@@ -188,7 +195,7 @@ fn derive_level(
                 return Err(CANCELLED.to_string());
             }
             let located = plan.locate(index);
-            let data = derived(block, &located, sample, child, source)?;
+            let data = derived(block, &located, factor, sample, child, source)?;
             array
                 .store_chunk(
                     &plan.indices(&located),
@@ -246,6 +253,7 @@ fn staged_into(target: &mut VoxelData, extent: [u32; 3], length: [u32; 3], data:
 fn derived(
     block: Chunk,
     located: &Located,
+    factor: [u32; 3],
     sample: VoxelFormat,
     child: &Array<FilesystemStore>,
     source: &Plan,
@@ -254,7 +262,7 @@ fn derived(
     let count =
         (located.length[0] as usize) * (located.length[1] as usize) * (located.length[2] as usize);
     let mut values = Vec::with_capacity(count);
-    reduce(child, source, located, &mut values)?;
+    reduce(child, source, located, factor, &mut values)?;
     let mut cursor = 0;
     let sampled = VoxelData::from_values(sample, count, || {
         let value = values[cursor];
@@ -273,19 +281,20 @@ fn reduce(
     child: &Array<FilesystemStore>,
     source: &Plan,
     located: &Located,
+    factor: [u32; 3],
     values: &mut Vec<f64>,
 ) -> Result<(), String> {
     let extent = source.extent();
     let width = located.length[0] as usize;
     let origin = [
-        2 * located.origin[0],
-        2 * located.origin[1],
-        2 * located.origin[2],
+        factor[0] * located.origin[0],
+        factor[1] * located.origin[1],
+        factor[2] * located.origin[2],
     ];
     let end = [
-        (2 * (located.origin[0] + located.length[0])).min(extent[0]),
-        (2 * (located.origin[1] + located.length[1])).min(extent[1]),
-        (2 * (located.origin[2] + located.length[2])).min(extent[2]),
+        (factor[0] * (located.origin[0] + located.length[0])).min(extent[0]),
+        (factor[1] * (located.origin[1] + located.length[1])).min(extent[1]),
+        (factor[2] * (located.origin[2] + located.length[2])).min(extent[2]),
     ];
     let covered = [end[0] - origin[0], end[1] - origin[1], end[2] - origin[2]];
     let plane = covered[0] as usize * covered[1] as usize;
@@ -293,8 +302,8 @@ fn reduce(
     let mut z = 0u32;
     while z < located.length[2] {
         let held = depth.min(located.length[2] - z);
-        let low = origin[2] + 2 * z;
-        let high = (low + 2 * held).min(end[2]);
+        let low = origin[2] + factor[2] * z;
+        let high = (low + factor[2] * held).min(end[2]);
         let ranges = [
             u64::from(located.frame)..u64::from(located.frame) + 1,
             u64::from(located.channel)..u64::from(located.channel) + 1,
@@ -306,12 +315,14 @@ fn reduce(
         let depth_z = (high - low) as usize;
         for slice in 0..held {
             for y in 0..located.length[1] {
-                let rows = (2 * y)..(2 * y + 2).min(covered[1]);
+                let rows = (factor[1] * y)..(factor[1] * y + factor[1]).min(covered[1]);
                 for x in 0..located.length[0] {
-                    let columns = (2 * x)..(2 * x + 2).min(covered[0]);
+                    let columns = (factor[0] * x)..(factor[0] * x + factor[0]).min(covered[0]);
                     let mut sum = 0.0f64;
                     let mut count = 0.0f64;
-                    for dz in (2 * slice)..((2 * slice + 2).min(depth_z as u32)) {
+                    for dz in
+                        (factor[2] * slice)..((factor[2] * slice + factor[2]).min(depth_z as u32))
+                    {
                         for row in rows.clone() {
                             for column in columns.clone() {
                                 let at = column as usize

@@ -429,7 +429,7 @@ fn channel_data(
                 if categorical {
                     categoricals |= 1 << index;
                 }
-                let peak = !categorical && mode == VolumeMode::Maximum;
+                let peak = mode == VolumeMode::Maximum;
                 if peak {
                     peaks |= 1 << index;
                 }

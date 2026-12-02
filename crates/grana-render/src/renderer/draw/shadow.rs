@@ -50,11 +50,11 @@ pub(super) fn encode(stage: Stage<'_>) {
         atlas,
         occupancy,
     };
-    if let Some(meshes) = meshes {
-        let object = keys.objects();
-        if shadow.object_key() != Some(object) {
-            shadow.set_object_key(object);
-            shadow.clear_objects(encoder);
+    let object = keys.objects();
+    if shadow.object_key() != Some(object) {
+        shadow.set_object_key(object);
+        shadow.clear_objects(encoder);
+        if let Some(meshes) = meshes {
             meshes.draw_shadow(encoder, shadow.objects());
         }
     }

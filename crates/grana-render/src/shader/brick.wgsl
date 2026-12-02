@@ -1,9 +1,6 @@
 const BRICK_SIDE: f32 = 32.0;
 const PADDED_SIDE: f32 = 34.0;
 const PADDED_TEXEL: u32 = 34u;
-const STRUCTURE_STRIDE: u32 = 2u;
-const STRUCTURE_PAD: u32 = 1u;
-const STRUCTURE_PHASE: f32 = 2.5;
 const HOLLOW: u32 = 2u;
 const NO_SLOT: u32 = 0xffffffffu;
 
@@ -61,8 +58,4 @@ fn tap_atlas_texel(tap: BrickTap) -> vec3<u32> {
 
 fn tap_local(tap: BrickTap, voxel: vec3<f32>) -> vec3<f32> {
     return clamp(voxel, tap.base, tap.base + vec3<f32>(BRICK_SIDE)) - tap.base;
-}
-
-fn structure_position(local: vec3<f32>) -> vec3<f32> {
-    return (local + vec3<f32>(STRUCTURE_PHASE)) / vec3<f32>(f32(STRUCTURE_STRIDE));
 }

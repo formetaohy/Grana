@@ -1,4 +1,5 @@
 const WALK_EPSILON: f32 = 1.0e-6;
+const NO_AXIS: u32 = 3u;
 
 struct Walk {
     spot: Spot,
@@ -12,7 +13,8 @@ struct Walk {
 }
 
 struct Dda {
-    voxel: vec3<f32>,
+    cell: vec3<i32>,
+    step: vec3<i32>,
     t: f32,
     next: vec3<f32>,
     delta: vec3<f32>,
@@ -23,8 +25,9 @@ fn inside_volume(voxel: vec3<f32>) -> bool {
     return all(voxel >= vec3<f32>(0.0)) && all(voxel <= dims);
 }
 
-fn volume_cell(voxel: vec3<f32>) -> vec3<f32> {
-    return floor(clamp(voxel, vec3<f32>(0.0), frame.dims.xyz - vec3<f32>(1.0))) + vec3<f32>(0.5);
+fn dda_inside(cell: vec3<i32>) -> bool {
+    let limit = vec3<i32>(frame.dims.xyz);
+    return all(cell >= vec3<i32>(0)) && all(cell < limit);
 }
 
 fn walk_open(ray: VoxelRay, begin: f32, finish: f32) -> Walk {
@@ -61,18 +64,40 @@ fn walk_stride(cursor: f32) -> f32 {
     return local_step(cursor);
 }
 
-fn dda_open(voxel: vec3<f32>, t: f32, rate: vec3<f32>) -> Dda {
-    let grid = floor(voxel);
-    let forward = rate >= vec3<f32>(0.0);
-    let distance = select(voxel - grid, grid + vec3<f32>(1.0) - voxel, forward);
-    let delta = vec3<f32>(1.0) / max(abs(rate), vec3<f32>(1.0e-9));
-    return Dda(voxel, t, t + distance * delta, delta);
+fn dda_crossing(voxel: vec3<f32>, rate: vec3<f32>) -> vec3<f32> {
+    let magnitude = abs(rate);
+    let moving = magnitude > vec3<f32>(1.0e-9);
+    let delta = select(
+        vec3<f32>(LEVEL_EXIT),
+        vec3<f32>(1.0) / max(magnitude, vec3<f32>(1.0e-9)),
+        moving,
+    );
+    let low = vec3<f32>(vec3<i32>(floor(voxel)));
+    let distance = select(
+        max(voxel - low, vec3<f32>(0.0)),
+        max(low + vec3<f32>(1.0) - voxel, vec3<f32>(0.0)),
+        rate >= vec3<f32>(0.0),
+    );
+    return select(vec3<f32>(LEVEL_EXIT), distance * delta, moving);
 }
 
-fn dda_advance(dda: Dda, ray: VoxelRay) -> Dda {
+fn dda_open(voxel: vec3<f32>, t: f32, rate: vec3<f32>) -> Dda {
+    let limit = frame.dims.xyz - vec3<f32>(1.0);
+    let cell = vec3<i32>(clamp(floor(voxel), vec3<f32>(0.0), limit));
+    let step = select(vec3<i32>(-1), vec3<i32>(1), rate >= vec3<f32>(0.0));
+    let magnitude = abs(rate);
+    let delta = select(
+        vec3<f32>(LEVEL_EXIT),
+        vec3<f32>(1.0) / max(magnitude, vec3<f32>(1.0e-9)),
+        magnitude > vec3<f32>(1.0e-9),
+    );
+    return Dda(cell, step, t, vec3<f32>(t) + dda_crossing(voxel, rate), delta);
+}
+
+fn dda_advance(dda: Dda) -> Dda {
     var t = dda.next.x;
     var axis = 0u;
-    if (dda.next.y < dda.next.x) {
+    if (dda.next.y < t) {
         t = dda.next.y;
         axis = 1u;
     }
@@ -80,18 +105,58 @@ fn dda_advance(dda: Dda, ray: VoxelRay) -> Dda {
         t = dda.next.z;
         axis = 2u;
     }
+    var cell = dda.cell;
     var next = dda.next;
     if (axis == 0u) {
+        cell.x += dda.step.x;
         next.x = t + dda.delta.x;
     } else if (axis == 1u) {
+        cell.y += dda.step.y;
         next.y = t + dda.delta.y;
     } else {
+        cell.z += dda.step.z;
         next.z = t + dda.delta.z;
     }
-    return Dda(voxel_at(ray, t), t, next, dda.delta);
+    return Dda(cell, dda.step, t, next, dda.delta);
 }
 
-fn dda_skip(dda: Dda, ray: VoxelRay, span: f32, finish: f32) -> Dda {
-    let t = min(dda.t + max(span, max(dda.t, 1.0) * WALK_EPSILON), finish);
-    return dda_open(voxel_at(ray, t), t, ray.rate);
+fn dda_skip(dda: Dda, ray: VoxelRay, low: vec3<f32>, high: vec3<f32>, finish: f32) -> Dda {
+    let pos = voxel_at(ray, dda.t);
+    var span = LEVEL_EXIT;
+    var axis = NO_AXIS;
+    for (var a = 0u; a < 3u; a += 1u) {
+        let rate = ray.rate[a];
+        if (abs(rate) > 1.0e-9) {
+            let far = select(low[a], high[a], rate > 0.0);
+            let reach = (far - pos[a]) / rate;
+            if (reach < span) {
+                span = reach;
+                axis = a;
+            }
+        }
+    }
+    if (axis == NO_AXIS) {
+        return dda_advance(dda);
+    }
+    let t = min(dda.t + max(span, 0.0), finish);
+    if (t >= finish) {
+        return Dda(dda.cell, dda.step, finish, dda.next, dda.delta);
+    }
+    let hit = voxel_at(ray, t);
+    let far_plane = select(low[axis], high[axis], ray.rate[axis] > 0.0);
+    let snapped = select(far_plane, round(far_plane), abs(far_plane - round(far_plane)) < 1.0e-3);
+    let across = select(i32(ceil(snapped)) - 1, i32(floor(snapped)), ray.rate[axis] > 0.0);
+    var cell = vec3<i32>(floor(hit));
+    if (axis == 0u) {
+        cell.x = across;
+    } else if (axis == 1u) {
+        cell.y = across;
+    } else {
+        cell.z = across;
+    }
+    if (!dda_inside(cell) || all(cell == dda.cell)) {
+        return dda_advance(dda);
+    }
+    let crossing = dda_crossing(hit, ray.rate);
+    return Dda(cell, dda.step, t, vec3<f32>(t) + crossing, dda.delta);
 }

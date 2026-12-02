@@ -32,11 +32,8 @@ pub(crate) struct Layouts {
     pub surface: BindGroupLayout,
     pub object_surface: BindGroupLayout,
     pub geometry: BindGroupLayout,
-    pub source: BindGroupLayout,
     pub occupancy: BindGroupLayout,
     pub volume_read: BindGroupLayout,
-    pub bake: BindGroupLayout,
-    pub bake_pipeline: PipelineLayout,
     pub volume_march: PipelineLayout,
     pub volume_composite: PipelineLayout,
     pub volume_slice: PipelineLayout,
@@ -82,22 +79,6 @@ impl Layouts {
                 true,
             )],
         });
-        let source = device.create_bind_group_layout(&BindGroupLayoutDescriptor {
-            label: Some("grana.source.layout"),
-            entries: &[
-                BindGroupLayoutEntry {
-                    binding: 0,
-                    visibility: ShaderStages::COMPUTE,
-                    ty: BindingType::Texture {
-                        sample_type: TextureSampleType::Float { filterable: true },
-                        view_dimension: TextureViewDimension::D3,
-                        multisampled: false,
-                    },
-                    count: NonZeroU32::new(PACK_LIMIT as u32),
-                },
-                sampler(1, ShaderStages::COMPUTE),
-            ],
-        });
         let occupancy = device.create_bind_group_layout(&BindGroupLayoutDescriptor {
             label: Some("grana.occupancy.layout"),
             entries: &[storage(
@@ -120,16 +101,6 @@ impl Layouts {
                     count: NonZeroU32::new(PACK_LIMIT as u32),
                 },
                 sampler(1, ShaderStages::FRAGMENT.union(ShaderStages::COMPUTE)),
-                BindGroupLayoutEntry {
-                    binding: 2,
-                    visibility: ShaderStages::FRAGMENT.union(ShaderStages::COMPUTE),
-                    ty: BindingType::Texture {
-                        sample_type: TextureSampleType::Float { filterable: true },
-                        view_dimension: TextureViewDimension::D3,
-                        multisampled: false,
-                    },
-                    count: None,
-                },
             ],
         });
         let shadow = device.create_bind_group_layout(&BindGroupLayoutDescriptor {
@@ -351,34 +322,6 @@ impl Layouts {
             "grana.volume.slice.layout",
             &[&scene, &level, &atlas],
         );
-        let bake = device.create_bind_group_layout(&BindGroupLayoutDescriptor {
-            label: Some("grana.bake.layout"),
-            entries: &[
-                storage(0, ShaderStages::COMPUTE, true),
-                BindGroupLayoutEntry {
-                    binding: 1,
-                    visibility: ShaderStages::COMPUTE,
-                    ty: BindingType::StorageTexture {
-                        access: StorageTextureAccess::WriteOnly,
-                        format: crate::atlas::STRUCTURE_FORMAT,
-                        view_dimension: TextureViewDimension::D3,
-                    },
-                    count: None,
-                },
-            ],
-        });
-        let bake_pipeline = device.create_pipeline_layout(&PipelineLayoutDescriptor {
-            label: Some("grana.bake.pipeline.layout"),
-            bind_group_layouts: &[
-                Some(&scene),
-                Some(&level),
-                Some(&source),
-                None,
-                None,
-                Some(&bake),
-            ],
-            immediate_size: 0,
-        });
         let mesh_cull_pipeline = pipeline_layout(
             device,
             "grana.mesh.cull.pipeline.layout",
@@ -484,11 +427,8 @@ impl Layouts {
             surface,
             object_surface,
             geometry,
-            source,
             occupancy,
             volume_read,
-            bake,
-            bake_pipeline,
             volume_march,
             volume_composite,
             volume_slice,

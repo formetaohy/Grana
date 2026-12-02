@@ -1,7 +1,6 @@
 use grana_volume::{BrickGrid, Pyramid};
 
 use crate::atlas;
-use crate::bake;
 use crate::brick::{self, BrickArena};
 use crate::occupancy;
 use crate::shadow;
@@ -21,7 +20,6 @@ pub(crate) enum Charge {
     Atlas = 0,
     Records,
     Occupancy,
-    Bake,
     Shadow,
     Scene,
     Upload,
@@ -32,7 +30,7 @@ pub(crate) enum Charge {
 }
 
 impl Charge {
-    pub(crate) const COUNT: usize = 11;
+    pub(crate) const COUNT: usize = 10;
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -261,7 +259,6 @@ fn dataset(pyramid: &Pyramid, slots: Slots, record_limit: usize, labels: usize) 
     charges.set(Charge::Atlas, atlas::bytes(slots, pyramid.channel_count()));
     charges.set(Charge::Records, brick::size(records));
     charges.set(Charge::Occupancy, occupancy::bytes(capacity));
-    charges.set(Charge::Bake, bake::bytes(capacity));
     charges.set(Charge::Shadow, shadow::bytes(pyramid));
     charges.set(
         Charge::Scene,
@@ -272,7 +269,7 @@ fn dataset(pyramid: &Pyramid, slots: Slots, record_limit: usize, labels: usize) 
 }
 
 fn per_slot(slot_bytes: u64) -> u64 {
-    slot_bytes + occupancy::bytes(1) + bake::bytes(1)
+    slot_bytes + occupancy::bytes(1)
 }
 
 fn floor(pyramid: &Pyramid, labels: usize) -> u64 {
@@ -285,12 +282,11 @@ fn palette_entries(pyramid: &Pyramid) -> usize {
 
 pub(crate) fn slot_bytes(pyramid: &Pyramid) -> u64 {
     let channels = pyramid.channel_count();
-    let source = (0..grana_volume::pack_count(channels))
+    (0..grana_volume::pack_count(channels))
         .map(|pack| grana_volume::texels(grana_volume::components(channels, pack)) as u64)
         .sum::<u64>()
         * (grana_volume::PADDED_SIDE as u64).pow(3)
-        * size_of::<u16>() as u64;
-    source + atlas::STRUCTURE_BYTES
+        * size_of::<u16>() as u64
 }
 
 pub(crate) fn least(pyramid: &Pyramid, slot_bytes: u64, labels: usize) -> u64 {

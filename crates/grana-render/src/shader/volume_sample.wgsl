@@ -67,14 +67,6 @@ fn spot_local(spot: Spot, voxel: vec3<f32>) -> vec3<f32> {
     return tap_local(spot.tap, voxel * spot.scale + spot.shift);
 }
 
-fn spot_cell(spot: Spot, voxel: vec3<f32>) -> vec3<u32> {
-    return cell_coord(spot_local(spot, voxel));
-}
-
-fn spot_middle(spot: Spot, voxel: vec3<f32>) -> vec3<f32> {
-    return floor(spot_local(spot, voxel)) + vec3<f32>(0.5);
-}
-
 fn spot_box(spot: Spot) -> array<vec3<f32>, 2> {
     let low = (spot.tap.base - spot.shift) / spot.scale;
     return array<vec3<f32>, 2>(low, low + vec3<f32>(BRICK_SIDE) / spot.scale);
@@ -114,9 +106,11 @@ fn cell_index(cell: vec3<u32>) -> u32 {
     return cell.x + CELL_GRID * (cell.y + CELL_GRID * cell.z);
 }
 
-fn tap_blend(pack: u32, texel: vec3<u32>, local: vec3<f32>) -> vec4<f32> {
-    let low = texel + vec3<u32>(floor(local));
-    let weight = local - floor(local);
+fn tap_blend(pack: u32, tap: BrickTap, local: vec3<f32>) -> vec4<f32> {
+    let p = local - vec3<f32>(0.5);
+    let base = clamp(vec3<i32>(floor(p)), vec3<i32>(-1), vec3<i32>(i32(BRICK_SIDE) - 1));
+    let weight = clamp(p - vec3<f32>(base), vec3<f32>(0.0), vec3<f32>(1.0));
+    let low = vec3<u32>(vec3<i32>(slot_cell(tap.slot) * PADDED_TEXEL) + vec3<i32>(1) + base);
     let x00 = textureLoad(atlases[pack], low, 0);
     let x10 = textureLoad(atlases[pack], low + vec3<u32>(1u, 0u, 0u), 0);
     let x01 = textureLoad(atlases[pack], low + vec3<u32>(0u, 1u, 0u), 0);
@@ -139,26 +133,27 @@ fn nearest_components(mask: u32) -> vec4<bool> {
     );
 }
 
-fn tap_fetch(pack: u32, texel: vec3<u32>, local: vec3<f32>) -> vec4<f32> {
+fn tap_nearest(pack: u32, tap: BrickTap, local: vec3<f32>) -> vec4<f32> {
+    let snapped = tap_atlas_texel(tap)
+        + vec3<u32>(floor(clamp(local, vec3<f32>(0.0), vec3<f32>(BRICK_SIDE - 1.0))));
+    return textureLoad(atlases[pack], snapped, 0);
+}
+
+fn tap_fetch(pack: u32, tap: BrickTap, local: vec3<f32>) -> vec4<f32> {
     let mask = pack_nearest(pack);
     if (mask == 0u) {
-        return tap_blend(pack, texel, local);
+        return tap_blend(pack, tap, local);
     }
-    let snapped = texel + vec3<u32>(floor(local + vec3<f32>(0.5)));
-    let exact = textureLoad(atlases[pack], snapped, 0);
+    let exact = tap_nearest(pack, tap, local);
     if (mask == PACK_MASK) {
         return exact;
     }
-    return select(tap_blend(pack, texel, local), exact, nearest_components(mask));
+    return select(tap_blend(pack, tap, local), exact, nearest_components(mask));
 }
 
 fn spot_fetch(pack: u32, spot: Spot, voxel: vec3<f32>) -> vec4<f32> {
     if (spot.kind != SPOT_DATA) {
         return vec4<f32>(0.0);
     }
-    return tap_fetch(pack, tap_atlas_texel(spot.tap), spot_local(spot, voxel));
-}
-
-fn spot_texel(spot: Spot, voxel: vec3<f32>) -> vec3<u32> {
-    return tap_atlas_texel(spot.tap) + vec3<u32>(floor(spot_local(spot, voxel)));
+    return tap_fetch(pack, spot.tap, spot_local(spot, voxel));
 }

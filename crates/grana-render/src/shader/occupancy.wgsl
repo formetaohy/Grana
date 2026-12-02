@@ -39,3 +39,23 @@ fn categorical_brick(slot: u32, packs: u32) -> bool {
 fn categorical_cell(slot: u32, cell: u32, packs: u32) -> bool {
     return occupancy_holds_packs(slot, 1u + cell, packs);
 }
+
+fn categorical_pack_mask() -> u32 {
+    var mask = 0u;
+    for (var pack = 0u; pack < PACK_LIMIT; pack += 1u) {
+        if (pack_active(pack) && pack_categorical(pack)) {
+            mask |= 1u << pack;
+        }
+    }
+    return mask;
+}
+
+fn volume_brick_occupied(slot: u32, categorical_packs: u32) -> bool {
+    return (scalar_active() && occupied_brick(slot))
+        || (categorical_packs != 0u && categorical_brick(slot, categorical_packs));
+}
+
+fn volume_cell_occupied(slot: u32, cell: u32, categorical_packs: u32) -> bool {
+    return (scalar_active() && occupied_cell(slot, cell))
+        || (categorical_packs != 0u && categorical_cell(slot, cell, categorical_packs));
+}

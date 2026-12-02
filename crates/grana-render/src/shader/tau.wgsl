@@ -82,15 +82,15 @@ fn exit_layer(
     return min(u32(max(ceil(reach), f32(layer) + 1.0)), column.count);
 }
 
-fn block_at(column: Column, voxel: vec3<f32>, layer: u32) -> Block {
+fn block_at(column: Column, voxel: vec3<f32>, layer: u32, cat_packs: u32) -> Block {
     let spot = volume_spot(voxel);
     let whole = spot_box(spot);
-    if (spot.kind != SPOT_DATA || !occupied_brick(spot.tap.slot)) {
+    if (spot.kind != SPOT_DATA || !volume_brick_occupied(spot.tap.slot, cat_packs)) {
         return Block(whole, spot, 0u, exit_layer(column, voxel, whole, layer));
     }
     let index = cell_index(cell_coord(spot_local(spot, voxel)));
     var packs = 0u;
-    if (occupied_cell(spot.tap.slot, index)) {
+    if (volume_cell_occupied(spot.tap.slot, index, cat_packs)) {
         packs = occupied_packs(spot.tap.slot, index) & frame.packs.y;
     }
     let cell = spot_cell_box(spot, voxel);
@@ -143,8 +143,9 @@ fn tau_main(@builtin(global_invocation_id) id: vec3<u32>) {
         );
         layer += 1u;
     }
+    let cat_packs = categorical_pack_mask();
     while (layer < reach.y) {
-        let block = block_at(column, column.start + column.rate * f32(layer), layer);
+        let block = block_at(column, column.start + column.rate * f32(layer), layer, cat_packs);
         let stop = min(block.end, reach.y);
         if (block.packs == 0u) {
             while (layer < stop) {
@@ -159,12 +160,13 @@ fn tau_main(@builtin(global_invocation_id) id: vec3<u32>) {
         }
         while (layer < stop) {
             let voxel = column.start + column.rate * f32(layer);
-            tau += source_extinction(block.packs, block.spot, voxel) * scale;
+            let step_tau = source_extinction(block.packs, block.spot, voxel) * scale;
             textureStore(
                 tau_output,
                 vec3<u32>(id.xy, layer),
                 vec4<f32>(encoded_tau(tau), 0.0, 0.0, 1.0),
             );
+            tau += step_tau;
             layer += 1u;
         }
     }

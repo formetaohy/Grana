@@ -32,7 +32,6 @@ use wgpu::{
 };
 
 use crate::atlas::Atlas;
-use crate::bake::{Bake, BakeQueue};
 use crate::brick::{BrickArena, BrickTable};
 use crate::budget;
 use crate::frame::{FrameData, VolumeView};

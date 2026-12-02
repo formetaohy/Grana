@@ -140,16 +140,35 @@ impl Level {
 
     pub fn coarser(self) -> Self {
         let matrix = self.basis.matrix();
-        let basis = Basis::new([
-            (2.0 * matrix.col(0)).to_array(),
-            (2.0 * matrix.col(1)).to_array(),
-            (2.0 * matrix.col(2)).to_array(),
-        ]);
+        let extent = [self.extent.x(), self.extent.y(), self.extent.z()];
+        let steps = [self.basis.step(0), self.basis.step(1), self.basis.step(2)];
+        let finest = (0..3)
+            .filter(|&axis| extent[axis] > 1)
+            .map(|axis| steps[axis])
+            .fold(f32::INFINITY, f32::min);
+        let threshold = finest * 1.5;
+        let halve = [0, 1, 2].map(|axis| extent[axis] > 1 && steps[axis] <= threshold);
+        let basis = Basis::new(std::array::from_fn(|axis| {
+            let scale = if halve[axis] { 2.0 } else { 1.0 };
+            (scale * matrix.col(axis)).to_array()
+        }));
         Self::placed(
             Extent::new(
-                self.extent.x().div_ceil(2),
-                self.extent.y().div_ceil(2),
-                self.extent.z().div_ceil(2),
+                if halve[0] {
+                    extent[0].div_ceil(2)
+                } else {
+                    extent[0]
+                },
+                if halve[1] {
+                    extent[1].div_ceil(2)
+                } else {
+                    extent[1]
+                },
+                if halve[2] {
+                    extent[2].div_ceil(2)
+                } else {
+                    extent[2]
+                },
             ),
             basis,
             self.origin,

@@ -292,8 +292,12 @@ fn categorical_active() -> bool {
     return frame.packs.w != 0u;
 }
 
-fn blended_active() -> bool {
-    return (frame.packs.x & ~frame.packs.w) != 0u || frame.packs.z != 0u;
+fn scalar_active() -> bool {
+    return (frame.packs.x & ~frame.packs.w) != 0u;
+}
+
+fn volume_active() -> bool {
+    return frame.packs.x != 0u;
 }
 
 fn pack_nearest(pack: u32) -> u32 {

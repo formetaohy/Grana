@@ -767,13 +767,19 @@ fn paints_each_frame_surface_where_that_frame_labels_lie() {
     let level = scene.dataset.pyramid().level(0);
     let boxed = |first: u32| [[first, 2, 1], [first + 4, 6, 3]];
     let rect = |corner: [[u32; 3]; 2]| {
+        let spread = [0, 1, 2].map(|axis| {
+            [
+                corner[0][axis].saturating_sub(1) as f32,
+                (corner[1][axis] + 1) as f32,
+            ]
+        });
         let mut points = Vec::new();
         for mask in 0..8 {
             let index = [0, 1, 2].map(|axis| {
                 if mask & (1 << axis) == 0 {
-                    corner[0][axis] as f32
+                    spread[axis][0]
                 } else {
-                    corner[1][axis] as f32
+                    spread[axis][1]
                 }
             });
             points.push(project(&camera, level.corner(index), size));
