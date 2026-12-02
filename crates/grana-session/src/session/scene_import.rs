@@ -1,8 +1,9 @@
 use glam::Vec3;
 use grana_geometry::{Ball, Bounds, Mesh, MeshVertex, SurfaceShape, Union, ends};
 use grana_object::{
-    FilamentSet, FilamentStatistics, FilamentTopology, IntensityTable, ObjectIdSource,
-    SampleStatistics, Skeleton, Spot, SpotSet, SurfaceSet, SurfaceStatistics, Truncation,
+    FilamentSet, FilamentStatistics, FilamentTopology, IntensityTable, ObjectIdSource, Occupancy,
+    SampleStatistics, Skeleton, Spot, SpotSet, SurfaceMeasure, SurfaceSet, SurfaceStatistics,
+    Truncation,
 };
 use grana_readout::{
     Imported, ImportedFilament, ImportedFrame, ImportedKind, ImportedObject, ImportedSample,
@@ -661,9 +662,8 @@ fn statistics_of(surface: &ImportedSurface, spacing: Spacing) -> Result<SurfaceS
         .round()
         .max(1.0) as u64;
     Ok(SurfaceStatistics::new(
-        voxels,
-        volume,
-        area,
+        Occupancy::new(voxels, volume),
+        SurfaceMeasure::new(area, volume),
         centroid.to_array(),
         Bounds::new(low, high),
         SurfaceShape::of(vertices, triangles),

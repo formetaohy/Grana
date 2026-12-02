@@ -386,9 +386,8 @@ fn patch(origin: [f32; 3]) -> grana_geometry::Mesh {
 
 fn statistics(origin: [f32; 3]) -> grana_object::SurfaceStatistics {
     grana_object::SurfaceStatistics::new(
-        8,
-        8.0,
-        12.0,
+        grana_object::Occupancy::new(8, 8.0),
+        grana_object::SurfaceMeasure::new(12.0, 8.0),
         origin,
         grana_geometry::Bounds::new(origin, [origin[0] + 2.0, origin[1] + 2.0, origin[2] + 1.0]),
         None,

@@ -10,6 +10,7 @@ pub struct Input<'a> {
     pub set: ObjectSetId,
     pub coloring: &'a Coloring<ObjectColor>,
     pub measurements: &'a [(ObjectColor, String)],
+    pub color: [f32; 3],
     pub extent: Option<Extent>,
     pub width: f32,
 }
@@ -23,6 +24,7 @@ pub fn edit<'a>(
         set,
         coloring,
         measurements,
+        color,
         width,
         ..
     } = input;
@@ -60,6 +62,7 @@ pub fn edit<'a>(
         },
     ));
     let Some(metric) = current else {
+        children.push(uniform(ctx, salt, set, color));
         return children;
     };
     if matches!(metric, ObjectColor::Identity) {
@@ -232,4 +235,26 @@ fn range<'a>(
 
 fn apply(set: ObjectSetId, coloring: Coloring<ObjectColor>) -> Message {
     Message::Command(Command::SetObjectColoring { set, coloring })
+}
+
+fn uniform<'a>(
+    ctx: &mut BuildContext<'_, Message>,
+    salt: &str,
+    set: ObjectSetId,
+    color: [f32; 3],
+) -> Element<'a, Message> {
+    let anchor = grana_ui::Key::new(format!("{salt}.uniform.color"));
+    let recolor =
+        move |chosen: [f32; 3]| Message::Command(Command::SetObjectColor { set, color: chosen });
+    let swatch = grana_ui::widget::color_swatch(color, 18.0).key(anchor);
+    let picker = grana_ui::widget::color_picker(color).on_color(recolor);
+    let popup = grana_ui::popover::popup(anchor, 192.0, [picker]);
+    crate::view::form_row(
+        ctx,
+        grana_i18n::object::color(ctx.language()),
+        grana_ui::row()
+            .gap(6.0)
+            .align(Align::Center)
+            .children([swatch, popup]),
+    )
 }

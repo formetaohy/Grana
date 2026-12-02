@@ -206,6 +206,7 @@ pub(super) fn appearance<'a>(
                 set: id,
                 coloring: &coloring,
                 measurements: &metrics,
+                color: set.color(),
                 extent,
                 width,
             },

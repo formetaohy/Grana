@@ -54,9 +54,6 @@ impl App {
         if !retries.is_empty() {
             engine.retry(&retries);
         }
-        if session.take_retry_view() {
-            engine.retry_all();
-        }
         let time = session.scene().map_or(0, |scene| scene.time());
         if let Some(requests) =
             engine.poll_requests(session.pending_requests(), session.held_requests())

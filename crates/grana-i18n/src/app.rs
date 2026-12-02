@@ -33,7 +33,6 @@ labels! {
     read_only => "Read-only" / "只读";
     read_only_detail => "This viewer shows a recorded analysis. Open the project in grana to edit it." / "查看器仅展示已记录的分析，请在 Grana 中打开项目以编辑。";
     viewer => "Viewer" / "查看器";
-    unreadable_detail => "Read these regions again" / "重新读取这些区域";
     convert => "Convert" / "换算";
 }
 
@@ -41,13 +40,6 @@ use crate::messages;
 
 messages! {
     saved(path: &str) => "saved {path}" / "已保存 {path}";
-    unreadable(blocks: usize) => "{blocks} regions unreadable" / "{blocks} 块区域读不出";
-    loading(resident: usize, demand: usize) => "Loading {resident}/{demand}" / "加载中 {resident}/{demand}";
-    loading_detail(level: usize, resident: usize, demand: usize) => "The bricks this view needs at L{level} are still being read: {demand} are wanted and {resident} have arrived." / "此视图在 L{level} 需要的砖仍在读取：需要 {demand} 块，已到 {resident} 块。";
-    starved(resident: usize, demand: usize) => "Still reading {resident}/{demand}" / "仍在读取 {resident}/{demand}";
-    starved_detail(resident: usize, demand: usize) => "The reads this view waits for have not arrived, so the {resident} bricks of the {demand} it holds draw at this detail and the rest fall back to the coarse levels." / "此视图等待的读取尚未返回，因此只按本级细节绘制已到的 {resident} 块砖（共需 {demand} 块），其余位置回退到常驻的粗层。";
-    limited(level: usize) => "Detail limited to L{level}" / "细节受限至 L{level}";
-    limited_detail(level: usize, capacity: usize) => "The {capacity} bricks this residency holds cannot cover all of L{level}, so the rest draws from the coarser levels it keeps resident. Zoom in or shrink the region for full detail." / "驻留的 {capacity} 块砖装不下 L{level} 的全部砖，其余位置改由其常驻的粗层绘制。放大或缩小区域即可恢复完整细节。";
     recalibrate_convert(held: &str) => "The scene still holds {held}. Converting keeps the same voxels and rescales their lengths, areas and volumes; discarding drops them. Undo restores either." / "场景中仍有 {held}。换算保留同一批体素，按新标定重算长度、面积与体积；放弃则丢弃它们。两者都可撤销。";
     unsaved_field(name: &str) => "The analysis of {name} has unsaved changes. Save it in a project before continuing?" / "{name} 的分析有未保存的更改。是否在继续前保存为项目？";
     unsaved_unsavable(name: &str) => "The analysis of {name} has unsaved changes, and the dataset carries no file source to record them in a project. Discard it?" / "{name} 的分析有未保存的更改，且数据集没有可写入项目的文件来源。是否放弃该分析？";

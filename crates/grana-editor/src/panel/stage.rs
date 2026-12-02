@@ -1,6 +1,5 @@
 use glam::Vec2;
-use grana_figure::{self as overlay, Handle, Label, Legend, Viewport};
-use grana_session::Shortfall;
+use grana_figure::{self as overlay, Handle, Label, Viewport};
 use grana_ui::{
     Align, BuildContext, Color, Corners, Edges, Element, Icon, IconStyle, Key, Layer, Length,
     Level, Rect, Role, State, TextStyle, icon,
@@ -43,95 +42,8 @@ pub(super) fn view<'a>(
     }
     elements.extend(recording_chip(ctx, layout, state));
     elements.extend(viewer_chip(ctx, layout, state));
-    elements.extend(shortfall_chip(ctx, layout, state));
     elements.extend(mask_bar(ctx, state, layout));
     elements
-}
-
-fn shortfall_chip<'a>(
-    ctx: &mut BuildContext<'_, Message>,
-    layout: &Layout,
-    state: &'a View<'a>,
-) -> Vec<Element<'a, Message>> {
-    let shortfall = state.io.shortfall;
-    let palette = ctx.theme().palette;
-    let language = ctx.language();
-    let Shortfall {
-        blocks,
-        demand,
-        resident,
-        capacity,
-        level,
-        truncated,
-        starved,
-        awaiting,
-    } = shortfall;
-    let (title, detail, tint, symbol, retry) = if blocks > 0 {
-        (
-            grana_i18n::app::unreadable(language, blocks),
-            grana_i18n::app::unreadable_detail(language).to_string(),
-            palette.error,
-            Icon::Warning,
-            true,
-        )
-    } else if starved {
-        (
-            grana_i18n::app::starved(language, resident, demand),
-            grana_i18n::app::starved_detail(language, resident, demand),
-            palette.warning,
-            Icon::Clock,
-            false,
-        )
-    } else if truncated {
-        (
-            grana_i18n::app::limited(language, level),
-            grana_i18n::app::limited_detail(language, level, capacity),
-            palette.warning,
-            Icon::Layers,
-            false,
-        )
-    } else if awaiting {
-        (
-            grana_i18n::app::loading(language, resident, demand),
-            grana_i18n::app::loading_detail(language, level, resident, demand),
-            palette.tertiary,
-            Icon::Clock,
-            false,
-        )
-    } else {
-        return Vec::new();
-    };
-    let style = TextStyle::new(ctx.theme().font(Level::Label), tint);
-    let safe = layout.safe.shrink(STAGE_INSET);
-    let maximum = (safe.width() - 64.0).max(96.0);
-    let text = ctx.layout_text(&title, style, maximum);
-    let width = (text.size.x + 40.0).min(maximum + 24.0);
-    let origin = Vec2::new(safe.max.x - width, safe.min.y);
-    let surface = ctx.theme().surface(Role::FloatingToolbar, State::Rest);
-    let key = title.clone();
-    let chip = grana_ui::canvas(Length::Fixed(width), 28.0)
-        .view((tint, key), move |_, painter, info| {
-            let rect = info.rect;
-            icon::paint(
-                symbol,
-                painter,
-                Vec2::new(rect.min.x + 14.0, rect.center().y),
-                14.0,
-                tint,
-                IconStyle::FILLED,
-            );
-            painter.text(&text, Vec2::new(rect.min.x + 25.0, rect.min.y + 6.0), tint);
-        })
-        .named("stage.shortfall")
-        .at(Rect::from_min_size(origin, Vec2::new(width, 28.0)))
-        .background(surface)
-        .layer(Layer::Hud)
-        .tooltip(&detail)
-        .blocks_pointer();
-    vec![match retry {
-        true => chip.press(Message::Command(grana_session::Command::RetryUnavailable)),
-        false => chip,
-    }]
 }
 
 fn viewer_chip<'a>(
@@ -684,7 +596,6 @@ fn dashed(painter: &mut grana_ui::Painter, from: Vec2, to: Vec2, width: f32, col
 fn viewport<'a>(
     state: &'a View<'a>,
     layout: &Layout,
-    legends: &'a [Legend],
     labels: &'a [Label],
     annotations: &'a [grana_figure::AnnotationItem],
 ) -> Viewport<'a> {
@@ -696,7 +607,7 @@ fn viewport<'a>(
         safe: layout.safe.shrink(STAGE_INSET),
         region: &state.scene.region,
         clip: state.scene.clip,
-        legends,
+        legends: &[],
         labels,
         annotations,
         pending: state.workspace.annotation_pending,
@@ -752,11 +663,6 @@ fn overlay_view<'a>(state: &'a View<'a>, layout: &Layout) -> Element<'a, Message
     let slot = *layout;
     grana_ui::canvas(Length::Fill, slot.viewport.height())
         .view(key, move |_, painter, _info| {
-            let mut legends = overlay::legends(state.scene);
-            let language = state.workspace.language;
-            for legend in &mut legends {
-                legend.title = crate::text::legend(language, &legend.title);
-            }
             let sliced = state.camera.slice().is_some();
             let labels = if sliced {
                 &[][..]
@@ -768,7 +674,7 @@ fn overlay_view<'a>(state: &'a View<'a>, layout: &Layout) -> Element<'a, Message
             } else {
                 overlay::annotations(state.scene, state.scene.time())
             };
-            let viewport = viewport(state, &slot, &legends, labels, &annotations);
+            let viewport = viewport(state, &slot, labels, &annotations);
             overlay::paint(painter, &viewport);
         })
         .named("stage.overlay")
@@ -779,7 +685,7 @@ fn overlay_view<'a>(state: &'a View<'a>, layout: &Layout) -> Element<'a, Message
 fn region_handles<'a>(state: &'a View<'a>, layout: &Layout) -> Vec<Element<'a, Message>> {
     let labels: [Label; 0] = [];
     let annotations: [grana_figure::AnnotationItem; 0] = [];
-    let viewport = viewport(state, layout, &[], &labels, &annotations);
+    let viewport = viewport(state, layout, &labels, &annotations);
     overlay::handles(&viewport)
         .into_iter()
         .map(region_handle)

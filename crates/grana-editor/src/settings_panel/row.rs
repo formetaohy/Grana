@@ -135,16 +135,6 @@ pub(super) fn value<'a>(
     frame(ctx, icon, title, &[detail], true, Vec::new())
 }
 
-pub(super) fn value_lines<'a>(
-    ctx: &BuildContext<'_, Message>,
-    icon: Icon,
-    title: &str,
-    details: &[String],
-) -> Element<'a, Message> {
-    let details = details.iter().map(String::as_str).collect::<Vec<_>>();
-    frame(ctx, icon, title, &details, true, Vec::new())
-}
-
 pub(super) fn control<'a>(
     ctx: &BuildContext<'_, Message>,
     icon: Icon,

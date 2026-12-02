@@ -11,7 +11,6 @@ pub(super) struct Cap {
     pub(super) positions: Vec<[f32; 3]>,
     pub(super) normals: Vec<[f32; 3]>,
     pub(super) triangles: Vec<u32>,
-    pub(super) area: f64,
 }
 
 struct Boundary {
@@ -31,7 +30,6 @@ impl Cap {
             positions: Vec::new(),
             normals: Vec::new(),
             triangles: Vec::new(),
-            area: 0.0,
         }
     }
 
@@ -62,7 +60,6 @@ impl Cap {
             if corners[0] == corners[1] || corners[1] == corners[2] || corners[2] == corners[0] {
                 continue;
             }
-            self.area += self.triangle_area(corners);
             self.triangles.extend_from_slice(&corners);
         }
     }
@@ -123,10 +120,6 @@ impl Cap {
             if corners[1] == corners[2] {
                 continue;
             }
-            let area = self.triangle_area(corners);
-            if area > 0.0 {
-                self.area += area;
-            }
             self.triangles.extend_from_slice(&corners);
         }
     }
@@ -143,20 +136,6 @@ impl Cap {
             }));
         }
         slots
-    }
-
-    fn triangle_area(&self, corners: [u32; 3]) -> f64 {
-        let points =
-            corners.map(|index| DVec3::from(self.positions[index as usize].map(f64::from)));
-        let area = 0.5
-            * (points[1] - points[0])
-                .cross(points[2] - points[0])
-                .length();
-        if area.is_finite() && area > 0.0 {
-            area
-        } else {
-            0.0
-        }
     }
 }
 

@@ -938,8 +938,12 @@ fn reopens_a_traced_surface_from_disk_and_invalidates_rewritten_data() {
     assert_eq!(statistics.bounds().min(), [-6.0, -2.0, 13.0]);
     assert_eq!(statistics.bounds().max(), [-2.0, 2.0, 15.0]);
     assert!(
-        statistics.volume() > 0.0 && statistics.area() > 0.0,
+        statistics.volume() > 0.0 && statistics.enclosed() > 0.0 && statistics.area() > 0.0,
         "the traced label carries positive volume and area"
+    );
+    assert!(
+        statistics.shape().is_some(),
+        "a traced label carries the shape its measurements read"
     );
     let intensities = set.intensities();
     assert_eq!(intensities.channels(), 3);

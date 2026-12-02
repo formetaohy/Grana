@@ -41,8 +41,8 @@ pub use skeleton::{Branching, Sholl};
 pub use spot::{RADIUS_PER_SIGMA, Spot, SpotSet};
 pub use spot_page::SpotPage;
 pub use surface::{
-    Basin, BasinParts, Seam, SurfaceEdit, SurfaceEditKind, SurfacePatches, SurfaceSet,
-    SurfaceStatistics, SurfaceTopology, TopologyInfo, Truncation,
+    Basin, BasinParts, Occupancy, Seam, SurfaceEdit, SurfaceEditKind, SurfaceMeasure,
+    SurfacePatches, SurfaceSet, SurfaceStatistics, SurfaceTopology, TopologyInfo, Truncation,
 };
 pub use track::{
     Link, LinkConfidence, NodeRef, SolvedConfidence, Track, TrackDetection, TrackLink, TrackNode,

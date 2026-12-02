@@ -29,7 +29,6 @@ mod frame;
 mod gate;
 mod input;
 mod placement;
-mod profiling;
 mod release;
 mod settings;
 mod storage;
@@ -42,7 +41,6 @@ mod viewport;
 use self::dialog::{Awaiting, Service};
 use self::export::Export;
 use self::placement::{Fit, Placement};
-use self::profiling::Profiling;
 use self::release::{Deferred, Release};
 use self::storage::Storage;
 use self::surface::Surface;
@@ -144,7 +142,6 @@ pub struct App {
     placement: Placement,
     annotation_placement: Option<(AnnotationKey, Vec<grana_figure::PlacedAnnotation>)>,
     preference: Preference,
-    profiling: Profiling,
     update: Update,
     storage: Storage,
 }
@@ -232,7 +229,6 @@ impl App {
             placement: Placement::new(fit),
             annotation_placement: None,
             preference,
-            profiling: Profiling::default(),
             update,
             storage,
         }
@@ -274,7 +270,6 @@ impl App {
             }
         }
         let gpu = Gpu::new(window.clone(), [size.width, size.height]);
-        self.workspace.system.adapter = Some(gpu.adapter.clone());
         let wake = self.wake.clone();
         gpu.lost_handle().wake_with(move || {
             let _ = wake.send_event(Wake::Redraw);
@@ -299,42 +294,6 @@ impl App {
         self.content = self.session.content();
         self.surface = Some(Surface::new(window, gpu, ui));
         self.cursor = None;
-    }
-
-    fn sync_profiling(&mut self) {
-        let profiling = self.workspace.settings.profiling;
-        if let Some(engine) = self.engine.as_mut() {
-            engine.set_profiling(profiling);
-        }
-        let gpu = self.engine.as_ref().and_then(grana_engine::Engine::profile);
-        let reads = self.session.reads();
-        let mut statistics = self.engine.as_ref().map(grana_engine::Engine::statistics);
-        if let Some(statistics) = statistics.as_mut() {
-            statistics.prefetched = reads.prefetched;
-            statistics.prefetch_hits = reads.prefetch_hits;
-        }
-        self.workspace.statistics = statistics.map(|statistics| grana_editor::RenderStatistics {
-            plans: statistics.plans,
-            waits: statistics.waits,
-            uploads: statistics.uploads,
-            superseded: statistics.superseded,
-            discarded: statistics.discarded,
-            evictions: statistics.evictions,
-            prefetched: statistics.prefetched,
-            prefetch_hits: statistics.prefetch_hits,
-            atlas: statistics.atlas,
-            records: statistics.records,
-            resident: statistics.resident,
-            times: statistics.times,
-            payload: statistics.payload,
-            shelf_bytes: reads.shelf.bytes,
-            shelf_times: reads.shelf.times,
-            shelf_hits: reads.shelf.hits,
-            shelf_supplied: reads.shelf.supplied,
-            shelf_demand: reads.shelf.demand,
-            shelf_share: reads.shelf.share,
-        });
-        self.profiling.publish(&mut self.workspace, gpu);
     }
 
     fn sync_engine(&mut self) {
@@ -389,11 +348,9 @@ impl App {
             return;
         };
         self.stage.set_surface(size);
-        let pump_start = Instant::now();
         if !self.pump() {
             return;
         }
-        let pump = pump_start.elapsed();
         self.poll_update();
         self.poll_storage();
         self.begin_update_check();
@@ -409,10 +366,7 @@ impl App {
         {
             self.workspace.seed = None;
         }
-        self.sync_profiling();
-        let ui_start = Instant::now();
         let (frame, wait) = self.run_ui(size);
-        let ui = ui_start.elapsed();
         self.consume_settings();
         if let Some(choice) = frame.prompt {
             self.resolve_prompt(choice);
@@ -448,10 +402,7 @@ impl App {
             self.repaint_at = Some(Instant::now());
             return;
         }
-        let draw_start = Instant::now();
         let mut delay = self.render(delivery).unwrap_or(Duration::MAX);
-        let draw = draw_start.elapsed();
-        self.profiling.record(pump, ui, draw);
         self.reveal();
         if let Some(surface) = self.surface.as_ref()
             && let Some(wait) = self.placement.wait(surface)

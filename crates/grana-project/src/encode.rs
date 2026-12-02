@@ -1288,6 +1288,7 @@ impl Encode for SurfaceStatistics {
         writer.u64(self.voxel_count());
         writer.f64(self.volume());
         writer.f64(self.area());
+        writer.f64(self.enclosed());
         for value in self.centroid() {
             writer.f32(value);
         }

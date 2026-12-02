@@ -70,8 +70,8 @@ use crate::shelf::Shelf;
 use crate::task::Poll;
 use crate::view::{
     BatchComparison, BatchDataset, BatchInteraction, BatchMetric, BatchSignificance, BatchView,
-    Held, HistoryView, ImportNote, IoView, MeshView, Message, PlateView, SeriesView, Shortfall,
-    StoreView, Transfer,
+    Held, HistoryView, ImportNote, IoView, MeshView, Message, PlateView, SeriesView, StoreView,
+    Transfer,
 };
 use crate::{Action, Analysis, Command, Inquiry, Series, Source, Stream};
 use edit::{Edits, Follow, Rollback};
@@ -119,13 +119,6 @@ impl Backoff {
         RETRY_FLOOR
             .saturating_mul(1 << attempts.saturating_sub(1).min(RETRY_STEPS))
             .min(RETRY_CEILING)
-    }
-
-    fn waiting(now: Instant) -> Self {
-        Self::Waiting {
-            attempts: 0,
-            at: now,
-        }
     }
 
     fn due(&self, now: Instant) -> bool {
@@ -240,7 +233,6 @@ pub struct Session {
     shelf: Shelf,
     abandoned: Vec<BrickRequest>,
     retries: Vec<BrickRequest>,
-    retry_view: bool,
     reads_started: u64,
     reads_delivered: u64,
     reads_dropped: u64,
@@ -348,7 +340,6 @@ impl Session {
             shelf: Shelf::new(),
             abandoned: Vec::new(),
             retries: Vec::new(),
-            retry_view: false,
             reads_started: 0,
             reads_delivered: 0,
             reads_dropped: 0,
@@ -672,7 +663,6 @@ impl Session {
         exporting: Option<(u32, u32)>,
         export_message: Option<String>,
         failure: Option<&'a str>,
-        shortfall: Shortfall,
     ) -> IoView<'a> {
         let frames = self.scene.as_ref().map_or(0, |scene| scene.frame_count());
         let interval = self
@@ -686,7 +676,6 @@ impl Session {
             .meshes()
             .map(|(sets, done, total)| MeshView { sets, done, total });
         IoView {
-            shortfall,
             loading: self.loading.as_deref(),
             document,
             mesh,
@@ -840,16 +829,6 @@ impl Session {
     }
     pub fn take_retries(&mut self) -> Vec<BrickRequest> {
         std::mem::take(&mut self.retries)
-    }
-    pub fn retry_unreadable(&mut self) {
-        let now = Instant::now();
-        for state in self.failed.values_mut() {
-            *state = Backoff::waiting(now);
-        }
-        self.retry_view = true;
-    }
-    pub fn take_retry_view(&mut self) -> bool {
-        std::mem::take(&mut self.retry_view)
     }
     fn advance_retries(&mut self) {
         let now = Instant::now();
@@ -1201,9 +1180,6 @@ mod tests {
             "a halted region never retries by itself"
         );
         assert!(matches!(Backoff::failed(None, now, false), Backoff::Halted));
-        let mut reset = Backoff::waiting(now);
-        assert!(reset.due(now), "a manual retry is due at once");
-        assert!(reset.attempt(now));
     }
 
     #[test]

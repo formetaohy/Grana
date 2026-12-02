@@ -12,28 +12,16 @@ const HERO_GAP: f32 = 16.0;
 
 pub(super) fn view<'a>(
     ctx: &mut BuildContext<'_, Message>,
-    workspace: &Workspace,
+    _workspace: &Workspace,
     open: bool,
 ) -> Vec<Element<'a, Message>> {
     let language = ctx.language();
-    let graphics = row::value(
-        ctx,
-        Icon::Cube,
-        grana_i18n::settings::graphics(language),
-        workspace.system.adapter.as_deref().unwrap_or("—"),
-    )
-    .named("settings.graphics");
-    let graphics = match workspace.system.adapter.as_deref() {
-        Some(adapter) => graphics.tooltip(adapter),
-        None => graphics,
-    };
     vec![
         identity(ctx),
         row::section(
             ctx,
             None,
             vec![
-                graphics,
                 row::value(
                     ctx,
                     Icon::Info,

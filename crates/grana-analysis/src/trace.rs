@@ -8,7 +8,7 @@ type FastMap<K, V> = StdHashMap<K, V, RandomState>;
 use glam::Vec3;
 use grana_geometry::marching::{CORNER, EDGE_CORNER};
 use grana_geometry::mc33;
-use grana_geometry::{Mesh, MeshVertex};
+use grana_geometry::{Mesh, MeshVertex, SurfaceShape};
 use grana_volume::{Level, VoxelValue};
 use rayon::prelude::*;
 
@@ -728,6 +728,36 @@ pub struct Traced {
     pub labels: Vec<u32>,
     pub volumes: Vec<f64>,
     pub areas: Vec<f64>,
+}
+
+impl Traced {
+    pub fn shapes(&self) -> Vec<Option<SurfaceShape>> {
+        let objects = self.labels.len();
+        let mut positions = vec![Vec::<[f32; 3]>::new(); objects];
+        let mut triangles = vec![Vec::<[u32; 3]>::new(); objects];
+        let mut remap = vec![u32::MAX; self.mesh.vertex_count()];
+        for (index, vertex) in self.mesh.vertices().iter().enumerate() {
+            let object = vertex.object() as usize;
+            assert!(object < objects, "a mesh vertex names its object");
+            remap[index] = positions[object].len() as u32;
+            positions[object].push(vertex.position());
+        }
+        for triangle in self.mesh.indices().as_chunks::<3>().0 {
+            let object = self.mesh.vertices()[triangle[0] as usize].object() as usize;
+            assert!(
+                triangle
+                    .iter()
+                    .all(|index| self.mesh.vertices()[*index as usize].object() as usize == object),
+                "a label surface triangle belongs to one object"
+            );
+            triangles[object].push(triangle.map(|index| remap[index as usize]));
+        }
+        positions
+            .iter()
+            .zip(&triangles)
+            .map(|(positions, triangles)| SurfaceShape::of(positions, triangles))
+            .collect()
+    }
 }
 
 #[derive(Default)]

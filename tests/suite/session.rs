@@ -3025,9 +3025,8 @@ fn cube_frame() -> ObjectFrame {
         ObjectIds::block(ObjectId::FIRST, 1),
         Mesh::new(vertices, indices),
         vec![SurfaceStatistics::new(
-            1,
-            8.0,
-            24.0,
+            grana_object::Occupancy::new(1, 8.0),
+            grana_object::SurfaceMeasure::new(24.0, 8.0),
             [0.0; 3],
             Bounds::new([-0.1; 3], [0.1; 3]),
             None,

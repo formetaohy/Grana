@@ -276,6 +276,15 @@ impl ChannelInfo {
         self.tint
     }
 
+    pub fn with_tint(mut self, tint: [f32; 3]) -> Self {
+        assert!(
+            tint.iter().all(|component| (0.0..=1.0).contains(component)),
+            "a channel tint is an srgb triple"
+        );
+        self.tint = tint;
+        self
+    }
+
     pub fn statistics(&self) -> Statistics {
         self.statistics
     }

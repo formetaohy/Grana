@@ -422,21 +422,17 @@ pub(super) fn mesh_piece(
     if mesh.is_empty() {
         return None;
     }
-    let mut area = 0.0f64;
-    for triangle in &mesh {
-        area += triangle_area(&positions, triangle);
-    }
     let cut = if cap_open {
         let components = Components::new(positions.len(), &mesh);
         let open = (0..mesh.len())
             .filter(|index| !components.closed[components.slot[*index]])
             .collect::<Vec<_>>();
-        let cut = cap::build(&positions, &mesh, &open);
-        area += cut.area;
-        cut
+        cap::build(&positions, &mesh, &open)
     } else {
         cap::Cap::default()
     };
+    let (points, triangles) = with_cap(&positions, &mesh, &cut);
+    let area = grana_geometry::surface_area(&points, &triangles);
     if area <= 0.0 {
         return None;
     }
@@ -452,12 +448,14 @@ pub(super) fn mesh_piece(
     let (low, high) = placement.cell_bounds(node.low(), node.high().map(|value| value + 1));
     let bounds = Bounds::new(low, high);
     let statistics = SurfaceStatistics::new(
-        node.voxels(),
-        volume,
-        area,
+        grana_object::Occupancy::new(node.voxels(), volume),
+        grana_object::SurfaceMeasure::new(
+            area,
+            grana_geometry::enclosed_volume(&points, &triangles),
+        ),
         centroid,
         bounds,
-        capped_shape(&positions, &mesh, &cut),
+        SurfaceShape::of(&points, &triangles),
         match node.truncated() {
             true => grana_object::Truncation::Truncated,
             false => grana_object::Truncation::Complete,
@@ -509,9 +507,13 @@ pub(super) fn mesh_piece(
     })
 }
 
-fn capped_shape(positions: &[[f32; 3]], mesh: &[[u32; 3]], cut: &cap::Cap) -> Option<SurfaceShape> {
+fn with_cap(
+    positions: &[[f32; 3]],
+    mesh: &[[u32; 3]],
+    cut: &cap::Cap,
+) -> (Vec<[f32; 3]>, Vec<[u32; 3]>) {
     if cut.triangles.is_empty() {
-        return SurfaceShape::of(positions, mesh);
+        return (positions.to_vec(), mesh.to_vec());
     }
     let base = positions.len() as u32;
     let mut points = Vec::with_capacity(positions.len() + cut.positions.len());
@@ -526,7 +528,7 @@ fn capped_shape(positions: &[[f32; 3]], mesh: &[[u32; 3]], cut: &cap::Cap) -> Op
             .iter()
             .map(|triangle| triangle.map(|index| index + base)),
     );
-    SurfaceShape::of(&points, &triangles)
+    (points, triangles)
 }
 
 pub(super) fn assemble(
@@ -624,19 +626,6 @@ impl Components {
     }
 }
 
-fn triangle_area(positions: &[[f32; 3]], triangle: &[u32; 3]) -> f64 {
-    let points = triangle.map(|vertex| Vec3::from(positions[vertex as usize]));
-    let area = 0.5
-        * (points[1] - points[0])
-            .cross(points[2] - points[0])
-            .length();
-    if area.is_finite() && area > 0.0 {
-        f64::from(area)
-    } else {
-        0.0
-    }
-}
-
 fn triangle_normal(positions: &[[f32; 3]], triangle: &[u32; 3]) -> Vec3 {
     let points = triangle.map(|vertex| Vec3::from(positions[vertex as usize]));
     let normal = (points[1] - points[0])
@@ -719,7 +708,8 @@ mod tests {
             !cut.triangles.is_empty(),
             "a box open at its top is capped by a lid"
         );
-        let capped = capped_shape(&positions, &mesh, &cut).expect("the box carries a shape");
+        let (points, triangles) = with_cap(&positions, &mesh, &cut);
+        let capped = SurfaceShape::of(&points, &triangles).expect("the box carries a shape");
         let expected = closed_axis();
         for axis in capped.axes() {
             assert!(

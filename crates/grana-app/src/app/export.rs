@@ -373,13 +373,7 @@ impl App {
             output,
             ..
         } = self;
-        let view = session_view(
-            session,
-            export.progress(),
-            output.as_deref(),
-            None,
-            grana_session::Shortfall::default(),
-        );
+        let view = session_view(session, export.progress(), output.as_deref(), None);
         let Some(page) = build(&view, workspace) else {
             return false;
         };

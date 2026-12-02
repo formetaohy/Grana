@@ -16,9 +16,8 @@ fn object_surfaces_share_cluster_lod_and_reduce_by_pixel_error() {
         crate::support::ids(1),
         mesh,
         vec![SurfaceStatistics::new(
-            8,
-            level.voxel_volume() * 8.0,
-            0.24,
+            grana_object::Occupancy::new(8, level.voxel_volume() * 8.0),
+            grana_object::SurfaceMeasure::new(0.24, level.voxel_volume() * 8.0),
             corners.center(),
             corners,
             None,

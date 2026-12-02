@@ -5,9 +5,10 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use grana_analysis::{
     CLOSE_HALO, CUBE, CubeSet, PAD, TraceBand, TraceVoxel, Tracer, close_slab, offset, trace_halo,
 };
+use grana_geometry::{Bounds, SurfaceShape};
 use grana_object::{
-    IntensityTable, ObjectId, ObjectIds, SampleAccumulator, SampleStatistics, SurfaceSet,
-    SurfaceStatistics, Truncation,
+    IntensityTable, ObjectId, ObjectIds, Occupancy, SampleAccumulator, SampleStatistics,
+    SurfaceMeasure, SurfaceSet, SurfaceStatistics, Truncation,
 };
 use grana_scene::Drifts;
 use grana_store::SpillStore;
@@ -126,7 +127,7 @@ pub fn trace(
     });
     let mut closing = Closing::new(source, request.channel);
     let mut tracer = Tracer::new();
-    let mut voxels = LabelVoxels::new(dims[2], channels);
+    let mut voxels = LabelVoxels::new(dims, channels);
     let mut done = 0usize;
     let mut z = 0u32;
     while z < dims[2] {
@@ -182,11 +183,13 @@ pub fn trace(
     };
     let mut objects = Vec::with_capacity(traced.labels.len());
     let mut measured = Vec::with_capacity(traced.labels.len() * channels);
-    for (label, area) in traced.labels.iter().zip(&traced.areas) {
+    let shapes = traced.shapes();
+    for (slot, label) in traced.labels.iter().enumerate() {
         let voxels = voxels
             .get(*label)
             .unwrap_or_else(|| panic!("a traced label names at least one source voxel"));
-        objects.push(voxels.statistics(level, *area));
+        let surface = SurfaceMeasure::new(traced.areas[slot], traced.volumes[slot]);
+        objects.push(voxels.statistics(level, surface, shapes[slot]));
         measured.extend(voxels.intensities());
     }
     let ids = ObjectIds::new(
@@ -507,6 +510,7 @@ struct LabelVoxel {
     sum: [f64; 3],
     low: [u32; 3],
     high: [u32; 3],
+    truncation: Truncation,
     accumulators: Vec<SampleAccumulator>,
 }
 
@@ -517,11 +521,12 @@ impl LabelVoxel {
             sum: [0.0; 3],
             low: [u32::MAX; 3],
             high: [0; 3],
+            truncation: Truncation::Complete,
             accumulators: vec![SampleAccumulator::new(); channels],
         }
     }
 
-    fn add(&mut self, voxel: [u32; 3]) {
+    fn add(&mut self, voxel: [u32; 3], truncation: Truncation) {
         if self.count == 0 {
             self.low = voxel;
             self.high = voxel;
@@ -535,22 +540,32 @@ impl LabelVoxel {
         for axis in 0..3 {
             self.sum[axis] += f64::from(voxel[axis]);
         }
+        if truncation.truncated() {
+            self.truncation = Truncation::Truncated;
+        }
     }
 
-    fn statistics(&self, level: Level, area: f64) -> SurfaceStatistics {
+    fn statistics(
+        &self,
+        level: Level,
+        surface: SurfaceMeasure,
+        shape: Option<SurfaceShape>,
+    ) -> SurfaceStatistics {
         assert!(self.count > 0, "a traced object encloses source voxels");
         let count = self.count as f64;
         let centroid = level.voxel_center([0, 1, 2].map(|axis| (self.sum[axis] / count) as f32));
         let high = self.high.map(|value| value + 1);
         let (low, high) = level.cell_bounds(self.low, high);
         SurfaceStatistics::new(
-            self.count,
-            count * f64::from(level.basis().determinant().abs()),
-            area,
+            Occupancy::new(
+                self.count,
+                count * f64::from(level.basis().determinant().abs()),
+            ),
+            surface,
             centroid,
-            grana_geometry::Bounds::new(low, high),
-            None,
-            Truncation::Complete,
+            Bounds::new(low, high),
+            shape,
+            self.truncation,
         )
     }
 
@@ -565,14 +580,20 @@ struct LabelVoxels {
     objects: std::collections::HashMap<u32, LabelVoxel>,
     planes: Vec<u8>,
     channels: usize,
+    extent: [u32; 3],
 }
 
 impl LabelVoxels {
-    fn new(depth: u32, channels: usize) -> Self {
+    fn new(extent: [u32; 3], channels: usize) -> Self {
+        assert!(
+            extent.iter().all(|axis| *axis > 0),
+            "a traced volume covers at least one voxel"
+        );
         Self {
             objects: std::collections::HashMap::new(),
-            planes: vec![0; depth as usize],
+            planes: vec![0; extent[2] as usize],
             channels,
+            extent,
         }
     }
 
@@ -598,12 +619,18 @@ impl LabelVoxels {
         if label == 0 {
             return false;
         }
+        let truncation = match (0..3)
+            .any(|axis| position[axis] == 0 || position[axis] + 1 == self.extent[axis])
+        {
+            true => Truncation::Truncated,
+            false => Truncation::Complete,
+        };
         let channels = self.channels;
         let object = self
             .objects
             .entry(label)
             .or_insert_with(|| LabelVoxel::new(channels));
-        object.add(position);
+        object.add(position, truncation);
         if let Some(sample) = sample {
             object.accumulators[channel].push(sample);
         }

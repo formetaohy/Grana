@@ -183,9 +183,14 @@ fn surfaces(
         }
         let bounds = bounds(mesh.positions());
         statistics.push(SurfaceStatistics::new(
-            *voxels,
-            *volume,
-            *area,
+            grana_object::Occupancy::new(*voxels, *volume),
+            grana_object::SurfaceMeasure::new(
+                *area,
+                grana_geometry::enclosed_volume(
+                    mesh.positions(),
+                    mesh.indices().as_chunks::<3>().0,
+                ),
+            ),
             detections[*slot].position(),
             bounds,
             SurfaceShape::of(mesh.positions(), mesh.indices().as_chunks::<3>().0),

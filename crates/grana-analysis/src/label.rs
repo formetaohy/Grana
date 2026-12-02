@@ -1,8 +1,9 @@
 use std::collections::{HashMap, HashSet};
 
-use grana_geometry::{Bounds, Mesh, SurfaceShape};
+use grana_geometry::Bounds;
 use grana_object::{
-    IntensityTable, ObjectIds, SampleAccumulator, SurfaceSet, SurfaceStatistics, Truncation,
+    IntensityTable, ObjectIds, Occupancy, SampleAccumulator, SurfaceMeasure, SurfaceSet,
+    SurfaceStatistics, Truncation,
 };
 use grana_volume::{Level, NoData, VoxelData};
 
@@ -143,7 +144,7 @@ impl LabelBuilder {
             ..
         } = self;
         let traced = tracer.finish()?;
-        let shapes = shapes(&traced.mesh, traced.labels.len());
+        let shapes = traced.shapes();
         let mut measurements = objects
             .into_iter()
             .map(|object| (object.label, object))
@@ -171,9 +172,11 @@ impl LabelBuilder {
                 Truncation::Complete
             };
             statistics.push(SurfaceStatistics::new(
-                object.voxels,
-                count * f64::from(info.basis().determinant().abs()),
-                traced.areas[slot],
+                Occupancy::new(
+                    object.voxels,
+                    count * f64::from(info.basis().determinant().abs()),
+                ),
+                SurfaceMeasure::new(traced.areas[slot], traced.volumes[slot]),
                 centroid,
                 Bounds::new(low, high),
                 shapes[slot],
@@ -254,33 +257,6 @@ impl LabelBuilder {
         };
         &mut self.objects[slot]
     }
-}
-
-fn shapes(mesh: &Mesh, objects: usize) -> Vec<Option<SurfaceShape>> {
-    let mut positions = vec![Vec::<[f32; 3]>::new(); objects];
-    let mut triangles = vec![Vec::<[u32; 3]>::new(); objects];
-    let mut remap = vec![u32::MAX; mesh.vertex_count()];
-    for (index, vertex) in mesh.vertices().iter().enumerate() {
-        let object = vertex.object() as usize;
-        assert!(object < objects, "a mesh vertex names its object");
-        remap[index] = positions[object].len() as u32;
-        positions[object].push(vertex.position());
-    }
-    for triangle in mesh.indices().as_chunks::<3>().0 {
-        let object = mesh.vertices()[triangle[0] as usize].object() as usize;
-        assert!(
-            triangle
-                .iter()
-                .all(|index| mesh.vertices()[*index as usize].object() as usize == object),
-            "a label surface triangle belongs to one object"
-        );
-        triangles[object].push(triangle.map(|index| remap[index as usize]));
-    }
-    positions
-        .iter()
-        .zip(&triangles)
-        .map(|(positions, triangles)| SurfaceShape::of(positions, triangles))
-        .collect()
 }
 
 pub fn truncated_objects(

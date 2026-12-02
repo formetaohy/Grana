@@ -50,6 +50,7 @@ labels! {
     classifier_score => "Classifier score" / "分类器分数";
     label_color => "Object label" / "对象标签";
     coloring => "Coloring" / "着色";
+    color => "Color" / "颜色";
     classifier => "Classifier" / "分类器";
     train_classifier => "Train Classifier" / "训练分类器";
     retrain_classifier => "Retrain Classifier" / "重新训练分类器";

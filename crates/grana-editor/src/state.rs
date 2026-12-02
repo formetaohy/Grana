@@ -283,163 +283,10 @@ pub enum SettingsRequest {
     OpenRepository,
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
-pub struct FrameTiming {
-    pub gpu: Option<GpuFrame>,
-    pub pump: f32,
-    pub ui: f32,
-    pub draw: f32,
-}
-
-impl FrameTiming {
-    pub fn cpu(&self) -> f32 {
-        self.pump + self.ui + self.draw
-    }
-}
-
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
-pub struct GpuFrame {
-    pub prepare: f32,
-    pub render: f32,
-    pub samples: u32,
-    pub converge: f32,
-    pub present: f32,
-    pub total: f32,
-}
-
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct RenderStatistics {
-    pub plans: u64,
-    pub waits: u64,
-    pub uploads: u64,
-    pub superseded: u64,
-    pub discarded: u64,
-    pub evictions: u64,
-    pub prefetched: u64,
-    pub prefetch_hits: u64,
-    pub atlas: u64,
-    pub records: u64,
-    pub resident: u64,
-    pub times: usize,
-    pub payload: u64,
-    pub shelf_bytes: u64,
-    pub shelf_times: usize,
-    pub shelf_hits: u64,
-    pub shelf_supplied: u64,
-    pub shelf_demand: u64,
-    pub shelf_share: u64,
-}
-
-const PROFILING_WINDOW: usize = 120;
-
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
-pub(crate) struct ProfilingSample {
-    pub(crate) atlas: u64,
-    pub(crate) resident: u64,
-    pub(crate) prefetch_hits: u64,
-    pub(crate) waits: u64,
-    pub(crate) gpu: Option<f32>,
-}
-
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
-pub(crate) struct Trend {
-    pub(crate) last: f64,
-    pub(crate) peak: f64,
-    pub(crate) mean: f64,
-    pub(crate) window: usize,
-}
-
-impl Trend {
-    fn of(values: impl Iterator<Item = f64>) -> Option<Self> {
-        let mut trend = Self::default();
-        let mut sum = 0.0;
-        for value in values {
-            trend.window += 1;
-            trend.last = value;
-            trend.peak = trend.peak.max(value);
-            sum += value;
-        }
-        (trend.window > 0).then(|| Self {
-            mean: sum / trend.window as f64,
-            ..trend
-        })
-    }
-}
-
-pub(crate) struct ProfilingHistory {
-    samples: [ProfilingSample; PROFILING_WINDOW],
-    next: usize,
-    len: usize,
-}
-
-impl Default for ProfilingHistory {
-    fn default() -> Self {
-        Self {
-            samples: [ProfilingSample::default(); PROFILING_WINDOW],
-            next: 0,
-            len: 0,
-        }
-    }
-}
-
-impl ProfilingHistory {
-    fn record(&mut self, sample: ProfilingSample) {
-        self.samples[self.next] = sample;
-        self.next = (self.next + 1) % PROFILING_WINDOW;
-        self.len = (self.len + 1).min(PROFILING_WINDOW);
-    }
-
-    fn clear(&mut self) {
-        self.next = 0;
-        self.len = 0;
-    }
-
-    fn chronological(&self) -> impl Iterator<Item = ProfilingSample> + '_ {
-        let start = (self.next + PROFILING_WINDOW - self.len) % PROFILING_WINDOW;
-        (0..self.len).map(move |offset| self.samples[(start + offset) % PROFILING_WINDOW])
-    }
-
-    pub(crate) fn latest(&self) -> Option<ProfilingSample> {
-        (self.len > 0).then(|| self.samples[(self.next + PROFILING_WINDOW - 1) % PROFILING_WINDOW])
-    }
-
-    pub(crate) fn residency(&self) -> Option<Trend> {
-        Trend::of(self.chronological().map(|sample| sample.resident as f64))
-    }
-
-    pub(crate) fn blocked(&self) -> u64 {
-        let mut samples = self.chronological();
-        let Some(first) = samples.next() else {
-            return 0;
-        };
-        samples
-            .last()
-            .map_or(0, |last| last.waits.saturating_sub(first.waits))
-    }
-
-    pub(crate) fn prefetch(&self) -> Option<Trend> {
-        let mut samples = self.chronological();
-        let mut previous = samples.next()?.prefetch_hits;
-        Trend::of(samples.map(|sample| {
-            let hits = sample.prefetch_hits.saturating_sub(previous);
-            previous = sample.prefetch_hits;
-            hits as f64
-        }))
-    }
-
-    pub(crate) fn gpu(&self) -> Option<Trend> {
-        Trend::of(
-            self.chronological()
-                .filter_map(|sample| sample.gpu.map(f64::from)),
-        )
-    }
-}
-
 pub struct Settings {
     pub open: bool,
     pub tab: SettingsTab,
     pub autosave: bool,
-    pub profiling: bool,
     pub request: Option<SettingsRequest>,
 }
 
@@ -449,7 +296,6 @@ impl Default for Settings {
             open: false,
             tab: SettingsTab::default(),
             autosave: true,
-            profiling: false,
             request: None,
         }
     }
@@ -462,11 +308,6 @@ pub struct StorageView {
     pub freed: Option<u64>,
     pub clearing: bool,
     pub measuring: bool,
-}
-
-#[derive(Default)]
-pub struct SystemView {
-    pub adapter: Option<String>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -644,15 +485,11 @@ pub struct Workspace {
     pub settings: Settings,
     pub export_panel: ExportPanel,
     pub storage: StorageView,
-    pub system: SystemView,
     pub update: Update,
     pub prompt: Option<Prompt>,
     pub(crate) prompt_last: Option<Prompt>,
     pub language: grana_i18n::Language,
     pub chrome: crate::chrome::ChromeView,
-    pub timing: Option<FrameTiming>,
-    pub statistics: Option<RenderStatistics>,
-    pub(crate) profiling: ProfilingHistory,
     pub(crate) overlay: Overlay,
     pub(crate) drag: PlotDrag,
 }
@@ -702,15 +539,11 @@ impl Default for Workspace {
             settings: Settings::default(),
             export_panel: ExportPanel::default(),
             storage: StorageView::default(),
-            system: SystemView::default(),
             update: Update::default(),
             prompt: None,
             prompt_last: None,
             language: grana_i18n::Language::English,
             chrome: crate::chrome::ChromeView::default(),
-            timing: None,
-            statistics: None,
-            profiling: ProfilingHistory::default(),
             overlay: Overlay::default(),
             drag: PlotDrag::default(),
         }
@@ -795,28 +628,6 @@ impl Workspace {
         self.playback = Playback::default();
         self.column_widths.clear();
         self.overlay = Overlay::default();
-        self.profiling.clear();
-    }
-
-    pub fn record_profiling(&mut self) {
-        let Some(statistics) = self.statistics else {
-            return;
-        };
-        let gpu = self
-            .timing
-            .and_then(|timing| timing.gpu)
-            .map(|gpu| gpu.total);
-        self.profiling.record(ProfilingSample {
-            atlas: statistics.atlas,
-            resident: statistics.resident,
-            prefetch_hits: statistics.prefetch_hits,
-            waits: statistics.waits,
-            gpu,
-        });
-    }
-
-    pub fn clear_profiling(&mut self) {
-        self.profiling.clear();
     }
 
     pub fn classifier_features(&self, set: &ObjectSet) -> Vec<Measurement> {

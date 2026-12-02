@@ -133,9 +133,34 @@ impl App {
     }
 
     pub(super) fn draw_region(&mut self, drag: ToolDrag) {
-        if drag.finished {
-            self.default_region(drag.start);
+        if !drag.finished {
+            return;
         }
+        if (drag.position - drag.start).length() <= TOOL_CLICK_SLOP {
+            self.default_region(drag.start);
+            return;
+        }
+        let (Some(from), Some(to)) = (
+            self.annotation_point(drag.start),
+            self.annotation_point(drag.position),
+        ) else {
+            self.default_region(drag.start);
+            return;
+        };
+        let Some(scene) = self.session.scene() else {
+            return;
+        };
+        let half = 0.5 * scene.dataset.world_size();
+        let voxel = scene.dataset.voxel_size().min_element();
+        let axes = self.region_axes();
+        let from = Vec3::from(from);
+        let to = Vec3::from(to);
+        let centre = (0.5 * (from + to)).clamp(-half, half);
+        let mut extent = (0.5 * (to - from).abs()).max(Vec3::splat(voxel));
+        extent.z = self.region_depth(scene, axes[2]);
+        self.apply(vec![Command::SetRegion(grana_volume::Region::new(
+            centre, axes, extent,
+        ))]);
     }
 
     pub(super) fn region_axes(&self) -> [Vec3; 3] {

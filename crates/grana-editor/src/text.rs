@@ -117,34 +117,3 @@ pub(crate) fn command(language: Language, id: &str) -> &'static str {
 pub(crate) fn column(language: Language, label: &str) -> String {
     grana_i18n::measure::column(language, label)
 }
-
-pub(crate) fn legend(language: Language, title: &str) -> String {
-    if language == Language::English {
-        return title.to_string();
-    }
-    title
-        .split(" · ")
-        .map(|part| legend_part(language, part))
-        .collect::<Vec<_>>()
-        .join(" · ")
-}
-
-fn legend_part(language: Language, part: &str) -> String {
-    if let Some(name) = part.strip_suffix(" tracks") {
-        return format!("{name} 轨迹");
-    }
-    if let Some(name) = part.strip_suffix(" intensity")
-        && let Some(term) = grana_i18n::measure::term(language, "intensity")
-    {
-        return format!("{name} {term}");
-    }
-    if let Some(term) = grana_i18n::measure::term(language, part) {
-        return term;
-    }
-    if let Some((name, rest)) = part.split_once(' ')
-        && let Some(term) = grana_i18n::measure::term(language, name)
-    {
-        return format!("{term} {rest}");
-    }
-    column(language, part)
-}

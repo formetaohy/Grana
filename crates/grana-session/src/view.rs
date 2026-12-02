@@ -123,7 +123,6 @@ pub struct IoView<'a> {
     pub label: Option<(&'a str, usize, usize)>,
     pub store: StoreView,
     pub network: Option<Network>,
-    pub shortfall: Shortfall,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -131,18 +130,6 @@ pub struct MeshView<'a> {
     pub sets: &'a [ObjectSetId],
     pub done: usize,
     pub total: usize,
-}
-
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct Shortfall {
-    pub blocks: usize,
-    pub demand: usize,
-    pub resident: usize,
-    pub capacity: usize,
-    pub level: usize,
-    pub truncated: bool,
-    pub starved: bool,
-    pub awaiting: bool,
 }
 
 #[derive(Clone, Copy, Debug, Default)]

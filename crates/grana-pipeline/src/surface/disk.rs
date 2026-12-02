@@ -1,11 +1,13 @@
 use std::path::{Path, PathBuf};
 
-use grana_geometry::{Bounds, PackedMesh};
-use grana_object::{IntensityTable, SampleStatistics, SurfaceStatistics, Truncation};
+use grana_geometry::{Bounds, PackedMesh, SurfaceShape};
+use grana_object::{
+    IntensityTable, Occupancy, SampleStatistics, SurfaceMeasure, SurfaceStatistics, Truncation,
+};
 use grana_store::{Crc32, DiskCache, DiskEntry};
 
 const MAGIC: [u8; 8] = *b"GRANASRF";
-const VERSION: u32 = 5;
+const VERSION: u32 = 6;
 const HEADER: usize = 80;
 const TRAILER: usize = 4;
 const SUFFIX: &str = "surface";
@@ -18,7 +20,7 @@ const OVERRIDE: &str = "GRANA_SURFACE_CACHE";
 const EMPTY: u8 = 0;
 const TRACED: u8 = 1;
 const LABEL_BYTES: usize = size_of::<u32>();
-const STATISTICS_BYTES: usize = 61;
+const STATISTICS_BYTES: usize = 110;
 const SAMPLE_BYTES: usize = 24;
 
 #[derive(Clone, Copy)]
@@ -323,11 +325,24 @@ fn statistics(bytes: &[u8]) -> Option<SurfaceStatistics> {
         1 => Truncation::Truncated,
         _ => return None,
     };
+    let enclosed = f64::from_le_bytes(bytes[61..69].try_into().ok()?);
+    let shape = match bytes[69] {
+        0 => None,
+        1 => {
+            let axes = [0, 1, 2].map(|axis| read_f64(bytes, 70 + axis * 8));
+            let diameter = read_f64(bytes, 94);
+            let hull_volume = read_f64(bytes, 102);
+            Some(SurfaceShape::new(axes, diameter, hull_volume))
+        }
+        _ => return None,
+    };
     if voxel_count == 0
         || !volume.is_finite()
         || volume <= 0.0
         || !area.is_finite()
         || area <= 0.0
+        || !enclosed.is_finite()
+        || enclosed < 0.0
         || centroid
             .iter()
             .chain(low.iter())
@@ -338,12 +353,11 @@ fn statistics(bytes: &[u8]) -> Option<SurfaceStatistics> {
         return None;
     }
     Some(SurfaceStatistics::new(
-        voxel_count,
-        volume,
-        area,
+        Occupancy::new(voxel_count, volume),
+        SurfaceMeasure::new(area, enclosed),
         centroid,
         Bounds::new(low, high),
-        None,
+        shape,
         truncation,
     ))
 }
@@ -398,6 +412,21 @@ fn write_statistics(payload: &mut Vec<u8>, statistics: SurfaceStatistics) {
         Truncation::Complete => 0,
         Truncation::Truncated => 1,
     });
+    payload.extend_from_slice(&statistics.enclosed().to_le_bytes());
+    match statistics.shape() {
+        Some(shape) => {
+            payload.push(1);
+            for axis in shape.axes() {
+                payload.extend_from_slice(&axis.to_le_bytes());
+            }
+            payload.extend_from_slice(&shape.diameter().to_le_bytes());
+            payload.extend_from_slice(&shape.hull_volume().to_le_bytes());
+        }
+        None => {
+            payload.push(0);
+            payload.extend_from_slice(&[0u8; 40]);
+        }
+    }
 }
 
 pub fn default_root() -> Option<PathBuf> {
@@ -421,6 +450,14 @@ fn crc(head: &[u8], payload: &[u8]) -> u32 {
 
 fn read_f32(bytes: &[u8], at: usize) -> f32 {
     f32::from_le_bytes([bytes[at], bytes[at + 1], bytes[at + 2], bytes[at + 3]])
+}
+
+fn read_f64(bytes: &[u8], at: usize) -> f64 {
+    f64::from_le_bytes(
+        bytes[at..at + 8]
+            .try_into()
+            .expect("a stored f64 spans eight bytes"),
+    )
 }
 
 fn read_u32(bytes: &[u8], at: usize) -> u32 {

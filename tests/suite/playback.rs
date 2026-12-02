@@ -310,9 +310,8 @@ fn torus_scene() -> Scene {
     let mesh = crate::support::torus(0, 96, 48, 0.0);
     let corners = crate::support::mesh_bounds(&mesh);
     let statistics = SurfaceStatistics::new(
-        8,
-        1.0,
-        6.0,
+        grana_object::Occupancy::new(8, 1.0),
+        grana_object::SurfaceMeasure::new(6.0, 1.0),
         corners.center(),
         corners,
         None,
@@ -355,9 +354,8 @@ fn cube_scene() -> Scene {
         1, 3, 5, 3, 7, 5,
     ];
     let statistics = SurfaceStatistics::new(
-        8,
-        1.0,
-        6.0,
+        grana_object::Occupancy::new(8, 1.0),
+        grana_object::SurfaceMeasure::new(6.0, 1.0),
         [0.0; 3],
         Bounds::new([-0.5; 3], [0.5; 3]),
         None,

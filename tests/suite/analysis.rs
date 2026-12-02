@@ -514,9 +514,8 @@ fn floods_a_wand_past_the_high_side_of_its_block() {
         level.corner(high.map(|value| value as f32)),
     );
     let statistics = SurfaceStatistics::new(
-        8,
-        8.0 * level.voxel_volume(),
-        0.24,
+        grana_object::Occupancy::new(8, 8.0 * level.voxel_volume()),
+        grana_object::SurfaceMeasure::new(0.24, 8.0 * level.voxel_volume()),
         centroid,
         bounds,
         None,

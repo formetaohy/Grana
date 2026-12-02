@@ -28,11 +28,78 @@ impl Truncation {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub struct SurfaceStatistics {
-    voxel_count: u64,
+pub struct Occupancy {
+    voxels: u64,
     volume: f64,
+}
+
+impl Occupancy {
+    pub fn new(voxels: u64, volume: f64) -> Self {
+        assert!(voxels > 0, "an occupancy holds at least one voxel");
+        assert!(
+            volume.is_finite() && volume > 0.0,
+            "an occupancy volume is a positive volume"
+        );
+        Self { voxels, volume }
+    }
+
+    pub fn voxels(self) -> u64 {
+        self.voxels
+    }
+
+    pub fn volume(self) -> f64 {
+        self.volume
+    }
+
+    fn scaled(self, factor: f64) -> Self {
+        Self::new(self.voxels, self.volume * factor)
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct SurfaceMeasure {
     area: f64,
-    sphericity: f64,
+    enclosed: f64,
+}
+
+impl SurfaceMeasure {
+    pub fn new(area: f64, enclosed: f64) -> Self {
+        assert!(
+            area.is_finite() && area > 0.0,
+            "a surface area is a positive area"
+        );
+        assert!(
+            enclosed.is_finite() && enclosed >= 0.0,
+            "a closed surface encloses a non negative volume"
+        );
+        Self { area, enclosed }
+    }
+
+    pub fn area(self) -> f64 {
+        self.area
+    }
+
+    pub fn enclosed(self) -> f64 {
+        self.enclosed
+    }
+
+    pub fn sphericity(self) -> f64 {
+        let sphere = std::f64::consts::PI.cbrt() * (6.0 * self.enclosed).powf(2.0 / 3.0);
+        (sphere / self.area).clamp(0.0, 1.0)
+    }
+
+    fn scaled(self, factor: f64) -> Self {
+        Self::new(
+            self.area * factor * factor,
+            self.enclosed * factor * factor * factor,
+        )
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct SurfaceStatistics {
+    occupancy: Occupancy,
+    surface: SurfaceMeasure,
     centroid: [f32; 3],
     bounds: Bounds,
     shape: Option<SurfaceShape>,
@@ -41,34 +108,20 @@ pub struct SurfaceStatistics {
 
 impl SurfaceStatistics {
     pub fn new(
-        voxel_count: u64,
-        volume: f64,
-        area: f64,
+        occupancy: Occupancy,
+        surface: SurfaceMeasure,
         centroid: [f32; 3],
         bounds: Bounds,
         shape: Option<SurfaceShape>,
         truncation: Truncation,
     ) -> Self {
-        assert!(voxel_count > 0, "a surface encloses at least one voxel");
-        assert!(
-            volume.is_finite() && volume > 0.0,
-            "a surface volume is a positive volume"
-        );
-        assert!(
-            area.is_finite() && area > 0.0,
-            "a surface area is a positive area"
-        );
         assert!(
             centroid.iter().all(|value| value.is_finite()),
             "a surface centroid must be finite"
         );
-        let sphericity =
-            (std::f64::consts::PI.cbrt() * (6.0 * volume).powf(2.0 / 3.0) / area).clamp(0.0, 1.0);
         Self {
-            voxel_count,
-            volume,
-            area,
-            sphericity,
+            occupancy,
+            surface,
             centroid,
             bounds,
             shape,
@@ -76,20 +129,32 @@ impl SurfaceStatistics {
         }
     }
 
+    pub fn occupancy(self) -> Occupancy {
+        self.occupancy
+    }
+
+    pub fn surface(self) -> SurfaceMeasure {
+        self.surface
+    }
+
     pub fn voxel_count(self) -> u64 {
-        self.voxel_count
+        self.occupancy.voxels()
     }
 
     pub fn volume(self) -> f64 {
-        self.volume
+        self.occupancy.volume()
     }
 
     pub fn area(self) -> f64 {
-        self.area
+        self.surface.area()
+    }
+
+    pub fn enclosed(self) -> f64 {
+        self.surface.enclosed()
     }
 
     pub fn sphericity(self) -> f64 {
-        self.sphericity
+        self.surface.sphericity()
     }
 
     pub fn centroid(self) -> [f32; 3] {
@@ -117,29 +182,23 @@ impl SurfaceStatistics {
             stretch.is_uniform(),
             "a surface statistic only follows a uniform voxel size; a per-axis change remeasures its geometry"
         );
-        let factor = stretch.x();
-        let scale = f64::from(factor);
-        Self::new(
-            self.voxel_count,
-            self.volume * scale * scale * scale,
-            self.area * scale * scale,
-            stretch.dot(self.centroid),
-            self.bounds.scaled(stretch),
-            self.shape.map(|shape| shape.scaled(factor)),
-            self.truncation,
-        )
+        let factor = f64::from(stretch.x());
+        Self {
+            occupancy: self.occupancy.scaled(factor * factor * factor),
+            surface: self.surface.scaled(factor),
+            centroid: stretch.dot(self.centroid),
+            bounds: self.bounds.scaled(stretch),
+            shape: self.shape.map(|shape| shape.scaled(stretch.x())),
+            ..self
+        }
     }
 
     pub fn rebased(self, reframe: &Reframe<'_>) -> Self {
-        Self::new(
-            self.voxel_count,
-            self.volume,
-            self.area,
-            reframe.point(self.centroid),
-            reframe.bounds(self.bounds),
-            self.shape,
-            self.truncation,
-        )
+        Self {
+            centroid: reframe.point(self.centroid),
+            bounds: reframe.bounds(self.bounds),
+            ..self
+        }
     }
 }
 
@@ -789,9 +848,14 @@ fn remeasured(
                 .map(|triangle| packed.triangle_vertices(object, triangle))
                 .collect::<Vec<_>>();
             SurfaceStatistics::new(
-                held.voxel_count(),
-                held.volume() * f64::from(stretch.volume()),
-                grana_geometry::surface_area(&positions, &triangles),
+                Occupancy::new(
+                    held.voxel_count(),
+                    held.volume() * f64::from(stretch.volume()),
+                ),
+                SurfaceMeasure::new(
+                    grana_geometry::surface_area(&positions, &triangles),
+                    grana_geometry::enclosed_volume(&positions, &triangles),
+                ),
                 stretch.dot(held.centroid()),
                 held.bounds().scaled(stretch),
                 SurfaceShape::of(&positions, &triangles),
@@ -799,4 +863,75 @@ fn remeasured(
             )
         })
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use grana_geometry::{Mesh, MeshVertex};
+
+    fn cube() -> SurfaceSet {
+        let corners = (0..8)
+            .map(|bits: usize| {
+                let sign = |bit: usize| if bits & (1 << bit) == 0 { -1.0 } else { 1.0 };
+                [sign(0), sign(1), sign(2)]
+            })
+            .collect::<Vec<_>>();
+        let faces = [
+            [0u32, 2, 3],
+            [0, 3, 1],
+            [4, 5, 7],
+            [4, 7, 6],
+            [0, 1, 5],
+            [0, 5, 4],
+            [2, 6, 7],
+            [2, 7, 3],
+            [0, 4, 6],
+            [0, 6, 2],
+            [1, 3, 7],
+            [1, 7, 5],
+        ];
+        let vertices = corners
+            .iter()
+            .map(|corner| MeshVertex::new(*corner, [0.0, 0.0, 1.0], 0))
+            .collect::<Vec<_>>();
+        SurfaceSet::new(
+            0,
+            ObjectIds::new(vec![ObjectId::new(1)]),
+            Mesh::new(vertices, faces.iter().flatten().copied().collect()),
+            vec![SurfaceStatistics::new(
+                Occupancy::new(8, 8.0),
+                SurfaceMeasure::new(24.0, 8.0),
+                [0.0; 3],
+                Bounds::new([-1.0; 3], [1.0; 3]),
+                None,
+                Truncation::Complete,
+            )],
+            IntensityTable::new(1, vec![None]),
+        )
+    }
+
+    #[test]
+    fn a_per_axis_recalibration_remeasures_the_surface_it_shows() {
+        let scaled = cube()
+            .scaled(Stretch::new(2.0, 3.0, 4.0))
+            .expect("a packed cube redisplays at another voxel size");
+        let object = scaled.objects()[0];
+        assert_eq!(object.voxel_count(), 8);
+        assert!(
+            (object.volume() - 192.0).abs() < 1.0e-3,
+            "a stretched cube encloses {} of its voxels",
+            object.volume()
+        );
+        assert!(
+            (object.area() - 208.0).abs() < 1.0e-3,
+            "a stretched cube shows {} of surface",
+            object.area()
+        );
+        assert!(
+            (object.sphericity() - 0.7739).abs() < 1.0e-3,
+            "a stretched cube reads its own shape: {}",
+            object.sphericity()
+        );
+    }
 }

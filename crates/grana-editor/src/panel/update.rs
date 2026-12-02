@@ -61,12 +61,6 @@ pub fn apply(
             Message::SetSidebarTab(index) => workspace.sidebar_tab = index,
             Message::SetLanguage(language) => workspace.language = language,
             Message::SetAutosave(autosave) => workspace.settings.autosave = autosave,
-            Message::SetProfiling(profiling) => {
-                workspace.settings.profiling = profiling;
-                if !profiling {
-                    workspace.timing = None;
-                }
-            }
             Message::SettingsAction(request) => workspace.settings.request = Some(request),
             Message::Update(action) => match action {
                 UpdateAction::Check => workspace.update.request = Some(UpdateRequest::Check),

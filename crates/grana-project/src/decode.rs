@@ -18,9 +18,10 @@ use grana_measure::{
 };
 use grana_object::{
     CellSet, FilamentSet, FilamentStatistics, FilamentTopology, IntensityTable, Link,
-    LinkConfidence, MaskEdit, MaskMode, MaskTool, ObjectId, ObjectIds, RelationFrame, RelationPair,
-    RelationReading, SampleStatistics, Skeleton, SolvedConfidence, SurfaceSet, SurfaceStatistics,
-    SurfaceTopology, Track, TrackId, TrackIds, TrackLink, TrackNode, TrackSet, Truncation,
+    LinkConfidence, MaskEdit, MaskMode, MaskTool, ObjectId, ObjectIds, Occupancy, RelationFrame,
+    RelationPair, RelationReading, SampleStatistics, Skeleton, SolvedConfidence, SurfaceMeasure,
+    SurfaceSet, SurfaceStatistics, SurfaceTopology, Track, TrackId, TrackIds, TrackLink, TrackNode,
+    TrackSet, Truncation,
 };
 use grana_optics::{Kernel, MeasuredPsf, Psf, PsfParams};
 use grana_profile::{Line, Profile, Sample, SampleContext};
@@ -1867,6 +1868,7 @@ impl Decode for SurfaceStatistics {
         let voxel_count = reader.u64()?;
         let volume = reader.f64()?;
         let area = reader.f64()?;
+        let enclosed = reader.f64()?;
         let mut centroid = [0.0; 3];
         for value in &mut centroid {
             *value = finite(reader.f32()?)?;
@@ -1874,6 +1876,7 @@ impl Decode for SurfaceStatistics {
         if voxel_count == 0
             || !(volume.is_finite() && volume > 0.0)
             || !(area.is_finite() && area > 0.0)
+            || !(enclosed.is_finite() && enclosed >= 0.0)
         {
             return Err(FAULT_VALUE);
         }
@@ -1905,9 +1908,8 @@ impl Decode for SurfaceStatistics {
             _ => return Err(FAULT_TAG),
         };
         Ok(Self::new(
-            voxel_count,
-            volume,
-            area,
+            Occupancy::new(voxel_count, volume),
+            SurfaceMeasure::new(area, enclosed),
             centroid,
             bounds,
             shape,
