@@ -197,7 +197,7 @@ fn bound(pyramid: &Pyramid) -> u32 {
 pub(crate) fn bytes(pyramid: &Pyramid) -> u64 {
     let objects = u64::from(OBJECT_SIDE).pow(2) * size_of::<f32>() as u64;
     let regions = crate::tau::REGION_LIMIT as u64 * size_of::<[u32; 4]>() as u64;
-    let tau = u64::from(bound(pyramid)).pow(3) * size_of::<u32>() as u64;
+    let tau = u64::from(bound(pyramid)).pow(3) * size_of::<u16>() as u64;
     objects + regions + size_of::<TauHead>() as u64 + tau
 }
 
@@ -527,7 +527,7 @@ fn volume(device: &Device, label: &str, dims: [u32; 3]) -> TextureView {
         mip_level_count: 1,
         sample_count: 1,
         dimension: TextureDimension::D3,
-        format: TextureFormat::Rgba8Unorm,
+        format: TextureFormat::R16Unorm,
         usage: TextureUsages::TEXTURE_BINDING | TextureUsages::STORAGE_BINDING,
         view_formats: &[],
     });

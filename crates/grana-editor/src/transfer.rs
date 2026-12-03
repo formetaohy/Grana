@@ -141,19 +141,36 @@ pub fn edit<'a>(
             ]),
         );
     }
-    children.push(
+    let add = crate::view::button_with(
+        ctx,
+        grana_i18n::inspector::add_stop(language),
+        Role::SurfaceHigh,
+        Length::Fill,
+    )
+    .press({
+        let mut next = stops.clone();
+        next.push(Stop::new(midpoint(&stops), tint, 0.5));
+        set(next)
+    });
+    let reverse = transfer.reversed().map(|next| {
         crate::view::button_with(
             ctx,
-            grana_i18n::inspector::add_stop(language),
+            grana_i18n::inspector::reverse_ramp(language),
             Role::SurfaceHigh,
-            Length::Fill,
+            Length::Fixed(92.0),
         )
-        .press({
-            let mut next = stops.clone();
-            next.push(Stop::new(midpoint(&stops), tint, 0.5));
-            set(next)
-        }),
-    );
+        .press(Message::Command(Command::SetTransfer {
+            channel,
+            transfer: next,
+        }))
+    });
+    children.push(match reverse {
+        Some(reverse) => grana_ui::row()
+            .gap(6.0)
+            .align(Align::Center)
+            .children([reverse, add]),
+        None => add,
+    });
     children
 }
 

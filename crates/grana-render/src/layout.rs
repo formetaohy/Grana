@@ -142,7 +142,7 @@ impl Layouts {
                 visibility: ShaderStages::COMPUTE,
                 ty: BindingType::StorageTexture {
                     access: StorageTextureAccess::WriteOnly,
-                    format: TextureFormat::Rgba8Unorm,
+                    format: TextureFormat::R16Unorm,
                     view_dimension: TextureViewDimension::D3,
                 },
                 count: None,

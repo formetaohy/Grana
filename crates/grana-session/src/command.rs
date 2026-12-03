@@ -630,6 +630,9 @@ impl Action {
                 | Self::MeasureFilter
                 | Self::ColocThresholds
                 | Self::ColocSettings
+                | Self::Mask
+                | Self::Drift
+                | Self::Clip
                 | Self::TimelineFps
                 | Self::TimelineDuration
         )
@@ -909,8 +912,8 @@ impl Command {
             Self::SetStepScale(_) => Nature::View(Some(Edit::new(Action::StepScale))),
             Self::SetShading(_) => Nature::View(Some(Edit::new(Action::Shading))),
             Self::ResetRendering => Nature::View(Some(Edit::new(Action::ResetRendering))),
-            Self::SetMeasureSet(_) => Nature::View(Some(Edit::new(Action::MeasureSet))),
-            Self::SetMeasureTarget(_) => Nature::View(Some(Edit::new(Action::MeasureTarget))),
+            Self::SetMeasureSet(_) => Nature::View(None),
+            Self::SetMeasureTarget(_) => Nature::View(None),
             Self::SetMeasureGroup(_) => Nature::View(Some(Edit::new(Action::MeasureGroup))),
             Self::SetMeasureAggregate(_) => Nature::View(Some(Edit::new(Action::MeasureAggregate))),
             Self::SetMeasureScope(_) => Nature::View(Some(Edit::new(Action::MeasureScope))),

@@ -24,7 +24,9 @@ use crate::state::{HASH_OFFSET, SetState, mix};
 use crate::table_request::TableRequest;
 use crate::track_layer::TrackLayer;
 use glam::Vec3;
-use grana_display::{Coloring, Extent, Material, Shading, TransferFunction, VolumeMode, identity};
+use grana_display::{
+    Coloring, Extent, Material, Ramp, Shading, TransferFunction, VolumeMode, identity,
+};
 use grana_geometry::ray_hit;
 use grana_measure::{
     Aggregate, Classifier, Group, Grouping, Measurement, ObjectColoc, RelationRow, Table,
@@ -2424,9 +2426,9 @@ pub(crate) fn initial_transfer(info: &ChannelInfo) -> TransferFunction {
     match (info.color_table(), info.labels()) {
         (Some(color_table), _) => TransferFunction::indexed(color_table.colors()),
         (None, Some(labels)) => TransferFunction::indexed(grana_display::label_colors(labels)),
-        (None, None) => TransferFunction::anchored(
-            info.tint(),
-            info.display().unit(info.statistics().background()),
-        ),
+        (None, None) => {
+            let background = info.display().unit(info.statistics().background());
+            TransferFunction::anchored(info.tint(), background, Ramp::of(background))
+        }
     }
 }

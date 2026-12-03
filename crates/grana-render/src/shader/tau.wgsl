@@ -1,4 +1,4 @@
-@group(3) @binding(0) var tau_output: texture_storage_3d<rgba8unorm, write>;
+@group(3) @binding(0) var tau_output: texture_storage_3d<r16unorm, write>;
 
 @group(4) @binding(0) var<uniform> tau_frame: vec4<u32>;
 @group(4) @binding(1) var<storage, read> tau_regions: array<vec4<u32>>;
@@ -139,7 +139,7 @@ fn tau_main(@builtin(global_invocation_id) id: vec3<u32>) {
         textureStore(
             tau_output,
             vec3<u32>(id.xy, layer),
-            vec4<f32>(encoded_tau(tau), 0.0, 0.0, 1.0),
+            vec4<f32>(encoded_tau(tau)),
         );
         layer += 1u;
     }
@@ -152,7 +152,7 @@ fn tau_main(@builtin(global_invocation_id) id: vec3<u32>) {
                 textureStore(
                     tau_output,
                     vec3<u32>(id.xy, layer),
-                    vec4<f32>(encoded_tau(tau), 0.0, 0.0, 1.0),
+                    vec4<f32>(encoded_tau(tau)),
                 );
                 layer += 1u;
             }
@@ -164,7 +164,7 @@ fn tau_main(@builtin(global_invocation_id) id: vec3<u32>) {
             textureStore(
                 tau_output,
                 vec3<u32>(id.xy, layer),
-                vec4<f32>(encoded_tau(tau), 0.0, 0.0, 1.0),
+                vec4<f32>(encoded_tau(tau)),
             );
             tau += step_tau;
             layer += 1u;
@@ -174,7 +174,7 @@ fn tau_main(@builtin(global_invocation_id) id: vec3<u32>) {
         textureStore(
             tau_output,
             vec3<u32>(id.xy, layer),
-            vec4<f32>(encoded_tau(tau), 0.0, 0.0, 1.0),
+            vec4<f32>(encoded_tau(tau)),
         );
         layer += 1u;
     }

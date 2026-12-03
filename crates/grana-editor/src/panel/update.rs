@@ -56,6 +56,13 @@ pub fn apply(
                 workspace.panel = panel;
                 if let Some(panel) = panel {
                     workspace.last_panel = panel;
+                    if panel == Panel::Statistics
+                        && view.measure.set().is_none()
+                        && view.access.author()
+                        && let Some(set) = view.scene.and_then(default_measure_set)
+                    {
+                        commands.push(Command::SetMeasureSet(Some(set)));
+                    }
                 }
             }
             Message::SetSidebarTab(index) => workspace.sidebar_tab = index,
@@ -495,4 +502,13 @@ pub fn apply(
             Message::Window(action) => frame.window.push(action),
         }
     }
+}
+
+fn default_measure_set(scene: &grana_scene::Scene) -> Option<grana_scene::ObjectSetId> {
+    scene
+        .objects
+        .iter()
+        .find(|set| set.detected() > 0)
+        .or_else(|| scene.objects.iter().next())
+        .map(|set| set.id())
 }

@@ -63,6 +63,26 @@ impl Stop {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Ramp {
+    Ascending,
+    Descending,
+}
+
+impl Ramp {
+    pub fn of(background: f32) -> Self {
+        assert!(
+            (0.0..=1.0).contains(&background),
+            "a background position lies in the unit interval"
+        );
+        if background > 0.5 {
+            Self::Descending
+        } else {
+            Self::Ascending
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub enum TransferFunction {
     Ramp { stops: Vec<Stop> },
@@ -92,12 +112,12 @@ impl TransferFunction {
         )
     }
 
-    pub fn anchored(tint: [f32; 3], background: f32) -> Self {
+    pub fn anchored(tint: [f32; 3], background: f32, ramp: Ramp) -> Self {
         assert!(
             (0.0..=1.0).contains(&background),
             "a background position lies in the unit interval"
         );
-        let upward = background <= 0.5;
+        let upward = ramp == Ramp::Ascending;
         let reach = if upward { 1.0 - background } else { background };
         if reach <= 0.0 {
             return Self::tinted(tint);
@@ -112,6 +132,27 @@ impl TransferFunction {
                 })
                 .collect(),
         )
+    }
+
+    pub fn reversed(&self) -> Option<Self> {
+        let stops = self.stops()?;
+        let first = stops.first()?;
+        let last = stops.last()?;
+        if first.position() >= last.position() {
+            return None;
+        }
+        let (anchor, far) = if first.opacity() <= last.opacity() {
+            (first.position(), last.position())
+        } else {
+            (last.position(), first.position())
+        };
+        let target = if far > anchor { 0.0 } else { 1.0 };
+        let scale = (target - anchor) / (far - anchor);
+        let mut next = stops.to_vec();
+        for stop in &mut next {
+            stop.set_position((anchor + (stop.position() - anchor) * scale).clamp(0.0, 1.0));
+        }
+        Some(Self::new(next))
     }
 
     pub fn grayscale() -> Self {

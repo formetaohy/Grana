@@ -47,6 +47,7 @@ labels! {
     auto => "Auto" / "自动";
     tinted => "Tinted" / "通道着色";
     gray => "Gray" / "灰度";
+    reverse_ramp => "Reverse" / "反向";
     sigma => "Sigma" / "σ";
     radius => "Radius" / "半径";
     smooth => "Smooth" / "平滑";

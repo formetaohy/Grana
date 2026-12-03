@@ -138,6 +138,7 @@ pub(crate) struct Adapt<'a> {
     pub(crate) versions: Versions,
     pub(crate) assured: bool,
     pub(crate) awaits: bool,
+    pub(crate) first: usize,
 }
 
 pub(crate) struct Outlook {
@@ -465,12 +466,13 @@ impl Residence {
             versions,
             assured,
             awaits,
+            first,
         } = adapt;
         let target = volume_target(TargetView {
             pyramid,
             camera,
             height: view.height as f32,
-            first: 0,
+            first,
             kept: self.kept,
         });
         self.kept = Some(target);

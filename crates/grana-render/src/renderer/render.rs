@@ -242,6 +242,7 @@ impl Renderer {
             versions: scene.versions,
             assured: shot.assured,
             awaits: frame.delivery.awaits(),
+            first: resources.arena.first(),
         });
         resources.retire(frame.time, outlook.window.target);
         resources.atlas.pin(outlook.window.pin);

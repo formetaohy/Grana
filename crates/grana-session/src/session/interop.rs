@@ -11,6 +11,7 @@ use grana_scene::{ObjectFrame, ObjectKind, Origin, Scene};
 
 use super::export::Writer;
 use super::*;
+use crate::command::Action;
 
 const DEFAULT_QUALITY: f32 = 0.0;
 
@@ -19,9 +20,6 @@ impl Session {
         if self.loading.is_some() {
             return false;
         }
-        let Some(scene) = self.scene.as_mut() else {
-            return false;
-        };
         let file = path.display().to_string();
         let kind = match geff::kind(path) {
             Ok(kind) => match kind {
@@ -34,8 +32,15 @@ impl Session {
                 return false;
             }
         };
+        let recording = self.begin_change(Edit::new(Action::AddObject));
+        let Some(scene) = self.scene.as_mut() else {
+            return false;
+        };
         let set = scene.import_graph(&file, kind);
         self.start_import(set);
+        if let Some(recording) = recording {
+            self.commit_edit(recording);
+        }
         true
     }
 
@@ -50,11 +55,15 @@ impl Session {
             )));
             return false;
         }
+        let recording = self.begin_change(Edit::new(Action::AddObject));
         let Some(scene) = self.scene.as_mut() else {
             return false;
         };
         let set = scene.import_localizations(&path.display().to_string());
         self.start_import(set);
+        if let Some(recording) = recording {
+            self.commit_edit(recording);
+        }
         true
     }
 
