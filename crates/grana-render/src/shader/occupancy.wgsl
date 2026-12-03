@@ -32,30 +32,30 @@ fn occupancy_holds_packs(slot: u32, word: u32, packs: u32) -> bool {
     return (occupancy_packs(occupancy_word(slot, word)) & packs) != 0u;
 }
 
-fn categorical_brick(slot: u32, packs: u32) -> bool {
+fn solid_brick(slot: u32, packs: u32) -> bool {
     return occupancy_holds_packs(slot, 0u, packs);
 }
 
-fn categorical_cell(slot: u32, cell: u32, packs: u32) -> bool {
+fn solid_cell(slot: u32, cell: u32, packs: u32) -> bool {
     return occupancy_holds_packs(slot, 1u + cell, packs);
 }
 
-fn categorical_pack_mask() -> u32 {
+fn solid_pack_mask() -> u32 {
     var mask = 0u;
     for (var pack = 0u; pack < PACK_LIMIT; pack += 1u) {
-        if (pack_active(pack) && pack_categorical(pack)) {
+        if (pack_solid(pack)) {
             mask |= 1u << pack;
         }
     }
     return mask;
 }
 
-fn volume_brick_occupied(slot: u32, categorical_packs: u32) -> bool {
+fn volume_brick_occupied(slot: u32, solid_packs: u32) -> bool {
     return (scalar_active() && occupied_brick(slot))
-        || (categorical_packs != 0u && categorical_brick(slot, categorical_packs));
+        || (solid_packs != 0u && solid_brick(slot, solid_packs));
 }
 
-fn volume_cell_occupied(slot: u32, cell: u32, categorical_packs: u32) -> bool {
+fn volume_cell_occupied(slot: u32, cell: u32, solid_packs: u32) -> bool {
     return (scalar_active() && occupied_cell(slot, cell))
-        || (categorical_packs != 0u && categorical_cell(slot, cell, categorical_packs));
+        || (solid_packs != 0u && solid_cell(slot, cell, solid_packs));
 }

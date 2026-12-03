@@ -170,7 +170,6 @@ pub(crate) struct Residence {
     time: Option<u32>,
     content: u32,
     generation: u64,
-    visible_stamp: u64,
     shown: Option<u32>,
     style: Option<u64>,
     passes: Option<Passes>,
@@ -199,7 +198,6 @@ impl Residence {
             time: None,
             content: 0,
             generation: 0,
-            visible_stamp: 0,
             shown: None,
             style: None,
             passes: None,
@@ -238,7 +236,6 @@ impl Residence {
         self.style = None;
         self.content = 0;
         self.generation = 0;
-        self.visible_stamp = 0;
         self.shown = None;
         self.paced.restart();
         self.refreshes.clear();
@@ -290,10 +287,6 @@ impl Residence {
 
     pub(crate) fn generation(&self) -> u64 {
         self.generation
-    }
-
-    pub(crate) fn epoch(&self) -> u64 {
-        self.epoch
     }
 
     pub(crate) fn shown(&self) -> Option<u32> {
@@ -370,26 +363,6 @@ impl Residence {
 
     pub(crate) fn stamp(&self, data: u64) -> u64 {
         digest(&[data, u64::from(self.content)])
-    }
-
-    pub(crate) fn visible_stamp(&self, data: u64) -> u64 {
-        digest(&[data, self.visible_stamp, u64::from(self.content)])
-    }
-
-    pub(crate) fn bump_visible(&mut self, bricks: u64) {
-        self.visible_stamp = self.visible_stamp.wrapping_add(bricks);
-    }
-
-    pub(crate) fn is_visible(&self, request: &BrickRequest) -> bool {
-        if self.prefetched.contains(request) {
-            return true;
-        }
-        match self.grids.get(request.level) {
-            Some(grid) if self.time == Some(request.time) => {
-                self.demanded(request.level, grid.index(request.coord))
-            }
-            _ => false,
-        }
     }
 
     pub(crate) fn passes_outdated(&self, versions: Versions) -> bool {

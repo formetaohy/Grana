@@ -143,7 +143,7 @@ fn tau_main(@builtin(global_invocation_id) id: vec3<u32>) {
         );
         layer += 1u;
     }
-    let cat_packs = categorical_pack_mask();
+    let cat_packs = solid_pack_mask();
     while (layer < reach.y) {
         let block = block_at(column, column.start + column.rate * f32(layer), layer, cat_packs);
         let stop = min(block.end, reach.y);

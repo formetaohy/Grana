@@ -43,7 +43,6 @@ pub(crate) struct FrameData {
     pub shading: [f32; 4],
     pub march: [f32; 4],
     pub viewport: [f32; 4],
-    pub jitter: [f32; 4],
     pub planes: [[f32; 4]; 6],
     pub light_view: [[f32; 4]; 4],
     pub light_inverse: [[f32; 4]; 4],
@@ -65,6 +64,7 @@ pub(crate) struct FrameData {
     pub packs: [u32; 4],
     pub levels: [LevelField; LEVEL_LIMIT],
     pub window: [u32; 4],
+    pub solid: [f32; 4],
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -91,22 +91,23 @@ impl CullKey {
 const _: () = {
     assert!(size_of::<FrameData>() == 1552);
     assert!(std::mem::offset_of!(FrameData, region_axis) == 224);
-    assert!(std::mem::offset_of!(FrameData, planes) == 352);
-    assert!(std::mem::offset_of!(FrameData, light_view) == 448);
-    assert!(std::mem::offset_of!(FrameData, dims) == 640);
-    assert!(std::mem::offset_of!(FrameData, origin) == 656);
-    assert!(std::mem::offset_of!(FrameData, axes) == 672);
-    assert!(std::mem::offset_of!(FrameData, inverses) == 720);
-    assert!(std::mem::offset_of!(FrameData, projection) == 768);
-    assert!(std::mem::offset_of!(FrameData, lens) == 784);
-    assert!(std::mem::offset_of!(FrameData, sampling) == 800);
-    assert!(std::mem::offset_of!(FrameData, slice) == 816);
-    assert!(std::mem::offset_of!(FrameData, slice_view) == 832);
-    assert!(std::mem::offset_of!(FrameData, occupancy) == 848);
-    assert!(std::mem::offset_of!(FrameData, bounds) == 864);
-    assert!(std::mem::offset_of!(FrameData, packs) == 880);
-    assert!(std::mem::offset_of!(FrameData, levels) == 896);
-    assert!(std::mem::offset_of!(FrameData, window) == 1536);
+    assert!(std::mem::offset_of!(FrameData, planes) == 336);
+    assert!(std::mem::offset_of!(FrameData, light_view) == 432);
+    assert!(std::mem::offset_of!(FrameData, dims) == 624);
+    assert!(std::mem::offset_of!(FrameData, origin) == 640);
+    assert!(std::mem::offset_of!(FrameData, axes) == 656);
+    assert!(std::mem::offset_of!(FrameData, inverses) == 704);
+    assert!(std::mem::offset_of!(FrameData, projection) == 752);
+    assert!(std::mem::offset_of!(FrameData, lens) == 768);
+    assert!(std::mem::offset_of!(FrameData, sampling) == 784);
+    assert!(std::mem::offset_of!(FrameData, slice) == 800);
+    assert!(std::mem::offset_of!(FrameData, slice_view) == 816);
+    assert!(std::mem::offset_of!(FrameData, occupancy) == 832);
+    assert!(std::mem::offset_of!(FrameData, bounds) == 848);
+    assert!(std::mem::offset_of!(FrameData, packs) == 864);
+    assert!(std::mem::offset_of!(FrameData, levels) == 880);
+    assert!(std::mem::offset_of!(FrameData, window) == 1520);
+    assert!(std::mem::offset_of!(FrameData, solid) == 1536);
     assert!(size_of::<LevelField>() == 80);
 };
 
@@ -134,6 +135,7 @@ pub(crate) struct VolumeView<'a> {
 
 pub(crate) struct Ray {
     pub(crate) step: f32,
+    pub(crate) solid: f32,
     pub(crate) bounds: [u32; 4],
     pub(crate) channels: usize,
 }
@@ -151,10 +153,13 @@ impl FrameData {
             "a frame marches at a positive step"
         );
         assert!(
+            ray.solid.is_finite() && ray.solid > 0.0,
+            "a frame tests solids at a positive step"
+        );
+        assert!(
             ray.bounds[0] > 0 && ray.bounds[1] >= ray.bounds[0],
             "a frame carries a usable ray bound"
         );
-        assert!(ray.bounds[2] > 0, "a frame carries a categorical ray bound");
         let VolumeView {
             camera,
             region,
@@ -226,7 +231,6 @@ impl FrameData {
             shading: [shading.ambient, shading.diffuse, 0.0, 0.0],
             march: [ray.step, shading.shadows, ray.channels as f32, 0.0],
             viewport: [0.0; 4],
-            jitter: [0.0; 4],
             planes: planes(view_projection),
             light_view: space.view().to_cols_array_2d(),
             light_inverse: space.inverse().to_cols_array_2d(),
@@ -243,6 +247,7 @@ impl FrameData {
             inverses: std::array::from_fn(|axis| first.inverses[axis].extend(0.0).to_array()),
             levels,
             window: [window.count() as u32, span, 0, 0],
+            solid: [ray.solid, 0.0, 0.0, 0.0],
             projection: [
                 f32::from(u8::from(orthographic)),
                 0.0,
@@ -260,83 +265,43 @@ impl FrameData {
     }
 }
 
-pub(crate) fn lens(camera: &Camera, index: u32, samples: u32, aspect: f32) -> [f32; 4] {
-    assert!(aspect > 0.0, "a view has a positive aspect");
-    let focus = camera.focus();
-    if !camera.focused() {
-        return [0.0, 0.0, focus, 0.0];
-    }
-    let offset = camera.lens(index, samples);
-    let focal = 1.0 / (0.5 * camera.fov_y()).tan();
-    [
-        offset.x * focal / aspect,
-        offset.y * focal,
-        focus,
-        camera.aperture(),
-    ]
+pub(super) const SAMPLE_CEILING: u32 = 8192;
+
+const SOLID_FRACTION: f32 = 0.5;
+
+pub(super) struct March {
+    pub(super) step: f32,
+    pub(super) solid: f32,
+    pub(super) bounds: [u32; 4],
 }
 
-pub(super) fn reach(camera: &Camera, table: &BrickTable) -> f32 {
-    let eye = camera.eye();
-    let mut far = (camera.pivot() - eye).length();
-    let (low, high) = table.bounds;
-    for corner in 0..8 {
-        let point = Vec3::new(
-            if corner & 1 == 0 { low.x } else { high.x },
-            if corner & 2 == 0 { low.y } else { high.y },
-            if corner & 4 == 0 { low.z } else { high.z },
-        );
-        far = far.max((point - eye).length());
-    }
-    let far = far.max(1.0e-3);
-    assert!(
-        far > 0.0 && far.is_finite(),
-        "a frame names a positive depth reach"
-    );
-    far * REACH_MARGIN
-}
-
-pub(super) const REACH_MARGIN: f32 = 1.25;
-
-pub(super) fn step_length(camera: &Camera, table: &BrickTable, step_scale: f32) -> f32 {
+fn voxel_length(camera: &Camera, table: &BrickTable) -> f32 {
     let direction = camera.forward();
-    let mut voxel_world = f32::INFINITY;
+    let mut voxel = f32::INFINITY;
     for axis in 0..3 {
         let reach = direction[axis].abs();
         if reach > 1.0e-6 {
-            voxel_world = voxel_world.min(table.voxel[axis] / reach);
+            voxel = voxel.min(table.voxel[axis] / reach);
         }
     }
-    let voxel_world = if voxel_world.is_finite() {
-        voxel_world
+    if voxel.is_finite() {
+        voxel
     } else {
         table.voxel.min_element()
-    };
-    (voxel_world * step_scale.max(1.0e-3)).max(1.0e-7)
+    }
 }
 
-pub(super) const SAMPLE_CEILING: u32 = 8192;
-
-fn categorical_samples(table: &BrickTable) -> u32 {
-    let dims = table.dims;
-    let crossings = dims.x + dims.y + dims.z;
-    assert!(
-        crossings > 0.0 && crossings.is_finite(),
-        "a volume spans a positive number of voxels"
-    );
-    let skips = crossings / 8.0;
-    (crossings + skips).ceil() as u32 + 8
-}
-
-pub(super) fn sample_bounds(
+pub(super) fn march(
     camera: &Camera,
     table: &BrickTable,
-    step: f32,
     step_scale: f32,
     height: u32,
-) -> Result<[u32; 4], String> {
-    let reach = camera.forward().abs();
-    let chord = table.world.x * reach.x + table.world.y * reach.y + table.world.z * reach.z;
+    solid: bool,
+) -> Result<March, String> {
+    let voxel = voxel_length(camera, table);
+    let step = (voxel * step_scale.max(1.0e-3)).max(1.0e-7);
+    let solid_step = (table.voxel.min_element() * SOLID_FRACTION).max(1.0e-7);
+    let chord = table.world.length();
     let focal = camera.pixels_per_world(height).max(1.0e-6);
     let nearest = if camera.projection().orthographic() {
         0.0
@@ -348,19 +313,18 @@ pub(super) fn sample_bounds(
             .length()
     };
     let pixel = 0.5 * step_scale.max(1.0e-3) * nearest / focal;
-    let minimum = step.max(pixel);
+    let minimum = if solid { solid_step } else { step.max(pixel) };
     let samples = (chord / minimum).ceil() as u32 + 2;
     if samples > SAMPLE_CEILING {
         return Err(format!(
             "a ray crosses {samples} samples at this step, above the {SAMPLE_CEILING} sample ceiling; raise the step scale or zoom out"
         ));
     }
-    Ok([
-        samples,
-        samples.saturating_mul(4).saturating_add(8),
-        categorical_samples(table),
-        0,
-    ])
+    Ok(March {
+        step,
+        solid: solid_step,
+        bounds: [samples, samples.saturating_mul(4).saturating_add(8), 0, 0],
+    })
 }
 
 pub(crate) fn planes(view_projection: Mat4) -> [[f32; 4]; 6] {

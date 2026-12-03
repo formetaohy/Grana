@@ -74,11 +74,6 @@ impl Labels {
             Label::hidden(),
             "the background of a label channel carries no object"
         );
-        assert_eq!(
-            rows[span - 1],
-            Label::new(1.0, false),
-            "the last row carries every label beyond the indexed ones and names no object"
-        );
         Self { span, rows }
     }
 

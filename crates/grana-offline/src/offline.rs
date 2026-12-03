@@ -147,10 +147,6 @@ impl Offline {
         };
         let ceiling =
             EXPORT_CEILING.min(self.ledger.spare().saturating_add(self.renderer.claimed()));
-        let samples = match demand.volume {
-            true => crate::export::SAMPLES,
-            false => 1,
-        };
         let frame = FrameBudget { size, demand };
         let room = match self.renderer.capacity(
             &self.device,
@@ -210,7 +206,6 @@ impl Offline {
             self.format,
             plan,
             needed.levels,
-            samples,
             claim,
             footprint,
         ) {

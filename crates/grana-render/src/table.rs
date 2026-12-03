@@ -393,7 +393,7 @@ fn channel_data(
     let mut floor = f32::INFINITY;
     let mut channels = 0u32;
     let mut peaks = 0u32;
-    let mut categoricals = 0u32;
+    let mut solids = 0u32;
     let mut label_base = 0u32;
     let rows = rows
         .iter()
@@ -424,18 +424,17 @@ fn channel_data(
                 },
             };
             let opacity = if row.visible { row.opacity } else { 0.0 };
+            let solid = categorical || mode == VolumeMode::Isosurface;
             if opacity > 0.0 {
                 channels |= 1 << index;
-                if categorical {
-                    categoricals |= 1 << index;
-                }
-                let peak = mode == VolumeMode::Maximum;
-                if peak {
+                if solid {
+                    solids |= 1 << index;
+                } else if mode == VolumeMode::Maximum {
                     peaks |= 1 << index;
                 }
-                floor = floor.min(match peak {
-                    true => start,
-                    false => threshold,
+                floor = floor.min(match mode {
+                    VolumeMode::Maximum if !solid => start,
+                    _ => threshold,
                 });
             }
             ChannelData {
@@ -464,7 +463,7 @@ fn channel_data(
     ChannelTable {
         rows,
         floor,
-        packs: [channels, packs, peaks, categoricals],
+        packs: [channels, packs, peaks, solids],
     }
 }
 

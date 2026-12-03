@@ -18,7 +18,6 @@ use crate::plan::{Destination, Plan, Pose, Still, camera, detail_lens, still};
 use crate::sink::Sink;
 use grana_page::Format;
 
-pub(crate) const SAMPLES: u32 = 32;
 const ATTEMPTS: u32 = 4096;
 const READBACK_SLOTS: usize = 2;
 
@@ -79,8 +78,6 @@ pub(crate) struct Export {
     frame: usize,
     written: usize,
     attempts: u32,
-    frames: u32,
-    drawn: u32,
     viewport: grana_engine::Viewport,
     lens: Option<(Camera, u32)>,
     levels: Vec<usize>,
@@ -101,7 +98,6 @@ impl Export {
         format: TextureFormat,
         plan: Plan,
         levels: Vec<usize>,
-        samples: u32,
         claim: Claim,
         footprint: Footprint,
     ) -> Result<Self, String> {
@@ -202,8 +198,6 @@ impl Export {
             frame: 0,
             written: 0,
             attempts: 0,
-            frames: samples,
-            drawn: 0,
             viewport,
             lens,
             levels,
@@ -269,7 +263,7 @@ impl Export {
             return self.harvest(device, scene, true).unwrap_or(Step::Running);
         }
         let pose = self.poses[self.frame];
-        if self.drawn == 0 && self.attempts == 0 {
+        if self.attempts == 0 {
             renderer.restart();
         }
         let camera = camera(&pose.camera);
@@ -318,10 +312,7 @@ impl Export {
                 self.frame + 1
             ));
         }
-        if info.drawn {
-            self.drawn = info.age;
-        }
-        if self.drawn < self.frames {
+        if !info.drawn {
             if self.attempts > ATTEMPTS {
                 return self
                     .fail("the export could not resolve the volume being streamed".to_string());
@@ -479,7 +470,6 @@ impl Export {
         self.staged.push_back(size);
         self.frame += 1;
         self.attempts = 0;
-        self.drawn = 0;
         Ok(Step::Running)
     }
 
@@ -526,7 +516,6 @@ impl Export {
         self.frame += 1;
         self.written += 1;
         self.attempts = 0;
-        self.drawn = 0;
         Ok(path)
     }
 }

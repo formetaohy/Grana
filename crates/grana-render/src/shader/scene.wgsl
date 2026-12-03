@@ -22,7 +22,6 @@ struct FrameData {
     shading: vec4<f32>,
     march: vec4<f32>,
     viewport: vec4<f32>,
-    jitter: vec4<f32>,
     planes: array<vec4<f32>, 6>,
     light_view: mat4x4<f32>,
     light_inverse: mat4x4<f32>,
@@ -44,6 +43,7 @@ struct FrameData {
     packs: vec4<u32>,
     levels: array<LevelField, LEVEL_LIMIT>,
     window: vec4<u32>,
+    solid: vec4<f32>,
 }
 
 struct ChannelData {
@@ -123,7 +123,7 @@ fn pixel_world(distance: f32) -> f32 {
 }
 
 fn local_step(t: f32) -> f32 {
-    return max(frame.march.x, 0.5 * frame.jitter.w * pixel_world(t));
+    return max(frame.march.x, 0.5 * frame.march.w * pixel_world(t));
 }
 
 fn volume_origin() -> vec3<f32> {
@@ -277,18 +277,21 @@ fn channel_categorical(index: u32) -> bool {
     return channels[index].material > 0.5;
 }
 
-fn pack_categorical(pack: u32) -> bool {
+fn channel_solid(index: u32) -> bool {
+    return channel_isosurface(index) || channel_categorical(index);
+}
+
+fn pack_solid(pack: u32) -> bool {
     let low = pack * PACK;
     for (var component = 0u; component < PACK; component += 1u) {
-        let channel = low + component;
-        if (channel_categorical(channel) && channel_active(channel)) {
+        if (channel_solid(low + component) && channel_active(low + component)) {
             return true;
         }
     }
     return false;
 }
 
-fn categorical_active() -> bool {
+fn solid_active() -> bool {
     return frame.packs.w != 0u;
 }
 

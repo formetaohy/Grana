@@ -14,6 +14,7 @@ pub(crate) const VOLUME_NORMAL_FORMAT: TextureFormat = TextureFormat::Rgba16Floa
 
 pub(crate) struct SceneTarget {
     color: TextureView,
+    color_texture: Texture,
     depth: TextureView,
     depth_group: BindGroup,
     bytes: u64,
@@ -25,13 +26,16 @@ impl SceneTarget {
             size[0] > 0 && size[1] > 0,
             "the scene target needs a non empty surface"
         );
-        let color = attachment(
+        let color_texture = image(
             device,
             "grana.scene.color",
             size,
             SCENE_FORMAT,
-            TextureUsages::RENDER_ATTACHMENT | TextureUsages::TEXTURE_BINDING,
+            TextureUsages::RENDER_ATTACHMENT
+                | TextureUsages::TEXTURE_BINDING
+                | TextureUsages::COPY_SRC,
         );
+        let color = view(&color_texture);
         let depth = attachment(
             device,
             "grana.scene.depth",
@@ -49,6 +53,7 @@ impl SceneTarget {
         });
         Self {
             color,
+            color_texture,
             depth,
             depth_group,
             bytes: bytes(SCENE_FORMAT, size) + bytes(DEPTH_FORMAT, size),
@@ -61,6 +66,10 @@ impl SceneTarget {
 
     pub fn color(&self) -> &TextureView {
         &self.color
+    }
+
+    pub fn color_texture(&self) -> &Texture {
+        &self.color_texture
     }
 
     pub fn depth(&self) -> &TextureView {

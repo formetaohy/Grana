@@ -63,10 +63,9 @@ pub(super) fn ray(
     table: &BrickTable,
     scale: f32,
     height: u32,
-) -> Result<(f32, [u32; 4]), String> {
-    let step = crate::frame::step_length(camera, table, scale);
-    let bounds = crate::frame::sample_bounds(camera, table, step, scale, height)?;
-    Ok((step, bounds))
+    solid: bool,
+) -> Result<crate::frame::March, String> {
+    crate::frame::march(camera, table, scale, height, solid)
 }
 
 pub(super) struct Frame<'a> {

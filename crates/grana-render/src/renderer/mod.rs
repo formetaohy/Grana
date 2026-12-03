@@ -50,7 +50,6 @@ use crate::shadow::{self, Shadow, ShadowGroups, ShadowSpace};
 use crate::splat::SplatPasses;
 use crate::statistics::{Statistics, Transfer};
 use crate::target::SceneTarget;
-use crate::temporal;
 use crate::volume::VolumePass;
 use grana_volume::{CHANNEL_LIMIT, PACK};
 
@@ -83,26 +82,17 @@ pub struct FrameInfo {
     pub surfaces: SurfaceInfo,
     pub drawn: bool,
     pub presented: Option<u32>,
-    pub age: u32,
-    pub history: bool,
     pub rebuilt: bool,
     pub settled: bool,
     pub awaiting: bool,
     pub truncated: bool,
     pub starved: bool,
     pub fading: bool,
-    pub converged: bool,
-    pub exhausted: bool,
-    pub error: f32,
 }
 
 impl FrameInfo {
-    pub fn refined(self) -> bool {
-        self.converged || self.exhausted
-    }
-
     pub fn presentable(self) -> bool {
-        self.drawn && self.refined() && self.settled && !self.fading && self.surfaces.complete()
+        self.drawn && self.settled && !self.fading && self.surfaces.complete()
     }
 }
 
@@ -179,7 +169,6 @@ pub struct Renderer {
     dummy_volume: crate::target::Unreached,
     atlas_sampler: Sampler,
     time: u32,
-    motion: Option<u64>,
     budget: u64,
     residency_target: u64,
     total: u64,
@@ -198,8 +187,6 @@ pub struct Renderer {
     seed: Vec<(u32, usize, Vec<u32>)>,
     reclaim: bool,
     degraded: Option<String>,
-    temporal: temporal::Resolve,
-    convergence: temporal::Convergence,
     fade: Option<Fade>,
     sections: Sections,
     sliced: bool,
@@ -260,8 +247,6 @@ impl Renderer {
         let present = Present::new(device, format, pipelines);
         let volume = VolumePass::new(device, &layouts, pipelines);
         let surface = crate::surface::Pipeline::new(device, &layouts, pipelines);
-        let temporal = temporal::Resolve::new(device, &layouts, pipelines);
-        let convergence = temporal::Convergence::new(device, pipelines);
         let overlay = Overlays::new(device, pipelines);
         Self {
             present,
@@ -281,7 +266,6 @@ impl Renderer {
             dummy_volume,
             atlas_sampler,
             time: 0,
-            motion: None,
             budget,
             residency_target: budget,
             total: budget,
@@ -300,8 +284,6 @@ impl Renderer {
             seed: Vec::new(),
             reclaim: false,
             degraded: None,
-            temporal,
-            convergence,
             fade: None,
             sections,
             sliced: false,
@@ -626,7 +608,6 @@ impl Renderer {
         self.pick_readback = None;
         self.pick_pending = false;
         self.fade = None;
-        self.motion = None;
         self.info = FrameInfo::default();
         Ok(installed)
     }
@@ -696,10 +677,7 @@ impl Renderer {
     }
 
     fn support(&self) -> u64 {
-        self.present.bytes()
-            + self.overlay.bytes()
-            + self.sections.bytes()
-            + self.convergence.bytes()
+        self.present.bytes() + self.overlay.bytes() + self.sections.bytes()
     }
 
     fn labels_capacity(&self, pyramid: &Pyramid) -> usize {
@@ -748,20 +726,10 @@ impl Renderer {
         self.residence.begin_export();
         self.exporting = true;
         self.fade = None;
-        self.motion = None;
         self.info = FrameInfo::default();
     }
 
     pub fn restart(&mut self) {
-        for target in self.targets.iter_mut() {
-            target.layers = None;
-            target.content = None;
-            target.detail = None;
-            target.temporal.invalidate();
-            target.phase = 0;
-        }
-        self.convergence.invalidate();
-        self.motion = None;
         self.fade = None;
         self.info = FrameInfo::default();
     }
@@ -1004,12 +972,6 @@ impl Renderer {
         if scopes.is_empty() {
             return;
         }
-        for target in self.targets.iter_mut() {
-            target.layers = None;
-            target.content = None;
-            target.temporal.invalidate();
-        }
-        self.convergence.invalidate();
         resources.damage(&scopes, &mut self.residence, self.time);
         self.residence.bump();
     }

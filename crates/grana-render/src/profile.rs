@@ -14,8 +14,7 @@ const BYTES: u64 = MARKS as u64 * 8;
 pub struct Profile {
     pub prepare: f32,
     pub render: f32,
-    pub samples: u32,
-    pub converge: f32,
+    pub composite: f32,
     pub present: f32,
     pub total: f32,
 }
@@ -33,7 +32,6 @@ pub(super) struct Profiler {
     readback: Readback,
     period: f32,
     marks: u32,
-    samples: u32,
     latest: Option<Profile>,
 }
 
@@ -60,7 +58,6 @@ impl Profiler {
             readback: Readback::new(device, "grana.profile.readback", BYTES, SLOTS),
             period: queue.get_timestamp_period(),
             marks: 0,
-            samples: 0,
             latest: None,
         })
     }
@@ -83,7 +80,6 @@ impl Profiler {
 
     pub(super) fn begin(&mut self) {
         self.marks = 0;
-        self.samples = 0;
     }
 
     pub(super) fn mark(&mut self, encoder: &mut CommandEncoder) {
@@ -94,11 +90,10 @@ impl Profiler {
         self.marks += 1;
     }
 
-    pub(super) fn stamp(&mut self, device: &Device, queue: &Queue, samples: u32) {
+    pub(super) fn stamp(&mut self, device: &Device, queue: &Queue) {
         if !self.enabled {
             return;
         }
-        self.samples = samples.max(1);
         let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
             label: Some("grana.profile.stamp"),
         });
@@ -128,7 +123,6 @@ impl Profiler {
             return Ok(());
         }
         let period = self.period;
-        let samples = self.samples;
         let read = |_: usize, bytes: &[u8]| {
             let mut marks = [0u64; MARKS as usize];
             for (index, mark) in marks.iter_mut().enumerate() {
@@ -143,8 +137,7 @@ impl Profiler {
             Profile {
                 prepare: millis(marks[0], marks[1]),
                 render: millis(marks[1], marks[2]),
-                samples,
-                converge: millis(marks[2], marks[3]),
+                composite: millis(marks[2], marks[3]),
                 present: millis(marks[3], marks[4]),
                 total: millis(marks[0], marks[4]),
             }

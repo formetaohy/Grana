@@ -1,66 +1,16 @@
 use super::*;
 use crate::schema::{Digest, Layer, Versions};
 use crate::window::Window;
-use grana_display::CameraState;
 
 #[derive(Clone, Copy)]
 pub(super) struct Signature<'a> {
     pub(super) data: &'a FrameData,
-    pub(super) region: [u32; 4],
     pub(super) versions: Versions,
     pub(super) channels: u64,
-    pub(super) content: u32,
-    pub(super) stamp: u64,
-    pub(super) time: u32,
-    pub(super) epoch: u64,
-    pub(super) size: [u32; 2],
     pub(super) step: f32,
-    pub(super) window: Window,
 }
 
 impl Signature<'_> {
-    pub(super) fn layers(self) -> u64 {
-        let Self {
-            data,
-            region,
-            versions,
-            content,
-            time,
-            epoch,
-            size,
-            ..
-        } = self;
-        let mut hasher = DefaultHasher::new();
-        region.hash(&mut hasher);
-        size.hash(&mut hasher);
-        time.hash(&mut hasher);
-        epoch.hash(&mut hasher);
-        content.hash(&mut hasher);
-        versions.topology().hash(&mut hasher);
-        data.clip.map(f32::to_bits).hash(&mut hasher);
-        data.slice.map(f32::to_bits).hash(&mut hasher);
-        data.slice_view.map(f32::to_bits).hash(&mut hasher);
-        data.region_center.map(f32::to_bits).hash(&mut hasher);
-        for axis in data.region_axis {
-            axis.map(f32::to_bits).hash(&mut hasher);
-        }
-        hasher.finish()
-    }
-
-    pub(super) fn content(self) -> u64 {
-        digest(&[self.layers(), self.stamp])
-    }
-
-    pub(super) fn detail(self) -> u64 {
-        let window = self.window;
-        digest(&[
-            window.target as u64,
-            window.last as u64,
-            window.pin as u64,
-            window.capacity as u64,
-        ])
-    }
-
     pub(super) fn classification(self) -> u64 {
         let Self { data, versions, .. } = self;
         let mut hasher = DefaultHasher::new();
@@ -97,17 +47,6 @@ pub(super) fn lens(data: &FrameData) -> u64 {
     data.lens[2].to_bits().hash(&mut hasher);
     data.lens[3].to_bits().hash(&mut hasher);
     hasher.finish()
-}
-
-pub(super) fn hash_camera(camera: CameraState, hasher: &mut DefaultHasher) {
-    camera.pivot.map(f32::to_bits).hash(hasher);
-    camera.yaw.to_bits().hash(hasher);
-    camera.pitch.to_bits().hash(hasher);
-    camera.distance.to_bits().hash(hasher);
-    camera.fov_y.to_bits().hash(hasher);
-    camera.projection.index().hash(hasher);
-    camera.aperture.to_bits().hash(hasher);
-    camera.focus.to_bits().hash(hasher);
 }
 
 pub(super) fn digest(words: &[u64]) -> u64 {

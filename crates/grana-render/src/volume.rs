@@ -35,6 +35,8 @@ const MARCH: &str = concat!(
     "\n",
     include_str!("shader/optical.wgsl"),
     "\n",
+    include_str!("shader/solid.wgsl"),
+    "\n",
     include_str!("shader/shade.wgsl"),
     "\n",
     include_str!("shader/occupancy.wgsl"),
@@ -42,8 +44,6 @@ const MARCH: &str = concat!(
     include_str!("shader/volume_walk.wgsl"),
     "\n",
     include_str!("shader/ray.wgsl"),
-    "\n",
-    include_str!("shader/categorical.wgsl"),
     "\n",
     include_str!("shader/march.wgsl")
 );

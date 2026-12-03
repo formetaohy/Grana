@@ -355,11 +355,6 @@ impl Resources {
             .iter()
             .map(|(request, _)| residence.arrival(request, time))
             .collect::<Vec<_>>();
-        let shown = bricks
-            .iter()
-            .map(|(request, _)| residence.is_visible(request))
-            .collect::<Vec<_>>();
-        let mut drawn = 0u64;
         {
             let placement = Placement {
                 pyramid,
@@ -406,7 +401,6 @@ impl Resources {
                         }
                         occupancy.flush(upload, slot);
                         generation += 1;
-                        drawn += u64::from(shown[position]);
                         if bound {
                             shadow.mark(level, index);
                         }
@@ -430,7 +424,6 @@ impl Resources {
                         shadow.mark(level, index);
                     }
                     generation += 1;
-                    drawn += u64::from(shown[position]);
                     settled.push(*request);
                     continue;
                 }
@@ -483,7 +476,6 @@ impl Resources {
                 shadow.mark(pending.level, pending.index);
             }
             generation += 1;
-            drawn += u64::from(shown[pending.position]);
             settled.push(pending.request);
         }
         let denied = missing
@@ -492,7 +484,6 @@ impl Resources {
             .map(|pending| pending.request)
             .collect::<Vec<_>>();
         residence.set_generation(generation);
-        residence.bump_visible(drawn);
         stage(upload, atlas, bricks, staged);
         let uploaded = settled.len();
         for request in settled {

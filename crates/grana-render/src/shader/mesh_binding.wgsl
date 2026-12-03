@@ -6,7 +6,6 @@ struct MeshUniforms {
     shading: vec4<f32>,
     region_center: vec4<f32>,
     region_axis: array<vec4<f32>, 3>,
-    jitter: vec4<f32>,
     light_view: mat4x4<f32>,
     light_reach: vec4<f32>,
     shadow: vec4<f32>,

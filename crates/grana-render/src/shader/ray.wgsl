@@ -76,6 +76,6 @@ fn resolve(pixel: vec2<i32>, ndc: vec2<f32>) -> Resolution {
         min(min(object, clip.y), 1.0e19),
     );
     let start = max(max(entry, 0.0), clip.x);
-    let jitter = stratified(pixel, frame.jitter.z) * local_step(start);
+    let jitter = stratified(pixel, 0.0) * local_step(start);
     return Resolution(origin, direction, start, exit, jitter);
 }

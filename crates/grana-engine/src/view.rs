@@ -611,7 +611,7 @@ fn label_table(scene: &Scene, set: &ObjectSet) -> (Labels, LabelRows) {
     let mut rows = vec![Label::new(1.0, false); width];
     rows[0] = Label::hidden();
     let mut ids = vec![None; width];
-    if scene.shown(set) {
+    if scene.channels[set.channel()].enabled {
         let time = scene.time();
         let opacity = set.opacity();
         let frame = set.frame_shared(time);

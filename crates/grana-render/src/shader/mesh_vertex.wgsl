@@ -9,7 +9,7 @@ fn vs_main(input: VertexInput) -> VertexOutput {
     let clip = mesh.view_projection * vec4<f32>(position, 1.0);
     var output: VertexOutput;
     output.clip_position = vec4<f32>(
-        clip.xy + mesh.jitter.xy * clip.w + lens_shift(clip.w),
+        clip.xy + lens_shift(clip.w),
         clip.zw,
     );
     output.normal = octahedral_decode(input.normal * 2.0 - vec2<f32>(1.0));

@@ -6,8 +6,6 @@ use super::signature::channel_style;
 use super::timing::{self, Begin};
 use super::view::View;
 use super::*;
-use crate::jitter;
-use crate::temporal;
 use glam::Mat4;
 
 #[derive(Clone, Copy)]
@@ -26,13 +24,7 @@ impl Shot {
     pub(super) fn of(frame: &Frame<'_, '_>, transparent: bool) -> Self {
         let slice = frame.camera.slice().is_some();
         Self {
-            view: View::new(
-                frame.viewport,
-                frame.size,
-                frame.camera,
-                frame.region,
-                frame.time,
-            ),
+            view: View::new(frame.viewport, frame.size),
             assured: frame.delivery.assures(),
             slice,
             transparent,
@@ -60,12 +52,9 @@ impl Shot {
 struct Prepared {
     shot: Shot,
     data: FrameData,
-    started: timing::Started,
     shadow: plan::ShadowPlan,
     rebuilt: bool,
     ready: bool,
-    stride: u32,
-    reach: f32,
 }
 
 enum Halt {
@@ -109,28 +98,17 @@ impl Renderer {
                 return Err(detail);
             }
         };
-        let stride = prepared.stride;
         if let Some(profiler) = self.profiler.as_mut() {
             profiler.mark(&mut encoder);
         }
         queue.submit([encoder.finish()]);
-        for _ in 0..stride {
-            let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
-                label: Some("grana.sample"),
-            });
-            self.record(device, queue, &mut encoder, target, &frame, &mut prepared);
-            self.accumulate(device, queue, &mut encoder, target, &frame, &prepared);
-            queue.submit([encoder.finish()]);
-        }
+        let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+            label: Some("grana.sample"),
+        });
+        self.record(device, queue, &mut encoder, target, &frame, &mut prepared);
+        queue.submit([encoder.finish()]);
         if let Some(profiler) = self.profiler.as_mut() {
-            profiler.stamp(device, queue, stride);
-        }
-        if let Err(detail) = self.judge(device, queue, target, &frame, &prepared) {
-            self.register();
-            return Err(detail);
-        }
-        if let Some(profiler) = self.profiler.as_mut() {
-            profiler.stamp(device, queue, stride);
+            profiler.stamp(device, queue);
         }
         let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
             label: Some("grana.present"),
@@ -141,14 +119,10 @@ impl Renderer {
         }
         queue.submit([encoder.finish()]);
         if let Some(profiler) = self.profiler.as_mut() {
+            profiler.stamp(device, queue);
             profiler.resolve(device, queue);
         }
-        self.register();
         Ok(self.info)
-    }
-
-    fn register(&mut self) {
-        self.convergence.register();
     }
 
     pub(super) fn transparency(&mut self, frame: &Frame<'_, '_>) -> bool {
@@ -187,12 +161,6 @@ impl Renderer {
         self.viewport = Some(frame.viewport);
         self.present_region = Some(view.region);
         self.sequence = self.sequence.wrapping_add(1);
-        self.motion = Some(view.motion);
-        let stride = if shot.assured {
-            1
-        } else {
-            self.convergence.stride(target.age)
-        };
         let fragments = self.fragment_allowance(frame.size);
         let splat_budget = self.splat_budget();
         let Self {
@@ -286,10 +254,15 @@ impl Renderer {
         });
         transfer.add(resources.upload.flush(device, queue));
         let table = plan::table(&resources.bricks, outlook.window);
-        let reach = crate::frame::reach(frame.camera, table);
-        let (step, ray_bounds) = match plan::ray(frame.camera, table, scene.step_scale, view.height)
-        {
-            Ok(ray) => ray,
+
+        let solid = scene.channels.iter().enumerate().any(|(index, row)| {
+            row.visible
+                && row.opacity > 0.0
+                && (resources.pyramid.channels()[index].indexed()
+                    || row.volume.mode() == grana_display::VolumeMode::Isosurface)
+        });
+        let march = match plan::ray(frame.camera, table, scene.step_scale, view.height, solid) {
+            Ok(march) => march,
             Err(detail) => return Err(Halt::Fail(detail)),
         };
         let layers = shot.transparent.then_some(crate::fragment::LAYERS);
@@ -339,8 +312,9 @@ impl Renderer {
             ladder: plan::ladder(&resources.bricks, outlook.window),
             scene,
             ray: crate::frame::Ray {
-                step,
-                bounds: ray_bounds,
+                step: march.step,
+                solid: march.solid,
+                bounds: march.bounds,
                 channels: resources.channels,
             },
             space: planned.space,
@@ -351,26 +325,16 @@ impl Renderer {
         });
         let signature = Signature {
             data: &data,
-            region: view.region,
             versions: scene.versions,
             channels: channel,
-            content: residence.content(),
-            stamp: residence.visible_stamp(scene.versions.topology()),
-            time: frame.time,
-            epoch: residence.epoch(),
-            size: target.size,
             step: scene.step_scale,
-            window: outlook.window,
         };
         let started = timing::begin(Begin {
             target,
             window: outlook.window,
-            layers: signature.layers(),
-            content: signature.content(),
             classification: signature.classification(),
             appearance: signature.appearance(),
             splats: scene.versions.splats(),
-            detail: signature.detail(),
             lens: signature::lens(&data),
             camera: Mat4::from_cols_array_2d(&data.view_projection),
             exporting: *exporting,
@@ -415,12 +379,9 @@ impl Renderer {
         Ok(Prepared {
             shot,
             data,
-            started,
             shadow: planned,
             rebuilt: stale,
             ready: outlook.ready,
-            stride,
-            reach,
         })
     }
 
@@ -455,22 +416,8 @@ impl Renderer {
         };
         let shot = prepared.shot;
         let view = shot.view;
-        let started = prepared.started;
         let data = &mut prepared.data;
-        let phase = target.phase;
-        let offset = jitter::offset(phase, [view.region[2], view.region[3]]);
-        data.jitter = [
-            offset.x,
-            offset.y,
-            phase as f32,
-            frame.scene.step_scale.max(1.0e-3),
-        ];
-        data.lens = crate::frame::lens(
-            frame.camera,
-            phase % temporal::APERTURE_PHASE,
-            temporal::APERTURE_PHASE,
-            view.aspect,
-        );
+        data.march[3] = frame.scene.step_scale.max(1.0e-3);
         if let Some(oit) = target.oit.as_ref().filter(|_| shot.translucent) {
             data.oit[2] = oit.next_epoch();
         }
@@ -521,105 +468,15 @@ impl Renderer {
                 volume: shot.volume,
                 surfaces: shot.surfaces,
             },
-            sample: phase,
+            sample: 0,
             dummy_ao,
             dummy_oit,
             dummy_normal,
             dummy_volume,
         });
-        target.age = if started.resets_age() {
-            1
-        } else {
-            target.age.saturating_add(1)
-        };
-        target.phase = target.phase.wrapping_add(1);
         info.drawn = true;
-        info.age = target.age;
         info.presented = Some(frame.time);
         residence.mark_shown(frame.time);
-    }
-
-    fn judge(
-        &mut self,
-        device: &Device,
-        queue: &Queue,
-        target: &mut FrameTarget,
-        frame: &Frame<'_, '_>,
-        prepared: &Prepared,
-    ) -> Result<(), String> {
-        let Self {
-            convergence, info, ..
-        } = self;
-        if !prepared.ready || !info.drawn || convergence.converged() {
-            return Ok(());
-        }
-        let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
-            label: Some("grana.judge"),
-        });
-        convergence.evaluate(
-            device,
-            queue,
-            &mut encoder,
-            &target.temporal,
-            prepared.shot.view.region,
-            frame.exposure,
-        );
-        queue.submit([encoder.finish()]);
-        convergence.poll(device)?;
-        info.error = convergence.error();
-        info.converged = convergence.converged();
-        info.exhausted = target.age >= temporal::SAMPLE_BUDGET;
-        Ok(())
-    }
-
-    fn accumulate(
-        &mut self,
-        device: &Device,
-        queue: &Queue,
-        encoder: &mut CommandEncoder,
-        target: &mut FrameTarget,
-        frame: &Frame<'_, '_>,
-        prepared: &Prepared,
-    ) {
-        let Self {
-            layouts,
-            temporal,
-            convergence,
-            resources,
-            info,
-            dummy_normal,
-            dummy_volume,
-            ..
-        } = self;
-        let (Some(resources), true) = (resources.as_ref(), prepared.ready) else {
-            info.fading = false;
-            return;
-        };
-        let view = prepared.shot.view;
-        if prepared.started.resets_age() {
-            convergence.invalidate();
-        }
-        let intact = resolve::accumulate(resolve::Accumulate {
-            device,
-            queue,
-            encoder,
-            layouts,
-            temporal,
-            convergence,
-            scene: resources.scene.group(),
-            target,
-            data: &prepared.data,
-            region: view.region,
-            exposure: frame.exposure,
-            volume: prepared.shot.volume,
-            reset: prepared.started.refresh,
-            clamp: prepared.started.clamps_history(),
-            reach: prepared.reach,
-            dummy_normal,
-            dummy_volume,
-        });
-        info.history = intact;
-        info.age = target.age;
     }
 
     fn show(
@@ -642,13 +499,7 @@ impl Renderer {
             transparent,
             ..
         } = self;
-        let view = View::new(
-            frame.viewport,
-            frame.size,
-            frame.camera,
-            frame.region,
-            frame.time,
-        );
+        let view = View::new(frame.viewport, frame.size);
         let blend = timing::fade(fade);
         resolve::present(resolve::Present {
             device,

@@ -31,7 +31,7 @@ fn vs_main(@builtin(vertex_index) index: u32) -> SectionOutput {
     let clip = frame.view_projection * vec4<f32>(world, 1.0);
     var output: SectionOutput;
     output.clip_position = vec4<f32>(
-        clip.xy + frame.jitter.xy * clip.w + lens_shift(clip.w),
+        clip.xy + lens_shift(clip.w),
         clip.zw,
     );
     output.color = style.color;
