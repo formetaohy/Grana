@@ -182,7 +182,7 @@ pub(super) fn display<'a>(
     let scene = state.scene;
     let index = scene.selected;
     let channel_name = scene.channel(index).name().to_string();
-    let tint = scene.channel(index).tint();
+    let tint = scene.channels[index].tint();
     let indexed = scene.channel(index).indexed();
     let data = scene.channel(index).intensity();
     let current = scene.channels[index].window;
@@ -289,6 +289,22 @@ pub(super) fn display<'a>(
         ));
     }
     if !indexed {
+        let anchor = grana_ui::Key::new("display.tint");
+        let swatch = grana_ui::widget::color_swatch(tint, 18.0).key(anchor);
+        let picker = grana_ui::widget::color_picker(tint).on_color(move |chosen: [f32; 3]| {
+            Message::Command(Command::SetChannelTint {
+                channel: index,
+                tint: chosen,
+            })
+        });
+        children.push(view::form_row(
+            ctx,
+            grana_i18n::inspector::base_color(language),
+            grana_ui::row()
+                .gap(6.0)
+                .align(Align::Center)
+                .children([swatch, grana_ui::popover::popup(anchor, 192.0, [picker])]),
+        ));
         let preset = (width - group_gap * 2.0) / 3.0;
         let auto = view::button_shaped(
             ctx,

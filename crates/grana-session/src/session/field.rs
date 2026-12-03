@@ -274,7 +274,7 @@ pub(super) fn field_hash(field: &Field) -> Option<u64> {
         .fold(0u64, |hash, view| hash.rotate_left(7) ^ view.document());
     Some(
         field.scene.document_hash()
-            ^ field.measure.document_hash()
+            ^ field.measure.state_hash()
             ^ field.timeline.document()
             ^ views
             ^ field.export.document(),

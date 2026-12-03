@@ -20,6 +20,6 @@ pub use size::OutputSize;
 pub use slice::{Plane, Slice};
 pub use surface::SurfaceSize;
 pub use transfer::{
-    Ramp, Stop, TransferFunction, linear_to_srgb, srgb_component_to_linear, srgb_to_linear,
+    Stop, TransferFunction, linear_to_srgb, srgb_component_to_linear, srgb_to_linear,
 };
 pub use volume::{VolumeMode, VolumeStyle};

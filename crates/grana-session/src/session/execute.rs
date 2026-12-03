@@ -365,6 +365,13 @@ impl Session {
                     target.opacity = opacity.clamp(0.0, 1.0);
                 }
             }
+            Command::SetChannelTint { channel, tint } => {
+                if let Some(scene) = self.scene.as_mut()
+                    && channel < scene.channels.len()
+                {
+                    scene.set_channel_tint(channel, tint);
+                }
+            }
             Command::SetWindow { channel, window } => {
                 if let Some(scene) = self.scene.as_mut() {
                     scene.set_window(channel, window.min(), window.max());

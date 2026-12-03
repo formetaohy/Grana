@@ -516,6 +516,44 @@ fn undoes_a_computed_drift_correction() {
     );
 }
 
+#[test]
+fn choosing_the_set_a_panel_opens_on_is_not_an_edit() {
+    let mut session = Session::new();
+    open_series(&mut session, "selection", series());
+    session.execute(Command::AddObject(ObjectKind::Spots));
+    settle(&mut session);
+    let set = session
+        .scene()
+        .expect("the series opens")
+        .objects
+        .iter()
+        .next()
+        .map(|set| set.id())
+        .expect("the added set stays");
+    let saved = session.document_hash();
+    session.execute(Command::SetMeasureSet(Some(set)));
+    assert_eq!(
+        session.document_hash(),
+        saved,
+        "choosing the set a panel opens on leaves the document it was saved as alone"
+    );
+    let project = Project::capture(
+        session.scene().expect("the series opens"),
+        session.measure(),
+        Source::Synthetic {
+            name: "selection".to_string(),
+        },
+        view_state(),
+        Vec::new(),
+        Fingerprint::new([13; 32]),
+    );
+    assert_eq!(
+        project.measure.set,
+        Some(set.raw()),
+        "the chosen set still travels with the project"
+    );
+}
+
 fn last_surfaces(session: &Session) -> grana_scene::ObjectSetId {
     session
         .scene()

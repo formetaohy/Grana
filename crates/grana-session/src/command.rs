@@ -212,6 +212,10 @@ pub enum Command {
         channel: usize,
         opacity: f32,
     },
+    SetChannelTint {
+        channel: usize,
+        tint: [f32; 3],
+    },
     SetWindow {
         channel: usize,
         window: Intensity,
@@ -545,6 +549,7 @@ pub enum Action {
     DetachTrack,
     ChannelEnabled,
     ChannelOpacity,
+    ChannelTint,
     Window,
     ResetWindow,
     Transfer,
@@ -859,6 +864,9 @@ impl Command {
                 Action::ChannelOpacity,
                 *channel as u64,
             ))),
+            Self::SetChannelTint { channel, .. } => {
+                Nature::View(Some(Edit::targeted(Action::ChannelTint, *channel as u64)))
+            }
             Self::SetWindow { channel, .. } => {
                 Nature::View(Some(Edit::targeted(Action::Window, *channel as u64)))
             }

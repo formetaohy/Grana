@@ -14,6 +14,7 @@ mod level;
 mod no_data;
 mod pack;
 mod pyramid;
+mod ramp;
 mod reach;
 mod reel;
 mod region;
@@ -49,6 +50,7 @@ pub use pack::{
     texels,
 };
 pub use pyramid::Pyramid;
+pub use ramp::Ramp;
 pub use reach::Reach;
 pub use reel::Reel;
 pub use region::Region;

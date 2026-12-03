@@ -1,3 +1,5 @@
+use grana_volume::Ramp;
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Stop {
     position: f32,
@@ -60,26 +62,6 @@ impl Stop {
             "stop opacity must lie in the unit interval"
         );
         self.opacity = opacity;
-    }
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Ramp {
-    Ascending,
-    Descending,
-}
-
-impl Ramp {
-    pub fn of(background: f32) -> Self {
-        assert!(
-            (0.0..=1.0).contains(&background),
-            "a background position lies in the unit interval"
-        );
-        if background > 0.5 {
-            Self::Descending
-        } else {
-            Self::Ascending
-        }
     }
 }
 
@@ -153,6 +135,24 @@ impl TransferFunction {
             stop.set_position((anchor + (stop.position() - anchor) * scale).clamp(0.0, 1.0));
         }
         Some(Self::new(next))
+    }
+
+    pub fn retinted(&self, from: [f32; 3], to: [f32; 3]) -> Self {
+        let Self::Ramp { stops } = self else {
+            return self.clone();
+        };
+        Self::new(
+            stops
+                .iter()
+                .map(|stop| {
+                    Stop::new(
+                        stop.position(),
+                        gain(stop.color(), from, to),
+                        stop.opacity(),
+                    )
+                })
+                .collect(),
+        )
     }
 
     pub fn grayscale() -> Self {
@@ -265,6 +265,18 @@ fn profile(tint: [f32; 3]) -> [(f32, [f32; 3], f32); 5] {
         (0.75, tint, 0.55),
         (1.00, lighten(0.45), 1.00),
     ]
+}
+
+fn gain(color: [f32; 3], from: [f32; 3], to: [f32; 3]) -> [f32; 3] {
+    [0, 1, 2].map(|component| {
+        if from[component] > 0.0 {
+            (color[component] * to[component] / from[component]).clamp(0.0, 1.0)
+        } else if color[component] > 0.0 {
+            to[component]
+        } else {
+            0.0
+        }
+    })
 }
 
 fn ramp_entry(stops: &[Stop], position: f32) -> [f32; 4] {

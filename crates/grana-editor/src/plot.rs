@@ -212,7 +212,7 @@ pub fn view<'a>(
     let gate = drag.gate;
     let moved = drag.moved;
     let props = (
-        measure.document_hash(),
+        measure.state_hash(),
         measure
             .set()
             .and_then(|set| state.scene.objects.get(set))

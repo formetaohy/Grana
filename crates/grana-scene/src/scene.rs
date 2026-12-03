@@ -24,9 +24,7 @@ use crate::state::{HASH_OFFSET, SetState, mix};
 use crate::table_request::TableRequest;
 use crate::track_layer::TrackLayer;
 use glam::Vec3;
-use grana_display::{
-    Coloring, Extent, Material, Ramp, Shading, TransferFunction, VolumeMode, identity,
-};
+use grana_display::{Coloring, Extent, Material, Shading, TransferFunction, VolumeMode, identity};
 use grana_geometry::ray_hit;
 use grana_measure::{
     Aggregate, Classifier, Group, Grouping, Measurement, ObjectColoc, RelationRow, Table,
@@ -111,7 +109,9 @@ impl Scene {
         let channels = dataset
             .channels()
             .iter()
-            .map(|channel| Channel::new(channel.display(), initial_transfer(channel)))
+            .map(|channel| {
+                Channel::new(channel.display(), channel.tint(), initial_transfer(channel))
+            })
             .collect::<Vec<Channel>>();
         let half = 0.5 * dataset.world_size();
         let channel_count = channels.len();
@@ -248,7 +248,7 @@ impl Scene {
             .enumerate()
             .map(|(index, info)| match previous.next() {
                 Some(channel) if index < base => channel,
-                Some(_) | None => Channel::new(info.display(), initial_transfer(info)),
+                Some(_) | None => Channel::new(info.display(), info.tint(), initial_transfer(info)),
             })
             .collect();
         self.derived.clear();
@@ -411,8 +411,11 @@ impl Scene {
         let mut channels = self.dataset.channels().to_vec();
         channels.push(info.clone());
         self.dataset = self.dataset.with_channels(channels);
-        self.channels
-            .push(Channel::new(info.display(), initial_transfer(&info)));
+        self.channels.push(Channel::new(
+            info.display(),
+            info.tint(),
+            initial_transfer(&info),
+        ));
         self.coloc.grow_channel(self.channels.len());
         self.derived.push(entry);
         Ok(self.channels.len() - 1)
@@ -750,6 +753,13 @@ impl Scene {
 
     pub fn set_transfer(&mut self, index: usize, transfer: TransferFunction) {
         self.channels[index].set_transfer(transfer);
+    }
+
+    pub fn set_channel_tint(&mut self, index: usize, tint: [f32; 3]) {
+        let mut channels = self.dataset.channels().to_vec();
+        channels[index] = channels[index].clone().with_tint(tint);
+        self.dataset = self.dataset.with_channels(channels);
+        self.channels[index].retint(tint);
     }
 
     pub fn set_volume_mode(&mut self, index: usize, mode: VolumeMode) {
@@ -2428,7 +2438,7 @@ pub(crate) fn initial_transfer(info: &ChannelInfo) -> TransferFunction {
         (None, Some(labels)) => TransferFunction::indexed(grana_display::label_colors(labels)),
         (None, None) => {
             let background = info.display().unit(info.statistics().background());
-            TransferFunction::anchored(info.tint(), background, Ramp::of(background))
+            TransferFunction::anchored(info.tint(), background, info.ramp())
         }
     }
 }

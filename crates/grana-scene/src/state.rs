@@ -3,7 +3,7 @@ use std::sync::Arc;
 use grana_display::{Shading, TransferFunction, VolumeStyle};
 use grana_measure::{Grouping, ObjectColoc};
 use grana_object::{ObjectId, ObjectIds, RelationFrame, TrackId, TrackSet};
-use grana_volume::{CalibrationOrigin, Clip, Intensity, Region};
+use grana_volume::{CalibrationOrigin, ChannelInfo, Clip, Intensity, Region};
 
 use crate::alignment::Alignment;
 use crate::annotation::AnnotationState;
@@ -59,6 +59,7 @@ pub struct ChannelState {
     pub enabled: bool,
     pub opacity: f32,
     pub window: Intensity,
+    pub tint: [f32; 3],
     pub transfer: Option<TransferFunction>,
     pub volume: VolumeStyle,
 }
@@ -129,6 +130,7 @@ impl Scene {
                     enabled: channel.enabled,
                     opacity: channel.opacity,
                     window: channel.window,
+                    tint: channel.tint(),
                     transfer: match self.dataset.channels()[index].indexed() {
                         true => None,
                         false => Some(channel.transfer().clone()),
@@ -167,6 +169,23 @@ impl Scene {
         }
     }
 
+    fn retint_dataset(&mut self, tints: Vec<[f32; 3]>) {
+        if self
+            .dataset
+            .channels()
+            .iter()
+            .map(ChannelInfo::tint)
+            .eq(tints.iter().copied())
+        {
+            return;
+        }
+        let mut channels = self.dataset.channels().to_vec();
+        for (info, tint) in channels.iter_mut().zip(tints) {
+            *info = info.clone().with_tint(tint);
+        }
+        self.dataset = self.dataset.with_channels(channels);
+    }
+
     pub fn restore(&mut self, state: SceneState) -> Result<(), crate::validate::SceneFault> {
         let shape = SceneShape::new(
             &self.dataset.channels()[..self.base_channels()],
@@ -188,11 +207,17 @@ impl Scene {
             self.set_derived_layout(infos)
                 .expect("a scene state fits the channel limit of its dataset");
         }
+        let tints = state
+            .channels
+            .iter()
+            .map(|channel| channel.tint)
+            .collect::<Vec<_>>();
         for (index, (channel, source)) in self.channels.iter_mut().zip(state.channels).enumerate() {
             let info = &self.dataset.channels()[index];
             channel.enabled = source.enabled;
             channel.opacity = source.opacity;
             channel.set_volume(source.volume);
+            channel.set_tint(source.tint);
             match (info.indexed(), source.transfer) {
                 (true, _) => {
                     channel.window = info.display();
@@ -207,6 +232,7 @@ impl Scene {
                 }
             }
         }
+        self.retint_dataset(tints);
         self.selected = state.selected;
         self.shading = state.shading;
         self.step_scale = state.step_scale;

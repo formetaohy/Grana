@@ -407,6 +407,9 @@ impl Encode for ChannelState {
         writer.bool(self.enabled);
         writer.f32(self.opacity);
         self.window.encode(writer);
+        for value in self.tint {
+            writer.f32(value);
+        }
         match &self.transfer {
             Some(transfer) => {
                 writer.bool(true);

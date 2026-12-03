@@ -552,11 +552,20 @@ fn decode_point(reader: &mut Reader<'_>) -> Result<[f32; 3], &'static str> {
     Ok(at)
 }
 
+fn srgb(reader: &mut Reader<'_>) -> Result<[f32; 3], &'static str> {
+    let mut color = [0.0; 3];
+    for value in &mut color {
+        *value = unit(reader.f32()?)?;
+    }
+    Ok(color)
+}
+
 impl Decode for ChannelState {
     fn decode(reader: &mut Reader<'_>) -> Result<Self, &'static str> {
         let enabled = reader.bool()?;
         let opacity = unit(reader.f32()?)?;
         let window = Intensity::decode(reader)?;
+        let tint = srgb(reader)?;
         let transfer = if reader.bool()? {
             Some(TransferFunction::decode(reader)?)
         } else {
@@ -571,6 +580,7 @@ impl Decode for ChannelState {
             enabled,
             opacity,
             window,
+            tint,
             transfer,
             volume: VolumeStyle::new(mode, isovalue),
         })

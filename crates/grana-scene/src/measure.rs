@@ -896,10 +896,14 @@ impl Measure {
         self.dirty = true;
     }
 
+    pub fn state_hash(&self) -> u64 {
+        let mut hash = self.document_hash();
+        hash = mix(hash, self.set.map_or(0, ObjectSetId::raw));
+        mix(hash, self.target.map_or(0, ObjectSetId::raw))
+    }
+
     pub fn document_hash(&self) -> u64 {
         let mut hash = HASH_OFFSET;
-        hash = mix(hash, self.set.map_or(0, ObjectSetId::raw));
-        hash = mix(hash, self.target.map_or(0, ObjectSetId::raw));
         hash = mix(hash, u64::from(self.group.index()));
         hash = mix(hash, u64::from(self.aggregate.index()));
         hash = mix(hash, u64::from(self.scope.index()));

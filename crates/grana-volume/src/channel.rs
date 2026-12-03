@@ -1,6 +1,8 @@
 use std::sync::Arc;
 
-use crate::{Histogram, Intensity, Measured, NoData, Statistics, VoxelFormat, VoxelSemantics};
+use crate::{
+    Histogram, Intensity, Measured, NoData, Ramp, Statistics, VoxelFormat, VoxelSemantics,
+};
 
 const BITS: usize = crate::CHANNEL_LIMIT;
 
@@ -254,17 +256,34 @@ impl ChannelInfo {
             Some(color_table) => color_table.indices(),
             None => self
                 .window
-                .or_else(|| self.trimmed())
+                .or_else(|| self.content())
                 .unwrap_or(self.statistics.intensity()),
         }
     }
 
-    fn trimmed(&self) -> Option<Intensity> {
+    pub fn ramp(&self) -> Ramp {
+        if self.histogram().is_some_and(Histogram::centered) {
+            return Ramp::Ascending;
+        }
+        Ramp::of(
+            self.statistics
+                .intensity()
+                .unit(self.statistics.background()),
+        )
+    }
+
+    fn content(&self) -> Option<Intensity> {
         let histogram = self.histogram.as_deref()?;
         let data = self.statistics.intensity();
-        let low = histogram.quantile(TRIM).clamp(data.min(), data.max());
-        let high = histogram.quantile(1.0 - TRIM).clamp(data.min(), data.max());
-        let window = Intensity::new(low, high);
+        let background = self.statistics.background();
+        let window = match self.ramp() {
+            Ramp::Ascending => Intensity::new(background, histogram.ceiling(background, TRIM)),
+            Ramp::Descending => Intensity::new(histogram.floor(background, TRIM), background),
+        };
+        let window = Intensity::new(
+            window.min().clamp(data.min(), data.max()),
+            window.max().clamp(data.min(), data.max()),
+        );
         (window.span() > 0.0).then_some(window)
     }
 
@@ -344,19 +363,13 @@ mod tests {
     }
 
     #[test]
-    fn a_noise_floor_below_its_signal_frames_the_signal_it_holds() {
-        let mut samples = Vec::new();
-        for step in 0..9_000 {
-            samples.push(-0.001 + step as f32 * 0.002 / 9_000.0);
+    fn a_background_that_sits_at_the_zero_of_a_field_frames_its_positive_excursion() {
+        let mut samples = vec![0.0f32; 96_000];
+        for step in 0..2_000 {
+            samples.push(-0.017 + step as f32 * 0.017 / 2_000.0);
         }
-        for step in 0..900 {
-            samples.push(0.001 + step as f32 * 0.003 / 900.0);
-        }
-        for step in 0..100 {
-            samples.push(0.004 + step as f32 * 0.006 / 100.0);
-        }
-        for step in 0..50 {
-            samples.push(-0.02 + step as f32 * 0.019 / 50.0);
+        for step in 0..2_000 {
+            samples.push(0.0001 + step as f32 * 0.0093 / 2_000.0);
         }
         let info = ChannelInfo::measured(
             "density",
@@ -366,19 +379,19 @@ mod tests {
         );
         let data = info.intensity();
         let display = info.display();
-        assert!(
-            display.min() > data.min(),
-            "the far tail below the signal is trimmed: {display:?} inside {data:?}"
+        assert_eq!(
+            info.ramp(),
+            Ramp::Ascending,
+            "a field whose background is its own zero carries its content above it"
+        );
+        assert_eq!(
+            display.min(),
+            info.statistics().background(),
+            "the noise below the background stays behind the ramp {display:?} of {data:?}"
         );
         assert!(
-            display.max() < data.max(),
-            "the far tail above the signal is trimmed: {display:?} inside {data:?}"
-        );
-        assert!(
-            display.unit(info.statistics().background()) < 0.5,
-            "the default ramp ascends from its background into the signal: {:?} at {}",
-            display,
-            display.unit(info.statistics().background())
+            display.max() > data.max() - 0.001,
+            "the excursion reaches the ramp's own top rather than the spike's percentile: {display:?} of {data:?}"
         );
     }
 }

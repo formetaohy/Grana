@@ -31,6 +31,7 @@ pub(crate) fn action(language: Language, action: Action) -> &'static str {
         Action::DetachTrack => ("track detach", "断开轨迹"),
         Action::ChannelEnabled => ("channel visibility", "通道可见性"),
         Action::ChannelOpacity => ("channel opacity", "通道不透明度"),
+        Action::ChannelTint => ("channel color", "通道基色"),
         Action::Window => ("intensity window", "强度窗口"),
         Action::ResetWindow => ("window reset", "重置窗口"),
         Action::Transfer => ("transfer function", "传递函数"),

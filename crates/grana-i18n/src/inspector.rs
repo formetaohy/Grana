@@ -46,6 +46,7 @@ labels! {
     isosurface => "Iso" / "等值面";
     auto => "Auto" / "自动";
     tinted => "Tinted" / "通道着色";
+    base_color => "Base color" / "基色";
     gray => "Gray" / "灰度";
     reverse_ramp => "Reverse" / "反向";
     sigma => "Sigma" / "σ";

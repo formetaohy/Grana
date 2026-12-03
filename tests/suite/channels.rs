@@ -218,6 +218,57 @@ fn keeps_a_linear_combination_through_undo_protocol_and_project() {
     session.execute(Command::SelectChannel(0));
     session.execute(Command::AddObject(ObjectKind::Spots));
     settle(&mut session);
+    let curve = |session: &Session| {
+        session.scene().expect("the series opens").channels[0]
+            .transfer()
+            .stops()
+            .expect("a plain channel holds a ramp")
+            .iter()
+            .map(|stop| (stop.position(), stop.opacity()))
+            .collect::<Vec<_>>()
+    };
+    let before = curve(&session);
+    let tinted = [0.2, 0.4, 0.9];
+    session.execute(Command::SetChannelTint {
+        channel: 0,
+        tint: tinted,
+    });
+    let top = {
+        let scene = session.scene().expect("the series opens");
+        assert_eq!(
+            scene.dataset.channels()[0].tint(),
+            tinted,
+            "the base colour reaches the channel its consumers read"
+        );
+        assert_eq!(
+            curve(&session),
+            before,
+            "the curve keeps the shape it already held"
+        );
+        scene.channels[0]
+            .transfer()
+            .stops()
+            .expect("a plain channel holds a ramp")
+            .last()
+            .expect("a ramp holds a stop")
+            .color()
+    };
+    assert!(
+        top[2] > top[0],
+        "the recoloured curve leans to the new hue: {top:?}"
+    );
+    session.execute(Command::Undo);
+    assert_eq!(
+        session
+            .scene()
+            .expect("the series opens")
+            .dataset
+            .channels()[0]
+            .tint(),
+        [0.9, 0.2, 0.2],
+        "undo restores the base colour"
+    );
+    session.execute(Command::Redo);
     let scene = session.scene().expect("the series opens");
     let protocol = Protocol::capture(scene, &Measure::new(), None, Vec::new(), None)
         .expect("the scene captures its combination");

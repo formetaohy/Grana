@@ -16,7 +16,7 @@ use crate::codec::{Decode, Encode, Reader};
 use crate::error::Error;
 
 const MAGIC: &[u8; 9] = b"granaproj";
-const VERSION: u32 = 104;
+const VERSION: u32 = 105;
 const VERSION_BYTES: usize = size_of::<u32>();
 const LENGTH: usize = size_of::<u64>();
 const STEPS: usize = size_of::<u32>();
@@ -551,6 +551,7 @@ mod probe {
                     enabled: true,
                     opacity: 1.0,
                     window: Intensity::new(0.0, 1.0),
+                    tint: [0.25, 0.55, 1.0],
                     transfer: Some(TransferFunction::grayscale()),
                     volume: VolumeStyle::default(),
                 })

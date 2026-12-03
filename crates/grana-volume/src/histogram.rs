@@ -37,12 +37,79 @@ impl Histogram {
     }
 
     pub(crate) fn background(&self) -> f32 {
-        let bin = self
-            .counts
+        self.center(self.mode())
+    }
+
+    pub fn centered(&self) -> bool {
+        let radius = self.width() * 0.5;
+        let center = self.center(self.mode());
+        center - radius <= 0.0 && center + radius >= 0.0
+    }
+
+    pub fn ceiling(&self, value: f32, fraction: f32) -> f32 {
+        self.reach(value, fraction, true)
+    }
+
+    pub fn floor(&self, value: f32, fraction: f32) -> f32 {
+        self.reach(value, fraction, false)
+    }
+
+    fn reach(&self, value: f32, fraction: f32, above: bool) -> f32 {
+        assert!(
+            (0.0..=1.0).contains(&fraction),
+            "a trimmed fraction lies in the unit interval"
+        );
+        let held = self.bin(value);
+        let (range, count) = if above {
+            (held + 1..BINS, BINS - held - 1)
+        } else {
+            (0..held, held)
+        };
+        let mass = range
+            .clone()
+            .map(|bin| u64::from(self.counts[bin]))
+            .sum::<u64>();
+        if mass == 0 {
+            return if above {
+                self.range.max()
+            } else {
+                self.range.min()
+            };
+        }
+        let kept = (f64::from(fraction) * mass as f64).round() as u64;
+        let mut seen = 0u64;
+        for step in 0..count {
+            let bin = if above { BINS - 1 - step } else { step };
+            seen += u64::from(self.counts[bin]);
+            if seen > kept {
+                return self.center(bin);
+            }
+        }
+        self.center(held)
+    }
+
+    fn mode(&self) -> usize {
+        self.counts
             .iter()
             .enumerate()
             .max_by_key(|(_, count)| **count)
-            .map_or(0, |(bin, _)| bin);
+            .map_or(0, |(bin, _)| bin)
+    }
+
+    fn bin(&self, value: f32) -> usize {
+        let span = self.range.span();
+        if span <= 0.0 {
+            return 0;
+        }
+        let scaled = (value - self.range.min()) / span * BINS as f32;
+        (scaled.floor() as isize).clamp(0, (BINS - 1) as isize) as usize
+    }
+
+    fn width(&self) -> f32 {
+        self.range.span() / BINS as f32
+    }
+
+    fn center(&self, bin: usize) -> f32 {
         let width = f64::from(self.range.span()) / BINS as f64;
         let center = f64::from(self.range.min()) + (bin as f64 + 0.5) * width;
         center.clamp(f64::from(self.range.min()), f64::from(self.range.max())) as f32
