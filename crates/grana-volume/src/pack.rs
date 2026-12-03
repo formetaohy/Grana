@@ -1,12 +1,11 @@
-use std::ops::Range;
 use std::sync::Arc;
 
 use rayon::prelude::*;
 
 use crate::voxel::{UNIT_MAXIMUM, fill_unit};
 use crate::{
-    BRICK_APRON, BRICK_SIDE, BrickData, CELL_AXIS, CELL_COUNT, CELL_SIDE, CHANNEL_LIMIT,
-    ChannelSet, NoData, PADDED_SIDE, Pyramid,
+    BRICK_APRON, BrickData, CELL_AXIS, CELL_COUNT, CELL_SIDE, CHANNEL_LIMIT, ChannelSet, NoData,
+    PADDED_SIDE, Pyramid,
 };
 
 pub const PACK: usize = 4;
@@ -18,8 +17,6 @@ const PADDED: usize = PADDED_SIDE as usize;
 const APRON: usize = BRICK_APRON as usize;
 
 const CELL: usize = CELL_SIDE as usize;
-
-const INNER: Range<usize> = APRON..APRON + BRICK_SIDE as usize;
 
 const _: () = assert!(
     cfg!(target_endian = "little"),
@@ -160,43 +157,20 @@ impl Pack {
         let backgrounds = infos
             .iter()
             .map(|info| fill_unit(info.intensity(), info.no_data(), info.fill()))
+            .map(|background| background.round() as u16)
             .collect::<Vec<_>>();
         let stride = texels(self.components);
         let row = PADDED * stride;
         let rows =
             Arc::get_mut(&mut self.rows).expect("a pack stages its rows while it owns them alone");
-        let (maximum, empty, cells) = rows
-            .par_chunks_mut(row * PADDED)
+        rows.par_chunks_mut(row * PADDED)
             .enumerate()
-            .map(|(slice, chunk)| {
-                let mut cells = [0.0f32; CELL_COUNT];
-                let mut maximum = 0.0f32;
-                let mut empty = true;
+            .for_each(|(slice, chunk)| {
                 let range = slice * PADDED * PADDED..(slice + 1) * PADDED * PADDED;
-                let plane = INNER
-                    .contains(&slice)
-                    .then(|| ((slice - APRON) / CELL) * CELL_AXIS * CELL_AXIS);
                 for (component, source) in sources.iter().enumerate() {
-                    let background = backgrounds[component];
                     let mut x = 0;
                     let mut y = 0;
                     source.visit(range.clone(), |fixed| {
-                        if fixed > maximum {
-                            maximum = fixed;
-                        }
-                        if fixed != background {
-                            empty = false;
-                        }
-                        if let Some(plane) = plane
-                            && INNER.contains(&x)
-                            && INNER.contains(&y)
-                        {
-                            let cell =
-                                (x - APRON) / CELL + ((y - APRON) / CELL) * CELL_AXIS + plane;
-                            if fixed > cells[cell] {
-                                cells[cell] = fixed;
-                            }
-                        }
                         chunk[y * row + x * stride + component] = fixed.round() as u16;
                         x += 1;
                         if x == PADDED {
@@ -205,21 +179,57 @@ impl Pack {
                         }
                     });
                 }
-                (maximum, empty, cells)
+            });
+        let stored = rows.as_slice();
+        let (maximum, empty) = (0..PADDED)
+            .into_par_iter()
+            .map(|z| {
+                let mut maximum = 0u16;
+                let mut empty = true;
+                for y in 0..PADDED {
+                    for x in 0..PADDED {
+                        let base = (z * PADDED + y) * row + x * stride;
+                        for (component, background) in backgrounds.iter().enumerate() {
+                            let value = stored[base + component];
+                            maximum = maximum.max(value);
+                            empty &= value == *background;
+                        }
+                    }
+                }
+                (maximum, empty)
             })
             .reduce(
-                || (0.0f32, true, [0.0f32; CELL_COUNT]),
-                |left, right| {
-                    let mut cells = left.2;
-                    for (cell, other) in cells.iter_mut().zip(right.2.iter()) {
-                        *cell = cell.max(*other);
-                    }
-                    (left.0.max(right.0), left.1 && right.1, cells)
-                },
+                || (0u16, true),
+                |left, right| (left.0.max(right.0), left.1 && right.1),
             );
-        self.maximum = maximum;
+        let cells = (0..CELL_COUNT)
+            .into_par_iter()
+            .map(|cell| {
+                let coord = [
+                    cell % CELL_AXIS,
+                    (cell / CELL_AXIS) % CELL_AXIS,
+                    cell / (CELL_AXIS * CELL_AXIS),
+                ]
+                .map(|axis| axis * CELL);
+                let mut maximum = 0u16;
+                for z in coord[2]..coord[2] + CELL + 2 * APRON {
+                    for y in coord[1]..coord[1] + CELL + 2 * APRON {
+                        for x in coord[0]..coord[0] + CELL + 2 * APRON {
+                            let base = (z * PADDED + y) * row + x * stride;
+                            for component in 0..self.components {
+                                maximum = maximum.max(stored[base + component]);
+                            }
+                        }
+                    }
+                }
+                maximum
+            })
+            .collect::<Vec<u16>>();
+        self.maximum = f32::from(maximum);
         self.empty = empty;
-        self.cells.copy_from_slice(&cells);
+        for (cell, value) in self.cells.iter_mut().zip(cells) {
+            *cell = f32::from(value);
+        }
     }
 }
 
