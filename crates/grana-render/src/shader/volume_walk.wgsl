@@ -61,7 +61,7 @@ fn walk_cell_span(walk: Walk, voxel: vec3<f32>) -> f32 {
 }
 
 fn spot_scale(spot: Spot) -> f32 {
-    return max(min(spot.scale.x, min(spot.scale.y, spot.scale.z)), 1.0);
+    return min(spot.scale.x, min(spot.scale.y, spot.scale.z));
 }
 
 fn walk_stride(walk: Walk, cursor: f32) -> f32 {

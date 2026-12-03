@@ -610,11 +610,17 @@ impl DerivedSpec {
                 self.tint,
                 Statistics::declared(self.intensity, VoxelSemantics::Scalar),
                 VoxelFormat::F32,
-            ),
-            Operation::Smooth(_)
-            | Operation::Background(_)
-            | Operation::Ratio(_)
-            | Operation::Linear(_) => ChannelInfo::new(
+            )
+            .with_illumination(source.illumination()),
+            Operation::Smooth(_) | Operation::Background(_) => ChannelInfo::new(
+                self.name.clone(),
+                self.tint,
+                Statistics::declared(self.intensity, VoxelSemantics::Scalar),
+                VoxelFormat::F32,
+            )
+            .with_no_data(NoData::F32(f32::NAN))
+            .with_illumination(source.illumination()),
+            Operation::Ratio(_) | Operation::Linear(_) => ChannelInfo::new(
                 self.name.clone(),
                 self.tint,
                 Statistics::declared(self.intensity, VoxelSemantics::Scalar),

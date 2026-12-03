@@ -100,7 +100,7 @@ fn rasterises_an_oriented_region_exactly() {
     for (axis, up, right, count, half_width, half_height) in [
         (0, Vec3::Z, Vec3::Y, 40u32, 3.6f32, 4.2f32),
         (1, Vec3::Z, Vec3::X, 24u32, 4.0f32, 4.2f32),
-        (2, Vec3::Y, Vec3::X, 12u32, 4.0f32, 3.6f32),
+        (2, -Vec3::Y, Vec3::X, 12u32, 4.0f32, 3.6f32),
     ] {
         let frame = shaped.slice_frame(axis);
         assert_eq!(frame.count(), count, "the slice spans axis {axis}");

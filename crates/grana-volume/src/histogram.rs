@@ -40,12 +40,6 @@ impl Histogram {
         self.center(self.mode())
     }
 
-    pub fn centered(&self) -> bool {
-        let radius = self.width() * 0.5;
-        let center = self.center(self.mode());
-        center - radius <= 0.0 && center + radius >= 0.0
-    }
-
     pub fn ceiling(&self, value: f32, fraction: f32) -> f32 {
         self.reach(value, fraction, true)
     }
@@ -105,10 +99,6 @@ impl Histogram {
         (scaled.floor() as isize).clamp(0, (BINS - 1) as isize) as usize
     }
 
-    fn width(&self) -> f32 {
-        self.range.span() / BINS as f32
-    }
-
     fn center(&self, bin: usize) -> f32 {
         let width = f64::from(self.range.span()) / BINS as f64;
         let center = f64::from(self.range.min()) + (bin as f64 + 0.5) * width;
@@ -132,6 +122,23 @@ impl Histogram {
 
     pub fn peak(&self) -> u32 {
         self.counts.iter().copied().max().unwrap_or(0)
+    }
+
+    pub fn above(&self, value: f32) -> f32 {
+        let total = self
+            .counts
+            .iter()
+            .map(|count| u64::from(*count))
+            .sum::<u64>();
+        if total == 0 {
+            return 0.0;
+        }
+        let held = self.bin(value);
+        let above = self.counts[held + 1..]
+            .iter()
+            .map(|count| u64::from(*count))
+            .sum::<u64>();
+        above as f32 / total as f32
     }
 
     pub fn quantile(&self, fraction: f32) -> f32 {

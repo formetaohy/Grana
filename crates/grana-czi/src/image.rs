@@ -4,8 +4,8 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use grana_volume::{
-    Census, ChannelInfo, Extent, Intensity, Level, Measured, Pyramid, Statistics, VoxelData,
-    VoxelFormat, VoxelSemantics, name_of, tint_of,
+    Census, ChannelInfo, Extent, Illumination, Intensity, Level, Measured, Pyramid, Statistics,
+    VoxelData, VoxelFormat, VoxelSemantics, name_of, tint_of,
 };
 
 use crate::Error;
@@ -157,7 +157,14 @@ impl Image {
                 .and_then(|channel| channel.tint)
                 .or_else(|| display.and_then(|display| display.tint))
                 .unwrap_or_else(|| tint_of(index as u32));
-            channels.push(match sampled {
+            let illumination = source.and_then(|channel| {
+                Illumination::of_fields([
+                    channel.illumination_type.as_deref(),
+                    channel.contrast_method.as_deref(),
+                    channel.acquisition_mode.as_deref(),
+                ])
+            });
+            let info = match sampled {
                 Some(sampled) => ChannelInfo::measured(name, tint, sampled, format),
                 None => ChannelInfo::new(
                     name,
@@ -168,7 +175,8 @@ impl Image {
                     ),
                     format,
                 ),
-            });
+            };
+            channels.push(info.with_illumination(illumination));
         }
         let stored = selected.levels.len();
         let pyramid = Pyramid::new(

@@ -26,6 +26,9 @@ pub(crate) struct ImageMetadata {
 pub(crate) struct Channel {
     pub(crate) name: Option<String>,
     pub(crate) tint: Option<[f32; 3]>,
+    pub(crate) illumination_type: Option<String>,
+    pub(crate) contrast_method: Option<String>,
+    pub(crate) acquisition_mode: Option<String>,
 }
 
 #[derive(Default)]
@@ -47,6 +50,9 @@ enum Field {
     Increment,
     ChannelName,
     ChannelTint,
+    ChannelIlluminationType,
+    ChannelContrastMethod,
+    ChannelAcquisitionMode,
     DisplayTint,
     DisplayLow,
     DisplayHigh,
@@ -143,6 +149,21 @@ impl State {
             Field::ChannelTint
         } else if suffix(&self.stack, &["Dimensions", "Channels", "Channel", "Fluor"]) {
             Field::ChannelName
+        } else if suffix(
+            &self.stack,
+            &["Dimensions", "Channels", "Channel", "IlluminationType"],
+        ) {
+            Field::ChannelIlluminationType
+        } else if suffix(
+            &self.stack,
+            &["Dimensions", "Channels", "Channel", "ContrastMethod"],
+        ) {
+            Field::ChannelContrastMethod
+        } else if suffix(
+            &self.stack,
+            &["Dimensions", "Channels", "Channel", "AcquisitionMode"],
+        ) {
+            Field::ChannelAcquisitionMode
         } else if suffix(&self.stack, &["DisplaySetting", "Channels", "Channel"]) {
             self.metadata.display.push(Display {
                 name: attribute(start, b"Name")?,
@@ -232,6 +253,27 @@ impl State {
                     && channel.tint.is_none()
                 {
                     channel.tint = color(text);
+                }
+            }
+            Field::ChannelIlluminationType => {
+                if let Some(channel) = self.metadata.channels.last_mut() {
+                    channel
+                        .illumination_type
+                        .get_or_insert_with(|| text.to_string());
+                }
+            }
+            Field::ChannelContrastMethod => {
+                if let Some(channel) = self.metadata.channels.last_mut() {
+                    channel
+                        .contrast_method
+                        .get_or_insert_with(|| text.to_string());
+                }
+            }
+            Field::ChannelAcquisitionMode => {
+                if let Some(channel) = self.metadata.channels.last_mut() {
+                    channel
+                        .acquisition_mode
+                        .get_or_insert_with(|| text.to_string());
                 }
             }
             Field::DisplayTint => {

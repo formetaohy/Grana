@@ -27,12 +27,12 @@ impl Level {
         assert!(axis < 3, "a slice follows one of three voxel axes");
         let basis = self.basis();
         let raw = basis.inverse().row(axis);
-        let normal = raw.normalize() * if axis == 1 { -1.0 } else { 1.0 };
+        let normal = raw.normalize() * if axis == 0 { 1.0 } else { -1.0 };
         let reference = match axis {
-            2 => basis.column(1),
-            _ => basis.column(2),
+            2 => -Vec3::from(basis.column(1)),
+            _ => Vec3::from(basis.column(2)),
         };
-        let mut up = Vec3::from(reference);
+        let mut up = reference;
         up -= normal * up.dot(normal);
         if up.length() < ORTHOGONAL_TOLERANCE {
             up = normal.any_orthonormal_vector();

@@ -4,8 +4,8 @@ use std::ops::Range;
 use std::path::{Path, PathBuf};
 
 use grana_volume::{
-    Calibration, Census, ChannelInfo, Extent, Intensity, Level, Measured, NoData, Pyramid, Spacing,
-    Statistics, VoxelData, VoxelFormat, name_of, tint_of,
+    Calibration, Census, ChannelInfo, Extent, Illumination, Intensity, Level, Measured, NoData,
+    Pyramid, Spacing, Statistics, VoxelData, VoxelFormat, name_of, tint_of,
 };
 
 use grana_ome::{Image as OmeImage, StagePosition, TiffData};
@@ -310,6 +310,13 @@ impl Image {
             let tint = info
                 .and_then(|channel| channel.tint)
                 .unwrap_or_else(|| sample_tint(samples, index));
+            let illumination = info.and_then(|channel| {
+                Illumination::of_fields([
+                    channel.illumination_type.as_deref(),
+                    channel.contrast_method.as_deref(),
+                    channel.acquisition_mode.as_deref(),
+                ])
+            });
             let color_table = match declared_tables
                 .iter()
                 .find(|(held, _)| *held == index as usize)
@@ -342,7 +349,7 @@ impl Image {
                         None => info,
                     },
                 };
-                channels.push(info);
+                channels.push(info.with_illumination(illumination));
                 continue;
             }
             let window = window(lookup, index as usize, path)?;
@@ -360,7 +367,7 @@ impl Image {
                 .with_measured(sampled),
                 None => ChannelInfo::measured(name, tint, sampled, format),
             };
-            channels.push(info);
+            channels.push(info.with_illumination(illumination));
         }
         let interval = ome
             .and_then(|ome| ome.interval)

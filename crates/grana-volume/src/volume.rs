@@ -1,7 +1,7 @@
 use crate::{
     BrickCoord, BrickData, BrickGrid, Calibration, ChannelInfo, ColorTable, Extent, Histogram,
-    Intensity, Level, NoData, Pyramid, Spacing, Statistics, VoxelData, VoxelFormat, VoxelSemantics,
-    brick::pad_brick,
+    Intensity, Level, Measured, NoData, Pyramid, Spacing, Statistics, VoxelData, VoxelFormat,
+    VoxelSemantics, brick::pad_brick,
 };
 
 #[derive(Clone, Debug, PartialEq)]
@@ -172,18 +172,20 @@ impl Volume {
                     )
                     .with_color_table(color_table.clone())
                     .with_background(channel.background()),
-                    None => {
-                        let info = ChannelInfo::new(
+                    None => match channel.histogram() {
+                        Some(histogram) => ChannelInfo::measured(
+                            channel.name(),
+                            channel.tint(),
+                            Measured::of(channel.statistics(), histogram.clone()),
+                            channel.format(),
+                        ),
+                        None => ChannelInfo::new(
                             channel.name(),
                             channel.tint(),
                             channel.statistics(),
                             channel.format(),
-                        );
-                        match channel.histogram() {
-                            Some(histogram) => info.with_histogram(histogram.clone()),
-                            None => info,
-                        }
-                    }
+                        ),
+                    },
                 };
                 match channel.no_data() {
                     Some(no_data) => info.with_no_data(no_data),

@@ -1,12 +1,15 @@
 use std::sync::Arc;
 
 use crate::{
-    Histogram, Intensity, Measured, NoData, Ramp, Statistics, VoxelFormat, VoxelSemantics,
+    Histogram, Illumination, Intensity, Measured, NoData, Prior, Ramp, Statistics, VoxelFormat,
+    VoxelSemantics,
 };
 
 const BITS: usize = crate::CHANNEL_LIMIT;
 
 const TRIM: f32 = 0.005;
+
+const BRIGHT_SHARE: f32 = 0.01;
 
 const TINTS: [[f32; 3]; 8] = [
     [0.25, 0.55, 1.00],
@@ -117,6 +120,8 @@ pub struct ChannelInfo {
     no_data: Option<NoData>,
     color_table: Option<ColorTable>,
     histogram: Option<Arc<Histogram>>,
+    illumination: Option<Illumination>,
+    censused: bool,
 }
 
 impl ChannelInfo {
@@ -139,6 +144,8 @@ impl ChannelInfo {
             no_data: None,
             color_table: None,
             histogram: None,
+            illumination: None,
+            censused: false,
         }
     }
 
@@ -153,8 +160,13 @@ impl ChannelInfo {
         let info = Self::new(name, tint, statistics, format);
         match labels {
             Some(labels) => info.with_label_domain(labels),
-            None => info.with_histogram(histogram),
+            None => info.with_histogram(histogram).censused(),
         }
+    }
+
+    fn censused(mut self) -> Self {
+        self.censused = true;
+        self
     }
 
     pub fn with_label_domain(mut self, labels: u32) -> Self {
@@ -164,6 +176,7 @@ impl ChannelInfo {
         );
         self.statistics = Statistics::labelled(labels);
         self.histogram = None;
+        self.censused = false;
         self
     }
 
@@ -261,15 +274,45 @@ impl ChannelInfo {
         }
     }
 
-    pub fn ramp(&self) -> Ramp {
-        if self.histogram().is_some_and(Histogram::centered) {
-            return Ramp::Ascending;
+    pub fn with_illumination(mut self, illumination: Option<Illumination>) -> Self {
+        self.illumination = illumination;
+        self
+    }
+
+    pub fn illumination(&self) -> Option<Illumination> {
+        self.illumination
+    }
+
+    pub fn prior(&self) -> Prior {
+        if let Some(illumination) = self.illumination {
+            return Prior::metadata(illumination);
         }
-        Ramp::of(
-            self.statistics
-                .intensity()
-                .unit(self.statistics.background()),
-        )
+        match self.census() {
+            Some(ramp) => Prior::census(ramp),
+            None => Prior::assumed(),
+        }
+    }
+
+    fn census(&self) -> Option<Ramp> {
+        if !self.censused {
+            return None;
+        }
+        let histogram = self.histogram.as_deref()?;
+        let intensity = self.statistics.intensity();
+        if intensity.span() <= 0.0 {
+            return None;
+        }
+        let background = self.statistics.background();
+        let bright = background > intensity.min() && histogram.above(background) < BRIGHT_SHARE;
+        Some(if bright {
+            Ramp::Descending
+        } else {
+            Ramp::Ascending
+        })
+    }
+
+    pub fn ramp(&self) -> Ramp {
+        self.prior().ramp()
     }
 
     fn content(&self) -> Option<Intensity> {
@@ -392,6 +435,28 @@ mod tests {
         assert!(
             display.max() > data.max() - 0.001,
             "the excursion reaches the ramp's own top rather than the spike's percentile: {display:?} of {data:?}"
+        );
+    }
+
+    #[test]
+    fn a_background_that_straddles_the_middle_of_its_range_carries_its_content_above() {
+        let mut samples = vec![0.509f32; 40_000];
+        for step in 0..5_000 {
+            samples.push(step as f32 * 0.5 / 5_000.0);
+        }
+        for step in 0..5_000 {
+            samples.push(0.509 + (step as f32 + 1.0) * 0.49 / 5_000.0);
+        }
+        let info = ChannelInfo::measured(
+            "tiles",
+            [0.3, 0.6, 1.0],
+            measured(samples),
+            VoxelFormat::F32,
+        );
+        assert_eq!(
+            info.ramp(),
+            Ramp::Ascending,
+            "a background the field straddles frames the content above it, wherever it sits"
         );
     }
 }

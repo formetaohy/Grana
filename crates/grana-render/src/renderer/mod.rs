@@ -451,10 +451,6 @@ impl Renderer {
     }
 
     fn degrade(&mut self, slot_bytes: u64) {
-        eprintln!(
-            "DEGRADE wanted {} deficit {} reclaim {}",
-            self.wanted, self.deficit, self.reclaim
-        );
         if self.degraded.is_some() {
             return;
         }

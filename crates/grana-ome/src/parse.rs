@@ -300,7 +300,13 @@ fn channel(start: &BytesStart, ome: &mut Image) -> Result<(), String> {
         }
         None => None,
     };
-    ome.channels.push(Channel { name, tint });
+    ome.channels.push(Channel {
+        illumination_type: attribute(start, b"IlluminationType")?,
+        contrast_method: attribute(start, b"ContrastMethod")?,
+        acquisition_mode: attribute(start, b"AcquisitionMode")?,
+        name,
+        tint,
+    });
     Ok(())
 }
 

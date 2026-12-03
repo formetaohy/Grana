@@ -26,6 +26,9 @@ impl Image {
 }
 
 pub struct Channel {
+    pub illumination_type: Option<String>,
+    pub contrast_method: Option<String>,
+    pub acquisition_mode: Option<String>,
     pub name: Option<String>,
     pub tint: Option<[f32; 3]>,
 }

@@ -1,5 +1,7 @@
 use glam::Vec3;
 
+use crate::camera::IMAGE_UP;
+
 pub const AZIMUTH_LIMIT: f32 = 180.0;
 pub const ELEVATION_LIMIT: f32 = 90.0;
 pub const DEFAULT_AZIMUTH: f32 = -12.0;
@@ -26,11 +28,8 @@ impl Shading {
         );
         let (sin_azimuth, cos_azimuth) = self.azimuth.to_radians().sin_cos();
         let (sin_elevation, cos_elevation) = self.elevation.to_radians().sin_cos();
-        Vec3::new(
-            cos_elevation * sin_azimuth,
-            sin_elevation,
-            cos_elevation * cos_azimuth,
-        )
+        let horizon = Vec3::X * sin_azimuth + Vec3::NEG_Z * cos_azimuth;
+        (IMAGE_UP * sin_elevation + horizon * cos_elevation).normalize()
     }
 }
 

@@ -13,6 +13,7 @@ mod intensity;
 mod level;
 mod no_data;
 mod pack;
+mod prior;
 mod pyramid;
 mod ramp;
 mod reach;
@@ -49,6 +50,7 @@ pub use pack::{
     PACK, PACK_LIMIT, Pack, PackedBrick, components, fill_is_background, pack_count, packed_bytes,
     texels,
 };
+pub use prior::{Evidence, Illumination, Prior};
 pub use pyramid::Pyramid;
 pub use ramp::Ramp;
 pub use reach::Reach;

@@ -2,7 +2,7 @@ use std::ops::Range;
 
 use crate::{
     BrickCoord, BrickData, BrickGrid, Calibration, ChannelInfo, Histogram, Intensity, Level,
-    Pyramid, Volume, VoxelData,
+    Measured, Pyramid, Volume, VoxelData,
 };
 
 #[derive(Clone, Debug, PartialEq)]
@@ -124,15 +124,19 @@ impl VolumeSeries {
                         let statistics = frames.iter().fold(channel.statistics(), |held, frame| {
                             held.folded(frame.channels()[index].statistics())
                         });
-                        let info = ChannelInfo::new(
-                            channel.name(),
-                            channel.tint(),
-                            statistics,
-                            channel.format(),
-                        );
                         match profile(frames, index, statistics.intensity()) {
-                            Some(histogram) => info.with_histogram(histogram),
-                            None => info,
+                            Some(histogram) => ChannelInfo::measured(
+                                channel.name(),
+                                channel.tint(),
+                                Measured::of(statistics, histogram),
+                                channel.format(),
+                            ),
+                            None => ChannelInfo::new(
+                                channel.name(),
+                                channel.tint(),
+                                statistics,
+                                channel.format(),
+                            ),
                         }
                     }
                 };

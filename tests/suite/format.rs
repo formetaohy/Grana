@@ -11,8 +11,8 @@ use grana_pipeline::Channels;
 use grana_pipeline::export::{ChannelLayer, DatasetSpec, LabelLayer, cropped_levels};
 use grana_scene::{Dataset, ObjectFrame, ObjectKind, Scene};
 use grana_volume::{
-    Basis, BrickCoord, Calibration, Channel, ColorTable, Extent, Intensity, Level, NoData, Region,
-    Spacing, Volume, VolumeSeries, VoxelData, VoxelFormat, VoxelSemantics,
+    Basis, BrickCoord, Calibration, Channel, ColorTable, Extent, Illumination, Intensity, Level,
+    NoData, Ramp, Region, Spacing, Volume, VolumeSeries, VoxelData, VoxelFormat, VoxelSemantics,
 };
 use grana_warp::{Warp, Warps};
 use grana_zarr::write_image;
@@ -3892,5 +3892,36 @@ fn a_sparse_ome_tiff_archive_reports_the_tiles_it_does_not_store() {
     assert!(
         values.iter().all(|value| *value == 0),
         "a brick the archive does not store reads as zeros"
+    );
+}
+
+const BRIGHTFIELD: &str = concat!(
+    "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n",
+    "<OME xmlns=\"http://www.openmicroscopy.org/Schemas/OME/2016-06\">\n",
+    " <Image Name=\"Bright\">\n",
+    "  <Pixels DimensionOrder=\"XYZCT\" Type=\"uint8\" SizeX=\"2\" SizeY=\"2\" SizeZ=\"1\" SizeC=\"1\" SizeT=\"1\">\n",
+    "   <Channel ID=\"Channel:0:0\" Name=\"Transmitted\" SamplesPerPixel=\"1\" AcquisitionMode=\"BrightField\"/>\n",
+    "   <TiffData IFD=\"0\" PlaneCount=\"1\"/>\n",
+    "  </Pixels>\n",
+    " </Image>\n",
+    "</OME>\n"
+);
+
+#[test]
+fn reads_the_acquisition_mode_into_the_default_ramp() {
+    let temp = Temp::new("suite-ome-acquisition");
+    let path = temp.path().join("brightfield.ome.tif");
+    support::ome_tiff(&path, BRIGHTFIELD, &[(2, 2, &[200u8, 200, 40, 200])]);
+    let image = grana_tiff::Image::open(&path, 0).expect("the brightfield stack opens");
+    let channel = &image.pyramid().channels()[0];
+    assert_eq!(
+        channel.illumination(),
+        Some(Illumination::Transmitted),
+        "the acquisition mode names transmitted light"
+    );
+    assert_eq!(
+        channel.prior().ramp(),
+        Ramp::Descending,
+        "transmitted light shows its dark objects above the background"
     );
 }

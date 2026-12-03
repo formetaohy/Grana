@@ -4,8 +4,8 @@ use std::sync::Arc;
 use std::time::UNIX_EPOCH;
 
 use grana_volume::{
-    Calibration, ChannelInfo, Extent, Level, Measured, NoData, Pyramid, Spacing, VoxelData,
-    VoxelFormat, name_of, tint_of,
+    Calibration, ChannelInfo, Extent, Illumination, Level, Measured, NoData, Pyramid, Spacing,
+    VoxelData, VoxelFormat, name_of, tint_of,
 };
 use openreadout_core::region::{self, ResolutionLevel};
 use openreadout_core::{ImageInfo, PixelType, Plane, PlaneIndex};
@@ -343,7 +343,10 @@ fn channel(image: &ImageInfo, view: View, index: usize, probe: Measured) -> Chan
         };
         (format!("{base} {suffix}"), tint)
     };
-    ChannelInfo::measured(name, tint, probe, view.format)
+    let illumination = source
+        .and_then(|channel| channel.acquisition_mode.as_deref())
+        .and_then(Illumination::of);
+    ChannelInfo::measured(name, tint, probe, view.format).with_illumination(illumination)
 }
 
 fn format_of(pixel: PixelType) -> Option<VoxelFormat> {

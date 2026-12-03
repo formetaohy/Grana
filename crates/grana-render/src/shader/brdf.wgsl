@@ -1,6 +1,7 @@
 const BRDF_PI: f32 = 3.14159265358979;
 const BRDF_DIELECTRIC: vec3<f32> = vec3<f32>(0.04);
 const BRDF_ROUGHNESS_FLOOR: f32 = 0.04;
+const ENVIRONMENT_UP: vec3<f32> = vec3<f32>(0.0, -1.0, 0.0);
 
 fn brdf_ggx(n_dot_h: f32, roughness: f32) -> f32 {
     let alpha = max(roughness * roughness, BRDF_ROUGHNESS_FLOOR * BRDF_ROUGHNESS_FLOOR);
@@ -21,7 +22,7 @@ fn brdf_fresnel(cosine: f32, f0: vec3<f32>) -> vec3<f32> {
 }
 
 fn scene_environment(direction: vec3<f32>) -> vec3<f32> {
-    let up = clamp(direction.y, -1.0, 1.0);
+    let up = clamp(dot(direction, ENVIRONMENT_UP), -1.0, 1.0);
     let sky = mix(
         vec3<f32>(0.32, 0.36, 0.44),
         vec3<f32>(0.78, 0.86, 1.00),

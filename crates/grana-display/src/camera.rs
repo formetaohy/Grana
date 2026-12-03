@@ -9,6 +9,7 @@ const GOLDEN_ANGLE: f32 = 2.399_963_2;
 const DISTANCE_LIMIT: f32 = 1.0e7;
 pub const APERTURE_LIMIT: f32 = 1.0e4;
 pub const FOCUS_LIMIT: f32 = DISTANCE_LIMIT;
+pub const IMAGE_UP: Vec3 = Vec3::NEG_Y;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Ray {
@@ -202,7 +203,8 @@ impl Camera {
         }
         let (sin_yaw, cos_yaw) = self.yaw.sin_cos();
         let (sin_pitch, cos_pitch) = self.pitch.sin_cos();
-        self.pivot + Vec3::new(cos_pitch * sin_yaw, sin_pitch, cos_pitch * cos_yaw) * self.distance
+        self.pivot
+            + Vec3::new(cos_pitch * sin_yaw, -sin_pitch, -cos_pitch * cos_yaw) * self.distance
     }
 
     pub fn forward(&self) -> Vec3 {
@@ -216,7 +218,7 @@ impl Camera {
         if let Some(slice) = self.slice {
             return slice.right();
         }
-        self.forward().cross(Vec3::Y).normalize()
+        self.forward().cross(IMAGE_UP).normalize()
     }
 
     pub fn up(&self) -> Vec3 {
@@ -274,7 +276,7 @@ impl Camera {
                 Mat4::orthographic_rh(-half * aspect, half * aspect, -half, half, 0.0, far)
             }
         };
-        projection * Mat4::look_at_rh(self.eye(), self.pivot, Vec3::Y)
+        projection * Mat4::look_at_rh(self.eye(), self.pivot, IMAGE_UP)
     }
 
     pub fn lens(&self, index: u32, samples: u32) -> Vec2 {
