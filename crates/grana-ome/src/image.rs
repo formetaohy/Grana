@@ -41,10 +41,16 @@ pub struct TiffData {
     pub uuid: Option<String>,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum StagePosition {
+    Micrometres(f32),
+    ReferenceFrame(f32),
+}
+
 #[derive(Default, Clone)]
 pub struct Plane {
     pub z: u32,
     pub c: u32,
     pub t: u32,
-    pub position: [Option<f32>; 3],
+    pub position: [Option<StagePosition>; 3],
 }

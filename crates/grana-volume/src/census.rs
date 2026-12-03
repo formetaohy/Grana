@@ -37,10 +37,8 @@ impl Census {
         }
     }
 
-    pub fn windows(&self) -> &[[Range<u32>; 3]] {
-        self.bands
-            .first()
-            .map_or(&[], |band| band.blocks.as_slice())
+    pub fn planes(&self) -> impl Iterator<Item = &[[Range<u32>; 3]]> {
+        self.bands.iter().map(|band| band.blocks.as_slice())
     }
 
     pub fn measure<E: Send>(

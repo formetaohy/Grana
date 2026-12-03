@@ -1915,6 +1915,63 @@ fn reads_a_multi_file_ome_tiff_by_uuid() {
     );
 }
 
+#[test]
+fn reads_an_ome_tiff_whose_annotations_carry_vendor_images() {
+    let temp = Temp::new("suite-ome-tiff-vendor-annotation");
+    let path = temp.path().join("vendor.ome.tif");
+    let uuid = "urn:uuid:8a1f3c2d-4e5b-4c6d-8e9f-0a1b2c3d4e5f";
+    let xml = format!(
+        concat!(
+            "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n",
+            "<OME xmlns=\"http://www.openmicroscopy.org/Schemas/OME/2016-06\" UUID=\"{uuid}\">\n",
+            " <Image Name=\"Real\">\n",
+            "  <Pixels DimensionOrder=\"XYZCT\" Type=\"uint8\" SizeX=\"2\" SizeY=\"1\" SizeZ=\"2\" SizeC=\"1\" SizeT=\"1\" PhysicalSizeX=\"0.5\" PhysicalSizeXUnit=\"µm\" PhysicalSizeY=\"0.5\" PhysicalSizeYUnit=\"µm\" PhysicalSizeZ=\"1.5\" PhysicalSizeZUnit=\"µm\">\n",
+            "   <Channel ID=\"Channel:0:0\" Name=\"GFP\" SamplesPerPixel=\"1\" Color=\"16711935\"/>\n",
+            "   <TiffData IFD=\"0\" PlaneCount=\"2\"><UUID FileName=\"stale-name.ome.tif\">{uuid}</UUID></TiffData>\n",
+            "   <Plane TheZ=\"0\" TheC=\"0\" TheT=\"0\" PositionX=\"100\" PositionXUnit=\"reference frame\" PositionY=\"0\" PositionYUnit=\"reference frame\" PositionZ=\"0\" PositionZUnit=\"reference frame\"/>\n",
+            "  </Pixels>\n",
+            " </Image>\n",
+            " <StructuredAnnotations>\n",
+            "  <XMLAnnotation ID=\"Annotation:0\" Namespace=\"vendor\">\n",
+            "   <Value><Image Name=\"Vendor\"><Pixels SizeX=\"1\" SizeY=\"1\" SizeZ=\"1\" SizeC=\"1\" SizeT=\"1\"/></Image></Value>\n",
+            "  </XMLAnnotation>\n",
+            " </StructuredAnnotations>\n",
+            "</OME>\n"
+        ),
+        uuid = uuid
+    );
+    support::ome_tiff(&path, &xml, &[(2, 1, &[1u8, 2]), (2, 1, &[3u8, 4])]);
+    assert_eq!(
+        grana_tiff::series_count(&path).expect("the annotated series counts"),
+        1,
+        "an Image element inside an XMLAnnotation is vendor metadata, not a series"
+    );
+    assert_eq!(
+        grana_tiff::series_names(&path).expect("the annotated series names"),
+        [Some("Real".to_string())]
+    );
+    let image = grana_tiff::Image::open(&path, 0).expect("the annotated series opens");
+    let pyramid = image.pyramid();
+    assert_eq!(pyramid.level(0).extent(), Extent::new(2, 1, 2));
+    assert_eq!(
+        pyramid.placement(),
+        [0.0; 3],
+        "a position in the reference frame is not a physical placement"
+    );
+    assert_eq!(
+        pyramid.channels()[0].tint(),
+        [0.0, 1.0, 0.0],
+        "the OME channel color stores RGBA"
+    );
+    let VoxelData::U8(values) = image
+        .read_region(0, 0, 0, 0..2, 0..1, 0..2)
+        .expect("the annotated series reads")
+    else {
+        panic!("the annotated series stores bytes");
+    };
+    assert_eq!(values, [1u8, 2, 3, 4]);
+}
+
 fn split_xml(root: &str, first: &str, second: &str) -> String {
     format!(
         concat!(

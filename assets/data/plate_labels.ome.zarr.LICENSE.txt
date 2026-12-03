@@ -1,0 +1,24 @@
+OME-Zarr plate with labels
+
+Source: Zenodo record 13305156
+https://zenodo.org/records/13305156
+DOI: 10.5281/zenodo.13305156
+File: 20200812-CardiomyocyteDifferentiation14-Cycle1_mip.zarr.zip
+https://zenodo.org/api/records/13305156/files/20200812-CardiomyocyteDifferentiation14-Cycle1_mip.zarr.zip/content
+Dataset: OME-Zarr hiPSC 3D immunofluorescence images, tiny test set (2D MIP variant with
+labels, measurements and ROI tables)
+Attribution: Joel Luethi, data acquired in the Pelkmans lab (Yokogawa CV7000),
+processed with Fractal
+
+License: Creative Commons Attribution 4.0 International (CC BY 4.0)
+License URL: https://creativecommons.org/licenses/by/4.0/
+
+Changes: extracted from the deposited zip and renamed to plate_labels.ome.zarr;
+the files are unchanged.
+Source zip SHA-256: 9064b751969ee7f1e90f99a8fee7738427c04e4931d1023cc953042fa707727d
+Files: 148, 17905202 bytes, aggregate SHA-256 over the sorted
+"<sha256>  <relative path>" lines: 2d6aea37ce8316c8df2852822ee119ce3f8db79ef699b5eb52976e82fe89c816
+
+Content: an OME-Zarr plate with one well (B03) and one field of view. The MIP image is
+5120 x 2160 pixels, one 16-bit DAPI channel, five stored multiscale levels, 0.1625 um
+pixels, with a "nuclei" label image and the deposited measurement tables.

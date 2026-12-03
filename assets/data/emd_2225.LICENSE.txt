@@ -1,0 +1,20 @@
+Electron density map EMD-2225
+
+Source: OME sample images, MRC, EMDB
+https://downloads.openmicroscopy.org/images/MRC/EMDB/EMD-2225/EMD-2225.map
+Readme: https://downloads.openmicroscopy.org/images/MRC/EMDB/readme.txt
+Archive: Electron Microscopy Data Bank, entry EMD-2225
+https://www.ebi.ac.uk/emdb/EMD-2225
+Attribution: the depositors of EMDB entry EMD-2225
+
+License: public domain. EMDB states that its data files are free of all copyright
+restrictions and made fully and freely available for both non-commercial and
+commercial use.
+License URL: https://www.ebi.ac.uk/pdbe/about/public-data-access-statement
+
+Changes: renamed to emd_2225.map; the bytes are unchanged.
+SHA-256: 6052cabcd80ec13997916c3d67cbee19461a1558fbd06ba4f5a9c02be1e434cb
+
+Content: 128 x 128 x 128 voxels, one 32-bit float channel, 3.52 Angstrom voxels.
+The density is zero outside the particle and spans roughly -0.017 to 0.00937 inside,
+so the first z plane is empty and the channel statistics must be sampled across z.

@@ -1,0 +1,17 @@
+Leica LIF timelapse
+
+Source: OME sample images, Leica-LIF, michael
+https://downloads.openmicroscopy.org/images/Leica-LIF/michael/PR2729_frameOrderCombinedScanTypes.lif
+Readme: https://downloads.openmicroscopy.org/images/Leica-LIF/michael/readme.txt
+Dataset: PR2729 frame order combined scan types, contributed for Bio-Formats pull 2729
+Attribution: Michael Goelzer
+
+License: Creative Commons Attribution 4.0 International (CC BY 4.0)
+License URL: https://creativecommons.org/licenses/by/4.0/
+
+Changes: renamed to leica_timelapse.lif; the bytes are unchanged.
+SHA-256: 17994bb1bdf93dd1a34a19ed53e5a3d7f672470a8057e2998e25d2474437a052
+
+Content: 97 x 97 pixels, 3 z planes, 2 channels, 2 timepoints (8.271 s between
+timepoints), 8-bit samples. The file itself holds four images; grana reads the
+first image ("Experiment002.xlef/TileScan_001").

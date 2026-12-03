@@ -1,7 +1,7 @@
 use quick_xml::Reader;
 use quick_xml::events::{BytesStart, Event};
 
-use crate::image::{Channel, Image, Plane, TiffData};
+use crate::image::{Channel, Image, Plane, StagePosition, TiffData};
 
 pub struct Metadata {
     pub images: Vec<Image>,
@@ -16,6 +16,7 @@ pub fn parse(xml: &str) -> Result<Metadata, String> {
     let mut binary_only = false;
     let mut uuid = None;
     let mut depth = 0usize;
+    let mut ome_depth = None;
     let mut image_depth = None;
     let mut pending: Option<TiffData> = None;
     let mut annotation: Option<Annotation> = None;
@@ -28,17 +29,22 @@ pub fn parse(xml: &str) -> Result<Metadata, String> {
                 let name = start.name();
                 let name = name.local_name();
                 if name.as_ref() == b"Image" {
-                    if image_depth.is_none() {
+                    if image_depth.is_none() && ome_depth.is_some_and(|root| depth == root + 1) {
                         image_depth = Some(depth);
                         images.push(series(&start)?);
                     }
                 } else if image_depth.is_some() {
                     let series = images.last_mut().expect("an Image element opened a series");
                     element(&start, series, &mut pending)?;
-                } else if name.as_ref() == b"BinaryOnly" {
+                } else if name.as_ref() == b"BinaryOnly"
+                    && ome_depth.is_some_and(|root| depth == root + 1)
+                {
                     binary_only = true;
-                } else if name.as_ref() == b"OME" && uuid.is_none() {
-                    uuid = attribute(&start, b"UUID")?;
+                } else if name.as_ref() == b"OME" && ome_depth.is_none() {
+                    ome_depth = Some(depth);
+                    if uuid.is_none() {
+                        uuid = attribute(&start, b"UUID")?;
+                    }
                 }
                 if name.as_ref() == b"MapAnnotation" {
                     annotation = Some(Annotation::new());
@@ -53,7 +59,7 @@ pub fn parse(xml: &str) -> Result<Metadata, String> {
                 let name = start.name();
                 let name = name.local_name();
                 if name.as_ref() == b"Image" {
-                    if image_depth.is_none() {
+                    if image_depth.is_none() && ome_depth.is_some_and(|root| depth == root) {
                         images.push(series(&start)?);
                     }
                 } else if image_depth.is_some() {
@@ -64,10 +70,15 @@ pub fn parse(xml: &str) -> Result<Metadata, String> {
                     {
                         series.tiff_data.push(block);
                     }
-                } else if name.as_ref() == b"BinaryOnly" {
+                } else if name.as_ref() == b"BinaryOnly"
+                    && ome_depth.is_some_and(|root| depth == root)
+                {
                     binary_only = true;
-                } else if name.as_ref() == b"OME" && uuid.is_none() {
-                    uuid = attribute(&start, b"UUID")?;
+                } else if name.as_ref() == b"OME" && ome_depth.is_none() {
+                    ome_depth = Some(depth);
+                    if uuid.is_none() {
+                        uuid = attribute(&start, b"UUID")?;
+                    }
                 }
             }
             Event::Text(text) => {
@@ -103,6 +114,9 @@ pub fn parse(xml: &str) -> Result<Metadata, String> {
                 }
                 if image_depth == Some(depth) && name.as_ref() == b"Image" {
                     image_depth = None;
+                }
+                if ome_depth == Some(depth) && name.as_ref() == b"OME" {
+                    ome_depth = None;
                 }
                 if name.as_ref() == b"MapAnnotation"
                     && let Some(held) = annotation.take()
@@ -278,9 +292,9 @@ fn channel(start: &BytesStart, ome: &mut Image) -> Result<(), String> {
                 .map_err(|error| format!("the channel color `{color}` is invalid: {error}"))?
                 as u32;
             Some([
+                f32::from((value >> 24) as u8) / 255.0,
                 f32::from((value >> 16) as u8) / 255.0,
                 f32::from((value >> 8) as u8) / 255.0,
-                f32::from(value as u8) / 255.0,
             ])
             .filter(|tint| tint.iter().any(|component| *component > 0.0))
         }
@@ -345,13 +359,20 @@ fn length_attribute(start: &BytesStart, name: &[u8], unit: &[u8]) -> Result<Opti
     space(value, unit.as_deref()).map(Some)
 }
 
-fn point_attribute(start: &BytesStart, name: &[u8], unit: &[u8]) -> Result<Option<f32>, String> {
+fn point_attribute(
+    start: &BytesStart,
+    name: &[u8],
+    unit: &[u8],
+) -> Result<Option<StagePosition>, String> {
     let Some(text) = attribute(start, name)? else {
         return Ok(None);
     };
     let value = text
         .parse::<f32>()
         .map_err(|error| format!("the OME attribute `{}` is invalid: {error}", label(name)))?;
+    if !value.is_finite() {
+        return Err("the OME plane position is not a finite number".to_string());
+    }
     let unit = attribute(start, unit)?;
     point(value, unit.as_deref()).map(Some)
 }
@@ -371,13 +392,16 @@ fn space(value: f32, unit: Option<&str>) -> Result<f32, String> {
     positive(value * length_unit(unit)?, "physical size")
 }
 
-fn point(value: f32, unit: Option<&str>) -> Result<f32, String> {
-    let scaled = value * length_unit(unit)?;
-    if scaled.is_finite() {
-        Ok(scaled)
-    } else {
-        Err("the OME plane position is not a finite number".to_string())
+fn point(value: f32, unit: Option<&str>) -> Result<StagePosition, String> {
+    let unit = unit.unwrap_or("reference frame");
+    if unit == "reference frame" {
+        return Ok(StagePosition::ReferenceFrame(value));
     }
+    let scaled = value * length_unit(Some(unit))?;
+    if !scaled.is_finite() {
+        return Err("the OME plane position is not a finite number".to_string());
+    }
+    Ok(StagePosition::Micrometres(scaled))
 }
 
 pub fn length_unit(unit: Option<&str>) -> Result<f32, String> {

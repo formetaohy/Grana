@@ -437,8 +437,8 @@ fn kind(sample: VoxelFormat) -> &'static str {
 }
 
 fn color(tint: [f32; 3]) -> i32 {
-    let [red, green, blue] = tint.map(|value| (value.clamp(0.0, 1.0) * 255.0).round() as i32);
-    -16_777_216 + (red << 16) + (green << 8) + blue
+    let [red, green, blue] = tint.map(|value| (value.clamp(0.0, 1.0) * 255.0).round() as u32);
+    (0xFFu32 | (blue << 8) | (green << 16) | (red << 24)) as i32
 }
 
 fn number(value: f32) -> String {

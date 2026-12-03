@@ -1,0 +1,19 @@
+Zeiss CZI multi-scene series
+
+Source: Zenodo record 7015307
+https://zenodo.org/records/7015307
+DOI: 10.5281/zenodo.7015307
+File: S=3_CH=2.czi
+https://zenodo.org/api/records/7015307/files/S%3D3_CH%3D2.czi/content
+Dataset: CZI (Carl Zeiss Image) dataset with artificial test camera images with various
+dimensions for testing libraries reading
+Attribution: Sebastian Rhode (ZEISS), synthetic test camera images
+
+License: Creative Commons Attribution 4.0 International (CC BY 4.0)
+License URL: https://creativecommons.org/licenses/by/4.0/
+
+Changes: renamed to zeiss_scenes.czi; the bytes are unchanged.
+SHA-256: 56da48c3dacdb9ae36dc5d3d4507862559dd4c75f127f8cb2c77cce723109cb2
+
+Content: 3 scenes of 256 x 256 pixels, 2 channels each, one plane per scene, 16-bit
+samples. The original file name encodes S=3 and CH=2.

@@ -144,41 +144,51 @@ impl Fileset {
         members.push(root);
         let mut unresolved = Vec::new();
         for block in ome.map_or(&[][..], |ome| ome.tiff_data.as_slice()) {
+            if block
+                .uuid
+                .as_deref()
+                .is_some_and(|signature| signatures.contains_key(signature))
+            {
+                continue;
+            }
             if let Some(name) = block.file.as_deref()
                 && !named(&path, name)
                 && !known(&names, name)
             {
                 let sibling = directory.join(name);
                 if !sibling.is_file() {
-                    return Err(Error::metadata(
-                        &path,
-                        format!("the OME-TIFF series names the missing file `{name}`"),
-                    ));
+                    if block.uuid.is_none() {
+                        return Err(Error::metadata(
+                            &path,
+                            format!("the OME-TIFF series names the missing file `{name}`"),
+                        ));
+                    }
+                } else {
+                    let index = members.len();
+                    let file = File::open_with(&sibling, Some(Arc::clone(&handles)))?;
+                    let signature = identify(&file).map_err(|detail| {
+                        Error::metadata(
+                            &path,
+                            format!(
+                                "the OME-TIFF file `{name}` carries no readable OME metadata: {detail}"
+                            ),
+                        )
+                    })?;
+                    if let Some(signature) = &signature
+                        && let Some(held) = signatures.insert(signature.clone(), index)
+                    {
+                        return Err(Error::metadata(
+                            &path,
+                            format!(
+                                "the OME-TIFF files `{}` and `{name}` declare one UUID",
+                                members[held].path.display()
+                            ),
+                        ));
+                    }
+                    record_name(&mut names, &sibling, index);
+                    names.insert(name.to_string(), index);
+                    members.push(file);
                 }
-                let index = members.len();
-                let file = File::open_with(&sibling, Some(Arc::clone(&handles)))?;
-                let signature = identify(&file).map_err(|detail| {
-                    Error::metadata(
-                        &path,
-                        format!(
-                            "the OME-TIFF file `{name}` carries no readable OME metadata: {detail}"
-                        ),
-                    )
-                })?;
-                if let Some(signature) = &signature
-                    && let Some(held) = signatures.insert(signature.clone(), index)
-                {
-                    return Err(Error::metadata(
-                        &path,
-                        format!(
-                            "the OME-TIFF files `{}` and `{name}` declare one UUID",
-                            members[held].path.display()
-                        ),
-                    ));
-                }
-                record_name(&mut names, &sibling, index);
-                names.insert(name.to_string(), index);
-                members.push(file);
             }
             if let Some(signature) = block.uuid.as_deref()
                 && !signatures.contains_key(signature)
@@ -236,6 +246,14 @@ impl Fileset {
     }
 
     pub(crate) fn resolve(&self, block: &TiffData) -> Result<usize, Error> {
+        if let Some(signature) = block.uuid.as_deref() {
+            return self.signatures.get(signature).copied().ok_or_else(|| {
+                Error::metadata(
+                    &self.path,
+                    format!("the OME-TIFF series references the missing UUID `{signature}`"),
+                )
+            });
+        }
         if let Some(name) = block.file.as_deref() {
             if named(&self.path, name) {
                 return Ok(0);
@@ -252,14 +270,6 @@ impl Fileset {
                 &self.path,
                 format!("the OME-TIFF series names the missing file `{name}`"),
             ));
-        }
-        if let Some(signature) = block.uuid.as_deref() {
-            return self.signatures.get(signature).copied().ok_or_else(|| {
-                Error::metadata(
-                    &self.path,
-                    format!("the OME-TIFF series references the missing UUID `{signature}`"),
-                )
-            });
         }
         Ok(0)
     }

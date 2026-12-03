@@ -1,0 +1,15 @@
+Nikon ND2 brightfield
+
+Source: OME sample images, ND2, maxime
+https://downloads.openmicroscopy.org/images/ND2/maxime/BF007.nd2
+Readme: https://downloads.openmicroscopy.org/images/ND2/maxime/readme.txt
+Dataset: BF007, one single plane
+Attribution: Maxime Woringer
+
+License: Creative Commons Attribution 4.0 International (CC BY 4.0)
+License URL: https://creativecommons.org/licenses/by/4.0/
+
+Changes: renamed to nikon_brightfield.nd2; the bytes are unchanged.
+SHA-256: e3f449796ac2ce82d5734a607d8899a3ec5a9a575161a3eded2e22eedc1dce92
+
+Content: 164 x 156 pixels, one plane, one 16-bit channel, 0.158 um pixels.

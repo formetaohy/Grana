@@ -1,0 +1,20 @@
+Zeiss CZI time, z and channel series
+
+Source: Zenodo record 7015307
+https://zenodo.org/records/7015307
+DOI: 10.5281/zenodo.7015307
+File: T=2_Z=5_CH=2.czi
+https://zenodo.org/api/records/7015307/files/T%3D2_Z%3D5_CH%3D2.czi/content
+Dataset: CZI (Carl Zeiss Image) dataset with artificial test camera images with various
+dimensions for testing libraries reading
+Attribution: Sebastian Rhode (ZEISS), synthetic test camera images
+
+License: Creative Commons Attribution 4.0 International (CC BY 4.0)
+License URL: https://creativecommons.org/licenses/by/4.0/
+
+Changes: renamed to zeiss_tzyx.czi; the bytes are unchanged.
+SHA-256: b3e922c740e5fbb0ec633501dc7d8a4bbe5d850bb97ffec88bcfa7a7b8fffaaa
+
+Content: 256 x 256 pixels, 5 z planes, 2 channels, 2 timepoints, 16-bit samples,
+0.1 um lateral pixels, 2.532 s between timepoints. The original file name encodes
+the axes T=2, Z=5, CH=2.

@@ -1,0 +1,16 @@
+Imaris confocal volume
+
+Source: OME sample images, Imaris-IMS, davemason
+https://downloads.openmicroscopy.org/images/Imaris-IMS/davemason/Convallaria_3C_1T_confocal.ims
+Readme: https://downloads.openmicroscopy.org/images/Imaris-IMS/davemason/readme.txt
+Dataset: Convallaria, 3 channels, 1 timepoint, confocal
+Attribution: Dave Mason
+
+License: Creative Commons Attribution 4.0 International (CC BY 4.0)
+License URL: https://creativecommons.org/licenses/by/4.0/
+
+Changes: renamed to imaris_convallaria.ims; the bytes are unchanged.
+SHA-256: 6f2e5be6bdf7a13e68916b0ed835c651857accaba2fdbf8ba62eeb227c6793ba
+
+Content: 1024 x 1024 pixels, one plane, three 16-bit channels, 1.206 um pixels.
+The file stores an image volume; it carries no Imaris spots, surfaces or filaments.

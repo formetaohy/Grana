@@ -1,0 +1,16 @@
+Signed 8-bit z series
+
+Source: OME sample images, OME-TIFF, bioformats-artificial
+https://downloads.openmicroscopy.org/images/OME-TIFF/2016-06/bioformats-artificial/z-series.ome.tif
+Readme: https://downloads.openmicroscopy.org/images/OME-TIFF/2016-06/bioformats-artificial/readme.txt
+Dataset: bioformats-artificial, z-series (5 planes)
+Attribution: OME Consortium
+
+License: Creative Commons Attribution 4.0 International (CC BY 4.0)
+License URL: https://creativecommons.org/licenses/by/4.0/
+
+Changes: renamed to signed_z_series.ome.tif; the bytes are unchanged.
+SHA-256: 727cbc5bd98bf699a04641bddafa931e7dd19c0483d10bb69b2058c93aca9657
+
+Content: 439 x 167 x 5 voxels, one signed 8-bit channel, no physical calibration,
+values from -1 to 80. The original OME metadata carries no physical pixel size.

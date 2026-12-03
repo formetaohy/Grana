@@ -8,7 +8,7 @@ use grana_volume::{
     Statistics, VoxelData, VoxelFormat, name_of, tint_of,
 };
 
-use grana_ome::{Image as OmeImage, TiffData};
+use grana_ome::{Image as OmeImage, StagePosition, TiffData};
 
 use crate::directory::{self, Directory};
 use crate::error::Error;
@@ -840,7 +840,10 @@ fn axial_step(ome: &OmeImage) -> Option<f32> {
     let mut planes = ome
         .planes
         .iter()
-        .filter_map(|plane| Some((plane.z, plane.position[2]?)))
+        .filter_map(|plane| match plane.position[2]? {
+            StagePosition::Micrometres(z) => Some((plane.z, z)),
+            StagePosition::ReferenceFrame(_) => None,
+        })
         .collect::<Vec<_>>();
     planes.sort_by_key(|plane| plane.0);
     planes.dedup_by_key(|plane| plane.0);
@@ -889,7 +892,7 @@ fn placement(
     let reach = 0.5 * (f64::from(depth) - 1.0 - 2.0 * f64::from(plane.z)) * f64::from(step);
     let mut placed = [0.0f32; 3];
     for (axis, (slot, position)) in placed.iter_mut().zip(plane.position).enumerate() {
-        let Some(position) = position else {
+        let Some(StagePosition::Micrometres(position)) = position else {
             continue;
         };
         let value = f64::from(position) + if axis == 2 { reach } else { 0.0 };

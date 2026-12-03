@@ -1,0 +1,202 @@
+[[dataset]]
+name = "zebrafish_neuromast"
+path = "zebrafish_neuromast.ome.tif"
+license = "CC-BY-SA-4.0"
+source = "https://public.czbiohub.org/royerlab/ultrack/zebrafish_neuromast.ome.zarr"
+series = 1
+names = ["Zebrafish neuromast"]
+extent = [192, 192, 19]
+channels = 2
+frames = 36
+format = "u8"
+container = "tiff"
+spacing = [0.3, 0.3, 1.0]
+calibration = "recorded"
+stored = 1
+interval = 1.0
+channel_names = ["Nuclei", "Membranes"]
+labels = []
+digest = "96afa2f9602372e6"
+
+[[dataset]]
+name = "signed_z_series"
+path = "signed_z_series.ome.tif"
+license = "CC-BY-4.0"
+source = "https://downloads.openmicroscopy.org/images/OME-TIFF/2016-06/bioformats-artificial/z-series.ome.tif"
+series = 1
+names = ["z-series.ome.tif"]
+extent = [439, 167, 5]
+channels = 1
+frames = 1
+format = "i8"
+container = "tiff"
+spacing = [1.0, 1.0, 1.0]
+calibration = "uncalibrated"
+stored = 1
+interval = 1.0
+channel_names = ["Channel 1"]
+labels = []
+digest = "7e1aa9e74d4bbdd5"
+
+[[dataset]]
+name = "leica_timelapse"
+path = "leica_timelapse.lif"
+license = "CC-BY-4.0"
+source = "https://downloads.openmicroscopy.org/images/Leica-LIF/michael/PR2729_frameOrderCombinedScanTypes.lif"
+series = 1
+names = ["Experiment002.xlef/TileScan_001"]
+extent = [97, 97, 3]
+channels = 2
+frames = 2
+format = "u8"
+container = "readout"
+family = "leica"
+spacing = [3.9682539, 3.9682539, 6.227615]
+calibration = "recorded"
+stored = 1
+interval = 8.271
+channel_names = ["Green", "Red"]
+labels = []
+digest = "d66282908d98db45"
+
+[[dataset]]
+name = "nikon_brightfield"
+path = "nikon_brightfield.nd2"
+license = "CC-BY-4.0"
+source = "https://downloads.openmicroscopy.org/images/ND2/maxime/BF007.nd2"
+series = 1
+extent = [164, 156, 1]
+channels = 1
+frames = 1
+format = "u16"
+container = "readout"
+family = "nikon"
+spacing = [0.15838967, 0.15838967, 0.15838967]
+calibration = "recorded"
+stored = 1
+interval = 1.0
+channel_names = ["405/488/561/633nm"]
+labels = []
+digest = "4f14c40201890849"
+
+[[dataset]]
+name = "zeiss_tzyx"
+path = "zeiss_tzyx.czi"
+license = "CC-BY-4.0"
+source = "https://zenodo.org/api/records/7015307/files/T%3D2_Z%3D5_CH%3D2.czi/content"
+series = 1
+extent = [256, 256, 5]
+channels = 2
+frames = 2
+format = "u16"
+container = "czi"
+spacing = [0.1, 0.1, 1.0]
+calibration = "recorded"
+stored = 1
+interval = 2.532
+channel_names = ["EGFP", "AF405"]
+labels = []
+digest = "762261ec6c1aede9"
+
+[[dataset]]
+name = "zeiss_scenes"
+path = "zeiss_scenes.czi"
+license = "CC-BY-4.0"
+source = "https://zenodo.org/api/records/7015307/files/S%3D3_CH%3D2.czi/content"
+series = 3
+extent = [256, 256, 1]
+channels = 2
+frames = 1
+format = "u16"
+container = "czi"
+spacing = [0.1, 0.1, 0.1]
+calibration = "recorded"
+stored = 1
+interval = 1.0
+channel_names = ["EGFP", "AF405"]
+labels = []
+digest = "8c3552a5e5674e7d"
+extra_digests = ["f614c42f82c5ff54", "6d944f7bd08b7989"]
+
+[[dataset]]
+name = "tcyx"
+path = "tcyx.ome.zarr"
+license = "MIT"
+source = "https://s3.embl.de/i2k-2020/ngff-example-data/v0.4/tcyx.ome.zarr/"
+series = 1
+extent = [512, 262, 1]
+channels = 2
+frames = 3
+format = "i16"
+container = "zarr"
+spacing = [0.65, 0.65, 0.65]
+calibration = "recorded"
+stored = 3
+interval = 10.0
+placement = [166.075, 84.825, 0.0]
+channel_names = ["Channel 1", "Channel 2"]
+labels = []
+digest = "a233381777bb0da2"
+
+[[dataset]]
+name = "plate_labels"
+path = "plate_labels.ome.zarr"
+license = "CC-BY-4.0"
+source = "https://zenodo.org/api/records/13305156/files/20200812-CardiomyocyteDifferentiation14-Cycle1_mip.zarr.zip/content"
+series = 1
+names = ["B03/0"]
+extent = [5120, 2160, 1]
+channels = 1
+frames = 1
+format = "u16"
+container = "zarr"
+spacing = [0.1625, 0.1625, 1.0]
+calibration = "recorded"
+stored = 5
+interval = 1.0
+placement = [415.91876, 175.41875, 0.0]
+channel_names = ["DAPI"]
+labels = ["nuclei"]
+digest = "eb24624569f5f6a7"
+
+[[dataset]]
+name = "emd_2225"
+path = "emd_2225.map"
+license = "Public-Domain"
+source = "https://downloads.openmicroscopy.org/images/MRC/EMDB/EMD-2225/EMD-2225.map"
+series = 1
+extent = [128, 128, 128]
+channels = 1
+frames = 1
+format = "f32"
+container = "readout"
+family = "electron"
+spacing = [0.000352, 0.000352, 0.000352]
+calibration = "recorded"
+stored = 1
+interval = 1.0
+channel_names = ["Channel 1"]
+labels = []
+intensity = [-0.017144544, 0.009374097]
+digest = "79d9599a8a179beb"
+
+[[dataset]]
+name = "imaris_convallaria"
+path = "imaris_convallaria.ims"
+license = "CC-BY-4.0"
+source = "https://downloads.openmicroscopy.org/images/Imaris-IMS/davemason/Convallaria_3C_1T_confocal.ims"
+series = 1
+names = ["2018-10-22_13.09.29_OME_Data_Protocol.ims"]
+extent = [1024, 1024, 1]
+channels = 3
+frames = 1
+format = "u16"
+container = "readout"
+family = "imaris"
+spacing = [1.205957, 1.2059375, 1.205957]
+calibration = "recorded"
+stored = 1
+interval = 1.0
+channel_names = ["Red", "Green", "Blue"]
+labels = []
+digest = "f4e51ac894b156a1"
