@@ -5,17 +5,24 @@ fn surface_texel(at: vec2<i32>) -> vec2<i32> {
     return clamp(at, vec2<i32>(0), extent - vec2<i32>(1));
 }
 
-fn surface_at(at: vec2<i32>) -> Surface {
-    let value = textureLoad(scene_surface, surface_texel(at), 0);
-    if (value.z >= UNREACHED_DEPTH) {
+fn surface_of(record: vec4<f32>) -> Surface {
+    if (record.z >= UNREACHED_DEPTH) {
         return empty_surface();
     }
-    if (value.w < NORMAL_REACH) {
-        return Surface(value.z, vec3<f32>(0.0), true);
+    if (record.w < NORMAL_REACH) {
+        return Surface(record.z, vec3<f32>(0.0), true);
     }
-    return Surface(value.z, octahedral_decode(value.xy), true);
+    return Surface(record.z, octahedral_decode(record.xy), true);
+}
+
+fn surface_at(at: vec2<i32>) -> Surface {
+    return surface_of(textureLoad(scene_surface, surface_texel(at), 0));
 }
 
 fn surface_depth(at: vec2<i32>) -> f32 {
     return textureLoad(scene_surface, surface_texel(at), 0).z;
+}
+
+fn surface_share_of_volume(record: vec4<f32>) -> f32 {
+    return f32(record.w < SURFACE_OBJECT);
 }

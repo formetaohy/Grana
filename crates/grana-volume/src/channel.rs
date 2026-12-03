@@ -4,6 +4,8 @@ use crate::{Histogram, Intensity, Measured, NoData, Statistics, VoxelFormat, Vox
 
 const BITS: usize = crate::CHANNEL_LIMIT;
 
+const TRIM: f32 = 0.005;
+
 const TINTS: [[f32; 3]; 8] = [
     [0.25, 0.55, 1.00],
     [0.20, 0.95, 0.35],
@@ -250,8 +252,20 @@ impl ChannelInfo {
     pub fn display(&self) -> Intensity {
         match &self.color_table {
             Some(color_table) => color_table.indices(),
-            None => self.window.unwrap_or(self.statistics.intensity()),
+            None => self
+                .window
+                .or_else(|| self.trimmed())
+                .unwrap_or(self.statistics.intensity()),
         }
+    }
+
+    fn trimmed(&self) -> Option<Intensity> {
+        let histogram = self.histogram.as_deref()?;
+        let data = self.statistics.intensity();
+        let low = histogram.quantile(TRIM).clamp(data.min(), data.max());
+        let high = histogram.quantile(1.0 - TRIM).clamp(data.min(), data.max());
+        let window = Intensity::new(low, high);
+        (window.span() > 0.0).then_some(window)
     }
 
     pub fn declared(
@@ -304,5 +318,67 @@ impl ChannelInfo {
 
     pub fn format(&self) -> VoxelFormat {
         self.format
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn measured(samples: impl IntoIterator<Item = f32>) -> Measured {
+        let samples = samples.into_iter().collect::<Vec<_>>();
+        let mut minimum = f32::INFINITY;
+        let mut maximum = f32::NEG_INFINITY;
+        for value in &samples {
+            minimum = minimum.min(*value);
+            maximum = maximum.max(*value);
+        }
+        let data = Intensity::new(minimum, maximum);
+        let mut histogram = Histogram::over(data);
+        for value in &samples {
+            histogram.add(f64::from(*value));
+        }
+        let background = histogram.background();
+        let statistics = Statistics::of(data, 1024).with_background(background);
+        Measured::of(statistics, histogram)
+    }
+
+    #[test]
+    fn a_noise_floor_below_its_signal_frames_the_signal_it_holds() {
+        let mut samples = Vec::new();
+        for step in 0..9_000 {
+            samples.push(-0.001 + step as f32 * 0.002 / 9_000.0);
+        }
+        for step in 0..900 {
+            samples.push(0.001 + step as f32 * 0.003 / 900.0);
+        }
+        for step in 0..100 {
+            samples.push(0.004 + step as f32 * 0.006 / 100.0);
+        }
+        for step in 0..50 {
+            samples.push(-0.02 + step as f32 * 0.019 / 50.0);
+        }
+        let info = ChannelInfo::measured(
+            "density",
+            [0.3, 0.6, 1.0],
+            measured(samples),
+            VoxelFormat::F32,
+        );
+        let data = info.intensity();
+        let display = info.display();
+        assert!(
+            display.min() > data.min(),
+            "the far tail below the signal is trimmed: {display:?} inside {data:?}"
+        );
+        assert!(
+            display.max() < data.max(),
+            "the far tail above the signal is trimmed: {display:?} inside {data:?}"
+        );
+        assert!(
+            display.unit(info.statistics().background()) < 0.5,
+            "the default ramp ascends from its background into the signal: {:?} at {}",
+            display,
+            display.unit(info.statistics().background())
+        );
     }
 }

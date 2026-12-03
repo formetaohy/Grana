@@ -40,6 +40,8 @@ pub use survey::LocalizationSurvey;
 
 const PREVIEW: u32 = 2048;
 
+const PREVIEW_BYTES: u64 = (256 << 20) / size_of::<f32>() as u64;
+
 const FRC_LIMIT: usize = 2048;
 
 const FRC_MINIMUM: usize = 64;
@@ -57,7 +59,7 @@ const FRAME_PASSES: usize = 5;
 const NANOMETRES_PER_MICROMETRE: f32 = 1000.0;
 
 #[derive(Clone, Copy)]
-pub(super) struct Point {
+pub(crate) struct Point {
     center: [f32; 2],
     group: u32,
 }
@@ -300,7 +302,7 @@ fn preview_geometry(
     blur: f32,
     depth: LocalizationDepth,
 ) -> Result<Preview, String> {
-    let budget = crate::work::LOCALIZATION_PREVIEW_BYTES / 4;
+    let budget = PREVIEW_BYTES;
     let mut scale = ((span[0].max(span[1]) / pixel).ceil() / PREVIEW as f32)
         .ceil()
         .max(1.0);

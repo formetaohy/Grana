@@ -25,12 +25,12 @@ fn nearest_object(base: vec2<i32>) -> Surface {
     return chosen;
 }
 
-fn surface_value(surface: Surface) -> vec4<f32> {
+fn surface_value(surface: Surface, source: f32) -> vec4<f32> {
     if (!surface.known) {
         return vec4<f32>(0.0, 0.0, UNREACHED_DEPTH, 0.0);
     }
     if (length(surface.normal) < NORMAL_REACH) {
         return vec4<f32>(0.0, 0.0, surface.depth, 0.0);
     }
-    return vec4<f32>(octahedral_encode(normalize(surface.normal)), surface.depth, 1.0);
+    return vec4<f32>(octahedral_encode(normalize(surface.normal)), surface.depth, source);
 }

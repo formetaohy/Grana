@@ -105,6 +105,7 @@ grana-ui = { version = "0.2.3", path = "crates/grana-ui" }
 grana-editor = { version = "0.2.3", path = "crates/grana-editor" }
 grana-exec = { version = "0.2.3", path = "crates/grana-exec" }
 grana-analysis = { version = "0.2.3", path = "crates/grana-analysis" }
+grana-localization = { version = "0.2.3", path = "crates/grana-localization" }
 grana-evaluation = { version = "0.2.3", path = "crates/grana-evaluation" }
 grana-render = { version = "0.2.3", path = "crates/grana-render" }
 grana-zarr = { version = "0.2.3", path = "crates/grana-zarr" }

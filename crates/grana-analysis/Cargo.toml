@@ -16,6 +16,7 @@ grana-geometry = { workspace = true }
 grana-log = { workspace = true }
 grana-store = { workspace = true }
 grana-display = { workspace = true }
+grana-localization = { workspace = true }
 grana-measure = { workspace = true }
 grana-object = { workspace = true }
 grana-volume = { workspace = true }

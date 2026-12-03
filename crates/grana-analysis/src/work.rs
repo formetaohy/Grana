@@ -35,5 +35,3 @@ pub(crate) const COLOC_BALANCED_VOXELS: u64 = 1 << 22;
 pub(crate) const COLOC_FAST_VOXELS: u64 = 1 << 20;
 
 pub(crate) const OBJECT_COLOC_VOXELS: u64 = 128 << 20;
-
-pub(crate) const LOCALIZATION_PREVIEW_BYTES: u64 = 256 << 20;

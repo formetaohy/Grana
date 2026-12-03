@@ -3,19 +3,19 @@ use std::ops::Range;
 use std::path::Path;
 use std::sync::Arc;
 
-use grana_volume::{Extent, Statistics, VoxelData};
+use grana_volume::{Extent, Measured, VoxelData};
 use openreadout_core::{Dataset, ImageInfo, PixelType, Plane, PlaneIndex};
 
 use crate::error::Error;
 use crate::plane::{self, Key, View};
 
-pub(crate) fn statistics(
+pub(crate) fn measure(
     path: &Path,
     dataset: &mut dyn Dataset,
     info: &ImageInfo,
     views: &[View],
     source: u64,
-) -> Result<Vec<Statistics>, Error> {
+) -> Result<Vec<Measured>, Error> {
     let extent = Extent::new(info.size_x.max(1), info.size_y.max(1), info.size_z.max(1));
     let mut ranges = Vec::with_capacity(views.len());
     for view in views {
@@ -36,7 +36,7 @@ pub(crate) fn statistics(
                 .ok_or_else(|| Error::read(path, "the census requests a plane it has not read"))?;
             Ok(samples(plane, view.sample, &block))
         })?;
-        ranges.push(measured.statistics());
+        ranges.push(measured);
     }
     Ok(ranges)
 }

@@ -13,7 +13,7 @@ use crate::frame::FrameData;
 use crate::layout::Layouts;
 
 const SIDE: u32 = 3;
-const OUTPUT_FORMAT: TextureFormat = TextureFormat::R8Unorm;
+const OUTPUT_FORMAT: TextureFormat = TextureFormat::Rg8Unorm;
 
 const GTAO: &str = concat!(
     include_str!("shader/ao_common.wgsl"),
@@ -371,10 +371,10 @@ pub(crate) fn dummy(device: &Device, queue: &Queue, layouts: &Layouts) -> BindGr
             origin: wgpu::Origin3d::ZERO,
             aspect: wgpu::TextureAspect::All,
         },
-        &[255u8],
+        &[255u8, 255u8],
         wgpu::TexelCopyBufferLayout {
             offset: 0,
-            bytes_per_row: Some(1),
+            bytes_per_row: Some(2),
             rows_per_image: Some(1),
         },
         Extent3d {

@@ -67,6 +67,37 @@ impl Histogram {
         self.counts.iter().copied().max().unwrap_or(0)
     }
 
+    pub fn quantile(&self, fraction: f32) -> f32 {
+        assert!(
+            (0.0..=1.0).contains(&fraction),
+            "a quantile fraction lies in the unit interval"
+        );
+        let total = self
+            .counts
+            .iter()
+            .map(|count| u64::from(*count))
+            .sum::<u64>();
+        if total == 0 || fraction <= 0.0 {
+            return self.range.min();
+        }
+        let target = f64::from(fraction) * total as f64;
+        let width = self.range.span() / BINS as f32;
+        let mut seen = 0u64;
+        for (bin, count) in self.counts.iter().enumerate() {
+            let count = u64::from(*count);
+            if count == 0 {
+                continue;
+            }
+            if seen as f64 + count as f64 >= target {
+                let inner = ((target - seen as f64) / count as f64).clamp(0.0, 1.0) as f32;
+                return (self.range.min() + (bin as f32 + inner) * width)
+                    .clamp(self.range.min(), self.range.max());
+            }
+            seen += count;
+        }
+        self.range.max()
+    }
+
     pub fn profiled(&self, range: Intensity, columns: usize) -> Vec<u32> {
         assert!(columns > 0, "a histogram profile holds a column");
         let mut profile = vec![0u32; columns];

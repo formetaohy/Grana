@@ -18,7 +18,7 @@ const FADE_BYTES: u64 = 8;
 
 const NORMAL_BYTES: u64 = 4;
 
-const AO_BYTES: u64 = 1;
+const AO_BYTES: u64 = 2;
 
 const SURFACE_BYTES: u64 = 16;
 

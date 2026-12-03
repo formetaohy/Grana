@@ -4,7 +4,7 @@ use std::sync::Arc;
 use std::time::UNIX_EPOCH;
 
 use grana_volume::{
-    Calibration, ChannelInfo, Extent, Level, NoData, Pyramid, Spacing, Statistics, VoxelData,
+    Calibration, ChannelInfo, Extent, Level, Measured, NoData, Pyramid, Spacing, VoxelData,
     VoxelFormat, name_of, tint_of,
 };
 use openreadout_core::region::{self, ResolutionLevel};
@@ -65,11 +65,12 @@ impl Image {
         let interval = interval(image);
         let mut dataset = document.dataset;
         let source = source_identity(path, image.index)?;
-        let probes = probe::statistics(path, &mut *dataset, image, &views, source)?;
-        let channels = views
-            .iter()
+        let probes = probe::measure(path, &mut *dataset, image, &views, source)?;
+        let channels = probes
+            .into_iter()
+            .zip(&views)
             .enumerate()
-            .map(|(index, view)| channel(image, *view, index, probes[index]))
+            .map(|(index, (probe, view))| channel(image, *view, index, probe))
             .collect();
         let stored = levels.len();
         let pyramid = Pyramid::new(levels, stored, channels, frames, interval, calibration);
@@ -319,7 +320,7 @@ fn views(image: &ImageInfo, format: VoxelFormat) -> Vec<View> {
         .collect()
 }
 
-fn channel(image: &ImageInfo, view: View, index: usize, probe: Statistics) -> ChannelInfo {
+fn channel(image: &ImageInfo, view: View, index: usize, probe: Measured) -> ChannelInfo {
     let source = image
         .channels
         .iter()
@@ -342,7 +343,7 @@ fn channel(image: &ImageInfo, view: View, index: usize, probe: Statistics) -> Ch
         };
         (format!("{base} {suffix}"), tint)
     };
-    ChannelInfo::new(name, tint, probe, view.format)
+    ChannelInfo::measured(name, tint, probe, view.format)
 }
 
 fn format_of(pixel: PixelType) -> Option<VoxelFormat> {

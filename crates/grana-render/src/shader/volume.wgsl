@@ -11,10 +11,10 @@ struct Slab {
     depth: f32,
 }
 
-fn occlusion_at(pixel: vec2<i32>) -> f32 {
+fn occlusion_at(pixel: vec2<i32>) -> vec2<f32> {
     let extent = vec2<i32>(textureDimensions(ambient_occlusion));
     let at = clamp(pixel, vec2<i32>(0), extent - vec2<i32>(1));
-    return textureLoad(ambient_occlusion, at, 0).r;
+    return textureLoad(ambient_occlusion, at, 0).rg;
 }
 
 fn resolve_slab(clip_position: vec4<f32>) -> Slab {
@@ -25,7 +25,7 @@ fn resolve_slab(clip_position: vec4<f32>) -> Slab {
     let occlusion = occlusion_at(at);
     return Slab(
         radiance.rgb - ambient,
-        ambient * occlusion,
+        ambient * mix(1.0, occlusion.x, occlusion.y),
         radiance.a,
         surface.y,
     );

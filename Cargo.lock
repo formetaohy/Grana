@@ -3467,6 +3467,7 @@ dependencies = [
  "grana-display",
  "grana-evaluation",
  "grana-geometry",
+ "grana-localization",
  "grana-log",
  "grana-measure",
  "grana-object",
@@ -3724,6 +3725,17 @@ dependencies = [
  "serde_json",
  "thiserror 2.0.21",
  "zarrs",
+]
+
+[[package]]
+name = "grana-localization"
+version = "0.2.3"
+dependencies = [
+ "glam",
+ "grana-display",
+ "grana-object",
+ "grana-volume",
+ "rayon",
 ]
 
 [[package]]

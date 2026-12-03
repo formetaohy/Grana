@@ -22,9 +22,10 @@ fn dither(seed: vec2<f32>) -> f32 {
 @fragment
 fn gtao_main(@builtin(position) position: vec4<f32>) -> @location(0) vec4<f32> {
     let pixel = vec2<i32>(floor(position.xy)) * SURFACE_SCALE;
+    let record = textureLoad(scene_surface, surface_texel(pixel / SURFACE_SCALE), 0);
     let surface = surface_at(pixel / SURFACE_SCALE);
     if (!surface.known || length(surface.normal) < NORMAL_REACH) {
-        return vec4<f32>(1.0);
+        return vec4<f32>(1.0, 0.0, 0.0, 1.0);
     }
     let world = world_of(region_ndc(vec2<f32>(pixel), ao.region), surface.depth);
     let view = normalize(ao.eye.xyz - world);
@@ -80,5 +81,10 @@ fn gtao_main(@builtin(position) position: vec4<f32>) -> @location(0) vec4<f32> {
             occlusion += horizon;
         }
     }
-    return vec4<f32>(clamp(1.0 - ao.extent.w * occlusion / f32(SLICES * 2u), 0.0, 1.0));
+    return vec4<f32>(
+        clamp(1.0 - ao.extent.w * occlusion / f32(SLICES * 2u), 0.0, 1.0),
+        surface_share_of_volume(record),
+        0.0,
+        1.0,
+    );
 }
