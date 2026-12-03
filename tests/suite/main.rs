@@ -3,7 +3,6 @@ mod appearance;
 mod channels;
 mod command;
 mod core;
-mod corpus;
 mod evaluation;
 mod exec;
 mod export;
