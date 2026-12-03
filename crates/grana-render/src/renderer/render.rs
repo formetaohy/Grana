@@ -52,9 +52,12 @@ impl Shot {
 struct Prepared {
     shot: Shot,
     data: FrameData,
+    started: timing::Started,
     shadow: plan::ShadowPlan,
     rebuilt: bool,
     ready: bool,
+    stride: u32,
+    reach: f32,
 }
 
 enum Halt {
@@ -102,11 +105,22 @@ impl Renderer {
             profiler.mark(&mut encoder);
         }
         queue.submit([encoder.finish()]);
-        let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
-            label: Some("grana.sample"),
-        });
-        self.record(device, queue, &mut encoder, target, &frame, &mut prepared);
-        queue.submit([encoder.finish()]);
+        let stride = prepared.stride;
+        for _ in 0..stride {
+            let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                label: Some("grana.sample"),
+            });
+            self.record(device, queue, &mut encoder, target, &frame, &mut prepared);
+            self.accumulate(device, queue, &mut encoder, target, &frame, &prepared);
+            queue.submit([encoder.finish()]);
+        }
+        if let Some(profiler) = self.profiler.as_mut() {
+            profiler.stamp(device, queue);
+        }
+        if let Err(detail) = self.judge(device, queue, target, &frame, &prepared) {
+            self.register();
+            return Err(detail);
+        }
         if let Some(profiler) = self.profiler.as_mut() {
             profiler.stamp(device, queue);
         }
@@ -122,6 +136,7 @@ impl Renderer {
             profiler.stamp(device, queue);
             profiler.resolve(device, queue);
         }
+        self.register();
         Ok(self.info)
     }
 
@@ -161,6 +176,12 @@ impl Renderer {
         self.viewport = Some(frame.viewport);
         self.present_region = Some(view.region);
         self.sequence = self.sequence.wrapping_add(1);
+        let content = self.residence.generation();
+        let stride = if shot.assured {
+            1
+        } else {
+            self.convergence.stride(target.age)
+        };
         let fragments = self.fragment_allowance(frame.size);
         let splat_budget = self.splat_budget();
         let Self {
@@ -254,6 +275,7 @@ impl Renderer {
         });
         transfer.add(resources.upload.flush(device, queue));
         let table = plan::table(&resources.bricks, outlook.window);
+        let reach = crate::frame::reach(frame.camera, table);
 
         let solid = scene.channels.iter().enumerate().any(|(index, row)| {
             row.visible
@@ -261,10 +283,7 @@ impl Renderer {
                 && (resources.pyramid.channels()[index].indexed()
                     || row.volume.mode() == grana_display::VolumeMode::Isosurface)
         });
-        let march = match plan::ray(frame.camera, table, scene.step_scale, view.height, solid) {
-            Ok(march) => march,
-            Err(detail) => return Err(Halt::Fail(detail)),
-        };
+        let march = plan::ray(frame.camera, table, scene.step_scale, view.height, solid);
         let layers = shot.transparent.then_some(crate::fragment::LAYERS);
         if let Err(detail) = allocate::targets(
             device,
@@ -328,10 +347,13 @@ impl Renderer {
             versions: scene.versions,
             channels: channel,
             step: scene.step_scale,
+            content,
         };
         let started = timing::begin(Begin {
             target,
             window: outlook.window,
+            switched,
+            content: signature.content,
             classification: signature.classification(),
             appearance: signature.appearance(),
             splats: scene.versions.splats(),
@@ -379,9 +401,12 @@ impl Renderer {
         Ok(Prepared {
             shot,
             data,
+            started,
             shadow: planned,
             rebuilt: stale,
             ready: outlook.ready,
+            stride,
+            reach,
         })
     }
 
@@ -416,8 +441,17 @@ impl Renderer {
         };
         let shot = prepared.shot;
         let view = shot.view;
+        let phase = target.phase;
+        let offset = crate::jitter::offset(phase, [view.region[2], view.region[3]]);
         let data = &mut prepared.data;
         data.march[3] = frame.scene.step_scale.max(1.0e-3);
+        data.jitter = [offset.x, offset.y, phase as f32, 0.0];
+        data.lens = crate::frame::lens(
+            frame.camera,
+            phase % crate::temporal::APERTURE_PHASE,
+            crate::temporal::APERTURE_PHASE,
+            view.aspect,
+        );
         if let Some(oit) = target.oit.as_ref().filter(|_| shot.translucent) {
             data.oit[2] = oit.next_epoch();
         }
@@ -468,15 +502,106 @@ impl Renderer {
                 volume: shot.volume,
                 surfaces: shot.surfaces,
             },
-            sample: 0,
+            sample: phase,
             dummy_ao,
             dummy_oit,
             dummy_normal,
             dummy_volume,
         });
+        target.age = if prepared.started.resets_age() {
+            1
+        } else {
+            target.age.saturating_add(1)
+        };
+        target.phase = target.phase.wrapping_add(1);
         info.drawn = true;
+        info.age = target.age;
         info.presented = Some(frame.time);
         residence.mark_shown(frame.time);
+    }
+
+    fn accumulate(
+        &mut self,
+        device: &Device,
+        queue: &Queue,
+        encoder: &mut CommandEncoder,
+        target: &mut FrameTarget,
+        frame: &Frame<'_, '_>,
+        prepared: &Prepared,
+    ) {
+        let Self {
+            layouts,
+            temporal,
+            convergence,
+            resources,
+            info,
+            dummy_normal,
+            dummy_volume,
+            ..
+        } = self;
+        let (Some(resources), true) = (resources.as_ref(), prepared.ready) else {
+            info.fading = false;
+            return;
+        };
+        let view = prepared.shot.view;
+        let intact = resolve::accumulate(resolve::Accumulate {
+            device,
+            queue,
+            encoder,
+            layouts,
+            temporal,
+            convergence,
+            scene: resources.scene.group(),
+            target,
+            data: &prepared.data,
+            region: view.region,
+            exposure: frame.exposure,
+            volume: prepared.shot.volume,
+            reset: prepared.started.refresh,
+            clamp: prepared.started.clamps_history(),
+            reach: prepared.reach,
+            dummy_normal,
+            dummy_volume,
+        });
+        info.history = intact;
+        info.age = target.age;
+    }
+
+    fn judge(
+        &mut self,
+        device: &Device,
+        queue: &Queue,
+        target: &mut FrameTarget,
+        frame: &Frame<'_, '_>,
+        prepared: &Prepared,
+    ) -> Result<(), String> {
+        let Self {
+            convergence, info, ..
+        } = self;
+        if !prepared.ready || !info.drawn || convergence.converged() {
+            return Ok(());
+        }
+        let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+            label: Some("grana.judge"),
+        });
+        convergence.evaluate(
+            device,
+            queue,
+            &mut encoder,
+            &target.temporal,
+            prepared.shot.view.region,
+            frame.exposure,
+        );
+        queue.submit([encoder.finish()]);
+        convergence.poll(device)?;
+        info.error = convergence.error();
+        info.converged = convergence.converged();
+        info.exhausted = target.age >= crate::temporal::SAMPLE_BUDGET;
+        Ok(())
+    }
+
+    fn register(&mut self) {
+        self.convergence.register();
     }
 
     fn show(

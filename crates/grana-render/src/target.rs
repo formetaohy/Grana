@@ -14,7 +14,6 @@ pub(crate) const VOLUME_NORMAL_FORMAT: TextureFormat = TextureFormat::Rgba16Floa
 
 pub(crate) struct SceneTarget {
     color: TextureView,
-    color_texture: Texture,
     depth: TextureView,
     depth_group: BindGroup,
     bytes: u64,
@@ -53,7 +52,6 @@ impl SceneTarget {
         });
         Self {
             color,
-            color_texture,
             depth,
             depth_group,
             bytes: bytes(SCENE_FORMAT, size) + bytes(DEPTH_FORMAT, size),
@@ -66,10 +64,6 @@ impl SceneTarget {
 
     pub fn color(&self) -> &TextureView {
         &self.color
-    }
-
-    pub fn color_texture(&self) -> &Texture {
-        &self.color_texture
     }
 
     pub fn depth(&self) -> &TextureView {

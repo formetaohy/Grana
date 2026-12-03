@@ -378,7 +378,7 @@ impl Engine {
         if delivery.awaits() {
             return !info.fading;
         }
-        !info.fading && info.settled
+        info.refined() && !info.fading && info.settled
     }
 
     pub fn request_pick(&mut self, device: &Device, queue: &Queue, point: [u32; 2]) -> bool {

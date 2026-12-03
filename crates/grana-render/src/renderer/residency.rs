@@ -153,6 +153,18 @@ impl TargetCache {
         self.target = None;
     }
 
+    pub(super) fn restart(&mut self) {
+        let Some(target) = self.target.as_mut() else {
+            return;
+        };
+        target.layers = None;
+        target.content = None;
+        target.detail = None;
+        target.temporal.invalidate();
+        target.phase = 0;
+        target.age = 0;
+    }
+
     pub(super) fn current(&self) -> Option<&FrameTarget> {
         self.target.as_ref()
     }
@@ -195,6 +207,7 @@ impl TargetCache {
 
 pub(super) struct FrameTarget {
     pub(super) scene: SceneTarget,
+    pub(super) temporal: crate::temporal::History,
     pub(super) present_group: BindGroup,
     pub(super) fade: Option<FadeTarget>,
     pub(super) oit: Option<Oit>,
@@ -205,12 +218,17 @@ pub(super) struct FrameTarget {
     pub(super) surface: Option<crate::surface::Target>,
     pub(super) volume: Option<crate::target::Volume>,
     pub(super) size: [u32; 2],
+    pub(super) layers: Option<u64>,
+    pub(super) content: Option<u64>,
     pub(super) classification: Option<u64>,
     pub(super) appearance: Option<u64>,
     pub(super) splats: Option<u64>,
+    pub(super) detail: Option<u64>,
     pub(super) lens: Option<u64>,
     pub(super) camera: Option<Mat4>,
     pub(super) window: Option<Window>,
+    pub(super) age: u32,
+    pub(super) phase: u32,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -239,9 +257,11 @@ impl FrameTarget {
         size: [u32; 2],
     ) -> Self {
         let scene = SceneTarget::new(device, &layouts.depth, size);
-        let present_group = present.bind(device, scene.color(), scene.color());
+        let temporal = crate::temporal::History::new(device, size);
+        let present_group = present.bind(device, temporal.resolved(), temporal.resolved());
         Self {
             scene,
+            temporal,
             present_group,
             fade: None,
             oit: None,
@@ -252,12 +272,17 @@ impl FrameTarget {
             surface: None,
             volume: None,
             size,
+            layers: None,
+            content: None,
             classification: None,
             appearance: None,
             splats: None,
+            detail: None,
             lens: None,
             camera: None,
             window: None,
+            age: 0,
+            phase: 0,
         }
     }
 
@@ -346,10 +371,13 @@ impl FrameTarget {
 
     pub(super) fn fade_group(&mut self, device: &Device, present: &Present) -> &BindGroup {
         let Self {
-            scene, fade, size, ..
+            temporal,
+            fade,
+            size,
+            ..
         } = self;
         let size = *size;
-        let source = scene.color();
+        let source = temporal.resolved();
         let held = fade.get_or_insert_with(|| {
             let texture = crate::target::image(
                 device,
@@ -374,7 +402,7 @@ impl FrameTarget {
     }
 
     pub(super) fn bytes(&self) -> u64 {
-        let mut total = self.scene.bytes();
+        let mut total = self.scene.bytes() + crate::temporal::History::size(self.size);
         if let Some(fade) = self.fade.as_ref() {
             total += fade.bytes();
         }
@@ -403,7 +431,7 @@ impl FrameTarget {
         };
         encoder.copy_texture_to_texture(
             TexelCopyTextureInfo {
-                texture: self.scene.color_texture(),
+                texture: self.temporal.resolved_texture(),
                 mip_level: 0,
                 origin: wgpu::Origin3d {
                     x: region[0],
@@ -427,6 +455,6 @@ impl FrameTarget {
     }
 
     pub(super) fn resolved(&self) -> &TextureView {
-        self.scene.color()
+        self.temporal.resolved()
     }
 }

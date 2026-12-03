@@ -47,6 +47,13 @@ fn march_volume(
     }
     let solids = solid_pack_mask();
     let sampling = scalar_active() && !picking;
+    let tight = frame.bounds.z != 0u;
+    let near = max(begin, max(finish, 1.0e-6) * 1.0e-4);
+    let rate = select(
+        0.0,
+        log(max(finish, near * 1.000001) / near) / max(f32(frame.bounds.x) - 4.0, 1.0),
+        tight,
+    );
     let ray = voxel_ray(origin, direction);
     var t = begin;
     var walk = walk_open(ray, begin, finish);
@@ -81,19 +88,21 @@ fn march_volume(
             cells += 1u;
             let voxel = walk_voxel(walk, cursor);
             let cell = cell_index(cell_coord(walk_local(walk, voxel)));
+            let budget = select(0.0, max(cursor - near, 0.0) * rate, tight);
+            let stride = max(walk_stride(walk, cursor), budget);
             if (cell != held) {
                 held = cell;
                 occupied = volume_cell_occupied(slot, cell, solids);
             }
             if (!occupied) {
                 let gap = walk_cell_span(walk, voxel);
-                cursor = min(cursor + max(gap, walk_stride(cursor)), limit);
+                cursor = min(cursor + max(gap, stride), limit);
                 continue;
             }
             let local = walk_local(walk, voxel);
-            let stride = walk_stride(cursor);
+            let solid_step = max(frame.solid.x / spot_scale(walk.spot), budget);
             let segment = min(
-                select(stride, frame.solid.x, solids != 0u),
+                select(stride, solid_step, solids != 0u),
                 limit - cursor,
             );
             if (solids != 0u) {
@@ -189,7 +198,7 @@ fn march_peaks(march: March, peaks: array<vec4<f32>, CHANNEL_LIMIT>) -> March {
 
 @fragment
 fn fs_main(input: VertexOutput) -> VolumeOutput {
-    let ndc = input.ndc;
+    let ndc = input.ndc - frame.jitter.xy;
     let pixel = vec2<i32>(input.clip_position.xy);
     let resolution = resolve(pixel, ndc);
     let begin = resolution.start

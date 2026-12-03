@@ -8,6 +8,7 @@ pub(super) struct Signature<'a> {
     pub(super) versions: Versions,
     pub(super) channels: u64,
     pub(super) step: f32,
+    pub(super) content: u64,
 }
 
 impl Signature<'_> {

@@ -64,7 +64,7 @@ pub(super) fn ray(
     scale: f32,
     height: u32,
     solid: bool,
-) -> Result<crate::frame::March, String> {
+) -> crate::frame::March {
     crate::frame::march(camera, table, scale, height, solid)
 }
 

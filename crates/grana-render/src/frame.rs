@@ -43,6 +43,7 @@ pub(crate) struct FrameData {
     pub shading: [f32; 4],
     pub march: [f32; 4],
     pub viewport: [f32; 4],
+    pub jitter: [f32; 4],
     pub planes: [[f32; 4]; 6],
     pub light_view: [[f32; 4]; 4],
     pub light_inverse: [[f32; 4]; 4],
@@ -89,25 +90,25 @@ impl CullKey {
 }
 
 const _: () = {
-    assert!(size_of::<FrameData>() == 1552);
+    assert!(size_of::<FrameData>() == 1568);
     assert!(std::mem::offset_of!(FrameData, region_axis) == 224);
-    assert!(std::mem::offset_of!(FrameData, planes) == 336);
-    assert!(std::mem::offset_of!(FrameData, light_view) == 432);
-    assert!(std::mem::offset_of!(FrameData, dims) == 624);
-    assert!(std::mem::offset_of!(FrameData, origin) == 640);
-    assert!(std::mem::offset_of!(FrameData, axes) == 656);
-    assert!(std::mem::offset_of!(FrameData, inverses) == 704);
-    assert!(std::mem::offset_of!(FrameData, projection) == 752);
-    assert!(std::mem::offset_of!(FrameData, lens) == 768);
-    assert!(std::mem::offset_of!(FrameData, sampling) == 784);
-    assert!(std::mem::offset_of!(FrameData, slice) == 800);
-    assert!(std::mem::offset_of!(FrameData, slice_view) == 816);
-    assert!(std::mem::offset_of!(FrameData, occupancy) == 832);
-    assert!(std::mem::offset_of!(FrameData, bounds) == 848);
-    assert!(std::mem::offset_of!(FrameData, packs) == 864);
-    assert!(std::mem::offset_of!(FrameData, levels) == 880);
-    assert!(std::mem::offset_of!(FrameData, window) == 1520);
-    assert!(std::mem::offset_of!(FrameData, solid) == 1536);
+    assert!(std::mem::offset_of!(FrameData, planes) == 352);
+    assert!(std::mem::offset_of!(FrameData, light_view) == 448);
+    assert!(std::mem::offset_of!(FrameData, dims) == 640);
+    assert!(std::mem::offset_of!(FrameData, origin) == 656);
+    assert!(std::mem::offset_of!(FrameData, axes) == 672);
+    assert!(std::mem::offset_of!(FrameData, inverses) == 720);
+    assert!(std::mem::offset_of!(FrameData, projection) == 768);
+    assert!(std::mem::offset_of!(FrameData, lens) == 784);
+    assert!(std::mem::offset_of!(FrameData, sampling) == 800);
+    assert!(std::mem::offset_of!(FrameData, slice) == 816);
+    assert!(std::mem::offset_of!(FrameData, slice_view) == 832);
+    assert!(std::mem::offset_of!(FrameData, occupancy) == 848);
+    assert!(std::mem::offset_of!(FrameData, bounds) == 864);
+    assert!(std::mem::offset_of!(FrameData, packs) == 880);
+    assert!(std::mem::offset_of!(FrameData, levels) == 896);
+    assert!(std::mem::offset_of!(FrameData, window) == 1536);
+    assert!(std::mem::offset_of!(FrameData, solid) == 1552);
     assert!(size_of::<LevelField>() == 80);
 };
 
@@ -231,6 +232,7 @@ impl FrameData {
             shading: [shading.ambient, shading.diffuse, 0.0, 0.0],
             march: [ray.step, shading.shadows, ray.channels as f32, 0.0],
             viewport: [0.0; 4],
+            jitter: [0.0; 4],
             planes: planes(view_projection),
             light_view: space.view().to_cols_array_2d(),
             light_inverse: space.inverse().to_cols_array_2d(),
@@ -265,6 +267,44 @@ impl FrameData {
     }
 }
 
+pub(crate) fn lens(camera: &Camera, index: u32, samples: u32, aspect: f32) -> [f32; 4] {
+    assert!(aspect > 0.0, "a view has a positive aspect");
+    let focus = camera.focus();
+    if !camera.focused() {
+        return [0.0, 0.0, focus, 0.0];
+    }
+    let offset = camera.lens(index, samples);
+    let focal = 1.0 / (0.5 * camera.fov_y()).tan();
+    [
+        offset.x * focal / aspect,
+        offset.y * focal,
+        focus,
+        camera.aperture(),
+    ]
+}
+
+pub(super) fn reach(camera: &Camera, table: &BrickTable) -> f32 {
+    let eye = camera.eye();
+    let mut far = (camera.pivot() - eye).length();
+    let (low, high) = table.bounds;
+    for corner in 0..8 {
+        let point = Vec3::new(
+            if corner & 1 == 0 { low.x } else { high.x },
+            if corner & 2 == 0 { low.y } else { high.y },
+            if corner & 4 == 0 { low.z } else { high.z },
+        );
+        far = far.max((point - eye).length());
+    }
+    let far = far.max(1.0e-3);
+    assert!(
+        far > 0.0 && far.is_finite(),
+        "a frame names a positive depth reach"
+    );
+    far * REACH_MARGIN
+}
+
+pub(super) const REACH_MARGIN: f32 = 1.25;
+
 pub(super) const SAMPLE_CEILING: u32 = 8192;
 
 const SOLID_FRACTION: f32 = 0.5;
@@ -297,7 +337,7 @@ pub(super) fn march(
     step_scale: f32,
     height: u32,
     solid: bool,
-) -> Result<March, String> {
+) -> March {
     let voxel = voxel_length(camera, table);
     let step = (voxel * step_scale.max(1.0e-3)).max(1.0e-7);
     let solid_step = (table.voxel.min_element() * SOLID_FRACTION).max(1.0e-7);
@@ -314,17 +354,18 @@ pub(super) fn march(
     };
     let pixel = 0.5 * step_scale.max(1.0e-3) * nearest / focal;
     let minimum = if solid { solid_step } else { step.max(pixel) };
-    let samples = (chord / minimum).ceil() as u32 + 2;
-    if samples > SAMPLE_CEILING {
-        return Err(format!(
-            "a ray crosses {samples} samples at this step, above the {SAMPLE_CEILING} sample ceiling; raise the step scale or zoom out"
-        ));
-    }
-    Ok(March {
+    let needed = (chord / minimum).ceil() as u32 + 2;
+    let samples = needed.min(SAMPLE_CEILING);
+    March {
         step,
         solid: solid_step,
-        bounds: [samples, samples.saturating_mul(4).saturating_add(8), 0, 0],
-    })
+        bounds: [
+            samples,
+            samples.saturating_mul(4).saturating_add(8),
+            u32::from(needed > SAMPLE_CEILING),
+            0,
+        ],
+    }
 }
 
 pub(crate) fn planes(view_projection: Mat4) -> [[f32; 4]; 6] {
@@ -345,4 +386,30 @@ pub(crate) fn planes(view_projection: Mat4) -> [[f32; 4]; 6] {
         let bias = plane.w / plane.truncate().length();
         [normal.x, normal.y, normal.z, bias]
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::brick::BrickTable;
+    use grana_volume::{Extent, Level, Spacing};
+
+    #[test]
+    fn a_large_level_at_close_range_marches_within_the_sample_budget() {
+        let level = Level::new(Extent::new(4096, 4096, 4096), Spacing::new(1.0, 1.0, 1.0));
+        let table = BrickTable::new(0, level, [0, 0, 0], 0);
+        let mut camera = Camera::new(35.0);
+        let mut state = camera.state();
+        state.distance = 1.0;
+        camera.restore(state);
+        let march = march(&camera, &table, 0.5, 1000, false);
+        assert_eq!(
+            march.bounds[0], SAMPLE_CEILING,
+            "a level larger than the sample budget marches on the budget instead of refusing the view"
+        );
+        assert_eq!(
+            march.bounds[2], 1,
+            "the frame names the budget as the reason it marches coarsely"
+        );
+    }
 }

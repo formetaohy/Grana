@@ -118,6 +118,7 @@ struct MeshUniforms {
     shading: [f32; 4],
     region_center: [f32; 4],
     region_axis: [[f32; 4]; 3],
+    jitter: [f32; 4],
     light_view: [[f32; 4]; 4],
     light_reach: [f32; 4],
     shadow: [f32; 4],
@@ -133,7 +134,7 @@ const _: () = {
     assert!(size_of::<PointData>() == 16);
     assert!(size_of::<ObjectData>() == 64);
     assert!(size_of::<StyleData>() == 48);
-    assert!(size_of::<MeshUniforms>() == 432);
+    assert!(size_of::<MeshUniforms>() == 448);
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -611,6 +612,7 @@ impl MeshPasses {
             shading: [shading.ambient, shading.diffuse, 0.0, 0.0],
             region_center: frame.region_center,
             region_axis: frame.region_axis,
+            jitter: frame.jitter,
             light_view: frame.light_view,
             light_reach: frame.light_reach,
             shadow: [shading.shadows, 0.0, 0.0, 0.0],

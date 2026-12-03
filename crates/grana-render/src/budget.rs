@@ -12,6 +12,8 @@ const INTEGRATED_SHARE: u64 = 8;
 
 const SCENE_BYTES: u64 = 12;
 
+const HISTORY_BYTES: u64 = 40;
+
 const FADE_BYTES: u64 = 8;
 
 const NORMAL_BYTES: u64 = 4;
@@ -95,7 +97,7 @@ impl Frames {
         );
         let pixels = u64::from(size[0]) * u64::from(size[1]);
         let half = u64::from(size[0].div_ceil(2)) * u64::from(size[1].div_ceil(2));
-        let mut textures = pixels * (SCENE_BYTES + FADE_BYTES);
+        let mut textures = pixels * (SCENE_BYTES + HISTORY_BYTES + FADE_BYTES);
         if demand.volume {
             textures += pixels * VOLUME_BYTES;
         }

@@ -47,6 +47,7 @@ mod tests {
                 },
                 drawn: true,
                 settled: true,
+                converged: true,
                 ..FrameInfo::default()
             },
         }
@@ -76,6 +77,13 @@ mod tests {
         assert!(
             !missing.allows(),
             "a frame that still misses a brick is never captured"
+        );
+
+        let mut refining = settled();
+        refining.info.converged = false;
+        assert!(
+            !refining.allows(),
+            "a frame that still refines is never captured"
         );
 
         let mut streaming = settled();

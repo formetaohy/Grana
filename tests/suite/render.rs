@@ -8,8 +8,9 @@ use grana_render::{
     Style,
 };
 use grana_volume::{
-    BrickCoord, BrickGrid, BrickRequest, Calibration, Channel, ChannelSet, Clip, Damage, Extent,
-    Level, PackedBrick, Pyramid, Region, Spacing, Volume, VolumeSeries, VoxelData,
+    BrickCoord, BrickGrid, BrickRequest, Calibration, Channel, ChannelInfo, ChannelSet, Clip,
+    Damage, Extent, Intensity, Level, PackedBrick, Pyramid, Region, Spacing, Statistics, Volume,
+    VolumeSeries, VoxelData, VoxelFormat, VoxelSemantics,
 };
 
 use crate::support::{
@@ -17,6 +18,8 @@ use crate::support::{
 };
 
 const SIDE: u32 = 128;
+const FRAMES: u32 = 8;
+const SAMPLES: u32 = 160;
 const BUDGET: u64 = 256 << 20;
 const WHOLE: [u32; 4] = [0, 0, SIDE, SIDE];
 const EMPTY: Extent = Extent::new(16, 16, 16);
@@ -188,7 +191,7 @@ fn settle_with<'a, 'b: 'a>(
                 renderer.upload(&bricks);
                 latest = requests;
             }
-        } else if info.drawn && info.settled && !info.fading {
+        } else if info.drawn && info.settled && info.age >= FRAMES && !info.fading {
             return (latest, info);
         }
         assert!(
@@ -341,7 +344,7 @@ fn streams_and_shades_two_channels() {
         "the green channel barely rendered"
     );
     settle_with(&gpu, &mut renderer, || frame(&view), &volume);
-    let shaded = settled_pixels(&gpu, &mut renderer, &view, &target);
+    let shaded = settled_pixels(&gpu, &mut renderer, &view, &target, SAMPLES);
     let occluder = bricked_volume(Some([1, 1, 0]));
     let region = brick_region(&pyramid, 0, BrickCoord::new(1, 1, 0));
     let damage = Damage::new(region, ChannelSet::of(0)).expect("the damage names a channel");
@@ -363,10 +366,10 @@ fn streams_and_shades_two_channels() {
     }
     refresh(&gpu, &mut renderer, &view, &occluder);
     settle_with(&gpu, &mut renderer, || frame(&view), &occluder);
-    let streamed = settled_pixels(&gpu, &mut renderer, &view, &target);
+    let streamed = settled_pixels(&gpu, &mut renderer, &view, &target, SAMPLES);
     let mut cold = build_renderer(&gpu, &occluder.pyramid());
     settle_with(&gpu, &mut cold, || frame(&view), &occluder);
-    let rebuilt = settled_pixels(&gpu, &mut cold, &view, &target);
+    let rebuilt = settled_pixels(&gpu, &mut cold, &view, &target, SAMPLES);
     let moved = mean_difference(&shaded, &streamed);
     assert!(
         moved > 2.0,
@@ -377,12 +380,58 @@ fn streams_and_shades_two_channels() {
         0,
         "the streamed brick departs from a full rebuild"
     );
-    let repeated = settled_pixels(&gpu, &mut renderer, &view, &target);
+    let repeated = settled_pixels(&gpu, &mut renderer, &view, &target, 2 * SAMPLES);
     let drift = mean_difference(&repeated, &streamed);
     assert!(
         drift < 0.5,
         "the converged frame keeps drifting instead of converging: {drift:.3}"
     );
+}
+
+#[test]
+fn a_large_level_at_close_range_draws_instead_of_refusing_the_view() {
+    let Some(gpu) = gpu() else {
+        return;
+    };
+    let level = Level::new(Extent::new(4096, 1024, 1024), Spacing::new(1.0, 1.0, 1.0));
+    let statistics = Statistics::declared(Intensity::new(0.0, 65535.0), VoxelSemantics::Scalar);
+    let channel = ChannelInfo::new("signal", [0.2, 0.6, 0.2], statistics, VoxelFormat::U16);
+    let pyramid = Pyramid::new(vec![level], 1, vec![channel], 1, 1.0, Calibration::Recorded);
+    let mut renderer = build_renderer(&gpu, &pyramid);
+    let transfers = pyramid
+        .channels()
+        .iter()
+        .map(|channel| TransferFunction::tinted(channel.tint()))
+        .collect::<Vec<_>>();
+    let rows = channels(&pyramid, &transfers);
+    let mut camera = Camera::new(35.0);
+    camera.fit(Vec3::from(pyramid.level(0).world_extent()), 1.0);
+    let mut state = camera.state();
+    state.distance = 1.0;
+    camera.restore(state);
+    let scene = SceneFrame {
+        versions: versions(),
+        channels: &rows,
+        shading: Shading::default(),
+        step_scale: 0.5,
+        layers: &[],
+        splats: Splats::empty(),
+        overlays: &[],
+    };
+    let target = texture(&gpu, SIDE);
+    let target_view = target.create_view(&Default::default());
+    let view = View {
+        target: &target_view,
+        camera: &camera,
+        region: Region::full(Vec3::splat(-1.0), Vec3::splat(1.0)),
+        scene: &scene,
+        viewport: WHOLE,
+        delivery: grana_render::Delivery::Immediate,
+    };
+    let info = renderer
+        .draw(gpu.device(), gpu.queue(), frame(&view))
+        .expect("a level larger than the sample budget draws at close range");
+    assert!(info.drawn, "the large level drew no frame");
 }
 
 #[test]
@@ -605,10 +654,27 @@ fn settled_pixels(
     renderer: &mut Renderer,
     view: &View<'_>,
     target: &wgpu::Texture,
+    samples: u32,
 ) -> Vec<[u8; 4]> {
-    renderer
+    let mut info = renderer
         .draw(gpu.device(), gpu.queue(), frame(view))
-        .expect("the settled frame draws");
+        .expect("the converged frame draws");
+    for _ in 0..1024 {
+        if info.age >= samples {
+            break;
+        }
+        info = renderer
+            .draw(gpu.device(), gpu.queue(), frame(view))
+            .expect("the converged frame draws");
+    }
+    assert!(
+        info.age >= samples,
+        "the accumulation stopped before it held the samples under test"
+    );
+    assert!(
+        info.converged,
+        "a frame holding {samples} samples reports no convergence"
+    );
     read_pixels(gpu, target, [SIDE, SIDE])
 }
 
@@ -4033,5 +4099,409 @@ fn a_solid_sheet_covers_the_same_pixels_at_any_voxel_scale() {
     assert!(
         iou > 0.95,
         "the sheet footprint follows its voxel size, not its world size: IoU {iou:.3}"
+    );
+}
+
+#[test]
+fn converges_the_brightness_of_overlapping_splats() {
+    let Some(gpu) = gpu() else {
+        return;
+    };
+    let volume = sphere_volume();
+    let pyramid = volume.pyramid();
+    let transfers = [TransferFunction::tinted([0.4, 0.8, 1.0])];
+    let channels = channels(&pyramid, &transfers)
+        .into_iter()
+        .map(|row| grana_render::ChannelRow {
+            visible: false,
+            ..row
+        })
+        .collect::<Vec<_>>();
+    let mut camera = Camera::new(35.0);
+    camera.fit(Vec3::from(volume.world_extent()), 1.0);
+    let target = texture(&gpu, SIDE);
+    let view_texture = target.create_view(&Default::default());
+    let mut renderer = build_renderer(&gpu, &pyramid);
+    let [cx, cy] = project(&camera, [0.0, 0.0, 0.0]);
+    let core = [cx - 1, cy - 1, cx + 2, cy + 2];
+    let mut brightness = |count: usize| {
+        let splats = (0..count)
+            .map(|_| splat([0.0, 0.0, 0.0], 0.4, [1.0, 0.0, 0.0], 0.25))
+            .collect::<Vec<_>>();
+        let chunks = [SplatChunk::single(0, revision(), splats)];
+        let scene = SceneFrame {
+            versions: versions(),
+            channels: &channels,
+            shading: Shading::default(),
+            step_scale: 0.5,
+            layers: &[],
+            splats: Splats::new(&chunks),
+            overlays: &[],
+        };
+        let view = View {
+            target: &view_texture,
+            camera: &camera,
+            region: Region::none(),
+            scene: &scene,
+            viewport: WHOLE,
+            delivery: grana_render::Delivery::Assured,
+        };
+        snapshot(&gpu, &mut renderer, &view, &target, &volume).contrast(core)
+    };
+    let encoded = |alpha: f32| {
+        let mapped = 0.8038 * alpha;
+        let encoded = if mapped <= 0.0031308 {
+            12.92 * mapped
+        } else {
+            1.055 * mapped.powf(1.0 / 2.4) - 0.055
+        };
+        255.0 * encoded
+    };
+    let expected = |count: i32| encoded(1.0 - 0.75f32.powi(count));
+    let single = brightness(1);
+    let eight = brightness(8);
+    let many = brightness(64);
+    assert!(
+        (single - expected(1)).abs() < 10.0,
+        "one splat paints {single} against {}",
+        expected(1)
+    );
+    assert!(
+        (eight - expected(8)).abs() < 10.0,
+        "eight splats paint {eight} against {}",
+        expected(8)
+    );
+    assert!(
+        (many - expected(64)).abs() < 6.0,
+        "sixty four splats paint {many} against {}",
+        expected(64)
+    );
+    assert!(
+        eight > single + 80.0,
+        "overlapping splats keep the brightness of one: {eight} against {single}"
+    );
+}
+
+#[test]
+fn follows_a_dragged_camera_without_trailing_the_view_it_left() {
+    let Some(gpu) = gpu() else {
+        return;
+    };
+    let volume = bricked_volume(None);
+    let pyramid = volume.pyramid();
+    let transfers = pyramid
+        .channels()
+        .iter()
+        .map(|channel| TransferFunction::tinted(channel.tint()))
+        .collect::<Vec<_>>();
+    let channels = channels(&pyramid, &transfers);
+    let mut camera = Camera::new(35.0);
+    camera.fit(Vec3::from(volume.world_extent()), 1.0);
+    let opening = camera.clone();
+    let scene = SceneFrame {
+        versions: versions(),
+        channels: &channels,
+        shading: Shading {
+            ambient: 0.15,
+            diffuse: 1.0,
+            shadows: 1.0,
+            ..Shading::default()
+        },
+        step_scale: 0.5,
+        layers: &[],
+        splats: Splats::empty(),
+        overlays: &[],
+    };
+    let mut renderer = build_renderer(&gpu, &pyramid);
+    let target = texture(&gpu, SIDE);
+    let view_texture = target.create_view(&Default::default());
+    let start = View {
+        target: &view_texture,
+        camera: &opening,
+        region: Region::none(),
+        scene: &scene,
+        viewport: WHOLE,
+        delivery: grana_render::Delivery::Immediate,
+    };
+    settle_with(&gpu, &mut renderer, || frame(&start), &volume);
+    for _ in 0..192 {
+        renderer
+            .draw(gpu.device(), gpu.queue(), frame(&start))
+            .expect("the settled frame draws");
+    }
+    for _ in 0..12 {
+        camera.orbit(Vec2::new(20.0, 0.0));
+        let view = View {
+            target: &view_texture,
+            camera: &camera,
+            region: Region::none(),
+            scene: &scene,
+            viewport: WHOLE,
+            delivery: grana_render::Delivery::Immediate,
+        };
+        renderer
+            .draw(gpu.device(), gpu.queue(), frame(&view))
+            .expect("the dragged frame draws");
+    }
+    let dragged = read_pixels(&gpu, &target, [SIDE, SIDE]);
+    let end = View {
+        target: &view_texture,
+        camera: &camera,
+        region: Region::none(),
+        scene: &scene,
+        viewport: WHOLE,
+        delivery: grana_render::Delivery::Immediate,
+    };
+    for _ in 0..192 {
+        renderer
+            .draw(gpu.device(), gpu.queue(), frame(&end))
+            .expect("the resting frame draws");
+    }
+    let rest = read_pixels(&gpu, &target, [SIDE, SIDE]);
+    let trail = mean_difference(&dragged, &rest);
+    let peak = max_difference(&dragged, &rest);
+    assert!(
+        trail < 2.0,
+        "the dragged view trails the view it left: {trail:.3} levels over a peak of {peak}"
+    );
+}
+
+#[test]
+fn keeps_the_accumulated_image_through_a_quiet_camera_move() {
+    let Some(gpu) = gpu() else {
+        return;
+    };
+    let volume = bricked_volume(None);
+    let pyramid = volume.pyramid();
+    let transfers = pyramid
+        .channels()
+        .iter()
+        .map(|channel| TransferFunction::tinted(channel.tint()))
+        .collect::<Vec<_>>();
+    let channels = channels(&pyramid, &transfers);
+    let mut camera = Camera::new(35.0);
+    camera.fit(Vec3::from(volume.world_extent()), 1.0);
+    let scene = SceneFrame {
+        versions: versions(),
+        channels: &channels,
+        shading: Shading {
+            ambient: 0.15,
+            diffuse: 1.0,
+            shadows: 1.0,
+            ..Shading::default()
+        },
+        step_scale: 0.5,
+        layers: &[],
+        splats: Splats::empty(),
+        overlays: &[],
+    };
+    let mut renderer = build_renderer(&gpu, &pyramid);
+    let target = texture(&gpu, SIDE);
+    let view_texture = target.create_view(&Default::default());
+    let start = View {
+        target: &view_texture,
+        camera: &camera,
+        region: Region::none(),
+        scene: &scene,
+        viewport: WHOLE,
+        delivery: grana_render::Delivery::Immediate,
+    };
+    settle_with(&gpu, &mut renderer, || frame(&start), &volume);
+    for _ in 0..64 {
+        renderer
+            .draw(gpu.device(), gpu.queue(), frame(&start))
+            .expect("the resting frame draws");
+    }
+    let settled = read_pixels(&gpu, &target, [SIDE, SIDE]);
+    let mut nudged = camera.clone();
+    nudged.pan(Vec2::new(0.05, 0.0), SIDE as f32);
+    let moved = View {
+        target: &view_texture,
+        camera: &nudged,
+        region: Region::none(),
+        scene: &scene,
+        viewport: WHOLE,
+        delivery: grana_render::Delivery::Immediate,
+    };
+    let info = renderer
+        .draw(gpu.device(), gpu.queue(), frame(&moved))
+        .expect("the nudged frame draws");
+    assert!(
+        info.history,
+        "a quiet camera move must keep accumulating the history it holds"
+    );
+    let image = read_pixels(&gpu, &target, [SIDE, SIDE]);
+    let drift = mean_difference(&settled, &image);
+    assert!(
+        drift < 0.15,
+        "the reused accumulation fell back to a fresh sample: {drift:.3} levels"
+    );
+}
+
+#[test]
+fn reports_a_converged_image_only_when_it_stops_changing() {
+    let Some(gpu) = gpu() else {
+        return;
+    };
+    let volume = gradient_volume();
+    let pyramid = volume.pyramid();
+    let transfers = [TransferFunction::tinted([0.4, 0.8, 1.0])];
+    let channels = channels(&pyramid, &transfers)
+        .into_iter()
+        .map(|row| grana_render::ChannelRow {
+            volume: VolumeStyle::new(grana_display::VolumeMode::Maximum, 0.5),
+            ..row
+        })
+        .collect::<Vec<_>>();
+    let scene = SceneFrame {
+        versions: versions(),
+        channels: &channels,
+        shading: Shading::default(),
+        step_scale: 0.5,
+        layers: &[],
+        splats: Splats::empty(),
+        overlays: &[],
+    };
+    let mut camera = Camera::new(35.0);
+    camera.fit(Vec3::from(volume.world_extent()), 1.0);
+    let mut renderer = build_renderer(&gpu, &pyramid);
+    let target = texture(&gpu, SIDE);
+    let view_texture = target.create_view(&Default::default());
+    let view = View {
+        target: &view_texture,
+        camera: &camera,
+        region: Region::none(),
+        scene: &scene,
+        viewport: WHOLE,
+        delivery: grana_render::Delivery::Immediate,
+    };
+    settle_with(&gpu, &mut renderer, || frame(&view), &volume);
+    let mut info = renderer
+        .draw(gpu.device(), gpu.queue(), frame(&view))
+        .expect("the measured frame draws");
+    let mut draws = 0;
+    while !info.converged && draws < 512 {
+        info = renderer
+            .draw(gpu.device(), gpu.queue(), frame(&view))
+            .expect("the measured frame draws");
+        draws += 1;
+    }
+    assert!(
+        info.converged,
+        "a projection of a smooth volume never converged: {} levels at {} samples",
+        info.error, info.age
+    );
+    assert!(
+        info.error <= 2.0,
+        "the reported error {} exceeds the target at convergence",
+        info.error
+    );
+    let converged = read_pixels(&gpu, &target, [SIDE, SIDE]);
+    for _ in 0..256 {
+        renderer
+            .draw(gpu.device(), gpu.queue(), frame(&view))
+            .expect("the deeper frame draws");
+    }
+    let deeper = read_pixels(&gpu, &target, [SIDE, SIDE]);
+    let drift = mean_difference(&converged, &deeper);
+    assert!(
+        drift < 1.0,
+        "the converged image still moved by {drift:.3} levels with more samples"
+    );
+}
+
+fn beads_volume() -> Volume {
+    let extent = Extent::new(64, 64, 32);
+    let spacing = Spacing::new(0.1, 0.1, 0.2);
+    let mut values = vec![0u16; extent.voxel_count() as usize];
+    for cell in 0..8usize {
+        let centre = [
+            (cell % 2) as f32 * 24.0 + 20.0,
+            ((cell / 2) % 2) as f32 * 24.0 + 20.0,
+            (cell / 4) as f32 * 8.0 + 8.0,
+        ];
+        for z in 0..extent.z() {
+            for y in 0..extent.y() {
+                for x in 0..extent.x() {
+                    let point = [x as f32, y as f32, z as f32];
+                    let distance = (0..3)
+                        .map(|axis| (point[axis] - centre[axis]).powi(2))
+                        .sum::<f32>()
+                        .sqrt();
+                    if distance <= 5.0 {
+                        values[extent.index(x, y, z) as usize] = 60_000;
+                    }
+                }
+            }
+        }
+    }
+    Volume::new(
+        extent,
+        spacing,
+        vec![Channel::new(
+            "beads",
+            [1.0, 0.6, 0.2],
+            VoxelData::U16(values),
+        )],
+    )
+}
+
+#[test]
+fn converges_a_hard_edged_isosurface_before_the_sample_budget() {
+    let Some(gpu) = gpu() else {
+        return;
+    };
+    let volume = beads_volume();
+    let pyramid = volume.pyramid();
+    let transfers = [TransferFunction::tinted([1.0, 0.6, 0.2])];
+    let channels = channels(&pyramid, &transfers)
+        .into_iter()
+        .map(|row| grana_render::ChannelRow {
+            volume: VolumeStyle::new(grana_display::VolumeMode::Isosurface, 0.5),
+            ..row
+        })
+        .collect::<Vec<_>>();
+    let scene = SceneFrame {
+        versions: versions(),
+        channels: &channels,
+        shading: Shading::default(),
+        step_scale: 0.5,
+        layers: &[],
+        splats: Splats::empty(),
+        overlays: &[],
+    };
+    let mut camera = Camera::new(35.0);
+    camera.fit(Vec3::from(volume.world_extent()), 1.0);
+    let mut renderer = build_renderer(&gpu, &pyramid);
+    let target = texture(&gpu, SIDE);
+    let view_texture = target.create_view(&Default::default());
+    let view = View {
+        target: &view_texture,
+        camera: &camera,
+        region: Region::none(),
+        scene: &scene,
+        viewport: WHOLE,
+        delivery: grana_render::Delivery::Immediate,
+    };
+    settle_with(&gpu, &mut renderer, || frame(&view), &volume);
+    let mut info = renderer
+        .draw(gpu.device(), gpu.queue(), frame(&view))
+        .expect("the isosurface draws");
+    let mut draws = 0;
+    while !info.converged && !info.exhausted && draws < 512 {
+        info = renderer
+            .draw(gpu.device(), gpu.queue(), frame(&view))
+            .expect("the isosurface draws");
+        draws += 1;
+    }
+    assert!(
+        info.converged,
+        "a hard edged isosurface ran to the sample budget at {} levels",
+        info.error
+    );
+    assert!(
+        info.error <= 2.0,
+        "the reported error {} exceeds the target at convergence",
+        info.error
     );
 }

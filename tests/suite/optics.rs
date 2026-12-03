@@ -6,11 +6,12 @@ use grana_volume::{BrickGrid, Clip, Extent, PackedBrick, Pyramid, Region, Spacin
 use crate::support::{Gpu, budget, gpu, read_pixels, spheres, splat, versions};
 
 const SIDE: u32 = 384;
+const FRAMES: u32 = 32;
 
 const WHOLE: [u32; 4] = [0, 0, SIDE, SIDE];
 
 #[test]
-fn keeps_one_scale_across_a_projection() {
+fn keeps_one_scale_across_depth_and_spreads_the_aperture() {
     let Some(gpu) = gpu() else {
         return;
     };
@@ -100,6 +101,10 @@ fn keeps_one_scale_across_a_projection() {
         camera.set_aperture(0.0);
         spread(&render(&camera))
     };
+    let aperture = {
+        camera.set_aperture(1.0);
+        spread(&render(&camera))
+    };
     let parallel = {
         camera.set_projection(CameraProjection::Orthographic);
         camera.set_aperture(0.0);
@@ -112,6 +117,14 @@ fn keeps_one_scale_across_a_projection() {
     assert!(
         (parallel.1 - parallel.0).abs() * 4.0 < parallel.0,
         "an orthographic projection keeps one scale across depth: {parallel:?}"
+    );
+    assert!(
+        aperture.1 > 1.35 * perspective.1,
+        "the aperture spreads an off focus marker: {aperture:?} against {perspective:?}"
+    );
+    assert!(
+        aperture.0 < 1.25 * perspective.0,
+        "the focus plane stays sharp under the aperture: {aperture:?} against {perspective:?}"
     );
 }
 
@@ -184,12 +197,13 @@ fn settle(gpu: &Gpu, renderer: &mut Renderer, frame: &Frame<'_, '_>, volume: &Vo
                     .collect::<Vec<_>>();
                 renderer.upload(&bricks);
             }
-        } else if info.drawn && info.settled && !info.fading {
+        } else if info.drawn && info.settled && info.age >= FRAMES && !info.fading {
             return;
         }
         assert!(
             std::time::Instant::now() < deadline,
-            "the optics view never settled: settled {}, pending {}",
+            "the optics view never settled: age {}, settled {}, pending {}",
+            info.age,
             info.settled,
             renderer.requests_pending()
         );

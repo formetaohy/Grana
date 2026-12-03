@@ -50,6 +50,7 @@ use crate::shadow::{self, Shadow, ShadowGroups, ShadowSpace};
 use crate::splat::SplatPasses;
 use crate::statistics::{Statistics, Transfer};
 use crate::target::SceneTarget;
+use crate::temporal;
 use crate::volume::VolumePass;
 use grana_volume::{CHANNEL_LIMIT, PACK};
 
@@ -82,17 +83,26 @@ pub struct FrameInfo {
     pub surfaces: SurfaceInfo,
     pub drawn: bool,
     pub presented: Option<u32>,
+    pub age: u32,
+    pub history: bool,
     pub rebuilt: bool,
     pub settled: bool,
     pub awaiting: bool,
     pub truncated: bool,
     pub starved: bool,
     pub fading: bool,
+    pub converged: bool,
+    pub exhausted: bool,
+    pub error: f32,
 }
 
 impl FrameInfo {
+    pub fn refined(self) -> bool {
+        self.converged || self.exhausted
+    }
+
     pub fn presentable(self) -> bool {
-        self.drawn && self.settled && !self.fading && self.surfaces.complete()
+        self.drawn && self.refined() && self.settled && !self.fading && self.surfaces.complete()
     }
 }
 
@@ -187,6 +197,8 @@ pub struct Renderer {
     seed: Vec<(u32, usize, Vec<u32>)>,
     reclaim: bool,
     degraded: Option<String>,
+    temporal: temporal::Resolve,
+    convergence: temporal::Convergence,
     fade: Option<Fade>,
     sections: Sections,
     sliced: bool,
@@ -244,6 +256,8 @@ impl Renderer {
             ..Default::default()
         });
         let sections = Sections::new(device, &layouts, pipelines);
+        let temporal = temporal::Resolve::new(device, &layouts, pipelines);
+        let convergence = temporal::Convergence::new(device, pipelines);
         let present = Present::new(device, format, pipelines);
         let volume = VolumePass::new(device, &layouts, pipelines);
         let surface = crate::surface::Pipeline::new(device, &layouts, pipelines);
@@ -284,6 +298,8 @@ impl Renderer {
             seed: Vec::new(),
             reclaim: false,
             degraded: None,
+            temporal,
+            convergence,
             fade: None,
             sections,
             sliced: false,
@@ -718,18 +734,23 @@ impl Renderer {
         resources.pyramid = pyramid.clone();
         resources.invalidate();
         self.residence.invalidate();
+        self.targets.restart();
+        self.convergence.invalidate();
         self.info = FrameInfo::default();
     }
 
     pub fn begin_export(&mut self) {
         self.targets.clear();
         self.residence.begin_export();
+        self.convergence.invalidate();
         self.exporting = true;
         self.fade = None;
         self.info = FrameInfo::default();
     }
 
     pub fn restart(&mut self) {
+        self.targets.restart();
+        self.convergence.invalidate();
         self.fade = None;
         self.info = FrameInfo::default();
     }
@@ -974,6 +995,8 @@ impl Renderer {
         }
         resources.damage(&scopes, &mut self.residence, self.time);
         self.residence.bump();
+        self.targets.restart();
+        self.convergence.invalidate();
     }
 
     pub fn request_pick(&mut self, device: &Device, queue: &Queue, point: [u32; 2]) -> bool {

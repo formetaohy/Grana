@@ -508,13 +508,15 @@ impl App {
                 let info = self.frame_info();
                 let surfaces = info.surfaces;
                 format!(
-                    "level {}, {} of {} bricks resident, {} of {} surface layers drawn with {} dropped, fading {}",
+                    "level {}, {} of {} bricks resident, {} of {} surface layers drawn with {} dropped, {} samples, converged {}, fading {}",
                     info.view.level,
                     info.view.resident,
                     info.view.demand,
                     surfaces.drawn(),
                     surfaces.requested(),
                     surfaces.dropped(),
+                    info.age,
+                    info.converged,
                     info.fading
                 )
             }

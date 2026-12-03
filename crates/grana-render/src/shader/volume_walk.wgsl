@@ -60,8 +60,12 @@ fn walk_cell_span(walk: Walk, voxel: vec3<f32>) -> f32 {
     return box_exit(box[0], box[1], voxel, walk.rate);
 }
 
-fn walk_stride(cursor: f32) -> f32 {
-    return local_step(cursor);
+fn spot_scale(spot: Spot) -> f32 {
+    return max(min(spot.scale.x, min(spot.scale.y, spot.scale.z)), 1.0);
+}
+
+fn walk_stride(walk: Walk, cursor: f32) -> f32 {
+    return max(local_step(cursor), frame.march.x / spot_scale(walk.spot));
 }
 
 fn dda_crossing(voxel: vec3<f32>, rate: vec3<f32>) -> vec3<f32> {

@@ -201,11 +201,16 @@ impl Offline {
             };
         }
         self.renderer.begin_export();
+        let samples = match demand.volume {
+            true => crate::export::SAMPLES,
+            false => 1,
+        };
         let mut export = match Export::start(
             &self.device,
             self.format,
             plan,
             needed.levels,
+            samples,
             claim,
             footprint,
         ) {
