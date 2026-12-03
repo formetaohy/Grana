@@ -22,7 +22,7 @@ const AO_BYTES: u64 = 1;
 
 const SURFACE_BYTES: u64 = 16;
 
-const VOLUME_BYTES: u64 = 24;
+const VOLUME_BYTES: u64 = 32;
 
 const SPLAT_SHARE: u64 = 8;
 
@@ -101,7 +101,7 @@ impl Frames {
         if demand.volume {
             textures += pixels * VOLUME_BYTES;
         }
-        if demand.surfaces {
+        if demand.surfaces || demand.volume {
             textures += pixels * (NORMAL_BYTES + AO_BYTES) + half * (AO_BYTES + SURFACE_BYTES);
         }
         let fragments = if demand.transparent {

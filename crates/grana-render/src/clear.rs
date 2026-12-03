@@ -17,6 +17,7 @@ pub(crate) fn volume(
     radiance: &TextureView,
     surface: &TextureView,
     normal: &TextureView,
+    ambient: &TextureView,
 ) {
     let _ = encoder.begin_render_pass(&RenderPassDescriptor {
         label: Some("grana.volume.clear.pass"),
@@ -32,6 +33,7 @@ pub(crate) fn volume(
                 },
             )),
             Some(cleared(normal, wgpu::Color::TRANSPARENT)),
+            Some(cleared(ambient, wgpu::Color::TRANSPARENT)),
         ],
         depth_stencil_attachment: None,
         ..Default::default()

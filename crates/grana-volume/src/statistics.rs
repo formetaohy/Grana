@@ -8,6 +8,8 @@ const ADJACENCY_AGREEMENT: f64 = 0.75;
 
 const ADJACENCY_FLOOR: u64 = 64;
 
+const NAMED_EVERY: u32 = 2;
+
 pub const LABEL_LIMIT: u32 = 65535;
 
 #[derive(Clone, Copy, Debug)]
@@ -48,12 +50,15 @@ impl Evidence {
         if !self.integral || low != 0.0 || self.pairs < ADJACENCY_FLOOR {
             return None;
         }
-        let labels = distinct.checked_sub(1)?;
-        if !(2..=LABEL_LIMIT).contains(&labels) || high != f64::from(labels) {
+        if !(2.0..=f64::from(LABEL_LIMIT)).contains(&high) {
             return None;
         }
-        let agreeing = self.equal as f64 >= ADJACENCY_AGREEMENT * self.pairs as f64;
-        agreeing.then_some(labels)
+        let identifiers = self.equal as f64 >= ADJACENCY_AGREEMENT * self.pairs as f64;
+        let span = high as u32;
+        if !identifiers || span > NAMED_EVERY * distinct {
+            return None;
+        }
+        Some(span)
     }
 }
 
@@ -273,7 +278,7 @@ mod tests {
         assert_eq!(
             held.domain(0.0, 600.0, 601),
             Some(600),
-            "a thousand object ids stay a label domain"
+            "ids past a byte stay a label domain"
         );
         assert_eq!(
             held.domain(0.0, 70_000.0, 70_001),
@@ -283,7 +288,18 @@ mod tests {
         assert_eq!(
             plateaus(&[0.0, 0.0, 1.0, 1.0, 999.0, 999.0]).domain(0.0, 999.0, 3),
             None,
-            "ids with holes stay scalar until the row table follows their span"
+            "a span far wider than its ids stays scalar"
+        );
+        let mut holes = Vec::new();
+        for label in [0.0f64, 2.0, 5.0, 8.0] {
+            for _ in 0..5 {
+                holes.push(label);
+            }
+        }
+        assert_eq!(
+            plateaus(&holes).domain(0.0, 8.0, 4),
+            Some(8),
+            "ids with small holes name the rows their span covers"
         );
     }
 }

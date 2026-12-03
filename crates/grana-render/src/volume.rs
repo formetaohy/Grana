@@ -99,6 +99,7 @@ pub(crate) struct VolumePass {
 
 pub(crate) struct MarchFrame<'a> {
     pub radiance: &'a TextureView,
+    pub ambient: &'a TextureView,
     pub surface: &'a TextureView,
     pub normal: &'a TextureView,
     pub scene: &'a BindGroup,
@@ -123,6 +124,7 @@ pub(crate) struct CompositeFrame<'a> {
     pub region: [u32; 4],
     pub scene: &'a BindGroup,
     pub volume: &'a BindGroup,
+    pub occlusion: &'a BindGroup,
     pub oit: &'a BindGroup,
 }
 
@@ -148,6 +150,7 @@ impl VolumePass {
                     (VOLUME_FORMAT, None),
                     (VOLUME_SURFACE_FORMAT, None),
                     (VOLUME_NORMAL_FORMAT, None),
+                    (VOLUME_FORMAT, None),
                 ],
                 depth: None,
             },
@@ -203,6 +206,7 @@ impl VolumePass {
                 Some(load(frame.radiance)),
                 Some(load(frame.surface)),
                 Some(load(frame.normal)),
+                Some(load(frame.ambient)),
             ],
             depth_stencil_attachment: None,
             ..Default::default()
@@ -239,6 +243,7 @@ impl VolumePass {
         pass.set_pipeline(&self.composite);
         pass.set_bind_group(0, frame.scene, &[]);
         pass.set_bind_group(1, frame.volume, &[]);
+        pass.set_bind_group(2, frame.occlusion, &[]);
         pass.set_bind_group(4, frame.oit, &[]);
         pass.draw(0..3, 0..1);
     }

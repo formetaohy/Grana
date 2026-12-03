@@ -1,17 +1,34 @@
 @group(1) @binding(0) var volume_radiance: texture_2d<f32>;
 @group(1) @binding(1) var volume_surface: texture_2d<f32>;
+@group(1) @binding(3) var volume_ambient: texture_2d<f32>;
+
+@group(2) @binding(0) var ambient_occlusion: texture_2d<f32>;
 
 struct Slab {
-    radiance: vec3<f32>,
+    direct: vec3<f32>,
+    ambient: vec3<f32>,
     opacity: f32,
     depth: f32,
+}
+
+fn occlusion_at(pixel: vec2<i32>) -> f32 {
+    let extent = vec2<i32>(textureDimensions(ambient_occlusion));
+    let at = clamp(pixel, vec2<i32>(0), extent - vec2<i32>(1));
+    return textureLoad(ambient_occlusion, at, 0).r;
 }
 
 fn resolve_slab(clip_position: vec4<f32>) -> Slab {
     let at = vec2<i32>(clip_position.xy);
     let radiance = textureLoad(volume_radiance, at, 0);
+    let ambient = textureLoad(volume_ambient, at, 0).rgb;
     let surface = textureLoad(volume_surface, at, 0);
-    return Slab(radiance.rgb, radiance.a, surface.y);
+    let occlusion = occlusion_at(at);
+    return Slab(
+        radiance.rgb - ambient,
+        ambient * occlusion,
+        radiance.a,
+        surface.y,
+    );
 }
 
 @fragment
@@ -32,7 +49,7 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
         radiance = layer.rgb + (1.0 - layer.a) * radiance;
         transmittance *= 1.0 - layer.a;
     }
-    radiance = slab.radiance + (1.0 - slab.opacity) * radiance;
+    radiance = slab.direct + slab.ambient + (1.0 - slab.opacity) * radiance;
     transmittance *= 1.0 - slab.opacity;
     for (var index = boundary; index > 0u; index -= 1u) {
         let layer = layer_color(layers.color[index - 1u]);

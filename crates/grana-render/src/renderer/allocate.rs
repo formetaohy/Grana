@@ -19,13 +19,14 @@ pub(super) fn targets(
     needed: Needed,
 ) -> Result<(), String> {
     let size = target.size;
-    if needed.surfaces && !needed.slice {
+    let surfacing = (needed.surfaces || needed.volume) && !needed.slice;
+    if surfacing {
         if target.normal.is_none() {
             target.normal = Some(crate::target::NormalTarget::new(device, size));
             target.ao = Some(crate::ao::Ao::new(device, layouts, gtao, size));
             target.surface = Some(crate::surface::Target::new(device, layouts, size));
         }
-    } else if !needed.surfaces && target.normal.is_some() {
+    } else if target.normal.is_some() {
         target.normal = None;
         target.ao = None;
         target.surface = None;
@@ -40,6 +41,7 @@ pub(super) fn targets(
                 volume.radiance(),
                 volume.surface(),
                 volume.normal(),
+                volume.ambient(),
             );
             target.volume = Some(volume);
         }

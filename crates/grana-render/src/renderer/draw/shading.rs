@@ -95,6 +95,7 @@ pub(super) fn encode(stage: Stage<'_>) {
                 region,
                 scene: table.group(),
                 volume: staged.group(),
+                occlusion: ao,
                 oit: oit_group,
             },
         );

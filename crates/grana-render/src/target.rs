@@ -110,6 +110,7 @@ impl NormalTarget {
 
 pub(crate) struct Volume {
     radiance: TextureView,
+    ambient: TextureView,
     surface: TextureView,
     normal: TextureView,
     group: BindGroup,
@@ -126,6 +127,13 @@ impl Volume {
         let radiance = attachment(
             device,
             "grana.volume.radiance",
+            extent,
+            VOLUME_FORMAT,
+            TextureUsages::RENDER_ATTACHMENT | TextureUsages::TEXTURE_BINDING,
+        );
+        let ambient = attachment(
+            device,
+            "grana.volume.ambient",
             extent,
             VOLUME_FORMAT,
             TextureUsages::RENDER_ATTACHMENT | TextureUsages::TEXTURE_BINDING,
@@ -160,14 +168,19 @@ impl Volume {
                     binding: 2,
                     resource: wgpu::BindingResource::TextureView(&normal),
                 },
+                BindGroupEntry {
+                    binding: 3,
+                    resource: wgpu::BindingResource::TextureView(&ambient),
+                },
             ],
         });
         Self {
             radiance,
+            ambient,
             surface,
             normal,
             group,
-            bytes: bytes(VOLUME_FORMAT, extent)
+            bytes: 2 * bytes(VOLUME_FORMAT, extent)
                 + bytes(VOLUME_SURFACE_FORMAT, extent)
                 + bytes(VOLUME_NORMAL_FORMAT, extent),
         }
@@ -179,6 +192,10 @@ impl Volume {
 
     pub fn radiance(&self) -> &TextureView {
         &self.radiance
+    }
+
+    pub fn ambient(&self) -> &TextureView {
+        &self.ambient
     }
 
     pub fn surface(&self) -> &TextureView {

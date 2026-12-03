@@ -591,6 +591,7 @@ fn channel_rows(scene: &Scene, labels: Vec<Option<Labels>>) -> Vec<ChannelRow> {
 fn label_tables(scene: &Scene) -> (Vec<Option<Labels>>, Vec<LabelRows>) {
     let mut tables = (0..scene.channels.len()).map(|_| None).collect::<Vec<_>>();
     let mut rows = Vec::new();
+    let mut base = 0u32;
     for (channel, table) in tables.iter_mut().enumerate() {
         let Some(set) = scene
             .traced_object(channel)
@@ -598,14 +599,15 @@ fn label_tables(scene: &Scene) -> (Vec<Option<Labels>>, Vec<LabelRows>) {
         else {
             continue;
         };
-        let (labels, picks) = label_table(scene, set);
+        let (labels, picks) = label_table(scene, set, base);
+        base += labels.span();
         *table = Some(labels);
         rows.push(picks);
     }
     (tables, rows)
 }
 
-fn label_table(scene: &Scene, set: &ObjectSet) -> (Labels, LabelRows) {
+fn label_table(scene: &Scene, set: &ObjectSet, base: u32) -> (Labels, LabelRows) {
     let span = label_span(scene.channel(set.channel()));
     let width = span as usize;
     let mut rows = vec![Label::new(1.0, false); width];
@@ -643,7 +645,7 @@ fn label_table(scene: &Scene, set: &ObjectSet) -> (Labels, LabelRows) {
     (
         Labels::new(span, rows.into()),
         LabelRows {
-            base: set.channel() as u32 * span,
+            base,
             ids: ids.into(),
         },
     )

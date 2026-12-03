@@ -4,6 +4,7 @@ const NO_ROW: u32 = 0xffffffffu;
 
 struct March {
     radiance: vec3<f32>,
+    ambient: vec3<f32>,
     transmittance: f32,
     surface: vec2<f32>,
     normal: vec4<f32>,
@@ -15,6 +16,7 @@ struct VolumeOutput {
     @location(0) radiance: vec4<f32>,
     @location(1) surface: vec2<f32>,
     @location(2) normal: vec4<f32>,
+    @location(3) ambient: vec4<f32>,
 }
 
 struct PickOutput {
@@ -24,6 +26,7 @@ struct PickOutput {
 
 fn empty_march() -> March {
     return March(
+        vec3<f32>(0.0),
         vec3<f32>(0.0),
         1.0,
         vec2<f32>(UNREACHED_DEPTH, UNREACHED_DEPTH),
@@ -106,13 +109,12 @@ fn march_volume(
                 limit - cursor,
             );
             if (solids != 0u) {
-                let hit = solid_test(walk.spot, local, solids);
+                let hit = solid_sample(walk.spot, local, solids);
                 if (hit.found) {
-                    let field = solid_field(walk.spot, hit, local);
-                    let slope = dot(field.gradient, walk.rate * walk.spot.scale);
+                    let slope = dot(hit.gradient, walk.rate * walk.spot.scale);
                     let offset = select(
                         0.0,
-                        (solid_threshold(hit.channel) - field.value) / slope,
+                        (solid_threshold(hit.channel) - hit.value) / slope,
                         abs(slope) > 1.0e-9,
                     );
                     let reach = cursor + clamp(offset, -segment, segment);
@@ -124,23 +126,27 @@ fn march_volume(
                         march.surface = vec2<f32>(depth, depth);
                         return march;
                     }
-                    let normal = sample_normal(walk.spot, field.gradient);
-                    let density = solid_coverage(field, hit.channel)
-                        * SOLID_EXTINCTION
-                        * channel_opacity(hit.channel);
-                    let alpha = 1.0 - exp(-density * segment * walk.voxels);
-                    let lit = volume_lighting(solid_albedo(hit), normal, world);
-                    march.radiance += march.transmittance * alpha * lit;
-                    march.transmittance *= 1.0 - alpha;
+                    let normal = sample_normal(walk.spot, hit.gradient);
+                    let tau = SOLID_EXTINCTION * channel_opacity(hit.channel)
+                        * hit.density
+                        * segment
+                        * walk.voxels;
+                    let alpha = 1.0 - exp(-tau);
+                    if (alpha > 0.0) {
+                        let lit = volume_lighting(solid_albedo(hit), normal, world);
+                        march.radiance += march.transmittance * alpha * (lit.ambient + lit.direct);
+                        march.ambient += march.transmittance * alpha * lit.ambient;
+                        march.transmittance *= 1.0 - alpha;
+                        if (march.surface.x >= UNREACHED_DEPTH) {
+                            march.surface.x = depth;
+                        }
+                        if (march.surface.y >= 1.0) {
+                            march.surface.y = depth;
+                            march.normal = normal;
+                        }
+                    }
                     march.row = solid_row(hit);
                     march.solid = true;
-                    if (march.surface.x >= UNREACHED_DEPTH) {
-                        march.surface.x = depth;
-                    }
-                    if (march.surface.y >= 1.0) {
-                        march.surface.y = depth;
-                        march.normal = normal;
-                    }
                     if (march.transmittance < MINIMUM_TRANSMITTANCE) {
                         return march;
                     }
@@ -155,7 +161,8 @@ fn march_volume(
                     let albedo = sample.emission / max(sample.extinction, OPTICAL_MINIMUM_TAU);
                     let normal = sample_normal(walk.spot, sample.gradient);
                     let lit = volume_lighting(albedo, normal, world);
-                    march.radiance += march.transmittance * alpha * lit;
+                    march.radiance += march.transmittance * alpha * (lit.ambient + lit.direct);
+                    march.ambient += march.transmittance * alpha * lit.ambient;
                     march.transmittance *= 1.0 - alpha;
                     if (march.surface.x >= UNREACHED_DEPTH) {
                         march.surface.x = clip_depth(world);
@@ -225,6 +232,7 @@ fn fs_main(input: VertexOutput) -> VolumeOutput {
         vec4<f32>(march.radiance, 1.0 - march.transmittance),
         march.surface,
         march.normal,
+        vec4<f32>(march.ambient, 0.0),
     );
 }
 

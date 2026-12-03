@@ -4505,3 +4505,133 @@ fn converges_a_hard_edged_isosurface_before_the_sample_budget() {
         info.error
     );
 }
+
+fn resident_frame(
+    gpu: &Gpu,
+    renderer: &mut Renderer,
+    view: &View<'_>,
+    volume: &Volume,
+) -> FrameInfo {
+    let mut info = renderer
+        .draw(gpu.device(), gpu.queue(), frame(view))
+        .expect("the sheet draws");
+    let mut guard = 0;
+    while info.awaiting && guard < 128 {
+        if renderer.requests_pending()
+            && let Some(requests) = next_demand(gpu, renderer)
+        {
+            let bricks = pack(volume, &requests.volume);
+            renderer.upload(&bricks);
+        }
+        info = renderer
+            .draw(gpu.device(), gpu.queue(), frame(view))
+            .expect("the sheet draws");
+        guard += 1;
+    }
+    info
+}
+
+#[test]
+fn a_thin_sheet_draws_one_smooth_surface_from_every_angle() {
+    let Some(gpu) = gpu() else {
+        return;
+    };
+    for (yaw, pitch) in [(0.55f32, 0.32f32), (1.41, 0.66)] {
+        let volume = sheet_volume(Spacing::new(1.0, 1.0, 1.0));
+        let pyramid = volume.pyramid();
+        let tint = pyramid.channels()[0].tint();
+        let mut row = channels(&pyramid, &[TransferFunction::tinted(tint)]);
+        row[0].labels = Some(label_rows(
+            grana_render::label_span(&pyramid.channels()[0]),
+            None,
+        ));
+        let target = texture(&gpu, SIDE);
+        let view_texture = target.create_view(&Default::default());
+        let mut camera = Camera::new(35.0);
+        camera.fit(Vec3::from(pyramid.level(0).world_extent()), 1.0);
+        let mut state = camera.state();
+        state.aperture = 0.0;
+        state.yaw = yaw;
+        state.pitch = pitch;
+        camera.restore(state);
+        let scene = SceneFrame {
+            versions: versions(),
+            channels: &row,
+            shading: Shading::default(),
+            step_scale: 1.0,
+            layers: &[],
+            splats: Splats::empty(),
+            overlays: &[],
+        };
+        let mut renderer = build_renderer(&gpu, &pyramid);
+        let resident = {
+            let view = View {
+                target: &view_texture,
+                camera: &camera,
+                region: Region::none(),
+                scene: &scene,
+                viewport: WHOLE,
+                delivery: grana_render::Delivery::Immediate,
+            };
+            resident_frame(&gpu, &mut renderer, &view, &volume)
+        };
+        assert!(!resident.awaiting, "the sheet never settles its bricks");
+        state.yaw = yaw + 0.0005;
+        camera.restore(state);
+        let info = {
+            let view = View {
+                target: &view_texture,
+                camera: &camera,
+                region: Region::none(),
+                scene: &scene,
+                viewport: WHOLE,
+                delivery: grana_render::Delivery::Immediate,
+            };
+            renderer
+                .draw(gpu.device(), gpu.queue(), frame(&view))
+                .expect("the sheet draws")
+        };
+        assert_eq!(info.age, 1, "the sheet draws a single sample");
+        let pixels = read_pixels(&gpu, &target, [SIDE, SIDE]);
+        let luma = |x: i32, y: i32| {
+            let pixel = &pixels[(y as u32 * SIDE + x as u32) as usize];
+            0.2126 * f32::from(pixel[0])
+                + 0.7152 * f32::from(pixel[1])
+                + 0.0722 * f32::from(pixel[2])
+        };
+        let lit = |x: i32, y: i32| luma(x, y) > 8.0;
+        let mut interior = Vec::new();
+        let mut sheet = 0usize;
+        for y in 1..SIDE as i32 - 1 {
+            for x in 1..SIDE as i32 - 1 {
+                let mut all = true;
+                for dy in -1..=1 {
+                    for dx in -1..=1 {
+                        all &= lit(x + dx, y + dy);
+                    }
+                }
+                if lit(x, y) {
+                    sheet += 1;
+                }
+                if all {
+                    let neighbours =
+                        (luma(x - 1, y) + luma(x + 1, y) + luma(x, y - 1) + luma(x, y + 1)) / 4.0;
+                    interior.push((luma(x, y) - neighbours).abs());
+                }
+            }
+        }
+        assert!(
+            sheet > 0,
+            "the sheet is invisible at yaw {yaw} pitch {pitch}"
+        );
+        assert!(
+            !interior.is_empty(),
+            "the sheet holds no interior at yaw {yaw} pitch {pitch}"
+        );
+        let roughness = interior.iter().sum::<f32>() / interior.len() as f32;
+        assert!(
+            roughness < 20.0,
+            "a one voxel sheet dithers per sample at yaw {yaw} pitch {pitch}: roughness {roughness:.2}"
+        );
+    }
+}

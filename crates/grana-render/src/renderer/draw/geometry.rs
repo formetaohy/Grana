@@ -49,7 +49,8 @@ pub(super) fn encode(stage: Stage<'_>) {
         dummy_volume,
     } = stage;
     let region = features.region;
-    let surfacing = features.surfaces && !features.slice && target.normal.is_some();
+    let surfacing =
+        (features.surfaces || features.volume) && !features.slice && target.normal.is_some();
     crate::clear::scene(encoder, target.scene.color(), target.scene.depth());
     if surfacing && let Some(meshes) = meshes {
         meshes.draw_normal(
@@ -68,6 +69,7 @@ pub(super) fn encode(stage: Stage<'_>) {
             region,
             MarchFrame {
                 radiance: staged.radiance(),
+                ambient: staged.ambient(),
                 surface: staged.surface(),
                 normal: staged.normal(),
                 scene: table.group(),

@@ -291,7 +291,7 @@ impl Layouts {
         });
         let volume_read = device.create_bind_group_layout(&BindGroupLayoutDescriptor {
             label: Some("grana.volume.read.layout"),
-            entries: &[unfiltered(0), unfiltered(1), unfiltered(2)],
+            entries: &[unfiltered(0), unfiltered(1), unfiltered(2), unfiltered(3)],
         });
         let volume_march = device.create_pipeline_layout(&PipelineLayoutDescriptor {
             label: Some("grana.volume.march.layout"),
@@ -311,7 +311,7 @@ impl Layouts {
             bind_group_layouts: &[
                 Some(&scene),
                 Some(&volume_read),
-                None,
+                Some(&ao_read),
                 None,
                 Some(&oit_read),
             ],
