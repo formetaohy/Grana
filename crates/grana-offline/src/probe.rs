@@ -13,7 +13,7 @@ use crate::task::Bricks;
 
 const CHUNK: usize = 1024;
 
-const CACHE_BYTES: u64 = 256 << 20;
+const CACHE_LIMIT: u64 = 2 << 30;
 
 pub(crate) struct Probe {
     pub(crate) detail: Detail,
@@ -68,7 +68,8 @@ pub(crate) fn scan(scan: Scan<'_>) -> Result<Option<Probe>, String> {
         .unwrap_or(0);
     let mut visited = 0u32;
     let mut known = HashMap::<(u32, usize, u32), bool>::new();
-    let mut cache = Cache::new(CACHE_BYTES);
+    let cache_bytes = (limit as u64).saturating_mul(pyramid.brick_bytes().max(1));
+    let mut cache = Cache::new(cache_bytes.min(CACHE_LIMIT));
     let mut counts = Vec::with_capacity(views.len());
     'views: for (time, visible) in &views {
         let warps = scene.drift_warps(*time);

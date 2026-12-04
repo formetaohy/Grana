@@ -116,7 +116,7 @@ impl Resources {
             crate::label::label_capacity(pyramid),
             coverage.entries(),
         );
-        let upload = crate::upload::Upload::new(device);
+        let upload = crate::upload::Upload::new(device, plan.staging());
         let (peak_dummy, peak_dummy_read) = crate::peak::dummy(device, layouts);
         let resources = Self {
             pyramid: pyramid.clone(),
@@ -151,7 +151,7 @@ impl Resources {
             + self.occupancy.bytes()
             + self.shadow.bytes()
             + self.scene.bytes()
-            + crate::upload::Upload::bytes()
+            + self.upload.bytes()
             + 2 * crate::peak::SUPPORT_BYTES
     }
 
@@ -173,8 +173,9 @@ impl Resources {
         } = self;
         for (_, slot) in &carried {
             occupancy.adopt(*slot, old.occupancy.columns(*slot));
-            occupancy.flush(upload, *slot);
+            occupancy.touch(*slot);
         }
+        occupancy.publish(upload);
     }
 
     pub(super) fn slots(&self) -> usize {
@@ -405,7 +406,7 @@ impl Resources {
                             staged.push((pack, slot, position));
                             occupy(&mut values, occupancy, slot, pack, block);
                         }
-                        occupancy.flush(upload, slot);
+                        occupancy.touch(slot);
                         generation += 1;
                         if bound {
                             shadow.mark(level, index);
@@ -461,7 +462,7 @@ impl Resources {
                 staged.push((pack, *slot, position));
                 occupy(&mut values, occupancy, *slot, pack, block);
             }
-            occupancy.flush(upload, *slot);
+            occupancy.touch(*slot);
             atlas.assign(
                 *slot,
                 ResidentBrick {
@@ -492,6 +493,7 @@ impl Resources {
         if advance {
             residence.set_generation(generation);
         }
+        occupancy.publish(upload);
         stage(upload, atlas, bricks, staged);
         let uploaded = settled.len();
         for request in settled {

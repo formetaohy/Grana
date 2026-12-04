@@ -268,6 +268,7 @@ impl Renderer {
             resources.evict_other_times(frame.time);
         }
         let projection = resources.scene.packs()[2] != 0;
+        let probe = std::time::Instant::now();
         let outlook = residence.adapt(Adapt {
             volume: shot.volume,
             pyramid: &resources.pyramid,
@@ -327,6 +328,8 @@ impl Renderer {
         info.truncated = outlook.truncated;
         info.starved = outlook.starved;
         info.surfaces = SurfaceInfo::default();
+        let adapt_time = probe.elapsed();
+        let planned = std::time::Instant::now();
         plan::prepare(plan::Tables {
             bricks: &mut resources.bricks,
             pyramid: &resources.pyramid,
@@ -337,7 +340,24 @@ impl Renderer {
             time: frame.time,
             content: residence.content(),
         });
-        transfer.add(resources.upload.flush(device, queue));
+        let plan_time = planned.elapsed();
+        let flushing = std::time::Instant::now();
+        let counters = resources.upload.flush(device, queue);
+        transfer.add(counters);
+        let flushed = flushing.elapsed();
+        if std::env::var_os("GRANA_TRACE").is_some() {
+            eprintln!(
+                "prepare adapt={:.1}ms plan={:.1}ms flush={:.1}ms staged={:.1}MiB payload={:.1}MiB copies={} chunks={} bricks={}",
+                adapt_time.as_secs_f64() * 1.0e3,
+                plan_time.as_secs_f64() * 1.0e3,
+                flushed.as_secs_f64() * 1.0e3,
+                counters.staged as f64 / (1u64 << 20) as f64,
+                counters.payload as f64 / (1u64 << 20) as f64,
+                counters.copies,
+                counters.chunks,
+                counters.bricks,
+            );
+        }
         let table = plan::table(&resources.bricks, outlook.window);
         let reach = crate::frame::reach(frame.camera, table);
 

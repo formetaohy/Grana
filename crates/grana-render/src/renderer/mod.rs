@@ -561,7 +561,12 @@ impl Renderer {
     ) -> Result<usize, String> {
         let max_dimension = device.limits().max_texture_dimension_3d;
         let labels = self.labels_capacity(pyramid);
-        let least = reserve::least(pyramid, reserve::slot_bytes(pyramid), labels);
+        let least = reserve::least(
+            pyramid,
+            reserve::slot_bytes(pyramid),
+            labels,
+            crate::upload::staging(self.total),
+        );
         let mut allocation = allocation;
         let mut shrunk = false;
         let mut held = self.resources.take();
@@ -769,6 +774,7 @@ impl Renderer {
             &resources.pyramid,
             reserve::slot_bytes(&resources.pyramid),
             self.labels_capacity(&resources.pyramid),
+            crate::upload::staging(self.total),
         )
     }
 
@@ -900,6 +906,7 @@ impl Renderer {
                 pyramid,
                 reserve::slot_bytes(pyramid),
                 self.labels_capacity(pyramid),
+                crate::upload::staging(self.total),
             ),
         )?;
         self.frames = split.frames;

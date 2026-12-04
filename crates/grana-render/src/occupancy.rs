@@ -20,6 +20,7 @@ pub(crate) struct Occupancy {
     buffer: Buffer,
     columns: Vec<u16>,
     words: Vec<u32>,
+    dirty: Vec<u32>,
     slots: usize,
 }
 
@@ -38,7 +39,8 @@ impl Occupancy {
         Self {
             buffer,
             columns: vec![0; slots * PACK_LIMIT * CELL_WORDS],
-            words: vec![0; STRIDE_WORDS],
+            words: vec![0; slots * STRIDE_WORDS],
+            dirty: Vec::new(),
             slots,
         }
     }
@@ -105,13 +107,15 @@ impl Occupancy {
         }
     }
 
-    pub fn flush(&mut self, upload: &mut Upload, slot: u32) {
+    pub fn touch(&mut self, slot: u32) {
         assert!(
             (slot as usize) < self.slots,
             "an occupancy slot lies inside the table"
         );
         let base = slot as usize * PACK_LIMIT * CELL_WORDS;
-        for (word, occupied) in self.words.iter_mut().enumerate() {
+        let target = slot as usize * STRIDE_WORDS;
+        self.dirty.push(slot);
+        for word in 0..STRIDE_WORDS {
             let mut value = 0u16;
             let mut packs = 0u32;
             for pack in 0..PACK_LIMIT {
@@ -121,12 +125,36 @@ impl Occupancy {
                     packs |= 1 << pack;
                 }
             }
-            *occupied = u32::from(value) | (packs << MASK_SHIFT);
+            self.words[target + word] = u32::from(value) | (packs << MASK_SHIFT);
         }
+    }
+
+    pub fn publish(&mut self, upload: &mut Upload) {
+        if self.dirty.is_empty() {
+            return;
+        }
+        self.dirty.sort_unstable();
+        self.dirty.dedup();
+        let mut run = self.dirty[0]..self.dirty[0] + 1;
+        for slot in self.dirty.iter().copied().skip(1) {
+            if slot == run.end {
+                run.end = slot + 1;
+            } else {
+                self.run(upload, run.clone());
+                run = slot..slot + 1;
+            }
+        }
+        self.run(upload, run);
+        self.dirty.clear();
+    }
+
+    fn run(&self, upload: &mut Upload, run: std::ops::Range<u32>) {
+        let start = run.start as usize * STRIDE_WORDS;
+        let end = run.end as usize * STRIDE_WORDS;
         upload.buffer(
             &self.buffer,
-            (slot as usize * STRIDE_WORDS * size_of::<u32>()) as u64,
-            cast_slice(&self.words),
+            (start * size_of::<u32>()) as u64,
+            cast_slice(&self.words[start..end]),
         );
     }
 }

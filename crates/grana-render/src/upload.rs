@@ -7,9 +7,20 @@ use wgpu::{
 
 const ALIGNMENT: usize = wgpu::COPY_BYTES_PER_ROW_ALIGNMENT as usize;
 
-pub(crate) const STAGING_BYTES: u64 = 16 << 20;
+pub(crate) const PART_BYTES: u64 = 16 << 20;
+
+const WIDE_PARTS: u64 = 4;
+
+const WIDE_BUDGET: u64 = 2 << 30;
 
 const GATHER_BYTES: usize = 128 << 10;
+
+pub(crate) fn staging(budget: u64) -> u64 {
+    match budget >= WIDE_BUDGET {
+        true => PART_BYTES * WIDE_PARTS,
+        false => PART_BYTES,
+    }
+}
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) struct Counters {
@@ -49,6 +60,7 @@ impl Copy {
 
 pub(crate) struct Upload {
     buffer: Buffer,
+    window: u64,
     bytes: Vec<u8>,
     filled: usize,
     copies: Vec<Copy>,
@@ -62,14 +74,17 @@ pub(crate) struct Upload {
 }
 
 impl Upload {
-    pub fn new(device: &Device) -> Self {
+    pub fn new(device: &Device, window: u64) -> Self {
+        assert!(window > 0, "an upload staging window holds a positive run");
+        let buffer = device.create_buffer(&BufferDescriptor {
+            label: Some("grana.upload.staging"),
+            size: window,
+            usage: BufferUsages::COPY_SRC | BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
         Self {
-            buffer: device.create_buffer(&BufferDescriptor {
-                label: Some("grana.upload.staging"),
-                size: STAGING_BYTES,
-                usage: BufferUsages::COPY_SRC | BufferUsages::COPY_DST,
-                mapped_at_creation: false,
-            }),
+            buffer,
+            window,
             bytes: Vec::new(),
             filled: 0,
             copies: Vec::new(),
@@ -83,8 +98,8 @@ impl Upload {
         }
     }
 
-    pub fn bytes() -> u64 {
-        STAGING_BYTES
+    pub fn bytes(&self) -> u64 {
+        self.window
     }
 
     pub fn bricks(
@@ -112,7 +127,7 @@ impl Upload {
         self.bricks += columns.len() as u64;
         self.textures += 1;
         let rows = extent * extent;
-        let width = width(stride, rows).min(columns.len());
+        let width = width(stride, rows, self.window as usize).min(columns.len());
         let mut first = 0;
         while first < columns.len() {
             let (offset, room) = self.room(ALIGNMENT);
@@ -183,7 +198,7 @@ impl Upload {
     }
 
     pub fn flush(&mut self, device: &Device, queue: &Queue) -> Counters {
-        let chunk = STAGING_BYTES as usize;
+        let chunk = self.window as usize;
         let mut first = 0;
         while first < self.copies.len() {
             let start = self.copies[first].offset() as usize / chunk * chunk;
@@ -263,7 +278,7 @@ impl Upload {
     fn reserve_at(&mut self, offset: usize, len: usize) -> usize {
         let end = offset + len;
         assert!(
-            end <= (offset / STAGING_BYTES as usize + 1) * STAGING_BYTES as usize,
+            end <= (offset / self.window as usize + 1) * self.window as usize,
             "an uploaded run fits one staging window"
         );
         if self.bytes.len() < end {
@@ -274,14 +289,14 @@ impl Upload {
     }
 
     fn room(&self, alignment: usize) -> (usize, usize) {
-        let chunk = STAGING_BYTES as usize;
+        let chunk = self.window as usize;
         let offset = self.filled.next_multiple_of(alignment);
         let end = (offset / chunk + 1) * chunk;
         (offset, end - offset)
     }
 
     fn skip(&mut self, alignment: usize) {
-        let chunk = STAGING_BYTES as usize;
+        let chunk = self.window as usize;
         self.filled = self
             .filled
             .next_multiple_of(alignment)
@@ -296,13 +311,13 @@ fn columns_in(room: usize, stride: usize, rows: usize) -> Option<usize> {
         .find(|count| (stride * count).next_multiple_of(ALIGNMENT) * rows <= room)
 }
 
-fn width(stride: usize, rows: usize) -> usize {
+fn width(stride: usize, rows: usize, window: usize) -> usize {
     let mut best = 1;
     let mut packed = 0.0;
     for candidate in 1.. {
         let payload = stride * candidate;
         let row = payload.next_multiple_of(ALIGNMENT);
-        if row * rows > STAGING_BYTES as usize {
+        if row * rows > window {
             break;
         }
         let density = payload as f64 / row as f64;

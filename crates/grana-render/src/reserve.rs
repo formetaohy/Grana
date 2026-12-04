@@ -6,7 +6,7 @@ use crate::occupancy;
 use crate::shadow;
 use crate::slots::Slots;
 use crate::table;
-use crate::upload::Upload;
+use crate::upload;
 
 const RECORD_SHARE: u64 = 16;
 
@@ -87,6 +87,7 @@ pub(crate) struct Plan {
     slots: Slots,
     record_limit: usize,
     slot_bytes: u64,
+    staging: u64,
     surface: u64,
     charges: Charges,
 }
@@ -102,26 +103,40 @@ impl Plan {
         let slot_bytes = slot_bytes(pyramid);
         match allocation {
             Allocation::Display { budget, volume } => {
-                let (slots, record_limit, surface) =
-                    display(pyramid, budget, slot_bytes, labels, max_dimension, volume)?;
-                let charges = dataset(pyramid, slots, record_limit, labels);
-                Ok(Self::assemble(
+                let staging = upload::staging(budget);
+                let (slots, record_limit, surface) = display(
+                    pyramid,
                     budget,
-                    slots,
-                    record_limit,
                     slot_bytes,
-                    surface,
+                    labels,
+                    max_dimension,
+                    volume,
+                    staging,
+                )?;
+                let charges = dataset(pyramid, slots, record_limit, labels, staging);
+                Ok(Self::assemble(
+                    Self {
+                        target: budget,
+                        slots,
+                        record_limit,
+                        slot_bytes,
+                        staging,
+                        surface,
+                        charges,
+                    },
                     charges,
                     footprint,
                 ))
             }
             Allocation::Export { slots, ceiling } => {
+                let staging = upload::staging(ceiling);
                 let record_limit = brick_count(pyramid) + 1;
                 let least = dataset(
                     pyramid,
                     Slots::covering(MINIMUM_SLOTS as usize, max_dimension)?,
                     record_limit,
                     labels,
+                    staging,
                 );
                 let surface = (ceiling / SURFACE_SHARE).min(ceiling.saturating_sub(least.total()));
                 let held = footprint.frames + footprint.splats + footprint.support;
@@ -131,15 +146,19 @@ impl Plan {
                     .min(brick_count(pyramid));
                 loop {
                     let grid = Slots::covering(slots, max_dimension)?;
-                    let charges = dataset(pyramid, grid, record_limit, labels);
+                    let charges = dataset(pyramid, grid, record_limit, labels, staging);
                     let total = charges.total() + surface + held;
                     if total <= ceiling {
                         return Ok(Self::assemble(
-                            total,
-                            grid,
-                            record_limit,
-                            slot_bytes,
-                            surface,
+                            Self {
+                                target: total,
+                                slots: grid,
+                                record_limit,
+                                slot_bytes,
+                                staging,
+                                surface,
+                                charges,
+                            },
                             charges,
                             footprint,
                         ));
@@ -159,27 +178,17 @@ impl Plan {
         }
     }
 
-    fn assemble(
-        target: u64,
-        slots: Slots,
-        record_limit: usize,
-        slot_bytes: u64,
-        surface: u64,
-        mut charges: Charges,
-        footprint: Footprint,
-    ) -> Self {
-        charges.set(Charge::Surface, surface);
+    fn assemble(mut plan: Self, mut charges: Charges, footprint: Footprint) -> Self {
+        charges.set(Charge::Surface, plan.surface);
         charges.set(Charge::Frames, footprint.frames);
         charges.set(Charge::Splats, footprint.splats);
         charges.set(Charge::Support, footprint.support);
-        Self {
-            target,
-            slots,
-            record_limit,
-            slot_bytes,
-            surface,
-            charges,
-        }
+        plan.charges = charges;
+        plan
+    }
+
+    pub(crate) fn staging(&self) -> u64 {
+        self.staging
     }
 
     pub(crate) fn target(&self) -> u64 {
@@ -226,6 +235,7 @@ fn display(
     labels: usize,
     max_dimension: u32,
     volume: bool,
+    staging: u64,
 ) -> Result<(Slots, usize, u64), String> {
     let limit = (budget / RECORD_SHARE / brick::RECORD_BYTES) as usize;
     let record_limit = limit.max(coarsest_count(pyramid));
@@ -239,7 +249,7 @@ fn display(
     let held = budget
         .saturating_sub(brick::size(records))
         .saturating_sub(surface)
-        .saturating_sub(floor(pyramid, labels));
+        .saturating_sub(floor(pyramid, labels, staging));
     let affordable = (held / per_slot(slot_bytes)).max(1);
     let affordable = usize::try_from(affordable).unwrap_or(usize::MAX);
     let slots = match volume {
@@ -252,7 +262,13 @@ fn display(
     Ok((slots, record_limit, surface))
 }
 
-fn dataset(pyramid: &Pyramid, slots: Slots, record_limit: usize, labels: usize) -> Charges {
+fn dataset(
+    pyramid: &Pyramid,
+    slots: Slots,
+    record_limit: usize,
+    labels: usize,
+    staging: u64,
+) -> Charges {
     let capacity = slots.capacity();
     let (_, records) = BrickArena::plan(pyramid, record_limit)
         .expect("a planned arena holds the records of its levels");
@@ -265,10 +281,7 @@ fn dataset(pyramid: &Pyramid, slots: Slots, record_limit: usize, labels: usize) 
         Charge::Scene,
         table::bytes(labels, palette_entries(pyramid)),
     );
-    charges.set(
-        Charge::Upload,
-        Upload::bytes() + 2 * crate::peak::SUPPORT_BYTES,
-    );
+    charges.set(Charge::Upload, staging + 2 * crate::peak::SUPPORT_BYTES);
     charges
 }
 
@@ -276,10 +289,10 @@ fn per_slot(slot_bytes: u64) -> u64 {
     slot_bytes + occupancy::bytes(1)
 }
 
-fn floor(pyramid: &Pyramid, labels: usize) -> u64 {
+fn floor(pyramid: &Pyramid, labels: usize, staging: u64) -> u64 {
     shadow::bytes(pyramid)
         + table::bytes(labels, palette_entries(pyramid))
-        + Upload::bytes()
+        + staging
         + 2 * crate::peak::SUPPORT_BYTES
 }
 
@@ -298,10 +311,10 @@ pub(crate) fn slot_bytes(pyramid: &Pyramid) -> u64 {
         * (grana_volume::PADDED_SIDE as u64).pow(3)
 }
 
-pub(crate) fn least(pyramid: &Pyramid, slot_bytes: u64, labels: usize) -> u64 {
+pub(crate) fn least(pyramid: &Pyramid, slot_bytes: u64, labels: usize, staging: u64) -> u64 {
     slot_bytes * MINIMUM_SLOTS
         + coarsest_count(pyramid) as u64 * brick::RECORD_BYTES
-        + floor(pyramid, labels)
+        + floor(pyramid, labels, staging)
 }
 
 fn coarsest_count(pyramid: &Pyramid) -> usize {
