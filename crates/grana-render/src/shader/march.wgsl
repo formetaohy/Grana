@@ -41,7 +41,7 @@ fn march_volume(
     begin: f32,
     finish: f32,
     direction: vec3<f32>,
-    peaks: ptr<function, array<vec4<f32>, CHANNEL_LIMIT>>,
+    peaks: ptr<function, array<f32, CHANNEL_LIMIT>>,
     picking: bool,
 ) -> March {
     var march = empty_march();
@@ -188,16 +188,16 @@ fn march_volume(
     return march;
 }
 
-fn march_peaks(march: March, peaks: array<vec4<f32>, CHANNEL_LIMIT>) -> March {
+fn march_peaks(march: March, peaks: array<f32, CHANNEL_LIMIT>) -> March {
     var result = march;
     for (var channel = 0u; channel < CHANNEL_LIMIT; channel += 1u) {
-        if (!channel_peak(channel) || peaks[channel].a <= 0.0) {
+        if (!channel_peak(channel) || peaks[channel] < 0.0) {
             continue;
         }
         let opacity = channel_opacity(channel);
         result.radiance += result.transmittance
             * opacity
-            * channel_tau(channel, peaks[channel].x).rgb;
+            * channel_tau(channel, peaks[channel]).rgb;
         result.transmittance *= 1.0 - opacity;
     }
     return result;
@@ -210,9 +210,11 @@ fn fs_main(input: VertexOutput) -> VolumeOutput {
     let resolution = resolve(pixel, ndc);
     let begin = resolution.start
         + min(resolution.jitter, max(resolution.exit - resolution.start, 0.0));
-    var peaks: array<vec4<f32>, CHANNEL_LIMIT>;
-    for (var channel = 0u; channel < CHANNEL_LIMIT; channel += 1u) {
-        peaks[channel] = vec4<f32>(-1.0, 0.0, 0.0, 0.0);
+    var peaks: array<f32, CHANNEL_LIMIT>;
+    if (MIP) {
+        for (var channel = 0u; channel < CHANNEL_LIMIT; channel += 1u) {
+            peaks[channel] = -1.0;
+        }
     }
     var march = empty_march();
     if (volume_active()) {
@@ -224,7 +226,7 @@ fn fs_main(input: VertexOutput) -> VolumeOutput {
             &peaks,
             false,
         );
-        if (projection()) {
+        if (MIP && projection()) {
             march = march_peaks(march, peaks);
         }
     }
@@ -240,10 +242,7 @@ fn fs_main(input: VertexOutput) -> VolumeOutput {
 fn fs_pick(input: VertexOutput) -> PickOutput {
     let pixel = scene_pixel(input.ndc);
     let resolution = resolve(pixel, input.ndc);
-    var peaks: array<vec4<f32>, CHANNEL_LIMIT>;
-    for (var channel = 0u; channel < CHANNEL_LIMIT; channel += 1u) {
-        peaks[channel] = vec4<f32>(-1.0, 0.0, 0.0, 0.0);
-    }
+    var peaks: array<f32, CHANNEL_LIMIT>;
     let march = march_volume(
         resolution.origin,
         resolution.start,

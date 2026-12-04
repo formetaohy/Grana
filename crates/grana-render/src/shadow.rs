@@ -22,6 +22,7 @@ const NORMAL_OFFSET: f32 = 2.0;
 
 const TAU_SHADER: &str = concat!(
     "enable wgpu_binding_array;\n",
+    "const MIP: bool = false;\n",
     include_str!("shader/scene.wgsl"),
     "\n",
     include_str!("shader/brick.wgsl"),

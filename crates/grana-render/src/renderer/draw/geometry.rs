@@ -1,5 +1,6 @@
 use super::super::*;
 use super::Features;
+use crate::profile::Marks;
 use crate::table::SceneTable;
 use crate::volume::MarchFrame;
 
@@ -17,7 +18,8 @@ pub(super) struct Stage<'a> {
     pub(super) atlas: &'a BindGroup,
     pub(super) occupancy: &'a BindGroup,
     pub(super) shadow: Option<&'a BindGroup>,
-    pub(super) volume_pass: &'a VolumePass,
+    pub(super) volume_pass: &'a mut VolumePass,
+    pub(super) pipelines: &'a Pipelines,
     pub(super) surface: &'a crate::surface::Pipeline,
     pub(super) meshes: Option<&'a MeshPasses>,
     pub(super) data: &'a FrameData,
@@ -27,7 +29,7 @@ pub(super) struct Stage<'a> {
     pub(super) dummy_volume: &'a crate::target::Unreached,
 }
 
-pub(super) fn encode(stage: Stage<'_>) {
+pub(super) fn encode(stage: Stage<'_>, marks: &mut Marks<'_>) {
     let Stage {
         device,
         queue,
@@ -40,6 +42,7 @@ pub(super) fn encode(stage: Stage<'_>) {
         occupancy,
         shadow,
         volume_pass,
+        pipelines,
         surface,
         meshes,
         data,
@@ -60,10 +63,15 @@ pub(super) fn encode(stage: Stage<'_>) {
             target.scene.depth(),
         );
     }
+    marks.at(encoder);
     if features.volume
         && !features.slice
         && let Some(staged) = target.volume.as_ref()
     {
+        let projection = data.packs[2] != 0;
+        if projection {
+            volume_pass.projection(device, layouts, pipelines);
+        }
         volume_pass.march(
             encoder,
             region,
@@ -78,9 +86,11 @@ pub(super) fn encode(stage: Stage<'_>) {
                 object: target.scene.depth_group(),
                 occupancy,
                 shadow: shadow.expect("the shadow is ready"),
+                projection,
             },
         );
     }
+    marks.at(encoder);
     if surfacing && target.ao.is_some() && target.surface.is_some() {
         let resolution = target.size;
         let merged = if features.volume {

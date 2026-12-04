@@ -148,6 +148,7 @@ path = "src/main.rs"
 
 [dependencies]
 grana-app = { workspace = true }
+grana-gpu = { workspace = true }
 grana-log = { workspace = true }
 
 [build-dependencies]

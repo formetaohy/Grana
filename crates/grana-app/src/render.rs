@@ -73,7 +73,9 @@ pub fn run(request: &Request) -> Result<PathBuf, String> {
             format!("failed to create the folder {}: {error}", parent.display())
         })?;
     }
+    let opening = Instant::now();
     let mut session = open(&request.input)?;
+    let opened = opening.elapsed();
     let view = named(&mut session, request.view.as_deref(), &request.input)?;
     let scene = session.scene().expect("the opened session holds a scene");
     let image = session.image().expect("the opened session holds an image");
@@ -160,7 +162,9 @@ pub fn run(request: &Request) -> Result<PathBuf, String> {
         }
     };
     let channels = Channels::render(image, scene);
+    let starting = Instant::now();
     let mut offline = Offline::headless()?;
+    let started = starting.elapsed();
     let task = Task {
         plan,
         scene: scene.snapshot().into_scene(),
@@ -175,9 +179,33 @@ pub fn run(request: &Request) -> Result<PathBuf, String> {
             eprint!("\rrendered {frame} of {total}");
         }
     };
+    let running = Instant::now();
     let outcome = offline.run(task, &cancel, &mut progress);
+    let rendered = running.elapsed();
     if shown != u32::MAX {
         eprintln!();
+    }
+    let passes = offline.passes();
+    grana_log::info!(
+        target: "grana::render",
+        open = opened.as_secs_f64() * 1.0e3,
+        start = started.as_secs_f64() * 1.0e3,
+        render = rendered.as_secs_f64() * 1.0e3,
+        "the render reported its milestones"
+    );
+    if let Some((passes, samples)) = passes {
+        let detail = passes
+            .sections()
+            .map(|(pass, millis)| format!("{pass} {millis:.2}"))
+            .collect::<Vec<_>>()
+            .join(" ");
+        grana_log::info!(
+            target: "grana::render",
+            samples,
+            average = passes.total(),
+            %detail,
+            "the render attributed its passes"
+        );
     }
     match outcome {
         Outcome::Complete { path } => Ok(path),

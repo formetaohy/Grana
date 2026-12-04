@@ -62,48 +62,47 @@ fn channel_extinction(channel: u32, value: f32) -> f32 {
     return channel_tau(channel, value).a * opacity;
 }
 
-fn corner_field(spot: Spot, channel: u32, component: u32, weight: vec3<f32>) -> Field {
-    let base = clamp(
-        vec3<i32>(floor(weight)),
-        vec3<i32>(-1),
-        vec3<i32>(i32(BRICK_SIDE) - 1),
+fn corner_field(
+    near: vec4<f32>,
+    across: vec4<f32>,
+    down: vec4<f32>,
+    corner: vec4<f32>,
+    far: vec4<f32>,
+    far_across: vec4<f32>,
+    far_down: vec4<f32>,
+    far_corner: vec4<f32>,
+    component: u32,
+    weight: vec3<f32>,
+) -> Field {
+    let front = mix(
+        mix(near[component], across[component], weight.x),
+        mix(down[component], corner[component], weight.x),
+        weight.y,
     );
-    let fraction = clamp(weight - vec3<f32>(base), vec3<f32>(0.0), vec3<f32>(1.0));
-    let low = vec3<u32>(vec3<i32>(slot_cell(spot.tap.slot) * PADDED_TEXEL) + vec3<i32>(1) + base);
-    let pack = channel / PACK;
-    var corner: array<f32, 8>;
-    for (var index = 0u; index < 8u; index += 1u) {
-        let offset = vec3<u32>(index & 1u, (index >> 1u) & 1u, (index >> 2u) & 1u);
-        corner[index] = textureLoad(atlases[pack], low + offset, 0)[component];
-    }
-    let near = mix(
-        mix(corner[0], corner[1], fraction.x),
-        mix(corner[2], corner[3], fraction.x),
-        fraction.y,
-    );
-    let far = mix(
-        mix(corner[4], corner[5], fraction.x),
-        mix(corner[6], corner[7], fraction.x),
-        fraction.y,
+    let back = mix(
+        mix(far[component], far_across[component], weight.x),
+        mix(far_down[component], far_corner[component], weight.x),
+        weight.y,
     );
     let dx = mix(
-        mix(corner[1] - corner[0], corner[3] - corner[2], fraction.y),
-        mix(corner[5] - corner[4], corner[7] - corner[6], fraction.y),
-        fraction.z,
+        mix(across[component] - near[component], corner[component] - down[component], weight.y),
+        mix(
+            far_across[component] - far[component],
+            far_corner[component] - far_down[component],
+            weight.y,
+        ),
+        weight.z,
     );
     let dy = mix(
-        mix(corner[2] - corner[0], corner[3] - corner[1], fraction.x),
-        mix(corner[6] - corner[4], corner[7] - corner[5], fraction.x),
-        fraction.z,
+        mix(down[component] - near[component], corner[component] - across[component], weight.x),
+        mix(
+            far_down[component] - far[component],
+            far_corner[component] - far_across[component],
+            weight.x,
+        ),
+        weight.z,
     );
-    return Field(
-        mix(near, far, fraction.z),
-        vec3<f32>(dx, dy, far - near),
-    );
-}
-
-fn media_field(spot: Spot, channel: u32, local: vec3<f32>) -> Field {
-    return corner_field(spot, channel, channel % PACK, local - vec3<f32>(0.5));
+    return Field(mix(front, back, weight.z), vec3<f32>(dx, dy, back - front));
 }
 
 fn sample_pack(
@@ -113,19 +112,45 @@ fn sample_pack(
     emission: ptr<function, vec3<f32>>,
     extinction: ptr<function, f32>,
     gradient: ptr<function, vec3<f32>>,
-    peaks: ptr<function, array<vec4<f32>, CHANNEL_LIMIT>>,
+    peaks: ptr<function, array<f32, CHANNEL_LIMIT>>,
     grown: ptr<function, bool>,
 ) {
-    let offset = local - vec3<f32>(0.5);
+    let point = local - vec3<f32>(0.5);
+    let base = clamp(
+        vec3<i32>(floor(point)),
+        vec3<i32>(-1),
+        vec3<i32>(i32(BRICK_SIDE) - 1),
+    );
+    let weight = clamp(point - vec3<f32>(base), vec3<f32>(0.0), vec3<f32>(1.0));
+    let low = vec3<u32>(vec3<i32>(slot_cell(spot.tap.slot) * PADDED_TEXEL) + vec3<i32>(1) + base);
+    let near = textureLoad(atlases[pack], low, 0);
+    let across = textureLoad(atlases[pack], low + vec3<u32>(1u, 0u, 0u), 0);
+    let down = textureLoad(atlases[pack], low + vec3<u32>(0u, 1u, 0u), 0);
+    let corner = textureLoad(atlases[pack], low + vec3<u32>(1u, 1u, 0u), 0);
+    let far = textureLoad(atlases[pack], low + vec3<u32>(0u, 0u, 1u), 0);
+    let far_across = textureLoad(atlases[pack], low + vec3<u32>(1u, 0u, 1u), 0);
+    let far_down = textureLoad(atlases[pack], low + vec3<u32>(0u, 1u, 1u), 0);
+    let far_corner = textureLoad(atlases[pack], low + vec3<u32>(1u, 1u, 1u), 0);
     for (var component = 0u; component < PACK; component += 1u) {
         let channel = pack * PACK + component;
         if (!channel_active(channel) || channel_solid(channel)) {
             continue;
         }
-        let field = corner_field(spot, channel, component, offset);
-        if (channel_peak(channel)) {
-            if (!channel_empty(channel, field.value) && field.value > (*peaks)[channel].x) {
-                (*peaks)[channel] = vec4<f32>(field.value, 0.0, 0.0, 1.0);
+        let field = corner_field(
+            near,
+            across,
+            down,
+            corner,
+            far,
+            far_across,
+            far_down,
+            far_corner,
+            component,
+            weight,
+        );
+        if (MIP && channel_peak(channel)) {
+            if (!channel_empty(channel, field.value) && field.value > (*peaks)[channel]) {
+                (*peaks)[channel] = field.value;
                 *grown = true;
             }
             continue;
@@ -140,7 +165,7 @@ fn sample_pack(
 fn optical_sample(
     spot: Spot,
     voxel: vec3<f32>,
-    peaks: ptr<function, array<vec4<f32>, CHANNEL_LIMIT>>,
+    peaks: ptr<function, array<f32, CHANNEL_LIMIT>>,
 ) -> Optical {
     let local = spot_local(spot, voxel);
     var extinction = 0.0;

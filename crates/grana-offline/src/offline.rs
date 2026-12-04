@@ -34,6 +34,8 @@ pub struct Offline {
     renderer: Renderer,
     composer: Composer,
     pipelines: Pipelines,
+    passes: Option<grana_render::Profile>,
+    profiled: u32,
 }
 
 impl Offline {
@@ -56,6 +58,8 @@ impl Offline {
             renderer,
             composer,
             pipelines: pipelines.clone(),
+            passes: None,
+            profiled: 0,
         }
     }
 
@@ -72,6 +76,12 @@ impl Offline {
             budget,
             &pipelines,
         ))
+    }
+
+    pub fn passes(&self) -> Option<(grana_render::Profile, u32)> {
+        let profiled = self.profiled.max(1);
+        self.passes
+            .map(|total| (total.scaled(1.0 / profiled as f32), self.profiled))
     }
 
     pub fn run(
@@ -201,6 +211,9 @@ impl Offline {
             };
         }
         self.renderer.begin_export();
+        self.renderer.set_profiling(true);
+        self.passes = None;
+        self.profiled = 0;
         let samples = match demand.volume {
             true => crate::export::SAMPLES,
             false => 1,
@@ -311,6 +324,13 @@ impl Offline {
                     return Outcome::Complete { path };
                 }
                 Step::Failed(detail) => return Outcome::Failed { detail },
+            }
+            if let Some(passes) = self.renderer.profile() {
+                match self.passes.as_mut() {
+                    Some(total) => total.add(passes),
+                    None => self.passes = Some(passes),
+                }
+                self.profiled += 1;
             }
             let (frame, total) = export.progress();
             progress(frame, total);

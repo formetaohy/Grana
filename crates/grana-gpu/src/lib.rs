@@ -17,7 +17,7 @@ pub const REQUIRED_FEATURES: wgpu::Features = wgpu::Features::TEXTURE_BINDING_AR
 
 pub use buffer::storage as storage_buffer;
 pub use command::{InstanceCommands, MultiDraw};
-pub use device::{Gpu, Graphics, HEADLESS_FORMAT, Headless, Lost};
+pub use device::{Gpu, Graphics, HEADLESS_FORMAT, Headless, Lost, persist};
 pub use ledger::{Claim, Consumer, Ledger};
 pub use memory::{Memory, Pool};
 pub use pipeline::Pipelines;

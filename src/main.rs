@@ -12,10 +12,9 @@ fn main() -> ExitCode {
     console();
     let _log = grana_log::start();
     let arguments = std::env::args().skip(1).collect::<Vec<_>>();
-    match run(&arguments) {
-        Some(outcome) => outcome,
-        None => usage(),
-    }
+    let outcome = run(&arguments).unwrap_or_else(usage);
+    grana_gpu::persist();
+    outcome
 }
 
 #[cfg(target_os = "windows")]

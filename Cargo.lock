@@ -3399,6 +3399,7 @@ version = "0.2.3"
 dependencies = [
  "embed-resource",
  "grana-app",
+ "grana-gpu",
  "grana-log",
 ]
 

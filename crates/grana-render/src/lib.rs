@@ -47,7 +47,7 @@ pub use image::{
 pub use label::{LABEL_LIMIT, Label, Labels, label_capacity, label_span};
 pub use mesh::SurfaceInfo;
 pub use pick::PickId;
-pub use profile::Profile;
+pub use profile::{Phase, Profile};
 pub use renderer::{Delivery, Frame, FrameInfo, Renderer, Requests, ViewInfo};
 pub use schema::{
     ChannelRow, Digest, Layer, LayerKey, Overlay, SceneFrame, Style, Versions, overlay_digest,

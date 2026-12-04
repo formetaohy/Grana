@@ -14,7 +14,6 @@ use crate::target::{
 };
 
 const MARCH: &str = concat!(
-    "enable wgpu_binding_array;\n",
     include_str!("shader/screen.wgsl"),
     "\n",
     include_str!("shader/scene.wgsl"),
@@ -47,6 +46,10 @@ const MARCH: &str = concat!(
     "\n",
     include_str!("shader/march.wgsl")
 );
+
+fn march_shader(mip: bool) -> String {
+    format!("enable wgpu_binding_array;\nconst MIP: bool = {mip};\n{MARCH}")
+}
 
 const COMPOSITE: &str = concat!(
     include_str!("shader/screen.wgsl"),
@@ -92,6 +95,7 @@ pub(crate) const BLEND: BlendState = BlendState {
 
 pub(crate) struct VolumePass {
     march: RenderPipeline,
+    projection: Option<RenderPipeline>,
     composite: RenderPipeline,
     slice: RenderPipeline,
     pick: RenderPipeline,
@@ -108,6 +112,7 @@ pub(crate) struct MarchFrame<'a> {
     pub object: &'a BindGroup,
     pub occupancy: &'a BindGroup,
     pub shadow: &'a BindGroup,
+    pub projection: bool,
 }
 
 pub(crate) struct PickFrame<'a> {
@@ -145,7 +150,7 @@ impl VolumePass {
             Spec {
                 label: "grana.volume.march",
                 fragment: "fs_main",
-                source: MARCH,
+                source: &march_shader(false),
                 targets: &[
                     (VOLUME_FORMAT, None),
                     (VOLUME_SURFACE_FORMAT, None),
@@ -155,6 +160,7 @@ impl VolumePass {
                 depth: None,
             },
         );
+        let projection = None;
         let composite = pipeline(
             device,
             &layouts.volume_composite,
@@ -186,17 +192,41 @@ impl VolumePass {
             Spec {
                 label: "grana.volume.pick",
                 fragment: "fs_pick",
-                source: MARCH,
+                source: &march_shader(false),
                 targets: &[(PICK_FORMAT, None)],
                 depth: Some(depth_state(true, CompareFunction::LessEqual)),
             },
         );
         Self {
             march,
+            projection,
             composite,
             slice,
             pick,
         }
+    }
+
+    pub fn projection(&mut self, device: &Device, layouts: &Layouts, pipelines: &Pipelines) {
+        if self.projection.is_some() {
+            return;
+        }
+        self.projection = Some(pipeline(
+            device,
+            &layouts.volume_march,
+            pipelines,
+            Spec {
+                label: "grana.volume.projection",
+                fragment: "fs_main",
+                source: &march_shader(true),
+                targets: &[
+                    (VOLUME_FORMAT, None),
+                    (VOLUME_SURFACE_FORMAT, None),
+                    (VOLUME_NORMAL_FORMAT, None),
+                    (VOLUME_FORMAT, None),
+                ],
+                depth: None,
+            },
+        ));
     }
 
     pub fn march(&self, encoder: &mut CommandEncoder, region: [u32; 4], frame: MarchFrame<'_>) {
@@ -212,7 +242,13 @@ impl VolumePass {
             ..Default::default()
         });
         crate::target::viewport(&mut pass, region);
-        pass.set_pipeline(&self.march);
+        pass.set_pipeline(match frame.projection {
+            true => self
+                .projection
+                .as_ref()
+                .expect("a projection frame builds its own pipeline"),
+            false => &self.march,
+        });
         pass.set_bind_group(0, frame.scene, &[]);
         pass.set_bind_group(1, frame.level, &[]);
         pass.set_bind_group(2, frame.atlas, &[]);

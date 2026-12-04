@@ -4,24 +4,95 @@ use wgpu::{
     QuerySetDescriptor, QueryType, Queue,
 };
 
-const MARKS: u32 = 5;
-
 const SLOTS: usize = 4;
 
-const BYTES: u64 = MARKS as u64 * 8;
+const BYTES: u64 = Phase::MARKS as u64 * 8;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Phase {
+    Prepare,
+    Shadow,
+    Dense,
+    March,
+    Surface,
+    Composite,
+    Finish,
+    Accumulate,
+    Judge,
+    Present,
+}
+
+impl Phase {
+    const LIMIT: usize = 10;
+
+    const MARKS: u32 = Self::LIMIT as u32 + 1;
+
+    pub(crate) const ALL: [Self; Self::LIMIT] = [
+        Self::Prepare,
+        Self::Shadow,
+        Self::Dense,
+        Self::March,
+        Self::Surface,
+        Self::Composite,
+        Self::Finish,
+        Self::Accumulate,
+        Self::Judge,
+        Self::Present,
+    ];
+
+    fn index(self) -> usize {
+        self as usize
+    }
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Prepare => "prepare",
+            Self::Shadow => "shadow",
+            Self::Dense => "dense",
+            Self::March => "march",
+            Self::Surface => "surface",
+            Self::Composite => "composite",
+            Self::Finish => "finish",
+            Self::Accumulate => "accumulate",
+            Self::Judge => "judge",
+            Self::Present => "present",
+        }
+    }
+}
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Profile {
-    pub prepare: f32,
-    pub render: f32,
-    pub composite: f32,
-    pub present: f32,
-    pub total: f32,
+    spans: [f32; Phase::LIMIT],
+    total: f32,
 }
 
 impl Profile {
-    pub fn millis(&self) -> f32 {
+    pub fn of(self, phase: Phase) -> f32 {
+        self.spans[phase.index()]
+    }
+
+    pub fn total(self) -> f32 {
         self.total
+    }
+
+    pub fn add(&mut self, other: Self) {
+        for (held, value) in self.spans.iter_mut().zip(other.spans) {
+            *held += value;
+        }
+        self.total += other.total;
+    }
+
+    pub fn scaled(self, factor: f32) -> Self {
+        Self {
+            spans: self.spans.map(|span| span * factor),
+            total: self.total * factor,
+        }
+    }
+
+    pub fn sections(self) -> impl Iterator<Item = (&'static str, f32)> {
+        Phase::ALL
+            .into_iter()
+            .map(move |phase| (phase.name(), self.of(phase)))
     }
 }
 
@@ -43,7 +114,7 @@ impl Profiler {
         let queries = device.create_query_set(&QuerySetDescriptor {
             label: Some("grana.profile"),
             ty: QueryType::Timestamp,
-            count: MARKS,
+            count: Phase::MARKS,
         });
         let resolve = device.create_buffer(&BufferDescriptor {
             label: Some("grana.profile.resolve"),
@@ -74,8 +145,8 @@ impl Profiler {
         self.latest = None;
     }
 
-    pub(super) fn latest(&self) -> Option<Profile> {
-        self.latest
+    pub(super) fn take_latest(&mut self) -> Option<Profile> {
+        self.latest.take()
     }
 
     pub(super) fn begin(&mut self) {
@@ -83,26 +154,15 @@ impl Profiler {
     }
 
     pub(super) fn mark(&mut self, encoder: &mut CommandEncoder) {
-        if !self.enabled || self.marks >= MARKS {
+        if !self.enabled || self.marks >= Phase::MARKS {
             return;
         }
         encoder.write_timestamp(&self.queries, self.marks);
         self.marks += 1;
     }
 
-    pub(super) fn stamp(&mut self, device: &Device, queue: &Queue) {
-        if !self.enabled {
-            return;
-        }
-        let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
-            label: Some("grana.profile.stamp"),
-        });
-        self.mark(&mut encoder);
-        queue.submit([encoder.finish()]);
-    }
-
     pub(super) fn resolve(&mut self, device: &Device, queue: &Queue) {
-        if !self.enabled || self.marks < MARKS {
+        if !self.enabled || self.marks < Phase::MARKS {
             return;
         }
         let Some(slot) = self.readback.reserve() else {
@@ -111,7 +171,7 @@ impl Profiler {
         let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
             label: Some("grana.profile.resolve"),
         });
-        encoder.resolve_query_set(&self.queries, 0..MARKS, &self.resolve, 0);
+        encoder.resolve_query_set(&self.queries, 0..Phase::MARKS, &self.resolve, 0);
         self.readback
             .stage(&mut encoder, slot, 0, &self.resolve, BYTES);
         queue.submit([encoder.finish()]);
@@ -124,27 +184,55 @@ impl Profiler {
         }
         let period = self.period;
         let read = |_: usize, bytes: &[u8]| {
-            let mut marks = [0u64; MARKS as usize];
-            for (index, mark) in marks.iter_mut().enumerate() {
-                let at = index * 8;
-                let mut raw = [0u8; 8];
-                raw.copy_from_slice(&bytes[at..at + 8]);
-                *mark = u64::from_le_bytes(raw);
-            }
+            let marks = bytes
+                .as_chunks::<8>()
+                .0
+                .iter()
+                .map(|word| u64::from_le_bytes(*word))
+                .collect::<Vec<_>>();
             let millis = |from: u64, to: u64| {
                 (to.saturating_sub(from) as f64 * f64::from(period) / 1.0e6) as f32
             };
-            Profile {
-                prepare: millis(marks[0], marks[1]),
-                render: millis(marks[1], marks[2]),
-                composite: millis(marks[2], marks[3]),
-                present: millis(marks[3], marks[4]),
-                total: millis(marks[0], marks[4]),
+            let mut profile = Profile::default();
+            for phase in Phase::ALL {
+                let index = phase.index();
+                profile.spans[index] = millis(marks[index], marks[index + 1]);
             }
+            profile.total = millis(marks[0], marks[Phase::LIMIT]);
+            profile
         };
         if let Some(profile) = self.readback.take_with(device, read)? {
             self.latest = Some(profile);
         }
         Ok(())
+    }
+}
+
+pub(super) struct Marks<'a> {
+    profiler: Option<&'a mut Profiler>,
+}
+
+impl<'a> Marks<'a> {
+    pub(super) fn of(profiler: Option<&'a mut Profiler>) -> Self {
+        Self { profiler }
+    }
+
+    pub(super) fn at(&mut self, encoder: &mut CommandEncoder) {
+        if let Some(profiler) = self.profiler.as_deref_mut() {
+            profiler.mark(encoder);
+        }
+    }
+}
+
+pub(super) fn begin(profiler: Option<&mut Profiler>, encoder: &mut CommandEncoder) {
+    if let Some(profiler) = profiler {
+        profiler.begin();
+        profiler.mark(encoder);
+    }
+}
+
+pub(super) fn resolve(profiler: Option<&mut Profiler>, device: &Device, queue: &Queue) {
+    if let Some(profiler) = profiler {
+        profiler.resolve(device, queue);
     }
 }

@@ -952,8 +952,8 @@ impl Renderer {
         self.profiler.as_ref().is_some_and(Profiler::enabled)
     }
 
-    pub fn profile(&self) -> Option<crate::Profile> {
-        self.profiler.as_ref().and_then(Profiler::latest)
+    pub fn profile(&mut self) -> Option<crate::Profile> {
+        self.profiler.as_mut().and_then(Profiler::take_latest)
     }
 
     pub fn statistics(&self) -> Statistics {

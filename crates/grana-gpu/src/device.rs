@@ -299,6 +299,12 @@ fn held() -> MutexGuard<'static, Option<Arc<Graphics>>> {
         .unwrap_or_else(|error| error.into_inner())
 }
 
+pub fn persist() {
+    if let Some(graphics) = held().as_ref() {
+        graphics.pipelines().persist();
+    }
+}
+
 fn open(surface: Option<&Surface<'static>>) -> Result<Arc<Graphics>, String> {
     let mut held = held();
     if let Some(graphics) = held.as_ref() {
@@ -374,6 +380,7 @@ fn request(
         target: "grana::gpu",
         adapter = %info.name,
         backend = ?info.backend,
+        cache = features.contains(wgpu::Features::PIPELINE_CACHE),
         "graphics device ready"
     );
     let lost = Lost::watch(&device);

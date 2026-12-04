@@ -2,6 +2,7 @@ use super::plan::ShadowPlan;
 use super::shadow::Shadow;
 use super::*;
 use crate::brick::BrickTable;
+use crate::profile::Marks;
 use crate::table::SceneTable;
 
 mod finish;
@@ -36,7 +37,8 @@ pub(super) struct Stage<'a> {
     pub(super) shadow: Option<&'a mut Shadow>,
     pub(super) keys: ShadowPlan,
     pub(super) bricks: &'a [Option<BrickTable>],
-    pub(super) volume_pass: &'a VolumePass,
+    pub(super) volume_pass: &'a mut VolumePass,
+    pub(super) pipelines: &'a Pipelines,
     pub(super) surface: &'a crate::surface::Pipeline,
     pub(super) oit_resolve: &'a OitResolve,
     pub(super) meshes: Option<&'a MeshPasses>,
@@ -51,7 +53,7 @@ pub(super) struct Stage<'a> {
     pub(super) dummy_volume: &'a crate::target::Unreached,
 }
 
-pub(super) fn encode(stage: Stage<'_>) {
+pub(super) fn encode(stage: Stage<'_>, marks: &mut Marks<'_>) {
     let Stage {
         device,
         queue,
@@ -65,6 +67,7 @@ pub(super) fn encode(stage: Stage<'_>) {
         keys,
         bricks,
         volume_pass,
+        pipelines,
         surface,
         oit_resolve,
         meshes,
@@ -98,33 +101,39 @@ pub(super) fn encode(stage: Stage<'_>) {
         features,
         bricks,
     });
+    marks.at(encoder);
     let shadow_group = shadow.as_deref().map(Shadow::group);
-    geometry::encode(geometry::Stage {
-        device,
-        queue,
-        layouts,
-        encoder,
-        target,
-        table,
-        level,
-        atlas,
-        occupancy,
-        shadow: shadow_group,
-        volume_pass,
-        surface,
-        meshes,
-        data,
-        features,
-        sample,
-        dummy_normal,
-        dummy_volume,
-    });
+    geometry::encode(
+        geometry::Stage {
+            device,
+            queue,
+            layouts,
+            encoder,
+            target,
+            table,
+            level,
+            atlas,
+            occupancy,
+            shadow: shadow_group,
+            volume_pass: &mut *volume_pass,
+            pipelines,
+            surface,
+            meshes,
+            data,
+            features,
+            sample,
+            dummy_normal,
+            dummy_volume,
+        },
+        marks,
+    );
+    marks.at(encoder);
     shading::encode(shading::Stage {
         encoder,
         target,
         table,
         shadow: shadow_group,
-        volume_pass,
+        volume_pass: &*volume_pass,
         meshes,
         splats,
         data,
@@ -132,6 +141,7 @@ pub(super) fn encode(stage: Stage<'_>) {
         dummy_ao,
         dummy_oit,
     });
+    marks.at(encoder);
     finish::encode(finish::Stage {
         encoder,
         target,
@@ -141,7 +151,8 @@ pub(super) fn encode(stage: Stage<'_>) {
         oit_resolve,
         splats,
         sections,
-        volume_pass,
+        volume_pass: &*volume_pass,
         features,
     });
+    marks.at(encoder);
 }

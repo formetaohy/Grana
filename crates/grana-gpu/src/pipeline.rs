@@ -12,7 +12,6 @@ pub struct Pipelines {
 }
 
 struct Inner {
-    device: Device,
     cache: Option<PipelineCache>,
     path: Option<PathBuf>,
 }
@@ -34,28 +33,21 @@ impl Pipelines {
                 }
             });
         Self {
-            inner: Arc::new(Inner {
-                device: device.clone(),
-                cache,
-                path,
-            }),
+            inner: Arc::new(Inner { cache, path }),
         }
     }
 
     pub fn cache(&self) -> Option<&PipelineCache> {
         self.inner.cache.as_ref()
     }
+
+    pub fn persist(&self) {
+        self.inner.persist();
+    }
 }
 
-impl Drop for Inner {
-    fn drop(&mut self) {
-        if !self
-            .device
-            .features()
-            .contains(wgpu::Features::PIPELINE_CACHE)
-        {
-            return;
-        }
+impl Inner {
+    fn persist(&self) {
         let Some(cache) = self.cache.as_ref() else {
             return;
         };
@@ -79,6 +71,12 @@ impl Drop for Inner {
             return;
         }
         let _ = fs::rename(&temporary, path);
+    }
+}
+
+impl Drop for Inner {
+    fn drop(&mut self) {
+        self.persist();
     }
 }
 

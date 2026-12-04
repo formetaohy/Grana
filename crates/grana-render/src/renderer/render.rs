@@ -1,4 +1,4 @@
-﻿use super::allocate::{self, Needed};
+use super::allocate::{self, Needed};
 use super::draw;
 use super::plan::{self, Adapt};
 use super::resolve;
@@ -6,6 +6,7 @@ use super::signature::channel_style;
 use super::timing::{self, Begin};
 use super::view::View;
 use super::*;
+use crate::profile::{self, Marks};
 use glam::Mat4;
 
 #[derive(Clone, Copy)]
@@ -80,10 +81,7 @@ impl Renderer {
         });
         self.info.drawn = false;
         self.info.presented = self.residence.shown();
-        if let Some(profiler) = self.profiler.as_mut() {
-            profiler.begin();
-            profiler.mark(&mut encoder);
-        }
+        profile::begin(self.profiler.as_mut(), &mut encoder);
         let mut prepared = match self.prepare(device, queue, &mut encoder, target, &frame, shot) {
             Ok(prepared) => prepared,
             Err(Halt::Blank) => {
@@ -112,30 +110,27 @@ impl Renderer {
             });
             self.record(device, queue, &mut encoder, target, &frame, &mut prepared);
             self.accumulate(device, queue, &mut encoder, target, &frame, &prepared);
+            if let Some(profiler) = self.profiler.as_mut() {
+                profiler.mark(&mut encoder);
+            }
             queue.submit([encoder.finish()]);
-        }
-        if let Some(profiler) = self.profiler.as_mut() {
-            profiler.stamp(device, queue);
         }
         if let Err(detail) = self.judge(device, queue, target, &frame, &prepared) {
             self.register();
             return Err(detail);
         }
-        if let Some(profiler) = self.profiler.as_mut() {
-            profiler.stamp(device, queue);
-        }
         let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
             label: Some("grana.present"),
         });
+        if let Some(profiler) = self.profiler.as_mut() {
+            profiler.mark(&mut encoder);
+        }
         self.show(device, queue, &mut encoder, target, &frame, prepared.ready);
         if let Some(profiler) = self.profiler.as_mut() {
             profiler.mark(&mut encoder);
         }
         queue.submit([encoder.finish()]);
-        if let Some(profiler) = self.profiler.as_mut() {
-            profiler.stamp(device, queue);
-            profiler.resolve(device, queue);
-        }
+        profile::resolve(self.profiler.as_mut(), device, queue);
         self.register();
         Ok(self.info)
     }
@@ -177,7 +172,7 @@ impl Renderer {
         self.present_region = Some(view.region);
         self.sequence = self.sequence.wrapping_add(1);
         let content = self.residence.generation();
-        let stride = if shot.assured {
+        let stride = if shot.assured || self.profiling() {
             1
         } else {
             self.convergence.stride(target.age)
@@ -436,6 +431,8 @@ impl Renderer {
             dummy_oit,
             dummy_normal,
             dummy_volume,
+            profiler,
+            pipelines,
             ..
         } = self;
         let Some(resources) = resources.as_mut() else {
@@ -474,42 +471,46 @@ impl Renderer {
         {
             passes.cull(queue, encoder, resources.scene.group(), data);
         }
-        draw::encode(draw::Stage {
-            device,
-            queue,
-            layouts,
-            encoder,
-            target,
-            scene: frame.scene,
-            table: &resources.scene,
-            groups: draw::Groups {
-                level: &resources.level_group,
-                atlas: resources.atlas.group(),
-                occupancy: &resources.occupancy_group,
+        draw::encode(
+            draw::Stage {
+                device,
+                queue,
+                layouts,
+                encoder,
+                target,
+                scene: frame.scene,
+                table: &resources.scene,
+                groups: draw::Groups {
+                    level: &resources.level_group,
+                    atlas: resources.atlas.group(),
+                    occupancy: &resources.occupancy_group,
+                },
+                shadow: Some(&mut resources.shadow),
+                keys: prepared.shadow,
+                bricks: &resources.bricks,
+                volume_pass: volume,
+                pipelines,
+                surface: surface_pass,
+                oit_resolve,
+                meshes: meshes.as_ref(),
+                splats: splats.as_ref(),
+                sections,
+                data,
+                features: draw::Features {
+                    region: view.region,
+                    slice: shot.slice,
+                    translucent: shot.translucent,
+                    volume: shot.volume,
+                    surfaces: shot.surfaces,
+                },
+                sample: phase,
+                dummy_ao,
+                dummy_oit,
+                dummy_normal,
+                dummy_volume,
             },
-            shadow: Some(&mut resources.shadow),
-            keys: prepared.shadow,
-            bricks: &resources.bricks,
-            volume_pass: volume,
-            surface: surface_pass,
-            oit_resolve,
-            meshes: meshes.as_ref(),
-            splats: splats.as_ref(),
-            sections,
-            data,
-            features: draw::Features {
-                region: view.region,
-                slice: shot.slice,
-                translucent: shot.translucent,
-                volume: shot.volume,
-                surfaces: shot.surfaces,
-            },
-            sample: phase,
-            dummy_ao,
-            dummy_oit,
-            dummy_normal,
-            dummy_volume,
-        });
+            &mut Marks::of(profiler.as_mut()),
+        );
         target.age = if prepared.started.resets_age() {
             1
         } else {

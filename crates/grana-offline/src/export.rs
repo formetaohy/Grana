@@ -360,7 +360,7 @@ impl Export {
         let stride = self.stride as usize;
         match self.readback.ready(device, wait) {
             Ok(true) => {}
-            Ok(false) => return Some(Step::Running),
+            Ok(false) => return None,
             Err(detail) => return Some(self.fail(detail)),
         }
         let pose = self.poses[self.written.min(self.poses.len() - 1)];
