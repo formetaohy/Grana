@@ -63,18 +63,19 @@ struct Prepared {
     ready: bool,
     stride: u32,
     reach: f32,
-    wave: Option<Wave>,
-    sweep: Option<crate::sweep::Step>,
+    batch: Option<Batch>,
     sweeping: bool,
+    projection: bool,
     tau: Option<wgpu::Buffer>,
     streamed: bool,
     lanes: u32,
 }
 
 #[derive(Clone, Copy)]
-struct Wave {
-    slab: crate::slab::Slab,
-    accumulate: bool,
+struct Batch {
+    slab: Option<crate::slab::Slab>,
+    step: crate::sweep::Step,
+    more: bool,
 }
 
 enum Halt {
@@ -96,6 +97,7 @@ impl Renderer {
             label: Some("grana.frame"),
         });
         self.info.drawn = false;
+        self.info.composed = false;
         self.info.presented = self.residence.shown();
         profile::begin(self.profiler.as_mut(), &mut encoder);
         let mut prepared = match self.prepare(device, queue, &mut encoder, target, &frame, shot) {
@@ -115,8 +117,8 @@ impl Renderer {
                 return Err(detail);
             }
         };
-        if prepared.wave.is_some() {
-            self.march_wave(device, queue, &mut encoder, target, &frame, &mut prepared);
+        if prepared.batch.is_some() {
+            self.march(device, queue, &mut encoder, target, &frame, &mut prepared);
             if let Some(profiler) = self.profiler.as_mut() {
                 profiler.close(&mut encoder);
             }
@@ -287,27 +289,19 @@ impl Renderer {
             shadow: scene.shading.shadows > 0.0,
         });
         let streamed = outlook.waves.is_some();
-        let marching = outlook.waves.filter(|waves| waves.index < waves.count);
-        let continued = match sweeping {
-            true => marching.is_some_and(|waves| waves.index > 0 || shift > 0),
-            false => marching.is_some_and(|waves| waves.index > 0),
-        };
-        let wave = marching.map(|waves| Wave {
-            slab: waves.slab,
-            accumulate: continued,
+        let slab = outlook.waves.filter(|waves| waves.index < waves.count);
+        let marching = sweeping && shift < total_samples && (slab.is_some() || !streamed);
+        let accumulate = shift > 0 || slab.is_some_and(|waves| waves.index > 0);
+        let batch = marching.then(|| Batch {
+            slab: slab.map(|waves| waves.slab),
+            step: crate::sweep::Step {
+                shift,
+                count: crate::sweep::count(frame.size, total_samples.saturating_sub(shift)),
+                total: total_samples,
+                accumulate,
+            },
+            more: slab.is_some_and(|waves| waves.index + 1 < waves.count),
         });
-        let sweep = match (sweeping, marching) {
-            (true, Some(_)) => {
-                let count = crate::sweep::count(frame.size, total_samples.saturating_sub(shift));
-                Some(crate::sweep::Step {
-                    shift,
-                    count,
-                    total: total_samples,
-                    accumulate: continued,
-                })
-            }
-            _ => None,
-        };
         resources.retire(frame.time, outlook.window.target);
         resources.atlas.pin(outlook.window.pin);
         let channel = channel_style(scene.channels);
@@ -392,8 +386,8 @@ impl Renderer {
                 slice: shot.slice,
                 volume: shot.volume,
                 sweep: tau.clone(),
-                carry: streamed,
-                peaks: streamed && projection && shot.volume,
+                carry: sweeping,
+                peaks: sweeping && projection && shot.volume,
                 lanes: resources.channels.next_multiple_of(PACK),
                 layers,
                 fragments,
@@ -535,9 +529,9 @@ impl Renderer {
             ready: outlook.ready,
             stride,
             reach,
-            wave,
-            sweep,
+            batch,
             sweeping,
+            projection,
             tau,
             streamed,
             lanes: resources.channels.next_multiple_of(PACK) as u32,
@@ -564,9 +558,6 @@ impl Renderer {
             sections,
             info,
             residence,
-            sweep_compose,
-            sweep_shift,
-            export_samples,
             dummy_ao,
             dummy_oit,
             dummy_normal,
@@ -582,7 +573,12 @@ impl Renderer {
         let view = shot.view;
         let phase = target.phase;
         let offset = crate::jitter::offset(phase, [view.region[2], view.region[3]]);
-        let peak = [u32::from(prepared.streamed), prepared.lanes, 0, 0];
+        let peak = [
+            u32::from(prepared.sweeping && prepared.projection),
+            prepared.lanes,
+            0,
+            0,
+        ];
         let data = &mut prepared.data;
         data.march[3] = frame.scene.step_scale.max(1.0e-3);
         data.jitter = [offset.x, offset.y, phase as f32, 0.0];
@@ -653,7 +649,7 @@ impl Renderer {
                     volume: shot.volume,
                     surfaces: shot.surfaces,
                     depth: true,
-                    march: !prepared.streamed,
+                    march: !prepared.sweeping,
                     sweep: false,
                     shade: true,
                 },
@@ -671,36 +667,31 @@ impl Renderer {
             target.age.saturating_add(1)
         };
         target.phase = target.phase.wrapping_add(1);
-        if prepared.sweeping {
-            *sweep_compose += 1;
-            if *sweep_compose >= *export_samples {
-                *sweep_compose = 0;
-                *sweep_shift = 0;
-                residence.restart();
-            }
-        } else if prepared.streamed {
+        if prepared.streamed {
             residence.restart();
         }
         info.drawn = true;
         info.age = target.age;
+        info.composed = true;
         info.presented = Some(frame.time);
         residence.mark_shown(frame.time);
     }
 
     fn advance(&mut self, prepared: &Prepared) {
-        match prepared.sweep {
-            Some(step) => {
-                self.sweep_shift += step.count;
-                if self.sweep_shift >= step.total {
-                    self.sweep_shift = 0;
-                    self.residence.advance();
-                }
-            }
-            None => self.residence.advance(),
+        let Some(batch) = prepared.batch else {
+            return;
+        };
+        self.sweep_shift = self
+            .sweep_shift
+            .saturating_add(batch.step.count)
+            .min(batch.step.total);
+        if self.sweep_shift >= batch.step.total && batch.more {
+            self.sweep_shift = 0;
+            self.residence.advance();
         }
     }
 
-    fn march_wave(
+    fn march(
         &mut self,
         device: &Device,
         queue: &Queue,
@@ -727,7 +718,7 @@ impl Renderer {
             pipelines,
             ..
         } = self;
-        let (Some(resources), Some(wave)) = (resources.as_mut(), prepared.wave) else {
+        let (Some(resources), Some(batch)) = (resources.as_mut(), prepared.batch) else {
             return;
         };
         let shot = prepared.shot;
@@ -743,41 +734,39 @@ impl Renderer {
             crate::temporal::APERTURE_PHASE,
             view.aspect,
         );
-        data.slab(wave.slab, wave.accumulate);
+        data.slab(batch.slab, batch.step.accumulate);
         data.peak = [1, prepared.lanes, 0, 0];
-        if let Some(step) = prepared.sweep {
-            data.sweep(step);
-            for index in 0..step.count as usize {
-                let sampled = step.shift + index as u32;
-                data.sweep_sample(
-                    index,
-                    sampled,
-                    crate::jitter::offset(sampled, [view.region[2], view.region[3]]),
-                    crate::frame::lens(
-                        frame.camera,
-                        sampled % crate::temporal::APERTURE_PHASE,
-                        crate::temporal::APERTURE_PHASE,
-                        view.aspect,
-                    ),
-                );
-            }
+        data.sweep(batch.step);
+        for index in 0..batch.step.count as usize {
+            let sampled = batch.step.shift + index as u32;
+            data.sweep_sample(
+                index,
+                sampled,
+                crate::jitter::offset(sampled, [view.region[2], view.region[3]]),
+                crate::frame::lens(
+                    frame.camera,
+                    sampled % crate::temporal::APERTURE_PHASE,
+                    crate::temporal::APERTURE_PHASE,
+                    view.aspect,
+                ),
+            );
         }
         resources.scene.write_frame(queue, *data);
         info.rebuilt = prepared.rebuilt;
         if !prepared.ready {
             return;
         }
-        let opening = !wave.accumulate;
+        let opening = !batch.step.accumulate;
         if opening && let Some(passes) = meshes.as_mut() {
             passes.write_uniforms(queue, data, frame.scene.shading);
         }
-        if prepared.sweeping && opening {
+        if opening {
             if let Some(tau) = prepared.tau.as_ref() {
                 encoder.clear_buffer(tau, 0, None);
             }
             target.temporal.invalidate();
         }
-        if wave.accumulate
+        if batch.step.accumulate
             && let Some(staged) = target.volume.as_ref()
         {
             staged.copy_to_carry(encoder);
@@ -827,9 +816,9 @@ impl Renderer {
                     translucent: shot.translucent,
                     volume: shot.volume,
                     surfaces: shot.surfaces,
-                    depth: !wave.accumulate,
+                    depth: !batch.step.accumulate,
                     march: true,
-                    sweep: prepared.sweep.is_some(),
+                    sweep: true,
                     shade: false,
                 },
                 sample: phase,

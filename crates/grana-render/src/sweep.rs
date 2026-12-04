@@ -6,7 +6,7 @@ const WORDS_PER_PIXEL: u64 = SLOTS as u64 / 2;
 
 const BYTES_PER_PIXEL: u64 = WORDS_PER_PIXEL * 4;
 
-const WORK_PER_DRAW: u64 = 16_000_000;
+const WORK_PER_DRAW: u64 = 128_000_000;
 
 pub(crate) fn bytes(size: [u32; 2]) -> u64 {
     assert!(
@@ -17,13 +17,10 @@ pub(crate) fn bytes(size: [u32; 2]) -> u64 {
 }
 
 pub(crate) fn count(size: [u32; 2], total: u32) -> u32 {
-    assert!(
-        size[0] > 0 && size[1] > 0,
-        "a sweep draw covers a positive view"
-    );
-    let pixels = u64::from(size[0]) * u64::from(size[1]);
-    let fitted = WORK_PER_DRAW / pixels.max(1);
-    (fitted.clamp(1, crate::frame::SWEEP_LIMIT as u64) as u32).min(total.max(1))
+    assert!(total > 0, "a sweep draw marches some sample");
+    let pixels = u64::from(size[0]).max(1) * u64::from(size[1]).max(1);
+    let fitted = (WORK_PER_DRAW / pixels).clamp(1, crate::frame::SWEEP_LIMIT as u64);
+    (fitted as u32).min(total)
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

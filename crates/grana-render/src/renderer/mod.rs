@@ -93,6 +93,7 @@ pub struct FrameInfo {
     pub fading: bool,
     pub converged: bool,
     pub exhausted: bool,
+    pub composed: bool,
     pub error: f32,
 }
 
@@ -180,7 +181,6 @@ pub struct Renderer {
     dummy_sweep: wgpu::Buffer,
     sweep: Option<crate::sweep::Sweep>,
     sweep_shift: u32,
-    sweep_compose: u32,
     export_samples: u32,
     atlas_sampler: Sampler,
     time: u32,
@@ -289,7 +289,6 @@ impl Renderer {
             dummy_sweep,
             sweep: None,
             sweep_shift: 0,
-            sweep_compose: 0,
             export_samples: 1,
             atlas_sampler,
             time: 0,
@@ -416,7 +415,8 @@ impl Renderer {
             },
             reserve::Footprint {
                 frames: budget::Frames::of(frame.size, frame.demand, crate::fragment::LAYER_MIN)
-                    .bytes(),
+                    .bytes()
+                    + budget::march(frame.size, frame.demand),
                 splats: budget::splat_reservation(total, frame.demand),
                 support: self.support(),
             },
@@ -437,8 +437,9 @@ impl Renderer {
     ) -> Result<(), String> {
         assert!(total > 0, "a renderer needs a texture budget");
         let labels = self.labels_capacity(pyramid);
-        let frames =
-            budget::Frames::of(frame.size, frame.demand, crate::fragment::LAYER_MIN).bytes();
+        let frames = budget::Frames::of(frame.size, frame.demand, crate::fragment::LAYER_MIN)
+            .bytes()
+            + budget::march(frame.size, frame.demand);
         let least = reserve::Plan::of(
             pyramid,
             reserve::Allocation::Export {
@@ -465,11 +466,7 @@ impl Renderer {
         self.degraded = None;
         self.demand = frame.demand;
         self.layers = crate::fragment::LAYER_MIN;
-        self.frames = frames
-            + match streaming {
-                true => budget::carry(frame.size) + budget::sweep(frame.size, frame.demand),
-                false => 0,
-            };
+        self.frames = frames;
         let installed = self.install(
             device,
             pyramid,
@@ -825,7 +822,6 @@ impl Renderer {
         self.exporting = true;
         self.export_samples = samples;
         self.sweep_shift = 0;
-        self.sweep_compose = 0;
         self.fade = None;
         self.info = FrameInfo::default();
     }
@@ -833,8 +829,8 @@ impl Renderer {
     pub fn restart(&mut self) {
         self.targets.restart();
         self.convergence.invalidate();
+        self.residence.restart();
         self.sweep_shift = 0;
-        self.sweep_compose = 0;
         self.fade = None;
         self.info = FrameInfo::default();
     }
@@ -862,7 +858,7 @@ impl Renderer {
     }
 
     fn sweeping(&self, volume: bool) -> bool {
-        self.exporting && self.streaming && volume
+        self.exporting && volume
     }
 
     pub fn set_exporting(&mut self, exporting: bool) {

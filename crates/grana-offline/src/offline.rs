@@ -251,7 +251,6 @@ impl Offline {
             self.format,
             plan,
             needed.levels,
-            samples,
             claim,
             footprint,
         ) {

@@ -48,8 +48,8 @@ struct FrameData {
     slab: vec4<f32>,
     peak: vec4<u32>,
     sweep: vec4<f32>,
-    sweep_jitter: array<vec4<f32>, 8>,
-    sweep_lens: array<vec4<f32>, 8>,
+    sweep_jitter: array<vec4<f32>, 32>,
+    sweep_lens: array<vec4<f32>, 32>,
 }
 
 struct ChannelData {

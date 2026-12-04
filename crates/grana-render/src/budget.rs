@@ -62,6 +62,13 @@ pub(crate) fn carry(size: [u32; 2]) -> u64 {
     u64::from(size[0]) * u64::from(size[1]) * CARRY_BYTES
 }
 
+pub(crate) fn march(size: [u32; 2], demand: Demand) -> u64 {
+    match demand.volume {
+        true => carry(size) + sweep(size, demand),
+        false => 0,
+    }
+}
+
 pub(crate) fn sweep(size: [u32; 2], demand: Demand) -> u64 {
     match demand.volume {
         true => crate::sweep::bytes(size),

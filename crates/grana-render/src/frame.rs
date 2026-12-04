@@ -73,7 +73,7 @@ pub(crate) struct FrameData {
     pub sweep_lens: [[f32; 4]; SWEEP_LIMIT],
 }
 
-pub(crate) const SWEEP_LIMIT: usize = 8;
+pub(crate) const SWEEP_LIMIT: usize = 32;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct CullKey {
@@ -97,7 +97,7 @@ impl CullKey {
 }
 
 const _: () = {
-    assert!(size_of::<FrameData>() == 1872);
+    assert!(size_of::<FrameData>() == 2640);
     assert!(std::mem::offset_of!(FrameData, region_axis) == 224);
     assert!(std::mem::offset_of!(FrameData, planes) == 352);
     assert!(std::mem::offset_of!(FrameData, light_view) == 448);
@@ -120,7 +120,7 @@ const _: () = {
     assert!(std::mem::offset_of!(FrameData, peak) == 1584);
     assert!(std::mem::offset_of!(FrameData, sweep) == 1600);
     assert!(std::mem::offset_of!(FrameData, sweep_jitter) == 1616);
-    assert!(std::mem::offset_of!(FrameData, sweep_lens) == 1744);
+    assert!(std::mem::offset_of!(FrameData, sweep_lens) == 2128);
     assert!(size_of::<LevelField>() == 80);
 };
 
@@ -155,13 +155,16 @@ pub(crate) struct Ray {
 }
 
 impl FrameData {
-    pub(crate) fn slab(&mut self, slab: crate::slab::Slab, accumulate: bool) {
-        self.slab = [
-            slab.low as f32,
-            slab.high as f32,
-            f32::from(u8::from(accumulate)),
-            slab.axis as f32,
-        ];
+    pub(crate) fn slab(&mut self, slab: Option<crate::slab::Slab>, accumulate: bool) {
+        self.slab = match slab {
+            Some(slab) => [
+                slab.low as f32,
+                slab.high as f32,
+                f32::from(u8::from(accumulate)),
+                slab.axis as f32,
+            ],
+            None => [-1.0, -1.0, f32::from(u8::from(accumulate)), 0.0],
+        };
     }
 
     pub(crate) fn sweep(&mut self, step: crate::sweep::Step) {
