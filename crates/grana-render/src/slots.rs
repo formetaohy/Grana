@@ -1,5 +1,7 @@
 use grana_volume::PADDED_SIDE;
 
+const RUN_MINIMUM: usize = 8;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct Slots {
     grid: [u32; 3],
@@ -40,10 +42,11 @@ impl Slots {
             ));
         }
         let wanted = wanted.max(1);
+        let floor = RUN_MINIMUM.min(limit);
         let mut best: Option<Self> = None;
         for depth in 1..=limit {
             let per = wanted.div_ceil(depth);
-            let side = ceil_sqrt(per).min(limit);
+            let side = ceil_sqrt(per).max(floor).min(limit);
             let capacity = side * side * depth;
             if capacity >= wanted && best.is_none_or(|held| capacity <= held.capacity) {
                 best = Some(Self::new(side, depth));

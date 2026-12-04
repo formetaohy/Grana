@@ -196,9 +196,11 @@ impl Cache {
         }
     }
 
-    pub(crate) fn take(&mut self, request: &BrickRequest) -> Option<PackedBrick> {
-        let packed = self.entries.remove(request)?;
-        self.bytes -= packed.bytes();
-        Some(packed)
+    pub(crate) fn get(&self, request: &BrickRequest) -> Option<&PackedBrick> {
+        self.entries.get(request)
+    }
+
+    pub(crate) fn accepts(&self, bytes: u64) -> bool {
+        bytes <= self.limit
     }
 }

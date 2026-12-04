@@ -46,6 +46,7 @@ struct FrameData {
     window: vec4<u32>,
     solid: vec4<f32>,
     slab: vec4<f32>,
+    peak: vec4<u32>,
 }
 
 struct ChannelData {
@@ -175,6 +176,19 @@ fn volume_gradient(gradient: vec3<f32>) -> vec3<f32> {
 
 fn window_count() -> u32 {
     return frame.window.x;
+}
+
+fn peak_chained() -> bool {
+    return frame.peak.x != 0u;
+}
+
+fn peak_lane() -> u32 {
+    return frame.peak.y;
+}
+
+fn pixel_slot(pixel: vec2<i32>) -> u32 {
+    let at = vec2<u32>(max(pixel - vec2<i32>(frame.viewport.xy), vec2<i32>(0)));
+    return at.y * u32(frame.viewport.z) + at.x;
 }
 
 fn level_field(rank: u32) -> LevelField {

@@ -186,7 +186,11 @@ impl Engine {
     }
 
     pub fn upload(&mut self, bricks: &[(BrickRequest, PackedBrick)]) {
-        self.renderer.upload(bricks);
+        let held = bricks
+            .iter()
+            .map(|(request, packed)| (*request, packed))
+            .collect::<Vec<_>>();
+        self.renderer.upload(&held);
         self.generation = self.renderer.generation();
     }
 

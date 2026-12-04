@@ -27,6 +27,8 @@ pub(super) struct Resources {
     pub(super) upload: crate::upload::Upload,
     pub(super) staged: Vec<(usize, u32, usize)>,
     pub(super) level_group: BindGroup,
+    pub(super) peak_dummy: BindGroup,
+    pub(super) peak_dummy_read: BindGroup,
     pub(super) shadow: Shadow,
     pub(super) scene: crate::table::SceneTable,
     pub(super) channels: usize,
@@ -115,6 +117,7 @@ impl Resources {
             coverage.entries(),
         );
         let upload = crate::upload::Upload::new(device);
+        let (peak_dummy, peak_dummy_read) = crate::peak::dummy(device, layouts);
         let resources = Self {
             pyramid: pyramid.clone(),
             atlas,
@@ -125,6 +128,8 @@ impl Resources {
             upload,
             staged: Vec::new(),
             level_group,
+            peak_dummy,
+            peak_dummy_read,
             shadow,
             scene,
             channels,
@@ -147,6 +152,7 @@ impl Resources {
             + self.shadow.bytes()
             + self.scene.bytes()
             + crate::upload::Upload::bytes()
+            + 2 * crate::peak::SUPPORT_BYTES
     }
 
     pub(super) fn carry(&mut self, device: &Device, queue: &Queue, old: &Self) {
@@ -323,7 +329,7 @@ impl Resources {
 
     pub(super) fn upload(
         &mut self,
-        bricks: &[(BrickRequest, PackedBrick)],
+        bricks: &[(BrickRequest, &PackedBrick)],
         residence: &mut Residence,
         time: u32,
         advance: bool,
@@ -655,7 +661,7 @@ fn occupy(values: &mut [f32], occupancy: &mut Occupancy, slot: u32, pack: usize,
 fn stage(
     upload: &mut crate::upload::Upload,
     atlas: &Atlas,
-    bricks: &[(BrickRequest, PackedBrick)],
+    bricks: &[(BrickRequest, &PackedBrick)],
     staged: &mut Vec<(usize, u32, usize)>,
 ) {
     if staged.is_empty() {

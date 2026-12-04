@@ -940,7 +940,7 @@ impl Renderer {
         self.residence.prefetch_pending()
     }
 
-    pub fn upload(&mut self, bricks: &[(BrickRequest, PackedBrick)]) {
+    pub fn upload(&mut self, bricks: &[(BrickRequest, &PackedBrick)]) {
         let Some(resources) = self.resources.as_mut() else {
             return;
         };
@@ -1036,6 +1036,10 @@ impl Renderer {
             discarded: self.discarded,
             evictions,
             copies: self.transfer.copies,
+            textures: self.transfer.textures,
+            columns: self.transfer.columns,
+            bricks: self.transfer.bricks,
+            chunks: self.transfer.chunks,
             staged: self.transfer.staged,
             payload: self.transfer.payload,
             prefetched: 0,
@@ -1220,6 +1224,7 @@ impl Renderer {
                     occupancy: &resources.occupancy_group,
                     shadow: resources.shadow.group(),
                     carry: dummy_volume.group(),
+                    peak: &resources.peak_dummy,
                 },
             );
             if let Some(meshes) = meshes.as_ref() {

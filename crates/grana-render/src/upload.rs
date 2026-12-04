@@ -7,11 +7,17 @@ use wgpu::{
 
 const ALIGNMENT: usize = wgpu::COPY_BYTES_PER_ROW_ALIGNMENT as usize;
 
-pub(crate) const STAGING_BYTES: u64 = 4 << 20;
+pub(crate) const STAGING_BYTES: u64 = 16 << 20;
+
+const GATHER_BYTES: usize = 128 << 10;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) struct Counters {
     pub(crate) copies: u64,
+    pub(crate) textures: u64,
+    pub(crate) columns: u64,
+    pub(crate) bricks: u64,
+    pub(crate) chunks: u64,
     pub(crate) staged: u64,
     pub(crate) payload: u64,
 }
@@ -47,6 +53,10 @@ pub(crate) struct Upload {
     filled: usize,
     copies: Vec<Copy>,
     commanded: u64,
+    textures: u64,
+    columns: u64,
+    bricks: u64,
+    chunks: u64,
     staged: u64,
     payload: u64,
 }
@@ -64,6 +74,10 @@ impl Upload {
             filled: 0,
             copies: Vec::new(),
             commanded: 0,
+            textures: 0,
+            columns: 0,
+            bricks: 0,
+            chunks: 0,
             staged: 0,
             payload: 0,
         }
@@ -94,29 +108,38 @@ impl Upload {
                 "an uploaded brick covers every texel of its rows"
             );
         }
+        self.columns += columns.len() as u64;
+        self.bricks += columns.len() as u64;
+        self.textures += 1;
         let rows = extent * extent;
-        let within = |count: usize| (stride * count).next_multiple_of(ALIGNMENT) * rows;
-        let mut width = columns.len();
-        while width > 1 && within(width) > STAGING_BYTES as usize {
-            width -= 1;
-        }
+        let width = width(stride, rows).min(columns.len());
         let mut first = 0;
         while first < columns.len() {
-            let last = (first + width).min(columns.len());
+            let (offset, room) = self.room(ALIGNMENT);
+            let Some(fit) = columns_in(room, stride, rows) else {
+                self.skip(ALIGNMENT);
+                continue;
+            };
+            let last = (first + width.min(fit)).min(columns.len());
             let held = &columns[first..last];
             let payload = stride * held.len();
             let row_bytes = payload.next_multiple_of(ALIGNMENT);
             let length = row_bytes * rows;
-            let offset = self.reserve_blank(length, ALIGNMENT);
+            let offset = self.reserve_at(offset, length);
             self.payload += (payload * rows) as u64;
             self.commanded += 1;
+            let task = row_bytes * (GATHER_BYTES / row_bytes).max(1);
             self.bytes[offset..offset + length]
-                .par_chunks_mut(row_bytes)
+                .par_chunks_mut(task)
                 .enumerate()
-                .for_each(|(line, held_row)| {
-                    for (column, source) in held.iter().enumerate() {
-                        held_row[column * stride..(column + 1) * stride]
-                            .copy_from_slice(&source[line * stride..(line + 1) * stride]);
+                .for_each(|(index, band)| {
+                    let base = index * (task / row_bytes);
+                    for (position, held_row) in band.chunks_mut(row_bytes).enumerate() {
+                        let line = base + position;
+                        for (column, source) in held.iter().enumerate() {
+                            held_row[column * stride..(column + 1) * stride]
+                                .copy_from_slice(&source[line * stride..(line + 1) * stride]);
+                        }
                     }
                 });
             self.copies.push(Copy::Texture {
@@ -174,6 +197,7 @@ impl Upload {
             if reach > 0 {
                 queue.write_buffer(&self.buffer, 0, &self.bytes[start..start + reach]);
                 self.staged += reach as u64;
+                self.chunks += 1;
                 let mut encoder = device.create_command_encoder(&CommandEncoderDescriptor {
                     label: Some("grana.upload"),
                 });
@@ -186,12 +210,20 @@ impl Upload {
         }
         let counters = Counters {
             copies: self.commanded,
+            textures: self.textures,
+            columns: self.columns,
+            bricks: self.bricks,
+            chunks: self.chunks,
             staged: self.staged,
             payload: self.payload,
         };
         self.copies.clear();
         self.filled = 0;
         self.commanded = 0;
+        self.textures = 0;
+        self.columns = 0;
+        self.bricks = 0;
+        self.chunks = 0;
         self.staged = 0;
         self.payload = 0;
         counters
@@ -202,6 +234,10 @@ impl Upload {
         self.bytes.clear();
         self.filled = 0;
         self.commanded = 0;
+        self.textures = 0;
+        self.columns = 0;
+        self.bricks = 0;
+        self.chunks = 0;
         self.staged = 0;
         self.payload = 0;
     }
@@ -213,22 +249,69 @@ impl Upload {
     }
 
     fn reserve_blank(&mut self, len: usize, alignment: usize) -> usize {
-        let chunk = STAGING_BYTES as usize;
-        assert!(
-            len <= chunk,
-            "an uploaded run fits one staging chunk of {STAGING_BYTES} bytes"
-        );
-        let mut offset = self.filled.next_multiple_of(alignment);
-        if offset % chunk + len > chunk {
-            offset = offset.next_multiple_of(chunk);
-        }
+        let (offset, room) = self.room(alignment);
+        let range = match room >= len {
+            true => offset,
+            false => {
+                self.skip(alignment);
+                self.room(alignment).0
+            }
+        };
+        self.reserve_at(range, len)
+    }
+
+    fn reserve_at(&mut self, offset: usize, len: usize) -> usize {
         let end = offset + len;
+        assert!(
+            end <= (offset / STAGING_BYTES as usize + 1) * STAGING_BYTES as usize,
+            "an uploaded run fits one staging window"
+        );
         if self.bytes.len() < end {
             self.bytes.resize(end, 0);
         }
         self.filled = end;
         offset
     }
+
+    fn room(&self, alignment: usize) -> (usize, usize) {
+        let chunk = STAGING_BYTES as usize;
+        let offset = self.filled.next_multiple_of(alignment);
+        let end = (offset / chunk + 1) * chunk;
+        (offset, end - offset)
+    }
+
+    fn skip(&mut self, alignment: usize) {
+        let chunk = STAGING_BYTES as usize;
+        self.filled = self
+            .filled
+            .next_multiple_of(alignment)
+            .next_multiple_of(chunk);
+    }
+}
+
+fn columns_in(room: usize, stride: usize, rows: usize) -> Option<usize> {
+    let max = room / rows / stride;
+    (1..=max)
+        .rev()
+        .find(|count| (stride * count).next_multiple_of(ALIGNMENT) * rows <= room)
+}
+
+fn width(stride: usize, rows: usize) -> usize {
+    let mut best = 1;
+    let mut packed = 0.0;
+    for candidate in 1.. {
+        let payload = stride * candidate;
+        let row = payload.next_multiple_of(ALIGNMENT);
+        if row * rows > STAGING_BYTES as usize {
+            break;
+        }
+        let density = payload as f64 / row as f64;
+        if density >= packed {
+            packed = density;
+            best = candidate;
+        }
+    }
+    best
 }
 
 fn stage(encoder: &mut CommandEncoder, buffer: &Buffer, copy: &Copy, start: u64) {

@@ -20,11 +20,13 @@ pub(super) struct Shot {
     pub(super) surfaces: bool,
     pub(super) splats: bool,
     pub(super) volume: bool,
+    pub(super) projection: bool,
 }
 
 impl Shot {
     pub(super) fn of(frame: &Frame<'_, '_>, transparent: bool) -> Self {
         let slice = frame.camera.slice().is_some();
+        let rows = frame.scene.channels.iter();
         Self {
             view: View::new(frame.viewport, frame.size),
             assured: frame.delivery.assures(),
@@ -33,11 +35,10 @@ impl Shot {
             translucent: transparent && !slice,
             surfaces: !frame.scene.layers.is_empty(),
             splats: !frame.scene.splats.is_empty(),
-            volume: frame
-                .scene
-                .channels
-                .iter()
-                .any(|row| row.visible && row.opacity > 0.0),
+            volume: rows.clone().any(|row| row.visible && row.opacity > 0.0),
+            projection: rows
+                .filter(|row| row.visible && row.opacity > 0.0)
+                .any(|row| row.volume.mode() == grana_volume::VolumeMode::Maximum),
         }
     }
 
@@ -45,6 +46,7 @@ impl Shot {
         budget::Demand {
             surfaces: self.surfaces,
             volume: self.volume,
+            projection: self.projection,
             transparent: self.transparent,
             splats: self.splats,
         }
@@ -63,6 +65,7 @@ struct Prepared {
     reach: f32,
     wave: Option<Wave>,
     streamed: bool,
+    lanes: u32,
 }
 
 #[derive(Clone, Copy)]
@@ -264,7 +267,7 @@ impl Renderer {
             awaits: frame.delivery.awaits(),
             first: resources.arena.first(),
             atlas: &resources.atlas,
-            slabs: *streaming && shot.assured && !shot.slice && !projection,
+            slabs: *streaming && shot.assured && !shot.slice,
             shadow: scene.shading.shadows > 0.0,
         });
         let streamed = outlook.waves.is_some();
@@ -340,6 +343,8 @@ impl Renderer {
                 slice: shot.slice,
                 volume: shot.volume,
                 carry: streamed,
+                peaks: streamed && projection && shot.volume,
+                lanes: resources.channels.next_multiple_of(PACK),
                 layers,
                 fragments,
             },
@@ -482,6 +487,7 @@ impl Renderer {
             reach,
             wave,
             streamed,
+            lanes: resources.channels.next_multiple_of(PACK) as u32,
         })
     }
 
@@ -520,9 +526,11 @@ impl Renderer {
         let view = shot.view;
         let phase = target.phase;
         let offset = crate::jitter::offset(phase, [view.region[2], view.region[3]]);
+        let peak = [u32::from(prepared.streamed), prepared.lanes, 0, 0];
         let data = &mut prepared.data;
         data.march[3] = frame.scene.step_scale.max(1.0e-3);
         data.jitter = [offset.x, offset.y, phase as f32, 0.0];
+        data.peak = peak;
         data.lens = crate::frame::lens(
             frame.camera,
             phase % crate::temporal::APERTURE_PHASE,
@@ -549,6 +557,14 @@ impl Renderer {
         {
             passes.cull(queue, encoder, resources.scene.group(), data);
         }
+        let peak = target
+            .peak
+            .as_ref()
+            .map_or_else(|| resources.peak_dummy.clone(), crate::peak::Peak::write);
+        let peak_read = target.peak.as_ref().map_or_else(
+            || resources.peak_dummy_read.clone(),
+            crate::peak::Peak::read,
+        );
         draw::encode(
             draw::Stage {
                 device,
@@ -575,6 +591,8 @@ impl Renderer {
                 sections,
                 data,
                 shadow_data: &prepared.shadow_data,
+                peak: &peak,
+                peak_read: &peak_read,
                 features: draw::Features {
                     region: view.region,
                     slice: shot.slice,
@@ -652,6 +670,7 @@ impl Renderer {
             view.aspect,
         );
         data.slab(wave.slab, wave.accumulate);
+        data.peak = [1, prepared.lanes, 0, 0];
         resources.scene.write_frame(queue, *data);
         info.rebuilt = prepared.rebuilt;
         if !prepared.ready {
@@ -667,6 +686,19 @@ impl Renderer {
         {
             staged.copy_to_carry(encoder);
         }
+        if wave.first
+            && let Some(peak) = target.peak.as_ref()
+        {
+            peak.clear(encoder);
+        }
+        let peak = target
+            .peak
+            .as_ref()
+            .map_or_else(|| resources.peak_dummy.clone(), crate::peak::Peak::write);
+        let peak_read = target.peak.as_ref().map_or_else(
+            || resources.peak_dummy_read.clone(),
+            crate::peak::Peak::read,
+        );
         draw::encode(
             draw::Stage {
                 device,
@@ -693,6 +725,8 @@ impl Renderer {
                 sections,
                 data,
                 shadow_data: &prepared.shadow_data,
+                peak: &peak,
+                peak_read: &peak_read,
                 features: draw::Features {
                     region: view.region,
                     slice: shot.slice,

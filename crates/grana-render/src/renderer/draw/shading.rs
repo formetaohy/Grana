@@ -12,6 +12,7 @@ pub(super) struct Stage<'a> {
     pub(super) meshes: Option<&'a MeshPasses>,
     pub(super) splats: Option<&'a SplatPasses>,
     pub(super) data: &'a FrameData,
+    pub(super) peak: &'a BindGroup,
     pub(super) features: Features,
     pub(super) dummy_ao: &'a BindGroup,
     pub(super) dummy_oit: &'a Oit,
@@ -27,6 +28,7 @@ pub(super) fn encode(stage: Stage<'_>) {
         meshes,
         splats,
         data,
+        peak,
         features,
         dummy_ao,
         dummy_oit,
@@ -97,6 +99,7 @@ pub(super) fn encode(stage: Stage<'_>) {
                 volume: staged.group(),
                 occlusion: ao,
                 oit: oit_group,
+                peak,
             },
         );
     }

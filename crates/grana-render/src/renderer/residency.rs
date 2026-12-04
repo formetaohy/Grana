@@ -217,6 +217,7 @@ pub(super) struct FrameTarget {
     pub(super) ao: Option<crate::ao::Ao>,
     pub(super) surface: Option<crate::surface::Target>,
     pub(super) volume: Option<crate::target::Volume>,
+    pub(super) peak: Option<crate::peak::Peak>,
     pub(super) size: [u32; 2],
     pub(super) layers: Option<u64>,
     pub(super) content: Option<u64>,
@@ -271,6 +272,7 @@ impl FrameTarget {
             ao: None,
             surface: None,
             volume: None,
+            peak: None,
             size,
             layers: None,
             content: None,
@@ -418,6 +420,7 @@ impl FrameTarget {
                 .as_ref()
                 .map_or(0, crate::surface::Target::bytes)
             + self.volume.as_ref().map_or(0, crate::target::Volume::bytes)
+            + self.peak.as_ref().map_or(0, crate::peak::Peak::bytes)
     }
 
     pub(super) fn snapshot(&mut self, encoder: &mut CommandEncoder, region: [u32; 4]) {

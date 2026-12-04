@@ -34,6 +34,8 @@ const MARCH: &str = concat!(
     "\n",
     include_str!("shader/optical.wgsl"),
     "\n",
+    include_str!("shader/peak.wgsl"),
+    "\n",
     include_str!("shader/solid.wgsl"),
     "\n",
     include_str!("shader/shade.wgsl"),
@@ -57,6 +59,8 @@ const COMPOSITE: &str = concat!(
     include_str!("shader/screen.wgsl"),
     "\n",
     include_str!("shader/scene.wgsl"),
+    "\n",
+    include_str!("shader/peak.wgsl"),
     "\n",
     include_str!("shader/oit_key.wgsl"),
     "\n",
@@ -115,6 +119,7 @@ pub(crate) struct MarchFrame<'a> {
     pub occupancy: &'a BindGroup,
     pub shadow: &'a BindGroup,
     pub carry: &'a BindGroup,
+    pub peak: &'a BindGroup,
     pub projection: bool,
 }
 
@@ -126,6 +131,7 @@ pub(crate) struct PickFrame<'a> {
     pub occupancy: &'a BindGroup,
     pub shadow: &'a BindGroup,
     pub carry: &'a BindGroup,
+    pub peak: &'a BindGroup,
 }
 
 pub(crate) struct CompositeFrame<'a> {
@@ -135,6 +141,7 @@ pub(crate) struct CompositeFrame<'a> {
     pub volume: &'a BindGroup,
     pub occlusion: &'a BindGroup,
     pub oit: &'a BindGroup,
+    pub peak: &'a BindGroup,
 }
 
 pub(crate) struct SliceFrame<'a> {
@@ -260,6 +267,7 @@ impl VolumePass {
         pass.set_bind_group(4, frame.carry, &[]);
         pass.set_bind_group(5, frame.occupancy, &[]);
         pass.set_bind_group(6, frame.shadow, &[]);
+        pass.set_bind_group(7, frame.peak, &[]);
         pass.draw(0..3, 0..1);
     }
 
@@ -272,6 +280,7 @@ impl VolumePass {
         pass.set_bind_group(4, frame.carry, &[]);
         pass.set_bind_group(5, frame.occupancy, &[]);
         pass.set_bind_group(6, frame.shadow, &[]);
+        pass.set_bind_group(7, frame.peak, &[]);
         pass.draw(0..3, 0..1);
     }
 
@@ -287,6 +296,7 @@ impl VolumePass {
         pass.set_bind_group(1, frame.volume, &[]);
         pass.set_bind_group(2, frame.occlusion, &[]);
         pass.set_bind_group(4, frame.oit, &[]);
+        pass.set_bind_group(5, frame.peak, &[]);
         pass.draw(0..3, 0..1);
     }
 

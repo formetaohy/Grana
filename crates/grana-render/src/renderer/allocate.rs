@@ -7,6 +7,8 @@ pub(super) struct Needed {
     pub(super) slice: bool,
     pub(super) volume: bool,
     pub(super) carry: bool,
+    pub(super) peaks: bool,
+    pub(super) lanes: usize,
     pub(super) layers: Option<u64>,
     pub(super) fragments: u64,
 }
@@ -54,6 +56,18 @@ pub(super) fn targets(
     } else if !needed.volume && target.volume.is_some() {
         target.volume = None;
         target.geometry = None;
+    }
+    if needed.peaks {
+        let lanes = needed.lanes.max(1);
+        let stale = target
+            .peak
+            .as_ref()
+            .is_none_or(|peak| peak.bytes() < crate::peak::bytes_of(size, lanes));
+        if stale {
+            target.peak = Some(crate::peak::Peak::new(device, layouts, size, lanes));
+        }
+    } else if target.peak.is_some() {
+        target.peak = None;
     }
     if let Some(layers) = needed.layers {
         let plan = fragment::fit(size, needed.fragments, &device.limits(), layers)?;

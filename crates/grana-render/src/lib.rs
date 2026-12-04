@@ -17,6 +17,7 @@ mod occupancy;
 mod oit;
 mod oit_resolve;
 mod overlay;
+mod peak;
 mod pick;
 mod planner;
 mod present;

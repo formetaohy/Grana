@@ -74,6 +74,7 @@ pub(crate) fn splat_reservation(total: u64, demand: Demand) -> u64 {
 pub struct Demand {
     pub surfaces: bool,
     pub volume: bool,
+    pub projection: bool,
     pub transparent: bool,
     pub splats: bool,
 }
@@ -87,6 +88,7 @@ impl Demand {
         Self {
             surfaces: true,
             volume: true,
+            projection: true,
             transparent: true,
             splats: true,
         }
@@ -133,6 +135,9 @@ fn textures(size: [u32; 2], demand: Demand) -> u64 {
     let mut textures = pixels * (SCENE_BYTES + HISTORY_BYTES + FADE_BYTES);
     if demand.volume {
         textures += pixels * VOLUME_BYTES;
+    }
+    if demand.projection {
+        textures += pixels * crate::peak::BUDGET_BYTES;
     }
     if demand.surfaces || demand.volume {
         textures += pixels * (NORMAL_BYTES + AO_BYTES) + half * (AO_BYTES + SURFACE_BYTES);

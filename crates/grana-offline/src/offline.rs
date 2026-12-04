@@ -1,3 +1,4 @@
+use std::collections::HashMap;
 use std::collections::HashSet;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -344,6 +345,7 @@ impl Offline {
                 };
             }
             let rendered = &prepared.as_ref().expect("the prepared scene is ready").3;
+            let transferred = self.renderer.statistics();
             match export.render(
                 &mut self.renderer,
                 crate::export::Context {
@@ -364,11 +366,19 @@ impl Offline {
                 Step::Failed(detail) => return Outcome::Failed { detail },
             }
             if traced {
+                let after = self.renderer.statistics();
                 eprintln!(
-                    "iteration plan={:.1}ms pump={:.1}ms draw={:.1}ms",
+                    "iteration plan={:.1}ms pump={:.1}ms draw={:.1}ms staged={:.1}MiB payload={:.1}MiB textures={} columns={} bricks={} chunks={} copies={}",
                     planned.as_secs_f64() * 1.0e3,
                     pumped.saturating_sub(planned).as_secs_f64() * 1.0e3,
                     iteration.elapsed().saturating_sub(pumped).as_secs_f64() * 1.0e3,
+                    (after.staged - transferred.staged) as f64 / (1u64 << 20) as f64,
+                    (after.payload - transferred.payload) as f64 / (1u64 << 20) as f64,
+                    after.textures - transferred.textures,
+                    after.columns - transferred.columns,
+                    after.bricks - transferred.bricks,
+                    after.chunks - transferred.chunks,
+                    after.copies - transferred.copies,
                 );
             }
             if let Some(passes) = self.renderer.profile() {
@@ -401,19 +411,18 @@ impl Offline {
         let pyramid = scene.dataset.pyramid();
         let brick = pyramid.brick_bytes().max(1);
         let mut bytes = 0u64;
-        let mut uploaded = Vec::with_capacity(requests.volume.len() + requests.prefetch.len());
+        let mut wanted = Vec::with_capacity(requests.volume.len() + requests.prefetch.len());
         let mut fresh = Vec::new();
         for request in requests.volume.iter().chain(&requests.prefetch) {
-            if let Some(packed) = held.take(request) {
-                uploaded.push((*request, packed));
+            if held.get(request).is_some() {
+                wanted.push(*request);
                 continue;
             }
-            if bytes.saturating_add(brick) > READ_BYTES
-                && (!uploaded.is_empty() || !fresh.is_empty())
-            {
+            if bytes.saturating_add(brick) > READ_BYTES && !wanted.is_empty() {
                 break;
             }
             bytes += brick;
+            wanted.push(*request);
             fresh.push(*request);
         }
         let started = std::time::Instant::now();
@@ -433,13 +442,24 @@ impl Offline {
         let stream_seconds = started.elapsed().as_secs_f64();
         let read_seconds = read.iter().map(|held| held.2.as_secs_f64()).sum::<f64>();
         let pack_seconds = read.iter().map(|held| held.3.as_secs_f64()).sum::<f64>();
-        for (request, packed, _, _) in &read {
-            held.insert(*request, (*packed).clone());
+        let fresh = read
+            .into_iter()
+            .map(|(request, packed, _, _)| (request, packed))
+            .collect::<HashMap<_, _>>();
+        for (request, packed) in &fresh {
+            if held.accepts(packed.bytes()) {
+                held.insert(*request, packed.clone());
+            }
         }
-        uploaded.extend(
-            read.into_iter()
-                .map(|(request, packed, _, _)| (request, packed)),
-        );
+        let uploaded = wanted
+            .iter()
+            .filter_map(|request| {
+                fresh
+                    .get(request)
+                    .or_else(|| held.get(request))
+                    .map(|packed| (*request, packed))
+            })
+            .collect::<Vec<_>>();
         if uploaded.is_empty() {
             return Ok(());
         }
@@ -450,13 +470,16 @@ impl Offline {
         if std::env::var_os("GRANA_TRACE").is_some() {
             let after = self.renderer.statistics();
             eprintln!(
-                "pump bricks={} fresh={} stream={:.1}ms read={:.1}ms pack={:.1}ms upload={:.1}ms written={} discarded={} resident={} superseded={}",
+                "pump bricks={} fresh={} stream={:.1}ms read={:.1}ms pack={:.1}ms upload={:.1}ms staged={:.1}MiB payload={:.1}MiB copies={} written={} discarded={} resident={} superseded={}",
                 uploaded.len(),
                 fresh.len(),
                 stream_seconds * 1.0e3,
                 read_seconds * 1.0e3,
                 pack_seconds * 1.0e3,
                 upload_seconds * 1.0e3,
+                (after.staged - before.staged) as f64 / (1u64 << 20) as f64,
+                (after.payload - before.payload) as f64 / (1u64 << 20) as f64,
+                after.copies - before.copies,
                 after.uploads - before.uploads,
                 after.discarded,
                 after.resident,

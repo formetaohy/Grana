@@ -4,6 +4,8 @@
 
 @group(2) @binding(0) var ambient_occlusion: texture_2d<f32>;
 
+@group(5) @binding(0) var<storage, read> carried_peaks: array<u32>;
+
 struct Slab {
     direct: vec3<f32>,
     ambient: vec3<f32>,
@@ -17,12 +19,24 @@ fn occlusion_at(pixel: vec2<i32>) -> vec2<f32> {
     return textureLoad(ambient_occlusion, at, 0).rg;
 }
 
+fn carried_peak(at: vec2<i32>) -> array<f32, CHANNEL_LIMIT> {
+    var peaks: array<f32, CHANNEL_LIMIT>;
+    let base = pixel_slot(at) * peak_lane();
+    for (var channel = 0u; channel < CHANNEL_LIMIT; channel += 1u) {
+        peaks[channel] = peak_decode(carried_peaks[base + channel]);
+    }
+    return peaks;
+}
+
 fn resolve_slab(clip_position: vec4<f32>) -> Slab {
     let at = vec2<i32>(clip_position.xy);
-    let radiance = textureLoad(volume_radiance, at, 0);
+    var radiance = textureLoad(volume_radiance, at, 0);
     let ambient = textureLoad(volume_ambient, at, 0).rgb;
     let surface = textureLoad(volume_surface, at, 0);
     let occlusion = occlusion_at(at);
+    if (peak_chained()) {
+        radiance = peak_apply(radiance.rgb, 1.0 - radiance.a, carried_peak(at));
+    }
     return Slab(
         radiance.rgb - ambient,
         ambient * mix(1.0, occlusion.x, occlusion.y),

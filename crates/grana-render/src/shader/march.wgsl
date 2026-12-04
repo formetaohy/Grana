@@ -200,19 +200,24 @@ fn march_volume(
     return march;
 }
 
+@group(7) @binding(0) var<storage, read_write> peak_values: array<atomic<u32>>;
+
 fn march_peaks(march: March, peaks: array<f32, CHANNEL_LIMIT>) -> March {
+    let applied = peak_apply(march.radiance, march.transmittance, peaks);
     var result = march;
+    result.radiance = applied.rgb;
+    result.transmittance = 1.0 - applied.a;
+    return result;
+}
+
+fn store_peaks(pixel: vec2<i32>, peaks: array<f32, CHANNEL_LIMIT>) {
+    let base = pixel_slot(pixel) * peak_lane();
     for (var channel = 0u; channel < CHANNEL_LIMIT; channel += 1u) {
         if (!channel_peak(channel) || peaks[channel] < 0.0) {
             continue;
         }
-        let opacity = channel_opacity(channel);
-        result.radiance += result.transmittance
-            * opacity
-            * channel_tau(channel, peaks[channel]).rgb;
-        result.transmittance *= 1.0 - opacity;
+        atomicMax(&peak_values[base + channel], peak_encode(peaks[channel]));
     }
-    return result;
 }
 
 @fragment
@@ -239,7 +244,11 @@ fn fs_main(input: VertexOutput) -> VolumeOutput {
             false,
         );
         if (MIP && projection()) {
-            march = march_peaks(march, peaks);
+            if (peak_chained()) {
+                store_peaks(pixel, peaks);
+            } else {
+                march = march_peaks(march, peaks);
+            }
         }
     }
     return VolumeOutput(

@@ -23,6 +23,7 @@ pub(super) struct Stage<'a> {
     pub(super) surface: &'a crate::surface::Pipeline,
     pub(super) meshes: Option<&'a MeshPasses>,
     pub(super) data: &'a FrameData,
+    pub(super) peak: &'a BindGroup,
     pub(super) features: Features,
     pub(super) sample: u32,
     pub(super) dummy_normal: &'a TextureView,
@@ -46,6 +47,7 @@ pub(super) fn encode(stage: Stage<'_>, marks: &mut Marks<'_>) {
         surface,
         meshes,
         data,
+        peak,
         features,
         sample,
         dummy_normal,
@@ -94,6 +96,7 @@ pub(super) fn encode(stage: Stage<'_>, marks: &mut Marks<'_>) {
                 occupancy,
                 shadow: shadow.expect("the shadow is ready"),
                 carry,
+                peak,
                 projection,
             },
         );

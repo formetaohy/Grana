@@ -797,16 +797,26 @@ impl Atlas {
         evicted: &mut Vec<ResidentBrick>,
     ) -> Vec<u32> {
         self.now = now;
+        let mut ahead: Option<usize> = None;
         let mut slots = Vec::with_capacity(count);
         while slots.len() < count {
             if let Some(slot) = self.space.take() {
                 slots.push(slot);
                 continue;
             }
-            let Some(victim) = self.victim() else {
+            let future = *ahead.get_or_insert_with(|| {
+                self.slots
+                    .iter()
+                    .filter(|slot| slot.brick.is_some_and(|brick| brick.time > now))
+                    .count()
+            });
+            let Some(victim) = self.victim(future > 0) else {
                 break;
             };
             if let Some(brick) = self.detach(victim) {
+                if brick.time > now {
+                    ahead = Some(future.saturating_sub(1));
+                }
                 evicted.push(brick);
             }
             slots.push(victim);
@@ -846,11 +856,16 @@ impl Atlas {
         Some(brick)
     }
 
-    fn victim(&mut self) -> Option<u32> {
-        self.sweep(true, true)
-            .or_else(|| self.sweep(true, false))
-            .or_else(|| self.sweep(false, true))
-            .or_else(|| self.sweep(false, false))
+    fn victim(&mut self, ahead: bool) -> Option<u32> {
+        if ahead {
+            if let Some(slot) = self.sweep(true, true) {
+                return Some(slot);
+            }
+            if let Some(slot) = self.sweep(true, false) {
+                return Some(slot);
+            }
+        }
+        self.sweep(false, true).or_else(|| self.sweep(false, false))
     }
 
     fn sweep(&mut self, future: bool, referenced: bool) -> Option<u32> {
