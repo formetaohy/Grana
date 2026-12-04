@@ -118,7 +118,7 @@ impl Renderer {
         if prepared.wave.is_some() {
             self.march_wave(device, queue, &mut encoder, target, &frame, &mut prepared);
             if let Some(profiler) = self.profiler.as_mut() {
-                profiler.mark(&mut encoder);
+                profiler.close(&mut encoder);
             }
             queue.submit([encoder.finish()]);
             profile::resolve(self.profiler.as_mut(), device, queue);
