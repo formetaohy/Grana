@@ -124,6 +124,7 @@ impl Offline {
         let size = plan.size.to_array();
         let mut demand = grana_engine::demand(&scene);
         demand.transparent |= plan.transparent;
+        demand.temporal = !demand.volume;
         let needed = match plan::residency(&plan, &pyramid, demand.volume) {
             Ok(needed) => needed,
             Err(detail) => return Outcome::Failed { detail },

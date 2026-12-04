@@ -938,9 +938,13 @@ impl Renderer {
         let transparent = self.transparency(&frame);
         let shot = render::Shot::of(&frame, transparent);
         self.fit(device, queue, size, shot.demand())?;
-        let (mut target, _created) = self
-            .targets
-            .take(device, &self.layouts, &self.present, size);
+        let (mut target, _created) = self.targets.take(
+            device,
+            &self.layouts,
+            &self.present,
+            size,
+            self.demand.temporal,
+        );
         let info = self.render(device, queue, &mut target, frame, shot);
         self.targets.put(target);
         assert!(

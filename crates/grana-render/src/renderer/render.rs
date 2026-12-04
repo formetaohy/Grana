@@ -49,6 +49,7 @@ impl Shot {
             projection: self.projection,
             transparent: self.transparent,
             splats: self.splats,
+            temporal: true,
         }
     }
 }
@@ -764,7 +765,9 @@ impl Renderer {
             if let Some(tau) = prepared.tau.as_ref() {
                 encoder.clear_buffer(tau, 0, None);
             }
-            target.temporal.invalidate();
+            if let Some(temporal) = target.temporal.as_mut() {
+                temporal.invalidate();
+            }
         }
         if batch.step.accumulate
             && let Some(staged) = target.volume.as_ref()
@@ -854,6 +857,11 @@ impl Renderer {
             info.fading = false;
             return;
         };
+        if target.temporal.is_none() {
+            info.history = false;
+            info.fading = false;
+            return;
+        }
         let view = prepared.shot.view;
         let intact = resolve::accumulate(resolve::Accumulate {
             device,
@@ -892,6 +900,9 @@ impl Renderer {
         if !prepared.ready || !info.drawn || convergence.converged() {
             return Ok(());
         }
+        let Some(history) = target.temporal.as_ref() else {
+            return Ok(());
+        };
         let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
             label: Some("grana.judge"),
         });
@@ -899,7 +910,7 @@ impl Renderer {
             device,
             queue,
             &mut encoder,
-            &target.temporal,
+            history,
             prepared.shot.view.region,
             frame.exposure,
         );

@@ -60,33 +60,43 @@ pub(super) fn accumulate(stage: Accumulate<'_>) -> bool {
     } = stage;
     let current = Mat4::from_cols_array_2d(&data.view_projection);
     let eye = Vec3::new(data.eye[0], data.eye[1], data.eye[2]);
-    let intact = target.temporal.intact() && !reset;
+    let history = target
+        .temporal
+        .as_ref()
+        .expect("an accumulated frame holds its history");
+    let intact = history.intact() && !reset;
+    let previous = history.camera().unwrap_or(current);
+    let held = history.reach();
+    let shift = (eye - history.eye().unwrap_or(eye)).length();
     if !intact {
         convergence.invalidate();
     }
     temporal_pass.write(
         queue,
         temporal::State {
-            previous: target.temporal.camera().unwrap_or(current),
+            previous,
             eye,
             intact,
             clamp,
             ceiling: temporal::SAMPLE_BUDGET as f32,
             exposure,
             reach,
-            history: target.temporal.reach(),
-            shift: (eye - target.temporal.eye().unwrap_or(eye)).length(),
+            history: held,
+            shift,
         },
     );
     let geometry = target.geometry(device, layouts, dummy_normal, dummy_volume, volume);
-    let group = temporal_pass.bind(device, target.scene.color(), &target.temporal);
-    temporal_pass.encode(
-        encoder,
-        [scene, &geometry, &group],
-        &target.temporal,
-        region,
-    );
-    target.temporal.advance(current, eye, reach);
+    let history = target
+        .temporal
+        .as_ref()
+        .expect("an accumulated frame holds its history");
+    let group = temporal_pass.bind(device, target.scene.color(), history);
+    temporal_pass.encode(encoder, [scene, &geometry, &group], history, region);
+    target
+        .temporal
+        .as_mut()
+        .expect("an accumulated frame holds its history")
+        .advance(current, eye, reach);
     intact
 }
 
@@ -106,9 +116,8 @@ pub(super) fn present(stage: Present<'_>) {
         transparent,
     } = stage;
     let current = target
-        .temporal
-        .camera()
-        .expect("the accumulation names the presented camera");
+        .camera
+        .expect("the presented frame names the camera it drew");
     overlay.prepare(device, queue, overlays, current);
     overlay.draw(encoder, target.resolved(), region);
     pass.write(

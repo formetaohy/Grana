@@ -4,6 +4,7 @@ use grana_volume::VolumeMode;
 
 pub fn demand(scene: &Scene) -> Demand {
     let mut demand = Demand::none();
+    demand.temporal = true;
     demand.volume = scene
         .channels
         .iter()

@@ -91,6 +91,7 @@ pub struct Demand {
     pub projection: bool,
     pub transparent: bool,
     pub splats: bool,
+    pub temporal: bool,
 }
 
 impl Demand {
@@ -105,6 +106,7 @@ impl Demand {
             projection: true,
             transparent: true,
             splats: true,
+            temporal: true,
         }
     }
 }
@@ -146,7 +148,10 @@ impl Frames {
 fn textures(size: [u32; 2], demand: Demand) -> u64 {
     let pixels = u64::from(size[0]) * u64::from(size[1]);
     let half = u64::from(size[0].div_ceil(2)) * u64::from(size[1].div_ceil(2));
-    let mut textures = pixels * (SCENE_BYTES + HISTORY_BYTES + FADE_BYTES);
+    let mut textures = pixels * SCENE_BYTES;
+    if demand.temporal {
+        textures += pixels * (HISTORY_BYTES + FADE_BYTES);
+    }
     if demand.volume {
         textures += pixels * VOLUME_BYTES;
     }

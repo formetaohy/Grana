@@ -160,7 +160,9 @@ impl TargetCache {
         target.layers = None;
         target.content = None;
         target.detail = None;
-        target.temporal.invalidate();
+        if let Some(temporal) = target.temporal.as_mut() {
+            temporal.invalidate();
+        }
         target.phase = 0;
         target.age = 0;
     }
@@ -186,12 +188,16 @@ impl TargetCache {
         layouts: &Layouts,
         present: &Present,
         size: [u32; 2],
+        temporal: bool,
     ) -> (FrameTarget, bool) {
         match self.target.take() {
-            Some(held) if held.size == size => (held, false),
+            Some(held) if held.size == size && held.temporal.is_some() == temporal => (held, false),
             stale => {
                 drop(stale);
-                (FrameTarget::new(device, layouts, present, size), true)
+                (
+                    FrameTarget::new(device, layouts, present, size, temporal),
+                    true,
+                )
             }
         }
     }
@@ -207,7 +213,7 @@ impl TargetCache {
 
 pub(super) struct FrameTarget {
     pub(super) scene: SceneTarget,
-    pub(super) temporal: crate::temporal::History,
+    pub(super) temporal: Option<crate::temporal::History>,
     pub(super) present_group: BindGroup,
     pub(super) fade: Option<FadeTarget>,
     pub(super) oit: Option<Oit>,
@@ -256,10 +262,17 @@ impl FrameTarget {
         layouts: &Layouts,
         present: &Present,
         size: [u32; 2],
+        temporal: bool,
     ) -> Self {
         let scene = SceneTarget::new(device, &layouts.depth, size);
-        let temporal = crate::temporal::History::new(device, size);
-        let present_group = present.bind(device, temporal.resolved(), temporal.resolved());
+        let temporal = match temporal {
+            true => Some(crate::temporal::History::new(device, size)),
+            false => None,
+        };
+        let resolved = temporal
+            .as_ref()
+            .map_or_else(|| scene.color(), crate::temporal::History::resolved);
+        let present_group = present.bind(device, resolved, resolved);
         Self {
             scene,
             temporal,
@@ -376,10 +389,14 @@ impl FrameTarget {
             temporal,
             fade,
             size,
+            scene,
             ..
         } = self;
         let size = *size;
-        let source = temporal.resolved();
+        let source = match temporal.as_ref() {
+            Some(history) => history.resolved(),
+            None => scene.color(),
+        };
         let held = fade.get_or_insert_with(|| {
             let texture = crate::target::image(
                 device,
@@ -404,7 +421,11 @@ impl FrameTarget {
     }
 
     pub(super) fn bytes(&self) -> u64 {
-        let mut total = self.scene.bytes() + crate::temporal::History::size(self.size);
+        let mut total = self.scene.bytes()
+            + self
+                .temporal
+                .as_ref()
+                .map_or(0, |_| crate::temporal::History::size(self.size));
         if let Some(fade) = self.fade.as_ref() {
             total += fade.bytes();
         }
@@ -424,7 +445,7 @@ impl FrameTarget {
     }
 
     pub(super) fn snapshot(&mut self, encoder: &mut CommandEncoder, region: [u32; 4]) {
-        let Some(fade) = self.fade.as_ref() else {
+        let (Some(fade), Some(history)) = (self.fade.as_ref(), self.temporal.as_ref()) else {
             return;
         };
         let extent = Extent3d {
@@ -434,7 +455,7 @@ impl FrameTarget {
         };
         encoder.copy_texture_to_texture(
             TexelCopyTextureInfo {
-                texture: self.temporal.resolved_texture(),
+                texture: history.resolved_texture(),
                 mip_level: 0,
                 origin: wgpu::Origin3d {
                     x: region[0],
@@ -458,6 +479,9 @@ impl FrameTarget {
     }
 
     pub(super) fn resolved(&self) -> &TextureView {
-        self.temporal.resolved()
+        match self.temporal.as_ref() {
+            Some(history) => history.resolved(),
+            None => self.scene.color(),
+        }
     }
 }

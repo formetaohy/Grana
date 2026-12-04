@@ -76,7 +76,9 @@ pub(super) fn begin(begin: Begin<'_>) -> Started {
     target.lens = Some(lens);
     target.camera = Some(camera);
     if refresh || changed {
-        target.temporal.invalidate();
+        if let Some(temporal) = target.temporal.as_mut() {
+            temporal.invalidate();
+        }
         target.phase = 0;
     }
     Started {
