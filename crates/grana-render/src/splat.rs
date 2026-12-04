@@ -40,15 +40,31 @@ fn splat_shader() -> String {
     format!("{}{}", crate::oit::prelude(), SPLAT_SHADER)
 }
 
-const CULL_WORKGROUP: u32 = 64;
+const CULL_TILE: u64 = 256;
 const VERTEX_COUNT: u32 = 6;
 
 pub const SPLAT_LEVELS: u8 = 5;
 
-pub const SPLAT_INSTANCE_BYTES: u64 =
+const INSTANCE_BYTES: u64 =
     size_of::<SplatGeometry>() as u64 + size_of::<SplatStyle>() as u64 + size_of::<u32>() as u64;
 
-pub const SPLAT_SLOT_BYTES: u64 = 2 * size_of::<[u32; 4]>() as u64;
+const SLOT_BYTES: u64 = 2 * size_of::<[u32; 4]>() as u64;
+
+fn tally_slots(instances: u64) -> u64 {
+    instances.div_ceil(CULL_TILE)
+}
+
+fn tally_bytes(instances: u64) -> u64 {
+    tally_slots(instances) * size_of::<u32>() as u64
+}
+
+fn blocks(instances: usize) -> u32 {
+    u32::try_from(tally_slots(instances as u64)).expect("a splat chunk fits the dispatch grid")
+}
+
+pub fn splat_bytes(instances: u64) -> u64 {
+    SLOT_BYTES + instances * INSTANCE_BYTES + tally_bytes(instances)
+}
 
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Pod, Zeroable)]
@@ -178,7 +194,7 @@ impl SplatLevel {
     }
 
     pub fn bytes(&self) -> u64 {
-        SPLAT_SLOT_BYTES + self.geometry.len() as u64 * SPLAT_INSTANCE_BYTES
+        splat_bytes(self.geometry.len() as u64)
     }
 }
 
@@ -317,6 +333,11 @@ impl SplatSlot {
         let geometry = storage_buffer::<SplatGeometry>(device, "grana.splat.geometry", capacity);
         let style = storage_buffer::<SplatStyle>(device, "grana.splat.style", capacity);
         let order = storage_buffer::<u32>(device, "grana.splat.order", capacity);
+        let tallies = storage_buffer::<u32>(
+            device,
+            "grana.splat.tallies",
+            tally_slots(capacity as u64) as usize,
+        );
         let args = InstanceCommands::new(device, "grana.splat.args");
         let base_buffer = device.create_buffer(&BufferDescriptor {
             label: Some("grana.splat.base"),
@@ -366,6 +387,10 @@ impl SplatSlot {
                     resource: style.as_entire_binding(),
                 },
                 BindGroupEntry {
+                    binding: 3,
+                    resource: tallies.as_entire_binding(),
+                },
+                BindGroupEntry {
                     binding: 5,
                     resource: args.buffer().as_entire_binding(),
                 },
@@ -402,7 +427,7 @@ impl SplatSlot {
     }
 
     fn bytes(&self) -> u64 {
-        SPLAT_SLOT_BYTES + self.capacity as u64 * SPLAT_INSTANCE_BYTES
+        splat_bytes(self.capacity as u64)
     }
 
     fn write(&mut self, queue: &Queue, data: &SplatLevel, scratch: &mut Vec<SplatGeometry>) {
@@ -455,11 +480,18 @@ pub(crate) struct SplatPasses {
     scratch: Vec<SplatGeometry>,
     epoch: u64,
     cull_key: Option<CullKey>,
-    cull: ComputePipeline,
+    cull: Cull,
     slice: RenderPipeline,
+    residual: RenderPipeline,
     key: RenderPipeline,
     pick: RenderPipeline,
     slice_pick: RenderPipeline,
+}
+
+struct Cull {
+    count: ComputePipeline,
+    scan: ComputePipeline,
+    compact: ComputePipeline,
 }
 
 impl SplatPasses {
@@ -468,14 +500,21 @@ impl SplatPasses {
             label: Some("grana.splat.cull"),
             source: ShaderSource::Wgsl(CULL_SHADER.into()),
         });
-        let cull = device.create_compute_pipeline(&ComputePipelineDescriptor {
-            label: Some("grana.splat.cull.volume"),
-            layout: Some(&layouts.splat_cull_pipeline),
-            module: &cull_module,
-            entry_point: Some("splat_cull_volume"),
-            compilation_options: Default::default(),
-            cache: pipelines.cache(),
-        });
+        let cull_pipeline = |label: &'static str, entry: &'static str| {
+            device.create_compute_pipeline(&ComputePipelineDescriptor {
+                label: Some(label),
+                layout: Some(&layouts.splat_cull_pipeline),
+                module: &cull_module,
+                entry_point: Some(entry),
+                compilation_options: Default::default(),
+                cache: pipelines.cache(),
+            })
+        };
+        let cull = Cull {
+            count: cull_pipeline("grana.splat.count", "splat_count"),
+            scan: cull_pipeline("grana.splat.scan", "splat_scan"),
+            compact: cull_pipeline("grana.splat.compact", "splat_compact"),
+        };
         let module = device.create_shader_module(ShaderModuleDescriptor {
             label: Some("grana.splat"),
             source: ShaderSource::Wgsl(splat_shader().into()),
@@ -508,7 +547,7 @@ impl SplatPasses {
             multiview_mask: None,
             cache: pipelines.cache(),
         });
-        let key = device.create_render_pipeline(&RenderPipelineDescriptor {
+        let residual = device.create_render_pipeline(&RenderPipelineDescriptor {
             label: Some("grana.splat.oit"),
             layout: Some(&layouts.splat_oit),
             vertex: VertexState {
@@ -525,9 +564,33 @@ impl SplatPasses {
             multisample: MultisampleState::default(),
             fragment: Some(FragmentState {
                 module: &module,
-                entry_point: Some("fs_oit"),
+                entry_point: Some("fs_oit_color"),
                 compilation_options: Default::default(),
                 targets: &crate::oit::residual_targets(),
+            }),
+            multiview_mask: None,
+            cache: pipelines.cache(),
+        });
+        let key = device.create_render_pipeline(&RenderPipelineDescriptor {
+            label: Some("grana.splat.oit.keys"),
+            layout: Some(&layouts.splat_oit),
+            vertex: VertexState {
+                module: &module,
+                entry_point: Some("vs_main"),
+                compilation_options: Default::default(),
+                buffers: &[],
+            },
+            primitive: PrimitiveState {
+                cull_mode: None,
+                ..Default::default()
+            },
+            depth_stencil: None,
+            multisample: MultisampleState::default(),
+            fragment: Some(FragmentState {
+                module: &module,
+                entry_point: Some("fs_oit_keys"),
+                compilation_options: Default::default(),
+                targets: &crate::oit::key_targets(),
             }),
             multiview_mask: None,
             cache: pipelines.cache(),
@@ -602,6 +665,7 @@ impl SplatPasses {
             cull_key: None,
             cull,
             slice,
+            residual,
             key,
             pick,
             slice_pick,
@@ -749,16 +813,28 @@ impl SplatPasses {
         }
         self.cull_key = Some(key);
         self.rewind(queue);
+        self.cull_pass(encoder, scene, &self.cull.count, |slot| blocks(slot.len));
+        self.cull_pass(encoder, scene, &self.cull.scan, |_| 1);
+        self.cull_pass(encoder, scene, &self.cull.compact, |slot| blocks(slot.len));
+    }
+
+    fn cull_pass(
+        &self,
+        encoder: &mut CommandEncoder,
+        scene: &BindGroup,
+        pipeline: &ComputePipeline,
+        groups: impl Fn(&SplatSlot) -> u32,
+    ) {
         let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
-            label: Some("grana.splat.cull.volume.pass"),
+            label: Some("grana.splat.cull.pass"),
             timestamp_writes: None,
         });
-        pass.set_pipeline(&self.cull);
+        pass.set_pipeline(pipeline);
         pass.set_bind_group(0, scene, &[]);
         for entry in &self.active {
             let slot = &self.slots[entry];
             pass.set_bind_group(1, &slot.cull, &[]);
-            pass.dispatch_workgroups((slot.len as u32).div_ceil(CULL_WORKGROUP), 1, 1);
+            pass.dispatch_workgroups(groups(slot), 1, 1);
         }
     }
 
@@ -803,9 +879,30 @@ impl SplatPasses {
         }
     }
 
-    pub fn draw_oit<'a>(
+    pub fn draw_oit_keys<'a>(
         &'a self,
         pass: &mut RenderPass<'a>,
+        scene: &'a BindGroup,
+        oit: &'a BindGroup,
+        depth: &'a BindGroup,
+    ) {
+        self.draw_oit(pass, &self.key, scene, oit, depth);
+    }
+
+    pub fn draw_oit_color<'a>(
+        &'a self,
+        pass: &mut RenderPass<'a>,
+        scene: &'a BindGroup,
+        oit: &'a BindGroup,
+        depth: &'a BindGroup,
+    ) {
+        self.draw_oit(pass, &self.residual, scene, oit, depth);
+    }
+
+    fn draw_oit<'a>(
+        &'a self,
+        pass: &mut RenderPass<'a>,
+        pipeline: &RenderPipeline,
         scene: &'a BindGroup,
         oit: &'a BindGroup,
         depth: &'a BindGroup,
@@ -813,7 +910,7 @@ impl SplatPasses {
         if self.active.is_empty() {
             return;
         }
-        pass.set_pipeline(&self.key);
+        pass.set_pipeline(pipeline);
         pass.set_bind_group(0, scene, &[]);
         pass.set_bind_group(4, oit, &[]);
         pass.set_bind_group(6, depth, &[]);

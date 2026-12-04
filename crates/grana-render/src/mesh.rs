@@ -1,4 +1,4 @@
-﻿use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap, HashSet};
 
 use bytemuck::{Pod, Zeroable};
 use grana_geometry::PackedMesh;
@@ -209,6 +209,7 @@ pub(crate) struct MeshPasses {
     normal_pipeline: RenderPipeline,
     opaque_pipeline: RenderPipeline,
     oit_pipeline: RenderPipeline,
+    oit_key_pipeline: RenderPipeline,
     pick_pipeline: RenderPipeline,
     shadow_pipeline: RenderPipeline,
     uniforms: Buffer,
@@ -392,9 +393,30 @@ impl MeshPasses {
             multisample: MultisampleState::default(),
             fragment: Some(FragmentState {
                 module: &forward_module,
-                entry_point: Some("fs_oit"),
+                entry_point: Some("fs_oit_color"),
                 compilation_options: Default::default(),
                 targets: &crate::oit::residual_targets(),
+            }),
+            multiview_mask: None,
+            cache: pipelines.cache(),
+        });
+        let oit_key_pipeline = device.create_render_pipeline(&RenderPipelineDescriptor {
+            label: Some("grana.mesh.oit.keys"),
+            layout: Some(&oit_layout),
+            vertex: VertexState {
+                module: &forward_module,
+                entry_point: Some("vs_main"),
+                compilation_options: Default::default(),
+                buffers: &[Some(vertex_layout())],
+            },
+            primitive: PrimitiveState::default(),
+            depth_stencil: None,
+            multisample: MultisampleState::default(),
+            fragment: Some(FragmentState {
+                module: &forward_module,
+                entry_point: Some("fs_oit_keys"),
+                compilation_options: Default::default(),
+                targets: &crate::oit::key_targets(),
             }),
             multiview_mask: None,
             cache: pipelines.cache(),
@@ -453,6 +475,7 @@ impl MeshPasses {
             normal_pipeline,
             opaque_pipeline,
             oit_pipeline,
+            oit_key_pipeline,
             pick_pipeline,
             shadow_pipeline,
             uniforms,
@@ -749,10 +772,33 @@ impl MeshPasses {
         depth: &'a BindGroup,
         ao: &'a BindGroup,
     ) {
+        self.draw_oit_with(pass, &self.oit_pipeline, shadow, oit, depth, ao);
+    }
+
+    pub fn draw_oit_keys<'a>(
+        &'a self,
+        pass: &mut RenderPass<'a>,
+        shadow: &'a BindGroup,
+        oit: &'a BindGroup,
+        depth: &'a BindGroup,
+        ao: &'a BindGroup,
+    ) {
+        self.draw_oit_with(pass, &self.oit_key_pipeline, shadow, oit, depth, ao);
+    }
+
+    fn draw_oit_with<'a>(
+        &'a self,
+        pass: &mut RenderPass<'a>,
+        pipeline: &RenderPipeline,
+        shadow: &'a BindGroup,
+        oit: &'a BindGroup,
+        depth: &'a BindGroup,
+        ao: &'a BindGroup,
+    ) {
         if self.active.is_empty() {
             return;
         }
-        pass.set_pipeline(&self.oit_pipeline);
+        pass.set_pipeline(pipeline);
         pass.set_bind_group(0, &self.uniform_group, &[]);
         pass.set_bind_group(3, shadow, &[]);
         pass.set_bind_group(4, oit, &[]);

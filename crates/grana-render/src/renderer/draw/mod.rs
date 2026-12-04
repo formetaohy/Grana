@@ -148,7 +148,6 @@ pub(super) fn encode(stage: Stage<'_>, marks: &mut Marks<'_>) {
             volume_pass: &*volume_pass,
             meshes,
             splats,
-            data,
             peak: peak_read,
             features,
             dummy_ao,

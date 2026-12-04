@@ -1,9 +1,7 @@
 @group(4) @binding(0) var<storage, read_write> oit_keys: array<atomic<u32>>;
 @group(4) @binding(1) var<storage, read_write> oit_colors: array<vec2<u32>>;
-@group(4) @binding(2) var<storage, read_write> oit_counts: array<atomic<u32>>;
 
 const OIT_ALPHA_FLOOR: f32 = 1.0e-3;
-const OIT_NO_SLOT: u32 = 0xffffffffu;
 
 fn oit_index(origin: vec2<i32>, size: vec2<i32>, pixel: vec2<i32>) -> i32 {
     let local = pixel - origin;
@@ -13,26 +11,9 @@ fn oit_index(origin: vec2<i32>, size: vec2<i32>, pixel: vec2<i32>) -> i32 {
     return local.y * size.x + local.x;
 }
 
-fn oit_claim(index: u32, layers: u32, epoch: u32) -> u32 {
-    let claim = epoch << OIT_EPOCH_SHIFT;
-    atomicMax(&oit_counts[index], claim);
-    let slot = atomicAdd(&oit_counts[index], 1u) - claim;
-    if (slot < layers) {
-        return slot;
-    }
-    atomicMin(&oit_counts[index], claim | OIT_COUNT_MASK);
-    return OIT_NO_SLOT;
-}
-
-fn oit_insert(index: u32, layers: u32, epoch: u32, depth: f32, premultiplied: vec4<f32>) -> bool {
+fn oit_insert(index: u32, layers: u32, depth: f32) {
     let base = index * layers;
-    let slot = oit_claim(index, layers, epoch);
-    if (slot == OIT_NO_SLOT) {
-        return false;
-    }
-    let key = oit_key(epoch, depth, slot);
-    var carry = key;
-    var placed = false;
+    var carry = oit_key(depth);
     for (var layer = 0u; layer < layers; layer += 1u) {
         if (carry == 0u) {
             break;
@@ -42,14 +23,33 @@ fn oit_insert(index: u32, layers: u32, epoch: u32, depth: f32, premultiplied: ve
             break;
         }
         if (stored < carry) {
-            placed = placed || (carry == key);
             carry = stored;
         }
     }
-    if (!placed) {
+}
+
+fn oit_rank(index: u32, layers: u32, depth: f32) -> u32 {
+    let base = index * layers;
+    let key = oit_key(depth);
+    var rank = 0u;
+    for (var layer = 0u; layer < layers; layer += 1u) {
+        if (atomicLoad(&oit_keys[base + layer]) > key) {
+            rank += 1u;
+        }
+    }
+    return rank;
+}
+
+fn oit_store(index: u32, layers: u32, depth: f32, premultiplied: vec4<f32>) -> bool {
+    let base = index * layers;
+    let rank = oit_rank(index, layers, depth);
+    if (rank >= layers) {
         return false;
     }
-    oit_colors[base + slot] = vec2<u32>(
+    if (atomicLoad(&oit_keys[base + rank]) != oit_key(depth)) {
+        return false;
+    }
+    oit_colors[base + rank] = vec2<u32>(
         pack2x16float(premultiplied.rg),
         pack2x16float(premultiplied.ba),
     );
@@ -61,16 +61,15 @@ struct Residual {
     @location(1) moment: vec4<f32>,
 }
 
-fn oit_residual(epoch: u32, alpha: f32, color: vec3<f32>, depth: f32) -> Residual {
+fn oit_residual(alpha: f32, color: vec3<f32>, depth: f32) -> Residual {
     var output: Residual;
     output.color = vec4<f32>(0.0);
-    output.moment = vec4<f32>(0.0, 0.0, 0.0, f32(epoch));
+    output.moment = vec4<f32>(0.0);
     if (alpha <= OIT_ALPHA_FLOOR) {
         return output;
     }
     let tau = -log(max(1.0 - alpha, OIT_ALPHA_FLOOR));
     output.color = vec4<f32>(color * tau, tau);
-    output.moment = vec4<f32>(clamp(depth, 0.0, 1.0) * tau, 0.0, 0.0, f32(epoch));
+    output.moment = vec4<f32>(clamp(depth, 0.0, 1.0) * tau, 0.0, 0.0, 0.0);
     return output;
 }
-

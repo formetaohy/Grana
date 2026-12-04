@@ -56,8 +56,7 @@ pub use schema::{
     ChannelRow, Digest, Layer, LayerKey, Overlay, SceneFrame, Style, Versions, overlay_digest,
 };
 pub use splat::{
-    SPLAT_INSTANCE_BYTES, SPLAT_LEVELS, SPLAT_SLOT_BYTES, Splat, SplatChunk, SplatGeometry,
-    SplatLevel, SplatStyle, Splats,
+    SPLAT_LEVELS, Splat, SplatChunk, SplatGeometry, SplatLevel, SplatStyle, Splats, splat_bytes,
 };
 pub use statistics::Statistics;
 pub use table::Coverage as PaletteCoverage;

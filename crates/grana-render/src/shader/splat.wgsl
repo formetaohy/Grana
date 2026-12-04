@@ -204,8 +204,27 @@ fn fs_slice(input: SplatVertex) -> SliceFragment {
 }
 
 @fragment
-fn fs_oit(input: SplatVertex) -> Residual {
-    var output = oit_residual(frame.oit.z, 0.0, vec3<f32>(0.0), 0.0);
+fn fs_oit_keys(input: SplatVertex) -> Residual {
+    var output = oit_residual(0.0, vec3<f32>(0.0), 0.0);
+    let ray = splat_ray(input.world);
+    let alpha = splat_alpha(input, ray.origin, ray.direction);
+    if (alpha <= 0.0) {
+        return output;
+    }
+    let origin = vec2<i32>(frame.viewport.xy);
+    let size = vec2<i32>(frame.viewport.zw);
+    let pixel = vec2<i32>(input.clip_position.xy);
+    let index = oit_index(origin, size, pixel);
+    if (index < 0 || behind_opaque(pixel, input.clip_position.z)) {
+        return output;
+    }
+    oit_insert(u32(index), frame.oit.y, input.clip_position.z);
+    return output;
+}
+
+@fragment
+fn fs_oit_color(input: SplatVertex) -> Residual {
+    var output = oit_residual(0.0, vec3<f32>(0.0), 0.0);
     let ray = splat_ray(input.world);
     let alpha = splat_alpha(input, ray.origin, ray.direction);
     if (alpha <= 0.0) {
@@ -220,10 +239,10 @@ fn fs_oit(input: SplatVertex) -> Residual {
     }
     let depth = input.clip_position.z;
     let premultiplied = vec4<f32>(input.color * alpha, alpha);
-    if (oit_insert(u32(index), frame.oit.y, frame.oit.z, depth, premultiplied)) {
+    if (oit_store(u32(index), frame.oit.y, depth, premultiplied)) {
         return output;
     }
-    return oit_residual(frame.oit.z, alpha, input.color, depth);
+    return oit_residual(alpha, input.color, depth);
 }
 
 @fragment

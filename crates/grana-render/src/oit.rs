@@ -8,38 +8,10 @@ use wgpu::{
 use crate::fragment::Fragment;
 use crate::layout::Layouts;
 
-const EPOCH_LIMIT: u32 = 255;
-
-pub(crate) struct Key {
-    slot: u32,
-    depth: u32,
-}
-
-impl Key {
-    pub(crate) fn of(layers: u64) -> Self {
-        let slot = u32::BITS
-            - u32::try_from(layers)
-                .expect("a fragment store names its layers in the key")
-                .leading_zeros();
-        let epoch = u32::BITS - EPOCH_LIMIT.leading_zeros();
-        assert!(
-            slot + epoch < u32::BITS,
-            "a fragment key holds an epoch, a depth and a layer slot"
-        );
-        Self {
-            slot,
-            depth: u32::BITS - epoch - slot,
-        }
-    }
-}
-
 pub(crate) fn prelude() -> String {
-    let key = Key::of(crate::fragment::LAYER_LIMIT);
     format!(
-        "const MAXIMUM_ENTRIES: u32 = {}u;\nconst OIT_SLOT_BITS: u32 = {}u;\nconst OIT_DEPTH_BITS: u32 = {}u;\n",
-        crate::fragment::LAYER_LIMIT + 1,
-        key.slot,
-        key.depth,
+        "const MAXIMUM_ENTRIES: u32 = {}u;\n",
+        crate::fragment::LAYER_LIMIT + 1
     )
 }
 
@@ -59,19 +31,6 @@ const RESIDUAL_ADD: BlendState = BlendState {
     },
 };
 
-const RESIDUAL_MARK: BlendState = BlendState {
-    color: BlendComponent {
-        src_factor: BlendFactor::One,
-        dst_factor: BlendFactor::One,
-        operation: BlendOperation::Add,
-    },
-    alpha: BlendComponent {
-        src_factor: BlendFactor::One,
-        dst_factor: BlendFactor::One,
-        operation: BlendOperation::Max,
-    },
-};
-
 pub(crate) fn residual_targets() -> [Option<ColorTargetState>; 2] {
     [
         Some(ColorTargetState {
@@ -81,22 +40,30 @@ pub(crate) fn residual_targets() -> [Option<ColorTargetState>; 2] {
         }),
         Some(ColorTargetState {
             format: RESIDUAL_MOMENT_FORMAT,
-            blend: Some(RESIDUAL_MARK),
+            blend: Some(RESIDUAL_ADD),
             write_mask: ColorWrites::ALL,
         }),
     ]
 }
 
+pub(crate) fn key_targets() -> [Option<ColorTargetState>; 2] {
+    [RESIDUAL_COLOR_FORMAT, RESIDUAL_MOMENT_FORMAT].map(|format| {
+        Some(ColorTargetState {
+            format,
+            blend: None,
+            write_mask: ColorWrites::empty(),
+        })
+    })
+}
+
 pub(crate) struct Oit {
     keys: Buffer,
     _colors: Buffer,
-    counts: Buffer,
     residual_color: TextureView,
     residual_moment: TextureView,
     write_group: BindGroup,
     read_group: BindGroup,
     fragment: Fragment,
-    epoch: u32,
 }
 
 impl Oit {
@@ -111,12 +78,6 @@ impl Oit {
         let colors = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("grana.oit.colors"),
             size: fragment.colors().max(8),
-            usage: BufferUsages::STORAGE | BufferUsages::COPY_DST,
-            mapped_at_creation: false,
-        });
-        let counts = device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("grana.oit.counts"),
-            size: fragment.counts().max(4),
             usage: BufferUsages::STORAGE | BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
@@ -145,10 +106,6 @@ impl Oit {
                     binding: 1,
                     resource: colors.as_entire_binding(),
                 },
-                BindGroupEntry {
-                    binding: 2,
-                    resource: counts.as_entire_binding(),
-                },
             ],
         });
         let read_group = device.create_bind_group(&BindGroupDescriptor {
@@ -164,10 +121,6 @@ impl Oit {
                     resource: colors.as_entire_binding(),
                 },
                 BindGroupEntry {
-                    binding: 2,
-                    resource: counts.as_entire_binding(),
-                },
-                BindGroupEntry {
                     binding: 3,
                     resource: wgpu::BindingResource::TextureView(&residual_color),
                 },
@@ -180,13 +133,11 @@ impl Oit {
         Self {
             keys,
             _colors: colors,
-            counts,
             residual_color,
             residual_moment,
             write_group,
             read_group,
             fragment,
-            epoch: 0,
         }
     }
 
@@ -218,18 +169,8 @@ impl Oit {
         &self.residual_moment
     }
 
-    pub fn next_epoch(&self) -> u32 {
-        self.epoch % EPOCH_LIMIT + 1
-    }
-
-    pub fn begin(&mut self, encoder: &mut CommandEncoder) -> u32 {
-        let epoch = self.next_epoch();
-        if epoch == 1 {
-            encoder.clear_buffer(&self.keys, 0, None);
-            encoder.clear_buffer(&self.counts, 0, None);
-        }
-        self.epoch = epoch;
-        epoch
+    pub fn begin(&mut self, encoder: &mut CommandEncoder) {
+        encoder.clear_buffer(&self.keys, 0, None);
     }
 }
 

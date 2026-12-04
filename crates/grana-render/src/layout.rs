@@ -204,6 +204,7 @@ impl Layouts {
                 storage(0, ShaderStages::COMPUTE, true),
                 storage(1, ShaderStages::COMPUTE, false),
                 storage(2, ShaderStages::COMPUTE, true),
+                storage(3, ShaderStages::COMPUTE, false),
                 storage(5, ShaderStages::COMPUTE, false),
                 uniform(6, ShaderStages::COMPUTE),
             ],
@@ -225,7 +226,6 @@ impl Layouts {
             entries: &[
                 storage(0, ShaderStages::FRAGMENT, false),
                 storage(1, ShaderStages::FRAGMENT, false),
-                storage(2, ShaderStages::FRAGMENT, false),
             ],
         });
         let oit_read = device.create_bind_group_layout(&BindGroupLayoutDescriptor {
@@ -233,7 +233,6 @@ impl Layouts {
             entries: &[
                 storage(0, ShaderStages::FRAGMENT, true),
                 storage(1, ShaderStages::FRAGMENT, true),
-                storage(2, ShaderStages::FRAGMENT, true),
                 texture(3, ShaderStages::FRAGMENT),
                 texture(4, ShaderStages::FRAGMENT),
             ],

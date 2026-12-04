@@ -247,8 +247,7 @@ impl SplatCache {
                 .geometry
                 .as_ref()
                 .expect("the active level holds its geometry");
-            let bytes = grana_render::SPLAT_SLOT_BYTES
-                + held.cells.len() as u64 * grana_render::SPLAT_INSTANCE_BYTES;
+            let bytes = grana_render::splat_bytes(held.cells.len() as u64);
             if held.cells.len() <= spot::SPLAT_LIMIT && bytes <= available {
                 level.used = tick;
                 chosen = Some((tier, bytes));

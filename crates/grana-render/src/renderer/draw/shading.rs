@@ -11,7 +11,6 @@ pub(super) struct Stage<'a> {
     pub(super) volume_pass: &'a VolumePass,
     pub(super) meshes: Option<&'a MeshPasses>,
     pub(super) splats: Option<&'a SplatPasses>,
-    pub(super) data: &'a FrameData,
     pub(super) peak: &'a BindGroup,
     pub(super) features: Features,
     pub(super) dummy_ao: &'a BindGroup,
@@ -27,7 +26,6 @@ pub(super) fn encode(stage: Stage<'_>) {
         volume_pass,
         meshes,
         splats,
-        data,
         peak,
         features,
         dummy_ao,
@@ -35,15 +33,11 @@ pub(super) fn encode(stage: Stage<'_>) {
     } = stage;
     let region = features.region;
     if features.translucent {
-        let epoch = target
+        target
             .oit
             .as_mut()
             .map(|oit| oit.begin(encoder))
             .expect("the fragment store is ready");
-        assert_eq!(
-            epoch, data.oit[2],
-            "the fragment store opens the epoch the frame names"
-        );
     }
     let ao = target.ao.as_ref().map_or(dummy_ao, crate::ao::Ao::group);
     let oit = target.oit.as_ref().filter(|_| features.translucent);
@@ -63,27 +57,53 @@ pub(super) fn encode(stage: Stage<'_>) {
         );
     }
     if let Some(oit) = oit {
-        let mut pass = encoder.begin_render_pass(&RenderPassDescriptor {
-            label: Some("grana.oit.pass"),
-            color_attachments: &[
-                Some(cleared(oit.residual_color())),
-                Some(cleared(oit.residual_moment())),
-            ],
-            depth_stencil_attachment: None,
-            ..Default::default()
-        });
-        crate::target::viewport(&mut pass, region);
-        if let Some(meshes) = meshes {
-            meshes.draw_oit(
-                &mut pass,
-                shadow.expect("the shadow is ready"),
-                oit.write_group(),
-                opaque,
-                ao,
-            );
+        {
+            let mut pass = encoder.begin_render_pass(&RenderPassDescriptor {
+                label: Some("grana.oit.keys.pass"),
+                color_attachments: &[
+                    Some(loaded(oit.residual_color())),
+                    Some(loaded(oit.residual_moment())),
+                ],
+                depth_stencil_attachment: None,
+                ..Default::default()
+            });
+            crate::target::viewport(&mut pass, region);
+            if let Some(meshes) = meshes {
+                meshes.draw_oit_keys(
+                    &mut pass,
+                    shadow.expect("the shadow is ready"),
+                    oit.write_group(),
+                    opaque,
+                    ao,
+                );
+            }
+            if let Some(splats) = splats {
+                splats.draw_oit_keys(&mut pass, table.group(), oit.write_group(), opaque);
+            }
         }
-        if let Some(splats) = splats {
-            splats.draw_oit(&mut pass, table.group(), oit.write_group(), opaque);
+        {
+            let mut pass = encoder.begin_render_pass(&RenderPassDescriptor {
+                label: Some("grana.oit.pass"),
+                color_attachments: &[
+                    Some(cleared(oit.residual_color())),
+                    Some(cleared(oit.residual_moment())),
+                ],
+                depth_stencil_attachment: None,
+                ..Default::default()
+            });
+            crate::target::viewport(&mut pass, region);
+            if let Some(meshes) = meshes {
+                meshes.draw_oit(
+                    &mut pass,
+                    shadow.expect("the shadow is ready"),
+                    oit.write_group(),
+                    opaque,
+                    ao,
+                );
+            }
+            if let Some(splats) = splats {
+                splats.draw_oit_color(&mut pass, table.group(), oit.write_group(), opaque);
+            }
         }
     }
     if features.volume
@@ -112,6 +132,18 @@ fn cleared(view: &TextureView) -> RenderPassColorAttachment<'_> {
         resolve_target: None,
         ops: Operations {
             load: LoadOp::Clear(wgpu::Color::TRANSPARENT),
+            store: StoreOp::Store,
+        },
+    }
+}
+
+fn loaded(view: &TextureView) -> RenderPassColorAttachment<'_> {
+    RenderPassColorAttachment {
+        view,
+        depth_slice: None,
+        resolve_target: None,
+        ops: Operations {
+            load: LoadOp::Load,
             store: StoreOp::Store,
         },
     }

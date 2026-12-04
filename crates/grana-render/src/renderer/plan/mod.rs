@@ -121,7 +121,6 @@ pub(super) fn data(frame: Frame<'_>) -> FrameData {
     data.packs = channels.packs();
     if let Some(oit) = oit.filter(|_| translucent) {
         data.oit[1] = oit.layers();
-        data.oit[2] = oit.next_epoch();
     }
     data
 }

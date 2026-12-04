@@ -593,9 +593,6 @@ impl Renderer {
             crate::temporal::APERTURE_PHASE,
             view.aspect,
         );
-        if let Some(oit) = target.oit.as_ref().filter(|_| shot.translucent) {
-            data.oit[2] = oit.next_epoch();
-        }
         data.tag[2] = splats.as_ref().map_or(0, SplatPasses::count);
         resources.scene.write_frame(queue, *data);
         info.rebuilt = prepared.rebuilt;

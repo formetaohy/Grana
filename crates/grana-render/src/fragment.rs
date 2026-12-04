@@ -1,6 +1,5 @@
 use wgpu::Limits;
 
-const COUNT_BYTES: u64 = 4;
 const KEY_BYTES: u64 = 4;
 const COLOR_BYTES: u64 = 8;
 const SLOT_BYTES: u64 = KEY_BYTES + COLOR_BYTES;
@@ -41,15 +40,9 @@ impl Fragment {
         self.capacity * self.layers * COLOR_BYTES
     }
 
-    pub fn counts(&self) -> u64 {
-        self.capacity * COUNT_BYTES
-    }
-
     pub fn bytes(&self) -> u64 {
         let pixels = u64::from(self.size[0]) * u64::from(self.size[1]);
-        self.capacity * self.layers * SLOT_BYTES
-            + self.capacity * COUNT_BYTES
-            + pixels * RESIDUAL_BYTES
+        self.capacity * self.layers * SLOT_BYTES + pixels * RESIDUAL_BYTES
     }
 }
 
@@ -69,7 +62,7 @@ pub(crate) fn layered(size: [u32; 2], layers: u64) -> u64 {
     );
     let capacity = capacity(size);
     let pixels = u64::from(size[0]) * u64::from(size[1]);
-    capacity * layers * SLOT_BYTES + capacity * COUNT_BYTES + pixels * RESIDUAL_BYTES
+    capacity * layers * SLOT_BYTES + pixels * RESIDUAL_BYTES
 }
 
 pub(crate) fn affordable(size: [u32; 2], allowance: u64) -> u64 {
@@ -118,7 +111,7 @@ pub fn fit(
                 / (1 << 20) as f64,
         ));
     }
-    let needed = capacity * COUNT_BYTES + pixels * RESIDUAL_BYTES + layers * capacity * SLOT_BYTES;
+    let needed = pixels * RESIDUAL_BYTES + layers * capacity * SLOT_BYTES;
     if needed > allowance {
         return Err(format!(
             "a {} × {} transparent view needs {:.0} MiB for {layers} layers, above the {:.0} MiB fragment budget",

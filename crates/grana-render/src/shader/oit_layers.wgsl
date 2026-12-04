@@ -1,6 +1,5 @@
 @group(4) @binding(0) var<storage, read> oit_keys: array<u32>;
 @group(4) @binding(1) var<storage, read> oit_colors: array<vec2<u32>>;
-@group(4) @binding(2) var<storage, read> oit_counts: array<u32>;
 @group(4) @binding(3) var oit_residual_color: texture_2d<f32>;
 @group(4) @binding(4) var oit_residual_moment: texture_2d<f32>;
 
@@ -14,10 +13,6 @@ struct Proxy {
     alpha: f32,
     depth: f32,
     color: vec3<f32>,
-}
-
-fn gathered(index: u32) -> u32 {
-    return oit_count_layers(oit_counts[index], frame.oit.y, frame.oit.z);
 }
 
 fn gather_layers(clip_position: vec4<f32>) -> Layers {
@@ -35,14 +30,13 @@ fn gather_layers(clip_position: vec4<f32>) -> Layers {
     }
     let index = u32(local.y) * u32(size.x) + u32(local.x);
     let base = index * frame.oit.y;
-    let stored = gathered(index);
-    for (var slot = 0u; slot < stored; slot += 1u) {
-        let key = oit_keys[base + slot];
-        if (oit_key_epoch(key) != frame.oit.z) {
+    for (var layer = 0u; layer < frame.oit.y; layer += 1u) {
+        let key = oit_keys[base + layer];
+        if (key == 0u) {
             continue;
         }
         layers.depth[layers.count] = oit_key_depth(key);
-        layers.color[layers.count] = oit_colors[base + oit_key_slot(key)];
+        layers.color[layers.count] = oit_colors[base + layer];
         layers.count += 1u;
     }
     return layers;
@@ -63,9 +57,6 @@ fn residual_proxy(clip_position: vec4<f32>) -> Proxy {
     }
     let accumulation = textureLoad(oit_residual_color, pixel, 0);
     let moment = textureLoad(oit_residual_moment, pixel, 0);
-    if (u32(moment.w) != frame.oit.z) {
-        return proxy;
-    }
     let tau = accumulation.a;
     if (tau <= 0.0) {
         return proxy;
