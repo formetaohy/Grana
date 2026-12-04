@@ -7,7 +7,7 @@ struct Resolution {
     direction: vec3<f32>,
     start: f32,
     exit: f32,
-    jitter: f32,
+    phase: f32,
 }
 
 fn object_distance(origin: vec3<f32>, depth: f32, ndc: vec2<f32>) -> f32 {
@@ -87,6 +87,6 @@ fn resolve(pixel: vec2<i32>, ndc: vec2<f32>) -> Resolution {
     let clip = vec2<f32>(max(region.x, plane.x), min(region.y, plane.y));
     let exit = min(interval.y, min(min(object, clip.y), 1.0e19));
     let start = max(max(interval.x, 0.0), clip.x);
-    let jitter = stratified(pixel, frame.jitter.z) * local_step(start);
-    return Resolution(origin, direction, start, exit, jitter);
+    let phase = stratified(pixel, frame.jitter.z);
+    return Resolution(origin, direction, start, exit, phase);
 }
