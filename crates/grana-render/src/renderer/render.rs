@@ -6,6 +6,7 @@ use super::signature::channel_style;
 use super::timing::{self, Begin};
 use super::view::View;
 use super::*;
+use crate::frame::Solid;
 use crate::profile::{self, Marks};
 use glam::Mat4;
 
@@ -274,12 +275,23 @@ impl Renderer {
         let table = plan::table(&resources.bricks, outlook.window);
         let reach = crate::frame::reach(frame.camera, table);
 
-        let solid = scene.channels.iter().enumerate().any(|(index, row)| {
-            row.visible
-                && row.opacity > 0.0
-                && (resources.pyramid.channels()[index].indexed()
-                    || row.volume.mode() == grana_volume::VolumeMode::Isosurface)
-        });
+        let solid = scene
+            .channels
+            .iter()
+            .enumerate()
+            .fold(None, |held, (index, row)| {
+                if !row.visible || row.opacity <= 0.0 {
+                    return held;
+                }
+                match (
+                    resources.pyramid.channels()[index].indexed(),
+                    row.volume.mode() == grana_volume::VolumeMode::Isosurface,
+                ) {
+                    (_, true) => Some(Solid::Isosurface),
+                    (true, false) => held.or(Some(Solid::Categorical)),
+                    (false, false) => held,
+                }
+            });
         let march = plan::ray(frame.camera, table, scene.step_scale, view.height, solid);
         let layers = shot.transparent.then_some(*layer_limit);
         if let Err(detail) = allocate::targets(

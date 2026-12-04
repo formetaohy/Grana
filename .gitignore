@@ -4,3 +4,5 @@ tmp
 /dist
 __pycache__
 research_tmp
+# large downloaded samples stay out of the repository
+oversize

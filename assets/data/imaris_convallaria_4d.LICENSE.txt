@@ -1,0 +1,19 @@
+Imaris confocal volume, 4D
+
+Source: OME sample images, Imaris-IMS, davemason
+https://downloads.openmicroscopy.org/images/Imaris-IMS/davemason/Convallaria_3C_3T_35Z_confocal.ims
+Dataset: Convallaria, 3 channels, 3 time points, 35 z slices, confocal
+Attribution: Dave Mason
+
+License: Creative Commons Attribution 4.0 International (CC BY 4.0)
+License URL: https://creativecommons.org/licenses/by/4.0/
+
+Changes: renamed to imaris_convallaria_4d.ims; the bytes are unchanged.
+SHA-256: a27534f720b4f12d860ae391b5eac792eaa8ff9f53c3cce5824e470c372c9316
+
+Content: 1024 x 1024 pixels, 35 z slices, three 16-bit channels, three time points.
+330 million voxels. The file stores an image volume; it carries no Imaris spots,
+surfaces or filaments.
+
+This dataset is not committed: assets/data/oversize holds the samples whose size keeps
+them out of the repository.

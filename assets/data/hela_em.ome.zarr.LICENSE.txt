@@ -1,0 +1,24 @@
+HeLa cell FIB-SEM volume
+
+Source: CellMap / OpenOrganelle, FIB-SEM of interphase HeLa cells (jrc_hela-2)
+S3: https://janelia-cosem-datasets.s3.amazonaws.com/jrc_hela-2/jrc_hela-2.zarr/recon-1/em/fibsem-uint8/
+Catalog: https://openorganelle.janelia.org/datasets/jrc_hela-2
+Collection DOI: https://doi.org/10.25378/janelia.c.7456966
+Attribution: CellMap Project Team, Janelia Research Campus (HHMI)
+
+License: Creative Commons Attribution 4.0 International (CC BY 4.0)
+License URL: https://creativecommons.org/licenses/by/4.0/
+
+Changes: the two coarsest stored levels s2 and s3 were copied chunk for chunk and
+renamed to levels 0 and 1; the chunk bytes and their blosc/lz4 compression are
+unchanged, and the axes keep the deposited 16 nm xy and 20.96 nm z voxels of s2,
+and 32 nm xy and 41.92 nm z of s3.
+Files: 9477, 1415863300 bytes, aggregate SHA-256 over the sorted
+"<sha256>  <relative path>" lines: bde32f93cc2ba8e6885b434d3a995fddffee977372478a392e485a31ab64bd99
+
+Content: 1592 x 400 x 3000 voxels of 8-bit EM density at 16 nm voxels, plus a
+32 nm level. 1.9 billion voxels. Raw EM data only; the deposited organelle
+segmentations are not part of this sample.
+
+This dataset is not committed: assets/data/oversize holds the samples whose size keeps
+them out of the repository.

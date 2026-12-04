@@ -63,7 +63,7 @@ pub(super) fn ray(
     table: &BrickTable,
     scale: f32,
     height: u32,
-    solid: bool,
+    solid: Option<crate::frame::Solid>,
 ) -> crate::frame::March {
     crate::frame::march(camera, table, scale, height, solid)
 }

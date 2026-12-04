@@ -309,6 +309,21 @@ pub(super) const SAMPLE_CEILING: u32 = 8192;
 
 const SOLID_FRACTION: f32 = 0.5;
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Solid {
+    Isosurface,
+    Categorical,
+}
+
+impl Solid {
+    fn fraction(self) -> f32 {
+        match self {
+            Self::Isosurface => SOLID_FRACTION,
+            Self::Categorical => 1.0,
+        }
+    }
+}
+
 pub(super) struct March {
     pub(super) step: f32,
     pub(super) solid: f32,
@@ -336,11 +351,13 @@ pub(super) fn march(
     table: &BrickTable,
     step_scale: f32,
     height: u32,
-    solid: bool,
+    solid: Option<Solid>,
 ) -> March {
     let voxel = voxel_length(camera, table);
     let step = (voxel * step_scale.max(1.0e-3)).max(1.0e-7);
-    let solid_step = (table.voxel.min_element() * SOLID_FRACTION).max(1.0e-7);
+    let solid_step = solid.map_or(step, |solid| {
+        (table.voxel.min_element() * solid.fraction()).max(1.0e-7)
+    });
     let chord = table.world.length();
     let focal = camera.pixels_per_world(height).max(1.0e-6);
     let nearest = if camera.projection().orthographic() {
@@ -353,7 +370,10 @@ pub(super) fn march(
             .length()
     };
     let pixel = 0.5 * step_scale.max(1.0e-3) * nearest / focal;
-    let minimum = if solid { solid_step } else { step.max(pixel) };
+    let minimum = match solid {
+        Some(_) => solid_step,
+        None => step.max(pixel),
+    };
     let needed = (chord / minimum).ceil() as u32 + 2;
     let samples = needed.min(SAMPLE_CEILING);
     March {
