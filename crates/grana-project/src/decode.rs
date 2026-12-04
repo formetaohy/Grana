@@ -559,12 +559,23 @@ fn srgb(reader: &mut Reader<'_>) -> Result<[f32; 3], &'static str> {
     Ok(color)
 }
 
+fn decode_tint(reader: &mut Reader<'_>) -> Result<Option<[f32; 3]>, &'static str> {
+    match reader.schema() {
+        ..=104 => Ok(None),
+        105..=106 => Ok(Some(srgb(reader)?)),
+        _ => match reader.bool()? {
+            true => Ok(Some(srgb(reader)?)),
+            false => Ok(None),
+        },
+    }
+}
+
 impl Decode for ChannelState {
     fn decode(reader: &mut Reader<'_>) -> Result<Self, &'static str> {
         let enabled = reader.bool()?;
         let opacity = unit(reader.f32()?)?;
         let window = Intensity::decode(reader)?;
-        let tint = srgb(reader)?;
+        let tint = decode_tint(reader)?;
         let transfer = if reader.bool()? {
             Some(TransferFunction::decode(reader)?)
         } else {
@@ -1176,8 +1187,8 @@ impl Decode for FilterRange {
         if key.trim().is_empty() {
             return Err(FAULT_VALUE);
         }
-        let minimum = reader.f64()?;
-        let maximum = reader.f64()?;
+        let minimum = precise(reader, 106)?;
+        let maximum = precise(reader, 106)?;
         if !(minimum.is_finite() && maximum.is_finite()) || minimum > maximum {
             return Err(FAULT_VALUE);
         }
@@ -1716,7 +1727,7 @@ impl Decode for Grouping {
     fn decode(reader: &mut Reader<'_>) -> Result<Self, &'static str> {
         match reader.u8()? {
             0 => Ok(Self::Threshold(
-                Threshold::new(reader.f64()?).ok_or(FAULT_VALUE)?,
+                Threshold::new(precise(reader, 106)?).ok_or(FAULT_VALUE)?,
             )),
             1 => Ok(Self::Quantile(
                 Quantile::new(Measurement::decode(reader)?, reader.u32()?).ok_or(FAULT_VALUE)?,
@@ -2049,10 +2060,10 @@ impl Decode for IntensityTable {
 
 impl Decode for SampleStatistics {
     fn decode(reader: &mut Reader<'_>) -> Result<Self, &'static str> {
-        let mean = stable(reader.f64()?)?;
-        let minimum = stable(reader.f64()?)?;
-        let maximum = stable(reader.f64()?)?;
-        let deviation = stable(reader.f64()?)?;
+        let mean = stable(precise(reader, 106)?)?;
+        let minimum = stable(precise(reader, 106)?)?;
+        let maximum = stable(precise(reader, 106)?)?;
+        let deviation = stable(precise(reader, 106)?)?;
         let sum = reader.f64()?;
         if minimum > mean || mean > maximum || deviation < 0.0 || !(sum.is_finite() && sum >= 0.0) {
             return Err(FAULT_VALUE);
@@ -2117,8 +2128,8 @@ impl Decode for MeasureState {
 impl Decode for Filter {
     fn decode(reader: &mut Reader<'_>) -> Result<Self, &'static str> {
         let column = reader.count(1)?;
-        let minimum = stable(reader.f64()?)?;
-        let maximum = stable(reader.f64()?)?;
+        let minimum = stable(precise(reader, 106)?)?;
+        let maximum = stable(precise(reader, 106)?)?;
         if minimum > maximum {
             return Err(FAULT_VALUE);
         }
@@ -2512,8 +2523,8 @@ fn decode_mask_filter(reader: &mut Reader<'_>) -> Result<Option<MaskFilter>, &'s
     let target = reader.u64()?;
     let shift = reader.i32()?;
     let field = RelationField::from_index(reader.u8()?).ok_or(FAULT_VALUE)?;
-    let minimum = reader.f64()?;
-    let maximum = reader.f64()?;
+    let minimum = precise(reader, 106)?;
+    let maximum = precise(reader, 106)?;
     if !RelationField::CONTINUOUS.contains(&field)
         || !minimum.is_finite()
         || !maximum.is_finite()
@@ -2549,6 +2560,20 @@ fn stable(value: f64) -> Result<f64, &'static str> {
         Ok(value)
     } else {
         Err(FAULT_VALUE)
+    }
+}
+
+fn precise(reader: &mut Reader<'_>, since: u32) -> Result<f64, &'static str> {
+    match reader.since(since) {
+        true => reader.f64(),
+        false => {
+            let value = reader.f32()?;
+            if value.is_finite() {
+                Ok(f64::from(value))
+            } else {
+                Err(FAULT_VALUE)
+            }
+        }
     }
 }
 

@@ -1,5 +1,4 @@
 use std::ops::Range;
-use std::path::Path;
 use std::sync::Arc;
 
 use grana_volume::Level;
@@ -11,6 +10,7 @@ use zarrs::storage::{ReadableStorageTraits, StoreKey};
 
 use crate::axes::{self, Layout};
 use crate::error::Error;
+use crate::frame::Frame;
 use crate::metadata;
 use crate::root::Root;
 
@@ -196,11 +196,7 @@ impl Label {
     }
 }
 
-pub fn read(path: &Path) -> Result<Labels, Error> {
-    read_at(&Root::local(path)?, "/", &[])
-}
-
-pub fn read_at(root: &Root, group: &str, parent: &[Layout]) -> Result<Labels, Error> {
+pub(crate) fn read_at(root: &Root, group: &str, frame: &Frame) -> Result<Labels, Error> {
     let labels_group = crate::hcs::join(group, "labels");
     recover(root, &labels_group)?;
     let readable = root.readable();
@@ -214,7 +210,7 @@ pub fn read_at(root: &Root, group: &str, parent: &[Layout]) -> Result<Labels, Er
     let names = names(&root.tag(&labels_group), opened.attributes())?;
     let mut images = Vec::with_capacity(names.len());
     for name in names {
-        images.push(image(root, &labels_group, &name, readable.clone(), parent)?);
+        images.push(image(root, &labels_group, &name, readable.clone(), frame)?);
     }
     Ok(Labels { images })
 }
@@ -294,7 +290,7 @@ fn image(
     labels_group: &str,
     name: &str,
     store: Arc<dyn ReadableStorageTraits>,
-    parent: &[Layout],
+    frame: &Frame,
 ) -> Result<Label, Error> {
     let group_path = crate::hcs::join(labels_group, name);
     let origin = root.tag(&group_path);
@@ -309,7 +305,7 @@ fn image(
         })?;
     let mut frames = None;
     let mut levels = Vec::with_capacity(metadata.datasets.len());
-    for (index, dataset) in metadata.datasets.iter().enumerate() {
+    for dataset in metadata.datasets.iter() {
         let opened = crate::hcs::join(&group_path, &dataset.path);
         let array = Array::open(store.clone(), &opened).map_err(|error| Error::Open {
             path: origin.clone(),
@@ -324,7 +320,14 @@ fn image(
                 }
             })?;
         if !dataset.placed {
-            inherit(&mut layout, parent.get(index));
+            let parent = frame
+                .parent(layout.extent)
+                .map_err(|detail| Error::Metadata {
+                    path: origin.clone(),
+                    detail,
+                })?;
+            layout.columns = parent.columns;
+            layout.origin = parent.origin;
         }
         if layout.channel_count() != 1 {
             return Err(Error::Unsupported {
@@ -362,16 +365,17 @@ fn image(
             detail: "the label levels are not ordered from fine to coarse".to_string(),
         });
     }
-    let (geometry, _) = crate::frame::levels(
-        &levels
-            .iter()
-            .map(|level| level.layout.clone())
-            .collect::<Vec<_>>(),
-    )
-    .map_err(|detail| Error::Unsupported {
-        path: origin.clone(),
-        detail,
-    })?;
+    let geometry = frame
+        .place(
+            &levels
+                .iter()
+                .map(|level| level.layout.clone())
+                .collect::<Vec<_>>(),
+        )
+        .map_err(|detail| Error::Unsupported {
+            path: origin.clone(),
+            detail,
+        })?;
     Ok(Label {
         origin,
         name: name.to_string(),
@@ -379,14 +383,6 @@ fn image(
         levels,
         geometry,
     })
-}
-
-fn inherit(layout: &mut Layout, parent: Option<&Layout>) {
-    let Some(parent) = parent else {
-        return;
-    };
-    layout.columns = parent.columns;
-    layout.origin = parent.origin;
 }
 
 fn ordered(levels: &[LevelArray]) -> bool {

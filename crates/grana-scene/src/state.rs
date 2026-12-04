@@ -61,7 +61,7 @@ pub struct ChannelState {
     pub enabled: bool,
     pub opacity: f32,
     pub window: Intensity,
-    pub tint: [f32; 3],
+    pub tint: Option<[f32; 3]>,
     pub transfer: Option<TransferFunction>,
     pub volume: VolumeStyle,
 }
@@ -132,7 +132,7 @@ impl Scene {
                     enabled: channel.enabled,
                     opacity: channel.opacity,
                     window: channel.window,
-                    tint: channel.tint(),
+                    tint: Some(channel.tint()),
                     transfer: match self.dataset.channels()[index].indexed() {
                         true => None,
                         false => Some(channel.transfer().clone()),
@@ -212,14 +212,19 @@ impl Scene {
         let tints = state
             .channels
             .iter()
-            .map(|channel| channel.tint)
+            .enumerate()
+            .map(|(index, channel)| {
+                channel
+                    .tint
+                    .unwrap_or_else(|| self.dataset.channels()[index].tint())
+            })
             .collect::<Vec<_>>();
         for (index, (channel, source)) in self.channels.iter_mut().zip(state.channels).enumerate() {
             let info = &self.dataset.channels()[index];
             channel.enabled = source.enabled;
             channel.opacity = source.opacity;
             channel.set_volume(source.volume);
-            channel.set_tint(source.tint);
+            channel.set_tint(source.tint.unwrap_or_else(|| info.tint()));
             match (info.indexed(), source.transfer) {
                 (true, _) => {
                     channel.window = info.display();

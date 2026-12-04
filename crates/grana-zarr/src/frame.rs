@@ -1,10 +1,55 @@
-use grana_volume::{Basis, Level};
+use grana_volume::{Basis, Extent, Level};
 
 use crate::axes::Layout;
 
 const INVERTIBLE: f64 = 1.0e-12;
 
+pub(crate) struct Frame<'a> {
+    placement: [f32; 3],
+    layouts: &'a [Layout],
+}
+
+impl<'a> Frame<'a> {
+    pub(crate) fn new(placement: [f32; 3], layouts: &'a [Layout]) -> Self {
+        assert!(
+            !layouts.is_empty(),
+            "a frame is spanned by at least one level"
+        );
+        assert!(
+            placement.iter().all(|value| value.is_finite()),
+            "a frame placement is finite"
+        );
+        Self { placement, layouts }
+    }
+
+    pub(crate) fn place(&self, layouts: &[Layout]) -> Result<Vec<Level>, String> {
+        layouts
+            .iter()
+            .map(|layout| level(layout, self.placement))
+            .collect()
+    }
+
+    pub(crate) fn parent(&self, extent: Extent) -> Result<&'a Layout, String> {
+        let mut held = self.layouts.iter().filter(|layout| layout.extent == extent);
+        let first = held
+            .next()
+            .ok_or_else(|| format!("the image spans no level of {extent:?}"))?;
+        if held.next().is_some() {
+            return Err(format!(
+                "the image spans more than one level of {extent:?}, so a label cannot tell which it samples"
+            ));
+        }
+        Ok(first)
+    }
+}
+
 pub(crate) fn levels(layouts: &[Layout]) -> Result<(Vec<Level>, [f32; 3]), String> {
+    let placement = placement(layouts)?;
+    let placed = Frame::new(placement, layouts).place(layouts)?;
+    Ok((placed, placement))
+}
+
+pub(crate) fn placement(layouts: &[Layout]) -> Result<[f32; 3], String> {
     let first = layouts
         .first()
         .ok_or_else(|| "a multiscale image holds no level".to_string())?;
@@ -24,11 +69,7 @@ pub(crate) fn levels(layouts: &[Layout]) -> Result<(Vec<Level>, [f32; 3]), Strin
     if !placement.iter().all(|value| value.is_finite()) {
         return Err("the image placement is outside the supported range".to_string());
     }
-    let levels = layouts
-        .iter()
-        .map(|layout| level(layout, placement))
-        .collect::<Result<Vec<_>, String>>()?;
-    Ok((levels, placement))
+    Ok(placement)
 }
 
 fn level(layout: &Layout, placement: [f32; 3]) -> Result<Level, String> {

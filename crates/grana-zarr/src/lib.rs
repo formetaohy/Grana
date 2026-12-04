@@ -31,8 +31,7 @@ pub use hcs::{
 };
 pub use image::{GroupImage, Image, outlines};
 pub use label::{
-    ChunkFill, Label, LabelSpec, Labels, Written, read_labels, write as write_labels,
-    write_group_labels,
+    ChunkFill, Label, LabelSpec, Labels, Written, write as write_labels, write_group_labels,
 };
 pub use outline::Outline;
 pub use root::Root;

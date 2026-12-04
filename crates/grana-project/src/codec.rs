@@ -23,6 +23,7 @@ pub(crate) trait Decode: Sized {
 pub(crate) struct Reader<'a> {
     decoder: Decoder<'a>,
     store: Arc<SpillStore>,
+    schema: u32,
 }
 
 impl<'a> Reader<'a> {
@@ -32,15 +33,25 @@ impl<'a> Reader<'a> {
         store: Arc<SpillStore>,
         cancel: &'a AtomicBool,
         report: &'a mut dyn FnMut(usize),
+        schema: u32,
     ) -> Self {
         Self {
             decoder: Decoder::stream(source, length, cancel, report),
             store,
+            schema,
         }
     }
 
     pub fn store(&self) -> &Arc<SpillStore> {
         &self.store
+    }
+
+    pub fn schema(&self) -> u32 {
+        self.schema
+    }
+
+    pub fn since(&self, schema: u32) -> bool {
+        self.schema >= schema
     }
 }
 

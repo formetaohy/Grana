@@ -479,7 +479,8 @@ impl GroupImage {
             .iter()
             .map(|level| level.layout.clone())
             .collect::<Vec<_>>();
-        crate::label::read_at(&self.root, &self.group, &layouts)
+        let frame = crate::frame::Frame::new(self.pyramid.placement(), &layouts);
+        crate::label::read_at(&self.root, &self.group, &frame)
     }
 
     pub fn pyramid(&self) -> &Pyramid {

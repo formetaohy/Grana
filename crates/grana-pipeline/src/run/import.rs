@@ -46,15 +46,8 @@ pub fn import(
         .get(&request.label)
         .ok_or_else(|| format!("the dataset holds no label image named {}", request.label))?;
     let pyramid = reader.pyramid();
-    let (label_level, image_level) = match_levels(pyramid, label).ok_or_else(|| {
-        format!(
-            "the label image {} holds no resolution level of the dataset",
-            request.label
-        )
-    })?;
-    let info = label
-        .level(label_level)
-        .expect("a matched label level exists");
+    let (label_level, image_level) = match_levels(pyramid, label)?;
+    let info = pyramid.level(image_level);
     let extent = info.extent();
     let limits = [extent.x(), extent.y(), extent.z()];
     let frames = pyramid.frame_count();
@@ -237,22 +230,62 @@ fn warped(
     Ok(values)
 }
 
-fn match_levels(pyramid: &Pyramid, label: &grana_image::Label) -> Option<(usize, usize)> {
-    for label_level in 0..label.level_count() {
-        let info = label.level(label_level)?;
-        if let Some(image_level) = pyramid.levels().iter().position(|level| {
-            level.extent() == info.extent()
-                && level.basis().close(info.basis())
-                && close_origin(level.origin(), info.origin())
-        }) {
-            return Some((label_level, image_level));
-        }
+const SLIP: f32 = 1.0e-3;
+
+fn match_levels(pyramid: &Pyramid, label: &grana_image::Label) -> Result<(usize, usize), String> {
+    let matched = (0..label.level_count())
+        .filter_map(|label_level| {
+            let info = label.level(label_level)?;
+            let image_level = pyramid.levels().iter().position(|level| {
+                level.extent() == info.extent() && level.basis().close(info.basis())
+            })?;
+            Some((label_level, image_level))
+        })
+        .collect::<Vec<_>>();
+    let Some((label_level, image_level)) = matched.first().copied() else {
+        return Err(format!(
+            "the label image {} samples no grid of the dataset: the label holds {}, the dataset holds {}",
+            label.name(),
+            grids((0..label.level_count()).filter_map(|index| label.level(index))),
+            grids(pyramid.levels().iter().copied()),
+        ));
+    };
+    let info = label
+        .level(label_level)
+        .expect("a matched label level holds its geometry");
+    let level = pyramid.level(image_level);
+    let spacing = [
+        level.spacing().x(),
+        level.spacing().y(),
+        level.spacing().z(),
+    ];
+    let slip = (0..3).fold(0.0f32, |slip, axis| {
+        slip.max((level.origin()[axis] - info.origin()[axis]).abs() / spacing[axis])
+    });
+    if slip > SLIP {
+        return Err(format!(
+            "the label image {} sits {slip:.3} voxels off the grid it samples, so its voxels would not line up with the dataset",
+            label.name()
+        ));
     }
-    None
+    Ok((label_level, image_level))
 }
 
-fn close_origin(left: [f32; 3], right: [f32; 3]) -> bool {
-    left.into_iter()
-        .zip(right)
-        .all(|(left, right)| (left - right).abs() <= 1.0e-4 * left.abs().max(right.abs()).max(1.0))
+fn grids(levels: impl Iterator<Item = grana_volume::Level>) -> String {
+    let held = levels
+        .map(|level| {
+            let extent = level.extent();
+            let spacing = level.spacing();
+            format!(
+                "{}×{}×{} at {}/{}/{}",
+                extent.x(),
+                extent.y(),
+                extent.z(),
+                spacing.x(),
+                spacing.y(),
+                spacing.z()
+            )
+        })
+        .collect::<Vec<_>>();
+    held.join(", ")
 }
