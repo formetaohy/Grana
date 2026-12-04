@@ -43,8 +43,8 @@ pub struct Image {
 }
 
 enum Kind {
-    Group(GroupImage),
-    Scene(Scene),
+    Group(Box<GroupImage>),
+    Scene(Box<Scene>),
 }
 
 pub struct GroupImage {
@@ -82,13 +82,13 @@ impl Image {
         if fields.contains_key("multiscales") {
             let image = GroupImage::open(&root, group, attributes, Footprint::Display)?;
             return Ok(Self {
-                kind: Kind::Group(image),
+                kind: Kind::Group(Box::new(image)),
             });
         }
         if fields.contains_key("scene") {
             let scene = Scene::open(root, group, &attributes)?;
             return Ok(Self {
-                kind: Kind::Scene(scene),
+                kind: Kind::Scene(Box::new(scene)),
             });
         }
         Err(metadata::absent(&root.tag(group), &attributes, fields))

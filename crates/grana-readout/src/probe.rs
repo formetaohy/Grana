@@ -56,7 +56,7 @@ fn plane_at(
         channel: view.channel,
         depth,
     };
-    plane::shards().fetch(&key, || {
+    plane::planes().load(key, || {
         let plane = dataset
             .read_plane(
                 info.index,
@@ -79,7 +79,7 @@ fn plane_at(
                 "a censused plane lacks the declared samples",
             ));
         }
-        Ok(Arc::new(plane))
+        Ok(plane)
     })
 }
 

@@ -190,43 +190,57 @@ fn staged<Q: Quantum>(pyramid: &Pyramid, data: &BrickData, pack: usize) -> Stage
     let stride = texels(components);
     let slice = PADDED * PADDED;
     let mut rows = vec![Q::ZERO; PADDED * PADDED * PADDED * stride];
-    for z in 0..PADDED {
-        let held = z * slice..(z + 1) * slice;
-        let target = &mut rows[z * slice * stride..(z + 1) * slice * stride];
-        for (component, source) in sources.iter().enumerate() {
-            source.quantize(held.clone(), target, component, stride);
-        }
-    }
-    let mut maximum = Q::ZERO;
     let mut empty = true;
-    for texel in rows.chunks_exact(stride) {
-        for (component, background) in backgrounds.iter().enumerate() {
-            let value = texel[component];
-            maximum = maximum.max(value);
-            empty &= value == *background;
+    let mut cells = [Q::ZERO; CELL_COUNT];
+    let mut across = [Q::ZERO; PADDED * CELL_AXIS];
+    let reach = CELL + 2 * APRON;
+    for z in 0..PADDED {
+        let first = z * slice;
+        let target = &mut rows[first * stride..(first + slice) * stride];
+        for (component, source) in sources.iter().enumerate() {
+            source.quantize(first..first + slice, target, component, stride);
         }
-    }
-    let cells = std::array::from_fn(|cell| {
-        let coord = [
-            cell % CELL_AXIS,
-            (cell / CELL_AXIS) % CELL_AXIS,
-            cell / (CELL_AXIS * CELL_AXIS),
-        ]
-        .map(|axis| axis * CELL);
-        let mut held = Q::ZERO;
-        for z in coord[2]..coord[2] + CELL + 2 * APRON {
-            for y in coord[1]..coord[1] + CELL + 2 * APRON {
-                let row = (z * PADDED + y) * PADDED * stride;
-                for x in coord[0]..coord[0] + CELL + 2 * APRON {
-                    let base = row + x * stride;
-                    for component in 0..components {
-                        held = held.max(rows[base + component]);
-                    }
+        for (y, row) in target.chunks_exact(PADDED * stride).enumerate() {
+            let mut along = [Q::ZERO; PADDED];
+            for (x, texel) in row.chunks_exact(stride).enumerate() {
+                let mut held = Q::ZERO;
+                for (component, background) in backgrounds.iter().enumerate() {
+                    let value = texel[component];
+                    held = held.max(value);
+                    empty &= value == *background;
+                }
+                along[x] = held;
+            }
+            for cell in 0..CELL_AXIS {
+                let low = cell * CELL;
+                across[y * CELL_AXIS + cell] = along[low..low + reach]
+                    .iter()
+                    .copied()
+                    .fold(Q::ZERO, Q::max);
+            }
+        }
+        let within = |at: usize| {
+            at.saturating_sub(reach - 1).div_ceil(CELL)..=(at / CELL).min(CELL_AXIS - 1)
+        };
+        let mut plane = [Q::ZERO; CELL_AXIS * CELL_AXIS];
+        for y in 0..PADDED {
+            for cell in within(y) {
+                for column in 0..CELL_AXIS {
+                    let slot = &mut plane[column * CELL_AXIS + cell];
+                    *slot = (*slot).max(across[y * CELL_AXIS + column]);
                 }
             }
         }
-        held
-    });
+        for layer in within(z) {
+            for cell in 0..CELL_AXIS {
+                for column in 0..CELL_AXIS {
+                    let slot = &mut cells[cell + CELL_AXIS * (column + CELL_AXIS * layer)];
+                    *slot = (*slot).max(plane[cell * CELL_AXIS + column]);
+                }
+            }
+        }
+    }
+    let maximum = cells.iter().copied().fold(Q::ZERO, Q::max);
     Staged {
         rows,
         maximum,

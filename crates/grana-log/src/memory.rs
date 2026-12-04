@@ -1,5 +1,9 @@
-use std::alloc::{GlobalAlloc, Layout, System};
+use std::alloc::{GlobalAlloc, Layout};
 use std::sync::atomic::{AtomicU64, Ordering};
+
+use mimalloc::MiMalloc;
+
+static BACKEND: MiMalloc = MiMalloc;
 
 static LIVE: AtomicU64 = AtomicU64::new(0);
 static PEAK: AtomicU64 = AtomicU64::new(0);
@@ -53,7 +57,7 @@ fn shrink(bytes: u64) {
 
 unsafe impl GlobalAlloc for Track {
     unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
-        let pointer = unsafe { System.alloc(layout) };
+        let pointer = unsafe { BACKEND.alloc(layout) };
         if !pointer.is_null() {
             grow(layout.size() as u64);
         }
@@ -61,7 +65,7 @@ unsafe impl GlobalAlloc for Track {
     }
 
     unsafe fn alloc_zeroed(&self, layout: Layout) -> *mut u8 {
-        let pointer = unsafe { System.alloc_zeroed(layout) };
+        let pointer = unsafe { BACKEND.alloc_zeroed(layout) };
         if !pointer.is_null() {
             grow(layout.size() as u64);
         }
@@ -70,11 +74,11 @@ unsafe impl GlobalAlloc for Track {
 
     unsafe fn dealloc(&self, pointer: *mut u8, layout: Layout) {
         shrink(layout.size() as u64);
-        unsafe { System.dealloc(pointer, layout) }
+        unsafe { BACKEND.dealloc(pointer, layout) }
     }
 
     unsafe fn realloc(&self, pointer: *mut u8, layout: Layout, size: usize) -> *mut u8 {
-        let next = unsafe { System.realloc(pointer, layout, size) };
+        let next = unsafe { BACKEND.realloc(pointer, layout, size) };
         if next.is_null() {
             return next;
         }

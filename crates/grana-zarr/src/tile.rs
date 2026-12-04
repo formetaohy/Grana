@@ -159,7 +159,7 @@ impl Tiles {
         let mut output = VoxelData::filled(unit.no_data, voxels as usize);
         let cache = &self.blocks;
         let shape = unit.shape;
-        let cacheable = unit_voxels(shape) * format.bytes() as u64 <= cache.share();
+        let cacheable = unit_voxels(shape) * format.bytes() as u64 <= cache.capacity();
         let first = [0, 1, 2].map(|axis| ranges[axis].start / shape[axis]);
         let last = [0, 1, 2].map(|axis| (ranges[axis].end - 1) / shape[axis]);
         for z in first[2]..=last[2] {

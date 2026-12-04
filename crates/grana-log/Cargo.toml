@@ -8,6 +8,7 @@ repository.workspace = true
 
 [dependencies]
 grana-dir = { workspace = true }
+mimalloc = { workspace = true }
 time = { workspace = true }
 tracing = { workspace = true }
 tracing-appender = { workspace = true }

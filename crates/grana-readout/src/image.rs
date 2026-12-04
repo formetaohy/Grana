@@ -239,10 +239,10 @@ impl Image {
             channel: view.channel,
             depth: z,
         };
-        plane::shards().fetch(&key, || self.load_plane(key, view))
+        plane::planes().load(key, || self.load_plane(key, view))
     }
 
-    fn load_plane(&self, key: plane::Key, view: View) -> Result<Arc<Plane>, Error> {
+    fn load_plane(&self, key: plane::Key, view: View) -> Result<Plane, Error> {
         let extent = self.extent(key.level as usize)?;
         let plane = self.readers.with(|dataset| {
             dataset
@@ -272,7 +272,7 @@ impl Image {
         if plane.data.len() != plane.expected_len() {
             return Err(Error::read(&self.path, "a plane holds an unexpected size"));
         }
-        Ok(Arc::new(plane))
+        Ok(plane)
     }
 }
 
