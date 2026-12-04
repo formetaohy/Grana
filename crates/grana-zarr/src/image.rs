@@ -22,7 +22,7 @@ use crate::metadata::{self, ChannelMetadata};
 use crate::outline::Outline;
 use crate::root::Root;
 use crate::scene::Scene;
-use crate::tile::{Decode, Tiles};
+use crate::tile::{Counters, Decode, Store};
 
 struct LevelArray {
     path: String,
@@ -59,7 +59,8 @@ pub struct GroupImage {
     datasets: Vec<metadata::Dataset>,
     systems: Vec<metadata::System>,
     intrinsic: Option<String>,
-    tiles: Tiles,
+    dataset: u32,
+    counters: Counters,
     identity: Option<u64>,
 }
 
@@ -305,9 +306,13 @@ impl GroupImage {
         };
         let origin = root.tag(group);
         let identity = dataset_digest(root.path(), &levels);
-        let tiles = Tiles::new();
+        let dataset = crate::tile::dataset(&origin);
+        let counters = Counters::new();
         let channels = channels(
-            &tiles,
+            Store {
+                counters: &counters,
+                dataset,
+            },
             &origin,
             &metadata.channels,
             format,
@@ -358,13 +363,14 @@ impl GroupImage {
             datasets: datasets.clone(),
             systems: metadata.systems,
             intrinsic: metadata.source.name,
-            tiles,
+            dataset,
+            counters,
             identity,
         })
     }
 
     pub(crate) fn decode(&self) -> Decode {
-        self.tiles.stats()
+        self.counters.stats()
     }
 
     fn outline(root: &Root, group: &str) -> Result<Outline, Error> {
@@ -589,6 +595,7 @@ impl GroupImage {
         }
         let ranges = [x.clone(), y.clone(), z.clone()];
         let unit = crate::tile::Unit {
+            dataset: self.dataset,
             level: index,
             array: &level.array,
             layout: &level.layout,
@@ -596,7 +603,7 @@ impl GroupImage {
             shape: level.unit,
             no_data: level.no_data,
         };
-        let data = self.tiles.read(&unit, time, channel as u32, &ranges)?;
+        let data = crate::tile::read(&unit, time, channel as u32, &ranges, &self.counters)?;
         let expected =
             u64::from(x.end - x.start) * u64::from(y.end - y.start) * u64::from(z.end - z.start);
         if data.voxel_count() as u64 != expected {
@@ -817,7 +824,7 @@ pub(crate) fn retrieve(
 }
 
 fn channels(
-    tiles: &Tiles,
+    store: Store<'_>,
     origin: &str,
     metadata: &[ChannelMetadata],
     format: VoxelFormat,
@@ -872,7 +879,7 @@ fn channels(
             let sampled = match data_range {
                 Some(_) => None,
                 None => Some(
-                    sample_range(tiles, levels, index as usize, frames, no_data)?.ok_or_else(
+                    sample_range(store, levels, index as usize, frames, no_data)?.ok_or_else(
                         || Error::Metadata {
                             path: origin.to_string(),
                             detail: format!("the channel {index} exposes no voxel to census"),
@@ -914,7 +921,7 @@ fn channels(
 }
 
 fn sample_range(
-    tiles: &Tiles,
+    store: Store<'_>,
     levels: &[LevelArray],
     channel: usize,
     frames: u32,
@@ -923,6 +930,7 @@ fn sample_range(
     let index = levels.len() - 1;
     let level = levels.last().expect("a multiscale image has a level");
     let unit = crate::tile::Unit {
+        dataset: store.dataset,
         level: index,
         array: &level.array,
         layout: &level.layout,
@@ -932,7 +940,7 @@ fn sample_range(
     };
     let mut census = Census::of(level.layout.extent, frames);
     let measured = census.measure(no_data.declared(), |time, ranges| {
-        tiles.read(&unit, time, channel as u32, &ranges)
+        crate::tile::read(&unit, time, channel as u32, &ranges, store.counters)
     })?;
     Ok(Some(measured))
 }

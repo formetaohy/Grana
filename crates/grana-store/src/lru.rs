@@ -19,7 +19,7 @@ struct Node<K, V> {
     older: u32,
 }
 
-struct Rows<K, V> {
+pub(crate) struct Rows<K, V> {
     slots: HashMap<K, u32>,
     nodes: Vec<Node<K, V>>,
     free: Vec<u32>,
@@ -29,18 +29,18 @@ struct Rows<K, V> {
 }
 
 impl<K: Clone + Eq + std::hash::Hash, V> Rows<K, V> {
-    fn new() -> Box<Self> {
-        Box::new(Self {
+    pub(crate) fn new() -> Self {
+        Self {
             slots: HashMap::new(),
             nodes: Vec::new(),
             free: Vec::new(),
             newest: NONE,
             oldest: NONE,
             bytes: 0,
-        })
+        }
     }
 
-    fn held(&mut self, key: &K) -> Option<Arc<V>> {
+    pub(crate) fn held(&mut self, key: &K) -> Option<Arc<V>> {
         let slot = *self.slots.get(key)?;
         self.promote(slot);
         Some(Arc::clone(&self.nodes[slot as usize].value))
@@ -69,7 +69,7 @@ impl<K: Clone + Eq + std::hash::Hash, V> Rows<K, V> {
         self.newest = slot;
     }
 
-    fn insert(&mut self, key: K, value: Arc<V>, bytes: u64, budget: u64) -> u64 {
+    pub(crate) fn insert(&mut self, key: K, value: Arc<V>, bytes: u64, budget: u64) -> u64 {
         let slot = match self.free.pop() {
             Some(slot) => {
                 self.nodes[slot as usize] = Node {
@@ -146,14 +146,14 @@ impl<K: Clone + Eq + std::hash::Hash, V> Rows<K, V> {
     }
 }
 
-struct Shard<K, V>(Mutex<Box<Rows<K, V>>>);
+struct Shard<K, V>(Mutex<Rows<K, V>>);
 
 impl<K: Clone + Eq + std::hash::Hash, V> Shard<K, V> {
     fn new() -> Self {
         Self(Mutex::new(Rows::new()))
     }
 
-    fn lock(&self) -> MutexGuard<'_, Box<Rows<K, V>>> {
+    fn lock(&self) -> MutexGuard<'_, Rows<K, V>> {
         self.0.lock().unwrap_or_else(|error| error.into_inner())
     }
 }
@@ -231,7 +231,7 @@ impl<K: Clone + Eq + std::hash::Hash, V> LruCache<K, V> {
         Ok(value)
     }
 
-    fn lock(&self, key: &K) -> MutexGuard<'_, Box<Rows<K, V>>> {
+    fn lock(&self, key: &K) -> MutexGuard<'_, Rows<K, V>> {
         let index = (self.hash.hash_one(key) as usize) % self.shards.len();
         self.shards[index].lock()
     }

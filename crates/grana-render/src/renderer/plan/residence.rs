@@ -443,6 +443,8 @@ impl Residence {
             camera,
             region,
             view,
+            time,
+            atlas,
             ..
         } = *adapt;
         let radius = 0.5 * Vec3::from(pyramid.level(0).world_extent()).length();
@@ -489,16 +491,19 @@ impl Residence {
                     (distance.to_bits(), index)
                 })
                 .collect::<Vec<_>>();
-            keyed.sort_unstable();
+            let hollow = |index: u32| atlas.is_hollow(time, level, index as usize);
+            keyed.sort_unstable_by_key(|(distance, index)| (hollow(*index), *distance));
+            let total = keyed.len();
+            let occupied = keyed.iter().filter(|(_, index)| !hollow(*index)).count();
             let held = &mut self.visible[level];
             for (_, index) in keyed {
                 if !held.holds(index) {
                     held.push(index);
                 }
             }
-            let allowed = held.ranked.len().min(room);
-            held.kept = allowed;
-            room -= allowed;
+            let placed = occupied.min(room);
+            held.kept = placed + (total - occupied);
+            room -= placed;
         }
         self.stream = match stream {
             true => self.slabs(adapt, window, available),

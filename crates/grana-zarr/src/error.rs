@@ -1,6 +1,6 @@
 use thiserror::Error;
 
-#[derive(Debug, Error)]
+#[derive(Clone, Debug, Error)]
 pub enum Error {
     #[error("failed to open the OME-Zarr dataset `{path}`: {detail}")]
     Open { path: String, detail: String },

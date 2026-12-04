@@ -5,7 +5,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use grana_engine::RenderedScene;
-use grana_gpu::{Consumer, Headless, Pipelines};
+use grana_gpu::{Claim, Consumer, Headless, Pipelines};
 use grana_render::{FrameBudget, Renderer};
 use grana_scene::Scene;
 use grana_ui::Ui;
@@ -133,26 +133,10 @@ impl Offline {
             Ok(footprint) => footprint,
             Err(detail) => return Outcome::Failed { detail },
         };
-        let claim = match self.ledger.claim(Consumer::Export, footprint.bytes()) {
-            Some(claim) => claim,
-            None => {
-                return Outcome::Failed {
-                    detail: format!(
-                        "a {} × {} export needs {:.1} MiB of export textures and the device allowance holds {:.1} MiB; lower the export size",
-                        size[0],
-                        size[1],
-                        footprint.bytes() as f64 / (1u64 << 20) as f64,
-                        self.ledger.total() as f64 / (1u64 << 20) as f64
-                    ),
-                };
-            }
+        let claim = match self.split(size, footprint) {
+            Ok(claim) => claim,
+            Err(detail) => return Outcome::Failed { detail },
         };
-        if let Err(detail) = self
-            .renderer
-            .rebudget(self.ledger.spare().saturating_add(self.renderer.claimed()))
-        {
-            return Outcome::Failed { detail };
-        }
         if std::env::var_os("GRANA_TRACE").is_some() {
             eprintln!(
                 "budget total={:.1}MiB spare={:.1}MiB render={:.1}MiB export={:.1}MiB",
@@ -394,6 +378,27 @@ impl Offline {
             let (frame, total) = export.progress();
             progress(frame, total);
         }
+    }
+
+    fn split(&mut self, size: [u32; 2], footprint: Footprint) -> Result<Claim, String> {
+        let total = self.ledger.total();
+        let export = footprint.bytes();
+        let others = self.ledger.claimed(Consumer::Inference);
+        if export.saturating_add(others) >= total {
+            return Err(format!(
+                "a {} × {} export holds {:.1} MiB of its own textures, the other consumers hold {:.1} MiB and the device allowance holds {:.1} MiB; lower the export size",
+                size[0],
+                size[1],
+                export as f64 / (1u64 << 20) as f64,
+                others as f64 / (1u64 << 20) as f64,
+                total as f64 / (1u64 << 20) as f64
+            ));
+        }
+        self.renderer.rebudget(total - export - others)?;
+        Ok(self
+            .ledger
+            .claim(Consumer::Export, export)
+            .expect("an export claims the allowance the split leaves"))
     }
 
     fn pump(

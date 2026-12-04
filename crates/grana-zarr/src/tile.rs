@@ -1,8 +1,9 @@
+use std::collections::HashMap;
 use std::ops::Range;
-use std::sync::Arc;
-use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, OnceLock};
 
-use grana_store::{LruCache, Pool};
+use grana_store::{Pages, Pool};
 use grana_volume::{Extent, NoData, VoxelData};
 use zarrs::array::{Array, ArraySubset};
 use zarrs::storage::ReadableStorageTraits;
@@ -17,6 +18,7 @@ pub struct Decode {
     spent: u64,
     loading: u64,
     blocks: u64,
+    bypassed: u64,
 }
 
 impl Decode {
@@ -40,6 +42,10 @@ impl Decode {
         self.blocks
     }
 
+    pub fn bypassed(self) -> u64 {
+        self.bypassed
+    }
+
     pub fn amplification(self) -> f32 {
         if self.requested == 0 {
             0.0
@@ -55,12 +61,14 @@ impl Decode {
             spent: self.spent + other.spent,
             loading: self.loading + other.loading,
             blocks: self.blocks + other.blocks,
+            bypassed: self.bypassed + other.bypassed,
         }
     }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 struct Key {
+    dataset: u32,
     level: u32,
     time: u32,
     channel: u32,
@@ -78,43 +86,19 @@ impl Block {
     }
 }
 
-static LIVE: AtomicUsize = AtomicUsize::new(0);
-
-pub(crate) struct Tiles {
-    blocks: LruCache<Key, Block>,
+#[derive(Default)]
+pub(crate) struct Counters {
     decoded: AtomicU64,
     requested: AtomicU64,
     spent: AtomicU64,
     loading: AtomicU64,
     counted: AtomicU64,
+    bypassed: AtomicU64,
 }
 
-pub(crate) struct Unit<'a> {
-    pub(crate) level: usize,
-    pub(crate) array: &'a Array<dyn ReadableStorageTraits>,
-    pub(crate) layout: &'a Layout,
-    pub(crate) path: &'a str,
-    pub(crate) shape: [u32; 3],
-    pub(crate) no_data: NoData,
-}
-
-impl Drop for Tiles {
-    fn drop(&mut self) {
-        LIVE.fetch_sub(1, Ordering::Relaxed);
-    }
-}
-
-impl Tiles {
+impl Counters {
     pub(crate) fn new() -> Self {
-        LIVE.fetch_add(1, Ordering::Relaxed);
-        Self {
-            blocks: LruCache::scoped(Pool::Decode, &LIVE, |block: &Block| block.data.bytes()),
-            decoded: AtomicU64::new(0),
-            requested: AtomicU64::new(0),
-            spent: AtomicU64::new(0),
-            loading: AtomicU64::new(0),
-            counted: AtomicU64::new(0),
-        }
+        Self::default()
     }
 
     pub(crate) fn stats(&self) -> Decode {
@@ -124,116 +108,172 @@ impl Tiles {
             spent: self.spent.load(Ordering::Relaxed),
             loading: self.loading.load(Ordering::Relaxed),
             blocks: self.counted.load(Ordering::Relaxed),
+            bypassed: self.bypassed.load(Ordering::Relaxed),
         }
     }
+}
 
-    pub(crate) fn read(
-        &self,
-        unit: &Unit<'_>,
-        time: u32,
-        channel: u32,
-        ranges: &[Range<u32>; 3],
-    ) -> Result<VoxelData, Error> {
-        let started = std::time::Instant::now();
-        let held = self.serve(unit, time, channel, ranges);
-        self.spent
-            .fetch_add(started.elapsed().as_nanos() as u64, Ordering::Relaxed);
-        held
+#[derive(Clone, Copy)]
+pub(crate) struct Store<'a> {
+    pub(crate) counters: &'a Counters,
+    pub(crate) dataset: u32,
+}
+
+pub(crate) struct Unit<'a> {
+    pub(crate) dataset: u32,
+    pub(crate) level: usize,
+    pub(crate) array: &'a Array<dyn ReadableStorageTraits>,
+    pub(crate) layout: &'a Layout,
+    pub(crate) path: &'a str,
+    pub(crate) shape: [u32; 3],
+    pub(crate) no_data: NoData,
+}
+
+type Cache = Pages<Key, Block, Error>;
+
+static PAGES: OnceLock<Cache> = OnceLock::new();
+
+static DATASETS: OnceLock<Mutex<Datasets>> = OnceLock::new();
+
+#[derive(Default)]
+struct Datasets {
+    next: u32,
+    ids: HashMap<String, u32>,
+}
+
+fn pages() -> &'static Cache {
+    PAGES.get_or_init(|| Pages::pooled(Pool::Decode, |block: &Block| block.data.bytes()))
+}
+
+pub(crate) fn dataset(tag: &str) -> u32 {
+    let mut datasets = DATASETS
+        .get_or_init(|| Mutex::new(Datasets::default()))
+        .lock()
+        .unwrap_or_else(|error| error.into_inner());
+    if let Some(id) = datasets.ids.get(tag) {
+        return *id;
     }
+    let id = datasets.next;
+    datasets.next = id
+        .checked_add(1)
+        .expect("a process addresses fewer than 4G datasets");
+    datasets.ids.insert(tag.to_string(), id);
+    id
+}
 
-    fn serve(
-        &self,
-        unit: &Unit<'_>,
-        time: u32,
-        channel: u32,
-        ranges: &[Range<u32>; 3],
-    ) -> Result<VoxelData, Error> {
-        let format = crate::image::supported_format(unit.path, unit.array)?;
-        let extents = [0, 1, 2].map(|axis| ranges[axis].end - ranges[axis].start);
-        let voxels = extents
-            .iter()
-            .map(|length| u64::from(*length))
-            .product::<u64>();
-        self.requested
-            .fetch_add(voxels * format.bytes() as u64, Ordering::Relaxed);
-        let mut output = VoxelData::filled(unit.no_data, voxels as usize);
-        let cache = &self.blocks;
-        let shape = unit.shape;
-        let cacheable = unit_voxels(shape) * format.bytes() as u64 <= cache.capacity();
-        let first = [0, 1, 2].map(|axis| ranges[axis].start / shape[axis]);
-        let last = [0, 1, 2].map(|axis| (ranges[axis].end - 1) / shape[axis]);
-        for z in first[2]..=last[2] {
-            for y in first[1]..=last[1] {
-                for x in first[0]..=last[0] {
-                    let coord = [x, y, z];
-                    let origin = [x * shape[0], y * shape[1], z * shape[2]];
-                    let key = Key {
-                        level: unit.level as u32,
-                        time,
-                        channel,
-                        coord,
-                    };
-                    let block = if cacheable {
-                        cache.load(key, || self.block(unit, time, channel, origin))?
-                    } else {
-                        Arc::new(self.block(unit, time, channel, origin)?)
-                    };
-                    copy(&block, origin, &mut output, ranges);
-                }
+pub(crate) fn read(
+    unit: &Unit<'_>,
+    time: u32,
+    channel: u32,
+    ranges: &[Range<u32>; 3],
+    counters: &Counters,
+) -> Result<VoxelData, Error> {
+    let started = std::time::Instant::now();
+    let held = serve(unit, time, channel, ranges, counters);
+    counters
+        .spent
+        .fetch_add(started.elapsed().as_nanos() as u64, Ordering::Relaxed);
+    held
+}
+
+fn serve(
+    unit: &Unit<'_>,
+    time: u32,
+    channel: u32,
+    ranges: &[Range<u32>; 3],
+    counters: &Counters,
+) -> Result<VoxelData, Error> {
+    let format = crate::image::supported_format(unit.path, unit.array)?;
+    let extents = [0, 1, 2].map(|axis| ranges[axis].end - ranges[axis].start);
+    let voxels = extents
+        .iter()
+        .map(|length| u64::from(*length))
+        .product::<u64>();
+    counters
+        .requested
+        .fetch_add(voxels * format.bytes() as u64, Ordering::Relaxed);
+    let mut output = VoxelData::filled(unit.no_data, voxels as usize);
+    let cache = pages();
+    let shape = unit.shape;
+    let cacheable = unit_voxels(shape) * format.bytes() as u64 <= cache.capacity();
+    if !cacheable {
+        counters.bypassed.fetch_add(1, Ordering::Relaxed);
+    }
+    let first = [0, 1, 2].map(|axis| ranges[axis].start / shape[axis]);
+    let last = [0, 1, 2].map(|axis| (ranges[axis].end - 1) / shape[axis]);
+    for z in first[2]..=last[2] {
+        for y in first[1]..=last[1] {
+            for x in first[0]..=last[0] {
+                let coord = [x, y, z];
+                let origin = [x * shape[0], y * shape[1], z * shape[2]];
+                let key = Key {
+                    dataset: unit.dataset,
+                    level: unit.level as u32,
+                    time,
+                    channel,
+                    coord,
+                };
+                let block = if cacheable {
+                    cache.load(key, || block(unit, time, channel, origin, counters))?
+                } else {
+                    Arc::new(block(unit, time, channel, origin, counters)?)
+                };
+                copy(&block, origin, &mut output, ranges);
             }
         }
-        Ok(output)
     }
+    Ok(output)
+}
 
-    fn block(
-        &self,
-        unit: &Unit<'_>,
-        time: u32,
-        channel: u32,
-        origin: [u32; 3],
-    ) -> Result<Block, Error> {
-        let data = self.decode(unit, time, channel, origin)?;
-        let layout = unit.layout;
-        let shape = unit.shape;
-        Ok(Block {
-            data,
-            extent: Extent::new(
-                shape[0].min(layout.extent.x() - origin[0]),
-                shape[1].min(layout.extent.y() - origin[1]),
-                shape[2].min(layout.extent.z() - origin[2]),
-            ),
-        })
-    }
+fn block(
+    unit: &Unit<'_>,
+    time: u32,
+    channel: u32,
+    origin: [u32; 3],
+    counters: &Counters,
+) -> Result<Block, Error> {
+    let data = decode(unit, time, channel, origin, counters)?;
+    let layout = unit.layout;
+    let shape = unit.shape;
+    Ok(Block {
+        data,
+        extent: Extent::new(
+            shape[0].min(layout.extent.x() - origin[0]),
+            shape[1].min(layout.extent.y() - origin[1]),
+            shape[2].min(layout.extent.z() - origin[2]),
+        ),
+    })
+}
 
-    fn decode(
-        &self,
-        unit: &Unit<'_>,
-        time: u32,
-        channel: u32,
-        origin: [u32; 3],
-    ) -> Result<VoxelData, Error> {
-        let layout = unit.layout;
-        let limits = [layout.extent.x(), layout.extent.y(), layout.extent.z()];
-        let ranges = [0, 1, 2].map(|axis| {
-            let start = origin[axis];
-            start..(origin[axis] + unit.shape[axis]).min(limits[axis])
-        });
-        let ranges = layout.ranges(
-            u64::from(time),
-            u64::from(channel),
-            ranges[0].clone(),
-            ranges[1].clone(),
-            ranges[2].clone(),
-        );
-        let subset = ArraySubset::new_with_ranges(&ranges);
-        let started = std::time::Instant::now();
-        let data = crate::image::retrieve(unit.array, &subset, unit.path)?;
-        self.loading
-            .fetch_add(started.elapsed().as_nanos() as u64, Ordering::Relaxed);
-        self.decoded.fetch_add(data.bytes(), Ordering::Relaxed);
-        self.counted.fetch_add(1, Ordering::Relaxed);
-        Ok(data)
-    }
+fn decode(
+    unit: &Unit<'_>,
+    time: u32,
+    channel: u32,
+    origin: [u32; 3],
+    counters: &Counters,
+) -> Result<VoxelData, Error> {
+    let layout = unit.layout;
+    let limits = [layout.extent.x(), layout.extent.y(), layout.extent.z()];
+    let ranges = [0, 1, 2].map(|axis| {
+        let start = origin[axis];
+        start..(origin[axis] + unit.shape[axis]).min(limits[axis])
+    });
+    let ranges = layout.ranges(
+        u64::from(time),
+        u64::from(channel),
+        ranges[0].clone(),
+        ranges[1].clone(),
+        ranges[2].clone(),
+    );
+    let subset = ArraySubset::new_with_ranges(&ranges);
+    let started = std::time::Instant::now();
+    let data = crate::image::retrieve(unit.array, &subset, unit.path)?;
+    counters
+        .loading
+        .fetch_add(started.elapsed().as_nanos() as u64, Ordering::Relaxed);
+    counters.decoded.fetch_add(data.bytes(), Ordering::Relaxed);
+    counters.counted.fetch_add(1, Ordering::Relaxed);
+    Ok(data)
 }
 
 fn copy(block: &Block, origin: [u32; 3], output: &mut VoxelData, ranges: &[Range<u32>; 3]) {

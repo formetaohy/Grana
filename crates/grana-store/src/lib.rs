@@ -5,6 +5,7 @@ mod disk;
 mod error;
 mod lru;
 mod page;
+mod pages;
 mod scratch;
 mod store;
 
@@ -15,5 +16,6 @@ pub use disk::{DiskCache, DiskEntry};
 pub use error::Error;
 pub use lru::LruCache;
 pub use page::{Decode, Page, Payload, StoreId, Stored};
+pub use pages::Pages;
 pub use scratch::Scratch;
 pub use store::{SPILL_BUDGET, SpillStore, StoreStats};
