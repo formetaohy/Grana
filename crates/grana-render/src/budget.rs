@@ -90,27 +90,18 @@ pub(crate) struct Frames {
 }
 
 impl Frames {
-    pub(crate) fn of(size: [u32; 2], demand: Demand) -> Self {
+    pub(crate) fn of(size: [u32; 2], demand: Demand, layers: u64) -> Self {
         assert!(
             size[0] > 0 && size[1] > 0,
             "a frame target covers a non empty view"
         );
-        let pixels = u64::from(size[0]) * u64::from(size[1]);
-        let half = u64::from(size[0].div_ceil(2)) * u64::from(size[1].div_ceil(2));
-        let mut textures = pixels * (SCENE_BYTES + HISTORY_BYTES + FADE_BYTES);
-        if demand.volume {
-            textures += pixels * VOLUME_BYTES;
-        }
-        if demand.surfaces || demand.volume {
-            textures += pixels * (NORMAL_BYTES + AO_BYTES) + half * (AO_BYTES + SURFACE_BYTES);
-        }
         let fragments = if demand.transparent {
-            crate::fragment::layered(size, crate::fragment::LAYERS)
+            crate::fragment::layered(size, layers)
         } else {
             0
         };
         Self {
-            textures,
+            textures: textures(size, demand),
             fragments,
         }
     }
@@ -120,8 +111,21 @@ impl Frames {
     }
 }
 
+fn textures(size: [u32; 2], demand: Demand) -> u64 {
+    let pixels = u64::from(size[0]) * u64::from(size[1]);
+    let half = u64::from(size[0].div_ceil(2)) * u64::from(size[1].div_ceil(2));
+    let mut textures = pixels * (SCENE_BYTES + HISTORY_BYTES + FADE_BYTES);
+    if demand.volume {
+        textures += pixels * VOLUME_BYTES;
+    }
+    if demand.surfaces || demand.volume {
+        textures += pixels * (NORMAL_BYTES + AO_BYTES) + half * (AO_BYTES + SURFACE_BYTES);
+    }
+    textures
+}
+
 pub fn target_bytes(size: [u32; 2], demand: Demand) -> u64 {
-    Frames::of(size, demand).bytes()
+    Frames::of(size, demand, crate::fragment::LAYER_MIN).bytes()
 }
 
 pub(crate) fn split(
@@ -131,10 +135,14 @@ pub(crate) fn split(
     demand: Demand,
     held: u64,
     splats: u64,
+    least: u64,
 ) -> Result<Split, String> {
     assert!(total > 0, "a renderer needs a positive texture budget");
     assert!(ceiling > 0, "a renderer keeps a positive residency ceiling");
-    let single = Frames::of(size, demand).bytes().max(held);
+    let allowance = total.saturating_sub(splats).saturating_sub(least);
+    let layers =
+        crate::fragment::affordable(size, allowance.saturating_sub(textures(size, demand)));
+    let single = Frames::of(size, demand, layers).bytes().max(held);
     if single.saturating_add(splats) >= total {
         return Err(format!(
             "a {} × {} view needs {:.1} MiB of frame targets and {:.1} MiB of splats, above the {:.1} MiB render budget; shorten the window or close running analyses",
@@ -152,6 +160,7 @@ pub(crate) fn split(
     Ok(Split {
         residency,
         frames: single,
+        layers,
     })
 }
 
@@ -159,8 +168,9 @@ pub(crate) fn split(
 pub(crate) struct Split {
     pub(crate) residency: u64,
     pub(crate) frames: u64,
+    pub(crate) layers: u64,
 }
 
 pub(crate) fn fragment_allowance(grant: u64, size: [u32; 2], demand: Demand) -> u64 {
-    grant.saturating_sub(Frames::of(size, demand).textures)
+    grant.saturating_sub(textures(size, demand))
 }

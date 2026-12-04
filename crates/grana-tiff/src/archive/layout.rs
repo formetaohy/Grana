@@ -1,5 +1,5 @@
 use grana_archive::ImageSpec;
-use grana_volume::{ColorTable, VoxelFormat};
+use grana_volume::{ColorTable, Illumination, VoxelFormat};
 
 use super::tile::SIDE;
 
@@ -321,10 +321,14 @@ pub(crate) fn description(spec: &ImageSpec<'_>) -> String {
     xml.push_str(">\n");
     for (index, channel) in spec.channels.iter().enumerate() {
         xml.push_str(&format!(
-            "   <Channel ID=\"Channel:0:{index}\" Name=\"{}\" Color=\"{}\" SamplesPerPixel=\"1\"/>\n",
+            "   <Channel ID=\"Channel:0:{index}\" Name=\"{}\" Color=\"{}\" SamplesPerPixel=\"1\"",
             escape(channel.name),
             color(channel.tint)
         ));
+        if let Some(illumination) = channel.illumination {
+            xml.push_str(&format!(" ContrastMethod=\"{}\"", contrast(illumination)));
+        }
+        xml.push_str("/>\n");
     }
     xml.push_str(&plane_positions(spec));
     xml.push_str(&channels(spec));
@@ -383,6 +387,7 @@ fn channels(spec: &ImageSpec<'_>) -> String {
         for (key, value) in [
             ("data.min", held.data.min()),
             ("data.max", held.data.max()),
+            ("data.background", held.background),
             ("window.min", held.window.min()),
             ("window.max", held.window.max()),
         ] {
@@ -419,6 +424,13 @@ fn annotations(spec: &ImageSpec<'_>) -> String {
     xml.push_str("   <Value><M>image</M><S>0</S></Value>\n");
     xml.push_str("  </MapAnnotation>\n </StructuredAnnotations>\n");
     xml
+}
+
+fn contrast(illumination: Illumination) -> &'static str {
+    match illumination {
+        Illumination::Fluorescence => "Fluorescence",
+        Illumination::Transmitted => "Brightfield",
+    }
 }
 
 fn kind(sample: VoxelFormat) -> &'static str {

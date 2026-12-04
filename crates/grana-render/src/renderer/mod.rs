@@ -187,6 +187,7 @@ pub struct Renderer {
     mesh_budget: u64,
     demand: budget::Demand,
     residence: Residence,
+    layers: u64,
     delivery: Delivery,
     transparent: bool,
     transparency: Option<(u64, bool)>,
@@ -288,6 +289,7 @@ impl Renderer {
             mesh_budget: 0,
             demand: budget::Demand::full(),
             residence: Residence::new(),
+            layers: crate::fragment::LAYER_MIN,
             delivery: Delivery::Immediate,
             transparent: false,
             transparency: None,
@@ -381,7 +383,8 @@ impl Renderer {
                 ceiling,
             },
             reserve::Footprint {
-                frames: budget::Frames::of(frame.size, frame.demand).bytes(),
+                frames: budget::Frames::of(frame.size, frame.demand, crate::fragment::LAYER_MIN)
+                    .bytes(),
                 splats: budget::splat_reservation(total, frame.demand),
                 support: self.support(),
             },
@@ -409,7 +412,8 @@ impl Renderer {
         self.reclaim = false;
         self.degraded = None;
         self.demand = frame.demand;
-        self.frames = budget::Frames::of(frame.size, frame.demand).bytes();
+        self.layers = crate::fragment::LAYER_MIN;
+        self.frames = budget::Frames::of(frame.size, frame.demand, self.layers).bytes();
         self.install(
             device,
             pyramid,
@@ -663,8 +667,10 @@ impl Renderer {
             self.demand,
             self.targets.held(size),
             self.splat_budget(),
+            self.least(),
         )?;
         self.frames = split.frames;
+        self.layers = split.layers;
         self.settle()?;
         if split
             .residency
@@ -694,6 +700,17 @@ impl Renderer {
 
     fn labels_capacity(&self, pyramid: &Pyramid) -> usize {
         crate::label::label_capacity(pyramid)
+    }
+
+    fn least(&self) -> u64 {
+        let Some(resources) = self.resources.as_ref() else {
+            return 0;
+        };
+        reserve::least(
+            &resources.pyramid,
+            reserve::slot_bytes(&resources.pyramid),
+            self.labels_capacity(&resources.pyramid),
+        )
     }
 
     fn footprint(&self) -> reserve::Footprint {
@@ -787,8 +804,14 @@ impl Renderer {
             self.demand,
             0,
             self.splat_budget(),
+            reserve::least(
+                pyramid,
+                reserve::slot_bytes(pyramid),
+                self.labels_capacity(pyramid),
+            ),
         )?;
         self.frames = split.frames;
+        self.layers = split.layers;
         self.install(
             device,
             pyramid,

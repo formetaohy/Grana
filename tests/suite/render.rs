@@ -2792,15 +2792,9 @@ fn composites_overlapping_splats_at_their_opacity() {
 #[test]
 fn refuses_a_transparency_store_that_cannot_hold_the_layers_it_needs() {
     let limits = wgpu::Limits::default();
-    let size = [128, 128];
-    let allowance = 3 << 20;
     assert!(
-        grana_render::fragment_fit(size, allowance, &limits, 2).is_err(),
+        grana_render::fragment_fit([128, 128], 3 << 20, &limits, 2).is_err(),
         "a view that needs two transparent layers must not fall back to one"
-    );
-    assert!(
-        grana_render::fragment_fit(size, allowance, &limits, 1).is_ok(),
-        "the same view still fits a single transparent layer"
     );
 }
 

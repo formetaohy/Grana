@@ -1,15 +1,21 @@
-use grana_volume::{Basis, Calibration, ColorTable, Extent, Level, Spacing};
+use grana_volume::{Basis, Calibration, ColorTable, Extent, Illumination, Level, Spacing};
 use serde_json::{Map, Value, json};
 
 pub const ANNOTATION: &str = "grana";
 
 pub const COLOR_TABLES: &str = "channels";
 
+pub const PRIOR: &str = "prior";
+
 const MARKER: &str = "1";
 
 const CHANNEL: &str = "channel";
 
 const COLORS: &str = "colors";
+
+const ILLUMINATION: &str = "illumination";
+
+const BACKGROUND: &str = "background";
 
 const LABELS: [&str; 5] = [
     "recorded",
@@ -130,6 +136,92 @@ fn srgb_of(value: &Value) -> Option<f32> {
         .as_u64()
         .filter(|value| *value <= u64::from(u16::MAX))?;
     Some(scaled as f32 / f32::from(u16::MAX))
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct ChannelPrior {
+    pub illumination: Option<Illumination>,
+    pub background: Option<f32>,
+}
+
+impl ChannelPrior {
+    pub fn none() -> Self {
+        Self::default()
+    }
+
+    pub fn empty(self) -> bool {
+        self.illumination.is_none() && self.background.is_none()
+    }
+}
+
+pub fn prior_values(priors: &[ChannelPrior]) -> Value {
+    Value::Array(
+        priors
+            .iter()
+            .enumerate()
+            .filter(|(_, prior)| !prior.empty())
+            .map(|(channel, prior)| {
+                let mut entry = Map::new();
+                entry.insert(CHANNEL.to_string(), Value::from(channel));
+                if let Some(illumination) = prior.illumination {
+                    entry.insert(
+                        ILLUMINATION.to_string(),
+                        Value::String(illumination.name().to_string()),
+                    );
+                }
+                if let Some(background) = prior.background {
+                    entry.insert(BACKGROUND.to_string(), json!(f64::from(background)));
+                }
+                Value::Object(entry)
+            })
+            .collect(),
+    )
+}
+
+pub fn prior_of(value: Option<&Value>) -> Result<Vec<(usize, ChannelPrior)>, String> {
+    let Some(value) = value else {
+        return Ok(Vec::new());
+    };
+    let entries = value
+        .as_array()
+        .ok_or_else(|| "the archive channel priors are not a list".to_string())?;
+    let mut priors: Vec<(usize, ChannelPrior)> = Vec::with_capacity(entries.len());
+    for entry in entries {
+        let channel = entry
+            .get(CHANNEL)
+            .and_then(Value::as_u64)
+            .and_then(|channel| usize::try_from(channel).ok())
+            .ok_or_else(|| "a channel prior names no channel".to_string())?;
+        if priors.iter().any(|(held, _)| *held == channel) {
+            return Err(format!(
+                "the archive names the prior of channel {channel} twice"
+            ));
+        }
+        let illumination = match entry.get(ILLUMINATION).and_then(Value::as_str) {
+            Some(label) => Some(Illumination::of(label).ok_or_else(|| {
+                format!("the illumination method `{label}` of channel {channel} is not known")
+            })?),
+            None => None,
+        };
+        let background = match entry.get(BACKGROUND).and_then(Value::as_f64) {
+            Some(value) if value.is_finite() => Some(value as f32),
+            Some(_) => {
+                return Err(format!(
+                    "the background of channel {channel} is not a finite number"
+                ));
+            }
+            None => None,
+        };
+        priors.push((
+            channel,
+            ChannelPrior {
+                illumination,
+                background,
+            },
+        ));
+    }
+    priors.sort_by_key(|(channel, _)| *channel);
+    Ok(priors)
 }
 
 pub fn calibration_from<'a>(

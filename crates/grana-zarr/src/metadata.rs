@@ -104,6 +104,7 @@ pub struct ChannelMetadata {
     pub data: Option<[f32; 2]>,
     pub window: Option<[f32; 2]>,
     pub color_table: Option<grana_volume::ColorTable>,
+    pub prior: grana_archive::ChannelPrior,
 }
 
 #[derive(Clone, Debug)]
@@ -179,6 +180,18 @@ pub fn parse(path: &str, attributes: &Map<String, Value>) -> Result<Metadata, Er
         held.color_table = Some(color_table);
         held.window = None;
     }
+    for (channel, prior) in priors(path, attributes)? {
+        let Some(held) = channels.get_mut(channel) else {
+            return Err(metadata_error(
+                path,
+                format!(
+                    "the grana metadata records the prior of channel {channel} and the omero metadata describes {} channels",
+                    channels.len()
+                ),
+            ));
+        };
+        held.prior = prior;
+    }
     Ok(Metadata {
         name: multiscales
             .get("name")
@@ -227,6 +240,17 @@ fn color_tables(
         .and_then(Value::as_object)
         .and_then(|entry| entry.get(grana_archive::COLOR_TABLES));
     grana_archive::color_tables_from(value).map_err(|detail| metadata_error(path, detail))
+}
+
+fn priors(
+    path: &str,
+    attributes: &Map<String, Value>,
+) -> Result<Vec<(usize, grana_archive::ChannelPrior)>, Error> {
+    let value = attributes
+        .get(grana_archive::ANNOTATION)
+        .and_then(Value::as_object)
+        .and_then(|entry| entry.get(grana_archive::PRIOR));
+    grana_archive::prior_of(value).map_err(|detail| metadata_error(path, detail))
 }
 
 fn minor_version(path: &str, version: &str) -> Result<u32, Error> {
@@ -917,6 +941,7 @@ fn channels(path: &str, omero: Option<&Value>) -> Result<Vec<ChannelMetadata>, E
                 data: window.0,
                 window: window.1,
                 color_table: None,
+                prior: grana_archive::ChannelPrior::none(),
             })
         })
         .collect()

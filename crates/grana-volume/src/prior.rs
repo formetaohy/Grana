@@ -50,6 +50,13 @@ impl Illumination {
     pub fn of_fields(fields: [Option<&str>; 3]) -> Option<Self> {
         fields.into_iter().flatten().find_map(Self::of)
     }
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Fluorescence => "fluorescence",
+            Self::Transmitted => "transmitted",
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

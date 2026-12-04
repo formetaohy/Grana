@@ -4,7 +4,9 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use glam::Vec3;
 use grana_archive::{Block, Channel as WriteChannel, Fill, Format, ImageSpec};
 use grana_scene::ObjectSet;
-use grana_volume::{Calibration, Extent, Intensity, Level, Region, VoxelData, VoxelFormat};
+use grana_volume::{
+    Calibration, Extent, Illumination, Intensity, Level, Region, VoxelData, VoxelFormat,
+};
 use grana_warp::Warps;
 
 use crate::channels::Channels;
@@ -48,7 +50,9 @@ pub struct ChannelLayer {
     pub tint: [f32; 3],
     pub data: Intensity,
     pub window: Intensity,
+    pub background: f32,
     pub color_table: Option<grana_volume::ColorTable>,
+    pub illumination: Option<Illumination>,
 }
 
 pub struct LabelLayer {
@@ -245,10 +249,12 @@ pub fn write_dataset(
             tint: layer.tint,
             data: layer.data,
             window: layer.window,
+            background: layer.background,
             color_table: layer
                 .color_table
                 .as_ref()
                 .filter(|_| sample == VoxelFormat::U8),
+            illumination: layer.illumination,
         })
         .collect::<Vec<_>>();
     let fill = |block: Block| -> Result<VoxelData, String> {

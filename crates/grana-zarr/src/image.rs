@@ -845,6 +845,7 @@ fn channels(
     (0..count)
         .map(|index| {
             let metadata = metadata.get(index as usize);
+            let prior = metadata.map(|metadata| metadata.prior).unwrap_or_default();
             let name = metadata
                 .and_then(|metadata| metadata.label.clone())
                 .filter(|label| !label.is_empty())
@@ -856,7 +857,8 @@ fn channels(
                 return Ok(
                     ChannelInfo::declared(name, tint, color_table.indices(), format)
                         .with_color_table(color_table)
-                        .with_no_data(no_data),
+                        .with_no_data(no_data)
+                        .with_illumination(prior.illumination),
                 );
             }
             let data_range = metadata.and_then(|metadata| metadata.data).and_then(valid);
@@ -884,8 +886,13 @@ fn channels(
                     semantics,
                 ),
             };
+            let statistics = match prior.background {
+                Some(background) => statistics.with_background(background),
+                None => statistics,
+            };
             let info = ChannelInfo::new(name, tint, statistics, format);
             let info = info.with_no_data(no_data);
+            let info = info.with_illumination(prior.illumination);
             let info = match sampled {
                 Some(sampled) => info.with_measured(sampled),
                 None => info,

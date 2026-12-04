@@ -936,7 +936,9 @@ fn field(path: &Path, extent: Extent) {
         tint: [0.0, 0.0, 1.0],
         data: grana_volume::Intensity::new(0.0, 255.0),
         window: grana_volume::Intensity::new(0.0, 255.0),
+        background: 0.0,
         color_table: None,
+        illumination: None,
     }];
     let levels = [grana_volume::Level::new(
         extent,
@@ -1033,7 +1035,9 @@ fn labelled_frame_volume_with_signal(
         tint: [0.2, 0.6, 0.2],
         data: Intensity::new(0.0, 1.0),
         window: Intensity::new(0.0, 1.0),
+        background: 0.0,
         color_table: Some(&table),
+        illumination: None,
     }];
     if signal.is_some() {
         channels.push(Channel {
@@ -1041,7 +1045,9 @@ fn labelled_frame_volume_with_signal(
             tint: [0.8, 0.4, 0.1],
             data: Intensity::new(0.0, 16.0),
             window: Intensity::new(0.0, 16.0),
+            background: 0.0,
             color_table: None,
+            illumination: None,
         });
     }
     let levels = [Level::new(extent, Spacing::new(1.0, 1.0, 1.0))];

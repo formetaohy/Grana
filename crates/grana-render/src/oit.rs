@@ -34,10 +34,10 @@ impl Key {
 }
 
 pub(crate) fn prelude() -> String {
-    let key = Key::of(crate::fragment::LAYERS);
+    let key = Key::of(crate::fragment::LAYER_LIMIT);
     format!(
         "const MAXIMUM_ENTRIES: u32 = {}u;\nconst OIT_SLOT_BITS: u32 = {}u;\nconst OIT_DEPTH_BITS: u32 = {}u;\n",
-        crate::fragment::LAYERS + 1,
+        crate::fragment::LAYER_LIMIT + 1,
         key.slot,
         key.depth,
     )

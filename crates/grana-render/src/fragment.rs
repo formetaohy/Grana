@@ -7,7 +7,7 @@ const SLOT_BYTES: u64 = KEY_BYTES + COLOR_BYTES;
 const RESIDUAL_BYTES: u64 = 16;
 const PIXEL_STEP: u64 = 1 << 17;
 pub(crate) const LAYER_LIMIT: u64 = 8;
-pub const LAYERS: u64 = 2;
+pub(crate) const LAYER_MIN: u64 = 2;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Fragment {
@@ -20,8 +20,8 @@ impl Fragment {
     pub(crate) fn singleton() -> Self {
         Self {
             size: [1, 1],
-            capacity: PIXEL_STEP,
-            layers: 1,
+            capacity: 1,
+            layers: LAYER_MIN,
         }
     }
 
@@ -46,7 +46,10 @@ impl Fragment {
     }
 
     pub fn bytes(&self) -> u64 {
-        layered(self.size, self.layers)
+        let pixels = u64::from(self.size[0]) * u64::from(self.size[1]);
+        self.capacity * self.layers * SLOT_BYTES
+            + self.capacity * COUNT_BYTES
+            + pixels * RESIDUAL_BYTES
     }
 }
 
@@ -57,8 +60,8 @@ fn capacity(size: [u32; 2]) -> u64 {
 
 pub(crate) fn layered(size: [u32; 2], layers: u64) -> u64 {
     assert!(
-        (1..=LAYER_LIMIT).contains(&layers),
-        "a fragment store holds one to {LAYER_LIMIT} layers"
+        (LAYER_MIN..=LAYER_LIMIT).contains(&layers),
+        "a fragment store holds {LAYER_MIN} to {LAYER_LIMIT} layers"
     );
     assert!(
         size[0] > 0 && size[1] > 0,
@@ -69,6 +72,13 @@ pub(crate) fn layered(size: [u32; 2], layers: u64) -> u64 {
     capacity * layers * SLOT_BYTES + capacity * COUNT_BYTES + pixels * RESIDUAL_BYTES
 }
 
+pub(crate) fn affordable(size: [u32; 2], allowance: u64) -> u64 {
+    (LAYER_MIN..=LAYER_LIMIT)
+        .rev()
+        .find(|layers| layered(size, *layers) <= allowance)
+        .unwrap_or(LAYER_MIN)
+}
+
 pub fn fit(
     size: [u32; 2],
     allowance: u64,
@@ -76,8 +86,8 @@ pub fn fit(
     layers: u64,
 ) -> Result<Fragment, String> {
     assert!(
-        (1..=LAYER_LIMIT).contains(&layers),
-        "a fragment store holds one to {LAYER_LIMIT} layers"
+        (LAYER_MIN..=LAYER_LIMIT).contains(&layers),
+        "a fragment store holds {LAYER_MIN} to {LAYER_LIMIT} layers"
     );
     assert!(
         size[0] > 0 && size[1] > 0,

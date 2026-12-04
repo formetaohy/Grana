@@ -113,7 +113,9 @@ fn exports_a_tiled_pyramid_ome_tiff() {
         tint: [0.2, 0.7, 1.0],
         data: Intensity::new(0.0, 4096.0),
         window: Intensity::new(0.0, 4096.0),
+        background: 0.0,
         color_table: None,
+        illumination: None,
     }];
     let fill = |block: grana_archive::Block| -> Result<VoxelData, String> {
         let scale = 1u32 << block.level;
@@ -259,7 +261,9 @@ fn exports_a_tiled_pyramid_ome_tiff() {
                 tint: [1.0, 1.0, 1.0],
                 data: Intensity::new(0.0, 255.0),
                 window: Intensity::new(0.0, 255.0),
+                background: 0.0,
                 color_table: None,
+                illumination: None,
             }],
             levels: image.pyramid().levels().to_vec(),
             origins: vec![[0, 0, 0]; image.pyramid().level_count()],
@@ -309,7 +313,9 @@ fn exports_a_tiled_pyramid_ome_tiff() {
                 tint: [1.0, 1.0, 1.0],
                 data: Intensity::new(0.0, 255.0),
                 window: Intensity::new(0.0, 255.0),
+                background: 0.0,
                 color_table: None,
+                illumination: None,
             }],
             levels: cropped.levels,
             origins: cropped.origins,
@@ -355,7 +361,9 @@ fn exports_a_tiled_pyramid_ome_tiff() {
                 tint: [1.0, 1.0, 1.0],
                 data: Intensity::new(0.0, 255.0),
                 window: Intensity::new(0.0, 255.0),
+                background: 0.0,
                 color_table: None,
+                illumination: None,
             }],
             levels: vec![flipped],
             origins: vec![[0, 0, 0]],
@@ -392,7 +400,9 @@ fn exports_a_tiled_pyramid_ome_tiff() {
                 tint: [1.0, 1.0, 1.0],
                 data: Intensity::new(0.0, 255.0),
                 window: Intensity::new(0.0, 255.0),
+                background: 0.0,
                 color_table: None,
+                illumination: None,
             }],
             levels: shallow.to_vec(),
             origins: vec![[0, 0, 0]; 2],
@@ -441,7 +451,9 @@ fn exports_a_tiled_pyramid_ome_tiff() {
                     tint: [1.0, 1.0, 1.0],
                     data: Intensity::new(0.0, 20_000_000.0),
                     window: Intensity::new(0.0, 20_000_000.0),
+                    background: 0.0,
                     color_table: None,
+                    illumination: None,
                 }],
                 levels: wide_image.pyramid().levels().to_vec(),
                 origins: vec![[0, 0, 0]; wide_image.pyramid().level_count()],
@@ -500,7 +512,9 @@ fn writes_a_sixteen_bit_ome_tiff() {
         },
         data: Intensity::new(0.0, 1.0),
         window: Intensity::new(0.0, 1.0),
+        background: 0.0,
         color_table: None,
+        illumination: None,
     });
     let fill = |block: grana_archive::Block| -> Result<VoxelData, String> {
         let origin = block.origin;
@@ -585,7 +599,9 @@ fn writes_a_sharded_ome_zarr_level() {
         tint: [1.0, 1.0, 1.0],
         data: Intensity::new(0.0, 1.0),
         window: Intensity::new(0.0, 1.0),
+        background: 0.0,
         color_table: None,
+        illumination: None,
     }];
     let fill = |block: grana_archive::Block| -> Result<VoxelData, String> {
         let origin = block.origin;
@@ -722,14 +738,18 @@ fn write_zarr(root: &std::path::Path) {
             tint: [0.0, 0.0, 1.0],
             data: Intensity::new(0.0, 4096.0),
             window: Intensity::new(0.0, 2048.0),
+            background: 0.0,
             color_table: None,
+            illumination: None,
         },
         WriteChannel {
             name: "GFP",
             tint: [0.0, 1.0, 0.0],
             data: Intensity::new(0.0, 1024.0),
             window: Intensity::new(64.0, 768.0),
+            background: 0.0,
             color_table: None,
+            illumination: None,
         },
     ];
     let fill = |block: grana_archive::Block| -> Result<VoxelData, String> {
@@ -941,7 +961,9 @@ fn writes_and_reads_a_tiny_ome_zarr() {
         tint: [1.0, 1.0, 1.0],
         data: Intensity::new(0.0, 255.0),
         window: Intensity::new(0.0, 255.0),
+        background: 0.0,
         color_table: None,
+        illumination: None,
     }];
     let fill = |block: grana_archive::Block| -> Result<VoxelData, String> {
         Ok(VoxelData::F32(vec![
@@ -1012,7 +1034,9 @@ fn round_trips_a_rotated_basis_through_ome_tiff() {
         tint: [1.0, 1.0, 1.0],
         data: Intensity::new(0.0, 1.0),
         window: Intensity::new(0.0, 1.0),
+        background: 0.0,
         color_table: None,
+        illumination: None,
     }];
     let fill = |block: grana_archive::Block| -> Result<VoxelData, String> {
         Ok(VoxelData::F32(vec![block.level as f32; block.voxels()]))
@@ -1151,7 +1175,9 @@ fn write_derived_zarr(root: &std::path::Path, value: f32) {
         tint: [1.0, 1.0, 1.0],
         data: Intensity::new(0.0, 255.0),
         window: Intensity::new(0.0, 255.0),
+        background: 0.0,
         color_table: None,
+        illumination: None,
     }];
     let fill = move |block: grana_archive::Block| -> Result<VoxelData, String> {
         let mut values = Vec::with_capacity(block.voxels());
@@ -1443,7 +1469,9 @@ fn write_collection_series(path: &std::path::Path, name: &str, extent: [u32; 3])
         tint: [1.0, 1.0, 1.0],
         data: Intensity::new(0.0, 255.0),
         window: Intensity::new(0.0, 255.0),
+        background: 0.0,
         color_table: None,
+        illumination: None,
     }];
     let value = extent[0] as u8;
     let fill = move |block: grana_archive::Block| -> Result<VoxelData, String> {
@@ -1608,7 +1636,9 @@ fn exports_a_region_of_the_channels_and_labels() {
                 tint: [1.0, 1.0, 1.0],
                 data: Intensity::new(0.0, 1000.0),
                 window: Intensity::new(0.0, 1000.0),
+                background: 0.0,
                 color_table: None,
+                illumination: None,
             }],
             levels: cropped.levels,
             origins: cropped.origins,
@@ -2264,7 +2294,9 @@ fn round_trips_an_indexed_channel_through_every_archive() {
                     tint: [0.8, 0.8, 0.8],
                     data: color_table.indices(),
                     window: color_table.indices(),
+                    background: 0.0,
                     color_table: Some(color_table.clone()),
+                    illumination: None,
                 }],
                 levels: image.pyramid().levels().to_vec(),
                 origins: vec![[0, 0, 0]; image.pyramid().level_count()],
@@ -2594,7 +2626,9 @@ fn write_scene_member(path: &std::path::Path, offset: f32, value: f32) {
         tint: [1.0, 1.0, 1.0],
         data: Intensity::new(0.0, 255.0),
         window: Intensity::new(0.0, 255.0),
+        background: 0.0,
         color_table: None,
+        illumination: None,
     }];
     let fill = move |block: grana_archive::Block| -> Result<VoxelData, String> {
         Ok(VoxelData::F32(vec![value; block.voxels()]))
@@ -2703,7 +2737,9 @@ fn writes_and_reads_a_label_image() {
         tint: [0.0, 0.0, 1.0],
         data: Intensity::new(0.0, 1.0),
         window: Intensity::new(0.0, 1.0),
+        background: 0.0,
         color_table: None,
+        illumination: None,
     }];
     let image_fill = |block: grana_archive::Block| -> Result<VoxelData, String> {
         Ok(VoxelData::F32(vec![0.0; block.voxels()]))
@@ -3171,7 +3207,9 @@ fn keeps_the_previous_dataset_when_an_export_fails() {
                 tint: [1.0, 1.0, 1.0],
                 data: Intensity::new(0.0, 10.0),
                 window: Intensity::new(0.0, 10.0),
+                background: 0.0,
                 color_table: None,
+                illumination: None,
             }],
             levels,
             origins: vec![[0, 0, 0]; image.pyramid().level_count()],
@@ -3579,7 +3617,9 @@ fn write_sparse_zarr(root: &std::path::Path) {
         tint: [0.0, 0.0, 1.0],
         data: Intensity::new(0.0, 4096.0),
         window: Intensity::new(0.0, 2048.0),
+        background: 0.0,
         color_table: None,
+        illumination: None,
     }];
     let fill = |block: grana_archive::Block| -> Result<VoxelData, String> {
         let mut values = vec![0.0f32; block.voxels()];
@@ -3704,7 +3744,9 @@ fn write_sparse_archive(path: &std::path::Path) {
         tint: [0.2, 0.7, 1.0],
         data: Intensity::new(0.0, 4096.0),
         window: Intensity::new(0.0, 4096.0),
+        background: 0.0,
         color_table: None,
+        illumination: None,
     }];
     let fill = |block: grana_archive::Block| -> Result<VoxelData, String> {
         let extent = block.extent;
@@ -3825,7 +3867,9 @@ fn a_sparse_ome_tiff_archive_reports_the_tiles_it_does_not_store() {
         tint: [0.2, 0.7, 1.0],
         data: Intensity::new(0.0, 4096.0),
         window: Intensity::new(0.0, 4096.0),
+        background: 0.0,
         color_table: None,
+        illumination: None,
     }];
     let fill = |block: grana_archive::Block| -> Result<VoxelData, String> {
         let extent = block.extent;
@@ -3924,4 +3968,89 @@ fn reads_the_acquisition_mode_into_the_default_ramp() {
         Ramp::Descending,
         "transmitted light shows its dark objects above the background"
     );
+}
+
+fn write_transmitted(path: &std::path::Path, archive: grana_archive::Format) {
+    let levels = [Level::new(
+        Extent::new(64, 64, 8),
+        Spacing::new(0.5, 0.5, 1.0),
+    )];
+    let channels = [WriteChannel {
+        name: "transmitted",
+        tint: [1.0, 1.0, 1.0],
+        data: Intensity::new(0.0, 255.0),
+        window: Intensity::new(0.0, 200.0),
+        background: 200.0,
+        color_table: None,
+        illumination: Some(Illumination::Transmitted),
+    }];
+    let fill = |block: grana_archive::Block| -> Result<VoxelData, String> {
+        Ok(VoxelData::U8(vec![200u8; block.voxels()]))
+    };
+    let mut progress = |_, _| {};
+    let mut spec = ImageSpec {
+        name: "transmitted",
+        channels: &channels,
+        levels: &levels,
+        placement: [0.0; 3],
+        frames: 1,
+        interval: Some(1.0),
+        sample: VoxelFormat::U8,
+        calibration: Calibration::Recorded,
+        fill: Fill::EveryLevel(&fill),
+        cancel: &AtomicBool::new(false),
+        progress: &mut progress,
+    };
+    match archive {
+        grana_archive::Format::Tiff => {
+            grana_tiff::write_archive(path, &mut spec).expect("the stack exports");
+        }
+        grana_archive::Format::Zarr => {
+            write_image(path, &mut spec).expect("the image exports");
+        }
+    }
+}
+
+#[test]
+fn an_exported_stack_keeps_the_illumination_it_carried() {
+    let temp = Temp::new("suite-archive-illumination");
+    for (name, archive) in [
+        ("transmitted.ome.tif", grana_archive::Format::Tiff),
+        ("transmitted.ome.zarr", grana_archive::Format::Zarr),
+    ] {
+        let path = temp.path().join(name);
+        write_transmitted(&path, archive);
+        let channel = match archive {
+            grana_archive::Format::Tiff => grana_tiff::Image::open(&path, 0)
+                .expect("the exported stack reopens")
+                .pyramid()
+                .channels()[0]
+                .clone(),
+            grana_archive::Format::Zarr => grana_zarr::Image::open(&path)
+                .expect("the exported image reopens")
+                .pyramid()
+                .channels()[0]
+                .clone(),
+        };
+        assert_eq!(
+            channel.illumination(),
+            Some(Illumination::Transmitted),
+            "the archive written to {name} carries the illumination of its channel"
+        );
+        assert_eq!(
+            channel.prior().ramp(),
+            Ramp::Descending,
+            "a reopened transmitted channel keeps its dark objects above the background"
+        );
+        assert_eq!(
+            channel.statistics().background(),
+            200.0,
+            "the archive written to {name} carries the background its window is anchored at"
+        );
+        assert_eq!(
+            channel.display(),
+            Intensity::new(0.0, 200.0),
+            "the archive written to {name} carries the display window of its channel"
+        );
+    }
 }

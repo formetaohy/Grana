@@ -1,14 +1,18 @@
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use grana_volume::{Calibration, ColorTable, Intensity, Level, VoxelData, VoxelFormat};
+use grana_volume::{
+    Calibration, ColorTable, Illumination, Intensity, Level, VoxelData, VoxelFormat,
+};
 
 pub struct Channel<'a> {
     pub name: &'a str,
     pub tint: [f32; 3],
     pub data: Intensity,
     pub window: Intensity,
+    pub background: f32,
     pub color_table: Option<&'a ColorTable>,
+    pub illumination: Option<Illumination>,
 }
 
 #[derive(Clone, Copy)]
@@ -104,6 +108,14 @@ impl ImageSpec<'_> {
                 .iter()
                 .all(|channel| channel.window.span() > 0.0),
             "an exported channel carries a display window with a positive span"
+        );
+        assert!(
+            self.channels
+                .iter()
+                .all(|channel| channel.background.is_finite()
+                    && channel.background >= channel.data.min()
+                    && channel.background <= channel.data.max()),
+            "an exported channel background lies inside its data range"
         );
         assert!(
             self.channels

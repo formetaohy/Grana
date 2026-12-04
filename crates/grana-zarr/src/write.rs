@@ -592,6 +592,20 @@ fn attributes(spec: &ImageSpec<'_>) -> serde_json::Map<String, Value> {
             grana_archive::color_table_values(&tables),
         );
     }
+    let priors = spec
+        .channels
+        .iter()
+        .map(|channel| grana_archive::ChannelPrior {
+            illumination: channel.illumination,
+            background: Some(channel.background),
+        })
+        .collect::<Vec<_>>();
+    if priors.iter().any(|prior| !prior.empty()) {
+        grana.insert(
+            grana_archive::PRIOR.to_string(),
+            grana_archive::prior_values(&priors),
+        );
+    }
     attributes.insert(grana_archive::ANNOTATION.to_string(), Value::Object(grana));
     attributes
 }

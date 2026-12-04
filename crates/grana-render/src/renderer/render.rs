@@ -199,6 +199,7 @@ impl Renderer {
             residence,
             pipelines,
             transfer,
+            layers: layer_limit,
             ..
         } = self;
         let Some(resources) = resources.as_mut() else {
@@ -285,7 +286,7 @@ impl Renderer {
                     || row.volume.mode() == grana_display::VolumeMode::Isosurface)
         });
         let march = plan::ray(frame.camera, table, scene.step_scale, view.height, solid);
-        let layers = shot.transparent.then_some(crate::fragment::LAYERS);
+        let layers = shot.transparent.then_some(*layer_limit);
         if let Err(detail) = allocate::targets(
             device,
             layouts,

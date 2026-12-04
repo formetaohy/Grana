@@ -357,14 +357,17 @@ impl Image {
                 Error::metadata(path, "a TIFF channel exposes no voxel to census")
             })?;
             let info = match window {
-                Some((data, window)) => ChannelInfo::new(
-                    name,
-                    tint,
-                    Statistics::declared(data, sampled.statistics().semantics()),
-                    format,
-                )
-                .with_window(window)
-                .with_measured(sampled),
+                Some(held) => {
+                    let statistics =
+                        Statistics::declared(held.data, sampled.statistics().semantics());
+                    let statistics = match held.background {
+                        Some(background) => statistics.with_background(background),
+                        None => statistics,
+                    };
+                    ChannelInfo::new(name, tint, statistics, format)
+                        .with_window(held.window)
+                        .with_measured(sampled)
+                }
                 None => ChannelInfo::measured(name, tint, sampled, format),
             };
             channels.push(info.with_illumination(illumination));
@@ -1171,11 +1174,17 @@ fn sample_range(
     Ok(Some(measured))
 }
 
+struct Window {
+    data: Intensity,
+    window: Intensity,
+    background: Option<f32>,
+}
+
 fn window<'a>(
     lookup: impl Fn(&str) -> Option<&'a str>,
     channel: usize,
     path: &Path,
-) -> Result<Option<(Intensity, Intensity)>, Error> {
+) -> Result<Option<Window>, Error> {
     let read = |key: &str| -> Result<Option<f32>, Error> {
         let Some(text) = lookup(&format!("channel.{channel}.{key}")) else {
             return Ok(None);
@@ -1203,7 +1212,11 @@ fn window<'a>(
     let data = range(read("data.min")?, read("data.max")?);
     let window = range(read("window.min")?, read("window.max")?);
     Ok(match (data, window) {
-        (Some(data), Some(window)) => Some((data, window)),
+        (Some(data), Some(window)) => Some(Window {
+            data,
+            window,
+            background: read("data.background")?,
+        }),
         _ => None,
     })
 }

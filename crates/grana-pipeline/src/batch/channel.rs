@@ -33,7 +33,9 @@ pub(super) fn write(
             tint: info.tint(),
             data: info.intensity(),
             window: info.display(),
+            background: info.statistics().background(),
             color_table: info.color_table().cloned(),
+            illumination: info.illumination(),
         })
         .collect::<Vec<_>>();
     let labels = scene

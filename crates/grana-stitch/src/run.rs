@@ -328,7 +328,17 @@ impl Mosaic {
                     tint: base[channel].tint(),
                     data: merged(grana_volume::ChannelInfo::intensity),
                     window: merged(grana_volume::ChannelInfo::display),
+                    background: self
+                        .images
+                        .iter()
+                        .map(|image| {
+                            image.pyramid().channels()[channel]
+                                .statistics()
+                                .background()
+                        })
+                        .fold(f32::INFINITY, f32::min),
                     color_table: base[channel].color_table(),
+                    illumination: base[channel].illumination(),
                 }
             })
             .collect()
