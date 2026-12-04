@@ -101,6 +101,7 @@ pub fn write_stream(path: &Path, size: [u32; 2], row: StreamRow<'_>) -> Result<(
             .map_err(|error| write(error.to_string()))?;
     }
     stream.finish().map_err(|error| write(error.to_string()))?;
+    writer.finish().map_err(|error| write(error.to_string()))?;
     atomic.commit().map_err(|error| write(error.to_string()))
 }
 
@@ -171,7 +172,8 @@ fn encode16_into(
             .write_all(&buffer)
             .map_err(|error| fault(error.to_string()))?;
     }
-    stream.finish().map_err(|error| fault(error.to_string()))
+    stream.finish().map_err(|error| fault(error.to_string()))?;
+    writer.finish().map_err(|error| fault(error.to_string()))
 }
 
 fn expand(bytes: &[u8], color: png::ColorType, path: &Path) -> Result<Vec<u8>, Error> {

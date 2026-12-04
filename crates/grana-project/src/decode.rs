@@ -841,7 +841,6 @@ fn decode_frames(
 ) -> Result<Vec<Option<grana_scene::Frame>>, &'static str> {
     let frames = reader.count(1)?;
     let mut decoded = Vec::with_capacity(frames.min(4096));
-    let mut store = None::<Arc<grana_store::SpillStore>>;
     for _ in 0..frames {
         if !reader.bool()? {
             decoded.push(None);
@@ -854,8 +853,8 @@ fn decode_frames(
                     return Err(FAULT_SHAPE);
                 }
                 let bytes = reader.blob()?;
-                let store = store.get_or_insert_with(grana_scene::spot_store);
-                grana_scene::Frame::paged_bytes(store, bytes).map_err(|error| match error {
+                let store = Arc::clone(reader.store());
+                grana_scene::Frame::paged_bytes(&store, bytes).map_err(|error| match error {
                     grana_store::Error::Corrupt => FAULT_VALUE,
                     _ => FAULT_SPILL,
                 })?

@@ -1,3 +1,4 @@
+use rayon::prelude::*;
 use wgpu::{
     Buffer, BufferDescriptor, BufferUsages, CommandEncoder, CommandEncoderDescriptor, Device,
     Extent3d, Queue, TexelCopyBufferInfo, TexelCopyBufferLayout, TexelCopyTextureInfo, Texture,
@@ -109,14 +110,15 @@ impl Upload {
             let offset = self.reserve_blank(length, ALIGNMENT);
             self.payload += (payload * rows) as u64;
             self.commanded += 1;
-            for line in 0..rows {
-                let row =
-                    &mut self.bytes[offset + line * row_bytes..offset + line * row_bytes + payload];
-                for (column, source) in held.iter().enumerate() {
-                    row[column * stride..(column + 1) * stride]
-                        .copy_from_slice(&source[line * stride..(line + 1) * stride]);
-                }
-            }
+            self.bytes[offset..offset + length]
+                .par_chunks_mut(row_bytes)
+                .enumerate()
+                .for_each(|(line, held_row)| {
+                    for (column, source) in held.iter().enumerate() {
+                        held_row[column * stride..(column + 1) * stride]
+                            .copy_from_slice(&source[line * stride..(line + 1) * stride]);
+                    }
+                });
             self.copies.push(Copy::Texture {
                 texture: texture.clone(),
                 origin: [
@@ -168,16 +170,18 @@ impl Upload {
             {
                 last += 1;
             }
-            let reach = self.bytes.len().min(start + chunk) - start;
-            queue.write_buffer(&self.buffer, 0, &self.bytes[start..start + reach]);
-            self.staged += reach as u64;
-            let mut encoder = device.create_command_encoder(&CommandEncoderDescriptor {
-                label: Some("grana.upload"),
-            });
-            for copy in &self.copies[first..last] {
-                stage(&mut encoder, &self.buffer, copy, start as u64);
+            let reach = self.filled.min(start + chunk).saturating_sub(start);
+            if reach > 0 {
+                queue.write_buffer(&self.buffer, 0, &self.bytes[start..start + reach]);
+                self.staged += reach as u64;
+                let mut encoder = device.create_command_encoder(&CommandEncoderDescriptor {
+                    label: Some("grana.upload"),
+                });
+                for copy in &self.copies[first..last] {
+                    stage(&mut encoder, &self.buffer, copy, start as u64);
+                }
+                queue.submit([encoder.finish()]);
             }
-            queue.submit([encoder.finish()]);
             first = last;
         }
         let counters = Counters {
@@ -186,14 +190,10 @@ impl Upload {
             payload: self.payload,
         };
         self.copies.clear();
-        self.bytes.clear();
         self.filled = 0;
         self.commanded = 0;
         self.staged = 0;
         self.payload = 0;
-        if self.bytes.capacity() as u64 > 4 * STAGING_BYTES {
-            self.bytes.shrink_to_fit();
-        }
         counters
     }
 

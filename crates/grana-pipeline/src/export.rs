@@ -69,7 +69,7 @@ impl ChannelLayer {
                     name: info.name().to_string(),
                     tint: channel.tint(),
                     data: info.intensity(),
-                    window: channel.window,
+                    window: display_window(channel.window, info.intensity(), info.format()),
                     background: info.statistics().background(),
                     color_table: info.color_table().cloned(),
                     illumination: info.illumination(),
@@ -78,6 +78,16 @@ impl ChannelLayer {
             })
             .collect()
     }
+}
+
+fn display_window(window: Intensity, data: Intensity, format: VoxelFormat) -> Intensity {
+    if window.span() > 0.0 {
+        return window;
+    }
+    if data.span() > 0.0 {
+        return data;
+    }
+    Intensity::new(0.0, format.display_maximum())
 }
 
 pub struct LabelLayer {

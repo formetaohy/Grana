@@ -35,6 +35,13 @@ impl Signature<'_> {
         data.light.map(f32::to_bits).hash(&mut hasher);
         data.light_reach.map(f32::to_bits).hash(&mut hasher);
         data.shading.map(f32::to_bits).hash(&mut hasher);
+        data.region_center.map(f32::to_bits).hash(&mut hasher);
+        for axis in data.region_axis {
+            axis.map(f32::to_bits).hash(&mut hasher);
+        }
+        data.clip.map(f32::to_bits).hash(&mut hasher);
+        data.slice.map(f32::to_bits).hash(&mut hasher);
+        data.slice_view.map(f32::to_bits).hash(&mut hasher);
         for value in &data.march[2..] {
             value.to_bits().hash(&mut hasher);
         }

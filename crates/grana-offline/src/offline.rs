@@ -5,10 +5,11 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use grana_engine::RenderedScene;
 use grana_gpu::{Consumer, Headless, Pipelines};
-use grana_render::{EXPORT_CEILING, FrameBudget, Renderer};
+use grana_render::{FrameBudget, Renderer};
 use grana_scene::Scene;
 use grana_ui::Ui;
 use grana_volume::PackedBrick;
+use rayon::prelude::*;
 use wgpu::{Device, Queue, TextureFormat};
 
 use crate::compose::Composer;
@@ -30,7 +31,6 @@ pub struct Offline {
     queue: Queue,
     format: TextureFormat,
     ledger: Arc<grana_gpu::Ledger>,
-    budget: u64,
     renderer: Renderer,
     composer: Composer,
     pipelines: Pipelines,
@@ -39,43 +39,30 @@ pub struct Offline {
 }
 
 impl Offline {
-    pub fn new(
-        device: Device,
-        queue: Queue,
-        format: TextureFormat,
-        ledger: &Arc<grana_gpu::Ledger>,
-        budget: u64,
-        pipelines: &Pipelines,
-    ) -> Self {
-        let renderer = Renderer::new(&device, &queue, format, ledger, budget, pipelines);
-        let composer = Composer::new(&device, pipelines);
-        Self {
-            device,
-            queue,
-            format,
-            ledger: Arc::clone(ledger),
-            budget,
-            renderer,
-            composer,
-            pipelines: pipelines.clone(),
-            passes: None,
-            profiled: 0,
-        }
-    }
-
     pub fn headless() -> Result<Self, String> {
         let headless = Headless::shared()?;
-        let budget = grana_render::texture_budget(headless.memory());
         let pipelines = headless.pipelines().clone();
         let ledger = Arc::clone(headless.graphics().ledger());
-        Ok(Self::new(
-            headless.device,
-            headless.queue,
+        let renderer = Renderer::new(
+            &headless.device,
+            &headless.queue,
             grana_gpu::HEADLESS_FORMAT,
             &ledger,
-            budget,
+            grana_render::texture_budget(headless.memory()),
             &pipelines,
-        ))
+        );
+        let composer = Composer::new(&headless.device, &pipelines);
+        Ok(Self {
+            device: headless.device,
+            queue: headless.queue,
+            format: grana_gpu::HEADLESS_FORMAT,
+            ledger,
+            renderer,
+            composer,
+            pipelines,
+            passes: None,
+            profiled: 0,
+        })
     }
 
     pub fn passes(&self) -> Option<(grana_render::Profile, u32)> {
@@ -155,13 +142,27 @@ impl Offline {
                 };
             }
         };
-        let ceiling =
-            EXPORT_CEILING.min(self.ledger.spare().saturating_add(self.renderer.claimed()));
+        if let Err(detail) = self
+            .renderer
+            .rebudget(self.ledger.spare().saturating_add(self.renderer.claimed()))
+        {
+            return Outcome::Failed { detail };
+        }
+        if std::env::var_os("GRANA_TRACE").is_some() {
+            eprintln!(
+                "budget total={:.1}MiB spare={:.1}MiB render={:.1}MiB export={:.1}MiB",
+                self.ledger.total() as f64 / (1u64 << 20) as f64,
+                self.ledger.spare() as f64 / (1u64 << 20) as f64,
+                self.renderer.budget() as f64 / (1u64 << 20) as f64,
+                footprint.bytes() as f64 / (1u64 << 20) as f64
+            );
+        }
+        let ceiling = self.renderer.budget();
         let frame = FrameBudget { size, demand };
         let room = match self.renderer.capacity(
             &self.device,
             &pyramid,
-            self.budget,
+            self.renderer.budget(),
             grana_render::Detail {
                 level: needed.detail.level,
                 bricks: usize::MAX / 4,
@@ -176,6 +177,7 @@ impl Offline {
         let mut hollow = Vec::new();
         let mut bricks_held = probe::Cache::empty();
         if room < detail.bricks {
+            let started = std::time::Instant::now();
             let scanned = match probe::scan(probe::Scan {
                 plan: &plan,
                 pyramid: &pyramid,
@@ -189,15 +191,32 @@ impl Offline {
                 Ok(None) => return Outcome::Cancelled,
                 Err(detail) => return Outcome::Failed { detail },
             };
+            if std::env::var_os("GRANA_TRACE").is_some() {
+                eprintln!(
+                    "scan room={room} wanted={} bricks={} hollow={} took={:.1}ms",
+                    detail.bricks,
+                    scanned.detail.bricks,
+                    scanned
+                        .hollow
+                        .iter()
+                        .map(|(_, _, v)| v.len())
+                        .sum::<usize>(),
+                    started.elapsed().as_secs_f64() * 1.0e3
+                );
+            }
             detail = scanned.detail;
             detail.bricks = detail.bricks.min(needed.detail.bricks);
             hollow = scanned.hollow;
             bricks_held = scanned.cache;
         }
-        if let Err(detail) =
-            self.renderer
-                .reserve(&self.device, &pyramid, self.budget, detail, frame, ceiling)
-        {
+        if let Err(detail) = self.renderer.reserve(
+            &self.device,
+            &pyramid,
+            self.renderer.budget(),
+            detail,
+            frame,
+            ceiling,
+        ) {
             return Outcome::Failed { detail };
         }
         self.renderer.seed_hollow(hollow);
@@ -356,22 +375,52 @@ impl Offline {
         let brick = pyramid.brick_bytes().max(1);
         let mut bytes = 0u64;
         let mut uploaded = Vec::with_capacity(requests.volume.len() + requests.prefetch.len());
+        let mut fresh = Vec::new();
         for request in requests.volume.iter().chain(&requests.prefetch) {
             if let Some(packed) = held.take(request) {
                 uploaded.push((*request, packed));
                 continue;
             }
-            if bytes.saturating_add(brick) > READ_BYTES && !uploaded.is_empty() {
+            if bytes.saturating_add(brick) > READ_BYTES
+                && (!uploaded.is_empty() || !fresh.is_empty())
+            {
                 break;
             }
-            let data = bricks.read(*request, &scene.drift_warps(request.time))?;
             bytes += brick;
-            uploaded.push((*request, PackedBrick::of(&data, pyramid, request.channels)));
+            fresh.push(*request);
         }
+        let started = std::time::Instant::now();
+        let warps = scene.drift_warps(requests.time);
+        let read = fresh
+            .par_iter()
+            .map(|request| {
+                let data = bricks.read(*request, &warps)?;
+                Ok((*request, PackedBrick::of(&data, pyramid, request.channels)))
+            })
+            .collect::<Result<Vec<_>, String>>()?;
+        uploaded.extend(read);
+        let stream_seconds = started.elapsed().as_secs_f64();
         if uploaded.is_empty() {
             return Ok(());
         }
+        let started = std::time::Instant::now();
+        let before = self.renderer.statistics();
         self.renderer.upload(&uploaded);
+        let upload_seconds = started.elapsed().as_secs_f64();
+        if std::env::var_os("GRANA_TRACE").is_some() {
+            let after = self.renderer.statistics();
+            eprintln!(
+                "pump bricks={} fresh={} stream={:.1}ms upload={:.1}ms written={} discarded={} resident={} superseded={}",
+                uploaded.len(),
+                fresh.len(),
+                stream_seconds * 1.0e3,
+                upload_seconds * 1.0e3,
+                after.uploads - before.uploads,
+                after.discarded,
+                after.resident,
+                after.superseded
+            );
+        }
         Ok(())
     }
 }

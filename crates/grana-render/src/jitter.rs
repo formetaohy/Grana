@@ -1,7 +1,7 @@
 use glam::Vec2;
 
 const RADICAL: [u32; 2] = [2, 3];
-const REACH: f32 = 0.5;
+const REACH: f32 = 1.0;
 
 pub(crate) fn offset(index: u32, size: [u32; 2]) -> Vec2 {
     assert!(

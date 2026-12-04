@@ -400,7 +400,7 @@ impl<'a> Child<'a> {
                 let mut values = vec![f32::NAN; slots];
                 for parent in 0..slots {
                     if counts[parent] > 0 {
-                        values[parent] = statistic.value(accumulators[parent].statistics());
+                        values[parent] = statistic.value(accumulators[parent].sample_statistics());
                     }
                 }
                 values
@@ -450,8 +450,8 @@ impl<'a> Child<'a> {
                 continue;
             }
             for (slot, (index, _, statistic)) in assignments.iter().enumerate() {
-                values[*index][parent] =
-                    statistic.value(accumulators[parent * assignments.len() + slot].statistics());
+                values[*index][parent] = statistic
+                    .value(accumulators[parent * assignments.len() + slot].sample_statistics());
             }
         }
         values

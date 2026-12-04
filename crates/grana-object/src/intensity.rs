@@ -106,6 +106,14 @@ impl SampleAccumulator {
     }
 
     pub fn statistics(self) -> Option<SampleStatistics> {
+        self.build(0)
+    }
+
+    pub fn sample_statistics(self) -> Option<SampleStatistics> {
+        self.build(1)
+    }
+
+    fn build(self, excluded: u64) -> Option<SampleStatistics> {
         if self.count == 0 {
             return None;
         }
@@ -114,7 +122,8 @@ impl SampleAccumulator {
         let maximum = self.maximum.clamp(-cap, cap) as f32;
         let mean = (self.mean.clamp(self.minimum, self.maximum).clamp(-cap, cap) as f32)
             .clamp(minimum, maximum);
-        let deviation = ((self.squared / self.count as f64).max(0.0).sqrt().min(cap)) as f32;
+        let spread = self.count.saturating_sub(excluded).max(1) as f64;
+        let deviation = ((self.squared / spread).max(0.0).sqrt().min(cap)) as f32;
         Some(SampleStatistics::new(
             mean, minimum, maximum, deviation, self.sum,
         ))

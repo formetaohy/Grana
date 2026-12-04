@@ -3,8 +3,6 @@ use grana_volume::{Pyramid, Region};
 
 use crate::planner::{TargetView, volume_bricks, volume_count, volume_target};
 
-pub const EXPORT_CEILING: u64 = 4 << 30;
-
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Detail {
     pub level: usize,

@@ -5,7 +5,7 @@ use foldhash::fast::RandomState;
 
 type FastMap<K, V> = StdHashMap<K, V, RandomState>;
 
-use glam::Vec3;
+use glam::{DVec3, Vec3};
 use grana_geometry::marching::{CORNER, EDGE_CORNER};
 use grana_geometry::mc33;
 use grana_geometry::{Mesh, MeshVertex, SurfaceShape};
@@ -458,7 +458,6 @@ struct Piece {
     keys: FastMap<EdgeKey, u32>,
     indices: Vec<u32>,
     triangle_normals: Vec<[f32; 3]>,
-    triangle_volumes: Vec<f32>,
     base: u32,
     frontier: u32,
     shell_low: [u32; 3],
@@ -499,15 +498,11 @@ impl Piece {
     fn measure(&mut self) {
         let triangles = self.indices.len() / 3;
         self.triangle_normals.reserve(triangles);
-        self.triangle_volumes.reserve(triangles);
         for triangle in self.indices.as_chunks::<3>().0 {
             let points = triangle.map(|vertex| self.positions[vertex as usize]);
             let cross = (Vec3::from(points[1]) - Vec3::from(points[0]))
                 .cross(Vec3::from(points[2]) - Vec3::from(points[0]));
             self.triangle_normals.push(cross.to_array());
-            self.triangle_volumes.push(
-                Vec3::from(points[0]).dot(Vec3::from(points[1]).cross(Vec3::from(points[2]))),
-            );
         }
     }
 
@@ -770,7 +765,6 @@ pub struct Tracer {
     keys: FastMap<EdgeKey, u32>,
     piece_keys: FastMap<EdgeKey, u32>,
     indices: Vec<u32>,
-    volume: Vec<f64>,
     area: Vec<f64>,
 }
 
@@ -840,7 +834,6 @@ impl Tracer {
             edge_keys,
             indices,
             triangle_normals,
-            triangle_volumes,
             base,
             frontier,
             shell_low,
@@ -914,22 +907,12 @@ impl Tracer {
             triangle_normals.len(),
             "every traced triangle carries a face normal"
         );
-        assert_eq!(
-            indices.len() / 3,
-            triangle_volumes.len(),
-            "every traced triangle carries a volume"
-        );
         self.indices.reserve(indices.len());
-        for (triangle, (triangle_normal, triangle_volume)) in indices
-            .as_chunks::<3>()
-            .0
-            .iter()
-            .zip(triangle_normals.iter().zip(&triangle_volumes))
+        for (triangle, triangle_normal) in indices.as_chunks::<3>().0.iter().zip(&triangle_normals)
         {
             let vertices = triangle.map(|local| remap[local as usize]);
             let cross = Vec3::from(*triangle_normal);
             let slot = self.objects[vertices[0] as usize] as usize;
-            self.volume[slot] += f64::from(*triangle_volume) / 6.0;
             self.area[slot] += f64::from(cross.length()) * 0.5;
             self.indices.extend_from_slice(&vertices);
         }
@@ -942,7 +925,6 @@ impl Tracer {
         let slot = self.labels.len();
         self.slots.insert(label, slot);
         self.labels.push(label);
-        self.volume.push(0.0);
         self.area.push(0.0);
         slot
     }
@@ -958,13 +940,17 @@ impl Tracer {
             remap[previous] = slot;
         }
         self.labels = order.iter().map(|slot| self.labels[*slot]).collect();
-        self.volume = order.iter().map(|slot| self.volume[*slot]).collect();
         self.area = order.iter().map(|slot| self.area[*slot]).collect();
         for object in &mut self.objects {
             *object = remap[*object as usize] as u32;
         }
-        let flip = self
-            .volume
+        let volume = enclosed_volumes(
+            &self.positions,
+            &self.objects,
+            &self.indices,
+            self.labels.len(),
+        );
+        let flip = volume
             .iter()
             .map(|volume| *volume < 0.0)
             .collect::<Vec<_>>();
@@ -983,8 +969,27 @@ impl Tracer {
         Some(Traced {
             mesh: Mesh::new(vertices, self.indices),
             labels: self.labels,
-            volumes: self.volume.iter().map(|volume| volume.abs()).collect(),
+            volumes: volume.into_iter().map(f64::abs).collect(),
             areas: self.area,
         })
     }
+}
+
+fn enclosed_volumes(
+    positions: &[[f32; 3]],
+    objects: &[u32],
+    indices: &[u32],
+    count: usize,
+) -> Vec<f64> {
+    let mut volumes = vec![0.0f64; count];
+    let mut anchors = vec![None::<DVec3>; count];
+    for triangle in indices.as_chunks::<3>().0 {
+        let slot = objects[triangle[0] as usize] as usize;
+        let anchor = *anchors[slot]
+            .get_or_insert_with(|| DVec3::from(positions[triangle[0] as usize].map(f64::from)));
+        let [first, second, third] =
+            triangle.map(|index| DVec3::from(positions[index as usize].map(f64::from)) - anchor);
+        volumes[slot] += first.dot(second.cross(third)) / 6.0;
+    }
+    volumes
 }

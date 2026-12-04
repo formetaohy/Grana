@@ -766,6 +766,11 @@ fn fit(
             }
         }
     }
+    for node in &mut rhs {
+        for (value, mean) in node.iter_mut().zip(mean) {
+            *value += anchor * mean;
+        }
+    }
     let apply = |field: &[[f32; 3]], target: &mut [[f32; 3]]| {
         target.fill([0.0; 3]);
         for (sample, tap) in samples.iter().zip(&taps) {
@@ -801,9 +806,9 @@ fn fit(
                 }
             }
         }
-        for (node, target) in target.iter_mut().enumerate() {
-            for (axis, target) in target.iter_mut().enumerate() {
-                *target += anchor * (field[node][axis] - mean[axis]);
+        for node in 0..count {
+            for (axis, target) in target[node].iter_mut().enumerate() {
+                *target += anchor * field[node][axis];
             }
         }
     };

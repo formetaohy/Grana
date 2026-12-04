@@ -1,9 +1,13 @@
 use glam::DVec3;
 
 pub fn signed_volume(positions: &[[f32; 3]], triangles: &[[u32; 3]]) -> f64 {
+    let base = match positions.first() {
+        Some(point) => DVec3::from(point.map(f64::from)),
+        None => return 0.0,
+    };
     let mut sum = 0.0f64;
     for triangle in triangles {
-        let [first, second, third] = triangle.map(|index| point(positions, index));
+        let [first, second, third] = triangle.map(|index| point(positions, index) - base);
         sum += first.dot(second.cross(third));
     }
     sum / 6.0

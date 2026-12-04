@@ -77,6 +77,16 @@ impl SceneState {
             ));
         }
         let frames = shape.frame_count as usize;
+        if self
+            .coloc
+            .results
+            .iter()
+            .any(|result| result.series().frames().len() != frames)
+        {
+            return Err(fault(
+                "a colocalization result covers another set of frames than its dataset",
+            ));
+        }
         if self.sets.iter().any(|set| {
             set.frames.len() != frames
                 || set

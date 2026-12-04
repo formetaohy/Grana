@@ -101,12 +101,6 @@ impl ImageSpec<'_> {
         assert!(
             self.channels
                 .iter()
-                .all(|channel| channel.data.span() > 0.0),
-            "an exported channel carries a data range with a positive span"
-        );
-        assert!(
-            self.channels
-                .iter()
                 .all(|channel| channel.window.span() > 0.0),
             "an exported channel carries a display window with a positive span"
         );

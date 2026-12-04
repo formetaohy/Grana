@@ -720,24 +720,67 @@ impl VoxelData {
 }
 
 impl VoxelUnits<'_> {
-    pub fn visit(&self, range: Range<usize>, visit: impl FnMut(f32)) {
+    pub fn quantize(&self, range: Range<usize>, out: &mut [u16], lane: usize, stride: usize) {
+        let count = range.end - range.start;
         assert!(
             range.start < range.end && range.end <= self.data.voxel_count(),
-            "a unit visit covers voxels inside the data"
+            "a quantized run covers voxels inside the data"
+        );
+        assert!(
+            lane < stride && out.len() == count * stride,
+            "a quantized run fills one lane of every texel it covers"
+        );
+        assert!(
+            stride == 1 || stride == 2 || stride == 4,
+            "a packed texel holds one to four components"
         );
         let units = self.units;
         match self.data {
-            VoxelData::U8(data) => visit_range(data, range, units, visit),
-            VoxelData::U16(data) => visit_range(data, range, units, visit),
-            VoxelData::U32(data) => visit_range(data, range, units, visit),
-            VoxelData::U64(data) => visit_range(data, range, units, visit),
-            VoxelData::I8(data) => visit_range(data, range, units, visit),
-            VoxelData::I16(data) => visit_range(data, range, units, visit),
-            VoxelData::I32(data) => visit_range(data, range, units, visit),
-            VoxelData::I64(data) => visit_range(data, range, units, visit),
-            VoxelData::F32(data) => visit_range(data, range, units, visit),
-            VoxelData::F64(data) => visit_range(data, range, units, visit),
+            VoxelData::U8(data) => quantize_range(&data[range], out, lane, stride, units),
+            VoxelData::U16(data) => quantize_range(&data[range], out, lane, stride, units),
+            VoxelData::U32(data) => quantize_range(&data[range], out, lane, stride, units),
+            VoxelData::U64(data) => quantize_range(&data[range], out, lane, stride, units),
+            VoxelData::I8(data) => quantize_range(&data[range], out, lane, stride, units),
+            VoxelData::I16(data) => quantize_range(&data[range], out, lane, stride, units),
+            VoxelData::I32(data) => quantize_range(&data[range], out, lane, stride, units),
+            VoxelData::I64(data) => quantize_range(&data[range], out, lane, stride, units),
+            VoxelData::F32(data) => quantize_range(&data[range], out, lane, stride, units),
+            VoxelData::F64(data) => quantize_range(&data[range], out, lane, stride, units),
         }
+    }
+}
+
+fn quantize_range<T: VoxelValue>(
+    data: &[T],
+    out: &mut [u16],
+    lane: usize,
+    stride: usize,
+    units: Units,
+) {
+    let absent = units.no_data.is_some();
+    if stride == 1 {
+        for (slot, value) in out.iter_mut().zip(data) {
+            *slot = match absent {
+                true => unit_of(*value, units),
+                false => units.unit(value.to_f32()).round() as u16,
+            };
+        }
+        return;
+    }
+    let mut index = lane;
+    for value in data {
+        out[index] = match absent {
+            true => unit_of(*value, units),
+            false => units.unit(value.to_f32()).round() as u16,
+        };
+        index += stride;
+    }
+}
+
+fn unit_of<T: VoxelValue>(value: T, units: Units) -> u16 {
+    match units.held(value) {
+        true => 0,
+        false => units.unit(value.to_f32()).round() as u16,
     }
 }
 
@@ -807,21 +850,6 @@ fn blit_rows<T: Copy>(
         let at = (source_origin[1] + row) * source_width + source_origin[0];
         target[start..start + columns].copy_from_slice(&source[at..at + columns]);
     }
-}
-
-fn visit_range<T: VoxelValue>(
-    data: &[T],
-    range: Range<usize>,
-    units: Units,
-    mut visit: impl FnMut(f32),
-) {
-    data[range].iter().for_each(|value| {
-        if units.held(*value) {
-            visit(0.0);
-        } else {
-            visit(units.unit(value.to_f32()));
-        }
-    });
 }
 
 fn extract<T: Copy>(

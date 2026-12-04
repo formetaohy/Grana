@@ -358,6 +358,21 @@ impl Renderer {
         self.claim.bytes()
     }
 
+    pub fn rebudget(&mut self, budget: u64) -> Result<(), String> {
+        assert!(budget > 0, "a renderer needs a positive texture budget");
+        if !self.claim.resize(budget) {
+            return Err(format!(
+                "the renderer needs {:.1} MiB of textures and the device cannot spare them",
+                budget as f64 / (1u64 << 20) as f64
+            ));
+        }
+        self.total = budget;
+        self.budget = budget;
+        self.ceiling = budget;
+        self.export_ceiling = budget;
+        Ok(())
+    }
+
     pub fn slots(&self) -> usize {
         self.resources.as_ref().map_or(0, Resources::slots)
     }

@@ -331,7 +331,6 @@ pub(crate) fn description(spec: &ImageSpec<'_>) -> String {
         xml.push_str("/>\n");
     }
     xml.push_str(&plane_positions(spec));
-    xml.push_str(&channels(spec));
     xml.push_str("  </Pixels>\n </Image>\n");
     xml.push_str(&annotations(spec));
     xml.push_str("</OME>");
