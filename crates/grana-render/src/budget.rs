@@ -24,26 +24,42 @@ const SURFACE_BYTES: u64 = 16;
 
 const VOLUME_BYTES: u64 = 32;
 
+const CARRY_BYTES: u64 = 32;
+
 const SPLAT_SHARE: u64 = 8;
 
 pub fn texture_budget(memory: Option<&Memory>) -> u64 {
-    let Some(memory) = memory else {
-        return FALLBACK;
+    let held = match memory {
+        Some(memory) => {
+            let pool = memory.pool();
+            let (pool, share) = if memory.integrated() {
+                (
+                    pool.local().saturating_add(pool.non_local()),
+                    INTEGRATED_SHARE,
+                )
+            } else {
+                (pool.local(), DISCRETE_SHARE)
+            };
+            (pool / share).clamp(FLOOR, CEILING)
+        }
+        None => FALLBACK,
     };
-    let pool = memory.pool();
-    let (pool, share) = if memory.integrated() {
-        (
-            pool.local().saturating_add(pool.non_local()),
-            INTEGRATED_SHARE,
-        )
-    } else {
-        (pool.local(), DISCRETE_SHARE)
-    };
-    (pool / share).clamp(FLOOR, CEILING)
+    match grana_gpu::cap() {
+        Some(cap) => held.min((cap / 2).max(FLOOR)),
+        None => held,
+    }
 }
 
 pub fn splat_budget(total: u64) -> u64 {
     (total / SPLAT_SHARE).max(1)
+}
+
+pub(crate) fn carry(size: [u32; 2]) -> u64 {
+    assert!(
+        size[0] > 0 && size[1] > 0,
+        "a carried volume covers a positive view"
+    );
+    u64::from(size[0]) * u64::from(size[1]) * CARRY_BYTES
 }
 
 pub(crate) fn splat_reservation(total: u64, demand: Demand) -> u64 {

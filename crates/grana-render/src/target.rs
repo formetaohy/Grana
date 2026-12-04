@@ -1,7 +1,8 @@
 use wgpu::{
-    BindGroup, BindGroupDescriptor, BindGroupEntry, BindGroupLayout, Device, Extent3d, Queue,
-    RenderPass, TexelCopyBufferLayout, TexelCopyTextureInfo, Texture, TextureDescriptor,
-    TextureDimension, TextureFormat, TextureUsages, TextureView, TextureViewDescriptor,
+    BindGroup, BindGroupDescriptor, BindGroupEntry, BindGroupLayout, CommandEncoder, Device,
+    Extent3d, Queue, RenderPass, TexelCopyBufferLayout, TexelCopyTextureInfo, Texture,
+    TextureAspect, TextureDescriptor, TextureDimension, TextureFormat, TextureUsages, TextureView,
+    TextureViewDescriptor,
 };
 pub(crate) const SCENE_FORMAT: TextureFormat = TextureFormat::Rgba16Float;
 pub(crate) const WIDE_FORMAT: TextureFormat = TextureFormat::Rgba32Float;
@@ -109,12 +110,60 @@ impl NormalTarget {
 }
 
 pub(crate) struct Volume {
-    radiance: TextureView,
-    ambient: TextureView,
-    surface: TextureView,
-    normal: TextureView,
+    textures: [Texture; LAYERS],
+    views: [TextureView; LAYERS],
     group: BindGroup,
-    bytes: u64,
+    carry: Option<Carry>,
+    size: [u32; 2],
+}
+
+const LAYERS: usize = 4;
+
+const LAYER_FORMAT: [TextureFormat; LAYERS] = [
+    VOLUME_FORMAT,
+    VOLUME_SURFACE_FORMAT,
+    VOLUME_NORMAL_FORMAT,
+    VOLUME_FORMAT,
+];
+
+const LAYER_LABEL: [&str; LAYERS] = [
+    "grana.volume.radiance",
+    "grana.volume.surface",
+    "grana.volume.normal",
+    "grana.volume.ambient",
+];
+
+struct Carry {
+    textures: [Texture; LAYERS],
+    group: BindGroup,
+}
+
+impl Carry {
+    fn new(device: &Device, layout: &BindGroupLayout, size: [u32; 2]) -> Self {
+        let textures = std::array::from_fn(|layer| {
+            image(
+                device,
+                "grana.volume.carry",
+                size,
+                LAYER_FORMAT[layer],
+                TextureUsages::TEXTURE_BINDING | TextureUsages::COPY_DST,
+            )
+        });
+        let views = textures.iter().map(view).collect::<Vec<_>>();
+        let group = device.create_bind_group(&BindGroupDescriptor {
+            label: Some("grana.volume.carry.group"),
+            layout,
+            entries: &[0, 1, 2, 3].map(|layer| BindGroupEntry {
+                binding: layer as u32,
+                resource: wgpu::BindingResource::TextureView(&views[layer]),
+            }),
+        });
+        Self { textures, group }
+    }
+
+    fn bytes(size: [u32; 2]) -> u64 {
+        LAYER_FORMAT.iter().map(|format| bytes(*format, size)).sum()
+    }
 }
 
 impl Volume {
@@ -123,172 +172,193 @@ impl Volume {
             size[0] > 0 && size[1] > 0,
             "a volume target covers a positive surface"
         );
-        let extent = size;
-        let radiance = attachment(
-            device,
-            "grana.volume.radiance",
-            extent,
-            VOLUME_FORMAT,
-            TextureUsages::RENDER_ATTACHMENT | TextureUsages::TEXTURE_BINDING,
-        );
-        let ambient = attachment(
-            device,
-            "grana.volume.ambient",
-            extent,
-            VOLUME_FORMAT,
-            TextureUsages::RENDER_ATTACHMENT | TextureUsages::TEXTURE_BINDING,
-        );
-        let surface = attachment(
-            device,
-            "grana.volume.surface",
-            extent,
-            VOLUME_SURFACE_FORMAT,
-            TextureUsages::RENDER_ATTACHMENT | TextureUsages::TEXTURE_BINDING,
-        );
-        let normal = attachment(
-            device,
-            "grana.volume.normal",
-            extent,
-            VOLUME_NORMAL_FORMAT,
-            TextureUsages::RENDER_ATTACHMENT | TextureUsages::TEXTURE_BINDING,
-        );
+        let textures = std::array::from_fn(|layer| {
+            image(
+                device,
+                LAYER_LABEL[layer],
+                size,
+                LAYER_FORMAT[layer],
+                TextureUsages::RENDER_ATTACHMENT
+                    | TextureUsages::TEXTURE_BINDING
+                    | TextureUsages::COPY_SRC,
+            )
+        });
+        let views = textures.iter().map(view).collect::<Vec<_>>();
         let group = device.create_bind_group(&BindGroupDescriptor {
             label: Some("grana.volume.group"),
             layout,
-            entries: &[
-                BindGroupEntry {
-                    binding: 0,
-                    resource: wgpu::BindingResource::TextureView(&radiance),
-                },
-                BindGroupEntry {
-                    binding: 1,
-                    resource: wgpu::BindingResource::TextureView(&surface),
-                },
-                BindGroupEntry {
-                    binding: 2,
-                    resource: wgpu::BindingResource::TextureView(&normal),
-                },
-                BindGroupEntry {
-                    binding: 3,
-                    resource: wgpu::BindingResource::TextureView(&ambient),
-                },
-            ],
+            entries: &[0, 1, 2, 3].map(|layer| BindGroupEntry {
+                binding: layer as u32,
+                resource: wgpu::BindingResource::TextureView(&views[layer]),
+            }),
         });
         Self {
-            radiance,
-            ambient,
-            surface,
-            normal,
+            textures,
+            views: views.try_into().expect("a volume target holds four views"),
             group,
-            bytes: 2 * bytes(VOLUME_FORMAT, extent)
-                + bytes(VOLUME_SURFACE_FORMAT, extent)
-                + bytes(VOLUME_NORMAL_FORMAT, extent),
+            carry: None,
+            size,
         }
     }
 
     pub fn bytes(&self) -> u64 {
-        self.bytes
+        let base = LAYER_FORMAT
+            .iter()
+            .map(|format| bytes(*format, self.size))
+            .sum::<u64>();
+        let carry = match self.carry.is_some() {
+            true => Carry::bytes(self.size),
+            false => 0,
+        };
+        base + carry
     }
 
     pub fn radiance(&self) -> &TextureView {
-        &self.radiance
+        &self.views[0]
     }
 
     pub fn ambient(&self) -> &TextureView {
-        &self.ambient
+        &self.views[3]
     }
 
     pub fn surface(&self) -> &TextureView {
-        &self.surface
+        &self.views[1]
     }
 
     pub fn normal(&self) -> &TextureView {
-        &self.normal
+        &self.views[2]
     }
 
     pub fn group(&self) -> &BindGroup {
         &self.group
     }
+
+    pub fn reserve_carry(&mut self, device: &Device, layout: &BindGroupLayout) {
+        self.carry
+            .get_or_insert_with(|| Carry::new(device, layout, self.size));
+    }
+
+    pub fn drop_carry(&mut self) {
+        self.carry = None;
+    }
+
+    pub fn carry(&self) -> &BindGroup {
+        &self
+            .carry
+            .as_ref()
+            .expect("a carried volume names its accumulation")
+            .group
+    }
+
+    pub fn carried(&self) -> bool {
+        self.carry.is_some()
+    }
+
+    pub fn copy_to_carry(&self, encoder: &mut CommandEncoder) {
+        let carry = self
+            .carry
+            .as_ref()
+            .expect("a carried volume holds its previous accumulation");
+        let extent = Extent3d {
+            width: self.size[0],
+            height: self.size[1],
+            depth_or_array_layers: 1,
+        };
+        for layer in 0..LAYERS {
+            encoder.copy_texture_to_texture(
+                TexelCopyTextureInfo {
+                    texture: &self.textures[layer],
+                    mip_level: 0,
+                    origin: wgpu::Origin3d::ZERO,
+                    aspect: TextureAspect::All,
+                },
+                TexelCopyTextureInfo {
+                    texture: &carry.textures[layer],
+                    mip_level: 0,
+                    origin: wgpu::Origin3d::ZERO,
+                    aspect: TextureAspect::All,
+                },
+                extent,
+            );
+        }
+    }
 }
 
 pub(crate) struct Unreached {
-    _surface: Texture,
-    _normal: Texture,
-    surface: TextureView,
-    normal: TextureView,
+    views: [TextureView; LAYERS],
+    group: BindGroup,
 }
 
 impl Unreached {
-    pub fn new(device: &Device, queue: &Queue) -> Self {
-        let surface = device.create_texture(&TextureDescriptor {
-            label: Some("grana.volume.surface.unreached"),
-            size: Extent3d {
-                width: 1,
-                height: 1,
-                depth_or_array_layers: 1,
-            },
-            mip_level_count: 1,
-            sample_count: 1,
-            dimension: TextureDimension::D2,
-            format: VOLUME_SURFACE_FORMAT,
-            usage: TextureUsages::TEXTURE_BINDING | TextureUsages::COPY_DST,
-            view_formats: &[],
+    pub fn new(device: &Device, queue: &Queue, layout: &BindGroupLayout) -> Self {
+        let textures: [Texture; LAYERS] = std::array::from_fn(|layer| {
+            let texture = device.create_texture(&TextureDescriptor {
+                label: Some("grana.volume.unreached"),
+                size: Extent3d {
+                    width: 1,
+                    height: 1,
+                    depth_or_array_layers: 1,
+                },
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: TextureDimension::D2,
+                format: LAYER_FORMAT[layer],
+                usage: TextureUsages::TEXTURE_BINDING | TextureUsages::COPY_DST,
+                view_formats: &[],
+            });
+            let texel: [f32; 2] = match LAYER_FORMAT[layer] {
+                VOLUME_SURFACE_FORMAT => [0.0, 1.0],
+                _ => [0.0, 0.0],
+            };
+            queue.write_texture(
+                TexelCopyTextureInfo {
+                    texture: &texture,
+                    mip_level: 0,
+                    origin: wgpu::Origin3d::ZERO,
+                    aspect: TextureAspect::All,
+                },
+                bytemuck::cast_slice(&texel),
+                TexelCopyBufferLayout {
+                    offset: 0,
+                    bytes_per_row: None,
+                    rows_per_image: None,
+                },
+                Extent3d {
+                    width: 1,
+                    height: 1,
+                    depth_or_array_layers: 1,
+                },
+            );
+            texture
         });
-        let normal = device.create_texture(&TextureDescriptor {
-            label: Some("grana.volume.normal.unreached"),
-            size: Extent3d {
-                width: 1,
-                height: 1,
-                depth_or_array_layers: 1,
-            },
-            mip_level_count: 1,
-            sample_count: 1,
-            dimension: TextureDimension::D2,
-            format: VOLUME_NORMAL_FORMAT,
-            usage: TextureUsages::TEXTURE_BINDING | TextureUsages::COPY_DST,
-            view_formats: &[],
+        let views = textures.iter().map(view).collect::<Vec<_>>();
+        let group = device.create_bind_group(&BindGroupDescriptor {
+            label: Some("grana.volume.unreached.group"),
+            layout,
+            entries: &[0, 1, 2, 3].map(|layer| BindGroupEntry {
+                binding: layer as u32,
+                resource: wgpu::BindingResource::TextureView(&views[layer]),
+            }),
         });
-        write(queue, &surface, &[0.0f32, 1.0], 8);
-        write(queue, &normal, &[0u8; 8], 8);
-        let surface_view = surface.create_view(&TextureViewDescriptor::default());
-        let normal_view = normal.create_view(&TextureViewDescriptor::default());
         Self {
-            _surface: surface,
-            _normal: normal,
-            surface: surface_view,
-            normal: normal_view,
+            views: views
+                .try_into()
+                .expect("an unreached volume holds four views"),
+            group,
         }
     }
 
     pub fn surface(&self) -> &TextureView {
-        &self.surface
+        &self.views[1]
     }
 
     pub fn normal(&self) -> &TextureView {
-        &self.normal
+        &self.views[2]
     }
-}
 
-fn write(queue: &Queue, texture: &Texture, bytes: &[impl bytemuck::Pod], row: u32) {
-    queue.write_texture(
-        TexelCopyTextureInfo {
-            texture,
-            mip_level: 0,
-            origin: wgpu::Origin3d::ZERO,
-            aspect: wgpu::TextureAspect::All,
-        },
-        bytemuck::cast_slice(bytes),
-        TexelCopyBufferLayout {
-            offset: 0,
-            bytes_per_row: Some(row),
-            rows_per_image: Some(1),
-        },
-        Extent3d {
-            width: 1,
-            height: 1,
-            depth_or_array_layers: 1,
-        },
-    );
+    pub fn group(&self) -> &BindGroup {
+        &self.group
+    }
 }
 
 pub(crate) fn bytes(format: TextureFormat, size: [u32; 2]) -> u64 {

@@ -6,6 +6,7 @@ use super::super::view::View;
 use super::super::*;
 use crate::planner::{TargetView, volume_target};
 use crate::schema::Versions;
+use crate::slab;
 use crate::window::Window;
 use grana_volume::{BRICK_SIDE, BrickGrid, Reel};
 
@@ -139,6 +140,16 @@ pub(crate) struct Adapt<'a> {
     pub(crate) assured: bool,
     pub(crate) awaits: bool,
     pub(crate) first: usize,
+    pub(crate) atlas: &'a Atlas,
+    pub(crate) slabs: bool,
+    pub(crate) shadow: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Waves {
+    pub(crate) count: u32,
+    pub(crate) index: u32,
+    pub(crate) slab: slab::Slab,
 }
 
 pub(crate) struct Outlook {
@@ -149,6 +160,7 @@ pub(crate) struct Outlook {
     pub(crate) starved: bool,
     pub(crate) ready: bool,
     pub(crate) view: ViewInfo,
+    pub(crate) waves: Option<Waves>,
 }
 
 pub(crate) struct Poll<'a> {
@@ -184,6 +196,9 @@ pub(crate) struct Residence {
     planned: bool,
     verified: bool,
     plan: Vec<BrickRequest>,
+    stream: Option<slab::Plan>,
+    cursor: u32,
+    wave: Option<u32>,
 }
 
 impl Residence {
@@ -212,6 +227,9 @@ impl Residence {
             planned: false,
             verified: false,
             plan: Vec::new(),
+            stream: None,
+            cursor: 0,
+            wave: None,
         }
     }
 
@@ -245,6 +263,8 @@ impl Residence {
         self.time = None;
         self.planned = false;
         self.kept = None;
+        self.stream = None;
+        self.cursor = 0;
         for held in &mut self.visible {
             held.begin(0);
         }
@@ -261,6 +281,8 @@ impl Residence {
         self.refreshes.clear();
         self.prefetched.clear();
         self.kept = None;
+        self.stream = None;
+        self.cursor = 0;
         for held in &mut self.visible {
             held.begin(0);
         }
@@ -280,6 +302,15 @@ impl Residence {
         self.refreshes.clear();
         self.prefetched.clear();
         self.planned = false;
+        self.cursor = 0;
+    }
+
+    pub(crate) fn advance(&mut self) {
+        self.cursor = self.cursor.saturating_add(1);
+    }
+
+    pub(crate) fn restart(&mut self) {
+        self.cursor = 0;
     }
 
     pub(crate) fn content(&self) -> u32 {
@@ -379,7 +410,34 @@ impl Residence {
         });
     }
 
-    fn gather(&mut self, adapt: &Adapt<'_>, window: Window) {
+    fn slabs(&self, adapt: &Adapt<'_>, window: Window, room: usize) -> Option<slab::Plan> {
+        let level = window.target;
+        let grid = self.grids[level];
+        let visible = &self.visible[level].ranked;
+        let occupied = |index: usize| {
+            !adapt.atlas.is_hollow(adapt.time, level, index)
+                && !adapt.atlas.is_unavailable(adapt.time, level, index)
+        };
+        let held = visible
+            .iter()
+            .filter(|index| occupied(**index as usize))
+            .count();
+        if held <= room {
+            return None;
+        }
+        let source = adapt.pyramid.level(level);
+        let extent = source.extent();
+        slab::plan(&slab::Request {
+            dims: [extent.x(), extent.y(), extent.z()],
+            grid: grid.counts(),
+            eye: source.voxel_of(adapt.camera.eye().to_array()),
+            capacity: room,
+            visible,
+            occupied: &occupied,
+        })
+    }
+
+    fn gather(&mut self, adapt: &Adapt<'_>, window: Window, stream: bool) {
         let Adapt {
             pyramid,
             camera,
@@ -396,6 +454,7 @@ impl Residence {
         }
         let mut room = window.capacity;
         let mut total = 0usize;
+        let mut available = window.capacity;
         for level in descending(window) {
             let grid = self.grids[level];
             let counts = grid.counts();
@@ -404,6 +463,9 @@ impl Residence {
             let source = pyramid.level(level);
             let mut ranked = frustum.gather(source);
             total += ranked.len();
+            if level == window.target {
+                available = room;
+            }
             if ranked.is_empty() {
                 continue;
             }
@@ -438,6 +500,19 @@ impl Residence {
             held.kept = allowed;
             room -= allowed;
         }
+        self.stream = match stream {
+            true => self.slabs(adapt, window, available),
+            false => None,
+        };
+        let cursor = self.cursor;
+        if let Some(plan) = &self.stream {
+            let slab = plan.slab(cursor.min(plan.count() as u32 - 1) as usize);
+            let grid = self.grids[window.target];
+            let held = &mut self.visible[window.target];
+            held.ranked
+                .retain(|index| slab.holds(grid.coord(*index as usize)));
+            held.kept = held.ranked.len();
+        }
         self.verified = false;
         self.visible_total = total;
         self.plan.clear();
@@ -467,6 +542,9 @@ impl Residence {
             assured,
             awaits,
             first,
+            slabs,
+            shadow,
+            atlas: _,
         } = adapt;
         let target = volume_target(TargetView {
             pyramid,
@@ -477,8 +555,20 @@ impl Residence {
         });
         self.kept = Some(target);
         let quantum = Resolution::of(pyramid, target, camera, size[1]);
+        let aspect = size[0] as f32 / size[1] as f32;
+        let stream =
+            slabs && crate::planner::volume_count(pyramid, camera, region, aspect, target) > budget;
         let window = match assured {
-            true => Window::assured(pyramid, target, budget),
+            true => match stream {
+                true => {
+                    let last = match shadow {
+                        true => Window::shadow(pyramid, target, budget),
+                        false => target,
+                    };
+                    Window::streamed(pyramid, target, budget, last)
+                }
+                false => Window::assured(pyramid, target, budget),
+            },
             false => Window::progressive(pyramid, target, budget),
         };
         let key = ViewKey::of(
@@ -496,35 +586,46 @@ impl Residence {
         );
         let changed = self.key != Some(key) || self.time != Some(time);
         let restored = self.window.is_some_and(|held| held.target != window.target);
+        let wave = self.cursor;
         if !volume {
             self.planned = false;
-        } else if changed || !self.planned {
-            self.key = Some(key);
-            self.time = Some(time);
-            self.window = Some(window);
-            self.planned = true;
-            self.paced.restart();
-            if restored {
-                for masks in &mut self.failed {
-                    masks.fill(0);
+        } else if changed || !self.planned || self.wave != Some(wave) {
+            if changed || !self.planned {
+                self.key = Some(key);
+                self.time = Some(time);
+                self.window = Some(window);
+                self.planned = true;
+                self.paced.restart();
+                if restored {
+                    for masks in &mut self.failed {
+                        masks.fill(0);
+                    }
                 }
             }
-            self.gather(&adapt, window);
+            self.wave = Some(wave);
+            self.gather(&adapt, window, stream);
         } else if self.window != Some(window) {
             self.window = Some(window);
-            self.gather(&adapt, window);
+            self.gather(&adapt, window, stream);
         }
         let settled = !volume || self.complete();
         let starved = volume && self.paced.observe(self.absent);
-        let truncated = window.truncates() || self.lost > 0;
+        let truncated = (window.truncates() || self.lost > 0) && self.stream.is_none();
         let shown = !volume || self.shown.is_none_or(|held| held == time);
         let ready = settled || starved || truncated || (!awaits && shown);
         let awaiting = volume && !settled && !starved && shown;
         let info = self.view(window);
+        let waves = self.stream.as_ref().map(|plan| Waves {
+            count: plan.count() as u32,
+            index: self.cursor.min(plan.count() as u32),
+            slab: plan.slab(self.cursor.min(plan.count() as u32 - 1) as usize),
+        });
         if std::env::var_os("GRANA_TRACE").is_some() {
             eprintln!(
-                "adapt t{time} settled {settled} starved {starved} trunc {truncated} shown {shown} ready {ready} absent {} visible {} {window:?}",
-                self.absent, info.visible,
+                "adapt t{time} settled {settled} starved {starved} trunc {truncated} shown {shown} ready {ready} absent {} visible {} {window:?} waves {:?}",
+                self.absent,
+                info.visible,
+                waves.map(|waves| (waves.index, waves.count)),
             );
         }
         Outlook {
@@ -535,6 +636,7 @@ impl Residence {
             starved,
             ready,
             view: info,
+            waves,
         }
     }
 

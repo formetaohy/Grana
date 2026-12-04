@@ -44,7 +44,9 @@ const MARCH: &str = concat!(
     "\n",
     include_str!("shader/ray.wgsl"),
     "\n",
-    include_str!("shader/march.wgsl")
+    include_str!("shader/march.wgsl"),
+    "\n",
+    include_str!("shader/volume_carry.wgsl")
 );
 
 fn march_shader(mip: bool) -> String {
@@ -112,6 +114,7 @@ pub(crate) struct MarchFrame<'a> {
     pub object: &'a BindGroup,
     pub occupancy: &'a BindGroup,
     pub shadow: &'a BindGroup,
+    pub carry: &'a BindGroup,
     pub projection: bool,
 }
 
@@ -122,6 +125,7 @@ pub(crate) struct PickFrame<'a> {
     pub object: &'a BindGroup,
     pub occupancy: &'a BindGroup,
     pub shadow: &'a BindGroup,
+    pub carry: &'a BindGroup,
 }
 
 pub(crate) struct CompositeFrame<'a> {
@@ -253,6 +257,7 @@ impl VolumePass {
         pass.set_bind_group(1, frame.level, &[]);
         pass.set_bind_group(2, frame.atlas, &[]);
         pass.set_bind_group(3, frame.object, &[]);
+        pass.set_bind_group(4, frame.carry, &[]);
         pass.set_bind_group(5, frame.occupancy, &[]);
         pass.set_bind_group(6, frame.shadow, &[]);
         pass.draw(0..3, 0..1);
@@ -264,6 +269,7 @@ impl VolumePass {
         pass.set_bind_group(1, frame.level, &[]);
         pass.set_bind_group(2, frame.atlas, &[]);
         pass.set_bind_group(3, frame.object, &[]);
+        pass.set_bind_group(4, frame.carry, &[]);
         pass.set_bind_group(5, frame.occupancy, &[]);
         pass.set_bind_group(6, frame.shadow, &[]);
         pass.draw(0..3, 0..1);

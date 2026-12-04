@@ -1,5 +1,13 @@
 use wgpu::{AdapterInfo, DeviceType};
 
+pub const CAP: &str = "GRANA_GPU_BUDGET";
+
+pub fn cap() -> Option<u64> {
+    let text = std::env::var(CAP).ok()?;
+    let megabytes = text.trim().parse::<u64>().ok()?;
+    Some(megabytes.max(64) << 20)
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Memory {
     vendor: u32,

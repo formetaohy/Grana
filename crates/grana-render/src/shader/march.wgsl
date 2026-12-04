@@ -37,6 +37,7 @@ fn empty_march() -> March {
 }
 
 fn march_volume(
+    pixel: vec2<i32>,
     origin: vec3<f32>,
     begin: f32,
     finish: f32,
@@ -46,6 +47,12 @@ fn march_volume(
     picking: bool,
 ) -> March {
     var march = empty_march();
+    if (frame.slab.z > 0.5) {
+        march = carried_march(pixel);
+    }
+    if (march.transmittance < MINIMUM_TRANSMITTANCE) {
+        return march;
+    }
     if (finish <= begin) {
         return march;
     }
@@ -222,6 +229,7 @@ fn fs_main(input: VertexOutput) -> VolumeOutput {
     var march = empty_march();
     if (volume_active()) {
         march = march_volume(
+            pixel,
             resolution.origin,
             resolution.start,
             resolution.exit,
@@ -248,6 +256,7 @@ fn fs_pick(input: VertexOutput) -> PickOutput {
     let resolution = resolve(pixel, input.ndc);
     var peaks: array<f32, CHANNEL_LIMIT>;
     let march = march_volume(
+        pixel,
         resolution.origin,
         resolution.start,
         resolution.exit,

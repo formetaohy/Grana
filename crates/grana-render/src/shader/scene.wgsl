@@ -45,6 +45,7 @@ struct FrameData {
     levels: array<LevelField, LEVEL_LIMIT>,
     window: vec4<u32>,
     solid: vec4<f32>,
+    slab: vec4<f32>,
 }
 
 struct ChannelData {

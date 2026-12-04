@@ -167,5 +167,7 @@ fn allowance(memory: Option<&Memory>) -> u64 {
     } else {
         (pool.local(), DISCRETE_SHARE)
     };
-    (pool / share * (share - 1)).max(FLOOR)
+    (pool / share * (share - 1))
+        .max(FLOOR)
+        .min(crate::cap().unwrap_or(u64::MAX))
 }

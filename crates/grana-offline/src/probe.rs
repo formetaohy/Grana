@@ -61,15 +61,18 @@ pub(crate) fn scan(scan: Scan<'_>) -> Result<Option<Probe>, String> {
         .iter()
         .map(|(_, visible)| visible.bricks.len())
         .sum::<usize>() as u32;
+    let finest = views
+        .iter()
+        .map(|(_, visible)| visible.level)
+        .min()
+        .unwrap_or(0);
     let mut visited = 0u32;
     let mut known = HashMap::<(u32, usize, u32), bool>::new();
     let mut cache = Cache::new(CACHE_BYTES);
     let mut counts = Vec::with_capacity(views.len());
-    let mut finest = pyramid.level_count() - 1;
     for (time, visible) in &views {
         let warps = scene.drift_warps(*time);
         let mut count = 0usize;
-        finest = finest.min(visible.level);
         let grid = BrickGrid::new(pyramid.level(visible.level).extent());
         for chunk in visible.bricks.chunks(CHUNK) {
             if cancel.load(Ordering::Relaxed) {
@@ -114,34 +117,40 @@ pub(crate) fn scan(scan: Scan<'_>) -> Result<Option<Probe>, String> {
             visited += chunk.len() as u32;
             progress(visited, total);
             if count > limit {
-                return Err(over(limit));
+                counts.push(count);
+                return Ok(Some(Probe {
+                    detail: Detail {
+                        level: finest,
+                        bricks: counts.iter().copied().max().unwrap_or(0),
+                    },
+                    hollow: group(&known),
+                    cache,
+                }));
             }
         }
         counts.push(count);
-    }
-    let mut grouped = BTreeMap::<(u32, usize), Vec<u32>>::new();
-    for ((time, level, index), hollow) in &known {
-        if *hollow {
-            grouped.entry((*time, *level)).or_default().push(*index);
-        }
     }
     Ok(Some(Probe {
         detail: Detail {
             level: finest,
             bricks: counts.iter().copied().max().unwrap_or(0),
         },
-        hollow: grouped
-            .into_iter()
-            .map(|((time, level), indices)| (time, level, indices))
-            .collect(),
+        hollow: group(&known),
         cache,
     }))
 }
 
-pub(crate) fn over(limit: usize) -> String {
-    format!(
-        "the volume holds more than {limit} bricks with content at the detail this export promises, more than the graphics device leaves for the export; lower the export resolution"
-    )
+fn group(known: &HashMap<(u32, usize, u32), bool>) -> Vec<(u32, usize, Vec<u32>)> {
+    let mut grouped = BTreeMap::<(u32, usize), Vec<u32>>::new();
+    for ((time, level, index), hollow) in known {
+        if *hollow {
+            grouped.entry((*time, *level)).or_default().push(*index);
+        }
+    }
+    grouped
+        .into_iter()
+        .map(|((time, level), indices)| (time, level, indices))
+        .collect()
 }
 
 pub(crate) struct Cache {
@@ -165,7 +174,11 @@ impl Cache {
         }
     }
 
-    fn insert(&mut self, request: BrickRequest, packed: PackedBrick) {
+    pub(crate) fn grow(&mut self, limit: u64) {
+        self.limit = limit;
+    }
+
+    pub(crate) fn insert(&mut self, request: BrickRequest, packed: PackedBrick) {
         let bytes = packed.bytes();
         if bytes > self.limit || self.entries.contains_key(&request) {
             return;

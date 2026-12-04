@@ -17,6 +17,9 @@ pub(super) struct Features {
     pub(super) translucent: bool,
     pub(super) volume: bool,
     pub(super) surfaces: bool,
+    pub(super) depth: bool,
+    pub(super) march: bool,
+    pub(super) shade: bool,
 }
 
 pub(super) struct Groups<'a> {
@@ -45,6 +48,7 @@ pub(super) struct Stage<'a> {
     pub(super) splats: Option<&'a SplatPasses>,
     pub(super) sections: &'a Sections,
     pub(super) data: &'a FrameData,
+    pub(super) shadow_data: &'a FrameData,
     pub(super) features: Features,
     pub(super) sample: u32,
     pub(super) dummy_ao: &'a BindGroup,
@@ -74,6 +78,7 @@ pub(super) fn encode(stage: Stage<'_>, marks: &mut Marks<'_>) {
         splats,
         sections,
         data,
+        shadow_data,
         features,
         sample,
         dummy_ao,
@@ -97,7 +102,7 @@ pub(super) fn encode(stage: Stage<'_>, marks: &mut Marks<'_>) {
         level,
         atlas,
         occupancy,
-        data,
+        data: shadow_data,
         features,
         bricks,
     });
@@ -128,31 +133,33 @@ pub(super) fn encode(stage: Stage<'_>, marks: &mut Marks<'_>) {
         marks,
     );
     marks.at(encoder);
-    shading::encode(shading::Stage {
-        encoder,
-        target,
-        table,
-        shadow: shadow_group,
-        volume_pass: &*volume_pass,
-        meshes,
-        splats,
-        data,
-        features,
-        dummy_ao,
-        dummy_oit,
-    });
-    marks.at(encoder);
-    finish::encode(finish::Stage {
-        encoder,
-        target,
-        table,
-        level,
-        atlas,
-        oit_resolve,
-        splats,
-        sections,
-        volume_pass: &*volume_pass,
-        features,
-    });
-    marks.at(encoder);
+    if features.shade {
+        shading::encode(shading::Stage {
+            encoder,
+            target,
+            table,
+            shadow: shadow_group,
+            volume_pass: &*volume_pass,
+            meshes,
+            splats,
+            data,
+            features,
+            dummy_ao,
+            dummy_oit,
+        });
+        marks.at(encoder);
+        finish::encode(finish::Stage {
+            encoder,
+            target,
+            table,
+            level,
+            atlas,
+            oit_resolve,
+            splats,
+            sections,
+            volume_pass: &*volume_pass,
+            features,
+        });
+        marks.at(encoder);
+    }
 }

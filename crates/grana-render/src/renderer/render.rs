@@ -54,12 +54,22 @@ impl Shot {
 struct Prepared {
     shot: Shot,
     data: FrameData,
+    shadow_data: FrameData,
     started: timing::Started,
     shadow: plan::ShadowPlan,
     rebuilt: bool,
     ready: bool,
     stride: u32,
     reach: f32,
+    wave: Option<Wave>,
+    streamed: bool,
+}
+
+#[derive(Clone, Copy)]
+struct Wave {
+    slab: crate::slab::Slab,
+    first: bool,
+    accumulate: bool,
 }
 
 enum Halt {
@@ -100,6 +110,17 @@ impl Renderer {
                 return Err(detail);
             }
         };
+        if prepared.wave.is_some() {
+            self.march_wave(device, queue, &mut encoder, target, &frame, &mut prepared);
+            if let Some(profiler) = self.profiler.as_mut() {
+                profiler.mark(&mut encoder);
+            }
+            queue.submit([encoder.finish()]);
+            profile::resolve(self.profiler.as_mut(), device, queue);
+            self.residence.advance();
+            self.register();
+            return Ok(self.info);
+        }
         if let Some(profiler) = self.profiler.as_mut() {
             profiler.mark(&mut encoder);
         }
@@ -191,6 +212,7 @@ impl Renderer {
             sliced,
             fade,
             exporting,
+            streaming,
             info,
             residence,
             pipelines,
@@ -227,6 +249,7 @@ impl Renderer {
         if switched {
             resources.evict_other_times(frame.time);
         }
+        let projection = resources.scene.packs()[2] != 0;
         let outlook = residence.adapt(Adapt {
             volume: shot.volume,
             pyramid: &resources.pyramid,
@@ -240,7 +263,19 @@ impl Renderer {
             assured: shot.assured,
             awaits: frame.delivery.awaits(),
             first: resources.arena.first(),
+            atlas: &resources.atlas,
+            slabs: *streaming && shot.assured && !shot.slice && !projection,
+            shadow: scene.shading.shadows > 0.0,
         });
+        let streamed = outlook.waves.is_some();
+        let wave = outlook
+            .waves
+            .filter(|waves| waves.index < waves.count)
+            .map(|waves| Wave {
+                slab: waves.slab,
+                first: waves.index == 0,
+                accumulate: waves.index > 0,
+            });
         resources.retire(frame.time, outlook.window.target);
         resources.atlas.pin(outlook.window.pin);
         let channel = channel_style(scene.channels);
@@ -304,6 +339,7 @@ impl Renderer {
                 surfaces: shot.surfaces,
                 slice: shot.slice,
                 volume: shot.volume,
+                carry: streamed,
                 layers,
                 fragments,
             },
@@ -315,10 +351,18 @@ impl Renderer {
             info.fading = false;
             return Err(Halt::Hold(*info));
         }
+        let shadow_window = match streamed {
+            true => crate::window::Window::assured(
+                &resources.pyramid,
+                outlook.window.last,
+                resources.atlas.slots(),
+            ),
+            false => outlook.window,
+        };
         let planned = plan::shadow(plan::ShadowFrame {
             scene,
             pyramid: &resources.pyramid,
-            window: outlook.window,
+            window: shadow_window,
             versions: scene.versions,
             summary: &mut resources.summary,
             channel,
@@ -331,6 +375,12 @@ impl Renderer {
             let unit = voxel.into_iter().fold(f32::INFINITY, f32::min);
             shadow.resize(device, layouts, shadow::extent(&planned.space, unit));
         }
+        let ray = crate::frame::Ray {
+            step: march.step,
+            solid: march.solid,
+            bounds: march.bounds,
+            channels: resources.channels,
+        };
         let data = plan::data(plan::Frame {
             camera: frame.camera,
             region: frame.region,
@@ -339,18 +389,31 @@ impl Renderer {
             time: frame.time,
             ladder: plan::ladder(&resources.bricks, outlook.window),
             scene,
-            ray: crate::frame::Ray {
-                step: march.step,
-                solid: march.solid,
-                bounds: march.bounds,
-                channels: resources.channels,
-            },
+            ray,
             space: planned.space,
             translucent: shot.translucent,
             content: residence.content(),
             channels: &resources.scene,
             oit: target.oit.as_ref(),
         });
+        let shadow_data = match streamed {
+            true => plan::data(plan::Frame {
+                camera: frame.camera,
+                region: frame.region,
+                clip: frame.clip,
+                view,
+                time: frame.time,
+                ladder: plan::ladder(&resources.bricks, shadow_window),
+                scene,
+                ray,
+                space: planned.space,
+                translucent: shot.translucent,
+                content: residence.content(),
+                channels: &resources.scene,
+                oit: target.oit.as_ref(),
+            }),
+            false => data,
+        };
         let signature = Signature {
             data: &data,
             versions: scene.versions,
@@ -410,12 +473,15 @@ impl Renderer {
         Ok(Prepared {
             shot,
             data,
+            shadow_data,
             started,
             shadow: planned,
             rebuilt: stale,
             ready: outlook.ready,
             stride,
             reach,
+            wave,
+            streamed,
         })
     }
 
@@ -508,12 +574,16 @@ impl Renderer {
                 splats: splats.as_ref(),
                 sections,
                 data,
+                shadow_data: &prepared.shadow_data,
                 features: draw::Features {
                     region: view.region,
                     slice: shot.slice,
                     translucent: shot.translucent,
                     volume: shot.volume,
                     surfaces: shot.surfaces,
+                    depth: true,
+                    march: !prepared.streamed,
+                    shade: true,
                 },
                 sample: phase,
                 dummy_ao,
@@ -529,10 +599,118 @@ impl Renderer {
             target.age.saturating_add(1)
         };
         target.phase = target.phase.wrapping_add(1);
+        if prepared.streamed {
+            residence.restart();
+        }
         info.drawn = true;
         info.age = target.age;
         info.presented = Some(frame.time);
         residence.mark_shown(frame.time);
+    }
+
+    fn march_wave(
+        &mut self,
+        device: &Device,
+        queue: &Queue,
+        encoder: &mut CommandEncoder,
+        target: &mut FrameTarget,
+        frame: &Frame<'_, '_>,
+        prepared: &mut Prepared,
+    ) {
+        let Self {
+            layouts,
+            resources,
+            volume,
+            surface: surface_pass,
+            oit_resolve,
+            meshes,
+            splats,
+            sections,
+            info,
+            dummy_ao,
+            dummy_oit,
+            dummy_normal,
+            dummy_volume,
+            profiler,
+            pipelines,
+            ..
+        } = self;
+        let (Some(resources), Some(wave)) = (resources.as_mut(), prepared.wave) else {
+            return;
+        };
+        let shot = prepared.shot;
+        let view = shot.view;
+        let phase = target.phase;
+        let offset = crate::jitter::offset(phase, [view.region[2], view.region[3]]);
+        let data = &mut prepared.data;
+        data.march[3] = frame.scene.step_scale.max(1.0e-3);
+        data.jitter = [offset.x, offset.y, phase as f32, 0.0];
+        data.lens = crate::frame::lens(
+            frame.camera,
+            phase % crate::temporal::APERTURE_PHASE,
+            crate::temporal::APERTURE_PHASE,
+            view.aspect,
+        );
+        data.slab(wave.slab, wave.accumulate);
+        resources.scene.write_frame(queue, *data);
+        info.rebuilt = prepared.rebuilt;
+        if !prepared.ready {
+            return;
+        }
+        if wave.first
+            && let Some(passes) = meshes.as_mut()
+        {
+            passes.write_uniforms(queue, data, frame.scene.shading);
+        }
+        if wave.accumulate
+            && let Some(staged) = target.volume.as_ref()
+        {
+            staged.copy_to_carry(encoder);
+        }
+        draw::encode(
+            draw::Stage {
+                device,
+                queue,
+                layouts,
+                encoder,
+                target,
+                scene: frame.scene,
+                table: &resources.scene,
+                groups: draw::Groups {
+                    level: &resources.level_group,
+                    atlas: resources.atlas.group(),
+                    occupancy: &resources.occupancy_group,
+                },
+                shadow: Some(&mut resources.shadow),
+                keys: prepared.shadow,
+                bricks: &resources.bricks,
+                volume_pass: volume,
+                pipelines,
+                surface: surface_pass,
+                oit_resolve,
+                meshes: meshes.as_ref(),
+                splats: splats.as_ref(),
+                sections,
+                data,
+                shadow_data: &prepared.shadow_data,
+                features: draw::Features {
+                    region: view.region,
+                    slice: shot.slice,
+                    translucent: shot.translucent,
+                    volume: shot.volume,
+                    surfaces: shot.surfaces,
+                    depth: wave.first,
+                    march: true,
+                    shade: false,
+                },
+                sample: phase,
+                dummy_ao,
+                dummy_oit,
+                dummy_normal,
+                dummy_volume,
+            },
+            &mut Marks::of(profiler.as_mut()),
+        );
     }
 
     fn accumulate(

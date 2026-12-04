@@ -326,6 +326,7 @@ impl Resources {
         bricks: &[(BrickRequest, PackedBrick)],
         residence: &mut Residence,
         time: u32,
+        advance: bool,
     ) -> Uploaded {
         let Self {
             bricks: tables,
@@ -482,7 +483,9 @@ impl Resources {
             .skip(slots.len())
             .map(|pending| pending.request)
             .collect::<Vec<_>>();
-        residence.set_generation(generation);
+        if advance {
+            residence.set_generation(generation);
+        }
         stage(upload, atlas, bricks, staged);
         let uploaded = settled.len();
         for request in settled {

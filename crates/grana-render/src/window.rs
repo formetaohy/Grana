@@ -6,6 +6,8 @@ const PIN_SHARE: usize = 4;
 
 const PIN_BRICKS: usize = 2048;
 
+const SHADOW_SHARE: usize = 8;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(crate) struct Window {
     pub(crate) target: usize,
@@ -22,6 +24,25 @@ impl Window {
 
     pub(crate) fn assured(pyramid: &Pyramid, target: usize, capacity: usize) -> Self {
         Self::of(pyramid, target, capacity, false)
+    }
+
+    pub(crate) fn streamed(pyramid: &Pyramid, target: usize, capacity: usize, last: usize) -> Self {
+        let mut window = Self::assured(pyramid, target, capacity);
+        window.last = last.clamp(window.target, pyramid.level_count() - 1);
+        window.pin = match window.last > window.target {
+            true => window.last,
+            false => window.last + 1,
+        };
+        window
+    }
+
+    pub(crate) fn shadow(pyramid: &Pyramid, target: usize, capacity: usize) -> usize {
+        let count = pyramid.level_count();
+        let share = (capacity / SHADOW_SHARE).max(1);
+        (target + 1..count)
+            .find(|level| BrickGrid::new(pyramid.level(*level).extent()).count() <= share)
+            .unwrap_or(count - 1)
+            .max(target)
     }
 
     fn of(pyramid: &Pyramid, target: usize, capacity: usize, ladder: bool) -> Self {

@@ -54,17 +54,20 @@ pub(super) fn encode(stage: Stage<'_>, marks: &mut Marks<'_>) {
     let region = features.region;
     let surfacing =
         (features.surfaces || features.volume) && !features.slice && target.normal.is_some();
-    crate::clear::scene(encoder, target.scene.color(), target.scene.depth());
-    if surfacing && let Some(meshes) = meshes {
-        meshes.draw_normal(
-            encoder,
-            region,
-            target.normal.as_ref().expect("the normal target is ready"),
-            target.scene.depth(),
-        );
+    if features.depth {
+        crate::clear::scene(encoder, target.scene.color(), target.scene.depth());
+        if surfacing && let Some(meshes) = meshes {
+            meshes.draw_normal(
+                encoder,
+                region,
+                target.normal.as_ref().expect("the normal target is ready"),
+                target.scene.depth(),
+            );
+        }
     }
     marks.at(encoder);
-    if features.volume
+    if features.march
+        && features.volume
         && !features.slice
         && let Some(staged) = target.volume.as_ref()
     {
@@ -72,6 +75,10 @@ pub(super) fn encode(stage: Stage<'_>, marks: &mut Marks<'_>) {
         if projection {
             volume_pass.projection(device, layouts, pipelines);
         }
+        let carry = match staged.carried() {
+            true => staged.carry(),
+            false => dummy_volume.group(),
+        };
         volume_pass.march(
             encoder,
             region,
@@ -86,12 +93,13 @@ pub(super) fn encode(stage: Stage<'_>, marks: &mut Marks<'_>) {
                 object: target.scene.depth_group(),
                 occupancy,
                 shadow: shadow.expect("the shadow is ready"),
+                carry,
                 projection,
             },
         );
     }
     marks.at(encoder);
-    if surfacing && target.ao.is_some() && target.surface.is_some() {
+    if features.shade && surfacing && target.ao.is_some() && target.surface.is_some() {
         let resolution = target.size;
         let merged = if features.volume {
             Some(target.geometry(device, layouts, dummy_normal, dummy_volume, true))

@@ -26,6 +26,7 @@ mod reserve;
 mod schema;
 mod section;
 mod shadow;
+mod slab;
 mod slots;
 mod splat;
 mod statistics;

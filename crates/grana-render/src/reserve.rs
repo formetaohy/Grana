@@ -124,6 +124,7 @@ impl Plan {
                     labels,
                 );
                 let surface = (ceiling / SURFACE_SHARE).min(ceiling.saturating_sub(least.total()));
+                let held = footprint.frames + footprint.splats + footprint.support;
                 let mut slots = slots
                     .max(MINIMUM_SLOTS as usize)
                     .min(Slots::limit(max_dimension).pow(3))
@@ -131,7 +132,7 @@ impl Plan {
                 loop {
                     let grid = Slots::covering(slots, max_dimension)?;
                     let charges = dataset(pyramid, grid, record_limit, labels);
-                    let total = charges.total() + surface;
+                    let total = charges.total() + surface + held;
                     if total <= ceiling {
                         return Ok(Self::assemble(
                             total,

@@ -192,6 +192,7 @@ pub struct Renderer {
     transparent: bool,
     transparency: Option<(u64, bool)>,
     exporting: bool,
+    streaming: bool,
     wanted: usize,
     deficit: usize,
     export_ceiling: u64,
@@ -245,7 +246,7 @@ impl Renderer {
         let dummy_normal = dummy_normal(device);
         let dummy_oit = Oit::new(device, &layouts, crate::fragment::Fragment::singleton());
         let dummy_ao = crate::ao::dummy(device, queue, &layouts);
-        let dummy_volume = dummy_volume(device, queue);
+        let dummy_volume = dummy_volume(device, queue, &layouts.volume_read);
         let atlas_sampler = device.create_sampler(&SamplerDescriptor {
             label: Some("grana.atlas.sampler"),
             address_mode_u: wgpu::AddressMode::ClampToEdge,
@@ -294,6 +295,7 @@ impl Renderer {
             transparent: false,
             transparency: None,
             exporting: false,
+            streaming: false,
             wanted: 0,
             deficit: 0,
             export_ceiling: budget,
@@ -352,6 +354,10 @@ impl Renderer {
 
     pub fn wanted(&self) -> usize {
         self.wanted
+    }
+
+    pub fn streaming(&self) -> bool {
+        self.streaming
     }
 
     pub fn claimed(&self) -> u64 {
@@ -419,17 +425,41 @@ impl Renderer {
         ceiling: u64,
     ) -> Result<(), String> {
         assert!(total > 0, "a renderer needs a texture budget");
+        let labels = self.labels_capacity(pyramid);
+        let frames =
+            budget::Frames::of(frame.size, frame.demand, crate::fragment::LAYER_MIN).bytes();
+        let least = reserve::Plan::of(
+            pyramid,
+            reserve::Allocation::Export {
+                slots: detail.bricks + 1,
+                ceiling,
+            },
+            reserve::Footprint {
+                frames,
+                splats: self.splat_budget(),
+                support: self.support(),
+            },
+            labels,
+            device.limits().max_texture_dimension_3d,
+        )?;
+        let room = least.slots().capacity();
+        let streaming = detail.bricks + 1 > room;
         self.total = total;
         self.ceiling = total;
-        self.wanted = detail.bricks + 1;
+        self.wanted = (detail.bricks + 1).min(room);
+        self.streaming = streaming;
         self.export_ceiling = ceiling;
         self.deficit = 0;
         self.reclaim = false;
         self.degraded = None;
         self.demand = frame.demand;
         self.layers = crate::fragment::LAYER_MIN;
-        self.frames = budget::Frames::of(frame.size, frame.demand, self.layers).bytes();
-        self.install(
+        self.frames = frames
+            + match streaming {
+                true => budget::carry(frame.size),
+                false => 0,
+            };
+        let installed = self.install(
             device,
             pyramid,
             reserve::Allocation::Export {
@@ -437,8 +467,11 @@ impl Renderer {
                 ceiling,
             },
             Reset::Dataset,
-        )
-        .map(|_| ())
+        )?;
+        if streaming {
+            self.wanted = self.wanted.min(installed);
+        }
+        Ok(())
     }
 
     pub fn seed_hollow(&mut self, seed: Vec<(u32, usize, Vec<u32>)>) {
@@ -811,6 +844,7 @@ impl Renderer {
         self.seed.clear();
         self.reclaim = false;
         self.exporting = false;
+        self.streaming = false;
         self.degraded = None;
         let split = budget::split(
             self.total,
@@ -910,7 +944,7 @@ impl Renderer {
         let Some(resources) = self.resources.as_mut() else {
             return;
         };
-        let uploaded = resources.upload(bricks, &mut self.residence, self.time);
+        let uploaded = resources.upload(bricks, &mut self.residence, self.time, !self.streaming);
         self.uploads += uploaded.written as u64;
         self.superseded += uploaded.superseded as u64;
         self.discarded += uploaded.discarded;
@@ -1071,6 +1105,7 @@ impl Renderer {
             pick_ranges,
             sequence,
             sliced,
+            dummy_volume,
             ..
         } = self;
         let target = PickTarget::ensure(device, pick_target);
@@ -1184,6 +1219,7 @@ impl Renderer {
                     object: objects,
                     occupancy: &resources.occupancy_group,
                     shadow: resources.shadow.group(),
+                    carry: dummy_volume.group(),
                 },
             );
             if let Some(meshes) = meshes.as_ref() {
@@ -1403,6 +1439,10 @@ fn dummy_normal(device: &Device) -> TextureView {
     )
 }
 
-fn dummy_volume(device: &Device, queue: &Queue) -> crate::target::Unreached {
-    crate::target::Unreached::new(device, queue)
+fn dummy_volume(
+    device: &Device,
+    queue: &Queue,
+    layout: &wgpu::BindGroupLayout,
+) -> crate::target::Unreached {
+    crate::target::Unreached::new(device, queue, layout)
 }

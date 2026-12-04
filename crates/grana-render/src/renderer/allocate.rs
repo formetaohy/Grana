@@ -6,6 +6,7 @@ pub(super) struct Needed {
     pub(super) surfaces: bool,
     pub(super) slice: bool,
     pub(super) volume: bool,
+    pub(super) carry: bool,
     pub(super) layers: Option<u64>,
     pub(super) fragments: u64,
 }
@@ -44,6 +45,11 @@ pub(super) fn targets(
                 volume.ambient(),
             );
             target.volume = Some(volume);
+        }
+        let volume = target.volume.as_mut().expect("the volume target is ready");
+        match needed.carry {
+            true => volume.reserve_carry(device, &layouts.volume_read),
+            false => volume.drop_carry(),
         }
     } else if !needed.volume && target.volume.is_some() {
         target.volume = None;

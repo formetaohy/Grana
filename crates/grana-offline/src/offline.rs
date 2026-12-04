@@ -20,6 +20,8 @@ use crate::task::{Bricks, Task};
 
 const READ_BYTES: u64 = 128 << 20;
 
+const STREAM_BYTES: u64 = 4 << 30;
+
 pub enum Outcome {
     Complete { path: PathBuf },
     Failed { detail: String },
@@ -220,6 +222,9 @@ impl Offline {
             ceiling,
         ) {
             return Outcome::Failed { detail };
+        }
+        if self.renderer.streaming() {
+            bricks_held.grow(STREAM_BYTES);
         }
         let reserved = layout_started.elapsed();
         self.renderer.seed_hollow(hollow);
@@ -428,6 +433,9 @@ impl Offline {
         let stream_seconds = started.elapsed().as_secs_f64();
         let read_seconds = read.iter().map(|held| held.2.as_secs_f64()).sum::<f64>();
         let pack_seconds = read.iter().map(|held| held.3.as_secs_f64()).sum::<f64>();
+        for (request, packed, _, _) in &read {
+            held.insert(*request, (*packed).clone());
+        }
         uploaded.extend(
             read.into_iter()
                 .map(|(request, packed, _, _)| (request, packed)),

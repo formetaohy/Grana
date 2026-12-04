@@ -300,7 +300,7 @@ impl Layouts {
                 Some(&level),
                 Some(&atlas),
                 Some(&depth),
-                None,
+                Some(&volume_read),
                 Some(&occupancy),
                 Some(&shadow),
             ],

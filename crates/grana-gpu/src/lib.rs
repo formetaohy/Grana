@@ -19,7 +19,7 @@ pub use buffer::storage as storage_buffer;
 pub use command::{InstanceCommands, MultiDraw};
 pub use device::{Gpu, Graphics, HEADLESS_FORMAT, Headless, Lost, persist};
 pub use ledger::{Claim, Consumer, Ledger};
-pub use memory::{Memory, Pool};
+pub use memory::{CAP, Memory, Pool, cap};
 pub use pipeline::Pipelines;
 pub use readback::Readback;
 pub use scope::scoped;

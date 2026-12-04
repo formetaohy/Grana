@@ -66,6 +66,7 @@ pub(crate) struct FrameData {
     pub levels: [LevelField; LEVEL_LIMIT],
     pub window: [u32; 4],
     pub solid: [f32; 4],
+    pub slab: [f32; 4],
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -90,7 +91,7 @@ impl CullKey {
 }
 
 const _: () = {
-    assert!(size_of::<FrameData>() == 1568);
+    assert!(size_of::<FrameData>() == 1584);
     assert!(std::mem::offset_of!(FrameData, region_axis) == 224);
     assert!(std::mem::offset_of!(FrameData, planes) == 352);
     assert!(std::mem::offset_of!(FrameData, light_view) == 448);
@@ -109,6 +110,7 @@ const _: () = {
     assert!(std::mem::offset_of!(FrameData, levels) == 896);
     assert!(std::mem::offset_of!(FrameData, window) == 1536);
     assert!(std::mem::offset_of!(FrameData, solid) == 1552);
+    assert!(std::mem::offset_of!(FrameData, slab) == 1568);
     assert!(size_of::<LevelField>() == 80);
 };
 
@@ -134,6 +136,7 @@ pub(crate) struct VolumeView<'a> {
     pub time: u32,
 }
 
+#[derive(Clone, Copy)]
 pub(crate) struct Ray {
     pub(crate) step: f32,
     pub(crate) solid: f32,
@@ -142,6 +145,15 @@ pub(crate) struct Ray {
 }
 
 impl FrameData {
+    pub(crate) fn slab(&mut self, slab: crate::slab::Slab, accumulate: bool) {
+        self.slab = [
+            slab.low as f32,
+            slab.high as f32,
+            f32::from(u8::from(accumulate)),
+            slab.axis as f32,
+        ];
+    }
+
     pub fn new(
         view: VolumeView<'_>,
         ladder: Ladder<'_>,
@@ -250,6 +262,7 @@ impl FrameData {
             levels,
             window: [window.count() as u32, span, 0, 0],
             solid: [ray.solid, 0.0, 0.0, 0.0],
+            slab: [-1.0, -1.0, 0.0, 0.0],
             projection: [
                 f32::from(u8::from(orthographic)),
                 0.0,
