@@ -10,11 +10,13 @@ use wgpu::{
     TextureFormat, TextureSampleType, TextureView, TextureViewDimension, VertexState,
 };
 
-const SHADER: &str = concat!(
-    include_str!("shader/color.wgsl"),
-    "\n",
-    include_str!("shader/present.wgsl")
-);
+fn shader() -> String {
+    crate::noise::compose(&[
+        include_str!("shader/color.wgsl"),
+        grana_noise::WGSL,
+        include_str!("shader/present.wgsl"),
+    ])
+}
 
 const WHOLE: [f32; 4] = [0.0, 0.0, 1.0, 1.0];
 
@@ -38,6 +40,7 @@ pub(crate) struct Present {
     layout: BindGroupLayout,
     uniforms: Buffer,
     sampler: Sampler,
+    noise: crate::noise::Noise,
     encode: bool,
     format: TextureFormat,
 }
@@ -65,6 +68,7 @@ impl Present {
                     ty: BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
                     count: None,
                 },
+                grana_gpu::layout::storage(4, ShaderStages::FRAGMENT, true),
             ],
         });
         let pipeline_layout = device.create_pipeline_layout(&PipelineLayoutDescriptor {
@@ -74,7 +78,7 @@ impl Present {
         });
         let module = device.create_shader_module(ShaderModuleDescriptor {
             label: Some("grana.present"),
-            source: ShaderSource::Wgsl(SHADER.into()),
+            source: ShaderSource::Wgsl(shader().into()),
         });
         let present = pipeline(
             device,
@@ -114,6 +118,7 @@ impl Present {
             layout,
             uniforms,
             sampler,
+            noise: crate::noise::Noise::new(device),
             encode: !format.is_srgb(),
             format,
         }
@@ -124,7 +129,7 @@ impl Present {
     }
 
     pub fn bytes(&self) -> u64 {
-        self.uniforms.size()
+        self.uniforms.size() + self.noise.bytes()
     }
 
     pub fn bind(&self, device: &Device, source: &TextureView, previous: &TextureView) -> BindGroup {
@@ -148,6 +153,7 @@ impl Present {
                     binding: 3,
                     resource: BindingResource::Sampler(&self.sampler),
                 },
+                self.noise.entry(4),
             ],
         })
     }

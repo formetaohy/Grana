@@ -15,17 +15,16 @@ use crate::layout::Layouts;
 const SIDE: u32 = 3;
 const OUTPUT_FORMAT: TextureFormat = TextureFormat::Rg8Unorm;
 
-const GTAO: &str = concat!(
-    include_str!("shader/ao_common.wgsl"),
-    "\n",
-    include_str!("shader/octahedral.wgsl"),
-    "\n",
-    include_str!("shader/geometry.wgsl"),
-    "\n",
-    include_str!("shader/surface.wgsl"),
-    "\n",
-    include_str!("shader/gtao.wgsl")
-);
+fn shader() -> String {
+    crate::noise::compose(&[
+        include_str!("shader/ao_common.wgsl"),
+        include_str!("shader/octahedral.wgsl"),
+        include_str!("shader/geometry.wgsl"),
+        include_str!("shader/surface.wgsl"),
+        grana_noise::WGSL,
+        include_str!("shader/gtao.wgsl"),
+    ])
+}
 
 const FILTER: &str = concat!(
     include_str!("shader/ao_common.wgsl"),
@@ -103,7 +102,7 @@ impl AoPipeline {
             &layouts.ao_pipeline,
             "grana.ao",
             "gtao_main",
-            GTAO,
+            &shader(),
             pipelines,
         );
         let filter = pipeline(
@@ -143,13 +142,17 @@ impl Ao {
                 resource: BindingResource::TextureView(&view),
             }],
         });
+        let noise = crate::noise::Noise::new(device);
         let data = device.create_bind_group(&BindGroupDescriptor {
             label: Some("grana.ao.data.group"),
             layout: &layouts.ao_data,
-            entries: &[BindGroupEntry {
-                binding: 0,
-                resource: uniform.as_entire_binding(),
-            }],
+            entries: &[
+                BindGroupEntry {
+                    binding: 0,
+                    resource: uniform.as_entire_binding(),
+                },
+                noise.entry(1),
+            ],
         });
         let filter = device.create_bind_group(&BindGroupDescriptor {
             label: Some("grana.ao.filter.group"),

@@ -116,6 +116,7 @@ grana-interop = { version = "0.2.3", path = "crates/grana-interop" }
 grana-net = { version = "0.2.3", path = "crates/grana-net" }
 grana-measure = { version = "0.2.3", path = "crates/grana-measure" }
 grana-mesh = { version = "0.2.3", path = "crates/grana-mesh" }
+grana-noise = { version = "0.2.3", path = "crates/grana-noise" }
 grana-optics = { version = "0.2.3", path = "crates/grana-optics" }
 grana-restore = { version = "0.2.3", path = "crates/grana-restore" }
 grana-segment = { version = "0.2.3", path = "crates/grana-segment" }

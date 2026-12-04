@@ -1,16 +1,5 @@
 use grana_render::Pixels;
 
-const BAYER: [[u8; 8]; 8] = [
-    [0, 32, 8, 40, 2, 34, 10, 42],
-    [48, 16, 56, 24, 50, 18, 58, 26],
-    [12, 44, 4, 36, 14, 46, 6, 38],
-    [60, 28, 52, 20, 62, 30, 54, 22],
-    [3, 35, 11, 43, 1, 33, 9, 41],
-    [51, 19, 59, 27, 49, 17, 57, 25],
-    [15, 47, 7, 39, 13, 45, 5, 37],
-    [63, 31, 55, 23, 61, 29, 53, 21],
-];
-
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Depth {
     Eight,
@@ -92,11 +81,6 @@ impl Quantizer {
             self.stride(),
             "a quantised row holds every sample of its line"
         );
-        let threshold = if self.grained {
-            BAYER[line as usize % 8].map(|value| f32::from(value) / 64.0 - 0.5)
-        } else {
-            [0.0; 8]
-        };
         for (x, (slot, pixel)) in out
             .as_chunks_mut::<4>()
             .0
@@ -104,7 +88,11 @@ impl Quantizer {
             .zip(self.pixels.as_chunks::<4>().0)
             .enumerate()
         {
-            let grain = threshold[x % 8];
+            let grain = if self.grained {
+                grana_noise::texel(x as u32, line)
+            } else {
+                0.0
+            };
             let [red, green, blue, alpha] = *pixel;
             slot[0] = scaled(red, grain);
             slot[1] = scaled(green, grain);

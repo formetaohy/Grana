@@ -416,12 +416,13 @@ impl Offline {
         let mut bytes = 0u64;
         let mut wanted = Vec::with_capacity(requests.volume.len() + requests.prefetch.len());
         let mut fresh = Vec::new();
-        for request in requests.volume.iter().chain(&requests.prefetch) {
+        let demanded = requests.volume.len();
+        for (index, request) in requests.volume.iter().chain(&requests.prefetch).enumerate() {
             if held.get(request).is_some() {
                 wanted.push(*request);
                 continue;
             }
-            if bytes.saturating_add(brick) > READ_BYTES && !wanted.is_empty() {
+            if index >= demanded && bytes.saturating_add(brick) > READ_BYTES {
                 break;
             }
             bytes += brick;

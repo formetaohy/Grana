@@ -13,6 +13,7 @@ mod label;
 mod layout;
 mod material;
 mod mesh;
+mod noise;
 mod occupancy;
 mod oit;
 mod oit_resolve;

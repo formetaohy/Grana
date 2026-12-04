@@ -1,6 +1,8 @@
 const SLICES: u32 = 8u;
 const STEPS: u32 = 5u;
 
+@group(0) @binding(1) var<storage, read> blue: array<f32>;
+
 fn pixel_of(world: vec3<f32>) -> vec4<f32> {
     let clip = ao.view_projection * vec4<f32>(world, 1.0);
     if (clip.w <= FLOOR) {
@@ -13,10 +15,6 @@ fn pixel_of(world: vec3<f32>) -> vec4<f32> {
         clip.z / clip.w,
         1.0,
     );
-}
-
-fn dither(seed: vec2<f32>) -> f32 {
-    return fract(52.9829189 * fract(dot(seed, vec2<f32>(0.06711056, 0.00583715))));
 }
 
 @fragment
@@ -42,7 +40,7 @@ fn gtao_main(@builtin(position) position: vec4<f32>) -> @location(0) vec4<f32> {
     let focal = max(ao.noise.w, FLOOR);
     let depth_scale = select(1.0, length(world - ao.eye.xyz), ao.noise.z > 0.5);
     let radius = max(ao.extent.z * depth_scale / focal, FLOOR);
-    let rotation = dither(vec2<f32>(pixel)) * 6.2831853 + ao.noise.x * 2.39996323;
+    let rotation = blue_noise(vec2<i32>(floor(position.xy))) * 6.2831853 + ao.noise.x * 2.39996323;
     var occlusion = 0.0;
     for (var slice = 0u; slice < SLICES; slice += 1u) {
         let angle = rotation + PI * f32(slice) / f32(SLICES);

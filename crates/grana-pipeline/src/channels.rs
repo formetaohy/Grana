@@ -14,6 +14,7 @@ use grana_volume::{
     Pyramid, VoxelData, blank_brick, pad_brick,
 };
 use grana_warp::{Warp, Warps};
+use rayon::prelude::*;
 
 use operator::RegionSource;
 
@@ -603,25 +604,26 @@ impl Channels {
             ranges[2].end - ranges[2].start,
         );
         let formats = &self.reader.pyramid().channels();
-        let mut bricks = Vec::with_capacity(self.channels());
-        for channel in 0..self.channels() {
-            if !channels.contains(channel) {
-                let no_data = formats.get(channel).map_or_else(
-                    || grana_volume::NoData::zero(grana_volume::VoxelFormat::F32),
-                    grana_volume::ChannelInfo::fill,
-                );
-                bricks.push(blank_brick(no_data));
-                continue;
-            }
-            let region = self.read_region(time, level, channel, &ranges, warps)?;
-            bricks.push(pad_brick(
-                &region,
-                origin,
-                covered,
-                grid.origin(coord),
-                info.extent(),
-            ));
-        }
+        let bricks = (0..self.channels())
+            .into_par_iter()
+            .map(|channel| {
+                if !channels.contains(channel) {
+                    let no_data = formats.get(channel).map_or_else(
+                        || grana_volume::NoData::zero(grana_volume::VoxelFormat::F32),
+                        grana_volume::ChannelInfo::fill,
+                    );
+                    return Ok(blank_brick(no_data));
+                }
+                let region = self.read_region(time, level, channel, &ranges, warps)?;
+                Ok(pad_brick(
+                    &region,
+                    origin,
+                    covered,
+                    grid.origin(coord),
+                    info.extent(),
+                ))
+            })
+            .collect::<Result<Vec<_>, ChannelsError>>()?;
         Ok(BrickData::new(bricks))
     }
 

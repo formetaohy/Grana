@@ -25,10 +25,6 @@ fn aces(radiance: vec3<f32>) -> vec3<f32> {
     );
 }
 
-fn dither(position: vec2<f32>) -> f32 {
-    return fract(52.9829189 * fract(dot(position, vec2<f32>(0.06711056, 0.00583715))));
-}
-
 fn sample_noise(position: vec2<f32>, sample: f32) -> f32 {
     var seed = u32(position.x) * 1973u + u32(position.y) * 9277u + u32(sample) * 26699u + 1u;
     seed = (seed ^ 61u) ^ (seed >> 16u);

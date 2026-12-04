@@ -243,7 +243,10 @@ impl Layouts {
         });
         let ao_data = device.create_bind_group_layout(&BindGroupLayoutDescriptor {
             label: Some("grana.ao.data.layout"),
-            entries: &[uniform(0, ShaderStages::FRAGMENT)],
+            entries: &[
+                uniform(0, ShaderStages::FRAGMENT),
+                storage(1, ShaderStages::FRAGMENT, true),
+            ],
         });
         let ao_filter = device.create_bind_group_layout(&BindGroupLayoutDescriptor {
             label: Some("grana.ao.filter.layout"),

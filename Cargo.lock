@@ -3726,6 +3726,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "grana-noise"
+version = "0.2.3"
+
+[[package]]
 name = "grana-object"
 version = "0.2.3"
 dependencies = [
@@ -3754,6 +3758,7 @@ dependencies = [
  "grana-figure",
  "grana-file",
  "grana-gpu",
+ "grana-noise",
  "grana-page",
  "grana-raster",
  "grana-render",
@@ -3968,6 +3973,7 @@ dependencies = [
  "grana-geometry",
  "grana-gpu",
  "grana-log",
+ "grana-noise",
  "grana-volume",
  "half",
  "rayon",

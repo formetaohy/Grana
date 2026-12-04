@@ -2,7 +2,7 @@ use std::sync::Arc;
 
 use grana_offline::Bricks;
 use grana_pipeline::Channels;
-use grana_volume::{BrickData, BrickRequest, ChannelSet, NoData};
+use grana_volume::{BrickData, BrickRequest, NoData};
 
 pub struct ImageBricks {
     channels: Arc<Channels>,
@@ -22,7 +22,7 @@ impl Bricks for ImageBricks {
                 request.level,
                 request.coord,
                 warps,
-                ChannelSet::ALL,
+                request.channels,
             )
             .map_err(|error| error.to_string())
     }
