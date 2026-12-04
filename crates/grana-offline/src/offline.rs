@@ -272,6 +272,7 @@ impl Offline {
         let mut shown: Option<u32> = None;
         let mut cache = grana_engine::Cache::new();
         loop {
+            let wake = std::time::Instant::now();
             if cancel.load(Ordering::Relaxed) {
                 export.discard();
                 return Outcome::Cancelled;
@@ -332,6 +333,7 @@ impl Offline {
                 }
             }
             let planned = iteration.elapsed();
+            let prepped = iteration.saturating_duration_since(wake);
             if let Err(detail) = self.pump(&bricks, &scene, &mut bricks_held) {
                 export.discard();
                 return Outcome::Failed { detail };
@@ -367,7 +369,8 @@ impl Offline {
             if traced {
                 let after = self.renderer.statistics();
                 eprintln!(
-                    "iteration plan={:.1}ms pump={:.1}ms draw={:.1}ms staged={:.1}MiB payload={:.1}MiB textures={} columns={} bricks={} chunks={} copies={}",
+                    "iteration pre={:.1}ms plan={:.1}ms pump={:.1}ms draw={:.1}ms staged={:.1}MiB payload={:.1}MiB textures={} columns={} bricks={} chunks={} copies={}",
+                    prepped.as_secs_f64() * 1.0e3,
                     planned.as_secs_f64() * 1.0e3,
                     pumped.saturating_sub(planned).as_secs_f64() * 1.0e3,
                     iteration.elapsed().saturating_sub(pumped).as_secs_f64() * 1.0e3,

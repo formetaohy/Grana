@@ -336,7 +336,7 @@ impl Renderer {
         });
         let plan_time = planned.elapsed();
         let flushing = std::time::Instant::now();
-        let counters = resources.upload.flush(device, queue);
+        let counters = resources.upload.flush(queue);
         transfer.add(counters);
         let flushed = flushing.elapsed();
         if std::env::var_os("GRANA_TRACE").is_some() {

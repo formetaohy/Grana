@@ -20,14 +20,21 @@ impl Slots {
             grid: [1, 1, 1],
             capacity: 1,
         };
-        for depth in 1..=limit {
-            let Some(per) = wanted.checked_div(depth).filter(|per| *per > 0) else {
+        for across in 1..=limit.min(wanted) {
+            let per = wanted / across;
+            if per == 0 {
                 break;
-            };
-            let side = isqrt(per).min(limit);
-            let capacity = side * side * depth;
-            if capacity <= wanted && capacity > best.capacity {
-                best = Self::new(side, depth);
+            }
+            let down = isqrt(per).min(limit);
+            let deep = (per / down).min(limit);
+            let capacity = across * down * deep;
+            if capacity > best.capacity
+                || (capacity == best.capacity && across > best.grid[0] as usize)
+            {
+                best = Self {
+                    grid: [across as u32, down as u32, deep as u32],
+                    capacity,
+                };
             }
         }
         best
@@ -42,27 +49,14 @@ impl Slots {
             ));
         }
         let wanted = wanted.max(1);
-        let floor = RUN_MINIMUM.min(limit);
-        let mut best: Option<Self> = None;
-        for depth in 1..=limit {
-            let per = wanted.div_ceil(depth);
-            let side = ceil_sqrt(per).max(floor).min(limit);
-            let capacity = side * side * depth;
-            if capacity >= wanted && best.is_none_or(|held| capacity <= held.capacity) {
-                best = Some(Self::new(side, depth));
-            }
-            if depth >= wanted {
-                break;
-            }
-        }
-        best.ok_or_else(|| "the device cannot hold a brick slot".to_string())
-    }
-
-    fn new(side: usize, depth: usize) -> Self {
-        Self {
-            grid: [side as u32, side as u32, depth as u32],
-            capacity: side * side * depth,
-        }
+        let across = limit.min(wanted.max(RUN_MINIMUM));
+        let per = wanted.div_ceil(across);
+        let down = ceil_sqrt(per).min(limit);
+        let deep = per.div_ceil(down).min(limit);
+        Ok(Self {
+            grid: [across as u32, down as u32, deep as u32],
+            capacity: across * down * deep,
+        })
     }
 
     pub(crate) fn grid(self) -> [u32; 3] {

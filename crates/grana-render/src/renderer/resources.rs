@@ -116,7 +116,7 @@ impl Resources {
             crate::label::label_capacity(pyramid),
             coverage.entries(),
         );
-        let upload = crate::upload::Upload::new(device, plan.staging());
+        let upload = crate::upload::Upload::new();
         let (peak_dummy, peak_dummy_read) = crate::peak::dummy(device, layouts);
         let resources = Self {
             pyramid: pyramid.clone(),
@@ -151,7 +151,6 @@ impl Resources {
             + self.occupancy.bytes()
             + self.shadow.bytes()
             + self.scene.bytes()
-            + self.upload.bytes()
             + 2 * crate::peak::SUPPORT_BYTES
     }
 
