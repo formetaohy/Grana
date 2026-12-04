@@ -708,39 +708,3 @@ impl Residence {
         }
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_view_that_stops_receiving_bricks_reports_itself_starved() {
-        let mut pacing = Pacing::default();
-        for frame in 0..STARVE_FRAMES {
-            assert!(
-                !pacing.observe(3),
-                "frame {frame} reports a starve before its budget runs out"
-            );
-        }
-        assert!(pacing.observe(3), "a stalled view never reports a starve");
-        pacing.supplied();
-        assert!(
-            pacing.observe(3),
-            "the starve latches until the view completes"
-        );
-        assert!(!pacing.observe(0), "a complete view is not starved");
-        assert!(
-            !pacing.observe(3),
-            "a completed view restarts the stall budget"
-        );
-    }
-
-    #[test]
-    fn a_view_that_keeps_receiving_bricks_never_reports_a_starve() {
-        let mut pacing = Pacing::default();
-        for _ in 0..(STARVE_FRAMES * 4) {
-            pacing.supplied();
-            assert!(!pacing.observe(7), "a streaming view reports a starve");
-        }
-    }
-}

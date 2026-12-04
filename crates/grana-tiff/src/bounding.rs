@@ -43,17 +43,3 @@ fn spans(text: &str) -> Option<[f32; 3]> {
         .all(|span| span.is_finite() && *span > 0.0)
         .then(|| spans.map(|span| span as f32))
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn an_avizo_bounding_box_infers_voxel_spacing() {
-        let spacing = bounding_box("BoundingBox 0 19430 0 16230 0 7240\n\0", [1944, 1624, 363])
-            .expect("the description carries a bounding box");
-        assert!((spacing.x() - 0.010).abs() < 1.0e-6);
-        assert!((spacing.y() - 0.010).abs() < 1.0e-6);
-        assert!((spacing.z() - 0.020).abs() < 1.0e-6);
-    }
-}

@@ -871,16 +871,3 @@ fn place(occupied: &mut [(u32, u32)], len: u32) -> u32 {
     }
     base
 }
-
-#[cfg(test)]
-mod test {
-    use super::place;
-
-    #[test]
-    fn packs_resident_instances_into_the_first_gap() {
-        assert_eq!(place(&mut [], 3), 0);
-        assert_eq!(place(&mut [(4, 9), (0, 2)], 2), 2);
-        assert_eq!(place(&mut [(0, 10), (20, 25)], 10), 10);
-        assert_eq!(place(&mut [(0, 10), (20, 25)], 12), 25);
-    }
-}

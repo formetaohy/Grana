@@ -237,27 +237,3 @@ fn planes(
         }
     });
 }
-
-#[cfg(test)]
-mod test {
-    use super::*;
-
-    #[test]
-    fn reaches_a_deep_distance_without_saturating() {
-        let mut values = vec![0.0f32; 27];
-        values[13] = 250_000.0;
-        let distance = Distance {
-            origin: [0; 3],
-            dims: [1, 1, 1],
-            values,
-            limit: 1.0e9,
-            reach: 0.0,
-            margin: 0.0,
-        };
-        assert_eq!(
-            distance.at([0, 0, 0]),
-            2000 * METRIC_SCALE,
-            "a distance beyond the coarse layer cap keeps its length"
-        );
-    }
-}

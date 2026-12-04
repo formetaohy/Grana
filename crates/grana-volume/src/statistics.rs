@@ -4,7 +4,9 @@ use crate::{Histogram, Intensity, NoData, VoxelData, VoxelSemantics};
 
 const DISTINCT_LIMIT: usize = 65536;
 
-const ADJACENCY_AGREEMENT: f64 = 0.75;
+const CONSTANCY: f64 = 0.7;
+
+const SPARSITY: f64 = 0.25;
 
 const ADJACENCY_FLOOR: u64 = 64;
 
@@ -16,7 +18,10 @@ pub const LABEL_LIMIT: u32 = 65535;
 pub(crate) struct Evidence {
     integral: bool,
     pairs: u64,
-    equal: u64,
+    held: u64,
+    held_equal: u64,
+    held_jumps: u64,
+    held_spread: f64,
 }
 
 impl Evidence {
@@ -24,7 +29,10 @@ impl Evidence {
         Self {
             integral: true,
             pairs: 0,
-            equal: 0,
+            held: 0,
+            held_equal: 0,
+            held_jumps: 0,
+            held_spread: 0.0,
         }
     }
 
@@ -35,7 +43,15 @@ impl Evidence {
     pub(crate) fn neighbour(&mut self, previous: &mut Option<f64>, value: f64) {
         if let Some(last) = *previous {
             self.pairs += 1;
-            self.equal += u64::from(last.to_bits() == value.to_bits());
+            if last != 0.0 || value != 0.0 {
+                self.held += 1;
+                let same = last.to_bits() == value.to_bits();
+                self.held_equal += u64::from(same);
+                if !same {
+                    self.held_jumps += 1;
+                    self.held_spread += (value - last).abs();
+                }
+            }
         }
         *previous = Some(value);
     }
@@ -43,7 +59,10 @@ impl Evidence {
     pub(crate) fn merge(&mut self, other: Self) {
         self.integral &= other.integral;
         self.pairs += other.pairs;
-        self.equal += other.equal;
+        self.held += other.held;
+        self.held_equal += other.held_equal;
+        self.held_jumps += other.held_jumps;
+        self.held_spread += other.held_spread;
     }
 
     pub(crate) fn domain(self, low: f64, high: f64, distinct: u32) -> Option<u32> {
@@ -53,12 +72,13 @@ impl Evidence {
         if !(2.0..=f64::from(LABEL_LIMIT)).contains(&high) {
             return None;
         }
-        let identifiers = self.equal as f64 >= ADJACENCY_AGREEMENT * self.pairs as f64;
         let span = high as u32;
-        if !identifiers || span > NAMED_EVERY * distinct {
+        if span > NAMED_EVERY * distinct || self.held < ADJACENCY_FLOOR {
             return None;
         }
-        Some(span)
+        let constancy = self.held_equal as f64 >= CONSTANCY * self.held as f64;
+        let sparsity = self.held_spread >= SPARSITY * self.held_jumps.max(1) as f64 * (high - low);
+        (constancy || sparsity).then_some(span)
     }
 }
 

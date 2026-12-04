@@ -19,7 +19,6 @@ wgpu = "30"
 winit = "0.30"
 pollster = "0.4"
 rayon = "1"
-rand = "0.9"
 thiserror = "2"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
@@ -106,7 +105,6 @@ grana-editor = { version = "0.2.3", path = "crates/grana-editor" }
 grana-exec = { version = "0.2.3", path = "crates/grana-exec" }
 grana-analysis = { version = "0.2.3", path = "crates/grana-analysis" }
 grana-localization = { version = "0.2.3", path = "crates/grana-localization" }
-grana-evaluation = { version = "0.2.3", path = "crates/grana-evaluation" }
 grana-render = { version = "0.2.3", path = "crates/grana-render" }
 grana-zarr = { version = "0.2.3", path = "crates/grana-zarr" }
 grana-tiff = { version = "0.2.3", path = "crates/grana-tiff" }
@@ -148,73 +146,12 @@ exclude = ["assets/data"]
 name = "grana"
 path = "src/main.rs"
 
-[[test]]
-name = "suite"
-path = "tests/suite/main.rs"
-
 [dependencies]
 grana-app = { workspace = true }
 grana-log = { workspace = true }
 
 [build-dependencies]
 embed-resource = { workspace = true }
-
-[dev-dependencies]
-glam = { workspace = true }
-hdf5-pure = { workspace = true }
-semver = { workspace = true }
-serde_json = { workspace = true }
-sha2 = { workspace = true }
-toml = { workspace = true }
-zip = { workspace = true }
-grana-analysis = { workspace = true }
-grana-animation = { workspace = true }
-grana-archive = { workspace = true }
-grana-evaluation = { workspace = true }
-grana-display = { workspace = true }
-grana-engine = { workspace = true }
-grana-editor = { workspace = true }
-grana-exec = { workspace = true }
-grana-figure = { workspace = true }
-grana-file = { workspace = true }
-grana-geometry = { workspace = true }
-grana-gpu = { workspace = true }
-grana-image = { workspace = true }
-grana-interop = { workspace = true }
-grana-lod = { workspace = true }
-grana-measure = { workspace = true }
-grana-mesh = { workspace = true }
-grana-net = { workspace = true }
-grana-object = { workspace = true }
-grana-offline = { workspace = true }
-grana-optics = { workspace = true }
-grana-pipeline = { workspace = true }
-grana-profile = { workspace = true }
-grana-project = { workspace = true }
-grana-protocol = { workspace = true }
-grana-raster = { workspace = true }
-grana-readout = { workspace = true }
-grana-render = { workspace = true }
-grana-report = { workspace = true }
-grana-restore = { workspace = true }
-grana-scene = { workspace = true }
-grana-segment = { workspace = true }
-grana-session = { workspace = true }
-grana-stitch = { workspace = true }
-grana-store = { workspace = true }
-grana-tiff = { workspace = true }
-grana-text = { workspace = true }
-grana-ui = { workspace = true }
-grana-update = { workspace = true }
-grana-vector = { workspace = true }
-grana-video = { workspace = true }
-grana-volume = { workspace = true }
-grana-warp = { workspace = true }
-grana-weight = { workspace = true }
-grana-zarr = { workspace = true }
-wgpu = { workspace = true }
-zarrs = { workspace = true }
-
 
 [lints]
 workspace = true

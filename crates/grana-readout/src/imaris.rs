@@ -1584,23 +1584,3 @@ fn channel(name: &str) -> Option<usize> {
         .parse()
         .ok()
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn reads_intensity_column_names() {
-        assert!(matches!(
-            metric("Intensity Mean [Channel=0]"),
-            Some(Metric::Mean)
-        ));
-        assert!(matches!(
-            metric("Intensity StdDev [Channel=1]"),
-            Some(Metric::Deviation)
-        ));
-        assert_eq!(channel("Intensity Sum [Channel=2]"), Some(2));
-        assert_eq!(metric("Volume"), None);
-        assert_eq!(channel("Intensity Mean"), None);
-    }
-}

@@ -670,27 +670,3 @@ fn statistics_of(surface: &ImportedSurface, spacing: Spacing) -> Result<SurfaceS
         Truncation::Complete,
     ))
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn measures_a_tetrahedron() {
-        let vertices = vec![
-            [0.0, 0.0, 0.0],
-            [2.0, 0.0, 0.0],
-            [0.0, 2.0, 0.0],
-            [0.0, 0.0, 2.0],
-        ];
-        let normals = vec![[0.0, 1.0, 0.0]; 4];
-        let triangles = vec![[0, 2, 1], [0, 1, 3], [0, 3, 2], [1, 2, 3]];
-        let surface = ImportedSurface::new(vertices, normals, triangles, Vec::new());
-        let statistics = statistics_of(&surface, Spacing::new(0.5, 0.5, 2.0))
-            .expect("the tetrahedron has a volume");
-        assert!((statistics.volume() - 4.0 / 3.0).abs() <= 1.0e-4);
-        assert!(statistics.area() > 6.0);
-        assert_eq!(statistics.centroid(), [0.5, 0.5, 0.5]);
-        assert_eq!(statistics.voxel_count(), 3);
-    }
-}

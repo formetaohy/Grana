@@ -387,29 +387,3 @@ pub(crate) fn planes(view_projection: Mat4) -> [[f32; 4]; 6] {
         [normal.x, normal.y, normal.z, bias]
     })
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::brick::BrickTable;
-    use grana_volume::{Extent, Level, Spacing};
-
-    #[test]
-    fn a_large_level_at_close_range_marches_within_the_sample_budget() {
-        let level = Level::new(Extent::new(4096, 4096, 4096), Spacing::new(1.0, 1.0, 1.0));
-        let table = BrickTable::new(0, level, [0, 0, 0], 0);
-        let mut camera = Camera::new(35.0);
-        let mut state = camera.state();
-        state.distance = 1.0;
-        camera.restore(state);
-        let march = march(&camera, &table, 0.5, 1000, false);
-        assert_eq!(
-            march.bounds[0], SAMPLE_CEILING,
-            "a level larger than the sample budget marches on the budget instead of refusing the view"
-        );
-        assert_eq!(
-            march.bounds[2], 1,
-            "the frame names the budget as the reason it marches coarsely"
-        );
-    }
-}

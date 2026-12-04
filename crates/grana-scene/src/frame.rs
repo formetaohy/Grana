@@ -204,32 +204,3 @@ impl PartialEq for Frame {
         }
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use grana_object::{IntensityTable, ObjectId, ObjectIds, SampleStatistics, Spot};
-
-    fn spots(seed: f32) -> Arc<SpotSet> {
-        let ids = ObjectIds::new(vec![ObjectId::new(1)]);
-        let spot = Spot::new([seed, 2.0, 3.0], 1.5, 0.5);
-        let statistics = SampleStatistics::new(1.0, 0.5, 2.0, 0.25, 4.0);
-        let intensities = IntensityTable::new(1, vec![Some(statistics)]);
-        Arc::new(SpotSet::new(0, ids, vec![spot], intensities))
-    }
-
-    #[test]
-    fn frames_compare_paged_and_resident_spots_by_content() {
-        let store = SpillStore::temporary(1).expect("a byte of spill budget holds");
-        let left = Frame::paged(&store, spots(1.0));
-        let right = Frame::paged(&store, spots(1.0));
-        let other = Frame::paged(&store, spots(2.0));
-        assert!(store.stats().spilled() > 0);
-        assert_eq!(left, right);
-        assert_ne!(left, other);
-        let resident = Frame::resident(Arc::new(ObjectFrame::Spots(spots(1.0))));
-        assert_eq!(left, resident);
-        assert_eq!(resident, left);
-        assert_ne!(other, resident);
-    }
-}

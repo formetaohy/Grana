@@ -3398,62 +3398,8 @@ name = "grana"
 version = "0.2.3"
 dependencies = [
  "embed-resource",
- "glam",
- "grana-analysis",
- "grana-animation",
  "grana-app",
- "grana-archive",
- "grana-display",
- "grana-editor",
- "grana-engine",
- "grana-evaluation",
- "grana-exec",
- "grana-figure",
- "grana-file",
- "grana-geometry",
- "grana-gpu",
- "grana-image",
- "grana-interop",
- "grana-lod",
  "grana-log",
- "grana-measure",
- "grana-mesh",
- "grana-net",
- "grana-object",
- "grana-offline",
- "grana-optics",
- "grana-pipeline",
- "grana-profile",
- "grana-project",
- "grana-protocol",
- "grana-raster",
- "grana-readout",
- "grana-render",
- "grana-report",
- "grana-restore",
- "grana-scene",
- "grana-segment",
- "grana-session",
- "grana-stitch",
- "grana-store",
- "grana-text",
- "grana-tiff",
- "grana-ui",
- "grana-update",
- "grana-vector",
- "grana-video",
- "grana-volume",
- "grana-warp",
- "grana-weight",
- "grana-zarr",
- "hdf5-pure",
- "semver",
- "serde_json",
- "sha2",
- "toml",
- "wgpu",
- "zarrs",
- "zip 9.4.1",
 ]
 
 [[package]]
@@ -3465,7 +3411,6 @@ dependencies = [
  "glam",
  "grana-assign",
  "grana-display",
- "grana-evaluation",
  "grana-geometry",
  "grana-localization",
  "grana-log",
@@ -3629,15 +3574,6 @@ dependencies = [
  "grana-scene",
  "grana-volume",
  "wgpu",
-]
-
-[[package]]
-name = "grana-evaluation"
-version = "0.2.3"
-dependencies = [
- "grana-assign",
- "grana-object",
- "rand 0.9.5",
 ]
 
 [[package]]
