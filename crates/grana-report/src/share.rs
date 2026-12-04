@@ -251,7 +251,7 @@ fn statistics(page: &mut String, table: &Table, name: &str) {
             let _ = write!(
                 page,
                 "<td>{}</td>",
-                number(measured.present().unwrap_or(f32::NAN), decimals)
+                number(measured.present().unwrap_or(f64::NAN), decimals)
             );
         }
         let _ = writeln!(page, "<td>{}</td></tr>", support(values.len(), rows));
@@ -338,8 +338,8 @@ fn window(table: &Table) -> Window {
         else {
             continue;
         };
-        low[axis] = column.0;
-        high[axis] = column.1;
+        low[axis] = column.0 as f32;
+        high[axis] = column.1 as f32;
     }
     if low.iter().chain(&high).all(|value| value.is_finite())
         && let Some(window) = Window::new(low, high)
@@ -385,7 +385,7 @@ fn plural(value: usize, one: &str, many: &str) -> String {
     }
 }
 
-fn number(value: f32, decimals: u8) -> String {
+fn number(value: f64, decimals: u8) -> String {
     if !value.is_finite() {
         return "—".to_string();
     }

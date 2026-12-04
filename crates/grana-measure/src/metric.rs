@@ -57,13 +57,13 @@ impl Statistic {
         }
     }
 
-    pub fn value(self, statistics: Option<SampleStatistics>) -> f32 {
+    pub fn value(self, statistics: Option<SampleStatistics>) -> f64 {
         let Some(statistics) = statistics else {
-            return f32::NAN;
+            return f64::NAN;
         };
         match self {
             Self::Mean => statistics.mean(),
-            Self::Sum => statistics.sum() as f32,
+            Self::Sum => statistics.sum(),
             Self::Minimum => statistics.minimum(),
             Self::Maximum => statistics.maximum(),
             Self::Deviation => statistics.deviation(),
@@ -310,7 +310,7 @@ impl Measurement {
         !matches!(self, Self::Position(_))
     }
 
-    pub fn value(self, objects: Objects<'_>, object: usize, step: f32) -> f32 {
+    pub fn value(self, objects: Objects<'_>, object: usize, step: f32) -> f64 {
         assert!(
             step.is_finite() && step > 0.0,
             "a Sholl analysis steps a positive radius"
@@ -320,10 +320,10 @@ impl Measurement {
             Objects::Spots(set) => {
                 let spot = set.spots()[object];
                 match self {
-                    Self::Position(axis) => spot.center()[axis],
-                    Self::Diameter => 2.0 * spot.equivalent_radius(),
-                    Self::Contrast => spot.quality(),
-                    Self::Precision(axis) => spot.sigma()[axis],
+                    Self::Position(axis) => f64::from(spot.center()[axis]),
+                    Self::Diameter => 2.0 * f64::from(spot.equivalent_radius()),
+                    Self::Contrast => f64::from(spot.quality()),
+                    Self::Precision(axis) => f64::from(spot.sigma()[axis]),
                     Self::Intensity { channel, statistic } => {
                         statistic.value(intensities.object(object, channel))
                     }
@@ -337,37 +337,37 @@ impl Measurement {
                 let body = set.body(object);
                 let nucleus = set.nucleus(object);
                 match self {
-                    Self::NucleusVolume => nucleus.volume() as f32,
-                    Self::NucleusArea => nucleus.area() as f32,
-                    Self::NucleusSphericity => nucleus.sphericity() as f32,
-                    Self::CytoplasmVolume => (body.volume() - nucleus.volume()).max(0.0) as f32,
-                    Self::NuclearRatio => (nucleus.volume() / body.volume()) as f32,
+                    Self::NucleusVolume => nucleus.volume(),
+                    Self::NucleusArea => nucleus.area(),
+                    Self::NucleusSphericity => nucleus.sphericity(),
+                    Self::CytoplasmVolume => (body.volume() - nucleus.volume()).max(0.0),
+                    Self::NuclearRatio => nucleus.volume() / body.volume(),
                     _ => self.body(body, intensities, object, "cells"),
                 }
             }
             Objects::Filaments(set) => {
                 let statistics = set.objects()[object];
                 match self {
-                    Self::Position(axis) => statistics.centroid()[axis],
-                    Self::Length => statistics.length() as f32,
-                    Self::Diameter => statistics.diameter() as f32,
-                    Self::Volume => statistics.volume() as f32,
-                    Self::Branches => statistics.branches() as f32,
-                    Self::Terminals => statistics.terminals() as f32,
-                    Self::Junctions => statistics.junctions() as f32,
-                    Self::Nodes => statistics.nodes() as f32,
+                    Self::Position(axis) => f64::from(statistics.centroid()[axis]),
+                    Self::Length => statistics.length(),
+                    Self::Diameter => statistics.diameter(),
+                    Self::Volume => statistics.volume(),
+                    Self::Branches => statistics.branches() as f64,
+                    Self::Terminals => statistics.terminals() as f64,
+                    Self::Junctions => statistics.junctions() as f64,
+                    Self::Nodes => statistics.nodes() as f64,
                     Self::BranchDepth | Self::Strahler => set.skeletons()[object]
                         .branching()
-                        .map_or(f32::NAN, |branching| match self {
-                            Self::Strahler => branching.strahler() as f32,
-                            _ => branching.depth() as f32,
+                        .map_or(f64::NAN, |branching| match self {
+                            Self::Strahler => branching.strahler() as f64,
+                            _ => branching.depth() as f64,
                         }),
                     Self::ShollPeakRadius | Self::ShollPeakIntersections => set.skeletons()[object]
                         .sholl(step)
                         .and_then(|sholl| sholl.peak())
-                        .map_or(f32::NAN, |(radius, intersections)| match self {
-                            Self::ShollPeakRadius => radius,
-                            _ => intersections as f32,
+                        .map_or(f64::NAN, |(radius, intersections)| match self {
+                            Self::ShollPeakRadius => f64::from(radius),
+                            _ => intersections as f64,
                         }),
                     Self::Intensity { channel, statistic } => {
                         statistic.value(intensities.object(object, channel))
@@ -376,7 +376,7 @@ impl Measurement {
                 }
             }
             Objects::Points(points) => match self {
-                Self::Position(axis) => points.position(object)[axis],
+                Self::Position(axis) => f64::from(points.position(object)[axis]),
                 Self::Intensity { channel, statistic } => {
                     statistic.value(intensities.object(object, channel))
                 }
@@ -391,23 +391,23 @@ impl Measurement {
         intensities: &IntensityTable,
         object: usize,
         kind: &str,
-    ) -> f32 {
+    ) -> f64 {
         match self {
-            Self::Position(axis) => statistics.centroid()[axis],
-            Self::Volume => statistics.volume() as f32,
-            Self::Area => statistics.area() as f32,
-            Self::Sphericity => statistics.sphericity() as f32,
+            Self::Position(axis) => f64::from(statistics.centroid()[axis]),
+            Self::Volume => statistics.volume(),
+            Self::Area => statistics.area(),
+            Self::Sphericity => statistics.sphericity(),
             Self::MaxDiameter => statistics
                 .shape()
-                .map_or(f32::NAN, |shape| shape.diameter() as f32),
+                .map_or(f64::NAN, |shape| shape.diameter()),
             Self::HullVolume => statistics
                 .shape()
-                .map_or(f32::NAN, |shape| shape.hull_volume() as f32),
+                .map_or(f64::NAN, |shape| shape.hull_volume()),
             Self::Ellipsoid(axis) => statistics
                 .shape()
-                .map_or(f32::NAN, |shape| shape.axes()[axis] as f32),
-            Self::Voxels => statistics.voxel_count() as f32,
-            Self::Truncated => f32::from(u8::from(statistics.truncated())),
+                .map_or(f64::NAN, |shape| shape.axes()[axis]),
+            Self::Voxels => statistics.voxel_count() as f64,
+            Self::Truncated => f64::from(u8::from(statistics.truncated())),
             Self::Intensity { channel, statistic } => {
                 statistic.value(intensities.object(object, channel))
             }
@@ -415,7 +415,7 @@ impl Measurement {
         }
     }
 
-    fn unsupported(self, kind: &str) -> f32 {
+    fn unsupported(self, kind: &str) -> f64 {
         panic!("the measurement {self:?} is not measured on {kind}")
     }
 
@@ -570,25 +570,23 @@ impl TrackMeasurement {
         }
     }
 
-    pub fn value(self, track: TrackId, set: &TrackSet) -> f32 {
+    pub fn value(self, track: TrackId, set: &TrackSet) -> f64 {
         let entry = set.track(track).expect("the track exists");
         let statistics = set.statistics(track).expect("the track has statistics");
         match self {
-            Self::Track => track.raw() as f32,
-            Self::Parent => set.parent(track).map_or(0.0, |parent| parent.raw() as f32),
-            Self::Daughters => set.children(track).count() as f32,
-            Self::First => (entry.start() + 1) as f32,
-            Self::Last => (entry.end() + 1) as f32,
-            Self::Nodes => entry.nodes().len() as f32,
-            Self::Frames => statistics.frames() as f32,
-            Self::Duration => statistics.duration() as f32,
-            Self::Length => statistics.length() as f32,
-            Self::Displacement => statistics.displacement() as f32,
-            Self::Speed => statistics.speed().map_or(f32::NAN, |speed| speed as f32),
-            Self::Straightness => statistics
-                .straightness()
-                .map_or(f32::NAN, |straightness| straightness as f32),
-            Self::Confidence => set.confidence(track).map_or(f32::NAN, |value| value as f32),
+            Self::Track => track.raw() as f64,
+            Self::Parent => set.parent(track).map_or(0.0, |parent| parent.raw() as f64),
+            Self::Daughters => set.children(track).count() as f64,
+            Self::First => (entry.start() + 1) as f64,
+            Self::Last => (entry.end() + 1) as f64,
+            Self::Nodes => entry.nodes().len() as f64,
+            Self::Frames => statistics.frames() as f64,
+            Self::Duration => statistics.duration(),
+            Self::Length => statistics.length(),
+            Self::Displacement => statistics.displacement(),
+            Self::Speed => statistics.speed().unwrap_or(f64::NAN),
+            Self::Straightness => statistics.straightness().unwrap_or(f64::NAN),
+            Self::Confidence => set.confidence(track).unwrap_or(f64::NAN),
         }
     }
 }

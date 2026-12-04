@@ -52,20 +52,20 @@ impl Grouping {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Threshold(f32);
+pub struct Threshold(f64);
 
 impl Threshold {
     pub const DEFAULT: Self = Self(0.5);
 
-    pub fn new(value: f32) -> Option<Self> {
+    pub fn new(value: f64) -> Option<Self> {
         (value.is_finite() && 0.0 < value && value < 1.0).then_some(Self(value))
     }
 
-    pub fn value(self) -> f32 {
+    pub fn value(self) -> f64 {
         self.0
     }
 
-    fn measured(self, score: f32) -> Measured {
+    fn measured(self, score: f64) -> Measured {
         Measured::new(if score >= self.0 { 1.0 } else { 0.0 }, 1)
     }
 }
@@ -95,13 +95,7 @@ impl Quantile {
     }
 
     fn codes(&self, values: &[Measured]) -> Option<Vec<Measured>> {
-        let sample = Sample::new(
-            values
-                .iter()
-                .filter_map(|value| value.present())
-                .map(f64::from)
-                .collect(),
-        )?;
+        let sample = Sample::new(values.iter().filter_map(|value| value.present()).collect())?;
         let classes = f64::from(self.classes);
         let edges = (1..self.classes)
             .map(|order| sample.quantile(100.0 * f64::from(order) / classes))
@@ -111,8 +105,8 @@ impl Quantile {
                 .iter()
                 .map(|value| {
                     value.present().map_or(Measured::ABSENT, |value| {
-                        let code = edges.partition_point(|edge| *edge < f64::from(value));
-                        Measured::new(code as f32, 1)
+                        let code = edges.partition_point(|edge| *edge < value);
+                        Measured::new(code as f64, 1)
                     })
                 })
                 .collect(),

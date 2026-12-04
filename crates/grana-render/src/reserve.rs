@@ -256,7 +256,7 @@ fn dataset(pyramid: &Pyramid, slots: Slots, record_limit: usize, labels: usize) 
     let (_, records) = BrickArena::plan(pyramid, record_limit)
         .expect("a planned arena holds the records of its levels");
     let mut charges = Charges::default();
-    charges.set(Charge::Atlas, atlas::bytes(slots, pyramid.channel_count()));
+    charges.set(Charge::Atlas, atlas::bytes(slots, pyramid.channels()));
     charges.set(Charge::Records, brick::size(records));
     charges.set(Charge::Occupancy, occupancy::bytes(capacity));
     charges.set(Charge::Shadow, shadow::bytes(pyramid));
@@ -282,11 +282,13 @@ fn palette_entries(pyramid: &Pyramid) -> usize {
 
 pub(crate) fn slot_bytes(pyramid: &Pyramid) -> u64 {
     let channels = pyramid.channel_count();
+    let depths = grana_volume::depths(pyramid.channels());
     (0..grana_volume::pack_count(channels))
-        .map(|pack| grana_volume::texels(grana_volume::components(channels, pack)) as u64)
-        .sum::<u64>()
+        .map(|pack| {
+            grana_volume::texels(grana_volume::components(channels, pack)) * depths[pack].bytes()
+        })
+        .sum::<usize>() as u64
         * (grana_volume::PADDED_SIDE as u64).pow(3)
-        * size_of::<u16>() as u64
 }
 
 pub(crate) fn least(pyramid: &Pyramid, slot_bytes: u64, labels: usize) -> u64 {

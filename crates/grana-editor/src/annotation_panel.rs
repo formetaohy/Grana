@@ -471,7 +471,7 @@ struct PointTable {
 #[derive(Hash)]
 struct PointRow {
     name: String,
-    values: Option<[u32; 4]>,
+    values: Option<[u64; 4]>,
 }
 
 fn measurement_card<'a>(
@@ -600,7 +600,7 @@ fn point_table_card<'a>(
             for (column, value) in values.into_iter().enumerate() {
                 painter.text_in(
                     cell(rect, top, column),
-                    &number(f32::from_bits(value)),
+                    &number(f64::from_bits(value)),
                     TextStyle::new(font, theme.palette.on_surface).aligned(Align::End),
                     Align::Center,
                 );
@@ -617,7 +617,7 @@ fn cell(rect: Rect, top: f32, column: usize) -> Rect {
     )
 }
 
-fn number(value: f32) -> String {
+fn number(value: f64) -> String {
     let magnitude = value.abs();
     if magnitude >= 1.0e5 {
         format!("{value:.1e}")

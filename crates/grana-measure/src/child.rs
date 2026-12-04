@@ -138,17 +138,17 @@ impl ChildMetric {
         }
     }
 
-    pub fn value(self, objects: Objects<'_>, object: usize) -> f32 {
+    pub fn value(self, objects: Objects<'_>, object: usize) -> f64 {
         let intensities = objects.intensities();
         match objects {
             Objects::Spots(set) => {
                 let spot = set.spots()[object];
                 match self {
-                    Self::Diameter => 2.0 * spot.equivalent_radius(),
-                    Self::Contrast => spot.quality(),
+                    Self::Diameter => 2.0 * f64::from(spot.equivalent_radius()),
+                    Self::Contrast => f64::from(spot.quality()),
                     Self::Intensity(channel) => intensities
                         .object(object, channel)
-                        .map_or(f32::NAN, |statistics| statistics.mean()),
+                        .map_or(f64::NAN, |statistics| statistics.mean()),
                     Self::Volume
                     | Self::Area
                     | Self::Sphericity
@@ -165,13 +165,13 @@ impl ChildMetric {
             Objects::Surfaces(set) => {
                 let statistics = set.objects()[object];
                 match self {
-                    Self::Volume => statistics.volume() as f32,
-                    Self::Area => statistics.area() as f32,
-                    Self::Sphericity => statistics.sphericity() as f32,
-                    Self::Voxels => statistics.voxel_count() as f32,
+                    Self::Volume => statistics.volume(),
+                    Self::Area => statistics.area(),
+                    Self::Sphericity => statistics.sphericity(),
+                    Self::Voxels => statistics.voxel_count() as f64,
                     Self::Intensity(channel) => intensities
                         .object(object, channel)
-                        .map_or(f32::NAN, |statistics| statistics.mean()),
+                        .map_or(f64::NAN, |statistics| statistics.mean()),
                     Self::Diameter
                     | Self::Contrast
                     | Self::Length
@@ -186,13 +186,13 @@ impl ChildMetric {
             Objects::Cells(set) => {
                 let statistics = set.body(object);
                 match self {
-                    Self::Volume => statistics.volume() as f32,
-                    Self::Area => statistics.area() as f32,
-                    Self::Sphericity => statistics.sphericity() as f32,
-                    Self::Voxels => statistics.voxel_count() as f32,
+                    Self::Volume => statistics.volume(),
+                    Self::Area => statistics.area(),
+                    Self::Sphericity => statistics.sphericity(),
+                    Self::Voxels => statistics.voxel_count() as f64,
                     Self::Intensity(channel) => intensities
                         .object(object, channel)
-                        .map_or(f32::NAN, |statistics| statistics.mean()),
+                        .map_or(f64::NAN, |statistics| statistics.mean()),
                     Self::Diameter
                     | Self::Contrast
                     | Self::Length
@@ -207,16 +207,16 @@ impl ChildMetric {
             Objects::Filaments(set) => {
                 let statistics = set.objects()[object];
                 match self {
-                    Self::Length => statistics.length() as f32,
-                    Self::Diameter => statistics.diameter() as f32,
-                    Self::Volume => statistics.volume() as f32,
-                    Self::Branches => statistics.branches() as f32,
-                    Self::Terminals => statistics.terminals() as f32,
-                    Self::Junctions => statistics.junctions() as f32,
-                    Self::Nodes => statistics.nodes() as f32,
+                    Self::Length => statistics.length(),
+                    Self::Diameter => statistics.diameter(),
+                    Self::Volume => statistics.volume(),
+                    Self::Branches => statistics.branches() as f64,
+                    Self::Terminals => statistics.terminals() as f64,
+                    Self::Junctions => statistics.junctions() as f64,
+                    Self::Nodes => statistics.nodes() as f64,
                     Self::Intensity(channel) => intensities
                         .object(object, channel)
-                        .map_or(f32::NAN, |statistics| statistics.mean()),
+                        .map_or(f64::NAN, |statistics| statistics.mean()),
                     Self::Contrast | Self::Area | Self::Sphericity | Self::Voxels => {
                         panic!("the filament child metric {self:?} is read from filaments")
                     }
@@ -373,9 +373,9 @@ impl<'a> Child<'a> {
         &self.fields
     }
 
-    pub fn values(&self, parents: &Objects<'_>, field: ChildField) -> Vec<f32> {
+    pub fn values(&self, parents: &Objects<'_>, field: ChildField) -> Vec<f64> {
         let Some((objects, members)) = self.assignments() else {
-            return vec![f32::NAN; parents.count()];
+            return vec![f64::NAN; parents.count()];
         };
         let slots = parents.count();
         match field {
@@ -395,9 +395,9 @@ impl<'a> Child<'a> {
                     };
                     let parent = parent_of(parents, *member);
                     counts[parent] += 1;
-                    accumulators[parent].push(f64::from(metric.value(objects, child)));
+                    accumulators[parent].push(metric.value(objects, child));
                 }
-                let mut values = vec![f32::NAN; slots];
+                let mut values = vec![f64::NAN; slots];
                 for parent in 0..slots {
                     if counts[parent] > 0 {
                         values[parent] = statistic.value(accumulators[parent].sample_statistics());
@@ -408,9 +408,9 @@ impl<'a> Child<'a> {
         }
     }
 
-    pub fn columns(&self, parents: &Objects<'_>) -> Vec<Vec<f32>> {
+    pub fn columns(&self, parents: &Objects<'_>) -> Vec<Vec<f64>> {
         let slots = parents.count();
-        let mut values = vec![vec![f32::NAN; slots]; self.fields.len()];
+        let mut values = vec![vec![f64::NAN; slots]; self.fields.len()];
         let Some((objects, members)) = self.assignments() else {
             return values;
         };
@@ -436,13 +436,12 @@ impl<'a> Child<'a> {
             let parent = parent_of(parents, *member);
             counts[parent] += 1;
             for (slot, (_, metric, _)) in assignments.iter().enumerate() {
-                accumulators[parent * assignments.len() + slot]
-                    .push(f64::from(metric.value(objects, child)));
+                accumulators[parent * assignments.len() + slot].push(metric.value(objects, child));
             }
         }
         if let Some(index) = count {
             for parent in 0..slots {
-                values[index][parent] = counts[parent] as f32;
+                values[index][parent] = counts[parent] as f64;
             }
         }
         for parent in 0..slots {

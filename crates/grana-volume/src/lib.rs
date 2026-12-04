@@ -51,8 +51,8 @@ pub use intensity::Intensity;
 pub use level::Level;
 pub use no_data::NoData;
 pub use pack::{
-    PACK, PACK_LIMIT, Pack, PackedBrick, components, fill_is_background, pack_count, packed_bytes,
-    texels,
+    PACK, PACK_LIMIT, Pack, PackedBrick, components, depth, depths, fill_is_background, pack_count,
+    packed_bytes, texels,
 };
 pub use prior::{Evidence, Illumination, Prior};
 pub use pyramid::Pyramid;
@@ -72,4 +72,6 @@ pub use transfer::{
     Stop, TransferFunction, linear_to_srgb, srgb_component_to_linear, srgb_to_linear,
 };
 pub use volume::{Channel, Volume};
-pub use voxel::{Placement, UNIT_MAXIMUM, VoxelData, VoxelFormat, VoxelUnits, VoxelValue};
+pub use voxel::{
+    Depth, Placement, Quantum, UNIT_MAXIMUM, VoxelData, VoxelFormat, VoxelUnits, VoxelValue,
+};

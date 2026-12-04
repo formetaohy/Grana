@@ -71,9 +71,9 @@ impl ObjectColor {
         relation: Option<&RelationFrame>,
         object: usize,
         step: f32,
-    ) -> f32 {
+    ) -> f64 {
         match self {
-            Self::Identity => object as f32,
+            Self::Identity => object as f64,
             Self::Measurement(measurement) => measurement.value(objects, object, step),
             Self::Relation { field, .. } => {
                 relation_value(field, relation, Some(objects.id(object)))
@@ -103,6 +103,7 @@ impl ObjectColor {
             if !value.is_finite() {
                 return accumulated;
             }
+            let value = value as f32;
             Some(match accumulated {
                 None => (value, value),
                 Some((minimum, maximum)) => (minimum.min(value), maximum.max(value)),

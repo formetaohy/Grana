@@ -325,9 +325,7 @@ impl TableRequest {
                                 };
                                 values[row as usize] = coloc
                                     .metric(frame.time(), object, metric)
-                                    .map_or(Measured::ABSENT, |value| {
-                                        Measured::new(value as f32, 1)
-                                    });
+                                    .map_or(Measured::ABSENT, |value| Measured::new(value, 1));
                             }
                         });
                         values
@@ -373,7 +371,7 @@ fn aggregate_scores(
             let Some(tracks) = tracks else {
                 return Vec::new();
             };
-            let mut collected = vec![Vec::<f32>::new(); tracks.len()];
+            let mut collected = vec![Vec::<f64>::new(); tracks.len()];
             source.visit_all(&mut |frame: Frame<'_>| {
                 for object in 0..frame.objects().count() {
                     let Some(track) = tracks.track_at(frame.time(), frame.objects().id(object))
@@ -399,7 +397,7 @@ fn aggregate_scores(
             let rows = (0..table.rows())
                 .filter_map(|row| table.observation(row).time().map(|time| (time, row)))
                 .collect::<HashMap<_, _>>();
-            let mut collected = vec![Vec::<f32>::new(); table.rows()];
+            let mut collected = vec![Vec::<f64>::new(); table.rows()];
             source.visit_all(&mut |frame: Frame<'_>| {
                 let Some(row) = rows.get(&frame.time()).copied() else {
                     return;
@@ -435,7 +433,7 @@ fn aggregate_coloc(
             let Some(tracks) = tracks else {
                 return Vec::new();
             };
-            let mut collected = vec![Vec::<f32>::new(); tracks.len()];
+            let mut collected = vec![Vec::<f64>::new(); tracks.len()];
             source.visit_all(&mut |frame: Frame<'_>| {
                 for object in 0..frame.objects().count() {
                     let Some(track) = tracks.track_at(frame.time(), frame.objects().id(object))
@@ -446,7 +444,7 @@ fn aggregate_coloc(
                         continue;
                     };
                     if let Some(value) = coloc.metric(frame.time(), object, metric) {
-                        collected[row as usize].push(value as f32);
+                        collected[row as usize].push(value);
                     }
                 }
             });
@@ -463,13 +461,13 @@ fn aggregate_coloc(
                 let values = coloc.objects(time).unwrap_or_default();
                 let collected = values
                     .iter()
-                    .filter_map(|value| value.metric(metric).map(|value| value as f32))
+                    .filter_map(|value| value.metric(metric))
                     .collect::<Vec<_>>();
                 aggregate.apply(&collected)
             })
             .collect(),
         Group::Molecule => aggregate_members(source, aggregate, table, |time, _, index| {
-            coloc.metric(time, index, metric).map(|value| value as f32)
+            coloc.metric(time, index, metric)
         }),
     }
 }
@@ -478,7 +476,7 @@ fn aggregate_members(
     source: &dyn FrameSource,
     aggregate: Aggregate,
     table: &Table,
-    value: impl Fn(u32, Objects<'_>, usize) -> Option<f32>,
+    value: impl Fn(u32, Objects<'_>, usize) -> Option<f64>,
 ) -> Vec<Measured> {
     let mut rows = HashMap::with_capacity(table.rows());
     for row in 0..table.rows() {
@@ -486,7 +484,7 @@ fn aggregate_members(
             rows.insert(molecule, row);
         }
     }
-    let mut collected = vec![Vec::<f32>::new(); table.rows()];
+    let mut collected = vec![Vec::<f64>::new(); table.rows()];
     source.visit_all(&mut |frame: Frame<'_>| {
         let objects = frame.objects();
         for index in 0..objects.count() {

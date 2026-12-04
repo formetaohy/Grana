@@ -744,12 +744,12 @@ fn filters<'a>(
         let column_index = filter.column();
         let minimum = filter.minimum();
         let maximum = filter.maximum();
-        let speed = ((maximum - minimum).abs().max(1.0)) / 200.0;
-        let minimum_value = grana_ui::widget::drag_value(&theme, minimum, 4)
+        let speed = ((maximum - minimum).abs().max(1.0) / 200.0) as f32;
+        let minimum_value = grana_ui::widget::drag_value(&theme, minimum as f32, 4)
             .key(Key::index("measure.filter.minimum", index))
             .on_drag_value(speed, move |value| {
-                let low = value.min(maximum);
-                if (low - minimum).abs() > f32::EPSILON {
+                let low = f64::from(value).min(maximum);
+                if (low - minimum).abs() > f64::EPSILON {
                     Message::Command(Command::SetFilter {
                         index,
                         filter: Filter::new(column_index, low, maximum),
@@ -758,11 +758,11 @@ fn filters<'a>(
                     Message::Noop
                 }
             });
-        let maximum_value = grana_ui::widget::drag_value(&theme, maximum, 4)
+        let maximum_value = grana_ui::widget::drag_value(&theme, maximum as f32, 4)
             .key(Key::index("measure.filter.maximum", index))
             .on_drag_value(speed, move |value| {
-                let high = value.max(minimum);
-                if (high - maximum).abs() > f32::EPSILON {
+                let high = f64::from(value).max(minimum);
+                if (high - maximum).abs() > f64::EPSILON {
                     Message::Command(Command::SetFilter {
                         index,
                         filter: Filter::new(column_index, minimum, high),
@@ -1017,7 +1017,7 @@ fn table<'a>(
                                 .measure
                                 .value(index as usize, *column_index)
                                 .and_then(Measured::present)
-                                .map(f32::to_bits),
+                                .map(f64::to_bits),
                         })
                         .collect::<Vec<_>>();
                     children.push(
@@ -1066,7 +1066,7 @@ fn table<'a>(
                                                     text,
                                                     "{:.*}",
                                                     cell.decimals as usize,
-                                                    f32::from_bits(bits)
+                                                    f64::from_bits(bits)
                                                 );
                                             }
                                             None => text.push('\u{2014}'),
@@ -1105,7 +1105,7 @@ fn table<'a>(
 struct Cell {
     width: u32,
     decimals: u8,
-    value: Option<u32>,
+    value: Option<u64>,
 }
 
 #[derive(Hash)]

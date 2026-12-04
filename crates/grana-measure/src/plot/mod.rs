@@ -210,7 +210,8 @@ impl Table {
                     };
                     assert!(
                         class.is_finite()
-                            && (0.0..=16_777_216.0).contains(&class)
+                            && class >= 0.0
+                            && class <= f64::from(u32::MAX)
                             && class.fract() == 0.0,
                         "a class column holds non-negative integer class codes"
                     );
@@ -248,8 +249,8 @@ pub(crate) fn extent(table: &Table, column: usize) -> (f32, f32) {
         return (0.0, 1.0);
     };
     if high > low {
-        return (low, high);
+        return (low as f32, high as f32);
     }
     let padding = (0.5 * low.abs()).max(0.5);
-    (low - padding, high + padding)
+    ((low - padding) as f32, (high + padding) as f32)
 }

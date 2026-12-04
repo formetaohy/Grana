@@ -76,7 +76,7 @@ impl Classifier {
                     finite = false;
                     break;
                 };
-                sample.push(f64::from(value));
+                sample.push(value);
             }
             if finite {
                 samples.push(sample);
@@ -134,16 +134,16 @@ impl Classifier {
         )
     }
 
-    pub fn score(&self, objects: Objects<'_>, object: usize, step: f32) -> f32 {
+    pub fn score(&self, objects: Objects<'_>, object: usize, step: f32) -> f64 {
         let mut logit = self.bias;
         for (slot, feature) in self.features.iter().enumerate() {
-            let value = f64::from(feature.value(objects, object, step));
+            let value = feature.value(objects, object, step);
             if !value.is_finite() {
-                return f32::NAN;
+                return f64::NAN;
             }
             logit += self.weights[slot] * (value - self.mean[slot]) / self.scale[slot];
         }
-        sigmoid(logit) as f32
+        sigmoid(logit)
     }
 
     pub fn scores(&self, table: &Table, keys: &[String]) -> Vec<Measured> {
@@ -166,10 +166,9 @@ impl Classifier {
                     let Some(value) = column[row].present() else {
                         return Measured::Absent;
                     };
-                    logit += self.weights[slot] * (f64::from(value) - self.mean[slot])
-                        / self.scale[slot];
+                    logit += self.weights[slot] * (value - self.mean[slot]) / self.scale[slot];
                 }
-                Measured::new(sigmoid(logit) as f32, 1)
+                Measured::new(sigmoid(logit), 1)
             })
             .collect()
     }

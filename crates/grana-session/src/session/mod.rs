@@ -1001,7 +1001,7 @@ impl Session {
             return served;
         };
         let time = stream.time;
-        let count = channels.pyramid().channel_count();
+        let count = channels.pyramid().channels();
         let reel = Reel::new(channels.pyramid().frame_count(), time);
         self.shelf.enter(time, reel.carried());
         let now = Instant::now();

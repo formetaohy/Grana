@@ -635,18 +635,21 @@ pub(super) fn mask<'a>(
                         };
                         let action = move |value: f32| {
                             let (minimum, maximum) = if bound_idx == 0 {
-                                (value.min(other), other)
+                                (f64::from(value).min(other), other)
                             } else {
-                                (other, value.max(other))
+                                (other, f64::from(value).max(other))
                             };
                             Message::Command(Command::SetMaskFilter(Some(MaskFilter::new(
                                 target, shift, field, minimum, maximum,
                             ))))
                         };
-                        let widget =
-                            grana_ui::widget::drag_value(&theme, value, field.decimals() as usize)
-                                .named(&format!("mask.filter.{bound_idx}"))
-                                .on_drag_value(unit_step(field), action);
+                        let widget = grana_ui::widget::drag_value(
+                            &theme,
+                            value as f32,
+                            field.decimals() as usize,
+                        )
+                        .named(&format!("mask.filter.{bound_idx}"))
+                        .on_drag_value(unit_step(field), action);
                         let unit = view::caption(ctx, suffix);
                         let row = grana_ui::row()
                             .gap(6.0)
@@ -676,8 +679,8 @@ fn relation_field(language: grana_i18n::Language, field: RelationField) -> Strin
     grana_i18n::measure::term(language, field.label()).unwrap_or_else(|| field.label().to_string())
 }
 
-pub(super) fn default_filter_range(field: RelationField, world: Vec3) -> [f32; 2] {
-    let reach = (0.5 * world.length()).max(1.0);
+pub(super) fn default_filter_range(field: RelationField, world: Vec3) -> [f64; 2] {
+    let reach = f64::from((0.5 * world.length()).max(1.0));
     match field {
         RelationField::Distance | RelationField::Center => [0.0, reach],
         RelationField::Inside => [0.0, 100.0],

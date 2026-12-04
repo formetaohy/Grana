@@ -39,7 +39,7 @@ impl Lasso {
 
     pub fn admits(&self, x: Measured, y: Measured) -> bool {
         match (x.present(), y.present()) {
-            (Some(x), Some(y)) => self.contains(x, y),
+            (Some(x), Some(y)) => self.contains(x as f32, y as f32),
             _ => false,
         }
     }

@@ -12,11 +12,11 @@ pub enum Dimension {
 }
 
 impl Dimension {
-    pub fn migrate(self, stretch: Stretch) -> Option<f32> {
-        let factor = stretch.x();
+    pub fn migrate(self, stretch: Stretch) -> Option<f64> {
+        let factor = f64::from(stretch.x());
         match self {
             Self::Count | Self::Ratio => Some(1.0),
-            Self::Volume => Some(stretch.volume()),
+            Self::Volume => Some(f64::from(stretch.volume())),
             Self::Length | Self::Speed => stretch.is_uniform().then_some(factor),
             Self::Area => stretch.is_uniform().then_some(factor * factor),
         }
@@ -249,7 +249,7 @@ impl Column {
         self.decimals
     }
 
-    pub fn format(&self, value: f32) -> String {
+    pub fn format(&self, value: f64) -> String {
         format!("{:.*}", self.decimals as usize, value)
     }
 }

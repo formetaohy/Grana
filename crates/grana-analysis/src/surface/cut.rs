@@ -387,7 +387,7 @@ pub(super) fn mesh_piece(
         .map(|statistics| statistics.mean());
     if let Some((spec, mean)) = filter.zip(mean)
         && info.span() > 0.0
-        && mean / info.span() < spec.min_mean_intensity()
+        && mean / f64::from(info.span()) < f64::from(spec.min_mean_intensity())
     {
         return None;
     }

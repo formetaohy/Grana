@@ -1,14 +1,14 @@
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct SampleStatistics {
-    mean: f32,
-    minimum: f32,
-    maximum: f32,
-    deviation: f32,
+    mean: f64,
+    minimum: f64,
+    maximum: f64,
+    deviation: f64,
     sum: f64,
 }
 
 impl SampleStatistics {
-    pub fn new(mean: f32, minimum: f32, maximum: f32, deviation: f32, sum: f64) -> Self {
+    pub fn new(mean: f64, minimum: f64, maximum: f64, deviation: f64, sum: f64) -> Self {
         assert!(
             [mean, minimum, maximum, deviation]
                 .iter()
@@ -30,19 +30,19 @@ impl SampleStatistics {
         }
     }
 
-    pub fn mean(self) -> f32 {
+    pub fn mean(self) -> f64 {
         self.mean
     }
 
-    pub fn minimum(self) -> f32 {
+    pub fn minimum(self) -> f64 {
         self.minimum
     }
 
-    pub fn maximum(self) -> f32 {
+    pub fn maximum(self) -> f64 {
         self.maximum
     }
 
-    pub fn deviation(self) -> f32 {
+    pub fn deviation(self) -> f64 {
         self.deviation
     }
 
@@ -117,13 +117,11 @@ impl SampleAccumulator {
         if self.count == 0 {
             return None;
         }
-        let cap = f64::from(f32::MAX);
-        let minimum = self.minimum.clamp(-cap, cap) as f32;
-        let maximum = self.maximum.clamp(-cap, cap) as f32;
-        let mean = (self.mean.clamp(self.minimum, self.maximum).clamp(-cap, cap) as f32)
-            .clamp(minimum, maximum);
+        let minimum = self.minimum;
+        let maximum = self.maximum;
+        let mean = self.mean.clamp(self.minimum, self.maximum);
         let spread = self.count.saturating_sub(excluded).max(1) as f64;
-        let deviation = ((self.squared / spread).max(0.0).sqrt().min(cap)) as f32;
+        let deviation = (self.squared / spread).max(0.0).sqrt();
         Some(SampleStatistics::new(
             mean, minimum, maximum, deviation, self.sum,
         ))

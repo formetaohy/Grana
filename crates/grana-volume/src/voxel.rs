@@ -5,6 +5,82 @@ use crate::{Extent, Intensity, NoData};
 pub const UNIT_MAXIMUM: f32 = 65535.0;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Depth {
+    Byte,
+    Word,
+}
+
+impl Depth {
+    pub fn of(format: VoxelFormat) -> Self {
+        match format.bytes() {
+            1 => Self::Byte,
+            _ => Self::Word,
+        }
+    }
+
+    pub fn wider(self, other: Self) -> Self {
+        match (self, other) {
+            (Self::Byte, Self::Byte) => Self::Byte,
+            (Self::Byte, Self::Word) | (Self::Word, Self::Byte) | (Self::Word, Self::Word) => {
+                Self::Word
+            }
+        }
+    }
+
+    pub fn maximum(self) -> f32 {
+        match self {
+            Self::Byte => f32::from(u8::MAX),
+            Self::Word => UNIT_MAXIMUM,
+        }
+    }
+
+    pub fn bytes(self) -> usize {
+        match self {
+            Self::Byte => size_of::<u8>(),
+            Self::Word => size_of::<u16>(),
+        }
+    }
+}
+
+pub trait Quantum: Copy + Ord + bytemuck::NoUninit + 'static {
+    const DEPTH: Depth;
+
+    const ZERO: Self;
+
+    fn of(unit: f32) -> Self;
+
+    fn fraction(self) -> f32;
+}
+
+impl Quantum for u8 {
+    const DEPTH: Depth = Depth::Byte;
+
+    const ZERO: Self = 0;
+
+    fn of(unit: f32) -> Self {
+        unit.round() as u8
+    }
+
+    fn fraction(self) -> f32 {
+        f32::from(self) / f32::from(u8::MAX)
+    }
+}
+
+impl Quantum for u16 {
+    const DEPTH: Depth = Depth::Word;
+
+    const ZERO: Self = 0;
+
+    fn of(unit: f32) -> Self {
+        unit.round() as u16
+    }
+
+    fn fraction(self) -> f32 {
+        f32::from(self) / UNIT_MAXIMUM
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum VoxelFormat {
     U8,
     U16,
@@ -42,22 +118,25 @@ pub struct VoxelUnits<'a> {
 struct Units {
     minimum: f32,
     scale: f32,
+    maximum: f32,
     no_data: Option<NoData>,
 }
 
 impl Units {
-    fn new(intensity: Intensity, no_data: Option<NoData>) -> Self {
+    fn new(intensity: Intensity, no_data: Option<NoData>, depth: Depth) -> Self {
         let span = intensity.span();
+        let maximum = depth.maximum();
         Self {
             minimum: intensity.min(),
-            scale: if span > 0.0 { UNIT_MAXIMUM / span } else { 0.0 },
+            scale: if span > 0.0 { maximum / span } else { 0.0 },
+            maximum,
             no_data,
         }
     }
 
     fn unit(self, value: f32) -> f32 {
         if self.scale > 0.0 && value.is_finite() {
-            ((value - self.minimum) * self.scale).clamp(0.0, UNIT_MAXIMUM)
+            ((value - self.minimum) * self.scale).clamp(0.0, self.maximum)
         } else {
             0.0
         }
@@ -77,8 +156,13 @@ impl Units {
     }
 }
 
-pub(crate) fn fill_unit(intensity: Intensity, no_data: Option<NoData>, fill: NoData) -> f32 {
-    Units::new(intensity, no_data).filled(fill)
+pub(crate) fn fill_unit(
+    intensity: Intensity,
+    no_data: Option<NoData>,
+    fill: NoData,
+    depth: Depth,
+) -> f32 {
+    Units::new(intensity, no_data, depth).filled(fill)
 }
 
 pub trait VoxelValue: Copy + 'static {
@@ -446,10 +530,15 @@ impl VoxelData {
         )
     }
 
-    pub fn units(&self, intensity: Intensity, no_data: Option<NoData>) -> VoxelUnits<'_> {
+    pub fn units(
+        &self,
+        intensity: Intensity,
+        no_data: Option<NoData>,
+        depth: Depth,
+    ) -> VoxelUnits<'_> {
         VoxelUnits {
             data: self,
-            units: Units::new(intensity, no_data),
+            units: Units::new(intensity, no_data, depth),
         }
     }
 
@@ -720,7 +809,13 @@ impl VoxelData {
 }
 
 impl VoxelUnits<'_> {
-    pub fn quantize(&self, range: Range<usize>, out: &mut [u16], lane: usize, stride: usize) {
+    pub fn quantize<Q: Quantum>(
+        &self,
+        range: Range<usize>,
+        out: &mut [Q],
+        lane: usize,
+        stride: usize,
+    ) {
         let count = range.end - range.start;
         assert!(
             range.start < range.end && range.end <= self.data.voxel_count(),
@@ -750,37 +845,33 @@ impl VoxelUnits<'_> {
     }
 }
 
-fn quantize_range<T: VoxelValue>(
+fn quantize_range<T: VoxelValue, Q: Quantum>(
     data: &[T],
-    out: &mut [u16],
+    out: &mut [Q],
     lane: usize,
     stride: usize,
     units: Units,
 ) {
     let absent = units.no_data.is_some();
+    let unit_of = |value: T| -> Q {
+        match absent {
+            true => match units.held(value) {
+                true => Q::ZERO,
+                false => Q::of(units.unit(value.to_f32())),
+            },
+            false => Q::of(units.unit(value.to_f32())),
+        }
+    };
     if stride == 1 {
         for (slot, value) in out.iter_mut().zip(data) {
-            *slot = match absent {
-                true => unit_of(*value, units),
-                false => units.unit(value.to_f32()).round() as u16,
-            };
+            *slot = unit_of(*value);
         }
         return;
     }
     let mut index = lane;
     for value in data {
-        out[index] = match absent {
-            true => unit_of(*value, units),
-            false => units.unit(value.to_f32()).round() as u16,
-        };
+        out[index] = unit_of(*value);
         index += stride;
-    }
-}
-
-fn unit_of<T: VoxelValue>(value: T, units: Units) -> u16 {
-    match units.held(value) {
-        true => 0,
-        false => units.unit(value.to_f32()).round() as u16,
     }
 }
 

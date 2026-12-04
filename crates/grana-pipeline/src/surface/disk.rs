@@ -7,7 +7,7 @@ use grana_object::{
 use grana_store::{Crc32, DiskCache, DiskEntry};
 
 const MAGIC: [u8; 8] = *b"GRANASRF";
-const VERSION: u32 = 6;
+const VERSION: u32 = 7;
 const HEADER: usize = 80;
 const TRAILER: usize = 4;
 const SUFFIX: &str = "surface";
@@ -21,7 +21,7 @@ const EMPTY: u8 = 0;
 const TRACED: u8 = 1;
 const LABEL_BYTES: usize = size_of::<u32>();
 const STATISTICS_BYTES: usize = 110;
-const SAMPLE_BYTES: usize = 24;
+const SAMPLE_BYTES: usize = 40;
 
 #[derive(Clone, Copy)]
 pub struct Key {
@@ -363,11 +363,11 @@ fn statistics(bytes: &[u8]) -> Option<SurfaceStatistics> {
 }
 
 fn sample_statistics(bytes: &[u8]) -> Option<SampleStatistics> {
-    let mean = read_f32(bytes, 0);
-    let minimum = read_f32(bytes, 4);
-    let maximum = read_f32(bytes, 8);
-    let deviation = read_f32(bytes, 12);
-    let sum = f64::from_le_bytes(bytes[16..24].try_into().ok()?);
+    let mean = read_f64(bytes, 0);
+    let minimum = read_f64(bytes, 8);
+    let maximum = read_f64(bytes, 16);
+    let deviation = read_f64(bytes, 24);
+    let sum = read_f64(bytes, 32);
     if ![mean, minimum, maximum, deviation]
         .iter()
         .all(|value| value.is_finite())

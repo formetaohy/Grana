@@ -63,7 +63,7 @@ impl Moments {
 
     pub(crate) fn push(&mut self, value: Measured) {
         if let Some(value) = value.present() {
-            self.values.push(value);
+            self.values.push(value as f32);
         }
     }
 

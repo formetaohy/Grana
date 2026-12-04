@@ -1,7 +1,6 @@
-use bytemuck::cast_slice;
 use grana_volume::{
     BRICK_SIDE, BrickCoord, BrickGrid, BrickRequest, ChannelSet, Damage, PADDED_SIDE, Pack,
-    PackedBrick, Reel, UNIT_MAXIMUM,
+    PackedBrick, Reel,
 };
 
 use crate::atlas::ResidentBrick;
@@ -83,7 +82,7 @@ impl Resources {
                 dummy,
                 sampler,
             },
-            channels,
+            pyramid.channels(),
             plan.slots(),
         );
         let slots = atlas.slots();
@@ -645,10 +644,8 @@ fn forget_hollows(
 }
 
 fn occupy(values: &mut [f32], occupancy: &mut Occupancy, slot: u32, pack: usize, block: &Pack) {
-    values[0] = block.maximum() / UNIT_MAXIMUM;
-    for (value, cell) in values[1..].iter_mut().zip(block.cells()) {
-        *value = cell / UNIT_MAXIMUM;
-    }
+    values[0] = block.maximum();
+    values[1..].copy_from_slice(block.cells());
     occupancy.stage(slot, pack, values);
 }
 
@@ -671,6 +668,11 @@ fn stage(
             .1
             .pack(pack)
             .expect("a staged brick names one of its packs");
+        assert_eq!(
+            block.texel_bytes(),
+            atlas.texel_bytes(pack),
+            "a staged brick measures the texels its atlas pack holds"
+        );
         let mut last = first + 1;
         while last < staged.len() {
             let (other, next, _) = staged[last];
@@ -681,18 +683,18 @@ fn stage(
         }
         bytes.clear();
         bytes.extend(staged[first..last].iter().map(|(pack, _, position)| {
-            let block = bricks[*position]
+            bricks[*position]
                 .1
                 .pack(*pack)
-                .expect("a staged brick names one of its packs");
-            cast_slice(block.rows())
+                .expect("a staged brick names one of its packs")
+                .rows()
         }));
         let origin = atlas.origin(slot);
         upload.bricks(
             atlas.texture(pack),
             [origin.x, origin.y, origin.z],
             PADDED_SIDE,
-            block.texel_bytes(),
+            atlas.texel_bytes(pack),
             &bytes,
         );
         first = last;

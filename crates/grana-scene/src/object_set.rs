@@ -794,15 +794,15 @@ impl ObjectSet {
         };
         let value = self.track_value(track, metric);
         if value.is_finite() {
-            self.track_coloring.color(extent, value)
+            self.track_coloring.color(extent, value as f32)
         } else {
             self.color
         }
     }
 
-    fn track_value(&self, track: TrackId, metric: TrackColor) -> f32 {
+    fn track_value(&self, track: TrackId, metric: TrackColor) -> f64 {
         let Some(layer) = self.tracks.as_ref() else {
-            return f32::NAN;
+            return f64::NAN;
         };
         let relation = metric
             .relation()
@@ -3438,10 +3438,11 @@ fn removed_ids(frame: &ObjectFrame, keep: &[bool]) -> Vec<ObjectId> {
     ids
 }
 
-fn accumulate(accumulated: Option<Extent>, value: f32) -> Option<Extent> {
+fn accumulate(accumulated: Option<Extent>, value: f64) -> Option<Extent> {
     if !value.is_finite() {
         return accumulated;
     }
+    let value = value as f32;
     Some(match accumulated {
         None => (value, value),
         Some((minimum, maximum)) => (minimum.min(value), maximum.max(value)),

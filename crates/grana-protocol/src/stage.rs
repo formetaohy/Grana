@@ -456,7 +456,13 @@ impl Protocol {
                 .expect("a checked mask filter names a continuous relation field");
             (
                 source,
-                MaskFilter::new(target, spec.shift, field, spec.minimum, spec.maximum),
+                MaskFilter::new(
+                    target,
+                    spec.shift,
+                    field,
+                    f64::from(spec.minimum),
+                    f64::from(spec.maximum),
+                ),
             )
         });
         if let Some((source, filter)) = mask_filter {
@@ -908,7 +914,13 @@ fn criteria(
         group,
         filters
             .iter()
-            .map(|filter| FilterRange::new(&filter.column, filter.minimum, filter.maximum))
+            .map(|filter| {
+                FilterRange::new(
+                    &filter.column,
+                    f64::from(filter.minimum),
+                    f64::from(filter.maximum),
+                )
+            })
             .collect(),
         lasso.and_then(|lasso| LassoPath::new(&lasso.x, &lasso.y, lasso.points.clone())),
     ))

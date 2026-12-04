@@ -12,7 +12,7 @@ pub struct MaskFilter {
     target: ObjectSetId,
     shift: i32,
     field: RelationField,
-    range: [f32; 2],
+    range: [f64; 2],
 }
 
 impl MaskFilter {
@@ -20,8 +20,8 @@ impl MaskFilter {
         target: ObjectSetId,
         shift: i32,
         field: RelationField,
-        minimum: f32,
-        maximum: f32,
+        minimum: f64,
+        maximum: f64,
     ) -> Self {
         assert!(
             RelationField::CONTINUOUS.contains(&field),
@@ -51,7 +51,7 @@ impl MaskFilter {
         self.field
     }
 
-    pub fn range(self) -> [f32; 2] {
+    pub fn range(self) -> [f64; 2] {
         self.range
     }
 

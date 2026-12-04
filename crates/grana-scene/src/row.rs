@@ -255,6 +255,6 @@ fn mask_of(region: Region, table: &Table) -> Mask {
         else {
             return false;
         };
-        region.contains(Vec3::new(x, y, z))
+        region.contains(Vec3::new(x as f32, y as f32, z as f32))
     })
 }

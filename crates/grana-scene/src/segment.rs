@@ -138,7 +138,7 @@ impl SegmentParams {
         let mut scaled = self.clone();
         for (index, field) in SEGMENT_FIELDS.iter().enumerate() {
             let factor = field.unit.migrate(stretch).unwrap_or(1.0);
-            scaled.set_field(index, self.field(index) * factor);
+            scaled.set_field(index, self.field(index) * factor as f32);
         }
         scaled
     }

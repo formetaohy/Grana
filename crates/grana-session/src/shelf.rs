@@ -268,7 +268,7 @@ impl Shelf {
         if self.slots[position].held.contains_key(&request) {
             return false;
         }
-        let bytes = brick.stored_bytes();
+        let bytes = brick.bytes();
         assert!(bytes <= self.total, "a brick fits the bytes a shelf keeps");
         self.make_room(position, bytes);
         position = self

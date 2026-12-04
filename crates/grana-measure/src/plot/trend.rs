@@ -189,7 +189,7 @@ impl Table {
                 continue;
             }
             for time in start..=end {
-                buckets.entry(time).or_default().push(f64::from(value));
+                buckets.entry(time).or_default().push(value);
             }
         }
         (buckets, total, span)
@@ -210,7 +210,7 @@ impl Table {
             };
             total += 1;
             if gated.contains(row) {
-                buckets.entry(time).or_default().push(f64::from(value));
+                buckets.entry(time).or_default().push(value);
             }
         }
         (buckets, total, span)

@@ -13,12 +13,12 @@ use crate::segment::SegmentParams;
 #[derive(Clone, Debug, PartialEq)]
 pub struct FilterRange {
     key: String,
-    minimum: f32,
-    maximum: f32,
+    minimum: f64,
+    maximum: f64,
 }
 
 impl FilterRange {
-    pub fn new(key: &str, minimum: f32, maximum: f32) -> Self {
+    pub fn new(key: &str, minimum: f64, maximum: f64) -> Self {
         assert!(
             !key.trim().is_empty(),
             "a filter range names a measurement column"
@@ -39,11 +39,11 @@ impl FilterRange {
         &self.key
     }
 
-    pub fn minimum(&self) -> f32 {
+    pub fn minimum(&self) -> f64 {
         self.minimum
     }
 
-    pub fn maximum(&self) -> f32 {
+    pub fn maximum(&self) -> f64 {
         self.maximum
     }
 
@@ -67,7 +67,7 @@ impl FilterRange {
     }
 }
 
-fn factor_of(key: &str, stretch: Stretch) -> Option<f32> {
+fn factor_of(key: &str, stretch: Stretch) -> Option<f64> {
     grana_measure::dimension_of(key).migrate(stretch)
 }
 
@@ -122,7 +122,7 @@ impl LassoPath {
             points: self
                 .points
                 .iter()
-                .map(|point| [point[0] * x, point[1] * y])
+                .map(|point| [point[0] * x as f32, point[1] * y as f32])
                 .collect(),
         })
     }

@@ -675,10 +675,10 @@ fn read_intensities(
                 });
             }
             samples.push(grana_object::SampleStatistics::new(
-                values[0],
-                values[1],
-                values[2],
-                values[3],
+                f64::from(values[0]),
+                f64::from(values[1]),
+                f64::from(values[2]),
+                f64::from(values[3]),
                 f64::from(values[4]),
             ));
         }
@@ -1827,10 +1827,10 @@ fn write_shapes(
         for samples in intensities {
             for sample in samples {
                 values.extend([
-                    sample.mean(),
-                    sample.minimum(),
-                    sample.maximum(),
-                    sample.deviation(),
+                    sample.mean() as f32,
+                    sample.minimum() as f32,
+                    sample.maximum() as f32,
+                    sample.deviation() as f32,
                     sample.sum() as f32,
                 ]);
             }

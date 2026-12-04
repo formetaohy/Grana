@@ -2331,7 +2331,7 @@ impl GroupSpec {
         Some(match grouping {
             Grouping::Threshold(threshold) if *threshold == Threshold::DEFAULT => return None,
             Grouping::Threshold(threshold) => Self::Threshold {
-                threshold: threshold.value(),
+                threshold: threshold.value() as f32,
             },
             Grouping::Quantile(quantile) => Self::Quantile {
                 column: quantile.measurement().key(keys),
@@ -2346,7 +2346,7 @@ impl GroupSpec {
         };
         Ok(match self {
             Self::Threshold { threshold } => Grouping::Threshold(
-                Threshold::new(*threshold)
+                Threshold::new(f64::from(*threshold))
                     .ok_or_else(|| invalid("thresholds outside the unit interval".to_string()))?,
             ),
             Self::Quantile { column, classes } => Grouping::Quantile(
@@ -2372,7 +2372,7 @@ impl GroupSpec {
         };
         match self {
             Self::Threshold { threshold } => {
-                if Threshold::new(*threshold).is_none() {
+                if Threshold::new(f64::from(*threshold)).is_none() {
                     return invalid("thresholds outside the unit interval".to_string());
                 }
             }
@@ -3254,7 +3254,11 @@ impl MeasureSpec {
                 let column = table
                     .column(&filter.column)
                     .ok_or_else(|| format!("the table has no column named {}", filter.column))?;
-                Ok(Filter::new(column, filter.minimum, filter.maximum))
+                Ok(Filter::new(
+                    column,
+                    f64::from(filter.minimum),
+                    f64::from(filter.maximum),
+                ))
             })
             .collect()
     }

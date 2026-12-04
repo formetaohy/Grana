@@ -341,7 +341,7 @@ impl Measure {
         }
     }
 
-    pub fn set_gate(&mut self, column: usize, minimum: f32, maximum: f32) {
+    pub fn set_gate(&mut self, column: usize, minimum: f64, maximum: f64) {
         let Some(table) = self.table.as_ref() else {
             return;
         };
@@ -489,7 +489,9 @@ impl Measure {
 
     pub fn nearest_row(&self, target: [f32; 2], pixels: [f32; 2]) -> Option<u32> {
         match self.nearest.as_ref() {
-            Some((axes, nearest)) if *axes == self.axes => nearest.nearest(target, pixels),
+            Some((axes, nearest)) if *axes == self.axes => {
+                nearest.nearest([f64::from(target[0]), f64::from(target[1])], pixels)
+            }
             _ => None,
         }
     }
@@ -910,8 +912,8 @@ impl Measure {
         let names = self.names();
         for filter in &names.filters {
             hash = mix_key(hash, filter.key());
-            hash = mix(hash, u64::from(filter.minimum().to_bits()));
-            hash = mix(hash, u64::from(filter.maximum().to_bits()));
+            hash = mix(hash, filter.minimum().to_bits());
+            hash = mix(hash, filter.maximum().to_bits());
         }
         if let Some(lasso) = &names.lasso {
             hash = mix_key(hash, lasso.x());

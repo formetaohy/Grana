@@ -285,7 +285,6 @@ fn summary(table: &Table, rows: &[u32], column: usize) -> Option<Summary> {
     let values = rows
         .iter()
         .filter_map(|row| values[*row as usize].present())
-        .map(f64::from)
         .collect::<Vec<_>>();
     Summary::of(&values)
 }

@@ -60,7 +60,7 @@ impl Protocol {
             }
         }
         for (column, minimum, maximum) in filters {
-            measure.set_gate(column, minimum, maximum);
+            measure.set_gate(column, f64::from(minimum), f64::from(maximum));
         }
         measure.set_sort(sort);
         measure.set_scope(spec.scope());

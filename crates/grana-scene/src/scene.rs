@@ -1,4 +1,4 @@
-﻿use std::sync::Arc;
+use std::sync::Arc;
 
 use crate::alignment::Alignment;
 use crate::annotation::Annotations;
@@ -1276,7 +1276,7 @@ impl Scene {
         if values.iter().any(|value| !value.is_finite()) {
             return None;
         }
-        Some(values.iter().sum::<f32>() as usize)
+        Some(values.iter().sum::<f64>() as usize)
     }
 
     pub fn set_region(&mut self, region: Region) {
@@ -2422,8 +2422,8 @@ fn filter_stamp(filter: Option<MaskFilter>) -> u64 {
     let mut stamp = filter.target().raw();
     stamp = mix(stamp, filter.shift().cast_unsigned() as u64);
     stamp = mix(stamp, u64::from(filter.field().index()));
-    stamp = mix(stamp, u64::from(filter.range()[0].to_bits()));
-    mix(stamp, u64::from(filter.range()[1].to_bits()))
+    stamp = mix(stamp, filter.range()[0].to_bits());
+    mix(stamp, filter.range()[1].to_bits())
 }
 
 pub(crate) fn initial_transfer(info: &ChannelInfo) -> TransferFunction {

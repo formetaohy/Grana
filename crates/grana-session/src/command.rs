@@ -402,8 +402,8 @@ pub enum Command {
     },
     SetGate {
         column: usize,
-        minimum: f32,
-        maximum: f32,
+        minimum: f64,
+        maximum: f64,
     },
     ToggleSort(usize),
     SetColocPair(ColocPair),

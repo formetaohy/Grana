@@ -3,12 +3,12 @@ use crate::measured::Measured;
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Filter {
     column: usize,
-    minimum: f32,
-    maximum: f32,
+    minimum: f64,
+    maximum: f64,
 }
 
 impl Filter {
-    pub fn new(column: usize, minimum: f32, maximum: f32) -> Self {
+    pub fn new(column: usize, minimum: f64, maximum: f64) -> Self {
         assert!(
             minimum.is_finite() && maximum.is_finite(),
             "a filter range is finite"
@@ -25,11 +25,11 @@ impl Filter {
         self.column
     }
 
-    pub fn minimum(self) -> f32 {
+    pub fn minimum(self) -> f64 {
         self.minimum
     }
 
-    pub fn maximum(self) -> f32 {
+    pub fn maximum(self) -> f64 {
         self.maximum
     }
 

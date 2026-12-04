@@ -30,7 +30,7 @@ pub const NEIGHBOUR_LABEL: &str = "nearest neighbour";
 
 pub type ColumnValues = Vec<(usize, Arc<Vec<Measured>>)>;
 
-pub(crate) fn read(value: f32) -> Measured {
+pub(crate) fn read(value: f64) -> Measured {
     if value.is_finite() {
         Measured::new(value, 1)
     } else {
@@ -214,17 +214,17 @@ impl Aggregate {
             .find(|aggregate| aggregate.key() == key)
     }
 
-    pub fn apply(self, values: &[f32]) -> Measured {
+    pub fn apply(self, values: &[f64]) -> Measured {
         let collected = values
             .iter()
             .copied()
             .filter(|value| value.is_finite())
-            .map(f64::from)
             .collect::<Vec<_>>();
         let Some(sample) = Sample::new(collected) else {
             return Measured::Absent;
         };
-        let support = u32::try_from(sample.len()).unwrap_or(u32::MAX);
+        let support =
+            u32::try_from(sample.len()).expect("a sample count fits the support it reports");
         let value = match self.kind {
             AggregateKind::Mean => sample.mean(),
             AggregateKind::Sum => sample.mean() * sample.len() as f64,
@@ -237,7 +237,7 @@ impl Aggregate {
             AggregateKind::Mad => sample.mad(),
             AggregateKind::Quantile => sample.quantile(self.percent as f64),
         };
-        Measured::new(value as f32, support)
+        Measured::new(value, support)
     }
 
     pub(crate) fn of_sample(self, sample: &Sample) -> Option<(f64, Option<(f64, f64)>)> {
@@ -421,15 +421,15 @@ impl ObjectCell {
         tracks: Option<&TrackSet>,
         frame_interval: f32,
         step: f32,
-    ) -> f32 {
+    ) -> f64 {
         let id = frame.objects().id(object);
         match self {
-            Self::Frame => (frame.time() + 1) as f32,
-            Self::Time => frame.time() as f32 * frame_interval,
-            Self::Object => id.raw() as f32,
+            Self::Frame => f64::from(frame.time() + 1),
+            Self::Time => f64::from(frame.time()) * f64::from(frame_interval),
+            Self::Object => f64::from(id.raw()),
             Self::Track => tracks
                 .and_then(|set| set.track_at(frame.time(), id))
-                .map_or(0.0, |track| track.raw() as f32),
+                .map_or(0.0, |track| f64::from(track.raw())),
             Self::Measure(measurement) => measurement.value(frame.objects(), object, step),
             Self::Relation { index, field } => field.value(frame.relations()[*index], id),
             Self::Child { .. } => {
@@ -569,7 +569,7 @@ impl Lookup {
 
 struct Store {
     values: Vec<Option<Arc<Vec<Measured>>>>,
-    extents: Vec<Option<(f32, f32)>>,
+    extents: Vec<Option<(f64, f64)>>,
     pinned: Vec<bool>,
 }
 
@@ -934,7 +934,7 @@ impl Table {
                 .map(|_| vec![Measured::ABSENT; self.rows()])
                 .collect();
         };
-        let mut collected = vec![vec![Vec::<f32>::new(); self.rows()]; entries.len()];
+        let mut collected = vec![vec![Vec::<f64>::new(); self.rows()]; entries.len()];
         self.source.visit_all(&mut |frame: Frame<'_>| {
             for object in 0..frame.objects().count() {
                 let Some(track) = tracks.track_at(frame.time(), frame.objects().id(object)) else {
@@ -962,7 +962,7 @@ impl Table {
                 rows.insert(time, row);
             }
         }
-        let mut collected = vec![vec![Vec::<f32>::new(); self.rows()]; entries.len()];
+        let mut collected = vec![vec![Vec::<f64>::new(); self.rows()]; entries.len()];
         self.source.visit_all(&mut |frame: Frame<'_>| {
             let Some(&row) = rows.get(&frame.time()) else {
                 return;
@@ -986,7 +986,7 @@ impl Table {
     }
 
     fn molecule_block(&self, entries: &[(usize, Value)]) -> Vec<Vec<Measured>> {
-        let mut collected = vec![vec![Vec::<f32>::new(); self.rows()]; entries.len()];
+        let mut collected = vec![vec![Vec::<f64>::new(); self.rows()]; entries.len()];
         self.source.visit_all(&mut |frame: Frame<'_>| {
             let Some(spots) = frame.objects().spots() else {
                 return;
@@ -1039,7 +1039,7 @@ impl Table {
         store.values[column].as_ref().map(|values| values[row])
     }
 
-    pub fn cached_extent(&self, column: usize) -> Option<(f32, f32)> {
+    pub fn cached_extent(&self, column: usize) -> Option<(f64, f64)> {
         assert!(column < self.columns.len(), "the column exists");
         self.store.read().expect("a table store reads").extents[column]
     }
@@ -1159,7 +1159,7 @@ impl Table {
                 "every frame measures every named channel"
             );
             let parents = frame.objects().count();
-            let mut children = BTreeMap::<usize, Vec<Vec<f32>>>::new();
+            let mut children = BTreeMap::<usize, Vec<Vec<f64>>>::new();
             for column in columns {
                 if let Plan::Object(ObjectCell::Child { index, .. }) = &self.plan[*column] {
                     children
@@ -1209,7 +1209,7 @@ impl Table {
         let Some(tracks) = self.tracks.as_deref() else {
             return vec![Measured::ABSENT; self.rows()];
         };
-        let mut collected = vec![Vec::<f32>::new(); self.rows()];
+        let mut collected = vec![Vec::<f64>::new(); self.rows()];
         self.source.visit_all(&mut |frame: Frame<'_>| {
             for object in 0..frame.objects().count() {
                 let Some(track) = tracks.track_at(frame.time(), frame.objects().id(object)) else {
@@ -1228,7 +1228,7 @@ impl Table {
         let Some(tracks) = self.tracks.as_deref() else {
             return vec![Measured::ABSENT; self.rows()];
         };
-        let mut collected = vec![Vec::<f32>::new(); self.rows()];
+        let mut collected = vec![Vec::<f64>::new(); self.rows()];
         self.source.visit_all(&mut |frame: Frame<'_>| {
             for object in 0..frame.objects().count() {
                 let Some(track) = tracks.track_at(frame.time(), frame.objects().id(object)) else {
@@ -1244,7 +1244,7 @@ impl Table {
         self.aggregate_columns(collected)
     }
 
-    fn aggregate_columns(&self, collected: Vec<Vec<f32>>) -> Vec<Measured> {
+    fn aggregate_columns(&self, collected: Vec<Vec<f64>>) -> Vec<Measured> {
         collected
             .iter()
             .map(|values| self.aggregate.apply(values))
@@ -1257,9 +1257,9 @@ impl Table {
                 .observations
                 .iter()
                 .map(|observation| {
-                    observation
-                        .time()
-                        .map_or(Measured::ABSENT, |time| Measured::new((time + 1) as f32, 1))
+                    observation.time().map_or(Measured::ABSENT, |time| {
+                        Measured::new(f64::from(time + 1), 1)
+                    })
                 })
                 .collect(),
             TimeField::Time => self
@@ -1267,7 +1267,7 @@ impl Table {
                 .iter()
                 .map(|observation| {
                     observation.time().map_or(Measured::ABSENT, |time| {
-                        Measured::new(time as f32 * self.frame_interval, 1)
+                        Measured::new(f64::from(time) * f64::from(self.frame_interval), 1)
                     })
                 })
                 .collect(),
@@ -1275,7 +1275,7 @@ impl Table {
                 let mut values = vec![Measured::ABSENT; self.rows()];
                 self.source.visit_all(&mut |frame: Frame<'_>| {
                     if let Some(row) = self.row_of_time(frame.time()) {
-                        values[row as usize] = Measured::new(frame.objects().count() as f32, 1);
+                        values[row as usize] = Measured::new(frame.objects().count() as f64, 1);
                     }
                 });
                 values
@@ -1335,10 +1335,10 @@ impl Table {
             .map(|molecule| {
                 Measured::new(
                     match field {
-                        MoleculeField::Molecule => molecule.group as f32,
-                        MoleculeField::Localizations => molecule.localizations as f32,
-                        MoleculeField::First => (molecule.first + 1) as f32,
-                        MoleculeField::Last => (molecule.last + 1) as f32,
+                        MoleculeField::Molecule => f64::from(molecule.group),
+                        MoleculeField::Localizations => molecule.localizations as f64,
+                        MoleculeField::First => f64::from(molecule.first + 1),
+                        MoleculeField::Last => f64::from(molecule.last + 1),
                     },
                     1,
                 )
@@ -1353,7 +1353,7 @@ impl Table {
             .expect("a molecule table keeps its localizations");
         molecules
             .iter()
-            .map(|molecule| read(molecule.centroid(axis)))
+            .map(|molecule| read(f64::from(molecule.centroid(axis))))
             .collect()
     }
 
@@ -1364,12 +1364,12 @@ impl Table {
             .expect("a molecule table keeps its localizations");
         molecules
             .iter()
-            .map(|molecule| read(molecule.spread(axis)))
+            .map(|molecule| read(f64::from(molecule.spread(axis))))
             .collect()
     }
 
     fn molecule_aggregate_values(&self, measurement: Measurement) -> Vec<Measured> {
-        let mut collected = vec![Vec::<f32>::new(); self.rows()];
+        let mut collected = vec![Vec::<f64>::new(); self.rows()];
         self.source.visit_all(&mut |frame: Frame<'_>| {
             let Some(spots) = frame.objects().spots() else {
                 return;
@@ -1388,7 +1388,7 @@ impl Table {
     }
 
     fn molecule_relation_values(&self, index: usize, field: RelationField) -> Vec<Measured> {
-        let mut collected = vec![Vec::<f32>::new(); self.rows()];
+        let mut collected = vec![Vec::<f64>::new(); self.rows()];
         self.source.visit_all(&mut |frame: Frame<'_>| {
             let Some(spots) = frame.objects().spots() else {
                 return;
@@ -1422,13 +1422,16 @@ impl Table {
             let Some(key) = self.bucket(self.observations[row]) else {
                 continue;
             };
-            frames.entry(key).or_default().push((row, [x, y, z]));
+            frames
+                .entry(key)
+                .or_default()
+                .push((row, [x as f32, y as f32, z as f32]));
         }
         for members in frames.into_values() {
             let points = members.iter().map(|(_, point)| *point).collect::<Vec<_>>();
             let distances = spatial::neighbour_distances(&points);
             for ((row, _), distance) in members.iter().zip(distances) {
-                values[*row] = read(distance);
+                values[*row] = read(f64::from(distance));
             }
         }
         values
@@ -1448,7 +1451,7 @@ impl Table {
             return vec![Measured::ABSENT; self.rows()];
         };
         let values = basis.materialize(source);
-        let mut buckets = BTreeMap::<u32, Vec<f32>>::new();
+        let mut buckets = BTreeMap::<u32, Vec<f64>>::new();
         for row in 0..basis.rows() {
             let Some(value) = values[row].present() else {
                 continue;
@@ -1537,7 +1540,7 @@ impl Table {
             self.column(&key)
                 .and_then(|column| self.materialize(column)[row].present())
         };
-        Some([axis("x")?, axis("y")?, axis("z")?])
+        Some([axis("x")? as f32, axis("y")? as f32, axis("z")? as f32])
     }
 
     pub fn frame_bases(&self) -> Option<&[u32]> {
@@ -1660,7 +1663,10 @@ impl Table {
             let Some(time) = basis.observation(row).time() else {
                 continue;
             };
-            slots.entry(time).or_default().push([x, y, z]);
+            slots
+                .entry(time)
+                .or_default()
+                .push([x as f32, y as f32, z as f32]);
         }
         slots.into_iter().collect()
     }
@@ -1748,14 +1754,14 @@ impl Table {
         for (index, axis) in axes.iter().enumerate() {
             let (low, high) = self.extent(*axis)?;
             scales.push(if high > low {
-                pixels[index] / (high - low)
+                f64::from(pixels[index]) / (high - low)
             } else {
                 0.0
             });
             values.push(self.materialize(*axis));
         }
         let mut nearest = None;
-        let mut closest = f32::INFINITY;
+        let mut closest = f64::INFINITY;
         for row in rows {
             let row = *row as usize;
             let mut distance = 0.0;
@@ -1765,7 +1771,7 @@ impl Table {
                     present = false;
                     break;
                 };
-                let delta = (value - target[index]) * scales[index];
+                let delta = (value - f64::from(target[index])) * scales[index];
                 distance += delta * delta;
             }
             if present && distance < closest {
@@ -1788,7 +1794,7 @@ impl Table {
         });
     }
 
-    pub fn extent(&self, column: usize) -> Option<(f32, f32)> {
+    pub fn extent(&self, column: usize) -> Option<(f64, f64)> {
         assert!(column < self.columns.len(), "the column exists");
         self.materialize(column);
         self.store.read().expect("a table store reads").extents[column]
@@ -1829,7 +1835,7 @@ enum Value {
 }
 
 impl Value {
-    fn of(self, frame: &Frame<'_>, object: usize, step: f32) -> f32 {
+    fn of(self, frame: &Frame<'_>, object: usize, step: f32) -> f64 {
         match self {
             Self::Measurement(measurement) => measurement.value(frame.objects(), object, step),
             Self::Relation { index, field } => {
@@ -2272,7 +2278,7 @@ pub(crate) fn sanitize(name: &str) -> String {
     key.trim_matches('_').to_string()
 }
 
-fn span(values: &[Measured]) -> Option<(f32, f32)> {
+fn span(values: &[Measured]) -> Option<(f64, f64)> {
     values
         .iter()
         .filter_map(|value| value.present())

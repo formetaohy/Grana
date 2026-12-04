@@ -260,7 +260,7 @@ impl Encode for SceneState {
                 writer.i32(filter.shift());
                 writer.u8(filter.field().index());
                 for value in filter.range() {
-                    writer.f32(value);
+                    writer.f64(value);
                 }
             }
             None => writer.bool(false),
@@ -807,8 +807,8 @@ impl Encode for Criteria {
 impl Encode for FilterRange {
     fn encode(&self, writer: &mut Encoder<'_>) {
         writer.string(self.key());
-        writer.f32(self.minimum());
-        writer.f32(self.maximum());
+        writer.f64(self.minimum());
+        writer.f64(self.maximum());
     }
 }
 
@@ -1115,7 +1115,7 @@ impl Encode for Grouping {
         match self {
             Self::Threshold(threshold) => {
                 writer.u8(0);
-                writer.f32(threshold.value());
+                writer.f64(threshold.value());
             }
             Self::Quantile(quantile) => {
                 writer.u8(1);
@@ -1392,10 +1392,10 @@ impl Encode for IntensityTable {
 
 impl Encode for SampleStatistics {
     fn encode(&self, writer: &mut Encoder<'_>) {
-        writer.f32(self.mean());
-        writer.f32(self.minimum());
-        writer.f32(self.maximum());
-        writer.f32(self.deviation());
+        writer.f64(self.mean());
+        writer.f64(self.minimum());
+        writer.f64(self.maximum());
+        writer.f64(self.deviation());
         writer.f64(self.sum());
     }
 }
@@ -1444,8 +1444,8 @@ impl Encode for MeasureState {
 impl Encode for Filter {
     fn encode(&self, writer: &mut Encoder<'_>) {
         writer.count(self.column());
-        writer.f32(self.minimum());
-        writer.f32(self.maximum());
+        writer.f64(self.minimum());
+        writer.f64(self.maximum());
     }
 }
 

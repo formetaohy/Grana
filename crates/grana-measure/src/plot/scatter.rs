@@ -139,7 +139,7 @@ impl Table {
             x_moments.push(first);
             y_moments.push(second);
             if let (Some(first), Some(second)) = (first.present(), second.present()) {
-                correlation.push(f64::from(first), f64::from(second));
+                correlation.push(first, second);
             }
         }
         let peak = total.iter().copied().max().unwrap_or(0);

@@ -174,7 +174,7 @@ impl Table {
                 totals
                     .entry(distribution_key(self, row, split))
                     .or_default()
-                    .push(f64::from(value));
+                    .push(value);
             }
         }
         let gating = gated.count() as usize != self.rows();
@@ -185,7 +185,7 @@ impl Table {
                     gated_values
                         .entry(distribution_key(self, row, split))
                         .or_default()
-                        .push(f64::from(value));
+                        .push(value);
                 }
             }
         }

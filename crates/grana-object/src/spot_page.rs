@@ -8,7 +8,7 @@ use crate::{IntensityTable, ObjectId, ObjectIds, SampleStatistics, Spot, SpotSet
 const SPOT_BYTES: usize = std::mem::size_of::<Spot>();
 const RECORD_BYTES: usize = 32;
 const ID_BYTES: usize = 4;
-const STATISTICS_BYTES: usize = 24;
+const STATISTICS_BYTES: usize = 40;
 const HEADER_BYTES: usize = 12;
 
 pub struct SpotPage {
@@ -55,8 +55,8 @@ impl Payload for SpotPage {
                     bytes.extend_from_slice(&statistics.sum().to_le_bytes());
                 }
                 None => {
-                    bytes.extend_from_slice(&f32::NAN.to_le_bytes());
-                    bytes.extend_from_slice(&[0u8; STATISTICS_BYTES - 4]);
+                    bytes.extend_from_slice(&f64::NAN.to_le_bytes());
+                    bytes.extend_from_slice(&[0u8; STATISTICS_BYTES - 8]);
                 }
             }
         }
@@ -204,21 +204,17 @@ fn spot_record(bytes: &[u8], cursor: usize) -> Option<Spot> {
 fn statistics_cell(bytes: &[u8], cursor: usize) -> Option<Option<SampleStatistics>> {
     let cell = bytes.get(cursor..cursor + STATISTICS_BYTES)?;
     let read = |at: usize| {
-        f32::from_le_bytes(
-            cell[at..at + 4]
+        f64::from_le_bytes(
+            cell[at..at + 8]
                 .try_into()
                 .expect("a statistics field is aligned"),
         )
     };
     let mean = read(0);
-    let minimum = read(4);
-    let maximum = read(8);
-    let deviation = read(12);
-    let sum = f64::from_le_bytes(
-        cell[16..24]
-            .try_into()
-            .expect("a statistics sum is aligned"),
-    );
+    let minimum = read(8);
+    let maximum = read(16);
+    let deviation = read(24);
+    let sum = read(32);
     if mean.is_nan() {
         if minimum != 0.0 || maximum != 0.0 || deviation != 0.0 || sum != 0.0 {
             return None;

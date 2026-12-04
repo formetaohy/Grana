@@ -100,11 +100,11 @@ impl PlotView<'_> {
             Plot::Histogram(histogram) => Some(Highlight::Value(
                 self.table
                     .cached_value(row, histogram.column())?
-                    .present()?,
+                    .present()? as f32,
             )),
             Plot::Scatter(scatter) => Some(Highlight::Point(Vec2::new(
-                self.table.cached_value(row, scatter.x())?.present()?,
-                self.table.cached_value(row, scatter.y())?.present()?,
+                self.table.cached_value(row, scatter.x())?.present()? as f32,
+                self.table.cached_value(row, scatter.y())?.present()? as f32,
             ))),
             Plot::Distribution(distribution) => {
                 let observation = self.table.observation(row);
@@ -112,14 +112,16 @@ impl PlotView<'_> {
                     .table
                     .cached_value(row, distribution.column())?
                     .present()?;
-                group_index(distribution, observation)
-                    .map(|index| Highlight::Group { index, value })
+                group_index(distribution, observation).map(|index| Highlight::Group {
+                    index,
+                    value: value as f32,
+                })
             }
             Plot::Trend(trend) => {
                 let time = self.table.observation(row).time()?;
                 Some(Highlight::Point(Vec2::new(
                     time as f32 + 1.0,
-                    self.table.cached_value(row, trend.column())?.present()?,
+                    self.table.cached_value(row, trend.column())?.present()? as f32,
                 )))
             }
             Plot::Ripley(_) | Plot::NearestNeighbour(_) | Plot::Enrichment(_) => None,
@@ -293,7 +295,7 @@ fn range(filters: &[Filter], column: usize) -> Option<(f32, f32)> {
     filters
         .iter()
         .find(|filter| filter.column() == column)
-        .map(|filter| (filter.minimum(), filter.maximum()))
+        .map(|filter| (filter.minimum() as f32, filter.maximum() as f32))
 }
 
 fn empty_text(language: Language, plot: &Plot) -> &'static str {
@@ -682,7 +684,10 @@ fn scatter_readout(
             ) else {
                 return false;
             };
-            let centre = Vec2::new(x_axis.x(frame, x_value), y_axis.y(frame, y_value));
+            let centre = Vec2::new(
+                x_axis.x(frame, x_value as f32),
+                y_axis.y(frame, y_value as f32),
+            );
             centre.distance(pointer) <= HOVER_REACH
         })
         .map(|row| table.observation(row));
@@ -852,8 +857,8 @@ fn histogram_apply(
                 if (position.x - origin.x).abs() >= BRUSH_SLOP {
                     commands.push(Command::SetGate {
                         column: histogram.column(),
-                        minimum: from.min(to),
-                        maximum: from.max(to),
+                        minimum: f64::from(from.min(to)),
+                        maximum: f64::from(from.max(to)),
                     });
                 }
             } else if inside(raw)
@@ -941,13 +946,13 @@ fn scatter_apply(
                     {
                         commands.push(Command::SetGate {
                             column: scatter.x(),
-                            minimum: from_x.min(to_x),
-                            maximum: from_x.max(to_x),
+                            minimum: f64::from(from_x.min(to_x)),
+                            maximum: f64::from(from_x.max(to_x)),
                         });
                         commands.push(Command::SetGate {
                             column: scatter.y(),
-                            minimum: from_y.min(to_y),
-                            maximum: from_y.max(to_y),
+                            minimum: f64::from(from_y.min(to_y)),
+                            maximum: f64::from(from_y.max(to_y)),
                         });
                     }
                 }
@@ -1016,8 +1021,8 @@ fn distribution_apply(
                     let to = distribution_value(distribution, position.y);
                     commands.push(Command::SetGate {
                         column: distribution.column(),
-                        minimum: from.min(to),
-                        maximum: from.max(to),
+                        minimum: f64::from(from.min(to)),
+                        maximum: f64::from(from.max(to)),
                     });
                 }
             } else if inside(raw)
@@ -1089,8 +1094,8 @@ fn trend_apply(
                     let to = trend_value(trend, position.y);
                     commands.push(Command::SetGate {
                         column: trend.column(),
-                        minimum: from.min(to),
-                        maximum: from.max(to),
+                        minimum: f64::from(from.min(to)),
+                        maximum: f64::from(from.max(to)),
                     });
                 }
             } else if inside(raw)
@@ -1132,7 +1137,7 @@ fn nearest_trend_row(
 ) -> Option<u32> {
     let column = trend.column();
     let mut best = None;
-    let mut closest = f32::INFINITY;
+    let mut closest = f64::INFINITY;
     for row in rows {
         if table.observation(*row as usize).time() != Some(time) {
             continue;
@@ -1143,7 +1148,7 @@ fn nearest_trend_row(
         else {
             continue;
         };
-        let distance = (current - value).abs();
+        let distance = (current - f64::from(value)).abs();
         if distance < closest {
             closest = distance;
             best = Some(*row);
@@ -1176,7 +1181,7 @@ fn nearest_group_row(
     let split = groups.len() > 1;
     let column = distribution.column();
     let mut best = None;
-    let mut closest = f32::INFINITY;
+    let mut closest = f64::INFINITY;
     for row in rows {
         if split && table.observation(*row as usize).time() != target {
             continue;
@@ -1187,7 +1192,7 @@ fn nearest_group_row(
         else {
             continue;
         };
-        let distance = (current - value).abs();
+        let distance = (current - f64::from(value)).abs();
         if distance < closest {
             closest = distance;
             best = Some(*row);

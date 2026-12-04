@@ -33,7 +33,7 @@ pub(crate) fn index(value: Measured, low: f32, high: f32, bins: usize) -> Option
     if span <= 0.0 {
         return Some(0);
     }
-    let position = ((value - low) / span * bins as f32).floor();
+    let position = ((value - f64::from(low)) / f64::from(span) * bins as f64).floor();
     Some((position as isize).clamp(0, bins as isize - 1) as usize)
 }
 
@@ -49,7 +49,6 @@ fn sample(table: &Table, column: usize) -> Option<Sample> {
         (0..take)
             .map(|index| index * span / (take - 1).max(1))
             .filter_map(|row| values[row].present())
-            .map(f64::from)
             .collect(),
     )
 }

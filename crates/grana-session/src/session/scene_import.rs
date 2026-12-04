@@ -607,10 +607,10 @@ fn measures(
 
 fn statistics_sample(sample: ImportedSample) -> SampleStatistics {
     SampleStatistics::new(
-        sample.mean(),
-        sample.minimum(),
-        sample.maximum(),
-        sample.deviation(),
+        f64::from(sample.mean()),
+        f64::from(sample.minimum()),
+        f64::from(sample.maximum()),
+        f64::from(sample.deviation()),
         sample.sum(),
     )
 }

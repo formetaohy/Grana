@@ -41,21 +41,21 @@ impl TrackColor {
         self.relation().map(|(target, _)| target)
     }
 
-    pub fn value(self, track: TrackId, set: &TrackSet, relation: Option<&Relation>) -> f32 {
+    pub fn value(self, track: TrackId, set: &TrackSet, relation: Option<&Relation>) -> f64 {
         match self {
             Self::Measurement(measurement) => measurement.value(track, set),
             Self::Relation {
                 field, aggregate, ..
             } => {
                 let (Some(entry), Some(relation)) = (set.track(track), relation) else {
-                    return f32::NAN;
+                    return f64::NAN;
                 };
                 let values = entry
                     .nodes()
                     .iter()
                     .map(|node| relation_value(field, relation.frame(node.time()), Some(node.id())))
                     .collect::<Vec<_>>();
-                aggregate.apply(&values).present().unwrap_or(f32::NAN)
+                aggregate.apply(&values).present().unwrap_or(f64::NAN)
             }
         }
     }
@@ -65,12 +65,12 @@ pub(crate) fn relation_value(
     field: RelationField,
     frame: Option<&RelationFrame>,
     object: Option<ObjectId>,
-) -> f32 {
+) -> f64 {
     match (frame, object) {
         (Some(frame), Some(id)) => {
             let value = field.measure(frame, id);
-            if value.is_finite() { value } else { f32::NAN }
+            if value.is_finite() { value } else { f64::NAN }
         }
-        _ => f32::NAN,
+        _ => f64::NAN,
     }
 }

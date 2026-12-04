@@ -179,7 +179,7 @@ fn range(filters: &[grana_measure::Filter], column: usize) -> Option<(f32, f32)>
     filters
         .iter()
         .find(|filter| filter.column() == column)
-        .map(|filter| (filter.minimum(), filter.maximum()))
+        .map(|filter| (filter.minimum() as f32, filter.maximum() as f32))
 }
 
 fn caption(plot: &Plot, table: &Table, language: Language, target: Option<&str>) -> String {

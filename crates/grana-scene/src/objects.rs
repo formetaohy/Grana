@@ -1275,7 +1275,7 @@ impl Objects {
             ),
             ObjectColor::Measurement(measurement) => Some(
                 (0..frame.object_count())
-                    .map(|object| measurement.value(frame.objects(), object, step))
+                    .map(|object| measurement.value(frame.objects(), object, step) as f32)
                     .collect(),
             ),
             ObjectColor::Relation {
@@ -1294,7 +1294,7 @@ impl Objects {
                                 field,
                                 relation,
                                 Some(objects.id(object)),
-                            )
+                            ) as f32
                         })
                         .collect(),
                 )
@@ -1302,7 +1302,13 @@ impl Objects {
             ObjectColor::Child { target, field } => {
                 let child_frame = self.get(target)?.frame_shared(time)?;
                 let child = self.child(id, target, time, &child_frame)?;
-                Some(child.values(&frame.objects(), field))
+                Some(
+                    child
+                        .values(&frame.objects(), field)
+                        .into_iter()
+                        .map(|value| value as f32)
+                        .collect(),
+                )
             }
             ObjectColor::Coloc { pair, metric } => {
                 let coloc = set.object_coloc().filter(|coloc| coloc.pair() == pair)?;
@@ -1320,7 +1326,7 @@ impl Objects {
                 let classifier = set.classifier()?;
                 Some(
                     (0..frame.object_count())
-                        .map(|object| classifier.score(frame.objects(), object, step))
+                        .map(|object| classifier.score(frame.objects(), object, step) as f32)
                         .collect(),
                 )
             }
@@ -1518,9 +1524,13 @@ impl Objects {
                     .values(&parents.objects(), field);
                 extent_of(&values)
             }
-            ObjectColor::Coloc { .. } | ObjectColor::Score => {
-                extent_of(self.metric_values(id, metric, time)?.as_slice())
-            }
+            ObjectColor::Coloc { .. } | ObjectColor::Score => extent_of(
+                &self
+                    .metric_values(id, metric, time)?
+                    .iter()
+                    .map(|value| f64::from(*value))
+                    .collect::<Vec<_>>(),
+            ),
             _ => {
                 let frame = set.frame_shared(time)?;
                 let relation = metric
@@ -1592,17 +1602,18 @@ pub(crate) fn members_of(relation: &RelationFrame) -> Vec<Option<ObjectId>> {
         .collect()
 }
 
-fn extent_of(values: &[f32]) -> Option<Extent> {
-    values
+fn extent_of(values: &[f64]) -> Option<Extent> {
+    let bound = values
         .iter()
         .copied()
         .filter(|value| value.is_finite())
-        .fold(None, |accumulated, value| {
+        .fold(None::<(f64, f64)>, |accumulated, value| {
             Some(match accumulated {
                 None => (value, value),
                 Some((minimum, maximum)) => (minimum.min(value), maximum.max(value)),
             })
-        })
+        });
+    bound.map(|(minimum, maximum)| (minimum as f32, maximum as f32))
 }
 
 fn merge(accumulated: Option<Extent>, bound: Option<Extent>) -> Option<Extent> {

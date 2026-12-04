@@ -11,28 +11,34 @@ use wgpu::{
 
 use grana_volume::CHANNEL_LIMIT;
 
-use grana_volume::{PACK_LIMIT, components};
+use grana_volume::{ChannelInfo, Depth, PACK_LIMIT, components, depths};
 
 const HOLLOW_BYTES: u64 = 8 << 20;
 
 const ABSENT: u32 = u32::MAX;
 
-fn pack_format(components: usize) -> TextureFormat {
-    match components {
-        1 => TextureFormat::R16Unorm,
-        2 => TextureFormat::Rg16Unorm,
-        3 | 4 => TextureFormat::Rgba16Unorm,
+fn pack_format(components: usize, depth: Depth) -> TextureFormat {
+    match (components, depth) {
+        (1, Depth::Byte) => TextureFormat::R8Unorm,
+        (2, Depth::Byte) => TextureFormat::Rg8Unorm,
+        (3 | 4, Depth::Byte) => TextureFormat::Rgba8Unorm,
+        (1, Depth::Word) => TextureFormat::R16Unorm,
+        (2, Depth::Word) => TextureFormat::Rg16Unorm,
+        (3 | 4, Depth::Word) => TextureFormat::Rgba16Unorm,
         _ => unreachable!("a channel pack holds one to four channels"),
     }
 }
 
-pub(crate) fn bytes(slots: crate::slots::Slots, channels: usize) -> u64 {
+pub(crate) fn bytes(slots: crate::slots::Slots, channels: &[ChannelInfo]) -> u64 {
     let texels = slots.grid().iter().fold(1u64, |held, count| {
         held * u64::from(*count) * u64::from(PADDED_SIDE)
     });
-    (0..grana_volume::pack_count(channels))
+    let depths = depths(channels);
+    (0..grana_volume::pack_count(channels.len()))
         .map(|pack| {
-            texels * (grana_volume::texels(components(channels, pack)) * size_of::<u16>()) as u64
+            texels
+                * (grana_volume::texels(components(channels.len(), pack)) * depths[pack].bytes())
+                    as u64
         })
         .sum()
 }
@@ -361,13 +367,14 @@ pub(crate) struct Atlas {
     identity: HashMap<(u32, usize, usize), u32>,
     pin: usize,
     bytes: u64,
+    texel_bytes: [u32; PACK_LIMIT],
 }
 
 impl Atlas {
     pub fn new(
         device: &Device,
         binding: AtlasBinding<'_>,
-        channel_count: usize,
+        channels: &[ChannelInfo],
         slots: crate::slots::Slots,
     ) -> Self {
         let AtlasBinding {
@@ -375,6 +382,7 @@ impl Atlas {
             dummy,
             sampler,
         } = binding;
+        let channel_count = channels.len();
         let slot_side = PADDED_SIDE;
         assert!(
             (1..=CHANNEL_LIMIT).contains(&channel_count),
@@ -385,12 +393,13 @@ impl Atlas {
         let capacity = slots.capacity();
         let dims = slot_grid.map(|count| count * slot_side);
         let packs = grana_volume::pack_count(channel_count);
+        let depths = depths(channels);
         let widths = (0..packs)
-            .map(|pack| components(channel_count, pack))
+            .map(|pack| (components(channel_count, pack), depths[pack]))
             .collect::<Vec<_>>();
         let textures = widths
             .iter()
-            .map(|width| {
+            .map(|(width, depth)| {
                 device.create_texture(&TextureDescriptor {
                     label: Some("grana.atlas"),
                     size: wgpu::Extent3d {
@@ -401,7 +410,7 @@ impl Atlas {
                     mip_level_count: 1,
                     sample_count: 1,
                     dimension: TextureDimension::D3,
-                    format: pack_format(*width),
+                    format: pack_format(*width, *depth),
                     usage: TextureUsages::TEXTURE_BINDING
                         | TextureUsages::COPY_DST
                         | TextureUsages::COPY_SRC,
@@ -450,8 +459,17 @@ impl Atlas {
             now: 0,
             identity: HashMap::new(),
             pin: usize::MAX,
-            bytes: bytes(slots, channel_count),
+            bytes: bytes(slots, channels),
+            texel_bytes: std::array::from_fn(|pack| {
+                let pack = pack.min(packs - 1);
+                (grana_volume::texels(components(channel_count, pack)) * depths[pack].bytes())
+                    as u32
+            }),
         }
+    }
+
+    pub fn texel_bytes(&self, pack: usize) -> u32 {
+        self.texel_bytes[pack]
     }
 
     pub fn pin(&mut self, level: usize) {

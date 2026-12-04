@@ -416,7 +416,7 @@ impl Scene {
             hash = mix(hash, u64::from(filter.shift() as u32));
             hash = mix(hash, u64::from(filter.field().index()));
             for value in filter.range() {
-                hash = mix(hash, u64::from(value.to_bits()));
+                hash = mix(hash, value.to_bits());
             }
         } else {
             hash = mix(hash, 0);

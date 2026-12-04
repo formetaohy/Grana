@@ -99,29 +99,29 @@ impl RelationField {
         )
     }
 
-    pub fn value(self, row: RelationRow<'_>, source: ObjectId) -> f32 {
+    pub fn value(self, row: RelationRow<'_>, source: ObjectId) -> f64 {
         let Some(frame) = row.frame() else {
-            return f32::INFINITY;
+            return f64::INFINITY;
         };
         self.measure(frame, source)
     }
 
-    pub fn measure(self, frame: &RelationFrame, source: ObjectId) -> f32 {
+    pub fn measure(self, frame: &RelationFrame, source: ObjectId) -> f64 {
         let Some(reading) = frame.reading(source) else {
-            return f32::INFINITY;
+            return f64::INFINITY;
         };
         if !reading.distance().is_finite() {
-            return f32::INFINITY;
+            return f64::INFINITY;
         }
         match self {
-            Self::Distance => reading.distance(),
-            Self::Center => reading.center(),
-            Self::Inside => 100.0 * reading.inside(),
+            Self::Distance => f64::from(reading.distance()),
+            Self::Center => f64::from(reading.center()),
+            Self::Inside => 100.0 * f64::from(reading.inside()),
             Self::Partner => reading
                 .partner()
-                .map_or(f32::INFINITY, |id| id.raw() as f32),
-            Self::Contact => reading.contact(),
-            Self::Overlapping => reading.overlapping() as f32,
+                .map_or(f64::INFINITY, |id| id.raw() as f64),
+            Self::Contact => f64::from(reading.contact()),
+            Self::Overlapping => reading.overlapping() as f64,
         }
     }
 }

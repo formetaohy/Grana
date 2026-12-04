@@ -1,11 +1,11 @@
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Measured {
-    Value { value: f32, support: u32 },
+    Value { value: f64, support: u32 },
     Absent,
 }
 
 impl Measured {
-    pub fn new(value: f32, support: u32) -> Self {
+    pub fn new(value: f64, support: u32) -> Self {
         assert!(value.is_finite(), "a measured value is a finite number");
         assert!(support > 0, "a measured value rests on one sample");
         Self::Value { value, support }
@@ -17,7 +17,7 @@ impl Measured {
         Self::Absent
     }
 
-    pub fn present(self) -> Option<f32> {
+    pub fn present(self) -> Option<f64> {
         match self {
             Self::Value { value, .. } => Some(value),
             Self::Absent => None,
@@ -35,7 +35,7 @@ impl Measured {
         matches!(self, Self::Value { .. })
     }
 
-    pub fn is_present_and(self, test: impl FnOnce(f32) -> bool) -> bool {
+    pub fn is_present_and(self, test: impl FnOnce(f64) -> bool) -> bool {
         match self {
             Self::Value { value, .. } => test(value),
             Self::Absent => false,
@@ -54,7 +54,7 @@ impl Measured {
         }
     }
 
-    pub fn map(self, apply: impl FnOnce(f32) -> f32) -> Self {
+    pub fn map(self, apply: impl FnOnce(f64) -> f64) -> Self {
         match self {
             Self::Value { value, support } => Self::new(apply(value), support),
             Self::Absent => Self::Absent,
@@ -67,8 +67,8 @@ impl Measured {
     }
 }
 
-impl From<Option<(f32, u32)>> for Measured {
-    fn from(held: Option<(f32, u32)>) -> Self {
+impl From<Option<(f64, u32)>> for Measured {
+    fn from(held: Option<(f64, u32)>) -> Self {
         match held {
             Some((value, support)) => Self::new(value, support),
             None => Self::Absent,

@@ -9,7 +9,7 @@ const MAX_SIDE: usize = 512;
 pub struct Nearest {
     x: Arc<Vec<Measured>>,
     y: Arc<Vec<Measured>>,
-    extent: [(f32, f32); 2],
+    extent: [(f64, f64); 2],
     side: usize,
     starts: Vec<u32>,
     ids: Vec<u32>,
@@ -71,7 +71,7 @@ impl Nearest {
         })
     }
 
-    pub fn nearest(&self, target: [f32; 2], pixels: [f32; 2]) -> Option<u32> {
+    pub fn nearest(&self, target: [f64; 2], pixels: [f32; 2]) -> Option<u32> {
         assert!(
             target.iter().all(|value| value.is_finite()),
             "a probe targets finite values"
@@ -88,12 +88,12 @@ impl Nearest {
             self.extent[0].1 - self.extent[0].0,
             self.extent[1].1 - self.extent[1].0,
         ];
-        let least = pixels[0].min(pixels[1]);
+        let least = f64::from(pixels[0].min(pixels[1]));
         let side = self.side as isize;
-        let mut best = f32::INFINITY;
+        let mut best = f64::INFINITY;
         let mut found = None;
         for ring in 0..side {
-            let reach = (ring as f32 - 1.0).max(0.0) / self.side as f32 * least;
+            let reach = (ring as f64 - 1.0).max(0.0) / self.side as f64 * least;
             if reach * reach > best {
                 break;
             }
@@ -105,8 +105,8 @@ impl Nearest {
                     let (Some(x), Some(y)) = (self.x[row].present(), self.y[row].present()) else {
                         continue;
                     };
-                    let dx = (x - target[0]) / spans[0] * pixels[0];
-                    let dy = (y - target[1]) / spans[1] * pixels[1];
+                    let dx = (x - target[0]) / spans[0] * f64::from(pixels[0]);
+                    let dy = (y - target[1]) / spans[1] * f64::from(pixels[1]);
                     let distance = dx * dx + dy * dy;
                     if distance < best {
                         best = distance;
@@ -122,13 +122,13 @@ impl Nearest {
     }
 }
 
-fn cell(extent: [(f32, f32); 2], side: usize, x: f32, y: f32) -> Option<usize> {
+fn cell(extent: [(f64, f64); 2], side: usize, x: f64, y: f64) -> Option<usize> {
     let column = axis_cell(extent[0], side, x)?;
     let row = axis_cell(extent[1], side, y)?;
     Some(row * side + column)
 }
 
-fn axis_cell((low, high): (f32, f32), side: usize, value: f32) -> Option<usize> {
+fn axis_cell((low, high): (f64, f64), side: usize, value: f64) -> Option<usize> {
     if !value.is_finite() {
         return None;
     }
@@ -136,7 +136,7 @@ fn axis_cell((low, high): (f32, f32), side: usize, value: f32) -> Option<usize> 
     if span <= 0.0 {
         return None;
     }
-    let position = ((value - low) / span * side as f32).floor();
+    let position = ((value - low) / span * side as f64).floor();
     Some((position as isize).clamp(0, side as isize - 1) as usize)
 }
 
