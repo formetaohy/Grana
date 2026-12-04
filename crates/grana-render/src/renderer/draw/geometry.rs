@@ -2,7 +2,7 @@ use super::super::*;
 use super::Features;
 use crate::profile::Marks;
 use crate::table::SceneTable;
-use crate::volume::MarchFrame;
+use crate::volume::{March, MarchFrame};
 
 const AMBIENT_REACH: f32 = 40.0;
 const AMBIENT_STRENGTH: f32 = 0.9;
@@ -97,6 +97,10 @@ pub(super) fn encode(stage: Stage<'_>, marks: &mut Marks<'_>) {
                 shadow: shadow.expect("the shadow is ready"),
                 carry,
                 peak,
+                march: match features.sweep {
+                    true => March::Sweep,
+                    false => March::Assured,
+                },
                 projection,
             },
         );

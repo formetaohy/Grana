@@ -68,7 +68,12 @@ pub(crate) struct FrameData {
     pub solid: [f32; 4],
     pub slab: [f32; 4],
     pub peak: [u32; 4],
+    pub sweep: [f32; 4],
+    pub sweep_jitter: [[f32; 4]; SWEEP_LIMIT],
+    pub sweep_lens: [[f32; 4]; SWEEP_LIMIT],
 }
+
+pub(crate) const SWEEP_LIMIT: usize = 8;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct CullKey {
@@ -92,7 +97,7 @@ impl CullKey {
 }
 
 const _: () = {
-    assert!(size_of::<FrameData>() == 1600);
+    assert!(size_of::<FrameData>() == 1872);
     assert!(std::mem::offset_of!(FrameData, region_axis) == 224);
     assert!(std::mem::offset_of!(FrameData, planes) == 352);
     assert!(std::mem::offset_of!(FrameData, light_view) == 448);
@@ -113,6 +118,9 @@ const _: () = {
     assert!(std::mem::offset_of!(FrameData, solid) == 1552);
     assert!(std::mem::offset_of!(FrameData, slab) == 1568);
     assert!(std::mem::offset_of!(FrameData, peak) == 1584);
+    assert!(std::mem::offset_of!(FrameData, sweep) == 1600);
+    assert!(std::mem::offset_of!(FrameData, sweep_jitter) == 1616);
+    assert!(std::mem::offset_of!(FrameData, sweep_lens) == 1744);
     assert!(size_of::<LevelField>() == 80);
 };
 
@@ -154,6 +162,36 @@ impl FrameData {
             f32::from(u8::from(accumulate)),
             slab.axis as f32,
         ];
+    }
+
+    pub(crate) fn sweep(&mut self, step: crate::sweep::Step) {
+        assert!(
+            step.count > 0
+                && step.count as usize <= SWEEP_LIMIT
+                && step.shift + step.count <= step.total,
+            "a sweep draw marches a run of samples the state buffer holds"
+        );
+        self.sweep = [
+            step.shift as f32,
+            step.count as f32,
+            step.total as f32,
+            f32::from(u8::from(step.accumulate)),
+        ];
+    }
+
+    pub(crate) fn sweep_sample(
+        &mut self,
+        index: usize,
+        phase: u32,
+        jitter: glam::Vec2,
+        lens: [f32; 4],
+    ) {
+        assert!(
+            index < SWEEP_LIMIT,
+            "a sweep draw writes the samples it marches"
+        );
+        self.sweep_jitter[index] = [jitter.x, jitter.y, phase as f32, 0.0];
+        self.sweep_lens[index] = lens;
     }
 
     pub fn new(
@@ -279,6 +317,9 @@ impl FrameData {
             occupancy: [1.0, 0.0, 0.0, 0.0],
             bounds: ray.bounds,
             packs: [0; 4],
+            sweep: [0.0; 4],
+            sweep_jitter: [[0.0; 4]; SWEEP_LIMIT],
+            sweep_lens: [[0.0; 4]; SWEEP_LIMIT],
         }
     }
 }

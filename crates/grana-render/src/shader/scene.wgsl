@@ -47,6 +47,9 @@ struct FrameData {
     solid: vec4<f32>,
     slab: vec4<f32>,
     peak: vec4<u32>,
+    sweep: vec4<f32>,
+    sweep_jitter: array<vec4<f32>, 8>,
+    sweep_lens: array<vec4<f32>, 8>,
 }
 
 struct ChannelData {
@@ -86,13 +89,17 @@ fn unproject(ndc: vec3<f32>) -> vec3<f32> {
     return homogeneous.xyz / homogeneous.w;
 }
 
-fn lens_origin() -> vec3<f32> {
+fn lens_origin_at(lens: vec4<f32>) -> vec3<f32> {
     return frame.eye.xyz
-        + frame.right.xyz * (frame.lens.x * frame.projection.z)
-        + frame.up.xyz * (frame.lens.y * frame.projection.w);
+        + frame.right.xyz * (lens.x * frame.projection.z)
+        + frame.up.xyz * (lens.y * frame.projection.w);
 }
 
-fn camera_ray(ndc: vec2<f32>) -> CameraRay {
+fn lens_origin() -> vec3<f32> {
+    return lens_origin_at(frame.lens);
+}
+
+fn camera_ray(ndc: vec2<f32>, lens: vec4<f32>) -> CameraRay {
     if (orthographic()) {
         let origin = frame.eye.xyz
             + frame.right.xyz * (ndc.x * frame.projection.z)
@@ -100,8 +107,8 @@ fn camera_ray(ndc: vec2<f32>) -> CameraRay {
         return CameraRay(origin, frame.forward.xyz);
     }
     let central = normalize(unproject(vec3<f32>(ndc, 1.0)) - frame.eye.xyz);
-    let origin = lens_origin();
-    let focus = frame.eye.xyz + central * frame.lens.z;
+    let origin = lens_origin_at(lens);
+    let focus = frame.eye.xyz + central * lens.z;
     return CameraRay(origin, normalize(focus - origin));
 }
 

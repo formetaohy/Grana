@@ -92,8 +92,8 @@ fn slab_interval(ray: VoxelRay) -> vec2<f32> {
     return vec2<f32>(min(first, second), max(first, second));
 }
 
-fn resolve(pixel: vec2<i32>, ndc: vec2<f32>) -> Resolution {
-    let ray = camera_ray(ndc);
+fn resolve(pixel: vec2<i32>, ndc: vec2<f32>, index: f32, lens: vec4<f32>) -> Resolution {
+    let ray = camera_ray(ndc, lens);
     let origin = ray.origin;
     let direction = ray.direction;
     let interval = volume_interval(volume_local(origin), volume_rate(direction));
@@ -104,6 +104,6 @@ fn resolve(pixel: vec2<i32>, ndc: vec2<f32>) -> Resolution {
     let clip = vec2<f32>(max(region.x, plane.x), min(region.y, plane.y));
     let exit = min(interval.y, min(min(object, clip.y), slab.y));
     let start = max(max(interval.x, 0.0), max(clip.x, slab.x));
-    let phase = stratified(pixel, frame.jitter.z);
+    let phase = stratified(pixel, index);
     return Resolution(origin, direction, start, exit, phase);
 }

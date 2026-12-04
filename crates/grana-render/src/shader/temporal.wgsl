@@ -164,7 +164,7 @@ fn fresh(color: vec4<f32>, world: Specimen) -> TemporalOutput {
     return TemporalOutput(
         color,
         color,
-        vec4<f32>(2.0, 1.0, dot(color.rgb, LUMA), encode_reach(world)),
+        vec4<f32>(SAMPLE_PRIOR, 1.0, dot(color.rgb, LUMA), encode_reach(world)),
     );
 }
 

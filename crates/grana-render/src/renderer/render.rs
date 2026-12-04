@@ -64,6 +64,9 @@ struct Prepared {
     stride: u32,
     reach: f32,
     wave: Option<Wave>,
+    sweep: Option<crate::sweep::Step>,
+    sweeping: bool,
+    tau: Option<wgpu::Buffer>,
     streamed: bool,
     lanes: u32,
 }
@@ -71,7 +74,6 @@ struct Prepared {
 #[derive(Clone, Copy)]
 struct Wave {
     slab: crate::slab::Slab,
-    first: bool,
     accumulate: bool,
 }
 
@@ -120,7 +122,7 @@ impl Renderer {
             }
             queue.submit([encoder.finish()]);
             profile::resolve(self.profiler.as_mut(), device, queue);
-            self.residence.advance();
+            self.advance(&prepared);
             self.register();
             return Ok(self.info);
         }
@@ -202,6 +204,18 @@ impl Renderer {
         } else {
             self.convergence.stride(target.age)
         };
+        let sweeping = self.sweeping(shot.volume) && !shot.slice;
+        let tau = match sweeping {
+            true => Some(
+                self.sweep_state(device, frame.size)
+                    .map_err(Halt::Fail)?
+                    .buffer()
+                    .clone(),
+            ),
+            false => None,
+        };
+        let shift = self.sweep_shift;
+        let total_samples = self.export_samples;
         let fragments = self.fragment_allowance(frame.size);
         let splat_budget = self.splat_budget();
         let Self {
@@ -220,6 +234,7 @@ impl Renderer {
             residence,
             pipelines,
             transfer,
+            dummy_sweep,
             layers: layer_limit,
             ..
         } = self;
@@ -271,14 +286,27 @@ impl Renderer {
             shadow: scene.shading.shadows > 0.0,
         });
         let streamed = outlook.waves.is_some();
-        let wave = outlook
-            .waves
-            .filter(|waves| waves.index < waves.count)
-            .map(|waves| Wave {
-                slab: waves.slab,
-                first: waves.index == 0,
-                accumulate: waves.index > 0,
-            });
+        let marching = outlook.waves.filter(|waves| waves.index < waves.count);
+        let continued = match sweeping {
+            true => marching.is_some_and(|waves| waves.index > 0 || shift > 0),
+            false => marching.is_some_and(|waves| waves.index > 0),
+        };
+        let wave = marching.map(|waves| Wave {
+            slab: waves.slab,
+            accumulate: continued,
+        });
+        let sweep = match (sweeping, marching) {
+            (true, Some(_)) => {
+                let count = crate::sweep::count(frame.size, total_samples.saturating_sub(shift));
+                Some(crate::sweep::Step {
+                    shift,
+                    count,
+                    total: total_samples,
+                    accumulate: continued,
+                })
+            }
+            _ => None,
+        };
         resources.retire(frame.time, outlook.window.target);
         resources.atlas.pin(outlook.window.pin);
         let channel = channel_style(scene.channels);
@@ -338,10 +366,12 @@ impl Renderer {
             gtao,
             encoder,
             target,
+            dummy_sweep,
             Needed {
                 surfaces: shot.surfaces,
                 slice: shot.slice,
                 volume: shot.volume,
+                sweep: tau.clone(),
                 carry: streamed,
                 peaks: streamed && projection && shot.volume,
                 lanes: resources.channels.next_multiple_of(PACK),
@@ -486,6 +516,9 @@ impl Renderer {
             stride,
             reach,
             wave,
+            sweep,
+            sweeping,
+            tau,
             streamed,
             lanes: resources.channels.next_multiple_of(PACK) as u32,
         })
@@ -511,6 +544,9 @@ impl Renderer {
             sections,
             info,
             residence,
+            sweep_compose,
+            sweep_shift,
+            export_samples,
             dummy_ao,
             dummy_oit,
             dummy_normal,
@@ -601,6 +637,7 @@ impl Renderer {
                     surfaces: shot.surfaces,
                     depth: true,
                     march: !prepared.streamed,
+                    sweep: false,
                     shade: true,
                 },
                 sample: phase,
@@ -617,13 +654,33 @@ impl Renderer {
             target.age.saturating_add(1)
         };
         target.phase = target.phase.wrapping_add(1);
-        if prepared.streamed {
+        if prepared.sweeping {
+            *sweep_compose += 1;
+            if *sweep_compose >= *export_samples {
+                *sweep_compose = 0;
+                *sweep_shift = 0;
+                residence.restart();
+            }
+        } else if prepared.streamed {
             residence.restart();
         }
         info.drawn = true;
         info.age = target.age;
         info.presented = Some(frame.time);
         residence.mark_shown(frame.time);
+    }
+
+    fn advance(&mut self, prepared: &Prepared) {
+        match prepared.sweep {
+            Some(step) => {
+                self.sweep_shift += step.count;
+                if self.sweep_shift >= step.total {
+                    self.sweep_shift = 0;
+                    self.residence.advance();
+                }
+            }
+            None => self.residence.advance(),
+        }
     }
 
     fn march_wave(
@@ -671,24 +728,44 @@ impl Renderer {
         );
         data.slab(wave.slab, wave.accumulate);
         data.peak = [1, prepared.lanes, 0, 0];
+        if let Some(step) = prepared.sweep {
+            data.sweep(step);
+            for index in 0..step.count as usize {
+                let sampled = step.shift + index as u32;
+                data.sweep_sample(
+                    index,
+                    sampled,
+                    crate::jitter::offset(sampled, [view.region[2], view.region[3]]),
+                    crate::frame::lens(
+                        frame.camera,
+                        sampled % crate::temporal::APERTURE_PHASE,
+                        crate::temporal::APERTURE_PHASE,
+                        view.aspect,
+                    ),
+                );
+            }
+        }
         resources.scene.write_frame(queue, *data);
         info.rebuilt = prepared.rebuilt;
         if !prepared.ready {
             return;
         }
-        if wave.first
-            && let Some(passes) = meshes.as_mut()
-        {
+        let opening = !wave.accumulate;
+        if opening && let Some(passes) = meshes.as_mut() {
             passes.write_uniforms(queue, data, frame.scene.shading);
+        }
+        if prepared.sweeping && opening {
+            if let Some(tau) = prepared.tau.as_ref() {
+                encoder.clear_buffer(tau, 0, None);
+            }
+            target.temporal.invalidate();
         }
         if wave.accumulate
             && let Some(staged) = target.volume.as_ref()
         {
             staged.copy_to_carry(encoder);
         }
-        if wave.first
-            && let Some(peak) = target.peak.as_ref()
-        {
+        if opening && let Some(peak) = target.peak.as_ref() {
             peak.clear(encoder);
         }
         let peak = target
@@ -733,8 +810,9 @@ impl Renderer {
                     translucent: shot.translucent,
                     volume: shot.volume,
                     surfaces: shot.surfaces,
-                    depth: wave.first,
+                    depth: !wave.accumulate,
                     march: true,
+                    sweep: prepared.sweep.is_some(),
                     shade: false,
                 },
                 sample: phase,

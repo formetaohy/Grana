@@ -36,23 +36,25 @@ fn empty_march() -> March {
     );
 }
 
+fn carried_march(pixel: vec2<i32>) -> March {
+    if (frame.slab.z <= 0.5) {
+        return empty_march();
+    }
+    return read_carry(pixel);
+}
+
 fn march_volume(
-    pixel: vec2<i32>,
-    origin: vec3<f32>,
-    begin: f32,
-    finish: f32,
-    direction: vec3<f32>,
-    phase: f32,
+    prefix: March,
+    resolution: Resolution,
     peaks: ptr<function, array<f32, CHANNEL_LIMIT>>,
     picking: bool,
 ) -> March {
-    var march = empty_march();
-    if (frame.slab.z > 0.5) {
-        march = carried_march(pixel);
-    }
+    var march = prefix;
     if (march.transmittance < MINIMUM_TRANSMITTANCE) {
         return march;
     }
+    let begin = resolution.start;
+    let finish = resolution.exit;
     if (finish <= begin) {
         return march;
     }
@@ -65,6 +67,8 @@ fn march_volume(
         log(max(finish, near * 1.000001) / near) / max(f32(frame.bounds.x) - 4.0, 1.0),
         tight,
     );
+    let origin = resolution.origin;
+    let direction = resolution.direction;
     let ray = voxel_ray(origin, direction);
     var t = begin;
     var walk = walk_open(ray, begin, finish);
@@ -163,7 +167,7 @@ fn march_volume(
             if (sampling) {
                 let sample = optical_sample(
                     walk.spot,
-                    walk_voxel(walk, cursor + segment * phase),
+                    walk_voxel(walk, cursor + segment * resolution.phase),
                     peaks,
                 );
                 let tau = sample.extinction * segment * walk.voxels;
@@ -224,7 +228,7 @@ fn store_peaks(pixel: vec2<i32>, peaks: array<f32, CHANNEL_LIMIT>) {
 fn fs_main(input: VertexOutput) -> VolumeOutput {
     let ndc = input.ndc - frame.jitter.xy;
     let pixel = vec2<i32>(input.clip_position.xy);
-    let resolution = resolve(pixel, ndc);
+    let resolution = resolve(pixel, ndc, frame.jitter.z, frame.lens);
     var peaks: array<f32, CHANNEL_LIMIT>;
     if (MIP) {
         for (var channel = 0u; channel < CHANNEL_LIMIT; channel += 1u) {
@@ -234,12 +238,8 @@ fn fs_main(input: VertexOutput) -> VolumeOutput {
     var march = empty_march();
     if (volume_active()) {
         march = march_volume(
-            pixel,
-            resolution.origin,
-            resolution.start,
-            resolution.exit,
-            resolution.direction,
-            resolution.phase,
+            carried_march(pixel),
+            resolution,
             &peaks,
             false,
         );
@@ -262,15 +262,11 @@ fn fs_main(input: VertexOutput) -> VolumeOutput {
 @fragment
 fn fs_pick(input: VertexOutput) -> PickOutput {
     let pixel = scene_pixel(input.ndc);
-    let resolution = resolve(pixel, input.ndc);
+    let resolution = resolve(pixel, input.ndc, 0.5, frame.lens);
     var peaks: array<f32, CHANNEL_LIMIT>;
     let march = march_volume(
-        pixel,
-        resolution.origin,
-        resolution.start,
-        resolution.exit,
-        resolution.direction,
-        0.5,
+        carried_march(pixel),
+        resolution,
         &peaks,
         true,
     );

@@ -19,6 +19,7 @@ pub(super) struct Features {
     pub(super) surfaces: bool,
     pub(super) depth: bool,
     pub(super) march: bool,
+    pub(super) sweep: bool,
     pub(super) shade: bool,
 }
 

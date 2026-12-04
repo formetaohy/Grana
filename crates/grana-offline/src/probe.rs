@@ -11,7 +11,7 @@ use rayon::prelude::*;
 use crate::plan::{self, Plan};
 use crate::task::Bricks;
 
-const CHUNK: usize = 64;
+const CHUNK: usize = 1024;
 
 const CACHE_BYTES: u64 = 256 << 20;
 
@@ -70,7 +70,7 @@ pub(crate) fn scan(scan: Scan<'_>) -> Result<Option<Probe>, String> {
     let mut known = HashMap::<(u32, usize, u32), bool>::new();
     let mut cache = Cache::new(CACHE_BYTES);
     let mut counts = Vec::with_capacity(views.len());
-    for (time, visible) in &views {
+    'views: for (time, visible) in &views {
         let warps = scene.drift_warps(*time);
         let mut count = 0usize;
         let grid = BrickGrid::new(pyramid.level(visible.level).extent());
@@ -85,6 +85,10 @@ pub(crate) fn scan(scan: Scan<'_>) -> Result<Option<Probe>, String> {
                     Some(false) => count += 1,
                     None => fresh.push(*index),
                 }
+            }
+            if count > limit {
+                counts.push(count);
+                break 'views;
             }
             let probed = fresh
                 .par_iter()
@@ -113,20 +117,13 @@ pub(crate) fn scan(scan: Scan<'_>) -> Result<Option<Probe>, String> {
                 if let Some((request, packed)) = packed {
                     cache.insert(request, packed);
                 }
+                if count > limit {
+                    counts.push(count);
+                    break 'views;
+                }
             }
             visited += chunk.len() as u32;
             progress(visited, total);
-            if count > limit {
-                counts.push(count);
-                return Ok(Some(Probe {
-                    detail: Detail {
-                        level: finest,
-                        bricks: counts.iter().copied().max().unwrap_or(0),
-                    },
-                    hollow: group(&known),
-                    cache,
-                }));
-            }
         }
         counts.push(count);
     }

@@ -1,6 +1,6 @@
 use wgpu::{
-    BindGroup, BindGroupDescriptor, BindGroupEntry, BindGroupLayout, CommandEncoder, Device,
-    Extent3d, Queue, RenderPass, TexelCopyBufferLayout, TexelCopyTextureInfo, Texture,
+    BindGroup, BindGroupDescriptor, BindGroupEntry, BindGroupLayout, Buffer, CommandEncoder,
+    Device, Extent3d, Queue, RenderPass, TexelCopyBufferLayout, TexelCopyTextureInfo, Texture,
     TextureAspect, TextureDescriptor, TextureDimension, TextureFormat, TextureUsages, TextureView,
     TextureViewDescriptor,
 };
@@ -114,6 +114,8 @@ pub(crate) struct Volume {
     views: [TextureView; LAYERS],
     group: BindGroup,
     carry: Option<Carry>,
+    tau: Buffer,
+    sweep: Option<Buffer>,
     size: [u32; 2],
 }
 
@@ -139,7 +141,7 @@ struct Carry {
 }
 
 impl Carry {
-    fn new(device: &Device, layout: &BindGroupLayout, size: [u32; 2]) -> Self {
+    fn new(device: &Device, layout: &BindGroupLayout, tau: &Buffer, size: [u32; 2]) -> Self {
         let textures = std::array::from_fn(|layer| {
             image(
                 device,
@@ -150,14 +152,7 @@ impl Carry {
             )
         });
         let views = textures.iter().map(view).collect::<Vec<_>>();
-        let group = device.create_bind_group(&BindGroupDescriptor {
-            label: Some("grana.volume.carry.group"),
-            layout,
-            entries: &[0, 1, 2, 3].map(|layer| BindGroupEntry {
-                binding: layer as u32,
-                resource: wgpu::BindingResource::TextureView(&views[layer]),
-            }),
-        });
+        let group = group(device, layout, "grana.volume.carry.group", &views, tau);
         Self { textures, group }
     }
 
@@ -166,8 +161,37 @@ impl Carry {
     }
 }
 
+fn group(
+    device: &Device,
+    layout: &BindGroupLayout,
+    label: &'static str,
+    views: &[TextureView],
+    tau: &Buffer,
+) -> BindGroup {
+    assert_eq!(
+        views.len(),
+        LAYERS,
+        "a volume group binds every accumulated layer"
+    );
+    let mut entries = (0..LAYERS)
+        .map(|layer| BindGroupEntry {
+            binding: layer as u32,
+            resource: wgpu::BindingResource::TextureView(&views[layer]),
+        })
+        .collect::<Vec<_>>();
+    entries.push(BindGroupEntry {
+        binding: LAYERS as u32,
+        resource: tau.as_entire_binding(),
+    });
+    device.create_bind_group(&BindGroupDescriptor {
+        label: Some(label),
+        layout,
+        entries: &entries,
+    })
+}
+
 impl Volume {
-    pub fn new(device: &Device, layout: &BindGroupLayout, size: [u32; 2]) -> Self {
+    pub fn new(device: &Device, layout: &BindGroupLayout, tau: &Buffer, size: [u32; 2]) -> Self {
         assert!(
             size[0] > 0 && size[1] > 0,
             "a volume target covers a positive surface"
@@ -184,19 +208,14 @@ impl Volume {
             )
         });
         let views = textures.iter().map(view).collect::<Vec<_>>();
-        let group = device.create_bind_group(&BindGroupDescriptor {
-            label: Some("grana.volume.group"),
-            layout,
-            entries: &[0, 1, 2, 3].map(|layer| BindGroupEntry {
-                binding: layer as u32,
-                resource: wgpu::BindingResource::TextureView(&views[layer]),
-            }),
-        });
+        let group = group(device, layout, "grana.volume.group", &views, tau);
         Self {
             textures,
             views: views.try_into().expect("a volume target holds four views"),
             group,
             carry: None,
+            tau: tau.clone(),
+            sweep: None,
             size,
         }
     }
@@ -210,7 +229,13 @@ impl Volume {
             true => Carry::bytes(self.size),
             false => 0,
         };
-        base + carry
+        base + carry + self.sweep_bytes()
+    }
+
+    fn sweep_bytes(&self) -> u64 {
+        self.sweep
+            .as_ref()
+            .map_or(0, |_| crate::sweep::bytes(self.size))
     }
 
     pub fn radiance(&self) -> &TextureView {
@@ -234,8 +259,36 @@ impl Volume {
     }
 
     pub fn reserve_carry(&mut self, device: &Device, layout: &BindGroupLayout) {
+        let tau = self.tau.clone();
+        let size = self.size;
         self.carry
-            .get_or_insert_with(|| Carry::new(device, layout, self.size));
+            .get_or_insert_with(|| Carry::new(device, layout, &tau, size));
+    }
+
+    pub fn reserve_sweep(&mut self, device: &Device, layout: &BindGroupLayout, tau: &Buffer) {
+        if self.sweep.is_some() {
+            return;
+        }
+        self.sweep = Some(tau.clone());
+        self.tau = tau.clone();
+        self.rebind(device, layout);
+    }
+
+    pub fn drop_sweep(&mut self, device: &Device, layout: &BindGroupLayout, dummy: &Buffer) {
+        if self.sweep.take().is_none() {
+            return;
+        }
+        self.tau = dummy.clone();
+        self.rebind(device, layout);
+    }
+
+    fn rebind(&mut self, device: &Device, layout: &BindGroupLayout) {
+        let tau = self.tau.clone();
+        let size = self.size;
+        self.group = group(device, layout, "grana.volume.group", &self.views, &tau);
+        if self.carry.is_some() {
+            self.carry = Some(Carry::new(device, layout, &tau, size));
+        }
     }
 
     pub fn drop_carry(&mut self) {
@@ -290,7 +343,7 @@ pub(crate) struct Unreached {
 }
 
 impl Unreached {
-    pub fn new(device: &Device, queue: &Queue, layout: &BindGroupLayout) -> Self {
+    pub fn new(device: &Device, queue: &Queue, layout: &BindGroupLayout, tau: &Buffer) -> Self {
         let textures: [Texture; LAYERS] = std::array::from_fn(|layer| {
             let texture = device.create_texture(&TextureDescriptor {
                 label: Some("grana.volume.unreached"),
@@ -332,14 +385,7 @@ impl Unreached {
             texture
         });
         let views = textures.iter().map(view).collect::<Vec<_>>();
-        let group = device.create_bind_group(&BindGroupDescriptor {
-            label: Some("grana.volume.unreached.group"),
-            layout,
-            entries: &[0, 1, 2, 3].map(|layer| BindGroupEntry {
-                binding: layer as u32,
-                resource: wgpu::BindingResource::TextureView(&views[layer]),
-            }),
-        });
+        let group = group(device, layout, "grana.volume.unreached.group", &views, tau);
         Self {
             views: views
                 .try_into()

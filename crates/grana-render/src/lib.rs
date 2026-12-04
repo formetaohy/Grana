@@ -32,6 +32,7 @@ mod slots;
 mod splat;
 mod statistics;
 mod surface;
+mod sweep;
 mod table;
 mod target;
 mod tau;

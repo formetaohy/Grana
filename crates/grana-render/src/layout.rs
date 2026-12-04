@@ -293,7 +293,13 @@ impl Layouts {
         });
         let volume_read = device.create_bind_group_layout(&BindGroupLayoutDescriptor {
             label: Some("grana.volume.read.layout"),
-            entries: &[unfiltered(0), unfiltered(1), unfiltered(2), unfiltered(3)],
+            entries: &[
+                unfiltered(0),
+                unfiltered(1),
+                unfiltered(2),
+                unfiltered(3),
+                storage(4, ShaderStages::FRAGMENT, false),
+            ],
         });
         let peak = device.create_bind_group_layout(&BindGroupLayoutDescriptor {
             label: Some("grana.peak.layout"),

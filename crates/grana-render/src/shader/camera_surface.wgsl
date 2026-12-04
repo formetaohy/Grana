@@ -1,5 +1,5 @@
 fn slice_surface(ndc: vec2<f32>) -> Surface {
-    let ray = camera_ray(ndc);
+    let ray = camera_ray(ndc, frame.lens);
     let crossing = slice_crossing(ray.origin, ray.direction);
     if (crossing.w < 0.5) {
         return empty_surface();

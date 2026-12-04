@@ -33,6 +33,13 @@ const SHADER: &str = concat!(
     include_str!("../shader/temporal.wgsl")
 );
 
+fn shader() -> String {
+    format!(
+        "const SAMPLE_PRIOR: f32 = {:.1};\n{SHADER}",
+        super::PRIOR as f32
+    )
+}
+
 const DEPTH_QUANTUM: f32 = 4.0e-4;
 
 #[derive(Clone, Copy)]
@@ -84,7 +91,7 @@ impl Resolve {
         });
         let module = device.create_shader_module(ShaderModuleDescriptor {
             label: Some("grana.temporal"),
-            source: ShaderSource::Wgsl(SHADER.into()),
+            source: ShaderSource::Wgsl(shader().into()),
         });
         let pipeline = device.create_render_pipeline(&RenderPipelineDescriptor {
             label: Some("grana.temporal.resolve"),

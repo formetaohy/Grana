@@ -238,14 +238,14 @@ impl Offline {
                 ),
             };
         }
-        self.renderer.begin_export();
-        self.renderer.set_profiling(true);
-        self.passes = None;
-        self.profiled = 0;
         let samples = match demand.volume {
             true => crate::export::SAMPLES,
             false => 1,
         };
+        self.renderer.begin_export(samples);
+        self.renderer.set_profiling(true);
+        self.passes = None;
+        self.profiled = 0;
         let mut export = match Export::start(
             &self.device,
             self.format,

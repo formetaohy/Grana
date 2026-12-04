@@ -1,11 +1,14 @@
 use super::*;
 
+use wgpu::Buffer;
+
 use crate::fragment;
 
 pub(super) struct Needed {
     pub(super) surfaces: bool,
     pub(super) slice: bool,
     pub(super) volume: bool,
+    pub(super) sweep: Option<Buffer>,
     pub(super) carry: bool,
     pub(super) peaks: bool,
     pub(super) lanes: usize,
@@ -19,6 +22,7 @@ pub(super) fn targets(
     gtao: &crate::ao::AoPipeline,
     encoder: &mut CommandEncoder,
     target: &mut FrameTarget,
+    dummy_sweep: &Buffer,
     needed: Needed,
 ) -> Result<(), String> {
     let size = target.size;
@@ -38,7 +42,8 @@ pub(super) fn targets(
     }
     if needed.volume && !needed.slice {
         if target.volume.is_none() {
-            let volume = crate::target::Volume::new(device, &layouts.volume_read, size);
+            let volume =
+                crate::target::Volume::new(device, &layouts.volume_read, dummy_sweep, size);
             crate::clear::volume(
                 encoder,
                 volume.radiance(),
@@ -52,6 +57,10 @@ pub(super) fn targets(
         match needed.carry {
             true => volume.reserve_carry(device, &layouts.volume_read),
             false => volume.drop_carry(),
+        }
+        match needed.sweep.as_ref() {
+            Some(tau) => volume.reserve_sweep(device, &layouts.volume_read, tau),
+            None => volume.drop_sweep(device, &layouts.volume_read, dummy_sweep),
         }
     } else if !needed.volume && target.volume.is_some() {
         target.volume = None;

@@ -48,11 +48,16 @@ const MARCH: &str = concat!(
     "\n",
     include_str!("shader/march.wgsl"),
     "\n",
-    include_str!("shader/volume_carry.wgsl")
+    include_str!("shader/volume_carry.wgsl"),
+    "\n",
+    include_str!("shader/volume_sweep.wgsl")
 );
 
 fn march_shader(mip: bool) -> String {
-    format!("enable wgpu_binding_array;\nconst MIP: bool = {mip};\n{MARCH}")
+    format!(
+        "enable wgpu_binding_array;\nconst MIP: bool = {mip};\nconst SAMPLE_PRIOR: f32 = {:.1};\n{MARCH}",
+        crate::temporal::PRIOR as f32
+    )
 }
 
 const COMPOSITE: &str = concat!(
@@ -101,10 +106,18 @@ pub(crate) const BLEND: BlendState = BlendState {
 
 pub(crate) struct VolumePass {
     march: RenderPipeline,
+    sweep: RenderPipeline,
+    sweep_projection: Option<RenderPipeline>,
     projection: Option<RenderPipeline>,
     composite: RenderPipeline,
     slice: RenderPipeline,
     pick: RenderPipeline,
+}
+
+#[derive(Clone, Copy)]
+pub(crate) enum March {
+    Assured,
+    Sweep,
 }
 
 pub(crate) struct MarchFrame<'a> {
@@ -120,6 +133,7 @@ pub(crate) struct MarchFrame<'a> {
     pub shadow: &'a BindGroup,
     pub carry: &'a BindGroup,
     pub peak: &'a BindGroup,
+    pub march: March,
     pub projection: bool,
 }
 
@@ -172,6 +186,24 @@ impl VolumePass {
             },
         );
         let projection = None;
+        let sweep_projection = None;
+        let sweep = pipeline(
+            device,
+            &layouts.volume_march,
+            pipelines,
+            Spec {
+                label: "grana.volume.sweep",
+                fragment: "fs_sweep",
+                source: &march_shader(false),
+                targets: &[
+                    (VOLUME_FORMAT, None),
+                    (VOLUME_SURFACE_FORMAT, None),
+                    (VOLUME_NORMAL_FORMAT, None),
+                    (VOLUME_FORMAT, None),
+                ],
+                depth: None,
+            },
+        );
         let composite = pipeline(
             device,
             &layouts.volume_composite,
@@ -210,6 +242,8 @@ impl VolumePass {
         );
         Self {
             march,
+            sweep,
+            sweep_projection,
             projection,
             composite,
             slice,
@@ -238,6 +272,23 @@ impl VolumePass {
                 depth: None,
             },
         ));
+        self.sweep_projection = Some(pipeline(
+            device,
+            &layouts.volume_march,
+            pipelines,
+            Spec {
+                label: "grana.volume.sweep.projection",
+                fragment: "fs_sweep",
+                source: &march_shader(true),
+                targets: &[
+                    (VOLUME_FORMAT, None),
+                    (VOLUME_SURFACE_FORMAT, None),
+                    (VOLUME_NORMAL_FORMAT, None),
+                    (VOLUME_FORMAT, None),
+                ],
+                depth: None,
+            },
+        ));
     }
 
     pub fn march(&self, encoder: &mut CommandEncoder, region: [u32; 4], frame: MarchFrame<'_>) {
@@ -253,12 +304,17 @@ impl VolumePass {
             ..Default::default()
         });
         crate::target::viewport(&mut pass, region);
-        pass.set_pipeline(match frame.projection {
-            true => self
+        pass.set_pipeline(match (frame.march, frame.projection) {
+            (March::Sweep, true) => self
+                .sweep_projection
+                .as_ref()
+                .expect("a projection sweep builds its own pipeline"),
+            (March::Sweep, false) => &self.sweep,
+            (March::Assured, true) => self
                 .projection
                 .as_ref()
                 .expect("a projection frame builds its own pipeline"),
-            false => &self.march,
+            (March::Assured, false) => &self.march,
         });
         pass.set_bind_group(0, frame.scene, &[]);
         pass.set_bind_group(1, frame.level, &[]);

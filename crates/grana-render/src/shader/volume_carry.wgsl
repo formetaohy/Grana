@@ -2,8 +2,9 @@
 @group(4) @binding(1) var carry_surface: texture_2d<f32>;
 @group(4) @binding(2) var carry_normal: texture_2d<f32>;
 @group(4) @binding(3) var carry_ambient: texture_2d<f32>;
+@group(4) @binding(4) var<storage, read_write> sweep_state: array<u32>;
 
-fn carried_march(pixel: vec2<i32>) -> March {
+fn read_carry(pixel: vec2<i32>) -> March {
     let radiance = textureLoad(carry_radiance, pixel, 0);
     let surface = textureLoad(carry_surface, pixel, 0);
     return March(
