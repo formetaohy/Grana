@@ -71,7 +71,7 @@ struct Visible {
 }
 
 fn descending(window: Window) -> impl Iterator<Item = usize> {
-    (window.target..=window.last).rev()
+    window.levels_descending()
 }
 
 fn failed(masks: &[Vec<u64>], level: usize, index: usize) -> bool {
@@ -627,10 +627,11 @@ impl Residence {
         });
         if std::env::var_os("GRANA_TRACE").is_some() {
             eprintln!(
-                "adapt t{time} settled {settled} starved {starved} trunc {truncated} shown {shown} ready {ready} absent {} visible {} {window:?} waves {:?}",
+                "adapt t{time} settled {settled} starved {starved} trunc {truncated} shown {shown} ready {ready} absent {} visible {} {window:?} waves {:?} slab {:?}",
                 self.absent,
                 info.visible,
                 waves.map(|waves| (waves.index, waves.count)),
+                waves.map(|waves| (waves.slab.axis, waves.slab.low, waves.slab.high)),
             );
         }
         Outlook {

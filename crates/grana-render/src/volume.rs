@@ -9,8 +9,8 @@ use wgpu::{
 
 use crate::layout::Layouts;
 use crate::target::{
-    DEPTH_FORMAT, PICK_FORMAT, SCENE_FORMAT, VOLUME_FORMAT, VOLUME_NORMAL_FORMAT,
-    VOLUME_SURFACE_FORMAT,
+    DEPTH_FORMAT, PICK_FORMAT, SCENE_FORMAT, VOLUME_AMBIENT_FORMAT, VOLUME_NORMAL_FORMAT,
+    VOLUME_RADIANCE_FORMAT, VOLUME_SURFACE_FORMAT,
 };
 
 const MARCH: &str = concat!(
@@ -177,10 +177,10 @@ impl VolumePass {
                 fragment: "fs_main",
                 source: &march_shader(false),
                 targets: &[
-                    (VOLUME_FORMAT, None),
+                    (VOLUME_RADIANCE_FORMAT, None),
                     (VOLUME_SURFACE_FORMAT, None),
                     (VOLUME_NORMAL_FORMAT, None),
-                    (VOLUME_FORMAT, None),
+                    (VOLUME_AMBIENT_FORMAT, None),
                 ],
                 depth: None,
             },
@@ -196,10 +196,10 @@ impl VolumePass {
                 fragment: "fs_sweep",
                 source: &march_shader(false),
                 targets: &[
-                    (VOLUME_FORMAT, None),
+                    (VOLUME_RADIANCE_FORMAT, None),
                     (VOLUME_SURFACE_FORMAT, None),
                     (VOLUME_NORMAL_FORMAT, None),
-                    (VOLUME_FORMAT, None),
+                    (VOLUME_AMBIENT_FORMAT, None),
                 ],
                 depth: None,
             },
@@ -264,10 +264,10 @@ impl VolumePass {
                 fragment: "fs_main",
                 source: &march_shader(true),
                 targets: &[
-                    (VOLUME_FORMAT, None),
+                    (VOLUME_RADIANCE_FORMAT, None),
                     (VOLUME_SURFACE_FORMAT, None),
                     (VOLUME_NORMAL_FORMAT, None),
-                    (VOLUME_FORMAT, None),
+                    (VOLUME_AMBIENT_FORMAT, None),
                 ],
                 depth: None,
             },
@@ -281,10 +281,10 @@ impl VolumePass {
                 fragment: "fs_sweep",
                 source: &march_shader(true),
                 targets: &[
-                    (VOLUME_FORMAT, None),
+                    (VOLUME_RADIANCE_FORMAT, None),
                     (VOLUME_SURFACE_FORMAT, None),
                     (VOLUME_NORMAL_FORMAT, None),
-                    (VOLUME_FORMAT, None),
+                    (VOLUME_AMBIENT_FORMAT, None),
                 ],
                 depth: None,
             },

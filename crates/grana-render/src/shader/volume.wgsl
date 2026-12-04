@@ -35,12 +35,12 @@ fn resolve_slab(clip_position: vec4<f32>) -> Slab {
     let surface = textureLoad(volume_surface, at, 0);
     let occlusion = occlusion_at(at);
     if (peak_chained()) {
-        radiance = peak_apply(radiance.rgb, 1.0 - radiance.a, carried_peak(at));
+        radiance = peak_apply(radiance.rgb, radiance.a, carried_peak(at));
     }
     return Slab(
         radiance.rgb - ambient,
         ambient * mix(1.0, occlusion.x, occlusion.y),
-        radiance.a,
+        1.0 - radiance.a,
         surface.y,
     );
 }

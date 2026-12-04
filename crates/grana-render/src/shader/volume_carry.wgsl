@@ -10,7 +10,7 @@ fn read_carry(pixel: vec2<i32>) -> March {
     return March(
         radiance.rgb,
         textureLoad(carry_ambient, pixel, 0).rgb,
-        1.0 - radiance.a,
+        radiance.a,
         surface.xy,
         textureLoad(carry_normal, pixel, 0),
         NO_ROW,

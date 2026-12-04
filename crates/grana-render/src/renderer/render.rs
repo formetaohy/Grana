@@ -300,6 +300,7 @@ impl Renderer {
                 count: crate::sweep::count(frame.size, total_samples.saturating_sub(shift)),
                 total: total_samples,
                 accumulate,
+                resumed: slab.is_some_and(|waves| waves.index > 0),
             },
             more: slab.is_some_and(|waves| waves.index + 1 < waves.count),
         });

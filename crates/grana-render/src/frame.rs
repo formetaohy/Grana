@@ -178,7 +178,7 @@ impl FrameData {
             step.shift as f32,
             step.count as f32,
             step.total as f32,
-            f32::from(u8::from(step.accumulate)),
+            f32::from(u8::from(step.resumed)),
         ];
     }
 
@@ -443,7 +443,7 @@ pub(super) fn march(
             samples,
             samples.saturating_mul(4).saturating_add(8),
             u32::from(needed > SAMPLE_CEILING),
-            0,
+            samples.saturating_mul(2).saturating_add(64),
         ],
     }
 }

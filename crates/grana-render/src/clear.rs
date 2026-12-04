@@ -22,7 +22,15 @@ pub(crate) fn volume(
     let _ = encoder.begin_render_pass(&RenderPassDescriptor {
         label: Some("grana.volume.clear.pass"),
         color_attachments: &[
-            Some(cleared(radiance, wgpu::Color::TRANSPARENT)),
+            Some(cleared(
+                radiance,
+                wgpu::Color {
+                    r: 0.0,
+                    g: 0.0,
+                    b: 0.0,
+                    a: 1.0,
+                },
+            )),
             Some(cleared(
                 surface,
                 wgpu::Color {

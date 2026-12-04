@@ -1,5 +1,6 @@
 use std::ops::Range;
 use std::sync::Arc;
+use std::sync::OnceLock;
 
 use grana_store::{LruCache, Pool};
 use grana_volume::{Extent, Pyramid, VoxelData};
@@ -16,7 +17,6 @@ pub(crate) struct Vault {
     reader: Reader,
     namespace: u64,
     store: Option<Store>,
-    planes: LruCache<Key, Plane>,
 }
 
 impl Vault {
@@ -25,7 +25,6 @@ impl Vault {
             reader,
             namespace,
             store,
-            planes: LruCache::pooled(Pool::Plane, Plane::bytes),
         }
     }
 
@@ -90,7 +89,7 @@ impl Vault {
     }
 
     fn plane(&self, pyramid: &Pyramid, key: Key) -> Result<Arc<Plane>, Error> {
-        self.planes.load(key, || self.build(pyramid, key))
+        planes().load(key, || self.build(pyramid, key))
     }
 
     fn build(&self, pyramid: &Pyramid, key: Key) -> Result<Plane, Error> {
@@ -172,6 +171,11 @@ impl Vault {
         self.reader
             .stamp(source, key.time, key.channel as usize, start..end)
     }
+}
+
+fn planes() -> &'static LruCache<Key, Plane> {
+    static PLANES: OnceLock<LruCache<Key, Plane>> = OnceLock::new();
+    PLANES.get_or_init(|| LruCache::pooled(Pool::Plane, Plane::bytes))
 }
 
 fn key(namespace: u64, time: u32, level: usize, channel: usize, z: u32) -> Key {

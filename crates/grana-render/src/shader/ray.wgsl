@@ -76,34 +76,17 @@ fn volume_interval(local_eye: vec3<f32>, local_direction: vec3<f32>) -> vec2<f32
     return vec2<f32>(entry, exit);
 }
 
-fn slab_interval(ray: VoxelRay) -> vec2<f32> {
-    if (frame.slab.y <= frame.slab.x) {
-        return vec2<f32>(-1.0e20, 1.0e20);
-    }
-    let axis = u32(frame.slab.w);
-    let rate = ray.rate[axis];
-    let plane = frame.slab.xy;
-    if (abs(rate) < 1.0e-9) {
-        let inside = ray.start[axis] >= plane.x && ray.start[axis] <= plane.y;
-        return select(vec2<f32>(1.0, -1.0), vec2<f32>(-1.0e20, 1.0e20), inside);
-    }
-    let first = (plane.x - ray.start[axis]) / rate;
-    let second = (plane.y - ray.start[axis]) / rate;
-    return vec2<f32>(min(first, second), max(first, second));
-}
-
 fn resolve(pixel: vec2<i32>, ndc: vec2<f32>, index: f32, lens: vec4<f32>) -> Resolution {
     let ray = camera_ray(ndc, lens);
     let origin = ray.origin;
     let direction = ray.direction;
     let interval = volume_interval(volume_local(origin), volume_rate(direction));
-    let slab = slab_interval(voxel_ray(origin, direction));
     let object = object_distance(origin, textureLoad(object_depth, pixel, 0), ndc);
     let region = region_interval(origin, direction);
     let plane = clip_interval(origin, direction);
     let clip = vec2<f32>(max(region.x, plane.x), min(region.y, plane.y));
-    let exit = min(interval.y, min(min(object, clip.y), slab.y));
-    let start = max(max(interval.x, 0.0), max(clip.x, slab.x));
+    let exit = min(interval.y, min(object, clip.y));
+    let start = max(max(interval.x, 0.0), clip.x);
     let phase = stratified(pixel, index);
     return Resolution(origin, direction, start, exit, phase);
 }

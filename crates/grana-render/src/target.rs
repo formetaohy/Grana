@@ -9,9 +9,10 @@ pub(crate) const WIDE_FORMAT: TextureFormat = TextureFormat::Rgba32Float;
 pub(crate) const NORMAL_FORMAT: TextureFormat = TextureFormat::Rg16Float;
 pub(crate) const DEPTH_FORMAT: TextureFormat = TextureFormat::Depth32Float;
 pub(crate) const PICK_FORMAT: TextureFormat = TextureFormat::Rg32Uint;
-pub(crate) const VOLUME_FORMAT: TextureFormat = TextureFormat::Rgba16Float;
+pub(crate) const VOLUME_RADIANCE_FORMAT: TextureFormat = TextureFormat::Rgba32Float;
 pub(crate) const VOLUME_SURFACE_FORMAT: TextureFormat = TextureFormat::Rg32Float;
 pub(crate) const VOLUME_NORMAL_FORMAT: TextureFormat = TextureFormat::Rgba16Float;
+pub(crate) const VOLUME_AMBIENT_FORMAT: TextureFormat = TextureFormat::Rgba16Float;
 
 pub(crate) struct SceneTarget {
     color: TextureView,
@@ -122,10 +123,10 @@ pub(crate) struct Volume {
 const LAYERS: usize = 4;
 
 const LAYER_FORMAT: [TextureFormat; LAYERS] = [
-    VOLUME_FORMAT,
+    VOLUME_RADIANCE_FORMAT,
     VOLUME_SURFACE_FORMAT,
     VOLUME_NORMAL_FORMAT,
-    VOLUME_FORMAT,
+    VOLUME_AMBIENT_FORMAT,
 ];
 
 const LAYER_LABEL: [&str; LAYERS] = [
@@ -359,9 +360,17 @@ impl Unreached {
                 usage: TextureUsages::TEXTURE_BINDING | TextureUsages::COPY_DST,
                 view_formats: &[],
             });
-            let texel: [f32; 2] = match LAYER_FORMAT[layer] {
-                VOLUME_SURFACE_FORMAT => [0.0, 1.0],
-                _ => [0.0, 0.0],
+            let texel: [f32; 4] = match LAYER_FORMAT[layer] {
+                VOLUME_SURFACE_FORMAT => [0.0, 1.0, 0.0, 0.0],
+                VOLUME_RADIANCE_FORMAT => [0.0, 0.0, 0.0, 1.0],
+                _ => [0.0; 4],
+            };
+            let stored = match LAYER_FORMAT[layer] {
+                TextureFormat::Rgba16Float => texel
+                    .iter()
+                    .flat_map(|value| half::f16::from_f32(*value).to_le_bytes())
+                    .collect::<Vec<u8>>(),
+                _ => bytemuck::cast_slice(&texel).to_vec(),
             };
             queue.write_texture(
                 TexelCopyTextureInfo {
@@ -370,7 +379,7 @@ impl Unreached {
                     origin: wgpu::Origin3d::ZERO,
                     aspect: TextureAspect::All,
                 },
-                bytemuck::cast_slice(&texel),
+                &stored,
                 TexelCopyBufferLayout {
                     offset: 0,
                     bytes_per_row: None,

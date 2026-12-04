@@ -22,9 +22,9 @@ const AO_BYTES: u64 = 2;
 
 const SURFACE_BYTES: u64 = 16;
 
-const VOLUME_BYTES: u64 = 32;
+const VOLUME_BYTES: u64 = 40;
 
-const CARRY_BYTES: u64 = 32;
+const CARRY_BYTES: u64 = 40;
 
 const SPLAT_SHARE: u64 = 8;
 

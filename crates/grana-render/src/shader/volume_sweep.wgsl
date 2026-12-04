@@ -4,16 +4,23 @@ fn sweep_word(pixel: vec2<i32>, sample: u32) -> u32 {
     return pixel_slot(pixel) * SWEEP_WORDS + sample / 2u;
 }
 
-fn sweep_opacity(pixel: vec2<i32>, sample: u32) -> f32 {
+fn sweep_transmittance(pixel: vec2<i32>, sample: u32, resumed: bool) -> f32 {
+    if (!resumed) {
+        return 1.0;
+    }
     let pair = unpack2x16float(sweep_state[sweep_word(pixel, sample)]);
     return select(pair.y, pair.x, sample % 2u == 0u);
 }
 
-fn sweep_store(pixel: vec2<i32>, sample: u32, opacity: f32) {
+fn sweep_store(pixel: vec2<i32>, sample: u32, transmittance: f32) {
     let word = sweep_word(pixel, sample);
     let held = unpack2x16float(sweep_state[word]);
     sweep_state[word] = pack2x16float(
-        select(vec2<f32>(held.x, opacity), vec2<f32>(opacity, held.y), sample % 2u == 0u),
+        select(
+            vec2<f32>(held.x, transmittance),
+            vec2<f32>(transmittance, held.y),
+            sample % 2u == 0u,
+        ),
     );
 }
 
@@ -34,7 +41,8 @@ fn fs_sweep(input: VertexOutput) -> VolumeOutput {
     var opacity = 0.0;
     var surface = vec2<f32>(UNREACHED_DEPTH, UNREACHED_DEPTH);
     var normal = vec4<f32>(0.0);
-    if (frame.sweep.w > 0.5) {
+    let resumed = frame.sweep.w > 0.5;
+    if (frame.slab.z > 0.5) {
         let held = read_carry(pixel);
         radiance = held.radiance;
         ambient = held.ambient;
@@ -51,11 +59,11 @@ fn fs_sweep(input: VertexOutput) -> VolumeOutput {
             frame.sweep_jitter[index].z,
             frame.sweep_lens[index],
         );
-        let held = sweep_opacity(pixel, sample);
+        let held = sweep_transmittance(pixel, sample, resumed);
         let prefix = March(
             vec3<f32>(0.0),
             vec3<f32>(0.0),
-            1.0 - held,
+            held,
             surface,
             normal,
             NO_ROW,
@@ -66,7 +74,8 @@ fn fs_sweep(input: VertexOutput) -> VolumeOutput {
         radiance += march.radiance * weight;
         ambient += march.ambient * weight;
         let reached = 1.0 - march.transmittance;
-        opacity += (reached - held) * weight;
+        let held_opacity = 1.0 - held;
+        opacity += (reached - held_opacity) * weight;
         if (surface.x >= UNREACHED_DEPTH) {
             surface.x = march.surface.x;
         }
@@ -74,13 +83,13 @@ fn fs_sweep(input: VertexOutput) -> VolumeOutput {
             surface.y = march.surface.y;
             normal = march.normal;
         }
-        sweep_store(pixel, sample, reached);
+        sweep_store(pixel, sample, march.transmittance);
     }
     if (MIP && projection() && peak_chained()) {
         store_peaks(pixel, peaks);
     }
     return VolumeOutput(
-        vec4<f32>(radiance, opacity),
+        vec4<f32>(radiance, 1.0 - opacity),
         surface,
         normal,
         vec4<f32>(ambient, 0.0),

@@ -29,6 +29,7 @@ pub(crate) struct Step {
     pub(crate) count: u32,
     pub(crate) total: u32,
     pub(crate) accumulate: bool,
+    pub(crate) resumed: bool,
 }
 
 pub(crate) struct Sweep {

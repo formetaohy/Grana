@@ -76,7 +76,7 @@ fn march_volume(
     var occupied = true;
     var samples = 0u;
     var cells = 0u;
-    while (t < finish && samples < frame.bounds.x && cells < frame.bounds.y) {
+    while (t < finish && samples < frame.bounds.w && cells < frame.bounds.y) {
         if (!inside_volume(walk_voxel(walk, t))) {
             break;
         }
@@ -86,20 +86,20 @@ fn march_volume(
             occupied = true;
             continue;
         }
+        let limit = min(walk.exit, finish);
         if (walk.spot.kind != SPOT_DATA) {
             cells += 1u;
-            t = walk.exit;
+            t = limit;
             continue;
         }
         let slot = walk.spot.tap.slot;
         if (!volume_brick_occupied(slot, solids)) {
             cells += 1u;
-            t = walk.exit;
+            t = limit;
             continue;
         }
         var cursor = t;
-        let limit = min(walk.exit, finish);
-        while (cursor < limit && samples < frame.bounds.x && cells < frame.bounds.y) {
+        while (cursor < limit && samples < frame.bounds.w && cells < frame.bounds.y) {
             cells += 1u;
             let voxel = walk_voxel(walk, cursor);
             let cell = cell_index(cell_coord(walk_local(walk, voxel)));
@@ -123,7 +123,7 @@ fn march_volume(
             if (solids != 0u) {
                 let hit = solid_sample(walk.spot, local, solids);
                 if (hit.found) {
-                    let slope = dot(hit.gradient, walk.rate * walk.spot.scale);
+                    let slope = dot(hit.gradient, walk.ray.rate * walk.spot.scale);
                     let offset = select(
                         0.0,
                         (solid_threshold(hit.channel) - hit.value) / slope,
@@ -199,7 +199,7 @@ fn march_volume(
             cursor += segment;
             samples += 1u;
         }
-        t = max(cursor, t);
+        t = min(max(cursor, t), limit);
     }
     return march;
 }
@@ -252,7 +252,7 @@ fn fs_main(input: VertexOutput) -> VolumeOutput {
         }
     }
     return VolumeOutput(
-        vec4<f32>(march.radiance, 1.0 - march.transmittance),
+        vec4<f32>(march.radiance, march.transmittance),
         march.surface,
         march.normal,
         vec4<f32>(march.ambient, 0.0),

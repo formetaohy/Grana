@@ -1,14 +1,11 @@
 const WALK_EPSILON: f32 = 1.0e-6;
+const WALK_TIE: f32 = 1.0e-3;
 const NO_AXIS: u32 = 3u;
 
 struct Walk {
+    ray: VoxelRay,
     spot: Spot,
-    entry: f32,
     exit: f32,
-    voxel: vec3<f32>,
-    rate: vec3<f32>,
-    low: vec3<f32>,
-    high: vec3<f32>,
     voxels: f32,
 }
 
@@ -32,24 +29,21 @@ fn dda_inside(cell: vec3<i32>) -> bool {
 }
 
 fn walk_open(ray: VoxelRay, begin: f32, finish: f32) -> Walk {
-    let voxel = voxel_at(ray, begin);
-    let spot = volume_spot(voxel);
+    let tie = WALK_TIE / max(length(ray.rate), 1.0e-9);
+    let spot = volume_spot(voxel_at(ray, begin + tie));
     let box = spot_box(spot);
-    let exit = box_exit(box[0], box[1], voxel, ray.rate);
+    let reach = box_reach(ray, box[0], box[1]);
+    let floor = begin + max(begin, 1.0) * WALK_EPSILON;
     return Walk(
+        ray,
         spot,
-        begin,
-        min(begin + max(exit, max(begin, 1.0) * WALK_EPSILON), finish),
-        voxel,
-        ray.rate,
-        box[0],
-        box[1],
+        min(max(reach, floor), finish),
         length(ray.rate),
     );
 }
 
 fn walk_voxel(walk: Walk, t: f32) -> vec3<f32> {
-    return walk.voxel + walk.rate * (t - walk.entry);
+    return voxel_at(walk.ray, t);
 }
 
 fn walk_local(walk: Walk, voxel: vec3<f32>) -> vec3<f32> {
@@ -58,7 +52,7 @@ fn walk_local(walk: Walk, voxel: vec3<f32>) -> vec3<f32> {
 
 fn walk_cell_span(walk: Walk, voxel: vec3<f32>) -> f32 {
     let box = spot_cell_box(walk.spot, voxel);
-    return box_exit(box[0], box[1], voxel, walk.rate);
+    return box_span(box[0], box[1], voxel, walk.ray.rate);
 }
 
 fn spot_scale(spot: Spot) -> f32 {
