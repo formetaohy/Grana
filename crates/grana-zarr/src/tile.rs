@@ -14,6 +14,9 @@ use crate::axes::Layout;
 pub struct Decode {
     decoded: u64,
     requested: u64,
+    spent: u64,
+    loading: u64,
+    blocks: u64,
 }
 
 impl Decode {
@@ -23,6 +26,18 @@ impl Decode {
 
     pub fn requested_bytes(self) -> u64 {
         self.requested
+    }
+
+    pub fn spent(self) -> u64 {
+        self.spent
+    }
+
+    pub fn loading(self) -> u64 {
+        self.loading
+    }
+
+    pub fn blocks(self) -> u64 {
+        self.blocks
     }
 
     pub fn amplification(self) -> f32 {
@@ -37,6 +52,9 @@ impl Decode {
         Self {
             decoded: self.decoded + other.decoded,
             requested: self.requested + other.requested,
+            spent: self.spent + other.spent,
+            loading: self.loading + other.loading,
+            blocks: self.blocks + other.blocks,
         }
     }
 }
@@ -66,6 +84,9 @@ pub(crate) struct Tiles {
     blocks: LruCache<Key, Block>,
     decoded: AtomicU64,
     requested: AtomicU64,
+    spent: AtomicU64,
+    loading: AtomicU64,
+    counted: AtomicU64,
 }
 
 pub(crate) struct Unit<'a> {
@@ -90,6 +111,9 @@ impl Tiles {
             blocks: LruCache::scoped(Pool::Decode, &LIVE, |block: &Block| block.data.bytes()),
             decoded: AtomicU64::new(0),
             requested: AtomicU64::new(0),
+            spent: AtomicU64::new(0),
+            loading: AtomicU64::new(0),
+            counted: AtomicU64::new(0),
         }
     }
 
@@ -97,10 +121,27 @@ impl Tiles {
         Decode {
             decoded: self.decoded.load(Ordering::Relaxed),
             requested: self.requested.load(Ordering::Relaxed),
+            spent: self.spent.load(Ordering::Relaxed),
+            loading: self.loading.load(Ordering::Relaxed),
+            blocks: self.counted.load(Ordering::Relaxed),
         }
     }
 
     pub(crate) fn read(
+        &self,
+        unit: &Unit<'_>,
+        time: u32,
+        channel: u32,
+        ranges: &[Range<u32>; 3],
+    ) -> Result<VoxelData, Error> {
+        let started = std::time::Instant::now();
+        let held = self.serve(unit, time, channel, ranges);
+        self.spent
+            .fetch_add(started.elapsed().as_nanos() as u64, Ordering::Relaxed);
+        held
+    }
+
+    fn serve(
         &self,
         unit: &Unit<'_>,
         time: u32,
@@ -185,8 +226,12 @@ impl Tiles {
             ranges[2].clone(),
         );
         let subset = ArraySubset::new_with_ranges(&ranges);
+        let started = std::time::Instant::now();
         let data = crate::image::retrieve(unit.array, &subset, unit.path)?;
+        self.loading
+            .fetch_add(started.elapsed().as_nanos() as u64, Ordering::Relaxed);
         self.decoded.fetch_add(data.bytes(), Ordering::Relaxed);
+        self.counted.fetch_add(1, Ordering::Relaxed);
         Ok(data)
     }
 }

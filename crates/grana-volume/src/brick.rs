@@ -1,3 +1,4 @@
+use std::collections::HashMap;
 use std::ops::Range;
 
 use crate::{ChannelSet, Extent, VoxelData};
@@ -10,6 +11,36 @@ pub struct BrickRequest {
     pub level: usize,
     pub coord: BrickCoord,
     pub channels: ChannelSet,
+}
+
+pub fn read_order(requests: &[BrickRequest]) -> Vec<BrickRequest> {
+    if requests.len() < 2 {
+        return requests.to_vec();
+    }
+    let mut bands = HashMap::with_capacity(requests.len());
+    for (rank, request) in requests.iter().enumerate() {
+        bands
+            .entry((request.level, request.coord.z()))
+            .and_modify(|held: &mut usize| *held = (*held).min(rank))
+            .or_insert(rank);
+    }
+    let mut keyed = requests
+        .iter()
+        .enumerate()
+        .map(|(rank, request)| {
+            (
+                bands[&(request.level, request.coord.z())],
+                request.coord.y(),
+                request.coord.x(),
+                rank,
+            )
+        })
+        .collect::<Vec<_>>();
+    keyed.sort_unstable();
+    keyed
+        .into_iter()
+        .map(|(_, _, _, rank)| requests[rank])
+        .collect()
 }
 
 impl BrickRequest {

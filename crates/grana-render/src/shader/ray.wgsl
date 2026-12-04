@@ -55,27 +55,38 @@ fn stratified(pixel: vec2<i32>, phase: f32) -> f32 {
     return fract(rotation + phase * 0.6180339887498949);
 }
 
+fn volume_interval(local_eye: vec3<f32>, local_direction: vec3<f32>) -> vec2<f32> {
+    var entry = -1.0e20;
+    var exit = 1.0e20;
+    for (var axis = 0u; axis < 3u; axis += 1u) {
+        let step = local_direction[axis];
+        let start = local_eye[axis];
+        if (abs(step) < 1.0e-9) {
+            if (start < 0.0 || start > 1.0) {
+                return vec2<f32>(1.0, -1.0);
+            }
+            continue;
+        }
+        let inverse = 1.0 / step;
+        let first = -start * inverse;
+        let second = (1.0 - start) * inverse;
+        entry = max(entry, min(first, second));
+        exit = min(exit, max(first, second));
+    }
+    return vec2<f32>(entry, exit);
+}
+
 fn resolve(pixel: vec2<i32>, ndc: vec2<f32>) -> Resolution {
     let ray = camera_ray(ndc);
     let origin = ray.origin;
     let direction = ray.direction;
-    let local_eye = volume_local(origin);
-    let local_direction = volume_rate(direction);
-    let inverse_direction = vec3<f32>(1.0) / local_direction;
-    let near_t = (vec3<f32>(0.0) - local_eye) * inverse_direction;
-    let far_t = (vec3<f32>(1.0) - local_eye) * inverse_direction;
-    let lowest_t = min(near_t, far_t);
-    let highest_t = max(near_t, far_t);
-    let entry = max(max(lowest_t.x, lowest_t.y), lowest_t.z);
+    let interval = volume_interval(volume_local(origin), volume_rate(direction));
     let object = object_distance(origin, textureLoad(object_depth, pixel, 0), ndc);
     let region = region_interval(origin, direction);
     let plane = clip_interval(origin, direction);
     let clip = vec2<f32>(max(region.x, plane.x), min(region.y, plane.y));
-    let exit = min(
-        min(min(highest_t.x, highest_t.y), highest_t.z),
-        min(min(object, clip.y), 1.0e19),
-    );
-    let start = max(max(entry, 0.0), clip.x);
+    let exit = min(interval.y, min(min(object, clip.y), 1.0e19));
+    let start = max(max(interval.x, 0.0), clip.x);
     let jitter = stratified(pixel, frame.jitter.z) * local_step(start);
     return Resolution(origin, direction, start, exit, jitter);
 }

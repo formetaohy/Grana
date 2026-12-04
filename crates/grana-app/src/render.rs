@@ -161,7 +161,7 @@ pub fn run(request: &Request) -> Result<PathBuf, String> {
             ));
         }
     };
-    let channels = Channels::render(image, scene);
+    let channels = Channels::render(Arc::clone(&image), scene);
     let starting = Instant::now();
     let mut offline = Offline::headless()?;
     let started = starting.elapsed();
@@ -193,6 +193,18 @@ pub fn run(request: &Request) -> Result<PathBuf, String> {
         render = rendered.as_secs_f64() * 1.0e3,
         "the render reported its milestones"
     );
+    if let Some(decode) = image.decode() {
+        grana_log::info!(
+            target: "grana::render",
+            decoded = decode.decoded_bytes(),
+            requested = decode.requested_bytes(),
+            amplification = decode.amplification(),
+            blocks = decode.blocks(),
+            spent = decode.spent() as f64 / 1.0e6,
+            loading = decode.loading() as f64 / 1.0e6,
+            "the render reported the bytes it decoded"
+        );
+    }
     if let Some((passes, samples)) = passes {
         let detail = passes
             .sections()

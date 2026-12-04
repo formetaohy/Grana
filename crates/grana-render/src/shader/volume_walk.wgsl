@@ -22,7 +22,8 @@ struct Dda {
 
 fn inside_volume(voxel: vec3<f32>) -> bool {
     let dims = frame.dims.xyz;
-    return all(voxel >= vec3<f32>(0.0)) && all(voxel <= dims);
+    let slack = max(dims * 1.0e-5, vec3<f32>(1.0e-4));
+    return all(voxel >= -slack) && all(voxel <= dims + slack);
 }
 
 fn dda_inside(cell: vec3<i32>) -> bool {

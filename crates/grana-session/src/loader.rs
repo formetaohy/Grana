@@ -265,7 +265,7 @@ impl Loader {
             if live.is_empty() {
                 continue;
             }
-            let batch = crate::schedule::order(&live);
+            let batch = grana_volume::read_order(&live);
             let shared = Arc::clone(&self.shared);
             let events = self.sender.clone();
             self.reader

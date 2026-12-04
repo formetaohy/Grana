@@ -116,6 +116,7 @@ impl Offline {
             }
             return outcome;
         }
+        let traced = std::env::var_os("GRANA_TRACE").is_some();
         let pyramid = scene.dataset.pyramid().clone();
         let size = plan.size.to_array();
         let mut demand = grana_engine::demand(&scene);
@@ -159,6 +160,7 @@ impl Offline {
         }
         let ceiling = self.renderer.budget();
         let frame = FrameBudget { size, demand };
+        let layout_started = std::time::Instant::now();
         let room = match self.renderer.capacity(
             &self.device,
             &pyramid,
@@ -219,6 +221,7 @@ impl Offline {
         ) {
             return Outcome::Failed { detail };
         }
+        let reserved = layout_started.elapsed();
         self.renderer.seed_hollow(hollow);
         let first = self.renderer.first_level();
         if first > needed.detail.level {
@@ -251,6 +254,14 @@ impl Offline {
         };
         let mut ui: Ui<()> = Ui::new(&self.device, &self.queue, self.format, &self.pipelines);
         ui.resize(export.size());
+        if traced {
+            let started = layout_started.elapsed();
+            eprintln!(
+                "layout capacity={room} reserve={:.1}ms start={:.1}ms",
+                reserved.as_secs_f64() * 1.0e3,
+                started.saturating_sub(reserved).as_secs_f64() * 1.0e3
+            );
+        }
         progress(0, export.progress().1);
         let mut prepared: Option<(u32, grana_engine::Targets, u64, RenderedScene)> = None;
         let mut shown: Option<u32> = None;
@@ -299,6 +310,7 @@ impl Offline {
                     surfaces.prefetch(&scene, next);
                 }
             }
+            let iteration = std::time::Instant::now();
             let targets = grana_engine::plan_with(&scene, export.lens(), &mut cache);
             let topology = grana_engine::key(&scene).topology();
             let stale = prepared.as_ref().is_none_or(|(time, cached, key, _)| {
@@ -314,10 +326,12 @@ impl Offline {
                     }
                 }
             }
+            let planned = iteration.elapsed();
             if let Err(detail) = self.pump(&bricks, &scene, &mut bricks_held) {
                 export.discard();
                 return Outcome::Failed { detail };
             }
+            let pumped = iteration.elapsed();
             if let Some(detail) = self.renderer.degraded() {
                 export.discard();
                 return Outcome::Failed {
@@ -343,6 +357,14 @@ impl Offline {
                     return Outcome::Complete { path };
                 }
                 Step::Failed(detail) => return Outcome::Failed { detail },
+            }
+            if traced {
+                eprintln!(
+                    "iteration plan={:.1}ms pump={:.1}ms draw={:.1}ms",
+                    planned.as_secs_f64() * 1.0e3,
+                    pumped.saturating_sub(planned).as_secs_f64() * 1.0e3,
+                    iteration.elapsed().saturating_sub(pumped).as_secs_f64() * 1.0e3,
+                );
             }
             if let Some(passes) = self.renderer.profile() {
                 match self.passes.as_mut() {
@@ -391,15 +413,25 @@ impl Offline {
         }
         let started = std::time::Instant::now();
         let warps = scene.drift_warps(requests.time);
-        let read = fresh
+        let order = grana_volume::read_order(&fresh);
+        let read = order
             .par_iter()
             .map(|request| {
+                let at = std::time::Instant::now();
                 let data = bricks.read(*request, &warps)?;
-                Ok((*request, PackedBrick::of(&data, pyramid, request.channels)))
+                let read = at.elapsed();
+                let at = std::time::Instant::now();
+                let packed = PackedBrick::of(&data, pyramid, request.channels);
+                Ok((*request, packed, read, at.elapsed()))
             })
             .collect::<Result<Vec<_>, String>>()?;
-        uploaded.extend(read);
         let stream_seconds = started.elapsed().as_secs_f64();
+        let read_seconds = read.iter().map(|held| held.2.as_secs_f64()).sum::<f64>();
+        let pack_seconds = read.iter().map(|held| held.3.as_secs_f64()).sum::<f64>();
+        uploaded.extend(
+            read.into_iter()
+                .map(|(request, packed, _, _)| (request, packed)),
+        );
         if uploaded.is_empty() {
             return Ok(());
         }
@@ -410,10 +442,12 @@ impl Offline {
         if std::env::var_os("GRANA_TRACE").is_some() {
             let after = self.renderer.statistics();
             eprintln!(
-                "pump bricks={} fresh={} stream={:.1}ms upload={:.1}ms written={} discarded={} resident={} superseded={}",
+                "pump bricks={} fresh={} stream={:.1}ms read={:.1}ms pack={:.1}ms upload={:.1}ms written={} discarded={} resident={} superseded={}",
                 uploaded.len(),
                 fresh.len(),
                 stream_seconds * 1.0e3,
+                read_seconds * 1.0e3,
+                pack_seconds * 1.0e3,
                 upload_seconds * 1.0e3,
                 after.uploads - before.uploads,
                 after.discarded,
