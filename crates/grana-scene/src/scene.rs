@@ -1,4 +1,4 @@
-use std::sync::Arc;
+﻿use std::sync::Arc;
 
 use crate::alignment::Alignment;
 use crate::annotation::Annotations;
@@ -24,7 +24,7 @@ use crate::state::{HASH_OFFSET, SetState, mix};
 use crate::table_request::TableRequest;
 use crate::track_layer::TrackLayer;
 use glam::Vec3;
-use grana_display::{Coloring, Extent, Material, Shading, TransferFunction, VolumeMode, identity};
+use grana_display::{Coloring, Extent, Material, Shading, identity};
 use grana_geometry::ray_hit;
 use grana_measure::{
     Aggregate, Classifier, Group, Grouping, Measurement, ObjectColoc, RelationRow, Table,
@@ -35,8 +35,8 @@ use grana_object::{
 use grana_optics::Psf;
 use grana_profile::SampleContext;
 use grana_volume::{
-    CHANNEL_LIMIT, Calibration, CalibrationOrigin, ChannelInfo, ChannelSet, Clip, Intensity, Reach,
-    Region, Space, Spacing, Statistics, Stretch,
+    Appearance, CHANNEL_LIMIT, Calibration, CalibrationOrigin, ChannelInfo, ChannelSet, Clip,
+    Intensity, Reach, Region, Space, Spacing, Statistics, Stretch, TransferFunction, VolumeMode,
 };
 
 pub type MaskExtent = ([f32; 3], [f32; 3]);
@@ -109,9 +109,7 @@ impl Scene {
         let channels = dataset
             .channels()
             .iter()
-            .map(|channel| {
-                Channel::new(channel.display(), channel.tint(), initial_transfer(channel))
-            })
+            .map(channel_of)
             .collect::<Vec<Channel>>();
         let half = 0.5 * dataset.world_size();
         let channel_count = channels.len();
@@ -248,7 +246,7 @@ impl Scene {
             .enumerate()
             .map(|(index, info)| match previous.next() {
                 Some(channel) if index < base => channel,
-                Some(_) | None => Channel::new(info.display(), info.tint(), initial_transfer(info)),
+                Some(_) | None => channel_of(info),
             })
             .collect();
         self.derived.clear();
@@ -411,11 +409,7 @@ impl Scene {
         let mut channels = self.dataset.channels().to_vec();
         channels.push(info.clone());
         self.dataset = self.dataset.with_channels(channels);
-        self.channels.push(Channel::new(
-            info.display(),
-            info.tint(),
-            initial_transfer(&info),
-        ));
+        self.channels.push(channel_of(&info));
         self.coloc.grow_channel(self.channels.len());
         self.derived.push(entry);
         Ok(self.channels.len() - 1)
@@ -2441,4 +2435,19 @@ pub(crate) fn initial_transfer(info: &ChannelInfo) -> TransferFunction {
             TransferFunction::anchored(info.tint(), background, info.ramp())
         }
     }
+}
+
+pub(crate) fn channel_of(info: &ChannelInfo) -> Channel {
+    let recorded = info.appearance();
+    let transfer = match recorded.and_then(Appearance::transfer) {
+        Some(transfer) => transfer.clone(),
+        None => initial_transfer(info),
+    };
+    let mut channel = Channel::new(info.display(), info.tint(), transfer);
+    if let Some(appearance) = recorded {
+        channel.enabled = appearance.enabled();
+        channel.opacity = appearance.opacity();
+        channel.set_volume(appearance.volume());
+    }
+    channel
 }

@@ -11,8 +11,9 @@ use grana_pipeline::Channels;
 use grana_pipeline::export::{ChannelLayer, DatasetSpec, LabelLayer, cropped_levels};
 use grana_scene::{Dataset, ObjectFrame, ObjectKind, Scene};
 use grana_volume::{
-    Basis, BrickCoord, Calibration, Channel, ColorTable, Extent, Illumination, Intensity, Level,
-    NoData, Ramp, Region, Spacing, Volume, VolumeSeries, VoxelData, VoxelFormat, VoxelSemantics,
+    Appearance, Basis, BrickCoord, Calibration, Channel, ColorTable, Extent, Illumination,
+    Intensity, Level, NoData, Ramp, Region, Spacing, Stop, TransferFunction, Volume, VolumeMode,
+    VolumeSeries, VolumeStyle, VoxelData, VoxelFormat, VoxelSemantics,
 };
 use grana_warp::{Warp, Warps};
 use grana_zarr::write_image;
@@ -116,6 +117,7 @@ fn exports_a_tiled_pyramid_ome_tiff() {
         background: 0.0,
         color_table: None,
         illumination: None,
+        appearance: None,
     }];
     let fill = |block: grana_archive::Block| -> Result<VoxelData, String> {
         let scale = 1u32 << block.level;
@@ -264,6 +266,7 @@ fn exports_a_tiled_pyramid_ome_tiff() {
                 background: 0.0,
                 color_table: None,
                 illumination: None,
+                appearance: None,
             }],
             levels: image.pyramid().levels().to_vec(),
             origins: vec![[0, 0, 0]; image.pyramid().level_count()],
@@ -316,6 +319,7 @@ fn exports_a_tiled_pyramid_ome_tiff() {
                 background: 0.0,
                 color_table: None,
                 illumination: None,
+                appearance: None,
             }],
             levels: cropped.levels,
             origins: cropped.origins,
@@ -364,6 +368,7 @@ fn exports_a_tiled_pyramid_ome_tiff() {
                 background: 0.0,
                 color_table: None,
                 illumination: None,
+                appearance: None,
             }],
             levels: vec![flipped],
             origins: vec![[0, 0, 0]],
@@ -403,6 +408,7 @@ fn exports_a_tiled_pyramid_ome_tiff() {
                 background: 0.0,
                 color_table: None,
                 illumination: None,
+                appearance: None,
             }],
             levels: shallow.to_vec(),
             origins: vec![[0, 0, 0]; 2],
@@ -454,6 +460,7 @@ fn exports_a_tiled_pyramid_ome_tiff() {
                     background: 0.0,
                     color_table: None,
                     illumination: None,
+                    appearance: None,
                 }],
                 levels: wide_image.pyramid().levels().to_vec(),
                 origins: vec![[0, 0, 0]; wide_image.pyramid().level_count()],
@@ -515,6 +522,7 @@ fn writes_a_sixteen_bit_ome_tiff() {
         background: 0.0,
         color_table: None,
         illumination: None,
+        appearance: None,
     });
     let fill = |block: grana_archive::Block| -> Result<VoxelData, String> {
         let origin = block.origin;
@@ -602,6 +610,7 @@ fn writes_a_sharded_ome_zarr_level() {
         background: 0.0,
         color_table: None,
         illumination: None,
+        appearance: None,
     }];
     let fill = |block: grana_archive::Block| -> Result<VoxelData, String> {
         let origin = block.origin;
@@ -741,6 +750,7 @@ fn write_zarr(root: &std::path::Path) {
             background: 0.0,
             color_table: None,
             illumination: None,
+            appearance: None,
         },
         WriteChannel {
             name: "GFP",
@@ -750,6 +760,7 @@ fn write_zarr(root: &std::path::Path) {
             background: 0.0,
             color_table: None,
             illumination: None,
+            appearance: None,
         },
     ];
     let fill = |block: grana_archive::Block| -> Result<VoxelData, String> {
@@ -964,6 +975,7 @@ fn writes_and_reads_a_tiny_ome_zarr() {
         background: 0.0,
         color_table: None,
         illumination: None,
+        appearance: None,
     }];
     let fill = |block: grana_archive::Block| -> Result<VoxelData, String> {
         Ok(VoxelData::F32(vec![
@@ -1037,6 +1049,7 @@ fn round_trips_a_rotated_basis_through_ome_tiff() {
         background: 0.0,
         color_table: None,
         illumination: None,
+        appearance: None,
     }];
     let fill = |block: grana_archive::Block| -> Result<VoxelData, String> {
         Ok(VoxelData::F32(vec![block.level as f32; block.voxels()]))
@@ -1178,6 +1191,7 @@ fn write_derived_zarr(root: &std::path::Path, value: f32) {
         background: 0.0,
         color_table: None,
         illumination: None,
+        appearance: None,
     }];
     let fill = move |block: grana_archive::Block| -> Result<VoxelData, String> {
         let mut values = Vec::with_capacity(block.voxels());
@@ -1472,6 +1486,7 @@ fn write_collection_series(path: &std::path::Path, name: &str, extent: [u32; 3])
         background: 0.0,
         color_table: None,
         illumination: None,
+        appearance: None,
     }];
     let value = extent[0] as u8;
     let fill = move |block: grana_archive::Block| -> Result<VoxelData, String> {
@@ -1639,6 +1654,7 @@ fn exports_a_region_of_the_channels_and_labels() {
                 background: 0.0,
                 color_table: None,
                 illumination: None,
+                appearance: None,
             }],
             levels: cropped.levels,
             origins: cropped.origins,
@@ -2297,6 +2313,7 @@ fn round_trips_an_indexed_channel_through_every_archive() {
                     background: 0.0,
                     color_table: Some(color_table.clone()),
                     illumination: None,
+                    appearance: None,
                 }],
                 levels: image.pyramid().levels().to_vec(),
                 origins: vec![[0, 0, 0]; image.pyramid().level_count()],
@@ -2629,6 +2646,7 @@ fn write_scene_member(path: &std::path::Path, offset: f32, value: f32) {
         background: 0.0,
         color_table: None,
         illumination: None,
+        appearance: None,
     }];
     let fill = move |block: grana_archive::Block| -> Result<VoxelData, String> {
         Ok(VoxelData::F32(vec![value; block.voxels()]))
@@ -2740,6 +2758,7 @@ fn writes_and_reads_a_label_image() {
         background: 0.0,
         color_table: None,
         illumination: None,
+        appearance: None,
     }];
     let image_fill = |block: grana_archive::Block| -> Result<VoxelData, String> {
         Ok(VoxelData::F32(vec![0.0; block.voxels()]))
@@ -3210,6 +3229,7 @@ fn keeps_the_previous_dataset_when_an_export_fails() {
                 background: 0.0,
                 color_table: None,
                 illumination: None,
+                appearance: None,
             }],
             levels,
             origins: vec![[0, 0, 0]; image.pyramid().level_count()],
@@ -3620,6 +3640,7 @@ fn write_sparse_zarr(root: &std::path::Path) {
         background: 0.0,
         color_table: None,
         illumination: None,
+        appearance: None,
     }];
     let fill = |block: grana_archive::Block| -> Result<VoxelData, String> {
         let mut values = vec![0.0f32; block.voxels()];
@@ -3747,6 +3768,7 @@ fn write_sparse_archive(path: &std::path::Path) {
         background: 0.0,
         color_table: None,
         illumination: None,
+        appearance: None,
     }];
     let fill = |block: grana_archive::Block| -> Result<VoxelData, String> {
         let extent = block.extent;
@@ -3870,6 +3892,7 @@ fn a_sparse_ome_tiff_archive_reports_the_tiles_it_does_not_store() {
         background: 0.0,
         color_table: None,
         illumination: None,
+        appearance: None,
     }];
     let fill = |block: grana_archive::Block| -> Result<VoxelData, String> {
         let extent = block.extent;
@@ -3975,6 +3998,17 @@ fn write_transmitted(path: &std::path::Path, archive: grana_archive::Format) {
         Extent::new(64, 64, 8),
         Spacing::new(0.5, 0.5, 1.0),
     )];
+    let recorded = TransferFunction::new(vec![
+        Stop::new(0.0, [0.0, 0.0, 0.0], 0.0),
+        Stop::new(0.75, [1.0, 0.4, 0.2], 0.5),
+        Stop::new(1.0, [1.0, 1.0, 1.0], 1.0),
+    ]);
+    let appearance = Appearance::new(
+        Some(recorded),
+        0.6,
+        false,
+        VolumeStyle::new(VolumeMode::Isosurface, 0.25),
+    );
     let channels = [WriteChannel {
         name: "transmitted",
         tint: [1.0, 1.0, 1.0],
@@ -3983,6 +4017,7 @@ fn write_transmitted(path: &std::path::Path, archive: grana_archive::Format) {
         background: 200.0,
         color_table: None,
         illumination: Some(Illumination::Transmitted),
+        appearance: Some(&appearance),
     }];
     let fill = |block: grana_archive::Block| -> Result<VoxelData, String> {
         Ok(VoxelData::U8(vec![200u8; block.voxels()]))
@@ -4051,6 +4086,28 @@ fn an_exported_stack_keeps_the_illumination_it_carried() {
             channel.display(),
             Intensity::new(0.0, 200.0),
             "the archive written to {name} carries the display window of its channel"
+        );
+        let appearance = channel
+            .appearance()
+            .expect("the archive carries the appearance of its channel");
+        assert_eq!(
+            appearance.transfer(),
+            Some(&TransferFunction::new(vec![
+                Stop::new(0.0, [0.0, 0.0, 0.0], 0.0),
+                Stop::new(0.75, [1.0, 0.4, 0.2], 0.5),
+                Stop::new(1.0, [1.0, 1.0, 1.0], 1.0),
+            ])),
+            "the archive written to {name} carries the control points of its transfer"
+        );
+        assert_eq!(
+            (appearance.opacity(), appearance.enabled()),
+            (0.6, false),
+            "the archive written to {name} carries the switch and opacity of its channel"
+        );
+        assert_eq!(
+            appearance.volume(),
+            VolumeStyle::new(VolumeMode::Isosurface, 0.25),
+            "the archive written to {name} carries the volume mode and isovalue of its channel"
         );
     }
 }

@@ -1,6 +1,6 @@
-use grana_display::{Stop, TransferFunction, linear_to_srgb};
 use grana_session::Command;
 use grana_ui::{Align, BuildContext, Color, Element, Icon, Length, Level, Role, TextStyle};
+use grana_volume::{Stop, TransferFunction, linear_to_srgb};
 
 use crate::message::Message;
 

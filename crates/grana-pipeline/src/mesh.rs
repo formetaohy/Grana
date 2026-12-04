@@ -115,7 +115,7 @@ impl Job {
                     .and_then(|colors| colors.get(index).copied())
                     .unwrap_or(self.color);
                 Material::new(
-                    grana_display::srgb_to_linear(color),
+                    grana_volume::srgb_to_linear(color),
                     self.opacity,
                     self.surface,
                 )

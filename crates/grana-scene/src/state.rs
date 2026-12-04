@@ -1,9 +1,11 @@
 use std::sync::Arc;
 
-use grana_display::{Shading, TransferFunction, VolumeStyle};
+use grana_display::Shading;
 use grana_measure::{Grouping, ObjectColoc};
 use grana_object::{ObjectId, ObjectIds, RelationFrame, TrackId, TrackSet};
-use grana_volume::{CalibrationOrigin, ChannelInfo, Clip, Intensity, Region};
+use grana_volume::{
+    CalibrationOrigin, ChannelInfo, Clip, Intensity, Region, TransferFunction, VolumeStyle,
+};
 
 use crate::alignment::Alignment;
 use crate::annotation::AnnotationState;

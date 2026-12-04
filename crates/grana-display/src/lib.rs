@@ -6,8 +6,6 @@ mod shading;
 mod size;
 mod slice;
 mod surface;
-mod transfer;
-mod volume;
 
 pub use camera::{APERTURE_LIMIT, Camera, CameraProjection, CameraState, FOCUS_LIMIT, Ray};
 pub use color::{ColorState, Coloring, Extent, merged};
@@ -19,7 +17,3 @@ pub use shading::{AZIMUTH_LIMIT, DEFAULT_AZIMUTH, DEFAULT_ELEVATION, ELEVATION_L
 pub use size::OutputSize;
 pub use slice::{Plane, Slice};
 pub use surface::SurfaceSize;
-pub use transfer::{
-    Stop, TransferFunction, linear_to_srgb, srgb_component_to_linear, srgb_to_linear,
-};
-pub use volume::{VolumeMode, VolumeStyle};

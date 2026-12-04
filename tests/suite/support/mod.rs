@@ -136,7 +136,7 @@ pub fn splat(center: [f32; 3], radius: f32, color: [f32; 3], alpha: f32) -> gran
     grana_render::Splat::gaussian(
         center,
         grana_object::Spot::new(center, radius, 0.0).sigma(),
-        grana_display::srgb_to_linear(color),
+        grana_volume::srgb_to_linear(color),
         alpha,
     )
 }
@@ -939,6 +939,7 @@ fn field(path: &Path, extent: Extent) {
         background: 0.0,
         color_table: None,
         illumination: None,
+        appearance: None,
     }];
     let levels = [grana_volume::Level::new(
         extent,
@@ -1038,6 +1039,7 @@ fn labelled_frame_volume_with_signal(
         background: 0.0,
         color_table: Some(&table),
         illumination: None,
+        appearance: None,
     }];
     if signal.is_some() {
         channels.push(Channel {
@@ -1048,6 +1050,7 @@ fn labelled_frame_volume_with_signal(
             background: 0.0,
             color_table: None,
             illumination: None,
+            appearance: None,
         });
     }
     let levels = [Level::new(extent, Spacing::new(1.0, 1.0, 1.0))];

@@ -1229,7 +1229,7 @@ fn round_trips_a_project() {
         ),
         "the distance annotation holds the sampled profile"
     );
-    scene.set_volume_mode(0, grana_display::VolumeMode::Isosurface);
+    scene.set_volume_mode(0, grana_volume::VolumeMode::Isosurface);
     scene.set_isovalue(0, 0.35);
     let other = scene.add_object(ObjectKind::Spots, 0);
     scene.install(
@@ -1329,7 +1329,7 @@ fn replays_a_captured_protocol() {
         spots,
         Some(grana_scene::LabelExport::new("/fixture.ome.zarr", 1, 5)),
     );
-    scene.set_volume_mode(0, grana_display::VolumeMode::Maximum);
+    scene.set_volume_mode(0, grana_volume::VolumeMode::Maximum);
     let view = ViewSpec::of(&view_state(), 0);
     let named = NamedViewSpec::of("Overview", view.clone());
     let protocol = Protocol::capture(
@@ -1382,7 +1382,7 @@ fn replays_a_captured_protocol() {
     assert_eq!(staged_scene.region, region);
     assert_eq!(
         staged_scene.channels[0].volume().mode(),
-        grana_display::VolumeMode::Maximum,
+        grana_volume::VolumeMode::Maximum,
         "the protocol stages the volume mode"
     );
     let staged = staged_scene
@@ -2633,6 +2633,7 @@ fn rewrite_field(path: &std::path::Path, extent: Extent) {
         background: 0.0,
         color_table: None,
         illumination: None,
+        appearance: None,
     }];
     let levels = [Level::new(extent, Spacing::new(1.0, 1.0, 1.0))];
     let fill = |block: grana_archive::Block| -> Result<grana_volume::VoxelData, String> {

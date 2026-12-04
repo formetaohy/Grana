@@ -1,4 +1,4 @@
-use super::allocate::{self, Needed};
+﻿use super::allocate::{self, Needed};
 use super::draw;
 use super::plan::{self, Adapt};
 use super::resolve;
@@ -283,7 +283,7 @@ impl Renderer {
             row.visible
                 && row.opacity > 0.0
                 && (resources.pyramid.channels()[index].indexed()
-                    || row.volume.mode() == grana_display::VolumeMode::Isosurface)
+                    || row.volume.mode() == grana_volume::VolumeMode::Isosurface)
         });
         let march = plan::ray(frame.camera, table, scene.step_scale, view.height, solid);
         let layers = shot.transparent.then_some(*layer_limit);

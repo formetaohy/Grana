@@ -1,4 +1,4 @@
-use grana_volume::Ramp;
+use crate::Ramp;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Stop {

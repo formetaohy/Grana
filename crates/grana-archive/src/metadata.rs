@@ -1,4 +1,7 @@
-use grana_volume::{Basis, Calibration, ColorTable, Extent, Illumination, Level, Spacing};
+use grana_volume::{
+    Appearance, Basis, Calibration, ColorTable, Extent, Illumination, Level, Spacing, Stop,
+    TransferFunction, VolumeMode, VolumeStyle,
+};
 use serde_json::{Map, Value, json};
 
 pub const ANNOTATION: &str = "grana";
@@ -6,6 +9,8 @@ pub const ANNOTATION: &str = "grana";
 pub const COLOR_TABLES: &str = "channels";
 
 pub const PRIOR: &str = "prior";
+
+pub const APPEARANCE: &str = "appearance";
 
 const MARKER: &str = "1";
 
@@ -16,6 +21,22 @@ const COLORS: &str = "colors";
 const ILLUMINATION: &str = "illumination";
 
 const BACKGROUND: &str = "background";
+
+const TRANSFER: &str = "transfer";
+
+const STOPS: &str = "stops";
+
+const OPACITY: &str = "opacity";
+
+const ENABLED: &str = "enabled";
+
+const VOLUME: &str = "volume";
+
+const MODE: &str = "mode";
+
+const ISOVALUE: &str = "isovalue";
+
+const STOP_WIDTH: usize = 5;
 
 const LABELS: [&str; 5] = [
     "recorded",
@@ -136,6 +157,158 @@ fn srgb_of(value: &Value) -> Option<f32> {
         .as_u64()
         .filter(|value| *value <= u64::from(u16::MAX))?;
     Some(scaled as f32 / f32::from(u16::MAX))
+}
+
+pub fn appearance_values(appearances: &[Option<&Appearance>]) -> Value {
+    Value::Array(
+        appearances
+            .iter()
+            .enumerate()
+            .filter_map(|(channel, appearance)| {
+                let appearance = (*appearance)?;
+                let mut entry = Map::new();
+                entry.insert(CHANNEL.to_string(), Value::from(channel));
+                entry.insert(ENABLED.to_string(), Value::Bool(appearance.enabled()));
+                entry.insert(OPACITY.to_string(), exact(appearance.opacity()));
+                let volume = appearance.volume();
+                entry.insert(
+                    VOLUME.to_string(),
+                    json!({
+                        MODE: volume.mode().name(),
+                        ISOVALUE: exact(volume.isovalue()),
+                    }),
+                );
+                if let Some(TransferFunction::Ramp { stops }) = appearance.transfer() {
+                    entry.insert(TRANSFER.to_string(), json!({ STOPS: stop_values(stops) }));
+                }
+                Some(Value::Object(entry))
+            })
+            .collect(),
+    )
+}
+
+pub fn appearance_text(appearances: &[Option<&Appearance>]) -> Option<String> {
+    appearances
+        .iter()
+        .any(Option::is_some)
+        .then(|| appearance_values(appearances).to_string())
+}
+
+pub fn appearance_from_text(text: &str) -> Result<Vec<(usize, Appearance)>, String> {
+    let value = serde_json::from_str::<Value>(text)
+        .map_err(|error| format!("the archive channel appearances are not json: {error}"))?;
+    appearance_of(Some(&value))
+}
+
+pub fn appearance_of(value: Option<&Value>) -> Result<Vec<(usize, Appearance)>, String> {
+    let Some(value) = value else {
+        return Ok(Vec::new());
+    };
+    let entries = value
+        .as_array()
+        .ok_or_else(|| "the archive channel appearances are not a list".to_string())?;
+    let mut appearances: Vec<(usize, Appearance)> = Vec::with_capacity(entries.len());
+    for entry in entries {
+        let channel = entry
+            .get(CHANNEL)
+            .and_then(Value::as_u64)
+            .and_then(|channel| usize::try_from(channel).ok())
+            .ok_or_else(|| "a channel appearance names no channel".to_string())?;
+        if appearances.iter().any(|(held, _)| *held == channel) {
+            return Err(format!(
+                "the archive names the appearance of channel {channel} twice"
+            ));
+        }
+        let enabled = entry
+            .get(ENABLED)
+            .and_then(Value::as_bool)
+            .ok_or_else(|| format!("the appearance of channel {channel} records no switch"))?;
+        let opacity = unit(entry.get(OPACITY), channel, "opacity")?;
+        let volume = match entry.get(VOLUME) {
+            Some(volume) => volume_of(volume, channel)?,
+            None => VolumeStyle::default(),
+        };
+        let transfer = match entry.get(TRANSFER) {
+            Some(transfer) => Some(transfer_of(transfer, channel)?),
+            None => None,
+        };
+        appearances.push((channel, Appearance::new(transfer, opacity, enabled, volume)));
+    }
+    appearances.sort_by_key(|(channel, _)| *channel);
+    Ok(appearances)
+}
+
+fn exact(value: f32) -> Value {
+    Value::from(f64::from(value))
+}
+
+fn stop_values(stops: &[Stop]) -> Value {
+    Value::Array(
+        stops
+            .iter()
+            .map(|stop| {
+                let color = stop.color();
+                Value::Array(vec![
+                    exact(stop.position()),
+                    exact(color[0]),
+                    exact(color[1]),
+                    exact(color[2]),
+                    exact(stop.opacity()),
+                ])
+            })
+            .collect(),
+    )
+}
+
+fn volume_of(value: &Value, channel: usize) -> Result<VolumeStyle, String> {
+    let name = value
+        .get(MODE)
+        .and_then(Value::as_str)
+        .ok_or_else(|| format!("the volume of channel {channel} records no mode"))?;
+    let mode = VolumeMode::from_name(name)
+        .ok_or_else(|| format!("the volume mode `{name}` of channel {channel} is not known"))?;
+    Ok(VolumeStyle::new(
+        mode,
+        unit(value.get(ISOVALUE), channel, "isovalue")?,
+    ))
+}
+
+fn transfer_of(value: &Value, channel: usize) -> Result<TransferFunction, String> {
+    let stops = value
+        .get(STOPS)
+        .and_then(Value::as_array)
+        .filter(|stops| !stops.is_empty())
+        .ok_or_else(|| format!("the transfer of channel {channel} records no stops"))?;
+    let mut held = Vec::with_capacity(stops.len());
+    for stop in stops {
+        let parts = stop
+            .as_array()
+            .filter(|parts| parts.len() == STOP_WIDTH)
+            .ok_or_else(|| {
+                format!("a stop of channel {channel} records no position and rgba quad")
+            })?;
+        let position = unit(Some(&parts[0]), channel, "stop position")?;
+        let opacity = unit(Some(&parts[STOP_WIDTH - 1]), channel, "stop opacity")?;
+        let mut color = [0.0f32; 3];
+        for (component, value) in color.iter_mut().zip(&parts[1..4]) {
+            *component = unit(Some(value), channel, "stop colour")?;
+        }
+        held.push(Stop::new(position, color, opacity));
+    }
+    Ok(TransferFunction::new(held))
+}
+
+fn unit(value: Option<&Value>, channel: usize, label: &str) -> Result<f32, String> {
+    let held = value
+        .and_then(Value::as_f64)
+        .ok_or_else(|| format!("the {label} of channel {channel} is not a number"))?;
+    let held = held as f32;
+    if !(held.is_finite() && (0.0..=1.0).contains(&held)) {
+        return Err(format!(
+            "the {label} of channel {channel} lies outside the unit interval"
+        ));
+    }
+    Ok(held)
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]

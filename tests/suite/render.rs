@@ -1,7 +1,7 @@
 use std::sync::Arc;
 
 use glam::{Vec2, Vec3, Vec4};
-use grana_display::{Camera, Shading, Slice, TransferFunction, VolumeStyle};
+use grana_display::{Camera, Shading, Slice};
 use grana_geometry::{Mesh, MeshVertex, PackedMesh};
 use grana_render::{
     Frame, FrameInfo, Layer, LayerKey, PickId, Renderer, Requests, SceneFrame, SplatChunk, Splats,
@@ -9,8 +9,8 @@ use grana_render::{
 };
 use grana_volume::{
     BrickCoord, BrickGrid, BrickRequest, Calibration, Channel, ChannelInfo, ChannelSet, Clip,
-    Damage, Extent, Intensity, Level, PackedBrick, Pyramid, Region, Spacing, Statistics, Volume,
-    VolumeSeries, VoxelData, VoxelFormat, VoxelSemantics,
+    Damage, Extent, Intensity, Level, PackedBrick, Pyramid, Region, Spacing, Statistics,
+    TransferFunction, Volume, VolumeSeries, VolumeStyle, VoxelData, VoxelFormat, VoxelSemantics,
 };
 
 use crate::support::{
@@ -1686,7 +1686,7 @@ fn an_indexed_transfer_holds_its_entries_at_the_texels_their_indices_sample() {
     for (index, color) in colors.iter().enumerate() {
         let position = (index as f32 - domain.min()) / domain.span();
         let held = sample_lut(&lut, position);
-        let expected = grana_display::srgb_to_linear(*color);
+        let expected = grana_volume::srgb_to_linear(*color);
         for channel in 0..3 {
             assert!(
                 (held[channel] - expected[channel]).abs() < 1.0e-3,
@@ -1721,8 +1721,8 @@ fn projects_the_maximum_and_surfaces_the_isovalue() {
     let near_bright = layered_volume(60_000, 20_000);
     let far_bright = layered_volume(20_000, 60_000);
     let camera = axis_camera(&near_bright);
-    let maximum = VolumeStyle::new(grana_display::VolumeMode::Maximum, 0.5);
-    let blend = VolumeStyle::new(grana_display::VolumeMode::Blend, 0.5);
+    let maximum = VolumeStyle::new(grana_volume::VolumeMode::Maximum, 0.5);
+    let blend = VolumeStyle::new(grana_volume::VolumeMode::Blend, 0.5);
     let near_maximum = render_volume(&gpu, &near_bright, maximum, &camera, true);
     let far_maximum = render_volume(&gpu, &far_bright, maximum, &camera, true);
     let projected = difference(&near_maximum, &far_maximum);
@@ -1753,7 +1753,7 @@ fn projects_the_maximum_and_surfaces_the_isovalue() {
     let gradient = gradient_volume();
     let mut gradient_camera = Camera::new(35.0);
     gradient_camera.fit(Vec3::from(gradient.world_extent()), 1.0);
-    let surface = grana_display::VolumeMode::Isosurface;
+    let surface = grana_volume::VolumeMode::Isosurface;
     let background = render_volume(&gpu, &gradient, blend, &gradient_camera, false);
     let coarse = painted(
         &render_volume(
@@ -4407,7 +4407,7 @@ fn reports_a_converged_image_only_when_it_stops_changing() {
     let channels = channels(&pyramid, &transfers)
         .into_iter()
         .map(|row| grana_render::ChannelRow {
-            volume: VolumeStyle::new(grana_display::VolumeMode::Maximum, 0.5),
+            volume: VolumeStyle::new(grana_volume::VolumeMode::Maximum, 0.5),
             ..row
         })
         .collect::<Vec<_>>();
@@ -4515,7 +4515,7 @@ fn converges_a_hard_edged_isosurface_before_the_sample_budget() {
     let channels = channels(&pyramid, &transfers)
         .into_iter()
         .map(|row| grana_render::ChannelRow {
-            volume: VolumeStyle::new(grana_display::VolumeMode::Isosurface, 0.5),
+            volume: VolumeStyle::new(grana_volume::VolumeMode::Isosurface, 0.5),
             ..row
         })
         .collect::<Vec<_>>();

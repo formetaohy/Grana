@@ -853,13 +853,16 @@ fn channels(
             let tint = metadata
                 .map(|metadata| metadata.tint)
                 .unwrap_or_else(|| tint_of(index));
+            let appearance = metadata.and_then(|metadata| metadata.appearance.clone());
             if let Some(color_table) = metadata.and_then(|metadata| metadata.color_table.clone()) {
-                return Ok(
-                    ChannelInfo::declared(name, tint, color_table.indices(), format)
-                        .with_color_table(color_table)
-                        .with_no_data(no_data)
-                        .with_illumination(prior.illumination),
-                );
+                let info = ChannelInfo::declared(name, tint, color_table.indices(), format)
+                    .with_color_table(color_table)
+                    .with_no_data(no_data)
+                    .with_illumination(prior.illumination);
+                return Ok(match appearance {
+                    Some(appearance) => info.with_appearance(appearance),
+                    None => info,
+                });
             }
             let data_range = metadata.and_then(|metadata| metadata.data).and_then(valid);
             let omero_window = metadata
@@ -893,6 +896,10 @@ fn channels(
             let info = ChannelInfo::new(name, tint, statistics, format);
             let info = info.with_no_data(no_data);
             let info = info.with_illumination(prior.illumination);
+            let info = match appearance {
+                Some(appearance) => info.with_appearance(appearance),
+                None => info,
+            };
             let info = match sampled {
                 Some(sampled) => info.with_measured(sampled),
                 None => info,

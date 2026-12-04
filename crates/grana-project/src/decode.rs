@@ -3,9 +3,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use grana_animation::{Keyframe, Timeline};
-use grana_display::{
-    CameraState, Palette, Shading, Stop, TransferFunction, VolumeMode, VolumeStyle,
-};
+use grana_display::{CameraState, Palette, Shading};
 use grana_geometry::{Bounds, Geometry, MeshGeometry, SurfaceShape};
 use grana_measure::{
     Aggregate, ChildField, ChildMetric, ClassifierState, Filter, Group, Grouping, MeasureView,
@@ -36,6 +34,7 @@ use grana_scene::{
 };
 use grana_volume::{
     CHANNEL_LIMIT, Calibration, CalibrationOrigin, Clip, Fingerprint, Intensity, Region, Spacing,
+    Stop, TransferFunction, VolumeMode, VolumeStyle,
 };
 use grana_warp::{Grid, Warp};
 

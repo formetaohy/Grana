@@ -1,6 +1,6 @@
 use std::path::PathBuf;
 
-use grana_display::{Coloring, Material, Shading, TransferFunction, VolumeMode};
+use grana_display::{Coloring, Material, Shading};
 use grana_measure::{
     Aggregate, ColocPair, ColocSettings, ColocThresholds, Filter, Group, Grouping, Lasso,
     MeasureView, Measurement, PlotAxis, Scope,
@@ -13,7 +13,7 @@ use grana_scene::{
     BooleanOperator, MaskFilter, ObjectColor, ObjectKind, ObjectParams, ObjectSetId, Retention,
     SegmentParams, Selection, Term, TrackColor,
 };
-use grana_volume::{Clip, Intensity, Region, Spacing};
+use grana_volume::{Clip, Intensity, Region, Spacing, TransferFunction, VolumeMode};
 
 pub use grana_project::Export;
 

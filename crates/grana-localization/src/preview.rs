@@ -1,6 +1,6 @@
-use std::sync::Arc;
+﻿use std::sync::Arc;
 
-use grana_display::{linear_to_srgb, srgb_component_to_linear};
+use grana_volume::{linear_to_srgb, srgb_component_to_linear};
 
 use super::LocalizationDepth;
 use super::report::LocalizationGeometry;

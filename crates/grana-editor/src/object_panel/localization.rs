@@ -1,5 +1,4 @@
 use grana_chart::{Axis, Band, BandPoint, Curve, CurvePoint, SeriesChart};
-use grana_display::linear_to_srgb;
 use grana_i18n::Language;
 use grana_object::ClusterSpec;
 use grana_scene::{Job, ObjectKind, ObjectSet, ObjectSetId};
@@ -7,6 +6,7 @@ use grana_session::{
     Command, Groups, LocalizationFilter, LocalizationReport, LocalizationSpec, NeNa,
 };
 use grana_ui::{Align, BuildContext, Color, Corners, Element, Icon, Length, Rect, Role, Vec2};
+use grana_volume::linear_to_srgb;
 
 use crate::message::Message;
 use crate::state::View;

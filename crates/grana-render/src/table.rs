@@ -1,4 +1,4 @@
-use bytemuck::cast_slice;
+﻿use bytemuck::cast_slice;
 use grana_gpu::Table;
 use grana_volume::{CHANNEL_LIMIT, ChannelInfo, Intensity, PACK, PACK_LIMIT, Pyramid};
 use wgpu::{
@@ -11,7 +11,7 @@ use crate::label::Labels;
 use crate::layout::Layouts;
 use crate::schema::ChannelRow;
 use crate::upload::Upload;
-use grana_display::{TransferFunction, VolumeMode};
+use grana_volume::{TransferFunction, VolumeMode};
 
 const RAMP_ENTRIES: usize = 1024;
 

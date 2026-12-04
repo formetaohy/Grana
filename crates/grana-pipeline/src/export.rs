@@ -53,6 +53,31 @@ pub struct ChannelLayer {
     pub background: f32,
     pub color_table: Option<grana_volume::ColorTable>,
     pub illumination: Option<Illumination>,
+    pub appearance: Option<grana_volume::Appearance>,
+}
+
+impl ChannelLayer {
+    pub fn of(scene: &grana_scene::Scene) -> Vec<Self> {
+        scene
+            .channels
+            .iter()
+            .enumerate()
+            .map(|(index, channel)| {
+                let info = &scene.dataset.channels()[index];
+                Self {
+                    index,
+                    name: info.name().to_string(),
+                    tint: channel.tint(),
+                    data: info.intensity(),
+                    window: channel.window,
+                    background: info.statistics().background(),
+                    color_table: info.color_table().cloned(),
+                    illumination: info.illumination(),
+                    appearance: Some(channel.appearance()),
+                }
+            })
+            .collect()
+    }
 }
 
 pub struct LabelLayer {
@@ -255,6 +280,7 @@ pub fn write_dataset(
                 .as_ref()
                 .filter(|_| sample == VoxelFormat::U8),
             illumination: layer.illumination,
+            appearance: layer.appearance.as_ref(),
         })
         .collect::<Vec<_>>();
     let fill = |block: Block| -> Result<VoxelData, String> {

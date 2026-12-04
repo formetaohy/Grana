@@ -651,7 +651,7 @@ fn a_label_domain_past_the_palette_width_keeps_its_colours() {
         })
     };
     let last = 1230usize;
-    let expected = grana_display::srgb_to_linear(grana_display::identity(last as u32));
+    let expected = grana_volume::srgb_to_linear(grana_display::identity(last as u32));
     let held: [f32; 4] = palette(last);
     for channel in 0..3 {
         assert!(

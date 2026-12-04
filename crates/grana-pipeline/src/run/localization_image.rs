@@ -180,12 +180,7 @@ pub fn localization_overlay(
         [origin[0] + width, origin[1] + height, z],
         [origin[0], origin[1] + height, z],
     ];
-    Overlay::new(
-        bitmap,
-        corners,
-        grana_display::srgb_to_linear(tint),
-        opacity,
-    )
+    Overlay::new(bitmap, corners, grana_volume::srgb_to_linear(tint), opacity)
 }
 
 struct StackSpace {
@@ -234,6 +229,7 @@ fn write_stack(
         background: 0.0,
         color_table: None,
         illumination: None,
+        appearance: None,
     });
     let fill = |block: Block| -> Result<VoxelData, String> {
         let width = size[0] as usize;

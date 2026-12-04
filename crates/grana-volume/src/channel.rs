@@ -1,8 +1,8 @@
 use std::sync::Arc;
 
 use crate::{
-    Histogram, Illumination, Intensity, Measured, NoData, Prior, Ramp, Statistics, VoxelFormat,
-    VoxelSemantics,
+    Appearance, Histogram, Illumination, Intensity, Measured, NoData, Prior, Ramp, Statistics,
+    VoxelFormat, VoxelSemantics,
 };
 
 const BITS: usize = crate::CHANNEL_LIMIT;
@@ -121,6 +121,7 @@ pub struct ChannelInfo {
     color_table: Option<ColorTable>,
     histogram: Option<Arc<Histogram>>,
     illumination: Option<Illumination>,
+    appearance: Option<Appearance>,
     censused: bool,
 }
 
@@ -145,6 +146,7 @@ impl ChannelInfo {
             color_table: None,
             histogram: None,
             illumination: None,
+            appearance: None,
             censused: false,
         }
     }
@@ -281,6 +283,15 @@ impl ChannelInfo {
 
     pub fn illumination(&self) -> Option<Illumination> {
         self.illumination
+    }
+
+    pub fn with_appearance(mut self, appearance: Appearance) -> Self {
+        self.appearance = Some(appearance);
+        self
+    }
+
+    pub fn appearance(&self) -> Option<&Appearance> {
+        self.appearance.as_ref()
     }
 
     pub fn prior(&self) -> Prior {

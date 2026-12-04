@@ -1,7 +1,10 @@
 use glam::Vec3;
-use grana_display::{Camera, CameraProjection, Shading, TransferFunction, VolumeStyle};
+use grana_display::{Camera, CameraProjection, Shading};
 use grana_render::{ChannelRow, Frame, Renderer, Requests, SceneFrame, SplatChunk, Splats};
-use grana_volume::{BrickGrid, Clip, Extent, PackedBrick, Pyramid, Region, Spacing, Volume};
+use grana_volume::{
+    BrickGrid, Clip, Extent, PackedBrick, Pyramid, Region, Spacing, TransferFunction, Volume,
+    VolumeStyle,
+};
 
 use crate::support::{Gpu, budget, gpu, read_pixels, spheres, splat, versions};
 

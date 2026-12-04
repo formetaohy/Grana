@@ -1,4 +1,4 @@
-use std::collections::{HashMap, HashSet};
+﻿use std::collections::{HashMap, HashSet};
 
 use bytemuck::{Pod, Zeroable};
 use grana_geometry::PackedMesh;
@@ -20,7 +20,8 @@ use crate::layout::Layouts;
 use crate::schema::{Layer, LayerKey, SceneFrame, Style};
 use crate::target::{NORMAL_FORMAT, PICK_FORMAT, SCENE_FORMAT};
 use crate::volume::depth_state;
-use grana_display::{Shading, srgb_to_linear};
+use grana_display::Shading;
+use grana_volume::srgb_to_linear;
 
 const CULL_SHADER: &str = concat!(
     include_str!("shader/scene.wgsl"),

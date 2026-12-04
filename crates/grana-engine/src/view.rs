@@ -1,6 +1,7 @@
 use std::sync::Arc;
 
-use grana_display::{Camera, Shading, srgb_to_linear};
+use grana_display::{Camera, Shading};
+use grana_volume::srgb_to_linear;
 
 use grana_lod::{LodMesh, LodView};
 use grana_render::{

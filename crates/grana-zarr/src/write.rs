@@ -606,6 +606,17 @@ fn attributes(spec: &ImageSpec<'_>) -> serde_json::Map<String, Value> {
             grana_archive::prior_values(&priors),
         );
     }
+    let appearances = spec
+        .channels
+        .iter()
+        .map(|channel| channel.appearance)
+        .collect::<Vec<_>>();
+    if appearances.iter().any(Option::is_some) {
+        grana.insert(
+            grana_archive::APPEARANCE.to_string(),
+            grana_archive::appearance_values(&appearances),
+        );
+    }
     attributes.insert(grana_archive::ANNOTATION.to_string(), Value::Object(grana));
     attributes
 }

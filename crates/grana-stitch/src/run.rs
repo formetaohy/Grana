@@ -339,6 +339,7 @@ impl Mosaic {
                         .fold(f32::INFINITY, f32::min),
                     color_table: base[channel].color_table(),
                     illumination: base[channel].illumination(),
+                    appearance: base[channel].appearance(),
                 }
             })
             .collect()

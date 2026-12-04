@@ -1,9 +1,9 @@
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
-use grana_display::srgb_to_linear;
 use grana_object::{ObjectId, Spot, SpotSet, SpotWeight};
 use grana_render::{SplatGeometry, SplatStyle};
+use grana_volume::srgb_to_linear;
 
 const RAW_PIXELS: f32 = 3.0;
 const CELL_PIXELS: f32 = 4.0;

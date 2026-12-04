@@ -51,14 +51,7 @@ pub(crate) fn volume_target(view: TargetView<'_>) -> usize {
         kept,
     } = view;
     let levels = pyramid.level_count();
-    let pixel_world = match camera.projection() {
-        CameraProjection::Perspective => {
-            2.0 * nearest_distance(pyramid.level(0), camera.eye()) * (camera.fov_y() * 0.5).tan()
-                / height.max(1.0)
-        }
-        CameraProjection::Orthographic => 2.0 * camera.half_height() / height.max(1.0),
-    };
-    let footprint = pixel_world;
+    let footprint = pixel_world(pyramid, camera, height);
     let wanted = finest_for(pyramid, first, footprint);
     match kept {
         Some(kept)
@@ -70,6 +63,16 @@ pub(crate) fn volume_target(view: TargetView<'_>) -> usize {
             kept
         }
         _ => wanted,
+    }
+}
+
+fn pixel_world(pyramid: &Pyramid, camera: &Camera, height: f32) -> f32 {
+    match camera.projection() {
+        CameraProjection::Perspective => {
+            2.0 * nearest_distance(pyramid.level(0), camera.eye()) * (camera.fov_y() * 0.5).tan()
+                / height.max(1.0)
+        }
+        CameraProjection::Orthographic => 2.0 * camera.half_height() / height.max(1.0),
     }
 }
 
@@ -103,8 +106,19 @@ fn nearest_distance(level: grana_volume::Level, eye: Vec3) -> f32 {
 }
 
 fn minimum_spacing(pyramid: &Pyramid, level: usize) -> f32 {
-    let spacing = pyramid.level(level).spacing();
-    spacing.x().min(spacing.y()).min(spacing.z())
+    let held = pyramid.level(level);
+    let extent = held.extent();
+    let voxel = held.voxel();
+    let mut spacing = f32::INFINITY;
+    for (axis, count) in [extent.x(), extent.y(), extent.z()].into_iter().enumerate() {
+        if count > 1 {
+            spacing = spacing.min(voxel[axis]);
+        }
+    }
+    match spacing.is_finite() {
+        true => spacing,
+        false => voxel.iter().copied().fold(f32::INFINITY, f32::min),
+    }
 }
 
 #[cfg(test)]
@@ -152,6 +166,24 @@ mod tests {
         })
     }
 
+    fn plane() -> Pyramid {
+        let fine = Level::new(Extent::new(4096, 4096, 1), Spacing::new(0.1, 0.1, 1.0));
+        let mut levels = vec![fine];
+        for _ in 0..5 {
+            let coarser = levels.last().expect("a level").coarser();
+            levels.push(coarser);
+        }
+        let statistics = Statistics::declared(Intensity::new(0.0, 255.0), VoxelSemantics::Scalar);
+        let channel = ChannelInfo::new("signal", [0.2, 0.6, 0.2], statistics, VoxelFormat::U8);
+        Pyramid::new(levels, 1, vec![channel], 1, 1.0, Calibration::Recorded)
+    }
+
+    fn footprint(pyramid: &Pyramid, height: f32) -> f32 {
+        let mut camera = Camera::new(35.0);
+        camera.fit(Vec3::from(pyramid.level(0).world_extent()), 1.0);
+        pixel_world(pyramid, &camera, height)
+    }
+
     #[test]
     fn a_level_holds_until_the_footprint_leaves_its_band() {
         let sampled = pyramid();
@@ -186,6 +218,34 @@ mod tests {
             target_kept(&sampled, 40.0, 0),
             coarse,
             "a footprint far outside the finest band releases it"
+        );
+    }
+
+    #[test]
+    fn a_plane_whose_depth_never_coarsens_still_follows_its_pixels() {
+        let sampled = plane();
+        let levels = sampled.level_count();
+        let mut settled = levels - 1;
+        for height in [80.0f32, 200.0, 600.0, 1600.0, 4000.0] {
+            let level = target(&sampled, height);
+            let footprint = footprint(&sampled, height);
+            assert!(
+                level <= settled,
+                "a taller viewport resolves finer than a short one"
+            );
+            settled = level;
+            assert!(
+                minimum_spacing(&sampled, level) <= footprint,
+                "the level {level} holds voxels no larger than a pixel"
+            );
+            assert!(
+                level + 1 == levels || minimum_spacing(&sampled, level + 1) > footprint,
+                "the level after {level} holds voxels larger than a pixel, so the level stops there"
+            );
+        }
+        assert!(
+            settled < levels - 1,
+            "the depth axis holds one plane, so it never drags the level to the coarsest"
         );
     }
 }

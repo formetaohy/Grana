@@ -1,6 +1,7 @@
-use std::collections::HashMap;
+﻿use std::collections::HashMap;
 
-use grana_display::{CATEGORICAL, group_tint, srgb_to_linear};
+use grana_display::{CATEGORICAL, group_tint};
+use grana_volume::srgb_to_linear;
 
 const TRACKED: usize = 32;
 

@@ -2,8 +2,9 @@ use std::sync::Arc;
 
 use crate::label::Labels;
 use crate::splat::Splats;
-use grana_display::{Material, Shading, TransferFunction, VolumeStyle};
+use grana_display::{Material, Shading};
 use grana_geometry::PackedMesh;
+use grana_volume::{TransferFunction, VolumeStyle};
 
 pub use grana_geometry::Digest;
 

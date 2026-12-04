@@ -1,5 +1,4 @@
-use grana_display::{TransferFunction, VolumeStyle};
-use grana_volume::Intensity;
+use grana_volume::{Appearance, Intensity, TransferFunction, VolumeStyle};
 
 #[derive(Clone)]
 pub struct Channel {
@@ -59,6 +58,15 @@ impl Channel {
 
     pub fn volume(&self) -> VolumeStyle {
         self.volume
+    }
+
+    pub fn appearance(&self) -> Appearance {
+        Appearance::new(
+            Some(self.transfer.clone()),
+            self.opacity,
+            self.enabled,
+            self.volume,
+        )
     }
 
     pub fn set_volume(&mut self, volume: VolumeStyle) {

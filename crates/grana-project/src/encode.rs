@@ -1,5 +1,5 @@
 use grana_animation::{Keyframe, Timeline};
-use grana_display::{CameraState, Palette, Shading, Stop, TransferFunction};
+use grana_display::{CameraState, Palette, Shading};
 use grana_geometry::Bounds;
 use grana_measure::{
     ChildField, ChildMetric, ClassifierState, Filter, Grouping, Measurement, TrackMeasurement,
@@ -21,7 +21,7 @@ use grana_scene::{
     ObjectParams, Provenance, Recipe, Registration, RelationState, SceneState, Seeds,
     SelectionState, SetState, TrackAnchor, TrackColor, TrackEdit, TrackStyle, Visibility,
 };
-use grana_volume::{Clip, Fingerprint, Intensity, Region};
+use grana_volume::{Clip, Fingerprint, Intensity, Region, Stop, TransferFunction};
 use grana_warp::Warp;
 
 use grana_codec::Encoder;

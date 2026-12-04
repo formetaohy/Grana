@@ -288,6 +288,17 @@ impl Image {
                 .map_err(|detail| Error::metadata(path, detail))?,
             None => Vec::new(),
         };
+        let declared_appearances = match lookup(grana_archive::APPEARANCE) {
+            Some(text) => grana_archive::appearance_from_text(text)
+                .map_err(|detail| Error::metadata(path, detail))?,
+            None => Vec::new(),
+        };
+        let appearance = |channel: usize| {
+            declared_appearances
+                .iter()
+                .find(|(held, _)| *held == channel)
+                .map(|(_, appearance)| appearance.clone())
+        };
         if let Some((channel, _)) = declared_tables
             .iter()
             .find(|(channel, _)| *channel >= sizes[1] as usize)
@@ -349,7 +360,12 @@ impl Image {
                         None => info,
                     },
                 };
-                channels.push(info.with_illumination(illumination));
+                let info = info.with_illumination(illumination);
+                let info = match appearance(index as usize) {
+                    Some(appearance) => info.with_appearance(appearance),
+                    None => info,
+                };
+                channels.push(info);
                 continue;
             }
             let window = window(lookup, index as usize, path)?;
@@ -370,7 +386,12 @@ impl Image {
                 }
                 None => ChannelInfo::measured(name, tint, sampled, format),
             };
-            channels.push(info.with_illumination(illumination));
+            let info = info.with_illumination(illumination);
+            let info = match appearance(index as usize) {
+                Some(appearance) => info.with_appearance(appearance),
+                None => info,
+            };
+            channels.push(info);
         }
         let interval = ome
             .and_then(|ome| ome.interval)

@@ -1,4 +1,4 @@
-const HIGHLIGHT_BINS: usize = 4096;
+﻿const HIGHLIGHT_BINS: usize = 4096;
 
 const ENTRIES: usize = 1024;
 
@@ -49,7 +49,7 @@ impl Tone {
                     return [0, 0, 0];
                 }
                 chroma.map(|component| {
-                    (grana_display::linear_to_srgb(component / peak * level) * 255.0).round() as u8
+                    (grana_volume::linear_to_srgb(component / peak * level) * 255.0).round() as u8
                 })
             }
             None => {
@@ -117,7 +117,7 @@ fn table() -> [[u8; 3]; ENTRIES] {
         };
         [0, 1, 2].map(|axis| {
             let linear = from[axis] + weight * (to[axis] - from[axis]);
-            (grana_display::linear_to_srgb(linear.clamp(0.0, 1.0)) * 255.0).round() as u8
+            (grana_volume::linear_to_srgb(linear.clamp(0.0, 1.0)) * 255.0).round() as u8
         })
     })
 }

@@ -62,6 +62,7 @@ impl Sink {
                         background: 0.0,
                         color_table: None,
                         illumination: None,
+                        appearance: None,
                     })
                     .collect::<Vec<_>>();
                 let levels = [Level::new(

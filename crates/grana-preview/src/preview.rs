@@ -2,10 +2,9 @@ use std::sync::Arc;
 use std::sync::Mutex;
 use std::time::SystemTime;
 
-use grana_display::{linear_to_srgb, srgb_to_linear};
 use grana_image::{Image, Source};
 use grana_raster::Bitmap;
-use grana_volume::{Extent, Pyramid};
+use grana_volume::{Extent, Pyramid, linear_to_srgb, srgb_to_linear};
 
 const PLANE_LIMIT: u64 = 8 << 20;
 

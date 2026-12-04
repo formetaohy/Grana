@@ -1,9 +1,6 @@
 use glam::Vec3;
 use grana_animation::{Keyframe, Timeline};
-use grana_display::{
-    CameraState, Material, OutputSize, Palette, Shading, Stop, TransferFunction, VolumeMode,
-    VolumeStyle,
-};
+use grana_display::{CameraState, Material, OutputSize, Palette, Shading};
 use grana_measure::{
     Aggregate, CLASS_MAXIMUM, CLASS_MINIMUM, ChildField, ColocMetric, Filter, Group, Grouping,
     MeasureView, Quantile, RelationField, Scope, Statistic, Table, Threshold,
@@ -16,7 +13,7 @@ use grana_project::{Export, ViewState};
 use grana_scene::{
     Annotation, ObjectColor, ObjectKind, ObjectParams, ObjectSet, Scene, SegmentParams,
 };
-use grana_volume::{Clip, Reach};
+use grana_volume::{Clip, Reach, Stop, TransferFunction, VolumeMode, VolumeStyle};
 use grana_warp::{Grid, Warp};
 use serde::{Deserialize, Serialize};
 

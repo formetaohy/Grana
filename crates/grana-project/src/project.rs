@@ -450,9 +450,7 @@ mod probe {
     use std::time::Instant;
 
     use grana_animation::Timeline;
-    use grana_display::{
-        CameraProjection, CameraState, Palette, Shading, TransferFunction, VolumeStyle,
-    };
+    use grana_display::{CameraProjection, CameraState, Palette, Shading};
     use grana_measure::{ColocSettings, MeasureView};
     use grana_object::{IntensityTable, ObjectId, ObjectIds, SampleStatistics, Spot, SpotSet};
     use grana_scene::{
@@ -462,6 +460,7 @@ mod probe {
     };
     use grana_volume::{
         Calibration, CalibrationOrigin, Clip, Fingerprint, Intensity, Reach, Region, Spacing,
+        TransferFunction, VolumeStyle,
     };
 
     use crate::project::{Export, Project, Shape, Source, ViewState};

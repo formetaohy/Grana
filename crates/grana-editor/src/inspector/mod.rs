@@ -1,5 +1,5 @@
 use glam::{Vec2, Vec3};
-use grana_display::{TransferFunction, VolumeMode};
+
 use grana_optics::{Psf, PsfParams};
 use grana_scene::{MaskFilter, RelationField};
 use grana_session::Command;
@@ -7,7 +7,7 @@ use grana_ui::{
     Align, BuildContext, Color, Corners, Edges, Element, Icon, IconStyle, Key, Length, Level,
     Motion, Rect, Role, TextStyle, icon,
 };
-use grana_volume::{Clip, Intensity};
+use grana_volume::{Clip, Intensity, TransferFunction, VolumeMode};
 
 use crate::message::Message;
 use crate::state::View;

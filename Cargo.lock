@@ -3591,7 +3591,6 @@ name = "grana-display"
 version = "0.2.3"
 dependencies = [
  "glam",
- "grana-volume",
 ]
 
 [[package]]
@@ -3929,7 +3928,6 @@ dependencies = [
 name = "grana-preview"
 version = "0.2.3"
 dependencies = [
- "grana-display",
  "grana-image",
  "grana-raster",
  "grana-volume",

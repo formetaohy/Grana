@@ -413,6 +413,14 @@ fn annotations(spec: &ImageSpec<'_>) -> String {
     if let Some(text) = grana_archive::color_table_text(&tables) {
         entries.push((grana_archive::COLOR_TABLES.to_string(), text));
     }
+    let appearances = spec
+        .channels
+        .iter()
+        .map(|channel| channel.appearance)
+        .collect::<Vec<_>>();
+    if let Some(text) = grana_archive::appearance_text(&appearances) {
+        entries.push((grana_archive::APPEARANCE.to_string(), text));
+    }
     for (key, value) in entries {
         xml.push_str(&format!(
             "   <Value><M>{}</M><S>{}</S></Value>\n",

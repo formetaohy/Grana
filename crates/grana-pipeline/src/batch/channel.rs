@@ -22,22 +22,7 @@ pub(super) fn write(
         index: task.index,
         label: format!("exporting the dataset {name}"),
     });
-    let layers = scene
-        .dataset
-        .channels()
-        .iter()
-        .enumerate()
-        .map(|(index, info)| ChannelLayer {
-            index,
-            name: info.name().to_string(),
-            tint: info.tint(),
-            data: info.intensity(),
-            window: info.display(),
-            background: info.statistics().background(),
-            color_table: info.color_table().cloned(),
-            illumination: info.illumination(),
-        })
-        .collect::<Vec<_>>();
+    let layers = ChannelLayer::of(scene);
     let labels = scene
         .objects
         .iter()

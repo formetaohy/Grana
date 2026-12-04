@@ -2,7 +2,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use grana_volume::{
-    Calibration, ColorTable, Illumination, Intensity, Level, VoxelData, VoxelFormat,
+    Appearance, Calibration, ColorTable, Illumination, Intensity, Level, VoxelData, VoxelFormat,
 };
 
 pub struct Channel<'a> {
@@ -13,6 +13,7 @@ pub struct Channel<'a> {
     pub background: f32,
     pub color_table: Option<&'a ColorTable>,
     pub illumination: Option<Illumination>,
+    pub appearance: Option<&'a Appearance>,
 }
 
 #[derive(Clone, Copy)]

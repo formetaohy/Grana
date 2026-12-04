@@ -1875,6 +1875,7 @@ fn measures_a_sheared_placement_on_a_metric_grid() {
         background: 0.0,
         color_table: None,
         illumination: None,
+        appearance: None,
     }];
     let fill = |block: grana_archive::Block| -> Result<VoxelData, String> {
         let origin = block.origin;
@@ -2320,7 +2321,7 @@ fn renders_and_measures_localizations() {
     );
     assert_eq!(preview.origin(), [1.0, 2.0]);
     assert_eq!(preview.extent(), [2048.0, 0.5]);
-    let average = (grana_display::linear_to_srgb(0.5) * 255.0).round() as u8;
+    let average = (grana_volume::linear_to_srgb(0.5) * 255.0).round() as u8;
     assert!(
         average > 128,
         "a preview averages black and white in linear light"
