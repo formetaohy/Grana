@@ -43,8 +43,40 @@ pub fn update_assist(arguments: &[String]) -> ExitCode {
     }
 }
 
+fn prepare_capture(capture: Option<&Path>) -> Result<(), String> {
+    let Some(path) = capture else {
+        return Ok(());
+    };
+    let png = path
+        .extension()
+        .is_some_and(|extension| extension.eq_ignore_ascii_case("png"));
+    if !png {
+        return Err(format!(
+            "a capture writes a PNG image, so {} needs a .png name",
+            path.display()
+        ));
+    }
+    let Some(directory) = path
+        .parent()
+        .filter(|parent| !parent.as_os_str().is_empty())
+    else {
+        return Ok(());
+    };
+    std::fs::create_dir_all(directory).map_err(|error| {
+        format!(
+            "failed to create the folder {}: {error}",
+            directory.display()
+        )
+    })
+}
+
 fn open(capture: Option<PathBuf>, startup: Option<String>, access: Access) -> ExitCode {
     configure_budget();
+    if let Err(detail) = prepare_capture(capture.as_deref()) {
+        grana_log::error!(target: "grana::app", "{detail}");
+        eprintln!("{detail}");
+        return ExitCode::FAILURE;
+    }
     grana_log::info!(
         target: "grana::app",
         viewer = !access.author(),

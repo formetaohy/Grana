@@ -57,7 +57,7 @@ const ANIMATION_INTERVAL: Duration = Duration::from_millis(16);
 const INTERACTION_HOLD: Duration = Duration::from_millis(220);
 const MAX_REPAINT_DELAY: Duration = Duration::from_secs(3600);
 const CAPTURE_BUDGET: Duration = Duration::from_secs(240);
-const CAPTURE_WARMUP: u32 = 30;
+const CAPTURE_SETTLE: Duration = Duration::from_secs(2);
 const TOOL_CLICK_SLOP: f32 = 3.0;
 const AUTOSAVE_IDLE: Duration = Duration::from_secs(8);
 const AUTOSAVE_INTERVAL: Duration = Duration::from_secs(120);
@@ -104,7 +104,6 @@ pub struct App {
     capture: Option<PathBuf>,
     startup: Option<String>,
     requested_dataset: bool,
-    elapsed_frames: u32,
     exiting: bool,
     camera: Camera,
     stage: Stage,
@@ -193,7 +192,6 @@ impl App {
             capture,
             requested_dataset: startup.is_some(),
             startup,
-            elapsed_frames: 0,
             exiting: false,
             camera: Camera::new(35.0),
             stage: Stage::new(),
@@ -432,11 +430,13 @@ impl App {
         if self.export.running() {
             delay = delay.min(EXPORT_POLL);
         }
+        if self.capture.is_some() {
+            delay = Duration::ZERO;
+        }
         self.schedule(delay);
     }
 
     pub(super) fn schedule(&mut self, delay: Duration) {
-        self.elapsed_frames += 1;
         if let Some(path) = self.capture.clone() {
             if let Some(detail) = self.capture_failure() {
                 self.capture = None;
@@ -467,7 +467,7 @@ impl App {
 
     fn capture_failure(&self) -> Option<String> {
         if !self.requested_dataset
-            || self.elapsed_frames <= CAPTURE_WARMUP
+            || self.start.elapsed() < CAPTURE_SETTLE
             || self.session.scene().is_some()
             || self.session.loading().is_some()
             || self.session.retrying()
@@ -481,17 +481,23 @@ impl App {
         })
     }
 
-    fn capture_ready(&self) -> bool {
+    fn capture_gate(&self) -> gate::Gate {
         gate::Gate {
-            warmed: self.elapsed_frames > CAPTURE_WARMUP,
+            placed: self
+                .surface
+                .as_ref()
+                .is_some_and(|surface| self.placement.settled(surface)),
             animating: self.animating,
-            streaming: self.streaming(),
+            stream: self.stream(),
             requested: self.requested_dataset,
             loaded: self.session.scene().is_some(),
             traced: self.session.surfaces_settled(),
             info: self.frame_info(),
         }
-        .allows()
+    }
+
+    fn capture_ready(&self) -> bool {
+        self.capture_gate().allows()
     }
 
     fn abandon_capture(&mut self, path: &Path, detail: String) {
@@ -503,6 +509,7 @@ impl App {
     }
 
     fn capture_state(&self) -> String {
+        let blocked = self.capture_gate().blocker().describe();
         match self.session.scene() {
             None => match self.requested_dataset {
                 true => "the dataset still loading".to_string(),
@@ -512,7 +519,7 @@ impl App {
                 let info = self.frame_info();
                 let surfaces = info.surfaces;
                 format!(
-                    "level {}, {} of {} bricks resident, {} of {} surface layers drawn with {} dropped, {} samples, converged {}, fading {}",
+                    "level {}, {} of {} bricks resident, {} of {} surface layers drawn with {} dropped, {} samples, converged {}, exhausted {}, fading {}, settled {}, awaiting {}, and {}",
                     info.view.level,
                     info.view.resident,
                     info.view.demand,
@@ -521,7 +528,11 @@ impl App {
                     surfaces.dropped(),
                     info.age,
                     info.converged,
-                    info.fading
+                    info.exhausted,
+                    info.fading,
+                    info.settled,
+                    info.awaiting,
+                    blocked
                 )
             }
         }
@@ -590,7 +601,7 @@ impl App {
         );
         match grana_raster::write(path, &raster) {
             Ok(()) => eprintln!("grana: saved {}", path.display()),
-            Err(detail) => eprintln!("{detail}"),
+            Err(error) => self.abandon_capture(path, error.to_string()),
         }
     }
 

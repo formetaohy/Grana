@@ -5,6 +5,41 @@ use grana_render::{Delivery, FrameInfo};
 
 use super::{App, STREAM_POLL};
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Stream {
+    Engine,
+    Playback,
+    Session,
+    Inquiry,
+    Retry,
+    Requests,
+    Pick,
+    Prefetch,
+    Awaiting,
+    Idle,
+}
+
+impl Stream {
+    pub(super) fn flows(self) -> bool {
+        self != Self::Idle
+    }
+
+    pub(super) fn describe(self) -> &'static str {
+        match self {
+            Self::Engine => "the render engine is being built",
+            Self::Playback => "playback is running",
+            Self::Session => "the session is working",
+            Self::Inquiry => "the session waits for an inquiry",
+            Self::Retry => "a read is being retried",
+            Self::Requests => "brick requests are pending",
+            Self::Pick => "a pick is pending",
+            Self::Prefetch => "a prefetch is pending",
+            Self::Awaiting => "the frame awaits its bricks",
+            Self::Idle => "the stream is idle",
+        }
+    }
+}
+
 impl App {
     pub(super) fn exchange_bricks(&mut self) -> Result<(), String> {
         let replaced = self.session.replaced() != self.replaced;
@@ -204,18 +239,41 @@ impl App {
         (info.drawn && !info.refined()) || info.fading
     }
 
-    pub(super) fn streaming(&self) -> bool {
+    pub(super) fn stream(&self) -> Stream {
         let engine = self.engine.as_ref();
         let info = self.frame_info();
-        self.pending_engine.is_some()
-            || self.workspace.playback.playing
-            || self.session.working()
-            || self.session.inquiry_pending()
-            || self.session.retrying()
-            || engine.is_some_and(|engine| {
-                engine.requests_pending() || engine.pick_pending() || engine.prefetch_pending()
-            })
-            || (self.session.scene().is_some() && (!info.drawn || info.awaiting))
+        if self.pending_engine.is_some() {
+            return Stream::Engine;
+        }
+        if self.workspace.playback.playing {
+            return Stream::Playback;
+        }
+        if self.session.working() {
+            return Stream::Session;
+        }
+        if self.session.inquiry_pending() {
+            return Stream::Inquiry;
+        }
+        if self.session.retrying() {
+            return Stream::Retry;
+        }
+        if engine.is_some_and(|engine| engine.requests_pending()) {
+            return Stream::Requests;
+        }
+        if engine.is_some_and(|engine| engine.pick_pending()) {
+            return Stream::Pick;
+        }
+        if engine.is_some_and(|engine| engine.prefetch_pending()) {
+            return Stream::Prefetch;
+        }
+        if self.session.scene().is_some() && (!info.drawn || info.awaiting) {
+            return Stream::Awaiting;
+        }
+        Stream::Idle
+    }
+
+    pub(super) fn streaming(&self) -> bool {
+        self.stream().flows()
     }
 
     pub(super) fn stream_poll(&self) -> Duration {

@@ -654,8 +654,11 @@ impl Residence {
         self.planned && (!self.verified || self.absent > 0 || !self.refreshes.is_empty())
     }
 
-    fn prefetch_ready(&self, delivery: Delivery) -> bool {
-        delivery.prefetches() && self.absent == 0 && self.prefetched.len() < PREFETCH_LIMIT
+    fn prefetch_ready(&self, delivery: Delivery, spare: usize) -> bool {
+        delivery.prefetches()
+            && self.absent == 0
+            && self.prefetched.len() < PREFETCH_LIMIT
+            && spare > self.prefetched.len()
     }
 
     pub(crate) fn prefetch_pending(&self) -> bool {
@@ -744,12 +747,13 @@ impl Residence {
             Vec::with_capacity(self.plan.len() + self.refreshes.len() + self.prefetched.len());
         wanted.extend(self.refreshes.iter().copied());
         wanted.extend(self.plan.iter().copied());
-        if self.prefetch_ready(delivery) {
+        let spare = atlas.slots() - atlas.occupied();
+        if self.prefetch_ready(delivery, spare) {
             let reel = Reel::new(pyramid.frame_count(), time);
             if let Some(next) = reel.carried()
                 && next != time
             {
-                let mut room = PREFETCH_LIMIT - self.prefetched.len();
+                let mut room = (PREFETCH_LIMIT - self.prefetched.len()).min(spare);
                 for level in descending(window) {
                     let grid = self.grids[level];
                     for index in &self.visible[level].ranked {

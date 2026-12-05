@@ -1,23 +1,69 @@
 use grana_render::FrameInfo;
 
+use super::frame::Stream;
+
 pub(super) struct Gate {
-    pub(super) warmed: bool,
+    pub(super) placed: bool,
     pub(super) animating: bool,
-    pub(super) streaming: bool,
+    pub(super) stream: Stream,
     pub(super) requested: bool,
     pub(super) loaded: bool,
     pub(super) traced: bool,
     pub(super) info: FrameInfo,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Blocker {
+    Placement,
+    Animation,
+    Stream(Stream),
+    Loading,
+    Trace,
+    Frame,
+    Ready,
+}
+
+impl Blocker {
+    pub(super) fn describe(self) -> &'static str {
+        match self {
+            Self::Placement => "the window is still being placed",
+            Self::Animation => "the interface is still animating",
+            Self::Stream(stream) => stream.describe(),
+            Self::Loading => "the dataset still loading",
+            Self::Trace => "the surfaces are still traced",
+            Self::Frame => "the frame has not refined",
+            Self::Ready => "the frame is ready",
+        }
+    }
+}
+
 impl Gate {
-    pub(super) fn allows(&self) -> bool {
-        if !self.warmed || self.animating || self.streaming {
-            return false;
+    pub(super) fn blocker(&self) -> Blocker {
+        if !self.placed {
+            return Blocker::Placement;
+        }
+        if self.animating {
+            return Blocker::Animation;
+        }
+        if self.stream.flows() {
+            return Blocker::Stream(self.stream);
         }
         if !self.loaded {
-            return !self.requested;
+            return match self.requested {
+                true => Blocker::Loading,
+                false => Blocker::Ready,
+            };
         }
-        self.traced && self.info.presentable()
+        if !self.traced {
+            return Blocker::Trace;
+        }
+        match self.info.presentable() {
+            true => Blocker::Ready,
+            false => Blocker::Frame,
+        }
+    }
+
+    pub(super) fn allows(&self) -> bool {
+        self.blocker() == Blocker::Ready
     }
 }
