@@ -3,6 +3,11 @@ use std::path::Path;
 
 use crate::{Error, Raster};
 
+pub fn configure_png<W: Write>(encoder: &mut png::Encoder<'_, W>) {
+    encoder.set_compression(png::Compression::Fast);
+    encoder.set_filter(png::Filter::Adaptive);
+}
+
 pub fn read(path: &Path) -> Result<Raster, Error> {
     let file = std::fs::File::open(path).map_err(|error| Error::Read {
         path: path.to_path_buf(),
@@ -39,6 +44,7 @@ pub fn encode(raster: &Raster) -> Result<Vec<u8>, Error> {
         encoder.set_color(png::ColorType::Rgba);
         encoder.set_depth(png::BitDepth::Eight);
         encoder.set_source_srgb(png::SrgbRenderingIntent::Perceptual);
+        configure_png(&mut encoder);
         let mut writer = encoder
             .write_header()
             .map_err(|error| fault(error.to_string()))?;
@@ -87,6 +93,7 @@ pub fn write_stream(path: &Path, size: [u32; 2], row: StreamRow<'_>) -> Result<(
     encoder.set_color(png::ColorType::Rgba);
     encoder.set_depth(png::BitDepth::Eight);
     encoder.set_source_srgb(png::SrgbRenderingIntent::Perceptual);
+    configure_png(&mut encoder);
     let mut writer = encoder
         .write_header()
         .map_err(|error| write(error.to_string()))?;
@@ -155,6 +162,7 @@ fn encode16_into(
     });
     encoder.set_depth(png::BitDepth::Sixteen);
     encoder.set_source_srgb(png::SrgbRenderingIntent::Perceptual);
+    configure_png(&mut encoder);
     let mut writer = encoder
         .write_header()
         .map_err(|error| fault(error.to_string()))?;

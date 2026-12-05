@@ -36,7 +36,7 @@ impl Sink {
         let size = picture.size();
         match self {
             Self::Png { path } => {
-                let mut quantizer = Quantizer::new(
+                let quantizer = Quantizer::new(
                     size,
                     samples(transparent),
                     Depth::Sixteen,
@@ -116,7 +116,7 @@ impl Sink {
                 unreachable!("a vector figure is written from the resolved frame")
             }
             Self::Movie { recorder, .. } => {
-                let mut quantizer = Quantizer::new(size, 4, Depth::Eight, transparent, true);
+                let quantizer = Quantizer::new(size, 4, Depth::Eight, transparent, true);
                 let stride = quantizer.stride();
                 let mut frame = vec![0u8; stride * size[1] as usize];
                 for (line, row) in frame.chunks_mut(stride).enumerate() {
@@ -125,7 +125,7 @@ impl Sink {
                 recorder.push(frame).map_err(|error| error.to_string())
             }
             Self::Sequence { sequence } => {
-                let mut quantizer = Quantizer::new(
+                let quantizer = Quantizer::new(
                     size,
                     samples(transparent),
                     Depth::Sixteen,

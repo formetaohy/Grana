@@ -190,33 +190,52 @@ fn staged<Q: Quantum>(pyramid: &Pyramid, data: &BrickData, pack: usize) -> Stage
     let stride = texels(components);
     let slice = PADDED * PADDED;
     let mut rows = vec![Q::ZERO; PADDED * PADDED * PADDED * stride];
+    let mut lane = vec![Q::ZERO; slice * components];
+    let mut along = vec![Q::ZERO; slice];
     let mut empty = true;
     let mut cells = [Q::ZERO; CELL_COUNT];
     let mut across = [Q::ZERO; PADDED * CELL_AXIS];
     let reach = CELL + 2 * APRON;
     for z in 0..PADDED {
         let first = z * slice;
-        let target = &mut rows[first * stride..(first + slice) * stride];
         for (component, source) in sources.iter().enumerate() {
-            source.quantize(first..first + slice, target, component, stride);
+            source.quantize(
+                first..first + slice,
+                &mut lane[component * slice..(component + 1) * slice],
+            );
         }
-        for (y, row) in target.chunks_exact(PADDED * stride).enumerate() {
-            let mut along = [Q::ZERO; PADDED];
-            for (x, texel) in row.chunks_exact(stride).enumerate() {
-                let mut held = Q::ZERO;
-                for (component, background) in backgrounds.iter().enumerate() {
-                    let value = texel[component];
-                    held = held.max(value);
-                    empty &= value == *background;
-                }
-                along[x] = held;
-            }
+        let target = &mut rows[first * stride..(first + slice) * stride];
+        let plane = |component: usize| &lane[component * slice..(component + 1) * slice];
+        match components {
+            1 => weave::<Q, 1>([plane(0)], &backgrounds, target, &mut along, &mut empty),
+            2 => weave::<Q, 2>(
+                [plane(0), plane(1)],
+                &backgrounds,
+                target,
+                &mut along,
+                &mut empty,
+            ),
+            3 => weave::<Q, 3>(
+                [plane(0), plane(1), plane(2)],
+                &backgrounds,
+                target,
+                &mut along,
+                &mut empty,
+            ),
+            4 => weave::<Q, 4>(
+                [plane(0), plane(1), plane(2), plane(3)],
+                &backgrounds,
+                target,
+                &mut along,
+                &mut empty,
+            ),
+            _ => unreachable!("a channel pack holds one to four channels"),
+        }
+        for (y, row) in along.as_chunks::<PADDED>().0.iter().enumerate() {
             for cell in 0..CELL_AXIS {
                 let low = cell * CELL;
-                across[y * CELL_AXIS + cell] = along[low..low + reach]
-                    .iter()
-                    .copied()
-                    .fold(Q::ZERO, Q::max);
+                across[y * CELL_AXIS + cell] =
+                    row[low..low + reach].iter().copied().fold(Q::ZERO, Q::max);
             }
         }
         let within = |at: usize| {
@@ -246,6 +265,48 @@ fn staged<Q: Quantum>(pyramid: &Pyramid, data: &BrickData, pack: usize) -> Stage
         maximum,
         empty,
         cells,
+    }
+}
+
+fn weave<Q: Quantum, const N: usize>(
+    lanes: [&[Q]; N],
+    blanks: &[Q],
+    target: &mut [Q],
+    along: &mut [Q],
+    empty: &mut bool,
+) {
+    let stride = texels(N);
+    assert_eq!(
+        blanks.len(),
+        N,
+        "a woven plane carries one background per lane"
+    );
+    assert!(
+        lanes.iter().all(|lane| lane.len() == along.len()),
+        "a woven plane holds one value per lane and texel"
+    );
+    assert_eq!(
+        target.len(),
+        along.len() * stride,
+        "a woven plane fills every texel of its destination"
+    );
+    for (x, (slot, texel)) in along
+        .iter_mut()
+        .zip(target.chunks_exact_mut(stride))
+        .enumerate()
+    {
+        let mut values = [Q::ZERO; 4];
+        let mut held = Q::ZERO;
+        let mut blank = true;
+        for component in 0..N {
+            let value = lanes[component][x];
+            values[component] = value;
+            held = held.max(value);
+            blank &= value == blanks[component];
+        }
+        texel.copy_from_slice(&values[..stride]);
+        *slot = held;
+        *empty &= blank;
     }
 }
 

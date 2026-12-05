@@ -9,6 +9,7 @@ repository.workspace = true
 [dependencies]
 grana-exec = { workspace = true }
 grana-file = { workspace = true }
+grana-raster = { workspace = true }
 openh264 = { workspace = true }
 png = { workspace = true }
 thiserror = { workspace = true }

@@ -809,69 +809,46 @@ impl VoxelData {
 }
 
 impl VoxelUnits<'_> {
-    pub fn quantize<Q: Quantum>(
-        &self,
-        range: Range<usize>,
-        out: &mut [Q],
-        lane: usize,
-        stride: usize,
-    ) {
+    pub fn quantize<Q: Quantum>(&self, range: Range<usize>, out: &mut [Q]) {
         let count = range.end - range.start;
         assert!(
             range.start < range.end && range.end <= self.data.voxel_count(),
             "a quantized run covers voxels inside the data"
         );
-        assert!(
-            lane < stride && out.len() == count * stride,
-            "a quantized run fills one lane of every texel it covers"
-        );
-        assert!(
-            stride == 1 || stride == 2 || stride == 4,
-            "a packed texel holds one to four components"
+        assert_eq!(
+            out.len(),
+            count,
+            "a quantized run holds one slot per voxel it covers"
         );
         let units = self.units;
+        let out = &mut out[..count];
         match self.data {
-            VoxelData::U8(data) => quantize_range(&data[range], out, lane, stride, units),
-            VoxelData::U16(data) => quantize_range(&data[range], out, lane, stride, units),
-            VoxelData::U32(data) => quantize_range(&data[range], out, lane, stride, units),
-            VoxelData::U64(data) => quantize_range(&data[range], out, lane, stride, units),
-            VoxelData::I8(data) => quantize_range(&data[range], out, lane, stride, units),
-            VoxelData::I16(data) => quantize_range(&data[range], out, lane, stride, units),
-            VoxelData::I32(data) => quantize_range(&data[range], out, lane, stride, units),
-            VoxelData::I64(data) => quantize_range(&data[range], out, lane, stride, units),
-            VoxelData::F32(data) => quantize_range(&data[range], out, lane, stride, units),
-            VoxelData::F64(data) => quantize_range(&data[range], out, lane, stride, units),
+            VoxelData::U8(data) => quantize_range(&data[range], out, units),
+            VoxelData::U16(data) => quantize_range(&data[range], out, units),
+            VoxelData::U32(data) => quantize_range(&data[range], out, units),
+            VoxelData::U64(data) => quantize_range(&data[range], out, units),
+            VoxelData::I8(data) => quantize_range(&data[range], out, units),
+            VoxelData::I16(data) => quantize_range(&data[range], out, units),
+            VoxelData::I32(data) => quantize_range(&data[range], out, units),
+            VoxelData::I64(data) => quantize_range(&data[range], out, units),
+            VoxelData::F32(data) => quantize_range(&data[range], out, units),
+            VoxelData::F64(data) => quantize_range(&data[range], out, units),
         }
     }
 }
 
-fn quantize_range<T: VoxelValue, Q: Quantum>(
-    data: &[T],
-    out: &mut [Q],
-    lane: usize,
-    stride: usize,
-    units: Units,
-) {
-    let absent = units.no_data.is_some();
-    let unit_of = |value: T| -> Q {
-        match absent {
-            true => match units.held(value) {
+fn quantize_range<T: VoxelValue, Q: Quantum>(data: &[T], out: &mut [Q], units: Units) {
+    if units.no_data.is_some() {
+        for (slot, value) in out.iter_mut().zip(data) {
+            *slot = match units.held(*value) {
                 true => Q::ZERO,
                 false => Q::of(units.unit(value.to_f32())),
-            },
-            false => Q::of(units.unit(value.to_f32())),
-        }
-    };
-    if stride == 1 {
-        for (slot, value) in out.iter_mut().zip(data) {
-            *slot = unit_of(*value);
+            };
         }
         return;
     }
-    let mut index = lane;
-    for value in data {
-        out[index] = unit_of(*value);
-        index += stride;
+    for (slot, value) in out.iter_mut().zip(data) {
+        *slot = Q::of(units.unit(value.to_f32()));
     }
 }
 

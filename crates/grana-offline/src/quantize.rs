@@ -12,7 +12,6 @@ pub(crate) struct Quantizer {
     depth: Depth,
     transparent: bool,
     grained: bool,
-    pixels: Vec<u16>,
 }
 
 impl Quantizer {
@@ -37,7 +36,6 @@ impl Quantizer {
             depth,
             transparent,
             grained,
-            pixels: Vec::new(),
         }
     }
 
@@ -49,43 +47,38 @@ impl Quantizer {
         self.size[0] as usize * self.samples
     }
 
-    pub(crate) fn row16(&mut self, _line: u32, source: &[u8], out: &mut [u16]) {
+    pub(crate) fn row16(&self, _line: u32, source: &[u8], out: &mut [u16]) {
         assert!(
             self.depth == Depth::Sixteen,
             "a sixteen bit row quantises sixteen bit samples"
         );
-        self.quantise(source);
         assert_eq!(
             out.len(),
             self.stride(),
             "a quantised row holds every sample of its line"
         );
-        for (slot, pixel) in out
-            .chunks_mut(self.samples)
-            .zip(self.pixels.as_chunks::<4>().0)
-        {
-            let alpha = if self.transparent { pixel[3] } else { u16::MAX };
-            let wanted = [pixel[0], pixel[1], pixel[2], alpha];
+        for (slot, texel) in out.chunks_mut(self.samples).zip(self.texels(source)) {
+            let alpha = if self.transparent { texel[3] } else { u16::MAX };
+            let wanted = [texel[0], texel[1], texel[2], alpha];
             slot.copy_from_slice(&wanted[..self.samples]);
         }
     }
 
-    pub(crate) fn row(&mut self, line: u32, source: &[u8], out: &mut [u8]) {
+    pub(crate) fn row(&self, line: u32, source: &[u8], out: &mut [u8]) {
         assert!(
             self.depth == Depth::Eight,
             "an eight bit row quantises eight bit samples"
         );
-        self.quantise(source);
         assert_eq!(
             out.len(),
             self.stride(),
             "a quantised row holds every sample of its line"
         );
-        for (x, (slot, pixel)) in out
+        for (x, (slot, texel)) in out
             .as_chunks_mut::<4>()
             .0
             .iter_mut()
-            .zip(self.pixels.as_chunks::<4>().0)
+            .zip(self.texels(source))
             .enumerate()
         {
             let grain = if self.grained {
@@ -93,35 +86,34 @@ impl Quantizer {
             } else {
                 0.0
             };
-            let [red, green, blue, alpha] = *pixel;
-            slot[0] = scaled(red, grain);
-            slot[1] = scaled(green, grain);
-            slot[2] = scaled(blue, grain);
+            slot[0] = scaled(texel[0], grain);
+            slot[1] = scaled(texel[1], grain);
+            slot[2] = scaled(texel[2], grain);
             slot[3] = if self.transparent {
-                (u32::from(alpha) * 255 / 65535) as u8
+                (u32::from(texel[3]) * 255 / 65535) as u8
             } else {
                 255
             };
         }
     }
 
-    fn quantise(&mut self, source: &[u8]) {
+    fn texels<'a>(&self, source: &'a [u8]) -> impl Iterator<Item = [u16; 4]> + 'a {
         let source = source.as_chunks::<16>().0;
         assert_eq!(
             source.len(),
             self.size[0] as usize,
             "a quantised row covers one line of the picture"
         );
-        self.pixels.clear();
-        self.pixels.extend(source.iter().flat_map(|pixel| {
-            std::array::from_fn::<u16, 4, _>(|sample| {
-                let bytes = &pixel[sample * 4..sample * 4 + 4];
-                let value =
-                    f32::from_le_bytes(bytes.try_into().expect("a sample spans four bytes"));
-                (value.clamp(0.0, 1.0) * 65535.0).round() as u16
-            })
-        }));
+        source.iter().map(sampled)
     }
+}
+
+fn sampled(source: &[u8; 16]) -> [u16; 4] {
+    std::array::from_fn(|sample| {
+        let bytes = &source[sample * 4..sample * 4 + 4];
+        let value = f32::from_le_bytes(bytes.try_into().expect("a sample spans four bytes"));
+        (value.clamp(0.0, 1.0) * 65535.0).round() as u16
+    })
 }
 
 fn scaled(sample: u16, grain: f32) -> u8 {
@@ -131,7 +123,7 @@ fn scaled(sample: u16, grain: f32) -> u8 {
 
 pub(crate) fn rgba8(picture: Pixels<'_>, transparent: bool) -> Vec<u8> {
     let size = picture.size();
-    let mut quantizer = Quantizer::new(size, 4, Depth::Eight, transparent, true);
+    let quantizer = Quantizer::new(size, 4, Depth::Eight, transparent, true);
     let stride = quantizer.stride();
     let mut pixels = vec![0u8; stride * size[1] as usize];
     for (line, row) in pixels.chunks_mut(stride).enumerate() {

@@ -350,6 +350,7 @@ impl Export {
     fn harvest(&mut self, device: &Device, scene: &Scene, wait: bool) -> Option<Step> {
         let size = *self.staged.front()?;
         let stride = self.stride as usize;
+        let waited = std::time::Instant::now();
         match self.readback.ready(device, wait) {
             Ok(true) => {}
             Ok(false) => return None,
@@ -361,10 +362,18 @@ impl Export {
         let transparent = self.transparent;
         let mut sink = self.sink.take().expect("the export is alive");
         let readback = &mut self.readback;
+        let started = std::time::Instant::now();
         let written = readback.take_ready(|_, bytes| {
             let picture = grana_render::Pixels::new(bytes, size, stride);
             sink.push(pose.time, picture, scene, physical, transparent)
         });
+        if std::env::var_os("GRANA_TRACE").is_some() {
+            eprintln!(
+                "harvest wait={:.1}ms write={:.1}ms",
+                waited.elapsed().as_secs_f64() * 1e3,
+                started.elapsed().as_secs_f64() * 1e3
+            );
+        }
         self.staged.pop_front();
         if let Err(detail) = written {
             sink.discard();

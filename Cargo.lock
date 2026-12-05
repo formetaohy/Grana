@@ -4172,6 +4172,7 @@ version = "0.2.3"
 dependencies = [
  "grana-exec",
  "grana-file",
+ "grana-raster",
  "openh264",
  "png",
  "thiserror 2.0.21",
