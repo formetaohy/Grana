@@ -8,6 +8,8 @@ const BYTES_PER_PIXEL: u64 = WORDS_PER_PIXEL * 4;
 
 const WORK_PER_DRAW: u64 = 128_000_000;
 
+pub(crate) const SAMPLE_PRIOR: u32 = 2;
+
 pub(crate) fn bytes(size: [u32; 2]) -> u64 {
     assert!(
         size[0] > 0 && size[1] > 0,

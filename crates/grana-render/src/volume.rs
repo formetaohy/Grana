@@ -56,7 +56,7 @@ const MARCH: &str = concat!(
 fn march_shader(mip: bool) -> String {
     format!(
         "enable wgpu_binding_array;\nconst MIP: bool = {mip};\nconst SAMPLE_PRIOR: f32 = {:.1};\n{MARCH}",
-        crate::temporal::PRIOR as f32
+        crate::sweep::SAMPLE_PRIOR as f32
     )
 }
 

@@ -7,12 +7,15 @@ pub(crate) const STATISTICS_FORMAT: TextureFormat = TextureFormat::Rgba16Float;
 
 pub(crate) const COLOR_BYTES: u64 = 8;
 
+pub(crate) const ODD_BYTES: u64 = 8;
+
 pub(crate) const STATISTICS_BYTES: u64 = 8;
 
 const HELD: TextureUsages = TextureUsages::RENDER_ATTACHMENT.union(TextureUsages::TEXTURE_BINDING);
 
 pub(crate) struct History {
     color: [TextureView; 2],
+    odd: [TextureView; 2],
     statistics: [TextureView; 2],
     resolved: Texture,
     resolved_view: TextureView,
@@ -38,6 +41,15 @@ impl History {
                 HELD,
             ))
         });
+        let odd = [0, 1].map(|_| {
+            view(&image(
+                device,
+                "grana.temporal.odd",
+                size,
+                SCENE_FORMAT,
+                HELD,
+            ))
+        });
         let statistics = [0, 1].map(|_| {
             view(&image(
                 device,
@@ -57,6 +69,7 @@ impl History {
         let resolved_view = view(&resolved);
         Self {
             color,
+            odd,
             statistics,
             resolved,
             resolved_view,
@@ -70,7 +83,7 @@ impl History {
 
     pub(crate) fn size(size: [u32; 2]) -> u64 {
         let pixels = u64::from(size[0]) * u64::from(size[1]);
-        pixels * (2 * COLOR_BYTES + 2 * STATISTICS_BYTES + COLOR_BYTES)
+        pixels * (2 * COLOR_BYTES + 2 * ODD_BYTES + 2 * STATISTICS_BYTES + COLOR_BYTES)
     }
 
     pub(crate) fn intact(&self) -> bool {
@@ -100,6 +113,14 @@ impl History {
 
     pub(crate) fn write_color(&self) -> &TextureView {
         &self.color[1 - self.read]
+    }
+
+    pub(crate) fn read_odd(&self) -> &TextureView {
+        &self.odd[self.read]
+    }
+
+    pub(crate) fn write_odd(&self) -> &TextureView {
+        &self.odd[1 - self.read]
     }
 
     pub(crate) fn read_statistics(&self) -> &TextureView {

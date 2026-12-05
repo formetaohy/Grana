@@ -669,11 +669,7 @@ fn overlay_view<'a>(state: &'a View<'a>, layout: &Layout) -> Element<'a, Message
             } else {
                 state.workspace.overlay.labels()
             };
-            let annotations = if sliced {
-                Vec::new()
-            } else {
-                overlay::annotations(state.scene, state.scene.time())
-            };
+            let annotations = overlay::annotations(state.scene, state.scene.time());
             let viewport = viewport(state, &slot, labels, &annotations);
             overlay::paint(painter, &viewport);
         })

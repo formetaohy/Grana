@@ -632,6 +632,7 @@ impl Action {
                 | Self::Exposure
                 | Self::StepScale
                 | Self::Shading
+                | Self::Annotation
                 | Self::MeasureFilter
                 | Self::ColocThresholds
                 | Self::ColocSettings

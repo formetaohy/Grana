@@ -5,13 +5,12 @@ use grana_gpu::Readback;
 use grana_gpu::layout::{storage, texture, uniform};
 use wgpu::{
     BindGroupDescriptor, BindGroupEntry, BindGroupLayout, BindGroupLayoutDescriptor,
-    BindGroupLayoutEntry, BindingResource, BindingType, Buffer, BufferDescriptor, BufferUsages,
-    CommandEncoder, ComputePassDescriptor, ComputePipeline, Device, PipelineLayoutDescriptor,
-    Queue, ShaderModuleDescriptor, ShaderSource, ShaderStages, TextureSampleType,
-    TextureViewDimension,
+    BindingResource, Buffer, BufferDescriptor, BufferUsages, CommandEncoder, ComputePassDescriptor,
+    ComputePipeline, Device, PipelineLayoutDescriptor, Queue, ShaderModuleDescriptor, ShaderSource,
+    ShaderStages,
 };
 
-use super::{DRAW_TARGET, ERROR_LIMIT, History, SAMPLE_FLOOR, SAMPLE_STRIDE};
+use super::{DRAW_TARGET, History, RESIDUAL_STEP, SAMPLE_FLOOR, SAMPLE_STRIDE};
 
 const SHADER: &str = concat!(
     include_str!("../shader/color.wgsl"),
@@ -27,9 +26,7 @@ const WORDS: u64 = (BINS * size_of::<u32>()) as u64;
 
 const SLOTS: usize = 2;
 
-const CEILING: f32 = 64.0;
-
-const QUANTILE: f64 = 0.95;
+const CEILING: f32 = 8.0;
 
 pub(crate) struct Convergence {
     pipeline: ComputePipeline,
@@ -40,7 +37,7 @@ pub(crate) struct Convergence {
     staged: VecDeque<u64>,
     generation: u64,
     settled: bool,
-    error: f32,
+    residual: f32,
     measured: bool,
 }
 
@@ -51,17 +48,9 @@ impl Convergence {
             entries: &[
                 uniform(0, ShaderStages::COMPUTE),
                 texture(1, ShaderStages::COMPUTE),
-                BindGroupLayoutEntry {
-                    binding: 2,
-                    visibility: ShaderStages::COMPUTE,
-                    ty: BindingType::Texture {
-                        sample_type: TextureSampleType::Float { filterable: false },
-                        view_dimension: TextureViewDimension::D2,
-                        multisampled: false,
-                    },
-                    count: None,
-                },
-                storage(3, ShaderStages::COMPUTE, false),
+                texture(2, ShaderStages::COMPUTE),
+                texture(3, ShaderStages::COMPUTE),
+                storage(4, ShaderStages::COMPUTE, false),
             ],
         });
         let pipeline_layout = device.create_pipeline_layout(&PipelineLayoutDescriptor {
@@ -103,7 +92,7 @@ impl Convergence {
             staged: VecDeque::new(),
             generation: 0,
             settled: false,
-            error: f32::INFINITY,
+            residual: f32::INFINITY,
             measured: false,
         }
     }
@@ -112,15 +101,15 @@ impl Convergence {
         self.settled
     }
 
-    pub(crate) fn error(&self) -> f32 {
-        self.error
+    pub(crate) fn residual(&self) -> f32 {
+        self.residual
     }
 
     pub(crate) fn stride(&self, age: u32) -> u32 {
-        if !self.measured || age < SAMPLE_FLOOR || self.error.is_nan() {
+        if !self.measured || age < SAMPLE_FLOOR || self.residual.is_nan() {
             return 1;
         }
-        let ratio = (self.error / ERROR_LIMIT).powi(2);
+        let ratio = (self.residual / RESIDUAL_STEP).powi(2);
         let needed = (age as f32) * ratio;
         let remaining = (needed - age as f32).max(0.0);
         let stride = (remaining / DRAW_TARGET).ceil();
@@ -133,7 +122,7 @@ impl Convergence {
 
     pub(crate) fn invalidate(&mut self) {
         self.settled = false;
-        self.error = f32::INFINITY;
+        self.residual = f32::INFINITY;
         self.measured = false;
         self.generation = self.generation.wrapping_add(1);
     }
@@ -146,9 +135,9 @@ impl Convergence {
                 .pop_front()
                 .expect("every convergence readback is staged with its generation");
             if staged == self.generation {
-                let error = bound(&counts);
-                self.settled = error <= ERROR_LIMIT;
-                self.error = error;
+                let residual = residual(&counts);
+                self.settled = residual <= RESIDUAL_STEP;
+                self.residual = residual;
                 self.measured = true;
             }
         }
@@ -192,10 +181,14 @@ impl Convergence {
                 },
                 BindGroupEntry {
                     binding: 2,
-                    resource: BindingResource::TextureView(history.read_statistics()),
+                    resource: BindingResource::TextureView(history.read_odd()),
                 },
                 BindGroupEntry {
                     binding: 3,
+                    resource: BindingResource::TextureView(history.read_statistics()),
+                },
+                BindGroupEntry {
+                    binding: 4,
                     resource: self.bins.as_entire_binding(),
                 },
             ],
@@ -232,7 +225,7 @@ impl Limit {
     fn new(region: [u32; 4], exposure: f32) -> Self {
         Self {
             region,
-            scale: [CEILING, QUANTILE as f32, SAMPLE_FLOOR as f32, exposure],
+            scale: [CEILING, exposure, 0.0, 0.0],
         }
     }
 }
@@ -246,7 +239,7 @@ fn counts(bytes: &[u8]) -> Vec<u32> {
         .collect()
 }
 
-fn bound(counts: &[u32]) -> f32 {
+fn residual(counts: &[u32]) -> f32 {
     assert_eq!(
         counts.len(),
         BINS,
@@ -256,14 +249,14 @@ fn bound(counts: &[u32]) -> f32 {
     if total == 0 {
         return 0.0;
     }
-    let wanted = (total as f64 * QUANTILE).ceil() as u64;
-    let mut carried = 0u64;
-    for (index, count) in counts.iter().enumerate() {
-        carried += u64::from(*count);
-        if carried >= wanted {
-            let edge = (index as f64 + 1.0) / BINS as f64;
-            return (f64::from(CEILING) * edge * edge) as f32;
-        }
-    }
-    CEILING
+    let width = f64::from(CEILING) / BINS as f64;
+    let square = counts
+        .iter()
+        .enumerate()
+        .map(|(index, count)| {
+            let centre = (index as f64 + 0.5) * width;
+            f64::from(*count) * centre * centre
+        })
+        .sum::<f64>();
+    (square / total as f64).sqrt() as f32
 }

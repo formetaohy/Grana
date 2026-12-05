@@ -94,7 +94,7 @@ pub struct FrameInfo {
     pub converged: bool,
     pub exhausted: bool,
     pub composed: bool,
-    pub error: f32,
+    pub residual: f32,
 }
 
 impl FrameInfo {

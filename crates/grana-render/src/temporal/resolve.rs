@@ -33,11 +33,8 @@ const SHADER: &str = concat!(
     include_str!("../shader/temporal.wgsl")
 );
 
-fn shader() -> String {
-    format!(
-        "const SAMPLE_PRIOR: f32 = {:.1};\n{SHADER}",
-        super::PRIOR as f32
-    )
+fn shader() -> &'static str {
+    SHADER
 }
 
 const DEPTH_QUANTUM: f32 = 4.0e-4;
@@ -82,6 +79,7 @@ impl Resolve {
                 texture(2, ShaderStages::FRAGMENT),
                 texture(3, ShaderStages::FRAGMENT),
                 sampler(4, ShaderStages::FRAGMENT),
+                texture(5, ShaderStages::FRAGMENT),
             ],
         });
         let pipeline_layout = device.create_pipeline_layout(&PipelineLayoutDescriptor {
@@ -122,6 +120,11 @@ impl Resolve {
                     }),
                     Some(ColorTargetState {
                         format: super::STATISTICS_FORMAT,
+                        blend: None,
+                        write_mask: ColorWrites::ALL,
+                    }),
+                    Some(ColorTargetState {
+                        format: SCENE_FORMAT,
                         blend: None,
                         write_mask: ColorWrites::ALL,
                     }),
@@ -182,6 +185,10 @@ impl Resolve {
                     binding: 4,
                     resource: BindingResource::Sampler(&self.sampler),
                 },
+                BindGroupEntry {
+                    binding: 5,
+                    resource: BindingResource::TextureView(history.read_odd()),
+                },
             ],
         })
     }
@@ -228,6 +235,7 @@ impl Resolve {
                 Some(loaded(history.write_color())),
                 Some(loaded(history.resolved())),
                 Some(loaded(history.write_statistics())),
+                Some(loaded(history.write_odd())),
             ],
             ..Default::default()
         });

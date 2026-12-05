@@ -514,10 +514,27 @@ impl Annotations {
             selected.is_none_or(|index| index < entries.len()),
             "the selected annotation belongs to the scene"
         );
+        let allocated = numbers(&entries);
         self.entries = entries;
         self.selected = selected;
-        self.counts = counts;
+        self.counts = [counts[0].max(allocated[0]), counts[1].max(allocated[1])];
     }
+}
+
+fn numbers(entries: &[Annotation]) -> [u32; 2] {
+    let mut highest = [0u32; 2];
+    for annotation in entries {
+        let tag = annotation.kind().tag();
+        let prefix = tag.label();
+        let Some(number) = annotation.name().strip_prefix(prefix) else {
+            continue;
+        };
+        let Some(number) = number.trim().parse::<u32>().ok() else {
+            continue;
+        };
+        highest[tag.index()] = highest[tag.index()].max(number);
+    }
+    highest
 }
 
 fn shift(index: Option<usize>, removed: usize) -> Option<usize> {

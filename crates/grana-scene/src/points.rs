@@ -35,6 +35,7 @@ impl PointsSource {
         let entries = scene
             .annotations
             .iter()
+            .filter(|annotation| annotation.visible())
             .filter(|annotation| annotation.kind().tag() == AnnotationTag::Point)
             .map(|annotation| (annotation.frame(), annotation.kind().anchor()))
             .collect();

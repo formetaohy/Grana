@@ -178,6 +178,7 @@ impl Protocol {
     }
 
     pub fn to_toml(&self) -> Result<String, ProtocolError> {
+        self.clone().checked()?;
         toml::to_string_pretty(self).map_err(|error| ProtocolError::Toml(error.to_string()))
     }
 

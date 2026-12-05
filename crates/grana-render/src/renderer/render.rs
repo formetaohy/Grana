@@ -898,7 +898,11 @@ impl Renderer {
         let Self {
             convergence, info, ..
         } = self;
-        if !prepared.ready || !info.drawn || convergence.converged() {
+        if !prepared.ready
+            || !info.drawn
+            || convergence.converged()
+            || target.age < crate::temporal::SAMPLE_FLOOR
+        {
             return Ok(());
         }
         let Some(history) = target.temporal.as_ref() else {
@@ -917,7 +921,7 @@ impl Renderer {
         );
         queue.submit([encoder.finish()]);
         convergence.poll(device)?;
-        info.error = convergence.error();
+        info.residual = convergence.residual();
         info.converged = convergence.converged();
         info.exhausted = target.age >= crate::temporal::SAMPLE_BUDGET;
         Ok(())
