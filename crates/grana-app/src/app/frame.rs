@@ -1,4 +1,4 @@
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use grana_engine::Viewport;
 use grana_render::{Delivery, FrameInfo};
@@ -158,6 +158,7 @@ impl App {
     }
 
     pub(super) fn render(&mut self, delivery: Delivery) -> Option<Duration> {
+        let started = Instant::now();
         let viewport = self.viewport();
         let scene = self.session.scene();
         let overlays = scene.map_or_else(Vec::new, grana_engine::overlays);
@@ -184,6 +185,7 @@ impl App {
             }
         };
         self.present_ui();
+        self.tune_playback_samples(started.elapsed());
         match outcome {
             Ok(()) => Some(Duration::MAX),
             Err(detail) => {

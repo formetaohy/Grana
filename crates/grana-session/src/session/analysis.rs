@@ -33,9 +33,9 @@ impl DetectPlan {
 }
 
 impl Session {
-    pub(super) fn sample_profile(&mut self, index: usize) {
+    pub(super) fn sample_profile(&mut self, id: AnnotationId) {
         let prepared = self.scene.as_ref().and_then(|scene| {
-            let annotation = scene.annotations.get(index)?;
+            let annotation = scene.annotations.get(id)?;
             let end = annotation.kind().end()?;
             let line = grana_profile::Line::new(annotation.kind().anchor(), end);
             let names = scene
@@ -65,7 +65,7 @@ impl Session {
             Ok(profile) => {
                 let samples = profile.samples().len();
                 if let Some(scene) = self.scene.as_mut() {
-                    scene.annotations.set_profile(index, Some(profile));
+                    scene.annotations.set_profile(id, Some(profile));
                     self.message = Some(Message::info(format!(
                         "sampled {samples} points of {} channels along {:.2} {}",
                         names.len(),
@@ -78,11 +78,11 @@ impl Session {
         }
     }
 
-    pub(super) fn point_sample_stale(&self, index: usize) -> bool {
+    pub(super) fn point_sample_stale(&self, id: AnnotationId) -> bool {
         let Some(scene) = self.scene.as_ref() else {
             return false;
         };
-        let Some(annotation) = scene.annotations.get(index) else {
+        let Some(annotation) = scene.annotations.get(id) else {
             return false;
         };
         if annotation.kind().tag() != grana_scene::AnnotationTag::Point {
@@ -95,9 +95,9 @@ impl Session {
         }
     }
 
-    pub(super) fn sample_point(&mut self, index: usize) {
+    pub(super) fn sample_point(&mut self, id: AnnotationId) {
         let prepared = self.scene.as_ref().and_then(|scene| {
-            let annotation = scene.annotations.get(index)?;
+            let annotation = scene.annotations.get(id)?;
             let at = annotation.kind().as_point()?;
             let time = annotation.sample_frame(scene.time());
             let names = scene
@@ -155,7 +155,7 @@ impl Session {
         let stored = self
             .scene
             .as_mut()
-            .is_some_and(|scene| scene.annotations.set_sample(index, time, sample));
+            .is_some_and(|scene| scene.annotations.set_sample(id, time, sample));
         self.message = Some(match (stored, means.is_empty()) {
             (false, _) => Message::error("the measurement point left the scene before it sampled"),
             (true, true) => {

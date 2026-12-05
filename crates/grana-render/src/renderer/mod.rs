@@ -82,6 +82,7 @@ pub struct FrameInfo {
     pub view: ViewInfo,
     pub surfaces: SurfaceInfo,
     pub drawn: bool,
+    pub samples: u32,
     pub presented: Option<u32>,
     pub age: u32,
     pub history: bool,
@@ -131,7 +132,7 @@ pub(crate) struct SliceTargets<'a> {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Delivery {
     Immediate,
-    Playback,
+    Playback { samples: u32 },
     Assured,
 }
 
@@ -146,6 +147,17 @@ impl Delivery {
 
     pub fn prefetches(self) -> bool {
         self != Self::Assured
+    }
+
+    pub fn converges(self) -> bool {
+        self == Self::Immediate
+    }
+
+    pub fn samples(self) -> Option<u32> {
+        match self {
+            Self::Playback { samples } => Some(samples.max(1)),
+            Self::Immediate | Self::Assured => None,
+        }
     }
 }
 

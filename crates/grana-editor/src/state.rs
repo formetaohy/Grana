@@ -5,7 +5,7 @@ use grana_animation::Timeline;
 use grana_display::Camera;
 use grana_measure::{MeasureView, Measurement};
 use grana_object::ObjectId;
-use grana_scene::{Measure, ObjectSet, ObjectSetId, Progress, Scene};
+use grana_scene::{AnnotationId, Measure, ObjectSet, ObjectSetId, Progress, Scene};
 use grana_session::{BatchView, Export, HistoryView, IoView, PlateView, SeriesView};
 use grana_ui::Key;
 use grana_volume::{Calibration, CalibrationOrigin, Spacing};
@@ -477,7 +477,7 @@ pub struct Workspace {
     pub recalibration: Option<Spacing>,
     pub annotation_tool: Option<AnnotationTool>,
     pub annotation_pending: Option<[f32; 3]>,
-    pub annotation_drag: Option<(usize, grana_figure::AnnotationPart)>,
+    pub annotation_drag: Option<(AnnotationId, grana_figure::AnnotationPart)>,
     pub renaming: Option<ObjectSetId>,
     pub remote_open: bool,
     pub expanded: HashSet<ObjectSetId>,

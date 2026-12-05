@@ -1,6 +1,6 @@
 use glam::Vec2;
 use grana_i18n::Language;
-use grana_scene::{Annotation, AnnotationTag, POINT_REACH_VOXELS, PointSample};
+use grana_scene::{Annotation, AnnotationId, AnnotationTag, POINT_REACH_VOXELS, PointSample};
 use grana_session::Command;
 use grana_ui::{
     Align, Axis, BuildContext, Corners, Element, Icon, IconStyle, Key, Length, Level, Rect, Role,
@@ -132,8 +132,11 @@ fn list_card<'a>(ctx: &mut BuildContext<'_, Message>, state: &'a View<'a>) -> El
             window.first as f32 * (ROW_HEIGHT + group_gap) - group_gap,
         ));
     }
-    for index in window.span() {
-        rows.push(row(ctx, state, index, count));
+    for position in window.span() {
+        let Some(id) = scene.annotations.id_at(position) else {
+            continue;
+        };
+        rows.push(row(ctx, state, id, position, count));
     }
     if window.last < count {
         rows.push(grana_ui::spacer(
@@ -163,7 +166,7 @@ fn list_card<'a>(ctx: &mut BuildContext<'_, Message>, state: &'a View<'a>) -> El
     )
     .named("annotation.remove.selected")
     .press(match selected {
-        Some(index) => Message::Command(Command::RemoveAnnotation(index)),
+        Some(id) => Message::Command(Command::RemoveAnnotation(id)),
         None => Message::Noop,
     });
     let clear = view::button_shaped(
@@ -188,7 +191,8 @@ fn list_card<'a>(ctx: &mut BuildContext<'_, Message>, state: &'a View<'a>) -> El
 fn row<'a>(
     ctx: &mut BuildContext<'_, Message>,
     state: &'a View<'a>,
-    index: usize,
+    id: AnnotationId,
+    position: usize,
     count: usize,
 ) -> Element<'a, Message> {
     let theme = *ctx.theme();
@@ -197,9 +201,9 @@ fn row<'a>(
     let annotation = state
         .scene
         .annotations
-        .get(index)
+        .get(id)
         .expect("the annotation row names an annotation");
-    let selected = state.scene.annotations.selected() == Some(index);
+    let selected = state.scene.annotations.selected() == Some(id);
     let visible = annotation.visible();
     let name = annotation.name().to_string();
     let kind = annotation.kind();
@@ -225,7 +229,7 @@ fn row<'a>(
         theme.font(Level::Body).medium()
     };
     let corners = Corners::group_vertical(
-        index,
+        position,
         count,
         theme.metrics.corner_md,
         theme.metrics.corner_xs,
@@ -295,8 +299,8 @@ fn row<'a>(
                 );
             },
         )
-        .key(Key::index("annotation.row", index))
-        .press(Message::Command(Command::SelectAnnotation(Some(index))))
+        .key(Key::index("annotation.row", position))
+        .press(Message::Command(Command::SelectAnnotation(Some(id))))
         .focus_ring(corners);
     let eye = view::icon_button(
         ctx,
@@ -310,11 +314,11 @@ fn row<'a>(
             grana_i18n::annotation::show(language)
         },
         Message::Command(Command::SetAnnotationVisible {
-            index,
+            id,
             visible: !visible,
         }),
     )
-    .key(Key::index("annotation.visible", index));
+    .key(Key::index("annotation.visible", position));
     grana_ui::row()
         .gap(ROW_PAD)
         .align(Align::Center)
@@ -341,8 +345,8 @@ fn selected_card<'a>(
     if state.scene.frame_count() <= 1 {
         return None;
     }
-    let index = state.scene.annotations.selected()?;
-    let annotation = state.scene.annotations.get(index)?;
+    let id = state.scene.annotations.selected()?;
+    let annotation = state.scene.annotations.get(id)?;
     let language = ctx.language();
     let time = state.scene.time();
     let every = annotation.frame().is_none();
@@ -358,7 +362,7 @@ fn selected_card<'a>(
         grana_i18n::annotation::on_every_frame(language),
         every,
         move |every| Command::SetAnnotationFrame {
-            index,
+            id,
             frame: (!every).then_some(time),
         },
     );
@@ -369,8 +373,8 @@ fn profile_card<'a>(
     ctx: &mut BuildContext<'_, Message>,
     state: &'a View<'a>,
 ) -> Option<Element<'a, Message>> {
-    let index = state.scene.annotations.selected()?;
-    let annotation = state.scene.annotations.get(index)?;
+    let id = state.scene.annotations.selected()?;
+    let annotation = state.scene.annotations.get(id)?;
     if annotation.kind().tag() != AnnotationTag::Distance {
         return None;
     }
@@ -457,7 +461,7 @@ fn profile_card<'a>(
     children.push(
         view::button_with(ctx, label, Role::SurfaceHigh, Length::Fill)
             .named("annotation.profile.sample")
-            .press(Message::Command(Command::SampleProfile { index })),
+            .press(Message::Command(Command::SampleProfile { id })),
     );
     Some(view::card(ctx, 8.0, children))
 }
@@ -478,8 +482,8 @@ fn measurement_card<'a>(
     ctx: &mut BuildContext<'_, Message>,
     state: &'a View<'a>,
 ) -> Option<Element<'a, Message>> {
-    let index = state.scene.annotations.selected()?;
-    let annotation = state.scene.annotations.get(index)?;
+    let id = state.scene.annotations.selected()?;
+    let annotation = state.scene.annotations.get(id)?;
     if annotation.kind().tag() != AnnotationTag::Point {
         return None;
     }
@@ -522,7 +526,7 @@ fn measurement_card<'a>(
     children.push(
         view::button_with(ctx, label, Role::SurfaceHigh, Length::Fill)
             .named("annotation.point.sample")
-            .press(Message::Command(Command::SamplePoint { index })),
+            .press(Message::Command(Command::SamplePoint { id })),
     );
     Some(view::card(ctx, 8.0, children))
 }

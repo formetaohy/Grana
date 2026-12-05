@@ -53,6 +53,7 @@ use crate::window;
 const STREAM_POLL: Duration = Duration::from_millis(16);
 const EXPORT_POLL: Duration = Duration::from_millis(200);
 const PLAYBACK_INTERVAL: Duration = Duration::from_millis(90);
+const PLAYBACK_SAMPLES: u32 = 8;
 const ANIMATION_INTERVAL: Duration = Duration::from_millis(16);
 const INTERACTION_HOLD: Duration = Duration::from_millis(220);
 const MAX_REPAINT_DELAY: Duration = Duration::from_secs(3600);
@@ -113,6 +114,7 @@ pub struct App {
     needs_fit: bool,
     last_advance: Option<Instant>,
     last_animation: Option<Instant>,
+    playback_samples: u32,
     repaint_at: Option<Instant>,
     pump_at: Option<Instant>,
     title: Option<String>,
@@ -201,6 +203,7 @@ impl App {
             needs_fit: true,
             last_advance: None,
             last_animation: None,
+            playback_samples: 1,
             repaint_at: None,
             pump_at: None,
             title: None,

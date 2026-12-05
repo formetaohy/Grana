@@ -10,8 +10,8 @@ use grana_object::{MaskMode, MaskTool, ObjectAnchor, ObjectId, TrackId, TrackPar
 use grana_optics::Psf;
 
 use grana_scene::{
-    BooleanOperator, MaskFilter, ObjectColor, ObjectKind, ObjectParams, ObjectSetId, Retention,
-    SegmentParams, Selection, Term, TrackColor,
+    AnnotationId, BooleanOperator, MaskFilter, ObjectColor, ObjectKind, ObjectParams, ObjectSetId,
+    Retention, SegmentParams, Selection, Term, TrackColor,
 };
 use grana_volume::{Clip, Intensity, Region, Spacing, TransferFunction, VolumeMode};
 
@@ -282,26 +282,26 @@ pub enum Command {
         from: [f32; 3],
         to: [f32; 3],
     },
-    SelectAnnotation(Option<usize>),
+    SelectAnnotation(Option<AnnotationId>),
     SetAnnotationVisible {
-        index: usize,
+        id: AnnotationId,
         visible: bool,
     },
     SetAnnotationKind {
-        index: usize,
+        id: AnnotationId,
         kind: grana_scene::AnnotationKind,
     },
     SetAnnotationFrame {
-        index: usize,
+        id: AnnotationId,
         frame: Option<u32>,
     },
     SampleProfile {
-        index: usize,
+        id: AnnotationId,
     },
     SamplePoint {
-        index: usize,
+        id: AnnotationId,
     },
-    RemoveAnnotation(usize),
+    RemoveAnnotation(AnnotationId),
     ClearAnnotations,
     SetTrackParams {
         set: ObjectSetId,
@@ -799,14 +799,14 @@ impl Command {
             Self::SetMaskFilter(_) => Nature::Edit(Edit::new(Action::Mask)),
             Self::AddPoint { .. } => Nature::Edit(Edit::new(Action::Annotation)),
             Self::AddDistance { .. } => Nature::Edit(Edit::new(Action::Annotation)),
-            Self::SetAnnotationKind { index, .. } => {
-                Nature::Edit(Edit::targeted(Action::Annotation, *index as u64))
+            Self::SetAnnotationKind { id, .. } => {
+                Nature::Edit(Edit::targeted(Action::Annotation, id.raw()))
             }
-            Self::SetAnnotationFrame { index, .. } => {
-                Nature::Edit(Edit::targeted(Action::Annotation, *index as u64))
+            Self::SetAnnotationFrame { id, .. } => {
+                Nature::Edit(Edit::targeted(Action::Annotation, id.raw()))
             }
-            Self::SampleProfile { index } => {
-                Nature::Edit(Edit::targeted(Action::Annotation, *index as u64))
+            Self::SampleProfile { id } => {
+                Nature::Edit(Edit::targeted(Action::Annotation, id.raw()))
             }
             Self::SamplePoint { .. } => Nature::View(None),
             Self::RemoveAnnotation(_) => Nature::Edit(Edit::new(Action::Annotation)),

@@ -2,8 +2,7 @@ use glam::{Vec2, Vec3};
 use grana_display::Camera;
 use grana_editor::{AnnotationTool, GrabDrag, MaskBrush, PaintDrag, Stage, ToolDrag};
 use grana_engine::Picked;
-use grana_scene::ObjectFrame;
-use grana_scene::ObjectSetId;
+use grana_scene::{AnnotationId, ObjectFrame, ObjectSetId};
 use grana_session::{Command, MaskMode, MaskTool, ObjectAnchor, Session};
 use grana_ui::Button as UiButton;
 use winit::window::CursorIcon;
@@ -87,12 +86,12 @@ impl App {
             self.mask_path.clear();
             self.workspace.annotation_drag = None;
         }
-        if let Some((index, part)) = hovered
+        if let Some((id, part)) = hovered
             && interaction.grab.is_some()
             && self.workspace.annotation_drag.is_none()
         {
-            self.workspace.annotation_drag = Some((index, part));
-            self.apply(vec![Command::SelectAnnotation(Some(index))]);
+            self.workspace.annotation_drag = Some((id, part));
+            self.apply(vec![Command::SelectAnnotation(Some(id))]);
         }
         if let Some(tool) = interaction.tool {
             self.use_tool(tool);
@@ -192,7 +191,7 @@ impl App {
     }
 
     pub(super) fn drag_annotation(&mut self, drag: GrabDrag) {
-        let Some((index, part)) = self.workspace.annotation_drag else {
+        let Some((id, part)) = self.workspace.annotation_drag else {
             return;
         };
         if drag.finished {
@@ -201,13 +200,13 @@ impl App {
         if drag.delta.length_squared() <= 0.0 {
             return;
         }
-        let Some(offset) = self.annotation_offset(index, drag.delta) else {
+        let Some(offset) = self.annotation_offset(id, drag.delta) else {
             return;
         };
         let Some(scene) = self.session.scene() else {
             return;
         };
-        let Some(annotation) = scene.annotations.get(index) else {
+        let Some(annotation) = scene.annotations.get(id) else {
             return;
         };
         let kind = annotation.kind();
@@ -227,13 +226,13 @@ impl App {
                 .then(|| kind.translated(offset.to_array())),
         };
         if let Some(kind) = next {
-            self.apply(vec![Command::SetAnnotationKind { index, kind }]);
+            self.apply(vec![Command::SetAnnotationKind { id, kind }]);
         }
     }
 
-    pub(super) fn annotation_offset(&self, index: usize, delta: Vec2) -> Option<Vec3> {
+    pub(super) fn annotation_offset(&self, id: AnnotationId, delta: Vec2) -> Option<Vec3> {
         let scene = self.session.scene()?;
-        let anchor = scene.annotations.get(index)?.kind().anchor();
+        let anchor = scene.annotations.get(id)?.kind().anchor();
         let rect = self.stage.viewport();
         if rect.height() <= 0.0 {
             return None;
@@ -536,7 +535,7 @@ fn annotation_hit(
     camera: &Camera,
     stage: &Stage,
     placement: &mut Option<(AnnotationKey, Vec<grana_figure::PlacedAnnotation>)>,
-) -> Option<(usize, grana_figure::AnnotationPart)> {
+) -> Option<(AnnotationId, grana_figure::AnnotationPart)> {
     let pointer = surface.ui.input().position();
     if !stage.contains(pointer) {
         return None;

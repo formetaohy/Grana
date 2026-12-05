@@ -44,8 +44,8 @@ use grana_object::TrackSet;
 use grana_optics::Psf;
 use grana_project::{Mismatch, NamedView, Project, Source as ProjectSource, ViewState};
 use grana_scene::{
-    Criteria, Dataset, FilterRange, Item, Job, LassoPath, MaskExtent, Measure, ObjectFrame,
-    ObjectParams, ObjectSetId, Origin, Progress, Revision, Revisions, Scene,
+    AnnotationId, Criteria, Dataset, FilterRange, Item, Job, LassoPath, MaskExtent, Measure,
+    ObjectFrame, ObjectParams, ObjectSetId, Origin, Progress, Revision, Revisions, Scene,
 };
 use grana_store::SPILL_BUDGET;
 use grana_store::SpillStore;

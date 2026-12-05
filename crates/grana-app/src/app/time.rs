@@ -3,7 +3,7 @@ use std::time::{Duration, Instant};
 use grana_animation::Keyframe;
 use grana_render::Delivery;
 
-use super::{App, PLAYBACK_INTERVAL, STREAM_POLL};
+use super::{App, PLAYBACK_INTERVAL, PLAYBACK_SAMPLES, STREAM_POLL};
 
 impl App {
     pub(super) fn playback_wait(&self) -> Duration {
@@ -22,10 +22,21 @@ impl App {
 
     pub(super) fn delivery(&self) -> Delivery {
         if !self.workspace.playback.previewing && self.workspace.playback.playing {
-            Delivery::Playback
+            Delivery::Playback {
+                samples: self.playback_samples,
+            }
         } else {
             Delivery::Immediate
         }
+    }
+
+    pub(super) fn tune_playback_samples(&mut self, period: Duration) {
+        if !self.workspace.playback.playing || period.is_zero() {
+            return;
+        }
+        let ratio = PLAYBACK_INTERVAL.as_secs_f64() / period.as_secs_f64();
+        let wanted = f64::from(self.playback_samples) * ratio;
+        self.playback_samples = wanted.round().clamp(1.0, f64::from(PLAYBACK_SAMPLES)) as u32;
     }
 
     pub(super) fn set_keyframe(&mut self) {
@@ -109,6 +120,7 @@ impl App {
         }
         let playing = !self.workspace.playback.playing;
         self.workspace.playback.playing = playing;
+        self.playback_samples = 1;
         self.last_advance = playing.then(Instant::now);
         if playing {
             self.workspace.playback.previewing = false;

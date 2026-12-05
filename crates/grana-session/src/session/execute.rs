@@ -492,58 +492,58 @@ impl Session {
                 }
             }
             Command::AddPoint { at } => {
-                let index = self.scene.as_mut().map(|scene| {
+                let id = self.scene.as_mut().map(|scene| {
                     let frame = Some(scene.time());
-                    let index = scene.annotations.add_point(at, frame);
-                    scene.annotations.select(Some(index));
-                    index
+                    let id = scene.annotations.add_point(at, frame);
+                    scene.annotations.select(Some(id));
+                    id
                 });
-                if let Some(index) = index {
-                    self.sample_point(index);
+                if let Some(id) = id {
+                    self.sample_point(id);
                 }
             }
             Command::AddDistance { from, to } => {
                 if let Some(scene) = self.scene.as_mut() {
                     let frame = Some(scene.time());
-                    let index = scene.annotations.add_distance(from, to, frame);
-                    scene.annotations.select(Some(index));
+                    let id = scene.annotations.add_distance(from, to, frame);
+                    scene.annotations.select(Some(id));
                 }
             }
-            Command::SelectAnnotation(index) => {
+            Command::SelectAnnotation(id) => {
                 let frame = self.scene.as_mut().and_then(|scene| {
-                    scene.annotations.select(index);
-                    let index = index?;
-                    scene.annotations.get(index)?.frame()
+                    scene.annotations.select(id);
+                    let id = id?;
+                    scene.annotations.get(id)?.frame()
                 });
                 if let Some(frame) = frame {
                     self.set_time(frame);
                 }
-                if let Some(index) = index
-                    && self.point_sample_stale(index)
+                if let Some(id) = id
+                    && self.point_sample_stale(id)
                 {
-                    self.sample_point(index);
+                    self.sample_point(id);
                 }
             }
-            Command::SetAnnotationVisible { index, visible } => {
+            Command::SetAnnotationVisible { id, visible } => {
                 if let Some(scene) = self.scene.as_mut() {
-                    scene.annotations.set_visible(index, visible);
+                    scene.annotations.set_visible(id, visible);
                 }
             }
-            Command::SetAnnotationKind { index, kind } => {
+            Command::SetAnnotationKind { id, kind } => {
                 if let Some(scene) = self.scene.as_mut() {
-                    scene.annotations.set_kind(index, kind);
+                    scene.annotations.set_kind(id, kind);
                 }
             }
-            Command::SetAnnotationFrame { index, frame } => {
+            Command::SetAnnotationFrame { id, frame } => {
                 if let Some(scene) = self.scene.as_mut() {
-                    scene.annotations.set_frame(index, frame);
+                    scene.annotations.set_frame(id, frame);
                 }
             }
-            Command::SampleProfile { index } => self.sample_profile(index),
-            Command::SamplePoint { index } => self.sample_point(index),
-            Command::RemoveAnnotation(index) => {
+            Command::SampleProfile { id } => self.sample_profile(id),
+            Command::SamplePoint { id } => self.sample_point(id),
+            Command::RemoveAnnotation(id) => {
                 if let Some(scene) = self.scene.as_mut() {
-                    scene.annotations.remove(index);
+                    scene.annotations.remove(id);
                 }
             }
             Command::ClearAnnotations => {

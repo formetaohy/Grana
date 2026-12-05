@@ -99,6 +99,7 @@ impl Renderer {
         });
         self.info.drawn = false;
         self.info.composed = false;
+        self.info.samples = 0;
         self.info.presented = self.residence.shown();
         profile::begin(self.profiler.as_mut(), &mut encoder);
         let mut prepared = match self.prepare(device, queue, &mut encoder, target, &frame, shot) {
@@ -134,6 +135,9 @@ impl Renderer {
         }
         queue.submit([encoder.finish()]);
         let stride = prepared.stride;
+        if prepared.started.resets_age() {
+            target.age = 0;
+        }
         for _ in 0..stride {
             let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
                 label: Some("grana.sample"),
@@ -145,7 +149,9 @@ impl Renderer {
             }
             queue.submit([encoder.finish()]);
         }
-        if let Err(detail) = self.judge(device, queue, target, &frame, &prepared) {
+        if frame.delivery.converges()
+            && let Err(detail) = self.judge(device, queue, target, &frame, &prepared)
+        {
             self.register();
             return Err(detail);
         }
@@ -205,7 +211,10 @@ impl Renderer {
         let stride = if shot.assured || self.profiling() {
             1
         } else {
-            self.convergence.stride(target.age)
+            match frame.delivery.samples() {
+                Some(samples) => samples,
+                None => self.convergence.stride(target.age),
+            }
         };
         let sweeping = self.sweeping(shot.volume) && !shot.slice;
         let tau = match sweeping {
@@ -663,17 +672,14 @@ impl Renderer {
             },
             &mut Marks::of(profiler.as_mut()),
         );
-        target.age = if prepared.started.resets_age() {
-            1
-        } else {
-            target.age.saturating_add(1)
-        };
+        target.age = target.age.saturating_add(1);
         target.phase = target.phase.wrapping_add(1);
         if prepared.streamed {
             residence.restart();
         }
         info.drawn = true;
         info.age = target.age;
+        info.samples = info.samples.saturating_add(1);
         info.composed = true;
         info.presented = Some(frame.time);
         residence.mark_shown(frame.time);
@@ -864,6 +870,7 @@ impl Renderer {
             return;
         }
         let view = prepared.shot.view;
+        let restarted = target.age == 1;
         let intact = resolve::accumulate(resolve::Accumulate {
             device,
             queue,
@@ -877,7 +884,7 @@ impl Renderer {
             region: view.region,
             exposure: frame.exposure,
             volume: prepared.shot.volume,
-            reset: prepared.started.refresh,
+            reset: prepared.started.refresh && restarted,
             clamp: prepared.started.clamps_history(),
             reach: prepared.reach,
             dummy_normal,

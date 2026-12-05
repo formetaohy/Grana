@@ -40,7 +40,8 @@ mod validate;
 
 pub use alignment::Alignment;
 pub use annotation::{
-    Annotation, AnnotationKind, AnnotationState, AnnotationTag, Annotations, PointSample,
+    Annotation, AnnotationId, AnnotationKind, AnnotationState, AnnotationTag, Annotations,
+    PointSample,
 };
 pub use channel::Channel;
 pub use coloc::{Coloc, ColocResult, ColocState, MaskKey};

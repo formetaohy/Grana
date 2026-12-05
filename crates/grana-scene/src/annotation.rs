@@ -280,6 +280,30 @@ impl Annotation {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct AnnotationId(u64);
+
+impl AnnotationId {
+    pub const FIRST: Self = Self(1);
+
+    pub fn from_raw(raw: u64) -> Option<Self> {
+        (raw > 0).then_some(Self(raw))
+    }
+
+    pub fn raw(self) -> u64 {
+        self.0
+    }
+
+    fn issue(&mut self) -> Self {
+        let id = *self;
+        self.0 = self
+            .0
+            .checked_add(1)
+            .expect("the annotation ids stay inside the counter");
+        id
+    }
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct AnnotationState {
     pub entries: Vec<Annotation>,
@@ -289,9 +313,10 @@ pub struct AnnotationState {
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Annotations {
-    entries: Vec<Annotation>,
-    selected: Option<usize>,
+    entries: Vec<(AnnotationId, Annotation)>,
+    selected: Option<AnnotationId>,
     counts: [u32; 2],
+    next: AnnotationId,
 }
 
 impl Default for Annotations {
@@ -306,6 +331,7 @@ impl Annotations {
             entries: Vec::new(),
             selected: None,
             counts: [0; 2],
+            next: AnnotationId::FIRST,
         }
     }
 
@@ -318,31 +344,54 @@ impl Annotations {
     }
 
     pub fn iter(&self) -> impl Iterator<Item = &Annotation> {
-        self.entries.iter()
+        self.entries.iter().map(|(_, annotation)| annotation)
     }
 
-    pub fn get(&self, index: usize) -> Option<&Annotation> {
-        self.entries.get(index)
+    pub fn entries(&self) -> impl Iterator<Item = (AnnotationId, &Annotation)> {
+        self.entries
+            .iter()
+            .map(|(id, annotation)| (*id, annotation))
     }
 
-    pub fn selected(&self) -> Option<usize> {
+    pub fn get(&self, id: AnnotationId) -> Option<&Annotation> {
+        self.entries
+            .iter()
+            .find(|(held, _)| *held == id)
+            .map(|(_, annotation)| annotation)
+    }
+
+    pub fn id_at(&self, position: usize) -> Option<AnnotationId> {
+        self.entries.get(position).map(|(id, _)| *id)
+    }
+
+    pub fn position(&self, id: AnnotationId) -> Option<usize> {
+        self.entries.iter().position(|(held, _)| *held == id)
+    }
+
+    pub fn selected(&self) -> Option<AnnotationId> {
         self.selected
     }
 
-    pub fn add_point(&mut self, at: [f32; 3], frame: Option<u32>) -> usize {
+    pub fn add_point(&mut self, at: [f32; 3], frame: Option<u32>) -> AnnotationId {
         self.push(AnnotationKind::point(at), frame)
     }
 
-    pub fn add_distance(&mut self, from: [f32; 3], to: [f32; 3], frame: Option<u32>) -> usize {
+    pub fn add_distance(
+        &mut self,
+        from: [f32; 3],
+        to: [f32; 3],
+        frame: Option<u32>,
+    ) -> AnnotationId {
         self.push(AnnotationKind::distance(from, to), frame)
     }
 
-    pub fn add(&mut self, name: &str, frame: Option<u32>, kind: AnnotationKind) -> usize {
-        self.entries.push(Annotation::new(name, frame, kind));
-        self.entries.len() - 1
+    pub fn add(&mut self, name: &str, frame: Option<u32>, kind: AnnotationKind) -> AnnotationId {
+        let id = self.next.issue();
+        self.entries.push((id, Annotation::new(name, frame, kind)));
+        id
     }
 
-    fn push(&mut self, kind: AnnotationKind, frame: Option<u32>) -> usize {
+    fn push(&mut self, kind: AnnotationKind, frame: Option<u32>) -> AnnotationId {
         let tag = kind.tag().index();
         let count = self.counts[tag];
         self.counts[tag] += 1;
@@ -350,13 +399,14 @@ impl Annotations {
         self.add(&name, frame, kind)
     }
 
-    pub fn remove(&mut self, index: usize) -> bool {
-        if index >= self.entries.len() {
+    pub fn remove(&mut self, id: AnnotationId) -> bool {
+        let Some(position) = self.position(id) else {
             return false;
+        };
+        self.entries.remove(position);
+        if self.selected == Some(id) {
+            self.selected = None;
         }
-        self.entries.remove(index);
-        self.selected = shift(self.selected, index);
-        self.selected = self.selected.filter(|index| *index < self.entries.len());
         true
     }
 
@@ -366,19 +416,19 @@ impl Annotations {
         self.counts = [0; 2];
     }
 
-    pub fn select(&mut self, index: Option<usize>) -> bool {
-        if index.is_some_and(|index| index >= self.entries.len()) {
+    pub fn select(&mut self, id: Option<AnnotationId>) -> bool {
+        if id.is_some_and(|id| self.get(id).is_none()) {
             return false;
         }
-        if self.selected == index {
+        if self.selected == id {
             return false;
         }
-        self.selected = index;
+        self.selected = id;
         true
     }
 
-    pub fn set_visible(&mut self, index: usize, visible: bool) -> bool {
-        let Some(entry) = self.entries.get_mut(index) else {
+    pub fn set_visible(&mut self, id: AnnotationId, visible: bool) -> bool {
+        let Some(entry) = self.entry_mut(id) else {
             return false;
         };
         if entry.visible == visible {
@@ -388,8 +438,8 @@ impl Annotations {
         true
     }
 
-    pub fn set_frame(&mut self, index: usize, frame: Option<u32>) -> bool {
-        let Some(entry) = self.entries.get_mut(index) else {
+    pub fn set_frame(&mut self, id: AnnotationId, frame: Option<u32>) -> bool {
+        let Some(entry) = self.entry_mut(id) else {
             return false;
         };
         if entry.frame == frame {
@@ -399,15 +449,15 @@ impl Annotations {
         true
     }
 
-    pub fn set_profile(&mut self, index: usize, profile: Option<Profile>) -> bool {
-        let Some(entry) = self.entries.get_mut(index) else {
+    pub fn set_profile(&mut self, id: AnnotationId, profile: Option<Profile>) -> bool {
+        let Some(entry) = self.entry_mut(id) else {
             return false;
         };
         entry.set_profile(profile)
     }
 
-    pub fn set_sample(&mut self, index: usize, frame: u32, sample: PointSample) -> bool {
-        let Some(entry) = self.entries.get_mut(index) else {
+    pub fn set_sample(&mut self, id: AnnotationId, frame: u32, sample: PointSample) -> bool {
+        let Some(entry) = self.entry_mut(id) else {
             return false;
         };
         if entry.kind.tag() != AnnotationTag::Point {
@@ -417,8 +467,8 @@ impl Annotations {
         true
     }
 
-    pub fn set_kind(&mut self, index: usize, kind: AnnotationKind) -> bool {
-        let Some(entry) = self.entries.get_mut(index) else {
+    pub fn set_kind(&mut self, id: AnnotationId, kind: AnnotationKind) -> bool {
+        let Some(entry) = self.entry_mut(id) else {
             return false;
         };
         assert_eq!(
@@ -435,11 +485,11 @@ impl Annotations {
         true
     }
 
-    pub fn rename(&mut self, index: usize, name: &str) -> bool {
+    pub fn rename(&mut self, id: AnnotationId, name: &str) -> bool {
         if name.trim().is_empty() {
             return false;
         }
-        let Some(entry) = self.entries.get_mut(index) else {
+        let Some(entry) = self.entry_mut(id) else {
             return false;
         };
         if entry.name == name {
@@ -451,7 +501,7 @@ impl Annotations {
 
     pub fn document(&self) -> u64 {
         let mut hash = HASH_OFFSET;
-        for entry in &self.entries {
+        for (_, entry) in &self.entries {
             for byte in entry.name.bytes() {
                 hash = mix(hash, u64::from(byte));
             }
@@ -490,8 +540,10 @@ impl Annotations {
 
     pub fn state(&self) -> AnnotationState {
         AnnotationState {
-            entries: self.entries.clone(),
-            selected: self.selected,
+            entries: self.iter().cloned().collect(),
+            selected: self
+                .selected
+                .map(|id| self.position(id).expect("the selected annotation is held")),
             counts: self.counts,
         }
     }
@@ -501,10 +553,11 @@ impl Annotations {
             entries: self
                 .entries
                 .iter()
-                .map(|entry| entry.scaled(stretch))
+                .map(|(id, entry)| (*id, entry.scaled(stretch)))
                 .collect(),
             selected: self.selected,
             counts: self.counts,
+            next: self.next,
         }
     }
 
@@ -515,13 +568,26 @@ impl Annotations {
             counts,
         } = state;
         assert!(
-            selected.is_none_or(|index| index < entries.len()),
+            selected.is_none_or(|position| position < entries.len()),
             "the selected annotation belongs to the scene"
         );
         let allocated = numbers(&entries);
+        let mut next = self.next;
+        let entries = entries
+            .into_iter()
+            .map(|annotation| (next.issue(), annotation))
+            .collect::<Vec<_>>();
+        self.next = next;
         self.entries = entries;
-        self.selected = selected;
+        self.selected = selected.and_then(|position| self.id_at(position));
         self.counts = [counts[0].max(allocated[0]), counts[1].max(allocated[1])];
+    }
+
+    fn entry_mut(&mut self, id: AnnotationId) -> Option<&mut Annotation> {
+        self.entries
+            .iter_mut()
+            .find(|(held, _)| *held == id)
+            .map(|(_, annotation)| annotation)
     }
 }
 
@@ -539,12 +605,4 @@ fn numbers(entries: &[Annotation]) -> [u32; 2] {
         highest[tag.index()] = highest[tag.index()].max(number);
     }
     highest
-}
-
-fn shift(index: Option<usize>, removed: usize) -> Option<usize> {
-    match index {
-        Some(current) if current == removed => None,
-        Some(current) if current > removed => Some(current - 1),
-        other => other,
-    }
 }

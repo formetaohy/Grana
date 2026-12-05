@@ -1,6 +1,6 @@
 use glam::{Mat4, Vec2, Vec3};
 use grana_measure::Unit;
-use grana_scene::Scene;
+use grana_scene::{AnnotationId, Scene};
 use grana_ui::{Border, Color, Corners, Fill, Painter, Rect, TextStyle, TypeStyle};
 use grana_volume::Space;
 
@@ -21,7 +21,7 @@ pub enum Part {
 }
 
 pub struct Item {
-    pub index: usize,
+    pub id: AnnotationId,
     pub anchor: [f32; 3],
     pub end: Option<[f32; 3]>,
     pub text: String,
@@ -29,7 +29,7 @@ pub struct Item {
 }
 
 pub struct Placed {
-    pub index: usize,
+    pub id: AnnotationId,
     pub at: Vec2,
     pub to: Option<Vec2>,
     pub text: String,
@@ -41,17 +41,16 @@ pub fn collect(scene: &Scene, time: u32) -> Vec<Item> {
     let space = scene.space();
     scene
         .annotations
-        .iter()
-        .enumerate()
+        .entries()
         .filter(|(_, annotation)| annotation.shown_at(time))
-        .map(|(index, annotation)| {
+        .map(|(id, annotation)| {
             let kind = annotation.kind();
             Item {
-                index,
+                id,
                 anchor: kind.anchor(),
                 end: kind.end(),
                 text: label(annotation.name(), kind.length(), space),
-                selected: selected == Some(index),
+                selected: selected == Some(id),
             }
         })
         .collect()
@@ -80,7 +79,7 @@ pub fn volume(items: &[Item], view_projection: Mat4, rect: Rect) -> Vec<Placed> 
 
 fn placed(item: &Item, at: Vec2, to: Option<Vec2>) -> Placed {
     Placed {
-        index: item.index,
+        id: item.id,
         at,
         to,
         text: item.text.clone(),
@@ -88,8 +87,8 @@ fn placed(item: &Item, at: Vec2, to: Option<Vec2>) -> Placed {
     }
 }
 
-pub fn pick(placed: &[Placed], point: Vec2) -> Option<(usize, Part)> {
-    let mut best: Option<(f32, usize, Part)> = None;
+pub fn pick(placed: &[Placed], point: Vec2) -> Option<(AnnotationId, Part)> {
+    let mut best: Option<(f32, AnnotationId, Part)> = None;
     for item in placed {
         let handles = [
             Some((Part::Anchor, item.at)),
@@ -100,13 +99,13 @@ pub fn pick(placed: &[Placed], point: Vec2) -> Option<(usize, Part)> {
             if distance > PICK_RADIUS || best.is_some_and(|(nearest, ..)| nearest <= distance) {
                 continue;
             }
-            best = Some((distance, item.index, part));
+            best = Some((distance, item.id, part));
         }
     }
     if best.is_some() {
-        return best.map(|(_, index, part)| (index, part));
+        return best.map(|(_, id, part)| (id, part));
     }
-    let mut best: Option<(f32, usize)> = None;
+    let mut best: Option<(f32, AnnotationId)> = None;
     for item in placed {
         let Some(to) = item.to else {
             continue;
@@ -118,9 +117,9 @@ pub fn pick(placed: &[Placed], point: Vec2) -> Option<(usize, Part)> {
         {
             continue;
         }
-        best = Some((distance, item.index));
+        best = Some((distance, item.id));
     }
-    best.map(|(_, index)| (index, Part::Body))
+    best.map(|(_, id)| (id, Part::Body))
 }
 
 fn segment_distance(point: Vec2, from: Vec2, to: Vec2) -> (f32, f32) {

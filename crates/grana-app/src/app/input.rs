@@ -117,8 +117,8 @@ impl App {
                     .session
                     .scene()
                     .and_then(|scene| scene.annotations.selected());
-                if let Some(index) = annotation {
-                    self.apply(vec![Command::RemoveAnnotation(index)]);
+                if let Some(id) = annotation {
+                    self.apply(vec![Command::RemoveAnnotation(id)]);
                 } else if self.session.delete_selected() {
                     self.output = None;
                 }
