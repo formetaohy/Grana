@@ -68,6 +68,7 @@ pub fn apply(
             Message::SetSidebarTab(index) => workspace.sidebar_tab = index,
             Message::SetLanguage(language) => workspace.language = language,
             Message::SetAutosave(autosave) => workspace.settings.autosave = autosave,
+            Message::SetBudget(budget) => workspace.settings.budget = budget,
             Message::SettingsAction(request) => workspace.settings.request = Some(request),
             Message::Update(action) => match action {
                 UpdateAction::Check => workspace.update.request = Some(UpdateRequest::Check),

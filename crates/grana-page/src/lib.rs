@@ -1,6 +1,7 @@
 mod document;
 mod format;
 mod page;
+mod plate;
 mod record;
 
 pub use document::{canvas, compose, push, write, write_document};

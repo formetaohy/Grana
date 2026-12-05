@@ -251,7 +251,7 @@ pub(super) fn write(
                     well: dataset.well_key(),
                     plate: dataset.plate_label().map(str::to_string),
                     folder: dataset.folder().display().to_string(),
-                    status: row.map_or("queued", |row| row.status).to_string(),
+                    status: row.map_or("queued", |row| row.status.name()).to_string(),
                     objects: row.map_or(0, |row| row.objects),
                     detail: row.map_or_else(String::new, |row| row.detail.clone()),
                     content: held.content,

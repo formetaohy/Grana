@@ -3,7 +3,7 @@ use std::fmt::Write as _;
 use grana_text::{Contour, Curve};
 
 use crate::base64;
-use crate::document::{Cap, Page, Paint, Rect, Rgba};
+use crate::document::{Cap, Item, Page, Paint, Picture, Rect, Rgba};
 use crate::number::{byte, text};
 
 pub fn write(page: &Page) -> String {
@@ -47,17 +47,14 @@ pub fn write_inline(page: &Page, namespace: &str) -> String {
         }
         svg.push_str("</defs>\n");
     }
-    if let Some(image) = page.background() {
-        let [image_width, image_height] = image.size();
-        let raster = grana_raster::Raster::new(image_width, image_height, image.pixels().to_vec());
-        let png = grana_raster::encode(&raster).expect("the vector backdrop encodes as a PNG");
-        let _ = writeln!(
-            svg,
-            "<image x=\"0\" y=\"0\" width=\"{width}\" height=\"{height}\" preserveAspectRatio=\"none\" xlink:href=\"data:image/png;base64,{}\"/>",
-            base64::encode(&png)
-        );
-    }
-    for shape in page.shapes() {
+    for item in page.items() {
+        let shape = match item {
+            Item::Picture(picture) => {
+                picture_element(&mut svg, picture, page.size());
+                continue;
+            }
+            Item::Shape(shape) => shape,
+        };
         let clip = shape.clip.map(|clip| {
             clips
                 .iter()
@@ -107,6 +104,27 @@ pub fn write_inline(page: &Page, namespace: &str) -> String {
     }
     svg.push_str("</svg>\n");
     svg
+}
+
+fn picture_element(svg: &mut String, picture: &Picture, size: [f32; 2]) {
+    let [image_width, image_height] = picture.image.size();
+    let raster =
+        grana_raster::Raster::new(image_width, image_height, picture.image.pixels().to_vec());
+    let png = grana_raster::encode(&raster).expect("a vector picture encodes as a PNG");
+    let rect = if picture.covers(size) {
+        Rect::new([0.0, 0.0], size)
+    } else {
+        picture.rect
+    };
+    let _ = writeln!(
+        svg,
+        "<image x=\"{}\" y=\"{}\" width=\"{}\" height=\"{}\" preserveAspectRatio=\"none\" xlink:href=\"data:image/png;base64,{}\"/>",
+        text(rect.min[0]),
+        text(rect.min[1]),
+        text(rect.width()),
+        text(rect.height()),
+        base64::encode(&png)
+    );
 }
 
 fn clips(page: &Page) -> Vec<Rect> {

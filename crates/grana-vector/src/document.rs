@@ -132,11 +132,41 @@ impl Image {
 }
 
 #[derive(Clone, Debug, PartialEq)]
+pub struct Picture {
+    pub image: Image,
+    pub rect: Rect,
+}
+
+impl Picture {
+    pub fn new(image: Image, rect: Rect) -> Self {
+        assert!(
+            !rect.is_empty(),
+            "a vector picture covers a positive rectangle"
+        );
+        Self { image, rect }
+    }
+
+    pub fn covering(image: Image) -> Self {
+        let [width, height] = image.size();
+        Self::new(image, Rect::new([0.0, 0.0], [width as f32, height as f32]))
+    }
+
+    pub(crate) fn covers(&self, size: [f32; 2]) -> bool {
+        self.rect.min == [0.0, 0.0] && self.rect.max == size
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum Item {
+    Picture(Picture),
+    Shape(Shape),
+}
+
+#[derive(Clone, Debug, PartialEq)]
 pub struct Page {
     width: f32,
     height: f32,
-    background: Option<Image>,
-    shapes: Vec<Shape>,
+    items: Vec<Item>,
 }
 
 impl Page {
@@ -148,8 +178,7 @@ impl Page {
         Self {
             width,
             height,
-            background: None,
-            shapes: Vec::new(),
+            items: Vec::new(),
         }
     }
 
@@ -161,23 +190,30 @@ impl Page {
         self.height
     }
 
-    pub fn background(&self) -> Option<&Image> {
-        self.background.as_ref()
+    pub fn size(&self) -> [f32; 2] {
+        [self.width, self.height]
     }
 
-    pub fn set_background(&mut self, image: Image) {
-        self.background = Some(image);
+    pub fn items(&self) -> &[Item] {
+        &self.items
     }
 
-    pub fn shapes(&self) -> &[Shape] {
-        &self.shapes
+    pub fn shapes(&self) -> impl Iterator<Item = &Shape> {
+        self.items.iter().filter_map(|item| match item {
+            Item::Shape(shape) => Some(shape),
+            Item::Picture(_) => None,
+        })
     }
 
     pub fn push(&mut self, shape: Shape) {
         if shape.contours.is_empty() || !shape.paint.visible() {
             return;
         }
-        self.shapes.push(shape);
+        self.items.push(Item::Shape(shape));
+    }
+
+    pub fn push_picture(&mut self, picture: Picture) {
+        self.items.push(Item::Picture(picture));
     }
 }
 

@@ -7,6 +7,9 @@ labels! {
     about => "About" / "关于";
     language => "Language" / "语言";
     interface => "Interface" / "界面";
+    rendering => "Rendering" / "渲染";
+    budget => "Texture budget" / "纹理预算";
+    automatic_budget => "Automatic" / "自动";
     files => "Files" / "文件";
     autosave => "Autosave" / "自动保存";
     cache => "Derived cache" / "派生缓存";

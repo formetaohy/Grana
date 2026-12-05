@@ -35,8 +35,31 @@ pub use manifest::{
     Run, RunDataset, clear as clear_correction, read as read_run, record as record_correction,
 };
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Status {
+    Ok,
+    Resumed,
+    Failed,
+    Cancelled,
+}
+
+impl Status {
+    pub(super) fn name(self) -> &'static str {
+        match self {
+            Self::Ok => "ok",
+            Self::Resumed => "resumed",
+            Self::Failed => "failed",
+            Self::Cancelled => "cancelled",
+        }
+    }
+
+    pub(super) fn captured(self) -> bool {
+        matches!(self, Self::Ok | Self::Resumed)
+    }
+}
+
 pub(super) struct Row {
-    pub(super) status: &'static str,
+    pub(super) status: Status,
     pub(super) objects: usize,
     pub(super) detail: String,
     pub(super) quality: Vec<Quality>,
@@ -366,7 +389,7 @@ fn execute(plan: Plan, events: Sender<Event>, cancel: Cancel, gate: Arc<Gate>) {
                             rows,
                             index,
                             Row {
-                                status: "failed",
+                                status: Status::Failed,
                                 objects: 0,
                                 detail: detail.clone(),
                                 quality: Vec::new(),
@@ -385,7 +408,7 @@ fn execute(plan: Plan, events: Sender<Event>, cancel: Cancel, gate: Arc<Gate>) {
         for row in rows.iter_mut() {
             if row.is_none() {
                 *row = Some(Row {
-                    status: "cancelled",
+                    status: Status::Cancelled,
                     objects: 0,
                     detail: "the run was cancelled".to_string(),
                     quality: Vec::new(),
@@ -427,7 +450,7 @@ fn execute(plan: Plan, events: Sender<Event>, cancel: Cancel, gate: Arc<Gate>) {
                     status: rows
                         .get(index)
                         .and_then(Option::as_ref)
-                        .map_or("queued", |row| row.status),
+                        .map_or("queued", |row| row.status.name()),
                     quality: rows
                         .get(index)
                         .and_then(Option::as_ref)
@@ -442,9 +465,8 @@ fn execute(plan: Plan, events: Sender<Event>, cancel: Cancel, gate: Arc<Gate>) {
         )));
     }
     let settled = |row: &&Option<Row>| {
-        row.as_ref().is_some_and(|row| {
-            (row.status == "ok" || row.status == "resumed") && !row.quality.is_empty()
-        })
+        row.as_ref()
+            .is_some_and(|row| row.status.captured() && !row.quality.is_empty())
     };
     let compared = rows.iter().filter(settled).collect::<Vec<_>>();
     let pooled = compared.iter().flat_map(|row| {
@@ -633,7 +655,7 @@ fn work(plan: &Plan, task: &Task<'_>, rows: &Mutex<Vec<Option<Row>>>) {
             rows,
             index,
             Row {
-                status: "resumed",
+                status: Status::Resumed,
                 objects: record.objects,
                 detail,
                 quality: record.quality,
@@ -662,7 +684,7 @@ fn work(plan: &Plan, task: &Task<'_>, rows: &Mutex<Vec<Option<Row>>>) {
                 rows,
                 index,
                 Row {
-                    status: "ok",
+                    status: Status::Ok,
                     objects: report.objects,
                     detail,
                     quality: report.quality,
@@ -679,7 +701,7 @@ fn work(plan: &Plan, task: &Task<'_>, rows: &Mutex<Vec<Option<Row>>>) {
                     rows,
                     index,
                     Row {
-                        status: "cancelled",
+                        status: Status::Cancelled,
                         objects: 0,
                         detail: "the run was cancelled".to_string(),
                         quality: Vec::new(),
@@ -699,7 +721,7 @@ fn work(plan: &Plan, task: &Task<'_>, rows: &Mutex<Vec<Option<Row>>>) {
                 rows,
                 index,
                 Row {
-                    status: "failed",
+                    status: Status::Failed,
                     objects: 0,
                     detail,
                     quality: Vec::new(),
@@ -720,7 +742,7 @@ fn row_line(dataset: &DatasetEntry, row: &Row) -> String {
         &index(dataset.well_row()),
         &index(dataset.well_column()),
         &index(dataset.well_field()),
-        row.status,
+        row.status.name(),
         &row.objects.to_string(),
         &row.detail,
     ])

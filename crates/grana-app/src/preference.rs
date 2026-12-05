@@ -38,6 +38,8 @@ struct Stored {
     #[serde(default)]
     autosave: Option<bool>,
     #[serde(default)]
+    budget: Option<u64>,
+    #[serde(default)]
     update: Option<StoredUpdate>,
 }
 
@@ -54,6 +56,7 @@ struct StoredUpdate {
 pub struct Preference {
     pub language: Language,
     pub autosave: bool,
+    pub budget: Option<u64>,
     pub check: bool,
     pub last: Option<u64>,
 }
@@ -63,6 +66,7 @@ impl Default for Preference {
         Self {
             language: Language::system(),
             autosave: true,
+            budget: None,
             check: true,
             last: None,
         }
@@ -88,6 +92,7 @@ impl Preference {
         Self {
             language: stored.language.map_or_else(Language::system, Into::into),
             autosave: stored.autosave.unwrap_or(true),
+            budget: stored.budget.filter(|bytes| *bytes > 0),
             check: update.check.unwrap_or(true),
             last: update.last,
         }
@@ -104,6 +109,7 @@ impl Preference {
         let stored = Stored {
             language: Some(self.language.into()),
             autosave: Some(self.autosave),
+            budget: self.budget,
             update: Some(StoredUpdate {
                 check: Some(self.check),
                 last: self.last,

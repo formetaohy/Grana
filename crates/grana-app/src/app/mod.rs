@@ -142,6 +142,7 @@ pub struct App {
     placement: Placement,
     annotation_placement: Option<(AnnotationKey, Vec<grana_figure::PlacedAnnotation>)>,
     preference: Preference,
+    applied_budget: Option<Option<u64>>,
     update: Update,
     storage: Storage,
 }
@@ -167,6 +168,7 @@ impl App {
         let mut workspace = Workspace::default();
         workspace.language = language;
         workspace.settings.autosave = preference.autosave;
+        workspace.settings.set_budget(preference.budget);
         let storage = Storage::new(wake.clone());
         workspace.storage.data = storage.data().map(|path| path.display().to_string());
         workspace.storage.cache = storage.cache();
@@ -229,6 +231,7 @@ impl App {
             placement: Placement::new(fit),
             annotation_placement: None,
             preference,
+            applied_budget: None,
             update,
             storage,
         }
@@ -381,6 +384,7 @@ impl App {
         self.place_window(&frame);
         self.animating = animating;
         self.sync_preference();
+        self.sync_budget();
         self.sync_ime();
         self.interact_viewport();
         self.sync_window_cursor();

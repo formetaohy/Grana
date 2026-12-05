@@ -5,7 +5,7 @@ use flate2::Compression;
 use flate2::write::ZlibEncoder;
 use grana_text::{Contour, Curve};
 
-use crate::document::{Cap, Document, Image, Page, Paint, Rect, Rgba};
+use crate::document::{Cap, Document, Image, Item, Page, Paint, Picture, Rect, Rgba};
 use crate::number::text;
 
 const BAND: usize = 64;
@@ -14,15 +14,15 @@ struct Content<'a> {
     stream: String,
     alphas: Vec<f32>,
     gradients: Vec<(Rgba, Rgba, Rect)>,
-    background: Option<&'a Image>,
-    mask: Option<Vec<u8>>,
+    pictures: Vec<&'a Picture>,
+    masks: Vec<Option<Vec<u8>>>,
 }
 
 struct Layout {
     page: u32,
     stream: u32,
-    image: Option<u32>,
-    mask: Option<u32>,
+    images: Vec<u32>,
+    masks: Vec<Option<u32>>,
     states: u32,
     patterns: u32,
     shadings: u32,
@@ -41,16 +41,26 @@ pub fn write(document: &Document) -> Vec<u8> {
         next += 1;
         let stream = next;
         next += 1;
-        let image = content.background.map(|_| {
-            let object = next;
-            next += 1;
-            object
-        });
-        let mask = content.mask.as_ref().map(|_| {
-            let object = next;
-            next += 1;
-            object
-        });
+        let images = content
+            .pictures
+            .iter()
+            .map(|_| {
+                let object = next;
+                next += 1;
+                object
+            })
+            .collect::<Vec<_>>();
+        let masks = content
+            .masks
+            .iter()
+            .map(|mask| {
+                mask.as_ref().map(|_| {
+                    let object = next;
+                    next += 1;
+                    object
+                })
+            })
+            .collect::<Vec<_>>();
         let states = next;
         next += content.alphas.len() as u32;
         let patterns = next;
@@ -60,8 +70,8 @@ pub fn write(document: &Document) -> Vec<u8> {
         layouts.push(Layout {
             page,
             stream,
-            image,
-            mask,
+            images,
+            masks,
             states,
             patterns,
             shadings,
@@ -78,8 +88,12 @@ pub fn write(document: &Document) -> Vec<u8> {
     bodies[2] = format!("<< /Type /Pages /Kids [{kids}] /Count {} >>", layouts.len()).into_bytes();
     for ((page, content), layout) in document.pages().iter().zip(&contents).zip(&layouts) {
         let mut resources = String::from("/ProcSet [/PDF /ImageC /ImageB]");
-        if let Some(object) = layout.image {
-            let _ = write!(resources, " /XObject << /Im0 {object} 0 R >>");
+        if !layout.images.is_empty() {
+            let _ = write!(resources, " /XObject <<");
+            for (index, object) in layout.images.iter().enumerate() {
+                let _ = write!(resources, " /Im{index} {object} 0 R");
+            }
+            resources.push_str(" >>");
         }
         if !content.alphas.is_empty() {
             let _ = write!(resources, " /ExtGState <<");
@@ -115,27 +129,27 @@ pub fn write(document: &Document) -> Vec<u8> {
         body.extend_from_slice(stream);
         body.extend_from_slice(b"endstream");
         bodies[layout.stream as usize] = body;
-        if let (Some(object), Some(image)) = (layout.image, content.background) {
-            let [image_width, image_height] = image.size();
-            let rgb = flate(&color_bytes(image));
+        for (index, picture) in content.pictures.iter().enumerate() {
+            let [image_width, image_height] = picture.image.size();
+            let rgb = flate(&color_bytes(&picture.image));
             let mut body = format!(
                 "<< /Type /XObject /Subtype /Image /Width {image_width} /Height {image_height} /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /FlateDecode"
             );
-            if let Some(object) = layout.mask {
+            if let Some(object) = layout.masks[index] {
                 let _ = write!(body, " /SMask {object} 0 R");
             }
             let _ = write!(body, " /Length {} >>\nstream\n", rgb.len());
             let mut bytes = body.into_bytes();
             bytes.extend_from_slice(&rgb);
             bytes.extend_from_slice(b"\nendstream");
-            bodies[object as usize] = bytes;
+            bodies[layout.images[index] as usize] = bytes;
         }
-        if let (Some(object), Some(mask)) = (layout.mask, content.mask.as_ref()) {
+        for (index, mask) in content.masks.iter().enumerate() {
+            let (Some(object), Some(mask)) = (layout.masks[index], mask.as_ref()) else {
+                continue;
+            };
             let gray = flate(mask);
-            let [image_width, image_height] = content
-                .background
-                .expect("the mask follows the backdrop")
-                .size();
+            let [image_width, image_height] = content.pictures[index].image.size();
             let mut bytes = format!(
                 "<< /Type /XObject /Subtype /Image /Width {image_width} /Height {image_height} /ColorSpace /DeviceGray /BitsPerComponent 8 /Filter /FlateDecode /Length {} >>\nstream\n",
                 gray.len()
@@ -206,15 +220,18 @@ fn content(page: &Page) -> Content<'_> {
     let mut stream = String::new();
     let mut alphas: Vec<f32> = Vec::new();
     let mut gradients: Vec<(Rgba, Rgba, Rect)> = Vec::new();
-    if page.background().is_some() {
-        let _ = writeln!(
-            stream,
-            "q {} 0 0 {} 0 0 cm /Im0 Do Q",
-            text(width),
-            text(height)
-        );
-    }
-    for shape in page.shapes() {
+    let mut pictures: Vec<&Picture> = Vec::new();
+    let mut masks: Vec<Option<Vec<u8>>> = Vec::new();
+    for item in page.items() {
+        let shape = match item {
+            Item::Picture(picture) => {
+                write_picture(&mut stream, picture, pictures.len(), [width, height]);
+                masks.push(alpha_mask(&picture.image));
+                pictures.push(picture);
+                continue;
+            }
+            Item::Shape(shape) => shape,
+        };
         stream.push_str("q\n");
         if let Some(clip) = shape.clip {
             let _ = writeln!(
@@ -278,14 +295,34 @@ fn content(page: &Page) -> Content<'_> {
         }
         stream.push_str("Q\n");
     }
-    let background = page.background();
     Content {
         stream,
         alphas,
         gradients,
-        background,
-        mask: background.and_then(alpha_mask),
+        masks,
+        pictures,
     }
+}
+
+fn write_picture(content: &mut String, picture: &Picture, index: usize, size: [f32; 2]) {
+    let height = size[1];
+    if picture.covers(size) {
+        let _ = writeln!(
+            content,
+            "q {} 0 0 {} 0 0 cm /Im{index} Do Q",
+            text(size[0]),
+            text(height)
+        );
+        return;
+    }
+    let _ = writeln!(
+        content,
+        "q {} 0 0 {} {} {} cm /Im{index} Do Q",
+        text(picture.rect.width()),
+        text(picture.rect.height()),
+        text(picture.rect.min[0]),
+        text(height - picture.rect.max[1])
+    );
 }
 
 fn write_alpha(content: &mut String, alphas: &mut Vec<f32>, alpha: f32) {

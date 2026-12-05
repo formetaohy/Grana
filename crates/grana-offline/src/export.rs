@@ -524,7 +524,9 @@ impl Export {
             unreachable!("a vector figure writes a figure sink")
         };
         let mut page = grana_vector::Page::new(size[0] as f32, size[1] as f32);
-        page.set_background(grana_vector::Image::new(size, image));
+        page.push_picture(grana_vector::Picture::covering(grana_vector::Image::new(
+            size, image,
+        )));
         grana_page::push(&mut page, &marks)?;
         grana_page::write_document(&path, format, &grana_vector::Document::of(page))?;
         self.frame += 1;

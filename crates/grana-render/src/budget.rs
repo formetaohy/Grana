@@ -168,39 +168,58 @@ pub fn target_bytes(size: [u32; 2], demand: Demand) -> u64 {
     Frames::of(size, demand, crate::fragment::LAYER_MIN).bytes()
 }
 
-pub(crate) fn split(
-    total: u64,
-    ceiling: u64,
-    size: [u32; 2],
-    demand: Demand,
-    held: u64,
-    splats: u64,
-    least: u64,
-) -> Result<Split, String> {
+pub(crate) struct Limits {
+    pub(crate) total: u64,
+    pub(crate) ceiling: u64,
+    pub(crate) size: [u32; 2],
+    pub(crate) demand: Demand,
+    pub(crate) surface: u64,
+    pub(crate) held: u64,
+    pub(crate) splats: u64,
+    pub(crate) least: u64,
+}
+
+pub(crate) fn split(limits: Limits) -> Result<Split, String> {
+    let Limits {
+        total,
+        ceiling,
+        size,
+        demand,
+        surface,
+        held,
+        splats,
+        least,
+    } = limits;
     assert!(total > 0, "a renderer needs a positive texture budget");
     assert!(ceiling > 0, "a renderer keeps a positive residency ceiling");
-    let allowance = total.saturating_sub(splats).saturating_sub(least);
+    let allowance = total
+        .saturating_sub(splats)
+        .saturating_sub(least)
+        .saturating_sub(surface);
     let layers =
         crate::fragment::affordable(size, allowance.saturating_sub(textures(size, demand)));
     let single = Frames::of(size, demand, layers).bytes().max(held);
-    if single.saturating_add(splats) >= total {
+    if single.saturating_add(splats).saturating_add(surface) >= total {
         return Err(format!(
-            "a {} × {} view needs {:.1} MiB of frame targets and {:.1} MiB of splats, above the {:.1} MiB render budget; shorten the window or close running analyses",
+            "a {} × {} view needs {:.1} MiB of frame targets, {:.1} MiB of splats and {:.1} MiB of surfaces, above the {:.1} MiB render budget; shorten the window or close running analyses",
             size[0],
             size[1],
             single as f64 / (1u64 << 20) as f64,
             splats as f64 / (1u64 << 20) as f64,
+            surface as f64 / (1u64 << 20) as f64,
             total as f64 / (1u64 << 20) as f64
         ));
     }
     let residency = total
         .saturating_sub(single)
         .saturating_sub(splats)
+        .saturating_sub(surface)
         .min(ceiling);
     Ok(Split {
         residency,
         frames: single,
         layers,
+        surface,
     })
 }
 
@@ -209,6 +228,7 @@ pub(crate) struct Split {
     pub(crate) residency: u64,
     pub(crate) frames: u64,
     pub(crate) layers: u64,
+    pub(crate) surface: u64,
 }
 
 pub(crate) fn fragment_allowance(grant: u64, size: [u32; 2], demand: Demand) -> u64 {

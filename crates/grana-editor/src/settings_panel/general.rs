@@ -4,6 +4,8 @@ use super::row;
 use crate::message::Message;
 use crate::state::Workspace;
 
+const MINIMUM_BUDGET: f32 = 0.5;
+
 pub(super) fn view<'a>(
     ctx: &mut BuildContext<'_, Message>,
     workspace: &Workspace,
@@ -98,6 +100,8 @@ pub(super) fn view<'a>(
     )
     .named("settings.cache");
 
+    let budget_row = budget(ctx, workspace, open);
+
     vec![
         row::section(
             ctx,
@@ -106,8 +110,57 @@ pub(super) fn view<'a>(
         ),
         row::section(
             ctx,
+            Some(grana_i18n::settings::rendering(language)),
+            vec![budget_row],
+        ),
+        row::section(
+            ctx,
             Some(grana_i18n::settings::files(language)),
             vec![autosave, data_row, cache_row],
         ),
     ]
+}
+
+fn budget<'a>(
+    ctx: &mut BuildContext<'_, Message>,
+    workspace: &Workspace,
+    open: bool,
+) -> Element<'a, Message> {
+    let language = ctx.language();
+    let limit = workspace.settings.budget_limit.max(1) as f32 / (1u64 << 30) as f32;
+    let held = workspace.settings.budget;
+    let value = match held {
+        0 => limit,
+        bytes => bytes as f32 / (1u64 << 30) as f32,
+    }
+    .clamp(MINIMUM_BUDGET, limit.max(MINIMUM_BUDGET));
+    let readout = match held {
+        0 => grana_i18n::settings::automatic_budget(language).to_string(),
+        bytes => super::bytes(bytes),
+    };
+    let limit_bytes = workspace.settings.budget_limit;
+    let slider = crate::view::slider_event(
+        ctx,
+        "settings.budget",
+        None,
+        value,
+        MINIMUM_BUDGET..=limit.max(MINIMUM_BUDGET),
+        &readout,
+        move |gib| {
+            let bytes = (gib * (1u64 << 30) as f32) as u64;
+            Message::SetBudget(match bytes >= limit_bytes {
+                true => 0,
+                false => bytes,
+            })
+        },
+    )
+    .enabled(open && workspace.settings.budget_limit > 0);
+    row::control(
+        ctx,
+        Icon::Sliders,
+        grana_i18n::settings::budget(language),
+        slider,
+        open && workspace.settings.budget_limit > 0,
+    )
+    .named("settings.budget.row")
 }

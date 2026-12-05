@@ -53,6 +53,7 @@ pub enum Message {
     SetPlaying(bool),
     SetLanguage(grana_i18n::Language),
     SetAutosave(bool),
+    SetBudget(u64),
     SettingsAction(crate::state::SettingsRequest),
     SetSettings(Option<crate::state::SettingsTab>),
     SetExportPanel(Option<crate::state::ExportTab>),

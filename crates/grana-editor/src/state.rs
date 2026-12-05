@@ -287,6 +287,8 @@ pub struct Settings {
     pub open: bool,
     pub tab: SettingsTab,
     pub autosave: bool,
+    pub budget: u64,
+    pub budget_limit: u64,
     pub request: Option<SettingsRequest>,
 }
 
@@ -296,8 +298,20 @@ impl Default for Settings {
             open: false,
             tab: SettingsTab::default(),
             autosave: true,
+            budget: 0,
+            budget_limit: 0,
             request: None,
         }
+    }
+}
+
+impl Settings {
+    pub fn budget(&self) -> Option<u64> {
+        (self.budget > 0).then_some(self.budget)
+    }
+
+    pub fn set_budget(&mut self, budget: Option<u64>) {
+        self.budget = budget.unwrap_or(0);
     }
 }
 

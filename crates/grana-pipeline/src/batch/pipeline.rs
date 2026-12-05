@@ -440,19 +440,21 @@ fn write_dataset(task: &Task<'_>, dataset: &DatasetEntry, folder: &Path) -> Resu
     }
     let mut recorded = Vec::new();
     if let Some(spec) = task.protocol.snapshot() {
+        let plate = dataset.plate();
         for (index, stem) in capture_stems(task.protocol).iter().enumerate() {
             let file = folder.join(format!("snapshot{stem}.png"));
-            if !file.is_file() {
-                continue;
-            }
-            let mut detail = format!("{} · {}", dataset.group(), dataset.scene_label());
+            let mut detail = dataset.scene_label();
             if let Some(view) = spec.views().get(index) {
-                detail.push_str(&format!(" · {view}"));
+                if !detail.is_empty() {
+                    detail.push_str(" · ");
+                }
+                detail.push_str(view);
             }
             recorded.push(grana_page::Recorded::picture(
                 &file,
                 &dataset.title(),
                 &detail,
+                Some(&plate),
             )?);
         }
     }

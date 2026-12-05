@@ -26,7 +26,7 @@ const WEIGHT: f32 = 500.0;
 const HEADER_WEIGHT: f32 = 600.0;
 
 pub struct Cell<'a> {
-    pub image: &'a Raster,
+    pub image: Option<&'a Raster>,
     pub title: &'a str,
     pub detail: &'a str,
     pub accent: Option<[u8; 4]>,
@@ -156,12 +156,14 @@ impl Sheet {
                 let row = index as u32 / columns;
                 let x = MARGIN + column * (self.tile[0] + GAP);
                 let top = y + row * (self.tile[1] + CAPTION + GAP);
-                let fitted = fitted(cell.image, self.tile);
-                let at = [
-                    x + (self.tile[0] - fitted.width()) / 2,
-                    top + (self.tile[1] - fitted.height()) / 2,
-                ];
-                sheet.paste(&fitted, at);
+                if let Some(image) = cell.image {
+                    let fitted = fitted(image, self.tile);
+                    let at = [
+                        x + (self.tile[0] - fitted.width()) / 2,
+                        top + (self.tile[1] - fitted.height()) / 2,
+                    ];
+                    sheet.paste(&fitted, at);
+                }
                 if let Some(accent) = cell.accent {
                     let bar = Raster::solid(3, self.tile[1] + CAPTION - 8, accent);
                     sheet.paste(&bar, [x.saturating_sub(8), top + 4]);

@@ -21,7 +21,7 @@ struct Entry {
     title: String,
     detail: String,
     accent: [u8; 4],
-    image: Raster,
+    image: Option<Raster>,
 }
 
 pub(super) fn write(
@@ -40,20 +40,25 @@ pub(super) fn write(
             continue;
         };
         let dataset = &plan.datasets[index];
-        let folder = plan.output.join(dataset.folder());
-        let path = folder.join(file);
-        let image = grana_raster::read(&path).map_err(|error| {
-            format!(
-                "the quality sheet cannot read the snapshot {}: {error}",
-                path.display()
-            )
-        })?;
+        let path = plan.output.join(dataset.folder()).join(file);
+        let image = row
+            .status
+            .captured()
+            .then(|| {
+                grana_raster::read(&path).map_err(|error| {
+                    format!(
+                        "the quality sheet cannot read the snapshot {}: {error}",
+                        path.display()
+                    )
+                })
+            })
+            .transpose()?;
         entries.push(Entry {
             dataset: index,
             group: dataset.group().to_string(),
             title: dataset.title(),
-            detail: format!("{} · {}", dataset.scene_label(), row.status),
-            accent: status_color(row.status),
+            detail: format!("{} · {}", dataset.scene_label(), row.status.name()),
+            accent: status_color(row.status.name()),
             image,
         });
     }
@@ -91,7 +96,9 @@ pub(super) fn write(
     ])];
     let index = |value: Option<usize>| value.map_or_else(String::new, |value| value.to_string());
     for (index_of, dataset) in plan.datasets.iter().enumerate() {
-        let status = rows[index_of].as_ref().map_or("skipped", |row| row.status);
+        let status = rows[index_of]
+            .as_ref()
+            .map_or("skipped", |row| row.status.name());
         let cell = cells[index_of].map_or_else(String::new, |cell| cell.to_string());
         lines.push(grana_measure::csv::line(&[
             &cell,
@@ -281,7 +288,7 @@ fn groups<'a>(entries: &'a [Entry], tables: &'a [(String, Table)]) -> Vec<Group<
         let cells = entries[start..end]
             .iter()
             .map(|entry| Cell {
-                image: &entry.image,
+                image: entry.image.as_ref(),
                 title: &entry.title,
                 detail: &entry.detail,
                 accent: Some(entry.accent),

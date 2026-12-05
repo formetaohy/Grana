@@ -9,8 +9,6 @@ use crate::table;
 
 const RECORD_SHARE: u64 = 16;
 
-const SURFACE_SHARE: u64 = 8;
-
 const MINIMUM_SLOTS: u64 = 2;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -58,23 +56,39 @@ pub(crate) struct Footprint {
 
 #[derive(Clone, Copy, Debug)]
 pub(crate) enum Allocation {
-    Display { budget: u64, volume: bool },
-    Export { slots: usize, ceiling: u64 },
+    Display {
+        budget: u64,
+        volume: bool,
+        surface: u64,
+    },
+    Export {
+        slots: usize,
+        ceiling: u64,
+        surface: u64,
+    },
 }
 
 impl Allocation {
     pub(crate) fn shrink(self, least: u64) -> Option<Self> {
         match self {
-            Self::Display { budget, volume } if budget > least => Some(Self::Display {
+            Self::Display {
+                budget,
+                volume,
+                surface,
+            } if budget > least => Some(Self::Display {
                 budget: (budget / 2).max(least),
                 volume,
+                surface,
             }),
-            Self::Export { slots, ceiling } if slots > MINIMUM_SLOTS as usize => {
-                Some(Self::Export {
-                    slots: (slots / 2).max(MINIMUM_SLOTS as usize),
-                    ceiling,
-                })
-            }
+            Self::Export {
+                slots,
+                ceiling,
+                surface,
+            } if slots > MINIMUM_SLOTS as usize => Some(Self::Export {
+                slots: (slots / 2).max(MINIMUM_SLOTS as usize),
+                ceiling,
+                surface,
+            }),
             Self::Display { .. } | Self::Export { .. } => None,
         }
     }
@@ -100,9 +114,20 @@ impl Plan {
     ) -> Result<Self, String> {
         let slot_bytes = slot_bytes(pyramid);
         match allocation {
-            Allocation::Display { budget, volume } => {
-                let (slots, record_limit, surface) =
-                    display(pyramid, budget, slot_bytes, labels, max_dimension, volume)?;
+            Allocation::Display {
+                budget,
+                volume,
+                surface,
+            } => {
+                let (slots, record_limit) = display(
+                    pyramid,
+                    budget,
+                    slot_bytes,
+                    labels,
+                    max_dimension,
+                    volume,
+                    surface,
+                )?;
                 let charges = dataset(pyramid, slots, record_limit, labels);
                 Ok(Self::assemble(
                     Self {
@@ -117,7 +142,11 @@ impl Plan {
                     footprint,
                 ))
             }
-            Allocation::Export { slots, ceiling } => {
+            Allocation::Export {
+                slots,
+                ceiling,
+                surface,
+            } => {
                 let record_limit = brick_count(pyramid) + 1;
                 let least = dataset(
                     pyramid,
@@ -125,7 +154,14 @@ impl Plan {
                     record_limit,
                     labels,
                 );
-                let surface = (ceiling / SURFACE_SHARE).min(ceiling.saturating_sub(least.total()));
+                let room = ceiling.saturating_sub(least.total());
+                if surface > room {
+                    return Err(format!(
+                        "an export at this size draws {:.1} MiB of surfaces and holds at most {:.1} MiB for them; lower the export resolution or hide some object sets",
+                        surface as f64 / (1u64 << 20) as f64,
+                        room as f64 / (1u64 << 20) as f64
+                    ));
+                }
                 let held = footprint.frames + footprint.splats + footprint.support;
                 let mut slots = slots
                     .max(MINIMUM_SLOTS as usize)
@@ -151,8 +187,9 @@ impl Plan {
                     }
                     if slots <= MINIMUM_SLOTS as usize {
                         return Err(format!(
-                            "an export at this size needs {:.1} MiB of textures for a single brick and the export ceiling holds {:.1} MiB",
-                            total as f64 / (1u64 << 20) as f64,
+                            "an export at this size needs {:.1} MiB of textures for a single brick, {:.1} MiB for the surfaces it draws and the export ceiling holds {:.1} MiB",
+                            (total - surface) as f64 / (1u64 << 20) as f64,
+                            surface as f64 / (1u64 << 20) as f64,
                             ceiling as f64 / (1u64 << 20) as f64
                         ));
                     }
@@ -217,7 +254,8 @@ fn display(
     labels: usize,
     max_dimension: u32,
     volume: bool,
-) -> Result<(Slots, usize, u64), String> {
+    surface: u64,
+) -> Result<(Slots, usize), String> {
     let limit = (budget / RECORD_SHARE / brick::RECORD_BYTES) as usize;
     let record_limit = limit.max(coarsest_count(pyramid));
     let (_, records) = BrickArena::plan(pyramid, record_limit).ok_or_else(|| {
@@ -226,7 +264,6 @@ fn display(
             coarsest_count(pyramid)
         )
     })?;
-    let surface = budget / SURFACE_SHARE;
     let held = budget
         .saturating_sub(brick::size(records))
         .saturating_sub(surface)
@@ -240,7 +277,7 @@ fn display(
             .unwrap_or_else(|| Slots::fitting(affordable, max_dimension)),
         false => Slots::fitting(MINIMUM_SLOTS as usize, max_dimension),
     };
-    Ok((slots, record_limit, surface))
+    Ok((slots, record_limit))
 }
 
 fn dataset(pyramid: &Pyramid, slots: Slots, record_limit: usize, labels: usize) -> Charges {

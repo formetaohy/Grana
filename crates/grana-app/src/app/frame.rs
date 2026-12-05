@@ -98,7 +98,8 @@ impl App {
             let demand = session
                 .scene()
                 .map_or_else(grana_render::Demand::full, grana_engine::demand);
-            engine.set_dataset(surface.device(), &pyramid, surface.budget(), size, demand)?;
+            let budget = surface.budget_capped(self.preference.budget);
+            engine.set_dataset(surface.device(), &pyramid, budget, size, demand)?;
         } else {
             engine.invalidate(&pyramid);
         }

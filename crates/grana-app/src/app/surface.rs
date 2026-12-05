@@ -6,6 +6,8 @@ use grana_gpu::Gpu;
 use grana_ui::Ui;
 use winit::window::Window;
 
+const MINIMUM_BUDGET: u64 = 256 << 20;
+
 pub(super) struct Surface {
     pub(super) window: Arc<Window>,
     pub(super) ui: Ui<Message>,
@@ -64,6 +66,11 @@ impl Surface {
 
     pub(super) fn budget(&self) -> u64 {
         grana_render::texture_budget(self.gpu.memory())
+    }
+
+    pub(super) fn budget_capped(&self, cap: Option<u64>) -> u64 {
+        let limit = self.budget();
+        cap.map_or(limit, |cap| cap.min(limit).max(MINIMUM_BUDGET))
     }
 
     pub(super) fn acquire(&mut self) -> Option<wgpu::SurfaceTexture> {

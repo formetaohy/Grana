@@ -112,7 +112,7 @@ pub(super) fn write(
             &format!(
                 "{} objects · {}",
                 row.map_or(0, |row| row.objects),
-                row.map_or("queued", |row| row.status)
+                row.map_or("queued", |row| row.status.name())
             ),
             Some(&plan.output.join(&folder)),
             None,

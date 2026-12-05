@@ -10,6 +10,7 @@ impl App {
         let preference = Preference {
             language: self.workspace.language,
             autosave: self.workspace.settings.autosave,
+            budget: self.workspace.settings.budget(),
             check: self.update.automatic(),
             last: self.update.last(),
         };
@@ -21,6 +22,24 @@ impl App {
             self.output = Some(detail);
         }
         self.request_redraw();
+    }
+
+    pub(super) fn sync_budget(&mut self) {
+        let Some(surface) = self.surface.as_ref() else {
+            return;
+        };
+        let limit = surface.budget();
+        self.workspace.settings.budget_limit = limit;
+        if self.applied_budget == Some(self.preference.budget) {
+            return;
+        }
+        self.applied_budget = Some(self.preference.budget);
+        if self.engine.is_none() {
+            return;
+        }
+        if let Err(detail) = self.sync_dataset(true) {
+            self.fail(detail);
+        }
     }
 
     pub(super) fn sync_plate_panel(&mut self) {

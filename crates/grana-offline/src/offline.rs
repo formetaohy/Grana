@@ -153,13 +153,16 @@ impl Offline {
         let room = match self.renderer.capacity(
             &self.device,
             &pyramid,
-            self.renderer.budget(),
-            grana_render::Detail {
-                level: needed.detail.level,
-                bricks: usize::MAX / 4,
+            grana_render::Placement {
+                total: self.renderer.budget(),
+                detail: grana_render::Detail {
+                    level: needed.detail.level,
+                    bricks: usize::MAX / 4,
+                },
+                frame,
+                surface: 0,
+                ceiling,
             },
-            frame,
-            ceiling,
         ) {
             Ok(room) => room,
             Err(detail) => return Outcome::Failed { detail },
@@ -203,10 +206,13 @@ impl Offline {
         if let Err(detail) = self.renderer.reserve(
             &self.device,
             &pyramid,
-            self.renderer.budget(),
-            detail,
-            frame,
-            ceiling,
+            grana_render::Placement {
+                total: self.renderer.budget(),
+                detail,
+                frame,
+                surface: 0,
+                ceiling,
+            },
         ) {
             return Outcome::Failed { detail };
         }

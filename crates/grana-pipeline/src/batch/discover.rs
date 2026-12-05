@@ -226,6 +226,13 @@ impl DatasetEntry {
         }
     }
 
+    pub fn plate(&self) -> String {
+        match self.well {
+            Some(_) => self.group.clone(),
+            None => self.label(),
+        }
+    }
+
     pub fn folder(&self) -> PathBuf {
         let mut folder = PathBuf::new();
         for group in self.group.split('/').filter(|group| !group.is_empty()) {

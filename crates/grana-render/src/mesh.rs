@@ -157,6 +157,19 @@ impl GeometryKey {
     }
 }
 
+pub(crate) fn surface_bytes(layers: &[Layer]) -> u64 {
+    let mut geometries = HashSet::new();
+    let mut total = 0u64;
+    for layer in layers {
+        let key = GeometryKey::of(layer);
+        if geometries.insert(key) {
+            total = total.saturating_add(MeshGeometry::planned_bytes(&layer.mesh));
+        }
+        total = total.saturating_add(MeshRows::planned_bytes(layer.objects()));
+    }
+    total
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct SurfaceInfo {
     requested: usize,

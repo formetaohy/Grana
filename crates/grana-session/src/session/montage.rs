@@ -2,14 +2,13 @@ use std::path::PathBuf;
 use std::sync::atomic::Ordering;
 
 use grana_image::{Plate, Source};
-use grana_raster::{Cell, Group, Raster, Sheet};
+use grana_raster::{Cell, Group, Sheet};
 use grana_text::Fonts;
 
 use crate::task::{Poll, Progress};
 
 const TILE: [u32; 2] = [192, 144];
 const SAMPLE: u32 = 256;
-const BACKGROUND: [u8; 4] = [10, 12, 16, 255];
 
 pub(super) struct Montage {
     task: Progress<Result<PathBuf, String>>,
@@ -82,7 +81,7 @@ fn compose(
                 count => format!("{count} fields"),
             });
             let Some(field) = well.and_then(|well| well.fields().first()) else {
-                images.push(Raster::solid(TILE[0], TILE[1], BACKGROUND));
+                images.push(None);
                 continue;
             };
             if cancel.load(Ordering::Relaxed) {
@@ -90,7 +89,7 @@ fn compose(
             }
             let source = field_source(base, field.series(), field.path());
             let image = grana_preview::field(&source, SAMPLE)?;
-            images.push(image.raster());
+            images.push(Some(image.raster()));
             progress(images.len(), total);
         }
     }
@@ -99,7 +98,7 @@ fn compose(
         .zip(&titles)
         .zip(&details)
         .map(|((image, title), detail)| Cell {
-            image,
+            image: image.as_ref(),
             title,
             detail,
             accent: None,

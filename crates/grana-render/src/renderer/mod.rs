@@ -162,6 +162,15 @@ pub struct Frame<'a, 'b> {
     pub delivery: Delivery,
 }
 
+#[derive(Clone, Copy, Debug)]
+pub struct Placement {
+    pub total: u64,
+    pub detail: crate::Detail,
+    pub frame: budget::FrameBudget,
+    pub surface: u64,
+    pub ceiling: u64,
+}
+
 pub struct Renderer {
     layouts: Layouts,
     present: Present,
@@ -190,6 +199,7 @@ pub struct Renderer {
     ceiling: u64,
     frames: u64,
     mesh_budget: u64,
+    surface_plan: u64,
     demand: budget::Demand,
     residence: Residence,
     layers: u64,
@@ -201,6 +211,7 @@ pub struct Renderer {
     wanted: usize,
     deficit: usize,
     export_ceiling: u64,
+    export_surface: u64,
     seed: Vec<(u32, usize, Vec<u32>)>,
     reclaim: bool,
     degraded: Option<String>,
@@ -298,6 +309,7 @@ impl Renderer {
             ceiling: budget,
             frames: budget,
             mesh_budget: 0,
+            surface_plan: 0,
             demand: budget::Demand::full(),
             residence: Residence::new(),
             layers: crate::fragment::LAYER_MIN,
@@ -309,6 +321,7 @@ impl Renderer {
             wanted: 0,
             deficit: 0,
             export_ceiling: budget,
+            export_surface: 0,
             seed: Vec::new(),
             reclaim: false,
             degraded: None,
@@ -401,17 +414,22 @@ impl Renderer {
         &self,
         device: &Device,
         pyramid: &Pyramid,
-        total: u64,
-        detail: crate::Detail,
-        frame: budget::FrameBudget,
-        ceiling: u64,
+        placement: Placement,
     ) -> Result<usize, String> {
+        let Placement {
+            total,
+            detail,
+            frame,
+            surface,
+            ceiling,
+        } = placement;
         assert!(total > 0, "a renderer needs a texture budget");
         let plan = reserve::Plan::of(
             pyramid,
             reserve::Allocation::Export {
                 slots: detail.bricks + 1,
                 ceiling,
+                surface,
             },
             reserve::Footprint {
                 frames: budget::Frames::of(frame.size, frame.demand, crate::fragment::LAYER_MIN)
@@ -430,11 +448,15 @@ impl Renderer {
         &mut self,
         device: &Device,
         pyramid: &Pyramid,
-        total: u64,
-        detail: crate::Detail,
-        frame: budget::FrameBudget,
-        ceiling: u64,
+        placement: Placement,
     ) -> Result<(), String> {
+        let Placement {
+            total,
+            detail,
+            frame,
+            surface,
+            ceiling,
+        } = placement;
         assert!(total > 0, "a renderer needs a texture budget");
         let labels = self.labels_capacity(pyramid);
         let frames = budget::Frames::of(frame.size, frame.demand, crate::fragment::LAYER_MIN)
@@ -445,6 +467,7 @@ impl Renderer {
             reserve::Allocation::Export {
                 slots: detail.bricks + 1,
                 ceiling,
+                surface,
             },
             reserve::Footprint {
                 frames,
@@ -461,6 +484,7 @@ impl Renderer {
         self.wanted = (detail.bricks + 1).min(room);
         self.streaming = streaming;
         self.export_ceiling = ceiling;
+        self.export_surface = surface;
         self.deficit = 0;
         self.reclaim = false;
         self.degraded = None;
@@ -473,6 +497,7 @@ impl Renderer {
             reserve::Allocation::Export {
                 slots: self.wanted,
                 ceiling,
+                surface,
             },
             Reset::Dataset,
         )?;
@@ -541,6 +566,7 @@ impl Renderer {
             reserve::Allocation::Export {
                 slots: wanted,
                 ceiling: self.export_ceiling,
+                surface: self.export_surface,
             },
             Reset::Residency(queue),
         ) {
@@ -648,6 +674,7 @@ impl Renderer {
         self.budget = plan.residency();
         self.residency_target = plan.target();
         self.mesh_budget = plan.surface();
+        self.surface_plan = plan.surface();
         self.resources = Some(resources);
         if let Some((hollow, unavailable)) = carried {
             let resources = self.resources.as_mut().expect("the dataset is installed");
@@ -708,6 +735,7 @@ impl Renderer {
         queue: &Queue,
         size: [u32; 2],
         demand: budget::Demand,
+        surface: u64,
     ) -> Result<(), String> {
         if self.exporting {
             return Ok(());
@@ -716,15 +744,16 @@ impl Renderer {
             splats: self.demand.splats || demand.splats,
             ..demand
         };
-        let split = budget::split(
-            self.total,
-            self.ceiling,
+        let split = budget::split(budget::Limits {
+            total: self.total,
+            ceiling: self.ceiling,
             size,
-            self.demand,
-            self.targets.held(size),
-            self.splat_budget(),
-            self.least(),
-        )?;
+            demand: self.demand,
+            surface,
+            held: self.targets.held(size),
+            splats: self.splat_budget(),
+            least: self.least(),
+        })?;
         self.frames = split.frames;
         self.layers = split.layers;
         self.settle()?;
@@ -733,6 +762,7 @@ impl Renderer {
             .abs_diff(self.residency_target)
             .saturating_mul(4)
             > self.total
+            || self.surface_outdated(split.surface)
         {
             let pyramid = self.resources.as_ref().map(|held| held.pyramid.clone());
             if let Some(pyramid) = pyramid {
@@ -742,6 +772,7 @@ impl Renderer {
                     reserve::Allocation::Display {
                         budget: split.residency,
                         volume: self.demand.volume,
+                        surface: split.surface,
                     },
                     Reset::Residency(queue),
                 )?;
@@ -885,19 +916,20 @@ impl Renderer {
         self.exporting = false;
         self.streaming = false;
         self.degraded = None;
-        let split = budget::split(
-            self.total,
-            self.ceiling,
+        let split = budget::split(budget::Limits {
+            total: self.total,
+            ceiling: self.ceiling,
             size,
-            self.demand,
-            0,
-            self.splat_budget(),
-            reserve::least(
+            demand: self.demand,
+            surface: 0,
+            held: 0,
+            splats: self.splat_budget(),
+            least: reserve::least(
                 pyramid,
                 reserve::slot_bytes(pyramid),
                 self.labels_capacity(pyramid),
             ),
-        )?;
+        })?;
         self.frames = split.frames;
         self.layers = split.layers;
         self.install(
@@ -906,10 +938,41 @@ impl Renderer {
             reserve::Allocation::Display {
                 budget: split.residency,
                 volume: self.demand.volume,
+                surface: 0,
             },
             Reset::Dataset,
         )?;
         self.settle()?;
+        Ok(())
+    }
+
+    fn surface_outdated(&self, surface: u64) -> bool {
+        surface > self.surface_plan || self.surface_plan > surface.saturating_mul(4).max(1)
+    }
+
+    fn replan_surface(
+        &mut self,
+        device: &Device,
+        queue: &Queue,
+        surface: u64,
+    ) -> Result<(), String> {
+        if !self.surface_outdated(surface) {
+            return Ok(());
+        }
+        let Some(pyramid) = self.resources.as_ref().map(|held| held.pyramid.clone()) else {
+            return Ok(());
+        };
+        let installed = self.install(
+            device,
+            &pyramid,
+            reserve::Allocation::Export {
+                slots: self.wanted.max(1),
+                ceiling: self.export_ceiling,
+                surface,
+            },
+            Reset::Residency(queue),
+        )?;
+        self.streaming = self.wanted > installed;
         Ok(())
     }
 
@@ -937,7 +1000,14 @@ impl Renderer {
         }
         let transparent = self.transparency(&frame);
         let shot = render::Shot::of(&frame, transparent);
-        self.fit(device, queue, size, shot.demand())?;
+        let surface = match shot.surfaces {
+            true => crate::mesh::surface_bytes(frame.scene.layers),
+            false => 0,
+        };
+        match self.exporting {
+            true => self.replan_surface(device, queue, surface)?,
+            false => self.fit(device, queue, size, shot.demand(), surface)?,
+        }
         let (mut target, _created) = self.targets.take(
             device,
             &self.layouts,

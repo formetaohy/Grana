@@ -582,7 +582,9 @@ impl Session {
         answer(self, path);
     }
     pub fn loading(&self) -> Option<&str> {
-        self.loading.as_deref()
+        self.loading
+            .as_deref()
+            .or_else(|| self.tasks.document().map(|(label, _, _)| label))
     }
     pub fn message(&self) -> Option<&Message> {
         self.message.as_ref()

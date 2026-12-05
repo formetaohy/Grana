@@ -2,14 +2,15 @@ use std::path::{Path, PathBuf};
 
 use grana_chart::Page;
 use grana_text::{Contour, Curve};
-use grana_ui::{
-    Align, Color, Corners, Level, Mark, Painter, Recorder, Rect, TextStyle, Theme, Vec2,
-};
+use grana_ui::{Color, Corners, Mark, Rect, Vec2};
 
 pub struct Recorded {
     size: [u32; 2],
     marks: Vec<Mark>,
     image: Option<PathBuf>,
+    title: String,
+    detail: String,
+    plate: Option<String>,
 }
 
 impl Recorded {
@@ -18,18 +19,27 @@ impl Recorded {
             size: page.size(),
             marks: page.marks(),
             image: None,
+            title: String::new(),
+            detail: String::new(),
+            plate: None,
         }
     }
 
-    pub fn picture(path: &Path, title: &str, detail: &str) -> Result<Self, String> {
+    pub fn picture(
+        path: &Path,
+        title: &str,
+        detail: &str,
+        plate: Option<&str>,
+    ) -> Result<Self, String> {
         let raster = grana_raster::read(path)
             .map_err(|error| format!("the snapshot {} cannot be read: {error}", path.display()))?;
-        let size = raster.size();
-        let marks = caption(size, title, detail);
         Ok(Self {
-            size,
-            marks,
+            size: raster.size(),
+            marks: Vec::new(),
             image: Some(path.to_path_buf()),
+            title: title.to_string(),
+            detail: detail.to_string(),
+            plate: plate.map(str::to_string),
         })
     }
 
@@ -43,6 +53,42 @@ impl Recorded {
 
     pub fn image(&self) -> Option<&Path> {
         self.image.as_deref()
+    }
+
+    pub fn title(&self) -> &str {
+        &self.title
+    }
+
+    pub fn detail(&self) -> &str {
+        &self.detail
+    }
+
+    pub fn plate(&self) -> Option<&str> {
+        self.plate.as_deref()
+    }
+
+    pub fn raster(&self) -> Result<grana_raster::Raster, String> {
+        let image = self
+            .image
+            .as_deref()
+            .ok_or_else(|| "a recorded page carries no picture to read".to_string())?;
+        let raster = grana_raster::read(image).map_err(|error| {
+            format!(
+                "the recorded picture {} cannot be read: {error}",
+                image.display()
+            )
+        })?;
+        if raster.size() != self.size {
+            return Err(format!(
+                "the recorded picture {} spans {} by {}, not the page's {} by {}",
+                image.display(),
+                raster.width(),
+                raster.height(),
+                self.size[0],
+                self.size[1]
+            ));
+        }
+        Ok(raster)
     }
 
     pub fn encode(pages: &[Self]) -> Result<String, String> {
@@ -61,6 +107,9 @@ impl Recorded {
                         .as_ref()
                         .and_then(|path| path.file_name())
                         .map(|name| name.to_string_lossy().into_owned()),
+                    title: page.title.clone(),
+                    detail: page.detail.clone(),
+                    plate: page.plate.clone(),
                 })
             })
             .collect::<Result<Vec<_>, String>>()?;
@@ -108,9 +157,16 @@ struct PageRecords {
 #[derive(serde::Serialize, serde::Deserialize)]
 struct PageRecord {
     size: [u32; 2],
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     marks: Vec<MarkRecord>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     image: Option<String>,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    title: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    detail: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    plate: Option<String>,
 }
 
 impl PageRecord {
@@ -123,6 +179,9 @@ impl PageRecord {
                 .map(MarkRecord::into_mark)
                 .collect::<Result<Vec<_>, String>>()?,
             image: self.image.map(PathBuf::from),
+            title: self.title,
+            detail: self.detail,
+            plate: self.plate,
         })
     }
 }
@@ -456,43 +515,4 @@ fn color_of(color: Color) -> [f32; 4] {
 
 fn into_color(color: [f32; 4]) -> Color {
     Color::rgba(color[0], color[1], color[2], color[3])
-}
-
-fn caption(size: [u32; 2], title: &str, detail: &str) -> Vec<Mark> {
-    let mut recorder = Recorder::new(Theme::dark());
-    let theme = *recorder.theme();
-    let palette = theme.palette;
-    let points = Vec2::new(size[0] as f32, size[1] as f32);
-    let title = title.to_string();
-    let detail = detail.to_string();
-    recorder.marks(points, |painter: &mut Painter| {
-        let band = (points.y * 0.24).clamp(56.0, 168.0).min(points.y);
-        let rect = Rect::from_min_size(Vec2::new(0.0, points.y - band), Vec2::new(points.x, band));
-        painter.gradient(
-            rect,
-            Corners::ZERO,
-            Color::TRANSPARENT,
-            palette.surface_dim.with_alpha(0.84),
-        );
-        let inset = (points.x * 0.017).clamp(12.0, 24.0);
-        let width = (points.x - 2.0 * inset).max(1.0);
-        let title_style = TextStyle::new(theme.font(Level::Title), palette.on_surface).truncating();
-        let detail_style =
-            TextStyle::new(theme.font(Level::Label), palette.on_surface_variant).truncating();
-        let top = points.y - band + 10.0;
-        painter.text_in(
-            Rect::from_min_size(Vec2::new(inset, top), Vec2::new(width, 24.0)),
-            &title,
-            title_style,
-            Align::Start,
-        );
-        if !detail.is_empty() {
-            painter.text_in(
-                Rect::from_min_size(Vec2::new(inset, top + 26.0), Vec2::new(width, 18.0)),
-                &detail,
-                detail_style,
-                Align::Start,
-            );
-        }
-    })
 }
