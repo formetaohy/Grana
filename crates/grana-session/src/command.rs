@@ -282,6 +282,14 @@ pub enum Command {
         from: [f32; 3],
         to: [f32; 3],
     },
+    AddText {
+        at: [f32; 3],
+        text: String,
+    },
+    RenameAnnotation {
+        id: AnnotationId,
+        name: String,
+    },
     SelectAnnotation(Option<AnnotationId>),
     SetAnnotationVisible {
         id: AnnotationId,
@@ -799,6 +807,10 @@ impl Command {
             Self::SetMaskFilter(_) => Nature::Edit(Edit::new(Action::Mask)),
             Self::AddPoint { .. } => Nature::Edit(Edit::new(Action::Annotation)),
             Self::AddDistance { .. } => Nature::Edit(Edit::new(Action::Annotation)),
+            Self::AddText { .. } => Nature::Edit(Edit::new(Action::Annotation)),
+            Self::RenameAnnotation { id, .. } => {
+                Nature::Edit(Edit::targeted(Action::Annotation, id.raw()))
+            }
             Self::SetAnnotationKind { id, .. } => {
                 Nature::Edit(Edit::targeted(Action::Annotation, id.raw()))
             }

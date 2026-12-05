@@ -26,6 +26,9 @@ pub fn view<'a>(ctx: &mut BuildContext<'_, Message>, state: &'a View<'a>) -> Ele
     if let Some(selected) = selected_card(ctx, state) {
         left_cards.push(selected);
     }
+    if let Some(text) = text_card(ctx, state) {
+        left_cards.push(text);
+    }
     if let Some(measurement) = measurement_card(ctx, state) {
         left_cards.push(measurement);
     }
@@ -222,6 +225,7 @@ fn row<'a>(
             ),
             &placement,
         ),
+        AnnotationTag::Text => grana_i18n::annotation::text_detail(language, &placement),
     };
     let font = if selected {
         theme.font(Level::Title)
@@ -259,6 +263,7 @@ fn row<'a>(
                     match kind.tag() {
                         AnnotationTag::Point => Icon::Target,
                         AnnotationTag::Distance => Icon::Ruler,
+                        AnnotationTag::Text => Icon::Pencil,
                     },
                     painter,
                     Vec2::new(rect.min.x + 15.0, rect.center().y),
@@ -367,6 +372,38 @@ fn selected_card<'a>(
         },
     );
     Some(view::card(ctx, 6.0, vec![title, toggle]))
+}
+
+fn text_card<'a>(
+    ctx: &mut BuildContext<'_, Message>,
+    state: &'a View<'a>,
+) -> Option<Element<'a, Message>> {
+    let id = state.scene.annotations.selected()?;
+    let annotation = state.scene.annotations.get(id)?;
+    if annotation.kind().tag() != AnnotationTag::Text {
+        return None;
+    }
+    let language = ctx.language();
+    let theme = *ctx.theme();
+    let name = annotation.name().to_string();
+    let title = view::card_title(
+        ctx,
+        Icon::Pencil,
+        grana_i18n::annotation::annotation_text(language),
+        Some(annotation.name()),
+    );
+    let style = TextStyle::new(theme.font(Level::Body), theme.palette.on_surface);
+    let field = grana_ui::widget::text_field(&name, style, 300.0, false)
+        .key(Key::index("annotation.text", 0))
+        .select_all()
+        .enabled(state.access.author())
+        .on_commit(move |text: &str| {
+            Message::Command(Command::RenameAnnotation {
+                id,
+                name: text.to_string(),
+            })
+        });
+    Some(view::card(ctx, 6.0, vec![title, field]))
 }
 
 fn profile_card<'a>(

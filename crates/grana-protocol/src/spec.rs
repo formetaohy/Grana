@@ -295,6 +295,14 @@ pub enum AnnotationSpec {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         profile: Option<ProfileSpec>,
     },
+    Text {
+        name: String,
+        #[serde(default = "truth", skip_serializing_if = "is_true")]
+        visible: bool,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        frame: Option<u32>,
+        at: [f32; 3],
+    },
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -377,48 +385,60 @@ impl AnnotationSpec {
         let name = annotation.name().to_string();
         let visible = annotation.visible();
         let frame = annotation.frame();
-        match annotation.kind().as_point() {
-            Some(at) => Self::Point {
+        let kind = annotation.kind();
+        match kind.tag() {
+            grana_scene::AnnotationTag::Point => Self::Point {
                 name,
                 visible,
                 frame,
-                at,
+                at: kind
+                    .as_point()
+                    .expect("a point annotation names its position"),
             },
-            None => Self::Distance {
+            grana_scene::AnnotationTag::Distance => Self::Distance {
                 name,
                 visible,
                 frame,
-                from: annotation.kind().anchor(),
-                to: annotation
-                    .kind()
-                    .end()
-                    .expect("a distance annotation names its end"),
+                from: kind.anchor(),
+                to: kind.end().expect("a distance annotation names its end"),
                 profile: annotation.profile().map(ProfileSpec::of),
+            },
+            grana_scene::AnnotationTag::Text => Self::Text {
+                name,
+                visible,
+                frame,
+                at: kind.anchor(),
             },
         }
     }
 
     pub fn name(&self) -> &str {
         match self {
-            Self::Point { name, .. } | Self::Distance { name, .. } => name,
+            Self::Point { name, .. } | Self::Distance { name, .. } | Self::Text { name, .. } => {
+                name
+            }
         }
     }
 
     pub fn visible(&self) -> bool {
         match self {
-            Self::Point { visible, .. } | Self::Distance { visible, .. } => *visible,
+            Self::Point { visible, .. }
+            | Self::Distance { visible, .. }
+            | Self::Text { visible, .. } => *visible,
         }
     }
 
     pub fn frame(&self) -> Option<u32> {
         match self {
-            Self::Point { frame, .. } | Self::Distance { frame, .. } => *frame,
+            Self::Point { frame, .. } | Self::Distance { frame, .. } | Self::Text { frame, .. } => {
+                *frame
+            }
         }
     }
 
     pub fn profile(&self) -> Option<&ProfileSpec> {
         match self {
-            Self::Point { .. } => None,
+            Self::Point { .. } | Self::Text { .. } => None,
             Self::Distance { profile, .. } => profile.as_ref(),
         }
     }
@@ -427,6 +447,7 @@ impl AnnotationSpec {
         match *self {
             Self::Point { at, .. } => grana_scene::AnnotationKind::point(at),
             Self::Distance { from, to, .. } => grana_scene::AnnotationKind::distance(from, to),
+            Self::Text { at, .. } => grana_scene::AnnotationKind::text(at),
         }
     }
 
@@ -438,7 +459,7 @@ impl AnnotationSpec {
         }
         let finite = |point: [f32; 3]| point.iter().all(|value| value.is_finite());
         match *self {
-            Self::Point { at, .. } => {
+            Self::Point { at, .. } | Self::Text { at, .. } => {
                 if !finite(at) {
                     return Err(ProtocolError::Invalid(
                         "an annotation point lies in the volume".to_string(),

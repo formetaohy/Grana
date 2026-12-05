@@ -1,6 +1,6 @@
 use glam::{Mat4, Vec2, Vec3};
 use grana_measure::Unit;
-use grana_scene::{AnnotationId, Scene};
+use grana_scene::{AnnotationId, AnnotationTag, Scene};
 use grana_ui::{Border, Color, Corners, Fill, Painter, Rect, TextStyle, TypeStyle};
 use grana_volume::Space;
 
@@ -26,6 +26,7 @@ pub struct Item {
     pub end: Option<[f32; 3]>,
     pub text: String,
     pub selected: bool,
+    pub marker: bool,
 }
 
 pub struct Placed {
@@ -34,6 +35,7 @@ pub struct Placed {
     pub to: Option<Vec2>,
     pub text: String,
     pub selected: bool,
+    pub marker: bool,
 }
 
 pub fn collect(scene: &Scene, time: u32) -> Vec<Item> {
@@ -51,6 +53,7 @@ pub fn collect(scene: &Scene, time: u32) -> Vec<Item> {
                 end: kind.end(),
                 text: label(annotation.name(), kind.length(), space),
                 selected: selected == Some(id),
+                marker: kind.tag() != AnnotationTag::Text,
             }
         })
         .collect()
@@ -84,6 +87,7 @@ fn placed(item: &Item, at: Vec2, to: Option<Vec2>) -> Placed {
         to,
         text: item.text.clone(),
         selected: item.selected,
+        marker: item.marker,
     }
 }
 
@@ -155,15 +159,17 @@ pub fn paint(painter: &mut Painter, pane: Rect, placed: &[Placed]) {
                 );
             }
             None => {
-                painter.ring(
-                    item.at,
-                    POINT_RADIUS + 2.6,
-                    1.1,
-                    0.0,
-                    std::f32::consts::TAU,
-                    color,
-                );
-                dot(painter, item.at, color);
+                if item.marker {
+                    painter.ring(
+                        item.at,
+                        POINT_RADIUS + 2.6,
+                        1.1,
+                        0.0,
+                        std::f32::consts::TAU,
+                        color,
+                    );
+                    dot(painter, item.at, color);
+                }
                 chip(painter, item.at, &item.text, color, &mut occupied);
             }
         }

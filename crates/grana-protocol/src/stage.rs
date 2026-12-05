@@ -309,7 +309,11 @@ impl Protocol {
         let mut counts = [0u32; 2];
         for spec in &self.annotations {
             let kind = spec.kind();
-            counts[kind.tag().index()] += 1;
+            match kind.tag() {
+                grana_scene::AnnotationTag::Point => counts[0] += 1,
+                grana_scene::AnnotationTag::Distance => counts[1] += 1,
+                grana_scene::AnnotationTag::Text => {}
+            }
             let mut annotation =
                 Annotation::new(spec.name(), spec.frame(), kind).with_visible(spec.visible());
             if let (Some(profile), Some(end)) = (spec.profile(), kind.end()) {

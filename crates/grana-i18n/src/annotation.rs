@@ -3,6 +3,8 @@ use crate::messages;
 
 labels! {
     measure => "Measure" / "测量";
+    text_label => "Text" / "文本";
+    annotation_text => "Annotation Text" / "注记文本";
     annotations => "Annotations" / "标注";
     nothing_measured => "No annotations" / "暂无标注";
     remove_all => "Remove All" / "全部移除";
@@ -40,6 +42,7 @@ messages! {
     point_detail(scope: &str) => "{scope}" / "{scope}";
     distance_detail(length: &str, scope: &str) => "{length} · {scope}" / "{length} · {scope}";
     point_sample_detail(scope: &str, mean: &str) => "{scope} · {mean}" / "{scope} · {mean}";
+    text_detail(scope: &str) => "{scope} · label" / "{scope} · 文本";
     reach_voxels(radius: f32) => "{radius:.0} vx" / "{radius:.0} 体素";
     frame_scope(frame: u32, total: u32) => "F{frame}/{total}" / "F{frame}/{total}";
     profile_detail(samples: usize, channels: usize) => "{samples} · {channels}C" / "{samples} · {channels}C";

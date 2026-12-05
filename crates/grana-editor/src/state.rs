@@ -65,16 +65,18 @@ impl Disclosures {
 pub enum AnnotationTool {
     Point,
     Distance,
+    Text,
     Roi,
 }
 
 impl AnnotationTool {
-    pub const ALL: [Self; 3] = [Self::Point, Self::Distance, Self::Roi];
+    pub const ALL: [Self; 4] = [Self::Point, Self::Distance, Self::Text, Self::Roi];
 
     pub fn name(self, language: grana_i18n::Language) -> &'static str {
         let (english, chinese) = match self {
             Self::Point => ("Point", "点"),
             Self::Distance => ("Distance", "距离"),
+            Self::Text => ("Text", "文本"),
             Self::Roi => ("Region", "区域"),
         };
         match language {
@@ -87,7 +89,8 @@ impl AnnotationTool {
         match self {
             Self::Point => 0,
             Self::Distance => 1,
-            Self::Roi => 2,
+            Self::Text => 2,
+            Self::Roi => 3,
         }
     }
 }

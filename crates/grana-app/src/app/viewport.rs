@@ -122,7 +122,7 @@ impl App {
         };
         match tool {
             AnnotationTool::Roi => self.draw_region(drag),
-            AnnotationTool::Point | AnnotationTool::Distance => {
+            AnnotationTool::Point | AnnotationTool::Distance | AnnotationTool::Text => {
                 if !drag.finished || (drag.position - drag.start).length() > TOOL_CLICK_SLOP {
                     return;
                 }
@@ -470,6 +470,13 @@ impl App {
                 Some(from) => self.workspace.annotation_pending = Some(from),
                 None => self.workspace.annotation_pending = Some(position),
             },
+            AnnotationTool::Text => {
+                let text = grana_i18n::annotation::text_label(self.workspace.language);
+                self.apply(vec![Command::AddText {
+                    at: position,
+                    text: text.to_string(),
+                }]);
+            }
             AnnotationTool::Roi => {}
         }
     }

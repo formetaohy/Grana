@@ -538,6 +538,7 @@ impl Decode for AnnotationKind {
                 }
                 Ok(AnnotationKind::distance(from, to))
             }
+            2 => Ok(AnnotationKind::text(decode_point(reader)?)),
             _ => Err(FAULT_TAG),
         }
     }

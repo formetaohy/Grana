@@ -509,6 +509,18 @@ impl Session {
                     scene.annotations.select(Some(id));
                 }
             }
+            Command::AddText { at, text } => {
+                if let Some(scene) = self.scene.as_mut() {
+                    let frame = Some(scene.time());
+                    let id = scene.annotations.add_text(at, &text, frame);
+                    scene.annotations.select(Some(id));
+                }
+            }
+            Command::RenameAnnotation { id, name } => {
+                if let Some(scene) = self.scene.as_mut() {
+                    scene.annotations.rename(id, &name);
+                }
+            }
             Command::SelectAnnotation(id) => {
                 let frame = self.scene.as_mut().and_then(|scene| {
                     scene.annotations.select(id);

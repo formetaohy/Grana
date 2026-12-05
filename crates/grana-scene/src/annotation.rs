@@ -7,12 +7,15 @@ use grana_volume::Stretch;
 
 use crate::state::{HASH_OFFSET, mix};
 
-const LABELS: [&str; 2] = ["Point", "Distance"];
+const LABELS: [&str; 3] = ["Point", "Distance", "Text"];
+
+const NAMED: usize = 2;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum AnnotationTag {
     Point,
     Distance,
+    Text,
 }
 
 impl AnnotationTag {
@@ -20,6 +23,7 @@ impl AnnotationTag {
         match self {
             Self::Point => 0,
             Self::Distance => 1,
+            Self::Text => 2,
         }
     }
 
@@ -37,6 +41,7 @@ pub struct AnnotationKind {
 enum Shape {
     Point([f32; 3]),
     Distance([f32; 3], [f32; 3]),
+    Text([f32; 3]),
 }
 
 impl fmt::Debug for AnnotationKind {
@@ -48,6 +53,7 @@ impl fmt::Debug for AnnotationKind {
                 .field(&from)
                 .field(&to)
                 .finish(),
+            Shape::Text(at) => formatter.debug_tuple("Text").field(&at).finish(),
         }
     }
 }
@@ -57,6 +63,13 @@ impl AnnotationKind {
         assert!(finite(at), "an annotation point lies in the volume");
         Self {
             shape: Shape::Point(at),
+        }
+    }
+
+    pub fn text(at: [f32; 3]) -> Self {
+        assert!(finite(at), "an annotation text lies in the volume");
+        Self {
+            shape: Shape::Text(at),
         }
     }
 
@@ -74,19 +87,20 @@ impl AnnotationKind {
         match self.shape {
             Shape::Point(_) => AnnotationTag::Point,
             Shape::Distance(..) => AnnotationTag::Distance,
+            Shape::Text(_) => AnnotationTag::Text,
         }
     }
 
     pub fn anchor(self) -> [f32; 3] {
         match self.shape {
-            Shape::Point(at) | Shape::Distance(at, _) => at,
+            Shape::Point(at) | Shape::Distance(at, _) | Shape::Text(at) => at,
         }
     }
 
     pub fn end(self) -> Option<[f32; 3]> {
         match self.shape {
             Shape::Distance(_, to) => Some(to),
-            Shape::Point(_) => None,
+            Shape::Point(_) | Shape::Text(_) => None,
         }
     }
 
@@ -98,14 +112,14 @@ impl AnnotationKind {
                     .sum::<f32>()
                     .sqrt(),
             ),
-            Shape::Point(_) => None,
+            Shape::Point(_) | Shape::Text(_) => None,
         }
     }
 
     pub fn as_point(self) -> Option<[f32; 3]> {
         match self.shape {
             Shape::Point(at) => Some(at),
-            Shape::Distance(..) => None,
+            Shape::Distance(..) | Shape::Text(_) => None,
         }
     }
 
@@ -113,6 +127,7 @@ impl AnnotationKind {
         match self.shape {
             Shape::Point(at) => Self::point(add(at, offset)),
             Shape::Distance(from, to) => Self::distance(add(from, offset), add(to, offset)),
+            Shape::Text(at) => Self::text(add(at, offset)),
         }
     }
 
@@ -120,6 +135,7 @@ impl AnnotationKind {
         match self.shape {
             Shape::Point(_) => Self::point(anchor),
             Shape::Distance(_, to) => Self::distance(anchor, to),
+            Shape::Text(_) => Self::text(anchor),
         }
     }
 
@@ -127,6 +143,7 @@ impl AnnotationKind {
         match self.shape {
             Shape::Point(_) => Self::point(end),
             Shape::Distance(from, _) => Self::distance(from, end),
+            Shape::Text(_) => Self::text(end),
         }
     }
 
@@ -135,6 +152,7 @@ impl AnnotationKind {
         match self.shape {
             Shape::Point(at) => Self::point(scale(at)),
             Shape::Distance(from, to) => Self::distance(scale(from), scale(to)),
+            Shape::Text(at) => Self::text(scale(at)),
         }
     }
 }
@@ -385,6 +403,10 @@ impl Annotations {
         self.push(AnnotationKind::distance(from, to), frame)
     }
 
+    pub fn add_text(&mut self, at: [f32; 3], text: &str, frame: Option<u32>) -> AnnotationId {
+        self.add(text, frame, AnnotationKind::text(at))
+    }
+
     pub fn add(&mut self, name: &str, frame: Option<u32>, kind: AnnotationKind) -> AnnotationId {
         let id = self.next.issue();
         self.entries.push((id, Annotation::new(name, frame, kind)));
@@ -393,6 +415,7 @@ impl Annotations {
 
     fn push(&mut self, kind: AnnotationKind, frame: Option<u32>) -> AnnotationId {
         let tag = kind.tag().index();
+        assert!(tag < NAMED, "a numbered annotation carries a counter");
         let count = self.counts[tag];
         self.counts[tag] += 1;
         let name = format!("{} {}", kind.tag().label(), count + 1);
@@ -595,6 +618,9 @@ fn numbers(entries: &[Annotation]) -> [u32; 2] {
     let mut highest = [0u32; 2];
     for annotation in entries {
         let tag = annotation.kind().tag();
+        if tag.index() >= NAMED {
+            continue;
+        }
         let prefix = tag.label();
         let Some(number) = annotation.name().strip_prefix(prefix) else {
             continue;
