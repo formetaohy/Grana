@@ -247,6 +247,10 @@ impl Annotation {
         &self.samples
     }
 
+    pub fn sample_frame(&self, time: u32) -> u32 {
+        self.frame.unwrap_or(time)
+    }
+
     pub fn sample(&self, frame: u32) -> Option<&PointSample> {
         self.samples.get(frame as usize)?.as_deref()
     }

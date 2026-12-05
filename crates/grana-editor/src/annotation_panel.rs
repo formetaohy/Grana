@@ -484,14 +484,10 @@ fn measurement_card<'a>(
         return None;
     }
     let language = ctx.language();
-    let sample = annotation.sample(state.scene.time());
-    let current = sample
-        .filter(|sample| sample.context() == state.scene.sampling_context(state.scene.time()));
-    let placement = scope(
-        state,
-        language,
-        Some(annotation.frame().unwrap_or(state.scene.time())),
-    );
+    let frame = annotation.sample_frame(state.scene.time());
+    let sample = annotation.sample(frame);
+    let current = sample.filter(|sample| sample.context() == state.scene.sampling_context(frame));
+    let placement = scope(state, language, Some(frame));
     let detail = format!(
         "{placement} · {}",
         grana_i18n::annotation::reach_voxels(language, POINT_REACH_VOXELS)
@@ -632,7 +628,7 @@ fn point_mean(state: &View<'_>, annotation: &Annotation) -> Option<String> {
     if state.scene.dataset.channels().len() != 1 {
         return None;
     }
-    let frame = annotation.frame().unwrap_or(state.scene.time());
+    let frame = annotation.sample_frame(state.scene.time());
     let sample = annotation.sample(frame)?;
     if sample.context() != state.scene.sampling_context(frame) {
         return None;

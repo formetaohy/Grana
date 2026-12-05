@@ -88,7 +88,7 @@ impl Session {
         if annotation.kind().tag() != grana_scene::AnnotationTag::Point {
             return false;
         }
-        let time = annotation.frame().unwrap_or(scene.time());
+        let time = annotation.sample_frame(scene.time());
         match annotation.sample(time) {
             Some(sample) => sample.context() != scene.sampling_context(time),
             None => true,
@@ -99,6 +99,7 @@ impl Session {
         let prepared = self.scene.as_ref().and_then(|scene| {
             let annotation = scene.annotations.get(index)?;
             let at = annotation.kind().as_point()?;
+            let time = annotation.sample_frame(scene.time());
             let names = scene
                 .dataset
                 .channels()
@@ -107,11 +108,11 @@ impl Session {
                 .collect::<Vec<_>>();
             Some((
                 at,
-                scene.time(),
+                time,
                 scene.point_reach(),
-                scene.sampling_context(scene.time()),
+                scene.sampling_context(time),
                 names,
-                scene.drift_warps(scene.time()),
+                scene.drift_warps(time),
             ))
         });
         let Some((at, time, reach, context, names, warps)) = prepared else {

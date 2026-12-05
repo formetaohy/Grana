@@ -482,7 +482,7 @@ impl Session {
             .fold(0u64, |hash, view| hash.rotate_left(7) ^ view.document());
         Some(
             scene.document_hash()
-                ^ self.measure.document_hash()
+                ^ self.measure.state_hash()
                 ^ self.timeline.document()
                 ^ views
                 ^ self.export.document(),
