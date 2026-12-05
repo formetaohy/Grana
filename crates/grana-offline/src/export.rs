@@ -84,6 +84,7 @@ pub(crate) struct Export {
     lens: Option<(Camera, u32)>,
     levels: Vec<usize>,
     transparent: bool,
+    language: grana_i18n::Language,
     figure: Option<Format>,
     draw: (Texture, TextureView),
     overlay: (Texture, TextureView),
@@ -102,6 +103,7 @@ impl Export {
         levels: Vec<usize>,
         claim: Claim,
         footprint: Footprint,
+        language: grana_i18n::Language,
     ) -> Result<Self, String> {
         let Plan {
             destination,
@@ -204,6 +206,7 @@ impl Export {
             lens,
             levels,
             transparent,
+            language,
             figure,
             draw: (draw, draw_view),
             overlay: (overlay, overlay_view),
@@ -413,8 +416,8 @@ impl Export {
                 None => return Err("the export readback ring stalled".to_string()),
             },
         };
-        let legends = grana_figure::legends(drawn.scene);
-        let caption = grana_figure::caption(drawn.scene, drawn.pose.time);
+        let legends = grana_figure::legends(drawn.scene, self.language);
+        let caption = grana_figure::caption(drawn.scene, drawn.pose.time, self.language);
         let labels = grana_figure::labels(drawn.scene, drawn.pose.time);
         let annotations = grana_figure::annotations(drawn.scene, drawn.pose.time);
         let camera = camera(&drawn.pose.camera);
@@ -490,8 +493,8 @@ impl Export {
         drawn: &mut Drawn<'_>,
         format: Format,
     ) -> Result<PathBuf, String> {
-        let legends = grana_figure::legends(drawn.scene);
-        let caption = grana_figure::caption(drawn.scene, drawn.pose.time);
+        let legends = grana_figure::legends(drawn.scene, self.language);
+        let caption = grana_figure::caption(drawn.scene, drawn.pose.time, self.language);
         let labels = grana_figure::labels(drawn.scene, drawn.pose.time);
         let annotations = grana_figure::annotations(drawn.scene, drawn.pose.time);
         let camera = camera(&drawn.pose.camera);

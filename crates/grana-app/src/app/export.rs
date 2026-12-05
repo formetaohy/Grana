@@ -68,6 +68,7 @@ impl Export {
             scene,
             bricks: Arc::new(ImageBricks::new(channels)),
             surfaces,
+            language,
         };
         self.active = Some(self.worker.submit(task));
         self.progress = None;

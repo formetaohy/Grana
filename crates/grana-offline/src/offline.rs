@@ -85,6 +85,7 @@ impl Offline {
             mut scene,
             bricks,
             surfaces,
+            language,
         } = task;
         scene.region = plan.region;
         if let Err(detail) = plan::validate(&plan) {
@@ -238,6 +239,7 @@ impl Offline {
             needed.levels,
             claim,
             footprint,
+            language,
         ) {
             Ok(export) => export,
             Err(detail) => return Outcome::Failed { detail },

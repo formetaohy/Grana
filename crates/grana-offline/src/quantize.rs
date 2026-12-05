@@ -90,7 +90,7 @@ impl Quantizer {
             slot[1] = scaled(texel[1], grain);
             slot[2] = scaled(texel[2], grain);
             slot[3] = if self.transparent {
-                (u32::from(texel[3]) * 255 / 65535) as u8
+                scaled(texel[3], 0.0)
             } else {
                 255
             };

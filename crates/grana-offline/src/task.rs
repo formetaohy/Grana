@@ -32,6 +32,7 @@ pub struct Task {
     pub scene: Scene,
     pub bricks: Arc<dyn Bricks>,
     pub surfaces: Arc<dyn Surfaces>,
+    pub language: grana_i18n::Language,
 }
 
 pub struct NoSurfaces;

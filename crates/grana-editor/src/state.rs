@@ -558,7 +558,7 @@ impl Workspace {
             self.prompt_last = Some(prompt.clone());
         }
         if let Some(scene) = view.scene {
-            self.overlay.refresh(scene);
+            self.overlay.refresh(scene, self.language);
         }
         match self.panel {
             Some(Panel::Relations) => {

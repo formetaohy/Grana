@@ -170,6 +170,8 @@ pub fn run(request: &Request) -> Result<PathBuf, String> {
         scene: scene.snapshot().into_scene(),
         bricks: Arc::new(ImageBricks::new(Arc::new(channels))),
         surfaces,
+        language: grana_i18n::Language::from_environment()
+            .unwrap_or_else(grana_i18n::Language::system),
     };
     let cancel = AtomicBool::new(false);
     let mut shown = u32::MAX;

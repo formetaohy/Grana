@@ -112,6 +112,8 @@ impl Capture for OfflineCapture {
             scene: scene.snapshot().into_scene(),
             bricks: Arc::new(ImageBricks::new(rendered)),
             surfaces,
+            language: grana_i18n::Language::from_environment()
+                .unwrap_or_else(grana_i18n::Language::system),
         };
         match offline.run(task, cancel, &mut |_, _| {}) {
             Outcome::Complete { .. } => Ok(()),

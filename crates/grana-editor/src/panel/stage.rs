@@ -607,7 +607,7 @@ fn viewport<'a>(
         safe: layout.safe.shrink(STAGE_INSET),
         region: &state.scene.region,
         clip: state.scene.clip,
-        legends: &[],
+        legends: state.workspace.overlay.legends(),
         labels,
         annotations,
         pending: state.workspace.annotation_pending,

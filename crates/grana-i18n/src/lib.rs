@@ -7,6 +7,7 @@ pub mod batch;
 pub mod coloc;
 pub mod common;
 pub mod export;
+pub mod figure;
 pub mod header;
 pub mod inspector;
 pub mod localization;

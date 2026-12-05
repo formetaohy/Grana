@@ -2,8 +2,9 @@ use std::sync::Arc;
 
 use glam::{Mat4, Vec2, Vec3};
 use grana_display::{CATEGORICAL, Camera, Palette};
+use grana_i18n::Language;
 use grana_measure::Unit;
-use grana_scene::{ObjectColor, Scene, TrackColor};
+use grana_scene::{ObjectColor, ObjectKind, Scene, TrackColor};
 use grana_ui::{
     Align, Color, Corners, Fill, Painter, Rect, Text, TextLayout, TextStyle, TypeStyle,
 };
@@ -277,13 +278,13 @@ pub(crate) fn figure(
     paint_legends(painter, rect, legends, backdrop);
 }
 
-pub fn caption(scene: &Scene, time: u32) -> Caption {
+pub fn caption(scene: &Scene, time: u32, language: Language) -> Caption {
     let frames = scene.frame_count();
     let detail = if frames > 1 {
         let seconds = time as f32 * scene.dataset.frame_interval();
-        format!("frame {} of {frames} · {seconds:.2} s", time + 1)
+        grana_i18n::figure::frame_of(language, time + 1, frames, seconds)
     } else {
-        "single frame".to_string()
+        grana_i18n::figure::single_frame(language).to_string()
     };
     let lines = scene
         .objects
@@ -291,7 +292,7 @@ pub fn caption(scene: &Scene, time: u32) -> Caption {
         .filter(|set| scene.shown(set) && set.detected() > 0)
         .map(|set| {
             let count = set.object_count(time);
-            format!("{} · {count} {}", set.name(), set.kind().count_noun())
+            grana_i18n::figure::count(language, set.name(), count, noun(language, set.kind()))
         })
         .collect();
     Caption {
@@ -343,7 +344,20 @@ fn paint_caption(painter: &mut Painter, rect: Rect, caption: Option<&Placed>, ba
     }
 }
 
-pub fn legends(scene: &Scene) -> Vec<Legend> {
+fn noun(language: Language, kind: ObjectKind) -> &'static str {
+    match kind {
+        ObjectKind::Spots => grana_i18n::object::spots_noun(language),
+        ObjectKind::Surfaces => grana_i18n::object::objects_noun(language),
+        ObjectKind::Filaments => grana_i18n::object::filaments_noun(language),
+        ObjectKind::Cells => grana_i18n::object::cells_noun(language),
+    }
+}
+
+fn term(language: Language, english: &str) -> String {
+    grana_i18n::measure::term(language, english).unwrap_or_else(|| english.to_string())
+}
+
+pub fn legends(scene: &Scene, language: Language) -> Vec<Legend> {
     let names = scene
         .dataset
         .channels()
@@ -377,7 +391,11 @@ pub fn legends(scene: &Scene) -> Vec<Legend> {
                 },
             };
             legends.push(Legend {
-                title: format!("{} · {}", set.name(), metric_label(scene, metric, &names)),
+                title: grana_i18n::figure::title(
+                    language,
+                    set.name(),
+                    &metric_label(scene, metric, &names, language),
+                ),
                 domain,
             });
         }
@@ -386,7 +404,11 @@ pub fn legends(scene: &Scene) -> Vec<Legend> {
             && let Some(extent) = set.track_extent()
         {
             legends.push(Legend {
-                title: format!("{} tracks · {}", set.name(), track_label(scene, metric)),
+                title: grana_i18n::figure::track_title(
+                    language,
+                    set.name(),
+                    &track_label(scene, metric, language),
+                ),
                 domain: LegendDomain::Scale {
                     palette: set.track_coloring().palette(),
                     reversed: set.track_coloring().reversed(),
@@ -400,64 +422,78 @@ pub fn legends(scene: &Scene) -> Vec<Legend> {
     legends
 }
 
-fn metric_label(scene: &Scene, metric: ObjectColor, channels: &[String]) -> String {
+fn metric_label(
+    scene: &Scene,
+    metric: ObjectColor,
+    channels: &[String],
+    language: Language,
+) -> String {
     match metric {
-        ObjectColor::Identity => "Object".to_string(),
-        ObjectColor::Measurement(measurement) => measurement.label(channels),
+        ObjectColor::Identity => grana_i18n::figure::object(language).to_string(),
+        ObjectColor::Measurement(measurement) => term(language, &measurement.label(channels)),
         ObjectColor::Relation {
             target,
             field,
             shift,
         } => {
-            let target = scene
-                .objects
-                .get(target)
-                .map_or_else(|| "target".to_string(), |set| set.name().to_string());
+            let target = scene.objects.get(target).map_or_else(
+                || grana_i18n::figure::target(language).to_string(),
+                |set| set.name().to_string(),
+            );
             let offset = if shift == 0 {
                 String::new()
             } else {
                 format!(" · t{shift:+}")
             };
-            format!("{target}{offset} · {}", field.label())
+            format!("{target}{offset} · {}", term(language, field.label()))
         }
         ObjectColor::Child { target, field } => {
-            let target = scene
-                .objects
-                .get(target)
-                .map_or_else(|| "children".to_string(), |set| set.name().to_string());
-            format!("{target} · {}", field.label(channels))
+            let target = scene.objects.get(target).map_or_else(
+                || grana_i18n::figure::children(language).to_string(),
+                |set| set.name().to_string(),
+            );
+            format!("{target} · {}", term(language, &field.label(channels)))
         }
-        ObjectColor::Score => grana_measure::SCORE_LABEL.to_string(),
+        ObjectColor::Score => term(language, grana_measure::SCORE_LABEL),
         ObjectColor::Coloc { pair, metric } => {
             let name = |channel: usize| {
                 channels
                     .get(channel)
                     .map_or_else(|| channel.to_string(), Clone::clone)
             };
-            format!("{} {}/{}", metric.label(), name(pair.a()), name(pair.b()))
+            format!(
+                "{} {}/{}",
+                term(language, metric.label()),
+                name(pair.a()),
+                name(pair.b())
+            )
         }
     }
 }
 
-fn track_label(scene: &Scene, metric: TrackColor) -> String {
+fn track_label(scene: &Scene, metric: TrackColor, language: Language) -> String {
     match metric {
-        TrackColor::Measurement(measurement) => measurement.label().to_string(),
+        TrackColor::Measurement(measurement) => term(language, measurement.label()),
         TrackColor::Relation {
             target,
             field,
             aggregate,
             shift,
         } => {
-            let target = scene
-                .objects
-                .get(target)
-                .map_or_else(|| "target".to_string(), |set| set.name().to_string());
+            let target = scene.objects.get(target).map_or_else(
+                || grana_i18n::figure::target(language).to_string(),
+                |set| set.name().to_string(),
+            );
             let offset = if shift == 0 {
                 String::new()
             } else {
                 format!(" · t{shift:+}")
             };
-            format!("{target}{offset} {} · {}", field.label(), aggregate.name())
+            format!(
+                "{target}{offset} {} · {}",
+                term(language, field.label()),
+                term(language, aggregate.name())
+            )
         }
     }
 }

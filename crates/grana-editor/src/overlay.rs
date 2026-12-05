@@ -1,27 +1,36 @@
 use std::collections::hash_map::DefaultHasher;
 use std::hash::{Hash, Hasher};
 
-use grana_figure::Label;
+use grana_figure::{Label, Legend};
+use grana_i18n::Language;
 use grana_scene::{Item, Scene};
 
 #[derive(Default)]
 pub struct Overlay {
     stamp: Option<u64>,
     labels: Vec<Label>,
+    legends: Vec<Legend>,
+    language: Option<Language>,
 }
 
 impl Overlay {
-    pub fn refresh(&mut self, scene: &Scene) {
+    pub fn refresh(&mut self, scene: &Scene, language: Language) {
         let stamp = stamp(scene);
-        if self.stamp == Some(stamp) {
+        if self.stamp == Some(stamp) && self.language == Some(language) {
             return;
         }
         self.stamp = Some(stamp);
+        self.language = Some(language);
         self.labels = grana_figure::labels(scene, scene.time());
+        self.legends = grana_figure::legends(scene, language);
     }
 
     pub fn labels(&self) -> &[Label] {
         &self.labels
+    }
+
+    pub fn legends(&self) -> &[Legend] {
+        &self.legends
     }
 
     pub fn stamp(&self) -> u64 {

@@ -3590,6 +3590,7 @@ version = "0.2.3"
 dependencies = [
  "glam",
  "grana-display",
+ "grana-i18n",
  "grana-measure",
  "grana-object",
  "grana-scene",
@@ -3758,6 +3759,7 @@ dependencies = [
  "grana-figure",
  "grana-file",
  "grana-gpu",
+ "grana-i18n",
  "grana-noise",
  "grana-page",
  "grana-raster",
