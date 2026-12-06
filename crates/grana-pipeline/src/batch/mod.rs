@@ -474,99 +474,105 @@ fn execute(plan: Plan, events: Sender<Event>, cancel: Cancel, gate: Arc<Gate>) {
             .map_or(&[][..], |row| row.quality.as_slice())
             .iter()
     });
-    match grana_report::units_agree(pooled) {
-        Ok(()) => {}
+    let units_agree = match grana_report::units_agree(pooled) {
+        Ok(()) => true,
         Err((first, second, unit)) => {
             let _ = events.send(Event::Failed(format!(
                 "the comparison pools {first} and {second} in {unit:?}, two datasets that report different units; analyse them apart or calibrate both"
             )));
-            return;
+            false
         }
-    }
-    let (report, csv) = grana_report::comparison(compared.into_iter().flat_map(|row| {
-        row.as_ref()
-            .map_or(&[][..], |row| row.quality.as_slice())
-            .iter()
-    }));
-    if let Err(error) = grana_file::write(&plan.output.join("comparison.csv"), csv.as_bytes()) {
-        let _ = events.send(Event::Failed(format!(
-            "failed to write the batch comparison: {error}"
-        )));
-    }
-    if let Err(error) = grana_file::write(
-        &plan.output.join("comparison_significance.csv"),
-        grana_report::significance_table(&report.tests).as_bytes(),
-    ) {
-        let _ = events.send(Event::Failed(format!(
-            "failed to write the batch significance: {error}"
-        )));
-    }
-    if let Err(error) = grana_file::write(
-        &plan.output.join(TREND),
-        grana_report::interaction_table(&report.interactions).as_bytes(),
-    ) {
-        let _ = events.send(Event::Failed(format!(
-            "failed to write the batch time interaction: {error}"
-        )));
-    }
-    if let Err(error) = grana_file::write(
-        &plan.output.join("comparison_frames.csv"),
-        grana_report::comparison_frames(&report.metrics, &report.groups).as_bytes(),
-    ) {
-        let _ = events.send(Event::Failed(format!(
-            "failed to write the batch comparison frames: {error}"
-        )));
-    }
-    if let Err(error) = grana_file::write(
-        &plan.output.join("samples.csv"),
-        grana_report::samples(&report.metrics, &report.groups).as_bytes(),
-    ) {
-        let _ = events.send(Event::Failed(format!(
-            "failed to write the batch comparison samples: {error}"
-        )));
-    }
-    let pages = grana_report::pages(
-        &report,
-        grana_chart::DistributionStyle::Box,
-        pipeline::language(),
-    );
-    let mut recorded = Vec::new();
-    for dataset in &plan.datasets {
-        let path = plan.output.join(dataset.folder()).join(PAGES);
-        if !path.exists() {
-            continue;
+    };
+    let comparison = units_agree.then(|| {
+        let (report, csv) = grana_report::comparison(compared.into_iter().flat_map(|row| {
+            row.as_ref()
+                .map_or(&[][..], |row| row.quality.as_slice())
+                .iter()
+        }));
+        if let Err(error) = grana_file::write(&plan.output.join("comparison.csv"), csv.as_bytes()) {
+            let _ = events.send(Event::Failed(format!(
+                "failed to write the batch comparison: {error}"
+            )));
         }
-        match grana_page::Recorded::read(&path) {
-            Ok(pages) => recorded.extend(pages),
-            Err(detail) => {
+        if let Err(error) = grana_file::write(
+            &plan.output.join("comparison_significance.csv"),
+            grana_report::significance_table(&report.tests).as_bytes(),
+        ) {
+            let _ = events.send(Event::Failed(format!(
+                "failed to write the batch significance: {error}"
+            )));
+        }
+        if let Err(error) = grana_file::write(
+            &plan.output.join(TREND),
+            grana_report::interaction_table(&report.interactions).as_bytes(),
+        ) {
+            let _ = events.send(Event::Failed(format!(
+                "failed to write the batch time interaction: {error}"
+            )));
+        }
+        if let Err(error) = grana_file::write(
+            &plan.output.join("comparison_frames.csv"),
+            grana_report::comparison_frames(&report.metrics, &report.groups).as_bytes(),
+        ) {
+            let _ = events.send(Event::Failed(format!(
+                "failed to write the batch comparison frames: {error}"
+            )));
+        }
+        if let Err(error) = grana_file::write(
+            &plan.output.join("samples.csv"),
+            grana_report::samples(&report.metrics, &report.groups).as_bytes(),
+        ) {
+            let _ = events.send(Event::Failed(format!(
+                "failed to write the batch comparison samples: {error}"
+            )));
+        }
+        let pages = grana_report::pages(
+            &report,
+            grana_chart::DistributionStyle::Box,
+            pipeline::language(),
+        );
+        let mut recorded = Vec::new();
+        for dataset in &plan.datasets {
+            let path = plan.output.join(dataset.folder()).join(PAGES);
+            if !path.exists() {
+                continue;
+            }
+            match grana_page::Recorded::read(&path) {
+                Ok(pages) => recorded.extend(pages),
+                Err(detail) => {
+                    let _ = events.send(Event::Failed(detail));
+                }
+            }
+        }
+        if (!pages.is_empty() || !recorded.is_empty())
+            && let Err(detail) =
+                grana_page::write_report(&pages, &recorded, &plan.output.join(REPORT))
+        {
+            let _ = events.send(Event::Failed(detail));
+        }
+        if !pages.is_empty() {
+            let sheet = grana_chart::Page::Sheet(Box::new(grana_chart::Sheet::new(pages, 2)));
+            if let Err(detail) = grana_page::write_page(&sheet, &plan.output.join(COMPARISON)) {
                 let _ = events.send(Event::Failed(detail));
             }
         }
-    }
-    if (!pages.is_empty() || !recorded.is_empty())
-        && let Err(detail) = grana_page::write_report(&pages, &recorded, &plan.output.join(REPORT))
-    {
-        let _ = events.send(Event::Failed(detail));
-    }
-    if !pages.is_empty() {
-        let sheet = grana_chart::Page::Sheet(Box::new(grana_chart::Sheet::new(pages, 2)));
-        if let Err(detail) = grana_page::write_page(&sheet, &plan.output.join(COMPARISON)) {
+        if let Err(detail) = manifest::write(&plan, &evidence, &rows, &corrections) {
             let _ = events.send(Event::Failed(detail));
         }
+        if let Err(detail) = sheet::write(&plan, &rows, &report) {
+            let _ = events.send(Event::Failed(detail));
+        }
+        if let Err(detail) = sheet::significance(&plan, &report) {
+            let _ = events.send(Event::Failed(detail));
+        }
+        if let Err(detail) = ro_crate::write(&plan, &rows, &evidence) {
+            let _ = events.send(Event::Failed(detail));
+        }
+        report
+    });
+    if let Some(report) = comparison {
+        let _ = events.send(Event::Comparison(report));
     }
-    if let Err(detail) = manifest::write(&plan, &evidence, &rows, &corrections) {
-        let _ = events.send(Event::Failed(detail));
-    }
-    if let Err(detail) = sheet::write(&plan, &rows, &report) {
-        let _ = events.send(Event::Failed(detail));
-    }
-    if let Err(detail) = sheet::significance(&plan, &report) {
-        let _ = events.send(Event::Failed(detail));
-    }
-    if let Err(detail) = ro_crate::write(&plan, &rows, &evidence) {
-        let _ = events.send(Event::Failed(detail));
-    }
-    let _ = events.send(Event::Comparison(report));
     drop(rows);
     let _ = events.send(Event::Done {
         cancelled: cancel.cancelled(),

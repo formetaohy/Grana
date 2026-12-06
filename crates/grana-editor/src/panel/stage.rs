@@ -785,7 +785,7 @@ pub(super) fn toast<'a>(
 ) -> Vec<Element<'a, Message>> {
     let (text, kind) = match (state.io.failure, state.io.message) {
         (Some(failure), _) => (failure.to_string(), grana_session::Kind::Error),
-        (None, Some(message)) => (message.text().to_string(), message.kind()),
+        (None, Some(message)) => (message.text(ctx.language()), message.kind()),
         (None, None) => return Vec::new(),
     };
     let palette = ctx.theme().palette;

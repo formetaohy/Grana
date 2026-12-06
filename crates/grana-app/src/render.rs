@@ -346,10 +346,12 @@ fn open(input: &Path) -> Result<Session, String> {
     if !input.exists() {
         return Err(format!("{} does not exist", input.display()));
     }
+    let language =
+        grana_i18n::Language::from_environment().unwrap_or_else(grana_i18n::Language::system);
     let mut session = Session::new();
     if !matches!(session.open_path(input.to_path_buf()), Transfer::Started) {
         return Err(match session.message() {
-            Some(message) => message.text().to_string(),
+            Some(message) => message.text(language),
             None => format!("{} could not be opened", input.display()),
         });
     }
@@ -362,7 +364,7 @@ fn open(input: &Path) -> Result<Session, String> {
         if let Some(message) = session.message()
             && message.kind() == MessageKind::Error
         {
-            return Err(message.text().to_string());
+            return Err(message.text(language));
         }
         if start.elapsed() >= OPEN_LIMIT {
             return Err(format!(

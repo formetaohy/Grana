@@ -50,9 +50,8 @@ impl Session {
             return false;
         }
         if !path.is_file() || !grana_readout::localization::has_extension(path) {
-            self.message = Some(Message::error(format!(
-                "{} is not a localization table",
-                path.display()
+            self.message = Some(Message::error(Notice::NotLocalizationTable(
+                path.display().to_string(),
             )));
             return false;
         }
@@ -149,14 +148,14 @@ impl Session {
 
     pub(super) fn finish_geff(&mut self, outcome: Result<PathBuf, String>) {
         self.message = Some(match outcome {
-            Ok(path) => Message::info(format!("exported the graph to {}", path.display())),
+            Ok(path) => Message::info(Notice::ExportedGraph(path.display().to_string())),
             Err(detail) => Message::error(detail),
         });
     }
 
     pub(super) fn finish_localizations(&mut self, outcome: Result<PathBuf, String>) {
         self.message = Some(match outcome {
-            Ok(path) => Message::info(format!("exported the localizations to {}", path.display())),
+            Ok(path) => Message::info(Notice::ExportedLocalizations(path.display().to_string())),
             Err(detail) => Message::error(detail),
         });
     }

@@ -1,3 +1,5 @@
+use grana_i18n::Language;
+use grana_i18n::notice::Notice;
 use grana_i18n::task::Label;
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -18,27 +20,27 @@ pub enum Kind {
 }
 
 pub struct Message {
-    text: String,
+    notice: Notice,
     kind: Kind,
 }
 
 impl Message {
-    pub fn error(message: impl Into<String>) -> Self {
+    pub fn error(notice: impl Into<Notice>) -> Self {
         Self {
-            text: message.into(),
+            notice: notice.into(),
             kind: Kind::Error,
         }
     }
 
-    pub fn info(message: impl Into<String>) -> Self {
+    pub fn info(notice: impl Into<Notice>) -> Self {
         Self {
-            text: message.into(),
+            notice: notice.into(),
             kind: Kind::Info,
         }
     }
 
-    pub fn text(&self) -> &str {
-        &self.text
+    pub fn text(&self, language: Language) -> String {
+        self.notice.text(language)
     }
 
     pub fn kind(&self) -> Kind {

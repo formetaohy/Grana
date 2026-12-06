@@ -6,6 +6,7 @@ use crate::task::Progress;
 use grana_object::{MaskEdit, MaskMode, MaskTool, ObjectAnchor, ObjectId};
 use grana_scene::{ObjectKind, ObjectSet, Provenance, SurfaceEdit, SurfaceEditKind};
 
+use grana_i18n::notice::Notice;
 type Deletions = (ObjectSetId, Vec<(u32, Vec<ObjectId>)>);
 type Edited = Vec<grana_pipeline::run::EditedFrame>;
 type EditTask = Progress<Result<Edited, String>>;
@@ -191,9 +192,7 @@ impl Session {
             }
         };
         if !deleted {
-            self.message = Some(Message::error(
-                "every object matches the statistics filters",
-            ));
+            self.message = Some(Message::error(Notice::EveryObjectMatchesStatisticsFilters));
             return false;
         }
         self.defer_relations(set);
@@ -324,13 +323,11 @@ impl Session {
         source: Option<ObjectSetId>,
     ) -> bool {
         if self.recipe.is_some() {
-            self.message = Some(Message::error(
-                "a protocol replay keeps the seeds it staged",
-            ));
+            self.message = Some(Message::error(Notice::ProtocolReplayKeepsSeedsStaged));
             return false;
         }
         if self.busy(set) {
-            self.message = Some(Message::error("the object set is busy with an analysis"));
+            self.message = Some(Message::error(Notice::AnalysisBusy));
             return false;
         }
         let Some(scene) = self.scene.as_mut() else {
@@ -343,9 +340,7 @@ impl Session {
             object.kind(),
             grana_scene::ObjectKind::Surfaces | grana_scene::ObjectKind::Cells
         ) {
-            self.message = Some(Message::error(
-                "only surfaces and cells seed from another object set",
-            ));
+            self.message = Some(Message::error(Notice::OnlySurfacesCellsSeedAnother));
             return false;
         }
         if object.kind() == grana_scene::ObjectKind::Cells
@@ -356,24 +351,20 @@ impl Session {
                     .is_none_or(|source| source.kind() != grana_scene::ObjectKind::Surfaces)
             })
         {
-            self.message = Some(Message::error(
-                "the cells grow from a surface nucleus object set",
-            ));
+            self.message = Some(Message::error(Notice::CellsGrowSurfaceNucleusObject));
             return false;
         }
         if let Some(source) = source {
             if source == set {
-                self.message = Some(Message::error("an object set cannot seed from itself"));
+                self.message = Some(Message::error(Notice::ObjectSetSeedItself));
                 return false;
             }
             if scene.objects.get(source).is_none() {
-                self.message = Some(Message::error("the seed source left the scene"));
+                self.message = Some(Message::error(Notice::SeedSourceLeftScene));
                 return false;
             }
             if scene.depends_on(source, set) {
-                self.message = Some(Message::error(
-                    "the seed source already derives from the object set",
-                ));
+                self.message = Some(Message::error(Notice::SeedSourceAlreadyDerivesObject));
                 return false;
             }
         }
@@ -400,7 +391,7 @@ impl Session {
                 return false;
             };
             let Some(derived) = scene.filter_object(source, "filtered", criteria) else {
-                self.message = Some(Message::error("the object set cannot be derived"));
+                self.message = Some(Message::error(Notice::ObjectSetBeDerived));
                 return false;
             };
             if let Err(detail) = scene.refresh_filtered(derived) {
@@ -788,11 +779,11 @@ impl Session {
 
     pub(super) fn paint_mask(&mut self, request: MaskPaint) -> bool {
         if self.recipe.is_some() {
-            self.message = Some(Message::error("a protocol replay paints no masks"));
+            self.message = Some(Message::error(Notice::ProtocolReplayPaintsMasks));
             return false;
         }
         if self.busy(request.set) {
-            self.message = Some(Message::error("the object set is busy with an analysis"));
+            self.message = Some(Message::error(Notice::AnalysisBusy));
             return false;
         }
         let stroke = match self.stroke(&request) {
@@ -817,7 +808,7 @@ impl Session {
                 let Some(target) = self.scene.as_mut().and_then(|scene| {
                     scene.masked_object(request.set, "masked", vec![stroke.clone()])
                 }) else {
-                    self.message = Some(Message::error("the object set derives no mask"));
+                    self.message = Some(Message::error(Notice::ObjectSetDerivesMask));
                     return false;
                 };
                 created = true;
@@ -838,7 +829,7 @@ impl Session {
                 .as_mut()
                 .is_some_and(|scene| scene.replan_masked(target, strokes));
             if !replanned {
-                self.message = Some(Message::error("the object set carries no mask edits"));
+                self.message = Some(Message::error(Notice::ObjectSetCarriesMaskEdits));
                 return false;
             }
         }
@@ -899,7 +890,7 @@ impl Session {
             .and_then(|object| object.provenance().masking())
             .map(|(source, _)| source);
         let Some(source) = source else {
-            self.message = Some(Message::error("the object set carries no mask edits"));
+            self.message = Some(Message::error(Notice::ObjectSetCarriesMaskEdits));
             return false;
         };
         if let Some(source) = self.object_mut(source) {
@@ -917,11 +908,11 @@ impl Session {
         request: SurfaceEditRequest,
     ) -> bool {
         if self.recipe.is_some() {
-            self.message = Some(Message::error("a protocol replay edits no surfaces"));
+            self.message = Some(Message::error(Notice::ProtocolReplayEditsSurfaces));
             return false;
         }
         if self.busy(set) {
-            self.message = Some(Message::error("the object set is busy with an analysis"));
+            self.message = Some(Message::error(Notice::AnalysisBusy));
             return false;
         }
         let plan = {
@@ -959,7 +950,7 @@ impl Session {
                     .as_mut()
                     .is_some_and(|scene| scene.replan_object(set, edits));
                 if !replanned {
-                    self.message = Some(Message::error("the object set holds no surface edits"));
+                    self.message = Some(Message::error(Notice::ObjectSetHoldsSurfaceEdits));
                     return false;
                 }
                 previous = Some(held);
@@ -971,7 +962,7 @@ impl Session {
                     .as_mut()
                     .and_then(|scene| scene.edited_object(set, "edited", plan))
                 else {
-                    self.message = Some(Message::error("the surface edits derive no object set"));
+                    self.message = Some(Message::error(Notice::SurfaceEditsDeriveObjectSet));
                     return false;
                 };
                 created = true;
@@ -990,11 +981,11 @@ impl Session {
 
     pub(super) fn merge_objects(&mut self, source: ObjectSetId, target: ObjectSetId) -> bool {
         if self.recipe.is_some() {
-            self.message = Some(Message::error("a protocol replay merges no object sets"));
+            self.message = Some(Message::error(Notice::ProtocolReplayMergesObjectSets));
             return false;
         }
         if self.busy(source) || self.busy(target) {
-            self.message = Some(Message::error("the object set is busy with an analysis"));
+            self.message = Some(Message::error(Notice::AnalysisBusy));
             return false;
         }
         let merged = match self.scene.as_mut() {

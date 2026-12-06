@@ -9,6 +9,7 @@ use super::*;
 use crate::task::{Poll, Task};
 use crate::view::StitchView;
 
+use grana_i18n::notice::Notice;
 pub struct Stitch {
     folder: PathBuf,
     scan: Option<Arc<Folder>>,
@@ -232,9 +233,7 @@ impl Session {
                 grana_log::info!(target: "grana::session", path = %path.display(), "the stitched mosaic was written");
                 self.stitch = None;
                 if self.dirty() {
-                    self.message = Some(Message::info(
-                        "the stitched mosaic is ready, and the unsaved analysis stays open until it is saved",
-                    ));
+                    self.message = Some(Message::info(Notice::StitchedMosaicReadyUnsavedAnalysis));
                 } else {
                     self.open_mosaic(path);
                 }
@@ -254,9 +253,7 @@ impl Session {
                 if let Some(stitch) = self.stitch.as_mut() {
                     stitch.running = None;
                 }
-                self.message = Some(Message::error(
-                    "the stitcher stopped before it wrote the mosaic".to_string(),
-                ));
+                self.message = Some(Message::error(Notice::StitcherStoppedWroteMosaic));
                 true
             }
         }
@@ -273,9 +270,7 @@ impl Session {
             Poll::Event(Ok(folder)) => {
                 stitch.scanning = None;
                 if folder.count() < 2 {
-                    self.message = Some(Message::error(
-                        "a tile folder holds at least two images".to_string(),
-                    ));
+                    self.message = Some(Message::error(Notice::TileFolderHoldsAtLeast));
                     self.stitch = None;
                     return true;
                 }
@@ -283,9 +278,8 @@ impl Session {
                     let output = stitch.output.clone();
                     self.stitch = None;
                     if self.dirty() {
-                        self.message = Some(Message::info(
-                            "the stitched mosaic is ready, and the unsaved analysis stays open until it is saved",
-                        ));
+                        self.message =
+                            Some(Message::info(Notice::StitchedMosaicReadyUnsavedAnalysis));
                     } else {
                         self.open_mosaic(output);
                     }
@@ -310,9 +304,7 @@ impl Session {
             Poll::Empty => false,
             Poll::Closed => {
                 grana_log::error!(target: "grana::session", "the tile scanner stopped before it finished");
-                self.message = Some(Message::error(
-                    "the tile folder could not be scanned".to_string(),
-                ));
+                self.message = Some(Message::error(Notice::TileFolderCouldBeScanned));
                 self.stitch = None;
                 true
             }

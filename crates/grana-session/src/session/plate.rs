@@ -2,6 +2,7 @@ use std::path::PathBuf;
 
 use super::*;
 
+use grana_i18n::notice::Notice;
 impl Session {
     pub(super) fn start_previews(&mut self) {
         if self.tasks.previews().is_some() {
@@ -24,14 +25,14 @@ impl Session {
 
     pub(super) fn finish_montage(&mut self, outcome: Result<PathBuf, String>) {
         self.message = Some(match outcome {
-            Ok(path) => Message::info(format!("wrote the plate montage to {}", path.display())),
+            Ok(path) => Message::info(Notice::WroteMontage(path.display().to_string())),
             Err(detail) => Message::error(detail),
         });
     }
 
     pub(super) fn export_plate(&mut self) {
         let Some(plate) = self.plate.as_ref() else {
-            self.message = Some(Message::error("no plate is open"));
+            self.message = Some(Message::error(Notice::NoPlate));
             return;
         };
         let name = format!("{}-plate.png", crate::slug(plate.name()));
@@ -47,15 +48,15 @@ impl Session {
 
     pub fn export_plate_montage(&mut self, path: PathBuf) -> bool {
         let Some(plate) = self.plate.as_ref() else {
-            self.message = Some(Message::error("no plate is open"));
+            self.message = Some(Message::error(Notice::NoPlate));
             return false;
         };
         if self.tasks.montage.is_some() {
-            self.message = Some(Message::error("a plate montage is already running"));
+            self.message = Some(Message::error(Notice::PlateMontageAlreadyRunning));
             return false;
         }
         let Some(source) = self.source.as_ref().map(Loader::source) else {
-            self.message = Some(Message::error("the plate has no source to read"));
+            self.message = Some(Message::error(Notice::PlateSourceRead));
             return false;
         };
         self.message = None;

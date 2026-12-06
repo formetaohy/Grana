@@ -340,7 +340,9 @@ impl Session {
                     if !finished {
                         self.batch_running = false;
                         self.batch_paused = false;
-                        self.batch_message = Some("the batch worker stopped".to_string());
+                        if !fatal {
+                            self.batch_message = Some("the batch worker stopped".to_string());
+                        }
                     }
                     return repaint;
                 }

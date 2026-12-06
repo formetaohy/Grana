@@ -449,7 +449,7 @@ fn status(view: &SessionView<'_>, language: grana_i18n::Language) -> Option<Stat
     }
     if let Some(message) = view.io.message {
         return Some(Status {
-            text: message.text().to_string(),
+            text: message.text(language),
             detail: None,
             busy: false,
             error: message.kind() == Kind::Error,

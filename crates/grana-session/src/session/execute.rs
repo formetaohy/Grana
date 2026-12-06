@@ -4,6 +4,7 @@ use grana_scene::SegmentParams;
 
 use super::edit::{MaskPaint, SurfaceEditRequest};
 
+use grana_i18n::notice::Notice;
 pub(super) struct Recording {
     edit: Edit,
     undo: Undo,
@@ -29,9 +30,7 @@ fn absorb(transfer: Transfer, effects: &mut Effects) {
 impl Session {
     pub fn execute(&mut self, command: Command) -> Effects {
         if !self.access().permits(&command) {
-            self.message = Some(Message::info(
-                "this viewer shows a recorded analysis and cannot change it",
-            ));
+            self.message = Some(Message::info(Notice::ViewerShowsRecordedAnalysisChange));
             return Effects {
                 repaint: true,
                 ..Effects::default()
@@ -103,9 +102,7 @@ impl Session {
                     .and_then(|scene| scene.objects.get_mut(set))
                     .is_some_and(|object| object.set_segment_params(params));
                 if changed {
-                    self.message = Some(Message::info(
-                        "detect the object set to apply the new segmentation settings",
-                    ));
+                    self.message = Some(Message::info(Notice::DetectObjectSetApplyNew2));
                 }
             }
             Command::AddMaskChannel { set } => self.add_mask_channel(set),
@@ -170,9 +167,7 @@ impl Session {
                     .scene
                     .as_mut()
                     .is_some_and(|scene| scene.rename_object(set, &name));
-                self.message = (!renamed).then(|| {
-                    Message::error("object set names differ and do not collide as file names")
-                });
+                self.message = (!renamed).then(|| Message::error(Notice::ObjectSetNamesDifferDo));
             }
             Command::ReorderObject { set, index } => {
                 if let Some(scene) = self.scene.as_mut() {
@@ -212,7 +207,7 @@ impl Session {
                         self.message = None;
                     }
                     None => {
-                        self.message = Some(Message::error("the object set cannot be copied"));
+                        self.message = Some(Message::error(Notice::ObjectSetBeCopied));
                     }
                 }
             }
@@ -257,9 +252,7 @@ impl Session {
                         .any(|entry| entry.spec().mask() == Some(set))
                 });
                 if masked {
-                    self.message = Some(Message::error(
-                        "a mask channel derives from this object set",
-                    ));
+                    self.message = Some(Message::error(Notice::MaskChannelDerivesObjectSet));
                 } else {
                     self.remove_object(set);
                 }
@@ -281,9 +274,7 @@ impl Session {
                         self.recut = None;
                     }
                     if kept {
-                        self.message = Some(Message::info(
-                            "the analysis stopped and the object set kept the geometry, curation and tracks it held before it",
-                        ));
+                        self.message = Some(Message::info(Notice::AnalysisStoppedObjectSetKept));
                     }
                 }
             }
@@ -595,8 +586,7 @@ impl Session {
                     .scene
                     .as_mut()
                     .is_some_and(|scene| scene.cut_track(set, time, object));
-                self.message = (!cut)
-                    .then(|| Message::error("the track ends at this frame and cannot be cut"));
+                self.message = (!cut).then(|| Message::error(Notice::TrackEndsAtFrameBe));
             }
             Command::JoinTracks {
                 set,
@@ -607,8 +597,7 @@ impl Session {
                     .scene
                     .as_mut()
                     .is_some_and(|scene| scene.join_tracks(set, source, target));
-                self.message = (!joined)
-                    .then(|| Message::error("a track joins a later track that starts a lineage"));
+                self.message = (!joined).then(|| Message::error(Notice::TrackJoinsLaterTrackThat));
             }
             Command::DivideTracks {
                 set,
@@ -620,9 +609,7 @@ impl Session {
                     .scene
                     .as_mut()
                     .is_some_and(|scene| scene.divide_tracks(set, parent, first, second));
-                self.message = (!divided).then(|| {
-                    Message::error("a division links a track end to two later lineage starts")
-                });
+                self.message = (!divided).then(|| Message::error(Notice::DivisionLinksTrackEndTwo));
             }
             Command::MergeTracks {
                 set,
@@ -634,25 +621,23 @@ impl Session {
                     .scene
                     .as_mut()
                     .is_some_and(|scene| scene.merge_tracks(set, first, second, child));
-                self.message = (!merged).then(|| {
-                    Message::error("a merge joins two earlier track ends to a later lineage start")
-                });
+                self.message = (!merged).then(|| Message::error(Notice::MergeJoinsTwoEarlierTrack));
             }
             Command::ReparentTrack { set, child, parent } => {
                 let adopted = self
                     .scene
                     .as_mut()
                     .is_some_and(|scene| scene.reparent_track(set, child, parent));
-                self.message = (!adopted)
-                    .then(|| Message::error("a parent track ends before its daughter starts"));
+                self.message =
+                    (!adopted).then(|| Message::error(Notice::ParentTrackEndsDaughterStarts));
             }
             Command::DetachTrack { set, child } => {
                 let detached = self
                     .scene
                     .as_mut()
                     .is_some_and(|scene| scene.detach_track(set, child));
-                self.message = (!detached)
-                    .then(|| Message::error("the track starts a lineage and has no parent"));
+                self.message =
+                    (!detached).then(|| Message::error(Notice::TrackStartsLineageParent));
             }
             Command::SetRegion(region) => {
                 if let Some(scene) = self.scene.as_mut() {
@@ -666,13 +651,11 @@ impl Session {
             }
             Command::SetVoxelSize { spacing, retention } => {
                 if !self.analysis.is_empty() || self.tasks.writing() {
-                    self.message = Some(Message::error(
-                        "wait for the running analysis or export before changing the voxel size",
-                    ));
+                    self.message = Some(Message::error(Notice::WaitRunningAnalysisOrExport));
                     return Effects::default();
                 }
                 let Some(scene) = self.scene.as_mut() else {
-                    self.message = Some(Message::error("no dataset is open"));
+                    self.message = Some(Message::error(Notice::NoDataset));
                     return Effects::default();
                 };
                 let changed = match scene.recalibrate(spacing, retention) {
@@ -1129,9 +1112,7 @@ impl Session {
                 detail = fault.detail(),
                 "the recorded state does not fit the scene"
             );
-            self.message = Some(Message::error(
-                "the recorded state no longer fits this scene, so it was not restored",
-            ));
+            self.message = Some(Message::error(Notice::RecordedStateLongerFitsScene));
             return;
         }
         let derived = scene.derived_shared() != derived;

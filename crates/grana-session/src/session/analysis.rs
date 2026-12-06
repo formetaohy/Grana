@@ -4,6 +4,7 @@ use super::localization::still_current;
 use grana_calibration::Settings;
 use grana_pipeline::run::{GrowRequest, SegmentRequest};
 
+use grana_i18n::notice::Notice;
 const CALIBRATION_ITERATIONS: u32 = 10;
 
 enum DetectPlan {
@@ -52,12 +53,12 @@ impl Session {
         });
         let Some((line, names, spacing, time, warps, context)) = prepared else {
             self.message = Some(Message::error(
-                "choose a distance annotation to sample a profile",
+                Notice::ChooseDistanceAnnotationSampleProfile,
             ));
             return;
         };
         let Some(channels) = self.analysis_channels() else {
-            self.message = Some(Message::error("open a dataset before sampling a profile"));
+            self.message = Some(Message::error(Notice::OpenDatasetSamplingProfile));
             return;
         };
         let source = grana_pipeline::ProfileSource::new(&channels, time, warps);
@@ -117,14 +118,12 @@ impl Session {
         });
         let Some((at, time, reach, context, names, warps)) = prepared else {
             self.message = Some(Message::error(
-                "choose a measurement point to sample its intensities",
+                Notice::ChooseMeasurementPointSampleIntensities,
             ));
             return;
         };
         let Some(channels) = self.analysis_channels() else {
-            self.message = Some(Message::error(
-                "open a dataset before sampling a measurement point",
-            ));
+            self.message = Some(Message::error(Notice::OpenDatasetSamplingMeasurementPoint));
             return;
         };
         let sampler = grana_pipeline::points::Sampler::new(channels);
@@ -136,9 +135,7 @@ impl Session {
             }
         };
         if table.channels() != names.len() {
-            self.message = Some(Message::error(
-                "the point sampler measured another channel layout than the dataset holds",
-            ));
+            self.message = Some(Message::error(Notice::PointSamplerMeasuredAnotherChannel));
             return;
         }
         let values = (0..names.len())
@@ -157,17 +154,15 @@ impl Session {
             .as_mut()
             .is_some_and(|scene| scene.annotations.set_sample(id, time, sample));
         self.message = Some(match (stored, means.is_empty()) {
-            (false, _) => Message::error("the measurement point left the scene before it sampled"),
-            (true, true) => {
-                Message::error("the point samples no voxel of the dataset at this frame")
-            }
+            (false, _) => Message::error(Notice::MeasurementPointLeftSceneSampled),
+            (true, true) => Message::error(Notice::PointSamplesVoxelDatasetAt),
             (true, false) => Message::info(format!("F{} · {}", time + 1, means.join(" · "))),
         });
     }
 
     pub(super) fn analysable(&mut self) -> bool {
         if self.scene.is_none() {
-            self.message = Some(Message::error("open a dataset before analysing it"));
+            self.message = Some(Message::error(Notice::OpenDatasetAnalysing));
             return false;
         }
         true
@@ -465,7 +460,7 @@ impl Session {
                     let pair = series.pair();
                     if self.coloc_input().as_ref() != inputs[index].as_ref() {
                         self.message = Some(Message::info(
-                            "the colocalization finished after the channels, drift, pair or mask it measured changed, so its result was discarded",
+                            Notice::ColocalizationFinishedAfterChannelsDrift,
                         ));
                     } else if let Some(scene) = self.scene.as_mut() {
                         scene.coloc.install(*series);
@@ -482,7 +477,7 @@ impl Session {
                     };
                     if self.object_coloc_input(set).as_ref() != inputs[index].as_ref() {
                         self.message = Some(Message::info(
-                            "the object colocalization finished after the objects or channels it measured changed, so its result was discarded",
+                            Notice::ObjectColocalizationFinishedAfterObjects,
                         ));
                     } else if let Some(scene) = self.scene.as_mut() {
                         scene.install_object_coloc(set, *coloc);
@@ -500,9 +495,8 @@ impl Session {
                         _ => false,
                     };
                     if !placed {
-                        self.message = Some(Message::info(
-                            "the super-resolution image finished after the localizations, parameters or region it rendered changed, so it was discarded",
-                        ));
+                        self.message =
+                            Some(Message::info(Notice::SuperResolutionImageFinishedAfter));
                     } else {
                         self.localization.install(set, revision, *report);
                     }
@@ -533,7 +527,7 @@ impl Session {
                         self.install_drift(drift);
                     } else {
                         self.message = Some(Message::info(
-                            "the drift correction finished after the localizations or image it aligned changed, so its result was discarded",
+                            Notice::DriftCorrectionFinishedAfterLocalizations,
                         ));
                     }
                 }
@@ -551,7 +545,7 @@ impl Session {
                         self.install_registration(registration);
                     } else {
                         self.message = Some(Message::info(
-                            "the channel registration finished after the localizations or channels it aligned changed, so its result was discarded",
+                            Notice::ChannelRegistrationFinishedAfterLocalizations,
                         ));
                     }
                 }
@@ -649,13 +643,12 @@ impl Session {
                                 match restart {
                                     Some(cut) => {
                                         self.recut = Some((set, cut));
-                                        self.message = Some(Message::info(
-                                            "the cut finished after the geometry or parameters it measured changed, so it restarted",
-                                        ));
+                                        self.message =
+                                            Some(Message::info(Notice::CutFinishedAfterGeometryOr));
                                     }
                                     None => {
                                         self.message = Some(Message::info(
-                                            "the cut finished after the geometry it measured changed, so its result was discarded",
+                                            Notice::CutFinishedAfterGeometryMeasured,
                                         ));
                                     }
                                 }
@@ -727,13 +720,9 @@ impl Session {
                 .iter()
                 .any(|analysis| analysis.job() == Job::Import(set))
             {
-                self.message = Some(Message::info(
-                    "the import finished after the drift or registration it applied changed, so it restarted",
-                ));
+                self.message = Some(Message::info(Notice::ImportFinishedAfterDriftOr));
             } else {
-                self.message = Some(Message::error(
-                    "the import finished after the drift or registration it applied changed, so it was discarded and cannot restart while the dataset is busy",
-                ));
+                self.message = Some(Message::error(Notice::ImportFinishedAfterDriftOr2));
             }
         }
         for (source, target, shift) in restarted_relations {
@@ -741,9 +730,7 @@ impl Session {
                 self.resume.push((source, target, shift));
             }
             self.resume_relations(source);
-            self.message = Some(Message::info(
-                "the relation finished after the objects it related changed, so its result was discarded",
-            ));
+            self.message = Some(Message::info(Notice::RelationFinishedAfterObjectsRelated));
         }
         let startable = self.recut.is_some_and(|(set, _)| {
             !self
@@ -816,31 +803,23 @@ impl Session {
             return;
         }
         if self.measure.set() != Some(set) {
-            self.message = Some(Message::error(
-                "select the object set in the statistics panel before training",
-            ));
+            self.message = Some(Message::error(Notice::SelectObjectSetStatisticsPanel));
             return;
         }
         if self.measure.group() != Group::Object {
-            self.message = Some(Message::error(
-                "switch the statistics table to objects before training",
-            ));
+            self.message = Some(Message::error(Notice::SwitchStatisticsTableObjectsTraining));
             return;
         }
         let Some(rows) = self.measure.current_rows().map(|rows| rows.rows().to_vec()) else {
-            self.message = Some(Message::error("the object set holds no measurement table"));
+            self.message = Some(Message::error(Notice::ObjectSetHoldsMeasurementTable));
             return;
         };
         if rows.is_empty() {
-            self.message = Some(Message::error(
-                "gate the objects with statistics filters before training",
-            ));
+            self.message = Some(Message::error(Notice::GateObjectsStatisticsFiltersTraining));
             return;
         }
         if features.is_empty() {
-            self.message = Some(Message::error(
-                "choose at least one measurement to train the classifier",
-            ));
+            self.message = Some(Message::error(Notice::ChooseAtLeastOneMeasurement));
             return;
         }
         let outcome = self
@@ -1058,9 +1037,7 @@ impl Session {
             )
         });
         if busy {
-            self.message = Some(Message::error(
-                "the object sets are being detected before they relate",
-            ));
+            self.message = Some(Message::error(Notice::ObjectSetsBeingDetectedThey));
             return false;
         }
         let Some(scene) = self.scene.as_mut() else {
@@ -1071,9 +1048,7 @@ impl Session {
             .get(source)
             .is_some_and(|set| set.detected() == 0)
         {
-            self.message = Some(Message::error(
-                "the object set holds no objects to relate from",
-            ));
+            self.message = Some(Message::error(Notice::ObjectSetHoldsObjectsRelate));
             return false;
         }
         if scene
@@ -1081,9 +1056,7 @@ impl Session {
             .get(target)
             .is_some_and(|set| set.detected() == 0)
         {
-            self.message = Some(Message::error(
-                "the target object set holds no objects to relate to",
-            ));
+            self.message = Some(Message::error(Notice::TargetObjectSetHoldsObjects));
             return false;
         }
         if !scene.add_relation(source, target, shift) {
@@ -1153,9 +1126,7 @@ impl Session {
                 return false;
             };
             if to.detected() == 0 {
-                self.message = Some(Message::error(
-                    "the target object set holds no objects to relate to",
-                ));
+                self.message = Some(Message::error(Notice::TargetObjectSetHoldsObjects));
                 return false;
             }
             let gate = scene.relation_gate(source, target);
@@ -1185,25 +1156,21 @@ impl Session {
             return;
         }
         if self.recipe.is_some() {
-            self.message = Some(Message::error(
-                "a protocol replay calibrates the point spread function it records",
-            ));
+            self.message = Some(Message::error(Notice::ProtocolReplayCalibratesPointSpread));
             return;
         }
         if self.loading.is_some() {
             return;
         }
         let Some(channels) = self.analysis_channels() else {
-            self.message = Some(Message::error("open a dataset before calibrating it"));
+            self.message = Some(Message::error(Notice::OpenDatasetCalibrating));
             return;
         };
         let Some(scene) = self.scene.as_ref() else {
             return;
         };
         if source >= scene.base_channels() {
-            self.message = Some(Message::error(
-                "a point spread function is calibrated from a stored channel",
-            ));
+            self.message = Some(Message::error(Notice::PointSpreadFunctionCalibratedStored));
             return;
         }
         if self
@@ -1212,7 +1179,7 @@ impl Session {
             .any(|analysis| analysis.job() == Job::Calibrate)
         {
             self.message = Some(Message::error(
-                "a point spread function calibration is already running",
+                Notice::PointSpreadFunctionCalibrationAlready,
             ));
             return;
         }
@@ -1258,9 +1225,7 @@ impl Session {
             .and_then(|scene| scene.objects.get(root))
             .is_some_and(|object| object.provenance().is_merged());
         if merged {
-            self.message = Some(Message::error(
-                "a merged object set carries no detection to run",
-            ));
+            self.message = Some(Message::error(Notice::MergedObjectSetCarriesDetection));
             return;
         }
         self.start_detect(root);
@@ -1279,9 +1244,7 @@ impl Session {
             .and_then(|scene| scene.objects.get(set))
             .is_some_and(|object| object.provenance().is_imported())
         {
-            self.message = Some(Message::error(
-                "an imported object set is measured from its label image",
-            ));
+            self.message = Some(Message::error(Notice::ImportedObjectSetMeasuredLabel));
             return;
         }
         if self
@@ -1328,7 +1291,7 @@ impl Session {
 
     fn detect_plan(&mut self, set: ObjectSetId) -> Option<DetectPlan> {
         let Some(channels) = self.analysis_channels() else {
-            self.message = Some(Message::error("the dataset is still opening"));
+            self.message = Some(Message::error(Notice::DatasetOpening));
             return None;
         };
         let scene = self.scene.as_ref()?;
@@ -1340,9 +1303,7 @@ impl Session {
             if let Some(set) = spec.mask() {
                 let ready = scene.objects.get(set).is_some_and(|set| set.detected() > 0);
                 if !ready {
-                    self.message = Some(Message::error(
-                        "the mask channel needs its object set detected",
-                    ));
+                    self.message = Some(Message::error(Notice::MaskChannelNeedsObjectSet));
                     return None;
                 }
             }
@@ -1376,9 +1337,7 @@ impl Session {
                 None => None,
                 Some(source) => {
                     if source == set {
-                        self.message = Some(Message::error(
-                            "an object set cannot be limited to its own objects",
-                        ));
+                        self.message = Some(Message::error(Notice::ObjectSetBeLimitedOwn));
                         return None;
                     }
                     let detected = scene
@@ -1386,17 +1345,13 @@ impl Session {
                         .get(source)
                         .is_some_and(|set| set.detected() > 0);
                     if !detected {
-                        self.message = Some(Message::error(
-                            "the analysis mask holds no detected objects",
-                        ));
+                        self.message = Some(Message::error(Notice::NoDetectedObjects));
                         return None;
                     }
                     match scene.mask_frames() {
                         Ok(Some(frames)) => Some(frames),
                         Ok(None) => {
-                            self.message = Some(Message::error(
-                                "the analysis mask holds no detected objects",
-                            ));
+                            self.message = Some(Message::error(Notice::NoDetectedObjects));
                             return None;
                         }
                         Err(detail) => {
@@ -1408,26 +1363,22 @@ impl Session {
             }
         };
         if scene.dataset.channels()[channel].intensity().span() <= 0.0 {
-            self.message = Some(Message::error(
-                "the selected channel has no intensity range to detect",
-            ));
+            self.message = Some(Message::error(Notice::SelectedChannelIntensityRangeDetect));
             return None;
         }
         if region.enabled() && region.voxel_range(channels.pyramid().level(0)).is_none() {
-            self.message = Some(Message::error("the region does not overlap the dataset"));
+            self.message = Some(Message::error(Notice::RegionOutside));
             return None;
         }
         Some(match (params, segment) {
             (ObjectParams::Cells(params), _) => {
                 let Some(source) = seed_source else {
-                    self.message = Some(Message::error("the cells grow from a nucleus object set"));
+                    self.message = Some(Message::error(Notice::CellsGrowNucleusObjectSet));
                     return None;
                 };
                 let nuclei = scene.objects.get(source)?;
                 if nuclei.detected() == 0 {
-                    self.message = Some(Message::error(
-                        "the nucleus object set holds no detected objects",
-                    ));
+                    self.message = Some(Message::error(Notice::NucleusObjectSetHoldsDetected));
                     return None;
                 }
                 DetectPlan::Grow {
@@ -1496,9 +1447,7 @@ impl Session {
         let restore = previous;
         let (ObjectParams::Surfaces(previous), ObjectParams::Surfaces(params)) = (previous, params)
         else {
-            self.message = Some(Message::info(
-                "detect the object set to apply the new detection settings",
-            ));
+            self.message = Some(Message::info(Notice::DetectObjectSetApplyNew));
             return;
         };
         if previous == params {
@@ -1509,9 +1458,7 @@ impl Session {
             || previous.opening() != params.opening()
             || previous.closing() != params.closing()
         {
-            self.message = Some(Message::info(
-                "detect the object set to apply the new surface settings",
-            ));
+            self.message = Some(Message::info(Notice::DetectObjectSetApplyNew3));
             return;
         }
         let cut = params.cut();
@@ -1525,9 +1472,7 @@ impl Session {
                 if let Some(target) = self.object_mut(set) {
                     target.set_params(restore);
                 }
-                self.message = Some(Message::error(
-                    "a merged object set only changes its cut filters",
-                ));
+                self.message = Some(Message::error(Notice::MergedObjectSetOnlyChanges));
                 return;
             }
             let detected = self
@@ -1670,16 +1615,14 @@ impl Session {
             return;
         }
         let Some(channels) = self.analysis_channels() else {
-            self.message = Some(Message::error("the dataset is still opening"));
+            self.message = Some(Message::error(Notice::DatasetOpening));
             return;
         };
         let Some(scene) = self.scene.as_ref() else {
             return;
         };
         let Some(pair) = scene.coloc.pair() else {
-            self.message = Some(Message::error(
-                "the dataset needs two channels to colocalize",
-            ));
+            self.message = Some(Message::error(Notice::DatasetNeedsTwoChannelsColocalize));
             return;
         };
         if [pair.a(), pair.b()]
@@ -1687,13 +1630,13 @@ impl Session {
             .any(|channel| scene.dataset.channels()[*channel].intensity().span() <= 0.0)
         {
             self.message = Some(Message::error(
-                "the selected channels have no intensity range to colocalize",
+                Notice::SelectedChannelsIntensityRangeColocalize,
             ));
             return;
         }
         let region = scene.region;
         if region.enabled() && region.voxel_range(channels.pyramid().level(0)).is_none() {
-            self.message = Some(Message::error("the region does not overlap the dataset"));
+            self.message = Some(Message::error(Notice::RegionOutside));
             return;
         }
         let settings = scene.coloc.settings();
@@ -1707,17 +1650,13 @@ impl Session {
                     .get(mask)
                     .is_some_and(|set| set.detected() > 0);
                 if !detected {
-                    self.message = Some(Message::error(
-                        "the analysis mask holds no detected objects",
-                    ));
+                    self.message = Some(Message::error(Notice::NoDetectedObjects));
                     return;
                 }
                 match scene.mask_frames() {
                     Ok(Some(frames)) => Some(frames),
                     Ok(None) => {
-                        self.message = Some(Message::error(
-                            "the analysis mask holds no detected objects",
-                        ));
+                        self.message = Some(Message::error(Notice::NoDetectedObjects));
                         return;
                     }
                     Err(detail) => {
@@ -1762,7 +1701,7 @@ impl Session {
             return;
         }
         let Some(channels) = self.analysis_channels() else {
-            self.message = Some(Message::error("the dataset is still opening"));
+            self.message = Some(Message::error(Notice::DatasetOpening));
             return;
         };
         let Some(scene) = self.scene.as_ref() else {
@@ -1779,9 +1718,7 @@ impl Session {
             return;
         }
         let Some(pair) = scene.coloc.pair() else {
-            self.message = Some(Message::error(
-                "the dataset needs two channels to colocalize",
-            ));
+            self.message = Some(Message::error(Notice::DatasetNeedsTwoChannelsColocalize));
             return;
         };
         let measured = object.measured_channels();
@@ -1797,13 +1734,13 @@ impl Session {
             .any(|channel| scene.dataset.channels()[*channel].intensity().span() <= 0.0)
         {
             self.message = Some(Message::error(
-                "the selected channels have no intensity range to colocalize",
+                Notice::SelectedChannelsIntensityRangeColocalize,
             ));
             return;
         }
         let region = scene.region;
         if region.enabled() && region.voxel_range(channels.pyramid().level(0)).is_none() {
-            self.message = Some(Message::error("the region does not overlap the dataset"));
+            self.message = Some(Message::error(Notice::RegionOutside));
             return;
         }
         let source = object.source();
@@ -1856,19 +1793,15 @@ impl Session {
             return;
         };
         if object.kind() != grana_scene::ObjectKind::Spots {
-            self.message = Some(Message::error(
-                "localization drift aligns a spot object set",
-            ));
+            self.message = Some(Message::error(Notice::LocalizationDriftAlignsSpotObject));
             return;
         }
         if object.localization().is_none() {
-            self.message = Some(Message::error(
-                "the object set carries no localization table to align",
-            ));
+            self.message = Some(Message::error(Notice::ObjectSetCarriesLocalizationTable));
             return;
         }
         if scene.frame_count() < 2 {
-            self.message = Some(Message::error("the dataset holds one frame to align"));
+            self.message = Some(Message::error(Notice::DatasetHoldsOneFrameAlign));
             return;
         }
         let channel = object.channel();
@@ -1901,38 +1834,30 @@ impl Session {
             return;
         }
         let Some(channels) = self.source.as_ref().and_then(Loader::channels) else {
-            self.message = Some(Message::error("the dataset is still opening"));
+            self.message = Some(Message::error(Notice::DatasetOpening));
             return;
         };
         let Some(scene) = self.scene.as_ref() else {
             return;
         };
         if scene.frame_count() < 2 {
-            self.message = Some(Message::error("the dataset holds one frame to align"));
+            self.message = Some(Message::error(Notice::DatasetHoldsOneFrameAlign));
             return;
         }
         if channel >= scene.dataset.channels().len() {
-            self.message = Some(Message::error(
-                "the protocol aligns a channel the dataset does not hold",
-            ));
+            self.message = Some(Message::error(Notice::ProtocolAlignsChannelDatasetDoes));
             return;
         }
         if channel >= scene.base_channels() {
-            self.message = Some(Message::error(
-                "the drift correction aligns a stored channel",
-            ));
+            self.message = Some(Message::error(Notice::DriftCorrectionAlignsStoredChannel));
             return;
         }
         if reference >= scene.frame_count() {
-            self.message = Some(Message::error(
-                "the protocol aligns to a frame the dataset does not hold",
-            ));
+            self.message = Some(Message::error(Notice::ProtocolAlignsFrameDatasetDoes));
             return;
         }
         if scene.dataset.channels()[channel].intensity().span() <= 0.0 {
-            self.message = Some(Message::error(
-                "the selected channel has no intensity range to align",
-            ));
+            self.message = Some(Message::error(Notice::SelectedChannelIntensityRangeAlign));
             return;
         }
         self.message = None;
@@ -2008,12 +1933,12 @@ impl Session {
             return;
         };
         if scene.base_channels() < 2 {
-            self.message = Some(Message::error("the dataset holds one channel to register"));
+            self.message = Some(Message::error(Notice::DatasetHoldsOneChannelRegister));
             return;
         }
         if reference >= scene.base_channels() {
             self.message = Some(Message::error(
-                "the channel registration aligns a stored channel",
+                Notice::ChannelRegistrationAlignsStoredChannel,
             ));
             return;
         }
@@ -2033,7 +1958,7 @@ impl Session {
             .map(|(set, _)| *set)
         else {
             self.message = Some(Message::error(
-                "the selected channel carries no localization table to register from",
+                Notice::SelectedChannelCarriesLocalizationTable,
             ));
             return;
         };
@@ -2047,9 +1972,7 @@ impl Session {
             moving.push(*set);
         }
         if moving.is_empty() {
-            self.message = Some(Message::error(
-                "another channel needs a localization table to register",
-            ));
+            self.message = Some(Message::error(Notice::AnotherChannelNeedsLocalizationTable));
             return;
         }
         let scale = scene
@@ -2097,7 +2020,7 @@ impl Session {
             return;
         }
         let Some(channels) = self.source.as_ref().and_then(Loader::channels) else {
-            self.message = Some(Message::error("the dataset is still opening"));
+            self.message = Some(Message::error(Notice::DatasetOpening));
             return;
         };
         let stored = {
@@ -2105,12 +2028,12 @@ impl Session {
                 return;
             };
             if scene.base_channels() < 2 {
-                self.message = Some(Message::error("the dataset holds one channel to register"));
+                self.message = Some(Message::error(Notice::DatasetHoldsOneChannelRegister));
                 return;
             }
             if reference >= scene.base_channels() {
                 self.message = Some(Message::error(
-                    "the channel registration aligns a stored channel",
+                    Notice::ChannelRegistrationAlignsStoredChannel,
                 ));
                 return;
             }
@@ -2140,9 +2063,7 @@ impl Session {
 
     fn install_drift(&mut self, drift: grana_scene::Drift) {
         let Some(recording) = self.begin_change(Edit::new(Action::Drift)) else {
-            self.message = Some(Message::info(
-                "the drift correction finished while the document was loading, so its result was discarded",
-            ));
+            self.message = Some(Message::info(Notice::DriftCorrectionFinishedWhileDocument));
             return;
         };
         if let Some(scene) = self.scene.as_mut() {
@@ -2155,7 +2076,7 @@ impl Session {
     fn install_registration(&mut self, registration: grana_scene::Registration) {
         let Some(recording) = self.begin_change(Edit::new(Action::Registration)) else {
             self.message = Some(Message::info(
-                "the channel registration finished while the document was loading, so its result was discarded",
+                Notice::ChannelRegistrationFinishedWhileDocument,
             ));
             return;
         };

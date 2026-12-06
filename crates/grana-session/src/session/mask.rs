@@ -6,6 +6,7 @@ use super::derived::{PendingChannel, calibrate};
 
 use super::*;
 
+use grana_i18n::notice::Notice;
 impl Session {
     pub(super) fn install_channels(&mut self) {
         let Some(image) = self
@@ -28,9 +29,7 @@ impl Session {
 
     pub(super) fn add_mask_channel(&mut self, set: ObjectSetId) {
         if self.recipe.is_some() {
-            self.message = Some(Message::error(
-                "a protocol replay builds its own mask channels",
-            ));
+            self.message = Some(Message::error(Notice::ProtocolReplayBuildsOwnMask));
             return;
         }
         let name = {
@@ -55,20 +54,16 @@ impl Session {
         };
         self.message = None;
         self.relayout_channels();
-        self.message = Some(Message::info(format!(
-            "masked channel {name} counts the signal inside the objects"
-        )));
+        self.message = Some(Message::info(Notice::MaskedChannelCounts(name)));
     }
 
     pub(super) fn add_restore_channel(&mut self, source: usize, psf: Psf, iterations: u32) -> bool {
         if self.recipe.is_some() {
-            self.message = Some(Message::error(
-                "a protocol replay builds its own derived channels",
-            ));
+            self.message = Some(Message::error(Notice::ProtocolChannels));
             return false;
         }
         let Some(channels) = self.source.as_ref().and_then(Loader::channels) else {
-            self.message = Some(Message::error("open a dataset before restoring it"));
+            self.message = Some(Message::error(Notice::OpenDatasetRestoring));
             return false;
         };
         let (fundus, name) = {
@@ -76,9 +71,7 @@ impl Session {
                 return false;
             };
             if source >= scene.base_channels() {
-                self.message = Some(Message::error(
-                    "a restored channel restores a stored channel",
-                ));
+                self.message = Some(Message::error(Notice::RestoredChannelRestoresStoredChannel));
                 return false;
             }
             let fundus = scene.dataset.channels()[source].clone();
@@ -91,9 +84,7 @@ impl Session {
                 .restored_range(source, restoring, iterations)
                 .map_err(|error| error.to_string())
         });
-        self.message = Some(Message::info(format!(
-            "calibrating restored channel {name}"
-        )));
+        self.message = Some(Message::info(Notice::CalibratingRestored(name.clone())));
         self.tasks.start_channel(PendingChannel::AddRestore {
             channels,
             source,
@@ -108,22 +99,18 @@ impl Session {
 
     pub(super) fn add_smooth_channel(&mut self, source: usize, sigma: f32) {
         if self.recipe.is_some() {
-            self.message = Some(Message::error(
-                "a protocol replay builds its own derived channels",
-            ));
+            self.message = Some(Message::error(Notice::ProtocolChannels));
             return;
         }
         let Some(scene) = self.scene.as_ref() else {
             return;
         };
         let Some(info) = scene.dataset.channels().get(source) else {
-            self.message = Some(Message::error("the smoothed channel is missing"));
+            self.message = Some(Message::error(Notice::SmoothedChannelMissing));
             return;
         };
         if info.intensity().span() <= 0.0 {
-            self.message = Some(Message::error(
-                "the channel has no intensity range to smooth",
-            ));
+            self.message = Some(Message::error(Notice::ChannelIntensityRangeSmooth));
             return;
         }
         let name = scene.unique_channel_name(&format!("{} smoothed", info.name()));
@@ -138,9 +125,7 @@ impl Session {
                 let name = scene.dataset.channels()[channel].name().to_string();
                 self.message = None;
                 self.relayout_channels();
-                self.message = Some(Message::info(format!(
-                    "smoothed channel {name} smooths {source_name}"
-                )));
+                self.message = Some(Message::info(Notice::SmoothedChannel(name, source_name)));
             }
             Err(detail) => self.message = Some(Message::error(detail)),
         }
@@ -148,16 +133,14 @@ impl Session {
 
     pub(super) fn add_background_channel(&mut self, source: usize, radius: f32) {
         if self.recipe.is_some() {
-            self.message = Some(Message::error(
-                "a protocol replay builds its own derived channels",
-            ));
+            self.message = Some(Message::error(Notice::ProtocolChannels));
             return;
         }
         let Some(scene) = self.scene.as_ref() else {
             return;
         };
         let Some(info) = scene.dataset.channels().get(source) else {
-            self.message = Some(Message::error("the background channel is missing"));
+            self.message = Some(Message::error(Notice::BackgroundChannelMissing));
             return;
         };
         let name = scene.unique_channel_name(&format!("{} background removed", info.name()));
@@ -175,9 +158,7 @@ impl Session {
                 let name = scene.dataset.channels()[channel].name().to_string();
                 self.message = None;
                 self.relayout_channels();
-                self.message = Some(Message::info(format!(
-                    "background channel {name} removes the background of {source_name}"
-                )));
+                self.message = Some(Message::info(Notice::BackgroundChannel(name, source_name)));
             }
             Err(detail) => self.message = Some(Message::error(detail)),
         }
@@ -185,21 +166,15 @@ impl Session {
 
     pub(super) fn add_ratio_channel(&mut self, numerator: usize, denominator: usize) {
         if self.recipe.is_some() {
-            self.message = Some(Message::error(
-                "a protocol replay builds its own derived channels",
-            ));
+            self.message = Some(Message::error(Notice::ProtocolChannels));
             return;
         }
         if numerator == denominator {
-            self.message = Some(Message::error(
-                "a ratio channel divides two distinct channels",
-            ));
+            self.message = Some(Message::error(Notice::RatioChannelDividesTwoDistinct));
             return;
         }
         let Some(channels) = self.source.as_ref().and_then(Loader::channels) else {
-            self.message = Some(Message::error(
-                "open a dataset before deriving a ratio channel",
-            ));
+            self.message = Some(Message::error(Notice::OpenDatasetDerivingRatioChannel));
             return;
         };
         let (up, down, name) = {
@@ -210,7 +185,7 @@ impl Session {
                 scene.dataset.channels().get(numerator).cloned(),
                 scene.dataset.channels().get(denominator).cloned(),
             ) else {
-                self.message = Some(Message::error("the ratio channels are missing"));
+                self.message = Some(Message::error(Notice::RatioChannelsMissing));
                 return;
             };
             let name = scene.unique_channel_name(&format!("{} / {}", up.name(), down.name()));
@@ -222,7 +197,7 @@ impl Session {
                 .ratio_range(numerator, denominator)
                 .map_err(|error| error.to_string())
         });
-        self.message = Some(Message::info(format!("calibrating ratio channel {name}")));
+        self.message = Some(Message::info(Notice::CalibratingRatio(name.clone())));
         self.tasks.start_channel(PendingChannel::AddRatio {
             channels,
             numerator,
@@ -235,15 +210,11 @@ impl Session {
 
     pub(super) fn add_arithmetic_channel(&mut self, terms: Vec<Term>) {
         if self.recipe.is_some() {
-            self.message = Some(Message::error(
-                "a protocol replay builds its own derived channels",
-            ));
+            self.message = Some(Message::error(Notice::ProtocolChannels));
             return;
         }
         let Some(channels) = self.source.as_ref().and_then(Loader::channels) else {
-            self.message = Some(Message::error(
-                "open a dataset before deriving a channel arithmetic",
-            ));
+            self.message = Some(Message::error(Notice::OpenDatasetDerivingChannelArithmetic));
             return;
         };
         let prepared = (|| {
@@ -267,9 +238,7 @@ impl Session {
             Some((name, mixed_tint(&tints)))
         })();
         let Some((name, tint)) = prepared else {
-            self.message = Some(Message::error(
-                "a linear channel sums the channels it names and differs from them",
-            ));
+            self.message = Some(Message::error(Notice::LinearChannelSumsChannelsNames));
             return;
         };
         let offset = 0.0;
@@ -279,7 +248,7 @@ impl Session {
                 .linear_range(&requested, offset)
                 .map_err(|error| error.to_string())
         });
-        self.message = Some(Message::info(format!("calibrating linear channel {name}")));
+        self.message = Some(Message::info(Notice::CalibratingLinear(name.clone())));
         self.tasks.start_channel(PendingChannel::AddArithmetic {
             channels,
             terms,
@@ -292,15 +261,11 @@ impl Session {
 
     pub(super) fn set_arithmetic_channel(&mut self, channel: usize, terms: Vec<Term>, offset: f32) {
         if self.recipe.is_some() {
-            self.message = Some(Message::error(
-                "a protocol replay builds its own derived channels",
-            ));
+            self.message = Some(Message::error(Notice::ProtocolChannels));
             return;
         }
         let Some(channels) = self.source.as_ref().and_then(Loader::channels) else {
-            self.message = Some(Message::error(
-                "open a dataset before deriving a channel arithmetic",
-            ));
+            self.message = Some(Message::error(Notice::OpenDatasetDerivingChannelArithmetic));
             return;
         };
         let valid = (|| {
@@ -320,9 +285,7 @@ impl Session {
             Some(scene.derived()[index].spec().name().to_string())
         })();
         let Some(name) = valid else {
-            self.message = Some(Message::error(
-                "a linear channel sums earlier channels of the dataset and differs from them",
-            ));
+            self.message = Some(Message::error(Notice::LinearChannelSumsEarlierChannels));
             return;
         };
         let requested = terms.clone();
@@ -343,9 +306,7 @@ impl Session {
 
     pub(super) fn add_boolean_channel(&mut self, operator: BooleanOperator, operands: Vec<usize>) {
         if self.recipe.is_some() {
-            self.message = Some(Message::error(
-                "a protocol replay builds its own derived channels",
-            ));
+            self.message = Some(Message::error(Notice::ProtocolChannels));
             return;
         }
         let prepared = (|| {
@@ -359,9 +320,7 @@ impl Session {
             Some((name, mixed_tint(&tints)))
         })();
         let Some((name, tint)) = prepared else {
-            self.message = Some(Message::error(
-                "a boolean channel combines two presence channels of the dataset",
-            ));
+            self.message = Some(Message::error(Notice::BooleanChannelCombinesTwoPresence));
             return;
         };
         let outcome = match self.scene.as_mut() {
@@ -374,9 +333,7 @@ impl Session {
             Ok(_) => {
                 self.message = None;
                 self.relayout_channels();
-                self.message = Some(Message::info(format!(
-                    "boolean channel {name} combines its channels"
-                )));
+                self.message = Some(Message::info(Notice::BooleanChannel(name)));
             }
             Err(detail) => self.message = Some(Message::error(detail)),
         }
@@ -389,9 +346,7 @@ impl Session {
         operands: Vec<usize>,
     ) {
         if self.recipe.is_some() {
-            self.message = Some(Message::error(
-                "a protocol replay builds its own derived channels",
-            ));
+            self.message = Some(Message::error(Notice::ProtocolChannels));
             return;
         }
         let valid = (|| {
@@ -405,9 +360,7 @@ impl Session {
             Some(())
         })();
         if valid.is_none() {
-            self.message = Some(Message::error(
-                "a boolean channel combines two earlier presence channels of the dataset",
-            ));
+            self.message = Some(Message::error(Notice::BooleanChannelCombinesTwoEarlier));
             return;
         }
         let outcome = self.scene.as_mut().map(|scene| {
@@ -427,15 +380,11 @@ impl Session {
 
     pub(super) fn add_bleach_channel(&mut self, source: usize) {
         if self.recipe.is_some() {
-            self.message = Some(Message::error(
-                "a protocol replay builds its own derived channels",
-            ));
+            self.message = Some(Message::error(Notice::ProtocolChannels));
             return;
         }
         let Some(channels) = self.source.as_ref().and_then(Loader::channels) else {
-            self.message = Some(Message::error(
-                "open a dataset before correcting its bleaching",
-            ));
+            self.message = Some(Message::error(Notice::OpenDatasetCorrectingBleaching));
             return;
         };
         if self
@@ -444,7 +393,7 @@ impl Session {
             .is_some_and(|scene| source >= scene.base_channels())
         {
             self.message = Some(Message::error(
-                "a bleach correction normalizes a stored channel",
+                Notice::BleachCorrectionNormalizesStoredChannel,
             ));
             return;
         }
@@ -463,9 +412,7 @@ impl Session {
             ))
         })();
         let Some((name, tint, source_name, drifts)) = prepared else {
-            self.message = Some(Message::error(
-                "the channel has no intensity range to normalize",
-            ));
+            self.message = Some(Message::error(Notice::ChannelIntensityRangeNormalize));
             return;
         };
         let task = calibrate(Arc::clone(&channels), move |channels| {
@@ -473,9 +420,7 @@ impl Session {
                 .bleach_range(source, &drifts)
                 .map_err(|error| error.to_string())
         });
-        self.message = Some(Message::info(format!(
-            "normalizing the bleaching of {source_name}"
-        )));
+        self.message = Some(Message::info(Notice::NormalizingBleach(source_name)));
         self.tasks.start_channel(PendingChannel::AddBleach {
             channels,
             source,
@@ -487,9 +432,7 @@ impl Session {
 
     pub(super) fn set_smooth_channel(&mut self, channel: usize, sigma: f32) {
         if self.recipe.is_some() {
-            self.message = Some(Message::error(
-                "a protocol replay builds its own derived channels",
-            ));
+            self.message = Some(Message::error(Notice::ProtocolChannels));
             return;
         }
         let outcome = match self.scene.as_mut() {
@@ -505,9 +448,7 @@ impl Session {
 
     pub(super) fn set_background_channel(&mut self, channel: usize, radius: f32) {
         if self.recipe.is_some() {
-            self.message = Some(Message::error(
-                "a protocol replay builds its own derived channels",
-            ));
+            self.message = Some(Message::error(Notice::ProtocolChannels));
             return;
         }
         let outcome = match self.scene.as_mut() {
@@ -523,9 +464,7 @@ impl Session {
 
     pub(super) fn set_ratio_channel(&mut self, channel: usize, denominator: usize) {
         if self.recipe.is_some() {
-            self.message = Some(Message::error(
-                "a protocol replay builds its own derived channels",
-            ));
+            self.message = Some(Message::error(Notice::ProtocolChannels));
             return;
         }
         let Some(numerator) = self.scene.as_ref().and_then(|scene| {
@@ -534,13 +473,11 @@ impl Session {
                 .get(channel.checked_sub(scene.base_channels())?)
                 .map(|entry| entry.spec().source())
         }) else {
-            self.message = Some(Message::error("the ratio channel is missing"));
+            self.message = Some(Message::error(Notice::RatioChannelMissing));
             return;
         };
         let Some(channels) = self.source.as_ref().and_then(Loader::channels) else {
-            self.message = Some(Message::error(
-                "open a dataset before deriving a ratio channel",
-            ));
+            self.message = Some(Message::error(Notice::OpenDatasetDerivingRatioChannel));
             return;
         };
         let task = calibrate(Arc::clone(&channels), move |channels| {
@@ -559,9 +496,7 @@ impl Session {
 
     pub(super) fn set_restore_channel(&mut self, channel: usize, psf: Psf, iterations: u32) {
         if self.recipe.is_some() {
-            self.message = Some(Message::error(
-                "a protocol replay builds its own derived channels",
-            ));
+            self.message = Some(Message::error(Notice::ProtocolChannels));
             return;
         }
         let outcome = match self.scene.as_mut() {
@@ -597,9 +532,7 @@ impl Session {
 
     pub(super) fn remove_derived_channel(&mut self, channel: usize) {
         if self.recipe.is_some() {
-            self.message = Some(Message::error(
-                "a protocol replay keeps the mask channels it staged",
-            ));
+            self.message = Some(Message::error(Notice::ProtocolReplayKeepsMaskChannels));
             return;
         }
         let removed = {
@@ -673,9 +606,8 @@ impl Session {
                         self.accept_channel(pending, intensity);
                     }
                     _ => {
-                        self.message = Some(Message::info(
-                            "the derived channel finished after the channels it measured changed, so its range was discarded",
-                        ));
+                        self.message =
+                            Some(Message::info(Notice::DerivedChannelFinishedAfterChannels));
                     }
                 }
             }
@@ -752,7 +684,7 @@ impl Session {
                         .map(|channel| channel.name().to_string()),
                 );
                 let (Some(up), Some(down)) = names else {
-                    self.message = Some(Message::error("the ratio channels are missing"));
+                    self.message = Some(Message::error(Notice::RatioChannelsMissing));
                     return;
                 };
                 match scene.add_derived(DerivedSpec::ratio(
@@ -816,9 +748,8 @@ impl Session {
                         .map(|entry| entry.spec().source())
                 });
                 if source != Some(numerator) {
-                    self.message = Some(Message::error(
-                        "the ratio channel changed while it was calibrating",
-                    ));
+                    self.message =
+                        Some(Message::error(Notice::RatioChannelChangedWhileCalibrating));
                     return;
                 }
                 let outcome = self
@@ -876,9 +807,8 @@ impl Session {
                         })
                 });
                 if !held {
-                    self.message = Some(Message::error(
-                        "the linear channel changed while it was calibrating",
-                    ));
+                    self.message =
+                        Some(Message::error(Notice::LinearChannelChangedWhileCalibrating));
                     return;
                 }
                 let outcome = self.scene.as_mut().map(|scene| {

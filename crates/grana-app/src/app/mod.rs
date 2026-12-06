@@ -482,7 +482,10 @@ impl App {
             return None;
         }
         Some(match self.session.message() {
-            Some(message) => format!("the dataset never opened: {}", message.text()),
+            Some(message) => format!(
+                "the dataset never opened: {}",
+                message.text(self.workspace.language)
+            ),
             None => "the dataset never opened".to_string(),
         })
     }

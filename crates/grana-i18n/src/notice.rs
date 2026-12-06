@@ -1,0 +1,1071 @@
+use crate::Language;
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum Notice {
+    Detail(String),
+    ProtocolChannels,
+    ExportRunning,
+    DatasetOpening,
+    AnalysisBusy,
+    RegionOutside,
+    NoDataset,
+    NoPlate,
+    NoNamedView,
+    RatioChannelsMissing,
+    NoDetectedObjects,
+    MeasureRelationExportingPairs,
+    OnlyImportedObjectSetReads,
+    OpenDatasetDerivingChannelArithmetic,
+    OpenDatasetDerivingRatioChannel,
+    OpenDatasetExportingMeasurementPoints,
+    ChannelRegistrationAlignsStoredChannel,
+    DatasetHoldsOneChannelRegister,
+    DatasetHoldsOneFrameAlign,
+    DatasetNeedsTwoChannelsColocalize,
+    ObjectSetCarriesMaskEdits,
+    SelectedChannelsIntensityRangeColocalize,
+    StatisticsBeingMeasuredTheyExported,
+    StitchedMosaicReadyUnsavedAnalysis,
+    TargetObjectSetHoldsObjects,
+    DatasetFileOrRemoteSource,
+    ViewerShowsRecordedAnalysisSave,
+    BleachCorrectionNormalizesStoredChannel,
+    BooleanChannelCombinesTwoEarlier,
+    BooleanChannelCombinesTwoPresence,
+    DivisionLinksTrackEndTwo,
+    LabelExportAlreadyRunning,
+    LinearChannelSumsEarlierChannels,
+    LinearChannelSumsChannelsNames,
+    MaskChannelDerivesObjectSet,
+    MergeJoinsTwoEarlierTrack,
+    MergedObjectSetCarriesDetection,
+    MergedObjectSetOnlyChanges,
+    ParentTrackEndsDaughterStarts,
+    PlateMontageAlreadyRunning,
+    PointSpreadFunctionCalibrationAlready,
+    PointSpreadFunctionCalibratedStored,
+    ProjectTransferAlreadyRunning,
+    ProtocolReplayBuildsOwnMask,
+    ProtocolReplayCalibratesPointSpread,
+    ProtocolReplayEditsSurfaces,
+    ProtocolReplayKeepsMaskChannels,
+    ProtocolReplayKeepsSeedsStaged,
+    ProtocolReplayMergesObjectSets,
+    ProtocolReplayOwnsLabelImages,
+    ProtocolReplayPaintsMasks,
+    RatioChannelDividesTwoDistinct,
+    RestoredChannelRestoresStoredChannel,
+    SharePackageNeedsLocalDataset,
+    TileFolderHoldsAtLeast,
+    TrackJoinsLaterTrackThat,
+    ImportedObjectSetMeasuredLabel,
+    ObjectSetBeLimitedOwn,
+    ObjectSetSeedItself,
+    AnotherChannelNeedsLocalizationTable,
+    CaptureOrLoadProtocolFirst,
+    ChooseDistanceAnnotationSampleProfile,
+    ChooseMeasurementPointSampleIntensities,
+    ChooseObjectSetExportingSpatial,
+    ChooseObjectSetExportingStatistics,
+    ChooseAtLeastOneMeasurement,
+    DetectObjectSetApplyNew,
+    DetectObjectSetApplyNew2,
+    DetectObjectSetApplyNew3,
+    EveryObjectMatchesStatisticsFilters,
+    GateObjectsStatisticsFiltersTraining,
+    LabelImagesWrittenIntoLocal,
+    LocalizationDriftAlignsSpotObject,
+    ObjectSetNamesDifferDo,
+    OnlyFilamentSetCarriesSholl,
+    OnlySurfacesCellsSeedAnother,
+    OpenDatasetAnalysing,
+    OpenDatasetApplyingProtocol,
+    OpenDatasetCalibrating,
+    OpenDatasetCorrectingBleaching,
+    OpenDatasetExportingSharePackage,
+    OpenDatasetExportingShollAnalysis,
+    OpenDatasetExportingProvenance,
+    OpenDatasetRestoring,
+    OpenDatasetSamplingMeasurementPoint,
+    OpenDatasetSamplingProfile,
+    OpenDatasetSaveView,
+    PlaceMeasurementPointExportingThem,
+    RenderSuperResolutionImageCurrent,
+    SelectObjectSetStatisticsPanel,
+    SwitchStatisticsTableObjectsTraining,
+    AnalysisCarriesProtocol,
+    AnalysisTooLargeAutomaticSnapshot,
+    AnalysisStoppedObjectSetKept,
+    AnsweredInquiryLongerBelongsSession,
+    BackgroundChannelMissing,
+    CellsGrowNucleusObjectSet,
+    CellsGrowSurfaceNucleusObject,
+    ChannelIntensityRangeNormalize,
+    ChannelIntensityRangeSmooth,
+    ChannelRegistrationFinishedAfterLocalizations,
+    ChannelRegistrationFinishedWhileDocument,
+    ColocalizationFinishedAfterChannelsDrift,
+    CurrentViewReadySharePackage,
+    CutFinishedAfterGeometryMeasured,
+    CutFinishedAfterGeometryOr,
+    DatasetDeclaresPositiveFrameInterval,
+    DatasetDecodesExportsMeasurementPoints,
+    DatasetDoesHoldSceneRun,
+    DatasetHoldsStoredResolutionLevel,
+    DatasetStillOpeningCanExport,
+    DatasetReaderStopped,
+    DerivedChannelFinishedAfterChannels,
+    DriftCorrectionAlignsStoredChannel,
+    DriftCorrectionFinishedAfterLocalizations,
+    DriftCorrectionFinishedWhileDocument,
+    ImportFinishedAfterDriftOr,
+    ImportFinishedAfterDriftOr2,
+    LinearChannelChangedWhileCalibrating,
+    LoadedDatasetCarriesFingerprintProject,
+    LoadedDatasetCarriesFingerprintShare,
+    LocalizationTableCarriesPhotonCount,
+    MaskChannelNeedsObjectSet,
+    MeasurementPointLeftSceneSampled,
+    MeshExportStoppedFilesWritten,
+    NucleusObjectSetHoldsDetected,
+    ObjectColocalizationFinishedAfterObjects,
+    ObjectSetBeCopied,
+    ObjectSetBeDerived,
+    ObjectSetCarriesLocalizationTable,
+    ObjectSetDerivesMask,
+    ObjectSetHoldsMeasurementTable,
+    ObjectSetHoldsObjectsRelate,
+    ObjectSetHoldsSurfaceEdits,
+    ObjectSetsBeingDetectedThey,
+    PlateSourceRead,
+    PointSamplerMeasuredAnotherChannel,
+    PointSamplesVoxelDatasetAt,
+    ProjectAnalysisDoesFitDataset,
+    ProtocolAlignsChannelDatasetDoes,
+    ProtocolAlignsFrameDatasetDoes,
+    ProtocolCouldStartNextStep,
+    RatioChannelChangedWhileCalibrating,
+    RatioChannelMissing,
+    RecordedStateLongerFitsScene,
+    RecoveredAnalysisUnsavedCarriesProject,
+    RecoveryRecordGone,
+    RecoverySnapshotHoldsAnotherDataset,
+    RecoverySnapshotGone,
+    RelationFinishedAfterObjectsRelated,
+    ReviewedSceneBeOpened,
+    SceneHoldsObjectsLabel,
+    SceneHoldsSurfaceExport,
+    SeedSourceAlreadyDerivesObject,
+    SeedSourceLeftScene,
+    SelectedChannelCarriesLocalizationTable,
+    SelectedChannelIntensityRangeAlign,
+    SelectedChannelIntensityRangeDetect,
+    SmoothedChannelMissing,
+    SpatialStatisticsStillBeingComputed,
+    StatisticsChosenObjectSetHold,
+    StitcherStoppedWroteMosaic,
+    SuperResolutionImageFinishedAfter,
+    SuperResolutionImageCleared,
+    SurfaceEditsDeriveObjectSet,
+    TileFolderCouldBeScanned,
+    TrackEndsAtFrameBe,
+    TrackStartsLineageParent,
+    ProjectRefersMemoryDatasetWhich,
+    ViewerShowsRecordedAnalysisChange,
+    WaitRunningAnalysisExportingDataset,
+    WaitRunningAnalysisSwitchingWells,
+    WaitRunningAnalysisOrExport,
+    WaitRunningTransferRecovering,
+    WaitRunningTransferSavingAnother,
+    MaskedChannelCounts(String),
+    CalibratingRestored(String),
+    SmoothedChannel(String, String),
+    BackgroundChannel(String, String),
+    CalibratingRatio(String),
+    CalibratingLinear(String),
+    BooleanChannel(String),
+    NormalizingBleach(String),
+    RestoredChannel(String, String),
+    RatioChannel(String, String, String),
+    BleachChannel(String, String),
+    LinearChannel(String),
+    ProvenanceCrate(String),
+    ColocExportFailed(String, String),
+    ShollExportFailed(String, String),
+    StatisticsChanged(String, String),
+    WroteStatistics(String, String),
+    StatisticsUnmeasured(String, String),
+    RelationExportFailed(String, String),
+    WroteMesh(String, String),
+    WroteMeshes(usize, String, String),
+    NotLocalizationTable(String),
+    ExportedGraph(String),
+    ExportedLocalizations(String),
+    GraphExportFailed(String, String),
+    LocalizationExportFailed(String, String),
+    WroteLabels(usize, usize, String),
+    SharePackageAt(String),
+    NoDatasetNamed(String),
+    WroteMontage(String),
+    ExportedSuperResolution(String),
+    ClusteredLocalizations(usize, usize),
+    ClusterRadius(f32, usize),
+    SurfaceTraceFailed(String),
+}
+
+impl Notice {
+    pub fn detail(detail: impl Into<String>) -> Self {
+        Self::Detail(detail.into())
+    }
+
+    pub fn text(&self, language: Language) -> String {
+        let english = language == Language::English;
+        match self {
+            Self::Detail(detail) => detail.clone(),
+            Self::ProtocolChannels => match english {
+                true => "a protocol replay builds its own derived channels".to_string(),
+                false => "协议回放会自行生成派生通道".to_string(),
+            },
+            Self::ExportRunning => match english {
+                true => "an export is already running".to_string(),
+                false => "已有导出正在进行".to_string(),
+            },
+            Self::DatasetOpening => match english {
+                true => "the dataset is still opening".to_string(),
+                false => "数据集仍在打开".to_string(),
+            },
+            Self::AnalysisBusy => match english {
+                true => "the object set is busy with an analysis".to_string(),
+                false => "对象集正在分析中".to_string(),
+            },
+            Self::RegionOutside => match english {
+                true => "the region does not overlap the dataset".to_string(),
+                false => "区域与数据集不相交".to_string(),
+            },
+            Self::NoDataset => match english {
+                true => "no dataset is open".to_string(),
+                false => "没有打开的数据集".to_string(),
+            },
+            Self::NoPlate => match english {
+                true => "no plate is open".to_string(),
+                false => "没有打开的孔板".to_string(),
+            },
+            Self::NoNamedView => match english {
+                true => "the document holds no such named view".to_string(),
+                false => "文档中没有该命名视图".to_string(),
+            },
+            Self::RatioChannelsMissing => match english {
+                true => "the ratio channels are missing".to_string(),
+                false => "缺少比值通道".to_string(),
+            },
+            Self::NoDetectedObjects => match english {
+                true => "the analysis mask holds no detected objects".to_string(),
+                false => "分析掩膜中没有检测到对象".to_string(),
+            },
+            Self::MeasureRelationExportingPairs => match english {
+                true => "measure the relation before exporting its pairs".to_string(),
+                false => "导出配对前先测量关系".to_string(),
+            },
+            Self::OnlyImportedObjectSetReads => match english {
+                true => "only an imported object set reads a label image or a track file".to_string(),
+                false => "只有导入的对象集能读取标签图像或轨迹文件".to_string(),
+            },
+            Self::OpenDatasetDerivingChannelArithmetic => match english {
+                true => "open a dataset before deriving a channel arithmetic".to_string(),
+                false => "派生通道运算前先打开数据集".to_string(),
+            },
+            Self::OpenDatasetDerivingRatioChannel => match english {
+                true => "open a dataset before deriving a ratio channel".to_string(),
+                false => "派生比值通道前先打开数据集".to_string(),
+            },
+            Self::OpenDatasetExportingMeasurementPoints => match english {
+                true => "open a dataset before exporting its measurement points".to_string(),
+                false => "导出测量点前先打开数据集".to_string(),
+            },
+            Self::ChannelRegistrationAlignsStoredChannel => match english {
+                true => "the channel registration aligns a stored channel".to_string(),
+                false => "通道配准只对齐已存储通道".to_string(),
+            },
+            Self::DatasetHoldsOneChannelRegister => match english {
+                true => "the dataset holds one channel to register".to_string(),
+                false => "数据集只有一个通道，无需配准".to_string(),
+            },
+            Self::DatasetHoldsOneFrameAlign => match english {
+                true => "the dataset holds one frame to align".to_string(),
+                false => "数据集只有一帧，无需对齐".to_string(),
+            },
+            Self::DatasetNeedsTwoChannelsColocalize => match english {
+                true => "the dataset needs two channels to colocalize".to_string(),
+                false => "共定位需要两个通道".to_string(),
+            },
+            Self::ObjectSetCarriesMaskEdits => match english {
+                true => "the object set carries no mask edits".to_string(),
+                false => "对象集没有掩膜编辑".to_string(),
+            },
+            Self::SelectedChannelsIntensityRangeColocalize => match english {
+                true => "the selected channels have no intensity range to colocalize".to_string(),
+                false => "所选通道没有可共定位的强度范围".to_string(),
+            },
+            Self::StatisticsBeingMeasuredTheyExported => match english {
+                true => "the statistics are being measured before they are exported".to_string(),
+                false => "统计仍在测量".to_string(),
+            },
+            Self::StitchedMosaicReadyUnsavedAnalysis => match english {
+                true => "the stitched mosaic is ready, and the unsaved analysis stays open until it is saved".to_string(),
+                false => "拼接已完成，未保存的分析在保存前保持打开".to_string(),
+            },
+            Self::TargetObjectSetHoldsObjects => match english {
+                true => "the target object set holds no objects to relate to".to_string(),
+                false => "目标对象集没有可关联的对象".to_string(),
+            },
+            Self::DatasetFileOrRemoteSource => match english {
+                true => "this dataset has no file or remote source to record in a project".to_string(),
+                false => "该数据集没有可写入工程的文件或远程来源".to_string(),
+            },
+            Self::ViewerShowsRecordedAnalysisSave => match english {
+                true => "this viewer shows a recorded analysis and cannot save it".to_string(),
+                false => "该视图显示的是记录的分析，无法保存".to_string(),
+            },
+            Self::BleachCorrectionNormalizesStoredChannel => match english {
+                true => "a bleach correction normalizes a stored channel".to_string(),
+                false => "光漂白校正只归一化已存储通道".to_string(),
+            },
+            Self::BooleanChannelCombinesTwoEarlier => match english {
+                true => "a boolean channel combines two earlier presence channels of the dataset".to_string(),
+                false => "布尔通道合并数据集的两个已有存在通道".to_string(),
+            },
+            Self::BooleanChannelCombinesTwoPresence => match english {
+                true => "a boolean channel combines two presence channels of the dataset".to_string(),
+                false => "布尔通道合并数据集的两个存在通道".to_string(),
+            },
+            Self::DivisionLinksTrackEndTwo => match english {
+                true => "a division links a track end to two later lineage starts".to_string(),
+                false => "分裂把轨迹末端连到两个后续谱系起点".to_string(),
+            },
+            Self::LabelExportAlreadyRunning => match english {
+                true => "a label export is already running".to_string(),
+                false => "已有标签导出正在进行".to_string(),
+            },
+            Self::LinearChannelSumsEarlierChannels => match english {
+                true => "a linear channel sums earlier channels of the dataset and differs from them".to_string(),
+                false => "线性通道累加数据集的已有通道，且与它们不同".to_string(),
+            },
+            Self::LinearChannelSumsChannelsNames => match english {
+                true => "a linear channel sums the channels it names and differs from them".to_string(),
+                false => "线性通道累加所指通道，且与它们不同".to_string(),
+            },
+            Self::MaskChannelDerivesObjectSet => match english {
+                true => "a mask channel derives from this object set".to_string(),
+                false => "掩膜通道由该对象集派生".to_string(),
+            },
+            Self::MergeJoinsTwoEarlierTrack => match english {
+                true => "a merge joins two earlier track ends to a later lineage start".to_string(),
+                false => "合并把两个较早的轨迹末端连到一个后续谱系起点".to_string(),
+            },
+            Self::MergedObjectSetCarriesDetection => match english {
+                true => "a merged object set carries no detection to run".to_string(),
+                false => "合并的对象集没有可运行的检测".to_string(),
+            },
+            Self::MergedObjectSetOnlyChanges => match english {
+                true => "a merged object set only changes its cut filters".to_string(),
+                false => "合并的对象集只改变其剪切过滤器".to_string(),
+            },
+            Self::ParentTrackEndsDaughterStarts => match english {
+                true => "a parent track ends before its daughter starts".to_string(),
+                false => "母轨迹在子轨迹开始前结束".to_string(),
+            },
+            Self::PlateMontageAlreadyRunning => match english {
+                true => "a plate montage is already running".to_string(),
+                false => "已有孔板拼图正在进行".to_string(),
+            },
+            Self::PointSpreadFunctionCalibrationAlready => match english {
+                true => "a point spread function calibration is already running".to_string(),
+                false => "已有 PSF 标定正在进行".to_string(),
+            },
+            Self::PointSpreadFunctionCalibratedStored => match english {
+                true => "a point spread function is calibrated from a stored channel".to_string(),
+                false => "PSF 从已存储通道标定".to_string(),
+            },
+            Self::ProjectTransferAlreadyRunning => match english {
+                true => "a project transfer is already running".to_string(),
+                false => "已有工程传输正在进行".to_string(),
+            },
+            Self::ProtocolReplayBuildsOwnMask => match english {
+                true => "a protocol replay builds its own mask channels".to_string(),
+                false => "协议回放会自行生成掩膜通道".to_string(),
+            },
+            Self::ProtocolReplayCalibratesPointSpread => match english {
+                true => "a protocol replay calibrates the point spread function it records".to_string(),
+                false => "协议回放会标定它记录的 PSF".to_string(),
+            },
+            Self::ProtocolReplayEditsSurfaces => match english {
+                true => "a protocol replay edits no surfaces".to_string(),
+                false => "协议回放不编辑表面".to_string(),
+            },
+            Self::ProtocolReplayKeepsMaskChannels => match english {
+                true => "a protocol replay keeps the mask channels it staged".to_string(),
+                false => "协议回放保留它准备的掩膜通道".to_string(),
+            },
+            Self::ProtocolReplayKeepsSeedsStaged => match english {
+                true => "a protocol replay keeps the seeds it staged".to_string(),
+                false => "协议回放保留它准备的种子".to_string(),
+            },
+            Self::ProtocolReplayMergesObjectSets => match english {
+                true => "a protocol replay merges no object sets".to_string(),
+                false => "协议回放不合并对象集".to_string(),
+            },
+            Self::ProtocolReplayOwnsLabelImages => match english {
+                true => "a protocol replay owns the label images it exports".to_string(),
+                false => "协议回放自行管理它导出的标签图像".to_string(),
+            },
+            Self::ProtocolReplayPaintsMasks => match english {
+                true => "a protocol replay paints no masks".to_string(),
+                false => "协议回放不绘制掩膜".to_string(),
+            },
+            Self::RatioChannelDividesTwoDistinct => match english {
+                true => "a ratio channel divides two distinct channels".to_string(),
+                false => "比值通道相除两个不同通道".to_string(),
+            },
+            Self::RestoredChannelRestoresStoredChannel => match english {
+                true => "a restored channel restores a stored channel".to_string(),
+                false => "复原通道复原已存储通道".to_string(),
+            },
+            Self::SharePackageNeedsLocalDataset => match english {
+                true => "a share package needs a local dataset; a remote or in-memory dataset cannot be packaged".to_string(),
+                false => "分享包需要本地数据集；远程或内存中的数据集无法打包".to_string(),
+            },
+            Self::TileFolderHoldsAtLeast => match english {
+                true => "a tile folder holds at least two images".to_string(),
+                false => "瓦片文件夹至少需要两张图像".to_string(),
+            },
+            Self::TrackJoinsLaterTrackThat => match english {
+                true => "a track joins a later track that starts a lineage".to_string(),
+                false => "轨迹连接到开始谱系的后续轨迹".to_string(),
+            },
+            Self::ImportedObjectSetMeasuredLabel => match english {
+                true => "an imported object set is measured from its label image".to_string(),
+                false => "导入的对象集从其标签图像测量".to_string(),
+            },
+            Self::ObjectSetBeLimitedOwn => match english {
+                true => "an object set cannot be limited to its own objects".to_string(),
+                false => "对象集不能限制在自身对象内".to_string(),
+            },
+            Self::ObjectSetSeedItself => match english {
+                true => "an object set cannot seed from itself".to_string(),
+                false => "对象集不能以自身为种子".to_string(),
+            },
+            Self::AnotherChannelNeedsLocalizationTable => match english {
+                true => "another channel needs a localization table to register".to_string(),
+                false => "另一个通道需要定位表才能配准".to_string(),
+            },
+            Self::CaptureOrLoadProtocolFirst => match english {
+                true => "capture or load a protocol first".to_string(),
+                false => "先采集或载入协议".to_string(),
+            },
+            Self::ChooseDistanceAnnotationSampleProfile => match english {
+                true => "choose a distance annotation to sample a profile".to_string(),
+                false => "选择距离标注才能采样轮廓".to_string(),
+            },
+            Self::ChooseMeasurementPointSampleIntensities => match english {
+                true => "choose a measurement point to sample its intensities".to_string(),
+                false => "选择测量点才能采样其强度".to_string(),
+            },
+            Self::ChooseObjectSetExportingSpatial => match english {
+                true => "choose an object set before exporting its spatial statistics".to_string(),
+                false => "导出空间统计前先选择对象集".to_string(),
+            },
+            Self::ChooseObjectSetExportingStatistics => match english {
+                true => "choose an object set before exporting statistics".to_string(),
+                false => "导出统计前先选择对象集".to_string(),
+            },
+            Self::ChooseAtLeastOneMeasurement => match english {
+                true => "choose at least one measurement to train the classifier".to_string(),
+                false => "至少选择一个测量项才能训练分类器".to_string(),
+            },
+            Self::DetectObjectSetApplyNew => match english {
+                true => "detect the object set to apply the new detection settings".to_string(),
+                false => "检测对象集后才能应用新的检测设置".to_string(),
+            },
+            Self::DetectObjectSetApplyNew2 => match english {
+                true => "detect the object set to apply the new segmentation settings".to_string(),
+                false => "检测对象集后才能应用新的分割设置".to_string(),
+            },
+            Self::DetectObjectSetApplyNew3 => match english {
+                true => "detect the object set to apply the new surface settings".to_string(),
+                false => "检测对象集后才能应用新的表面设置".to_string(),
+            },
+            Self::EveryObjectMatchesStatisticsFilters => match english {
+                true => "every object matches the statistics filters".to_string(),
+                false => "所有对象都满足统计过滤器".to_string(),
+            },
+            Self::GateObjectsStatisticsFiltersTraining => match english {
+                true => "gate the objects with statistics filters before training".to_string(),
+                false => "先用统计过滤器筛选对象再训练".to_string(),
+            },
+            Self::LabelImagesWrittenIntoLocal => match english {
+                true => "label images are written into local OME-Zarr datasets".to_string(),
+                false => "标签图像写入本地 OME-Zarr 数据集".to_string(),
+            },
+            Self::LocalizationDriftAlignsSpotObject => match english {
+                true => "localization drift aligns a spot object set".to_string(),
+                false => "定位漂移只对齐点状对象集".to_string(),
+            },
+            Self::ObjectSetNamesDifferDo => match english {
+                true => "object set names differ and do not collide as file names".to_string(),
+                false => "对象集名称互不相同，作为文件名也不冲突".to_string(),
+            },
+            Self::OnlyFilamentSetCarriesSholl => match english {
+                true => "only a filament set carries a Sholl analysis".to_string(),
+                false => "只有纤维对象集有 Sholl 分析".to_string(),
+            },
+            Self::OnlySurfacesCellsSeedAnother => match english {
+                true => "only surfaces and cells seed from another object set".to_string(),
+                false => "只有表面与细胞能从别的对象集取种子".to_string(),
+            },
+            Self::OpenDatasetAnalysing => match english {
+                true => "open a dataset before analysing it".to_string(),
+                false => "分析前先打开数据集".to_string(),
+            },
+            Self::OpenDatasetApplyingProtocol => match english {
+                true => "open a dataset before applying a protocol".to_string(),
+                false => "应用协议前先打开数据集".to_string(),
+            },
+            Self::OpenDatasetCalibrating => match english {
+                true => "open a dataset before calibrating it".to_string(),
+                false => "标定前先打开数据集".to_string(),
+            },
+            Self::OpenDatasetCorrectingBleaching => match english {
+                true => "open a dataset before correcting its bleaching".to_string(),
+                false => "校正光漂白前先打开数据集".to_string(),
+            },
+            Self::OpenDatasetExportingSharePackage => match english {
+                true => "open a dataset before exporting a share package".to_string(),
+                false => "导出分享包前先打开数据集".to_string(),
+            },
+            Self::OpenDatasetExportingShollAnalysis => match english {
+                true => "open a dataset before exporting its Sholl analysis".to_string(),
+                false => "导出 Sholl 分析前先打开数据集".to_string(),
+            },
+            Self::OpenDatasetExportingProvenance => match english {
+                true => "open a dataset before exporting its provenance".to_string(),
+                false => "导出溯源前先打开数据集".to_string(),
+            },
+            Self::OpenDatasetRestoring => match english {
+                true => "open a dataset before restoring it".to_string(),
+                false => "复原前先打开数据集".to_string(),
+            },
+            Self::OpenDatasetSamplingMeasurementPoint => match english {
+                true => "open a dataset before sampling a measurement point".to_string(),
+                false => "采样测量点前先打开数据集".to_string(),
+            },
+            Self::OpenDatasetSamplingProfile => match english {
+                true => "open a dataset before sampling a profile".to_string(),
+                false => "采样轮廓前先打开数据集".to_string(),
+            },
+            Self::OpenDatasetSaveView => match english {
+                true => "open a dataset to save its view".to_string(),
+                false => "保存视图前先打开数据集".to_string(),
+            },
+            Self::PlaceMeasurementPointExportingThem => match english {
+                true => "place a measurement point before exporting them".to_string(),
+                false => "导出测量点前先放置测量点".to_string(),
+            },
+            Self::RenderSuperResolutionImageCurrent => match english {
+                true => "render a super-resolution image of the current parameters before estimating the cluster parameters".to_string(),
+                false => "先用当前参数渲染超分辨率图像，再估计簇参数".to_string(),
+            },
+            Self::SelectObjectSetStatisticsPanel => match english {
+                true => "select the object set in the statistics panel before training".to_string(),
+                false => "先在统计面板选择对象集再训练".to_string(),
+            },
+            Self::SwitchStatisticsTableObjectsTraining => match english {
+                true => "switch the statistics table to objects before training".to_string(),
+                false => "先把统计表切到对象再训练".to_string(),
+            },
+            Self::AnalysisCarriesProtocol => match english {
+                true => "the analysis carries no protocol".to_string(),
+                false => "该分析没有协议".to_string(),
+            },
+            Self::AnalysisTooLargeAutomaticSnapshot => match english {
+                true => "the analysis is too large for an automatic snapshot, so save the project before closing".to_string(),
+                false => "分析过大，无法自动快照，请在关闭前保存工程".to_string(),
+            },
+            Self::AnalysisStoppedObjectSetKept => match english {
+                true => "the analysis stopped and the object set kept the geometry, curation and tracks it held before it".to_string(),
+                false => "分析中断，对象集保留分析前的几何、整理与轨迹".to_string(),
+            },
+            Self::AnsweredInquiryLongerBelongsSession => match english {
+                true => "the answered inquiry no longer belongs to the session".to_string(),
+                false => "已回答的询问不再属于该会话".to_string(),
+            },
+            Self::BackgroundChannelMissing => match english {
+                true => "the background channel is missing".to_string(),
+                false => "缺少背景通道".to_string(),
+            },
+            Self::CellsGrowNucleusObjectSet => match english {
+                true => "the cells grow from a nucleus object set".to_string(),
+                false => "细胞从核对象集生长".to_string(),
+            },
+            Self::CellsGrowSurfaceNucleusObject => match english {
+                true => "the cells grow from a surface nucleus object set".to_string(),
+                false => "细胞从表面核对象集生长".to_string(),
+            },
+            Self::ChannelIntensityRangeNormalize => match english {
+                true => "the channel has no intensity range to normalize".to_string(),
+                false => "该通道没有可归一化的强度范围".to_string(),
+            },
+            Self::ChannelIntensityRangeSmooth => match english {
+                true => "the channel has no intensity range to smooth".to_string(),
+                false => "该通道没有可平滑的强度范围".to_string(),
+            },
+            Self::ChannelRegistrationFinishedAfterLocalizations => match english {
+                true => "the channel registration finished after the localizations or channels it aligned changed, so its result was discarded".to_string(),
+                false => "通道配准完成时，它对齐的定位点或通道已变化，结果被丢弃".to_string(),
+            },
+            Self::ChannelRegistrationFinishedWhileDocument => match english {
+                true => "the channel registration finished while the document was loading, so its result was discarded".to_string(),
+                false => "通道配准完成时文档已切换，结果被丢弃".to_string(),
+            },
+            Self::ColocalizationFinishedAfterChannelsDrift => match english {
+                true => "the colocalization finished after the channels, drift, pair or mask it measured changed, so its result was discarded".to_string(),
+                false => "共定位完成时，它测量的通道、漂移、配对或掩膜已变化，结果被丢弃".to_string(),
+            },
+            Self::CurrentViewReadySharePackage => match english {
+                true => "the current view is not ready for a share package".to_string(),
+                false => "当前视图尚未就绪，无法生成分享包".to_string(),
+            },
+            Self::CutFinishedAfterGeometryMeasured => match english {
+                true => "the cut finished after the geometry it measured changed, so its result was discarded".to_string(),
+                false => "剪切完成时，它测量的几何已变化，结果被丢弃".to_string(),
+            },
+            Self::CutFinishedAfterGeometryOr => match english {
+                true => "the cut finished after the geometry or parameters it measured changed, so it restarted".to_string(),
+                false => "剪切完成时，它测量的几何或参数已变化，已重新开始".to_string(),
+            },
+            Self::DatasetDeclaresPositiveFrameInterval => match english {
+                true => "the dataset declares no positive frame interval to export".to_string(),
+                false => "数据集没有正的帧间隔，无法导出".to_string(),
+            },
+            Self::DatasetDecodesExportsMeasurementPoints => match english {
+                true => "the dataset decodes before it exports its measurement points".to_string(),
+                false => "数据集解码完成后才能导出测量点".to_string(),
+            },
+            Self::DatasetDoesHoldSceneRun => match english {
+                true => "the dataset does not hold the scene the run recorded".to_string(),
+                false => "数据集没有该运行记录的场景".to_string(),
+            },
+            Self::DatasetHoldsStoredResolutionLevel => match english {
+                true => "the dataset holds no stored resolution level".to_string(),
+                false => "数据集没有已存储的分辨率层级".to_string(),
+            },
+            Self::DatasetStillOpeningCanExport => match english {
+                true => "the dataset is still opening before it can export".to_string(),
+                false => "数据集仍在打开，无法导出".to_string(),
+            },
+            Self::DatasetReaderStopped => match english {
+                true => "the dataset reader stopped".to_string(),
+                false => "数据集读取已停止".to_string(),
+            },
+            Self::DerivedChannelFinishedAfterChannels => match english {
+                true => "the derived channel finished after the channels it measured changed, so its range was discarded".to_string(),
+                false => "派生通道完成时，它测量的通道已变化，量程被丢弃".to_string(),
+            },
+            Self::DriftCorrectionAlignsStoredChannel => match english {
+                true => "the drift correction aligns a stored channel".to_string(),
+                false => "漂移校正只对齐已存储通道".to_string(),
+            },
+            Self::DriftCorrectionFinishedAfterLocalizations => match english {
+                true => "the drift correction finished after the localizations or image it aligned changed, so its result was discarded".to_string(),
+                false => "漂移校正完成时，它对齐的定位点或图像已变化，结果被丢弃".to_string(),
+            },
+            Self::DriftCorrectionFinishedWhileDocument => match english {
+                true => "the drift correction finished while the document was loading, so its result was discarded".to_string(),
+                false => "漂移校正完成时文档已切换，结果被丢弃".to_string(),
+            },
+            Self::ImportFinishedAfterDriftOr => match english {
+                true => "the import finished after the drift or registration it applied changed, so it restarted".to_string(),
+                false => "导入完成时，它应用的漂移或配准已变化，已重新开始".to_string(),
+            },
+            Self::ImportFinishedAfterDriftOr2 => match english {
+                true => "the import finished after the drift or registration it applied changed, so it was discarded and cannot restart while the dataset is busy".to_string(),
+                false => "导入完成时，它应用的漂移或配准已变化，结果被丢弃，数据集忙时无法重启".to_string(),
+            },
+            Self::LinearChannelChangedWhileCalibrating => match english {
+                true => "the linear channel changed while it was calibrating".to_string(),
+                false => "线性通道在标定过程中变化".to_string(),
+            },
+            Self::LoadedDatasetCarriesFingerprintProject => match english {
+                true => "the loaded dataset carries no fingerprint for a project".to_string(),
+                false => "已载入的数据集没有可写入工程的指纹".to_string(),
+            },
+            Self::LoadedDatasetCarriesFingerprintShare => match english {
+                true => "the loaded dataset carries no fingerprint for a share package".to_string(),
+                false => "已载入的数据集没有可写入分享包的指纹".to_string(),
+            },
+            Self::LocalizationTableCarriesPhotonCount => match english {
+                true => "the localization table carries no photon count to filter".to_string(),
+                false => "定位表没有可过滤的光子数".to_string(),
+            },
+            Self::MaskChannelNeedsObjectSet => match english {
+                true => "the mask channel needs its object set detected".to_string(),
+                false => "掩膜通道需要先检测它的对象集".to_string(),
+            },
+            Self::MeasurementPointLeftSceneSampled => match english {
+                true => "the measurement point left the scene before it sampled".to_string(),
+                false => "测量点在采样前离开了场景".to_string(),
+            },
+            Self::MeshExportStoppedFilesWritten => match english {
+                true => "the mesh export stopped before the files were written".to_string(),
+                false => "网格导出在写文件前停止".to_string(),
+            },
+            Self::NucleusObjectSetHoldsDetected => match english {
+                true => "the nucleus object set holds no detected objects".to_string(),
+                false => "核对象集没有检测到对象".to_string(),
+            },
+            Self::ObjectColocalizationFinishedAfterObjects => match english {
+                true => "the object colocalization finished after the objects or channels it measured changed, so its result was discarded".to_string(),
+                false => "对象共定位完成时，它测量的对象或通道已变化，结果被丢弃".to_string(),
+            },
+            Self::ObjectSetBeCopied => match english {
+                true => "the object set cannot be copied".to_string(),
+                false => "对象集无法复制".to_string(),
+            },
+            Self::ObjectSetBeDerived => match english {
+                true => "the object set cannot be derived".to_string(),
+                false => "对象集无法派生".to_string(),
+            },
+            Self::ObjectSetCarriesLocalizationTable => match english {
+                true => "the object set carries no localization table to align".to_string(),
+                false => "对象集没有可对齐的定位表".to_string(),
+            },
+            Self::ObjectSetDerivesMask => match english {
+                true => "the object set derives no mask".to_string(),
+                false => "对象集没有派生掩膜".to_string(),
+            },
+            Self::ObjectSetHoldsMeasurementTable => match english {
+                true => "the object set holds no measurement table".to_string(),
+                false => "对象集没有测量表".to_string(),
+            },
+            Self::ObjectSetHoldsObjectsRelate => match english {
+                true => "the object set holds no objects to relate from".to_string(),
+                false => "对象集没有可关联的对象".to_string(),
+            },
+            Self::ObjectSetHoldsSurfaceEdits => match english {
+                true => "the object set holds no surface edits".to_string(),
+                false => "对象集没有表面编辑".to_string(),
+            },
+            Self::ObjectSetsBeingDetectedThey => match english {
+                true => "the object sets are being detected before they relate".to_string(),
+                false => "对象集正在检测，之后才能关联".to_string(),
+            },
+            Self::PlateSourceRead => match english {
+                true => "the plate has no source to read".to_string(),
+                false => "孔板没有可读取的来源".to_string(),
+            },
+            Self::PointSamplerMeasuredAnotherChannel => match english {
+                true => "the point sampler measured another channel layout than the dataset holds".to_string(),
+                false => "点采样测量的通道布局与数据集不符".to_string(),
+            },
+            Self::PointSamplesVoxelDatasetAt => match english {
+                true => "the point samples no voxel of the dataset at this frame".to_string(),
+                false => "该帧的测量点没有采到数据集体素".to_string(),
+            },
+            Self::ProjectAnalysisDoesFitDataset => match english {
+                true => "the project analysis does not fit this dataset, so it opens without its recorded state".to_string(),
+                false => "工程分析与该数据集不符，打开时不带记录状态".to_string(),
+            },
+            Self::ProtocolAlignsChannelDatasetDoes => match english {
+                true => "the protocol aligns a channel the dataset does not hold".to_string(),
+                false => "协议对齐的通道不在数据集中".to_string(),
+            },
+            Self::ProtocolAlignsFrameDatasetDoes => match english {
+                true => "the protocol aligns to a frame the dataset does not hold".to_string(),
+                false => "协议对齐的帧不在数据集中".to_string(),
+            },
+            Self::ProtocolCouldStartNextStep => match english {
+                true => "the protocol could not start its next step".to_string(),
+                false => "协议无法开始下一步".to_string(),
+            },
+            Self::RatioChannelChangedWhileCalibrating => match english {
+                true => "the ratio channel changed while it was calibrating".to_string(),
+                false => "比值通道在标定过程中变化".to_string(),
+            },
+            Self::RatioChannelMissing => match english {
+                true => "the ratio channel is missing".to_string(),
+                false => "缺少比值通道".to_string(),
+            },
+            Self::RecordedStateLongerFitsScene => match english {
+                true => "the recorded state no longer fits this scene, so it was not restored".to_string(),
+                false => "记录的状态已不适合该场景，未复原".to_string(),
+            },
+            Self::RecoveredAnalysisUnsavedCarriesProject => match english {
+                true => "the recovered analysis is unsaved and carries no project path".to_string(),
+                false => "复原的分析尚未保存，也没有工程路径".to_string(),
+            },
+            Self::RecoveryRecordGone => match english {
+                true => "the recovery record is gone".to_string(),
+                false => "恢复记录已不在".to_string(),
+            },
+            Self::RecoverySnapshotHoldsAnotherDataset => match english {
+                true => "the recovery snapshot holds another dataset or shape, so it was discarded".to_string(),
+                false => "恢复快照属于别的数据集或形状，已丢弃".to_string(),
+            },
+            Self::RecoverySnapshotGone => match english {
+                true => "the recovery snapshot is gone".to_string(),
+                false => "恢复快照已不在".to_string(),
+            },
+            Self::RelationFinishedAfterObjectsRelated => match english {
+                true => "the relation finished after the objects it related changed, so its result was discarded".to_string(),
+                false => "关系完成时，它关联的对象已变化，结果被丢弃".to_string(),
+            },
+            Self::ReviewedSceneBeOpened => match english {
+                true => "the reviewed scene cannot be opened".to_string(),
+                false => "复核的场景无法打开".to_string(),
+            },
+            Self::SceneHoldsObjectsLabel => match english {
+                true => "the scene holds no objects to label".to_string(),
+                false => "场景没有可标注的对象".to_string(),
+            },
+            Self::SceneHoldsSurfaceExport => match english {
+                true => "the scene holds no surface to export".to_string(),
+                false => "场景没有可导出的表面".to_string(),
+            },
+            Self::SeedSourceAlreadyDerivesObject => match english {
+                true => "the seed source already derives from the object set".to_string(),
+                false => "种子来源已经派生自该对象集".to_string(),
+            },
+            Self::SeedSourceLeftScene => match english {
+                true => "the seed source left the scene".to_string(),
+                false => "种子来源离开了场景".to_string(),
+            },
+            Self::SelectedChannelCarriesLocalizationTable => match english {
+                true => "the selected channel carries no localization table to register from".to_string(),
+                false => "所选通道没有可配准的定位表".to_string(),
+            },
+            Self::SelectedChannelIntensityRangeAlign => match english {
+                true => "the selected channel has no intensity range to align".to_string(),
+                false => "所选通道没有可对齐的强度范围".to_string(),
+            },
+            Self::SelectedChannelIntensityRangeDetect => match english {
+                true => "the selected channel has no intensity range to detect".to_string(),
+                false => "所选通道没有可检测的强度范围".to_string(),
+            },
+            Self::SmoothedChannelMissing => match english {
+                true => "the smoothed channel is missing".to_string(),
+                false => "缺少平滑通道".to_string(),
+            },
+            Self::SpatialStatisticsStillBeingComputed => match english {
+                true => "the spatial statistics are still being computed before they are exported".to_string(),
+                false => "空间统计仍在计算".to_string(),
+            },
+            Self::StatisticsChosenObjectSetHold => match english {
+                true => "the statistics of the chosen object set hold no table to export".to_string(),
+                false => "所选对象集的统计没有可导出的表".to_string(),
+            },
+            Self::StitcherStoppedWroteMosaic => match english {
+                true => "the stitcher stopped before it wrote the mosaic".to_string(),
+                false => "拼接在写出图像前停止".to_string(),
+            },
+            Self::SuperResolutionImageFinishedAfter => match english {
+                true => "the super-resolution image finished after the localizations, parameters or region it rendered changed, so it was discarded".to_string(),
+                false => "超分辨率图像完成时，它渲染的定位点、参数或区域已变化，结果被丢弃".to_string(),
+            },
+            Self::SuperResolutionImageCleared => match english {
+                true => "the super-resolution image is cleared".to_string(),
+                false => "超分辨率图像已清除".to_string(),
+            },
+            Self::SurfaceEditsDeriveObjectSet => match english {
+                true => "the surface edits derive no object set".to_string(),
+                false => "表面编辑没有派生对象集".to_string(),
+            },
+            Self::TileFolderCouldBeScanned => match english {
+                true => "the tile folder could not be scanned".to_string(),
+                false => "瓦片文件夹无法扫描".to_string(),
+            },
+            Self::TrackEndsAtFrameBe => match english {
+                true => "the track ends at this frame and cannot be cut".to_string(),
+                false => "轨迹在该帧结束，无法剪切".to_string(),
+            },
+            Self::TrackStartsLineageParent => match english {
+                true => "the track starts a lineage and has no parent".to_string(),
+                false => "轨迹是谱系起点，没有母轨迹".to_string(),
+            },
+            Self::ProjectRefersMemoryDatasetWhich => match english {
+                true => "this project refers to an in-memory dataset, which the file does not contain".to_string(),
+                false => "该工程指向内存中的数据集，文件里没有它".to_string(),
+            },
+            Self::ViewerShowsRecordedAnalysisChange => match english {
+                true => "this viewer shows a recorded analysis and cannot change it".to_string(),
+                false => "该视图显示的是记录的分析，无法修改".to_string(),
+            },
+            Self::WaitRunningAnalysisExportingDataset => match english {
+                true => "wait for the running analysis before exporting the dataset".to_string(),
+                false => "导出数据集前等待分析结束".to_string(),
+            },
+            Self::WaitRunningAnalysisSwitchingWells => match english {
+                true => "wait for the running analysis before switching wells".to_string(),
+                false => "切换孔之前等待分析结束".to_string(),
+            },
+            Self::WaitRunningAnalysisOrExport => match english {
+                true => "wait for the running analysis or export before changing the voxel size".to_string(),
+                false => "改变体素尺寸前等待分析或导出结束".to_string(),
+            },
+            Self::WaitRunningTransferRecovering => match english {
+                true => "wait for the running transfer before recovering".to_string(),
+                false => "恢复前等待传输结束".to_string(),
+            },
+            Self::WaitRunningTransferSavingAnother => match english {
+                true => "wait for the running transfer before saving another field".to_string(),
+                false => "保存另一个视野前等待传输结束".to_string(),
+            },
+            Self::MaskedChannelCounts(name) => match english {
+                true => format!("masked channel {} counts the signal inside the objects", name),
+                false => format!("掩膜通道 {} 统计对象内的信号", name),
+            },
+            Self::CalibratingRestored(name) => match english {
+                true => format!("calibrating restored channel {}", name),
+                false => format!("正在标定复原通道 {}", name),
+            },
+            Self::SmoothedChannel(name, source) => match english {
+                true => format!("smoothed channel {} smooths {}", name, source),
+                false => format!("平滑通道 {} 平滑 {}", name, source),
+            },
+            Self::BackgroundChannel(name, source) => match english {
+                true => format!("background channel {} removes the background of {}", name, source),
+                false => format!("背景通道 {} 去除 {} 的背景", name, source),
+            },
+            Self::CalibratingRatio(name) => match english {
+                true => format!("calibrating ratio channel {}", name),
+                false => format!("正在标定比值通道 {}", name),
+            },
+            Self::CalibratingLinear(name) => match english {
+                true => format!("calibrating linear channel {}", name),
+                false => format!("正在标定线性通道 {}", name),
+            },
+            Self::BooleanChannel(name) => match english {
+                true => format!("boolean channel {} combines its channels", name),
+                false => format!("布尔通道 {} 合并其通道", name),
+            },
+            Self::NormalizingBleach(source) => match english {
+                true => format!("normalizing the bleaching of {}", source),
+                false => format!("正在归一化 {} 的光漂白", source),
+            },
+            Self::RestoredChannel(name, fundus) => match english {
+                true => format!("restored channel {} deconvolves {}", name, fundus),
+                false => format!("复原通道 {} 对 {} 去卷积", name, fundus),
+            },
+            Self::RatioChannel(name, up, down) => match english {
+                true => format!("ratio channel {} divides {} by {}", name, up, down),
+                false => format!("比值通道 {} 用 {} 除以 {}", name, up, down),
+            },
+            Self::BleachChannel(name, fundus) => match english {
+                true => format!("bleach channel {} normalizes {}", name, fundus),
+                false => format!("漂白通道 {} 归一化 {}", name, fundus),
+            },
+            Self::LinearChannel(name) => match english {
+                true => format!("linear channel {} combines its channels", name),
+                false => format!("线性通道 {} 合并其通道", name),
+            },
+            Self::ProvenanceCrate(path) => match english {
+                true => format!("the provenance crate is at {}", path),
+                false => format!("溯源包位于 {}", path),
+            },
+            Self::ColocExportFailed(path, error) => match english {
+                true => format!("failed to export colocalization to {}: {}", path, error),
+                false => format!("导出共定位到 {} 失败：{}", path, error),
+            },
+            Self::ShollExportFailed(path, error) => match english {
+                true => format!("failed to export the Sholl analysis to {}: {}", path, error),
+                false => format!("导出 Sholl 分析到 {} 失败：{}", path, error),
+            },
+            Self::StatisticsChanged(name, path) => match english {
+                true => format!("the statistics of {} changed before they were measured, so {} was not written", name, path),
+                false => format!("{} 的统计在测量前已变化，未写出 {}", name, path),
+            },
+            Self::WroteStatistics(name, path) => match english {
+                true => format!("wrote {} statistics to {}", name, path),
+                false => format!("已写出 {} 的统计到 {}", name, path),
+            },
+            Self::StatisticsUnmeasured(name, path) => match english {
+                true => format!("the statistics of {} were not measured, so {} was not written", name, path),
+                false => format!("{} 的统计尚未测量，未写出 {}", name, path),
+            },
+            Self::RelationExportFailed(path, error) => match english {
+                true => format!("failed to export relation pairs to {}: {}", path, error),
+                false => format!("导出关系配对到 {} 失败：{}", path, error),
+            },
+            Self::WroteMesh(format, path) => match english {
+                true => format!("wrote the {} mesh to {}", format, path),
+                false => format!("已写出 {} 网格到 {}", format, path),
+            },
+            Self::WroteMeshes(count, format, folder) => match english {
+                true => format!("wrote {} {} meshes to {}", count, format, folder),
+                false => format!("已写出 {} 个 {} 网格到 {}", count, format, folder),
+            },
+            Self::NotLocalizationTable(path) => match english {
+                true => format!("{} is not a localization table", path),
+                false => format!("{} 不是定位表", path),
+            },
+            Self::ExportedGraph(path) => match english {
+                true => format!("exported the graph to {}", path),
+                false => format!("已导出图到 {}", path),
+            },
+            Self::ExportedLocalizations(path) => match english {
+                true => format!("exported the localizations to {}", path),
+                false => format!("已导出定位点到 {}", path),
+            },
+            Self::GraphExportFailed(path, detail) => match english {
+                true => format!("failed to export the graph to {}: {}", path, detail),
+                false => format!("导出图到 {} 失败：{}", path, detail),
+            },
+            Self::LocalizationExportFailed(path, detail) => match english {
+                true => format!("failed to export the localizations to {}: {}", path, detail),
+                false => format!("导出定位点到 {} 失败：{}", path, detail),
+            },
+            Self::WroteLabels(labels, frames, path) => match english {
+                true => format!("wrote {} labels over {} frames to {}", labels, frames, path),
+                false => format!("已写出 {} 个标签、{} 帧到 {}", labels, frames, path),
+            },
+            Self::SharePackageAt(path) => match english {
+                true => format!("the share package is at {}", path),
+                false => format!("分享包位于 {}", path),
+            },
+            Self::NoDatasetNamed(source) => match english {
+                true => format!("{} does not name a dataset", source),
+                false => format!("{} 未指向数据集", source),
+            },
+            Self::WroteMontage(path) => match english {
+                true => format!("wrote the plate montage to {}", path),
+                false => format!("已写出孔板拼图到 {}", path),
+            },
+            Self::ExportedSuperResolution(path) => match english {
+                true => format!("exported the super-resolution image to {}", path),
+                false => format!("已导出超分辨率图像到 {}", path),
+            },
+            Self::ClusteredLocalizations(points, molecules) => match english {
+                true => format!("clustered {} localizations into {} molecules", points, molecules),
+                false => format!("已把 {} 个定位点聚成 {} 个分子", points, molecules),
+            },
+            Self::ClusterRadius(radius, dark) => match english {
+                true => format!("estimated a cluster radius of {:.1} nm over {} dark frames", radius, dark),
+                false => format!("估计簇半径 {:.1} nm，来自 {} 个暗帧", radius, dark),
+            },
+            Self::SurfaceTraceFailed(detail) => match english {
+                true => format!("the surface of a channel could not be traced: {}", detail),
+                false => format!("通道表面追踪失败：{}", detail),
+            },
+        }
+    }
+}
+
+impl From<String> for Notice {
+    fn from(detail: String) -> Self {
+        Self::Detail(detail)
+    }
+}
+
+impl From<&str> for Notice {
+    fn from(detail: &str) -> Self {
+        Self::Detail(detail.to_string())
+    }
+}

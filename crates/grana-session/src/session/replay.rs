@@ -1,5 +1,6 @@
 use super::*;
 
+use grana_i18n::notice::Notice;
 pub(super) struct CapturedProtocol {
     pub(super) revision: Revision,
     pub(super) protocol: Protocol,
@@ -70,14 +71,14 @@ impl Session {
 
     pub(super) fn apply_protocol(&mut self) {
         let Some(protocol) = self.protocol.clone() else {
-            self.message = Some(Message::error("capture or load a protocol first"));
+            self.message = Some(Message::error(Notice::CaptureOrLoadProtocolFirst));
             return;
         };
         if self.loading.is_some() {
             return;
         }
         if self.source.is_none() || self.scene.is_none() {
-            self.message = Some(Message::error("open a dataset before applying a protocol"));
+            self.message = Some(Message::error(Notice::OpenDatasetApplyingProtocol));
             return;
         }
         let (draft, staged) = match self.staged_protocol(&protocol) {
@@ -223,9 +224,8 @@ impl Session {
                         .is_some_and(|source| source.photons());
                     if spec.filter().photons() > 0.0 && !supported {
                         self.abort_recipe();
-                        self.message = Some(Message::error(
-                            "the localization table carries no photon count to filter",
-                        ));
+                        self.message =
+                            Some(Message::error(Notice::LocalizationTableCarriesPhotonCount));
                         return;
                     }
                     if let Some(scene) = self.scene.as_mut() {
@@ -344,8 +344,7 @@ impl Session {
             if !running && self.recipe.is_some() {
                 self.abort_recipe();
                 if self.message.is_none() {
-                    self.message =
-                        Some(Message::error("the protocol could not start its next step"));
+                    self.message = Some(Message::error(Notice::ProtocolCouldStartNextStep));
                 }
             }
             return;

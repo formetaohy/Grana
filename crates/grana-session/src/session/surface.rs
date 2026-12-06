@@ -2,6 +2,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use grana_exec::Role;
+use grana_i18n::notice::Notice;
 use grana_pipeline::surface::{self, Cache, Outcome};
 use grana_scene::{ObjectFrame, Scene};
 
@@ -10,16 +11,24 @@ use crate::task::Progress;
 
 const SURFACE: &str = "Tracing surfaces";
 
+const TRIES: u32 = 3;
+
 struct Trace {
     channel: usize,
     time: u32,
     task: Progress<Result<Outcome, String>>,
 }
 
+enum Lift {
+    Absent,
+    Failed,
+}
+
 #[derive(Default)]
 pub(super) struct Surfaces {
     tracing: Option<Trace>,
-    failed: HashMap<(usize, u32), String>,
+    lifted: HashMap<(usize, u32), Lift>,
+    tried: HashMap<(usize, u32), (u32, String)>,
 }
 
 impl Surfaces {
@@ -35,7 +44,8 @@ impl Surfaces {
 
     pub(super) fn clear(&mut self) {
         self.tracing = None;
-        self.failed.clear();
+        self.lifted.clear();
+        self.tried.clear();
     }
 
     fn settled(&self, scene: &Scene, cache: &Cache) -> bool {
@@ -46,19 +56,20 @@ impl Surfaces {
         (0..scene.channels.len()).all(|channel| {
             !surface::wanted(scene, channel)
                 || cache.peek(channel, time).is_some()
-                || self.failed.contains_key(&(channel, time))
+                || self.lifted.contains_key(&(channel, time))
         })
     }
 
-    fn poll(&mut self, scene: &mut Scene) -> bool {
+    fn poll(&mut self, scene: &mut Scene) -> (bool, Option<Notice>) {
         let Some(tracing) = self.tracing.as_mut() else {
-            return false;
+            return (false, None);
         };
         let channel = tracing.channel;
         let time = tracing.time;
         match tracing.task.poll() {
             crate::task::Poll::Event(Ok(Outcome::Traced(held))) => {
                 self.tracing = None;
+                self.tried.remove(&(channel, time));
                 grana_log::info!(
                     target: "grana::session",
                     channel,
@@ -69,41 +80,54 @@ impl Surfaces {
                 if let Some(set) = scene.traced_object(channel) {
                     scene.install(set, time, ObjectFrame::Surfaces(held.surface_set().clone()));
                 }
-                true
+                (true, None)
             }
             crate::task::Poll::Event(Ok(Outcome::Empty)) => {
                 self.tracing = None;
                 if let Some(set) = scene.traced_object(channel) {
                     scene.install_optional(set, time, None);
                 }
-                self.failed.insert(
-                    (channel, time),
-                    "the labels hold no surface to trace".to_string(),
-                );
-                true
+                self.lifted.insert((channel, time), Lift::Absent);
+                (true, None)
             }
             crate::task::Poll::Event(Ok(Outcome::Cancelled)) => {
                 self.tracing = None;
-                true
+                (true, None)
             }
             crate::task::Poll::Event(Err(detail)) => {
                 self.tracing = None;
-                grana_log::warn!(
-                    target: "grana::session",
-                    channel,
-                    time,
-                    %detail,
-                    "the channel surface failed"
-                );
-                self.failed.insert((channel, time), detail);
-                true
+                (true, self.attempt(channel, time, detail))
             }
-            crate::task::Poll::Empty => false,
+            crate::task::Poll::Empty => (false, None),
             crate::task::Poll::Closed => {
                 self.tracing = None;
-                true
+                let detail = "the surface task stopped before it traced".to_string();
+                (true, self.attempt(channel, time, detail))
             }
         }
+    }
+
+    fn attempt(&mut self, channel: usize, time: u32, detail: String) -> Option<Notice> {
+        grana_log::warn!(
+            target: "grana::session",
+            channel,
+            time,
+            %detail,
+            "the channel surface failed"
+        );
+        let key = (channel, time);
+        let held = self.tried.entry(key).or_insert((0, String::new()));
+        held.0 += 1;
+        held.1 = detail;
+        if held.0 < TRIES {
+            return None;
+        }
+        let (_, detail) = self
+            .tried
+            .remove(&key)
+            .expect("a surface that used its attempts keeps their last detail");
+        self.lifted.insert(key, Lift::Failed);
+        Some(Notice::SurfaceTraceFailed(detail))
     }
 
     fn ensure(&mut self, scene: &Scene, cache: Arc<Cache>) {
@@ -111,13 +135,14 @@ impl Surfaces {
             return;
         }
         let time = scene.time();
-        if self.failed.len() > 32 {
-            self.failed.retain(|(_, failed), _| *failed == time);
+        if self.lifted.len() + self.tried.len() > 32 {
+            self.lifted.retain(|(_, failed), _| *failed == time);
+            self.tried.retain(|(_, failed), _| *failed == time);
         }
         let Some(channel) = (0..scene.channels.len()).find(|channel| {
             surface::wanted(scene, *channel)
                 && cache.peek(*channel, time).is_none()
-                && !self.failed.contains_key(&(*channel, time))
+                && !self.lifted.contains_key(&(*channel, time))
         }) else {
             return;
         };
@@ -150,19 +175,14 @@ impl Session {
     }
 
     pub(super) fn poll_surfaces(&mut self) -> bool {
-        let Self {
-            scene,
-            traced,
-            traced_cache,
-            ..
-        } = self;
-        if traced_cache.is_none() {
-            return false;
-        }
-        let Some(scene) = scene.as_mut() else {
-            return false;
+        let reported = match (self.scene.as_mut(), self.traced_cache.as_ref()) {
+            (Some(scene), Some(_)) => self.traced.poll(scene),
+            _ => (false, None),
         };
-        traced.poll(scene)
+        if let Some(notice) = reported.1 {
+            self.message = Some(crate::Message::error(notice));
+        }
+        reported.0
     }
 
     pub(super) fn ensure_surfaces(&mut self) {

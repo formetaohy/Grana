@@ -10,6 +10,7 @@ use crate::Inquiry;
 use crate::loader::Loader;
 use crate::task::{Poll, Progress};
 
+use grana_i18n::notice::Notice;
 pub(super) struct DatasetExport {
     task: Progress<Result<Summary, String>>,
 }
@@ -105,18 +106,16 @@ impl DatasetExport {
 impl super::Session {
     pub(super) fn export_dataset(&mut self) {
         if self.tasks.writing() {
-            self.message = Some(crate::Message::error("an export is already running"));
+            self.message = Some(crate::Message::error(Notice::ExportRunning));
             return;
         }
         if self.loading.is_some() {
-            self.message = Some(crate::Message::error(
-                "the dataset is still opening before it can export",
-            ));
+            self.message = Some(crate::Message::error(Notice::DatasetStillOpeningCanExport));
             return;
         }
         if !self.analysis.is_empty() {
             self.message = Some(crate::Message::error(
-                "wait for the running analysis before exporting the dataset",
+                Notice::WaitRunningAnalysisExportingDataset,
             ));
             return;
         }
@@ -124,7 +123,7 @@ impl super::Session {
             scene.sync_masks();
         }
         let Some(channels) = self.source.as_ref().and_then(Loader::channels) else {
-            self.message = Some(crate::Message::error("no dataset is open"));
+            self.message = Some(crate::Message::error(Notice::NoDataset));
             return;
         };
         let Some(scene) = self.scene.as_ref() else {
@@ -133,14 +132,14 @@ impl super::Session {
         let interval = scene.dataset.frame_interval();
         if !(interval.is_finite() && interval > 0.0) {
             self.message = Some(crate::Message::error(
-                "the dataset declares no positive frame interval to export",
+                Notice::DatasetDeclaresPositiveFrameInterval,
             ));
             return;
         }
         let stored = scene.dataset.pyramid().levels()[..scene.dataset.stored_levels()].to_vec();
         if stored.is_empty() {
             self.message = Some(crate::Message::error(
-                "the dataset holds no stored resolution level",
+                Notice::DatasetHoldsStoredResolutionLevel,
             ));
             return;
         }
@@ -201,7 +200,7 @@ impl super::Session {
 
     fn write_dataset(&mut self, request: Request) {
         if self.tasks.writing() {
-            self.message = Some(crate::Message::error("an export is already running"));
+            self.message = Some(crate::Message::error(Notice::ExportRunning));
             return;
         }
         self.message = None;

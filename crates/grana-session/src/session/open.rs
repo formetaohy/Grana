@@ -2,6 +2,7 @@ use super::*;
 
 use std::time::Instant;
 
+use grana_i18n::notice::Notice;
 impl Session {
     pub fn open_series(&mut self, name: &str, series: grana_volume::VolumeSeries) -> Transfer {
         if let Some(held) = self.admit() {
@@ -272,9 +273,7 @@ impl Session {
 
     pub fn save_project(&mut self, path: PathBuf, view: ViewState) {
         if self.access().viewer() {
-            self.message = Some(Message::info(
-                "this viewer shows a recorded analysis and cannot save it",
-            ));
+            self.message = Some(Message::info(Notice::ViewerShowsRecordedAnalysisSave));
             return;
         }
         if self.reject_transfer() {
@@ -285,14 +284,12 @@ impl Session {
             return;
         };
         let Some(source) = self.source_ref() else {
-            self.message = Some(Message::error(
-                "this dataset has no file or remote source to record in a project",
-            ));
+            self.message = Some(Message::error(Notice::DatasetFileOrRemoteSource));
             return;
         };
         let Some(fingerprint) = self.fingerprint else {
             self.message = Some(Message::error(
-                "the loaded dataset carries no fingerprint for a project",
+                Notice::LoadedDatasetCarriesFingerprintProject,
             ));
             return;
         };
@@ -330,7 +327,7 @@ impl Session {
             return true;
         }
         if self.tasks.transferring() {
-            self.message = Some(Message::error("a project transfer is already running"));
+            self.message = Some(Message::error(Notice::ProjectTransferAlreadyRunning));
             return true;
         }
         false
@@ -344,16 +341,12 @@ impl Session {
             self.restore = None;
             self.recovery.discard();
             grana_log::error!(target: "grana::session", path = %path.display(), "the recovery snapshot holds another dataset, so it was discarded");
-            self.message = Some(Message::error(
-                "the recovery snapshot holds another dataset or shape, so it was discarded",
-            ));
+            self.message = Some(Message::error(Notice::RecoverySnapshotHoldsAnotherDataset));
             return;
         }
         match &project.source {
             ProjectSource::Synthetic { .. } => {
-                self.message = Some(Message::error(
-                    "this project refers to an in-memory dataset, which the file does not contain",
-                ));
+                self.message = Some(Message::error(Notice::ProjectRefersMemoryDatasetWhich));
             }
             ProjectSource::File {
                 path: data, series, ..
@@ -575,9 +568,8 @@ impl Session {
                                 detail = fault.detail(),
                                 "the project analysis does not fit the dataset"
                             );
-                            self.message = Some(Message::error(
-                                "the project analysis does not fit this dataset, so it opens without its recorded state",
-                            ));
+                            self.message =
+                                Some(Message::error(Notice::ProjectAnalysisDoesFitDataset));
                         }
                     }
                 }
@@ -689,14 +681,11 @@ impl Session {
                     if let Some((index, path, scene)) = self.batch_review_pending.clone() {
                         if scene >= self.series.len() {
                             self.batch_review_pending = None;
-                            self.message = Some(Message::error(
-                                "the dataset does not hold the scene the run recorded",
-                            ));
+                            self.message = Some(Message::error(Notice::DatasetDoesHoldSceneRun));
                         } else if self.series_index != scene {
                             if !matches!(self.select_series(scene), Transfer::Started) {
                                 self.batch_review_pending = None;
-                                self.message =
-                                    Some(Message::error("the reviewed scene cannot be opened"));
+                                self.message = Some(Message::error(Notice::ReviewedSceneBeOpened));
                             }
                         } else {
                             self.batch_review_pending = None;

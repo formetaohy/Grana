@@ -5,6 +5,7 @@ use std::path::Path;
 use grana_pipeline::run::{ImportRequest, InteropRequest, LocalizationRequest};
 use grana_scene::Provenance;
 
+use grana_i18n::notice::Notice;
 impl Session {
     pub(super) fn import_labels(&mut self, label: &str) {
         if self.loading.is_some() {
@@ -38,7 +39,7 @@ impl Session {
             return;
         }
         let Some(channels) = self.source.as_ref().and_then(Loader::channels) else {
-            self.message = Some(Message::error("the dataset is still opening"));
+            self.message = Some(Message::error(Notice::DatasetOpening));
             return;
         };
         let Some(scene) = self.scene.as_ref() else {
@@ -57,9 +58,7 @@ impl Session {
             scene.registration().clone(),
         );
         let Some(input) = self.import_input(set) else {
-            self.message = Some(Message::error(
-                "only an imported object set reads a label image or a track file",
-            ));
+            self.message = Some(Message::error(Notice::OnlyImportedObjectSetReads));
             return;
         };
         let fallback = self
@@ -113,9 +112,7 @@ impl Session {
             | Provenance::Edited { .. }
             | Provenance::Masked { .. }
             | Provenance::Merged { .. } => {
-                self.message = Some(Message::error(
-                    "only an imported object set reads a label image or a track file",
-                ));
+                self.message = Some(Message::error(Notice::OnlyImportedObjectSetReads));
             }
         }
     }

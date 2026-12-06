@@ -3,6 +3,7 @@ use super::*;
 use crate::recovery::{Entry as RecoveryEntry, Recovery};
 use crate::view::RecoveryView;
 
+use grana_i18n::notice::Notice;
 const RECOVERY_LIMIT: u64 = 1 << 30;
 
 #[derive(Default)]
@@ -77,9 +78,7 @@ impl Session {
             if !self.recovery.refused() {
                 self.recovery.refuse();
                 grana_log::warn!(target: "grana::session", "the analysis is too large for an automatic recovery snapshot");
-                self.message = Some(Message::info(
-                    "the analysis is too large for an automatic snapshot, so save the project before closing",
-                ));
+                self.message = Some(Message::info(Notice::AnalysisTooLargeAutomaticSnapshot));
             }
             return false;
         }
@@ -138,19 +137,17 @@ impl Session {
     pub fn recover(&mut self) {
         if self.transferring() {
             grana_log::warn!(target: "grana::session", "a recovery was requested while a transfer is running");
-            self.message = Some(Message::error(
-                "wait for the running transfer before recovering",
-            ));
+            self.message = Some(Message::error(Notice::WaitRunningTransferRecovering));
             return;
         }
         let Some(snapshot) = self.recovery.snapshot() else {
             grana_log::error!(target: "grana::session", "the recovery snapshot is gone");
-            self.message = Some(Message::error("the recovery snapshot is gone"));
+            self.message = Some(Message::error(Notice::RecoverySnapshotGone));
             return;
         };
         let Some(entry) = self.recovery.entry().cloned() else {
             grana_log::error!(target: "grana::session", "the recovery record is gone");
-            self.message = Some(Message::error("the recovery record is gone"));
+            self.message = Some(Message::error(Notice::RecoveryRecordGone));
             return;
         };
         grana_log::info!(target: "grana::session", dataset = entry.name(), "recovering an automatic snapshot");
@@ -202,7 +199,7 @@ impl Session {
             self.baseline = None;
             self.deferred = false;
             self.message = Some(Message::info(
-                "the recovered analysis is unsaved and carries no project path",
+                Notice::RecoveredAnalysisUnsavedCarriesProject,
             ));
         } else if restored == Restored::Fresh {
             self.baseline = self.document_hash();

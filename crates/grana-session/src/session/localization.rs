@@ -1,3 +1,4 @@
+use grana_i18n::notice::Notice;
 use grana_i18n::task::Label;
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -309,13 +310,13 @@ impl Session {
 
     pub(super) fn clear_localizations(&mut self, set: ObjectSetId) {
         if self.localization.remove(set) {
-            self.message = Some(Message::info("the super-resolution image is cleared"));
+            self.message = Some(Message::info(Notice::SuperResolutionImageCleared));
         }
     }
 
     pub(super) fn export_localization_image(&mut self, set: ObjectSetId) {
         if self.tasks.writing() {
-            self.message = Some(Message::error("an export is already running"));
+            self.message = Some(Message::error(Notice::ExportRunning));
             return;
         }
         let name = self
@@ -344,7 +345,7 @@ impl Session {
 
     pub(super) fn export_localization_composite(&mut self) {
         if self.tasks.writing() {
-            self.message = Some(Message::error("an export is already running"));
+            self.message = Some(Message::error(Notice::ExportRunning));
             return;
         }
         self.ask(
@@ -460,9 +461,7 @@ impl Session {
             .and_then(|scene| self.localization.current(scene, set))
             .map(LocalizationReport::suggested_clusters);
         let Some(suggested) = suggested else {
-            self.message = Some(Message::error(
-                "render a super-resolution image of the current parameters before estimating the cluster parameters",
-            ));
+            self.message = Some(Message::error(Notice::RenderSuperResolutionImageCurrent));
             return;
         };
         let Some(scene) = self.scene.as_mut() else {
@@ -489,10 +488,7 @@ impl Session {
 
     pub(super) fn finish_superres(&mut self, outcome: Result<PathBuf, String>) {
         self.message = Some(match outcome {
-            Ok(path) => Message::info(format!(
-                "exported the super-resolution image to {}",
-                path.display()
-            )),
+            Ok(path) => Message::info(Notice::ExportedSuperResolution(path.display().to_string())),
             Err(detail) => Message::error(detail),
         });
     }

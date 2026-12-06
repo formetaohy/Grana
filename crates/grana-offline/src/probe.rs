@@ -147,7 +147,10 @@ fn group(known: &HashMap<(u32, usize, u32), bool>) -> Vec<(u32, usize, Vec<u32>)
     }
     grouped
         .into_iter()
-        .map(|((time, level), indices)| (time, level, indices))
+        .map(|((time, level), mut indices)| {
+            indices.sort_unstable();
+            (time, level, indices)
+        })
         .collect()
 }
 

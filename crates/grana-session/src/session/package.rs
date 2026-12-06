@@ -16,6 +16,7 @@ use super::*;
 
 use crate::task::Progress;
 
+use grana_i18n::notice::Notice;
 const COPY_SHARE: usize = 70;
 const PROJECT_SHARE: usize = 12;
 const TABLE_SHARE: usize = 10;
@@ -618,13 +619,11 @@ impl Session {
 
     pub fn package_into(&mut self, parent: PathBuf) -> bool {
         if self.tasks.writing() {
-            self.message = Some(Message::error("an export is already running"));
+            self.message = Some(Message::error(Notice::ExportRunning));
             return false;
         }
         if self.scene.is_none() {
-            self.message = Some(Message::info(
-                "open a dataset before exporting a share package",
-            ));
+            self.message = Some(Message::info(Notice::OpenDatasetExportingSharePackage));
             return false;
         }
         let Some(source) = self
@@ -632,27 +631,20 @@ impl Session {
             .as_ref()
             .and_then(|loader| loader.source().path().map(Path::to_path_buf))
         else {
-            self.message = Some(Message::error(
-                "a share package needs a local dataset; a remote or in-memory dataset cannot be packaged",
-            ));
+            self.message = Some(Message::error(Notice::SharePackageNeedsLocalDataset));
             return false;
         };
         let Some(fingerprint) = self.fingerprint else {
-            self.message = Some(Message::error(
-                "the loaded dataset carries no fingerprint for a share package",
-            ));
+            self.message = Some(Message::error(Notice::LoadedDatasetCarriesFingerprintShare));
             return false;
         };
         let Some(view) = self.current_view.clone() else {
-            self.message = Some(Message::error(
-                "the current view is not ready for a share package",
-            ));
+            self.message = Some(Message::error(Notice::CurrentViewReadySharePackage));
             return false;
         };
         let Some(name) = source.file_name().map(|name| name.to_os_string()) else {
-            self.message = Some(Message::error(format!(
-                "{} does not name a dataset",
-                source.display()
+            self.message = Some(Message::error(Notice::NoDatasetNamed(
+                source.display().to_string(),
             )));
             return false;
         };
@@ -719,7 +711,7 @@ impl Session {
 
     pub(super) fn finish_package(&mut self, outcome: Result<PathBuf, String>) {
         self.message = Some(match outcome {
-            Ok(path) => Message::info(format!("the share package is at {}", path.display())),
+            Ok(path) => Message::info(Notice::SharePackageAt(path.display().to_string())),
             Err(detail) => Message::error(detail),
         });
     }

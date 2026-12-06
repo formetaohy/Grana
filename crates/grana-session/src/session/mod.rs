@@ -1,3 +1,4 @@
+use grana_i18n::notice::Notice;
 mod analysis;
 mod batch;
 mod dataset;
@@ -575,9 +576,7 @@ impl Session {
     pub fn answer_inquiry(&mut self, path: Option<PathBuf>) {
         self.inquiry = None;
         let Some(answer) = self.answer.take() else {
-            self.message = Some(Message::error(
-                "the answered inquiry no longer belongs to the session",
-            ));
+            self.message = Some(Message::error(Notice::AnsweredInquiryLongerBelongsSession));
             return;
         };
         answer(self, path);
@@ -731,7 +730,7 @@ impl Session {
     }
     pub(super) fn save_view(&mut self) -> bool {
         let Some(view) = self.current_view.clone() else {
-            self.message = Some(Message::info("open a dataset to save its view"));
+            self.message = Some(Message::info(Notice::OpenDatasetSaveView));
             return false;
         };
         let name = self.free_view_name();
@@ -741,7 +740,7 @@ impl Session {
     }
     pub(super) fn apply_view(&mut self, index: usize) -> bool {
         let Some(named) = self.views.get(index).map(|named| named.view.clone()) else {
-            self.message = Some(Message::error("the document holds no such named view"));
+            self.message = Some(Message::error(Notice::NoNamedView));
             return false;
         };
         self.restore_timeline(named.timeline);
@@ -756,7 +755,7 @@ impl Session {
     }
     pub(super) fn remove_view(&mut self, index: usize) -> bool {
         if index >= self.views.len() {
-            self.message = Some(Message::error("the document holds no such named view"));
+            self.message = Some(Message::error(Notice::NoNamedView));
             return false;
         }
         self.views.remove(index);
@@ -1095,7 +1094,7 @@ impl Session {
             *source = None;
             in_flight.clear();
             prefetching.clear();
-            *message = Some(Message::error("the dataset reader stopped"));
+            *message = Some(Message::error(Notice::DatasetReaderStopped));
         }
         served
     }

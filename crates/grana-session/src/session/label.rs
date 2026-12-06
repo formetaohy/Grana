@@ -9,6 +9,7 @@ use grana_zarr::Written;
 
 use crate::task::{Poll, Progress};
 
+use grana_i18n::notice::Notice;
 const LABEL_LIMIT: usize = u32::MAX as usize;
 pub(super) struct Labels {
     task: Progress<Result<Written, String>>,
@@ -122,19 +123,15 @@ impl super::Session {
             return;
         };
         if self.labels_busy() {
-            self.message = Some(crate::Message::error("a label export is already running"));
+            self.message = Some(crate::Message::error(Notice::LabelExportAlreadyRunning));
             return;
         }
         if self.recipe.is_some() {
-            self.message = Some(crate::Message::error(
-                "a protocol replay owns the label images it exports",
-            ));
+            self.message = Some(crate::Message::error(Notice::ProtocolReplayOwnsLabelImages));
             return;
         }
         if scene.dataset.origin() != grana_scene::Origin::Zarr {
-            self.message = Some(crate::Message::error(
-                "label images are written into local OME-Zarr datasets",
-            ));
+            self.message = Some(crate::Message::error(Notice::LabelImagesWrittenIntoLocal));
             return;
         }
         let sets = scene
@@ -144,7 +141,7 @@ impl super::Session {
             .map(|set| set.id())
             .collect::<Vec<_>>();
         if sets.is_empty() {
-            self.message = Some(crate::Message::error("the scene holds no objects to label"));
+            self.message = Some(crate::Message::error(Notice::SceneHoldsObjectsLabel));
             return;
         }
         self.labels_queue = sets;
@@ -273,11 +270,10 @@ impl super::Session {
                 }
                 self.touch();
                 success = true;
-                self.message = Some(crate::Message::info(format!(
-                    "wrote {} labels over {} frames to {}",
+                self.message = Some(crate::Message::info(Notice::WroteLabels(
                     written.labels(),
                     written.frames(),
-                    written.path().display()
+                    written.path().display().to_string(),
                 )));
             }
             Err(detail) => self.labels_failed.push(detail),
