@@ -15,7 +15,8 @@ impl Session {
             return;
         }
         if !self.label_images.iter().any(|name| name == label) {
-            self.message = Some(Message::error(Notice::NoLabelImage(label.to_string())));
+            self.notices
+                .say(Message::error(Notice::NoLabelImage(label.to_string())));
             return;
         }
         let set = match self.scene.as_mut() {
@@ -37,7 +38,7 @@ impl Session {
             return;
         }
         let Some(channels) = self.source.as_ref().and_then(Loader::channels) else {
-            self.message = Some(Message::error(Notice::DatasetOpening));
+            self.notices.say(Message::error(Notice::DatasetOpening));
             return;
         };
         let Some(scene) = self.scene.as_ref() else {
@@ -56,14 +57,15 @@ impl Session {
             scene.registration().clone(),
         );
         let Some(input) = self.import_input(set) else {
-            self.message = Some(Message::error(Notice::OnlyImportedObjectSetReads));
+            self.notices
+                .say(Message::error(Notice::OnlyImportedObjectSetReads));
             return;
         };
         let fallback = self
             .scene
             .as_ref()
             .and_then(|scene| scene.object_state(set));
-        self.message = None;
+        self.notices.clear();
         match provenance {
             Provenance::Imported { label } => {
                 self.record_progress(Job::Import(set), 0, 0, 0);
@@ -110,7 +112,8 @@ impl Session {
             | Provenance::Edited { .. }
             | Provenance::Masked { .. }
             | Provenance::Merged { .. } => {
-                self.message = Some(Message::error(Notice::OnlyImportedObjectSetReads));
+                self.notices
+                    .say(Message::error(Notice::OnlyImportedObjectSetReads));
             }
         }
     }

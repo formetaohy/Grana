@@ -462,18 +462,20 @@ impl Offline {
         let fresh = read
             .into_iter()
             .map(|(request, packed, _, _)| (request, packed))
-            .collect::<HashMap<_, _>>();
-        for (request, packed) in &fresh {
+            .collect::<Vec<_>>();
+        let mut refused = HashMap::new();
+        for (request, packed) in fresh.iter() {
             if held.accepts(packed.bytes()) {
                 held.insert(*request, packed.clone());
+            } else {
+                refused.insert(*request, packed.clone());
             }
         }
         let uploaded = wanted
             .iter()
             .filter_map(|request| {
-                fresh
-                    .get(request)
-                    .or_else(|| held.get(request))
+                held.get(request)
+                    .or_else(|| refused.get(request))
                     .map(|packed| (*request, packed))
             })
             .collect::<Vec<_>>();

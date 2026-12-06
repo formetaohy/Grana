@@ -203,10 +203,14 @@ impl Gauge {
         }
     }
 
-    pub(super) fn poll(&mut self, device: &Device) -> Result<Option<(u64, Tally)>, String> {
+    pub(super) fn poll(
+        &mut self,
+        device: &Device,
+        poll: Poll,
+    ) -> Result<Option<(u64, Tally)>, String> {
         let measured = self
             .readback
-            .take_with(device, Poll::Now, |_, bytes| Tally::of(bytes))?;
+            .take_with(device, poll, |_, bytes| Tally::of(bytes))?;
         let Some(tally) = measured else {
             return Ok(None);
         };

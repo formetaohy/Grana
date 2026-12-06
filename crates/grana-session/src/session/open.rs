@@ -18,7 +18,7 @@ impl Session {
         self.scene = Some(Scene::new(Dataset::synthetic(name, opened.pyramid)));
         self.fingerprint = Some(opened.fingerprint);
         self.timeline = Timeline::new(30, self.frame_duration());
-        self.message = None;
+        self.notices.clear();
         self.loading = None;
         self.pending = None;
         self.replace();
@@ -96,7 +96,8 @@ impl Session {
         }
         if !grana_image::is_remote(&url) {
             grana_log::error!(target: "grana::session", %url, "the remote source is not an http or https url");
-            self.message = Some(Message::error(Notice::NotHttpUrl(url.clone())));
+            self.notices
+                .say(Message::error(Notice::NotHttpUrl(url.clone())));
             return Transfer::Refused;
         }
         if let Some(held) = self.admit() {
@@ -136,7 +137,7 @@ impl Session {
         grana_log::info!(target: "grana::session", path = %path.display(), "opening a path");
         if let Err(error) = grana_file::recover(&path) {
             grana_log::error!(target: "grana::session", path = %path.display(), %error, "failed to recover the path");
-            self.message = Some(Message::error(Notice::RecoverFailed(
+            self.notices.say(Message::error(Notice::RecoverFailed(
                 path.display().to_string(),
                 error.to_string(),
             )));
@@ -155,7 +156,7 @@ impl Session {
             return Transfer::Started;
         }
         grana_log::error!(target: "grana::session", path = %path.display(), "the path is neither a supported image nor a project");
-        self.message = Some(Message::error(Notice::NotImageOrProject(
+        self.notices.say(Message::error(Notice::NotImageOrProject(
             path.display().to_string(),
         )));
         Transfer::Refused
@@ -163,7 +164,7 @@ impl Session {
 
     pub fn begin_package(&mut self, path: PathBuf) -> Transfer {
         let Some(project) = grana_project::package_project(&path) else {
-            self.message = Some(Message::error(Notice::NoRecordedAnalysis(
+            self.notices.say(Message::error(Notice::NoRecordedAnalysis(
                 path.display().to_string(),
             )));
             return Transfer::Refused;
@@ -176,7 +177,7 @@ impl Session {
             return Transfer::Refused;
         }
         if index >= self.series.len() {
-            self.message = Some(Message::error(Notice::SeriesBeyondCount(
+            self.notices.say(Message::error(Notice::SeriesBeyondCount(
                 self.series.len(),
                 index,
             )));
@@ -215,7 +216,8 @@ impl Session {
             return Transfer::Refused;
         };
         if index >= plate.len() {
-            self.message = Some(Message::error(Notice::FieldBeyondCount(plate.len(), index)));
+            self.notices
+                .say(Message::error(Notice::FieldBeyondCount(plate.len(), index)));
             return Transfer::Refused;
         }
         if index == self.field {
@@ -261,13 +263,14 @@ impl Session {
         self.fields.clear();
         self.clear_plate();
         self.tasks.document = Some(Document::open(path, Arc::clone(&self.store)));
-        self.message = None;
+        self.notices.clear();
         Transfer::Started
     }
 
     pub fn save_project(&mut self, path: PathBuf, view: ViewState) {
         if self.access().viewer() {
-            self.message = Some(Message::info(Notice::ViewerShowsRecordedAnalysisSave));
+            self.notices
+                .say(Message::info(Notice::ViewerShowsRecordedAnalysisSave));
             return;
         }
         if self.reject_transfer() {
@@ -278,11 +281,12 @@ impl Session {
             return;
         };
         let Some(source) = self.source_ref() else {
-            self.message = Some(Message::error(Notice::DatasetFileOrRemoteSource));
+            self.notices
+                .say(Message::error(Notice::DatasetFileOrRemoteSource));
             return;
         };
         let Some(fingerprint) = self.fingerprint else {
-            self.message = Some(Message::error(
+            self.notices.say(Message::error(
                 Notice::LoadedDatasetCarriesFingerprintProject,
             ));
             return;
@@ -297,7 +301,7 @@ impl Session {
         );
         let hash = self.document_hash();
         self.tasks.document = Some(Document::save(project, path, hash));
-        self.message = None;
+        self.notices.clear();
     }
 
     pub fn project(&self) -> Option<&Path> {
@@ -321,26 +325,29 @@ impl Session {
             return true;
         }
         if self.tasks.transferring() {
-            self.message = Some(Message::error(Notice::ProjectTransferAlreadyRunning));
+            self.notices
+                .say(Message::error(Notice::ProjectTransferAlreadyRunning));
             return true;
         }
         false
     }
 
     pub(super) fn open_project(&mut self, path: &Path, project: Project) {
-        self.message = None;
+        self.notices.clear();
         if let Some(restore) = self.restore.as_ref()
             && !restore.matches(&project)
         {
             self.restore = None;
             self.recovery.discard();
             grana_log::error!(target: "grana::session", path = %path.display(), "the recovery snapshot holds another dataset, so it was discarded");
-            self.message = Some(Message::error(Notice::RecoverySnapshotHoldsAnotherDataset));
+            self.notices
+                .say(Message::error(Notice::RecoverySnapshotHoldsAnotherDataset));
             return;
         }
         match &project.source {
             ProjectSource::Synthetic { .. } => {
-                self.message = Some(Message::error(Notice::ProjectRefersMemoryDatasetWhich));
+                self.notices
+                    .say(Message::error(Notice::ProjectRefersMemoryDatasetWhich));
             }
             ProjectSource::File {
                 path: data, series, ..
@@ -348,7 +355,7 @@ impl Session {
                 let data = beside_project(path, data);
                 let series = *series;
                 if !data.is_dir() && !data.is_file() {
-                    self.message = Some(Message::error(Notice::NotReadableImage(
+                    self.notices.say(Message::error(Notice::NotReadableImage(
                         data.display().to_string(),
                     )));
                     return;
@@ -398,7 +405,7 @@ impl Session {
                     }
                     document::Target::Field(series) => {
                         let Some(field) = self.fields.find_mut(series) else {
-                            self.message = Some(Message::error(Notice::SeriesLeftWellCache(
+                            self.notices.say(Message::error(Notice::SeriesLeftWellCache(
                                 series,
                                 path.display().to_string(),
                             )));
@@ -409,7 +416,7 @@ impl Session {
                         field.unsaved = false;
                         let name = field.name.clone();
                         self.fields.prune();
-                        self.message = Some(Message::info(Notice::SavedAnalysis(
+                        self.notices.say(Message::info(Notice::SavedAnalysis(
                             name,
                             path.display().to_string(),
                         )));
@@ -427,7 +434,8 @@ impl Session {
                 if matches!(target, document::Target::Document) {
                     self.restore = None;
                 }
-                self.message = Some(Message::error(Notice::cause(What::Opening, detail)));
+                self.notices
+                    .say(Message::error(Notice::cause(What::Opening, detail)));
             }
             document::Outcome::Cancelled => {
                 grana_log::warn!(target: "grana::session", project = %path.display(), "project transfer cancelled");
@@ -496,7 +504,7 @@ impl Session {
         self.resume.clear();
         self.deferred = false;
         self.recut = None;
-        self.message = None;
+        self.notices.clear();
         self.inquiry = None;
         self.answer = None;
         self.discard_streamed();
@@ -518,7 +526,7 @@ impl Session {
     pub(super) fn open_dataset(&mut self, dataset: Dataset, fingerprint: Fingerprint) -> bool {
         let mut scene = Scene::new(dataset);
         self.loading = None;
-        self.message = None;
+        self.notices.clear();
         self.abort_recipe();
         self.analysis.clear();
         self.progress.clear();
@@ -561,14 +569,14 @@ impl Session {
                                 detail = fault.detail(),
                                 "the project analysis does not fit the dataset"
                             );
-                            self.message =
-                                Some(Message::error(Notice::ProjectAnalysisDoesFitDataset));
+                            self.notices
+                                .say(Message::error(Notice::ProjectAnalysisDoesFitDataset));
                         }
                     }
                 }
                 Err(mismatch) => {
                     restored = Restored::Mismatch;
-                    self.message = Some(Message::error(match mismatch {
+                    self.notices.say(Message::error(match mismatch {
                         Mismatch::Dataset => Notice::ProjectFromAnotherDataset,
                         Mismatch::Shape => Notice::ProjectFromAnotherShape,
                     }));
@@ -585,7 +593,7 @@ impl Session {
                 }
             }
             Recovered::Changed { kept } => {
-                self.message = Some(Message::info(match kept {
+                self.notices.say(Message::info(match kept {
                     true => Notice::WellChangedKeptAnalysis,
                     false => Notice::WellChangedResetAnalysis,
                 }));
@@ -671,11 +679,13 @@ impl Session {
                     if let Some((index, path, scene)) = self.batch_review_pending.clone() {
                         if scene >= self.series.len() {
                             self.batch_review_pending = None;
-                            self.message = Some(Message::error(Notice::DatasetDoesHoldSceneRun));
+                            self.notices
+                                .say(Message::error(Notice::DatasetDoesHoldSceneRun));
                         } else if self.series_index != scene {
                             if !matches!(self.select_series(scene), Transfer::Started) {
                                 self.batch_review_pending = None;
-                                self.message = Some(Message::error(Notice::ReviewedSceneBeOpened));
+                                self.notices
+                                    .say(Message::error(Notice::ReviewedSceneBeOpened));
                             }
                         } else {
                             self.batch_review_pending = None;
@@ -685,10 +695,12 @@ impl Session {
                     }
                     self.start_previews();
                     if let Some(detail) = opened.labels_error {
-                        self.message = Some(Message::error(Notice::cause(What::Reading, detail)));
+                        self.notices
+                            .say(Message::error(Notice::cause(What::Reading, detail)));
                     }
                     if let Some(detail) = opened.imports_error {
-                        self.message = Some(Message::error(Notice::cause(What::Reading, detail)));
+                        self.notices
+                            .say(Message::error(Notice::cause(What::Reading, detail)));
                     }
                     if imported {
                         self.baseline = self.document_hash();
@@ -741,7 +753,8 @@ impl Session {
                             grana_log::warn!(target: "grana::session", %detail, "a volume region cannot be read");
                         }
                         if previous.is_none() && !prefetched {
-                            self.message = Some(Message::error(Notice::VolumeRegionUnread(detail)));
+                            self.notices
+                                .say(Message::error(Notice::VolumeRegionUnread(detail)));
                         }
                     }
                 }
@@ -750,7 +763,8 @@ impl Session {
                     self.loading = None;
                     self.batch_review_pending = None;
                     self.restore = None;
-                    self.message = Some(Message::error(Notice::cause(What::Reading, detail)));
+                    self.notices
+                        .say(Message::error(Notice::cause(What::Reading, detail)));
                     self.analysis.clear();
                     self.progress.clear();
                     self.scene = None;

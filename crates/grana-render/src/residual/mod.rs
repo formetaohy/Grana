@@ -112,9 +112,9 @@ impl Residual {
         self.armed = true;
     }
 
-    pub(crate) fn poll(&mut self, device: &Device) -> Result<(), String> {
+    pub(crate) fn poll(&mut self, device: &Device, poll: grana_gpu::Poll) -> Result<(), String> {
         while self.gauge.pending() {
-            let Some((generation, tally)) = self.gauge.poll(device)? else {
+            let Some((generation, tally)) = self.gauge.poll(device, poll)? else {
                 break;
             };
             if generation == self.generation {

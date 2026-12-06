@@ -170,6 +170,16 @@ impl Renderer {
         queue.submit([encoder.finish()]);
         profile::resolve(self.profiler.as_mut(), device, queue);
         self.register();
+        if std::env::var_os("GRANA_TRACE").is_some() {
+            eprintln!(
+                "judge acc={} gen={} history={} settled={} refinement={:?}",
+                self.info.accumulated,
+                self.residence.generation(),
+                self.info.history,
+                self.info.settled,
+                self.info.refinement
+            );
+        }
         Ok(self.info)
     }
 
@@ -896,6 +906,7 @@ impl Renderer {
         frame: &Frame<'_, '_>,
         ready: bool,
     ) -> Result<(), String> {
+        self.residual.poll(device, Poll::Await)?;
         if !ready || !self.info.drawn {
             return Ok(());
         }
@@ -913,7 +924,7 @@ impl Renderer {
             );
             queue.submit([encoder.finish()]);
         }
-        self.residual.poll(device)
+        Ok(())
     }
 
     fn register(&mut self) {

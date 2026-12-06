@@ -176,7 +176,8 @@ impl Session {
         let (set, deletions) = match self.filtered_deletions() {
             Ok(plan) => plan,
             Err(detail) => {
-                self.message = Some(Message::error(Notice::cause(What::Applying, detail)));
+                self.notices
+                    .say(Message::error(Notice::cause(What::Applying, detail)));
                 return false;
             }
         };
@@ -187,13 +188,15 @@ impl Session {
             match scene.delete_objects(set, &deletions) {
                 Ok(deleted) => deleted,
                 Err(detail) => {
-                    self.message = Some(Message::error(Notice::cause(What::Applying, detail)));
+                    self.notices
+                        .say(Message::error(Notice::cause(What::Applying, detail)));
                     return false;
                 }
             }
         };
         if !deleted {
-            self.message = Some(Message::error(Notice::EveryObjectMatchesStatisticsFilters));
+            self.notices
+                .say(Message::error(Notice::EveryObjectMatchesStatisticsFilters));
             return false;
         }
         self.defer_relations(set);
@@ -324,11 +327,12 @@ impl Session {
         source: Option<ObjectSetId>,
     ) -> bool {
         if self.recipe.is_some() {
-            self.message = Some(Message::error(Notice::ProtocolReplayKeepsSeedsStaged));
+            self.notices
+                .say(Message::error(Notice::ProtocolReplayKeepsSeedsStaged));
             return false;
         }
         if self.busy(set) {
-            self.message = Some(Message::error(Notice::AnalysisBusy));
+            self.notices.say(Message::error(Notice::AnalysisBusy));
             return false;
         }
         let Some(scene) = self.scene.as_mut() else {
@@ -341,7 +345,8 @@ impl Session {
             object.kind(),
             grana_scene::ObjectKind::Surfaces | grana_scene::ObjectKind::Cells
         ) {
-            self.message = Some(Message::error(Notice::OnlySurfacesCellsSeedAnother));
+            self.notices
+                .say(Message::error(Notice::OnlySurfacesCellsSeedAnother));
             return false;
         }
         if object.kind() == grana_scene::ObjectKind::Cells
@@ -352,20 +357,24 @@ impl Session {
                     .is_none_or(|source| source.kind() != grana_scene::ObjectKind::Surfaces)
             })
         {
-            self.message = Some(Message::error(Notice::CellsGrowSurfaceNucleusObject));
+            self.notices
+                .say(Message::error(Notice::CellsGrowSurfaceNucleusObject));
             return false;
         }
         if let Some(source) = source {
             if source == set {
-                self.message = Some(Message::error(Notice::ObjectSetSeedItself));
+                self.notices
+                    .say(Message::error(Notice::ObjectSetSeedItself));
                 return false;
             }
             if scene.objects.get(source).is_none() {
-                self.message = Some(Message::error(Notice::SeedSourceLeftScene));
+                self.notices
+                    .say(Message::error(Notice::SeedSourceLeftScene));
                 return false;
             }
             if scene.depends_on(source, set) {
-                self.message = Some(Message::error(Notice::SeedSourceAlreadyDerivesObject));
+                self.notices
+                    .say(Message::error(Notice::SeedSourceAlreadyDerivesObject));
                 return false;
             }
         }
@@ -376,14 +385,16 @@ impl Session {
         let (source, _) = match self.filtered_keeps(false) {
             Ok(plan) => plan,
             Err(detail) => {
-                self.message = Some(Message::error(Notice::cause(What::Applying, detail)));
+                self.notices
+                    .say(Message::error(Notice::cause(What::Applying, detail)));
                 return false;
             }
         };
         let criteria = match self.filtered_criteria() {
             Ok(criteria) => criteria,
             Err(detail) => {
-                self.message = Some(Message::error(Notice::cause(What::Applying, detail)));
+                self.notices
+                    .say(Message::error(Notice::cause(What::Applying, detail)));
                 return false;
             }
         };
@@ -392,11 +403,12 @@ impl Session {
                 return false;
             };
             let Some(derived) = scene.filter_object(source, "filtered", criteria) else {
-                self.message = Some(Message::error(Notice::ObjectSetBeDerived));
+                self.notices.say(Message::error(Notice::ObjectSetBeDerived));
                 return false;
             };
             if let Err(detail) = scene.refresh_filtered(derived) {
-                self.message = Some(Message::error(Notice::cause(What::Applying, detail)));
+                self.notices
+                    .say(Message::error(Notice::cause(What::Applying, detail)));
                 return false;
             }
             scene.clear_tracks(derived);
@@ -519,8 +531,8 @@ impl Session {
                         }
                         Some(Ok(false)) => {}
                         Some(Err(detail)) => {
-                            self.message =
-                                Some(Message::error(Notice::cause(What::Applying, detail)));
+                            self.notices
+                                .say(Message::error(Notice::cause(What::Applying, detail)));
                             return;
                         }
                         None => return,
@@ -595,7 +607,8 @@ impl Session {
                     repaint = true;
                 }
                 Err(detail) => {
-                    self.message = Some(Message::error(Notice::cause(What::Applying, detail)));
+                    self.notices
+                        .say(Message::error(Notice::cause(What::Applying, detail)));
                     repaint = true;
                 }
             }
@@ -667,7 +680,8 @@ impl Session {
             Ok(frames) => frames,
             Err(detail) => {
                 self.rollback_edit(&queued);
-                self.message = Some(Message::error(Notice::cause(What::Applying, detail)));
+                self.notices
+                    .say(Message::error(Notice::cause(What::Applying, detail)));
                 if self.recipe_matches_edit(queued.set) {
                     self.abort_recipe();
                 }
@@ -699,7 +713,8 @@ impl Session {
                     self.measure.select(queued.set, scene);
                 }
                 let painted = self.edit_strokes(queued.set);
-                self.message = Some(Message::info(Notice::PaintedStrokes(painted)));
+                self.notices
+                    .say(Message::info(Notice::PaintedStrokes(painted)));
             }
             Follow::Surface { source } => {
                 if let Some(source) = self.object_mut(source) {
@@ -712,7 +727,8 @@ impl Session {
                     self.measure.select(queued.set, scene);
                 }
                 let edited = self.edit_frames(queued.set);
-                self.message = Some(Message::info(Notice::EditedSurfaces(edited)));
+                self.notices
+                    .say(Message::info(Notice::EditedSurfaces(edited)));
             }
             Follow::Refresh => {}
         }
@@ -777,17 +793,19 @@ impl Session {
 
     pub(super) fn paint_mask(&mut self, request: MaskPaint) -> bool {
         if self.recipe.is_some() {
-            self.message = Some(Message::error(Notice::ProtocolReplayPaintsMasks));
+            self.notices
+                .say(Message::error(Notice::ProtocolReplayPaintsMasks));
             return false;
         }
         if self.busy(request.set) {
-            self.message = Some(Message::error(Notice::AnalysisBusy));
+            self.notices.say(Message::error(Notice::AnalysisBusy));
             return false;
         }
         let stroke = match self.stroke(&request) {
             Ok(stroke) => stroke,
             Err(detail) => {
-                self.message = Some(Message::error(Notice::cause(What::Applying, detail)));
+                self.notices
+                    .say(Message::error(Notice::cause(What::Applying, detail)));
                 return false;
             }
         };
@@ -796,7 +814,8 @@ impl Session {
         let target = match self.target(request.set) {
             Ok(target) => target,
             Err(detail) => {
-                self.message = Some(Message::error(Notice::cause(What::Applying, detail)));
+                self.notices
+                    .say(Message::error(Notice::cause(What::Applying, detail)));
                 return false;
             }
         };
@@ -806,7 +825,8 @@ impl Session {
                 let Some(target) = self.scene.as_mut().and_then(|scene| {
                     scene.masked_object(request.set, "masked", vec![stroke.clone()])
                 }) else {
-                    self.message = Some(Message::error(Notice::ObjectSetDerivesMask));
+                    self.notices
+                        .say(Message::error(Notice::ObjectSetDerivesMask));
                     return false;
                 };
                 created = true;
@@ -827,7 +847,8 @@ impl Session {
                 .as_mut()
                 .is_some_and(|scene| scene.replan_masked(target, strokes));
             if !replanned {
-                self.message = Some(Message::error(Notice::ObjectSetCarriesMaskEdits));
+                self.notices
+                    .say(Message::error(Notice::ObjectSetCarriesMaskEdits));
                 return false;
             }
         }
@@ -843,7 +864,7 @@ impl Session {
                 source: request.set,
             },
         );
-        self.message = None;
+        self.notices.clear();
         true
     }
 
@@ -888,14 +909,15 @@ impl Session {
             .and_then(|object| object.provenance().masking())
             .map(|(source, _)| source);
         let Some(source) = source else {
-            self.message = Some(Message::error(Notice::ObjectSetCarriesMaskEdits));
+            self.notices
+                .say(Message::error(Notice::ObjectSetCarriesMaskEdits));
             return false;
         };
         if let Some(source) = self.object_mut(source) {
             source.set_visible(true);
         }
         self.remove_object(set);
-        self.message = None;
+        self.notices.clear();
         true
     }
 
@@ -906,11 +928,12 @@ impl Session {
         request: SurfaceEditRequest,
     ) -> bool {
         if self.recipe.is_some() {
-            self.message = Some(Message::error(Notice::ProtocolReplayEditsSurfaces));
+            self.notices
+                .say(Message::error(Notice::ProtocolReplayEditsSurfaces));
             return false;
         }
         if self.busy(set) {
-            self.message = Some(Message::error(Notice::AnalysisBusy));
+            self.notices.say(Message::error(Notice::AnalysisBusy));
             return false;
         }
         let plan = {
@@ -923,7 +946,8 @@ impl Session {
             match surface_plan(scene, object, time, request) {
                 Ok(plan) => plan,
                 Err(detail) => {
-                    self.message = Some(Message::error(Notice::cause(What::Applying, detail)));
+                    self.notices
+                        .say(Message::error(Notice::cause(What::Applying, detail)));
                     return false;
                 }
             }
@@ -948,7 +972,8 @@ impl Session {
                     .as_mut()
                     .is_some_and(|scene| scene.replan_object(set, edits));
                 if !replanned {
-                    self.message = Some(Message::error(Notice::ObjectSetHoldsSurfaceEdits));
+                    self.notices
+                        .say(Message::error(Notice::ObjectSetHoldsSurfaceEdits));
                     return false;
                 }
                 previous = Some(held);
@@ -960,7 +985,8 @@ impl Session {
                     .as_mut()
                     .and_then(|scene| scene.edited_object(set, "edited", plan))
                 else {
-                    self.message = Some(Message::error(Notice::SurfaceEditsDeriveObjectSet));
+                    self.notices
+                        .say(Message::error(Notice::SurfaceEditsDeriveObjectSet));
                     return false;
                 };
                 created = true;
@@ -973,17 +999,18 @@ impl Session {
             Rollback::Surface(previous.unwrap_or_default())
         };
         self.enqueue_edit(target, rollback, Follow::Surface { source });
-        self.message = None;
+        self.notices.clear();
         true
     }
 
     pub(super) fn merge_objects(&mut self, source: ObjectSetId, target: ObjectSetId) -> bool {
         if self.recipe.is_some() {
-            self.message = Some(Message::error(Notice::ProtocolReplayMergesObjectSets));
+            self.notices
+                .say(Message::error(Notice::ProtocolReplayMergesObjectSets));
             return false;
         }
         if self.busy(source) || self.busy(target) {
-            self.message = Some(Message::error(Notice::AnalysisBusy));
+            self.notices.say(Message::error(Notice::AnalysisBusy));
             return false;
         }
         let merged = match self.scene.as_mut() {
@@ -1000,11 +1027,12 @@ impl Session {
                 self.defer_relations(target);
                 self.resume_relations(target);
                 self.refresh_dependents(target);
-                self.message = None;
+                self.notices.clear();
                 true
             }
             Err(detail) => {
-                self.message = Some(Message::error(Notice::cause(What::Applying, detail)));
+                self.notices
+                    .say(Message::error(Notice::cause(What::Applying, detail)));
                 false
             }
         }

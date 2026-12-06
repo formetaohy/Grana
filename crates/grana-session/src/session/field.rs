@@ -201,7 +201,8 @@ impl Session {
 
     pub(super) fn switching_wells(&mut self) -> bool {
         if self.analysing() {
-            self.message = Some(Message::error(Notice::WaitRunningAnalysisSwitchingWells));
+            self.notices
+                .say(Message::error(Notice::WaitRunningAnalysisSwitchingWells));
             return true;
         }
         false
@@ -213,19 +214,23 @@ impl Session {
 
     pub fn save_field(&mut self, series: usize, path: PathBuf) -> bool {
         if self.access().viewer() {
-            self.message = Some(Message::info(Notice::ViewerShowsRecordedAnalysisSave));
+            self.notices
+                .say(Message::info(Notice::ViewerShowsRecordedAnalysisSave));
             return false;
         }
         if self.tasks.transferring() {
-            self.message = Some(Message::error(Notice::WaitRunningTransferSavingAnother));
+            self.notices
+                .say(Message::error(Notice::WaitRunningTransferSavingAnother));
             return false;
         }
         let Some(field) = self.fields.find(series) else {
-            self.message = Some(Message::error(Notice::NoWellCacheAnalysis(series)));
+            self.notices
+                .say(Message::error(Notice::NoWellCacheAnalysis(series)));
             return false;
         };
         let Some(source) = field.source.clone() else {
-            self.message = Some(Message::error(Notice::DatasetFileOrRemoteSource));
+            self.notices
+                .say(Message::error(Notice::DatasetFileOrRemoteSource));
             return false;
         };
         let project = Project::capture(
@@ -238,7 +243,7 @@ impl Session {
         );
         let hash = field_hash(field);
         self.tasks.document = Some(Document::save_field(project, path, hash, series));
-        self.message = None;
+        self.notices.clear();
         true
     }
 
@@ -246,7 +251,8 @@ impl Session {
         if self.fields.remove(series) {
             return true;
         }
-        self.message = Some(Message::error(Notice::NoWellCacheAnalysis(series)));
+        self.notices
+            .say(Message::error(Notice::NoWellCacheAnalysis(series)));
         false
     }
 

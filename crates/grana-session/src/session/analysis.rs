@@ -53,13 +53,14 @@ impl Session {
             Some((line, names, spacing, time, warps, context))
         });
         let Some((line, names, spacing, time, warps, context)) = prepared else {
-            self.message = Some(Message::error(
+            self.notices.say(Message::error(
                 Notice::ChooseDistanceAnnotationSampleProfile,
             ));
             return;
         };
         let Some(channels) = self.analysis_channels() else {
-            self.message = Some(Message::error(Notice::OpenDatasetSamplingProfile));
+            self.notices
+                .say(Message::error(Notice::OpenDatasetSamplingProfile));
             return;
         };
         let source = grana_pipeline::ProfileSource::new(&channels, time, warps);
@@ -68,7 +69,7 @@ impl Session {
                 let samples = profile.samples().len();
                 if let Some(scene) = self.scene.as_mut() {
                     scene.annotations.set_profile(id, Some(profile));
-                    self.message = Some(Message::info(Notice::SampledProfile(
+                    self.notices.say(Message::info(Notice::SampledProfile(
                         samples,
                         names.len(),
                         line.length(),
@@ -78,9 +79,9 @@ impl Session {
                     )));
                 }
             }
-            Err(detail) => {
-                self.message = Some(Message::error(Notice::cause(What::Sampling, detail)))
-            }
+            Err(detail) => self
+                .notices
+                .say(Message::error(Notice::cause(What::Sampling, detail))),
         }
     }
 
@@ -122,25 +123,28 @@ impl Session {
             ))
         });
         let Some((at, time, reach, context, names, warps)) = prepared else {
-            self.message = Some(Message::error(
+            self.notices.say(Message::error(
                 Notice::ChooseMeasurementPointSampleIntensities,
             ));
             return;
         };
         let Some(channels) = self.analysis_channels() else {
-            self.message = Some(Message::error(Notice::OpenDatasetSamplingMeasurementPoint));
+            self.notices
+                .say(Message::error(Notice::OpenDatasetSamplingMeasurementPoint));
             return;
         };
         let sampler = grana_pipeline::points::Sampler::new(channels);
         let table = match grana_scene::PointSampler::sample(&sampler, time, &[at], reach, &warps) {
             Ok(table) => table,
             Err(detail) => {
-                self.message = Some(Message::error(Notice::cause(What::Sampling, detail)));
+                self.notices
+                    .say(Message::error(Notice::cause(What::Sampling, detail)));
                 return;
             }
         };
         if table.channels() != names.len() {
-            self.message = Some(Message::error(Notice::PointSamplerMeasuredAnotherChannel));
+            self.notices
+                .say(Message::error(Notice::PointSamplerMeasuredAnotherChannel));
             return;
         }
         let values = (0..names.len())
@@ -158,7 +162,7 @@ impl Session {
             .scene
             .as_mut()
             .is_some_and(|scene| scene.annotations.set_sample(id, time, sample));
-        self.message = Some(match (stored, means.is_empty()) {
+        self.notices.say(match (stored, means.is_empty()) {
             (false, _) => Message::error(Notice::MeasurementPointLeftSceneSampled),
             (true, true) => Message::error(Notice::PointSamplesVoxelDatasetAt),
             (true, false) => Message::info(Notice::MeasuredPoint(time + 1, means.join(" · "))),
@@ -167,7 +171,8 @@ impl Session {
 
     pub(super) fn analysable(&mut self) -> bool {
         if self.scene.is_none() {
-            self.message = Some(Message::error(Notice::OpenDatasetAnalysing));
+            self.notices
+                .say(Message::error(Notice::OpenDatasetAnalysing));
             return false;
         }
         true
@@ -464,7 +469,7 @@ impl Session {
                 Update::Coloc(series) => {
                     let pair = series.pair();
                     if self.coloc_input().as_ref() != inputs[index].as_ref() {
-                        self.message = Some(Message::info(
+                        self.notices.say(Message::info(
                             Notice::ColocalizationFinishedAfterChannelsDrift,
                         ));
                     } else if let Some(scene) = self.scene.as_mut() {
@@ -481,7 +486,7 @@ impl Session {
                         continue;
                     };
                     if self.object_coloc_input(set).as_ref() != inputs[index].as_ref() {
-                        self.message = Some(Message::info(
+                        self.notices.say(Message::info(
                             Notice::ObjectColocalizationFinishedAfterObjects,
                         ));
                     } else if let Some(scene) = self.scene.as_mut() {
@@ -500,8 +505,8 @@ impl Session {
                         _ => false,
                     };
                     if !placed {
-                        self.message =
-                            Some(Message::info(Notice::SuperResolutionImageFinishedAfter));
+                        self.notices
+                            .say(Message::info(Notice::SuperResolutionImageFinishedAfter));
                     } else {
                         self.localization.install(set, revision, *report);
                     }
@@ -531,13 +536,14 @@ impl Session {
                     if current {
                         self.install_drift(drift);
                     } else {
-                        self.message = Some(Message::info(
+                        self.notices.say(Message::info(
                             Notice::DriftCorrectionFinishedAfterLocalizations,
                         ));
                     }
                 }
                 Update::DriftSummary { segments, fallback } => {
-                    self.message = Some(Message::info(Notice::DriftAligned(segments, fallback)));
+                    self.notices
+                        .say(Message::info(Notice::DriftAligned(segments, fallback)));
                 }
                 Update::Registration(registration) => {
                     let current = match inputs[index].as_ref() {
@@ -547,7 +553,7 @@ impl Session {
                     if current {
                         self.install_registration(registration);
                     } else {
-                        self.message = Some(Message::info(
+                        self.notices.say(Message::info(
                             Notice::ChannelRegistrationFinishedAfterLocalizations,
                         ));
                     }
@@ -557,7 +563,7 @@ impl Session {
                     pairs,
                     residual,
                 } => {
-                    self.message = Some(Message::info(Notice::RegisteredChannels(
+                    self.notices.say(Message::info(Notice::RegisteredChannels(
                         channels,
                         pairs,
                         residual * 1000.0,
@@ -572,7 +578,8 @@ impl Session {
                     if job == Job::Calibrate
                         && self.add_restore_channel(source, Psf::Measured(*psf), iterations)
                     {
-                        self.message = Some(Message::info(Notice::CalibratedBeads(beads)));
+                        self.notices
+                            .say(Message::info(Notice::CalibratedBeads(beads)));
                     }
                 }
                 Update::Done => {
@@ -611,8 +618,8 @@ impl Session {
                                     }
                                 }
                                 if let Err(detail) = molecule {
-                                    self.message =
-                                        Some(Message::error(Notice::cause(What::Analysis, detail)));
+                                    self.notices
+                                        .say(Message::error(Notice::cause(What::Analysis, detail)));
                                 }
                                 imported.push(set);
                             }
@@ -646,11 +653,11 @@ impl Session {
                                 match restart {
                                     Some(cut) => {
                                         self.recut = Some((set, cut));
-                                        self.message =
-                                            Some(Message::info(Notice::CutFinishedAfterGeometryOr));
+                                        self.notices
+                                            .say(Message::info(Notice::CutFinishedAfterGeometryOr));
                                     }
                                     None => {
-                                        self.message = Some(Message::info(
+                                        self.notices.say(Message::info(
                                             Notice::CutFinishedAfterGeometryMeasured,
                                         ));
                                     }
@@ -693,9 +700,11 @@ impl Session {
                         && let Some(state) = self.analysis[index].take_fallback()
                     {
                         rolled_back.push(state);
-                        self.message = Some(Message::error(Notice::AnalysisStoppedKept(detail)));
+                        self.notices
+                            .say(Message::error(Notice::AnalysisStoppedKept(detail)));
                     } else {
-                        self.message = Some(Message::error(Notice::cause(What::Analysis, detail)));
+                        self.notices
+                            .say(Message::error(Notice::cause(What::Analysis, detail)));
                     }
                 }
             }
@@ -721,9 +730,11 @@ impl Session {
                 .iter()
                 .any(|analysis| analysis.job() == Job::Import(set))
             {
-                self.message = Some(Message::info(Notice::ImportFinishedAfterDriftOr));
+                self.notices
+                    .say(Message::info(Notice::ImportFinishedAfterDriftOr));
             } else {
-                self.message = Some(Message::error(Notice::ImportFinishedAfterDriftOr2));
+                self.notices
+                    .say(Message::error(Notice::ImportFinishedAfterDriftOr2));
             }
         }
         for (source, target, shift) in restarted_relations {
@@ -731,7 +742,8 @@ impl Session {
                 self.resume.push((source, target, shift));
             }
             self.resume_relations(source);
-            self.message = Some(Message::info(Notice::RelationFinishedAfterObjectsRelated));
+            self.notices
+                .say(Message::info(Notice::RelationFinishedAfterObjectsRelated));
         }
         let startable = self.recut.is_some_and(|(set, _)| {
             !self
@@ -766,7 +778,8 @@ impl Session {
                     scene.apply_curation(set)
                 };
                 if let Err(detail) = applied {
-                    self.message = Some(Message::error(Notice::cause(What::Analysis, detail)));
+                    self.notices
+                        .say(Message::error(Notice::cause(What::Analysis, detail)));
                     continue;
                 }
             }
@@ -804,23 +817,28 @@ impl Session {
             return;
         }
         if self.measure.set() != Some(set) {
-            self.message = Some(Message::error(Notice::SelectObjectSetStatisticsPanel));
+            self.notices
+                .say(Message::error(Notice::SelectObjectSetStatisticsPanel));
             return;
         }
         if self.measure.group() != Group::Object {
-            self.message = Some(Message::error(Notice::SwitchStatisticsTableObjectsTraining));
+            self.notices
+                .say(Message::error(Notice::SwitchStatisticsTableObjectsTraining));
             return;
         }
         let Some(rows) = self.measure.current_rows().map(|rows| rows.rows().to_vec()) else {
-            self.message = Some(Message::error(Notice::ObjectSetHoldsMeasurementTable));
+            self.notices
+                .say(Message::error(Notice::ObjectSetHoldsMeasurementTable));
             return;
         };
         if rows.is_empty() {
-            self.message = Some(Message::error(Notice::GateObjectsStatisticsFiltersTraining));
+            self.notices
+                .say(Message::error(Notice::GateObjectsStatisticsFiltersTraining));
             return;
         }
         if features.is_empty() {
-            self.message = Some(Message::error(Notice::ChooseAtLeastOneMeasurement));
+            self.notices
+                .say(Message::error(Notice::ChooseAtLeastOneMeasurement));
             return;
         }
         let outcome = self
@@ -842,11 +860,12 @@ impl Session {
                             classifier.accuracy() * 100.0
                         )
                     });
-                self.message = summary.map(|text| Message::info(Notice::Detail(text)));
+                self.notices
+                    .offer(summary.map(|text| Message::info(Notice::Detail(text))));
             }
-            Err(detail) => {
-                self.message = Some(Message::error(Notice::cause(What::Analysis, detail)))
-            }
+            Err(detail) => self
+                .notices
+                .say(Message::error(Notice::cause(What::Analysis, detail))),
         }
     }
 
@@ -1040,7 +1059,8 @@ impl Session {
             )
         });
         if busy {
-            self.message = Some(Message::error(Notice::ObjectSetsBeingDetectedThey));
+            self.notices
+                .say(Message::error(Notice::ObjectSetsBeingDetectedThey));
             return false;
         }
         let Some(scene) = self.scene.as_mut() else {
@@ -1051,7 +1071,8 @@ impl Session {
             .get(source)
             .is_some_and(|set| set.detected() == 0)
         {
-            self.message = Some(Message::error(Notice::ObjectSetHoldsObjectsRelate));
+            self.notices
+                .say(Message::error(Notice::ObjectSetHoldsObjectsRelate));
             return false;
         }
         if scene
@@ -1059,7 +1080,8 @@ impl Session {
             .get(target)
             .is_some_and(|set| set.detected() == 0)
         {
-            self.message = Some(Message::error(Notice::TargetObjectSetHoldsObjects));
+            self.notices
+                .say(Message::error(Notice::TargetObjectSetHoldsObjects));
             return false;
         }
         if !scene.add_relation(source, target, shift) {
@@ -1129,7 +1151,8 @@ impl Session {
                 return false;
             };
             if to.detected() == 0 {
-                self.message = Some(Message::error(Notice::TargetObjectSetHoldsObjects));
+                self.notices
+                    .say(Message::error(Notice::TargetObjectSetHoldsObjects));
                 return false;
             }
             let gate = scene.relation_gate(source, target);
@@ -1140,7 +1163,7 @@ impl Session {
             return false;
         };
         let (from, to, gate, total) = prepared;
-        self.message = None;
+        self.notices.clear();
         self.record_progress(job, 0, 0, total);
         self.analysis
             .push(crate::relation(job, from, to, shift, same, gate, 0).keyed(input));
@@ -1159,21 +1182,24 @@ impl Session {
             return;
         }
         if self.recipe.is_some() {
-            self.message = Some(Message::error(Notice::ProtocolReplayCalibratesPointSpread));
+            self.notices
+                .say(Message::error(Notice::ProtocolReplayCalibratesPointSpread));
             return;
         }
         if self.loading.is_some() {
             return;
         }
         let Some(channels) = self.analysis_channels() else {
-            self.message = Some(Message::error(Notice::OpenDatasetCalibrating));
+            self.notices
+                .say(Message::error(Notice::OpenDatasetCalibrating));
             return;
         };
         let Some(scene) = self.scene.as_ref() else {
             return;
         };
         if source >= scene.base_channels() {
-            self.message = Some(Message::error(Notice::PointSpreadFunctionCalibratedStored));
+            self.notices
+                .say(Message::error(Notice::PointSpreadFunctionCalibratedStored));
             return;
         }
         if self
@@ -1181,7 +1207,7 @@ impl Session {
             .iter()
             .any(|analysis| analysis.job() == Job::Calibrate)
         {
-            self.message = Some(Message::error(
+            self.notices.say(Message::error(
                 Notice::PointSpreadFunctionCalibrationAlready,
             ));
             return;
@@ -1204,7 +1230,7 @@ impl Session {
             defaults.half(),
             defaults.bands(),
         );
-        self.message = None;
+        self.notices.clear();
         self.record_progress(Job::Calibrate, 0, 0, 1);
         self.analysis.push(crate::calibration(
             Job::Calibrate,
@@ -1228,7 +1254,8 @@ impl Session {
             .and_then(|scene| scene.objects.get(root))
             .is_some_and(|object| object.provenance().is_merged());
         if merged {
-            self.message = Some(Message::error(Notice::MergedObjectSetCarriesDetection));
+            self.notices
+                .say(Message::error(Notice::MergedObjectSetCarriesDetection));
             return;
         }
         self.start_detect(root);
@@ -1247,7 +1274,8 @@ impl Session {
             .and_then(|scene| scene.objects.get(set))
             .is_some_and(|object| object.provenance().is_imported())
         {
-            self.message = Some(Message::error(Notice::ImportedObjectSetMeasuredLabel));
+            self.notices
+                .say(Message::error(Notice::ImportedObjectSetMeasuredLabel));
             return;
         }
         if self
@@ -1280,7 +1308,7 @@ impl Session {
         if let Some(scene) = self.scene.as_mut() {
             scene.clear_tracks(set);
         }
-        self.message = None;
+        self.notices.clear();
         self.record_progress(Job::Detect(set), 0, 0, 0);
         if let Some(scene) = self.scene.as_mut() {
             scene.begin_replace(set);
@@ -1294,7 +1322,7 @@ impl Session {
 
     fn detect_plan(&mut self, set: ObjectSetId) -> Option<DetectPlan> {
         let Some(channels) = self.analysis_channels() else {
-            self.message = Some(Message::error(Notice::DatasetOpening));
+            self.notices.say(Message::error(Notice::DatasetOpening));
             return None;
         };
         let scene = self.scene.as_ref()?;
@@ -1306,7 +1334,8 @@ impl Session {
             if let Some(set) = spec.mask() {
                 let ready = scene.objects.get(set).is_some_and(|set| set.detected() > 0);
                 if !ready {
-                    self.message = Some(Message::error(Notice::MaskChannelNeedsObjectSet));
+                    self.notices
+                        .say(Message::error(Notice::MaskChannelNeedsObjectSet));
                     return None;
                 }
             }
@@ -1325,7 +1354,8 @@ impl Session {
                 .objects
                 .get(source)
                 .map_or("the seed source", |set| set.name());
-            self.message = Some(Message::error(Notice::SeedDetectedNone(name.to_string())));
+            self.notices
+                .say(Message::error(Notice::SeedDetectedNone(name.to_string())));
             return None;
         }
         let filter_target = scene
@@ -1338,7 +1368,8 @@ impl Session {
                 None => None,
                 Some(source) => {
                     if source == set {
-                        self.message = Some(Message::error(Notice::ObjectSetBeLimitedOwn));
+                        self.notices
+                            .say(Message::error(Notice::ObjectSetBeLimitedOwn));
                         return None;
                     }
                     let detected = scene
@@ -1346,18 +1377,18 @@ impl Session {
                         .get(source)
                         .is_some_and(|set| set.detected() > 0);
                     if !detected {
-                        self.message = Some(Message::error(Notice::NoDetectedObjects));
+                        self.notices.say(Message::error(Notice::NoDetectedObjects));
                         return None;
                     }
                     match scene.mask_frames() {
                         Ok(Some(frames)) => Some(frames),
                         Ok(None) => {
-                            self.message = Some(Message::error(Notice::NoDetectedObjects));
+                            self.notices.say(Message::error(Notice::NoDetectedObjects));
                             return None;
                         }
                         Err(detail) => {
-                            self.message =
-                                Some(Message::error(Notice::cause(What::Detecting, detail)));
+                            self.notices
+                                .say(Message::error(Notice::cause(What::Detecting, detail)));
                             return None;
                         }
                     }
@@ -1365,22 +1396,25 @@ impl Session {
             }
         };
         if scene.dataset.channels()[channel].intensity().span() <= 0.0 {
-            self.message = Some(Message::error(Notice::SelectedChannelIntensityRangeDetect));
+            self.notices
+                .say(Message::error(Notice::SelectedChannelIntensityRangeDetect));
             return None;
         }
         if region.enabled() && region.voxel_range(channels.pyramid().level(0)).is_none() {
-            self.message = Some(Message::error(Notice::RegionOutside));
+            self.notices.say(Message::error(Notice::RegionOutside));
             return None;
         }
         Some(match (params, segment) {
             (ObjectParams::Cells(params), _) => {
                 let Some(source) = seed_source else {
-                    self.message = Some(Message::error(Notice::CellsGrowNucleusObjectSet));
+                    self.notices
+                        .say(Message::error(Notice::CellsGrowNucleusObjectSet));
                     return None;
                 };
                 let nuclei = scene.objects.get(source)?;
                 if nuclei.detected() == 0 {
-                    self.message = Some(Message::error(Notice::NucleusObjectSetHoldsDetected));
+                    self.notices
+                        .say(Message::error(Notice::NucleusObjectSetHoldsDetected));
                     return None;
                 }
                 DetectPlan::Grow {
@@ -1449,7 +1483,8 @@ impl Session {
         let restore = previous;
         let (ObjectParams::Surfaces(previous), ObjectParams::Surfaces(params)) = (previous, params)
         else {
-            self.message = Some(Message::info(Notice::DetectObjectSetApplyNew));
+            self.notices
+                .say(Message::info(Notice::DetectObjectSetApplyNew));
             return;
         };
         if previous == params {
@@ -1460,7 +1495,8 @@ impl Session {
             || previous.opening() != params.opening()
             || previous.closing() != params.closing()
         {
-            self.message = Some(Message::info(Notice::DetectObjectSetApplyNew3));
+            self.notices
+                .say(Message::info(Notice::DetectObjectSetApplyNew3));
             return;
         }
         let cut = params.cut();
@@ -1474,7 +1510,8 @@ impl Session {
                 if let Some(target) = self.object_mut(set) {
                     target.set_params(restore);
                 }
-                self.message = Some(Message::error(Notice::MergedObjectSetOnlyChanges));
+                self.notices
+                    .say(Message::error(Notice::MergedObjectSetOnlyChanges));
                 return;
             }
             let detected = self
@@ -1540,7 +1577,7 @@ impl Session {
             return;
         }
         let fallback = scene.object_state(set);
-        self.message = None;
+        self.notices.clear();
         self.record_progress(Job::Recut(set), 0, 0, source.frames() as usize);
         let input = self.recut_input(set);
         let analysis = crate::recut(Job::Recut(set), source, cut, 0, self.store(), ids)
@@ -1594,7 +1631,7 @@ impl Session {
             .params();
         let frame_interval = scene.dataset.frame_interval();
         let spacing = scene.dataset.spacing();
-        self.message = None;
+        self.notices.clear();
         self.record_progress(Job::Track(set), 0, 0, detections.len());
         let Some(input) = self.track_input(set) else {
             return;
@@ -1617,28 +1654,29 @@ impl Session {
             return;
         }
         let Some(channels) = self.analysis_channels() else {
-            self.message = Some(Message::error(Notice::DatasetOpening));
+            self.notices.say(Message::error(Notice::DatasetOpening));
             return;
         };
         let Some(scene) = self.scene.as_ref() else {
             return;
         };
         let Some(pair) = scene.coloc.pair() else {
-            self.message = Some(Message::error(Notice::DatasetNeedsTwoChannelsColocalize));
+            self.notices
+                .say(Message::error(Notice::DatasetNeedsTwoChannelsColocalize));
             return;
         };
         if [pair.a(), pair.b()]
             .iter()
             .any(|channel| scene.dataset.channels()[*channel].intensity().span() <= 0.0)
         {
-            self.message = Some(Message::error(
+            self.notices.say(Message::error(
                 Notice::SelectedChannelsIntensityRangeColocalize,
             ));
             return;
         }
         let region = scene.region;
         if region.enabled() && region.voxel_range(channels.pyramid().level(0)).is_none() {
-            self.message = Some(Message::error(Notice::RegionOutside));
+            self.notices.say(Message::error(Notice::RegionOutside));
             return;
         }
         let settings = scene.coloc.settings();
@@ -1652,23 +1690,24 @@ impl Session {
                     .get(mask)
                     .is_some_and(|set| set.detected() > 0);
                 if !detected {
-                    self.message = Some(Message::error(Notice::NoDetectedObjects));
+                    self.notices.say(Message::error(Notice::NoDetectedObjects));
                     return;
                 }
                 match scene.mask_frames() {
                     Ok(Some(frames)) => Some(frames),
                     Ok(None) => {
-                        self.message = Some(Message::error(Notice::NoDetectedObjects));
+                        self.notices.say(Message::error(Notice::NoDetectedObjects));
                         return;
                     }
                     Err(detail) => {
-                        self.message = Some(Message::error(Notice::cause(What::Measuring, detail)));
+                        self.notices
+                            .say(Message::error(Notice::cause(What::Measuring, detail)));
                         return;
                     }
                 }
             }
         };
-        self.message = None;
+        self.notices.clear();
         self.record_progress(Job::Coloc, 0, 0, 0);
         let Some(input) = self.coloc_input() else {
             return;
@@ -1703,7 +1742,7 @@ impl Session {
             return;
         }
         let Some(channels) = self.analysis_channels() else {
-            self.message = Some(Message::error(Notice::DatasetOpening));
+            self.notices.say(Message::error(Notice::DatasetOpening));
             return;
         };
         let Some(scene) = self.scene.as_ref() else {
@@ -1713,18 +1752,20 @@ impl Session {
             return;
         };
         if object.detected() == 0 {
-            self.message = Some(Message::error(Notice::NoObjectsToColocalize(
-                object.name().to_string(),
-            )));
+            self.notices
+                .say(Message::error(Notice::NoObjectsToColocalize(
+                    object.name().to_string(),
+                )));
             return;
         }
         let Some(pair) = scene.coloc.pair() else {
-            self.message = Some(Message::error(Notice::DatasetNeedsTwoChannelsColocalize));
+            self.notices
+                .say(Message::error(Notice::DatasetNeedsTwoChannelsColocalize));
             return;
         };
         let measured = object.measured_channels();
         if pair.a() >= measured || pair.b() >= measured {
-            self.message = Some(Message::error(Notice::PairChannelsBeyond(
+            self.notices.say(Message::error(Notice::PairChannelsBeyond(
                 object.name().to_string(),
                 measured,
             )));
@@ -1734,19 +1775,19 @@ impl Session {
             .iter()
             .any(|channel| scene.dataset.channels()[*channel].intensity().span() <= 0.0)
         {
-            self.message = Some(Message::error(
+            self.notices.say(Message::error(
                 Notice::SelectedChannelsIntensityRangeColocalize,
             ));
             return;
         }
         let region = scene.region;
         if region.enabled() && region.voxel_range(channels.pyramid().level(0)).is_none() {
-            self.message = Some(Message::error(Notice::RegionOutside));
+            self.notices.say(Message::error(Notice::RegionOutside));
             return;
         }
         let source = object.source();
         let drifts = scene.drifts().clone();
-        self.message = None;
+        self.notices.clear();
         self.record_progress(Job::ObjectColoc(set), 0, 0, 0);
         let Some(input) = self.object_coloc_input(set) else {
             return;
@@ -1794,15 +1835,18 @@ impl Session {
             return;
         };
         if object.kind() != grana_scene::ObjectKind::Spots {
-            self.message = Some(Message::error(Notice::LocalizationDriftAlignsSpotObject));
+            self.notices
+                .say(Message::error(Notice::LocalizationDriftAlignsSpotObject));
             return;
         }
         if object.localization().is_none() {
-            self.message = Some(Message::error(Notice::ObjectSetCarriesLocalizationTable));
+            self.notices
+                .say(Message::error(Notice::ObjectSetCarriesLocalizationTable));
             return;
         }
         if scene.frame_count() < 2 {
-            self.message = Some(Message::error(Notice::DatasetHoldsOneFrameAlign));
+            self.notices
+                .say(Message::error(Notice::DatasetHoldsOneFrameAlign));
             return;
         }
         let channel = object.channel();
@@ -1812,7 +1856,7 @@ impl Session {
         let Some(input) = self.localization_drift_input(set) else {
             return;
         };
-        self.message = None;
+        self.notices.clear();
         self.record_progress(Job::Drift, 0, 0, 0);
         self.analysis.push(
             crate::localization_drift(
@@ -1835,33 +1879,38 @@ impl Session {
             return;
         }
         let Some(channels) = self.source.as_ref().and_then(Loader::channels) else {
-            self.message = Some(Message::error(Notice::DatasetOpening));
+            self.notices.say(Message::error(Notice::DatasetOpening));
             return;
         };
         let Some(scene) = self.scene.as_ref() else {
             return;
         };
         if scene.frame_count() < 2 {
-            self.message = Some(Message::error(Notice::DatasetHoldsOneFrameAlign));
+            self.notices
+                .say(Message::error(Notice::DatasetHoldsOneFrameAlign));
             return;
         }
         if channel >= scene.dataset.channels().len() {
-            self.message = Some(Message::error(Notice::ProtocolAlignsChannelDatasetDoes));
+            self.notices
+                .say(Message::error(Notice::ProtocolAlignsChannelDatasetDoes));
             return;
         }
         if channel >= scene.base_channels() {
-            self.message = Some(Message::error(Notice::DriftCorrectionAlignsStoredChannel));
+            self.notices
+                .say(Message::error(Notice::DriftCorrectionAlignsStoredChannel));
             return;
         }
         if reference >= scene.frame_count() {
-            self.message = Some(Message::error(Notice::ProtocolAlignsFrameDatasetDoes));
+            self.notices
+                .say(Message::error(Notice::ProtocolAlignsFrameDatasetDoes));
             return;
         }
         if scene.dataset.channels()[channel].intensity().span() <= 0.0 {
-            self.message = Some(Message::error(Notice::SelectedChannelIntensityRangeAlign));
+            self.notices
+                .say(Message::error(Notice::SelectedChannelIntensityRangeAlign));
             return;
         }
-        self.message = None;
+        self.notices.clear();
         self.record_progress(Job::Drift, 0, 0, scene.frame_count() as usize);
         let input = self.drift_input(channel, reference);
         self.analysis.push(
@@ -1934,11 +1983,12 @@ impl Session {
             return;
         };
         if scene.base_channels() < 2 {
-            self.message = Some(Message::error(Notice::DatasetHoldsOneChannelRegister));
+            self.notices
+                .say(Message::error(Notice::DatasetHoldsOneChannelRegister));
             return;
         }
         if reference >= scene.base_channels() {
-            self.message = Some(Message::error(
+            self.notices.say(Message::error(
                 Notice::ChannelRegistrationAlignsStoredChannel,
             ));
             return;
@@ -1958,7 +2008,7 @@ impl Session {
             .find(|(_, channel)| *channel == reference)
             .map(|(set, _)| *set)
         else {
-            self.message = Some(Message::error(
+            self.notices.say(Message::error(
                 Notice::SelectedChannelCarriesLocalizationTable,
             ));
             return;
@@ -1973,7 +2023,8 @@ impl Session {
             moving.push(*set);
         }
         if moving.is_empty() {
-            self.message = Some(Message::error(Notice::AnotherChannelNeedsLocalizationTable));
+            self.notices
+                .say(Message::error(Notice::AnotherChannelNeedsLocalizationTable));
             return;
         }
         let scale = scene
@@ -2000,7 +2051,7 @@ impl Session {
             .collect::<Vec<_>>();
         let total = moving.len();
         let channels = scene.base_channels();
-        self.message = None;
+        self.notices.clear();
         self.record_progress(Job::Register, 0, 0, total);
         self.analysis.push(
             crate::fiducial(
@@ -2021,7 +2072,7 @@ impl Session {
             return;
         }
         let Some(channels) = self.source.as_ref().and_then(Loader::channels) else {
-            self.message = Some(Message::error(Notice::DatasetOpening));
+            self.notices.say(Message::error(Notice::DatasetOpening));
             return;
         };
         let stored = {
@@ -2029,18 +2080,19 @@ impl Session {
                 return;
             };
             if scene.base_channels() < 2 {
-                self.message = Some(Message::error(Notice::DatasetHoldsOneChannelRegister));
+                self.notices
+                    .say(Message::error(Notice::DatasetHoldsOneChannelRegister));
                 return;
             }
             if reference >= scene.base_channels() {
-                self.message = Some(Message::error(
+                self.notices.say(Message::error(
                     Notice::ChannelRegistrationAlignsStoredChannel,
                 ));
                 return;
             }
             (scene.base_channels(), scene.time())
         };
-        self.message = None;
+        self.notices.clear();
         self.record_progress(Job::Register, 0, 0, stored.0);
         let input = self.register_input(reference);
         self.analysis.push(
@@ -2064,7 +2116,8 @@ impl Session {
 
     fn install_drift(&mut self, drift: grana_scene::Drift) {
         let Some(recording) = self.begin_change(Edit::new(Action::Drift)) else {
-            self.message = Some(Message::info(Notice::DriftCorrectionFinishedWhileDocument));
+            self.notices
+                .say(Message::info(Notice::DriftCorrectionFinishedWhileDocument));
             return;
         };
         if let Some(scene) = self.scene.as_mut() {
@@ -2076,7 +2129,7 @@ impl Session {
 
     fn install_registration(&mut self, registration: grana_scene::Registration) {
         let Some(recording) = self.begin_change(Edit::new(Action::Registration)) else {
-            self.message = Some(Message::info(
+            self.notices.say(Message::info(
                 Notice::ChannelRegistrationFinishedWhileDocument,
             ));
             return;

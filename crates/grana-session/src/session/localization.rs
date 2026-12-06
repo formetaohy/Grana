@@ -203,11 +203,12 @@ impl Session {
         let (revision, spec, region, window, pixel, grouped) = match prepared {
             Ok(prepared) => prepared,
             Err(detail) => {
-                self.message = Some(Message::error(Notice::cause(What::Detecting, detail)));
+                self.notices
+                    .say(Message::error(Notice::cause(What::Detecting, detail)));
                 return;
             }
         };
-        self.message = None;
+        self.notices.clear();
         self.record_progress(Job::Localizations(set), 0, 0, 0);
         self.analysis.push(crate::localization_report(
             Job::Localizations(set),
@@ -262,7 +263,7 @@ impl Session {
             return Err("open a dataset before analysing it".to_string());
         }
         let (revision, clusters, filter, window, grouped) = self.prepare_clusters(set)?;
-        self.message = None;
+        self.notices.clear();
         self.record_progress(Job::Clusters(set), 0, 0, window.len());
         self.analysis.push(crate::localization_cluster(
             Job::Clusters(set),
@@ -299,26 +300,28 @@ impl Session {
         };
         match scene.install_molecules(set, clusters.groups()) {
             Ok(_) => {
-                self.message = Some(Message::info(Notice::ClusteredLocalizations(
-                    clusters.localizations(),
-                    clusters.molecules(),
-                )));
+                self.notices
+                    .say(Message::info(Notice::ClusteredLocalizations(
+                        clusters.localizations(),
+                        clusters.molecules(),
+                    )));
             }
-            Err(detail) => {
-                self.message = Some(Message::error(Notice::cause(What::Detecting, detail)))
-            }
+            Err(detail) => self
+                .notices
+                .say(Message::error(Notice::cause(What::Detecting, detail))),
         }
     }
 
     pub(super) fn clear_localizations(&mut self, set: ObjectSetId) {
         if self.localization.remove(set) {
-            self.message = Some(Message::info(Notice::SuperResolutionImageCleared));
+            self.notices
+                .say(Message::info(Notice::SuperResolutionImageCleared));
         }
     }
 
     pub(super) fn export_localization_image(&mut self, set: ObjectSetId) {
         if self.tasks.writing() {
-            self.message = Some(Message::error(Notice::ExportRunning));
+            self.notices.say(Message::error(Notice::ExportRunning));
             return;
         }
         let name = self
@@ -339,7 +342,9 @@ impl Session {
                     return;
                 };
                 if let Err(detail) = session.export_localization_image_to(set, &path) {
-                    session.message = Some(Message::error(Notice::cause(What::Exporting, detail)));
+                    session
+                        .notices
+                        .say(Message::error(Notice::cause(What::Exporting, detail)));
                 }
             },
         );
@@ -347,7 +352,7 @@ impl Session {
 
     pub(super) fn export_localization_composite(&mut self) {
         if self.tasks.writing() {
-            self.message = Some(Message::error(Notice::ExportRunning));
+            self.notices.say(Message::error(Notice::ExportRunning));
             return;
         }
         self.ask(
@@ -361,7 +366,9 @@ impl Session {
                     return;
                 };
                 if let Err(detail) = session.export_localization_composite_to(&path) {
-                    session.message = Some(Message::error(Notice::cause(What::Exporting, detail)));
+                    session
+                        .notices
+                        .say(Message::error(Notice::cause(What::Exporting, detail)));
                 }
             },
         );
@@ -397,7 +404,7 @@ impl Session {
         let name = scene.dataset.name().to_string();
         let calibration = scene.dataset.pyramid().calibration();
         let request = LocalizationCompositionRequest::new(sources, &name, calibration, path)?;
-        self.message = None;
+        self.notices.clear();
         self.tasks.superres = Some(Writer::start(
             Label::SuperResolutionCompose,
             path.to_path_buf(),
@@ -440,7 +447,7 @@ impl Session {
         };
         let request =
             LocalizationImageRequest::new(window, spec, pixel, calibration, &name, selected, path)?;
-        self.message = None;
+        self.notices.clear();
         self.tasks.superres = Some(Writer::start(
             Label::SuperResolutionRender,
             path.to_path_buf(),
@@ -463,7 +470,8 @@ impl Session {
             .and_then(|scene| self.localization.current(scene, set))
             .map(LocalizationReport::suggested_clusters);
         let Some(suggested) = suggested else {
-            self.message = Some(Message::error(Notice::RenderSuperResolutionImageCurrent));
+            self.notices
+                .say(Message::error(Notice::RenderSuperResolutionImageCurrent));
             return;
         };
         let Some(scene) = self.scene.as_mut() else {
@@ -480,7 +488,7 @@ impl Session {
             .at_radius(suggested.radius())
             .at_dark(suggested.dark());
         if scene.set_localization_clusters(set, clusters) {
-            self.message = Some(Message::info(Notice::ClusterRadius(
+            self.notices.say(Message::info(Notice::ClusterRadius(
                 clusters.radius() * 1000.0,
                 clusters.dark(),
             )));
@@ -488,7 +496,7 @@ impl Session {
     }
 
     pub(super) fn finish_superres(&mut self, outcome: Result<PathBuf, String>) {
-        self.message = Some(match outcome {
+        self.notices.say(match outcome {
             Ok(path) => Message::info(Notice::ExportedSuperResolution(path.display().to_string())),
             Err(detail) => Message::error(Notice::cause(What::Applying, detail)),
         });

@@ -31,7 +31,8 @@ fn absorb(transfer: Transfer, effects: &mut Effects) {
 impl Session {
     pub fn execute(&mut self, command: Command) -> Effects {
         if !self.access().permits(&command) {
-            self.message = Some(Message::info(Notice::ViewerShowsRecordedAnalysisChange));
+            self.notices
+                .say(Message::info(Notice::ViewerShowsRecordedAnalysisChange));
             return Effects {
                 repaint: true,
                 ..Effects::default()
@@ -103,7 +104,8 @@ impl Session {
                     .and_then(|scene| scene.objects.get_mut(set))
                     .is_some_and(|object| object.set_segment_params(params));
                 if changed {
-                    self.message = Some(Message::info(Notice::DetectObjectSetApplyNew2));
+                    self.notices
+                        .say(Message::info(Notice::DetectObjectSetApplyNew2));
                 }
             }
             Command::AddMaskChannel { set } => self.add_mask_channel(set),
@@ -168,7 +170,8 @@ impl Session {
                     .scene
                     .as_mut()
                     .is_some_and(|scene| scene.rename_object(set, &name));
-                self.message = (!renamed).then(|| Message::error(Notice::ObjectSetNamesDifferDo));
+                self.notices
+                    .offer((!renamed).then(|| Message::error(Notice::ObjectSetNamesDifferDo)));
             }
             Command::ReorderObject { set, index } => {
                 if let Some(scene) = self.scene.as_mut() {
@@ -186,9 +189,9 @@ impl Session {
                         self.refresh_dependents(set);
                         self.resume_relations(set);
                     }
-                    Some(Err(detail)) => {
-                        self.message = Some(Message::error(Notice::cause(What::Executing, detail)))
-                    }
+                    Some(Err(detail)) => self
+                        .notices
+                        .say(Message::error(Notice::cause(What::Executing, detail))),
                     Some(Ok(false)) | None => {}
                 }
             }
@@ -207,10 +210,10 @@ impl Session {
                     Some(copied) => {
                         self.defer_relations(copied);
                         self.resume_relations(copied);
-                        self.message = None;
+                        self.notices.clear();
                     }
                     None => {
-                        self.message = Some(Message::error(Notice::ObjectSetBeCopied));
+                        self.notices.say(Message::error(Notice::ObjectSetBeCopied));
                     }
                 }
             }
@@ -255,7 +258,8 @@ impl Session {
                         .any(|entry| entry.spec().mask() == Some(set))
                 });
                 if masked {
-                    self.message = Some(Message::error(Notice::MaskChannelDerivesObjectSet));
+                    self.notices
+                        .say(Message::error(Notice::MaskChannelDerivesObjectSet));
                 } else {
                     self.remove_object(set);
                 }
@@ -269,7 +273,7 @@ impl Session {
                     .any(|analysis| analysis.job() == Job::Import(set))
                 {
                     self.remove_object(set);
-                    self.message = None;
+                    self.notices.clear();
                 } else {
                     let kept = self.cancel(Job::Detect(set));
                     let kept = self.cancel(Job::Recut(set)) || kept;
@@ -277,7 +281,8 @@ impl Session {
                         self.recut = None;
                     }
                     if kept {
-                        self.message = Some(Message::info(Notice::AnalysisStoppedObjectSetKept));
+                        self.notices
+                            .say(Message::info(Notice::AnalysisStoppedObjectSetKept));
                     }
                 }
             }
@@ -589,7 +594,8 @@ impl Session {
                     .scene
                     .as_mut()
                     .is_some_and(|scene| scene.cut_track(set, time, object));
-                self.message = (!cut).then(|| Message::error(Notice::TrackEndsAtFrameBe));
+                self.notices
+                    .offer((!cut).then(|| Message::error(Notice::TrackEndsAtFrameBe)));
             }
             Command::JoinTracks {
                 set,
@@ -600,7 +606,8 @@ impl Session {
                     .scene
                     .as_mut()
                     .is_some_and(|scene| scene.join_tracks(set, source, target));
-                self.message = (!joined).then(|| Message::error(Notice::TrackJoinsLaterTrackThat));
+                self.notices
+                    .offer((!joined).then(|| Message::error(Notice::TrackJoinsLaterTrackThat)));
             }
             Command::DivideTracks {
                 set,
@@ -612,7 +619,8 @@ impl Session {
                     .scene
                     .as_mut()
                     .is_some_and(|scene| scene.divide_tracks(set, parent, first, second));
-                self.message = (!divided).then(|| Message::error(Notice::DivisionLinksTrackEndTwo));
+                self.notices
+                    .offer((!divided).then(|| Message::error(Notice::DivisionLinksTrackEndTwo)));
             }
             Command::MergeTracks {
                 set,
@@ -624,23 +632,25 @@ impl Session {
                     .scene
                     .as_mut()
                     .is_some_and(|scene| scene.merge_tracks(set, first, second, child));
-                self.message = (!merged).then(|| Message::error(Notice::MergeJoinsTwoEarlierTrack));
+                self.notices
+                    .offer((!merged).then(|| Message::error(Notice::MergeJoinsTwoEarlierTrack)));
             }
             Command::ReparentTrack { set, child, parent } => {
                 let adopted = self
                     .scene
                     .as_mut()
                     .is_some_and(|scene| scene.reparent_track(set, child, parent));
-                self.message =
-                    (!adopted).then(|| Message::error(Notice::ParentTrackEndsDaughterStarts));
+                self.notices.offer(
+                    (!adopted).then(|| Message::error(Notice::ParentTrackEndsDaughterStarts)),
+                );
             }
             Command::DetachTrack { set, child } => {
                 let detached = self
                     .scene
                     .as_mut()
                     .is_some_and(|scene| scene.detach_track(set, child));
-                self.message =
-                    (!detached).then(|| Message::error(Notice::TrackStartsLineageParent));
+                self.notices
+                    .offer((!detached).then(|| Message::error(Notice::TrackStartsLineageParent)));
             }
             Command::SetRegion(region) => {
                 if let Some(scene) = self.scene.as_mut() {
@@ -654,17 +664,19 @@ impl Session {
             }
             Command::SetVoxelSize { spacing, retention } => {
                 if !self.analysis.is_empty() || self.tasks.writing() {
-                    self.message = Some(Message::error(Notice::WaitRunningAnalysisOrExport));
+                    self.notices
+                        .say(Message::error(Notice::WaitRunningAnalysisOrExport));
                     return Effects::default();
                 }
                 let Some(scene) = self.scene.as_mut() else {
-                    self.message = Some(Message::error(Notice::NoDataset));
+                    self.notices.say(Message::error(Notice::NoDataset));
                     return Effects::default();
                 };
                 let changed = match scene.recalibrate(spacing, retention) {
                     Ok(changed) => changed,
                     Err(detail) => {
-                        self.message = Some(Message::error(Notice::cause(What::Executing, detail)));
+                        self.notices
+                            .say(Message::error(Notice::cause(What::Executing, detail)));
                         return Effects {
                             repaint: true,
                             ..Effects::default()
@@ -672,7 +684,8 @@ impl Session {
                     }
                 };
                 if !changed {
-                    self.message = Some(Message::info(Notice::Detail(voxel_size_line(spacing))));
+                    self.notices
+                        .say(Message::info(Notice::Detail(voxel_size_line(spacing))));
                     return Effects::default();
                 }
                 self.measure.reset();
@@ -684,13 +697,14 @@ impl Session {
                     self.mask_extents = scene.mask_extents(scene.time());
                 }
                 let remeasured = self.remeasure_relations();
-                self.message = Some(Message::info(Notice::Detail(match remeasured {
-                    0 => voxel_size_line(spacing),
-                    count => format!(
-                        "{}; {count} relation measurements are re-running",
-                        voxel_size_line(spacing)
-                    ),
-                })));
+                self.notices
+                    .say(Message::info(Notice::Detail(match remeasured {
+                        0 => voxel_size_line(spacing),
+                        count => format!(
+                            "{}; {count} relation measurements are re-running",
+                            voxel_size_line(spacing)
+                        ),
+                    })));
             }
             Command::SetExposure(exposure) => {
                 if let Some(scene) = self.scene.as_mut() {
@@ -822,12 +836,14 @@ impl Session {
             }
             Command::SetLocalizationLayer { set, layer } => {
                 if let Err(detail) = self.localization.set_layer(set, layer) {
-                    self.message = Some(Message::error(Notice::cause(What::Executing, detail)));
+                    self.notices
+                        .say(Message::error(Notice::cause(What::Executing, detail)));
                 }
             }
             Command::ClusterLocalizations(set) => {
                 if let Err(detail) = self.start_clusters(set) {
-                    self.message = Some(Message::error(Notice::cause(What::Executing, detail)));
+                    self.notices
+                        .say(Message::error(Notice::cause(What::Executing, detail)));
                 }
             }
             Command::EstimateLocalizationClusters(set) => self.estimate_clusters(set),
@@ -1115,7 +1131,8 @@ impl Session {
                 detail = fault.detail(),
                 "the recorded state does not fit the scene"
             );
-            self.message = Some(Message::error(Notice::RecordedStateLongerFitsScene));
+            self.notices
+                .say(Message::error(Notice::RecordedStateLongerFitsScene));
             return;
         }
         let derived = scene.derived_shared() != derived;
@@ -1145,7 +1162,7 @@ impl Session {
         self.prefetch.retain(|request| reel.live(request.time));
         self.failed.retain(|request, _| reel.live(request.time));
         self.realign();
-        self.message = None;
+        self.notices.clear();
         if recalibrated {
             self.install_channels();
             self.reload_streamed();

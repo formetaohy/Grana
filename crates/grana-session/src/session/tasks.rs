@@ -691,7 +691,7 @@ impl Session {
             Completion::Plot { key, plot } => self.finish_plot(key, plot),
             Completion::Rows(rows) => self.finish_rows(rows),
             Completion::Interrupted(notice) => {
-                self.message = Some(crate::Message::error(notice));
+                self.notices.say(crate::Message::error(notice));
                 self.touch();
             }
             Completion::Materialized { table, values } => {

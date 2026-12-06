@@ -7,6 +7,7 @@ mod input;
 mod job;
 mod loader;
 mod network;
+mod notices;
 mod rate;
 mod reads;
 mod recent;

@@ -193,7 +193,7 @@ impl Session {
             _ => (false, None),
         };
         if let Some(notice) = reported.1 {
-            self.message = Some(crate::Message::error(notice));
+            self.notices.say(crate::Message::error(notice));
         }
         reported.0
     }

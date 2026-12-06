@@ -115,12 +115,10 @@ impl super::Session {
     pub(super) fn export_labels(&mut self, set: ObjectSetId) {
         match self.begin_labels(set) {
             Ok(()) => {}
-            Err(detail) => {
-                self.message = Some(crate::Message::error(Notice::cause(
-                    What::Exporting,
-                    detail,
-                )))
-            }
+            Err(detail) => self.notices.say(crate::Message::error(Notice::cause(
+                What::Exporting,
+                detail,
+            ))),
         }
     }
 
@@ -129,15 +127,18 @@ impl super::Session {
             return;
         };
         if self.labels_busy() {
-            self.message = Some(crate::Message::error(Notice::LabelExportAlreadyRunning));
+            self.notices
+                .say(crate::Message::error(Notice::LabelExportAlreadyRunning));
             return;
         }
         if self.recipe.is_some() {
-            self.message = Some(crate::Message::error(Notice::ProtocolReplayOwnsLabelImages));
+            self.notices
+                .say(crate::Message::error(Notice::ProtocolReplayOwnsLabelImages));
             return;
         }
         if scene.dataset.origin() != grana_scene::Origin::Zarr {
-            self.message = Some(crate::Message::error(Notice::LabelImagesWrittenIntoLocal));
+            self.notices
+                .say(crate::Message::error(Notice::LabelImagesWrittenIntoLocal));
             return;
         }
         let sets = scene
@@ -147,7 +148,8 @@ impl super::Session {
             .map(|set| set.id())
             .collect::<Vec<_>>();
         if sets.is_empty() {
-            self.message = Some(crate::Message::error(Notice::SceneHoldsObjectsLabel));
+            self.notices
+                .say(crate::Message::error(Notice::SceneHoldsObjectsLabel));
             return;
         }
         self.labels_queue = sets;
@@ -174,9 +176,10 @@ impl super::Session {
             return;
         }
         let detail = std::mem::take(&mut self.labels_failed);
-        self.message = Some(crate::Message::error(Notice::LabelEverySetFailed(
-            detail.join("; "),
-        )));
+        self.notices
+            .say(crate::Message::error(Notice::LabelEverySetFailed(
+                detail.join("; "),
+            )));
     }
 
     pub(super) fn begin_labels(&mut self, set: ObjectSetId) -> Result<(), String> {
@@ -275,7 +278,7 @@ impl super::Session {
                 }
                 self.touch();
                 success = true;
-                self.message = Some(crate::Message::info(Notice::WroteLabels(
+                self.notices.say(crate::Message::info(Notice::WroteLabels(
                     written.labels(),
                     written.frames(),
                     written.path().display().to_string(),

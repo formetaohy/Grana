@@ -107,15 +107,17 @@ impl DatasetExport {
 impl super::Session {
     pub(super) fn export_dataset(&mut self) {
         if self.tasks.writing() {
-            self.message = Some(crate::Message::error(Notice::ExportRunning));
+            self.notices
+                .say(crate::Message::error(Notice::ExportRunning));
             return;
         }
         if self.loading.is_some() {
-            self.message = Some(crate::Message::error(Notice::DatasetStillOpeningCanExport));
+            self.notices
+                .say(crate::Message::error(Notice::DatasetStillOpeningCanExport));
             return;
         }
         if !self.analysis.is_empty() {
-            self.message = Some(crate::Message::error(
+            self.notices.say(crate::Message::error(
                 Notice::WaitRunningAnalysisExportingDataset,
             ));
             return;
@@ -124,7 +126,7 @@ impl super::Session {
             scene.sync_masks();
         }
         let Some(channels) = self.source.as_ref().and_then(Loader::channels) else {
-            self.message = Some(crate::Message::error(Notice::NoDataset));
+            self.notices.say(crate::Message::error(Notice::NoDataset));
             return;
         };
         let Some(scene) = self.scene.as_ref() else {
@@ -132,14 +134,14 @@ impl super::Session {
         };
         let interval = scene.dataset.frame_interval();
         if !(interval.is_finite() && interval > 0.0) {
-            self.message = Some(crate::Message::error(
+            self.notices.say(crate::Message::error(
                 Notice::DatasetDeclaresPositiveFrameInterval,
             ));
             return;
         }
         let stored = scene.dataset.pyramid().levels()[..scene.dataset.stored_levels()].to_vec();
         if stored.is_empty() {
-            self.message = Some(crate::Message::error(
+            self.notices.say(crate::Message::error(
                 Notice::DatasetHoldsStoredResolutionLevel,
             ));
             return;
@@ -147,7 +149,7 @@ impl super::Session {
         let cropped = match cropped_levels(scene.region, &stored) {
             Ok(cropped) => cropped,
             Err(detail) => {
-                self.message = Some(crate::Message::error(Notice::cause(
+                self.notices.say(crate::Message::error(Notice::cause(
                     What::Exporting,
                     detail,
                 )));
@@ -163,7 +165,7 @@ impl super::Session {
         {
             Ok(labels) => labels.into_iter().flatten().collect::<Vec<_>>(),
             Err(detail) => {
-                self.message = Some(crate::Message::error(Notice::cause(
+                self.notices.say(crate::Message::error(Notice::cause(
                     What::Exporting,
                     detail,
                 )));
@@ -207,15 +209,16 @@ impl super::Session {
 
     fn write_dataset(&mut self, request: Request) {
         if self.tasks.writing() {
-            self.message = Some(crate::Message::error(Notice::ExportRunning));
+            self.notices
+                .say(crate::Message::error(Notice::ExportRunning));
             return;
         }
-        self.message = None;
+        self.notices.clear();
         self.tasks.dataset = Some(DatasetExport::start(request));
     }
 
     pub(super) fn finish_dataset(&mut self, outcome: Result<Summary, String>) {
-        self.message = Some(match outcome {
+        self.notices.say(match outcome {
             Ok(written) => {
                 let tiff =
                     grana_archive::Format::of(written.path()) == Some(grana_archive::Format::Tiff);

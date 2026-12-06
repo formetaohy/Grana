@@ -99,11 +99,12 @@ impl Writer {
 impl Session {
     pub(super) fn export_provenance(&mut self) {
         if self.tasks.writing() {
-            self.message = Some(Message::error(Notice::ExportRunning));
+            self.notices.say(Message::error(Notice::ExportRunning));
             return;
         }
         if self.scene.is_none() {
-            self.message = Some(Message::info(Notice::OpenDatasetExportingProvenance));
+            self.notices
+                .say(Message::info(Notice::OpenDatasetExportingProvenance));
             return;
         }
         self.ask(
@@ -118,7 +119,8 @@ impl Session {
 
     fn write_provenance(&mut self, root: PathBuf) {
         let Some(protocol) = self.captured_protocol() else {
-            self.message = Some(Message::error(Notice::AnalysisCarriesProtocol));
+            self.notices
+                .say(Message::error(Notice::AnalysisCarriesProtocol));
             return;
         };
         let Some(scene) = self.scene.as_ref() else {
@@ -145,7 +147,7 @@ impl Session {
             let source = loader.source();
             source.path().map(Path::to_path_buf)
         });
-        self.message = None;
+        self.notices.clear();
         self.tasks.provenance = Some(provenance::Export::start(provenance::Request {
             root,
             name,
@@ -157,7 +159,7 @@ impl Session {
     }
 
     pub(super) fn finish_provenance(&mut self, outcome: Result<PathBuf, String>) {
-        self.message = Some(match outcome {
+        self.notices.say(match outcome {
             Ok(path) => Message::info(Notice::ProvenanceCrate(path.display().to_string())),
             Err(detail) => Message::error(Notice::cause(What::Exporting, detail)),
         });
@@ -196,9 +198,9 @@ impl Session {
         };
         let csv = result.series().csv(result.thresholds());
         match grana_file::write(&path, csv.as_bytes()) {
-            Ok(()) => self.message = None,
+            Ok(()) => self.notices.clear(),
             Err(error) => {
-                self.message = Some(Message::error(Notice::ColocExportFailed(
+                self.notices.say(Message::error(Notice::ColocExportFailed(
                     path.display().to_string(),
                     error.to_string(),
                 )));
@@ -215,7 +217,8 @@ impl Session {
             return;
         };
         let Some(set) = self.measure.set() else {
-            self.message = Some(Message::info(Notice::ChooseObjectSetExportingStatistics));
+            self.notices
+                .say(Message::info(Notice::ChooseObjectSetExportingStatistics));
             return;
         };
         let Some(object) = scene.objects.get(set) else {
@@ -236,7 +239,8 @@ impl Session {
             crate::slug(name)
         );
         if self.tasks.pending_csv() {
-            self.message = Some(Message::info(Notice::StatisticsBeingMeasuredTheyExported));
+            self.notices
+                .say(Message::info(Notice::StatisticsBeingMeasuredTheyExported));
             return;
         }
         let title = format!("Export {name} statistics");
@@ -261,10 +265,11 @@ impl Session {
         };
         let name = object.name().to_string();
         if self.tasks.pending_csv() {
-            self.message = Some(Message::info(Notice::StatisticsBeingMeasuredTheyExported));
+            self.notices
+                .say(Message::info(Notice::StatisticsBeingMeasuredTheyExported));
             return;
         }
-        self.message = None;
+        self.notices.clear();
         if self.measure.export(scene).is_some() {
             self.start_csv_export(path, name);
             return;
@@ -272,7 +277,8 @@ impl Session {
         let Some(request) =
             TableRequest::new(scene, set, self.measure.group(), self.measure.aggregate())
         else {
-            self.message = Some(Message::error(Notice::StatisticsChosenObjectSetHold));
+            self.notices
+                .say(Message::error(Notice::StatisticsChosenObjectSetHold));
             return;
         };
         self.tasks.defer_csv(path, request.key(), name);
@@ -280,18 +286,19 @@ impl Session {
 
     pub(super) fn export_points(&mut self) {
         if self.tasks.writing() {
-            self.message = Some(Message::error(Notice::ExportRunning));
+            self.notices.say(Message::error(Notice::ExportRunning));
             return;
         }
         let Some(scene) = self.scene.as_ref() else {
-            self.message = Some(Message::error(
+            self.notices.say(Message::error(
                 Notice::OpenDatasetExportingMeasurementPoints,
             ));
             return;
         };
         let points = point_count(scene);
         if points == 0 {
-            self.message = Some(Message::info(Notice::PlaceMeasurementPointExportingThem));
+            self.notices
+                .say(Message::info(Notice::PlaceMeasurementPointExportingThem));
             return;
         }
         let file_name = format!("{}-points.csv", crate::slug(scene.dataset.name()));
@@ -307,13 +314,13 @@ impl Session {
 
     fn write_points(&mut self, path: PathBuf) {
         let Some(scene) = self.scene.as_ref() else {
-            self.message = Some(Message::error(
+            self.notices.say(Message::error(
                 Notice::OpenDatasetExportingMeasurementPoints,
             ));
             return;
         };
         let Some(channels) = self.analysis_channels() else {
-            self.message = Some(Message::error(
+            self.notices.say(Message::error(
                 Notice::DatasetDecodesExportsMeasurementPoints,
             ));
             return;
@@ -325,7 +332,7 @@ impl Session {
         ));
         let interval = scene.dataset.frame_interval();
         let label = Label::MeasurementPoints(point_count(scene));
-        self.message = None;
+        self.notices.clear();
         self.tasks.csv = Some((
             Writer::start(label, path, move |_, progress, path| {
                 let table = grana_pipeline::points::build(source, interval)?;
@@ -338,18 +345,20 @@ impl Session {
 
     pub(super) fn export_sholl(&mut self, set: ObjectSetId) {
         if self.tasks.writing() {
-            self.message = Some(Message::error(Notice::ExportRunning));
+            self.notices.say(Message::error(Notice::ExportRunning));
             return;
         }
         let Some(scene) = self.scene.as_ref() else {
-            self.message = Some(Message::error(Notice::OpenDatasetExportingShollAnalysis));
+            self.notices
+                .say(Message::error(Notice::OpenDatasetExportingShollAnalysis));
             return;
         };
         let Some(object) = scene.objects.get(set) else {
             return;
         };
         if object.kind() != ObjectKind::Filaments {
-            self.message = Some(Message::error(Notice::OnlyFilamentSetCarriesSholl));
+            self.notices
+                .say(Message::error(Notice::OnlyFilamentSetCarriesSholl));
             return;
         }
         let file_name = format!(
@@ -376,11 +385,12 @@ impl Session {
         };
         let name = object.name().to_string();
         let Some(sweep) = grana_pipeline::sholl::sweep(scene, set) else {
-            self.message = Some(Message::error(Notice::NoFilamentForSholl(name)));
+            self.notices
+                .say(Message::error(Notice::NoFilamentForSholl(name)));
             return;
         };
         let text = sweep.text();
-        self.message = None;
+        self.notices.clear();
         let label = Label::Sholl(name.clone());
         self.tasks.csv = Some((
             Writer::start(label, path, move |_, progress, path| {
@@ -403,14 +413,16 @@ impl Session {
             return;
         };
         let Some(set) = self.measure.set() else {
-            self.message = Some(Message::info(Notice::ChooseObjectSetExportingSpatial));
+            self.notices
+                .say(Message::info(Notice::ChooseObjectSetExportingSpatial));
             return;
         };
         let Some(object) = scene.objects.get(set) else {
             return;
         };
         if self.measure.plot().is_none() {
-            self.message = Some(Message::info(Notice::SpatialStatisticsStillBeingComputed));
+            self.notices
+                .say(Message::info(Notice::SpatialStatisticsStillBeingComputed));
             return;
         }
         let stem = match self.measure.view() {
@@ -441,13 +453,14 @@ impl Session {
             Some(grana_measure::Plot::Enrichment(enrichment)) => enrichment.table(),
             _ => return,
         };
-        self.message = match grana_file::write(&path, text.as_bytes()) {
-            Ok(()) => None,
-            Err(error) => Some(Message::error(Notice::SpatialStatisticsExportFailed(
-                path.display().to_string(),
-                error.to_string(),
-            ))),
-        };
+        self.notices
+            .offer(match grana_file::write(&path, text.as_bytes()) {
+                Ok(()) => None,
+                Err(error) => Some(Message::error(Notice::SpatialStatisticsExportFailed(
+                    path.display().to_string(),
+                    error.to_string(),
+                ))),
+            });
     }
 
     pub(super) fn finish_plot(
@@ -468,7 +481,7 @@ impl Session {
             return;
         };
         if deferred != key {
-            self.message = Some(Message::error(Notice::StatisticsChanged(
+            self.notices.say(Message::error(Notice::StatisticsChanged(
                 name,
                 path.display().to_string(),
             )));
@@ -482,7 +495,7 @@ impl Session {
     }
 
     pub(super) fn finish_csv(&mut self, name: String, outcome: Result<PathBuf, String>) {
-        self.message = Some(match outcome {
+        self.notices.say(match outcome {
             Ok(path) => Message::info(Notice::WroteStatistics(name, path.display().to_string())),
             Err(detail) => Message::error(Notice::cause(What::Exporting, detail)),
         });
@@ -493,13 +506,14 @@ impl Session {
             return;
         };
         let Some((table, rows)) = self.measure.export(scene) else {
-            self.message = Some(Message::error(Notice::StatisticsUnmeasured(
-                name,
-                path.display().to_string(),
-            )));
+            self.notices
+                .say(Message::error(Notice::StatisticsUnmeasured(
+                    name,
+                    path.display().to_string(),
+                )));
             return;
         };
-        self.message = None;
+        self.notices.clear();
         let label = Label::Statistics(name.clone());
         self.tasks.csv = Some((
             Writer::start(label, path, move |_, progress, path| {
@@ -523,7 +537,8 @@ impl Session {
             return;
         };
         if relation.computed() == 0 {
-            self.message = Some(Message::info(Notice::MeasureRelationExportingPairs));
+            self.notices
+                .say(Message::info(Notice::MeasureRelationExportingPairs));
             return;
         }
         let file_name =
@@ -559,7 +574,8 @@ impl Session {
             return;
         };
         if relation.computed() == 0 {
-            self.message = Some(Message::info(Notice::MeasureRelationExportingPairs));
+            self.notices
+                .say(Message::info(Notice::MeasureRelationExportingPairs));
             return;
         }
         let mut export = grana_measure::PairExport::new(
@@ -571,19 +587,20 @@ impl Session {
             export.push(time, frame);
         }
         match grana_file::write(&path, export.text().as_bytes()) {
-            Ok(()) => self.message = None,
+            Ok(()) => self.notices.clear(),
             Err(error) => {
-                self.message = Some(Message::error(Notice::RelationExportFailed(
-                    path.display().to_string(),
-                    error.to_string(),
-                )));
+                self.notices
+                    .say(Message::error(Notice::RelationExportFailed(
+                        path.display().to_string(),
+                        error.to_string(),
+                    )));
             }
         }
     }
 
     pub(super) fn export_meshes(&mut self, scope: MeshScope, format: MeshFormat) {
         if self.tasks.writing() {
-            self.message = Some(Message::error(Notice::ExportRunning));
+            self.notices.say(Message::error(Notice::ExportRunning));
             return;
         }
         let Some(scene) = self.scene.as_ref() else {
@@ -599,7 +616,8 @@ impl Session {
                 .collect::<Vec<_>>(),
         };
         if sets.is_empty() {
-            self.message = Some(Message::error(Notice::SceneHoldsSurfaceExport));
+            self.notices
+                .say(Message::error(Notice::SceneHoldsSurfaceExport));
             return;
         }
         let every = sets.len() > 1;
@@ -662,7 +680,8 @@ impl Session {
             match grana_pipeline::mesh::Job::new(scene, set, time, format, target) {
                 Ok(job) => jobs.push(job),
                 Err(detail) => {
-                    self.message = Some(Message::error(Notice::cause(What::Writing, detail)));
+                    self.notices
+                        .say(Message::error(Notice::cause(What::Writing, detail)));
                     return;
                 }
             }
@@ -676,7 +695,8 @@ impl Session {
         outcomes: Vec<(ObjectSetId, MeshOutcome)>,
     ) {
         if outcomes.is_empty() {
-            self.message = Some(Message::error(Notice::MeshExportStoppedFilesWritten));
+            self.notices
+                .say(Message::error(Notice::MeshExportStoppedFilesWritten));
             return;
         }
         let mut written = Vec::new();
@@ -702,10 +722,11 @@ impl Session {
             for failure in failed {
                 grana_log::error!(target: "grana::session", %failure, "a mesh export failed");
             }
-            self.message = Some(Message::error(Notice::cause(What::Writing, detail)));
+            self.notices
+                .say(Message::error(Notice::cause(What::Writing, detail)));
             return;
         }
-        self.message = Some(match written.first() {
+        self.notices.say(match written.first() {
             Some(path) if written.len() == 1 => Message::info(Notice::WroteMesh(
                 format.label().to_string(),
                 path.display().to_string(),

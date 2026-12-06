@@ -65,7 +65,8 @@ impl Session {
         match self.begin_load(path) {
             Transfer::Started | Transfer::Refused => {}
             Transfer::Held(held) => {
-                self.message = Some(Message::info(Notice::StitchWaitsFor(held[0].name.clone())));
+                self.notices
+                    .say(Message::info(Notice::StitchWaitsFor(held[0].name.clone())));
             }
         }
     }
@@ -95,7 +96,7 @@ impl Session {
             output,
             running: None,
         });
-        self.message = None;
+        self.notices.clear();
         true
     }
 
@@ -231,7 +232,8 @@ impl Session {
                 grana_log::info!(target: "grana::session", path = %path.display(), "the stitched mosaic was written");
                 self.stitch = None;
                 if self.dirty() {
-                    self.message = Some(Message::info(Notice::StitchedMosaicReadyUnsavedAnalysis));
+                    self.notices
+                        .say(Message::info(Notice::StitchedMosaicReadyUnsavedAnalysis));
                 } else {
                     self.open_mosaic(path);
                 }
@@ -242,7 +244,8 @@ impl Session {
                 if let Some(stitch) = self.stitch.as_mut() {
                     stitch.running = None;
                 }
-                self.message = Some(Message::error(Notice::cause(What::Stitching, detail)));
+                self.notices
+                    .say(Message::error(Notice::cause(What::Stitching, detail)));
                 true
             }
             Err(mpsc::TryRecvError::Empty) => false,
@@ -251,7 +254,8 @@ impl Session {
                 if let Some(stitch) = self.stitch.as_mut() {
                     stitch.running = None;
                 }
-                self.message = Some(Message::error(Notice::StitcherStoppedWroteMosaic));
+                self.notices
+                    .say(Message::error(Notice::StitcherStoppedWroteMosaic));
                 true
             }
         }
@@ -268,7 +272,8 @@ impl Session {
             Poll::Event(Ok(folder)) => {
                 stitch.scanning = None;
                 if folder.count() < 2 {
-                    self.message = Some(Message::error(Notice::TileFolderHoldsAtLeast));
+                    self.notices
+                        .say(Message::error(Notice::TileFolderHoldsAtLeast));
                     self.stitch = None;
                     return true;
                 }
@@ -276,8 +281,8 @@ impl Session {
                     let output = stitch.output.clone();
                     self.stitch = None;
                     if self.dirty() {
-                        self.message =
-                            Some(Message::info(Notice::StitchedMosaicReadyUnsavedAnalysis));
+                        self.notices
+                            .say(Message::info(Notice::StitchedMosaicReadyUnsavedAnalysis));
                     } else {
                         self.open_mosaic(output);
                     }
@@ -290,19 +295,21 @@ impl Session {
                     .min(folder.channels(stitch.series).len().saturating_sub(1));
                 stitch.series = stitch.series.min(folder.series().saturating_sub(1));
                 stitch.scan = Some(folder);
-                self.message = None;
+                self.notices.clear();
                 true
             }
             Poll::Event(Err(detail)) => {
                 grana_log::error!(target: "grana::session", %detail, "the tile folder could not be scanned");
-                self.message = Some(Message::error(Notice::cause(What::Stitching, detail)));
+                self.notices
+                    .say(Message::error(Notice::cause(What::Stitching, detail)));
                 self.stitch = None;
                 true
             }
             Poll::Empty => false,
             Poll::Closed => {
                 grana_log::error!(target: "grana::session", "the tile scanner stopped before it finished");
-                self.message = Some(Message::error(Notice::TileFolderCouldBeScanned));
+                self.notices
+                    .say(Message::error(Notice::TileFolderCouldBeScanned));
                 self.stitch = None;
                 true
             }

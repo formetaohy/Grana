@@ -63,6 +63,7 @@ use crate::history::{History, Snapshot, Undo};
 use crate::input::Input;
 use crate::loader::{Event as LoaderEvent, Loader};
 use crate::network::Watcher;
+use crate::notices::Notices;
 use crate::rate::Rate;
 use crate::reads::Reads;
 use crate::recent::{Entry as RecentEntry, Recent};
@@ -245,7 +246,7 @@ pub struct Session {
     inquiry: Option<Inquiry>,
     answer: Option<Answer>,
     loading: Option<String>,
-    message: Option<Message>,
+    notices: Notices,
     project: Option<PathBuf>,
     baseline: Option<u64>,
     hash: Cell<Option<(Revision, u64)>>,
@@ -352,7 +353,7 @@ impl Session {
             inquiry: None,
             answer: None,
             loading: None,
-            message: None,
+            notices: Notices::new(),
             project: None,
             baseline: None,
             hash: Cell::new(None),
@@ -576,7 +577,8 @@ impl Session {
     pub fn answer_inquiry(&mut self, path: Option<PathBuf>) {
         self.inquiry = None;
         let Some(answer) = self.answer.take() else {
-            self.message = Some(Message::error(Notice::AnsweredInquiryLongerBelongsSession));
+            self.notices
+                .say(Message::error(Notice::AnsweredInquiryLongerBelongsSession));
             return;
         };
         answer(self, path);
@@ -588,7 +590,7 @@ impl Session {
         self.loading.is_some() || self.tasks.document().is_some()
     }
     pub fn message(&self) -> Option<&Message> {
-        self.message.as_ref()
+        self.notices.top()
     }
     pub fn document_name(&self) -> Option<String> {
         self.project
@@ -682,7 +684,7 @@ impl Session {
             loading: self.loading.as_deref(),
             document,
             mesh,
-            message: self.message.as_ref(),
+            message: self.notices.top(),
             failure,
             name: self.document_name(),
             dirty: self.dirty(),
@@ -723,12 +725,13 @@ impl Session {
     }
     pub(super) fn record_recent(&mut self, entry: RecentEntry) {
         if let Err(error) = self.recent.record(entry) {
-            self.message = Some(Message::info(Notice::RecentListUnsaved(error.to_string())));
+            self.notices
+                .say(Message::info(Notice::RecentListUnsaved(error.to_string())));
         }
     }
     pub(super) fn save_view(&mut self) -> bool {
         let Some(view) = self.current_view.clone() else {
-            self.message = Some(Message::info(Notice::OpenDatasetSaveView));
+            self.notices.say(Message::info(Notice::OpenDatasetSaveView));
             return false;
         };
         let name = self.free_view_name();
@@ -738,7 +741,7 @@ impl Session {
     }
     pub(super) fn apply_view(&mut self, index: usize) -> bool {
         let Some(named) = self.views.get(index).map(|named| named.view.clone()) else {
-            self.message = Some(Message::error(Notice::NoNamedView));
+            self.notices.say(Message::error(Notice::NoNamedView));
             return false;
         };
         self.restore_timeline(named.timeline);
@@ -753,7 +756,7 @@ impl Session {
     }
     pub(super) fn remove_view(&mut self, index: usize) -> bool {
         if index >= self.views.len() {
-            self.message = Some(Message::error(Notice::NoNamedView));
+            self.notices.say(Message::error(Notice::NoNamedView));
             return false;
         }
         self.views.remove(index);
@@ -1011,7 +1014,7 @@ impl Session {
             in_flight,
             shelf,
             failed,
-            message,
+            notices,
             reads_started,
             prefetch: prefetching,
             ..
@@ -1092,7 +1095,7 @@ impl Session {
             *source = None;
             in_flight.clear();
             prefetching.clear();
-            *message = Some(Message::error(Notice::DatasetReaderStopped));
+            notices.say(Message::error(Notice::DatasetReaderStopped));
         }
         served
     }

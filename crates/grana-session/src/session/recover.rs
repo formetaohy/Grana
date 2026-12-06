@@ -79,7 +79,8 @@ impl Session {
             if !self.recovery.refused() {
                 self.recovery.refuse();
                 grana_log::warn!(target: "grana::session", "the analysis is too large for an automatic recovery snapshot");
-                self.message = Some(Message::info(Notice::AnalysisTooLargeAutomaticSnapshot));
+                self.notices
+                    .say(Message::info(Notice::AnalysisTooLargeAutomaticSnapshot));
             }
             return false;
         }
@@ -138,17 +139,19 @@ impl Session {
     pub fn recover(&mut self) {
         if self.transferring() {
             grana_log::warn!(target: "grana::session", "a recovery was requested while a transfer is running");
-            self.message = Some(Message::error(Notice::WaitRunningTransferRecovering));
+            self.notices
+                .say(Message::error(Notice::WaitRunningTransferRecovering));
             return;
         }
         let Some(snapshot) = self.recovery.snapshot() else {
             grana_log::error!(target: "grana::session", "the recovery snapshot is gone");
-            self.message = Some(Message::error(Notice::RecoverySnapshotGone));
+            self.notices
+                .say(Message::error(Notice::RecoverySnapshotGone));
             return;
         };
         let Some(entry) = self.recovery.entry().cloned() else {
             grana_log::error!(target: "grana::session", "the recovery record is gone");
-            self.message = Some(Message::error(Notice::RecoveryRecordGone));
+            self.notices.say(Message::error(Notice::RecoveryRecordGone));
             return;
         };
         grana_log::info!(target: "grana::session", dataset = entry.name(), "recovering an automatic snapshot");
@@ -157,9 +160,10 @@ impl Session {
             Transfer::Started => {}
             Transfer::Held(held) => {
                 self.restore = None;
-                self.message = Some(Message::error(Notice::SaveBeforeRecovering(
-                    held[0].name.clone(),
-                )));
+                self.notices
+                    .say(Message::error(Notice::SaveBeforeRecovering(
+                        held[0].name.clone(),
+                    )));
             }
             Transfer::Refused => {
                 self.restore = None;
@@ -182,7 +186,8 @@ impl Session {
             }
             Err(detail) => {
                 grana_log::error!(target: "grana::session", %detail, "the recovery snapshot failed");
-                self.message = Some(Message::error(Notice::cause(What::Writing, detail)));
+                self.notices
+                    .say(Message::error(Notice::cause(What::Writing, detail)));
             }
         }
     }
@@ -198,7 +203,7 @@ impl Session {
             self.project = None;
             self.baseline = None;
             self.deferred = false;
-            self.message = Some(Message::info(
+            self.notices.say(Message::info(
                 Notice::RecoveredAnalysisUnsavedCarriesProject,
             ));
         } else if restored == Restored::Fresh {

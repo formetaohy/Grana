@@ -30,7 +30,8 @@ impl Session {
 
     pub(super) fn add_mask_channel(&mut self, set: ObjectSetId) {
         if self.recipe.is_some() {
-            self.message = Some(Message::error(Notice::ProtocolReplayBuildsOwnMask));
+            self.notices
+                .say(Message::error(Notice::ProtocolReplayBuildsOwnMask));
             return;
         }
         let name = {
@@ -48,23 +49,26 @@ impl Session {
             match scene.add_mask(set, channel) {
                 Ok(channel) => scene.dataset.channels()[channel].name().to_string(),
                 Err(detail) => {
-                    self.message = Some(Message::error(Notice::cause(What::Applying, detail)));
+                    self.notices
+                        .say(Message::error(Notice::cause(What::Applying, detail)));
                     return;
                 }
             }
         };
-        self.message = None;
+        self.notices.clear();
         self.relayout_channels();
-        self.message = Some(Message::info(Notice::MaskedChannelCounts(name)));
+        self.notices
+            .say(Message::info(Notice::MaskedChannelCounts(name)));
     }
 
     pub(super) fn add_restore_channel(&mut self, source: usize, psf: Psf, iterations: u32) -> bool {
         if self.recipe.is_some() {
-            self.message = Some(Message::error(Notice::ProtocolChannels));
+            self.notices.say(Message::error(Notice::ProtocolChannels));
             return false;
         }
         let Some(channels) = self.source.as_ref().and_then(Loader::channels) else {
-            self.message = Some(Message::error(Notice::OpenDatasetRestoring));
+            self.notices
+                .say(Message::error(Notice::OpenDatasetRestoring));
             return false;
         };
         let (fundus, name) = {
@@ -72,7 +76,8 @@ impl Session {
                 return false;
             };
             if source >= scene.base_channels() {
-                self.message = Some(Message::error(Notice::RestoredChannelRestoresStoredChannel));
+                self.notices
+                    .say(Message::error(Notice::RestoredChannelRestoresStoredChannel));
                 return false;
             }
             let fundus = scene.dataset.channels()[source].clone();
@@ -85,7 +90,8 @@ impl Session {
                 .restored_range(source, restoring, iterations)
                 .map_err(|error| error.to_string())
         });
-        self.message = Some(Message::info(Notice::CalibratingRestored(name.clone())));
+        self.notices
+            .say(Message::info(Notice::CalibratingRestored(name.clone())));
         self.tasks.start_channel(PendingChannel::AddRestore {
             channels,
             source,
@@ -100,18 +106,20 @@ impl Session {
 
     pub(super) fn add_smooth_channel(&mut self, source: usize, sigma: f32) {
         if self.recipe.is_some() {
-            self.message = Some(Message::error(Notice::ProtocolChannels));
+            self.notices.say(Message::error(Notice::ProtocolChannels));
             return;
         }
         let Some(scene) = self.scene.as_ref() else {
             return;
         };
         let Some(info) = scene.dataset.channels().get(source) else {
-            self.message = Some(Message::error(Notice::SmoothedChannelMissing));
+            self.notices
+                .say(Message::error(Notice::SmoothedChannelMissing));
             return;
         };
         if info.intensity().span() <= 0.0 {
-            self.message = Some(Message::error(Notice::ChannelIntensityRangeSmooth));
+            self.notices
+                .say(Message::error(Notice::ChannelIntensityRangeSmooth));
             return;
         }
         let name = scene.unique_channel_name(&format!("{} smoothed", info.name()));
@@ -124,26 +132,28 @@ impl Session {
         match scene.add_derived(DerivedSpec::smoothed(source, name, tint, intensity, sigma)) {
             Ok(channel) => {
                 let name = scene.dataset.channels()[channel].name().to_string();
-                self.message = None;
+                self.notices.clear();
                 self.relayout_channels();
-                self.message = Some(Message::info(Notice::SmoothedChannel(name, source_name)));
+                self.notices
+                    .say(Message::info(Notice::SmoothedChannel(name, source_name)));
             }
-            Err(detail) => {
-                self.message = Some(Message::error(Notice::cause(What::Applying, detail)))
-            }
+            Err(detail) => self
+                .notices
+                .say(Message::error(Notice::cause(What::Applying, detail))),
         }
     }
 
     pub(super) fn add_background_channel(&mut self, source: usize, radius: f32) {
         if self.recipe.is_some() {
-            self.message = Some(Message::error(Notice::ProtocolChannels));
+            self.notices.say(Message::error(Notice::ProtocolChannels));
             return;
         }
         let Some(scene) = self.scene.as_ref() else {
             return;
         };
         let Some(info) = scene.dataset.channels().get(source) else {
-            self.message = Some(Message::error(Notice::BackgroundChannelMissing));
+            self.notices
+                .say(Message::error(Notice::BackgroundChannelMissing));
             return;
         };
         let name = scene.unique_channel_name(&format!("{} background removed", info.name()));
@@ -159,27 +169,30 @@ impl Session {
         )) {
             Ok(channel) => {
                 let name = scene.dataset.channels()[channel].name().to_string();
-                self.message = None;
+                self.notices.clear();
                 self.relayout_channels();
-                self.message = Some(Message::info(Notice::BackgroundChannel(name, source_name)));
+                self.notices
+                    .say(Message::info(Notice::BackgroundChannel(name, source_name)));
             }
-            Err(detail) => {
-                self.message = Some(Message::error(Notice::cause(What::Applying, detail)))
-            }
+            Err(detail) => self
+                .notices
+                .say(Message::error(Notice::cause(What::Applying, detail))),
         }
     }
 
     pub(super) fn add_ratio_channel(&mut self, numerator: usize, denominator: usize) {
         if self.recipe.is_some() {
-            self.message = Some(Message::error(Notice::ProtocolChannels));
+            self.notices.say(Message::error(Notice::ProtocolChannels));
             return;
         }
         if numerator == denominator {
-            self.message = Some(Message::error(Notice::RatioChannelDividesTwoDistinct));
+            self.notices
+                .say(Message::error(Notice::RatioChannelDividesTwoDistinct));
             return;
         }
         let Some(channels) = self.source.as_ref().and_then(Loader::channels) else {
-            self.message = Some(Message::error(Notice::OpenDatasetDerivingRatioChannel));
+            self.notices
+                .say(Message::error(Notice::OpenDatasetDerivingRatioChannel));
             return;
         };
         let (up, down, name) = {
@@ -190,7 +203,8 @@ impl Session {
                 scene.dataset.channels().get(numerator).cloned(),
                 scene.dataset.channels().get(denominator).cloned(),
             ) else {
-                self.message = Some(Message::error(Notice::RatioChannelsMissing));
+                self.notices
+                    .say(Message::error(Notice::RatioChannelsMissing));
                 return;
             };
             let name = scene.unique_channel_name(&format!("{} / {}", up.name(), down.name()));
@@ -202,7 +216,8 @@ impl Session {
                 .ratio_range(numerator, denominator)
                 .map_err(|error| error.to_string())
         });
-        self.message = Some(Message::info(Notice::CalibratingRatio(name.clone())));
+        self.notices
+            .say(Message::info(Notice::CalibratingRatio(name.clone())));
         self.tasks.start_channel(PendingChannel::AddRatio {
             channels,
             numerator,
@@ -215,11 +230,12 @@ impl Session {
 
     pub(super) fn add_arithmetic_channel(&mut self, terms: Vec<Term>) {
         if self.recipe.is_some() {
-            self.message = Some(Message::error(Notice::ProtocolChannels));
+            self.notices.say(Message::error(Notice::ProtocolChannels));
             return;
         }
         let Some(channels) = self.source.as_ref().and_then(Loader::channels) else {
-            self.message = Some(Message::error(Notice::OpenDatasetDerivingChannelArithmetic));
+            self.notices
+                .say(Message::error(Notice::OpenDatasetDerivingChannelArithmetic));
             return;
         };
         let prepared = (|| {
@@ -243,7 +259,8 @@ impl Session {
             Some((name, mixed_tint(&tints)))
         })();
         let Some((name, tint)) = prepared else {
-            self.message = Some(Message::error(Notice::LinearChannelSumsChannelsNames));
+            self.notices
+                .say(Message::error(Notice::LinearChannelSumsChannelsNames));
             return;
         };
         let offset = 0.0;
@@ -253,7 +270,8 @@ impl Session {
                 .linear_range(&requested, offset)
                 .map_err(|error| error.to_string())
         });
-        self.message = Some(Message::info(Notice::CalibratingLinear(name.clone())));
+        self.notices
+            .say(Message::info(Notice::CalibratingLinear(name.clone())));
         self.tasks.start_channel(PendingChannel::AddArithmetic {
             channels,
             terms,
@@ -266,11 +284,12 @@ impl Session {
 
     pub(super) fn set_arithmetic_channel(&mut self, channel: usize, terms: Vec<Term>, offset: f32) {
         if self.recipe.is_some() {
-            self.message = Some(Message::error(Notice::ProtocolChannels));
+            self.notices.say(Message::error(Notice::ProtocolChannels));
             return;
         }
         let Some(channels) = self.source.as_ref().and_then(Loader::channels) else {
-            self.message = Some(Message::error(Notice::OpenDatasetDerivingChannelArithmetic));
+            self.notices
+                .say(Message::error(Notice::OpenDatasetDerivingChannelArithmetic));
             return;
         };
         let valid = (|| {
@@ -290,7 +309,8 @@ impl Session {
             Some(scene.derived()[index].spec().name().to_string())
         })();
         let Some(name) = valid else {
-            self.message = Some(Message::error(Notice::LinearChannelSumsEarlierChannels));
+            self.notices
+                .say(Message::error(Notice::LinearChannelSumsEarlierChannels));
             return;
         };
         let requested = terms.clone();
@@ -311,7 +331,7 @@ impl Session {
 
     pub(super) fn add_boolean_channel(&mut self, operator: BooleanOperator, operands: Vec<usize>) {
         if self.recipe.is_some() {
-            self.message = Some(Message::error(Notice::ProtocolChannels));
+            self.notices.say(Message::error(Notice::ProtocolChannels));
             return;
         }
         let prepared = (|| {
@@ -325,7 +345,8 @@ impl Session {
             Some((name, mixed_tint(&tints)))
         })();
         let Some((name, tint)) = prepared else {
-            self.message = Some(Message::error(Notice::BooleanChannelCombinesTwoPresence));
+            self.notices
+                .say(Message::error(Notice::BooleanChannelCombinesTwoPresence));
             return;
         };
         let outcome = match self.scene.as_mut() {
@@ -336,13 +357,14 @@ impl Session {
         };
         match outcome {
             Ok(_) => {
-                self.message = None;
+                self.notices.clear();
                 self.relayout_channels();
-                self.message = Some(Message::info(Notice::BooleanChannel(name)));
+                self.notices
+                    .say(Message::info(Notice::BooleanChannel(name)));
             }
-            Err(detail) => {
-                self.message = Some(Message::error(Notice::cause(What::Applying, detail)))
-            }
+            Err(detail) => self
+                .notices
+                .say(Message::error(Notice::cause(What::Applying, detail))),
         }
     }
 
@@ -353,7 +375,7 @@ impl Session {
         operands: Vec<usize>,
     ) {
         if self.recipe.is_some() {
-            self.message = Some(Message::error(Notice::ProtocolChannels));
+            self.notices.say(Message::error(Notice::ProtocolChannels));
             return;
         }
         let valid = (|| {
@@ -367,7 +389,8 @@ impl Session {
             Some(())
         })();
         if valid.is_none() {
-            self.message = Some(Message::error(Notice::BooleanChannelCombinesTwoEarlier));
+            self.notices
+                .say(Message::error(Notice::BooleanChannelCombinesTwoEarlier));
             return;
         }
         let outcome = self.scene.as_mut().map(|scene| {
@@ -380,20 +403,21 @@ impl Session {
         match outcome {
             Some(Ok(true)) => self.relayout_channels(),
             Some(Ok(false)) => {}
-            Some(Err(detail)) => {
-                self.message = Some(Message::error(Notice::cause(What::Applying, detail)))
-            }
+            Some(Err(detail)) => self
+                .notices
+                .say(Message::error(Notice::cause(What::Applying, detail))),
             None => {}
         }
     }
 
     pub(super) fn add_bleach_channel(&mut self, source: usize) {
         if self.recipe.is_some() {
-            self.message = Some(Message::error(Notice::ProtocolChannels));
+            self.notices.say(Message::error(Notice::ProtocolChannels));
             return;
         }
         let Some(channels) = self.source.as_ref().and_then(Loader::channels) else {
-            self.message = Some(Message::error(Notice::OpenDatasetCorrectingBleaching));
+            self.notices
+                .say(Message::error(Notice::OpenDatasetCorrectingBleaching));
             return;
         };
         if self
@@ -401,7 +425,7 @@ impl Session {
             .as_ref()
             .is_some_and(|scene| source >= scene.base_channels())
         {
-            self.message = Some(Message::error(
+            self.notices.say(Message::error(
                 Notice::BleachCorrectionNormalizesStoredChannel,
             ));
             return;
@@ -421,7 +445,8 @@ impl Session {
             ))
         })();
         let Some((name, tint, source_name, drifts)) = prepared else {
-            self.message = Some(Message::error(Notice::ChannelIntensityRangeNormalize));
+            self.notices
+                .say(Message::error(Notice::ChannelIntensityRangeNormalize));
             return;
         };
         let task = calibrate(Arc::clone(&channels), move |channels| {
@@ -429,7 +454,8 @@ impl Session {
                 .bleach_range(source, &drifts)
                 .map_err(|error| error.to_string())
         });
-        self.message = Some(Message::info(Notice::NormalizingBleach(source_name)));
+        self.notices
+            .say(Message::info(Notice::NormalizingBleach(source_name)));
         self.tasks.start_channel(PendingChannel::AddBleach {
             channels,
             source,
@@ -441,7 +467,7 @@ impl Session {
 
     pub(super) fn set_smooth_channel(&mut self, channel: usize, sigma: f32) {
         if self.recipe.is_some() {
-            self.message = Some(Message::error(Notice::ProtocolChannels));
+            self.notices.say(Message::error(Notice::ProtocolChannels));
             return;
         }
         let outcome = match self.scene.as_mut() {
@@ -451,15 +477,15 @@ impl Session {
         match outcome {
             Ok(true) => self.relayout_channels(),
             Ok(false) => {}
-            Err(detail) => {
-                self.message = Some(Message::error(Notice::cause(What::Applying, detail)))
-            }
+            Err(detail) => self
+                .notices
+                .say(Message::error(Notice::cause(What::Applying, detail))),
         }
     }
 
     pub(super) fn set_background_channel(&mut self, channel: usize, radius: f32) {
         if self.recipe.is_some() {
-            self.message = Some(Message::error(Notice::ProtocolChannels));
+            self.notices.say(Message::error(Notice::ProtocolChannels));
             return;
         }
         let outcome = match self.scene.as_mut() {
@@ -469,15 +495,15 @@ impl Session {
         match outcome {
             Ok(true) => self.relayout_channels(),
             Ok(false) => {}
-            Err(detail) => {
-                self.message = Some(Message::error(Notice::cause(What::Applying, detail)))
-            }
+            Err(detail) => self
+                .notices
+                .say(Message::error(Notice::cause(What::Applying, detail))),
         }
     }
 
     pub(super) fn set_ratio_channel(&mut self, channel: usize, denominator: usize) {
         if self.recipe.is_some() {
-            self.message = Some(Message::error(Notice::ProtocolChannels));
+            self.notices.say(Message::error(Notice::ProtocolChannels));
             return;
         }
         let Some(numerator) = self.scene.as_ref().and_then(|scene| {
@@ -486,11 +512,13 @@ impl Session {
                 .get(channel.checked_sub(scene.base_channels())?)
                 .map(|entry| entry.spec().source())
         }) else {
-            self.message = Some(Message::error(Notice::RatioChannelMissing));
+            self.notices
+                .say(Message::error(Notice::RatioChannelMissing));
             return;
         };
         let Some(channels) = self.source.as_ref().and_then(Loader::channels) else {
-            self.message = Some(Message::error(Notice::OpenDatasetDerivingRatioChannel));
+            self.notices
+                .say(Message::error(Notice::OpenDatasetDerivingRatioChannel));
             return;
         };
         let task = calibrate(Arc::clone(&channels), move |channels| {
@@ -509,7 +537,7 @@ impl Session {
 
     pub(super) fn set_restore_channel(&mut self, channel: usize, psf: Psf, iterations: u32) {
         if self.recipe.is_some() {
-            self.message = Some(Message::error(Notice::ProtocolChannels));
+            self.notices.say(Message::error(Notice::ProtocolChannels));
             return;
         }
         let outcome = match self.scene.as_mut() {
@@ -519,9 +547,9 @@ impl Session {
         match outcome {
             Ok(true) => self.relayout_channels(),
             Ok(false) => {}
-            Err(detail) => {
-                self.message = Some(Message::error(Notice::cause(What::Applying, detail)))
-            }
+            Err(detail) => self
+                .notices
+                .say(Message::error(Notice::cause(What::Applying, detail))),
         }
     }
 
@@ -547,7 +575,8 @@ impl Session {
 
     pub(super) fn remove_derived_channel(&mut self, channel: usize) {
         if self.recipe.is_some() {
-            self.message = Some(Message::error(Notice::ProtocolReplayKeepsMaskChannels));
+            self.notices
+                .say(Message::error(Notice::ProtocolReplayKeepsMaskChannels));
             return;
         }
         let removed = {
@@ -557,13 +586,14 @@ impl Session {
             match scene.remove_derived(channel) {
                 Ok(()) => true,
                 Err(detail) => {
-                    self.message = Some(Message::error(Notice::cause(What::Applying, detail)));
+                    self.notices
+                        .say(Message::error(Notice::cause(What::Applying, detail)));
                     false
                 }
             }
         };
         if removed {
-            self.message = None;
+            self.notices.clear();
             self.relayout_channels();
         }
     }
@@ -621,14 +651,14 @@ impl Session {
                         self.accept_channel(pending, intensity);
                     }
                     _ => {
-                        self.message =
-                            Some(Message::info(Notice::DerivedChannelFinishedAfterChannels));
+                        self.notices
+                            .say(Message::info(Notice::DerivedChannelFinishedAfterChannels));
                     }
                 }
             }
-            Err(detail) => {
-                self.message = Some(Message::error(Notice::cause(What::Applying, detail)))
-            }
+            Err(detail) => self
+                .notices
+                .say(Message::error(Notice::cause(What::Applying, detail))),
         }
     }
 
@@ -667,12 +697,14 @@ impl Session {
                     iterations,
                 )) {
                     Ok(_) => {
-                        self.message = None;
+                        self.notices.clear();
                         self.relayout_channels();
-                        self.message = Some(Message::info(Notice::RestoredChannel(name, fundus)));
+                        self.notices
+                            .say(Message::info(Notice::RestoredChannel(name, fundus)));
                     }
                     Err(detail) => {
-                        self.message = Some(Message::error(Notice::cause(What::Applying, detail)));
+                        self.notices
+                            .say(Message::error(Notice::cause(What::Applying, detail)));
                     }
                 }
             }
@@ -699,7 +731,8 @@ impl Session {
                         .map(|channel| channel.name().to_string()),
                 );
                 let (Some(up), Some(down)) = names else {
-                    self.message = Some(Message::error(Notice::RatioChannelsMissing));
+                    self.notices
+                        .say(Message::error(Notice::RatioChannelsMissing));
                     return;
                 };
                 match scene.add_derived(DerivedSpec::ratio(
@@ -710,12 +743,14 @@ impl Session {
                     intensity,
                 )) {
                     Ok(_) => {
-                        self.message = None;
+                        self.notices.clear();
                         self.relayout_channels();
-                        self.message = Some(Message::info(Notice::RatioChannel(name, up, down)));
+                        self.notices
+                            .say(Message::info(Notice::RatioChannel(name, up, down)));
                     }
                     Err(detail) => {
-                        self.message = Some(Message::error(Notice::cause(What::Applying, detail)));
+                        self.notices
+                            .say(Message::error(Notice::cause(What::Applying, detail)));
                     }
                 }
             }
@@ -737,12 +772,14 @@ impl Session {
                     intensity,
                 )) {
                     Ok(_) => {
-                        self.message = None;
+                        self.notices.clear();
                         self.relayout_channels();
-                        self.message = Some(Message::info(Notice::BleachChannel(name, fundus)));
+                        self.notices
+                            .say(Message::info(Notice::BleachChannel(name, fundus)));
                     }
                     Err(detail) => {
-                        self.message = Some(Message::error(Notice::cause(What::Applying, detail)));
+                        self.notices
+                            .say(Message::error(Notice::cause(What::Applying, detail)));
                     }
                 }
             }
@@ -759,8 +796,8 @@ impl Session {
                         .map(|entry| entry.spec().source())
                 });
                 if source != Some(numerator) {
-                    self.message =
-                        Some(Message::error(Notice::RatioChannelChangedWhileCalibrating));
+                    self.notices
+                        .say(Message::error(Notice::RatioChannelChangedWhileCalibrating));
                     return;
                 }
                 let outcome = self
@@ -770,9 +807,9 @@ impl Session {
                 match outcome {
                     Some(Ok(true)) => self.relayout_channels(),
                     Some(Ok(false)) => {}
-                    Some(Err(detail)) => {
-                        self.message = Some(Message::error(Notice::cause(What::Applying, detail)))
-                    }
+                    Some(Err(detail)) => self
+                        .notices
+                        .say(Message::error(Notice::cause(What::Applying, detail))),
                     None => {}
                 }
             }
@@ -794,13 +831,13 @@ impl Session {
                     intensity,
                 )) {
                     Ok(_) => {
-                        self.message = None;
+                        self.notices.clear();
                         self.relayout_channels();
-                        self.message = Some(Message::info(Notice::LinearChannel(name)));
+                        self.notices.say(Message::info(Notice::LinearChannel(name)));
                     }
-                    Err(detail) => {
-                        self.message = Some(Message::error(Notice::cause(What::Applying, detail)))
-                    }
+                    Err(detail) => self
+                        .notices
+                        .say(Message::error(Notice::cause(What::Applying, detail))),
                 }
             }
             PendingChannel::SetArithmetic {
@@ -820,8 +857,8 @@ impl Session {
                         })
                 });
                 if !held {
-                    self.message =
-                        Some(Message::error(Notice::LinearChannelChangedWhileCalibrating));
+                    self.notices
+                        .say(Message::error(Notice::LinearChannelChangedWhileCalibrating));
                     return;
                 }
                 let outcome = self.scene.as_mut().map(|scene| {
@@ -834,9 +871,9 @@ impl Session {
                 match outcome {
                     Some(Ok(true)) => self.relayout_channels(),
                     Some(Ok(false)) => {}
-                    Some(Err(detail)) => {
-                        self.message = Some(Message::error(Notice::cause(What::Applying, detail)))
-                    }
+                    Some(Err(detail)) => self
+                        .notices
+                        .say(Message::error(Notice::cause(What::Applying, detail))),
                     None => {}
                 }
             }

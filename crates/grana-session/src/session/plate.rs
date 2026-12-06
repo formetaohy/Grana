@@ -25,7 +25,7 @@ impl Session {
     }
 
     pub(super) fn finish_montage(&mut self, outcome: Result<PathBuf, String>) {
-        self.message = Some(match outcome {
+        self.notices.say(match outcome {
             Ok(path) => Message::info(Notice::WroteMontage(path.display().to_string())),
             Err(detail) => Message::error(Notice::cause(What::Writing, detail)),
         });
@@ -33,7 +33,7 @@ impl Session {
 
     pub(super) fn export_plate(&mut self) {
         let Some(plate) = self.plate.as_ref() else {
-            self.message = Some(Message::error(Notice::NoPlate));
+            self.notices.say(Message::error(Notice::NoPlate));
             return;
         };
         let name = format!("{}-plate.png", crate::slug(plate.name()));
@@ -49,18 +49,19 @@ impl Session {
 
     pub fn export_plate_montage(&mut self, path: PathBuf) -> bool {
         let Some(plate) = self.plate.as_ref() else {
-            self.message = Some(Message::error(Notice::NoPlate));
+            self.notices.say(Message::error(Notice::NoPlate));
             return false;
         };
         if self.tasks.montage.is_some() {
-            self.message = Some(Message::error(Notice::PlateMontageAlreadyRunning));
+            self.notices
+                .say(Message::error(Notice::PlateMontageAlreadyRunning));
             return false;
         }
         let Some(source) = self.source.as_ref().map(Loader::source) else {
-            self.message = Some(Message::error(Notice::PlateSourceRead));
+            self.notices.say(Message::error(Notice::PlateSourceRead));
             return false;
         };
-        self.message = None;
+        self.notices.clear();
         self.tasks.montage = Some(montage::Montage::start(plate, &source, path));
         true
     }

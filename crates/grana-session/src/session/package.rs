@@ -620,11 +620,12 @@ impl Session {
 
     pub fn package_into(&mut self, parent: PathBuf) -> bool {
         if self.tasks.writing() {
-            self.message = Some(Message::error(Notice::ExportRunning));
+            self.notices.say(Message::error(Notice::ExportRunning));
             return false;
         }
         if self.scene.is_none() {
-            self.message = Some(Message::info(Notice::OpenDatasetExportingSharePackage));
+            self.notices
+                .say(Message::info(Notice::OpenDatasetExportingSharePackage));
             return false;
         }
         let Some(source) = self
@@ -632,19 +633,22 @@ impl Session {
             .as_ref()
             .and_then(|loader| loader.source().path().map(Path::to_path_buf))
         else {
-            self.message = Some(Message::error(Notice::SharePackageNeedsLocalDataset));
+            self.notices
+                .say(Message::error(Notice::SharePackageNeedsLocalDataset));
             return false;
         };
         let Some(fingerprint) = self.fingerprint else {
-            self.message = Some(Message::error(Notice::LoadedDatasetCarriesFingerprintShare));
+            self.notices
+                .say(Message::error(Notice::LoadedDatasetCarriesFingerprintShare));
             return false;
         };
         let Some(view) = self.current_view.clone() else {
-            self.message = Some(Message::error(Notice::CurrentViewReadySharePackage));
+            self.notices
+                .say(Message::error(Notice::CurrentViewReadySharePackage));
             return false;
         };
         let Some(name) = source.file_name().map(|name| name.to_os_string()) else {
-            self.message = Some(Message::error(Notice::NoDatasetNamed(
+            self.notices.say(Message::error(Notice::NoDatasetNamed(
                 source.display().to_string(),
             )));
             return false;
@@ -691,7 +695,7 @@ impl Session {
         ));
         let title = scene.dataset.name().to_string();
         let scene = scene.snapshot().into_scene();
-        self.message = None;
+        self.notices.clear();
         self.tasks.package = Some(Export::start(Request {
             root,
             name: title,
@@ -711,7 +715,7 @@ impl Session {
     }
 
     pub(super) fn finish_package(&mut self, outcome: Result<PathBuf, String>) {
-        self.message = Some(match outcome {
+        self.notices.say(match outcome {
             Ok(path) => Message::info(Notice::SharePackageAt(path.display().to_string())),
             Err(detail) => Message::error(Notice::cause(What::Writing, detail)),
         });

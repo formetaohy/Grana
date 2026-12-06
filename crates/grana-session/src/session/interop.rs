@@ -30,7 +30,7 @@ impl Session {
                 geff::Kind::Filaments => ObjectKind::Filaments,
             },
             Err(error) => {
-                self.message = Some(Message::error(Notice::cause(
+                self.notices.say(Message::error(Notice::cause(
                     What::Importing,
                     error.to_string(),
                 )));
@@ -54,9 +54,10 @@ impl Session {
             return false;
         }
         if !path.is_file() || !grana_readout::localization::has_extension(path) {
-            self.message = Some(Message::error(Notice::NotLocalizationTable(
-                path.display().to_string(),
-            )));
+            self.notices
+                .say(Message::error(Notice::NotLocalizationTable(
+                    path.display().to_string(),
+                )));
             return false;
         }
         let recording = self.begin_change(Edit::new(Action::AddObject));
@@ -106,7 +107,7 @@ impl Session {
             name: object.name().to_string(),
             path: path.to_path_buf(),
         };
-        self.message = None;
+        self.notices.clear();
         self.tasks.geff = Some(start_graph_export(request));
         Ok(())
     }
@@ -145,20 +146,20 @@ impl Session {
             metadata,
             path: path.to_path_buf(),
         };
-        self.message = None;
+        self.notices.clear();
         self.tasks.localizations = Some(start_table_export(request));
         Ok(())
     }
 
     pub(super) fn finish_geff(&mut self, outcome: Result<PathBuf, String>) {
-        self.message = Some(match outcome {
+        self.notices.say(match outcome {
             Ok(path) => Message::info(Notice::ExportedGraph(path.display().to_string())),
             Err(detail) => Message::error(Notice::cause(What::Importing, detail)),
         });
     }
 
     pub(super) fn finish_localizations(&mut self, outcome: Result<PathBuf, String>) {
-        self.message = Some(match outcome {
+        self.notices.say(match outcome {
             Ok(path) => Message::info(Notice::ExportedLocalizations(path.display().to_string())),
             Err(detail) => Message::error(Notice::cause(What::Importing, detail)),
         });
@@ -199,10 +200,12 @@ impl Session {
                 return;
             };
             if let Err(detail) = session.export_geff(set, &path) {
-                session.message = Some(Message::error(Notice::GraphExportFailed(
-                    path.display().to_string(),
-                    detail,
-                )));
+                session
+                    .notices
+                    .say(Message::error(Notice::GraphExportFailed(
+                        path.display().to_string(),
+                        detail,
+                    )));
             }
         });
     }
@@ -220,10 +223,12 @@ impl Session {
                 return;
             };
             if let Err(detail) = session.export_localizations(set, &path) {
-                session.message = Some(Message::error(Notice::LocalizationExportFailed(
-                    path.display().to_string(),
-                    detail,
-                )));
+                session
+                    .notices
+                    .say(Message::error(Notice::LocalizationExportFailed(
+                        path.display().to_string(),
+                        detail,
+                    )));
             }
         });
     }

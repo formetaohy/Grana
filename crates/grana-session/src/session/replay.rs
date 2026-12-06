@@ -72,20 +72,23 @@ impl Session {
 
     pub(super) fn apply_protocol(&mut self) {
         let Some(protocol) = self.protocol.clone() else {
-            self.message = Some(Message::error(Notice::CaptureOrLoadProtocolFirst));
+            self.notices
+                .say(Message::error(Notice::CaptureOrLoadProtocolFirst));
             return;
         };
         if self.loading.is_some() {
             return;
         }
         if self.source.is_none() || self.scene.is_none() {
-            self.message = Some(Message::error(Notice::OpenDatasetApplyingProtocol));
+            self.notices
+                .say(Message::error(Notice::OpenDatasetApplyingProtocol));
             return;
         }
         let (draft, staged) = match self.staged_protocol(&protocol) {
             Ok(staged) => staged,
             Err(detail) => {
-                self.message = Some(Message::error(Notice::cause(What::Replaying, detail)));
+                self.notices
+                    .say(Message::error(Notice::cause(What::Replaying, detail)));
                 return;
             }
         };
@@ -111,7 +114,7 @@ impl Session {
             .coloc()
             .map_or_else(Default::default, |coloc| coloc.settings());
         self.recipe = Some(Recipe::new(steps, sets, pairs, settings));
-        self.message = None;
+        self.notices.clear();
         self.drive_recipe();
     }
 
@@ -225,8 +228,8 @@ impl Session {
                         .is_some_and(|source| source.photons());
                     if spec.filter().photons() > 0.0 && !supported {
                         self.abort_recipe();
-                        self.message =
-                            Some(Message::error(Notice::LocalizationTableCarriesPhotonCount));
+                        self.notices
+                            .say(Message::error(Notice::LocalizationTableCarriesPhotonCount));
                         return;
                     }
                     if let Some(scene) = self.scene.as_mut() {
@@ -238,8 +241,8 @@ impl Session {
                     if molecules.clustered {
                         if let Err(detail) = self.start_clusters(set) {
                             self.abort_recipe();
-                            self.message =
-                                Some(Message::error(Notice::cause(What::Replaying, detail)));
+                            self.notices
+                                .say(Message::error(Notice::cause(What::Replaying, detail)));
                         }
                         return;
                     }
@@ -286,7 +289,8 @@ impl Session {
                     }
                     if let Err(detail) = self.begin_labels(set) {
                         self.abort_recipe();
-                        self.message = Some(Message::error(Notice::cause(What::Replaying, detail)));
+                        self.notices
+                            .say(Message::error(Notice::cause(What::Replaying, detail)));
                     }
                     return;
                 }
@@ -298,7 +302,8 @@ impl Session {
                     }
                     Err(detail) => {
                         self.abort_recipe();
-                        self.message = Some(Message::error(Notice::cause(What::Replaying, detail)));
+                        self.notices
+                            .say(Message::error(Notice::cause(What::Replaying, detail)));
                         return;
                     }
                 },
@@ -310,7 +315,8 @@ impl Session {
                     }
                     Err(detail) => {
                         self.abort_recipe();
-                        self.message = Some(Message::error(Notice::cause(What::Replaying, detail)));
+                        self.notices
+                            .say(Message::error(Notice::cause(What::Replaying, detail)));
                         return;
                     }
                 },
@@ -332,8 +338,8 @@ impl Session {
                         }
                         Err(detail) => {
                             self.abort_recipe();
-                            self.message =
-                                Some(Message::error(Notice::cause(What::Replaying, detail)));
+                            self.notices
+                                .say(Message::error(Notice::cause(What::Replaying, detail)));
                             return;
                         }
                     }
@@ -346,8 +352,9 @@ impl Session {
             });
             if !running && self.recipe.is_some() {
                 self.abort_recipe();
-                if self.message.is_none() {
-                    self.message = Some(Message::error(Notice::ProtocolCouldStartNextStep));
+                if self.notices.top().is_none() {
+                    self.notices
+                        .say(Message::error(Notice::ProtocolCouldStartNextStep));
                 }
             }
             return;
@@ -455,7 +462,8 @@ impl Session {
         if let Some(origin) = protocol.origin() {
             let drift = origin.verify(scene, self.fingerprint);
             if !drift.is_empty() {
-                self.message = Some(Message::info(Notice::ReplayDrift(drift.join("; "))));
+                self.notices
+                    .say(Message::info(Notice::ReplayDrift(drift.join("; "))));
             }
         }
     }
