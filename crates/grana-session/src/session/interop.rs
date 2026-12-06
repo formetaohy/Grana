@@ -195,9 +195,9 @@ impl Session {
                 return;
             };
             if let Err(detail) = session.export_geff(set, &path) {
-                session.message = Some(Message::error(format!(
-                    "failed to export the graph to {}: {detail}",
-                    path.display()
+                session.message = Some(Message::error(Notice::GraphExportFailed(
+                    path.display().to_string(),
+                    detail,
                 )));
             }
         });
@@ -216,9 +216,9 @@ impl Session {
                 return;
             };
             if let Err(detail) = session.export_localizations(set, &path) {
-                session.message = Some(Message::error(format!(
-                    "failed to export the localizations to {}: {detail}",
-                    path.display()
+                session.message = Some(Message::error(Notice::LocalizationExportFailed(
+                    path.display().to_string(),
+                    detail,
                 )));
             }
         });

@@ -168,9 +168,8 @@ impl super::Session {
             return;
         }
         let detail = std::mem::take(&mut self.labels_failed);
-        self.message = Some(crate::Message::error(format!(
-            "could not label every object set: {}",
-            detail.join("; ")
+        self.message = Some(crate::Message::error(Notice::LabelEverySetFailed(
+            detail.join("; "),
         )));
     }
 

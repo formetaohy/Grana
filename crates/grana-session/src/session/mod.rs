@@ -723,9 +723,7 @@ impl Session {
     }
     pub(super) fn record_recent(&mut self, entry: RecentEntry) {
         if let Err(error) = self.recent.record(entry) {
-            self.message = Some(Message::info(format!(
-                "the list of recent datasets could not be saved: {error}"
-            )));
+            self.message = Some(Message::info(Notice::RecentListUnsaved(error.to_string())));
         }
     }
     pub(super) fn save_view(&mut self) -> bool {

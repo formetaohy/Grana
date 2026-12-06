@@ -221,9 +221,7 @@ impl Session {
             return false;
         }
         let Some(field) = self.fields.find(series) else {
-            self.message = Some(Message::error(format!(
-                "the well cache holds no analysis of series {series}"
-            )));
+            self.message = Some(Message::error(Notice::NoWellCacheAnalysis(series)));
             return false;
         };
         let Some(source) = field.source.clone() else {
@@ -248,9 +246,7 @@ impl Session {
         if self.fields.remove(series) {
             return true;
         }
-        self.message = Some(Message::error(format!(
-            "the well cache holds no analysis of series {series}"
-        )));
+        self.message = Some(Message::error(Notice::NoWellCacheAnalysis(series)));
         false
     }
 

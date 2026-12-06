@@ -652,9 +652,7 @@ impl Session {
                     Ok(_) => {
                         self.message = None;
                         self.relayout_channels();
-                        self.message = Some(Message::info(format!(
-                            "restored channel {name} deconvolves {fundus}"
-                        )));
+                        self.message = Some(Message::info(Notice::RestoredChannel(name, fundus)));
                     }
                     Err(detail) => {
                         self.message = Some(Message::error(detail));
@@ -697,9 +695,7 @@ impl Session {
                     Ok(_) => {
                         self.message = None;
                         self.relayout_channels();
-                        self.message = Some(Message::info(format!(
-                            "ratio channel {name} divides {up} by {down}"
-                        )));
+                        self.message = Some(Message::info(Notice::RatioChannel(name, up, down)));
                     }
                     Err(detail) => {
                         self.message = Some(Message::error(detail));
@@ -726,9 +722,7 @@ impl Session {
                     Ok(_) => {
                         self.message = None;
                         self.relayout_channels();
-                        self.message = Some(Message::info(format!(
-                            "bleach channel {name} normalizes {fundus}"
-                        )));
+                        self.message = Some(Message::info(Notice::BleachChannel(name, fundus)));
                     }
                     Err(detail) => {
                         self.message = Some(Message::error(detail));
@@ -783,9 +777,7 @@ impl Session {
                     Ok(_) => {
                         self.message = None;
                         self.relayout_channels();
-                        self.message = Some(Message::info(format!(
-                            "linear channel {name} combines its channels"
-                        )));
+                        self.message = Some(Message::info(Notice::LinearChannel(name)));
                     }
                     Err(detail) => self.message = Some(Message::error(detail)),
                 }

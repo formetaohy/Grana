@@ -697,9 +697,7 @@ impl Session {
                     self.measure.select(queued.set, scene);
                 }
                 let painted = self.edit_strokes(queued.set);
-                self.message = Some(Message::info(format!(
-                    "painted {painted} mask strokes into a derived object set"
-                )));
+                self.message = Some(Message::info(Notice::PaintedStrokes(painted)));
             }
             Follow::Surface { source } => {
                 if let Some(source) = self.object_mut(source) {
@@ -712,9 +710,7 @@ impl Session {
                     self.measure.select(queued.set, scene);
                 }
                 let edited = self.edit_frames(queued.set);
-                self.message = Some(Message::info(format!(
-                    "edited the surfaces of {edited} frames into a derived object set"
-                )));
+                self.message = Some(Message::info(Notice::EditedSurfaces(edited)));
             }
             Follow::Refresh => {}
         }

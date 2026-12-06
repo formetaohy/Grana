@@ -375,9 +375,7 @@ impl Session {
         };
         let name = object.name().to_string();
         let Some(sweep) = grana_pipeline::sholl::sweep(scene, set) else {
-            self.message = Some(Message::error(format!(
-                "{name} holds no filament to analyse with Sholl"
-            )));
+            self.message = Some(Message::error(Notice::NoFilamentForSholl(name)));
             return;
         };
         let text = sweep.text();
@@ -444,9 +442,9 @@ impl Session {
         };
         self.message = match grana_file::write(&path, text.as_bytes()) {
             Ok(()) => None,
-            Err(error) => Some(Message::error(format!(
-                "failed to export the spatial statistics to {}: {error}",
-                path.display()
+            Err(error) => Some(Message::error(Notice::SpatialStatisticsExportFailed(
+                path.display().to_string(),
+                error.to_string(),
             ))),
         };
     }
@@ -574,9 +572,9 @@ impl Session {
         match grana_file::write(&path, export.text().as_bytes()) {
             Ok(()) => self.message = None,
             Err(error) => {
-                self.message = Some(Message::error(format!(
-                    "failed to export relation pairs to {}: {error}",
-                    path.display()
+                self.message = Some(Message::error(Notice::RelationExportFailed(
+                    path.display().to_string(),
+                    error.to_string(),
                 )));
             }
         }
@@ -707,16 +705,14 @@ impl Session {
             return;
         }
         self.message = Some(match written.first() {
-            Some(path) if written.len() == 1 => Message::info(format!(
-                "wrote the {} mesh to {}",
-                format.label(),
-                path.display()
+            Some(path) if written.len() == 1 => Message::info(Notice::WroteMesh(
+                format.label().to_string(),
+                path.display().to_string(),
             )),
-            Some(path) => Message::info(format!(
-                "wrote {} {} meshes to {}",
+            Some(path) => Message::info(Notice::WroteMeshes(
                 written.len(),
-                format.label(),
-                path.parent().unwrap_or(path).display()
+                format.label().to_string(),
+                path.parent().unwrap_or(path).display().to_string(),
             )),
             None => Message::error(match empty {
                 1 => "the object set holds no mesh at this frame".to_string(),

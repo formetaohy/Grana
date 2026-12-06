@@ -298,10 +298,9 @@ impl Session {
         };
         match scene.install_molecules(set, clusters.groups()) {
             Ok(_) => {
-                self.message = Some(Message::info(format!(
-                    "clustered {} localizations into {} molecules",
+                self.message = Some(Message::info(Notice::ClusteredLocalizations(
                     clusters.localizations(),
-                    clusters.molecules()
+                    clusters.molecules(),
                 )));
             }
             Err(detail) => self.message = Some(Message::error(detail)),
@@ -478,10 +477,9 @@ impl Session {
             .at_radius(suggested.radius())
             .at_dark(suggested.dark());
         if scene.set_localization_clusters(set, clusters) {
-            self.message = Some(Message::info(format!(
-                "estimated a cluster radius of {:.1} nm over {} dark frames",
+            self.message = Some(Message::info(Notice::ClusterRadius(
                 clusters.radius() * 1000.0,
-                clusters.dark()
+                clusters.dark(),
             )));
         }
     }

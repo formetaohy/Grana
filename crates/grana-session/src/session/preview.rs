@@ -8,11 +8,13 @@ use crate::task::{Poll, Task};
 
 pub(super) enum Event {
     Thumb { series: usize, bitmap: Bitmap },
+    Missing { detail: String },
 }
 
 pub(super) struct Previews {
     task: Task<Event>,
     thumbs: HashMap<usize, Bitmap>,
+    missing: Option<String>,
     closed: bool,
 }
 
@@ -34,15 +36,20 @@ impl Previews {
                 if cancel.load(Ordering::Relaxed) {
                     return;
                 }
-                let Ok(bitmap) = grana_preview::thumbnail(&source, size) else {
-                    continue;
-                };
-                sink(Event::Thumb { series, bitmap });
+                match grana_preview::thumbnail(&source, size) {
+                    Ok(bitmap) => {
+                        sink(Event::Thumb { series, bitmap });
+                    }
+                    Err(detail) => {
+                        sink(Event::Missing { detail });
+                    }
+                }
             }
         });
         Self {
             task,
             thumbs: HashMap::new(),
+            missing: None,
             closed: false,
         }
     }
@@ -59,6 +66,10 @@ impl Previews {
         self.closed
     }
 
+    pub(super) fn take_missing(&mut self) -> Option<String> {
+        self.missing.take()
+    }
+
     pub(super) fn poll(&mut self) -> bool {
         if self.closed {
             return false;
@@ -69,6 +80,9 @@ impl Previews {
                 Poll::Event(Event::Thumb { series, bitmap }) => {
                     self.thumbs.insert(series, bitmap);
                     repaint = true;
+                }
+                Poll::Event(Event::Missing { detail }) => {
+                    self.missing = Some(detail);
                 }
                 Poll::Empty => break,
                 Poll::Closed => {

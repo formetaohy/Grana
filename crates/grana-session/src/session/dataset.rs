@@ -210,26 +210,27 @@ impl super::Session {
     pub(super) fn finish_dataset(&mut self, outcome: Result<Summary, String>) {
         self.message = Some(match outcome {
             Ok(written) => {
-                let scope = if written.cropped() {
-                    " inside the region"
-                } else {
-                    ""
-                };
-                let archive = if grana_archive::Format::of(written.path())
-                    == Some(grana_archive::Format::Tiff)
-                {
-                    "an OME-TIFF archive"
-                } else {
-                    "an OME-Zarr image"
-                };
-                crate::Message::info(format!(
-                    "wrote {} channels and {} labels over {} frames at {} resolutions{scope} to {archive} {}",
-                    written.channels(),
-                    written.labels(),
-                    written.frames(),
-                    written.levels(),
-                    written.path().display()
-                ))
+                let tiff =
+                    grana_archive::Format::of(written.path()) == Some(grana_archive::Format::Tiff);
+                let channels = written.channels();
+                let labels = written.labels();
+                let frames = written.frames();
+                let levels = written.levels();
+                let path = written.path().display().to_string();
+                crate::Message::info(match (written.cropped(), tiff) {
+                    (false, false) => {
+                        Notice::WroteDatasetZarr(channels, labels, frames, levels, path)
+                    }
+                    (false, true) => {
+                        Notice::WroteDatasetTiff(channels, labels, frames, levels, path)
+                    }
+                    (true, false) => {
+                        Notice::WroteDatasetRegionZarr(channels, labels, frames, levels, path)
+                    }
+                    (true, true) => {
+                        Notice::WroteDatasetRegionTiff(channels, labels, frames, levels, path)
+                    }
+                })
             }
             Err(detail) => crate::Message::error(detail),
         });

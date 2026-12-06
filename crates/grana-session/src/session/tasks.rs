@@ -1,3 +1,4 @@
+use grana_i18n::notice::Notice;
 use grana_i18n::task::Label;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -38,6 +39,7 @@ pub(super) enum Completion {
         plot: Option<Plot>,
     },
     Rows(Rows),
+    Interrupted(Notice),
     Materialized {
         table: Arc<Table>,
         values: ColumnValues,
@@ -225,7 +227,10 @@ impl Tasks {
                     completions.push(Completion::Rows(rows));
                 }
                 Poll::Empty => {}
-                Poll::Closed => self.rows = None,
+                Poll::Closed => {
+                    self.rows = None;
+                    completions.push(Completion::Interrupted(Notice::RowsInterrupted));
+                }
             }
         }
         if let Some(slot) = self.materialize.as_mut() {
@@ -236,7 +241,10 @@ impl Tasks {
                     completions.push(Completion::Materialized { table, values });
                 }
                 Poll::Empty => {}
-                Poll::Closed => self.materialize = None,
+                Poll::Closed => {
+                    self.materialize = None;
+                    completions.push(Completion::Interrupted(Notice::ValuesInterrupted));
+                }
             }
         }
         if let Some(slot) = self.document.as_mut() {
@@ -441,6 +449,9 @@ impl Tasks {
         }
         if let Some(previews) = self.previews.as_mut() {
             stepped |= previews.poll();
+            if let Some(detail) = previews.take_missing() {
+                completions.push(Completion::Interrupted(Notice::ThumbnailFailed(detail)));
+            }
         }
         let mut autosaved = None;
         if let Some(slot) = self.autosave.as_mut() {
@@ -679,6 +690,10 @@ impl Session {
             Completion::Measure { key, table } => self.finish_measure(key, table),
             Completion::Plot { key, plot } => self.finish_plot(key, plot),
             Completion::Rows(rows) => self.finish_rows(rows),
+            Completion::Interrupted(notice) => {
+                self.message = Some(crate::Message::error(notice));
+                self.touch();
+            }
             Completion::Materialized { table, values } => {
                 self.measure.install_materialized(&table, values);
                 self.touch();

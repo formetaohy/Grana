@@ -156,9 +156,8 @@ impl Session {
             Transfer::Started => {}
             Transfer::Held(held) => {
                 self.restore = None;
-                self.message = Some(Message::error(format!(
-                    "save the unsaved analysis of {} before recovering",
-                    held[0].name
+                self.message = Some(Message::error(Notice::SaveBeforeRecovering(
+                    held[0].name.clone(),
                 )));
             }
             Transfer::Refused => {

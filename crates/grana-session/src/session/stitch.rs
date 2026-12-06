@@ -64,10 +64,7 @@ impl Session {
         match self.begin_load(path) {
             Transfer::Started | Transfer::Refused => {}
             Transfer::Held(held) => {
-                self.message = Some(Message::info(format!(
-                    "the stitched mosaic is ready, and opening it waits for the unsaved analysis of {}",
-                    held[0].name
-                )));
+                self.message = Some(Message::info(Notice::StitchWaitsFor(held[0].name.clone())));
             }
         }
     }

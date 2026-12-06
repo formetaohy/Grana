@@ -67,11 +67,13 @@ impl Session {
                 let samples = profile.samples().len();
                 if let Some(scene) = self.scene.as_mut() {
                     scene.annotations.set_profile(id, Some(profile));
-                    self.message = Some(Message::info(format!(
-                        "sampled {samples} points of {} channels along {:.2} {}",
+                    self.message = Some(Message::info(Notice::SampledProfile(
+                        samples,
                         names.len(),
                         line.length(),
-                        grana_measure::Unit::length(scene.space()).suffix(),
+                        grana_measure::Unit::length(scene.space())
+                            .suffix()
+                            .to_string(),
                     )));
                 }
             }
@@ -156,7 +158,7 @@ impl Session {
         self.message = Some(match (stored, means.is_empty()) {
             (false, _) => Message::error(Notice::MeasurementPointLeftSceneSampled),
             (true, true) => Message::error(Notice::PointSamplesVoxelDatasetAt),
-            (true, false) => Message::info(format!("F{} · {}", time + 1, means.join(" · "))),
+            (true, false) => Message::info(Notice::MeasuredPoint(time + 1, means.join(" · "))),
         });
     }
 
@@ -532,9 +534,7 @@ impl Session {
                     }
                 }
                 Update::DriftSummary { segments, fallback } => {
-                    self.message = Some(Message::info(format!(
-                        "the drift correction aligned {segments} segments and filled {fallback} of them from the resampled reference"
-                    )));
+                    self.message = Some(Message::info(Notice::DriftAligned(segments, fallback)));
                 }
                 Update::Registration(registration) => {
                     let current = match inputs[index].as_ref() {
@@ -554,9 +554,10 @@ impl Session {
                     pairs,
                     residual,
                 } => {
-                    self.message = Some(Message::info(format!(
-                        "registered {channels} channels from {pairs} bead pairs · residual {:.0} nm",
-                        residual * 1000.0
+                    self.message = Some(Message::info(Notice::RegisteredChannels(
+                        channels,
+                        pairs,
+                        residual * 1000.0,
                     )));
                 }
                 Update::Calibration {
@@ -568,9 +569,7 @@ impl Session {
                     if job == Job::Calibrate
                         && self.add_restore_channel(source, Psf::Measured(*psf), iterations)
                     {
-                        self.message = Some(Message::info(format!(
-                            "a measured point spread function was calibrated from {beads} beads"
-                        )));
+                        self.message = Some(Message::info(Notice::CalibratedBeads(beads)));
                     }
                 }
                 Update::Done => {
@@ -690,9 +689,7 @@ impl Session {
                         && let Some(state) = self.analysis[index].take_fallback()
                     {
                         rolled_back.push(state);
-                        self.message = Some(Message::error(format!(
-                            "{detail}; the object set kept the geometry, curation and tracks it held before the analysis"
-                        )));
+                        self.message = Some(Message::error(Notice::AnalysisStoppedKept(detail)));
                     } else {
                         self.message = Some(Message::error(detail));
                     }
@@ -1322,9 +1319,7 @@ impl Session {
                 .objects
                 .get(source)
                 .map_or("the seed source", |set| set.name());
-            self.message = Some(Message::error(format!(
-                "the seed source {name} detected no objects"
-            )));
+            self.message = Some(Message::error(Notice::SeedDetectedNone(name.to_string())));
             return None;
         }
         let filter_target = scene
@@ -1711,9 +1706,8 @@ impl Session {
             return;
         };
         if object.detected() == 0 {
-            self.message = Some(Message::error(format!(
-                "{} holds no objects to colocalize",
-                object.name()
+            self.message = Some(Message::error(Notice::NoObjectsToColocalize(
+                object.name().to_string(),
             )));
             return;
         }
@@ -1723,9 +1717,9 @@ impl Session {
         };
         let measured = object.measured_channels();
         if pair.a() >= measured || pair.b() >= measured {
-            self.message = Some(Message::error(format!(
-                "{} measured {measured} channels and the pair names channels beyond them",
-                object.name()
+            self.message = Some(Message::error(Notice::PairChannelsBeyond(
+                object.name().to_string(),
+                measured,
             )));
             return;
         }

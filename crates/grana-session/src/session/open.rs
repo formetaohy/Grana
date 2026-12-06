@@ -95,9 +95,7 @@ impl Session {
         }
         if !grana_image::is_remote(&url) {
             grana_log::error!(target: "grana::session", %url, "the remote source is not an http or https url");
-            self.message = Some(Message::error(format!(
-                "`{url}` is not an http or https url"
-            )));
+            self.message = Some(Message::error(Notice::NotHttpUrl(url.clone())));
             return Transfer::Refused;
         }
         if let Some(held) = self.admit() {
@@ -137,9 +135,9 @@ impl Session {
         grana_log::info!(target: "grana::session", path = %path.display(), "opening a path");
         if let Err(error) = grana_file::recover(&path) {
             grana_log::error!(target: "grana::session", path = %path.display(), %error, "failed to recover the path");
-            self.message = Some(Message::error(format!(
-                "failed to recover {}: {error}",
-                path.display()
+            self.message = Some(Message::error(Notice::RecoverFailed(
+                path.display().to_string(),
+                error.to_string(),
             )));
             return Transfer::Refused;
         }
@@ -156,18 +154,16 @@ impl Session {
             return Transfer::Started;
         }
         grana_log::error!(target: "grana::session", path = %path.display(), "the path is neither a supported image nor a project");
-        self.message = Some(Message::error(format!(
-            "{} is neither a supported image nor a grana project",
-            path.display()
+        self.message = Some(Message::error(Notice::NotImageOrProject(
+            path.display().to_string(),
         )));
         Transfer::Refused
     }
 
     pub fn begin_package(&mut self, path: PathBuf) -> Transfer {
         let Some(project) = grana_project::package_project(&path) else {
-            self.message = Some(Message::error(format!(
-                "{} holds no recorded analysis",
-                path.display()
+            self.message = Some(Message::error(Notice::NoRecordedAnalysis(
+                path.display().to_string(),
             )));
             return Transfer::Refused;
         };
@@ -179,9 +175,9 @@ impl Session {
             return Transfer::Refused;
         }
         if index >= self.series.len() {
-            self.message = Some(Message::error(format!(
-                "the dataset holds {} series of images and series {index} was requested",
-                self.series.len()
+            self.message = Some(Message::error(Notice::SeriesBeyondCount(
+                self.series.len(),
+                index,
             )));
             return Transfer::Refused;
         }
@@ -218,10 +214,7 @@ impl Session {
             return Transfer::Refused;
         };
         if index >= plate.len() {
-            self.message = Some(Message::error(format!(
-                "the plate holds {} fields of view and field {index} was requested",
-                plate.len()
-            )));
+            self.message = Some(Message::error(Notice::FieldBeyondCount(plate.len(), index)));
             return Transfer::Refused;
         }
         if index == self.field {
@@ -354,9 +347,8 @@ impl Session {
                 let data = beside_project(path, data);
                 let series = *series;
                 if !data.is_dir() && !data.is_file() {
-                    self.message = Some(Message::error(format!(
-                        "{} is not a readable image",
-                        data.display()
+                    self.message = Some(Message::error(Notice::NotReadableImage(
+                        data.display().to_string(),
                     )));
                     return;
                 }
@@ -405,9 +397,9 @@ impl Session {
                     }
                     document::Target::Field(series) => {
                         let Some(field) = self.fields.find_mut(series) else {
-                            self.message = Some(Message::error(format!(
-                                "the analysis of series {series} left the well cache before its project was written to {}",
-                                path.display()
+                            self.message = Some(Message::error(Notice::SeriesLeftWellCache(
+                                series,
+                                path.display().to_string(),
                             )));
                             return;
                         };
@@ -416,9 +408,9 @@ impl Session {
                         field.unsaved = false;
                         let name = field.name.clone();
                         self.fields.prune();
-                        self.message = Some(Message::info(format!(
-                            "saved the analysis of {name} to {}",
-                            path.display()
+                        self.message = Some(Message::info(Notice::SavedAnalysis(
+                            name,
+                            path.display().to_string(),
                         )));
                     }
                 }
@@ -751,9 +743,7 @@ impl Session {
                             grana_log::warn!(target: "grana::session", %detail, "a volume region cannot be read");
                         }
                         if previous.is_none() && !prefetched {
-                            self.message = Some(Message::error(format!(
-                                "a volume region could not be read: {detail}"
-                            )));
+                            self.message = Some(Message::error(Notice::VolumeRegionUnread(detail)));
                         }
                     }
                 }

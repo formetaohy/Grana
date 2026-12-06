@@ -452,10 +452,7 @@ impl Session {
         if let Some(origin) = protocol.origin() {
             let drift = origin.verify(scene, self.fingerprint);
             if !drift.is_empty() {
-                self.message = Some(Message::info(format!(
-                    "the replay departs from the recorded run: {}",
-                    drift.join("; ")
-                )));
+                self.message = Some(Message::info(Notice::ReplayDrift(drift.join("; "))));
             }
         }
     }

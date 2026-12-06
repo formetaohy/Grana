@@ -15,9 +15,7 @@ impl Session {
             return;
         }
         if !self.label_images.iter().any(|name| name == label) {
-            self.message = Some(Message::error(format!(
-                "the dataset holds no label image named {label}"
-            )));
+            self.message = Some(Message::error(Notice::NoLabelImage(label.to_string())));
             return;
         }
         let set = match self.scene.as_mut() {
