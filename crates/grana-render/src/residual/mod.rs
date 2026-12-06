@@ -131,6 +131,10 @@ impl Residual {
         Refinement::of(self.measured, accumulated, budget)
     }
 
+    pub(crate) fn submitted(&mut self, index: wgpu::SubmissionIndex) {
+        self.gauge.submitted(index);
+    }
+
     pub(crate) fn register(&mut self) {
         self.gauge.register();
     }

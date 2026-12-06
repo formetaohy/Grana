@@ -592,6 +592,39 @@ impl Session {
     pub fn message(&self) -> Option<&Message> {
         self.notices.top()
     }
+    pub(super) fn dataset_name(&self) -> String {
+        self.document_name()
+            .unwrap_or_else(|| String::from("the dataset"))
+    }
+    pub(super) fn measure_name(&self) -> String {
+        self.measure
+            .set()
+            .map_or_else(|| self.dataset_name(), |set| self.object_name(set))
+    }
+    pub(super) fn protocol_name(&self) -> String {
+        self.document_name()
+            .unwrap_or_else(|| String::from("the protocol"))
+    }
+    pub(super) fn channel_name(&self, channel: usize) -> String {
+        self.scene
+            .as_ref()
+            .and_then(|scene| scene.dataset.channels().get(channel))
+            .map_or_else(|| self.dataset_name(), |info| info.name().to_string())
+    }
+    pub(super) fn object_name(&self, set: ObjectSetId) -> String {
+        self.scene
+            .as_ref()
+            .and_then(|scene| {
+                scene
+                    .objects
+                    .get(set)
+                    .map(|object| object.name().to_string())
+            })
+            .unwrap_or_else(|| {
+                self.document_name()
+                    .unwrap_or_else(|| String::from("the dataset"))
+            })
+    }
     pub fn document_name(&self) -> Option<String> {
         self.project
             .as_ref()
@@ -933,10 +966,14 @@ impl Session {
             self.touch();
         }
     }
+    pub fn notice_deadline(&self) -> Option<Instant> {
+        self.notices.deadline()
+    }
     pub fn poll(&mut self) -> bool {
         self.network.sample(Instant::now());
         self.advance_retries();
-        let mut repaint = self.poll_source();
+        let mut repaint = self.notices.poll(Instant::now());
+        repaint |= self.poll_source();
         let (completions, stepped) = self.tasks.poll();
         for completion in completions {
             self.finish(completion);

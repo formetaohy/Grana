@@ -200,12 +200,12 @@ pub enum Notice {
     BleachChannel(String, String),
     LinearChannel(String),
     ProvenanceCrate(String),
-    ColocExportFailed(String, String),
+    VoxelSize(f32, f32, f32),
+    VoxelSizeRemeasured(f32, f32, f32, usize),
     ShollExportFailed(String, String),
     StatisticsChanged(String, String),
     WroteStatistics(String, String),
     StatisticsUnmeasured(String, String),
-    RelationExportFailed(String, String),
     WroteMesh(String, String),
     WroteMeshes(usize, String, String),
     NotLocalizationTable(String),
@@ -265,19 +265,23 @@ impl Notice {
         Self::Detail(detail.into())
     }
 
-    pub fn cause(what: What, detail: String) -> Self {
+    pub fn context(what: What, subject: impl Into<String>, detail: impl Into<Self>) -> Self {
+        let subject = subject.into();
+        assert!(
+            !subject.is_empty(),
+            "a failure names the object it concerns"
+        );
         Self::Context {
             what,
-            subject: String::new(),
-            detail: Box::new(Self::Detail(detail)),
+            subject,
+            detail: Box::new(detail.into()),
         }
     }
 
-    pub fn context(what: What, subject: impl Into<String>, detail: impl Into<Self>) -> Self {
-        Self::Context {
-            what,
-            subject: subject.into(),
-            detail: Box::new(detail.into()),
+    pub fn subject(&self) -> Option<&str> {
+        match self {
+            Self::Context { subject, .. } => Some(subject.as_str()),
+            _ => None,
         }
     }
 
@@ -289,20 +293,17 @@ impl Notice {
                 what,
                 subject,
                 detail,
-            } => match subject.is_empty() {
-                true => format!("{}{}", what.cause(language), detail.text(language)),
-                false => match english {
-                    true => format!(
-                        "{} `{subject}` failed: {}",
-                        what.verb(language),
-                        detail.text(language)
-                    ),
-                    false => format!(
-                        "{} `{subject}` 失败：{}",
-                        what.verb(language),
-                        detail.text(language)
-                    ),
-                },
+            } => match english {
+                true => format!(
+                    "{} `{subject}` failed: {}",
+                    what.verb(language),
+                    detail.text(language)
+                ),
+                false => format!(
+                    "{} `{subject}` 失败：{}",
+                    what.verb(language),
+                    detail.text(language)
+                ),
             },
             Self::ProtocolChannels => match english {
                 true => "a protocol replay builds its own derived channels".to_string(),
@@ -1068,9 +1069,15 @@ impl Notice {
                 true => format!("the provenance crate is at {path}"),
                 false => format!("溯源包位于 {path}"),
             },
-            Self::ColocExportFailed(path, error) => match english {
-                true => format!("failed to export colocalization to {path}: {error}"),
-                false => format!("导出共定位到 {path} 失败：{error}"),
+            Self::VoxelSize(x, y, z) => match english {
+                true => format!("voxel size {x:.4} × {y:.4} × {z:.4} µm"),
+                false => format!("体素 {x:.4} × {y:.4} × {z:.4} µm"),
+            },
+            Self::VoxelSizeRemeasured(x, y, z, count) => match english {
+                true => format!(
+                    "voxel size {x:.4} × {y:.4} × {z:.4} µm · {count} relation measurements are re-running"
+                ),
+                false => format!("体素 {x:.4} × {y:.4} × {z:.4} µm · {count} 项关系测量正在重算"),
             },
             Self::ShollExportFailed(path, error) => match english {
                 true => format!("failed to export the Sholl analysis to {path}: {error}"),
@@ -1087,10 +1094,6 @@ impl Notice {
             Self::StatisticsUnmeasured(name, path) => match english {
                 true => format!("the statistics of {name} were not measured, so {path} was not written"),
                 false => format!("{name} 的统计尚未测量，未写出 {path}"),
-            },
-            Self::RelationExportFailed(path, error) => match english {
-                true => format!("failed to export relation pairs to {path}: {error}"),
-                false => format!("导出关系配对到 {path} 失败：{error}"),
             },
             Self::WroteMesh(format, path) => match english {
                 true => format!("wrote the {format} mesh to {path}"),

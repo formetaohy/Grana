@@ -176,8 +176,11 @@ impl Session {
         let (set, deletions) = match self.filtered_deletions() {
             Ok(plan) => plan,
             Err(detail) => {
-                self.notices
-                    .say(Message::error(Notice::cause(What::Applying, detail)));
+                self.notices.say(Message::error(Notice::context(
+                    What::Applying,
+                    self.measure_name(),
+                    Notice::detail(detail),
+                )));
                 return false;
             }
         };
@@ -188,8 +191,11 @@ impl Session {
             match scene.delete_objects(set, &deletions) {
                 Ok(deleted) => deleted,
                 Err(detail) => {
-                    self.notices
-                        .say(Message::error(Notice::cause(What::Applying, detail)));
+                    self.notices.say(Message::error(Notice::context(
+                        What::Applying,
+                        self.object_name(set),
+                        Notice::detail(detail),
+                    )));
                     return false;
                 }
             }
@@ -385,16 +391,22 @@ impl Session {
         let (source, _) = match self.filtered_keeps(false) {
             Ok(plan) => plan,
             Err(detail) => {
-                self.notices
-                    .say(Message::error(Notice::cause(What::Applying, detail)));
+                self.notices.say(Message::error(Notice::context(
+                    What::Applying,
+                    self.measure_name(),
+                    Notice::detail(detail),
+                )));
                 return false;
             }
         };
         let criteria = match self.filtered_criteria() {
             Ok(criteria) => criteria,
             Err(detail) => {
-                self.notices
-                    .say(Message::error(Notice::cause(What::Applying, detail)));
+                self.notices.say(Message::error(Notice::context(
+                    What::Applying,
+                    self.measure_name(),
+                    Notice::detail(detail),
+                )));
                 return false;
             }
         };
@@ -407,8 +419,11 @@ impl Session {
                 return false;
             };
             if let Err(detail) = scene.refresh_filtered(derived) {
-                self.notices
-                    .say(Message::error(Notice::cause(What::Applying, detail)));
+                self.notices.say(Message::error(Notice::context(
+                    What::Applying,
+                    self.object_name(derived),
+                    Notice::detail(detail),
+                )));
                 return false;
             }
             scene.clear_tracks(derived);
@@ -531,8 +546,11 @@ impl Session {
                         }
                         Some(Ok(false)) => {}
                         Some(Err(detail)) => {
-                            self.notices
-                                .say(Message::error(Notice::cause(What::Applying, detail)));
+                            self.notices.say(Message::error(Notice::context(
+                                What::Applying,
+                                self.object_name(set),
+                                Notice::detail(detail),
+                            )));
                             return;
                         }
                         None => return,
@@ -607,8 +625,11 @@ impl Session {
                     repaint = true;
                 }
                 Err(detail) => {
-                    self.notices
-                        .say(Message::error(Notice::cause(What::Applying, detail)));
+                    self.notices.say(Message::error(Notice::context(
+                        What::Applying,
+                        self.object_name(queued.set),
+                        Notice::detail(detail),
+                    )));
                     repaint = true;
                 }
             }
@@ -680,8 +701,11 @@ impl Session {
             Ok(frames) => frames,
             Err(detail) => {
                 self.rollback_edit(&queued);
-                self.notices
-                    .say(Message::error(Notice::cause(What::Applying, detail)));
+                self.notices.say(Message::error(Notice::context(
+                    What::Applying,
+                    self.object_name(queued.set),
+                    Notice::detail(detail),
+                )));
                 if self.recipe_matches_edit(queued.set) {
                     self.abort_recipe();
                 }
@@ -804,8 +828,11 @@ impl Session {
         let stroke = match self.stroke(&request) {
             Ok(stroke) => stroke,
             Err(detail) => {
-                self.notices
-                    .say(Message::error(Notice::cause(What::Applying, detail)));
+                self.notices.say(Message::error(Notice::context(
+                    What::Applying,
+                    self.object_name(request.set),
+                    Notice::detail(detail),
+                )));
                 return false;
             }
         };
@@ -814,8 +841,11 @@ impl Session {
         let target = match self.target(request.set) {
             Ok(target) => target,
             Err(detail) => {
-                self.notices
-                    .say(Message::error(Notice::cause(What::Applying, detail)));
+                self.notices.say(Message::error(Notice::context(
+                    What::Applying,
+                    self.object_name(request.set),
+                    Notice::detail(detail),
+                )));
                 return false;
             }
         };
@@ -864,7 +894,6 @@ impl Session {
                 source: request.set,
             },
         );
-        self.notices.clear();
         true
     }
 
@@ -917,7 +946,6 @@ impl Session {
             source.set_visible(true);
         }
         self.remove_object(set);
-        self.notices.clear();
         true
     }
 
@@ -946,8 +974,11 @@ impl Session {
             match surface_plan(scene, object, time, request) {
                 Ok(plan) => plan,
                 Err(detail) => {
-                    self.notices
-                        .say(Message::error(Notice::cause(What::Applying, detail)));
+                    self.notices.say(Message::error(Notice::context(
+                        What::Applying,
+                        self.object_name(set),
+                        Notice::detail(detail),
+                    )));
                     return false;
                 }
             }
@@ -999,7 +1030,6 @@ impl Session {
             Rollback::Surface(previous.unwrap_or_default())
         };
         self.enqueue_edit(target, rollback, Follow::Surface { source });
-        self.notices.clear();
         true
     }
 
@@ -1027,12 +1057,14 @@ impl Session {
                 self.defer_relations(target);
                 self.resume_relations(target);
                 self.refresh_dependents(target);
-                self.notices.clear();
                 true
             }
             Err(detail) => {
-                self.notices
-                    .say(Message::error(Notice::cause(What::Applying, detail)));
+                self.notices.say(Message::error(Notice::context(
+                    What::Applying,
+                    self.object_name(source),
+                    Notice::detail(detail),
+                )));
                 false
             }
         }

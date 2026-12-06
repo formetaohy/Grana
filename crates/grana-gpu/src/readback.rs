@@ -3,7 +3,8 @@ use std::sync::mpsc::{self, Receiver, TryRecvError};
 
 use wgpu::{
     Buffer, BufferAsyncError, BufferDescriptor, BufferUsages, CommandEncoder, Device, MapMode,
-    PollType, TexelCopyBufferInfo, TexelCopyBufferLayout, TexelCopyTextureInfo, Texture,
+    PollType, SubmissionIndex, TexelCopyBufferInfo, TexelCopyBufferLayout, TexelCopyTextureInfo,
+    Texture,
 };
 
 const COPY_ALIGNMENT: u64 = 4;
@@ -14,25 +15,18 @@ pub enum Poll {
     Await,
 }
 
-impl Poll {
-    fn type_of(self) -> PollType {
-        match self {
-            Self::Now => PollType::Poll,
-            Self::Await => PollType::wait_indefinitely(),
-        }
-    }
-}
-
 struct Slot {
     buffer: Buffer,
     mapping: Option<Receiver<Result<(), BufferAsyncError>>>,
     ready: bool,
     reserved: bool,
+    submission: Option<SubmissionIndex>,
 }
 
 pub struct Readback {
     slots: Vec<Slot>,
     pending: VecDeque<usize>,
+    staged: Vec<usize>,
 }
 
 impl Readback {
@@ -62,11 +56,13 @@ impl Readback {
                 mapping: None,
                 ready: false,
                 reserved: false,
+                submission: None,
             })
             .collect();
         Self {
             slots,
             pending: VecDeque::new(),
+            staged: Vec::new(),
         }
     }
 
@@ -81,6 +77,16 @@ impl Readback {
             .sum::<u64>()
     }
 
+    fn track(&mut self, slot: usize) {
+        assert!(
+            self.slots[slot].reserved,
+            "a readback stages a copy into a slot it reserved"
+        );
+        if !self.staged.contains(&slot) {
+            self.staged.push(slot);
+        }
+    }
+
     pub fn reserve(&mut self) -> Option<usize> {
         let slot = self.slots.iter().position(|slot| !slot.reserved)?;
         self.slots[slot].reserved = true;
@@ -88,18 +94,19 @@ impl Readback {
     }
 
     pub fn stage(
-        &self,
+        &mut self,
         encoder: &mut CommandEncoder,
         slot: usize,
         offset: u64,
         source: &Buffer,
         size: u64,
     ) {
+        self.track(slot);
         encoder.copy_buffer_to_buffer(source, 0, &self.slots[slot].buffer, offset, size);
     }
 
     pub fn stage_pixel(
-        &self,
+        &mut self,
         encoder: &mut CommandEncoder,
         slot: usize,
         texture: &Texture,
@@ -109,7 +116,7 @@ impl Readback {
     }
 
     pub fn stage_level(
-        &self,
+        &mut self,
         encoder: &mut CommandEncoder,
         slot: usize,
         texture: &Texture,
@@ -120,6 +127,7 @@ impl Readback {
             row.is_multiple_of(COPY_ALIGNMENT) && row <= self.slots[slot].buffer.size(),
             "a pixel readback row fits its staging buffer"
         );
+        self.track(slot);
         encoder.copy_texture_to_buffer(
             TexelCopyTextureInfo {
                 texture,
@@ -144,7 +152,7 @@ impl Readback {
     }
 
     pub fn stage_image(
-        &self,
+        &mut self,
         encoder: &mut CommandEncoder,
         slot: usize,
         texture: &Texture,
@@ -156,6 +164,7 @@ impl Readback {
             stride.is_multiple_of(COPY_ALIGNMENT) && reach <= self.slots[slot].buffer.size(),
             "a staged image fits its readback slot"
         );
+        self.track(slot);
         encoder.copy_texture_to_buffer(
             TexelCopyTextureInfo {
                 texture,
@@ -179,9 +188,23 @@ impl Readback {
         );
     }
 
+    pub fn submitted(&mut self, index: SubmissionIndex) {
+        for slot in self.staged.drain(..) {
+            assert!(
+                self.slots[slot].submission.is_none(),
+                "a readback slot holds one copy per submission"
+            );
+            self.slots[slot].submission = Some(index.clone());
+        }
+    }
+
     pub fn register(&mut self) {
         for (slot, held) in self.slots.iter_mut().enumerate() {
             if held.reserved && held.mapping.is_none() {
+                assert!(
+                    held.submission.is_some(),
+                    "a staged readback names the submission that carries its copy"
+                );
                 let (sender, receiver) = mpsc::channel();
                 held.buffer
                     .slice(..)
@@ -210,7 +233,19 @@ impl Readback {
         if self.slots[slot].ready {
             return Ok(true);
         }
-        if let Err(error) = device.poll(poll.type_of()) {
+        let poll_type = match poll {
+            Poll::Now => PollType::Poll,
+            Poll::Await => PollType::Wait {
+                submission_index: Some(
+                    self.slots[slot]
+                        .submission
+                        .clone()
+                        .expect("a pending readback holds the submission it waits for"),
+                ),
+                timeout: None,
+            },
+        };
+        if let Err(error) = device.poll(poll_type) {
             return Err(format!(
                 "the graphics device failed while reading back a frame: {error}"
             ));
@@ -265,6 +300,7 @@ impl Readback {
         self.slots[slot].mapping = None;
         self.slots[slot].ready = false;
         self.slots[slot].reserved = false;
+        self.slots[slot].submission = None;
         self.pending.pop_front();
         value
     }

@@ -148,15 +148,6 @@ impl Renderer {
             }
             queue.submit([encoder.finish()]);
         }
-        if frame.delivery.judges()
-            && let Err(detail) = self.refine(device, queue, target, &frame, prepared.ready)
-        {
-            self.register();
-            return Err(detail);
-        }
-        self.info.refinement = self
-            .residual
-            .refinement(self.info.accumulated, frame.delivery.budget());
         let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
             label: Some("grana.present"),
         });
@@ -168,6 +159,15 @@ impl Renderer {
             profiler.mark(&mut encoder);
         }
         queue.submit([encoder.finish()]);
+        if frame.delivery.judges()
+            && let Err(detail) = self.refine(device, queue, target, &frame, prepared.ready)
+        {
+            self.register();
+            return Err(detail);
+        }
+        self.info.refinement = self
+            .residual
+            .refinement(self.info.accumulated, frame.delivery.budget());
         profile::resolve(self.profiler.as_mut(), device, queue);
         self.register();
         if std::env::var_os("GRANA_TRACE").is_some() {
@@ -922,7 +922,8 @@ impl Renderer {
                 frame.viewport,
                 frame.exposure,
             );
-            queue.submit([encoder.finish()]);
+            let submitted = queue.submit([encoder.finish()]);
+            self.residual.submitted(submitted);
         }
         Ok(())
     }

@@ -19,6 +19,7 @@ pub enum Kind {
     Info,
 }
 
+#[derive(PartialEq)]
 pub struct Message {
     notice: Notice,
     kind: Kind,
@@ -45,6 +46,10 @@ impl Message {
 
     pub fn kind(&self) -> Kind {
         self.kind
+    }
+
+    pub fn subject(&self) -> Option<&str> {
+        self.notice.subject()
     }
 }
 

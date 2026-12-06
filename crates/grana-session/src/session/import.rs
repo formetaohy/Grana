@@ -65,7 +65,6 @@ impl Session {
             .scene
             .as_ref()
             .and_then(|scene| scene.object_state(set));
-        self.notices.clear();
         match provenance {
             Provenance::Imported { label } => {
                 self.record_progress(Job::Import(set), 0, 0, 0);

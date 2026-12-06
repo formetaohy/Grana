@@ -18,7 +18,6 @@ impl Session {
         self.scene = Some(Scene::new(Dataset::synthetic(name, opened.pyramid)));
         self.fingerprint = Some(opened.fingerprint);
         self.timeline = Timeline::new(30, self.frame_duration());
-        self.notices.clear();
         self.loading = None;
         self.pending = None;
         self.replace();
@@ -263,7 +262,6 @@ impl Session {
         self.fields.clear();
         self.clear_plate();
         self.tasks.document = Some(Document::open(path, Arc::clone(&self.store)));
-        self.notices.clear();
         Transfer::Started
     }
 
@@ -301,7 +299,6 @@ impl Session {
         );
         let hash = self.document_hash();
         self.tasks.document = Some(Document::save(project, path, hash));
-        self.notices.clear();
     }
 
     pub fn project(&self) -> Option<&Path> {
@@ -333,7 +330,6 @@ impl Session {
     }
 
     pub(super) fn open_project(&mut self, path: &Path, project: Project) {
-        self.notices.clear();
         if let Some(restore) = self.restore.as_ref()
             && !restore.matches(&project)
         {
@@ -434,8 +430,11 @@ impl Session {
                 if matches!(target, document::Target::Document) {
                     self.restore = None;
                 }
-                self.notices
-                    .say(Message::error(Notice::cause(What::Opening, detail)));
+                self.notices.say(Message::error(Notice::context(
+                    What::Opening,
+                    path.display().to_string(),
+                    Notice::detail(detail),
+                )));
             }
             document::Outcome::Cancelled => {
                 grana_log::warn!(target: "grana::session", project = %path.display(), "project transfer cancelled");
@@ -504,7 +503,6 @@ impl Session {
         self.resume.clear();
         self.deferred = false;
         self.recut = None;
-        self.notices.clear();
         self.inquiry = None;
         self.answer = None;
         self.discard_streamed();
@@ -526,7 +524,6 @@ impl Session {
     pub(super) fn open_dataset(&mut self, dataset: Dataset, fingerprint: Fingerprint) -> bool {
         let mut scene = Scene::new(dataset);
         self.loading = None;
-        self.notices.clear();
         self.abort_recipe();
         self.analysis.clear();
         self.progress.clear();
@@ -695,12 +692,18 @@ impl Session {
                     }
                     self.start_previews();
                     if let Some(detail) = opened.labels_error {
-                        self.notices
-                            .say(Message::error(Notice::cause(What::Reading, detail)));
+                        self.notices.say(Message::error(Notice::context(
+                            What::Reading,
+                            self.dataset_name(),
+                            Notice::detail(detail),
+                        )));
                     }
                     if let Some(detail) = opened.imports_error {
-                        self.notices
-                            .say(Message::error(Notice::cause(What::Reading, detail)));
+                        self.notices.say(Message::error(Notice::context(
+                            What::Reading,
+                            self.dataset_name(),
+                            Notice::detail(detail),
+                        )));
                     }
                     if imported {
                         self.baseline = self.document_hash();
@@ -763,8 +766,11 @@ impl Session {
                     self.loading = None;
                     self.batch_review_pending = None;
                     self.restore = None;
-                    self.notices
-                        .say(Message::error(Notice::cause(What::Reading, detail)));
+                    self.notices.say(Message::error(Notice::context(
+                        What::Reading,
+                        self.dataset_name(),
+                        Notice::detail(detail),
+                    )));
                     self.analysis.clear();
                     self.progress.clear();
                     self.scene = None;

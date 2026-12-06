@@ -49,13 +49,15 @@ impl Session {
             match scene.add_mask(set, channel) {
                 Ok(channel) => scene.dataset.channels()[channel].name().to_string(),
                 Err(detail) => {
-                    self.notices
-                        .say(Message::error(Notice::cause(What::Applying, detail)));
+                    self.notices.say(Message::error(Notice::context(
+                        What::Applying,
+                        self.object_name(set),
+                        Notice::detail(detail),
+                    )));
                     return;
                 }
             }
         };
-        self.notices.clear();
         self.relayout_channels();
         self.notices
             .say(Message::info(Notice::MaskedChannelCounts(name)));
@@ -129,17 +131,19 @@ impl Session {
         let Some(scene) = self.scene.as_mut() else {
             return;
         };
+        let subject = name.clone();
         match scene.add_derived(DerivedSpec::smoothed(source, name, tint, intensity, sigma)) {
             Ok(channel) => {
                 let name = scene.dataset.channels()[channel].name().to_string();
-                self.notices.clear();
                 self.relayout_channels();
                 self.notices
                     .say(Message::info(Notice::SmoothedChannel(name, source_name)));
             }
-            Err(detail) => self
-                .notices
-                .say(Message::error(Notice::cause(What::Applying, detail))),
+            Err(detail) => self.notices.say(Message::error(Notice::context(
+                What::Applying,
+                subject,
+                Notice::detail(detail),
+            ))),
         }
     }
 
@@ -164,19 +168,21 @@ impl Session {
         let Some(scene) = self.scene.as_mut() else {
             return;
         };
+        let subject = name.clone();
         match scene.add_derived(DerivedSpec::background_subtracted(
             source, name, tint, intensity, radius,
         )) {
             Ok(channel) => {
                 let name = scene.dataset.channels()[channel].name().to_string();
-                self.notices.clear();
                 self.relayout_channels();
                 self.notices
                     .say(Message::info(Notice::BackgroundChannel(name, source_name)));
             }
-            Err(detail) => self
-                .notices
-                .say(Message::error(Notice::cause(What::Applying, detail))),
+            Err(detail) => self.notices.say(Message::error(Notice::context(
+                What::Applying,
+                subject,
+                Notice::detail(detail),
+            ))),
         }
     }
 
@@ -357,14 +363,15 @@ impl Session {
         };
         match outcome {
             Ok(_) => {
-                self.notices.clear();
                 self.relayout_channels();
                 self.notices
                     .say(Message::info(Notice::BooleanChannel(name)));
             }
-            Err(detail) => self
-                .notices
-                .say(Message::error(Notice::cause(What::Applying, detail))),
+            Err(detail) => self.notices.say(Message::error(Notice::context(
+                What::Applying,
+                name,
+                Notice::detail(detail),
+            ))),
         }
     }
 
@@ -403,9 +410,11 @@ impl Session {
         match outcome {
             Some(Ok(true)) => self.relayout_channels(),
             Some(Ok(false)) => {}
-            Some(Err(detail)) => self
-                .notices
-                .say(Message::error(Notice::cause(What::Applying, detail))),
+            Some(Err(detail)) => self.notices.say(Message::error(Notice::context(
+                What::Applying,
+                self.channel_name(channel),
+                Notice::detail(detail),
+            ))),
             None => {}
         }
     }
@@ -477,9 +486,11 @@ impl Session {
         match outcome {
             Ok(true) => self.relayout_channels(),
             Ok(false) => {}
-            Err(detail) => self
-                .notices
-                .say(Message::error(Notice::cause(What::Applying, detail))),
+            Err(detail) => self.notices.say(Message::error(Notice::context(
+                What::Applying,
+                self.channel_name(channel),
+                Notice::detail(detail),
+            ))),
         }
     }
 
@@ -495,9 +506,11 @@ impl Session {
         match outcome {
             Ok(true) => self.relayout_channels(),
             Ok(false) => {}
-            Err(detail) => self
-                .notices
-                .say(Message::error(Notice::cause(What::Applying, detail))),
+            Err(detail) => self.notices.say(Message::error(Notice::context(
+                What::Applying,
+                self.channel_name(channel),
+                Notice::detail(detail),
+            ))),
         }
     }
 
@@ -547,9 +560,11 @@ impl Session {
         match outcome {
             Ok(true) => self.relayout_channels(),
             Ok(false) => {}
-            Err(detail) => self
-                .notices
-                .say(Message::error(Notice::cause(What::Applying, detail))),
+            Err(detail) => self.notices.say(Message::error(Notice::context(
+                What::Applying,
+                self.channel_name(channel),
+                Notice::detail(detail),
+            ))),
         }
     }
 
@@ -586,14 +601,16 @@ impl Session {
             match scene.remove_derived(channel) {
                 Ok(()) => true,
                 Err(detail) => {
-                    self.notices
-                        .say(Message::error(Notice::cause(What::Applying, detail)));
+                    self.notices.say(Message::error(Notice::context(
+                        What::Applying,
+                        self.channel_name(channel),
+                        Notice::detail(detail),
+                    )));
                     false
                 }
             }
         };
         if removed {
-            self.notices.clear();
             self.relayout_channels();
         }
     }
@@ -656,9 +673,11 @@ impl Session {
                     }
                 }
             }
-            Err(detail) => self
-                .notices
-                .say(Message::error(Notice::cause(What::Applying, detail))),
+            Err(detail) => self.notices.say(Message::error(Notice::context(
+                What::Applying,
+                self.dataset_name(),
+                Notice::detail(detail),
+            ))),
         }
     }
 
@@ -697,14 +716,16 @@ impl Session {
                     iterations,
                 )) {
                     Ok(_) => {
-                        self.notices.clear();
                         self.relayout_channels();
                         self.notices
                             .say(Message::info(Notice::RestoredChannel(name, fundus)));
                     }
                     Err(detail) => {
-                        self.notices
-                            .say(Message::error(Notice::cause(What::Applying, detail)));
+                        self.notices.say(Message::error(Notice::context(
+                            What::Applying,
+                            name,
+                            Notice::detail(detail),
+                        )));
                     }
                 }
             }
@@ -743,14 +764,16 @@ impl Session {
                     intensity,
                 )) {
                     Ok(_) => {
-                        self.notices.clear();
                         self.relayout_channels();
                         self.notices
                             .say(Message::info(Notice::RatioChannel(name, up, down)));
                     }
                     Err(detail) => {
-                        self.notices
-                            .say(Message::error(Notice::cause(What::Applying, detail)));
+                        self.notices.say(Message::error(Notice::context(
+                            What::Applying,
+                            name,
+                            Notice::detail(detail),
+                        )));
                     }
                 }
             }
@@ -772,14 +795,16 @@ impl Session {
                     intensity,
                 )) {
                     Ok(_) => {
-                        self.notices.clear();
                         self.relayout_channels();
                         self.notices
                             .say(Message::info(Notice::BleachChannel(name, fundus)));
                     }
                     Err(detail) => {
-                        self.notices
-                            .say(Message::error(Notice::cause(What::Applying, detail)));
+                        self.notices.say(Message::error(Notice::context(
+                            What::Applying,
+                            name,
+                            Notice::detail(detail),
+                        )));
                     }
                 }
             }
@@ -807,9 +832,11 @@ impl Session {
                 match outcome {
                     Some(Ok(true)) => self.relayout_channels(),
                     Some(Ok(false)) => {}
-                    Some(Err(detail)) => self
-                        .notices
-                        .say(Message::error(Notice::cause(What::Applying, detail))),
+                    Some(Err(detail)) => self.notices.say(Message::error(Notice::context(
+                        What::Applying,
+                        self.channel_name(channel),
+                        Notice::detail(detail),
+                    ))),
                     None => {}
                 }
             }
@@ -831,13 +858,14 @@ impl Session {
                     intensity,
                 )) {
                     Ok(_) => {
-                        self.notices.clear();
                         self.relayout_channels();
                         self.notices.say(Message::info(Notice::LinearChannel(name)));
                     }
-                    Err(detail) => self
-                        .notices
-                        .say(Message::error(Notice::cause(What::Applying, detail))),
+                    Err(detail) => self.notices.say(Message::error(Notice::context(
+                        What::Applying,
+                        name,
+                        Notice::detail(detail),
+                    ))),
                 }
             }
             PendingChannel::SetArithmetic {
@@ -871,9 +899,11 @@ impl Session {
                 match outcome {
                     Some(Ok(true)) => self.relayout_channels(),
                     Some(Ok(false)) => {}
-                    Some(Err(detail)) => self
-                        .notices
-                        .say(Message::error(Notice::cause(What::Applying, detail))),
+                    Some(Err(detail)) => self.notices.say(Message::error(Notice::context(
+                        What::Applying,
+                        self.channel_name(channel),
+                        Notice::detail(detail),
+                    ))),
                     None => {}
                 }
             }

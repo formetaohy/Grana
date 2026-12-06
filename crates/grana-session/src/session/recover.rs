@@ -186,8 +186,11 @@ impl Session {
             }
             Err(detail) => {
                 grana_log::error!(target: "grana::session", %detail, "the recovery snapshot failed");
-                self.notices
-                    .say(Message::error(Notice::cause(What::Writing, detail)));
+                self.notices.say(Message::error(Notice::context(
+                    What::Writing,
+                    self.dataset_name(),
+                    Notice::detail(detail),
+                )));
             }
         }
     }

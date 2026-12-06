@@ -96,7 +96,6 @@ impl Session {
             output,
             running: None,
         });
-        self.notices.clear();
         true
     }
 
@@ -244,8 +243,11 @@ impl Session {
                 if let Some(stitch) = self.stitch.as_mut() {
                     stitch.running = None;
                 }
-                self.notices
-                    .say(Message::error(Notice::cause(What::Stitching, detail)));
+                self.notices.say(Message::error(Notice::context(
+                    What::Stitching,
+                    self.dataset_name(),
+                    Notice::detail(detail),
+                )));
                 true
             }
             Err(mpsc::TryRecvError::Empty) => false,
@@ -295,13 +297,15 @@ impl Session {
                     .min(folder.channels(stitch.series).len().saturating_sub(1));
                 stitch.series = stitch.series.min(folder.series().saturating_sub(1));
                 stitch.scan = Some(folder);
-                self.notices.clear();
                 true
             }
             Poll::Event(Err(detail)) => {
                 grana_log::error!(target: "grana::session", %detail, "the tile folder could not be scanned");
-                self.notices
-                    .say(Message::error(Notice::cause(What::Stitching, detail)));
+                self.notices.say(Message::error(Notice::context(
+                    What::Stitching,
+                    self.dataset_name(),
+                    Notice::detail(detail),
+                )));
                 self.stitch = None;
                 true
             }

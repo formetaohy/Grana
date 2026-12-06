@@ -203,12 +203,14 @@ impl Session {
         let (revision, spec, region, window, pixel, grouped) = match prepared {
             Ok(prepared) => prepared,
             Err(detail) => {
-                self.notices
-                    .say(Message::error(Notice::cause(What::Detecting, detail)));
+                self.notices.say(Message::error(Notice::context(
+                    What::Detecting,
+                    self.object_name(set),
+                    Notice::detail(detail),
+                )));
                 return;
             }
         };
-        self.notices.clear();
         self.record_progress(Job::Localizations(set), 0, 0, 0);
         self.analysis.push(crate::localization_report(
             Job::Localizations(set),
@@ -263,7 +265,6 @@ impl Session {
             return Err("open a dataset before analysing it".to_string());
         }
         let (revision, clusters, filter, window, grouped) = self.prepare_clusters(set)?;
-        self.notices.clear();
         self.record_progress(Job::Clusters(set), 0, 0, window.len());
         self.analysis.push(crate::localization_cluster(
             Job::Clusters(set),
@@ -306,9 +307,11 @@ impl Session {
                         clusters.molecules(),
                     )));
             }
-            Err(detail) => self
-                .notices
-                .say(Message::error(Notice::cause(What::Detecting, detail))),
+            Err(detail) => self.notices.say(Message::error(Notice::context(
+                What::Detecting,
+                self.object_name(set),
+                Notice::detail(detail),
+            ))),
         }
     }
 
@@ -342,9 +345,11 @@ impl Session {
                     return;
                 };
                 if let Err(detail) = session.export_localization_image_to(set, &path) {
-                    session
-                        .notices
-                        .say(Message::error(Notice::cause(What::Exporting, detail)));
+                    session.notices.say(Message::error(Notice::context(
+                        What::Exporting,
+                        path.display().to_string(),
+                        Notice::detail(detail),
+                    )));
                 }
             },
         );
@@ -366,9 +371,11 @@ impl Session {
                     return;
                 };
                 if let Err(detail) = session.export_localization_composite_to(&path) {
-                    session
-                        .notices
-                        .say(Message::error(Notice::cause(What::Exporting, detail)));
+                    session.notices.say(Message::error(Notice::context(
+                        What::Exporting,
+                        path.display().to_string(),
+                        Notice::detail(detail),
+                    )));
                 }
             },
         );
@@ -404,7 +411,6 @@ impl Session {
         let name = scene.dataset.name().to_string();
         let calibration = scene.dataset.pyramid().calibration();
         let request = LocalizationCompositionRequest::new(sources, &name, calibration, path)?;
-        self.notices.clear();
         self.tasks.superres = Some(Writer::start(
             Label::SuperResolutionCompose,
             path.to_path_buf(),
@@ -447,7 +453,6 @@ impl Session {
         };
         let request =
             LocalizationImageRequest::new(window, spec, pixel, calibration, &name, selected, path)?;
-        self.notices.clear();
         self.tasks.superres = Some(Writer::start(
             Label::SuperResolutionRender,
             path.to_path_buf(),
@@ -496,9 +501,14 @@ impl Session {
     }
 
     pub(super) fn finish_superres(&mut self, outcome: Result<PathBuf, String>) {
+        let subject = self.dataset_name();
         self.notices.say(match outcome {
             Ok(path) => Message::info(Notice::ExportedSuperResolution(path.display().to_string())),
-            Err(detail) => Message::error(Notice::cause(What::Applying, detail)),
+            Err(detail) => Message::error(Notice::context(
+                What::Exporting,
+                subject,
+                Notice::detail(detail),
+            )),
         });
     }
 }

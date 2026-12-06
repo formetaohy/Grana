@@ -115,9 +115,10 @@ impl super::Session {
     pub(super) fn export_labels(&mut self, set: ObjectSetId) {
         match self.begin_labels(set) {
             Ok(()) => {}
-            Err(detail) => self.notices.say(crate::Message::error(Notice::cause(
+            Err(detail) => self.notices.say(crate::Message::error(Notice::context(
                 What::Exporting,
-                detail,
+                self.object_name(set),
+                Notice::detail(detail),
             ))),
         }
     }

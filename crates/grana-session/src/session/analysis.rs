@@ -35,6 +35,23 @@ impl DetectPlan {
 }
 
 impl Session {
+    fn job_failure(&self, job: Job, detail: String) -> Message {
+        let (what, subject) = match job {
+            Job::Detect(set) | Job::Recut(set) => (What::Detecting, self.object_name(set)),
+            Job::Import(set) => (What::Importing, self.object_name(set)),
+            Job::Track(set) => (What::Tracing, self.object_name(set)),
+            Job::ObjectColoc(set) => (What::Measuring, self.object_name(set)),
+            Job::Localizations(set) | Job::Clusters(set) => {
+                (What::Detecting, self.object_name(set))
+            }
+            Job::Relation { source, .. } => (What::Analysis, self.object_name(source)),
+            Job::Coloc => (What::Analysis, self.dataset_name()),
+            Job::Drift | Job::Register => (What::Registering, self.dataset_name()),
+            Job::Calibrate => (What::Calibrating, self.dataset_name()),
+        };
+        Message::error(Notice::context(what, subject, Notice::detail(detail)))
+    }
+
     pub(super) fn sample_profile(&mut self, id: AnnotationId) {
         let prepared = self.scene.as_ref().and_then(|scene| {
             let annotation = scene.annotations.get(id)?;
@@ -50,9 +67,17 @@ impl Session {
             let time = annotation.frame().unwrap_or(scene.time());
             let warps = scene.drift_warps(time);
             let context = scene.sampling_context(time);
-            Some((line, names, spacing, time, warps, context))
+            Some((
+                line,
+                names,
+                spacing,
+                time,
+                warps,
+                context,
+                annotation.name().to_string(),
+            ))
         });
-        let Some((line, names, spacing, time, warps, context)) = prepared else {
+        let Some((line, names, spacing, time, warps, context, annotation_name)) = prepared else {
             self.notices.say(Message::error(
                 Notice::ChooseDistanceAnnotationSampleProfile,
             ));
@@ -79,9 +104,11 @@ impl Session {
                     )));
                 }
             }
-            Err(detail) => self
-                .notices
-                .say(Message::error(Notice::cause(What::Sampling, detail))),
+            Err(detail) => self.notices.say(Message::error(Notice::context(
+                What::Sampling,
+                annotation_name,
+                Notice::detail(detail),
+            ))),
         }
     }
 
@@ -120,9 +147,10 @@ impl Session {
                 scene.sampling_context(time),
                 names,
                 scene.drift_warps(time),
+                annotation.name().to_string(),
             ))
         });
-        let Some((at, time, reach, context, names, warps)) = prepared else {
+        let Some((at, time, reach, context, names, warps, point_name)) = prepared else {
             self.notices.say(Message::error(
                 Notice::ChooseMeasurementPointSampleIntensities,
             ));
@@ -137,8 +165,11 @@ impl Session {
         let table = match grana_scene::PointSampler::sample(&sampler, time, &[at], reach, &warps) {
             Ok(table) => table,
             Err(detail) => {
-                self.notices
-                    .say(Message::error(Notice::cause(What::Sampling, detail)));
+                self.notices.say(Message::error(Notice::context(
+                    What::Sampling,
+                    point_name,
+                    Notice::detail(detail),
+                )));
                 return;
             }
         };
@@ -618,8 +649,11 @@ impl Session {
                                     }
                                 }
                                 if let Err(detail) = molecule {
-                                    self.notices
-                                        .say(Message::error(Notice::cause(What::Analysis, detail)));
+                                    self.notices.say(Message::error(Notice::context(
+                                        What::Tracing,
+                                        self.object_name(set),
+                                        Notice::detail(detail),
+                                    )));
                                 }
                                 imported.push(set);
                             }
@@ -703,8 +737,7 @@ impl Session {
                         self.notices
                             .say(Message::error(Notice::AnalysisStoppedKept(detail)));
                     } else {
-                        self.notices
-                            .say(Message::error(Notice::cause(What::Analysis, detail)));
+                        self.notices.say(self.job_failure(job, detail));
                     }
                 }
             }
@@ -778,8 +811,11 @@ impl Session {
                     scene.apply_curation(set)
                 };
                 if let Err(detail) = applied {
-                    self.notices
-                        .say(Message::error(Notice::cause(What::Analysis, detail)));
+                    self.notices.say(Message::error(Notice::context(
+                        What::Analysis,
+                        self.object_name(set),
+                        Notice::detail(detail),
+                    )));
                     continue;
                 }
             }
@@ -863,9 +899,11 @@ impl Session {
                 self.notices
                     .offer(summary.map(|text| Message::info(Notice::Detail(text))));
             }
-            Err(detail) => self
-                .notices
-                .say(Message::error(Notice::cause(What::Analysis, detail))),
+            Err(detail) => self.notices.say(Message::error(Notice::context(
+                What::Analysis,
+                self.object_name(set),
+                Notice::detail(detail),
+            ))),
         }
     }
 
@@ -1163,7 +1201,6 @@ impl Session {
             return false;
         };
         let (from, to, gate, total) = prepared;
-        self.notices.clear();
         self.record_progress(job, 0, 0, total);
         self.analysis
             .push(crate::relation(job, from, to, shift, same, gate, 0).keyed(input));
@@ -1230,7 +1267,6 @@ impl Session {
             defaults.half(),
             defaults.bands(),
         );
-        self.notices.clear();
         self.record_progress(Job::Calibrate, 0, 0, 1);
         self.analysis.push(crate::calibration(
             Job::Calibrate,
@@ -1308,7 +1344,6 @@ impl Session {
         if let Some(scene) = self.scene.as_mut() {
             scene.clear_tracks(set);
         }
-        self.notices.clear();
         self.record_progress(Job::Detect(set), 0, 0, 0);
         if let Some(scene) = self.scene.as_mut() {
             scene.begin_replace(set);
@@ -1387,8 +1422,11 @@ impl Session {
                             return None;
                         }
                         Err(detail) => {
-                            self.notices
-                                .say(Message::error(Notice::cause(What::Detecting, detail)));
+                            self.notices.say(Message::error(Notice::context(
+                                What::Detecting,
+                                self.object_name(source),
+                                Notice::detail(detail),
+                            )));
                             return None;
                         }
                     }
@@ -1577,7 +1615,6 @@ impl Session {
             return;
         }
         let fallback = scene.object_state(set);
-        self.notices.clear();
         self.record_progress(Job::Recut(set), 0, 0, source.frames() as usize);
         let input = self.recut_input(set);
         let analysis = crate::recut(Job::Recut(set), source, cut, 0, self.store(), ids)
@@ -1631,7 +1668,6 @@ impl Session {
             .params();
         let frame_interval = scene.dataset.frame_interval();
         let spacing = scene.dataset.spacing();
-        self.notices.clear();
         self.record_progress(Job::Track(set), 0, 0, detections.len());
         let Some(input) = self.track_input(set) else {
             return;
@@ -1700,14 +1736,16 @@ impl Session {
                         return;
                     }
                     Err(detail) => {
-                        self.notices
-                            .say(Message::error(Notice::cause(What::Measuring, detail)));
+                        self.notices.say(Message::error(Notice::context(
+                            What::Measuring,
+                            self.object_name(mask),
+                            Notice::detail(detail),
+                        )));
                         return;
                     }
                 }
             }
         };
-        self.notices.clear();
         self.record_progress(Job::Coloc, 0, 0, 0);
         let Some(input) = self.coloc_input() else {
             return;
@@ -1787,7 +1825,6 @@ impl Session {
         }
         let source = object.source();
         let drifts = scene.drifts().clone();
-        self.notices.clear();
         self.record_progress(Job::ObjectColoc(set), 0, 0, 0);
         let Some(input) = self.object_coloc_input(set) else {
             return;
@@ -1856,7 +1893,6 @@ impl Session {
         let Some(input) = self.localization_drift_input(set) else {
             return;
         };
-        self.notices.clear();
         self.record_progress(Job::Drift, 0, 0, 0);
         self.analysis.push(
             crate::localization_drift(
@@ -1910,7 +1946,6 @@ impl Session {
                 .say(Message::error(Notice::SelectedChannelIntensityRangeAlign));
             return;
         }
-        self.notices.clear();
         self.record_progress(Job::Drift, 0, 0, scene.frame_count() as usize);
         let input = self.drift_input(channel, reference);
         self.analysis.push(
@@ -2051,7 +2086,6 @@ impl Session {
             .collect::<Vec<_>>();
         let total = moving.len();
         let channels = scene.base_channels();
-        self.notices.clear();
         self.record_progress(Job::Register, 0, 0, total);
         self.analysis.push(
             crate::fiducial(
@@ -2092,7 +2126,6 @@ impl Session {
             }
             (scene.base_channels(), scene.time())
         };
-        self.notices.clear();
         self.record_progress(Job::Register, 0, 0, stored.0);
         let input = self.register_input(reference);
         self.analysis.push(

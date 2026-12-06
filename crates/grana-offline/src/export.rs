@@ -481,7 +481,8 @@ impl Export {
             });
         self.readback
             .stage_image(&mut encoder, slot, composed, size, self.stride);
-        drawn.queue.submit([encoder.finish()]);
+        let submitted = drawn.queue.submit([encoder.finish()]);
+        self.readback.submitted(submitted);
         self.readback.register();
         self.staged.push_back(size);
         self.frame += 1;

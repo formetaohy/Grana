@@ -66,7 +66,10 @@ pub(super) enum Completion {
     Localizations(Result<PathBuf, String>),
     Provenance(Result<PathBuf, String>),
     Package(Result<PathBuf, String>),
-    Dataset(Result<Summary, String>),
+    Dataset {
+        subject: String,
+        outcome: Result<Summary, String>,
+    },
     Montage(Result<PathBuf, String>),
     Superres(Result<PathBuf, String>),
     Autosave(Result<RecoveryEntry, String>),
@@ -402,15 +405,20 @@ impl Tasks {
             stepped |= slot.stepped();
             match slot.poll() {
                 Poll::Event(outcome) => {
+                    let subject = slot.subject();
                     self.dataset = None;
-                    completions.push(Completion::Dataset(outcome));
+                    completions.push(Completion::Dataset { subject, outcome });
                 }
                 Poll::Empty => {}
                 Poll::Closed => {
+                    let subject = slot.subject();
                     self.dataset = None;
-                    completions.push(Completion::Dataset(Err(
-                        "the dataset export stopped before the image was written".to_string(),
-                    )));
+                    completions.push(Completion::Dataset {
+                        subject,
+                        outcome: Err(
+                            "the dataset export stopped before the image was written".to_string()
+                        ),
+                    });
                 }
             }
         }
@@ -713,7 +721,7 @@ impl Session {
             Completion::Localizations(outcome) => self.finish_localizations(outcome),
             Completion::Provenance(outcome) => self.finish_provenance(outcome),
             Completion::Package(outcome) => self.finish_package(outcome),
-            Completion::Dataset(outcome) => self.finish_dataset(outcome),
+            Completion::Dataset { subject, outcome } => self.finish_dataset(subject, outcome),
             Completion::Montage(outcome) => self.finish_montage(outcome),
             Completion::Superres(outcome) => self.finish_superres(outcome),
             Completion::Autosave(outcome) => self.finish_autosave(outcome),

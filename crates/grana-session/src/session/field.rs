@@ -243,7 +243,6 @@ impl Session {
         );
         let hash = field_hash(field);
         self.tasks.document = Some(Document::save_field(project, path, hash, series));
-        self.notices.clear();
         true
     }
 

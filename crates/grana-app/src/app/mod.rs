@@ -596,8 +596,15 @@ impl App {
         {
             Some(self.autosave_wait())
         } else {
-            None
+            self.notice_wait()
         }
+    }
+
+    fn notice_wait(&self) -> Option<Duration> {
+        let now = Instant::now();
+        self.session
+            .notice_deadline()
+            .map(|deadline| deadline.saturating_duration_since(now))
     }
     pub(super) fn write_capture(&mut self, snapshot: &Snapshot) {
         let path = snapshot.path();

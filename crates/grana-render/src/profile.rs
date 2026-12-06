@@ -180,7 +180,8 @@ impl Profiler {
         encoder.resolve_query_set(&self.queries, 0..Phase::MARKS, &self.resolve, 0);
         self.readback
             .stage(&mut encoder, slot, 0, &self.resolve, BYTES);
-        queue.submit([encoder.finish()]);
+        let submitted = queue.submit([encoder.finish()]);
+        self.readback.submitted(submitted);
         self.readback.register();
     }
 

@@ -1413,7 +1413,8 @@ impl Renderer {
             }
         }
         readback.stage_pixel(&mut encoder, slot, target.color(), PICK_ROW);
-        queue.submit([encoder.finish()]);
+        let submitted = queue.submit([encoder.finish()]);
+        readback.submitted(submitted);
         readback.register();
         *pick_ranges = splats.as_ref().map(SplatPasses::ranges);
         *pick_pending = true;

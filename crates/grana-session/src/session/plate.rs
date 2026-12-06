@@ -25,9 +25,17 @@ impl Session {
     }
 
     pub(super) fn finish_montage(&mut self, outcome: Result<PathBuf, String>) {
+        let subject = self
+            .plate
+            .as_ref()
+            .map_or_else(|| self.dataset_name(), |plate| plate.name().to_string());
         self.notices.say(match outcome {
             Ok(path) => Message::info(Notice::WroteMontage(path.display().to_string())),
-            Err(detail) => Message::error(Notice::cause(What::Writing, detail)),
+            Err(detail) => Message::error(Notice::context(
+                What::Writing,
+                subject,
+                Notice::detail(detail),
+            )),
         });
     }
 
@@ -61,7 +69,6 @@ impl Session {
             self.notices.say(Message::error(Notice::PlateSourceRead));
             return false;
         };
-        self.notices.clear();
         self.tasks.montage = Some(montage::Montage::start(plate, &source, path));
         true
     }

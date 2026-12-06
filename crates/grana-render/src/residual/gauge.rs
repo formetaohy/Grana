@@ -221,6 +221,10 @@ impl Gauge {
         Ok(Some((generation, tally)))
     }
 
+    pub(super) fn submitted(&mut self, index: wgpu::SubmissionIndex) {
+        self.readback.submitted(index);
+    }
+
     pub(super) fn pending(&self) -> bool {
         !self.staged.is_empty()
     }

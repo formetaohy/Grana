@@ -837,6 +837,7 @@ pub(super) fn toast<'a>(
             .at(rect)
             .background(surface)
             .layer(Layer::Hud)
+            .press(Message::Command(grana_session::Command::DismissNotice))
             .blocks_pointer(),
     ]
 }

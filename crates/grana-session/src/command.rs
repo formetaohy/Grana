@@ -25,6 +25,7 @@ pub enum MeshScope {
 
 #[derive(Clone)]
 pub enum Command {
+    DismissNotice,
     OpenAny,
     OpenDataset,
     OpenImage,
@@ -704,6 +705,7 @@ pub(crate) enum Nature {
 impl Command {
     pub(crate) fn nature(&self) -> Nature {
         match self {
+            Self::DismissNotice => Nature::View(None),
             Self::OpenAny => Nature::Document,
             Self::OpenDataset => Nature::Document,
             Self::OpenImage => Nature::Document,

@@ -695,7 +695,6 @@ impl Session {
         ));
         let title = scene.dataset.name().to_string();
         let scene = scene.snapshot().into_scene();
-        self.notices.clear();
         self.tasks.package = Some(Export::start(Request {
             root,
             name: title,
@@ -715,9 +714,14 @@ impl Session {
     }
 
     pub(super) fn finish_package(&mut self, outcome: Result<PathBuf, String>) {
+        let subject = self.dataset_name();
         self.notices.say(match outcome {
             Ok(path) => Message::info(Notice::SharePackageAt(path.display().to_string())),
-            Err(detail) => Message::error(Notice::cause(What::Writing, detail)),
+            Err(detail) => Message::error(Notice::context(
+                What::Writing,
+                subject,
+                Notice::detail(detail),
+            )),
         });
     }
 }

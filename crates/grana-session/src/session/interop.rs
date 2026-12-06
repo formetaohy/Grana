@@ -30,9 +30,10 @@ impl Session {
                 geff::Kind::Filaments => ObjectKind::Filaments,
             },
             Err(error) => {
-                self.notices.say(Message::error(Notice::cause(
+                self.notices.say(Message::error(Notice::context(
                     What::Importing,
-                    error.to_string(),
+                    file,
+                    Notice::detail(error.to_string()),
                 )));
                 return false;
             }
@@ -107,7 +108,6 @@ impl Session {
             name: object.name().to_string(),
             path: path.to_path_buf(),
         };
-        self.notices.clear();
         self.tasks.geff = Some(start_graph_export(request));
         Ok(())
     }
@@ -146,22 +146,31 @@ impl Session {
             metadata,
             path: path.to_path_buf(),
         };
-        self.notices.clear();
         self.tasks.localizations = Some(start_table_export(request));
         Ok(())
     }
 
     pub(super) fn finish_geff(&mut self, outcome: Result<PathBuf, String>) {
+        let subject = self.dataset_name();
         self.notices.say(match outcome {
             Ok(path) => Message::info(Notice::ExportedGraph(path.display().to_string())),
-            Err(detail) => Message::error(Notice::cause(What::Importing, detail)),
+            Err(detail) => Message::error(Notice::context(
+                What::Exporting,
+                subject,
+                Notice::detail(detail),
+            )),
         });
     }
 
     pub(super) fn finish_localizations(&mut self, outcome: Result<PathBuf, String>) {
+        let subject = self.dataset_name();
         self.notices.say(match outcome {
             Ok(path) => Message::info(Notice::ExportedLocalizations(path.display().to_string())),
-            Err(detail) => Message::error(Notice::cause(What::Importing, detail)),
+            Err(detail) => Message::error(Notice::context(
+                What::Exporting,
+                subject,
+                Notice::detail(detail),
+            )),
         });
     }
 

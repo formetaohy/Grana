@@ -87,8 +87,11 @@ impl Session {
         let (draft, staged) = match self.staged_protocol(&protocol) {
             Ok(staged) => staged,
             Err(detail) => {
-                self.notices
-                    .say(Message::error(Notice::cause(What::Replaying, detail)));
+                self.notices.say(Message::error(Notice::context(
+                    What::Replaying,
+                    self.protocol_name(),
+                    Notice::detail(detail),
+                )));
                 return;
             }
         };
@@ -114,7 +117,6 @@ impl Session {
             .coloc()
             .map_or_else(Default::default, |coloc| coloc.settings());
         self.recipe = Some(Recipe::new(steps, sets, pairs, settings));
-        self.notices.clear();
         self.drive_recipe();
     }
 
@@ -241,8 +243,11 @@ impl Session {
                     if molecules.clustered {
                         if let Err(detail) = self.start_clusters(set) {
                             self.abort_recipe();
-                            self.notices
-                                .say(Message::error(Notice::cause(What::Replaying, detail)));
+                            self.notices.say(Message::error(Notice::context(
+                                What::Replaying,
+                                self.object_name(set),
+                                Notice::detail(detail),
+                            )));
                         }
                         return;
                     }
@@ -289,8 +294,11 @@ impl Session {
                     }
                     if let Err(detail) = self.begin_labels(set) {
                         self.abort_recipe();
-                        self.notices
-                            .say(Message::error(Notice::cause(What::Replaying, detail)));
+                        self.notices.say(Message::error(Notice::context(
+                            What::Replaying,
+                            self.object_name(set),
+                            Notice::detail(detail),
+                        )));
                     }
                     return;
                 }
@@ -302,8 +310,11 @@ impl Session {
                     }
                     Err(detail) => {
                         self.abort_recipe();
-                        self.notices
-                            .say(Message::error(Notice::cause(What::Replaying, detail)));
+                        self.notices.say(Message::error(Notice::context(
+                            What::Replaying,
+                            self.object_name(set),
+                            Notice::detail(detail),
+                        )));
                         return;
                     }
                 },
@@ -315,8 +326,11 @@ impl Session {
                     }
                     Err(detail) => {
                         self.abort_recipe();
-                        self.notices
-                            .say(Message::error(Notice::cause(What::Replaying, detail)));
+                        self.notices.say(Message::error(Notice::context(
+                            What::Replaying,
+                            self.object_name(set),
+                            Notice::detail(detail),
+                        )));
                         return;
                     }
                 },
@@ -338,8 +352,11 @@ impl Session {
                         }
                         Err(detail) => {
                             self.abort_recipe();
-                            self.notices
-                                .say(Message::error(Notice::cause(What::Replaying, detail)));
+                            self.notices.say(Message::error(Notice::context(
+                                What::Replaying,
+                                self.object_name(set),
+                                Notice::detail(detail),
+                            )));
                             return;
                         }
                     }

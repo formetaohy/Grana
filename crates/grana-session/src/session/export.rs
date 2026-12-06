@@ -147,7 +147,6 @@ impl Session {
             let source = loader.source();
             source.path().map(Path::to_path_buf)
         });
-        self.notices.clear();
         self.tasks.provenance = Some(provenance::Export::start(provenance::Request {
             root,
             name,
@@ -159,9 +158,14 @@ impl Session {
     }
 
     pub(super) fn finish_provenance(&mut self, outcome: Result<PathBuf, String>) {
+        let subject = self.dataset_name();
         self.notices.say(match outcome {
             Ok(path) => Message::info(Notice::ProvenanceCrate(path.display().to_string())),
-            Err(detail) => Message::error(Notice::cause(What::Exporting, detail)),
+            Err(detail) => Message::error(Notice::context(
+                What::Exporting,
+                subject,
+                Notice::detail(detail),
+            )),
         });
     }
 
@@ -197,12 +201,14 @@ impl Session {
             return;
         };
         let csv = result.series().csv(result.thresholds());
+        let subject = path.display().to_string();
         match grana_file::write(&path, csv.as_bytes()) {
-            Ok(()) => self.notices.clear(),
+            Ok(()) => self.notices.settle(&subject),
             Err(error) => {
-                self.notices.say(Message::error(Notice::ColocExportFailed(
-                    path.display().to_string(),
-                    error.to_string(),
+                self.notices.say(Message::error(Notice::context(
+                    What::Exporting,
+                    subject,
+                    Notice::detail(error.to_string()),
                 )));
             }
         }
@@ -269,7 +275,6 @@ impl Session {
                 .say(Message::info(Notice::StatisticsBeingMeasuredTheyExported));
             return;
         }
-        self.notices.clear();
         if self.measure.export(scene).is_some() {
             self.start_csv_export(path, name);
             return;
@@ -332,7 +337,6 @@ impl Session {
         ));
         let interval = scene.dataset.frame_interval();
         let label = Label::MeasurementPoints(point_count(scene));
-        self.notices.clear();
         self.tasks.csv = Some((
             Writer::start(label, path, move |_, progress, path| {
                 let table = grana_pipeline::points::build(source, interval)?;
@@ -390,7 +394,6 @@ impl Session {
             return;
         };
         let text = sweep.text();
-        self.notices.clear();
         let label = Label::Sholl(name.clone());
         self.tasks.csv = Some((
             Writer::start(label, path, move |_, progress, path| {
@@ -497,7 +500,11 @@ impl Session {
     pub(super) fn finish_csv(&mut self, name: String, outcome: Result<PathBuf, String>) {
         self.notices.say(match outcome {
             Ok(path) => Message::info(Notice::WroteStatistics(name, path.display().to_string())),
-            Err(detail) => Message::error(Notice::cause(What::Exporting, detail)),
+            Err(detail) => Message::error(Notice::context(
+                What::Exporting,
+                name,
+                Notice::detail(detail),
+            )),
         });
     }
 
@@ -513,7 +520,6 @@ impl Session {
                 )));
             return;
         };
-        self.notices.clear();
         let label = Label::Statistics(name.clone());
         self.tasks.csv = Some((
             Writer::start(label, path, move |_, progress, path| {
@@ -586,14 +592,15 @@ impl Session {
         for (time, frame) in relation.frames() {
             export.push(time, frame);
         }
+        let subject = path.display().to_string();
         match grana_file::write(&path, export.text().as_bytes()) {
-            Ok(()) => self.notices.clear(),
+            Ok(()) => self.notices.settle(&subject),
             Err(error) => {
-                self.notices
-                    .say(Message::error(Notice::RelationExportFailed(
-                        path.display().to_string(),
-                        error.to_string(),
-                    )));
+                self.notices.say(Message::error(Notice::context(
+                    What::Exporting,
+                    subject,
+                    Notice::detail(error.to_string()),
+                )));
             }
         }
     }
@@ -680,8 +687,11 @@ impl Session {
             match grana_pipeline::mesh::Job::new(scene, set, time, format, target) {
                 Ok(job) => jobs.push(job),
                 Err(detail) => {
-                    self.notices
-                        .say(Message::error(Notice::cause(What::Writing, detail)));
+                    self.notices.say(Message::error(Notice::context(
+                        What::Writing,
+                        self.object_name(set),
+                        Notice::detail(detail),
+                    )));
                     return;
                 }
             }
@@ -722,8 +732,11 @@ impl Session {
             for failure in failed {
                 grana_log::error!(target: "grana::session", %failure, "a mesh export failed");
             }
-            self.notices
-                .say(Message::error(Notice::cause(What::Writing, detail)));
+            self.notices.say(Message::error(Notice::context(
+                What::Writing,
+                self.dataset_name(),
+                Notice::detail(detail),
+            )));
             return;
         }
         self.notices.say(match written.first() {
@@ -736,12 +749,13 @@ impl Session {
                 format.label().to_string(),
                 path.parent().unwrap_or(path).display().to_string(),
             )),
-            None => Message::error(Notice::cause(
+            None => Message::error(Notice::context(
                 What::Writing,
-                match empty {
+                self.dataset_name(),
+                Notice::detail(match empty {
                     1 => "the object set holds no mesh at this frame".to_string(),
                     empty => format!("none of the {empty} object sets holds a mesh at this frame"),
-                },
+                }),
             )),
         });
         self.touch();
