@@ -1,25 +1,25 @@
 const SWEEP_WORDS: u32 = 16u;
 
-fn sweep_word(pixel: vec2<i32>, sample: u32) -> u32 {
-    return pixel_slot(pixel) * SWEEP_WORDS + sample / 2u;
+fn sweep_word(pixel: vec2<i32>, slot: u32) -> u32 {
+    return pixel_slot(pixel) * SWEEP_WORDS + slot / 2u;
 }
 
-fn sweep_transmittance(pixel: vec2<i32>, sample: u32, resumed: bool) -> f32 {
+fn sweep_transmittance(pixel: vec2<i32>, slot: u32, resumed: bool) -> f32 {
     if (!resumed) {
         return 1.0;
     }
-    let pair = unpack2x16float(sweep_state[sweep_word(pixel, sample)]);
-    return select(pair.y, pair.x, sample % 2u == 0u);
+    let pair = unpack2x16float(sweep_state[sweep_word(pixel, slot)]);
+    return select(pair.y, pair.x, slot % 2u == 0u);
 }
 
-fn sweep_store(pixel: vec2<i32>, sample: u32, transmittance: f32) {
-    let word = sweep_word(pixel, sample);
+fn sweep_store(pixel: vec2<i32>, slot: u32, transmittance: f32) {
+    let word = sweep_word(pixel, slot);
     let held = unpack2x16float(sweep_state[word]);
     sweep_state[word] = pack2x16float(
         select(
             vec2<f32>(held.x, transmittance),
             vec2<f32>(transmittance, held.y),
-            sample % 2u == 0u,
+            slot % 2u == 0u,
         ),
     );
 }
@@ -59,7 +59,7 @@ fn fs_sweep(input: VertexOutput) -> VolumeOutput {
             frame.sweep_jitter[index].z,
             frame.sweep_lens[index],
         );
-        let held = sweep_transmittance(pixel, sample, resumed);
+        let held = sweep_transmittance(pixel, index, resumed);
         let prefix = March(
             vec3<f32>(0.0),
             vec3<f32>(0.0),
@@ -83,7 +83,7 @@ fn fs_sweep(input: VertexOutput) -> VolumeOutput {
             surface.y = march.surface.y;
             normal = march.normal;
         }
-        sweep_store(pixel, sample, march.transmittance);
+        sweep_store(pixel, index, march.transmittance);
     }
     if (MIP && projection() && peak_chained()) {
         store_peaks(pixel, peaks);

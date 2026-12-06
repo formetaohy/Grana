@@ -1,4 +1,5 @@
 use grana_i18n::task::Label;
+use grana_i18n::what::What;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -29,7 +30,10 @@ impl Session {
                 geff::Kind::Filaments => ObjectKind::Filaments,
             },
             Err(error) => {
-                self.message = Some(Message::error(error.to_string()));
+                self.message = Some(Message::error(Notice::cause(
+                    What::Importing,
+                    error.to_string(),
+                )));
                 return false;
             }
         };
@@ -149,14 +153,14 @@ impl Session {
     pub(super) fn finish_geff(&mut self, outcome: Result<PathBuf, String>) {
         self.message = Some(match outcome {
             Ok(path) => Message::info(Notice::ExportedGraph(path.display().to_string())),
-            Err(detail) => Message::error(detail),
+            Err(detail) => Message::error(Notice::cause(What::Importing, detail)),
         });
     }
 
     pub(super) fn finish_localizations(&mut self, outcome: Result<PathBuf, String>) {
         self.message = Some(match outcome {
             Ok(path) => Message::info(Notice::ExportedLocalizations(path.display().to_string())),
-            Err(detail) => Message::error(detail),
+            Err(detail) => Message::error(Notice::cause(What::Importing, detail)),
         });
     }
 

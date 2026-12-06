@@ -1,4 +1,5 @@
 use grana_i18n::task::Label;
+use grana_i18n::what::What;
 use std::io::{Read as _, Write as _};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -712,7 +713,7 @@ impl Session {
     pub(super) fn finish_package(&mut self, outcome: Result<PathBuf, String>) {
         self.message = Some(match outcome {
             Ok(path) => Message::info(Notice::SharePackageAt(path.display().to_string())),
-            Err(detail) => Message::error(detail),
+            Err(detail) => Message::error(Notice::cause(What::Writing, detail)),
         });
     }
 }

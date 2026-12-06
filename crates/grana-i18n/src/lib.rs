@@ -22,6 +22,7 @@ pub mod shell;
 pub mod task;
 pub mod timeline;
 pub mod track;
+pub mod what;
 
 pub use language::Language;
 

@@ -277,6 +277,18 @@ impl Gpu {
         self.surface.configure(&self.device, &self.config);
     }
 
+    pub fn pace(&mut self, paced: bool) {
+        let mode = match paced {
+            true => PresentMode::Fifo,
+            false => PresentMode::AutoNoVsync,
+        };
+        if self.config.present_mode == mode {
+            return;
+        }
+        self.config.present_mode = mode;
+        self.surface.configure(&self.device, &self.config);
+    }
+
     pub fn acquire(&mut self) -> Option<wgpu::SurfaceTexture> {
         match self.surface.get_current_texture() {
             CurrentSurfaceTexture::Success(frame) => Some(frame),

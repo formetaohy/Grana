@@ -1,4 +1,5 @@
 use super::*;
+use grana_i18n::what::What;
 
 use crate::recovery::{Entry as RecoveryEntry, Recovery};
 use crate::view::RecoveryView;
@@ -181,7 +182,7 @@ impl Session {
             }
             Err(detail) => {
                 grana_log::error!(target: "grana::session", %detail, "the recovery snapshot failed");
-                self.message = Some(Message::error(detail));
+                self.message = Some(Message::error(Notice::cause(What::Writing, detail)));
             }
         }
     }

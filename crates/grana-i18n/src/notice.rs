@@ -1,8 +1,14 @@
 use crate::Language;
+use crate::what::What;
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Notice {
     Detail(String),
+    Context {
+        what: What,
+        subject: String,
+        detail: Box<Notice>,
+    },
     ProtocolChannels,
     ExportRunning,
     DatasetOpening,
@@ -141,6 +147,10 @@ pub enum Notice {
     PointSamplerMeasuredAnotherChannel,
     PointSamplesVoxelDatasetAt,
     ProjectAnalysisDoesFitDataset,
+    ProjectFromAnotherDataset,
+    ProjectFromAnotherShape,
+    WellChangedKeptAnalysis,
+    WellChangedResetAnalysis,
     ProtocolAlignsChannelDatasetDoes,
     ProtocolAlignsFrameDatasetDoes,
     ProtocolCouldStartNextStep,
@@ -255,10 +265,45 @@ impl Notice {
         Self::Detail(detail.into())
     }
 
+    pub fn cause(what: What, detail: String) -> Self {
+        Self::Context {
+            what,
+            subject: String::new(),
+            detail: Box::new(Self::Detail(detail)),
+        }
+    }
+
+    pub fn context(what: What, subject: impl Into<String>, detail: impl Into<Self>) -> Self {
+        Self::Context {
+            what,
+            subject: subject.into(),
+            detail: Box::new(detail.into()),
+        }
+    }
+
     pub fn text(&self, language: Language) -> String {
         let english = language == Language::English;
         match self {
             Self::Detail(detail) => detail.clone(),
+            Self::Context {
+                what,
+                subject,
+                detail,
+            } => match subject.is_empty() {
+                true => format!("{}{}", what.cause(language), detail.text(language)),
+                false => match english {
+                    true => format!(
+                        "{} `{subject}` failed: {}",
+                        what.verb(language),
+                        detail.text(language)
+                    ),
+                    false => format!(
+                        "{} `{subject}` 失败：{}",
+                        what.verb(language),
+                        detail.text(language)
+                    ),
+                },
+            },
             Self::ProtocolChannels => match english {
                 true => "a protocol replay builds its own derived channels".to_string(),
                 false => "协议回放会自行生成派生通道".to_string(),
@@ -807,6 +852,22 @@ impl Notice {
                 true => "the point samples no voxel of the dataset at this frame".to_string(),
                 false => "该帧的测量点没有采到数据集体素".to_string(),
             },
+            Self::ProjectFromAnotherDataset => match english {
+                true => "the project was saved from a different dataset".to_string(),
+                false => "该工程来自另一个数据集".to_string(),
+            },
+            Self::ProjectFromAnotherShape => match english {
+                true => "the project was saved from a dataset with a different shape, channels or duration".to_string(),
+                false => "该工程来自一个形状、通道或时长不同的数据集".to_string(),
+            },
+            Self::WellChangedKeptAnalysis => match english {
+                true => "the well changed since it was last open, so its unsaved analysis was set aside to save or discard".to_string(),
+                false => "该孔自上次打开后已改变，未保存的分析被搁置待保存或丢弃".to_string(),
+            },
+            Self::WellChangedResetAnalysis => match english {
+                true => "the well changed since it was last open, so its analysis was reset".to_string(),
+                false => "该孔自上次打开后已改变，分析被重置".to_string(),
+            },
             Self::ProjectAnalysisDoesFitDataset => match english {
                 true => "the project analysis does not fit this dataset, so it opens without its recorded state".to_string(),
                 false => "工程分析与该数据集不符，打开时不带记录状态".to_string(),
@@ -1240,17 +1301,5 @@ impl Notice {
                 false => format!("已把区域内 {channels} 个通道、{labels} 个标签、{frames} 帧、{levels} 级分辨率写出到 OME-TIFF 归档 {path}"),
             },
         }
-    }
-}
-
-impl From<String> for Notice {
-    fn from(detail: String) -> Self {
-        Self::Detail(detail)
-    }
-}
-
-impl From<&str> for Notice {
-    fn from(detail: &str) -> Self {
-        Self::Detail(detail.to_string())
     }
 }

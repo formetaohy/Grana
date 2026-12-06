@@ -1,4 +1,5 @@
 use grana_i18n::task::Label;
+use grana_i18n::what::What;
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -146,7 +147,10 @@ impl super::Session {
         let cropped = match cropped_levels(scene.region, &stored) {
             Ok(cropped) => cropped,
             Err(detail) => {
-                self.message = Some(crate::Message::error(detail));
+                self.message = Some(crate::Message::error(Notice::cause(
+                    What::Exporting,
+                    detail,
+                )));
                 return;
             }
         };
@@ -159,7 +163,10 @@ impl super::Session {
         {
             Ok(labels) => labels.into_iter().flatten().collect::<Vec<_>>(),
             Err(detail) => {
-                self.message = Some(crate::Message::error(detail));
+                self.message = Some(crate::Message::error(Notice::cause(
+                    What::Exporting,
+                    detail,
+                )));
                 return;
             }
         };
@@ -232,7 +239,7 @@ impl super::Session {
                     }
                 })
             }
-            Err(detail) => crate::Message::error(detail),
+            Err(detail) => crate::Message::error(Notice::cause(What::Opening, detail)),
         });
     }
 }

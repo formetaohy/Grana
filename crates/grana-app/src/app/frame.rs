@@ -201,11 +201,15 @@ impl App {
 
     pub(super) fn present_ui(&mut self) {
         let App {
-            surface, engine, ..
+            surface,
+            engine,
+            capture,
+            ..
         } = self;
         let Some(surface) = surface.as_mut() else {
             return;
         };
+        surface.pace(capture.is_none());
         let Some(frame) = surface.acquire() else {
             return;
         };

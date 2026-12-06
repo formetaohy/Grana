@@ -1,4 +1,5 @@
 use super::*;
+use grana_i18n::what::What;
 
 use super::localization::still_current;
 use grana_calibration::Settings;
@@ -77,7 +78,9 @@ impl Session {
                     )));
                 }
             }
-            Err(detail) => self.message = Some(Message::error(detail)),
+            Err(detail) => {
+                self.message = Some(Message::error(Notice::cause(What::Sampling, detail)))
+            }
         }
     }
 
@@ -132,7 +135,7 @@ impl Session {
         let table = match grana_scene::PointSampler::sample(&sampler, time, &[at], reach, &warps) {
             Ok(table) => table,
             Err(detail) => {
-                self.message = Some(Message::error(detail));
+                self.message = Some(Message::error(Notice::cause(What::Sampling, detail)));
                 return;
             }
         };
@@ -608,7 +611,8 @@ impl Session {
                                     }
                                 }
                                 if let Err(detail) = molecule {
-                                    self.message = Some(Message::error(detail));
+                                    self.message =
+                                        Some(Message::error(Notice::cause(What::Analysis, detail)));
                                 }
                                 imported.push(set);
                             }
@@ -691,7 +695,7 @@ impl Session {
                         rolled_back.push(state);
                         self.message = Some(Message::error(Notice::AnalysisStoppedKept(detail)));
                     } else {
-                        self.message = Some(Message::error(detail));
+                        self.message = Some(Message::error(Notice::cause(What::Analysis, detail)));
                     }
                 }
             }
@@ -762,7 +766,7 @@ impl Session {
                     scene.apply_curation(set)
                 };
                 if let Err(detail) = applied {
-                    self.message = Some(Message::error(detail));
+                    self.message = Some(Message::error(Notice::cause(What::Analysis, detail)));
                     continue;
                 }
             }
@@ -838,9 +842,11 @@ impl Session {
                             classifier.accuracy() * 100.0
                         )
                     });
-                self.message = summary.map(Message::info);
+                self.message = summary.map(|text| Message::info(Notice::Detail(text)));
             }
-            Err(detail) => self.message = Some(Message::error(detail)),
+            Err(detail) => {
+                self.message = Some(Message::error(Notice::cause(What::Analysis, detail)))
+            }
         }
     }
 
@@ -1350,7 +1356,8 @@ impl Session {
                             return None;
                         }
                         Err(detail) => {
-                            self.message = Some(Message::error(detail));
+                            self.message =
+                                Some(Message::error(Notice::cause(What::Detecting, detail)));
                             return None;
                         }
                     }
@@ -1655,7 +1662,7 @@ impl Session {
                         return;
                     }
                     Err(detail) => {
-                        self.message = Some(Message::error(detail));
+                        self.message = Some(Message::error(Notice::cause(What::Measuring, detail)));
                         return;
                     }
                 }

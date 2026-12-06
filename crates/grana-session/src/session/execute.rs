@@ -1,4 +1,5 @@
 use super::*;
+use grana_i18n::what::What;
 
 use grana_scene::SegmentParams;
 
@@ -185,7 +186,9 @@ impl Session {
                         self.refresh_dependents(set);
                         self.resume_relations(set);
                     }
-                    Some(Err(detail)) => self.message = Some(Message::error(detail)),
+                    Some(Err(detail)) => {
+                        self.message = Some(Message::error(Notice::cause(What::Executing, detail)))
+                    }
                     Some(Ok(false)) | None => {}
                 }
             }
@@ -661,7 +664,7 @@ impl Session {
                 let changed = match scene.recalibrate(spacing, retention) {
                     Ok(changed) => changed,
                     Err(detail) => {
-                        self.message = Some(Message::error(detail));
+                        self.message = Some(Message::error(Notice::cause(What::Executing, detail)));
                         return Effects {
                             repaint: true,
                             ..Effects::default()
@@ -669,7 +672,7 @@ impl Session {
                     }
                 };
                 if !changed {
-                    self.message = Some(Message::info(voxel_size_line(spacing)));
+                    self.message = Some(Message::info(Notice::Detail(voxel_size_line(spacing))));
                     return Effects::default();
                 }
                 self.measure.reset();
@@ -681,13 +684,13 @@ impl Session {
                     self.mask_extents = scene.mask_extents(scene.time());
                 }
                 let remeasured = self.remeasure_relations();
-                self.message = Some(Message::info(match remeasured {
+                self.message = Some(Message::info(Notice::Detail(match remeasured {
                     0 => voxel_size_line(spacing),
                     count => format!(
                         "{}; {count} relation measurements are re-running",
                         voxel_size_line(spacing)
                     ),
-                }));
+                })));
             }
             Command::SetExposure(exposure) => {
                 if let Some(scene) = self.scene.as_mut() {
@@ -819,12 +822,12 @@ impl Session {
             }
             Command::SetLocalizationLayer { set, layer } => {
                 if let Err(detail) = self.localization.set_layer(set, layer) {
-                    self.message = Some(Message::error(detail));
+                    self.message = Some(Message::error(Notice::cause(What::Executing, detail)));
                 }
             }
             Command::ClusterLocalizations(set) => {
                 if let Err(detail) = self.start_clusters(set) {
-                    self.message = Some(Message::error(detail));
+                    self.message = Some(Message::error(Notice::cause(What::Executing, detail)));
                 }
             }
             Command::EstimateLocalizationClusters(set) => self.estimate_clusters(set),

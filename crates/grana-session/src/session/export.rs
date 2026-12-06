@@ -1,4 +1,5 @@
 use grana_i18n::task::Label;
+use grana_i18n::what::What;
 use std::path::PathBuf;
 use std::sync::atomic::AtomicBool;
 
@@ -158,7 +159,7 @@ impl Session {
     pub(super) fn finish_provenance(&mut self, outcome: Result<PathBuf, String>) {
         self.message = Some(match outcome {
             Ok(path) => Message::info(Notice::ProvenanceCrate(path.display().to_string())),
-            Err(detail) => Message::error(detail),
+            Err(detail) => Message::error(Notice::cause(What::Exporting, detail)),
         });
     }
 
@@ -483,7 +484,7 @@ impl Session {
     pub(super) fn finish_csv(&mut self, name: String, outcome: Result<PathBuf, String>) {
         self.message = Some(match outcome {
             Ok(path) => Message::info(Notice::WroteStatistics(name, path.display().to_string())),
-            Err(detail) => Message::error(detail),
+            Err(detail) => Message::error(Notice::cause(What::Exporting, detail)),
         });
     }
 
@@ -661,7 +662,7 @@ impl Session {
             match grana_pipeline::mesh::Job::new(scene, set, time, format, target) {
                 Ok(job) => jobs.push(job),
                 Err(detail) => {
-                    self.message = Some(Message::error(detail));
+                    self.message = Some(Message::error(Notice::cause(What::Writing, detail)));
                     return;
                 }
             }
@@ -701,7 +702,7 @@ impl Session {
             for failure in failed {
                 grana_log::error!(target: "grana::session", %failure, "a mesh export failed");
             }
-            self.message = Some(Message::error(detail));
+            self.message = Some(Message::error(Notice::cause(What::Writing, detail)));
             return;
         }
         self.message = Some(match written.first() {
@@ -714,10 +715,13 @@ impl Session {
                 format.label().to_string(),
                 path.parent().unwrap_or(path).display().to_string(),
             )),
-            None => Message::error(match empty {
-                1 => "the object set holds no mesh at this frame".to_string(),
-                empty => format!("none of the {empty} object sets holds a mesh at this frame"),
-            }),
+            None => Message::error(Notice::cause(
+                What::Writing,
+                match empty {
+                    1 => "the object set holds no mesh at this frame".to_string(),
+                    empty => format!("none of the {empty} object sets holds a mesh at this frame"),
+                },
+            )),
         });
         self.touch();
     }

@@ -1,3 +1,4 @@
+use grana_i18n::what::What;
 use std::sync::Arc;
 use std::sync::mpsc;
 
@@ -241,7 +242,7 @@ impl Session {
                 if let Some(stitch) = self.stitch.as_mut() {
                     stitch.running = None;
                 }
-                self.message = Some(Message::error(detail));
+                self.message = Some(Message::error(Notice::cause(What::Stitching, detail)));
                 true
             }
             Err(mpsc::TryRecvError::Empty) => false,
@@ -294,7 +295,7 @@ impl Session {
             }
             Poll::Event(Err(detail)) => {
                 grana_log::error!(target: "grana::session", %detail, "the tile folder could not be scanned");
-                self.message = Some(Message::error(detail));
+                self.message = Some(Message::error(Notice::cause(What::Stitching, detail)));
                 self.stitch = None;
                 true
             }

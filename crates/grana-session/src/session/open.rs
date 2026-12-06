@@ -1,4 +1,5 @@
 use super::*;
+use grana_i18n::what::What;
 
 use std::time::Instant;
 
@@ -426,7 +427,7 @@ impl Session {
                 if matches!(target, document::Target::Document) {
                     self.restore = None;
                 }
-                self.message = Some(Message::error(detail));
+                self.message = Some(Message::error(Notice::cause(What::Opening, detail)));
             }
             document::Outcome::Cancelled => {
                 grana_log::warn!(target: "grana::session", project = %path.display(), "project transfer cancelled");
@@ -568,10 +569,8 @@ impl Session {
                 Err(mismatch) => {
                     restored = Restored::Mismatch;
                     self.message = Some(Message::error(match mismatch {
-                        Mismatch::Dataset => "the project was saved from a different dataset",
-                        Mismatch::Shape => {
-                            "the project was saved from a dataset with a different shape, channels or duration"
-                        }
+                        Mismatch::Dataset => Notice::ProjectFromAnotherDataset,
+                        Mismatch::Shape => Notice::ProjectFromAnotherShape,
                     }));
                 }
             }
@@ -586,10 +585,9 @@ impl Session {
                 }
             }
             Recovered::Changed { kept } => {
-                self.message = Some(Message::info(if kept {
-                    "the well changed since it was last open, so its unsaved analysis was set aside to save or discard"
-                } else {
-                    "the well changed since it was last open, so its analysis was reset"
+                self.message = Some(Message::info(match kept {
+                    true => Notice::WellChangedKeptAnalysis,
+                    false => Notice::WellChangedResetAnalysis,
                 }));
             }
             Recovered::Absent => {}
@@ -687,10 +685,10 @@ impl Session {
                     }
                     self.start_previews();
                     if let Some(detail) = opened.labels_error {
-                        self.message = Some(Message::error(detail));
+                        self.message = Some(Message::error(Notice::cause(What::Reading, detail)));
                     }
                     if let Some(detail) = opened.imports_error {
-                        self.message = Some(Message::error(detail));
+                        self.message = Some(Message::error(Notice::cause(What::Reading, detail)));
                     }
                     if imported {
                         self.baseline = self.document_hash();
@@ -752,7 +750,7 @@ impl Session {
                     self.loading = None;
                     self.batch_review_pending = None;
                     self.restore = None;
-                    self.message = Some(Message::error(detail));
+                    self.message = Some(Message::error(Notice::cause(What::Reading, detail)));
                     self.analysis.clear();
                     self.progress.clear();
                     self.scene = None;

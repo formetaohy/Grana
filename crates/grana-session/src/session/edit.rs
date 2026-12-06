@@ -1,3 +1,4 @@
+use grana_i18n::what::What;
 use std::collections::{BTreeSet, HashMap, VecDeque};
 
 use super::*;
@@ -175,7 +176,7 @@ impl Session {
         let (set, deletions) = match self.filtered_deletions() {
             Ok(plan) => plan,
             Err(detail) => {
-                self.message = Some(Message::error(detail));
+                self.message = Some(Message::error(Notice::cause(What::Applying, detail)));
                 return false;
             }
         };
@@ -186,7 +187,7 @@ impl Session {
             match scene.delete_objects(set, &deletions) {
                 Ok(deleted) => deleted,
                 Err(detail) => {
-                    self.message = Some(Message::error(detail));
+                    self.message = Some(Message::error(Notice::cause(What::Applying, detail)));
                     return false;
                 }
             }
@@ -375,14 +376,14 @@ impl Session {
         let (source, _) = match self.filtered_keeps(false) {
             Ok(plan) => plan,
             Err(detail) => {
-                self.message = Some(Message::error(detail));
+                self.message = Some(Message::error(Notice::cause(What::Applying, detail)));
                 return false;
             }
         };
         let criteria = match self.filtered_criteria() {
             Ok(criteria) => criteria,
             Err(detail) => {
-                self.message = Some(Message::error(detail));
+                self.message = Some(Message::error(Notice::cause(What::Applying, detail)));
                 return false;
             }
         };
@@ -395,7 +396,7 @@ impl Session {
                 return false;
             };
             if let Err(detail) = scene.refresh_filtered(derived) {
-                self.message = Some(Message::error(detail));
+                self.message = Some(Message::error(Notice::cause(What::Applying, detail)));
                 return false;
             }
             scene.clear_tracks(derived);
@@ -518,7 +519,8 @@ impl Session {
                         }
                         Some(Ok(false)) => {}
                         Some(Err(detail)) => {
-                            self.message = Some(Message::error(detail));
+                            self.message =
+                                Some(Message::error(Notice::cause(What::Applying, detail)));
                             return;
                         }
                         None => return,
@@ -593,7 +595,7 @@ impl Session {
                     repaint = true;
                 }
                 Err(detail) => {
-                    self.message = Some(Message::error(detail));
+                    self.message = Some(Message::error(Notice::cause(What::Applying, detail)));
                     repaint = true;
                 }
             }
@@ -665,7 +667,7 @@ impl Session {
             Ok(frames) => frames,
             Err(detail) => {
                 self.rollback_edit(&queued);
-                self.message = Some(Message::error(detail));
+                self.message = Some(Message::error(Notice::cause(What::Applying, detail)));
                 if self.recipe_matches_edit(queued.set) {
                     self.abort_recipe();
                 }
@@ -785,7 +787,7 @@ impl Session {
         let stroke = match self.stroke(&request) {
             Ok(stroke) => stroke,
             Err(detail) => {
-                self.message = Some(Message::error(detail));
+                self.message = Some(Message::error(Notice::cause(What::Applying, detail)));
                 return false;
             }
         };
@@ -794,7 +796,7 @@ impl Session {
         let target = match self.target(request.set) {
             Ok(target) => target,
             Err(detail) => {
-                self.message = Some(Message::error(detail));
+                self.message = Some(Message::error(Notice::cause(What::Applying, detail)));
                 return false;
             }
         };
@@ -921,7 +923,7 @@ impl Session {
             match surface_plan(scene, object, time, request) {
                 Ok(plan) => plan,
                 Err(detail) => {
-                    self.message = Some(Message::error(detail));
+                    self.message = Some(Message::error(Notice::cause(What::Applying, detail)));
                     return false;
                 }
             }
@@ -1002,7 +1004,7 @@ impl Session {
                 true
             }
             Err(detail) => {
-                self.message = Some(Message::error(detail));
+                self.message = Some(Message::error(Notice::cause(What::Applying, detail)));
                 false
             }
         }

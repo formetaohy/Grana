@@ -73,6 +73,10 @@ impl Surface {
         cap.map_or(limit, |cap| cap.min(limit).max(MINIMUM_BUDGET))
     }
 
+    pub(super) fn pace(&mut self, paced: bool) {
+        self.gpu.pace(paced);
+    }
+
     pub(super) fn acquire(&mut self) -> Option<wgpu::SurfaceTexture> {
         self.gpu.acquire()
     }

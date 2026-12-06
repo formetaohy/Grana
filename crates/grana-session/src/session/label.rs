@@ -1,4 +1,5 @@
 use grana_i18n::task::Label;
+use grana_i18n::what::What;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::Ordering;
 
@@ -114,7 +115,12 @@ impl super::Session {
     pub(super) fn export_labels(&mut self, set: ObjectSetId) {
         match self.begin_labels(set) {
             Ok(()) => {}
-            Err(detail) => self.message = Some(crate::Message::error(detail)),
+            Err(detail) => {
+                self.message = Some(crate::Message::error(Notice::cause(
+                    What::Exporting,
+                    detail,
+                )))
+            }
         }
     }
 

@@ -1,4 +1,5 @@
 use super::*;
+use grana_i18n::what::What;
 
 use grana_i18n::notice::Notice;
 pub(super) struct CapturedProtocol {
@@ -84,7 +85,7 @@ impl Session {
         let (draft, staged) = match self.staged_protocol(&protocol) {
             Ok(staged) => staged,
             Err(detail) => {
-                self.message = Some(Message::error(detail));
+                self.message = Some(Message::error(Notice::cause(What::Replaying, detail)));
                 return;
             }
         };
@@ -237,7 +238,8 @@ impl Session {
                     if molecules.clustered {
                         if let Err(detail) = self.start_clusters(set) {
                             self.abort_recipe();
-                            self.message = Some(Message::error(detail));
+                            self.message =
+                                Some(Message::error(Notice::cause(What::Replaying, detail)));
                         }
                         return;
                     }
@@ -284,7 +286,7 @@ impl Session {
                     }
                     if let Err(detail) = self.begin_labels(set) {
                         self.abort_recipe();
-                        self.message = Some(Message::error(detail));
+                        self.message = Some(Message::error(Notice::cause(What::Replaying, detail)));
                     }
                     return;
                 }
@@ -296,7 +298,7 @@ impl Session {
                     }
                     Err(detail) => {
                         self.abort_recipe();
-                        self.message = Some(Message::error(detail));
+                        self.message = Some(Message::error(Notice::cause(What::Replaying, detail)));
                         return;
                     }
                 },
@@ -308,7 +310,7 @@ impl Session {
                     }
                     Err(detail) => {
                         self.abort_recipe();
-                        self.message = Some(Message::error(detail));
+                        self.message = Some(Message::error(Notice::cause(What::Replaying, detail)));
                         return;
                     }
                 },
@@ -330,7 +332,8 @@ impl Session {
                         }
                         Err(detail) => {
                             self.abort_recipe();
-                            self.message = Some(Message::error(detail));
+                            self.message =
+                                Some(Message::error(Notice::cause(What::Replaying, detail)));
                             return;
                         }
                     }

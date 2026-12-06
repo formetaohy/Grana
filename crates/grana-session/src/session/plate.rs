@@ -1,3 +1,4 @@
+use grana_i18n::what::What;
 use std::path::PathBuf;
 
 use super::*;
@@ -26,7 +27,7 @@ impl Session {
     pub(super) fn finish_montage(&mut self, outcome: Result<PathBuf, String>) {
         self.message = Some(match outcome {
             Ok(path) => Message::info(Notice::WroteMontage(path.display().to_string())),
-            Err(detail) => Message::error(detail),
+            Err(detail) => Message::error(Notice::cause(What::Writing, detail)),
         });
     }
 

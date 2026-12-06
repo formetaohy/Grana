@@ -270,7 +270,7 @@ impl Session {
             notes.push(text);
         }
         if !notes.is_empty() {
-            self.message = Some(Message::info(notes.join(" · ")));
+            self.message = Some(Message::info(Notice::Detail(notes.join(" · "))));
         }
         self.import = imported
             .diagnostics()

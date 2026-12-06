@@ -1,5 +1,6 @@
 use grana_i18n::notice::Notice;
 use grana_i18n::task::Label;
+use grana_i18n::what::What;
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -202,7 +203,7 @@ impl Session {
         let (revision, spec, region, window, pixel, grouped) = match prepared {
             Ok(prepared) => prepared,
             Err(detail) => {
-                self.message = Some(Message::error(detail));
+                self.message = Some(Message::error(Notice::cause(What::Detecting, detail)));
                 return;
             }
         };
@@ -303,7 +304,9 @@ impl Session {
                     clusters.molecules(),
                 )));
             }
-            Err(detail) => self.message = Some(Message::error(detail)),
+            Err(detail) => {
+                self.message = Some(Message::error(Notice::cause(What::Detecting, detail)))
+            }
         }
     }
 
@@ -336,7 +339,7 @@ impl Session {
                     return;
                 };
                 if let Err(detail) = session.export_localization_image_to(set, &path) {
-                    session.message = Some(Message::error(detail));
+                    session.message = Some(Message::error(Notice::cause(What::Exporting, detail)));
                 }
             },
         );
@@ -358,7 +361,7 @@ impl Session {
                     return;
                 };
                 if let Err(detail) = session.export_localization_composite_to(&path) {
-                    session.message = Some(Message::error(detail));
+                    session.message = Some(Message::error(Notice::cause(What::Exporting, detail)));
                 }
             },
         );
@@ -487,7 +490,7 @@ impl Session {
     pub(super) fn finish_superres(&mut self, outcome: Result<PathBuf, String>) {
         self.message = Some(match outcome {
             Ok(path) => Message::info(Notice::ExportedSuperResolution(path.display().to_string())),
-            Err(detail) => Message::error(detail),
+            Err(detail) => Message::error(Notice::cause(What::Applying, detail)),
         });
     }
 }
