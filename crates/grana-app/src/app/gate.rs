@@ -23,6 +23,7 @@ pub(super) enum Blocker {
     Loading,
     Trace,
     Frame,
+    Truncated,
     Spent,
     Ready,
 }
@@ -36,6 +37,7 @@ impl Blocker {
             Self::Loading => "the dataset still loading",
             Self::Trace => "the surfaces are still traced",
             Self::Frame => "the frame has not refined",
+            Self::Truncated => "the residency cannot hold the detail this capture promises",
             Self::Spent => "the frame spent its sample budget without converging",
             Self::Ready => "the frame is ready",
         }
@@ -61,6 +63,9 @@ impl Gate {
         }
         if !self.traced {
             return Blocker::Trace;
+        }
+        if self.info.truncated {
+            return Blocker::Truncated;
         }
         match (self.info.presentable(), self.samples, self.info.refinement) {
             (false, ..) | (true, None, Refinement::Refining { .. }) => Blocker::Frame,

@@ -447,6 +447,13 @@ impl App {
             if let Some(detail) = self.capture_failure() {
                 self.capture = None;
                 self.abandon_capture(snapshot.path(), detail);
+            } else if self.capture_gate().blocker() == crate::app::gate::Blocker::Truncated {
+                self.capture = None;
+                let detail = format!(
+                    "it cannot be captured: {}",
+                    self.capture_gate().blocker().describe()
+                );
+                self.abandon_capture(snapshot.path(), detail);
             } else if self.capture_ready() {
                 self.capture = None;
                 self.write_capture(&snapshot);
