@@ -16,6 +16,8 @@ use grana_store::SPILL_BUDGET;
 use grana_store::SpillStore;
 use grana_volume::Pyramid;
 
+use grana_i18n::stage::Stage;
+
 use crate::capture::{Capture, CaptureRequest, Kind as CaptureKind};
 use crate::channels::Channels;
 use crate::event::Event as RunEvent;
@@ -284,7 +286,7 @@ fn write_dataset(task: &Task<'_>, dataset: &DatasetEntry, folder: &Path) -> Resu
     {
         let _ = task.events.send(Event::Step {
             index: task.index,
-            label: format!("measuring the points of {}", reader.name()),
+            label: Stage::MeasuringPoints(reader.name().to_string()),
         });
         let table = crate::points::table(&scene, &channels)?;
         let rows = (0..table.rows() as u32).collect::<Vec<_>>();
@@ -297,7 +299,7 @@ fn write_dataset(task: &Task<'_>, dataset: &DatasetEntry, folder: &Path) -> Resu
     {
         let _ = task.events.send(Event::Step {
             index: task.index,
-            label: format!("exporting the intensity profiles of {}", reader.name()),
+            label: Stage::Profiles(reader.name().to_string()),
         });
         pages.extend(profile::write(&scene, folder, language())?);
     }
@@ -308,7 +310,7 @@ fn write_dataset(task: &Task<'_>, dataset: &DatasetEntry, folder: &Path) -> Resu
     {
         let _ = task.events.send(Event::Step {
             index: task.index,
-            label: format!("analysing the Sholl shells of {}", reader.name()),
+            label: Stage::Sholl(reader.name().to_string()),
         });
         pages.extend(sholl::write(&scene, folder, language())?);
     }
@@ -356,7 +358,7 @@ fn write_dataset(task: &Task<'_>, dataset: &DatasetEntry, folder: &Path) -> Resu
     {
         let _ = task.events.send(Event::Step {
             index: task.index,
-            label: format!("exporting the meshes of {}", reader.name()),
+            label: Stage::Meshes(reader.name().to_string()),
         });
         for (index, spec) in task.protocol.sets().iter().enumerate() {
             let stem = format!("{}-{}", slug(&name), spec.key());
@@ -400,7 +402,7 @@ fn write_dataset(task: &Task<'_>, dataset: &DatasetEntry, folder: &Path) -> Resu
         if spec.views().is_empty() {
             let _ = task.events.send(Event::Step {
                 index: task.index,
-                label: format!("rendering the captures of {}", reader.name()),
+                label: Stage::Captures(reader.name().to_string()),
             });
             let view = view_state(task.protocol.view(), &scene);
             ViewCapture {
@@ -422,7 +424,10 @@ fn write_dataset(task: &Task<'_>, dataset: &DatasetEntry, folder: &Path) -> Resu
                 scene.set_time(time);
                 let _ = task.events.send(Event::Step {
                     index: task.index,
-                    label: format!("rendering the view {name} of {}", reader.name()),
+                    label: Stage::View {
+                        name: name.to_string(),
+                        dataset: reader.name().to_string(),
+                    },
                 });
                 let view = view_state(Some(named.view()), &scene);
                 ViewCapture {
@@ -463,7 +468,7 @@ fn write_dataset(task: &Task<'_>, dataset: &DatasetEntry, folder: &Path) -> Resu
     if task.project {
         let _ = task.events.send(Event::Step {
             index: task.index,
-            label: format!("writing the project of {}", reader.name()),
+            label: Stage::Project(reader.name().to_string()),
         });
         let fingerprint = channels
             .image()
@@ -539,7 +544,7 @@ impl Run<'_, '_> {
         let task = self.task;
         let _ = task.events.send(Event::Step {
             index: task.index,
-            label: format!("aligning the frames of {}", self.channels.name()),
+            label: Stage::Aligning(self.channels.name().to_string()),
         });
         self.scene
             .set_drift(grana_scene::Drift::new(channel, reference, warps.to_vec()));
@@ -550,10 +555,7 @@ impl Run<'_, '_> {
         let task = self.task;
         let _ = task.events.send(Event::Step {
             index: task.index,
-            label: format!(
-                "registering the channels of {}",
-                self.scene.dataset.channels()[reference].name()
-            ),
+            label: Stage::Registering(self.scene.dataset.channels()[reference].name().to_string()),
         });
         self.scene
             .set_registration(grana_scene::Registration::new(reference, warps.to_vec()));
@@ -620,7 +622,7 @@ impl Run<'_, '_> {
         };
         let _ = task.events.send(Event::Step {
             index: task.index,
-            label: format!("detecting {name}"),
+            label: Stage::Detecting(name.to_string()),
         });
         let region = self.scene.region;
         let drifts = self.scene.drifts().clone();
@@ -742,7 +744,7 @@ impl Run<'_, '_> {
         let name = self.name(id);
         let _ = task.events.send(Event::Step {
             index: task.index,
-            label: format!("importing {name}"),
+            label: Stage::Importing(name.to_string()),
         });
         let reader = &self.channels;
         let drifts = self.scene.drifts().clone();
@@ -773,7 +775,7 @@ impl Run<'_, '_> {
         let name = self.name(id);
         let _ = task.events.send(Event::Step {
             index: task.index,
-            label: format!("importing the localizations of {name}"),
+            label: Stage::ImportingLocalizations(name.to_string()),
         });
         let reader = &self.channels;
         let alignment = self.alignment(id)?;
@@ -893,7 +895,7 @@ impl Run<'_, '_> {
         let path = self.folder.join(format!("{key}-superres.ome.tif"));
         let _ = self.task.events.send(Event::Step {
             index: self.task.index,
-            label: format!("rendering the super-resolution image of {name}"),
+            label: Stage::SuperResolutionRender(name.to_string()),
         });
         let request = run::LocalizationImageRequest::new(
             window.clone(),
@@ -965,7 +967,7 @@ impl Run<'_, '_> {
         )?;
         let _ = self.task.events.send(Event::Step {
             index: self.task.index,
-            label: format!("composing the super-resolution image of {name}"),
+            label: Stage::SuperResolutionCompose(name.to_string()),
         });
         let progress = &self.progress;
         run::localization_composition(request, self.task.cancel, &mut |event| {
@@ -999,7 +1001,7 @@ impl Run<'_, '_> {
         let window = run::LocalizationWindow::of(object, [0, self.scene.frame_count() - 1]);
         let _ = task.events.send(Event::Step {
             index: task.index,
-            label: format!("clustering the localizations of {name}"),
+            label: Stage::Clustering(name.to_string()),
         });
         let progress = &self.progress;
         let mut found = None;
@@ -1040,7 +1042,7 @@ impl Run<'_, '_> {
         let name = self.name(id);
         let _ = self.task.events.send(Event::Step {
             index: self.task.index,
-            label: format!("filtering {name}"),
+            label: Stage::Filtering(name.to_string()),
         });
         self.scene.refresh_filtered(id)?;
         self.scene.clear_tracks(id);
@@ -1075,7 +1077,7 @@ impl Run<'_, '_> {
         let name = self.name(id);
         let _ = self.task.events.send(Event::Step {
             index: self.task.index,
-            label: format!("editing {name}"),
+            label: Stage::Editing(name.to_string()),
         });
         let (source, provenance, voxel, channel) = self
             .scene
@@ -1156,7 +1158,7 @@ impl Run<'_, '_> {
         let task = self.task;
         let _ = task.events.send(Event::Step {
             index: task.index,
-            label: format!("tracking {name}"),
+            label: Stage::Tracking(name.to_string()),
         });
         let mut tracks = None;
         let mut sink = |event: RunEvent| {
@@ -1217,7 +1219,10 @@ impl Run<'_, '_> {
         let gate = self.scene.relation_gate(source_id, target_id);
         let _ = task.events.send(Event::Step {
             index: task.index,
-            label: format!("relating {source_name} to {target_name}"),
+            label: Stage::Relating {
+                source: source_name.to_string(),
+                target: target_name.to_string(),
+            },
         });
         let progress = &self.progress;
         let scene = &mut self.scene;
@@ -1268,7 +1273,7 @@ impl Run<'_, '_> {
         let name = object.name().to_string();
         let _ = task.events.send(Event::Step {
             index: task.index,
-            label: format!("writing the label image of {name}"),
+            label: Stage::LabelImage(name.to_string()),
         });
         if self.scene.dataset.origin() != grana_scene::Origin::Zarr {
             return Err("label images are written into local OME-Zarr datasets".to_string());
@@ -1374,7 +1379,10 @@ impl Run<'_, '_> {
         let mask_id = self.scene.mask.map(|mask| mask.raw());
         let _ = task.events.send(Event::Step {
             index: task.index,
-            label: format!("colocalizing {} with {}", spec.a, spec.b),
+            label: Stage::Colocalizing {
+                first: spec.a.to_string(),
+                second: spec.b.to_string(),
+            },
         });
         let progress = &self.progress;
         let mut series: Option<Box<ColocSeries>> = None;
@@ -1448,7 +1456,7 @@ impl Run<'_, '_> {
         }
         let _ = task.events.send(Event::Step {
             index: task.index,
-            label: format!("colocalizing the objects of {name}"),
+            label: Stage::ColocalizingObjects(name.to_string()),
         });
         let progress = &self.progress;
         let mut found: Option<Box<grana_measure::ObjectColoc>> = None;

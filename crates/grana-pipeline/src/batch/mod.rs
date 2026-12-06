@@ -17,6 +17,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Mutex, MutexGuard};
 
 use grana_exec::{Cancel, Pipe, Poll, Sender};
+use grana_i18n::stage::Stage;
 use grana_protocol::Protocol;
 use thiserror::Error;
 
@@ -36,7 +37,7 @@ pub use manifest::{
 };
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-pub(super) enum Status {
+pub enum Status {
     Ok,
     Resumed,
     Failed,
@@ -44,7 +45,17 @@ pub(super) enum Status {
 }
 
 impl Status {
-    pub(super) fn name(self) -> &'static str {
+    pub fn of(name: &str) -> Option<Self> {
+        match name {
+            "ok" => Some(Self::Ok),
+            "resumed" => Some(Self::Resumed),
+            "failed" => Some(Self::Failed),
+            "cancelled" => Some(Self::Cancelled),
+            _ => None,
+        }
+    }
+
+    pub fn name(self) -> &'static str {
         match self {
             Self::Ok => "ok",
             Self::Resumed => "resumed",
@@ -100,7 +111,7 @@ pub enum Event {
     },
     Step {
         index: usize,
-        label: String,
+        label: Stage,
     },
     Progress {
         index: usize,

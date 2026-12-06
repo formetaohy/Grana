@@ -1,6 +1,7 @@
 use std::path::PathBuf;
 use std::process::ExitCode;
 
+use grana_i18n::console;
 use grana_stitch::Request;
 
 pub fn command(arguments: &[String]) -> Option<ExitCode> {
@@ -30,11 +31,15 @@ pub fn command(arguments: &[String]) -> Option<ExitCode> {
         return None;
     };
     let (rows, columns) = grid_size(grid)?;
+    let language = crate::cli::language();
     let folder = match grana_stitch::folder(std::path::Path::new(folder)) {
         Ok(folder) => folder,
         Err(detail) => {
             grana_log::error!(target: "grana::stitch", %detail, "failed to read the tiles");
-            eprintln!("{detail}");
+            eprintln!(
+                "{}",
+                console::tiles_unreadable(language, &detail.to_string())
+            );
             return Some(ExitCode::FAILURE);
         }
     };
@@ -47,8 +52,8 @@ pub fn command(arguments: &[String]) -> Option<ExitCode> {
             "the grid does not cover the tiles"
         );
         eprintln!(
-            "the {columns} × {rows} grid does not cover {} tiles",
-            folder.count()
+            "{}",
+            console::stitch_grid(language, columns, rows, folder.count())
         );
         return Some(ExitCode::FAILURE);
     }
@@ -60,8 +65,8 @@ pub fn command(arguments: &[String]) -> Option<ExitCode> {
             "the series is not present in the tiles"
         );
         eprintln!(
-            "the tiles hold {} series and series {series} was requested",
-            folder.series()
+            "{}",
+            console::stitch_series(language, series, folder.series())
         );
         return Some(ExitCode::FAILURE);
     }
@@ -73,8 +78,8 @@ pub fn command(arguments: &[String]) -> Option<ExitCode> {
             "the channel is not present in the tiles"
         );
         eprintln!(
-            "the tiles name {} channels in series {series} and channel {channel} was requested",
-            folder.channels(series).len()
+            "{}",
+            console::stitch_channel(language, series, channel, folder.channels(series).len())
         );
         return Some(ExitCode::FAILURE);
     }
@@ -98,26 +103,34 @@ pub fn command(arguments: &[String]) -> Option<ExitCode> {
                 "the stitched volume was written"
             );
             println!(
-                "{} × {} × {} · {} channels · {} frames · {} tiles · series {} · {} levels · {:.1} MiB",
-                summary.width(),
-                summary.height(),
-                summary.depth(),
-                summary.channels(),
-                summary.frames(),
-                summary.offsets().len(),
-                summary.series() + 1,
-                summary.levels(),
-                summary.bytes() as f64 / (1024.0 * 1024.0)
+                "{}",
+                console::stitch_summary(
+                    language,
+                    &console::Stitched {
+                        width: summary.width(),
+                        height: summary.height(),
+                        depth: summary.depth(),
+                        channels: summary.channels(),
+                        frames: summary.frames(),
+                        tiles: summary.offsets().len(),
+                        series: summary.series() + 1,
+                        levels: summary.levels(),
+                        mebibytes: summary.bytes() as f64 / (1024.0 * 1024.0),
+                    }
+                )
             );
             for (index, offset) in summary.offsets().iter().enumerate() {
-                println!("  tile {} at {},{}", index + 1, offset[0], offset[1]);
+                println!(
+                    "{}",
+                    console::tile_at(language, index + 1, offset[0], offset[1])
+                );
             }
             println!("{}", request.output.display());
             Some(ExitCode::SUCCESS)
         }
         Err(error) => {
             grana_log::error!(target: "grana::stitch", %error, "the stitch failed");
-            eprintln!("{error}");
+            eprintln!("{}", console::stitch_failed(language, &error.to_string()));
             Some(ExitCode::FAILURE)
         }
     }

@@ -60,3 +60,8 @@ labels! {
     no_time_point => "the dataset has no time point to export" / "数据集没有可导出的时间点";
     export_running_error => "an export is already running" / "已有导出正在运行";
 }
+
+messages! {
+    export_failed(reason: &str) => "the export failed: {reason}" / "导出失败：{reason}";
+    export_unstarted(reason: &str) => "the export could not start: {reason}" / "导出无法启动：{reason}";
+}

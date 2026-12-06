@@ -2,6 +2,8 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::sync::{Arc, Once};
 
+use grana_i18n::Language;
+use grana_i18n::console;
 use grana_pipeline::{Batch, BatchEvent, Control, Outcome, Plan, discover};
 use grana_protocol::Protocol;
 use grana_session::Access;
@@ -10,6 +12,10 @@ use winit::event_loop::{ControlFlow, EventLoop};
 use crate::app::{App, Snapshot};
 use crate::capture::OfflineCapture;
 use crate::render::Request;
+
+pub(crate) fn language() -> Language {
+    Language::from_environment().unwrap_or_else(Language::system)
+}
 
 pub(crate) fn configure_budget() {
     static ONCE: Once = Once::new();
@@ -37,7 +43,7 @@ pub fn update_assist(arguments: &[String]) -> ExitCode {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
             grana_log::error!(target: "grana::update", %error, "the updater agent stopped");
-            eprintln!("{error}");
+            eprintln!("{}", console::update_failed(language(), &error.to_string()));
             ExitCode::FAILURE
         }
     }
@@ -51,9 +57,9 @@ fn prepare_capture(capture: Option<&Path>) -> Result<(), String> {
         .extension()
         .is_some_and(|extension| extension.eq_ignore_ascii_case("png"));
     if !png {
-        return Err(format!(
-            "a capture writes a PNG image, so {} needs a .png name",
-            path.display()
+        return Err(console::capture_needs_png(
+            language(),
+            &path.display().to_string(),
         ));
     }
     let Some(directory) = path
@@ -63,9 +69,10 @@ fn prepare_capture(capture: Option<&Path>) -> Result<(), String> {
         return Ok(());
     };
     std::fs::create_dir_all(directory).map_err(|error| {
-        format!(
-            "failed to create the folder {}: {error}",
-            directory.display()
+        console::folder_failed(
+            language(),
+            &directory.display().to_string(),
+            &error.to_string(),
         )
     })
 }
@@ -107,14 +114,14 @@ pub fn clear_cache() -> ExitCode {
         Ok(bytes) => {
             grana_log::info!(target: "grana::cache", bytes, "cleared the derived cache");
             println!(
-                "cleared {:.1} MiB of derived data",
-                bytes as f64 / (1024.0 * 1024.0)
+                "{}",
+                console::cleared(language(), bytes as f64 / (1024.0 * 1024.0))
             );
             ExitCode::SUCCESS
         }
         Err(error) => {
             grana_log::error!(target: "grana::cache", %error, "failed to clear the derived cache");
-            eprintln!("failed to clear the derived cache: {error}");
+            eprintln!("{}", console::clear_failed(language(), &error.to_string()));
             ExitCode::FAILURE
         }
     }
@@ -133,20 +140,37 @@ pub fn batch(
         Ok(protocol) => protocol,
         Err(error) => {
             grana_log::error!(target: "grana::batch", %error, "failed to read the protocol");
-            eprintln!("{error}");
+            eprintln!(
+                "{}",
+                console::protocol_unreadable(
+                    language(),
+                    &protocol.display().to_string(),
+                    &error.to_string()
+                )
+            );
             return ExitCode::FAILURE;
         }
     };
     let datasets = match discover(datasets, protocol.stitch().is_some()) {
         Ok(found) if found.is_empty() => {
             grana_log::error!(target: "grana::batch", "the dataset folder is empty");
-            eprintln!("{} holds no dataset", datasets.display());
+            eprintln!(
+                "{}",
+                console::no_dataset(language(), &datasets.display().to_string())
+            );
             return ExitCode::FAILURE;
         }
         Ok(found) => found,
         Err(error) => {
             grana_log::error!(target: "grana::batch", %error, "failed to discover the datasets");
-            eprintln!("{error}");
+            eprintln!(
+                "{}",
+                console::scan_failed(
+                    language(),
+                    &datasets.display().to_string(),
+                    &error.to_string()
+                )
+            );
             return ExitCode::FAILURE;
         }
     };
@@ -159,12 +183,15 @@ pub fn batch(
         channels,
         capture: Some(Arc::new(OfflineCapture::new())),
     });
-    listen(running.control());
+    let language = language();
+    listen(running.control(), language);
     let mut failures = 0;
     while let Some(event) = running.wait() {
         match event {
             BatchEvent::Started { name, .. } => println!("{name}"),
-            BatchEvent::Step { label, .. } => println!("  {label}"),
+            BatchEvent::Step { label, .. } => {
+                println!("{}", console::step(language, &label.text(language)));
+            }
             BatchEvent::Progress { .. } => {}
             BatchEvent::Dataset { outcome, .. } => match outcome {
                 Outcome::Complete {
@@ -172,52 +199,35 @@ pub fn batch(
                     detail,
                     resumed,
                 } => {
-                    if resumed {
-                        println!("  {objects} objects · {detail} (resumed)");
-                    } else {
-                        println!("  {objects} objects · {detail}");
-                    }
+                    let line = match resumed {
+                        true => console::dataset_done_resumed(language, objects, &detail),
+                        false => console::dataset_done(language, objects, &detail),
+                    };
+                    println!("{line}");
                 }
                 Outcome::Failed { detail } => {
-                    eprintln!("  failed: {detail}");
+                    eprintln!("{}", console::dataset_failed(language, &detail));
                     failures += 1;
                 }
             },
             BatchEvent::Failed(detail) => {
-                eprintln!("{detail}");
+                eprintln!("{}", console::batch_failed(language, &detail));
                 failures += 1;
             }
             BatchEvent::Comparison(report) => {
                 for row in &report.groups {
-                    println!(
-                        "  {} · {} ({}) over {} objects in {} images",
-                        row.group, row.name, row.kind, row.objects, row.images
-                    );
+                    println!("  {}", grana_session::comparison_row(language, row));
                 }
                 for test in report.tests.iter().filter(|test| test.significant()) {
                     println!(
-                        "  {} vs {} · {} · {} on {}: {} samples in {} images per group, Welch p={} q={} · image rank p={} q={} g={} Δ={:.2} {}",
-                        test.group_a,
-                        test.group_b,
-                        test.name,
-                        test.metric.name(),
-                        test.level().key(),
-                        test.test.samples_a(),
-                        test.test.clusters_a(),
-                        test.p_text(),
-                        test.q_text(),
-                        test.rank_p_text(),
-                        test.rank_q_text(),
-                        test.effect
-                            .map_or_else(|| "-".to_string(), |effect| format!("{effect:.2}")),
-                        test.rank.delta(),
-                        test.mark()
+                        "  {}",
+                        grana_session::significance_test(language, &test.group_a, test)
                     );
                 }
             }
             BatchEvent::Done { cancelled } => {
                 if cancelled {
-                    eprintln!("the batch was cancelled");
+                    eprintln!("{}", console::batch_cancelled(language));
                     failures += 1;
                 }
                 return if failures == 0 {
@@ -229,7 +239,7 @@ pub fn batch(
         }
     }
     grana_log::error!(target: "grana::batch", "the batch stopped before it finished");
-    eprintln!("the batch stopped before it finished");
+    eprintln!("{}", console::batch_stopped(language));
     ExitCode::FAILURE
 }
 
@@ -297,14 +307,14 @@ pub fn render(arguments: &[String]) -> Option<ExitCode> {
         }
         Err(detail) => {
             grana_log::error!(target: "grana::render", %detail, "the render failed");
-            eprintln!("{detail}");
+            eprintln!("{}", console::render_failed(language(), &detail));
             Some(ExitCode::FAILURE)
         }
     }
 }
 
-fn listen(control: Control) {
-    println!("press p to pause or resume the batch, c to cancel it");
+fn listen(control: Control, language: Language) {
+    println!("{}", console::batch_prompt(language));
     std::thread::spawn(move || {
         let stdin = std::io::stdin();
         let mut line = String::new();
@@ -317,19 +327,19 @@ fn listen(control: Control) {
             match line.trim().to_ascii_lowercase().as_str() {
                 "p" if control.paused() => {
                     control.resume();
-                    println!("the batch resumed");
+                    println!("{}", console::batch_resumed(language));
                 }
                 "p" => {
                     control.pause();
-                    println!("the batch paused");
+                    println!("{}", console::batch_paused(language));
                 }
                 "c" => {
                     control.cancel();
-                    println!("the batch is cancelling");
+                    println!("{}", console::batch_cancelling(language));
                     return;
                 }
                 "" => {}
-                _ => println!("press p to pause or resume the batch, c to cancel it"),
+                _ => println!("{}", console::batch_prompt(language)),
             }
         }
     });

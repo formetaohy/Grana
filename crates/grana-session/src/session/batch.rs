@@ -1,5 +1,7 @@
 use super::*;
 
+use grana_i18n::batch::{RowDetail, RowState};
+
 use crate::task::Progress;
 
 pub(super) enum Scan {
@@ -56,7 +58,7 @@ impl Session {
             }
         }
         self.batch_message = if added == 0 {
-            Some("the folder holds no new dataset".to_string())
+            Some(Notice::BatchFolderHoldsNoNewDataset)
         } else {
             None
         };
@@ -132,13 +134,13 @@ impl Session {
             }
             Poll::Event(Err(detail)) => {
                 self.tasks.batch = None;
-                self.batch_message = Some(detail);
+                self.batch_message = Some(Notice::detail(detail));
                 true
             }
             Poll::Empty => false,
             Poll::Closed => {
                 self.tasks.batch = None;
-                self.batch_message = Some("the batch reader stopped".to_string());
+                self.batch_message = Some(Notice::BatchReaderStopped);
                 true
             }
         }
@@ -146,15 +148,14 @@ impl Session {
 
     pub(super) fn review_batch_dataset(&mut self, index: usize) {
         if self.batch_running && !self.batch_paused {
-            self.batch_message = Some("pause the batch before reviewing a dataset".to_string());
+            self.batch_message = Some(Notice::BatchPauseBeforeReview);
             return;
         }
         if self.loading.is_some() {
             return;
         }
         if self.dirty() {
-            self.batch_message =
-                Some("save the analysis before reviewing another dataset".to_string());
+            self.batch_message = Some(Notice::BatchSaveBeforeReview(None));
             return;
         }
         let Some(dataset) = self.batch_datasets.get(index) else {
@@ -169,10 +170,8 @@ impl Session {
                 self.batch_review_pending = Some((index, path, scene));
             }
             Transfer::Held(held) => {
-                self.batch_message = Some(format!(
-                    "save the unsaved analysis of {} before reviewing another dataset",
-                    held[0].name
-                ));
+                self.batch_message =
+                    Some(Notice::BatchSaveBeforeReview(Some(held[0].name.clone())));
             }
             Transfer::Refused => {}
         }
@@ -180,71 +179,62 @@ impl Session {
 
     pub(super) fn record_batch_correction(&mut self) {
         if self.batch_running {
-            self.batch_message =
-                Some("finish the batch before recording its correction".to_string());
+            self.batch_message = Some(Notice::BatchFinishBeforeCorrection);
             return;
         }
         let Some((index, path, scene, fingerprint)) = self.batch_review.clone() else {
-            self.batch_message =
-                Some("review a dataset before recording its correction".to_string());
+            self.batch_message = Some(Notice::BatchReviewBeforeCorrection);
             return;
         };
         if self.fingerprint != Some(fingerprint) || self.scene.is_none() {
-            self.batch_message = Some("the reviewed dataset left the session".to_string());
+            self.batch_message = Some(Notice::BatchReviewedLeft);
             return;
         }
         let Some(output) = self.batch_output.clone() else {
-            self.batch_message = Some("choose the batch output folder first".to_string());
+            self.batch_message = Some(Notice::BatchChooseOutput);
             return;
         };
         let protocol = match self.protocol_of() {
             Ok(protocol) => protocol,
             Err(detail) => {
-                self.batch_message = Some(detail);
+                self.batch_message = Some(Notice::detail(detail));
                 return;
             }
         };
         match grana_pipeline::record_correction(&output, &path, scene, &protocol) {
             Ok(()) => {
                 if let Some(row) = self.batch_rows.get_mut(index) {
-                    row.state = "corrected".to_string();
-                    row.detail = if row.detail.is_empty() {
-                        "correction recorded".to_string()
-                    } else {
-                        format!("{} · correction recorded", row.detail)
-                    };
+                    row.state = RowState::Corrected;
+                    row.detail = RowDetail::Recorded(Box::new(row.detail.clone()));
                 }
                 self.batch_message = None;
             }
-            Err(detail) => self.batch_message = Some(detail),
+            Err(detail) => self.batch_message = Some(Notice::detail(detail)),
         }
     }
 
     pub(super) fn clear_batch_correction(&mut self) {
         if self.batch_running {
-            self.batch_message =
-                Some("finish the batch before clearing its correction".to_string());
+            self.batch_message = Some(Notice::BatchFinishBeforeClearing);
             return;
         }
         let Some((index, path, scene, _)) = self.batch_review.clone() else {
-            self.batch_message =
-                Some("review a dataset before clearing its correction".to_string());
+            self.batch_message = Some(Notice::BatchReviewBeforeClearing);
             return;
         };
         let Some(output) = self.batch_output.clone() else {
-            self.batch_message = Some("choose the batch output folder first".to_string());
+            self.batch_message = Some(Notice::BatchChooseOutput);
             return;
         };
         match grana_pipeline::clear_correction(&output, &path, scene) {
             Ok(()) => {
                 if let Some(row) = self.batch_rows.get_mut(index) {
-                    row.state = "queued".to_string();
-                    row.detail.clear();
-                    row.detail.push_str("the correction was cleared");
+                    row.state = RowState::Queued;
+                    row.detail = RowDetail::Cleared;
                 }
                 self.batch_message = None;
             }
-            Err(detail) => self.batch_message = Some(detail),
+            Err(detail) => self.batch_message = Some(Notice::detail(detail)),
         }
     }
 
@@ -268,15 +258,15 @@ impl Session {
             return;
         }
         let Some(protocol) = self.protocol.clone() else {
-            self.batch_message = Some("capture or load a protocol first".to_string());
+            self.batch_message = Some(Notice::BatchNeedProtocol);
             return;
         };
         if self.batch_datasets.is_empty() {
-            self.batch_message = Some("add a folder of datasets first".to_string());
+            self.batch_message = Some(Notice::BatchNeedDatasets);
             return;
         }
         let Some(output) = self.batch_output.clone() else {
-            self.batch_message = Some("choose an output folder first".to_string());
+            self.batch_message = Some(Notice::BatchNeedOutput);
             return;
         };
         self.reset_batch_rows();
@@ -318,8 +308,8 @@ impl Session {
             .iter()
             .map(|dataset| BatchDataset {
                 name: dataset.label(),
-                state: "queued".to_string(),
-                detail: String::new(),
+                state: RowState::Queued,
+                detail: RowDetail::Empty,
             })
             .collect();
     }
@@ -341,7 +331,7 @@ impl Session {
                         self.batch_running = false;
                         self.batch_paused = false;
                         if !fatal {
-                            self.batch_message = Some("the batch worker stopped".to_string());
+                            self.batch_message = Some(Notice::BatchWorkerStopped);
                         }
                     }
                     return repaint;
@@ -352,17 +342,17 @@ impl Session {
                 BatchEvent::Started { index, name } => {
                     if let Some(row) = self.batch_rows.get_mut(index) {
                         row.name = name;
-                        row.state = "running".to_string();
+                        row.state = RowState::Started;
                     }
                 }
                 BatchEvent::Step { index, label } => {
                     if let Some(row) = self.batch_rows.get_mut(index) {
-                        row.state = label;
+                        row.state = RowState::Running(label);
                     }
                 }
                 BatchEvent::Progress { index, done, total } => {
                     if let Some(row) = self.batch_rows.get_mut(index) {
-                        row.detail = format!("{done}/{total}");
+                        row.detail = RowDetail::Progress { done, total };
                     }
                 }
                 BatchEvent::Dataset { index, outcome } => {
@@ -371,12 +361,12 @@ impl Session {
                             Outcome::Complete {
                                 objects, resumed, ..
                             } => {
-                                row.state = if resumed { "resumed" } else { "done" }.to_string();
-                                row.detail = format!("{objects} objects");
+                                row.state = RowState::Complete { resumed };
+                                row.detail = RowDetail::Objects(objects);
                             }
                             Outcome::Failed { detail } => {
-                                row.state = "failed".to_string();
-                                row.detail = detail;
+                                row.state = RowState::Failed;
+                                row.detail = RowDetail::Reason(detail);
                             }
                         }
                     }
@@ -389,15 +379,14 @@ impl Session {
                 }
                 BatchEvent::Failed(detail) => {
                     fatal = true;
-                    self.batch_message = Some(detail);
+                    self.batch_message = Some(Notice::detail(detail));
                 }
                 BatchEvent::Done { cancelled } => {
                     finished = true;
                     self.batch_running = false;
                     self.batch_paused = false;
                     if !fatal {
-                        self.batch_message =
-                            cancelled.then(|| "the batch was cancelled".to_string());
+                        self.batch_message = cancelled.then_some(Notice::BatchCancelled);
                     }
                 }
             }
@@ -406,13 +395,6 @@ impl Session {
             self.batch = Some(batch);
         }
         repaint
-    }
-}
-
-fn run_state(status: &str) -> &str {
-    match status {
-        "ok" => "done",
-        other => other,
     }
 }
 
@@ -432,19 +414,34 @@ fn read_run(folder: PathBuf) -> Result<Scan, String> {
         };
         datasets.push(entry);
     }
-    let rows = run
-        .datasets()
-        .iter()
-        .map(|dataset| BatchDataset {
+    let mut rows = Vec::with_capacity(run.datasets().len());
+    for dataset in run.datasets() {
+        let state = if dataset.correction().is_some() {
+            RowState::Corrected
+        } else {
+            match grana_pipeline::Status::of(dataset.status()) {
+                Some(grana_pipeline::Status::Ok) => RowState::Complete { resumed: false },
+                Some(grana_pipeline::Status::Resumed) => RowState::Complete { resumed: true },
+                Some(grana_pipeline::Status::Failed) => RowState::Failed,
+                Some(grana_pipeline::Status::Cancelled) => RowState::Cancelled,
+                None => {
+                    return Err(format!(
+                        "the run record holds the status {} of {}",
+                        dataset.status(),
+                        dataset.title()
+                    ));
+                }
+            }
+        };
+        rows.push(BatchDataset {
             name: dataset.title().to_string(),
-            state: if dataset.correction().is_some() {
-                "corrected".to_string()
-            } else {
-                run_state(dataset.status()).to_string()
+            state,
+            detail: match dataset.detail().is_empty() {
+                true => RowDetail::Empty,
+                false => RowDetail::Reason(dataset.detail().to_string()),
             },
-            detail: dataset.detail().to_string(),
-        })
-        .collect();
+        });
+    }
     let report = run.comparison();
     Ok(Scan::Run {
         folder,

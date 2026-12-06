@@ -1,6 +1,7 @@
 use std::path::Path;
 
 use grana_exec::Cancel;
+use grana_i18n::stage::Stage;
 use grana_image::Source;
 use grana_protocol::StitchSpec;
 use grana_stitch::Request;
@@ -44,7 +45,10 @@ pub(super) fn place(
     }
     let _ = progress.events.send(Event::Step {
         index: progress.index,
-        label: format!("stitching {} tiles of {}", tiles.len(), dataset.title()),
+        label: Stage::Stitching {
+            tiles: tiles.len(),
+            dataset: dataset.title(),
+        },
     });
     std::fs::create_dir_all(&folder)
         .map_err(|error| format!("failed to create {}: {error}", folder.display()))?;

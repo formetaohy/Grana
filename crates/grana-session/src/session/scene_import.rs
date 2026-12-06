@@ -225,53 +225,27 @@ impl Session {
                 }
             }
         }
-        let mut notes = Vec::new();
         if !failed.is_empty() {
-            notes.push(format!(
-                "the Imaris objects could not be read: {}",
+            self.notices.say(Message::info(Notice::ImarisUnread(
                 failed
                     .iter()
-                    .map(|note| format!("{} ({})", note.name(), note.detail()))
-                    .collect::<Vec<_>>()
-                    .join(", ")
-            ));
+                    .map(|note| (note.name().to_string(), note.detail().to_string()))
+                    .collect(),
+            )));
         }
-        if sampled > 0 {
-            let mut text = format!(
-                "{sampled} Imaris objects held no statistics and were measured from the voxels inside them"
-            );
-            if let Some((lowest, highest)) = report.levels() {
-                if lowest == highest {
-                    text.push_str(&format!(" · at level {lowest}"));
-                } else {
-                    text.push_str(&format!(" · at levels {lowest}–{highest}"));
-                }
-            }
-            if let Some(coverage) = report.coverage
-                && coverage < 1.0
-            {
-                text.push_str(&format!(
-                    " · each covered {:.0}% of its voxels",
-                    f64::from(coverage) * 100.0
-                ));
-            }
-            if report.unmeasured > 0 {
-                text.push_str(&format!(
-                    " · {} held no voxel inside and were sampled at their centre",
-                    report.unmeasured
-                ));
-            }
-            if report.outside > 0.0 {
-                text.push_str(&format!(
-                    " · up to {:.0}% of an object's bounds lay outside the dataset and stayed unsampled",
-                    f64::from(report.outside) * 100.0
-                ));
-            }
-            notes.push(text);
-        }
-        if !notes.is_empty() {
+        if sampled > 0
+            && let Some((lowest, highest)) = report.levels()
+        {
+            let sample = grana_i18n::notice::ImarisSample {
+                objects: sampled,
+                lowest,
+                highest,
+                coverage: report.coverage,
+                unmeasured: report.unmeasured,
+                outside: report.outside,
+            };
             self.notices
-                .say(Message::info(Notice::Detail(notes.join(" · "))));
+                .say(Message::info(Notice::ImarisSampled(sample)));
         }
         self.import = imported
             .diagnostics()

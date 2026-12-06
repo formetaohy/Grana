@@ -14,7 +14,7 @@ pub mod surface;
 pub use batch::{
     Batch, BatchPoll, Comparison, ComparisonReport, ComparisonSample, Control, DatasetEntry,
     DiscoverError, Event as BatchEvent, Interaction, MAX_JOBS, Metric, Outcome, Plan, Quality, Run,
-    RunDataset, Significance, clear_correction, dataset_name, default_jobs, discover,
+    RunDataset, Significance, Status, clear_correction, dataset_name, default_jobs, discover,
     interaction_table, read_run, record_correction, significance_table,
 };
 pub use capture::{Capture, CaptureFactory, CaptureRequest, Kind as CaptureKind};
@@ -22,6 +22,7 @@ pub use channels::{Channels, ChannelsError, Layout};
 pub use event::Event;
 pub use export::{ChannelLayer, DatasetSpec, LabelLayer, Summary as ExportSummary, write_dataset};
 pub use grana_analysis::SeedPolicy;
+pub use grana_i18n::stage::Stage;
 pub use grana_report::Summary as QualitySummary;
 pub use profile::ProfileSource;
 pub use run::{

@@ -1,6 +1,62 @@
 use crate::Language;
 use crate::labels;
 use crate::messages;
+use crate::stage::Stage;
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum RowState {
+    Queued,
+    Started,
+    Running(Stage),
+    Complete { resumed: bool },
+    Failed,
+    Cancelled,
+    Corrected,
+}
+
+impl RowState {
+    pub fn text(&self, language: Language) -> String {
+        match self {
+            Self::Queued => queued(language).to_string(),
+            Self::Started => running_state(language).to_string(),
+            Self::Running(stage) => stage.text(language),
+            Self::Complete { resumed: false } => complete(language).to_string(),
+            Self::Complete { resumed: true } => resumed(language).to_string(),
+            Self::Failed => failed(language).to_string(),
+            Self::Cancelled => cancelled(language).to_string(),
+            Self::Corrected => corrected(language).to_string(),
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum RowDetail {
+    Empty,
+    Progress { done: usize, total: usize },
+    Objects(usize),
+    Recorded(Box<RowDetail>),
+    Cleared,
+    Reason(String),
+}
+
+impl RowDetail {
+    pub fn text(&self, language: Language) -> Option<String> {
+        match self {
+            Self::Empty => None,
+            Self::Progress { done, total } => Some(progress(language, *done, *total)),
+            Self::Objects(count) => Some(objects(language, *count)),
+            Self::Recorded(inner) => {
+                let recorded = correction_recorded(language).to_string();
+                match inner.text(language) {
+                    Some(text) => Some(format!("{text} · {recorded}")),
+                    None => Some(recorded),
+                }
+            }
+            Self::Cleared => Some(correction_cleared(language).to_string()),
+            Self::Reason(reason) => Some(reason.clone()),
+        }
+    }
+}
 
 labels! {
     capture => "Capture" / "捕获";
@@ -42,6 +98,8 @@ labels! {
     filter_empty => "No matching group" / "无匹配分组";
     dataset_fallback => "dataset" / "数据集";
     no_samples => "No samples" / "无样本";
+    correction_recorded => "correction recorded" / "已记录修正";
+    correction_cleared => "the correction was cleared" / "修正已清除";
 }
 
 messages! {
@@ -58,6 +116,11 @@ messages! {
     more_samples(count: usize) => "+{count}" / "+{count}";
     test_groups(group: &str, other: &str, samples: usize, images: usize, p: &str, q: &str) => "{group} vs {other} · n={samples}/{images} · p={p} q={q}" / "{group} vs {other} · n={samples}/{images} · p={p} q={q}";
     test_rank(rank_p: &str, rank_q: &str, effect: &str, delta: f64, interval: &str, mark: &str) => "rank p={rank_p} q={rank_q} · g={effect} Δ={delta:.2} · CI {interval} {mark}" / "秩 p={rank_p} q={rank_q} · g={effect} Δ={delta:.2} · CI {interval} {mark}";
+    progress(done: usize, total: usize) => "{done}/{total}" / "{done}/{total}";
+    objects(count: usize) => "{count} objects" / "{count} 个对象";
+    opening_protocol(path: &str) => "opening the protocol {path}" / "正在打开协议 {path}";
+    scanning(path: &str) => "reading the datasets in {path}" / "正在读取 {path} 中的数据集";
+    no_dataset(path: &str) => "{path} holds no dataset" / "{path} 中没有数据集";
 }
 
 pub fn item_count(language: Language, count: usize) -> String {

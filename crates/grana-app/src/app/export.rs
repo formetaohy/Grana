@@ -121,7 +121,9 @@ impl App {
                 Report::Finished(Outcome::Complete { path }) => {
                     grana_i18n::app::saved(language, &grana_offline::name(&path))
                 }
-                Report::Finished(Outcome::Failed { detail }) => detail,
+                Report::Finished(Outcome::Failed { detail }) => {
+                    grana_i18n::app::export_failed(language, &detail)
+                }
                 Report::Finished(Outcome::Cancelled) => {
                     grana_i18n::app::export_cancelled(language).to_string()
                 }
@@ -188,7 +190,7 @@ impl App {
                 self.output = None;
                 self.repaint_at = Some(Instant::now());
             }
-            Err(detail) => self.output = Some(detail),
+            Err(detail) => self.output = Some(grana_i18n::app::export_unstarted(language, &detail)),
         }
     }
 

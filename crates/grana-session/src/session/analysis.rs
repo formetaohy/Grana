@@ -889,15 +889,11 @@ impl Session {
                     .as_ref()
                     .and_then(|scene| scene.objects.get(set))
                     .and_then(|set| set.classifier())
-                    .map(|classifier| {
-                        format!(
-                            "trained a classifier on {} measurements · {:.0}% held-out balanced accuracy",
-                            classifier.features().len(),
-                            classifier.accuracy() * 100.0
-                        )
+                    .map(|classifier| grana_i18n::notice::Notice::ClassifierTrained {
+                        measurements: classifier.features().len(),
+                        accuracy: classifier.accuracy(),
                     });
-                self.notices
-                    .offer(summary.map(|text| Message::info(Notice::Detail(text))));
+                self.notices.offer(summary.map(Message::info));
             }
             Err(detail) => self.notices.say(Message::error(Notice::context(
                 What::Analysis,

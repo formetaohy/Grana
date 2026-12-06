@@ -46,5 +46,6 @@ pub use task::Poll;
 pub use view::{
     BatchComparison, BatchDataset, BatchInteraction, BatchMetric, BatchSample, BatchSignificance,
     BatchView, Held, HistoryView, ImportNote, IoView, Kind, MeshView, Message, Network, PlateView,
-    RecoveryView, SeriesView, SessionView, StitchView, StoreView, Transfer,
+    RecoveryView, SeriesView, SessionView, StitchView, StoreView, Transfer, comparison_row,
+    significance_test,
 };

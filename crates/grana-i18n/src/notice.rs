@@ -1,9 +1,40 @@
 use crate::Language;
 use crate::what::What;
 
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ImarisSample {
+    pub objects: usize,
+    pub lowest: usize,
+    pub highest: usize,
+    pub coverage: Option<f32>,
+    pub unmeasured: usize,
+    pub outside: f32,
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub enum Notice {
     Detail(String),
+    ImarisUnread(Vec<(String, String)>),
+    ImarisSampled(ImarisSample),
+    ClassifierTrained {
+        measurements: usize,
+        accuracy: f32,
+    },
+    BatchFolderHoldsNoNewDataset,
+    BatchReaderStopped,
+    BatchWorkerStopped,
+    BatchCancelled,
+    BatchPauseBeforeReview,
+    BatchSaveBeforeReview(Option<String>),
+    BatchReviewedLeft,
+    BatchChooseOutput,
+    BatchFinishBeforeCorrection,
+    BatchReviewBeforeCorrection,
+    BatchFinishBeforeClearing,
+    BatchReviewBeforeClearing,
+    BatchNeedProtocol,
+    BatchNeedDatasets,
+    BatchNeedOutput,
     Context {
         what: What,
         subject: String,
@@ -289,6 +320,156 @@ impl Notice {
         let english = language == Language::English;
         match self {
             Self::Detail(detail) => detail.clone(),
+            Self::BatchFolderHoldsNoNewDataset => match english {
+                true => "the folder holds no new dataset".to_string(),
+                false => "文件夹里没有新数据集".to_string(),
+            },
+            Self::BatchReaderStopped => match english {
+                true => "the batch reader stopped".to_string(),
+                false => "批处理读取线程已停止".to_string(),
+            },
+            Self::BatchWorkerStopped => match english {
+                true => "the batch worker stopped".to_string(),
+                false => "批处理工作线程已停止".to_string(),
+            },
+            Self::BatchCancelled => match english {
+                true => "the batch was cancelled".to_string(),
+                false => "批处理已取消".to_string(),
+            },
+            Self::BatchPauseBeforeReview => match english {
+                true => "pause the batch before reviewing a dataset".to_string(),
+                false => "请先暂停批处理再查看数据集".to_string(),
+            },
+            Self::BatchReviewedLeft => match english {
+                true => "the reviewed dataset left the session".to_string(),
+                false => "查看过的数据集已离开会话".to_string(),
+            },
+            Self::BatchChooseOutput => match english {
+                true => "choose the batch output folder first".to_string(),
+                false => "请先选择批处理的输出文件夹".to_string(),
+            },
+            Self::BatchFinishBeforeCorrection => match english {
+                true => "finish the batch before recording its correction".to_string(),
+                false => "请先结束批处理再记录修正".to_string(),
+            },
+            Self::BatchReviewBeforeCorrection => match english {
+                true => "review a dataset before recording its correction".to_string(),
+                false => "请先查看数据集再记录修正".to_string(),
+            },
+            Self::BatchFinishBeforeClearing => match english {
+                true => "finish the batch before clearing its correction".to_string(),
+                false => "请先结束批处理再清除修正".to_string(),
+            },
+            Self::BatchReviewBeforeClearing => match english {
+                true => "review a dataset before clearing its correction".to_string(),
+                false => "请先查看数据集再清除修正".to_string(),
+            },
+            Self::BatchNeedProtocol => match english {
+                true => "capture or load a protocol first".to_string(),
+                false => "请先捕获或载入协议".to_string(),
+            },
+            Self::BatchNeedDatasets => match english {
+                true => "add a folder of datasets first".to_string(),
+                false => "请先添加数据集文件夹".to_string(),
+            },
+            Self::BatchNeedOutput => match english {
+                true => "choose an output folder first".to_string(),
+                false => "请先选择输出文件夹".to_string(),
+            },
+            Self::BatchSaveBeforeReview(name) => match (name, english) {
+                (Some(name), true) => {
+                    format!("save the unsaved analysis of {name} before reviewing another dataset")
+                }
+                (Some(name), false) => format!("请先保存 {name} 未保存的分析再查看其他数据集"),
+                (None, true) => "save the analysis before reviewing another dataset".to_string(),
+                (None, false) => "请先保存分析再查看其他数据集".to_string(),
+            },
+            Self::ClassifierTrained {
+                measurements,
+                accuracy,
+            } => match english {
+                true => format!(
+                    "trained a classifier on {measurements} measurements · {:.0}% held-out balanced accuracy",
+                    f64::from(*accuracy) * 100.0
+                ),
+                false => format!(
+                    "已用 {measurements} 个测量项训练分类器 · 留出平衡准确率 {:.0}%",
+                    f64::from(*accuracy) * 100.0
+                ),
+            },
+            Self::ImarisUnread(names) => {
+                let list = names
+                    .iter()
+                    .map(|(name, reason)| format!("{name} ({reason})"))
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                match english {
+                    true => format!("the Imaris objects could not be read: {list}"),
+                    false => format!("以下 Imaris 对象无法读取：{list}"),
+                }
+            }
+            Self::ImarisSampled(sample) => {
+                let mut text = match english {
+                    true => format!(
+                        "{} Imaris objects held no statistics and were measured from the voxels inside them",
+                        sample.objects
+                    ),
+                    false => format!(
+                        "{} 个 Imaris 对象没有统计值，已按对象内部的体素测量",
+                        sample.objects
+                    ),
+                };
+                if sample.lowest == sample.highest {
+                    text.push_str(&match english {
+                        true => format!(" · at level {}", sample.lowest),
+                        false => format!(" · 在第 {} 级", sample.lowest),
+                    });
+                } else {
+                    text.push_str(&match english {
+                        true => format!(" · at levels {}–{}", sample.lowest, sample.highest),
+                        false => format!(" · 在第 {}–{} 级", sample.lowest, sample.highest),
+                    });
+                }
+                if let Some(coverage) = sample.coverage
+                    && coverage < 1.0
+                {
+                    text.push_str(&match english {
+                        true => format!(
+                            " · each covered {:.0}% of its voxels",
+                            f64::from(coverage) * 100.0
+                        ),
+                        false => format!(
+                            " · 每个覆盖了自身 {:.0}% 的体素",
+                            f64::from(coverage) * 100.0
+                        ),
+                    });
+                }
+                if sample.unmeasured > 0 {
+                    text.push_str(&match english {
+                        true => format!(
+                            " · {} held no voxel inside and were sampled at their centre",
+                            sample.unmeasured
+                        ),
+                        false => format!(
+                            " · {} 个对象内部没有体素，已按其中心取样",
+                            sample.unmeasured
+                        ),
+                    });
+                }
+                if sample.outside > 0.0 {
+                    text.push_str(&match english {
+                        true => format!(
+                            " · up to {:.0}% of an object's bounds lay outside the dataset and stayed unsampled",
+                            f64::from(sample.outside) * 100.0
+                        ),
+                        false => format!(
+                            " · 对象边界最多有 {:.0}% 落在数据集外，未取样",
+                            f64::from(sample.outside) * 100.0
+                        ),
+                    });
+                }
+                text
+            }
             Self::Context {
                 what,
                 subject,

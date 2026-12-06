@@ -26,7 +26,7 @@ impl Session {
     pub(super) fn capture_protocol(&mut self) {
         match self.protocol_of() {
             Ok(protocol) => self.set_protocol(protocol),
-            Err(detail) => self.batch_message = Some(detail),
+            Err(detail) => self.batch_message = Some(Notice::detail(detail)),
         }
     }
 
@@ -46,7 +46,7 @@ impl Session {
                 Some(protocol)
             }
             Err(detail) => {
-                self.batch_message = Some(detail);
+                self.batch_message = Some(Notice::detail(detail));
                 None
             }
         }
@@ -505,7 +505,7 @@ impl Session {
     fn read_protocol(&mut self, path: PathBuf) {
         match Protocol::read(&path) {
             Ok(protocol) => self.set_protocol(protocol),
-            Err(error) => self.batch_message = Some(error.to_string()),
+            Err(error) => self.batch_message = Some(Notice::detail(error.to_string())),
         }
     }
 
@@ -539,7 +539,7 @@ impl Session {
         };
         match protocol.write(&path) {
             Ok(()) => self.batch_message = None,
-            Err(error) => self.batch_message = Some(error.to_string()),
+            Err(error) => self.batch_message = Some(Notice::detail(error.to_string())),
         }
     }
 }

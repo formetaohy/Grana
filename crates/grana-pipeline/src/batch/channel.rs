@@ -1,5 +1,6 @@
 use std::path::Path;
 
+use grana_i18n::stage::Stage;
 use grana_scene::{Scene, slug};
 
 use super::{Event, Task};
@@ -20,7 +21,7 @@ pub(super) fn write(
     let name = scene.dataset.name().to_string();
     let _ = task.events.send(Event::Step {
         index: task.index,
-        label: format!("exporting the dataset {name}"),
+        label: Stage::Channels(name.to_string()),
     });
     let layers = ChannelLayer::of(scene);
     let labels = scene

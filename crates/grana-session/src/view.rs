@@ -55,8 +55,8 @@ impl Message {
 
 pub struct BatchDataset {
     pub name: String,
-    pub state: String,
-    pub detail: String,
+    pub state: grana_i18n::batch::RowState,
+    pub detail: grana_i18n::batch::RowDetail,
 }
 
 pub type BatchComparison = grana_pipeline::Comparison;
@@ -68,6 +68,43 @@ pub type BatchMetric = grana_pipeline::Metric;
 pub type BatchSignificance = grana_pipeline::Significance;
 
 pub type BatchInteraction = grana_pipeline::Interaction;
+
+pub fn comparison_row(language: Language, row: &BatchComparison) -> String {
+    grana_i18n::console::comparison_row(
+        language,
+        &row.group,
+        &row.name,
+        &grana_i18n::measure::column(language, &row.kind),
+        row.objects,
+        row.images,
+    )
+}
+
+pub fn significance_test(language: Language, group: &str, test: &BatchSignificance) -> String {
+    let effect = test
+        .effect
+        .map_or_else(|| "-".to_string(), |effect| format!("{effect:.2}"));
+    let interval = test.interval_text().unwrap_or_else(|| "-".to_string());
+    let experiment = grana_i18n::batch::test_groups(
+        language,
+        group,
+        test.other(group),
+        test.test.samples_a(),
+        test.test.clusters_a(),
+        &test.p_text(),
+        &test.q_text(),
+    );
+    let rank = grana_i18n::batch::test_rank(
+        language,
+        &test.rank_p_text(),
+        &test.rank_q_text(),
+        &effect,
+        test.rank.delta(),
+        &interval,
+        test.mark(),
+    );
+    format!("{experiment} · {rank}")
+}
 
 pub struct BatchView<'a> {
     pub protocol: Option<&'a str>,
@@ -84,7 +121,7 @@ pub struct BatchView<'a> {
     pub paused: bool,
     pub review: Option<usize>,
     pub review_ready: bool,
-    pub message: Option<String>,
+    pub message: Option<Notice>,
 }
 
 #[derive(Clone, Copy, Debug, Default)]

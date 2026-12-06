@@ -732,8 +732,8 @@ impl<'a> View<'a> {
         self.batch.is_some_and(|batch| batch.channels)
     }
 
-    pub fn batch_message(&self) -> Option<&str> {
-        self.batch.and_then(|batch| batch.message.as_deref())
+    pub fn batch_message(&self) -> Option<&grana_i18n::notice::Notice> {
+        self.batch.and_then(|batch| batch.message.as_ref())
     }
 
     pub fn batch_review(&self) -> Option<usize> {

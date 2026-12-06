@@ -1,5 +1,6 @@
 use glam::Vec2;
 use grana_chart::{Decor, Page, Style};
+use grana_i18n::batch::RowState;
 use grana_session::Command;
 use grana_ui::{
     Align, Axis, BuildContext, Color, Corners, Cursor, Edges, Element, Icon, IconStyle, Key,
@@ -217,8 +218,8 @@ fn datasets<'a>(ctx: &mut BuildContext<'_, Message>, state: &'a View<'a>) -> Ele
         for (index, dataset) in state.batch_datasets().iter().enumerate() {
             let tint = state_tint(&dataset.state, &theme);
             let name = dataset.name.clone();
-            let label = state_label(language, &dataset.state).to_string();
-            let detail = dataset.detail.clone();
+            let label = dataset.state.text(language);
+            let detail = dataset.detail.text(language).unwrap_or_default();
             let mut row = grana_ui::canvas(Length::Fill, 32.0)
                 .view(
                     (name.clone(), label.clone(), tint),
@@ -314,7 +315,7 @@ fn datasets<'a>(ctx: &mut BuildContext<'_, Message>, state: &'a View<'a>) -> Ele
         let corrected = state
             .batch_datasets()
             .get(index)
-            .is_some_and(|row| row.state.as_str() == "corrected");
+            .is_some_and(|row| matches!(row.state, RowState::Corrected));
         let theme = *ctx.theme();
         let record = grana_ui::widget::button_enabled(
             &theme,
@@ -504,7 +505,7 @@ fn output<'a>(ctx: &mut BuildContext<'_, Message>, state: &'a View<'a>) -> Eleme
     if let Some(message) = state.batch_message() {
         let style =
             TextStyle::new(ctx.theme().font(Level::Caption), ctx.theme().palette.error).wrapping();
-        children.push(grana_ui::text(message, style));
+        children.push(grana_ui::text(message.text(language), style));
     }
     view::card(ctx, 7.0, children)
 }
@@ -790,31 +791,7 @@ fn test_line(
 ) -> String {
     tests
         .iter()
-        .map(|test| {
-            let effect = test
-                .effect
-                .map_or_else(|| "-".to_string(), |effect| format!("{effect:.2}"));
-            let interval = test.interval_text().unwrap_or_else(|| "-".to_string());
-            let experiment = grana_i18n::batch::test_groups(
-                language,
-                group,
-                test.other(group),
-                test.test.samples_a(),
-                test.test.clusters_a(),
-                &test.p_text(),
-                &test.q_text(),
-            );
-            let rank = grana_i18n::batch::test_rank(
-                language,
-                &test.rank_p_text(),
-                &test.rank_q_text(),
-                &effect,
-                test.rank.delta(),
-                &interval,
-                test.mark(),
-            );
-            format!("{experiment} · {rank}")
-        })
+        .map(|test| grana_session::significance_test(language, group, test))
         .collect::<Vec<_>>()
         .join("   ·   ")
 }
@@ -831,27 +808,13 @@ fn metric_label(language: grana_i18n::Language, metric: &grana_session::BatchMet
     }
 }
 
-fn state_tint(state: &str, theme: &grana_ui::Theme) -> Color {
+fn state_tint(state: &RowState, theme: &grana_ui::Theme) -> Color {
     match state {
-        "complete" | "done" | "resumed" => theme.palette.success,
-        "corrected" => theme.palette.warning,
-        "failed" => theme.palette.error,
-        "cancelled" => theme.palette.outline,
-        "running" => theme.palette.tertiary,
-        _ => theme.palette.on_surface_variant,
-    }
-}
-
-fn state_label(language: grana_i18n::Language, state: &str) -> &str {
-    match state {
-        "complete" | "done" => grana_i18n::batch::complete(language),
-        "resumed" => grana_i18n::batch::resumed(language),
-        "corrected" => grana_i18n::batch::corrected(language),
-        "failed" => grana_i18n::batch::failed(language),
-        "cancelled" => grana_i18n::batch::cancelled(language),
-        "running" => grana_i18n::batch::running_state(language),
-        "pending" => grana_i18n::batch::pending(language),
-        "queued" => grana_i18n::batch::queued(language),
-        other => other,
+        RowState::Complete { .. } => theme.palette.success,
+        RowState::Corrected => theme.palette.warning,
+        RowState::Failed => theme.palette.error,
+        RowState::Cancelled => theme.palette.outline,
+        RowState::Started | RowState::Running(_) => theme.palette.tertiary,
+        RowState::Queued => theme.palette.on_surface_variant,
     }
 }

@@ -275,7 +275,7 @@ pub struct Session {
     batch_jobs: usize,
     batch_project: bool,
     batch_channels: bool,
-    batch_message: Option<String>,
+    batch_message: Option<Notice>,
     stamps: Revisions,
     revision: Revision,
     replaced: Revision,
