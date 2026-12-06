@@ -1,4 +1,4 @@
-use grana_gpu::Readback;
+use grana_gpu::{Poll, Readback};
 use wgpu::{
     Buffer, BufferDescriptor, BufferUsages, CommandEncoder, Device, Features, QuerySet,
     QuerySetDescriptor, QueryType, Queue,
@@ -207,7 +207,7 @@ impl Profiler {
             profile.total = millis(marks[0], marks[Phase::LIMIT]);
             profile
         };
-        if let Some(profile) = self.readback.take_with(device, read)? {
+        if let Some(profile) = self.readback.take_with(device, Poll::Now, read)? {
             self.latest = Some(profile);
         }
         Ok(())

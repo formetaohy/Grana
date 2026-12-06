@@ -21,7 +21,7 @@ pub use device::{Gpu, Graphics, HEADLESS_FORMAT, Headless, Lost, persist};
 pub use ledger::{Claim, Consumer, Ledger};
 pub use memory::{CAP, Memory, Pool, cap};
 pub use pipeline::Pipelines;
-pub use readback::Readback;
+pub use readback::{Poll, Readback};
 pub use scope::scoped;
 pub use system::physical_memory;
 pub use table::Table;

@@ -1,3 +1,4 @@
+use grana_i18n::task::Label;
 use std::io::{Read as _, Write as _};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -77,8 +78,8 @@ impl Export {
         Self { task }
     }
 
-    pub fn label(&self) -> &str {
-        "Exporting the share package"
+    pub fn label(&self) -> Label {
+        Label::Package
     }
 
     pub fn progress(&self) -> (usize, usize) {

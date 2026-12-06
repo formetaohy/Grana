@@ -2,7 +2,7 @@ use std::collections::VecDeque;
 use std::path::PathBuf;
 
 use grana_display::Camera;
-use grana_gpu::{Claim, Readback};
+use grana_gpu::{Claim, Poll, Readback};
 use grana_render::{Delivery, Renderer};
 use grana_scene::Scene;
 use grana_ui::Ui;
@@ -261,11 +261,13 @@ impl Export {
             ui,
             composer,
         } = context;
-        if let Some(step) = self.harvest(device, scene, false) {
+        if let Some(step) = self.harvest(device, scene, Poll::Now) {
             return step;
         }
         if self.frame == self.poses.len() {
-            return self.harvest(device, scene, true).unwrap_or(Step::Running);
+            return self
+                .harvest(device, scene, Poll::Await)
+                .unwrap_or(Step::Running);
         }
         let pose = self.poses[self.frame];
         if self.attempts == 0 {
@@ -288,7 +290,7 @@ impl Export {
                 clip: scene.clip,
                 exposure: scene.exposure,
                 scene: &frame,
-                delivery: Delivery::Assured,
+                delivery: Delivery::ASSURED,
             },
         ) {
             Ok(info) => info,
@@ -350,11 +352,11 @@ impl Export {
         Step::Failed(detail)
     }
 
-    fn harvest(&mut self, device: &Device, scene: &Scene, wait: bool) -> Option<Step> {
+    fn harvest(&mut self, device: &Device, scene: &Scene, poll: Poll) -> Option<Step> {
         let size = *self.staged.front()?;
         let stride = self.stride as usize;
         let waited = std::time::Instant::now();
-        match self.readback.ready(device, wait) {
+        match self.readback.ready(device, poll) {
             Ok(true) => {}
             Ok(false) => return None,
             Err(detail) => return Some(self.fail(detail)),
@@ -407,7 +409,7 @@ impl Export {
         let free = self.readback.reserve();
         let slot = match free {
             Some(slot) => slot,
-            None => match self.harvest(drawn.device, drawn.scene, true) {
+            None => match self.harvest(drawn.device, drawn.scene, Poll::Await) {
                 Some(Step::Running) => self
                     .readback
                     .reserve()

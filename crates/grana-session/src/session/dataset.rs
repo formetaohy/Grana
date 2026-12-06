@@ -1,3 +1,4 @@
+use grana_i18n::task::Label;
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -67,8 +68,8 @@ impl DatasetExport {
         Self { task }
     }
 
-    pub(super) fn label(&self) -> &str {
-        "Exporting the dataset"
+    pub(super) fn label(&self) -> Label {
+        Label::Dataset
     }
 
     pub(super) fn progress(&self) -> (usize, usize) {

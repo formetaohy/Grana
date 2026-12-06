@@ -154,6 +154,7 @@ pub(crate) struct Waves {
 
 pub(crate) struct Outlook {
     pub(crate) window: Window,
+    pub(crate) arrived: bool,
     pub(crate) settled: bool,
     pub(crate) awaiting: bool,
     pub(crate) truncated: bool,
@@ -636,6 +637,7 @@ impl Residence {
         }
         Outlook {
             window,
+            arrived: settled || starved || truncated,
             settled,
             awaiting,
             truncated,

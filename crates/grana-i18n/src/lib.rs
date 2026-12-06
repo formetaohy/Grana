@@ -18,6 +18,7 @@ pub mod plate;
 pub mod relation;
 pub mod settings;
 pub mod shell;
+pub mod task;
 pub mod timeline;
 pub mod track;
 

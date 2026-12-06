@@ -1,3 +1,4 @@
+use std::num::NonZeroU32;
 use std::time::{Duration, Instant};
 
 use grana_animation::Keyframe;
@@ -21,12 +22,13 @@ impl App {
     }
 
     pub(super) fn delivery(&self) -> Delivery {
+        if let Some(snapshot) = self.capture.as_ref() {
+            return Delivery::captured(snapshot.samples());
+        }
         if !self.workspace.playback.previewing && self.workspace.playback.playing {
-            Delivery::Playback {
-                samples: self.playback_samples,
-            }
+            Delivery::sampled(self.playback_samples)
         } else {
-            Delivery::Immediate
+            Delivery::IMMEDIATE
         }
     }
 
@@ -35,8 +37,10 @@ impl App {
             return;
         }
         let ratio = PLAYBACK_INTERVAL.as_secs_f64() / period.as_secs_f64();
-        let wanted = f64::from(self.playback_samples) * ratio;
-        self.playback_samples = wanted.round().clamp(1.0, f64::from(PLAYBACK_SAMPLES)) as u32;
+        let wanted = f64::from(self.playback_samples.get()) * ratio;
+        let samples = wanted.round().clamp(1.0, f64::from(PLAYBACK_SAMPLES)) as u32;
+        self.playback_samples =
+            NonZeroU32::new(samples).expect("a playback sample count is positive");
     }
 
     pub(super) fn set_keyframe(&mut self) {
@@ -120,7 +124,7 @@ impl App {
         }
         let playing = !self.workspace.playback.playing;
         self.workspace.playback.playing = playing;
-        self.playback_samples = 1;
+        self.playback_samples = NonZeroU32::MIN;
         self.last_advance = playing.then(Instant::now);
         if playing {
             self.workspace.playback.previewing = false;

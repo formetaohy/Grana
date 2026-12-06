@@ -2,6 +2,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use grana_exec::Role;
+use grana_i18n::task::Label;
 use grana_project::{Error, Project};
 use grana_store::SpillStore;
 
@@ -31,7 +32,7 @@ pub struct Document {
     path: PathBuf,
     hash: Option<u64>,
     target: Target,
-    label: String,
+    label: Label,
 }
 
 impl Document {
@@ -85,8 +86,8 @@ impl Document {
         self.target
     }
 
-    pub fn label(&self) -> &str {
-        &self.label
+    pub fn label(&self) -> Label {
+        self.label.clone()
     }
 
     pub fn progress(&self) -> (usize, usize) {
@@ -102,14 +103,15 @@ impl Document {
     }
 }
 
-fn label(direction: Direction, path: &Path) -> String {
+fn label(direction: Direction, path: &Path) -> Label {
     let name = path
         .file_name()
         .and_then(|name| name.to_str())
-        .unwrap_or("project");
+        .unwrap_or("project")
+        .to_string();
     match direction {
-        Direction::Save => format!("Saving {name}"),
-        Direction::Open => format!("Opening {name}"),
+        Direction::Save => Label::Saving(name),
+        Direction::Open => Label::Opening(name),
     }
 }
 

@@ -1,8 +1,8 @@
 use std::collections::VecDeque;
 
 use grana_gpu::Pipelines;
-use grana_gpu::Readback;
 use grana_gpu::layout::{storage, texture, uniform};
+use grana_gpu::{Poll, Readback};
 use wgpu::{
     BindGroupDescriptor, BindGroupEntry, BindGroupLayout, BindGroupLayoutDescriptor,
     BindingResource, Buffer, BufferDescriptor, BufferUsages, CommandEncoder, ComputePassDescriptor,
@@ -128,7 +128,9 @@ impl Convergence {
     }
 
     pub(crate) fn poll(&mut self, device: &Device) -> Result<(), String> {
-        let measured = self.readback.take_with(device, |_, bytes| counts(bytes))?;
+        let measured = self
+            .readback
+            .take_with(device, Poll::Await, |_, bytes| counts(bytes))?;
         if let Some(counts) = measured {
             let staged = self
                 .staged

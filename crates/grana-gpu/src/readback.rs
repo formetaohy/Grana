@@ -8,6 +8,21 @@ use wgpu::{
 
 const COPY_ALIGNMENT: u64 = 4;
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Poll {
+    Now,
+    Await,
+}
+
+impl Poll {
+    fn type_of(self) -> PollType {
+        match self {
+            Self::Now => PollType::Poll,
+            Self::Await => PollType::wait_indefinitely(),
+        }
+    }
+}
+
 struct Slot {
     buffer: Buffer,
     mapping: Option<Receiver<Result<(), BufferAsyncError>>>,
@@ -182,23 +197,20 @@ impl Readback {
     pub fn take_with<R>(
         &mut self,
         device: &Device,
+        poll: Poll,
         read: impl FnOnce(usize, &[u8]) -> R,
     ) -> Result<Option<R>, String> {
-        Ok(self.ready(device, false)?.then(|| self.take_ready(read)))
+        Ok(self.ready(device, poll)?.then(|| self.take_ready(read)))
     }
 
-    pub fn ready(&mut self, device: &Device, wait: bool) -> Result<bool, String> {
+    pub fn ready(&mut self, device: &Device, poll: Poll) -> Result<bool, String> {
         let Some(&slot) = self.pending.front() else {
             return Ok(false);
         };
         if self.slots[slot].ready {
             return Ok(true);
         }
-        if let Err(error) = device.poll(if wait {
-            PollType::wait_indefinitely()
-        } else {
-            PollType::Poll
-        }) {
+        if let Err(error) = device.poll(poll.type_of()) {
             return Err(format!(
                 "the graphics device failed while reading back a frame: {error}"
             ));

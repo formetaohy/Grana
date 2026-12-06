@@ -7,7 +7,7 @@ use grana_protocol::Protocol;
 use grana_session::Access;
 use winit::event_loop::{ControlFlow, EventLoop};
 
-use crate::app::App;
+use crate::app::{App, Snapshot};
 use crate::capture::OfflineCapture;
 use crate::render::Request;
 
@@ -24,11 +24,11 @@ pub(crate) fn configure_budget() {
     });
 }
 
-pub fn gui(capture: Option<PathBuf>, startup: Option<String>) -> ExitCode {
+pub fn gui(capture: Option<Snapshot>, startup: Option<String>) -> ExitCode {
     open(capture, startup, Access::Author)
 }
 
-pub fn viewer(capture: Option<PathBuf>, startup: Option<String>) -> ExitCode {
+pub fn viewer(capture: Option<Snapshot>, startup: Option<String>) -> ExitCode {
     open(capture, startup, Access::Viewer)
 }
 
@@ -70,9 +70,9 @@ fn prepare_capture(capture: Option<&Path>) -> Result<(), String> {
     })
 }
 
-fn open(capture: Option<PathBuf>, startup: Option<String>, access: Access) -> ExitCode {
+fn open(capture: Option<Snapshot>, startup: Option<String>, access: Access) -> ExitCode {
     configure_budget();
-    if let Err(detail) = prepare_capture(capture.as_deref()) {
+    if let Err(detail) = prepare_capture(capture.as_ref().map(Snapshot::path)) {
         grana_log::error!(target: "grana::app", "{detail}");
         eprintln!("{detail}");
         return ExitCode::FAILURE;

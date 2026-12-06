@@ -1,4 +1,5 @@
 use std::collections::VecDeque;
+use std::num::NonZeroU32;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::mpsc::{self, Receiver, TryRecvError};
@@ -31,6 +32,7 @@ mod input;
 mod placement;
 mod release;
 mod settings;
+mod snapshot;
 mod storage;
 mod surface;
 mod sync;
@@ -42,6 +44,7 @@ use self::dialog::{Awaiting, Service};
 use self::export::Export;
 use self::placement::{Fit, Placement};
 use self::release::{Deferred, Release};
+pub use self::snapshot::Snapshot;
 use self::storage::Storage;
 use self::surface::Surface;
 use self::update::Update;
@@ -102,7 +105,7 @@ pub struct App {
     engine: Option<Engine>,
     pending_engine: Option<Receiver<Engine>>,
     start: Instant,
-    capture: Option<PathBuf>,
+    capture: Option<Snapshot>,
     startup: Option<String>,
     requested_dataset: bool,
     exiting: bool,
@@ -114,7 +117,7 @@ pub struct App {
     needs_fit: bool,
     last_advance: Option<Instant>,
     last_animation: Option<Instant>,
-    playback_samples: u32,
+    playback_samples: NonZeroU32,
     repaint_at: Option<Instant>,
     pump_at: Option<Instant>,
     title: Option<String>,
@@ -150,7 +153,7 @@ pub struct App {
 
 impl App {
     pub fn new(
-        capture: Option<PathBuf>,
+        capture: Option<Snapshot>,
         startup: Option<String>,
         access: Access,
         wake: EventLoopProxy<Wake>,
@@ -203,7 +206,7 @@ impl App {
             needs_fit: true,
             last_advance: None,
             last_animation: None,
-            playback_samples: 1,
+            playback_samples: NonZeroU32::MIN,
             repaint_at: None,
             pump_at: None,
             title: None,
@@ -440,13 +443,13 @@ impl App {
     }
 
     pub(super) fn schedule(&mut self, delay: Duration) {
-        if let Some(path) = self.capture.clone() {
+        if let Some(snapshot) = self.capture.clone() {
             if let Some(detail) = self.capture_failure() {
                 self.capture = None;
-                self.abandon_capture(&path, detail);
+                self.abandon_capture(snapshot.path(), detail);
             } else if self.capture_ready() {
                 self.capture = None;
-                self.write_capture(&path);
+                self.write_capture(&snapshot);
                 self.exiting = true;
             } else if self.start.elapsed() > CAPTURE_BUDGET {
                 self.capture = None;
@@ -455,7 +458,7 @@ impl App {
                     CAPTURE_BUDGET.as_secs_f64(),
                     self.capture_state()
                 );
-                self.abandon_capture(&path, detail);
+                self.abandon_capture(snapshot.path(), detail);
             }
         }
         if delay.is_zero() {
@@ -472,7 +475,7 @@ impl App {
         if !self.requested_dataset
             || self.start.elapsed() < CAPTURE_SETTLE
             || self.session.scene().is_some()
-            || self.session.loading().is_some()
+            || self.session.engaged()
             || self.session.retrying()
             || self.session.inquiry_pending()
         {
@@ -573,7 +576,8 @@ impl App {
             None
         }
     }
-    pub(super) fn write_capture(&mut self, path: &Path) {
+    pub(super) fn write_capture(&mut self, snapshot: &Snapshot) {
+        let path = snapshot.path();
         let state = self.capture_state();
         let scene = self.engine.as_ref().and_then(grana_engine::Engine::view);
         let Some(surface) = self.surface.as_mut() else {
@@ -619,13 +623,12 @@ impl App {
         let Some(surface) = surface.as_ref() else {
             return;
         };
-        let fit = if session.scene().is_some()
-            || (session.loading().is_some() && placement.fit() == Fit::Editor)
-        {
-            Fit::Editor
-        } else {
-            Fit::Startup
-        };
+        let fit =
+            if session.scene().is_some() || (session.engaged() && placement.fit() == Fit::Editor) {
+                Fit::Editor
+            } else {
+                Fit::Startup
+            };
         placement.place(fit, frame.startup, &surface.window);
     }
 

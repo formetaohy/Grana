@@ -1,0 +1,96 @@
+use std::fmt;
+
+use crate::Language;
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Label {
+    Saving(String),
+    Opening(String),
+    Labels,
+    Meshes,
+    Montage,
+    Dataset,
+    Package,
+    Provenance,
+    MeasurementPoints(usize),
+    Sholl(String),
+    Statistics(String),
+    Graph(String),
+    Localizations,
+    SuperResolutionCompose,
+    SuperResolutionRender,
+}
+
+impl Label {
+    pub fn text(&self, language: Language) -> String {
+        let english = language == Language::English;
+        match self {
+            Self::Saving(name) => match english {
+                true => format!("Saving {name}"),
+                false => format!("正在保存 {name}"),
+            },
+            Self::Opening(name) => match english {
+                true => format!("Opening {name}"),
+                false => format!("正在打开 {name}"),
+            },
+            Self::Labels => match english {
+                true => "Exporting labels".to_string(),
+                false => "正在导出标签".to_string(),
+            },
+            Self::Meshes => match english {
+                true => "Exporting meshes".to_string(),
+                false => "正在导出网格".to_string(),
+            },
+            Self::Montage => match english {
+                true => "Plate montage".to_string(),
+                false => "孔板拼图".to_string(),
+            },
+            Self::Dataset => match english {
+                true => "Exporting the dataset".to_string(),
+                false => "正在导出数据集".to_string(),
+            },
+            Self::Package => match english {
+                true => "Exporting the share package".to_string(),
+                false => "正在导出分享包".to_string(),
+            },
+            Self::Provenance => match english {
+                true => "Exporting the provenance crate".to_string(),
+                false => "正在导出溯源包".to_string(),
+            },
+            Self::MeasurementPoints(count) => match english {
+                true => format!("Exporting {count} measurement points"),
+                false => format!("正在导出 {count} 个测量点"),
+            },
+            Self::Sholl(name) => match english {
+                true => format!("Exporting the Sholl analysis of {name}"),
+                false => format!("正在导出 {name} 的 Sholl 分析"),
+            },
+            Self::Statistics(name) => match english {
+                true => format!("Exporting {name} statistics"),
+                false => format!("正在导出 {name} 统计"),
+            },
+            Self::Graph(name) => match english {
+                true => format!("Exporting the graph of {name}"),
+                false => format!("正在导出 {name} 的图"),
+            },
+            Self::Localizations => match english {
+                true => "Exporting the localizations".to_string(),
+                false => "正在导出定位点".to_string(),
+            },
+            Self::SuperResolutionCompose => match english {
+                true => "Composing the super-resolution image".to_string(),
+                false => "正在合成超分辨率图像".to_string(),
+            },
+            Self::SuperResolutionRender => match english {
+                true => "Rendering the super-resolution image".to_string(),
+                false => "正在渲染超分辨率图像".to_string(),
+            },
+        }
+    }
+}
+
+impl fmt::Display for Label {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str(&self.text(Language::English))
+    }
+}

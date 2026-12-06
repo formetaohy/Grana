@@ -1,3 +1,4 @@
+use grana_i18n::task::Label;
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -568,7 +569,7 @@ impl Tasks {
         !self.channels.is_empty()
     }
 
-    pub(super) fn progress(&self) -> Option<(&str, usize, usize)> {
+    pub(super) fn progress(&self) -> Option<(Label, usize, usize)> {
         if let Some(labels) = self.labels.as_ref() {
             let (done, total) = labels.progress();
             return Some((labels.label(), done, total));
@@ -609,7 +610,7 @@ impl Tasks {
         Some((writer.label(), done, total))
     }
 
-    pub(super) fn document(&self) -> Option<(&str, usize, usize)> {
+    pub(super) fn document(&self) -> Option<(Label, usize, usize)> {
         let document = self.document.as_ref()?;
         let (done, total) = document.progress();
         Some((document.label(), done, total))

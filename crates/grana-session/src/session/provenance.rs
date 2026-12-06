@@ -1,3 +1,4 @@
+use grana_i18n::task::Label;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -36,8 +37,8 @@ impl Export {
         Self { task }
     }
 
-    pub fn label(&self) -> &str {
-        "Exporting the provenance crate"
+    pub fn label(&self) -> Label {
+        Label::Provenance
     }
 
     pub fn progress(&self) -> (usize, usize) {

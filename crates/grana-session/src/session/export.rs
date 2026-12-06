@@ -1,3 +1,4 @@
+use grana_i18n::task::Label;
 use std::path::PathBuf;
 use std::sync::atomic::AtomicBool;
 
@@ -47,12 +48,12 @@ fn stream(
 
 pub(super) struct Writer {
     task: Progress<Result<PathBuf, String>>,
-    label: String,
+    label: Label,
 }
 
 impl Writer {
     pub(super) fn start(
-        label: String,
+        label: Label,
         path: PathBuf,
         work: impl FnOnce(&AtomicBool, &mut dyn FnMut(usize, usize), &Path) -> Result<(), String>
         + Send
@@ -66,8 +67,8 @@ impl Writer {
         Self { task, label }
     }
 
-    pub(super) fn label(&self) -> &str {
-        &self.label
+    pub(super) fn label(&self) -> Label {
+        self.label.clone()
     }
 
     pub(super) fn progress(&self) -> (usize, usize) {
@@ -333,7 +334,7 @@ impl Session {
             scene.point_reach(),
         ));
         let interval = scene.dataset.frame_interval();
-        let label = format!("Exporting {} measurement points", point_count(scene));
+        let label = Label::MeasurementPoints(point_count(scene));
         self.message = None;
         self.tasks.csv = Some((
             Writer::start(label, path, move |_, progress, path| {
@@ -396,7 +397,7 @@ impl Session {
         };
         let text = sweep.text();
         self.message = None;
-        let label = format!("Exporting the Sholl analysis of {name}");
+        let label = Label::Sholl(name.clone());
         self.tasks.csv = Some((
             Writer::start(label, path, move |_, progress, path| {
                 progress(0, 1);
@@ -519,7 +520,7 @@ impl Session {
             return;
         };
         self.message = None;
-        let label = format!("Exporting {name} statistics");
+        let label = Label::Statistics(name.clone());
         self.tasks.csv = Some((
             Writer::start(label, path, move |_, progress, path| {
                 write(path, &table, &rows, progress).map(|_| ())

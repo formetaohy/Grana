@@ -16,12 +16,13 @@ use signature::Signature;
 use std::collections::HashSet;
 use std::collections::hash_map::DefaultHasher;
 use std::hash::{Hash, Hasher};
+use std::num::NonZeroU32;
 use std::sync::Arc;
 
 use bytemuck::cast_slice;
 use glam::Vec3;
 use grana_display::Camera;
-use grana_gpu::{Claim, Consumer, Ledger, Pipelines, Readback};
+use grana_gpu::{Claim, Consumer, Ledger, Pipelines, Poll, Readback};
 use grana_volume::{BrickRequest, Clip, Damage, Level, PackedBrick, Pyramid, Region};
 use wgpu::{
     BindGroup, BindGroupDescriptor, BindGroupEntry, CommandEncoder, Device, Extent3d, LoadOp,
@@ -130,34 +131,73 @@ pub(crate) struct SliceTargets<'a> {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Delivery {
-    Immediate,
-    Playback { samples: u32 },
-    Assured,
+pub struct Delivery {
+    samples: Option<NonZeroU32>,
+    judge: bool,
+    awaits: bool,
+    holds: bool,
+    prefetch: bool,
 }
 
 impl Delivery {
+    pub const IMMEDIATE: Self = Self {
+        samples: None,
+        judge: true,
+        awaits: false,
+        holds: false,
+        prefetch: true,
+    };
+
+    pub const ASSURED: Self = Self {
+        samples: Some(NonZeroU32::MIN),
+        judge: false,
+        awaits: true,
+        holds: true,
+        prefetch: false,
+    };
+
+    pub fn sampled(samples: NonZeroU32) -> Self {
+        Self {
+            samples: Some(samples),
+            judge: false,
+            awaits: true,
+            holds: false,
+            prefetch: true,
+        }
+    }
+
+    pub fn captured(samples: Option<NonZeroU32>) -> Self {
+        Self {
+            samples,
+            judge: true,
+            awaits: false,
+            holds: true,
+            prefetch: true,
+        }
+    }
+
     pub fn awaits(self) -> bool {
-        self != Self::Immediate
+        self.awaits
     }
 
     pub fn assures(self) -> bool {
-        self == Self::Assured
+        !self.prefetch
     }
 
     pub fn prefetches(self) -> bool {
-        self != Self::Assured
+        self.prefetch
     }
 
-    pub fn converges(self) -> bool {
-        self == Self::Immediate
+    pub fn holds(self) -> bool {
+        self.holds
     }
 
-    pub fn samples(self) -> Option<u32> {
-        match self {
-            Self::Playback { samples } => Some(samples.max(1)),
-            Self::Immediate | Self::Assured => None,
-        }
+    pub fn judges(self) -> bool {
+        self.judge
+    }
+
+    pub fn samples(self) -> Option<NonZeroU32> {
+        self.samples
     }
 }
 
@@ -325,7 +365,7 @@ impl Renderer {
             demand: budget::Demand::full(),
             residence: Residence::new(),
             layers: crate::fragment::LAYER_MIN,
-            delivery: Delivery::Immediate,
+            delivery: Delivery::IMMEDIATE,
             transparent: false,
             transparency: None,
             exporting: false,
@@ -1381,7 +1421,8 @@ impl Renderer {
         let Some(readback) = self.pick_readback.as_mut() else {
             return Ok(None);
         };
-        let Some(raw) = readback.take_with(device, |_, bytes| pick::decode(bytes))? else {
+        let Some(raw) = readback.take_with(device, Poll::Now, |_, bytes| pick::decode(bytes))?
+        else {
             return Ok(None);
         };
         self.pick_pending = false;

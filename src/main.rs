@@ -1,12 +1,13 @@
 #![cfg_attr(target_os = "windows", windows_subsystem = "windows")]
 
+use std::num::NonZeroU32;
 use std::path::PathBuf;
 use std::process::ExitCode;
 
 #[global_allocator]
 static ALLOCATOR: grana_log::memory::Track = grana_log::memory::Track;
 
-const USAGE: &str = "usage: grana [<dataset>] | grana --view <project|dataset> | grana --capture <image.png> [<dataset>] | grana --capture <image.png> --view <project|dataset> | grana --render <project|dataset> <image.png|image.ome.tif|image.svg|image.pdf|movie.mp4|movie.mov|folder> [--width <n>] [--height <n>] [--time <n>] [--view <name>] [--lineage <set>] [--transparent] | grana --batch <protocol.toml> <datasets> <output> [--jobs <n>] [--project] [--channels] | grana --stitch <folder> <output.zarr> <rows>x<cols> [--channel <n>] [--series <n>] | grana --clear-cache | grana --apply-update <setup> --wait <pid> --launch <exe>";
+const USAGE: &str = "usage: grana [<dataset>] | grana --view <project|dataset> | grana --capture <image.png> [<dataset>] [--samples <n>] | grana --capture <image.png> --view <project|dataset> [--samples <n>] | grana --render <project|dataset> <image.png|image.ome.tif|image.svg|image.pdf|movie.mp4|movie.mov|folder> [--width <n>] [--height <n>] [--time <n>] [--view <name>] [--lineage <set>] [--transparent] | grana --batch <protocol.toml> <datasets> <output> [--jobs <n>] [--project] [--channels] | grana --stitch <folder> <output.zarr> <rows>x<cols> [--channel <n>] [--series <n>] | grana --clear-cache | grana --apply-update <setup> --wait <pid> --launch <exe>";
 
 fn main() -> ExitCode {
     console();
@@ -88,18 +89,7 @@ fn console() {}
 fn run(arguments: &[String]) -> Option<ExitCode> {
     match arguments.first().map(String::as_str) {
         None => Some(grana_app::gui(None, None)),
-        Some("--capture") => match arguments {
-            [_, path] => Some(grana_app::gui(Some(PathBuf::from(path)), None)),
-            [_, path, dataset] => Some(grana_app::gui(
-                Some(PathBuf::from(path)),
-                Some(dataset.clone()),
-            )),
-            [_, path, flag, dataset] if flag == "--view" => Some(grana_app::viewer(
-                Some(PathBuf::from(path)),
-                Some(dataset.clone()),
-            )),
-            _ => None,
-        },
+        Some("--capture") => capture(&arguments[1..]),
         Some("--view") => match arguments {
             [_, path] => Some(grana_app::viewer(None, Some(path.clone()))),
             _ => None,
@@ -156,6 +146,44 @@ fn run(arguments: &[String]) -> Option<ExitCode> {
             _ => None,
         },
     }
+}
+
+fn capture(arguments: &[String]) -> Option<ExitCode> {
+    let mut path = None;
+    let mut startup = None;
+    let mut samples = None;
+    let mut viewer = false;
+    let mut index = 0;
+    while index < arguments.len() {
+        match arguments[index].as_str() {
+            "--samples" => {
+                samples = Some(parse_samples(arguments.get(index + 1)?)?);
+                index += 2;
+            }
+            "--view" => {
+                viewer = true;
+                index += 1;
+            }
+            option if option.starts_with("--") => return None,
+            value => {
+                match (&path, &startup) {
+                    (None, _) => path = Some(PathBuf::from(value)),
+                    (Some(_), None) => startup = Some(value.to_string()),
+                    (Some(_), Some(_)) => return None,
+                }
+                index += 1;
+            }
+        }
+    }
+    let snapshot = grana_app::Snapshot::new(path?, samples);
+    Some(match viewer {
+        true => grana_app::viewer(Some(snapshot), startup),
+        false => grana_app::gui(Some(snapshot), startup),
+    })
+}
+
+fn parse_samples(value: &str) -> Option<NonZeroU32> {
+    value.parse::<u32>().ok().and_then(NonZeroU32::new)
 }
 
 fn parse_jobs(value: &str) -> Option<usize> {

@@ -1,3 +1,4 @@
+use grana_i18n::task::Label;
 use std::path::PathBuf;
 use std::sync::atomic::Ordering;
 
@@ -25,8 +26,8 @@ impl Montage {
         Self { task }
     }
 
-    pub(super) fn label(&self) -> &str {
-        "Plate montage"
+    pub(super) fn label(&self) -> Label {
+        Label::Montage
     }
 
     pub(super) fn progress(&self) -> (usize, usize) {

@@ -27,6 +27,7 @@ mod seed;
 mod stitch;
 mod surface;
 mod tasks;
+use grana_i18n::task::Label;
 use std::cell::Cell;
 use std::collections::hash_map::Entry;
 use std::collections::{HashMap, HashSet};
@@ -582,9 +583,10 @@ impl Session {
         answer(self, path);
     }
     pub fn loading(&self) -> Option<&str> {
-        self.loading
-            .as_deref()
-            .or_else(|| self.tasks.document().map(|(label, _, _)| label))
+        self.loading.as_deref()
+    }
+    pub fn engaged(&self) -> bool {
+        self.loading.is_some() || self.tasks.document().is_some()
     }
     pub fn message(&self) -> Option<&Message> {
         self.message.as_ref()
@@ -985,7 +987,7 @@ impl Session {
     pub fn deriving(&self) -> bool {
         self.tasks.deriving()
     }
-    pub fn write_progress(&self) -> Option<(&str, usize, usize)> {
+    pub fn write_progress(&self) -> Option<(Label, usize, usize)> {
         self.tasks.progress()
     }
     pub fn request(&mut self, stream: Stream<'_>) {

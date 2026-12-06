@@ -1,3 +1,4 @@
+use grana_i18n::task::Label;
 use std::collections::HashMap;
 use std::path::PathBuf;
 
@@ -109,7 +110,7 @@ pub enum Transfer {
 
 pub struct IoView<'a> {
     pub loading: Option<&'a str>,
-    pub document: Option<(&'a str, usize, usize)>,
+    pub document: Option<(Label, usize, usize)>,
     pub mesh: Option<MeshView<'a>>,
     pub message: Option<&'a Message>,
     pub failure: Option<&'a str>,
@@ -120,7 +121,7 @@ pub struct IoView<'a> {
     pub frame_interval: f32,
     pub exporting: Option<(u32, u32)>,
     pub export_message: Option<String>,
-    pub label: Option<(&'a str, usize, usize)>,
+    pub label: Option<(Label, usize, usize)>,
     pub store: StoreView,
     pub network: Option<Network>,
 }

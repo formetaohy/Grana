@@ -4051,6 +4051,7 @@ dependencies = [
  "grana-exec",
  "grana-file",
  "grana-geometry",
+ "grana-i18n",
  "grana-image",
  "grana-interop",
  "grana-log",

@@ -157,7 +157,7 @@ impl App {
             self.set_output_message(grana_i18n::app::wait_export(language));
             return false;
         }
-        if self.session.loading().is_some() {
+        if self.session.engaged() {
             self.set_output_message(grana_i18n::app::dataset_opening(language));
             return false;
         }

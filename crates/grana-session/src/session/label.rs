@@ -1,3 +1,4 @@
+use grana_i18n::task::Label;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::Ordering;
 
@@ -9,8 +10,6 @@ use grana_zarr::Written;
 use crate::task::{Poll, Progress};
 
 const LABEL_LIMIT: usize = u32::MAX as usize;
-const LABEL: &str = "Exporting labels";
-
 pub(super) struct Labels {
     task: Progress<Result<Written, String>>,
     set: ObjectSetId,
@@ -73,8 +72,8 @@ impl Labels {
         Self { task, set }
     }
 
-    pub(super) fn label(&self) -> &str {
-        LABEL
+    pub(super) fn label(&self) -> Label {
+        Label::Labels
     }
 
     pub(super) fn progress(&self) -> (usize, usize) {

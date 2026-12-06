@@ -149,7 +149,7 @@ impl Renderer {
             }
             queue.submit([encoder.finish()]);
         }
-        if frame.delivery.converges()
+        if frame.delivery.judges()
             && let Err(detail) = self.judge(device, queue, target, &frame, &prepared)
         {
             self.register();
@@ -208,11 +208,11 @@ impl Renderer {
         self.present_region = Some(view.region);
         self.sequence = self.sequence.wrapping_add(1);
         let content = self.residence.generation();
-        let stride = if shot.assured || self.profiling() {
+        let stride = if self.profiling() {
             1
         } else {
             match frame.delivery.samples() {
-                Some(samples) => samples,
+                Some(samples) => samples.get(),
                 None => self.convergence.stride(target.age),
             }
         };
@@ -406,7 +406,7 @@ impl Renderer {
         ) {
             return Err(Halt::Fail(detail));
         }
-        if shot.assured && !outlook.ready {
+        if frame.delivery.holds() && !outlook.arrived {
             info.rebuilt = false;
             info.fading = false;
             return Err(Halt::Hold(*info));

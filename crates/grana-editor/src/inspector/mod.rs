@@ -36,9 +36,10 @@ pub fn source<'a>(
     state: &'a View<'a>,
 ) -> Element<'a, Message> {
     let has_series = state.series.entries.len() >= 2;
+    let language = state.workspace.language;
     let loading = state.io.loading;
-    let document = state.io.document;
-    let labels = state.io.label;
+    let document = state.io.document.as_ref();
+    let labels = state.io.label.as_ref();
     if !has_series && loading.is_none() && document.is_none() && labels.is_none() {
         return hidden();
     }
@@ -50,26 +51,24 @@ pub fn source<'a>(
         children.push(progress_row(ctx, name));
     }
     if let Some((label, done, total)) = document {
-        let text = done
-            .checked_mul(100)
-            .and_then(|percent| percent.checked_div(total))
-            .map_or_else(
-                || label.to_string(),
-                |percent| format!("{label} · {percent}%"),
-            );
-        children.push(progress_row(ctx, &text));
+        children.push(progress_row(ctx, &headline(label, *done, *total, language)));
     }
     if let Some((label, done, total)) = labels {
-        let text = done
-            .checked_mul(100)
-            .and_then(|percent| percent.checked_div(total))
-            .map_or_else(
-                || label.to_string(),
-                |percent| format!("{label} · {percent}%"),
-            );
-        children.push(progress_row(ctx, &text));
+        children.push(progress_row(ctx, &headline(label, *done, *total, language)));
     }
     view::card(ctx, 6.0, children)
+}
+
+fn headline(
+    label: &grana_i18n::task::Label,
+    done: usize,
+    total: usize,
+    language: grana_i18n::Language,
+) -> String {
+    let text = label.text(language);
+    done.checked_mul(100)
+        .and_then(|percent| percent.checked_div(total))
+        .map_or_else(|| text.clone(), |percent| format!("{text} · {percent}%"))
 }
 
 pub fn view_body<'a>(

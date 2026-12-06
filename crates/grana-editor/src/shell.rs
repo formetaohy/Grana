@@ -414,10 +414,11 @@ fn grids(tiles: usize) -> Vec<(usize, usize)> {
 }
 
 fn status(view: &SessionView<'_>, language: grana_i18n::Language) -> Option<Status> {
-    if let Some((label, done, total)) = view.io.document {
+    if let Some((label, done, total)) = view.io.document.as_ref() {
         return Some(Status {
-            text: grana_i18n::common::task(language, label),
-            detail: (total > 0).then(|| grana_i18n::shell::steps_complete(language, done, total)),
+            text: label.text(language),
+            detail: (*total > 0)
+                .then(|| grana_i18n::shell::steps_complete(language, *done, *total)),
             busy: true,
             error: false,
         });
@@ -430,10 +431,10 @@ fn status(view: &SessionView<'_>, language: grana_i18n::Language) -> Option<Stat
             error: false,
         });
     }
-    if let Some((label, done, total)) = view.io.label {
+    if let Some((label, done, total)) = view.io.label.as_ref() {
         return Some(Status {
-            text: grana_i18n::common::task(language, label),
-            detail: (total > 0).then(|| grana_i18n::shell::steps_stored(language, done, total)),
+            text: label.text(language),
+            detail: (*total > 0).then(|| grana_i18n::shell::steps_stored(language, *done, *total)),
             busy: true,
             error: false,
         });

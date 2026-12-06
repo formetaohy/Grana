@@ -1,3 +1,4 @@
+use grana_i18n::task::Label;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -288,7 +289,7 @@ struct TableRequest {
 }
 
 fn start_graph_export(request: GraphRequest) -> Writer {
-    let label = format!("Exporting the graph of {}", request.name);
+    let label = Label::Graph(request.name.clone());
     let path = request.path.clone();
     Writer::start(label, path, move |cancel, progress, path| {
         let GraphRequest {
@@ -314,7 +315,7 @@ fn start_graph_export(request: GraphRequest) -> Writer {
 }
 
 fn start_table_export(request: TableRequest) -> Writer {
-    let label = "Exporting the localizations".to_string();
+    let label = Label::Localizations;
     let path = request.path.clone();
     Writer::start(label, path, move |cancel, progress, path| {
         let TableRequest {

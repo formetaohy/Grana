@@ -1,3 +1,4 @@
+use grana_i18n::task::Label;
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -395,7 +396,7 @@ impl Session {
         let request = LocalizationCompositionRequest::new(sources, &name, calibration, path)?;
         self.message = None;
         self.tasks.superres = Some(Writer::start(
-            "Composing the super-resolution image".to_string(),
+            Label::SuperResolutionCompose,
             path.to_path_buf(),
             move |cancel, progress, _| {
                 grana_pipeline::run::localization_composition(request, cancel, &mut |event| {
@@ -438,7 +439,7 @@ impl Session {
             LocalizationImageRequest::new(window, spec, pixel, calibration, &name, selected, path)?;
         self.message = None;
         self.tasks.superres = Some(Writer::start(
-            "Rendering the super-resolution image".to_string(),
+            Label::SuperResolutionRender,
             path.to_path_buf(),
             move |cancel, progress, _| {
                 grana_pipeline::run::localization_image(request, cancel, &mut |event| {

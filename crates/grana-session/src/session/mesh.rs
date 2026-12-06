@@ -1,3 +1,4 @@
+use grana_i18n::task::Label;
 use std::path::PathBuf;
 use std::sync::atomic::Ordering;
 
@@ -6,8 +7,6 @@ use grana_pipeline::mesh::{Export, Job};
 use grana_scene::ObjectSetId;
 
 use crate::task::{Poll, Progress};
-
-const LABEL: &str = "Exporting meshes";
 
 #[derive(Debug)]
 pub(super) enum Outcome {
@@ -52,8 +51,8 @@ impl Meshes {
         self.format
     }
 
-    pub(super) fn label(&self) -> &str {
-        LABEL
+    pub(super) fn label(&self) -> Label {
+        Label::Meshes
     }
 
     pub(super) fn sets(&self) -> &[ObjectSetId] {
