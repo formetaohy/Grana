@@ -14,6 +14,8 @@ const SCENE_BYTES: u64 = 12;
 
 const HISTORY_BYTES: u64 = 48;
 
+const MASK_BYTES: u64 = 4;
+
 const FADE_BYTES: u64 = 8;
 
 const NORMAL_BYTES: u64 = 4;
@@ -150,7 +152,7 @@ fn textures(size: [u32; 2], demand: Demand) -> u64 {
     let half = u64::from(size[0].div_ceil(2)) * u64::from(size[1].div_ceil(2));
     let mut textures = pixels * SCENE_BYTES;
     if demand.temporal {
-        textures += pixels * (HISTORY_BYTES + FADE_BYTES);
+        textures += pixels * (HISTORY_BYTES + MASK_BYTES + FADE_BYTES);
     }
     if demand.volume {
         textures += pixels * VOLUME_BYTES;

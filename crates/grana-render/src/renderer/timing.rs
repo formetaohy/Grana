@@ -33,7 +33,7 @@ impl Started {
         self.moved
     }
 
-    pub(super) fn resets_age(self) -> bool {
+    pub(super) fn resets_accumulation(self) -> bool {
         self.refresh || self.changed || self.moved
     }
 }

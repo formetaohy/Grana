@@ -11,7 +11,9 @@ struct TemporalData {
 @group(2) @binding(2) var history_color: texture_2d<f32>;
 @group(2) @binding(3) var history_statistics: texture_2d<f32>;
 @group(2) @binding(4) var history_sampler: sampler;
-@group(2) @binding(5) var history_odd: texture_2d<f32>;
+@group(2) @binding(5) var history_spread: texture_2d<f32>;
+
+@group(2) @binding(6) var history_mask: texture_2d<u32>;
 
 const UNREACHED: f32 = 1.0e19;
 
@@ -45,7 +47,7 @@ struct TemporalOutput {
     @location(0) retained: vec4<f32>,
     @location(1) resolved: vec4<f32>,
     @location(2) statistics: vec4<f32>,
-    @location(3) odd: vec4<f32>,
+    @location(3) spread: vec4<f32>,
 }
 
 struct Range {
@@ -132,12 +134,12 @@ fn matched_statistics(uv: vec2<f32>, extent: vec2<f32>, low: vec2<i32>, high: ve
         return Matched(statistics, true);
     }
     let base = vec2<i32>(floor(uv * extent - 0.5));
-    var score = depth_difference(statistics.z, world);
+    var score = depth_difference(statistics.y, world);
     for (var y = 0; y <= 1; y += 1) {
         for (var x = 0; x <= 1; x += 1) {
             let at = clamp(base + vec2<i32>(x, y), low, high);
             let candidate = textureLoad(history_statistics, at, 0);
-            score = min(score, depth_difference(candidate.z, world));
+            score = min(score, depth_difference(candidate.y, world));
         }
     }
     let margin = max(DEPTH_MARGIN * pixel_world(world.reach), temporal.quantum.x) + temporal.quantum.y;
@@ -161,8 +163,21 @@ fn fresh(color: vec4<f32>, world: Specimen) -> TemporalOutput {
     return TemporalOutput(
         color,
         color,
-        vec4<f32>(1.0, 1.0, encode_reach(world), 0.0),
-        color,
+        vec4<f32>(1.0, encode_reach(world), 0.0, 0.0),
+        vec4<f32>(0.0),
+    );
+}
+
+fn settled(pixel: vec2<i32>) -> bool {
+    return temporal.flags.w > 0.5 && textureLoad(history_mask, pixel, 0).x != 0u;
+}
+
+fn retained(pixel: vec2<i32>) -> TemporalOutput {
+    return TemporalOutput(
+        textureLoad(history_color, pixel, 0),
+        textureLoad(history_color, pixel, 0),
+        textureLoad(history_statistics, pixel, 0),
+        textureLoad(history_spread, pixel, 0),
     );
 }
 
@@ -179,6 +194,9 @@ fn fs_main(input: VertexOutput) -> TemporalOutput {
     if (temporal.flags.x <= 0.5) {
         return fresh(colour, world);
     }
+    if (settled(pixel)) {
+        return retained(pixel);
+    }
     let projection = reproject(world.world, extent);
     if (!projection.valid) {
         return fresh(colour, world);
@@ -189,26 +207,20 @@ fn fs_main(input: VertexOutput) -> TemporalOutput {
     }
     let stored = matched.statistics;
     var held = textureSampleLevel(history_color, history_sampler, projection.uv, 0.0);
-    var odd_held = textureSampleLevel(history_odd, history_sampler, projection.uv, 0.0);
     if (temporal.flags.y > 0.5) {
         let range = neighbourhood(pixel, origin, last);
         held = clamp_history(held, range);
-        odd_held = clamp_history(odd_held, range);
     }
-    let carried = clamp(stored.x, 1.0, temporal.flags.z - 1.0);
-    let odd_carried = clamp(stored.y, 0.0, carried);
+    let carried = clamp(stored.x, 1.0, max(temporal.flags.z - 1.0, 1.0));
     let index = carried + 1.0;
     let resolved = mix(held, colour, 1.0 / index);
-    var odd = odd_held;
-    var odd_count = odd_carried;
-    if (sample_noise(vec2<f32>(pixel), index) < 0.5) {
-        odd_count = odd_carried + 1.0;
-        odd = mix(odd_held, colour, 1.0 / odd_count);
-    }
+    let deviation = (colour - held) * (colour - resolved);
+    let spread = textureSampleLevel(history_spread, history_sampler, projection.uv, 0.0);
+    let variance = spread + (deviation - spread) / carried;
     return TemporalOutput(
         resolved,
         resolved,
-        vec4<f32>(index, odd_count, encode_reach(world), 0.0),
-        odd,
+        vec4<f32>(index, encode_reach(world), 0.0, 0.0),
+        max(variance, vec4<f32>(0.0)),
     );
 }

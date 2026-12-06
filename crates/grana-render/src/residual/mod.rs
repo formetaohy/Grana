@@ -1,0 +1,147 @@
+mod gauge;
+
+use grana_gpu::Pipelines;
+use wgpu::{CommandEncoder, Device, Queue, TextureFormat};
+
+use crate::temporal::History;
+use gauge::{Gauge, Measure};
+
+pub(crate) const DISPLAY_BUDGET: u32 = 256;
+
+pub(crate) const CAPTURE_BUDGET: u32 = 2048;
+
+pub(crate) const TARGET: f32 = 1.0;
+
+pub(crate) const QUANTUM: f32 = 256.0;
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Refinement {
+    Refining { residual: f32, live: u32 },
+    Converged { residual: f32 },
+    Spent { residual: f32 },
+}
+
+impl Default for Refinement {
+    fn default() -> Self {
+        Self::Refining {
+            residual: f32::INFINITY,
+            live: u32::MAX,
+        }
+    }
+}
+
+impl Refinement {
+    pub fn refined(self) -> bool {
+        !matches!(self, Self::Refining { .. })
+    }
+
+    fn of(measured: Option<Measured>, accumulated: u32, budget: u32) -> Self {
+        let Some(measured) = measured else {
+            return Self::default();
+        };
+        match measured.live {
+            0 => Self::Converged {
+                residual: measured.residual,
+            },
+            _ => match accumulated >= budget {
+                true => Self::Spent {
+                    residual: measured.residual,
+                },
+                false => Self::Refining {
+                    residual: measured.residual,
+                    live: measured.live,
+                },
+            },
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+struct Measured {
+    residual: f32,
+    live: u32,
+}
+
+pub(crate) struct Residual {
+    gauge: Gauge,
+    generation: u64,
+    armed: bool,
+    measured: Option<Measured>,
+}
+
+impl Residual {
+    pub(crate) fn new(device: &Device, format: TextureFormat, pipelines: &Pipelines) -> Self {
+        Self {
+            gauge: Gauge::new(device, code_values(format), pipelines),
+            generation: 0,
+            armed: false,
+            measured: None,
+        }
+    }
+
+    pub(crate) fn invalidate(&mut self) {
+        self.generation = self.generation.wrapping_add(1);
+        self.armed = false;
+        self.measured = None;
+    }
+
+    pub(crate) fn armed(&self) -> bool {
+        self.armed
+    }
+
+    pub(crate) fn stage(
+        &mut self,
+        device: &Device,
+        queue: &Queue,
+        encoder: &mut CommandEncoder,
+        history: &History,
+        region: [u32; 4],
+        exposure: f32,
+    ) {
+        self.gauge.stage(
+            device,
+            queue,
+            encoder,
+            history,
+            Measure {
+                region,
+                exposure,
+                generation: self.generation,
+            },
+        );
+        self.armed = true;
+    }
+
+    pub(crate) fn poll(&mut self, device: &Device) -> Result<(), String> {
+        while self.gauge.pending() {
+            let Some((generation, tally)) = self.gauge.poll(device)? else {
+                break;
+            };
+            if generation == self.generation {
+                self.measured = Some(Measured {
+                    residual: tally.residual(),
+                    live: tally.live(),
+                });
+            }
+        }
+        Ok(())
+    }
+
+    pub(crate) fn refinement(&self, accumulated: u32, budget: u32) -> Refinement {
+        Refinement::of(self.measured, accumulated, budget)
+    }
+
+    pub(crate) fn register(&mut self) {
+        self.gauge.register();
+    }
+}
+
+fn code_values(format: TextureFormat) -> f32 {
+    match format {
+        TextureFormat::Bgra8Unorm
+        | TextureFormat::Bgra8UnormSrgb
+        | TextureFormat::Rgba8Unorm
+        | TextureFormat::Rgba8UnormSrgb => 255.0,
+        other => panic!("the presented surface holds eight bit codes, not {other:?}"),
+    }
+}

@@ -3,12 +3,13 @@ use glam::{Mat4, Vec3};
 use grana_gpu::Pipelines;
 use grana_gpu::layout::{sampler, texture, uniform};
 use wgpu::{
-    AddressMode, BindGroup, BindGroupDescriptor, BindGroupEntry, BindGroupLayout, BindingResource,
-    Buffer, BufferDescriptor, BufferUsages, ColorTargetState, ColorWrites, CommandEncoder, Device,
-    FilterMode, FragmentState, LoadOp, Operations, PipelineLayoutDescriptor, PrimitiveState, Queue,
-    RenderPassColorAttachment, RenderPassDescriptor, RenderPipeline, RenderPipelineDescriptor,
-    Sampler, SamplerDescriptor, ShaderModuleDescriptor, ShaderSource, ShaderStages, StoreOp,
-    TextureView, VertexState,
+    AddressMode, BindGroup, BindGroupDescriptor, BindGroupEntry, BindGroupLayout,
+    BindGroupLayoutEntry, BindingResource, BindingType, Buffer, BufferDescriptor, BufferUsages,
+    ColorTargetState, ColorWrites, CommandEncoder, Device, FilterMode, FragmentState, LoadOp,
+    Operations, PipelineLayoutDescriptor, PrimitiveState, Queue, RenderPassColorAttachment,
+    RenderPassDescriptor, RenderPipeline, RenderPipelineDescriptor, Sampler, SamplerDescriptor,
+    ShaderModuleDescriptor, ShaderSource, ShaderStages, StoreOp, TextureSampleType, TextureView,
+    TextureViewDimension, VertexState,
 };
 
 use super::History;
@@ -45,8 +46,8 @@ pub(crate) struct State {
     pub(crate) eye: Vec3,
     pub(crate) intact: bool,
     pub(crate) clamp: bool,
+    pub(crate) frozen: bool,
     pub(crate) ceiling: f32,
-    pub(crate) exposure: f32,
     pub(crate) reach: f32,
     pub(crate) history: f32,
     pub(crate) shift: f32,
@@ -80,6 +81,16 @@ impl Resolve {
                 texture(3, ShaderStages::FRAGMENT),
                 sampler(4, ShaderStages::FRAGMENT),
                 texture(5, ShaderStages::FRAGMENT),
+                BindGroupLayoutEntry {
+                    binding: 6,
+                    visibility: ShaderStages::FRAGMENT,
+                    ty: BindingType::Texture {
+                        sample_type: TextureSampleType::Uint,
+                        view_dimension: TextureViewDimension::D2,
+                        multisampled: false,
+                    },
+                    count: None,
+                },
             ],
         });
         let pipeline_layout = device.create_pipeline_layout(&PipelineLayoutDescriptor {
@@ -187,7 +198,11 @@ impl Resolve {
                 },
                 BindGroupEntry {
                     binding: 5,
-                    resource: BindingResource::TextureView(history.read_odd()),
+                    resource: BindingResource::TextureView(history.read_spread()),
+                },
+                BindGroupEntry {
+                    binding: 6,
+                    resource: BindingResource::TextureView(history.mask()),
                 },
             ],
         })
@@ -214,7 +229,7 @@ impl Resolve {
                 f32::from(u8::from(state.intact)),
                 f32::from(u8::from(state.clamp)),
                 state.ceiling,
-                state.exposure,
+                f32::from(u8::from(state.frozen)),
             ],
             depth: [1.0 / history, 1.0 / state.reach, history, state.reach],
             quantum: [history * DEPTH_QUANTUM, state.shift, 0.0, 0.0],
@@ -235,7 +250,7 @@ impl Resolve {
                 Some(loaded(history.write_color())),
                 Some(loaded(history.resolved())),
                 Some(loaded(history.write_statistics())),
-                Some(loaded(history.write_odd())),
+                Some(loaded(history.write_spread())),
             ],
             ..Default::default()
         });

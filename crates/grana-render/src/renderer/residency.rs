@@ -164,7 +164,7 @@ impl TargetCache {
             temporal.invalidate();
         }
         target.phase = 0;
-        target.age = 0;
+        target.accumulated = 0;
     }
 
     pub(super) fn current(&self) -> Option<&FrameTarget> {
@@ -234,7 +234,7 @@ pub(super) struct FrameTarget {
     pub(super) lens: Option<u64>,
     pub(super) camera: Option<Mat4>,
     pub(super) window: Option<Window>,
-    pub(super) age: u32,
+    pub(super) accumulated: u32,
     pub(super) phase: u32,
 }
 
@@ -296,7 +296,7 @@ impl FrameTarget {
             lens: None,
             camera: None,
             window: None,
-            age: 0,
+            accumulated: 0,
             phase: 0,
         }
     }

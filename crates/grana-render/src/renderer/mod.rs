@@ -9,6 +9,7 @@ mod signature;
 mod timing;
 mod view;
 
+use crate::residual::Refinement;
 use plan::Residence;
 use residency::{FrameTarget, TargetCache};
 use resources::Resources;
@@ -85,7 +86,7 @@ pub struct FrameInfo {
     pub drawn: bool,
     pub samples: u32,
     pub presented: Option<u32>,
-    pub age: u32,
+    pub accumulated: u32,
     pub history: bool,
     pub rebuilt: bool,
     pub settled: bool,
@@ -93,19 +94,21 @@ pub struct FrameInfo {
     pub truncated: bool,
     pub starved: bool,
     pub fading: bool,
-    pub converged: bool,
-    pub exhausted: bool,
+    pub refinement: Refinement,
     pub composed: bool,
-    pub residual: f32,
 }
 
 impl FrameInfo {
     pub fn refined(self) -> bool {
-        self.converged || self.exhausted
+        self.refinement.refined()
     }
 
     pub fn presentable(self) -> bool {
-        self.drawn && self.refined() && self.settled && !self.fading && self.surfaces.complete()
+        self.drawn
+            && self.refinement.refined()
+            && self.settled
+            && !self.fading
+            && self.surfaces.complete()
     }
 }
 
@@ -132,7 +135,7 @@ pub(crate) struct SliceTargets<'a> {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Delivery {
-    samples: Option<NonZeroU32>,
+    budget: u32,
     judge: bool,
     awaits: bool,
     holds: bool,
@@ -141,7 +144,7 @@ pub struct Delivery {
 
 impl Delivery {
     pub const IMMEDIATE: Self = Self {
-        samples: None,
+        budget: crate::residual::DISPLAY_BUDGET,
         judge: true,
         awaits: false,
         holds: false,
@@ -149,7 +152,7 @@ impl Delivery {
     };
 
     pub const ASSURED: Self = Self {
-        samples: Some(NonZeroU32::MIN),
+        budget: 1,
         judge: false,
         awaits: true,
         holds: true,
@@ -158,7 +161,7 @@ impl Delivery {
 
     pub fn sampled(samples: NonZeroU32) -> Self {
         Self {
-            samples: Some(samples),
+            budget: samples.get(),
             judge: false,
             awaits: true,
             holds: false,
@@ -168,7 +171,7 @@ impl Delivery {
 
     pub fn captured(samples: Option<NonZeroU32>) -> Self {
         Self {
-            samples,
+            budget: samples.map_or(crate::residual::CAPTURE_BUDGET, NonZeroU32::get),
             judge: true,
             awaits: false,
             holds: true,
@@ -196,8 +199,15 @@ impl Delivery {
         self.judge
     }
 
-    pub fn samples(self) -> Option<NonZeroU32> {
-        self.samples
+    pub fn budget(self) -> u32 {
+        self.budget
+    }
+
+    pub fn depth(self) -> u32 {
+        match self.judge {
+            true => self.budget,
+            false => crate::residual::DISPLAY_BUDGET,
+        }
     }
 }
 
@@ -268,7 +278,7 @@ pub struct Renderer {
     reclaim: bool,
     degraded: Option<String>,
     temporal: temporal::Resolve,
-    convergence: temporal::Convergence,
+    residual: crate::residual::Residual,
     fade: Option<Fade>,
     sections: Sections,
     sliced: bool,
@@ -328,7 +338,7 @@ impl Renderer {
         });
         let sections = Sections::new(device, &layouts, pipelines);
         let temporal = temporal::Resolve::new(device, &layouts, pipelines);
-        let convergence = temporal::Convergence::new(device, pipelines);
+        let residual = crate::residual::Residual::new(device, format, pipelines);
         let present = Present::new(device, format, pipelines);
         let volume = VolumePass::new(device, &layouts, pipelines);
         let surface = crate::surface::Pipeline::new(device, &layouts, pipelines);
@@ -378,7 +388,7 @@ impl Renderer {
             reclaim: false,
             degraded: None,
             temporal,
-            convergence,
+            residual,
             fade: None,
             sections,
             sliced: false,
@@ -887,7 +897,7 @@ impl Renderer {
         resources.invalidate();
         self.residence.invalidate();
         self.targets.restart();
-        self.convergence.invalidate();
+        self.residual.invalidate();
         self.info = FrameInfo::default();
     }
 
@@ -895,7 +905,7 @@ impl Renderer {
         assert!(samples > 0, "an export draws at least one sample");
         self.targets.clear();
         self.residence.begin_export();
-        self.convergence.invalidate();
+        self.residual.invalidate();
         self.exporting = true;
         self.export_samples = samples;
         self.sweep_shift = 0;
@@ -905,7 +915,7 @@ impl Renderer {
 
     pub fn restart(&mut self) {
         self.targets.restart();
-        self.convergence.invalidate();
+        self.residual.invalidate();
         self.residence.restart();
         self.sweep_shift = 0;
         self.fade = None;
@@ -1060,13 +1070,16 @@ impl Renderer {
             true => self.replan_surface(device, queue, surface)?,
             false => self.fit(device, queue, size, shot.demand(), surface)?,
         }
-        let (mut target, _created) = self.targets.take(
+        let (mut target, created) = self.targets.take(
             device,
             &self.layouts,
             &self.present,
             size,
             self.demand.temporal,
         );
+        if created {
+            self.residual.invalidate();
+        }
         let info = self.render(device, queue, &mut target, frame, shot);
         self.targets.put(target);
         assert!(
@@ -1233,7 +1246,7 @@ impl Renderer {
         resources.damage(&scopes, &mut self.residence, self.time);
         self.residence.bump();
         self.targets.restart();
-        self.convergence.invalidate();
+        self.residual.invalidate();
     }
 
     pub fn request_pick(&mut self, device: &Device, queue: &Queue, point: [u32; 2]) -> bool {

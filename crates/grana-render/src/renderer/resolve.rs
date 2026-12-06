@@ -9,13 +9,14 @@ pub(super) struct Accumulate<'a> {
     pub(super) encoder: &'a mut CommandEncoder,
     pub(super) layouts: &'a Layouts,
     pub(super) temporal: &'a temporal::Resolve,
-    pub(super) convergence: &'a mut temporal::Convergence,
+    pub(super) residual: &'a mut crate::residual::Residual,
     pub(super) scene: &'a BindGroup,
     pub(super) target: &'a mut FrameTarget,
     pub(super) data: &'a FrameData,
     pub(super) region: [u32; 4],
-    pub(super) exposure: f32,
+    pub(super) depth: u32,
     pub(super) volume: bool,
+    pub(super) changed: bool,
     pub(super) reset: bool,
     pub(super) clamp: bool,
     pub(super) reach: f32,
@@ -45,13 +46,14 @@ pub(super) fn accumulate(stage: Accumulate<'_>) -> bool {
         encoder,
         layouts,
         temporal: temporal_pass,
-        convergence,
+        residual,
         scene,
         target,
         data,
         region,
-        exposure,
+        depth,
         volume,
+        changed,
         reset,
         clamp,
         reach,
@@ -68,8 +70,8 @@ pub(super) fn accumulate(stage: Accumulate<'_>) -> bool {
     let previous = history.camera().unwrap_or(current);
     let held = history.reach();
     let shift = (eye - history.eye().unwrap_or(eye)).length();
-    if !intact {
-        convergence.invalidate();
+    if !intact || changed {
+        residual.invalidate();
     }
     temporal_pass.write(
         queue,
@@ -78,8 +80,8 @@ pub(super) fn accumulate(stage: Accumulate<'_>) -> bool {
             eye,
             intact,
             clamp,
-            ceiling: temporal::SAMPLE_BUDGET as f32,
-            exposure,
+            frozen: residual.armed(),
+            ceiling: depth as f32,
             reach,
             history: held,
             shift,

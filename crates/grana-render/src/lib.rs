@@ -25,6 +25,7 @@ mod present;
 mod profile;
 mod renderer;
 mod reserve;
+mod residual;
 mod schema;
 mod section;
 mod shadow;
@@ -53,6 +54,7 @@ pub use mesh::SurfaceInfo;
 pub use pick::PickId;
 pub use profile::{Phase, Profile};
 pub use renderer::{Delivery, Frame, FrameInfo, Placement, Renderer, Requests, ViewInfo};
+pub use residual::Refinement;
 pub use schema::{
     ChannelRow, Digest, Layer, LayerKey, Overlay, SceneFrame, Style, Versions, overlay_digest,
 };

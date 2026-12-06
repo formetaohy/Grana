@@ -451,6 +451,13 @@ impl App {
                 self.capture = None;
                 self.write_capture(&snapshot);
                 self.exiting = true;
+            } else if self.capture_spent() {
+                self.capture = None;
+                let detail = format!(
+                    "it never converged: {}",
+                    self.capture_gate().blocker().describe()
+                );
+                self.abandon_capture(snapshot.path(), detail);
             } else if self.start.elapsed() > CAPTURE_BUDGET {
                 self.capture = None;
                 let detail = format!(
@@ -501,12 +508,17 @@ impl App {
             requested: self.requested_dataset,
             loaded: self.session.scene().is_some(),
             traced: self.session.surfaces_settled(),
+            samples: self.capture.as_ref().and_then(Snapshot::samples),
             info: self.frame_info(),
         }
     }
 
     fn capture_ready(&self) -> bool {
         self.capture_gate().allows()
+    }
+
+    fn capture_spent(&self) -> bool {
+        self.capture_gate().blocker() == gate::Blocker::Spent
     }
 
     fn abandon_capture(&mut self, path: &Path, detail: String) {
@@ -527,18 +539,26 @@ impl App {
             Some(_) => {
                 let info = self.frame_info();
                 let surfaces = info.surfaces;
+                let refinement = match info.refinement {
+                    grana_render::Refinement::Refining { residual, live } => {
+                        format!("{residual:.2} code values over {live} pixels")
+                    }
+                    grana_render::Refinement::Converged { residual } => {
+                        format!("converged at {residual:.2} code values")
+                    }
+                    grana_render::Refinement::Spent { residual } => {
+                        format!("spent its budget at {residual:.2} code values")
+                    }
+                };
                 format!(
-                    "residual {}, level {}, {} of {} bricks resident, {} of {} surface layers drawn with {} dropped, {} samples, converged {}, exhausted {}, fading {}, settled {}, awaiting {}, and {}",
-                    info.residual,
+                    "{refinement} after {} samples, level {}, {} of {} bricks resident, {} of {} surface layers drawn with {} dropped, fading {}, settled {}, awaiting {}, and {}",
+                    info.accumulated,
                     info.view.level,
                     info.view.resident,
                     info.view.demand,
                     surfaces.drawn(),
                     surfaces.requested(),
                     surfaces.dropped(),
-                    info.age,
-                    info.converged,
-                    info.exhausted,
                     info.fading,
                     info.settled,
                     info.awaiting,

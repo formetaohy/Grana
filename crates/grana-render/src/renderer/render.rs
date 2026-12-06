@@ -62,7 +62,6 @@ struct Prepared {
     shadow: plan::ShadowPlan,
     rebuilt: bool,
     ready: bool,
-    stride: u32,
     reach: f32,
     batch: Option<Batch>,
     sweeping: bool,
@@ -86,12 +85,6 @@ enum Halt {
 }
 
 impl Renderer {
-    fn sample_budget(delivery: Delivery) -> u32 {
-        delivery
-            .samples()
-            .map_or(crate::temporal::SAMPLE_BUDGET, |samples| samples.get())
-    }
-
     pub(super) fn render(
         &mut self,
         device: &Device,
@@ -106,6 +99,7 @@ impl Renderer {
         self.info.drawn = false;
         self.info.composed = false;
         self.info.samples = 0;
+        self.info.refinement = crate::Refinement::default();
         self.info.presented = self.residence.shown();
         profile::begin(self.profiler.as_mut(), &mut encoder);
         let mut prepared = match self.prepare(device, queue, &mut encoder, target, &frame, shot) {
@@ -140,11 +134,10 @@ impl Renderer {
             profiler.mark(&mut encoder);
         }
         queue.submit([encoder.finish()]);
-        let stride = prepared.stride;
-        if prepared.started.resets_age() {
-            target.age = 0;
+        if prepared.started.resets_accumulation() {
+            target.accumulated = 0;
         }
-        for _ in 0..stride {
+        {
             let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
                 label: Some("grana.sample"),
             });
@@ -156,11 +149,14 @@ impl Renderer {
             queue.submit([encoder.finish()]);
         }
         if frame.delivery.judges()
-            && let Err(detail) = self.judge(device, queue, target, &frame, &prepared)
+            && let Err(detail) = self.refine(device, queue, target, &frame, prepared.ready)
         {
             self.register();
             return Err(detail);
         }
+        self.info.refinement = self
+            .residual
+            .refinement(self.info.accumulated, frame.delivery.budget());
         let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
             label: Some("grana.present"),
         });
@@ -214,14 +210,6 @@ impl Renderer {
         self.present_region = Some(view.region);
         self.sequence = self.sequence.wrapping_add(1);
         let content = self.residence.generation();
-        let stride = if self.profiling() {
-            1
-        } else {
-            match frame.delivery.samples() {
-                Some(samples) => samples.get(),
-                None => self.convergence.stride(target.age),
-            }
-        };
         let sweeping = self.sweeping(shot.volume) && !shot.slice;
         let tau = match sweeping {
             true => Some(
@@ -544,7 +532,6 @@ impl Renderer {
             shadow: planned,
             rebuilt: stale,
             ready: outlook.ready,
-            stride,
             reach,
             batch,
             sweeping,
@@ -678,14 +665,13 @@ impl Renderer {
             },
             &mut Marks::of(profiler.as_mut()),
         );
-        target.age = target.age.saturating_add(1);
+        target.accumulated = target.accumulated.saturating_add(1);
         target.phase = target.phase.wrapping_add(1);
-        info.exhausted = target.age >= Self::sample_budget(self.delivery);
         if prepared.streamed {
             residence.restart();
         }
         info.drawn = true;
-        info.age = target.age;
+        info.accumulated = target.accumulated;
         info.samples = info.samples.saturating_add(1);
         info.composed = true;
         info.presented = Some(frame.time);
@@ -860,7 +846,7 @@ impl Renderer {
         let Self {
             layouts,
             temporal,
-            convergence,
+            residual,
             resources,
             info,
             dummy_normal,
@@ -877,20 +863,21 @@ impl Renderer {
             return;
         }
         let view = prepared.shot.view;
-        let restarted = target.age == 1;
+        let restarted = target.accumulated == 1;
         let intact = resolve::accumulate(resolve::Accumulate {
             device,
             queue,
             encoder,
             layouts,
             temporal,
-            convergence,
+            residual,
             scene: resources.scene.group(),
             target,
             data: &prepared.data,
             region: view.region,
-            exposure: frame.exposure,
+            depth: frame.delivery.depth(),
             volume: prepared.shot.volume,
+            changed: prepared.started.resets_accumulation(),
             reset: prepared.started.refresh && restarted,
             clamp: prepared.started.clamps_history(),
             reach: prepared.reach,
@@ -898,51 +885,39 @@ impl Renderer {
             dummy_volume,
         });
         info.history = intact;
-        info.age = target.age;
+        info.accumulated = target.accumulated;
     }
 
-    fn judge(
+    fn refine(
         &mut self,
         device: &Device,
         queue: &Queue,
-        target: &mut FrameTarget,
+        target: &FrameTarget,
         frame: &Frame<'_, '_>,
-        prepared: &Prepared,
+        ready: bool,
     ) -> Result<(), String> {
-        let Self {
-            convergence, info, ..
-        } = self;
-        if !prepared.ready
-            || !info.drawn
-            || convergence.converged()
-            || frame.delivery.samples().is_some()
-            || target.age < crate::temporal::SAMPLE_FLOOR
-        {
+        if !ready || !self.info.drawn {
             return Ok(());
         }
-        let Some(history) = target.temporal.as_ref() else {
-            return Ok(());
-        };
-        let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
-            label: Some("grana.judge"),
-        });
-        convergence.evaluate(
-            device,
-            queue,
-            &mut encoder,
-            history,
-            prepared.shot.view.region,
-            frame.exposure,
-        );
-        queue.submit([encoder.finish()]);
-        convergence.poll(device)?;
-        info.residual = convergence.residual();
-        info.converged = convergence.converged();
-        Ok(())
+        if let Some(history) = target.temporal.as_ref() {
+            let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                label: Some("grana.residual"),
+            });
+            self.residual.stage(
+                device,
+                queue,
+                &mut encoder,
+                history,
+                frame.viewport,
+                frame.exposure,
+            );
+            queue.submit([encoder.finish()]);
+        }
+        self.residual.poll(device)
     }
 
     fn register(&mut self) {
-        self.convergence.register();
+        self.residual.register();
     }
 
     fn show(
