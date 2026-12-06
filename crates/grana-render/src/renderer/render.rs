@@ -86,6 +86,12 @@ enum Halt {
 }
 
 impl Renderer {
+    fn sample_budget(delivery: Delivery) -> u32 {
+        delivery
+            .samples()
+            .map_or(crate::temporal::SAMPLE_BUDGET, |samples| samples.get())
+    }
+
     pub(super) fn render(
         &mut self,
         device: &Device,
@@ -674,6 +680,7 @@ impl Renderer {
         );
         target.age = target.age.saturating_add(1);
         target.phase = target.phase.wrapping_add(1);
+        info.exhausted = target.age >= Self::sample_budget(self.delivery);
         if prepared.streamed {
             residence.restart();
         }
@@ -908,6 +915,7 @@ impl Renderer {
         if !prepared.ready
             || !info.drawn
             || convergence.converged()
+            || frame.delivery.samples().is_some()
             || target.age < crate::temporal::SAMPLE_FLOOR
         {
             return Ok(());
@@ -930,7 +938,6 @@ impl Renderer {
         convergence.poll(device)?;
         info.residual = convergence.residual();
         info.converged = convergence.converged();
-        info.exhausted = target.age >= crate::temporal::SAMPLE_BUDGET;
         Ok(())
     }
 

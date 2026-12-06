@@ -87,6 +87,12 @@ impl Surfaces {
                 if let Some(set) = scene.traced_object(channel) {
                     scene.install_optional(set, time, None);
                 }
+                grana_log::info!(
+                    target: "grana::session",
+                    channel,
+                    time,
+                    "the labels hold no surface to trace"
+                );
                 self.lifted.insert((channel, time), Lift::Absent);
                 (true, None)
             }
@@ -126,6 +132,13 @@ impl Surfaces {
             .tried
             .remove(&key)
             .expect("a surface that used its attempts keeps their last detail");
+        grana_log::error!(
+            target: "grana::session",
+            channel,
+            time,
+            %detail,
+            "the channel surface used its attempts and was lifted"
+        );
         self.lifted.insert(key, Lift::Failed);
         Some(Notice::SurfaceTraceFailed(detail))
     }
