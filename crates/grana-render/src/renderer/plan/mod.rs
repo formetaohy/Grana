@@ -1,4 +1,4 @@
-use super::signature::{SceneSummary, ShadowKeys, ShadowVolume, digest};
+use super::signature::{SceneSummary, ShadowKeys, digest};
 use super::view::View;
 use super::*;
 use crate::brick::BrickTable;
@@ -63,9 +63,8 @@ pub(super) fn ray(
     table: &BrickTable,
     scale: f32,
     height: u32,
-    solid: Option<crate::frame::Solid>,
 ) -> crate::frame::March {
-    crate::frame::march(camera, table, scale, height, solid)
+    crate::frame::march(camera, table, scale, height)
 }
 
 pub(super) struct Frame<'a> {
@@ -128,26 +127,17 @@ pub(super) fn data(frame: Frame<'_>) -> FrameData {
 pub(super) struct ShadowFrame<'a> {
     pub(super) scene: &'a SceneFrame<'a>,
     pub(super) pyramid: &'a Pyramid,
-    pub(super) window: Window,
     pub(super) versions: Versions,
     pub(super) summary: &'a mut Option<SceneSummary>,
-    pub(super) channel: u64,
-    pub(super) time: u32,
-    pub(super) content: u32,
 }
 
 #[derive(Clone, Copy)]
 pub(super) struct ShadowPlan {
     pub(super) space: ShadowSpace,
     pub(super) keys: ShadowKeys,
-    pub(super) window: Window,
 }
 
 impl ShadowPlan {
-    pub(super) fn volume(self) -> u64 {
-        self.keys.volume()
-    }
-
     pub(super) fn objects(self) -> u64 {
         self.keys.objects()
     }
@@ -157,12 +147,8 @@ pub(super) fn shadow(frame: ShadowFrame<'_>) -> ShadowPlan {
     let ShadowFrame {
         scene,
         pyramid,
-        window,
         versions,
         summary,
-        channel,
-        time,
-        content,
     } = frame;
     let finest = pyramid.level(0);
     let world = Vec3::from(finest.world_extent());
@@ -181,21 +167,8 @@ pub(super) fn shadow(frame: ShadowFrame<'_>) -> ShadowPlan {
         versions.classification(),
         held.visibility(),
     ]);
-    let keys = ShadowKeys::of(
-        layers,
-        ShadowVolume {
-            time,
-            content,
-            style: channel,
-            window,
-        },
-        &space,
-    );
-    ShadowPlan {
-        space,
-        keys,
-        window,
-    }
+    let keys = ShadowKeys::of(layers, &space);
+    ShadowPlan { space, keys }
 }
 
 mod residence;

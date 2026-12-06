@@ -1,4 +1,3 @@
-use crate::style::VolumeStyle;
 use crate::transfer::TransferFunction;
 
 #[derive(Clone, Debug, PartialEq)]
@@ -6,16 +5,10 @@ pub struct Appearance {
     transfer: Option<TransferFunction>,
     opacity: f32,
     enabled: bool,
-    volume: VolumeStyle,
 }
 
 impl Appearance {
-    pub fn new(
-        transfer: Option<TransferFunction>,
-        opacity: f32,
-        enabled: bool,
-        volume: VolumeStyle,
-    ) -> Self {
+    pub fn new(transfer: Option<TransferFunction>, opacity: f32, enabled: bool) -> Self {
         assert!(
             (0.0..=1.0).contains(&opacity),
             "a channel opacity lies in the unit interval"
@@ -24,7 +17,6 @@ impl Appearance {
             transfer,
             opacity,
             enabled,
-            volume,
         }
     }
 
@@ -38,9 +30,5 @@ impl Appearance {
 
     pub fn enabled(&self) -> bool {
         self.enabled
-    }
-
-    pub fn volume(&self) -> VolumeStyle {
-        self.volume
     }
 }

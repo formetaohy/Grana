@@ -34,7 +34,7 @@ use grana_scene::{
 };
 use grana_volume::{
     CHANNEL_LIMIT, Calibration, CalibrationOrigin, Clip, Fingerprint, Intensity, Region, Spacing,
-    Stop, TransferFunction, VolumeMode, VolumeStyle,
+    Stop, TransferFunction,
 };
 use grana_warp::{Grid, Warp};
 
@@ -582,10 +582,9 @@ impl Decode for ChannelState {
         } else {
             None
         };
-        let mode = VolumeMode::from_index(reader.u8()? as usize).ok_or(FAULT_TAG)?;
-        let isovalue = reader.f32()?;
-        if !(0.0..=1.0).contains(&isovalue) {
-            return Err(FAULT_VALUE);
+        if reader.schema() <= 107 {
+            reader.u8()?;
+            reader.f32()?;
         }
         Ok(Self {
             enabled,
@@ -593,7 +592,6 @@ impl Decode for ChannelState {
             window,
             tint,
             transfer,
-            volume: VolumeStyle::new(mode, isovalue),
         })
     }
 }

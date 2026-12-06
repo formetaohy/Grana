@@ -14,8 +14,8 @@ use crate::{
     MaskEditSpec, MaskFilterSpec, MaskSpec, MaterialSpec, MeasureSpec, MeasuredSpec, MetricSpec,
     NamedViewSpec, OriginSpec, PairSpec, PartSpec, Protocol, ProtocolError, RatioSpec, RegionSpec,
     RegistrationSpec, RelationSpec, RenderSpec, RestoreSpec, SetSpec, SmoothSpec, SnapshotSpec,
-    SortSpec, SourceSpec, SurfaceEditSpec, TermSpec, TrackSpec, TransferSpec, ViewSpec, VolumeSpec,
-    WarpSpec, WindowSpec,
+    SortSpec, SourceSpec, SurfaceEditSpec, TermSpec, TrackSpec, TransferSpec, ViewSpec, WarpSpec,
+    WindowSpec,
 };
 
 impl Protocol {
@@ -214,7 +214,6 @@ impl Protocol {
                     high: channel.window.max(),
                 },
                 transfer: TransferSpec::of(channel.transfer()),
-                volume: Some(VolumeSpec::of(channel.volume())),
             })
             .collect::<Vec<_>>();
         let mask = scene

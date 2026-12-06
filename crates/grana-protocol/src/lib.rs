@@ -23,8 +23,8 @@ pub use spec::{
     NamedViewSpec, NodeSpec, PairSpec, PartSpec, ProfileSampleSpec, ProfileSpec, RatioSpec,
     RegionSpec, RegistrationSpec, RelationSpec, RemovalSpec, RenderSpec, RestoreSpec, SetSpec,
     ShadingSpec, SliceSpec, SmoothSpec, SnapshotSpec, SortSpec, SourceSpec, StitchSpec, StopSpec,
-    SurfaceEditSpec, TermSpec, TimelineSpec, TrackSpec, TransferSpec, ViewSpec, VolumeSpec,
-    WarpSpec, WindowSpec,
+    SurfaceEditSpec, TermSpec, TimelineSpec, TrackSpec, TransferSpec, ViewSpec, WarpSpec,
+    WindowSpec,
 };
 pub use stage::Staged;
 pub use step::Step;

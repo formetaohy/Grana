@@ -41,14 +41,13 @@ impl Resources {
     pub(super) fn new(
         device: &Device,
         layouts: &Layouts,
-        pipelines: &Pipelines,
         sampler: &Sampler,
         dummy: &TextureView,
         pyramid: &Pyramid,
         plan: &Plan,
     ) -> Result<Self, Shortfall> {
         match grana_gpu::scoped(device, || {
-            Self::allocate(device, layouts, pipelines, sampler, dummy, pyramid, plan)
+            Self::allocate(device, layouts, sampler, dummy, pyramid, plan)
         }) {
             Ok(Ok(resources)) => Ok(resources),
             Ok(Err(detail)) => Err(Shortfall::Detail(detail)),
@@ -62,7 +61,6 @@ impl Resources {
     fn allocate(
         device: &Device,
         layouts: &Layouts,
-        pipelines: &Pipelines,
         sampler: &Sampler,
         dummy: &TextureView,
         pyramid: &Pyramid,
@@ -107,7 +105,7 @@ impl Resources {
                 resource: occupancy.buffer().as_entire_binding(),
             }],
         });
-        let shadow = Shadow::new(device, layouts, pipelines, pyramid);
+        let shadow = Shadow::new(device, layouts);
         let coverage = crate::table::Coverage::of(pyramid);
         let scene = crate::table::SceneTable::new(
             device,
@@ -202,7 +200,6 @@ impl Resources {
     pub(super) fn invalidate(&mut self) {
         self.upload.discard();
         self.atlas.reset();
-        self.shadow.forget();
         self.summary = None;
     }
     pub(super) fn scopes(&self, damages: &[Damage]) -> Vec<(Region, ChannelSet)> {
@@ -236,7 +233,6 @@ impl Resources {
             atlas,
             bricks,
             arena,
-            shadow,
             upload,
             ..
         } = self;
@@ -245,10 +241,8 @@ impl Resources {
             return;
         }
         for brick in &evicted {
-            if let Some(table) = bricks[brick.level].as_mut()
-                && table.drop_record(arena, brick.index, brick.time)
-            {
-                shadow.mark(brick.level, brick.index);
+            if let Some(table) = bricks[brick.level].as_mut() {
+                table.drop_record(arena, brick.index, brick.time);
             }
         }
         for table in bricks.iter_mut().flatten() {
@@ -269,7 +263,6 @@ impl Resources {
             atlas,
             bricks,
             upload,
-            shadow,
             ..
         } = self;
         let refreshes = residence.refreshes();
@@ -277,10 +270,8 @@ impl Resources {
         let mut resident = Vec::new();
         let mut dropped = Vec::new();
         for brick in atlas.evict(|held| held == time) {
-            if let Some(table) = bricks[brick.level].as_mut()
-                && table.drop_record(arena, brick.index, brick.time)
-            {
-                shadow.mark(brick.level, brick.index);
+            if let Some(table) = bricks[brick.level].as_mut() {
+                table.drop_record(arena, brick.index, brick.time);
             }
         }
         for (region, channels) in scopes {
@@ -316,10 +307,8 @@ impl Resources {
             }
         }
         for (brick_time, level, index) in released {
-            if let Some(table) = bricks[level].as_mut()
-                && table.drop_record(arena, index, brick_time)
-            {
-                shadow.mark(level, index);
+            if let Some(table) = bricks[level].as_mut() {
+                table.drop_record(arena, index, brick_time);
             }
         }
         for table in bricks.iter_mut().flatten() {
@@ -343,7 +332,6 @@ impl Resources {
             upload,
             staged,
             occupancy,
-            shadow,
             ..
         } = self;
         let content = residence.content();
@@ -395,9 +383,6 @@ impl Resources {
                     continue;
                 };
                 prefetched.remove(request);
-                let bound = tables[level]
-                    .as_ref()
-                    .is_some_and(|table| table.time() == Some(held));
                 if let Some(slot) = atlas.slot(held, level, index) {
                     let refresh = refreshes.remove(request);
                     if refresh || !scope.covers(total) {
@@ -407,9 +392,6 @@ impl Resources {
                         }
                         occupancy.touch(slot);
                         generation += 1;
-                        if bound {
-                            shadow.mark(level, index);
-                        }
                     }
                     settled.push(*request);
                     continue;
@@ -423,11 +405,8 @@ impl Resources {
                     .is_some_and(|table| table.time() == Some(held));
                 if packed.empty() {
                     forgotten.extend(atlas.assign_hollow(held, level, index));
-                    if publish {
-                        if let Some(table) = tables[level].as_mut() {
-                            table.set_record(arena, index, BrickRecord::hollow(held, content));
-                        }
-                        shadow.mark(level, index);
+                    if publish && let Some(table) = tables[level].as_mut() {
+                        table.set_record(arena, index, BrickRecord::hollow(held, content));
                     }
                     generation += 1;
                     settled.push(*request);
@@ -447,10 +426,8 @@ impl Resources {
         let mut evicted = Vec::new();
         let slots = atlas.reserve(time, missing.len(), &mut evicted);
         for brick in evicted {
-            if let Some(other) = tables.get_mut(brick.level).and_then(Option::as_mut)
-                && other.drop_record(arena, brick.index, brick.time)
-            {
-                shadow.mark(brick.level, brick.index);
+            if let Some(other) = tables.get_mut(brick.level).and_then(Option::as_mut) {
+                other.drop_record(arena, brick.index, brick.time);
             }
             released.push((brick.time, brick.level, brick.index));
         }
@@ -479,7 +456,6 @@ impl Resources {
                     pending.index,
                     BrickRecord::new(*slot + 1, pending.held, content),
                 );
-                shadow.mark(pending.level, pending.index);
             }
             generation += 1;
             settled.push(pending.request);

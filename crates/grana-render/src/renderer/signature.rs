@@ -1,6 +1,5 @@
 use super::*;
 use crate::schema::{Digest, Layer, Versions};
-use crate::window::Window;
 
 #[derive(Clone, Copy)]
 pub(super) struct Signature<'a> {
@@ -65,42 +64,14 @@ pub(super) fn digest(words: &[u64]) -> u64 {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) struct ShadowKeys {
-    volume: u64,
     objects: u64,
 }
 
-#[derive(Clone, Copy)]
-pub(super) struct ShadowVolume {
-    pub(super) time: u32,
-    pub(super) content: u32,
-    pub(super) style: u64,
-    pub(super) window: Window,
-}
-
 impl ShadowKeys {
-    pub(super) fn of(layers: u64, volume: ShadowVolume, space: &ShadowSpace) -> Self {
-        let ShadowVolume {
-            time,
-            content,
-            style,
-            window,
-        } = volume;
-        let space = space.digest();
+    pub(super) fn of(layers: u64, space: &ShadowSpace) -> Self {
         Self {
-            volume: digest(&[
-                style,
-                window.target as u64,
-                window.last as u64,
-                u64::from(time),
-                u64::from(content),
-                space,
-            ]),
-            objects: digest(&[layers, space]),
+            objects: digest(&[layers, space.digest()]),
         }
-    }
-
-    pub(super) fn volume(self) -> u64 {
-        self.volume
     }
 
     pub(super) fn objects(self) -> u64 {
@@ -172,8 +143,6 @@ pub(super) fn channel_style(channels: &[crate::ChannelRow]) -> u64 {
         let mut row = (channel.visible as u64) ^ ((channel.opacity.to_bits() as u64) << 1);
         row = row.rotate_left(17) ^ (channel.intensity.min().to_bits() as u64);
         row = row.rotate_left(17) ^ (channel.intensity.max().to_bits() as u64);
-        row = row.rotate_left(17) ^ ((channel.volume.mode().index() as u64) << 3);
-        row = row.rotate_left(17) ^ (channel.volume.isovalue().to_bits() as u64);
         row = row.rotate_left(17) ^ u64::from(channel.transfer.stops().is_some());
         for stop in channel.transfer.stops().unwrap_or_default() {
             row = row.rotate_left(11) ^ (stop.position().to_bits() as u64);

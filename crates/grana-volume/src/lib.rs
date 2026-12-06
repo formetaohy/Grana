@@ -27,7 +27,6 @@ mod slice;
 mod spacing;
 mod statistics;
 mod stretch;
-mod style;
 mod transfer;
 mod volume;
 mod voxel;
@@ -67,7 +66,6 @@ pub use slice::SliceFrame;
 pub use spacing::Spacing;
 pub use statistics::{Measured, Statistics};
 pub use stretch::Stretch;
-pub use style::{VolumeMode, VolumeStyle};
 pub use transfer::{
     Stop, TransferFunction, linear_to_srgb, srgb_component_to_linear, srgb_to_linear,
 };

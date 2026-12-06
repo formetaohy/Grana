@@ -26,8 +26,6 @@ struct StyleData {
 
 @group(0) @binding(0) var<uniform> mesh: MeshUniforms;
 @group(2) @binding(0) var<storage, read> styles: array<StyleData>;
-@group(3) @binding(0) var shadow_tau: texture_3d<f32>;
-@group(3) @binding(1) var shadow_sampler: sampler;
-@group(3) @binding(3) var shadow_objects: texture_depth_2d;
-@group(3) @binding(4) var shadow_compare: sampler_comparison;
+@group(3) @binding(0) var shadow_objects: texture_depth_2d;
+@group(3) @binding(1) var shadow_compare: sampler_comparison;
 @group(7) @binding(0) var ao_map: texture_2d<f32>;

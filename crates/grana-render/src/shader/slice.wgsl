@@ -25,9 +25,7 @@ fn slice_color(point: vec3<f32>) -> vec4<f32> {
                 if (channel_empty(channel, value)) {
                     continue;
                 }
-                if (!channel_isosurface(channel) && !channel_maximum(channel)) {
-                    alpha = 1.0 - exp(-extinction.a * alpha);
-                }
+                alpha = 1.0 - exp(-extinction.a * alpha);
             }
             if (alpha <= 0.0) {
                 continue;

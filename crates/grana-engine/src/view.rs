@@ -243,8 +243,6 @@ pub fn key(scene: &Scene) -> Key {
         display.real(channel.opacity);
         display.real(channel.window.min());
         display.real(channel.window.max());
-        display.mix(channel.volume().mode().index() as u64);
-        display.real(channel.volume().isovalue());
         display.flag(channel.transfer().stops().is_some());
         for stop in channel.transfer().stops().unwrap_or_default() {
             display.real(stop.position());
@@ -583,7 +581,6 @@ fn channel_rows(scene: &Scene, labels: Vec<Option<Labels>>) -> Vec<ChannelRow> {
             opacity: channel.opacity,
             intensity: channel.window,
             transfer: channel.transfer().clone(),
-            volume: channel.volume(),
             labels: labels.next().flatten(),
         })
         .collect()

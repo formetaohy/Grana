@@ -288,7 +288,7 @@ fn dataset(pyramid: &Pyramid, slots: Slots, record_limit: usize, labels: usize) 
     charges.set(Charge::Atlas, atlas::bytes(slots, pyramid.channels()));
     charges.set(Charge::Records, brick::size(records));
     charges.set(Charge::Occupancy, occupancy::bytes(capacity));
-    charges.set(Charge::Shadow, shadow::bytes(pyramid));
+    charges.set(Charge::Shadow, shadow::bytes());
     charges.set(
         Charge::Scene,
         table::bytes(labels, palette_entries(pyramid)),
@@ -302,7 +302,7 @@ fn per_slot(slot_bytes: u64) -> u64 {
 }
 
 fn floor(pyramid: &Pyramid, labels: usize) -> u64 {
-    shadow::bytes(pyramid)
+    shadow::bytes()
         + table::bytes(labels, palette_entries(pyramid))
         + 2 * crate::peak::SUPPORT_BYTES
 }

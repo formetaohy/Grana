@@ -255,39 +255,6 @@ pub(super) fn display<'a>(
             opacity: value.clamp(0.0, 1.0),
         },
     ));
-    let volume = scene.channels[index].volume();
-    if !indexed {
-        let modes = VolumeMode::ALL.map(|mode| volume_mode_label(language, mode));
-        children.push(view::segmented_fill(
-            ctx,
-            "display.volume",
-            &modes,
-            volume.mode().index(),
-            move |selected| {
-                Message::Command(Command::SetVolumeMode {
-                    channel: index,
-                    mode: VolumeMode::from_index(selected)
-                        .expect("the segment names a volume mode"),
-                })
-            },
-        ));
-    }
-    if !indexed && volume.mode() == VolumeMode::Isosurface {
-        let isovalue = volume.isovalue();
-        let value = format!("{:.0}", current.value(isovalue));
-        children.push(view::slider_readout(
-            ctx,
-            "display.isovalue",
-            Some(grana_i18n::inspector::iso_value(language)),
-            isovalue,
-            (0.0..=1.0, false),
-            &value,
-            move |value| Command::SetIsovalue {
-                channel: index,
-                isovalue: value.clamp(0.0, 1.0),
-            },
-        ));
-    }
     if !indexed {
         let anchor = grana_ui::Key::new("display.tint");
         let swatch = grana_ui::widget::color_swatch(tint, 18.0).key(anchor);
@@ -671,14 +638,6 @@ pub(super) fn display<'a>(
         ));
     }
     view::card(ctx, 8.0, children)
-}
-
-fn volume_mode_label(language: grana_i18n::Language, mode: VolumeMode) -> &'static str {
-    match mode {
-        VolumeMode::Blend => grana_i18n::inspector::blend(language),
-        VolumeMode::Maximum => grana_i18n::inspector::maximum_projection(language),
-        VolumeMode::Isosurface => grana_i18n::inspector::isosurface(language),
-    }
 }
 
 pub(super) fn transfer_colors(transfer: &TransferFunction) -> Vec<Color> {

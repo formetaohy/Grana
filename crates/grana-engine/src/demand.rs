@@ -1,6 +1,5 @@
 use grana_render::Demand;
 use grana_scene::{ObjectKind, ObjectSet, Scene};
-use grana_volume::VolumeMode;
 
 pub fn demand(scene: &Scene) -> Demand {
     let mut demand = Demand::none();
@@ -9,9 +8,6 @@ pub fn demand(scene: &Scene) -> Demand {
         .channels
         .iter()
         .any(|channel| channel.enabled && channel.opacity > 0.0);
-    demand.projection = scene.channels.iter().any(|channel| {
-        channel.enabled && channel.opacity > 0.0 && channel.volume().mode() == VolumeMode::Maximum
-    });
     for set in scene.objects.iter() {
         if !scene.shown(set) {
             continue;

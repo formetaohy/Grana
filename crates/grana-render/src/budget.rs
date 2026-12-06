@@ -24,9 +24,7 @@ const AO_BYTES: u64 = 2;
 
 const SURFACE_BYTES: u64 = 16;
 
-const VOLUME_BYTES: u64 = 40;
-
-const CARRY_BYTES: u64 = 40;
+const VOLUME_BYTES: u64 = 4;
 
 const SPLAT_SHARE: u64 = 8;
 
@@ -56,28 +54,6 @@ pub fn splat_budget(total: u64) -> u64 {
     (total / SPLAT_SHARE).max(1)
 }
 
-pub(crate) fn carry(size: [u32; 2]) -> u64 {
-    assert!(
-        size[0] > 0 && size[1] > 0,
-        "a carried volume covers a positive view"
-    );
-    u64::from(size[0]) * u64::from(size[1]) * CARRY_BYTES
-}
-
-pub(crate) fn march(size: [u32; 2], demand: Demand) -> u64 {
-    match demand.volume {
-        true => carry(size) + sweep(size, demand),
-        false => 0,
-    }
-}
-
-pub(crate) fn sweep(size: [u32; 2], demand: Demand) -> u64 {
-    match demand.volume {
-        true => crate::sweep::bytes(size),
-        false => 0,
-    }
-}
-
 pub(crate) fn splat_reservation(total: u64, demand: Demand) -> u64 {
     if demand.splats {
         splat_budget(total)
@@ -90,7 +66,6 @@ pub(crate) fn splat_reservation(total: u64, demand: Demand) -> u64 {
 pub struct Demand {
     pub surfaces: bool,
     pub volume: bool,
-    pub projection: bool,
     pub transparent: bool,
     pub splats: bool,
     pub temporal: bool,
@@ -105,7 +80,6 @@ impl Demand {
         Self {
             surfaces: true,
             volume: true,
-            projection: true,
             transparent: true,
             splats: true,
             temporal: true,
@@ -156,11 +130,9 @@ fn textures(size: [u32; 2], demand: Demand) -> u64 {
     }
     if demand.volume {
         textures += pixels * VOLUME_BYTES;
-    }
-    if demand.projection {
         textures += pixels * crate::peak::BUDGET_BYTES;
     }
-    if demand.surfaces || demand.volume {
+    if demand.surfaces {
         textures += pixels * (NORMAL_BYTES + AO_BYTES) + half * (AO_BYTES + SURFACE_BYTES);
     }
     textures

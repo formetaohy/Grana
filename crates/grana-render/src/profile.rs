@@ -161,12 +161,6 @@ impl Profiler {
         self.marks += 1;
     }
 
-    pub(super) fn close(&mut self, encoder: &mut CommandEncoder) {
-        while self.enabled && self.marks < Phase::MARKS {
-            self.mark(encoder);
-        }
-    }
-
     pub(super) fn resolve(&mut self, device: &Device, queue: &Queue) {
         if !self.enabled || self.marks < Phase::MARKS {
             return;

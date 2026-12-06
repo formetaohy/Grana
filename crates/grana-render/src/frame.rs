@@ -65,15 +65,8 @@ pub(crate) struct FrameData {
     pub packs: [u32; 4],
     pub levels: [LevelField; LEVEL_LIMIT],
     pub window: [u32; 4],
-    pub solid: [f32; 4],
-    pub slab: [f32; 4],
     pub peak: [u32; 4],
-    pub sweep: [f32; 4],
-    pub sweep_jitter: [[f32; 4]; SWEEP_LIMIT],
-    pub sweep_lens: [[f32; 4]; SWEEP_LIMIT],
 }
-
-pub(crate) const SWEEP_LIMIT: usize = 32;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct CullKey {
@@ -97,7 +90,7 @@ impl CullKey {
 }
 
 const _: () = {
-    assert!(size_of::<FrameData>() == 2640);
+    assert!(size_of::<FrameData>() == 1568);
     assert!(std::mem::offset_of!(FrameData, region_axis) == 224);
     assert!(std::mem::offset_of!(FrameData, planes) == 352);
     assert!(std::mem::offset_of!(FrameData, light_view) == 448);
@@ -115,12 +108,7 @@ const _: () = {
     assert!(std::mem::offset_of!(FrameData, packs) == 880);
     assert!(std::mem::offset_of!(FrameData, levels) == 896);
     assert!(std::mem::offset_of!(FrameData, window) == 1536);
-    assert!(std::mem::offset_of!(FrameData, solid) == 1552);
-    assert!(std::mem::offset_of!(FrameData, slab) == 1568);
-    assert!(std::mem::offset_of!(FrameData, peak) == 1584);
-    assert!(std::mem::offset_of!(FrameData, sweep) == 1600);
-    assert!(std::mem::offset_of!(FrameData, sweep_jitter) == 1616);
-    assert!(std::mem::offset_of!(FrameData, sweep_lens) == 2128);
+    assert!(std::mem::offset_of!(FrameData, peak) == 1552);
     assert!(size_of::<LevelField>() == 80);
 };
 
@@ -149,54 +137,11 @@ pub(crate) struct VolumeView<'a> {
 #[derive(Clone, Copy)]
 pub(crate) struct Ray {
     pub(crate) step: f32,
-    pub(crate) solid: f32,
     pub(crate) bounds: [u32; 4],
     pub(crate) channels: usize,
 }
 
 impl FrameData {
-    pub(crate) fn slab(&mut self, slab: Option<crate::slab::Slab>, accumulate: bool) {
-        self.slab = match slab {
-            Some(slab) => [
-                slab.low as f32,
-                slab.high as f32,
-                f32::from(u8::from(accumulate)),
-                slab.axis as f32,
-            ],
-            None => [-1.0, -1.0, f32::from(u8::from(accumulate)), 0.0],
-        };
-    }
-
-    pub(crate) fn sweep(&mut self, step: crate::sweep::Step) {
-        assert!(
-            step.count > 0
-                && step.count as usize <= SWEEP_LIMIT
-                && step.shift + step.count <= step.total,
-            "a sweep draw marches a run of samples the state buffer holds"
-        );
-        self.sweep = [
-            step.shift as f32,
-            step.count as f32,
-            step.total as f32,
-            f32::from(u8::from(step.resumed)),
-        ];
-    }
-
-    pub(crate) fn sweep_sample(
-        &mut self,
-        index: usize,
-        phase: u32,
-        jitter: glam::Vec2,
-        lens: [f32; 4],
-    ) {
-        assert!(
-            index < SWEEP_LIMIT,
-            "a sweep draw writes the samples it marches"
-        );
-        self.sweep_jitter[index] = [jitter.x, jitter.y, phase as f32, 0.0];
-        self.sweep_lens[index] = lens;
-    }
-
     pub fn new(
         view: VolumeView<'_>,
         ladder: Ladder<'_>,
@@ -207,10 +152,6 @@ impl FrameData {
         assert!(
             ray.step.is_finite() && ray.step > 0.0,
             "a frame marches at a positive step"
-        );
-        assert!(
-            ray.solid.is_finite() && ray.solid > 0.0,
-            "a frame tests solids at a positive step"
         );
         assert!(
             ray.bounds[0] > 0 && ray.bounds[1] >= ray.bounds[0],
@@ -304,8 +245,6 @@ impl FrameData {
             inverses: std::array::from_fn(|axis| first.inverses[axis].extend(0.0).to_array()),
             levels,
             window: [window.count() as u32, span, 0, 0],
-            solid: [ray.solid, 0.0, 0.0, 0.0],
-            slab: [-1.0, -1.0, 0.0, 0.0],
             peak: [0; 4],
             projection: [
                 f32::from(u8::from(orthographic)),
@@ -320,9 +259,6 @@ impl FrameData {
             occupancy: [1.0, 0.0, 0.0, 0.0],
             bounds: ray.bounds,
             packs: [0; 4],
-            sweep: [0.0; 4],
-            sweep_jitter: [[0.0; 4]; SWEEP_LIMIT],
-            sweep_lens: [[0.0; 4]; SWEEP_LIMIT],
         }
     }
 }
@@ -367,26 +303,8 @@ pub(super) const REACH_MARGIN: f32 = 1.25;
 
 pub(super) const SAMPLE_CEILING: u32 = 8192;
 
-const SOLID_FRACTION: f32 = 0.5;
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Solid {
-    Isosurface,
-    Categorical,
-}
-
-impl Solid {
-    fn fraction(self) -> f32 {
-        match self {
-            Self::Isosurface => SOLID_FRACTION,
-            Self::Categorical => 1.0,
-        }
-    }
-}
-
 pub(super) struct March {
     pub(super) step: f32,
-    pub(super) solid: f32,
     pub(super) bounds: [u32; 4],
 }
 
@@ -406,18 +324,9 @@ fn voxel_length(camera: &Camera, table: &BrickTable) -> f32 {
     }
 }
 
-pub(super) fn march(
-    camera: &Camera,
-    table: &BrickTable,
-    step_scale: f32,
-    height: u32,
-    solid: Option<Solid>,
-) -> March {
+pub(super) fn march(camera: &Camera, table: &BrickTable, step_scale: f32, height: u32) -> March {
     let voxel = voxel_length(camera, table);
     let step = (voxel * step_scale.max(1.0e-3)).max(1.0e-7);
-    let solid_step = solid.map_or(step, |solid| {
-        (table.voxel.min_element() * solid.fraction()).max(1.0e-7)
-    });
     let chord = table.world.length();
     let focal = camera.pixels_per_world(height).max(1.0e-6);
     let nearest = if camera.projection().orthographic() {
@@ -430,15 +339,11 @@ pub(super) fn march(
             .length()
     };
     let pixel = 0.5 * step_scale.max(1.0e-3) * nearest / focal;
-    let minimum = match solid {
-        Some(_) => solid_step,
-        None => step.max(pixel),
-    };
+    let minimum = step.max(pixel);
     let needed = (chord / minimum).ceil() as u32 + 2;
     let samples = needed.min(SAMPLE_CEILING);
     March {
         step,
-        solid: solid_step,
         bounds: [
             samples,
             samples.saturating_mul(4).saturating_add(8),

@@ -1,4 +1,4 @@
-﻿use bytemuck::cast_slice;
+use bytemuck::cast_slice;
 use grana_gpu::Table;
 use grana_volume::{CHANNEL_LIMIT, ChannelInfo, Intensity, PACK, PACK_LIMIT, Pyramid};
 use wgpu::{
@@ -11,7 +11,7 @@ use crate::label::Labels;
 use crate::layout::Layouts;
 use crate::schema::ChannelRow;
 use crate::upload::Upload;
-use grana_volume::{TransferFunction, VolumeMode};
+use grana_volume::TransferFunction;
 
 const RAMP_ENTRIES: usize = 1024;
 
@@ -29,7 +29,6 @@ struct ChannelData {
     inverse: f32,
     threshold: f32,
     material: f32,
-    mode: f32,
     nearest: f32,
     value_min: f32,
     value_span: f32,
@@ -46,7 +45,7 @@ struct NeutralData {
 }
 
 const _: () = {
-    assert!(size_of::<ChannelData>() == 52);
+    assert!(size_of::<ChannelData>() == 48);
     assert!(size_of::<NeutralData>() == 432);
 };
 
@@ -104,11 +103,11 @@ fn width_of(channel: &ChannelInfo) -> usize {
 }
 
 pub(crate) fn bytes(labels: usize, palette: usize) -> u64 {
-    let frames = 2 * size_of::<FrameData>() as u64;
+    let frames = size_of::<FrameData>() as u64;
     let neutral = size_of::<NeutralData>() as u64;
-    let rows = 2 * (CHANNEL_LIMIT * size_of::<ChannelData>()) as u64;
+    let rows = (CHANNEL_LIMIT * size_of::<ChannelData>()) as u64;
     let palette = palette as u64 * size_of::<[f32; 4]>() as u64;
-    let labels = 2 * labels_bytes(labels) as u64;
+    let labels = labels_bytes(labels) as u64;
     frames + neutral + rows + palette + labels
 }
 
@@ -121,11 +120,6 @@ pub(crate) struct SceneTable {
     channels: Table<ChannelData>,
     palette: Table<[f32; 4]>,
     labels: Table<[f32; 2]>,
-    shadow_frame: Buffer,
-    shadow_channels: Table<ChannelData>,
-    shadow_palette: Table<[f32; 4]>,
-    shadow_labels: Table<[f32; 2]>,
-    shadow_group: BindGroup,
     transforms: Vec<Option<TransferFunction>>,
     thresholds: Vec<Option<f32>>,
     coverage: Coverage,
@@ -176,32 +170,11 @@ impl SceneTable {
             labels: labels_table.buffer(),
         };
         let group = scene_group(device, layouts, &binding);
-        let shadow_frame = uniform_buffer(
-            device,
-            "grana.shadow.frame.uniforms",
-            size_of::<FrameData>(),
-        );
-        let shadow_channels = Table::with_capacity(device, "grana.shadow.channels", CHANNEL_LIMIT);
-        let shadow_palette = Table::with_capacity(device, "grana.shadow.palette", palette);
-        let shadow_labels = Table::with_capacity(device, "grana.shadow.labels", labels);
-        let shadow_binding = SceneBinding {
-            frame: &shadow_frame,
-            neutral: &neutral,
-            channels: shadow_channels.buffer(),
-            palette: shadow_palette.buffer(),
-            labels: shadow_labels.buffer(),
-        };
-        let shadow_group = scene_group(device, layouts, &shadow_binding);
         Self {
             frame,
             channels: table,
             palette: palette_table,
             labels: labels_table,
-            shadow_frame,
-            shadow_channels,
-            shadow_palette,
-            shadow_labels,
-            shadow_group,
             transforms: vec![None; channels],
             thresholds: vec![None; channels],
             coverage,
@@ -218,10 +191,6 @@ impl SceneTable {
 
     pub fn bytes(&self) -> u64 {
         bytes(self.labels_capacity, self.coverage.entries())
-    }
-
-    pub fn shadow_group(&self) -> &BindGroup {
-        &self.shadow_group
     }
 
     pub fn publish(
@@ -244,17 +213,14 @@ impl SceneTable {
             }
         }
         let data = channel_data(rows, &self.thresholds, pyramid, self.coverage);
-        let _ = self.shadow_channels.write(device, queue, &data.rows);
         self.channels.write(device, queue, &data.rows);
         let palette = palette_data(rows, self.coverage);
-        let _ = self.shadow_palette.write(device, queue, &palette);
         self.palette.write(device, queue, &palette);
         let labels = label_data(rows);
         assert!(
             labels.len() <= self.labels_capacity,
             "the label table holds every label of the scene"
         );
-        let _ = self.shadow_labels.write(device, queue, &labels);
         self.labels.write(device, queue, &labels);
         self.floor = data.floor;
         self.packs = data.packs;
@@ -266,10 +232,6 @@ impl SceneTable {
 
     pub fn packs(&self) -> [u32; 4] {
         self.packs
-    }
-
-    pub fn write_shadow_frame(&self, queue: &Queue, frame: FrameData) {
-        queue.write_buffer(&self.shadow_frame, 0, bytemuck::bytes_of(&frame));
     }
 
     pub fn write_frame(&self, queue: &Queue, frame: FrameData) {
@@ -392,8 +354,6 @@ fn channel_data(
 ) -> ChannelTable {
     let mut floor = f32::INFINITY;
     let mut channels = 0u32;
-    let mut peaks = 0u32;
-    let mut solids = 0u32;
     let mut label_base = 0u32;
     let rows = rows
         .iter()
@@ -408,34 +368,20 @@ fn channel_data(
             let range = info.intensity();
             let (start, inverse) = window(range, row.intensity);
             let opaque = thresholds[index];
-            let mode = row.volume.mode();
             let span = row.labels.as_ref().map_or(0, Labels::span);
             let base = label_base;
             label_base += span;
             let visible =
                 opaque.map_or(f32::INFINITY, |position| unit_at(start, inverse, position));
-            let threshold = match mode {
-                VolumeMode::Isosurface if categorical => visible,
-                VolumeMode::Isosurface => unit_at(start, inverse, row.volume.isovalue()),
-                VolumeMode::Blend | VolumeMode::Maximum => match opaque {
-                    Some(position) if position <= 0.0 => f32::NEG_INFINITY,
-                    Some(_) => visible,
-                    None => f32::INFINITY,
-                },
+            let threshold = match opaque {
+                Some(position) if position <= 0.0 => f32::NEG_INFINITY,
+                Some(_) => visible,
+                None => f32::INFINITY,
             };
             let opacity = if row.visible { row.opacity } else { 0.0 };
-            let solid = categorical || mode == VolumeMode::Isosurface;
             if opacity > 0.0 {
                 channels |= 1 << index;
-                if solid {
-                    solids |= 1 << index;
-                } else if mode == VolumeMode::Maximum {
-                    peaks |= 1 << index;
-                }
-                floor = floor.min(match mode {
-                    VolumeMode::Maximum if !solid => start,
-                    _ => threshold,
-                });
+                floor = floor.min(threshold);
             }
             ChannelData {
                 opacity,
@@ -443,7 +389,6 @@ fn channel_data(
                 inverse,
                 threshold,
                 material: f32::from(u8::from(categorical)),
-                mode: mode.index() as f32,
                 nearest: f32::from(u8::from(categorical)),
                 value_min: range.min(),
                 value_span: range.span(),
@@ -463,7 +408,7 @@ fn channel_data(
     ChannelTable {
         rows,
         floor,
-        packs: [channels, packs, peaks, solids],
+        packs: [channels, packs, 0, 0],
     }
 }
 

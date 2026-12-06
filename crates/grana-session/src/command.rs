@@ -13,7 +13,7 @@ use grana_scene::{
     AnnotationId, BooleanOperator, MaskFilter, ObjectColor, ObjectKind, ObjectParams, ObjectSetId,
     Retention, SegmentParams, Selection, Term, TrackColor,
 };
-use grana_volume::{Clip, Intensity, Region, Spacing, TransferFunction, VolumeMode};
+use grana_volume::{Clip, Intensity, Region, Spacing, TransferFunction};
 
 pub use grana_project::Export;
 
@@ -225,14 +225,6 @@ pub enum Command {
     SetTransfer {
         channel: usize,
         transfer: TransferFunction,
-    },
-    SetVolumeMode {
-        channel: usize,
-        mode: VolumeMode,
-    },
-    SetIsovalue {
-        channel: usize,
-        isovalue: f32,
     },
     SetObjectVisible {
         set: ObjectSetId,
@@ -562,8 +554,6 @@ pub enum Action {
     Window,
     ResetWindow,
     Transfer,
-    VolumeMode,
-    Isovalue,
     Derived,
     ObjectVisible,
     ObjectLabels,
@@ -626,7 +616,6 @@ impl Action {
             Self::ChannelOpacity
                 | Self::Window
                 | Self::Transfer
-                | Self::Isovalue
                 | Self::ObjectColor
                 | Self::ObjectOpacity
                 | Self::ObjectMaterial
@@ -890,12 +879,6 @@ impl Command {
             }
             Self::SetTransfer { channel, .. } => {
                 Nature::View(Some(Edit::targeted(Action::Transfer, *channel as u64)))
-            }
-            Self::SetVolumeMode { channel, .. } => {
-                Nature::View(Some(Edit::targeted(Action::VolumeMode, *channel as u64)))
-            }
-            Self::SetIsovalue { channel, .. } => {
-                Nature::View(Some(Edit::targeted(Action::Isovalue, *channel as u64)))
             }
             Self::SetObjectVisible { set, .. } => {
                 Nature::View(Some(Edit::targeted(Action::ObjectVisible, set.raw())))

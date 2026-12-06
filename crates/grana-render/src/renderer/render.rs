@@ -6,7 +6,6 @@ use super::signature::channel_style;
 use super::timing::{self, Begin};
 use super::view::View;
 use super::*;
-use crate::frame::Solid;
 use crate::profile::{self, Marks};
 use glam::Mat4;
 
@@ -20,13 +19,11 @@ pub(super) struct Shot {
     pub(super) surfaces: bool,
     pub(super) splats: bool,
     pub(super) volume: bool,
-    pub(super) projection: bool,
 }
 
 impl Shot {
     pub(super) fn of(frame: &Frame<'_, '_>, transparent: bool) -> Self {
         let slice = frame.camera.slice().is_some();
-        let rows = frame.scene.channels.iter();
         Self {
             view: View::new(frame.viewport, frame.size),
             assured: frame.delivery.assures(),
@@ -35,10 +32,11 @@ impl Shot {
             translucent: transparent && !slice,
             surfaces: !frame.scene.layers.is_empty(),
             splats: !frame.scene.splats.is_empty(),
-            volume: rows.clone().any(|row| row.visible && row.opacity > 0.0),
-            projection: rows
-                .filter(|row| row.visible && row.opacity > 0.0)
-                .any(|row| row.volume.mode() == grana_volume::VolumeMode::Maximum),
+            volume: frame
+                .scene
+                .channels
+                .iter()
+                .any(|row| row.visible && row.opacity > 0.0),
         }
     }
 
@@ -46,7 +44,6 @@ impl Shot {
         budget::Demand {
             surfaces: self.surfaces,
             volume: self.volume,
-            projection: self.projection,
             transparent: self.transparent,
             splats: self.splats,
             temporal: true,
@@ -57,25 +54,12 @@ impl Shot {
 struct Prepared {
     shot: Shot,
     data: FrameData,
-    shadow_data: FrameData,
     started: timing::Started,
     shadow: plan::ShadowPlan,
     rebuilt: bool,
     ready: bool,
     reach: f32,
-    batch: Option<Batch>,
-    sweeping: bool,
-    projection: bool,
-    tau: Option<wgpu::Buffer>,
-    streamed: bool,
     lanes: u32,
-}
-
-#[derive(Clone, Copy)]
-struct Batch {
-    slab: Option<crate::slab::Slab>,
-    step: crate::sweep::Step,
-    more: bool,
 }
 
 enum Halt {
@@ -102,7 +86,7 @@ impl Renderer {
         self.info.refinement = crate::Refinement::default();
         self.info.presented = self.residence.shown();
         profile::begin(self.profiler.as_mut(), &mut encoder);
-        let mut prepared = match self.prepare(device, queue, &mut encoder, target, &frame, shot) {
+        let prepared = match self.prepare(device, queue, &mut encoder, target, &frame, shot) {
             Ok(prepared) => prepared,
             Err(Halt::Blank) => {
                 blank(&mut encoder, frame.target);
@@ -119,17 +103,6 @@ impl Renderer {
                 return Err(detail);
             }
         };
-        if prepared.batch.is_some() {
-            self.march(device, queue, &mut encoder, target, &frame, &mut prepared);
-            if let Some(profiler) = self.profiler.as_mut() {
-                profiler.close(&mut encoder);
-            }
-            queue.submit([encoder.finish()]);
-            profile::resolve(self.profiler.as_mut(), device, queue);
-            self.advance(&prepared);
-            self.register();
-            return Ok(self.info);
-        }
         if let Some(profiler) = self.profiler.as_mut() {
             profiler.mark(&mut encoder);
         }
@@ -141,7 +114,7 @@ impl Renderer {
             let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
                 label: Some("grana.sample"),
             });
-            self.record(device, queue, &mut encoder, target, &frame, &mut prepared);
+            self.record(device, queue, &mut encoder, target, &frame, &prepared);
             self.accumulate(device, queue, &mut encoder, target, &frame, &prepared);
             if let Some(profiler) = self.profiler.as_mut() {
                 profiler.mark(&mut encoder);
@@ -220,18 +193,6 @@ impl Renderer {
         self.present_region = Some(view.region);
         self.sequence = self.sequence.wrapping_add(1);
         let content = self.residence.generation();
-        let sweeping = self.sweeping(shot.volume) && !shot.slice;
-        let tau = match sweeping {
-            true => Some(
-                self.sweep_state(device, frame.size)
-                    .map_err(Halt::Fail)?
-                    .buffer()
-                    .clone(),
-            ),
-            false => None,
-        };
-        let shift = self.sweep_shift;
-        let total_samples = self.export_samples;
         let fragments = self.fragment_allowance(frame.size);
         let splat_budget = self.splat_budget();
         let Self {
@@ -245,12 +206,10 @@ impl Renderer {
             sliced,
             fade,
             exporting,
-            streaming,
             info,
             residence,
             pipelines,
             transfer,
-            dummy_sweep,
             layers: layer_limit,
             ..
         } = self;
@@ -283,7 +242,6 @@ impl Renderer {
         if switched {
             resources.evict_other_times(frame.time);
         }
-        let projection = resources.scene.packs()[2] != 0;
         let probe = std::time::Instant::now();
         let outlook = residence.adapt(Adapt {
             volume: shot.volume,
@@ -299,23 +257,6 @@ impl Renderer {
             awaits: frame.delivery.awaits(),
             first: resources.arena.first(),
             atlas: &resources.atlas,
-            slabs: *streaming && shot.assured && !shot.slice,
-            shadow: scene.shading.shadows > 0.0,
-        });
-        let streamed = outlook.waves.is_some();
-        let slab = outlook.waves.filter(|waves| waves.index < waves.count);
-        let marching = sweeping && shift < total_samples && (slab.is_some() || !streamed);
-        let accumulate = shift > 0 || slab.is_some_and(|waves| waves.index > 0);
-        let batch = marching.then(|| Batch {
-            slab: slab.map(|waves| waves.slab),
-            step: crate::sweep::Step {
-                shift,
-                count: crate::sweep::count(frame.size, total_samples.saturating_sub(shift)),
-                total: total_samples,
-                accumulate,
-                resumed: slab.is_some_and(|waves| waves.index > 0),
-            },
-            more: slab.is_some_and(|waves| waves.index + 1 < waves.count),
         });
         resources.retire(frame.time, outlook.window.target);
         resources.atlas.pin(outlook.window.pin);
@@ -370,24 +311,8 @@ impl Renderer {
         let table = plan::table(&resources.bricks, outlook.window);
         let reach = crate::frame::reach(frame.camera, table);
 
-        let solid = scene
-            .channels
-            .iter()
-            .enumerate()
-            .fold(None, |held, (index, row)| {
-                if !row.visible || row.opacity <= 0.0 {
-                    return held;
-                }
-                match (
-                    resources.pyramid.channels()[index].indexed(),
-                    row.volume.mode() == grana_volume::VolumeMode::Isosurface,
-                ) {
-                    (_, true) => Some(Solid::Isosurface),
-                    (true, false) => held.or(Some(Solid::Categorical)),
-                    (false, false) => held,
-                }
-            });
-        let march = plan::ray(frame.camera, table, scene.step_scale, view.height, solid);
+        let march = plan::ray(frame.camera, table, scene.step_scale, view.height);
+        let lanes = resources.channels.next_multiple_of(PACK);
         let layers = shot.transparent.then_some(*layer_limit);
         if let Err(detail) = allocate::targets(
             device,
@@ -395,15 +320,12 @@ impl Renderer {
             gtao,
             encoder,
             target,
-            dummy_sweep,
             Needed {
                 surfaces: shot.surfaces,
                 slice: shot.slice,
                 volume: shot.volume,
-                sweep: tau.clone(),
-                carry: sweeping,
-                peaks: sweeping && projection && shot.volume,
-                lanes: resources.channels.next_multiple_of(PACK),
+                peaks: shot.volume && !shot.slice,
+                lanes,
                 layers,
                 fragments,
             },
@@ -415,33 +337,14 @@ impl Renderer {
             info.fading = false;
             return Err(Halt::Hold(*info));
         }
-        let shadow_window = match streamed {
-            true => crate::window::Window::assured(
-                &resources.pyramid,
-                outlook.window.last,
-                resources.atlas.slots(),
-            ),
-            false => outlook.window,
-        };
         let planned = plan::shadow(plan::ShadowFrame {
             scene,
             pyramid: &resources.pyramid,
-            window: shadow_window,
             versions: scene.versions,
             summary: &mut resources.summary,
-            channel,
-            time: frame.time,
-            content: residence.content(),
         });
-        let shadow = &mut resources.shadow;
-        if scene.shading.shadows > 0.0 && !shot.slice {
-            let voxel = resources.pyramid.level(planned.window.target).voxel();
-            let unit = voxel.into_iter().fold(f32::INFINITY, f32::min);
-            shadow.resize(device, layouts, shadow::extent(&planned.space, unit));
-        }
         let ray = crate::frame::Ray {
             step: march.step,
-            solid: march.solid,
             bounds: march.bounds,
             channels: resources.channels,
         };
@@ -460,24 +363,6 @@ impl Renderer {
             channels: &resources.scene,
             oit: target.oit.as_ref(),
         });
-        let shadow_data = match streamed {
-            true => plan::data(plan::Frame {
-                camera: frame.camera,
-                region: frame.region,
-                clip: frame.clip,
-                view,
-                time: frame.time,
-                ladder: plan::ladder(&resources.bricks, shadow_window),
-                scene,
-                ray,
-                space: planned.space,
-                translucent: shot.translucent,
-                content: residence.content(),
-                channels: &resources.scene,
-                oit: target.oit.as_ref(),
-            }),
-            false => data,
-        };
         let signature = Signature {
             data: &data,
             versions: scene.versions,
@@ -537,18 +422,12 @@ impl Renderer {
         Ok(Prepared {
             shot,
             data,
-            shadow_data,
             started,
             shadow: planned,
             rebuilt: stale,
             ready: outlook.ready,
             reach,
-            batch,
-            sweeping,
-            projection,
-            tau,
-            streamed,
-            lanes: resources.channels.next_multiple_of(PACK) as u32,
+            lanes: lanes as u32,
         })
     }
 
@@ -559,7 +438,7 @@ impl Renderer {
         encoder: &mut CommandEncoder,
         target: &mut FrameTarget,
         frame: &Frame<'_, '_>,
-        prepared: &mut Prepared,
+        prepared: &Prepared,
     ) {
         let Self {
             layouts,
@@ -574,10 +453,7 @@ impl Renderer {
             residence,
             dummy_ao,
             dummy_oit,
-            dummy_normal,
-            dummy_volume,
             profiler,
-            pipelines,
             ..
         } = self;
         let Some(resources) = resources.as_mut() else {
@@ -587,16 +463,10 @@ impl Renderer {
         let view = shot.view;
         let phase = target.phase;
         let offset = crate::jitter::offset(phase, [view.region[2], view.region[3]]);
-        let peak = [
-            u32::from(prepared.sweeping && prepared.projection),
-            prepared.lanes,
-            0,
-            0,
-        ];
-        let data = &mut prepared.data;
+        let mut data = prepared.data;
         data.march[3] = frame.scene.step_scale.max(1.0e-3);
         data.jitter = [offset.x, offset.y, phase as f32, 0.0];
-        data.peak = peak;
+        data.peak = [1, prepared.lanes, 0, 0];
         data.lens = crate::frame::lens(
             frame.camera,
             phase % crate::temporal::APERTURE_PHASE,
@@ -604,187 +474,26 @@ impl Renderer {
             view.aspect,
         );
         data.tag[2] = splats.as_ref().map_or(0, SplatPasses::count);
-        resources.scene.write_frame(queue, *data);
+        resources.scene.write_frame(queue, data);
         info.rebuilt = prepared.rebuilt;
         if !prepared.ready {
             return;
         }
         if let Some(passes) = meshes.as_mut() {
-            passes.write_uniforms(queue, data, frame.scene.shading);
+            passes.write_uniforms(queue, &data, frame.scene.shading);
         }
         if let Some(passes) = splats.as_mut() {
-            passes.cull_volume(queue, encoder, resources.scene.group(), data);
+            passes.cull_volume(queue, encoder, resources.scene.group(), &data);
         }
         if !shot.slice
             && let Some(passes) = meshes.as_mut()
         {
-            passes.cull(queue, encoder, resources.scene.group(), data);
+            passes.cull(queue, encoder, resources.scene.group(), &data);
         }
-        let peak = target
-            .peak
-            .as_ref()
-            .map_or_else(|| resources.peak_dummy.clone(), crate::peak::Peak::write);
-        let peak_read = target.peak.as_ref().map_or_else(
-            || resources.peak_dummy_read.clone(),
-            crate::peak::Peak::read,
-        );
-        draw::encode(
-            draw::Stage {
-                device,
-                queue,
-                layouts,
-                encoder,
-                target,
-                scene: frame.scene,
-                table: &resources.scene,
-                groups: draw::Groups {
-                    level: &resources.level_group,
-                    atlas: resources.atlas.group(),
-                    occupancy: &resources.occupancy_group,
-                },
-                shadow: Some(&mut resources.shadow),
-                keys: prepared.shadow,
-                bricks: &resources.bricks,
-                volume_pass: volume,
-                pipelines,
-                surface: surface_pass,
-                oit_resolve,
-                meshes: meshes.as_ref(),
-                splats: splats.as_ref(),
-                sections,
-                data,
-                shadow_data: &prepared.shadow_data,
-                peak: &peak,
-                peak_read: &peak_read,
-                features: draw::Features {
-                    region: view.region,
-                    slice: shot.slice,
-                    translucent: shot.translucent,
-                    volume: shot.volume,
-                    surfaces: shot.surfaces,
-                    depth: true,
-                    march: !prepared.sweeping,
-                    sweep: false,
-                    shade: true,
-                },
-                sample: phase,
-                dummy_ao,
-                dummy_oit,
-                dummy_normal,
-                dummy_volume,
-            },
-            &mut Marks::of(profiler.as_mut()),
-        );
-        target.accumulated = target.accumulated.saturating_add(1);
-        target.phase = target.phase.wrapping_add(1);
-        if prepared.streamed {
-            residence.restart();
-        }
-        info.drawn = true;
-        info.accumulated = target.accumulated;
-        info.samples = info.samples.saturating_add(1);
-        info.composed = true;
-        info.presented = Some(frame.time);
-        residence.mark_shown(frame.time);
-    }
-
-    fn advance(&mut self, prepared: &Prepared) {
-        let Some(batch) = prepared.batch else {
-            return;
-        };
-        self.sweep_shift = self
-            .sweep_shift
-            .saturating_add(batch.step.count)
-            .min(batch.step.total);
-        if self.sweep_shift >= batch.step.total && batch.more {
-            self.sweep_shift = 0;
-            self.residence.advance();
-        }
-    }
-
-    fn march(
-        &mut self,
-        device: &Device,
-        queue: &Queue,
-        encoder: &mut CommandEncoder,
-        target: &mut FrameTarget,
-        frame: &Frame<'_, '_>,
-        prepared: &mut Prepared,
-    ) {
-        let Self {
-            layouts,
-            resources,
-            volume,
-            surface: surface_pass,
-            oit_resolve,
-            meshes,
-            splats,
-            sections,
-            info,
-            dummy_ao,
-            dummy_oit,
-            dummy_normal,
-            dummy_volume,
-            profiler,
-            pipelines,
-            ..
-        } = self;
-        let (Some(resources), Some(batch)) = (resources.as_mut(), prepared.batch) else {
-            return;
-        };
-        let shot = prepared.shot;
-        let view = shot.view;
-        let phase = target.phase;
-        let offset = crate::jitter::offset(phase, [view.region[2], view.region[3]]);
-        let data = &mut prepared.data;
-        data.march[3] = frame.scene.step_scale.max(1.0e-3);
-        data.jitter = [offset.x, offset.y, phase as f32, 0.0];
-        data.lens = crate::frame::lens(
-            frame.camera,
-            phase % crate::temporal::APERTURE_PHASE,
-            crate::temporal::APERTURE_PHASE,
-            view.aspect,
-        );
-        data.slab(batch.slab, batch.step.accumulate);
-        data.peak = [1, prepared.lanes, 0, 0];
-        data.sweep(batch.step);
-        for index in 0..batch.step.count as usize {
-            let sampled = batch.step.shift + index as u32;
-            data.sweep_sample(
-                index,
-                sampled,
-                crate::jitter::offset(sampled, [view.region[2], view.region[3]]),
-                crate::frame::lens(
-                    frame.camera,
-                    sampled % crate::temporal::APERTURE_PHASE,
-                    crate::temporal::APERTURE_PHASE,
-                    view.aspect,
-                ),
-            );
-        }
-        resources.scene.write_frame(queue, *data);
-        info.rebuilt = prepared.rebuilt;
-        if !prepared.ready {
-            return;
-        }
-        let opening = !batch.step.accumulate;
-        if opening && let Some(passes) = meshes.as_mut() {
-            passes.write_uniforms(queue, data, frame.scene.shading);
-        }
-        if opening {
-            if let Some(tau) = prepared.tau.as_ref() {
-                encoder.clear_buffer(tau, 0, None);
-            }
-            if let Some(temporal) = target.temporal.as_mut() {
-                temporal.invalidate();
-            }
-        }
-        if batch.step.accumulate
-            && let Some(staged) = target.volume.as_ref()
+        if shot.volume
+            && !shot.slice
+            && let Some(peak) = target.peak.as_ref()
         {
-            staged.copy_to_carry(encoder);
-        }
-        if opening && let Some(peak) = target.peak.as_ref() {
             peak.clear(encoder);
         }
         let peak = target
@@ -811,16 +520,13 @@ impl Renderer {
                 },
                 shadow: Some(&mut resources.shadow),
                 keys: prepared.shadow,
-                bricks: &resources.bricks,
                 volume_pass: volume,
-                pipelines,
                 surface: surface_pass,
                 oit_resolve,
                 meshes: meshes.as_ref(),
                 splats: splats.as_ref(),
                 sections,
-                data,
-                shadow_data: &prepared.shadow_data,
+                data: &data,
                 peak: &peak,
                 peak_read: &peak_read,
                 features: draw::Features {
@@ -829,19 +535,23 @@ impl Renderer {
                     translucent: shot.translucent,
                     volume: shot.volume,
                     surfaces: shot.surfaces,
-                    depth: !batch.step.accumulate,
+                    depth: true,
                     march: true,
-                    sweep: true,
-                    shade: false,
                 },
                 sample: phase,
                 dummy_ao,
                 dummy_oit,
-                dummy_normal,
-                dummy_volume,
             },
             &mut Marks::of(profiler.as_mut()),
         );
+        target.accumulated = target.accumulated.saturating_add(1);
+        target.phase = target.phase.wrapping_add(1);
+        info.drawn = true;
+        info.accumulated = target.accumulated;
+        info.samples = info.samples.saturating_add(1);
+        info.composed = true;
+        info.presented = Some(frame.time);
+        residence.mark_shown(frame.time);
     }
 
     fn accumulate(
@@ -886,7 +596,6 @@ impl Renderer {
             data: &prepared.data,
             region: view.region,
             depth: frame.delivery.depth(),
-            volume: prepared.shot.volume,
             changed: prepared.started.resets_accumulation(),
             reset: prepared.started.refresh && restarted,
             clamp: prepared.started.clamps_history(),

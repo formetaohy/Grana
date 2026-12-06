@@ -3,9 +3,7 @@ use std::sync::Arc;
 use grana_display::Shading;
 use grana_measure::{Grouping, ObjectColoc};
 use grana_object::{ObjectId, ObjectIds, RelationFrame, TrackId, TrackSet};
-use grana_volume::{
-    CalibrationOrigin, ChannelInfo, Clip, Intensity, Region, TransferFunction, VolumeStyle,
-};
+use grana_volume::{CalibrationOrigin, ChannelInfo, Clip, Intensity, Region, TransferFunction};
 
 use crate::alignment::Alignment;
 use crate::annotation::AnnotationState;
@@ -63,7 +61,6 @@ pub struct ChannelState {
     pub window: Intensity,
     pub tint: Option<[f32; 3]>,
     pub transfer: Option<TransferFunction>,
-    pub volume: VolumeStyle,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -137,7 +134,6 @@ impl Scene {
                         true => None,
                         false => Some(channel.transfer().clone()),
                     },
-                    volume: channel.volume(),
                 })
                 .collect(),
             derived: self.derived_shared(),
@@ -223,7 +219,6 @@ impl Scene {
             let info = &self.dataset.channels()[index];
             channel.enabled = source.enabled;
             channel.opacity = source.opacity;
-            channel.set_volume(source.volume);
             channel.set_tint(source.tint.unwrap_or_else(|| info.tint()));
             match (info.indexed(), source.transfer) {
                 (true, _) => {
@@ -354,8 +349,6 @@ impl Scene {
             hash = mix(hash, u64::from(channel.opacity.to_bits()));
             hash = mix(hash, u64::from(channel.window.min().to_bits()));
             hash = mix(hash, u64::from(channel.window.max().to_bits()));
-            hash = mix(hash, channel.volume().mode().index() as u64);
-            hash = mix(hash, u64::from(channel.volume().isovalue().to_bits()));
             hash = mix(hash, u64::from(channel.transfer().stops().is_some()));
             for stop in channel.transfer().stops().unwrap_or_default() {
                 hash = mix(hash, u64::from(stop.position().to_bits()));

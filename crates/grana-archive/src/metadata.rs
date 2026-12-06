@@ -1,6 +1,6 @@
 use grana_volume::{
     Appearance, Basis, Calibration, ColorTable, Extent, Illumination, Level, Spacing, Stop,
-    TransferFunction, VolumeMode, VolumeStyle,
+    TransferFunction,
 };
 use serde_json::{Map, Value, json};
 
@@ -29,12 +29,6 @@ const STOPS: &str = "stops";
 const OPACITY: &str = "opacity";
 
 const ENABLED: &str = "enabled";
-
-const VOLUME: &str = "volume";
-
-const MODE: &str = "mode";
-
-const ISOVALUE: &str = "isovalue";
 
 const STOP_WIDTH: usize = 5;
 
@@ -170,14 +164,6 @@ pub fn appearance_values(appearances: &[Option<&Appearance>]) -> Value {
                 entry.insert(CHANNEL.to_string(), Value::from(channel));
                 entry.insert(ENABLED.to_string(), Value::Bool(appearance.enabled()));
                 entry.insert(OPACITY.to_string(), exact(appearance.opacity()));
-                let volume = appearance.volume();
-                entry.insert(
-                    VOLUME.to_string(),
-                    json!({
-                        MODE: volume.mode().name(),
-                        ISOVALUE: exact(volume.isovalue()),
-                    }),
-                );
                 if let Some(TransferFunction::Ramp { stops }) = appearance.transfer() {
                     entry.insert(TRANSFER.to_string(), json!({ STOPS: stop_values(stops) }));
                 }
@@ -224,15 +210,11 @@ pub fn appearance_of(value: Option<&Value>) -> Result<Vec<(usize, Appearance)>, 
             .and_then(Value::as_bool)
             .ok_or_else(|| format!("the appearance of channel {channel} records no switch"))?;
         let opacity = unit(entry.get(OPACITY), channel, "opacity")?;
-        let volume = match entry.get(VOLUME) {
-            Some(volume) => volume_of(volume, channel)?,
-            None => VolumeStyle::default(),
-        };
         let transfer = match entry.get(TRANSFER) {
             Some(transfer) => Some(transfer_of(transfer, channel)?),
             None => None,
         };
-        appearances.push((channel, Appearance::new(transfer, opacity, enabled, volume)));
+        appearances.push((channel, Appearance::new(transfer, opacity, enabled)));
     }
     appearances.sort_by_key(|(channel, _)| *channel);
     Ok(appearances)
@@ -258,19 +240,6 @@ fn stop_values(stops: &[Stop]) -> Value {
             })
             .collect(),
     )
-}
-
-fn volume_of(value: &Value, channel: usize) -> Result<VolumeStyle, String> {
-    let name = value
-        .get(MODE)
-        .and_then(Value::as_str)
-        .ok_or_else(|| format!("the volume of channel {channel} records no mode"))?;
-    let mode = VolumeMode::from_name(name)
-        .ok_or_else(|| format!("the volume mode `{name}` of channel {channel} is not known"))?;
-    Ok(VolumeStyle::new(
-        mode,
-        unit(value.get(ISOVALUE), channel, "isovalue")?,
-    ))
 }
 
 fn transfer_of(value: &Value, channel: usize) -> Result<TransferFunction, String> {

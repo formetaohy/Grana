@@ -22,27 +22,12 @@ const OBJECTS: &str = concat!(
     include_str!("shader/surface_objects.wgsl")
 );
 
-const MERGED: &str = concat!(
-    include_str!("shader/octahedral.wgsl"),
-    "\n",
-    include_str!("shader/geometry.wgsl"),
-    "\n",
-    include_str!("shader/object_surface.wgsl"),
-    "\n",
-    include_str!("shader/volume_surface.wgsl"),
-    "\n",
-    include_str!("shader/surface_common.wgsl"),
-    "\n",
-    include_str!("shader/surface_merged.wgsl")
-);
-
 pub(crate) const FORMAT: TextureFormat = TextureFormat::Rgba32Float;
 
 const SIDE: u32 = 3;
 
 pub(crate) enum Source<'a> {
     Objects(&'a BindGroup),
-    Merged(&'a BindGroup),
 }
 
 pub(crate) struct Target {
@@ -97,7 +82,6 @@ impl Target {
 
 pub(crate) struct Pipeline {
     objects: RenderPipeline,
-    merged: RenderPipeline,
 }
 
 impl Pipeline {
@@ -109,14 +93,7 @@ impl Pipeline {
             OBJECTS,
             pipelines,
         );
-        let merged = pipeline(
-            device,
-            &layouts.surface_merged,
-            "grana.scene.surface.merged",
-            MERGED,
-            pipelines,
-        );
-        Self { objects, merged }
+        Self { objects }
     }
 
     pub fn resolve(
@@ -126,10 +103,7 @@ impl Pipeline {
         region: [u32; 4],
         source: Source<'_>,
     ) {
-        let (pipeline, group) = match source {
-            Source::Objects(group) => (&self.objects, group),
-            Source::Merged(group) => (&self.merged, group),
-        };
+        let Source::Objects(group) = source;
         let mut pass = encoder.begin_render_pass(&RenderPassDescriptor {
             label: Some("grana.scene.surface.pass"),
             color_attachments: &[Some(RenderPassColorAttachment {
@@ -153,7 +127,7 @@ impl Pipeline {
                 region[3].div_ceil(2),
             ],
         );
-        pass.set_pipeline(pipeline);
+        pass.set_pipeline(&self.objects);
         pass.set_bind_group(1, group, &[]);
         pass.draw(0..SIDE, 0..1);
     }

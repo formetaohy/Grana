@@ -8,10 +8,7 @@ use wgpu::{
 };
 
 use crate::layout::Layouts;
-use crate::target::{
-    DEPTH_FORMAT, PICK_FORMAT, SCENE_FORMAT, VOLUME_AMBIENT_FORMAT, VOLUME_NORMAL_FORMAT,
-    VOLUME_RADIANCE_FORMAT, VOLUME_SURFACE_FORMAT,
-};
+use crate::target::{DEPTH_FORMAT, PICK_FORMAT, SCENE_FORMAT, VOLUME_DEPTH_FORMAT};
 
 const MARCH: &str = concat!(
     include_str!("shader/screen.wgsl"),
@@ -22,23 +19,13 @@ const MARCH: &str = concat!(
     "\n",
     include_str!("shader/geometry.wgsl"),
     "\n",
-    include_str!("shader/brdf.wgsl"),
-    "\n",
     include_str!("shader/brick.wgsl"),
     "\n",
     include_str!("shader/volume_sample.wgsl"),
     "\n",
-    include_str!("shader/tau_codec.wgsl"),
-    "\n",
-    include_str!("shader/shadow_sample.wgsl"),
-    "\n",
-    include_str!("shader/optical.wgsl"),
+    include_str!("shader/project.wgsl"),
     "\n",
     include_str!("shader/peak.wgsl"),
-    "\n",
-    include_str!("shader/solid.wgsl"),
-    "\n",
-    include_str!("shader/shade.wgsl"),
     "\n",
     include_str!("shader/occupancy.wgsl"),
     "\n",
@@ -46,24 +33,19 @@ const MARCH: &str = concat!(
     "\n",
     include_str!("shader/ray.wgsl"),
     "\n",
-    include_str!("shader/march.wgsl"),
-    "\n",
-    include_str!("shader/volume_carry.wgsl"),
-    "\n",
-    include_str!("shader/volume_sweep.wgsl")
+    include_str!("shader/march.wgsl")
 );
 
-fn march_shader(mip: bool) -> String {
-    format!(
-        "enable wgpu_binding_array;\nconst MIP: bool = {mip};\nconst SAMPLE_PRIOR: f32 = {:.1};\n{MARCH}",
-        crate::sweep::SAMPLE_PRIOR as f32
-    )
+fn march_shader() -> String {
+    format!("enable wgpu_binding_array;\n{MARCH}")
 }
 
 const COMPOSITE: &str = concat!(
     include_str!("shader/screen.wgsl"),
     "\n",
     include_str!("shader/scene.wgsl"),
+    "\n",
+    include_str!("shader/project.wgsl"),
     "\n",
     include_str!("shader/peak.wgsl"),
     "\n",
@@ -106,35 +88,19 @@ pub(crate) const BLEND: BlendState = BlendState {
 
 pub(crate) struct VolumePass {
     march: RenderPipeline,
-    sweep: RenderPipeline,
-    sweep_projection: Option<RenderPipeline>,
-    projection: Option<RenderPipeline>,
     composite: RenderPipeline,
     slice: RenderPipeline,
     pick: RenderPipeline,
 }
 
-#[derive(Clone, Copy)]
-pub(crate) enum March {
-    Assured,
-    Sweep,
-}
-
 pub(crate) struct MarchFrame<'a> {
-    pub radiance: &'a TextureView,
-    pub ambient: &'a TextureView,
-    pub surface: &'a TextureView,
-    pub normal: &'a TextureView,
+    pub depth: &'a TextureView,
     pub scene: &'a BindGroup,
     pub level: &'a BindGroup,
     pub atlas: &'a BindGroup,
     pub object: &'a BindGroup,
     pub occupancy: &'a BindGroup,
-    pub shadow: &'a BindGroup,
-    pub carry: &'a BindGroup,
     pub peak: &'a BindGroup,
-    pub march: March,
-    pub projection: bool,
 }
 
 pub(crate) struct PickFrame<'a> {
@@ -143,8 +109,6 @@ pub(crate) struct PickFrame<'a> {
     pub atlas: &'a BindGroup,
     pub object: &'a BindGroup,
     pub occupancy: &'a BindGroup,
-    pub shadow: &'a BindGroup,
-    pub carry: &'a BindGroup,
     pub peak: &'a BindGroup,
 }
 
@@ -153,7 +117,6 @@ pub(crate) struct CompositeFrame<'a> {
     pub region: [u32; 4],
     pub scene: &'a BindGroup,
     pub volume: &'a BindGroup,
-    pub occlusion: &'a BindGroup,
     pub oit: &'a BindGroup,
     pub peak: &'a BindGroup,
 }
@@ -175,32 +138,8 @@ impl VolumePass {
             Spec {
                 label: "grana.volume.march",
                 fragment: "fs_main",
-                source: &march_shader(false),
-                targets: &[
-                    (VOLUME_RADIANCE_FORMAT, None),
-                    (VOLUME_SURFACE_FORMAT, None),
-                    (VOLUME_NORMAL_FORMAT, None),
-                    (VOLUME_AMBIENT_FORMAT, None),
-                ],
-                depth: None,
-            },
-        );
-        let projection = None;
-        let sweep_projection = None;
-        let sweep = pipeline(
-            device,
-            &layouts.volume_march,
-            pipelines,
-            Spec {
-                label: "grana.volume.sweep",
-                fragment: "fs_sweep",
-                source: &march_shader(false),
-                targets: &[
-                    (VOLUME_RADIANCE_FORMAT, None),
-                    (VOLUME_SURFACE_FORMAT, None),
-                    (VOLUME_NORMAL_FORMAT, None),
-                    (VOLUME_AMBIENT_FORMAT, None),
-                ],
+                source: &march_shader(),
+                targets: &[(VOLUME_DEPTH_FORMAT, None)],
                 depth: None,
             },
         );
@@ -235,95 +174,34 @@ impl VolumePass {
             Spec {
                 label: "grana.volume.pick",
                 fragment: "fs_pick",
-                source: &march_shader(false),
+                source: &march_shader(),
                 targets: &[(PICK_FORMAT, None)],
                 depth: Some(depth_state(true, CompareFunction::LessEqual)),
             },
         );
         Self {
             march,
-            sweep,
-            sweep_projection,
-            projection,
             composite,
             slice,
             pick,
         }
     }
 
-    pub fn projection(&mut self, device: &Device, layouts: &Layouts, pipelines: &Pipelines) {
-        if self.projection.is_some() {
-            return;
-        }
-        self.projection = Some(pipeline(
-            device,
-            &layouts.volume_march,
-            pipelines,
-            Spec {
-                label: "grana.volume.projection",
-                fragment: "fs_main",
-                source: &march_shader(true),
-                targets: &[
-                    (VOLUME_RADIANCE_FORMAT, None),
-                    (VOLUME_SURFACE_FORMAT, None),
-                    (VOLUME_NORMAL_FORMAT, None),
-                    (VOLUME_AMBIENT_FORMAT, None),
-                ],
-                depth: None,
-            },
-        ));
-        self.sweep_projection = Some(pipeline(
-            device,
-            &layouts.volume_march,
-            pipelines,
-            Spec {
-                label: "grana.volume.sweep.projection",
-                fragment: "fs_sweep",
-                source: &march_shader(true),
-                targets: &[
-                    (VOLUME_RADIANCE_FORMAT, None),
-                    (VOLUME_SURFACE_FORMAT, None),
-                    (VOLUME_NORMAL_FORMAT, None),
-                    (VOLUME_AMBIENT_FORMAT, None),
-                ],
-                depth: None,
-            },
-        ));
-    }
-
     pub fn march(&self, encoder: &mut CommandEncoder, region: [u32; 4], frame: MarchFrame<'_>) {
         let mut pass = encoder.begin_render_pass(&RenderPassDescriptor {
             label: Some("grana.volume.march.pass"),
-            color_attachments: &[
-                Some(load(frame.radiance)),
-                Some(load(frame.surface)),
-                Some(load(frame.normal)),
-                Some(load(frame.ambient)),
-            ],
+            color_attachments: &[Some(load(frame.depth))],
             depth_stencil_attachment: None,
             ..Default::default()
         });
         crate::target::viewport(&mut pass, region);
-        pass.set_pipeline(match (frame.march, frame.projection) {
-            (March::Sweep, true) => self
-                .sweep_projection
-                .as_ref()
-                .expect("a projection sweep builds its own pipeline"),
-            (March::Sweep, false) => &self.sweep,
-            (March::Assured, true) => self
-                .projection
-                .as_ref()
-                .expect("a projection frame builds its own pipeline"),
-            (March::Assured, false) => &self.march,
-        });
+        pass.set_pipeline(&self.march);
         pass.set_bind_group(0, frame.scene, &[]);
         pass.set_bind_group(1, frame.level, &[]);
         pass.set_bind_group(2, frame.atlas, &[]);
         pass.set_bind_group(3, frame.object, &[]);
-        pass.set_bind_group(4, frame.carry, &[]);
-        pass.set_bind_group(5, frame.occupancy, &[]);
-        pass.set_bind_group(6, frame.shadow, &[]);
-        pass.set_bind_group(7, frame.peak, &[]);
+        pass.set_bind_group(4, frame.occupancy, &[]);
+        pass.set_bind_group(5, frame.peak, &[]);
         pass.draw(0..3, 0..1);
     }
 
@@ -333,10 +211,8 @@ impl VolumePass {
         pass.set_bind_group(1, frame.level, &[]);
         pass.set_bind_group(2, frame.atlas, &[]);
         pass.set_bind_group(3, frame.object, &[]);
-        pass.set_bind_group(4, frame.carry, &[]);
-        pass.set_bind_group(5, frame.occupancy, &[]);
-        pass.set_bind_group(6, frame.shadow, &[]);
-        pass.set_bind_group(7, frame.peak, &[]);
+        pass.set_bind_group(4, frame.occupancy, &[]);
+        pass.set_bind_group(5, frame.peak, &[]);
         pass.draw(0..3, 0..1);
     }
 
@@ -350,7 +226,6 @@ impl VolumePass {
         pass.set_pipeline(&self.composite);
         pass.set_bind_group(0, frame.scene, &[]);
         pass.set_bind_group(1, frame.volume, &[]);
-        pass.set_bind_group(2, frame.occlusion, &[]);
         pass.set_bind_group(4, frame.oit, &[]);
         pass.set_bind_group(5, frame.peak, &[]);
         pass.draw(0..3, 0..1);

@@ -36,7 +36,7 @@ use grana_optics::Psf;
 use grana_profile::SampleContext;
 use grana_volume::{
     Appearance, CHANNEL_LIMIT, Calibration, CalibrationOrigin, ChannelInfo, ChannelSet, Clip,
-    Intensity, Reach, Region, Space, Spacing, Statistics, Stretch, TransferFunction, VolumeMode,
+    Intensity, Reach, Region, Space, Spacing, Statistics, Stretch, TransferFunction,
 };
 
 pub type MaskExtent = ([f32; 3], [f32; 3]);
@@ -754,16 +754,6 @@ impl Scene {
         channels[index] = channels[index].clone().with_tint(tint);
         self.dataset = self.dataset.with_channels(channels);
         self.channels[index].retint(tint);
-    }
-
-    pub fn set_volume_mode(&mut self, index: usize, mode: VolumeMode) {
-        let channel = &mut self.channels[index];
-        channel.set_volume(channel.volume().with_mode(mode));
-    }
-
-    pub fn set_isovalue(&mut self, index: usize, isovalue: f32) {
-        let channel = &mut self.channels[index];
-        channel.set_volume(channel.volume().with_isovalue(isovalue));
     }
 
     pub fn add_object(&mut self, kind: ObjectKind, channel: usize) -> ObjectSetId {
@@ -2447,7 +2437,6 @@ pub(crate) fn channel_of(info: &ChannelInfo) -> Channel {
     if let Some(appearance) = recorded {
         channel.enabled = appearance.enabled();
         channel.opacity = appearance.opacity();
-        channel.set_volume(appearance.volume());
     }
     channel
 }

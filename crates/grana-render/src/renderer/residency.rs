@@ -307,11 +307,10 @@ impl FrameTarget {
         layouts: &Layouts,
         dummy_normal: &TextureView,
         dummy_volume: &crate::target::Unreached,
-        volume: bool,
     ) -> BindGroup {
         let key = GeometryKey {
             object: self.normal.is_some(),
-            volume,
+            volume: self.volume.is_some(),
         };
         let stale = self.geometry.as_ref().is_none_or(|(held, _)| *held != key);
         if stale {
@@ -319,9 +318,9 @@ impl FrameTarget {
                 .normal
                 .as_ref()
                 .map_or(dummy_normal, crate::target::NormalTarget::view);
-            let (surface, volume_normal) = match self.volume.as_ref().filter(|_| volume) {
-                Some(volume) => (volume.surface(), volume.normal()),
-                None => (dummy_volume.surface(), dummy_volume.normal()),
+            let depth = match self.volume.as_ref() {
+                Some(volume) => volume.depth(),
+                None => dummy_volume.depth(),
             };
             let group = device.create_bind_group(&BindGroupDescriptor {
                 label: Some("grana.geometry.group"),
@@ -337,11 +336,7 @@ impl FrameTarget {
                     },
                     BindGroupEntry {
                         binding: 2,
-                        resource: wgpu::BindingResource::TextureView(surface),
-                    },
-                    BindGroupEntry {
-                        binding: 3,
-                        resource: wgpu::BindingResource::TextureView(volume_normal),
+                        resource: wgpu::BindingResource::TextureView(depth),
                     },
                 ],
             });

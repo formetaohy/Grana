@@ -44,12 +44,7 @@ struct FrameData {
     packs: vec4<u32>,
     levels: array<LevelField, LEVEL_LIMIT>,
     window: vec4<u32>,
-    solid: vec4<f32>,
-    slab: vec4<f32>,
     peak: vec4<u32>,
-    sweep: vec4<f32>,
-    sweep_jitter: array<vec4<f32>, 32>,
-    sweep_lens: array<vec4<f32>, 32>,
 }
 
 struct ChannelData {
@@ -58,7 +53,6 @@ struct ChannelData {
     inverse: f32,
     threshold: f32,
     material: f32,
-    mode: f32,
     nearest: f32,
     value_min: f32,
     value_span: f32,
@@ -185,10 +179,6 @@ fn window_count() -> u32 {
     return frame.window.x;
 }
 
-fn peak_chained() -> bool {
-    return frame.peak.x != 0u;
-}
-
 fn peak_lane() -> u32 {
     return frame.peak.y;
 }
@@ -222,19 +212,6 @@ fn channel_empty(index: u32, unit: f32) -> bool {
     return unit < channel_threshold(index);
 }
 
-fn channel_mode(index: u32) -> f32 {
-    return channels[index].mode;
-}
-
-fn channel_maximum(index: u32) -> bool {
-    let mode = channels[index].mode;
-    return mode > 0.5 && mode < 1.5;
-}
-
-fn channel_isosurface(index: u32) -> bool {
-    return channels[index].mode > 1.5;
-}
-
 fn channel_position(index: u32, unit: f32) -> f32 {
     let channel = channels[index];
     return clamp((unit - channel.start) * channel.inverse, 0.0, 1.0);
@@ -264,14 +241,6 @@ fn channel_active(channel: u32) -> bool {
     return (frame.packs.x & (1u << channel)) != 0u;
 }
 
-fn channel_peak(channel: u32) -> bool {
-    return (frame.packs.z & (1u << channel)) != 0u;
-}
-
-fn projection() -> bool {
-    return frame.packs.z != 0u;
-}
-
 fn pack_active(pack: u32) -> bool {
     return (frame.packs.y & (1u << pack)) != 0u;
 }
@@ -298,28 +267,6 @@ fn label_selected(index: u32, unit: f32) -> f32 {
 
 fn channel_categorical(index: u32) -> bool {
     return channels[index].material > 0.5;
-}
-
-fn channel_solid(index: u32) -> bool {
-    return channel_isosurface(index) || channel_categorical(index);
-}
-
-fn pack_solid(pack: u32) -> bool {
-    let low = pack * PACK;
-    for (var component = 0u; component < PACK; component += 1u) {
-        if (channel_solid(low + component) && channel_active(low + component)) {
-            return true;
-        }
-    }
-    return false;
-}
-
-fn solid_active() -> bool {
-    return frame.packs.w != 0u;
-}
-
-fn scalar_active() -> bool {
-    return (frame.packs.x & ~frame.packs.w) != 0u;
 }
 
 fn volume_active() -> bool {

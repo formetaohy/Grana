@@ -48,7 +48,7 @@ use crate::profile::Profiler;
 use crate::reserve;
 use crate::schema::SceneFrame;
 use crate::section::Sections;
-use crate::shadow::{self, Shadow, ShadowGroups, ShadowSpace};
+use crate::shadow::{Shadow, ShadowSpace};
 use crate::splat::SplatPasses;
 use crate::statistics::{Statistics, Transfer};
 use crate::target::SceneTarget;
@@ -253,10 +253,6 @@ pub struct Renderer {
     dummy_oit: Oit,
     dummy_ao: BindGroup,
     dummy_volume: crate::target::Unreached,
-    dummy_sweep: wgpu::Buffer,
-    sweep: Option<crate::sweep::Sweep>,
-    sweep_shift: u32,
-    export_samples: u32,
     atlas_sampler: Sampler,
     time: u32,
     budget: u64,
@@ -328,8 +324,7 @@ impl Renderer {
         let dummy_normal = dummy_normal(device);
         let dummy_oit = Oit::new(device, &layouts, crate::fragment::Fragment::singleton());
         let dummy_ao = crate::ao::dummy(device, queue, &layouts);
-        let dummy_sweep = crate::sweep::dummy(device);
-        let dummy_volume = dummy_volume(device, queue, &layouts.volume_read, &dummy_sweep);
+        let dummy_volume = crate::target::Unreached::new(device, queue);
         let atlas_sampler = device.create_sampler(&SamplerDescriptor {
             label: Some("grana.atlas.sampler"),
             address_mode_u: wgpu::AddressMode::ClampToEdge,
@@ -363,10 +358,6 @@ impl Renderer {
             dummy_oit,
             dummy_ao,
             dummy_volume,
-            dummy_sweep,
-            sweep: None,
-            sweep_shift: 0,
-            export_samples: 1,
             atlas_sampler,
             time: 0,
             budget,
@@ -499,8 +490,7 @@ impl Renderer {
             },
             reserve::Footprint {
                 frames: budget::Frames::of(frame.size, frame.demand, crate::fragment::LAYER_MIN)
-                    .bytes()
-                    + budget::march(frame.size, frame.demand),
+                    .bytes(),
                 splats: budget::splat_reservation(total, frame.demand),
                 support: self.support(),
             },
@@ -525,9 +515,8 @@ impl Renderer {
         } = placement;
         assert!(total > 0, "a renderer needs a texture budget");
         let labels = self.labels_capacity(pyramid);
-        let frames = budget::Frames::of(frame.size, frame.demand, crate::fragment::LAYER_MIN)
-            .bytes()
-            + budget::march(frame.size, frame.demand);
+        let frames =
+            budget::Frames::of(frame.size, frame.demand, crate::fragment::LAYER_MIN).bytes();
         let least = reserve::Plan::of(
             pyramid,
             reserve::Allocation::Export {
@@ -688,7 +677,6 @@ impl Renderer {
             match Resources::new(
                 device,
                 &self.layouts,
-                &self.pipelines,
                 &self.atlas_sampler,
                 &self.dummy,
                 pyramid,
@@ -911,8 +899,6 @@ impl Renderer {
         self.residence.begin_export();
         self.residual.invalidate();
         self.exporting = true;
-        self.export_samples = samples;
-        self.sweep_shift = 0;
         self.fade = None;
         self.info = FrameInfo::default();
     }
@@ -920,36 +906,8 @@ impl Renderer {
     pub fn restart(&mut self) {
         self.targets.restart();
         self.residual.invalidate();
-        self.residence.restart();
-        self.sweep_shift = 0;
         self.fade = None;
         self.info = FrameInfo::default();
-    }
-
-    fn sweep_state(
-        &mut self,
-        device: &Device,
-        size: [u32; 2],
-    ) -> Result<&crate::sweep::Sweep, String> {
-        if self.sweep.as_ref().is_none_or(|held| !held.fits(size)) {
-            let bytes = crate::sweep::bytes(size);
-            let limit = device.limits().max_buffer_size;
-            if bytes > limit {
-                return Err(format!(
-                    "a streamed export at {} × {} keeps {:.1} MiB of sample state and this device holds at most {:.1} MiB in one buffer; lower the export width",
-                    size[0],
-                    size[1],
-                    bytes as f64 / (1u64 << 20) as f64,
-                    limit as f64 / (1u64 << 20) as f64
-                ));
-            }
-            self.sweep = Some(crate::sweep::Sweep::new(device, size));
-        }
-        Ok(self.sweep.as_ref().expect("the sweep state is installed"))
-    }
-
-    fn sweeping(&self, volume: bool) -> bool {
-        self.exporting && volume
     }
 
     pub fn set_exporting(&mut self, exporting: bool) {
@@ -1279,6 +1237,11 @@ impl Renderer {
             return false;
         };
         let group = resources.scene.group();
+        let peak = self
+            .targets
+            .current()
+            .and_then(|target| target.peak.as_ref())
+            .map_or_else(|| resources.peak_dummy.clone(), crate::peak::Peak::write);
         let Self {
             meshes,
             splats,
@@ -1291,7 +1254,6 @@ impl Renderer {
             pick_ranges,
             sequence,
             sliced,
-            dummy_volume,
             ..
         } = self;
         let target = PickTarget::ensure(device, pick_target);
@@ -1404,9 +1366,7 @@ impl Renderer {
                     atlas: resources.atlas.group(),
                     object: objects,
                     occupancy: &resources.occupancy_group,
-                    shadow: resources.shadow.group(),
-                    carry: dummy_volume.group(),
-                    peak: &resources.peak_dummy,
+                    peak: &peak,
                 },
             );
             if let Some(meshes) = meshes.as_ref() {
@@ -1626,13 +1586,4 @@ fn dummy_normal(device: &Device) -> TextureView {
         crate::target::NORMAL_FORMAT,
         TextureUsages::TEXTURE_BINDING,
     )
-}
-
-fn dummy_volume(
-    device: &Device,
-    queue: &Queue,
-    layout: &wgpu::BindGroupLayout,
-    sweep: &wgpu::Buffer,
-) -> crate::target::Unreached {
-    crate::target::Unreached::new(device, queue, layout, sweep)
 }

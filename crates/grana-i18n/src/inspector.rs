@@ -40,10 +40,6 @@ labels! {
     depth => "Depth" / "深度";
     theoretical_model => "Theoretical Model" / "理论模型";
     opacity => "Opacity" / "不透明度";
-    iso_value => "Iso Value" / "等值";
-    blend => "Blend" / "混合";
-    maximum_projection => "MIP" / "最大投影";
-    isosurface => "Iso" / "等值面";
     auto => "Auto" / "自动";
     tinted => "Tinted" / "通道着色";
     base_color => "Base color" / "基色";

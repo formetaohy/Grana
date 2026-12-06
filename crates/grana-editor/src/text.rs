@@ -35,8 +35,6 @@ pub(crate) fn action(language: Language, action: Action) -> &'static str {
         Action::Window => ("intensity window", "强度窗口"),
         Action::ResetWindow => ("window reset", "重置窗口"),
         Action::Transfer => ("transfer function", "传递函数"),
-        Action::VolumeMode => ("volume mode", "体渲染模式"),
-        Action::Isovalue => ("isovalue", "等值"),
         Action::Derived => ("derived channel", "派生通道"),
         Action::ObjectVisible => ("object visibility", "对象可见性"),
         Action::ObjectLabels => ("object labels", "对象标签"),

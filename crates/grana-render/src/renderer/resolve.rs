@@ -15,7 +15,6 @@ pub(super) struct Accumulate<'a> {
     pub(super) data: &'a FrameData,
     pub(super) region: [u32; 4],
     pub(super) depth: u32,
-    pub(super) volume: bool,
     pub(super) changed: bool,
     pub(super) reset: bool,
     pub(super) clamp: bool,
@@ -52,7 +51,6 @@ pub(super) fn accumulate(stage: Accumulate<'_>) -> bool {
         data,
         region,
         depth,
-        volume,
         changed,
         reset,
         clamp,
@@ -87,7 +85,7 @@ pub(super) fn accumulate(stage: Accumulate<'_>) -> bool {
             shift,
         },
     );
-    let geometry = target.geometry(device, layouts, dummy_normal, dummy_volume, volume);
+    let geometry = target.geometry(device, layouts, dummy_normal, dummy_volume);
     let history = target
         .temporal
         .as_ref()

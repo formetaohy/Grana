@@ -12,21 +12,3 @@ fn peak_decode(bits: u32) -> f32 {
     }
     return bitcast<f32>(bits - 1u);
 }
-
-fn peak_apply(
-    radiance: vec3<f32>,
-    transmittance: f32,
-    peaks: array<f32, CHANNEL_LIMIT>,
-) -> vec4<f32> {
-    var color = radiance;
-    var held = transmittance;
-    for (var channel = 0u; channel < CHANNEL_LIMIT; channel += 1u) {
-        if (!channel_peak(channel) || peaks[channel] < 0.0) {
-            continue;
-        }
-        let opacity = channel_opacity(channel);
-        color += held * opacity * channel_tau(channel, peaks[channel]).rgb;
-        held *= 1.0 - opacity;
-    }
-    return vec4<f32>(color, 1.0 - held);
-}

@@ -3,8 +3,8 @@ use std::num::NonZeroU32;
 use grana_gpu::layout::{sampler, storage, texture, uniform};
 use wgpu::{
     BindGroupLayout, BindGroupLayoutDescriptor, BindGroupLayoutEntry, BindingType, Device,
-    PipelineLayout, PipelineLayoutDescriptor, SamplerBindingType, ShaderStages,
-    StorageTextureAccess, TextureFormat, TextureSampleType, TextureViewDimension,
+    PipelineLayout, PipelineLayoutDescriptor, SamplerBindingType, ShaderStages, TextureSampleType,
+    TextureViewDimension,
 };
 
 use grana_volume::PACK_LIMIT;
@@ -15,8 +15,6 @@ pub(crate) struct Layouts {
     pub atlas: BindGroupLayout,
     pub depth: BindGroupLayout,
     pub shadow: BindGroupLayout,
-    pub shadow_write: BindGroupLayout,
-    pub tau: BindGroupLayout,
     pub styles: BindGroupLayout,
     pub objects: BindGroupLayout,
     pub pick: BindGroupLayout,
@@ -47,8 +45,6 @@ pub(crate) struct Layouts {
     pub ao_pipeline: PipelineLayout,
     pub ao_filter_pipeline: PipelineLayout,
     pub surface_objects: PipelineLayout,
-    pub surface_merged: PipelineLayout,
-    pub shadow_pipeline: PipelineLayout,
     pub section: BindGroupLayout,
     pub section_style: BindGroupLayout,
     pub section_pipeline: PipelineLayout,
@@ -110,18 +106,7 @@ impl Layouts {
             entries: &[
                 BindGroupLayoutEntry {
                     binding: 0,
-                    visibility: ShaderStages::FRAGMENT.union(ShaderStages::COMPUTE),
-                    ty: BindingType::Texture {
-                        sample_type: TextureSampleType::Float { filterable: true },
-                        view_dimension: TextureViewDimension::D3,
-                        multisampled: false,
-                    },
-                    count: None,
-                },
-                sampler(1, ShaderStages::FRAGMENT.union(ShaderStages::COMPUTE)),
-                BindGroupLayoutEntry {
-                    binding: 3,
-                    visibility: ShaderStages::FRAGMENT.union(ShaderStages::COMPUTE),
+                    visibility: ShaderStages::FRAGMENT,
                     ty: BindingType::Texture {
                         sample_type: TextureSampleType::Depth,
                         view_dimension: TextureViewDimension::D2,
@@ -130,31 +115,11 @@ impl Layouts {
                     count: None,
                 },
                 BindGroupLayoutEntry {
-                    binding: 4,
-                    visibility: ShaderStages::FRAGMENT.union(ShaderStages::COMPUTE),
+                    binding: 1,
+                    visibility: ShaderStages::FRAGMENT,
                     ty: BindingType::Sampler(SamplerBindingType::Comparison),
                     count: None,
                 },
-            ],
-        });
-        let shadow_write = device.create_bind_group_layout(&BindGroupLayoutDescriptor {
-            label: Some("grana.shadow.write.layout"),
-            entries: &[BindGroupLayoutEntry {
-                binding: 0,
-                visibility: ShaderStages::COMPUTE,
-                ty: BindingType::StorageTexture {
-                    access: StorageTextureAccess::WriteOnly,
-                    format: TextureFormat::R16Unorm,
-                    view_dimension: TextureViewDimension::D3,
-                },
-                count: None,
-            }],
-        });
-        let tau = device.create_bind_group_layout(&BindGroupLayoutDescriptor {
-            label: Some("grana.tau.layout"),
-            entries: &[
-                uniform(0, ShaderStages::COMPUTE),
-                storage(1, ShaderStages::COMPUTE, true),
             ],
         });
         let depth = device.create_bind_group_layout(&BindGroupLayoutDescriptor {
@@ -270,7 +235,6 @@ impl Layouts {
                 },
                 unfiltered(1),
                 unfiltered(2),
-                unfiltered(3),
             ],
         });
         let surface = device.create_bind_group_layout(&BindGroupLayoutDescriptor {
@@ -295,13 +259,7 @@ impl Layouts {
         });
         let volume_read = device.create_bind_group_layout(&BindGroupLayoutDescriptor {
             label: Some("grana.volume.read.layout"),
-            entries: &[
-                unfiltered(0),
-                unfiltered(1),
-                unfiltered(2),
-                unfiltered(3),
-                storage(4, ShaderStages::FRAGMENT, false),
-            ],
+            entries: &[unfiltered(0)],
         });
         let peak = device.create_bind_group_layout(&BindGroupLayoutDescriptor {
             label: Some("grana.peak.layout"),
@@ -318,9 +276,7 @@ impl Layouts {
                 Some(&level),
                 Some(&atlas),
                 Some(&depth),
-                Some(&volume_read),
                 Some(&occupancy),
-                Some(&shadow),
                 Some(&peak),
             ],
             immediate_size: 0,
@@ -330,7 +286,7 @@ impl Layouts {
             bind_group_layouts: &[
                 Some(&scene),
                 Some(&volume_read),
-                Some(&ao_read),
+                None,
                 None,
                 Some(&oit_read),
                 Some(&peak_read),
@@ -371,18 +327,6 @@ impl Layouts {
             "grana.splat.cull.pipeline.layout",
             &[&scene, &splat_cull],
         );
-        let shadow_pipeline = device.create_pipeline_layout(&PipelineLayoutDescriptor {
-            label: Some("grana.shadow.pipeline.layout"),
-            bind_group_layouts: &[
-                Some(&scene),
-                Some(&level),
-                Some(&atlas),
-                Some(&shadow_write),
-                Some(&tau),
-                Some(&occupancy),
-            ],
-            immediate_size: 0,
-        });
         let ao_pipeline =
             pipeline_layout(device, "grana.ao.pipeline.layout", &[&ao_data, &surface]);
         let ao_filter_pipeline = pipeline_layout(
@@ -393,11 +337,6 @@ impl Layouts {
         let surface_objects = device.create_pipeline_layout(&PipelineLayoutDescriptor {
             label: Some("grana.surface.objects.pipeline.layout"),
             bind_group_layouts: &[None, Some(&object_surface)],
-            immediate_size: 0,
-        });
-        let surface_merged = device.create_pipeline_layout(&PipelineLayoutDescriptor {
-            label: Some("grana.surface.merged.pipeline.layout"),
-            bind_group_layouts: &[None, Some(&geometry)],
             immediate_size: 0,
         });
         let section = device.create_bind_group_layout(&BindGroupLayoutDescriptor {
@@ -430,8 +369,6 @@ impl Layouts {
             atlas,
             depth,
             shadow,
-            shadow_write,
-            tau,
             styles,
             objects,
             pick,
@@ -459,11 +396,9 @@ impl Layouts {
             splat_oit,
             splat_pick,
             splat_cull_pipeline,
-            shadow_pipeline,
             ao_pipeline,
             ao_filter_pipeline,
             surface_objects,
-            surface_merged,
             section,
             section_style,
             section_pipeline,

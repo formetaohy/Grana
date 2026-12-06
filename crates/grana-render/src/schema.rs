@@ -4,7 +4,7 @@ use crate::label::Labels;
 use crate::splat::Splats;
 use grana_display::{Material, Shading};
 use grana_geometry::PackedMesh;
-use grana_volume::{TransferFunction, VolumeStyle};
+use grana_volume::TransferFunction;
 
 pub use grana_geometry::Digest;
 
@@ -153,7 +153,6 @@ pub struct ChannelRow {
     pub opacity: f32,
     pub intensity: grana_volume::Intensity,
     pub transfer: TransferFunction,
-    pub volume: VolumeStyle,
     pub labels: Option<Labels>,
 }
 

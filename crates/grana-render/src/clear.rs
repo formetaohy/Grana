@@ -12,37 +12,18 @@ pub(crate) fn scene(encoder: &mut CommandEncoder, color: &TextureView, depth: &T
     });
 }
 
-pub(crate) fn volume(
-    encoder: &mut CommandEncoder,
-    radiance: &TextureView,
-    surface: &TextureView,
-    normal: &TextureView,
-    ambient: &TextureView,
-) {
+pub(crate) fn volume(encoder: &mut CommandEncoder, depth: &TextureView) {
     let _ = encoder.begin_render_pass(&RenderPassDescriptor {
         label: Some("grana.volume.clear.pass"),
-        color_attachments: &[
-            Some(cleared(
-                radiance,
-                wgpu::Color {
-                    r: 0.0,
-                    g: 0.0,
-                    b: 0.0,
-                    a: 1.0,
-                },
-            )),
-            Some(cleared(
-                surface,
-                wgpu::Color {
-                    r: 0.0,
-                    g: 1.0,
-                    b: 0.0,
-                    a: 1.0,
-                },
-            )),
-            Some(cleared(normal, wgpu::Color::TRANSPARENT)),
-            Some(cleared(ambient, wgpu::Color::TRANSPARENT)),
-        ],
+        color_attachments: &[Some(cleared(
+            depth,
+            wgpu::Color {
+                r: 1.0,
+                g: 0.0,
+                b: 0.0,
+                a: 0.0,
+            },
+        ))],
         depth_stencil_attachment: None,
         ..Default::default()
     });

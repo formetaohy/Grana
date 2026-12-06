@@ -423,8 +423,6 @@ impl Encode for ChannelState {
             }
             None => writer.bool(false),
         }
-        writer.u8(self.volume.mode().index() as u8);
-        writer.f32(self.volume.isovalue());
     }
 }
 

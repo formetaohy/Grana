@@ -2,12 +2,9 @@
 @group(2) @binding(0) var atlases: binding_array<texture_3d<f32>, 4>;
 @group(2) @binding(1) var atlas_sampler: sampler;
 
-const ISO_EXTINCTION: f32 = 8.0;
-const ISO_SOFTNESS: f32 = 0.04;
 const CELL_SIDE: f32 = 8.0;
 const CELL_GRID: u32 = 4u;
 const LEVEL_EXIT: f32 = 1.0e20;
-const SLAB_EPSILON: f32 = 1.0e-2;
 
 const SPOT_NONE: u32 = 0u;
 const SPOT_EMPTY: u32 = 1u;
@@ -38,17 +35,6 @@ fn volume_record(index: u32) -> BrickRecord {
     return bricks[index];
 }
 
-fn slab_covers(base: vec3<f32>, scale: vec3<f32>, shift: vec3<f32>) -> bool {
-    let plane = frame.slab.xy;
-    if (plane.y <= plane.x) {
-        return true;
-    }
-    let axis = u32(frame.slab.w);
-    let low = (base - shift) / scale;
-    let high = low + vec3<f32>(BRICK_SIDE) / scale;
-    return low[axis] >= plane.x - SLAB_EPSILON && high[axis] <= plane.y + SLAB_EPSILON;
-}
-
 fn volume_spot(voxel: vec3<f32>) -> Spot {
     let count = window_count();
     for (var rank = 0u; rank < count; rank += 1u) {
@@ -58,7 +44,7 @@ fn volume_spot(voxel: vec3<f32>) -> Spot {
         let record = volume_record(field.grid.w + brick_index(field.grid.xyz, cell));
         let slot = brick_slot(record);
         let base = brick_origin(cell);
-        if (slot != 0u && slab_covers(base, field.scale.xyz, field.shift.xyz)) {
+        if (slot != 0u) {
             return Spot(brick_tap(slot - 1u, base), field.scale.xyz, field.shift.xyz, SPOT_DATA);
         }
         if (brick_hollow(record)) {

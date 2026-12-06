@@ -6,13 +6,10 @@ const PIN_SHARE: usize = 4;
 
 const PIN_BRICKS: usize = 2048;
 
-const SHADOW_SHARE: usize = 8;
-
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(crate) enum Shape {
     Solid,
     Ladder,
-    Streamed,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -31,30 +28,6 @@ impl Window {
 
     pub(crate) fn assured(pyramid: &Pyramid, target: usize, capacity: usize) -> Self {
         Self::of(pyramid, target, capacity, Shape::Solid)
-    }
-
-    pub(crate) fn streamed(
-        pyramid: &Pyramid,
-        target: usize,
-        capacity: usize,
-        shadow: usize,
-    ) -> Self {
-        let mut window = Self::of(pyramid, target, capacity, Shape::Streamed);
-        window.last = shadow.clamp(window.target, pyramid.level_count() - 1);
-        window.pin = match window.last > window.target {
-            true => window.last,
-            false => window.target + 1,
-        };
-        window
-    }
-
-    pub(crate) fn shadow(pyramid: &Pyramid, target: usize, capacity: usize) -> usize {
-        let count = pyramid.level_count();
-        let share = (capacity / SHADOW_SHARE).max(1);
-        (target + 1..count)
-            .find(|level| BrickGrid::new(pyramid.level(*level).extent()).count() <= share)
-            .unwrap_or(count - 1)
-            .max(target)
     }
 
     fn of(pyramid: &Pyramid, target: usize, capacity: usize, shape: Shape) -> Self {
@@ -107,27 +80,18 @@ impl Window {
     pub(crate) fn levels_descending(self) -> impl Iterator<Item = usize> {
         let coarse = match self.shape {
             Shape::Ladder => Some((self.target + 1..=self.last).rev()),
-            Shape::Solid | Shape::Streamed => None,
+            Shape::Solid => None,
         };
-        let shadow = match self.shape {
-            Shape::Streamed => Some(self.last).filter(|last| *last != self.target),
-            Shape::Solid | Shape::Ladder => None,
-        };
-        shadow
+        coarse
             .into_iter()
-            .chain(coarse.into_iter().flatten())
+            .flatten()
             .chain(std::iter::once(self.target))
     }
 
     pub(crate) fn levels(self) -> impl Iterator<Item = usize> {
-        let range = match self.shape {
+        match self.shape {
             Shape::Ladder => self.target..=self.last,
-            Shape::Solid | Shape::Streamed => self.target..=self.target,
-        };
-        let shadow = match self.shape {
-            Shape::Streamed => Some(self.last).filter(|last| *last != self.target),
-            Shape::Solid | Shape::Ladder => None,
-        };
-        range.chain(shadow)
+            Shape::Solid => self.target..=self.target,
+        }
     }
 }
