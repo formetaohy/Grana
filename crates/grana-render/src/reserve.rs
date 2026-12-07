@@ -187,8 +187,9 @@ impl Plan {
                     }
                     if slots <= MINIMUM_SLOTS as usize {
                         return Err(format!(
-                            "an export at this size needs {:.1} MiB of textures for a single brick, {:.1} MiB for the surfaces it draws and the export ceiling holds {:.1} MiB",
-                            (total - surface) as f64 / (1u64 << 20) as f64,
+                            "an export at this size holds {:.1} MiB of frame targets, {:.1} MiB for the smallest brick residency and {:.1} MiB of surfaces, and the export ceiling holds {:.1} MiB; lower the export width",
+                            held as f64 / (1u64 << 20) as f64,
+                            least.total() as f64 / (1u64 << 20) as f64,
                             surface as f64 / (1u64 << 20) as f64,
                             ceiling as f64 / (1u64 << 20) as f64
                         ));
