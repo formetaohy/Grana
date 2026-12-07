@@ -1,16 +1,14 @@
-use bytemuck::cast_slice;
 use grana_gpu::Table;
 use grana_volume::{CHANNEL_LIMIT, ChannelInfo, Intensity, PACK, PACK_LIMIT, Pyramid};
 use wgpu::{
-    BindGroup, BindGroupDescriptor, BindGroupEntry, Buffer, BufferUsages, Device, Queue,
-    util::DeviceExt,
+    BindGroup, BindGroupDescriptor, BindGroupEntry, Buffer, BufferUsages, Device, util::DeviceExt,
 };
 
 use crate::frame::FrameData;
 use crate::label::Labels;
 use crate::layout::Layouts;
 use crate::schema::ChannelRow;
-use crate::upload::Upload;
+use grana_gpu::Upload;
 use grana_volume::TransferFunction;
 
 const RAMP_ENTRIES: usize = 1024;
@@ -196,7 +194,6 @@ impl SceneTable {
     pub fn publish(
         &mut self,
         device: &Device,
-        queue: &Queue,
         upload: &mut Upload,
         pyramid: &Pyramid,
         rows: &[ChannelRow],
@@ -208,20 +205,20 @@ impl SceneTable {
         );
         for (index, row) in rows.iter().enumerate() {
             if self.transforms[index].as_ref() != Some(&row.transfer) {
-                self.write_transfer(upload, index, &row.transfer);
+                self.write_transfer(index, &row.transfer);
                 self.transforms[index] = Some(row.transfer.clone());
             }
         }
         let data = channel_data(rows, &self.thresholds, pyramid, self.coverage);
-        self.channels.write(device, queue, &data.rows);
+        self.channels.write(device, upload, &data.rows);
         let palette = palette_data(rows, self.coverage);
-        self.palette.write(device, queue, &palette);
+        self.palette.write(device, upload, &palette);
         let labels = label_data(rows);
         assert!(
             labels.len() <= self.labels_capacity,
             "the label table holds every label of the scene"
         );
-        self.labels.write(device, queue, &labels);
+        self.labels.write(device, upload, &labels);
         self.floor = data.floor;
         self.packs = data.packs;
     }
@@ -234,23 +231,17 @@ impl SceneTable {
         self.packs
     }
 
-    pub fn write_frame(&self, upload: &mut crate::upload::Upload, frame: FrameData) {
+    pub fn write_frame(&self, upload: &mut grana_gpu::Upload, frame: FrameData) {
         upload.buffer(&self.frame, 0, bytemuck::bytes_of(&frame));
     }
 
-    fn write_transfer(&mut self, upload: &mut Upload, row: usize, transfer: &TransferFunction) {
+    fn write_transfer(&mut self, row: usize, transfer: &TransferFunction) {
         let width = self.coverage.width(row);
         assert!(
             transfer.table_len().is_none_or(|len| len <= width),
             "an indexed transfer function of a channel holds at most {width} colours, the width of its palette row"
         );
         let lut = transfer.lut(width);
-        let entries = palette_entries(&lut);
-        upload.buffer(
-            self.palette.buffer(),
-            (self.coverage.base(row) * size_of::<[f32; 4]>()) as u64,
-            cast_slice(&entries),
-        );
         self.thresholds[row] = lut
             .iter()
             .position(|stop| stop[3] > MINIMUM_ALPHA)

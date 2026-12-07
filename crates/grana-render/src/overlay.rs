@@ -8,12 +8,11 @@ use wgpu::{
     AddressMode, BindGroup, BindGroupDescriptor, BindGroupEntry, BindGroupLayout,
     BindGroupLayoutDescriptor, BlendComponent, BlendFactor, BlendOperation, BlendState, Buffer,
     BufferUsages, ColorTargetState, ColorWrites, CommandEncoder, Device, Extent3d, FilterMode,
-    FragmentState, LoadOp, MultisampleState, Operations, Origin3d, PipelineLayoutDescriptor,
-    PrimitiveState, Queue, RenderPassColorAttachment, RenderPassDescriptor, RenderPipeline,
-    RenderPipelineDescriptor, Sampler, SamplerDescriptor, ShaderModuleDescriptor, ShaderSource,
-    ShaderStages, StoreOp, TexelCopyBufferLayout, TexelCopyTextureInfo, TextureDescriptor,
-    TextureDimension, TextureFormat, TextureUsages, TextureView, TextureViewDescriptor,
-    VertexBufferLayout, VertexState, VertexStepMode,
+    FragmentState, LoadOp, MultisampleState, Operations, PipelineLayoutDescriptor, PrimitiveState,
+    RenderPassColorAttachment, RenderPassDescriptor, RenderPipeline, RenderPipelineDescriptor,
+    Sampler, SamplerDescriptor, ShaderModuleDescriptor, ShaderSource, ShaderStages, StoreOp,
+    TextureDescriptor, TextureDimension, TextureFormat, TextureUsages, TextureView,
+    TextureViewDescriptor, VertexBufferLayout, VertexState, VertexStepMode,
 };
 
 use crate::schema::{Digest, Overlay};
@@ -22,8 +21,6 @@ use crate::target::SCENE_FORMAT;
 const SHADER: &str = include_str!("shader/overlay.wgsl");
 
 const SHEET_FORMAT: TextureFormat = TextureFormat::Rgba8UnormSrgb;
-
-const ROW_ALIGNMENT: u32 = 256;
 
 const UVS: [[f32; 2]; 4] = [[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]];
 
@@ -184,8 +181,7 @@ impl Overlays {
     pub fn prepare(
         &mut self,
         device: &Device,
-        queue: &Queue,
-        upload: &mut crate::upload::Upload,
+        upload: &mut grana_gpu::Upload,
         overlays: &[Overlay<'_>],
         view_projection: Mat4,
     ) {
@@ -214,7 +210,7 @@ impl Overlays {
             let key = overlay.key();
             self.sheets
                 .entry(key)
-                .or_insert_with(|| sheet(device, queue, layout, sampler, overlay));
+                .or_insert_with(|| sheet(device, upload, layout, sampler, overlay));
             kept.push(key);
             let first = u32::try_from(self.vertices.len()).expect("an overlay holds u32 vertices");
             let tint = [
@@ -296,7 +292,7 @@ fn stamp(overlays: &[Overlay<'_>]) -> u64 {
 
 fn sheet(
     device: &Device,
-    queue: &Queue,
+    upload: &mut grana_gpu::Upload,
     layout: &BindGroupLayout,
     sampler: &Sampler,
     overlay: &Overlay<'_>,
@@ -316,36 +312,7 @@ fn sheet(
         usage: TextureUsages::TEXTURE_BINDING | TextureUsages::COPY_DST,
         view_formats: &[],
     });
-    let row = width * 4;
-    let stride = row.div_ceil(ROW_ALIGNMENT) * ROW_ALIGNMENT;
-    let layout_of = |stride: u32| TexelCopyBufferLayout {
-        offset: 0,
-        bytes_per_row: Some(stride),
-        rows_per_image: Some(height),
-    };
-    let extent = Extent3d {
-        width,
-        height,
-        depth_or_array_layers: 1,
-    };
-    let write = TexelCopyTextureInfo {
-        texture: &texture,
-        mip_level: 0,
-        origin: Origin3d::ZERO,
-        aspect: wgpu::TextureAspect::All,
-    };
-    if stride == row {
-        queue.write_texture(write, overlay.pixels(), layout_of(row), extent);
-    } else {
-        let mut padded = vec![0u8; stride as usize * height as usize];
-        for line in 0..height as usize {
-            let from = line * row as usize;
-            let to = line * stride as usize;
-            padded[to..to + row as usize]
-                .copy_from_slice(&overlay.pixels()[from..from + row as usize]);
-        }
-        queue.write_texture(write, &padded, layout_of(stride), extent);
-    }
+    upload.texture(&texture, [0, 0, 0], [width, height, 1], 4, overlay.pixels());
     let view = texture.create_view(&TextureViewDescriptor::default());
     let group = device.create_bind_group(&BindGroupDescriptor {
         label: Some("grana.overlay.group"),

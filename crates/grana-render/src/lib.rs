@@ -36,7 +36,6 @@ mod surface;
 mod table;
 mod target;
 mod temporal;
-mod upload;
 mod volume;
 mod window;
 

@@ -13,7 +13,7 @@ pub(super) struct Tables<'a> {
     pub(super) window: Window,
     pub(super) atlas: &'a Atlas,
     pub(super) arena: &'a BrickArena,
-    pub(super) upload: &'a mut crate::upload::Upload,
+    pub(super) upload: &'a mut grana_gpu::Upload,
     pub(super) time: u32,
     pub(super) content: u32,
 }

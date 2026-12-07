@@ -197,7 +197,7 @@ impl Resolve {
         })
     }
 
-    pub(crate) fn write(&self, upload: &mut crate::upload::Upload, state: State) {
+    pub(crate) fn write(&self, upload: &mut grana_gpu::Upload, state: State) {
         assert!(
             state.reach > 0.0 && state.reach.is_finite(),
             "a temporal resolve names a positive depth reach"

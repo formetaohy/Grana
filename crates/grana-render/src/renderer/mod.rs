@@ -119,7 +119,7 @@ impl FrameInfo {
     }
 }
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct Requests {
     pub time: u32,
     pub volume: Vec<BrickRequest>,
@@ -674,6 +674,11 @@ impl Renderer {
         let mut allocation = allocation;
         let mut shrunk = false;
         let mut held = self.resources.take();
+        if let Reset::Residency(queue) = reset
+            && let Some(old) = held.as_mut()
+        {
+            old.upload.flush(queue);
+        }
         let carried = held
             .as_ref()
             .filter(|resources| same_layout(&resources.pyramid, pyramid))
@@ -748,6 +753,11 @@ impl Renderer {
                 .filter(|resources| same_layout(&resources.pyramid, pyramid))
         {
             resources.carry(device, queue, old);
+            for table in resources.bricks.iter_mut().flatten() {
+                if table.time().is_some() {
+                    table.rewrite(&mut resources.upload, &resources.arena);
+                }
+            }
         }
         self.residence.setup(pyramid);
         assert_eq!(
@@ -1491,7 +1501,7 @@ impl Renderer {
         if target.camera.is_none() {
             return false;
         }
-        let mut upload = crate::upload::Upload::new();
+        let mut upload = grana_gpu::Upload::new();
         self.present.write(
             &mut upload,
             exposure,
@@ -1526,7 +1536,7 @@ impl Renderer {
             target.size, size,
             "a presented picture covers the drawn frame"
         );
-        let mut upload = crate::upload::Upload::new();
+        let mut upload = grana_gpu::Upload::new();
         self.present.write_wide(&mut upload, exposure, transparent);
         upload.flush(queue);
         let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {

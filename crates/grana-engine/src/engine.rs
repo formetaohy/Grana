@@ -89,6 +89,7 @@ pub struct Engine {
     plan: Option<Plan>,
     cache: Cache,
     image: Option<ViewportImage>,
+    readback: Option<grana_gpu::Readback>,
     content: Option<Content>,
     failure: Option<Failure>,
     generation: u64,
@@ -113,6 +114,7 @@ impl Engine {
             plan: None,
             cache: Cache::new(),
             image: None,
+            readback: None,
             content: None,
             failure: None,
             generation: 0,
@@ -379,6 +381,56 @@ impl Engine {
 
     pub fn view(&self) -> Option<&TextureView> {
         self.image.as_ref().map(|image| &image.view)
+    }
+
+    pub fn read_image(
+        &mut self,
+        device: &Device,
+        queue: &Queue,
+    ) -> Result<(Vec<u8>, [u32; 2]), String> {
+        let image = self
+            .image
+            .as_ref()
+            .ok_or_else(|| "the engine has not drawn a frame".to_string())?;
+        let size = image.size;
+        let stride = grana_render::picture_stride(size[0]);
+        let bytes = stride * u64::from(size[1]);
+        if self
+            .readback
+            .as_ref()
+            .is_none_or(|readback| readback.bytes() != bytes)
+        {
+            self.readback = Some(grana_gpu::Readback::new(
+                device,
+                "grana.engine.readback",
+                bytes,
+                1,
+            ));
+        }
+        let readback = self.readback.as_mut().expect("the readback ring exists");
+        let slot = readback
+            .reserve()
+            .ok_or_else(|| "the engine readback ring stalled".to_string())?;
+        let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+            label: Some("grana.engine.readback"),
+        });
+        readback.stage_image(&mut encoder, slot, &image.texture, size, stride);
+        let submitted = queue.submit([encoder.finish()]);
+        readback.submitted(submitted);
+        readback.register();
+        let padded = readback
+            .take_with(device, grana_gpu::Poll::Await, |_, mapped| mapped.to_vec())?
+            .expect("an awaited readback resolves");
+        if stride == u64::from(size[0]) * 4 {
+            return Ok((padded, size));
+        }
+        let row = size[0] as usize * 4;
+        let mut pixels = Vec::with_capacity(row * size[1] as usize);
+        for y in 0..size[1] as usize {
+            let start = y * stride as usize;
+            pixels.extend_from_slice(&padded[start..start + row]);
+        }
+        Ok((pixels, size))
     }
 
     pub fn image_revision(&self) -> u64 {

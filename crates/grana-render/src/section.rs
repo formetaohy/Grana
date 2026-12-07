@@ -9,7 +9,7 @@ use grana_volume::srgb_to_linear;
 use wgpu::{
     BindGroup, BindGroupDescriptor, BindGroupEntry, BlendComponent, BlendFactor, BlendOperation,
     BlendState, Buffer, BufferUsages, ColorTargetState, ColorWrites, Device, FragmentState,
-    IndexFormat, MultisampleState, PrimitiveState, Queue, RenderPass, RenderPipeline,
+    IndexFormat, MultisampleState, PrimitiveState, RenderPass, RenderPipeline,
     RenderPipelineDescriptor, ShaderModuleDescriptor, ShaderSource, VertexState, util::DeviceExt,
 };
 
@@ -109,13 +109,13 @@ impl Chunk {
     fn write(
         &mut self,
         device: &Device,
-        queue: &Queue,
+        upload: &mut grana_gpu::Upload,
         layouts: &Layouts,
         corners: &[[f32; 2]],
         styles: &[u32],
     ) {
-        let grown = self.corners.write(device, queue, corners);
-        let grown = self.styles.write(device, queue, styles) || grown;
+        let grown = self.corners.write(device, upload, corners);
+        let grown = self.styles.write(device, upload, styles) || grown;
         if grown || self.group.is_none() {
             self.group = Some(group(
                 device,
@@ -159,18 +159,18 @@ impl StyleTable {
     fn write(
         &mut self,
         device: &Device,
-        queue: &Queue,
+        upload: &mut grana_gpu::Upload,
         layouts: &Layouts,
         styles: &[SectionStyle],
     ) {
-        let grown = self.styles.write(device, queue, styles);
+        let grown = self.styles.write(device, upload, styles);
         if grown || self.group.is_none() {
             self.group = Some(style_group(device, layouts, self));
         }
     }
 
-    fn write_plane(&self, queue: &Queue, plane: SectionPlaneData) {
-        queue.write_buffer(&self.plane, 0, bytemuck::bytes_of(&plane));
+    fn write_plane(&self, upload: &mut grana_gpu::Upload, plane: SectionPlaneData) {
+        upload.buffer(&self.plane, 0, bytemuck::bytes_of(&plane));
     }
 
     fn group(&self) -> Option<&BindGroup> {
@@ -292,7 +292,7 @@ impl Sections {
     pub fn prepare(
         &mut self,
         device: &Device,
-        queue: &Queue,
+        upload: &mut grana_gpu::Upload,
         layouts: &Layouts,
         scene: &SceneFrame<'_>,
         plane: Option<Plane>,
@@ -311,14 +311,14 @@ impl Sections {
             if let Some(plane) = plane {
                 self.cut(scene, plane);
             }
-            self.write_geometry(device, queue, layouts);
+            self.write_geometry(device, upload, layouts);
         }
         let Some(plane) = plane else {
             return;
         };
         let origin = Vec3::from(plane.normal) * plane.offset;
         self.style.write_plane(
-            queue,
+            upload,
             SectionPlaneData {
                 right: Vec3::from(plane.right).extend(0.0).to_array(),
                 up: Vec3::from(plane.up).extend(0.0).to_array(),
@@ -340,7 +340,7 @@ impl Sections {
                     }
                 })
                 .collect::<Vec<_>>();
-            self.style.write(device, queue, layouts, &rows);
+            self.style.write(device, upload, layouts, &rows);
         }
     }
 
@@ -422,7 +422,12 @@ impl Sections {
         }
     }
 
-    fn write_geometry(&mut self, device: &Device, queue: &Queue, layouts: &Layouts) {
+    fn write_geometry(
+        &mut self,
+        device: &Device,
+        upload: &mut grana_gpu::Upload,
+        layouts: &Layouts,
+    ) {
         let quads = self.quad_styles.len();
         let chunks = quads.div_ceil(CHUNK_QUADS);
         while self.chunks.len() < chunks {
@@ -437,7 +442,7 @@ impl Sections {
             }
             chunk.write(
                 device,
-                queue,
+                upload,
                 layouts,
                 &self.corners[start * 4..end * 4],
                 &self.quad_styles[start..end],

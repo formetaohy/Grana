@@ -3625,6 +3625,7 @@ dependencies = [
  "grana-dir",
  "grana-log",
  "pollster",
+ "rayon",
  "wgpu",
  "windows",
 ]

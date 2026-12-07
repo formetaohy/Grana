@@ -6,7 +6,7 @@ use wgpu::{
 pub(crate) struct ViewportImage {
     pub(crate) size: [u32; 2],
     pub(crate) view: TextureView,
-    _texture: Texture,
+    pub(crate) texture: Texture,
 }
 
 impl ViewportImage {
@@ -22,14 +22,16 @@ impl ViewportImage {
             sample_count: 1,
             dimension: TextureDimension::D2,
             format,
-            usage: TextureUsages::RENDER_ATTACHMENT | TextureUsages::TEXTURE_BINDING,
+            usage: TextureUsages::RENDER_ATTACHMENT
+                | TextureUsages::TEXTURE_BINDING
+                | TextureUsages::COPY_SRC,
             view_formats: &[],
         });
         let view = texture.create_view(&TextureViewDescriptor::default());
         Self {
             size,
             view,
-            _texture: texture,
+            texture,
         }
     }
 }

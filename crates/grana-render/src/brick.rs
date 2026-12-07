@@ -5,7 +5,7 @@ use std::ops::Range;
 use wgpu::{Buffer, BufferDescriptor, BufferUsages, Device};
 
 use crate::atlas::Atlas;
-use crate::upload::Upload;
+use grana_gpu::Upload;
 
 pub(crate) const HOLLOW_FLAG: u32 = 2;
 
@@ -255,6 +255,20 @@ impl BrickTable {
 
     fn mark(&mut self, index: usize) {
         self.dirty.push(index..index + 1);
+    }
+
+    pub fn rewrite(&mut self, upload: &mut Upload, arena: &BrickArena) {
+        assert!(
+            self.base as usize + self.records.len() <= arena.records(),
+            "a brick table lies inside the arena"
+        );
+        self.revision += 1;
+        self.dirty.clear();
+        upload.buffer(
+            arena.buffer(),
+            self.base as u64 * RECORD_BYTES,
+            bytemuck::cast_slice(&self.records),
+        );
     }
 
     pub fn flush(&mut self, upload: &mut Upload, arena: &BrickArena) {

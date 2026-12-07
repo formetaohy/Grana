@@ -24,7 +24,7 @@ pub(super) struct Resources {
     pub(super) bricks: Vec<Option<BrickTable>>,
     pub(super) occupancy: Occupancy,
     pub(super) occupancy_group: BindGroup,
-    pub(super) upload: crate::upload::Upload,
+    pub(super) upload: grana_gpu::Upload,
     pub(super) staged: Vec<(usize, u32, usize)>,
     pub(super) level_group: BindGroup,
     pub(super) lane_dummy: BindGroup,
@@ -114,7 +114,7 @@ impl Resources {
             crate::label::label_capacity(pyramid),
             coverage.entries(),
         );
-        let upload = crate::upload::Upload::new();
+        let upload = grana_gpu::Upload::new();
         let (lane_dummy, lane_dummy_read) = crate::lane::dummy(device, layouts);
         let resources = Self {
             pyramid: pyramid.clone(),
@@ -618,7 +618,7 @@ impl Placement<'_> {
 fn forget_hollows(
     tables: &mut [Option<BrickTable>],
     arena: &BrickArena,
-    upload: &mut crate::upload::Upload,
+    upload: &mut grana_gpu::Upload,
     forgotten: &[u32],
 ) {
     for time in forgotten {
@@ -637,7 +637,7 @@ fn occupy(values: &mut [f32], occupancy: &mut Occupancy, slot: u32, pack: usize,
 }
 
 fn stage(
-    upload: &mut crate::upload::Upload,
+    upload: &mut grana_gpu::Upload,
     atlas: &Atlas,
     bricks: &[(BrickRequest, &PackedBrick)],
     staged: &mut Vec<(usize, u32, usize)>,

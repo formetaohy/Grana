@@ -8,10 +8,10 @@ use wgpu::{
     BindGroup, BindGroupDescriptor, BindGroupEntry, BindGroupLayout, Buffer, BufferUsages,
     ColorTargetState, ColorWrites, CommandEncoder, CompareFunction, ComputePipeline,
     ComputePipelineDescriptor, Device, FragmentState, IndexFormat, LoadOp, MultisampleState,
-    Operations, PipelineLayoutDescriptor, PrimitiveState, Queue, RenderPass,
-    RenderPassColorAttachment, RenderPassDepthStencilAttachment, RenderPassDescriptor,
-    RenderPipeline, RenderPipelineDescriptor, ShaderModuleDescriptor, ShaderSource, StoreOp,
-    TextureView, VertexAttribute, VertexBufferLayout, VertexFormat, VertexState, VertexStepMode,
+    Operations, PipelineLayoutDescriptor, PrimitiveState, RenderPass, RenderPassColorAttachment,
+    RenderPassDepthStencilAttachment, RenderPassDescriptor, RenderPipeline,
+    RenderPipelineDescriptor, ShaderModuleDescriptor, ShaderSource, StoreOp, TextureView,
+    VertexAttribute, VertexBufferLayout, VertexFormat, VertexState, VertexStepMode,
     util::DeviceExt,
 };
 
@@ -515,7 +515,7 @@ impl MeshPasses {
     pub fn set(
         &mut self,
         device: &Device,
-        queue: &Queue,
+        upload: &mut grana_gpu::Upload,
         layouts: &Layouts,
         scene: &SceneFrame<'_>,
     ) -> SurfaceInfo {
@@ -567,7 +567,7 @@ impl MeshPasses {
                 .get(&geometry_key)
                 .is_some_and(|geometry| geometry.holds(&layer.mesh));
             if !resident {
-                let geometry = MeshGeometry::new(device, queue, layouts, &layer.mesh);
+                let geometry = MeshGeometry::new(device, upload, layouts, &layer.mesh);
                 self.resident += geometry.bytes;
                 if let Some(held) = self.geometries.insert(geometry_key, geometry) {
                     self.resident = self.resident.saturating_sub(held.bytes);
@@ -594,8 +594,8 @@ impl MeshPasses {
                 .get_mut(&layer.key)
                 .expect("the mesh rows are resident");
             rows.touch(order);
-            rows.write_styles(queue, &layer.styles);
-            rows.write_pick(device, queue, layer.pick_base);
+            rows.write_styles(upload, &layer.styles);
+            rows.write_pick(device, upload, layer.pick_base);
             self.active.push((geometry_key, layer.key));
         }
         self.evict();
@@ -640,7 +640,7 @@ impl MeshPasses {
 
     pub fn write_uniforms(
         &self,
-        upload: &mut crate::upload::Upload,
+        upload: &mut grana_gpu::Upload,
         frame: &crate::frame::FrameData,
         shading: Shading,
     ) {
@@ -668,7 +668,7 @@ impl MeshPasses {
 
     pub fn cull(
         &mut self,
-        queue: &Queue,
+        upload: &mut grana_gpu::Upload,
         encoder: &mut CommandEncoder,
         scene: &BindGroup,
         data: &crate::frame::FrameData,
@@ -682,7 +682,7 @@ impl MeshPasses {
         }
         self.cull_key = Some(key);
         for (geometry, _) in &self.active {
-            self.geometries[geometry].draws.reset(queue);
+            self.geometries[geometry].draws.reset(upload);
         }
         {
             let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
@@ -885,7 +885,12 @@ impl MeshGeometry {
             + tally_bytes(mesh.object_count() as u32)
     }
 
-    fn new(device: &Device, queue: &Queue, layouts: &Layouts, mesh: &PackedMesh) -> Self {
+    fn new(
+        device: &Device,
+        upload: &mut grana_gpu::Upload,
+        layouts: &Layouts,
+        mesh: &PackedMesh,
+    ) -> Self {
         let object_count = mesh.object_count();
         assert!(object_count > 0, "a mesh slot carries an object");
         let object_count = u32::try_from(object_count).expect("a mesh holds u32 objects");
@@ -965,7 +970,7 @@ impl MeshGeometry {
         };
         let mut object_table =
             Table::with_capacity(device, "grana.mesh.objects", object_count as usize);
-        let grown = object_table.write(device, queue, &objects);
+        let grown = object_table.write(device, upload, &objects);
         assert!(!grown, "the object table holds every mesh object");
         let object_group = bind_group(device, &layouts.objects, object_table.buffer());
         let draws = MultiDraw::new(device, "grana.mesh.draw", REGIONS, object_count);
@@ -1088,7 +1093,7 @@ impl MeshRows {
         self.used = order;
     }
 
-    fn write_styles(&mut self, queue: &Queue, styles: &[Style]) {
+    fn write_styles(&mut self, upload: &mut grana_gpu::Upload, styles: &[Style]) {
         assert_eq!(
             styles.len(),
             self.objects,
@@ -1108,7 +1113,7 @@ impl MeshRows {
             }
         }
         if first < end {
-            queue.write_buffer(
+            upload.buffer(
                 self.styles.buffer(),
                 (first * size_of::<StyleData>()) as u64,
                 bytemuck::cast_slice(&self.cached_styles[first..end]),
@@ -1116,7 +1121,7 @@ impl MeshRows {
         }
     }
 
-    fn write_pick(&mut self, device: &Device, queue: &Queue, pick_base: u32) {
+    fn write_pick(&mut self, device: &Device, upload: &mut grana_gpu::Upload, pick_base: u32) {
         if self.pick_base == Some(pick_base) {
             return;
         }
@@ -1124,7 +1129,7 @@ impl MeshRows {
         let rows = (0..self.objects)
             .map(|index| first + index as u32)
             .collect::<Vec<_>>();
-        let grown = self.pick.write(device, queue, &rows);
+        let grown = self.pick.write(device, upload, &rows);
         assert!(!grown, "the pick table holds every mesh object");
         self.pick_base = Some(pick_base);
     }

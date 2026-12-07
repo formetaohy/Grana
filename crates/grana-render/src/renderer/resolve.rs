@@ -5,7 +5,7 @@ use glam::{Mat4, Vec3};
 
 pub(super) struct Accumulate<'a> {
     pub(super) device: &'a Device,
-    pub(super) upload: &'a mut crate::upload::Upload,
+    pub(super) upload: &'a mut grana_gpu::Upload,
     pub(super) encoder: &'a mut CommandEncoder,
     pub(super) layouts: &'a Layouts,
     pub(super) temporal: &'a temporal::Resolve,
@@ -26,8 +26,7 @@ pub(super) struct Accumulate<'a> {
 
 pub(super) struct Present<'a> {
     pub(super) device: &'a Device,
-    pub(super) queue: &'a Queue,
-    pub(super) upload: &'a mut crate::upload::Upload,
+    pub(super) upload: &'a mut grana_gpu::Upload,
     pub(super) encoder: &'a mut CommandEncoder,
     pub(super) pass: &'a crate::present::Present,
     pub(super) target: &'a mut FrameTarget,
@@ -107,7 +106,6 @@ pub(super) fn accumulate(stage: Accumulate<'_>) -> bool {
 pub(super) fn present(stage: Present<'_>) {
     let Present {
         device,
-        queue,
         upload,
         encoder,
         pass,
@@ -123,7 +121,7 @@ pub(super) fn present(stage: Present<'_>) {
     let current = target
         .camera
         .expect("the presented frame names the camera it drew");
-    overlay.prepare(device, queue, upload, overlays, current);
+    overlay.prepare(device, upload, overlays, current);
     overlay.draw(encoder, target.resolved(), region);
     pass.write(
         upload,

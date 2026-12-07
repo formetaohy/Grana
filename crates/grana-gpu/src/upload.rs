@@ -8,14 +8,14 @@ const ALIGNMENT: usize = wgpu::COPY_BYTES_PER_ROW_ALIGNMENT as usize;
 const GATHER_BYTES: usize = 128 << 10;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub(crate) struct Counters {
-    pub(crate) copies: u64,
-    pub(crate) textures: u64,
-    pub(crate) columns: u64,
-    pub(crate) bricks: u64,
-    pub(crate) chunks: u64,
-    pub(crate) staged: u64,
-    pub(crate) payload: u64,
+pub struct Counters {
+    pub copies: u64,
+    pub textures: u64,
+    pub columns: u64,
+    pub bricks: u64,
+    pub chunks: u64,
+    pub staged: u64,
+    pub payload: u64,
 }
 
 enum Copy {
@@ -36,7 +36,7 @@ enum Copy {
     },
 }
 
-pub(crate) struct Upload {
+pub struct Upload {
     bytes: Vec<u8>,
     filled: usize,
     copies: Vec<Copy>,
@@ -152,6 +152,61 @@ impl Upload {
             target_offset,
             offset: offset as u64,
             size: bytes.len() as u64,
+        });
+    }
+
+    pub fn texture(
+        &mut self,
+        texture: &Texture,
+        origin: [u32; 3],
+        extent: [u32; 3],
+        texel: u32,
+        bytes: &[u8],
+    ) {
+        assert!(
+            extent.iter().all(|side| *side > 0),
+            "an uploaded texture region covers a positive volume"
+        );
+        let stride = texel as usize;
+        let row = stride * extent[0] as usize;
+        let rows = extent[1] as usize * extent[2] as usize;
+        assert_eq!(
+            bytes.len(),
+            row * rows,
+            "an uploaded texture region covers every texel of its rows"
+        );
+        let row_bytes = row.next_multiple_of(ALIGNMENT);
+        let length = row_bytes * rows;
+        let offset = self.reserve(length);
+        self.payload += bytes.len() as u64;
+        self.textures += 1;
+        self.commanded += 1;
+        if row_bytes == row {
+            self.bytes[offset..offset + bytes.len()].copy_from_slice(bytes);
+        } else {
+            let task = row_bytes * (GATHER_BYTES / row_bytes).max(1);
+            self.bytes[offset..offset + length]
+                .par_chunks_mut(task)
+                .enumerate()
+                .for_each(|(index, band)| {
+                    let base = index * (task / row_bytes);
+                    for (position, held_row) in band.chunks_mut(row_bytes).enumerate() {
+                        let line = base + position;
+                        if line >= rows {
+                            break;
+                        }
+                        held_row[..row].copy_from_slice(&bytes[line * row..(line + 1) * row]);
+                    }
+                });
+        }
+        self.copies.push(Copy::Texture {
+            texture: texture.clone(),
+            origin,
+            extent,
+            rows: extent[1],
+            row_bytes: u32::try_from(row_bytes).expect("a texture row fits u32"),
+            offset: offset as u64,
+            length: length as u64,
         });
     }
 

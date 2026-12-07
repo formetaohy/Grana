@@ -241,6 +241,7 @@ pub fn key(scene: &Scene) -> Key {
     for channel in &scene.channels {
         display.flag(channel.enabled);
         display.real(channel.opacity);
+        display.mix(channel.projection().index() as u64);
         display.real(channel.window.min());
         display.real(channel.window.max());
         display.flag(channel.transfer().stops().is_some());

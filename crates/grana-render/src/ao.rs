@@ -194,7 +194,7 @@ impl Ao {
 
     pub fn evaluate(
         &self,
-        upload: &mut crate::upload::Upload,
+        upload: &mut grana_gpu::Upload,
         encoder: &mut CommandEncoder,
         frame: &FrameData,
         resolution: [u32; 2],

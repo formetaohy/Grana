@@ -11,8 +11,7 @@ use glam::Mat4;
 
 struct Gpu<'a> {
     device: &'a Device,
-    queue: &'a Queue,
-    upload: &'a mut crate::upload::Upload,
+    upload: &'a mut grana_gpu::Upload,
 }
 
 #[derive(Clone, Copy)]
@@ -71,6 +70,11 @@ struct Prepared {
     lanes: u32,
 }
 
+struct Recorded {
+    buffer: CommandEncoder,
+    judged: bool,
+}
+
 enum Halt {
     Blank,
     Hold(FrameInfo),
@@ -89,7 +93,7 @@ impl Renderer {
         let mut upload = self
             .resources
             .as_mut()
-            .map_or_else(crate::upload::Upload::new, |resources| {
+            .map_or_else(grana_gpu::Upload::new, |resources| {
                 std::mem::take(&mut resources.upload)
             });
         let outcome = self.render_with(device, queue, target, frame, shot, &mut upload);
@@ -106,7 +110,7 @@ impl Renderer {
         target: &mut FrameTarget,
         frame: Frame<'_, '_>,
         shot: Shot,
-        upload: &mut crate::upload::Upload,
+        upload: &mut grana_gpu::Upload,
     ) -> Result<FrameInfo, String> {
         if frame.delivery.judges()
             && let Some(refinement) = self.conclude(device, frame.delivery.budget())?
@@ -122,11 +126,7 @@ impl Renderer {
         self.info.samples = 0;
         self.info.refinement = crate::Refinement::default();
         self.info.presented = self.residence.shown();
-        let mut gpu = Gpu {
-            device,
-            queue,
-            upload,
-        };
+        let mut gpu = Gpu { device, upload };
         let prepared = match self.prepare(&mut gpu, &mut encoder, target, &frame, shot) {
             Ok(prepared) => prepared,
             Err(Halt::Blank) => {
@@ -161,40 +161,31 @@ impl Renderer {
             true => 1,
             false => frame.delivery.quantum(),
         };
-        let mut first = Some(encoder);
-        for step in 0..quantum {
-            let mut encoder = first.take().unwrap_or_else(|| {
-                device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
-                    label: Some("grana.sample"),
-                })
-            });
-            let last = step + 1 == quantum;
-            if last {
-                profile::begin(self.profiler.as_mut(), &mut encoder);
-                if let Some(profiler) = self.profiler.as_mut() {
-                    profiler.mark(&mut encoder);
-                }
-            }
-            self.record(&mut gpu, &mut encoder, target, &frame, &prepared);
-            self.accumulate(&mut gpu, &mut encoder, target, &frame, &prepared);
-            let judged =
-                frame.delivery.judges() && self.judge(&mut gpu, &mut encoder, target, &frame);
-            if let Some(profiler) = self.profiler.as_mut() {
-                profiler.mark(&mut encoder);
-            }
-            if last {
-                self.show(&mut gpu, &mut encoder, target, &frame, prepared.ready);
-                if let Some(profiler) = self.profiler.as_mut() {
-                    profiler.mark(&mut encoder);
-                }
-            }
+        let mut done = 0u32;
+        let mut pending =
+            Some(self.sample(&mut gpu, encoder, target, &frame, &prepared, quantum == 1));
+        while let Some(recorded) = pending {
             let counters = gpu.upload.flush(queue);
             self.transfer.add(counters);
-            let submitted = queue.submit([encoder.finish()]);
-            if judged {
+            let submitted = queue.submit([recorded.buffer.finish()]);
+            if recorded.judged {
                 self.residual.submitted(submitted.clone());
                 self.residual.register();
             }
+            done += 1;
+            pending = (done < quantum).then(|| {
+                let encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                    label: Some("grana.sample"),
+                });
+                self.sample(
+                    &mut gpu,
+                    encoder,
+                    target,
+                    &frame,
+                    &prepared,
+                    done + 1 == quantum,
+                )
+            });
             if frame.delivery.fenced() {
                 self.await_sample(device, submitted)?;
             }
@@ -212,6 +203,39 @@ impl Renderer {
             );
         }
         Ok(self.info)
+    }
+
+    fn sample(
+        &mut self,
+        gpu: &mut Gpu<'_>,
+        mut encoder: CommandEncoder,
+        target: &mut FrameTarget,
+        frame: &Frame<'_, '_>,
+        prepared: &Prepared,
+        last: bool,
+    ) -> Recorded {
+        if last {
+            profile::begin(self.profiler.as_mut(), &mut encoder);
+            if let Some(profiler) = self.profiler.as_mut() {
+                profiler.mark(&mut encoder);
+            }
+        }
+        self.record(gpu, &mut encoder, target, frame, prepared);
+        self.accumulate(gpu, &mut encoder, target, frame, prepared);
+        let judged = frame.delivery.judges() && self.judge(gpu, &mut encoder, target, frame);
+        if let Some(profiler) = self.profiler.as_mut() {
+            profiler.mark(&mut encoder);
+        }
+        if last {
+            self.show(gpu, &mut encoder, target, frame, prepared.ready);
+            if let Some(profiler) = self.profiler.as_mut() {
+                profiler.mark(&mut encoder);
+            }
+        }
+        Recorded {
+            buffer: encoder,
+            judged,
+        }
     }
 
     fn await_sample(
@@ -258,7 +282,7 @@ impl Renderer {
         frame: &Frame<'_, '_>,
         shot: Shot,
     ) -> Result<Prepared, Halt> {
-        let (device, queue, upload) = (gpu.device, gpu.queue, &mut *gpu.upload);
+        let (device, upload) = (gpu.device, &mut *gpu.upload);
         let view = shot.view;
         let switched = self.time != frame.time;
         self.time = frame.time;
@@ -303,7 +327,7 @@ impl Renderer {
         *sliced = shot.slice;
         sections.prepare(
             device,
-            queue,
+            upload,
             layouts,
             scene,
             frame
@@ -340,7 +364,7 @@ impl Renderer {
         if residence.style_outdated(channel) {
             resources
                 .scene
-                .publish(device, queue, upload, &resources.pyramid, scene.channels);
+                .publish(device, upload, &resources.pyramid, scene.channels);
             residence.set_style(channel);
         }
         let stale = residence.passes_outdated(scene.versions);
@@ -460,7 +484,7 @@ impl Renderer {
                     .get_or_insert_with(|| {
                         MeshPasses::new(device, layouts, resources.surface_bytes(), pipelines)
                     })
-                    .set(device, queue, layouts, scene);
+                    .set(device, upload, layouts, scene);
             } else if let Some(passes) = meshes.as_mut() {
                 passes.clear();
             }
@@ -469,7 +493,7 @@ impl Renderer {
             if shot.splats {
                 splats
                     .get_or_insert_with(|| SplatPasses::new(device, layouts, pipelines))
-                    .set(device, queue, layouts, scene.splats, splat_budget);
+                    .set(device, upload, layouts, scene.splats, splat_budget);
             } else if let Some(passes) = splats.as_mut() {
                 passes.clear();
             }
@@ -504,7 +528,7 @@ impl Renderer {
         frame: &Frame<'_, '_>,
         prepared: &Prepared,
     ) {
-        let (device, queue, upload) = (gpu.device, gpu.queue, &mut *gpu.upload);
+        let (device, upload) = (gpu.device, &mut *gpu.upload);
         let Self {
             layouts,
             resources,
@@ -548,12 +572,12 @@ impl Renderer {
             passes.write_uniforms(upload, &data, frame.scene.shading);
         }
         if let Some(passes) = splats.as_mut() {
-            passes.cull_volume(queue, encoder, resources.scene.group(), &data);
+            passes.cull_volume(upload, encoder, resources.scene.group(), &data);
         }
         if !shot.slice
             && let Some(passes) = meshes.as_mut()
         {
-            passes.cull(queue, encoder, resources.scene.group(), &data);
+            passes.cull(upload, encoder, resources.scene.group(), &data);
         }
         if shot.volume
             && !shot.slice
@@ -728,7 +752,7 @@ impl Renderer {
         frame: &Frame<'_, '_>,
         ready: bool,
     ) {
-        let (device, queue, upload) = (gpu.device, gpu.queue, &mut *gpu.upload);
+        let (device, upload) = (gpu.device, &mut *gpu.upload);
         if !ready || !self.info.drawn {
             return;
         }
@@ -744,7 +768,6 @@ impl Renderer {
         let blend = timing::fade(fade);
         resolve::present(resolve::Present {
             device,
-            queue,
             upload,
             encoder,
             pass: present,

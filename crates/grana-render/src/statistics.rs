@@ -39,7 +39,7 @@ pub(super) struct Transfer {
 }
 
 impl Transfer {
-    pub(super) fn add(&mut self, counters: crate::upload::Counters) {
+    pub(super) fn add(&mut self, counters: grana_gpu::Counters) {
         self.copies += counters.copies;
         self.textures += counters.textures;
         self.columns += counters.columns;

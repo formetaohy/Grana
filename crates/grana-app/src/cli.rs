@@ -253,6 +253,32 @@ pub fn batch(
     ExitCode::FAILURE
 }
 
+pub fn session_command(arguments: &[String]) -> Option<ExitCode> {
+    configure_budget();
+    let mut paths = Vec::new();
+    for argument in arguments {
+        if argument.starts_with("--") {
+            return None;
+        }
+        paths.push(PathBuf::from(argument));
+    }
+    let [input, script] = paths.as_slice() else {
+        return None;
+    };
+    match crate::driver::run(input, script) {
+        Ok(path) => {
+            grana_log::info!(target: "grana::session", report = %path.display(), "the session finished");
+            grana_log::out!("{}", path.display());
+            Some(ExitCode::SUCCESS)
+        }
+        Err(detail) => {
+            grana_log::error!(target: "grana::session", %detail, "the session failed");
+            grana_log::alert!("{}", console::render_failed(language(), &detail));
+            Some(ExitCode::FAILURE)
+        }
+    }
+}
+
 pub fn render(arguments: &[String]) -> Option<ExitCode> {
     configure_budget();
     let mut paths = Vec::new();

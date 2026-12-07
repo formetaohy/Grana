@@ -2,7 +2,7 @@ use bytemuck::cast_slice;
 use grana_volume::{CELL_COUNT, PACK_LIMIT};
 use wgpu::{Buffer, BufferDescriptor, BufferUsages, Device};
 
-use crate::upload::Upload;
+use grana_gpu::Upload;
 
 pub(crate) const CELL_WORDS: usize = 1 + CELL_COUNT;
 

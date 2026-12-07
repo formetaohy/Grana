@@ -363,6 +363,7 @@ pub(crate) struct Atlas {
     hand: usize,
     hold_generation: u8,
     evictions: u64,
+    epoch: u64,
     now: u32,
     identity: HashMap<(u32, usize, usize), u32>,
     pin: usize,
@@ -463,6 +464,7 @@ impl Atlas {
             hand: 0,
             hold_generation: 0,
             evictions: 0,
+            epoch: 0,
             now: 0,
             identity: HashMap::new(),
             pin: usize::MAX,
@@ -511,6 +513,10 @@ impl Atlas {
         self.evictions
     }
 
+    pub(crate) fn epoch(&self) -> u64 {
+        self.epoch
+    }
+
     pub fn occupied(&self) -> usize {
         self.space.free.abs_diff(self.slots.len())
     }
@@ -546,12 +552,14 @@ impl Atlas {
         let remembered = self.hollow.order.clone();
         for time in remembered {
             if self.hollow.release(time, level, index) {
+                self.epoch = self.epoch.wrapping_add(1);
                 released.push(time);
             }
         }
     }
 
     pub fn evict(&mut self, keep: impl Fn(u32) -> bool) -> Vec<ResidentBrick> {
+        self.epoch = self.epoch.wrapping_add(1);
         let Self {
             slots,
             frames,
@@ -591,7 +599,9 @@ impl Atlas {
 
     pub fn assign_hollow(&mut self, time: u32, level: usize, index: usize) -> Vec<u32> {
         self.unavailable.clear(time, level, index);
-        self.hollow.assign(time, level, index)
+        let forgotten = self.hollow.assign(time, level, index);
+        self.epoch = self.epoch.wrapping_add(1);
+        forgotten
     }
 
     pub fn is_unavailable(&self, time: u32, level: usize, index: usize) -> bool {
@@ -603,13 +613,17 @@ impl Atlas {
             return;
         }
         self.unavailable.set(time, level, index);
+        self.epoch = self.epoch.wrapping_add(1);
     }
 
     pub fn retry(&mut self, time: u32, level: usize, index: usize) {
-        self.unavailable.clear(time, level, index);
+        if self.unavailable.clear(time, level, index) {
+            self.epoch = self.epoch.wrapping_add(1);
+        }
     }
 
     pub fn retry_time(&mut self, time: u32) {
+        self.epoch = self.epoch.wrapping_add(1);
         self.unavailable.clear_time(time);
     }
 
@@ -620,11 +634,16 @@ impl Atlas {
     }
 
     pub fn remember(&mut self, time: u32) -> Vec<u32> {
-        self.hollow.remember(time)
+        let forgotten = self.hollow.remember(time);
+        if !forgotten.is_empty() {
+            self.epoch = self.epoch.wrapping_add(1);
+        }
+        forgotten
     }
 
     pub fn reset(&mut self) {
         let capacity = self.slots.len();
+        self.epoch = self.epoch.wrapping_add(1);
         self.space.restore(capacity);
         self.slots.fill(Slot::EMPTY);
         self.frames.clear();
@@ -672,6 +691,7 @@ impl Atlas {
             );
             self.space.occupy(*slot);
             self.link(*slot, *brick, false);
+            self.epoch = self.epoch.wrapping_add(1);
         }
     }
 
@@ -846,6 +866,7 @@ impl Atlas {
         let held = slots[slot as usize];
         let brick = held.brick?;
         self.evictions += 1;
+        self.epoch = self.epoch.wrapping_add(1);
         let key = (brick.time, brick.level);
         let (previous, next) = (held.previous, held.next);
         slots[slot as usize] = Slot::EMPTY;
@@ -925,6 +946,7 @@ impl Atlas {
         self.hollow.release(brick.time, brick.level, brick.index);
         self.unavailable.clear(brick.time, brick.level, brick.index);
         self.link(slot, brick, hold);
+        self.epoch = self.epoch.wrapping_add(1);
     }
 
     fn link(&mut self, slot: u32, brick: ResidentBrick, hold: bool) {

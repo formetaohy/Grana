@@ -199,6 +199,56 @@ pub(crate) struct Poll<'a> {
     pub(crate) held: &'a HashSet<BrickRequest>,
 }
 
+#[derive(Clone, Copy, PartialEq)]
+struct PollKey {
+    time: u32,
+    window: Window,
+    prefetch: bool,
+    generation: u64,
+    atlas: u64,
+    revision: u64,
+    pending: u64,
+    held: u64,
+    refreshes: u64,
+    prefetched: u64,
+}
+
+struct Replayed {
+    requests: Requests,
+    pinned: Vec<u32>,
+    inserted: Vec<BrickRequest>,
+    absent: usize,
+    unfetchable: usize,
+    lost: usize,
+}
+
+impl Replayed {
+    fn finished(&self) -> Option<Requests> {
+        let requests = &self.requests;
+        if requests.volume.is_empty()
+            && requests.prefetch.is_empty()
+            && requests.unavailable.is_empty()
+            && requests.wanted.is_empty()
+        {
+            return None;
+        }
+        Some(requests.clone())
+    }
+}
+
+fn mix(set: &HashSet<BrickRequest>) -> u64 {
+    let mut xor = 0u64;
+    let mut sum = 0u64;
+    for request in set {
+        let mut hasher = DefaultHasher::new();
+        request.hash(&mut hasher);
+        let value = hasher.finish();
+        xor ^= value;
+        sum = sum.wrapping_add(value);
+    }
+    digest(&[xor, sum])
+}
+
 pub(crate) struct Residence {
     grids: Vec<BrickGrid>,
     visible: Vec<Visible>,
@@ -223,6 +273,8 @@ pub(crate) struct Residence {
     planned: bool,
     verified: bool,
     plan: Vec<BrickRequest>,
+    revision: u64,
+    replayed: Option<(PollKey, Replayed)>,
 }
 
 impl Residence {
@@ -251,6 +303,8 @@ impl Residence {
             planned: false,
             verified: false,
             plan: Vec::new(),
+            revision: 0,
+            replayed: None,
         }
     }
 
@@ -273,6 +327,8 @@ impl Residence {
     }
 
     pub(crate) fn forget(&mut self) {
+        self.replayed = None;
+        self.revision = self.revision.wrapping_add(1);
         self.style = None;
         self.content = 0;
         self.generation = 0;
@@ -428,6 +484,7 @@ impl Residence {
             atlas,
             ..
         } = *adapt;
+        self.revision = self.revision.wrapping_add(1);
         let radius = 0.5 * Vec3::from(pyramid.level(0).world_extent()).length();
         let planes = crate::frame::planes(camera.view_projection(view.aspect, radius));
         let frustum = crate::culling::Frustum::new(planes, region);
@@ -621,40 +678,79 @@ impl Residence {
         !self.prefetched.is_empty()
     }
 
-    pub(crate) fn poll(&mut self, poll: Poll<'_>) -> Option<Requests> {
-        let Poll {
-            atlas,
-            pyramid,
-            time,
-            delivery,
-            pending,
-            held,
-        } = poll;
+    pub(crate) fn poll(&mut self, mut poll: Poll<'_>) -> Option<Requests> {
+        let time = poll.time;
         if self.time != Some(time) || !self.planned {
             return None;
         }
         let window = self.window?;
-        atlas.advance_holds();
-        atlas.advance_holds();
+        poll.atlas.advance_holds();
+        poll.atlas.advance_holds();
         self.refreshes.retain(|request| {
             if request.time != time {
                 return false;
             }
             match self.grids.get(request.level) {
-                Some(grid) => atlas
+                Some(grid) => poll
+                    .atlas
                     .slot(time, request.level, grid.index(request.coord))
                     .is_some(),
                 None => false,
             }
         });
-        self.prefetched.retain(|request| held.contains(request));
-        let mut requests = Requests {
+        self.prefetched
+            .retain(|request| poll.held.contains(request));
+        let key = PollKey {
             time,
-            ..Default::default()
+            window,
+            prefetch: poll.delivery.prefetches(),
+            generation: self.generation,
+            atlas: poll.atlas.epoch(),
+            revision: self.revision,
+            pending: mix(poll.pending),
+            held: mix(poll.held),
+            refreshes: mix(&self.refreshes),
+            prefetched: mix(&self.prefetched),
         };
-        let mut absent = 0usize;
-        let mut unfetchable = 0usize;
-        let mut lost = 0usize;
+        if let Some((held_key, replayed)) = &self.replayed
+            && *held_key == key
+        {
+            self.absent = replayed.absent;
+            self.unfetchable = replayed.unfetchable;
+            self.lost = replayed.lost;
+            self.verified = true;
+            for &slot in &replayed.pinned {
+                poll.atlas.pin_slot(slot);
+            }
+            for request in &replayed.inserted {
+                self.prefetched.insert(*request);
+            }
+            return replayed.finished();
+        }
+        let replayed = self.poll_walk(&mut poll, window);
+        let finished = replayed.finished();
+        self.replayed = Some((key, replayed));
+        finished
+    }
+
+    fn poll_walk(&mut self, poll: &mut Poll<'_>, window: Window) -> Replayed {
+        let time = poll.time;
+        let atlas = &mut *poll.atlas;
+        let pyramid = poll.pyramid;
+        let delivery = poll.delivery;
+        let pending = poll.pending;
+        let held = poll.held;
+        let mut replayed = Replayed {
+            requests: Requests {
+                time,
+                ..Default::default()
+            },
+            pinned: Vec::new(),
+            inserted: Vec::new(),
+            absent: 0,
+            unfetchable: 0,
+            lost: 0,
+        };
         for level in descending(window) {
             let grid = self.grids[level];
             let visible = &self.visible[level];
@@ -664,7 +760,7 @@ impl Residence {
                 if atlas.standing(time, level, index) != Standing::Absent {
                     continue;
                 }
-                lost += 1;
+                replayed.lost += 1;
             }
             let mut missing = Vec::new();
             for index in kept {
@@ -672,6 +768,7 @@ impl Residence {
                 match atlas.standing(time, level, index) {
                     Standing::Data(slot) => {
                         atlas.pin_slot(slot);
+                        replayed.pinned.push(slot);
                         continue;
                     }
                     Standing::Hollow => continue,
@@ -680,27 +777,27 @@ impl Residence {
                 let coord = grid.coord(index);
                 let request = BrickRequest::new(time, level, coord);
                 if atlas.is_unavailable(time, level, index) || failed(&self.failed, level, index) {
-                    unfetchable += 1;
-                    requests.unavailable.push(request);
+                    replayed.unfetchable += 1;
+                    replayed.requests.unavailable.push(request);
                     continue;
                 }
-                absent += 1;
+                replayed.absent += 1;
                 missing.push(request);
             }
             for request in missing {
                 if pending.contains(&request) {
                     continue;
                 }
-                requests.volume.push(request);
+                replayed.requests.volume.push(request);
             }
         }
-        self.absent = absent;
-        self.unfetchable = unfetchable;
-        self.lost = lost;
+        self.absent = replayed.absent;
+        self.unfetchable = replayed.unfetchable;
+        self.lost = replayed.lost;
         self.verified = true;
         for request in self.refreshes.iter().copied() {
             if !pending.contains(&request) {
-                requests.volume.push(request);
+                replayed.requests.volume.push(request);
             }
         }
         let mut wanted =
@@ -731,22 +828,16 @@ impl Residence {
                         if held.contains(&request) || !self.prefetched.insert(request) {
                             continue;
                         }
-                        requests.prefetch.push(request);
+                        replayed.requests.prefetch.push(request);
+                        replayed.inserted.push(request);
                         room -= 1;
                     }
                 }
             }
         }
         wanted.extend(self.prefetched.iter().copied());
-        requests.wanted = wanted;
-        if requests.volume.is_empty()
-            && requests.prefetch.is_empty()
-            && requests.unavailable.is_empty()
-            && requests.wanted.is_empty()
-        {
-            return None;
-        }
-        Some(requests)
+        replayed.requests.wanted = wanted;
+        replayed
     }
 
     pub(crate) fn supply(&mut self, request: BrickRequest) {
@@ -762,6 +853,7 @@ impl Residence {
         };
         let index = grid.index(request.coord);
         fail(&mut self.failed, request.level, index, true);
+        self.revision = self.revision.wrapping_add(1);
     }
 
     pub(crate) fn retry(&mut self, requests: &[BrickRequest]) {
@@ -772,11 +864,15 @@ impl Residence {
             let index = grid.index(request.coord);
             fail(&mut self.failed, request.level, index, false);
         }
+        if !requests.is_empty() {
+            self.revision = self.revision.wrapping_add(1);
+        }
     }
 
     pub(crate) fn retry_all(&mut self) {
         for masks in &mut self.failed {
             masks.fill(0);
         }
+        self.revision = self.revision.wrapping_add(1);
     }
 }

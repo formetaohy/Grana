@@ -160,7 +160,7 @@ impl Present {
 
     pub fn write(
         &self,
-        upload: &mut crate::upload::Upload,
+        upload: &mut grana_gpu::Upload,
         exposure: f32,
         transparent: bool,
         fade: Option<f32>,
@@ -173,7 +173,7 @@ impl Present {
         self.write_with(upload, tone, exposure, transparent, fade, source);
     }
 
-    pub fn write_wide(&self, upload: &mut crate::upload::Upload, exposure: f32, transparent: bool) {
+    pub fn write_wide(&self, upload: &mut grana_gpu::Upload, exposure: f32, transparent: bool) {
         let tone = Tone {
             encode: true,
             grained: false,
@@ -183,7 +183,7 @@ impl Present {
 
     fn write_with(
         &self,
-        upload: &mut crate::upload::Upload,
+        upload: &mut grana_gpu::Upload,
         tone: Tone,
         exposure: f32,
         transparent: bool,

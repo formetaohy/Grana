@@ -108,7 +108,7 @@ impl Residual {
     pub(crate) fn stage(
         &mut self,
         device: &Device,
-        upload: &mut crate::upload::Upload,
+        upload: &mut grana_gpu::Upload,
         encoder: &mut CommandEncoder,
         stage: Stage<'_>,
     ) {

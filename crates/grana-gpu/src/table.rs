@@ -1,5 +1,7 @@
 use bytemuck::{Pod, cast_slice};
-use wgpu::{Buffer, Device, Queue};
+use wgpu::{Buffer, Device};
+
+use crate::Upload;
 
 pub struct Table<T: Pod> {
     label: &'static str,
@@ -23,10 +25,10 @@ impl<T: Pod> Table<T> {
         }
     }
 
-    pub fn write(&mut self, device: &Device, queue: &Queue, rows: &[T]) -> bool {
+    pub fn write(&mut self, device: &Device, upload: &mut Upload, rows: &[T]) -> bool {
         let grown = self.reserve(device, rows.len());
         if !rows.is_empty() {
-            queue.write_buffer(&self.buffer, 0, cast_slice(rows));
+            upload.buffer(&self.buffer, 0, cast_slice(rows));
         }
         grown
     }

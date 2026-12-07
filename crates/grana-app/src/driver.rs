@@ -1,0 +1,390 @@
+use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
+
+use grana_display::Camera;
+use grana_engine::{Engine, View};
+use grana_gpu::Headless;
+use grana_session::{Command, Session, Transfer};
+use grana_volume::Projection;
+use serde::Deserialize;
+
+use crate::cli::language;
+
+const STEP_LIMIT: Duration = Duration::from_secs(240);
+const IDLE_POLL: Duration = Duration::from_millis(1);
+const OPEN_LIMIT: Duration = Duration::from_secs(600);
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Script {
+    output: PathBuf,
+    width: u32,
+    height: u32,
+    budget: Option<u64>,
+    timeout: Option<u64>,
+    delivery: Option<String>,
+    steps: Vec<Step>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Step {
+    name: Option<String>,
+    image: Option<String>,
+    fit: Option<bool>,
+    orbit: Option<[f32; 2]>,
+    pan: Option<[f32; 2]>,
+    zoom: Option<f32>,
+    seek: Option<u32>,
+    projection: Option<String>,
+    width: Option<u32>,
+    height: Option<u32>,
+}
+
+struct Row {
+    name: String,
+    time: u32,
+    iterations: u32,
+    seconds: f64,
+    level: usize,
+    visible: usize,
+    demand: usize,
+    resident: usize,
+    capacity: usize,
+    truncated: bool,
+    starved: bool,
+    presentable: bool,
+    image: String,
+}
+
+pub fn run(input: &Path, script: &Path) -> Result<PathBuf, String> {
+    let script = read(script)?;
+    if script.width == 0 || script.height == 0 {
+        return Err("a session script sizes its viewport to at least one pixel".to_string());
+    }
+    if script.steps.is_empty() {
+        return Err("a session script holds at least one step".to_string());
+    }
+    std::fs::create_dir_all(&script.output).map_err(|error| {
+        format!(
+            "failed to create the folder {}: {error}",
+            script.output.display()
+        )
+    })?;
+    if !input.exists() {
+        return Err(format!("{} does not exist", input.display()));
+    }
+    let mut session = open(input)?;
+    let headless = Headless::shared()?;
+    let budget = script
+        .budget
+        .map(|budget| budget << 20)
+        .unwrap_or_else(|| grana_render::texture_budget(headless.memory()));
+    let mut engine = Engine::new(
+        &headless.device,
+        &headless.queue,
+        headless.format(),
+        headless.ledger(),
+        budget,
+        headless.pipelines(),
+    );
+    let size = [script.width, script.height];
+    let limit = script
+        .timeout
+        .map(Duration::from_secs)
+        .unwrap_or(STEP_LIMIT);
+    let samples = match script.delivery.as_deref() {
+        None | Some("interactive") => None,
+        Some("capture") => Some(0u32),
+        Some(other) => {
+            return Err(format!(
+                "a session script drives either `interactive` or `capture` delivery, not `{other}`"
+            ));
+        }
+    };
+    let mut driver = Driver {
+        engine: &mut engine,
+        headless: &headless,
+        session: &mut session,
+        camera: Camera::new(35.0),
+        size,
+        budget,
+        samples,
+        limit,
+        output: &script.output,
+    };
+    let mut rows = Vec::with_capacity(script.steps.len());
+    for (index, step) in script.steps.iter().enumerate() {
+        rows.push(driver.drive(step, index)?);
+    }
+    let path = script.output.join("report.toml");
+    write_report(&path, &rows)?;
+    Ok(path)
+}
+
+fn read(path: &Path) -> Result<Script, String> {
+    let text = std::fs::read_to_string(path)
+        .map_err(|error| format!("failed to read {}: {error}", path.display()))?;
+    toml::from_str(&text).map_err(|error| format!("failed to parse {}: {error}", path.display()))
+}
+
+fn open(input: &Path) -> Result<Session, String> {
+    let mut session = Session::new();
+    if !matches!(session.open_path(input.to_path_buf()), Transfer::Started) {
+        return Err(match session.message() {
+            Some(message) => message.text(language()),
+            None => format!("{} could not be opened", input.display()),
+        });
+    }
+    let start = Instant::now();
+    loop {
+        session.poll();
+        if session.scene().is_some() {
+            return Ok(session);
+        }
+        if let Some(message) = session.message()
+            && message.kind() == grana_session::Kind::Error
+        {
+            return Err(message.text(language()));
+        }
+        if start.elapsed() >= OPEN_LIMIT {
+            return Err(format!(
+                "{} did not open within {} seconds",
+                input.display(),
+                OPEN_LIMIT.as_secs()
+            ));
+        }
+        std::thread::sleep(IDLE_POLL);
+    }
+}
+
+fn apply(
+    session: &mut Session,
+    camera: &mut Camera,
+    step: &Step,
+    size: [u32; 2],
+) -> Result<(), String> {
+    if let Some(projection) = step.projection.as_deref() {
+        let projection = crate::projection(projection).ok_or_else(|| {
+            format!("`{projection}` names no projection; use maximum, blend or shading")
+        })?;
+        set_projection(session, projection);
+    }
+    if let Some(time) = step.seek {
+        let frames = session.scene().map_or(0, |scene| scene.frame_count());
+        if time >= frames {
+            return Err(format!(
+                "frame {time} lies outside the dataset's {frames} frames"
+            ));
+        }
+        session.execute(Command::SetTime(time));
+    }
+    let aspect = size[0] as f32 / size[1] as f32;
+    if step.fit == Some(true)
+        && let Some(world) = session.scene().map(|scene| scene.dataset.world_size())
+    {
+        camera.fit(world, aspect);
+    }
+    if let Some(delta) = step.orbit {
+        camera.orbit(glam::Vec2::from(delta));
+    }
+    if let Some(delta) = step.pan {
+        camera.pan(glam::Vec2::from(delta), size[1] as f32);
+    }
+    if let Some(scroll) = step.zoom {
+        camera.zoom(scroll);
+    }
+    Ok(())
+}
+
+fn set_projection(session: &mut Session, projection: Projection) {
+    let channels = session.scene().map_or(0, |scene| scene.channels.len());
+    for channel in 0..channels {
+        session.execute(Command::SetChannelProjection {
+            channel,
+            projection,
+        });
+    }
+}
+
+struct Driver<'a> {
+    engine: &'a mut Engine,
+    headless: &'a Headless,
+    session: &'a mut Session,
+    camera: Camera,
+    size: [u32; 2],
+    budget: u64,
+    samples: Option<u32>,
+    limit: Duration,
+    output: &'a Path,
+}
+
+impl Driver<'_> {
+    fn drive(&mut self, step: &Step, index: usize) -> Result<Row, String> {
+        let size = [
+            step.width.unwrap_or(self.size[0]),
+            step.height.unwrap_or(self.size[1]),
+        ];
+        if size[0] == 0 || size[1] == 0 {
+            return Err("a session step sizes its viewport to at least one pixel".to_string());
+        }
+        apply(self.session, &mut self.camera, step, size)?;
+        let started = Instant::now();
+        let mut iterations = 0u32;
+        let mut info = grana_render::FrameInfo::default();
+        let mut drawn = false;
+        loop {
+            self.session.poll();
+            exchange(self.engine, self.session);
+            if let Some(scene) = self.session.scene() {
+                if !self.engine.holds(scene.dataset.pyramid()) {
+                    let demand = grana_engine::demand(scene);
+                    self.engine.set_dataset(
+                        &self.headless.device,
+                        scene.dataset.pyramid(),
+                        self.budget,
+                        size,
+                        demand,
+                    )?;
+                }
+                let overlays = grana_engine::overlays(scene);
+                let delivery = match self.samples {
+                    Some(_) => grana_render::Delivery::captured(None),
+                    None => grana_render::Delivery::IMMEDIATE,
+                };
+                self.engine.draw(
+                    &self.headless.device,
+                    &self.headless.queue,
+                    View {
+                        scene,
+                        camera: &self.camera,
+                        size,
+                        delivery,
+                        overlays: &overlays,
+                    },
+                )?;
+                iterations += 1;
+                info = self.engine.info();
+                drawn = true;
+            }
+            if converged(self.session, self.engine, info, drawn) {
+                break;
+            }
+            if started.elapsed() >= self.limit {
+                return Err(format!(
+                    "step {} never converged within {} seconds: level {}, {} of {} bricks resident, truncated {}",
+                    index + 1,
+                    self.limit.as_secs(),
+                    info.view.level,
+                    info.view.resident,
+                    info.view.demand,
+                    info.truncated
+                ));
+            }
+            std::thread::sleep(IDLE_POLL);
+        }
+        let (pixels, image_size) = self
+            .engine
+            .read_image(&self.headless.device, &self.headless.queue)?;
+        let raster = grana_raster::Raster::new(image_size[0], image_size[1], pixels);
+        let stem = step
+            .image
+            .clone()
+            .unwrap_or_else(|| format!("{:02}", index + 1));
+        let image = format!("{stem}.png");
+        let path = self.output.join(&image);
+        grana_raster::write(&path, &raster)
+            .map_err(|error| format!("failed to write {}: {error}", path.display()))?;
+        let time = self.session.scene().map_or(0, |scene| scene.time());
+        Ok(Row {
+            name: step.name.clone().unwrap_or(stem),
+            time,
+            iterations,
+            seconds: started.elapsed().as_secs_f64(),
+            level: info.view.level,
+            visible: info.view.visible,
+            demand: info.view.demand,
+            resident: info.view.resident,
+            capacity: info.view.capacity,
+            truncated: info.truncated,
+            starved: info.starved,
+            presentable: info.presentable(),
+            image,
+        })
+    }
+}
+
+fn converged(
+    session: &Session,
+    engine: &Engine,
+    info: grana_render::FrameInfo,
+    drawn: bool,
+) -> bool {
+    drawn
+        && session.scene().is_some()
+        && !session.working()
+        && !session.retrying()
+        && session.surfaces_settled()
+        && !engine.requests_pending()
+        && !engine.prefetch_pending()
+        && info.presentable()
+        && !info.truncated
+}
+
+fn exchange(engine: &mut Engine, session: &mut Session) {
+    let damages = session.take_damage();
+    if !damages.is_empty() {
+        engine.damage(&damages);
+    }
+    let bricks = session.take_bricks();
+    if !bricks.is_empty() {
+        engine.upload(&bricks);
+    }
+    let abandoned = session.take_abandoned();
+    if !abandoned.is_empty() {
+        engine.abandon(&abandoned);
+    }
+    let retries = session.take_retries();
+    if !retries.is_empty() {
+        engine.retry(&retries);
+    }
+    let time = session.scene().map_or(0, |scene| scene.time());
+    if let Some(requests) =
+        engine.poll_requests(session.pending_requests(), session.held_requests())
+    {
+        let current = session
+            .scene()
+            .is_some_and(|scene| scene.time() == requests.time);
+        session.request(grana_session::Stream {
+            time,
+            wanted: &requests.wanted,
+            volume: match current {
+                true => requests.volume.as_slice(),
+                false => &[],
+            },
+            prefetch: &requests.prefetch,
+        });
+    }
+}
+
+fn write_report(path: &Path, rows: &[Row]) -> Result<(), String> {
+    let mut text = String::new();
+    for row in rows {
+        text.push_str("[[step]]\n");
+        text.push_str(&format!("name = \"{}\"\n", row.name));
+        text.push_str(&format!("time = {}\n", row.time));
+        text.push_str(&format!("iterations = {}\n", row.iterations));
+        text.push_str(&format!("seconds = {:.3}\n", row.seconds));
+        text.push_str(&format!("level = {}\n", row.level));
+        text.push_str(&format!("visible = {}\n", row.visible));
+        text.push_str(&format!("demand = {}\n", row.demand));
+        text.push_str(&format!("resident = {}\n", row.resident));
+        text.push_str(&format!("capacity = {}\n", row.capacity));
+        text.push_str(&format!("truncated = {}\n", row.truncated));
+        text.push_str(&format!("starved = {}\n", row.starved));
+        text.push_str(&format!("presentable = {}\n", row.presentable));
+        text.push_str(&format!("image = \"{}\"\n", row.image));
+    }
+    std::fs::write(path, text)
+        .map_err(|error| format!("failed to write {}: {error}", path.display()))
+}
