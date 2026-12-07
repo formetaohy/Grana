@@ -480,21 +480,32 @@ fn execute(plan: Plan, events: Sender<Event>, cancel: Cancel, gate: Arc<Gate>) {
             .is_some_and(|row| row.status.captured() && !row.quality.is_empty())
     };
     let compared = rows.iter().filter(settled).collect::<Vec<_>>();
-    let pooled = compared.iter().flat_map(|row| {
-        row.as_ref()
-            .map_or(&[][..], |row| row.quality.as_slice())
+    let qualities = compared
+        .iter()
+        .flat_map(|row| {
+            row.as_ref()
+                .map_or(&[][..], |row| row.quality.as_slice())
+                .iter()
+        })
+        .collect::<Vec<_>>();
+    for conflict in grana_report::conflicts(&qualities) {
+        let units = conflict
+            .units
             .iter()
-    });
-    let units_agree = match grana_report::units_agree(pooled) {
-        Ok(()) => true,
-        Err((first, second, unit)) => {
-            let _ = events.send(Event::Failed(format!(
-                "the comparison pools {first} and {second} in {unit:?}, two datasets that report different units; analyse them apart or calibrate both"
-            )));
-            false
-        }
-    };
-    let comparison = units_agree.then(|| {
+            .map(|unit| unit.suffix().to_string())
+            .collect::<Vec<_>>()
+            .join(" / ");
+        grana_log::alert!(
+            "{}",
+            grana_i18n::batch::units_apart(
+                pipeline::language(),
+                &conflict.first,
+                &conflict.second,
+                &units,
+            )
+        );
+    }
+    let comparison = {
         let (report, csv) = grana_report::comparison(compared.into_iter().flat_map(|row| {
             row.as_ref()
                 .map_or(&[][..], |row| row.quality.as_slice())
@@ -580,10 +591,8 @@ fn execute(plan: Plan, events: Sender<Event>, cancel: Cancel, gate: Arc<Gate>) {
             let _ = events.send(Event::Failed(detail));
         }
         report
-    });
-    if let Some(report) = comparison {
-        let _ = events.send(Event::Comparison(report));
-    }
+    };
+    let _ = events.send(Event::Comparison(comparison));
     drop(rows);
     let _ = events.send(Event::Done {
         cancelled: cancel.cancelled(),

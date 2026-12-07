@@ -106,29 +106,77 @@ pub fn comparison<'a>(qualities: impl Iterator<Item = &'a Quality>) -> (Comparis
     (report, lines.concat())
 }
 
-pub fn units_agree<'a>(
-    qualities: impl Iterator<Item = &'a Quality>,
-) -> Result<(), (String, String, Unit)> {
-    let mut held = std::collections::HashMap::<&str, (Unit, &str)>::new();
-    for quality in qualities {
-        for metric in &quality.metrics {
-            match held.get(metric.key()) {
-                Some((unit, dataset)) if *unit != metric.unit() => {
-                    return Err((dataset.to_string(), quality.dataset.clone(), metric.unit()));
-                }
-                Some(_) => {}
-                None => {
-                    held.insert(metric.key(), (metric.unit(), quality.dataset.as_str()));
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Conflict {
+    pub first: String,
+    pub second: String,
+    pub units: Vec<Unit>,
+}
+
+fn same_route(quality: &Quality, other: &Quality) -> bool {
+    quality.group == other.group && quality.key == other.key && quality.kind == other.kind
+}
+
+fn clashing(first: &Quality, second: &Quality, key: &str) -> Option<Unit> {
+    let metric = first.metrics.iter().find(|held| held.key() == key)?;
+    let other = second.metrics.iter().find(|held| held.key() == key)?;
+    (other.unit() != metric.unit()).then(|| other.unit())
+}
+
+pub fn conflicts(qualities: &[&Quality]) -> Vec<Conflict> {
+    let mut found: Vec<Conflict> = Vec::new();
+    for first in qualities {
+        for second in qualities {
+            if first.dataset >= second.dataset || !same_route(first, second) {
+                continue;
+            }
+            let units = first
+                .metrics
+                .iter()
+                .filter_map(|metric| clashing(first, second, metric.key()))
+                .fold(Vec::new(), |mut held, unit| {
+                    if !held.contains(&unit) {
+                        held.push(unit);
+                    }
+                    held
+                });
+            if units.is_empty() {
+                continue;
+            }
+            found.push(Conflict {
+                first: first.dataset.clone(),
+                second: second.dataset.clone(),
+                units,
+            });
+        }
+    }
+    found
+}
+
+pub fn blocked_keys(qualities: &[&Quality]) -> std::collections::HashSet<String> {
+    let mut blocked = std::collections::HashSet::new();
+    for first in qualities {
+        for second in qualities {
+            if first.dataset >= second.dataset || !same_route(first, second) {
+                continue;
+            }
+            for metric in &first.metrics {
+                if clashing(first, second, metric.key()).is_some() {
+                    blocked.insert(metric.key().to_string());
                 }
             }
         }
     }
-    Ok(())
+    blocked
 }
 
 pub fn comparison_of<'a>(qualities: impl Iterator<Item = &'a Quality>) -> ComparisonReport {
     let qualities = qualities.collect::<Vec<_>>();
-    let metrics = union(&qualities);
+    let blocked = blocked_keys(&qualities);
+    let metrics = union(&qualities)
+        .into_iter()
+        .filter(|metric| !blocked.contains(metric.key()))
+        .collect::<Vec<_>>();
     let groups = comparison_of_metrics(&qualities, &metrics);
     let tests = significance::all(&metrics, &groups);
     let interactions = interaction::all(&metrics, &groups);

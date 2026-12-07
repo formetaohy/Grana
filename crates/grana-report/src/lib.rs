@@ -9,8 +9,8 @@ mod slot;
 
 pub use chart::{Axis, Charted, Request, chart, group_names, pages, set_names};
 pub use comparison::{
-    Comparison, ComparisonFrame, ComparisonReport, ComparisonSample, comparison, comparison_frames,
-    comparison_of, samples, units_agree,
+    Comparison, ComparisonFrame, ComparisonReport, ComparisonSample, blocked_keys, comparison,
+    comparison_frames, comparison_of, conflicts, samples,
 };
 pub use interaction::{Interaction, all as interactions, table as interaction_table};
 pub use quality::{

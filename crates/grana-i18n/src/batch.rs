@@ -121,6 +121,7 @@ messages! {
     opening_protocol(path: &str) => "opening the protocol {path}" / "正在打开协议 {path}";
     scanning(path: &str) => "reading the datasets in {path}" / "正在读取 {path} 中的数据集";
     no_dataset(path: &str) => "{path} holds no dataset" / "{path} 中没有数据集";
+    units_apart(first: &str, second: &str, unit: &str) => "{first} and {second} report {unit} differently, so the columns they share stay out of the comparison" / "{first} 与 {second} 的 {unit} 记法不同，两者共有的列不进入比较";
 }
 
 pub fn item_count(language: Language, count: usize) -> String {
