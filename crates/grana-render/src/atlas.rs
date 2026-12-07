@@ -370,6 +370,13 @@ pub(crate) struct Atlas {
     texel_bytes: [u32; PACK_LIMIT],
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Standing {
+    Data(u32),
+    Hollow,
+    Absent,
+}
+
 impl Atlas {
     pub fn new(
         device: &Device,
@@ -764,14 +771,19 @@ impl Atlas {
         }
     }
 
-    pub fn touch(&mut self, time: u32, level: usize, indices: impl Iterator<Item = u32>) {
-        for index in indices {
-            let Some(slot) = self.identity.get(&(time, level, index as usize)).copied() else {
-                continue;
-            };
-            self.hold(slot);
-            self.slots[slot as usize].referenced = true;
+    pub(crate) fn standing(&self, time: u32, level: usize, index: usize) -> Standing {
+        match self.identity.get(&(time, level, index)).copied() {
+            Some(slot) => Standing::Data(slot),
+            None => match self.hollow.holds(time, level, index) {
+                true => Standing::Hollow,
+                false => Standing::Absent,
+            },
         }
+    }
+
+    pub(crate) fn pin_slot(&mut self, slot: u32) {
+        self.hold(slot);
+        self.slots[slot as usize].referenced = true;
     }
 
     fn hold(&mut self, slot: u32) {

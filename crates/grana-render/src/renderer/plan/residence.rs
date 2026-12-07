@@ -4,6 +4,7 @@ use super::super::residency::{Mode, Resolution, ViewKey, ViewState};
 use super::super::signature::digest;
 use super::super::view::View;
 use super::super::*;
+use crate::atlas::Standing;
 use crate::planner::{TargetView, volume_target};
 use crate::schema::Versions;
 use crate::window::Window;
@@ -173,6 +174,7 @@ pub(crate) struct Adapt<'a> {
     pub(crate) assured: bool,
     pub(crate) awaits: bool,
     pub(crate) finest: bool,
+    pub(crate) level: Option<usize>,
     pub(crate) first: usize,
     pub(crate) atlas: &'a Atlas,
 }
@@ -509,15 +511,18 @@ impl Residence {
             assured,
             awaits,
             finest,
+            level: pinned,
             first,
             atlas: _,
         } = adapt;
-        let wanted = volume_target(TargetView {
-            pyramid,
-            camera,
-            height: view.height as f32,
-            first,
-            kept: self.kept,
+        let wanted = pinned.unwrap_or_else(|| {
+            volume_target(TargetView {
+                pyramid,
+                camera,
+                height: view.height as f32,
+                first,
+                kept: self.kept,
+            })
         });
         let quantum = Resolution::of(pyramid, wanted, camera, size[1]);
         let input = ViewKey::of(
@@ -654,10 +659,9 @@ impl Residence {
             let grid = self.grids[level];
             let visible = &self.visible[level];
             let (kept, cut) = visible.ranked.split_at(visible.kept);
-            atlas.touch(time, level, kept.iter().copied());
             for index in cut {
                 let index = *index as usize;
-                if atlas.slot(time, level, index).is_some() || atlas.is_hollow(time, level, index) {
+                if atlas.standing(time, level, index) != Standing::Absent {
                     continue;
                 }
                 lost += 1;
@@ -665,8 +669,13 @@ impl Residence {
             let mut missing = Vec::new();
             for index in kept {
                 let index = *index as usize;
-                if atlas.slot(time, level, index).is_some() || atlas.is_hollow(time, level, index) {
-                    continue;
+                match atlas.standing(time, level, index) {
+                    Standing::Data(slot) => {
+                        atlas.pin_slot(slot);
+                        continue;
+                    }
+                    Standing::Hollow => continue,
+                    Standing::Absent => {}
                 }
                 let coord = grid.coord(index);
                 let request = BrickRequest::new(time, level, coord);

@@ -424,6 +424,7 @@ impl Resources {
             }
         }
         let mut evicted = Vec::new();
+        missing.sort_by_key(|pending| (pending.level, pending.index));
         let slots = atlas.reserve(time, missing.len(), &mut evicted);
         for brick in evicted {
             if let Some(other) = tables.get_mut(brick.level).and_then(Option::as_mut) {

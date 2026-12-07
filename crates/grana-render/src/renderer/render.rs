@@ -207,6 +207,7 @@ impl Renderer {
             sliced,
             fade,
             exporting,
+            export_level,
             info,
             residence,
             pipelines,
@@ -257,6 +258,7 @@ impl Renderer {
             assured: shot.assured,
             awaits: frame.delivery.awaits(),
             finest: frame.delivery.demands_finest(),
+            level: *export_level,
             first: resources.arena.first(),
             atlas: &resources.atlas,
         });

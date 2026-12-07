@@ -282,6 +282,7 @@ pub struct Renderer {
     transparent: bool,
     transparency: Option<(u64, bool)>,
     exporting: bool,
+    export_level: Option<usize>,
     streaming: bool,
     wanted: usize,
     deficit: usize,
@@ -387,6 +388,7 @@ impl Renderer {
             transparent: false,
             transparency: None,
             exporting: false,
+            export_level: None,
             streaming: false,
             wanted: 0,
             deficit: 0,
@@ -928,6 +930,20 @@ impl Renderer {
             self.fade = None;
         }
         self.exporting = exporting;
+        if !exporting {
+            self.export_level = None;
+        }
+    }
+
+    pub fn set_export_level(&mut self, level: usize) {
+        assert!(
+            self.exporting,
+            "an export names the level it draws while it is exporting"
+        );
+        if self.export_level != Some(level) {
+            self.fade = None;
+        }
+        self.export_level = Some(level);
     }
 
     pub fn set_dataset(

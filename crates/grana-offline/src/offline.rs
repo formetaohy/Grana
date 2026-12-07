@@ -167,6 +167,7 @@ impl Offline {
             Err(detail) => return Outcome::Failed { detail },
         };
         let mut detail = needed.detail;
+        let mut levels = needed.levels.clone();
         let mut hollow = Vec::new();
         let mut bricks_held = probe::Cache::empty();
         if room < detail.bricks {
@@ -202,6 +203,20 @@ impl Offline {
             hollow = scanned.hollow;
             bricks_held = scanned.cache;
         }
+        if room < detail.bricks {
+            let held = match plan::fitted(&plan, &pyramid, room) {
+                Ok(held) => held,
+                Err(detail) => return Outcome::Failed { detail },
+            };
+            if std::env::var_os("GRANA_TRACE").is_some() {
+                eprintln!(
+                    "fitted room={room} level={} bricks={} poses={:?}",
+                    held.detail.level, held.detail.bricks, held.levels
+                );
+            }
+            detail = held.detail;
+            levels = held.levels;
+        }
         if let Err(detail) = self.renderer.reserve(
             &self.device,
             &pyramid,
@@ -221,11 +236,11 @@ impl Offline {
         let reserved = layout_started.elapsed();
         self.renderer.seed_hollow(hollow);
         let first = self.renderer.first_level();
-        if first > needed.detail.level {
+        if first > detail.level {
             return Outcome::Failed {
                 detail: format!(
                     "an export at this size needs level {} but the renderer addresses levels {first} and coarser",
-                    needed.detail.level
+                    detail.level
                 ),
             };
         }
@@ -242,7 +257,7 @@ impl Offline {
             crate::export::Setup {
                 device: &self.device,
                 format: self.format,
-                levels: needed.levels,
+                levels,
                 claim,
                 footprint,
                 language,

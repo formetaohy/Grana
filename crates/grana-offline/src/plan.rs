@@ -98,6 +98,38 @@ pub(crate) fn residency(plan: &Plan, pyramid: &Pyramid, volume: bool) -> Result<
     Ok(Needed { detail, levels })
 }
 
+pub(crate) fn fitted(plan: &Plan, pyramid: &Pyramid, capacity: usize) -> Result<Needed, String> {
+    let size = plan.size.to_array();
+    let coarsest = pyramid.level_count() - 1;
+    let mut detail = grana_render::Detail {
+        level: coarsest,
+        bricks: 0,
+    };
+    let mut levels = Vec::with_capacity(plan.poses.len());
+    for pose in &plan.poses {
+        let camera = camera(&pose.camera);
+        let level = grana_render::level_for(pyramid, &camera, size, plan.region, capacity)
+            .ok_or_else(|| {
+                format!(
+                    "a {} × {} export shows {} bricks at the coarsest level {coarsest} and the residency holds {capacity}; lower the export width or zoom in",
+                    size[0],
+                    size[1],
+                    grana_render::count(pyramid, &camera, size, plan.region, coarsest)
+                )
+            })?;
+        detail.level = detail.level.min(level);
+        detail.bricks = detail.bricks.max(grana_render::count(
+            pyramid,
+            &camera,
+            size,
+            plan.region,
+            level,
+        ));
+        levels.push(level);
+    }
+    Ok(Needed { detail, levels })
+}
+
 pub(crate) fn validate(plan: &Plan) -> Result<(), String> {
     if plan.poses.is_empty() {
         return Err("an export holds at least one pose".to_string());

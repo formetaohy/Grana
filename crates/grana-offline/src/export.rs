@@ -3,7 +3,7 @@ use std::path::PathBuf;
 
 use grana_display::Camera;
 use grana_gpu::{Claim, Poll, Readback};
-use grana_render::{Delivery, Renderer};
+use grana_render::{Delivery, FrameInfo, Renderer};
 use grana_scene::Scene;
 use grana_ui::Ui;
 use wgpu::{
@@ -287,6 +287,7 @@ impl Export {
         }
         let camera = camera(&pose.camera);
         renderer.set_transparent(self.transparent);
+        renderer.set_export_level(self.levels[self.frame.min(self.levels.len() - 1)]);
         let overlays = grana_engine::overlays(scene);
         let frame = rendered.frame(&overlays);
         let info = match renderer.draw(
@@ -310,7 +311,7 @@ impl Export {
         };
         self.attempts += 1;
         if info.truncated || info.starved {
-            return self.fail(truncation(renderer));
+            return self.fail(truncation(info));
         }
         if info.drawn && !info.surfaces.complete() {
             return self.fail(format!(
@@ -575,10 +576,17 @@ struct Drawn<'a> {
     pose: Pose,
 }
 
-fn truncation(renderer: &Renderer) -> String {
-    format!(
-        "an export at this size shows {} bricks at its full detail and the residency holds {} of them; lower the export width or zoom in",
-        renderer.wanted(),
-        renderer.slots()
-    )
+fn truncation(info: FrameInfo) -> String {
+    match info.truncated {
+        true => format!(
+            "an export at level {} shows {} bricks and the residency holds {} of them; lower the export width or zoom in",
+            info.view.level, info.view.visible, info.view.capacity
+        ),
+        false => format!(
+            "an export at level {} waits for {} of the {} bricks it shows; lower the export width or zoom in",
+            info.view.level,
+            info.view.demand.saturating_sub(info.view.resident),
+            info.view.demand
+        ),
+    }
 }

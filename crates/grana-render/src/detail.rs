@@ -57,3 +57,25 @@ pub fn visible(pyramid: &Pyramid, camera: &Camera, size: [u32; 2], region: Regio
         bricks: volume_bricks(pyramid, camera, region, aspect, level),
     }
 }
+
+pub fn count(
+    pyramid: &Pyramid,
+    camera: &Camera,
+    size: [u32; 2],
+    region: Region,
+    level: usize,
+) -> usize {
+    let aspect = size[0] as f32 / size[1] as f32;
+    volume_count(pyramid, camera, region, aspect, level)
+}
+
+pub fn level_for(
+    pyramid: &Pyramid,
+    camera: &Camera,
+    size: [u32; 2],
+    region: Region,
+    capacity: usize,
+) -> Option<usize> {
+    (target(pyramid, camera, size)..pyramid.level_count())
+        .find(|level| count(pyramid, camera, size, region, *level) <= capacity)
+}
