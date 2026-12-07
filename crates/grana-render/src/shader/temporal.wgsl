@@ -167,32 +167,6 @@ fn fresh(color: vec4<f32>, world: Specimen) -> TemporalOutput {
     );
 }
 
-fn settled(pixel: vec2<i32>) -> bool {
-    if (temporal.flags.w <= 0.5) {
-        return false;
-    }
-    let value = textureLoad(history_color, pixel, 0);
-    if (!covered(value)) {
-        return true;
-    }
-    let error = settle_error(
-        value,
-        textureLoad(history_statistics, pixel, 0),
-        textureLoad(history_spread, pixel, 0),
-        temporal.settle,
-    );
-    return error <= temporal.settle.z;
-}
-
-fn retained(pixel: vec2<i32>) -> TemporalOutput {
-    return TemporalOutput(
-        textureLoad(history_color, pixel, 0),
-        textureLoad(history_color, pixel, 0),
-        textureLoad(history_statistics, pixel, 0),
-        textureLoad(history_spread, pixel, 0),
-    );
-}
-
 @fragment
 fn fs_main(input: VertexOutput) -> TemporalOutput {
     let pixel = vec2<i32>(input.clip.xy);
@@ -205,9 +179,6 @@ fn fs_main(input: VertexOutput) -> TemporalOutput {
     let world = specimen(pixel, ndc);
     if (temporal.flags.x <= 0.5) {
         return fresh(colour, world);
-    }
-    if (settled(pixel)) {
-        return retained(pixel);
     }
     let projection = reproject(world.world, extent);
     if (!projection.valid) {

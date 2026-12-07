@@ -1,3 +1,4 @@
+use std::num::NonZeroU32;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
@@ -23,6 +24,7 @@ pub struct Script {
     budget: Option<u64>,
     timeout: Option<u64>,
     delivery: Option<String>,
+    samples: Option<u32>,
     steps: Vec<Step>,
 }
 
@@ -94,8 +96,15 @@ pub fn run(input: &Path, script: &Path) -> Result<PathBuf, String> {
         .map(Duration::from_secs)
         .unwrap_or(STEP_LIMIT);
     let samples = match script.delivery.as_deref() {
-        None | Some("interactive") => None,
-        Some("capture") => Some(0u32),
+        None | Some("interactive") => {
+            if script.samples.is_some() {
+                return Err(
+                    "a session script only counts samples under capture delivery".to_string(),
+                );
+            }
+            None
+        }
+        Some("capture") => Some(script.samples.unwrap_or(0)),
         Some(other) => {
             return Err(format!(
                 "a session script drives either `interactive` or `capture` delivery, not `{other}`"
@@ -249,7 +258,8 @@ impl Driver<'_> {
                 }
                 let overlays = grana_engine::overlays(scene);
                 let delivery = match self.samples {
-                    Some(_) => grana_render::Delivery::captured(None),
+                    Some(0) => grana_render::Delivery::captured(None),
+                    Some(samples) => grana_render::Delivery::captured(NonZeroU32::new(samples)),
                     None => grana_render::Delivery::IMMEDIATE,
                 };
                 self.engine.draw(

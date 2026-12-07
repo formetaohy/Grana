@@ -7,7 +7,6 @@ struct Resolution {
     direction: vec3<f32>,
     start: f32,
     exit: f32,
-    phase: f32,
 }
 
 fn object_distance(origin: vec3<f32>, depth: f32, ndc: vec2<f32>) -> f32 {
@@ -50,11 +49,6 @@ fn region_interval(origin: vec3<f32>, direction: vec3<f32>) -> vec2<f32> {
     return vec2<f32>(entry, exit);
 }
 
-fn stratified(pixel: vec2<i32>, phase: f32) -> f32 {
-    let rotation = sample_noise(vec2<f32>(pixel), 0.0);
-    return fract(rotation + phase * 0.6180339887498949);
-}
-
 fn volume_interval(local_eye: vec3<f32>, local_direction: vec3<f32>) -> vec2<f32> {
     var entry = -1.0e20;
     var exit = 1.0e20;
@@ -76,7 +70,7 @@ fn volume_interval(local_eye: vec3<f32>, local_direction: vec3<f32>) -> vec2<f32
     return vec2<f32>(entry, exit);
 }
 
-fn resolve(pixel: vec2<i32>, ndc: vec2<f32>, index: f32, lens: vec4<f32>) -> Resolution {
+fn resolve(pixel: vec2<i32>, ndc: vec2<f32>, lens: vec4<f32>) -> Resolution {
     let ray = camera_ray(ndc, lens);
     let origin = ray.origin;
     let direction = ray.direction;
@@ -87,6 +81,5 @@ fn resolve(pixel: vec2<i32>, ndc: vec2<f32>, index: f32, lens: vec4<f32>) -> Res
     let clip = vec2<f32>(max(region.x, plane.x), min(region.y, plane.y));
     let exit = min(interval.y, min(object, clip.y));
     let start = max(max(interval.x, 0.0), clip.x);
-    let phase = stratified(pixel, index);
-    return Resolution(origin, direction, start, exit, phase);
+    return Resolution(origin, direction, start, exit);
 }

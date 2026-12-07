@@ -41,11 +41,12 @@ impl Refinement {
         let Some(measured) = measured else {
             return Self::default();
         };
-        match measured.live {
-            0 => Self::Converged {
+        let tail = (measured.pixels / 1000).max(1);
+        match measured.live <= tail {
+            true => Self::Converged {
                 residual: measured.residual,
             },
-            _ => match measured.index >= budget {
+            false => match measured.index >= budget {
                 true => Self::Spent {
                     residual: measured.residual,
                 },
@@ -62,6 +63,7 @@ impl Refinement {
 struct Measured {
     residual: f32,
     live: u32,
+    pixels: u32,
     index: u32,
 }
 
@@ -77,7 +79,6 @@ pub(crate) struct Stage<'a> {
 pub(crate) struct Residual {
     gauge: Gauge,
     generation: u64,
-    armed: bool,
     measured: Option<Measured>,
 }
 
@@ -86,19 +87,13 @@ impl Residual {
         Self {
             gauge: Gauge::new(device, code_values(format), pipelines),
             generation: 0,
-            armed: false,
             measured: None,
         }
     }
 
     pub(crate) fn invalidate(&mut self) {
         self.generation = self.generation.wrapping_add(1);
-        self.armed = false;
         self.measured = None;
-    }
-
-    pub(crate) fn armed(&self) -> bool {
-        self.armed
     }
 
     pub(crate) fn outstanding(&self) -> Option<u32> {
@@ -136,7 +131,6 @@ impl Residual {
                 judged,
             },
         );
-        self.armed = true;
     }
 
     pub(crate) fn poll(&mut self, device: &Device, poll: grana_gpu::Poll) -> Result<bool, String> {
@@ -171,6 +165,10 @@ fn measured(reading: &Reading) -> Measured {
     Measured {
         residual: reading.tally.residual(),
         live: reading.tally.live(),
+        pixels: reading
+            .pixels
+            .try_into()
+            .expect("a residual region covers fewer than four billion pixels"),
         index: reading.index,
     }
 }

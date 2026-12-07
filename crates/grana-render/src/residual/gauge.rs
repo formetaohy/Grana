@@ -66,6 +66,7 @@ impl Tally {
 pub(super) struct Reading {
     pub(super) generation: u64,
     pub(super) index: u32,
+    pub(super) pixels: u64,
     pub(super) tally: Tally,
 }
 
@@ -84,6 +85,7 @@ pub(super) struct Gauge {
 struct Staged {
     generation: u64,
     index: u32,
+    pixels: u64,
 }
 
 impl Gauge {
@@ -216,6 +218,7 @@ impl Gauge {
             self.staged = Some(Staged {
                 generation: measure.generation,
                 index: measure.index,
+                pixels: u64::from(measure.region[2]) * u64::from(measure.region[3]),
             });
         }
     }
@@ -234,6 +237,7 @@ impl Gauge {
         Ok(Some(Reading {
             generation: staged.generation,
             index: staged.index,
+            pixels: staged.pixels,
             tally,
         }))
     }

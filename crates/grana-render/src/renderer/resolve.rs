@@ -80,7 +80,6 @@ pub(super) fn accumulate(stage: Accumulate<'_>) -> bool {
             eye,
             intact,
             clamp,
-            frozen: residual.armed(),
             ceiling: depth as f32,
             reach,
             history: held,
