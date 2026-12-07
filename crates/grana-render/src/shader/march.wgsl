@@ -119,7 +119,13 @@ fn corners_value(corners: Corners, channel: u32, component: u32, categorical: bo
     );
 }
 
-fn corners_normal(corners: Corners, channel: u32, component: u32, categorical: bool) -> vec3<f32> {
+fn corners_normal(
+    corners: Corners,
+    channel: u32,
+    component: u32,
+    categorical: bool,
+    scale: vec3<f32>,
+) -> vec3<f32> {
     let weight = corners.weight;
     let x00 = corner_value(corners.x00, channel, component, categorical);
     let x10 = corner_value(corners.x10, channel, component, categorical);
@@ -144,15 +150,48 @@ fn corners_normal(corners: Corners, channel: u32, component: u32, categorical: b
         mix(y01 - x01, y11 - x11, weight.x),
         weight.y,
     );
-    return volume_gradient(vec3<f32>(along, across, through));
+    return volume_gradient(vec3<f32>(along, across, through) * scale);
 }
 
-fn shaded_lane(albedo: vec3<f32>, alpha: f32, gradient: vec3<f32>, position: vec3<f32>) -> vec4<f32> {
+fn noise_spread(channel: u32, spot: Spot, gradient: vec3<f32>) -> f32 {
+    let noise = channel_noise(channel);
+    if (noise.y <= 0.0) {
+        return 0.0;
+    }
+    let volume_ratio = spot.scale.x * spot.scale.y * spot.scale.z;
+    if (volume_ratio <= 1.0e-6) {
+        return 0.0;
+    }
+    let residual = noise.y * volume_ratio;
+    let reach = dot(gradient, gradient);
+    if (reach <= 1.0e-30) {
+        return 0.0;
+    }
+    let covariance = vec3<f32>(
+        residual * spot.scale.x * spot.scale.x * dot(volume_inverse(0u), volume_inverse(0u)),
+        residual * spot.scale.y * spot.scale.y * dot(volume_inverse(1u), volume_inverse(1u)),
+        residual * spot.scale.z * spot.scale.z * dot(volume_inverse(2u), volume_inverse(2u)),
+    );
+    let total = covariance.x + covariance.y + covariance.z;
+    let unit = gradient * inverseSqrt(reach);
+    let axial = covariance.x * unit.x * unit.x
+        + covariance.y * unit.y * unit.y
+        + covariance.z * unit.z * unit.z;
+    return max(total - axial, 0.0) / reach;
+}
+
+fn shaded_lane(
+    albedo: vec3<f32>,
+    alpha: f32,
+    gradient: vec3<f32>,
+    position: vec3<f32>,
+    normal_spread: f32,
+) -> vec4<f32> {
     let reach = dot(gradient, gradient);
     if (reach <= 1.0e-30) {
         return vec4<f32>(0.0);
     }
-    let radiance = project_shaded(albedo, -gradient * inverseSqrt(reach), position);
+    let radiance = project_shaded(albedo, -gradient * inverseSqrt(reach), position, normal_spread);
     return vec4<f32>(radiance * alpha, alpha);
 }
 
@@ -275,11 +314,13 @@ fn surface_label(
         return -1.0;
     }
     let position = origin + direction * hit;
+    let gradient = corners_normal(corners, channel, component, true, spot.scale);
     lane_state[channel] = shaded_lane(
         project_colour(channel, label),
         alpha,
-        corners_normal(corners, channel, component, true),
+        gradient,
         position,
+        0.0,
     );
     if (lane_state[channel].a <= 0.0) {
         return -1.0;
@@ -355,11 +396,14 @@ fn surface_scalar(
         return -1.0;
     }
     let position = origin + direction * hit;
+    let gradient = corners_normal(corners, channel, component, false, spot.scale);
+    let spread = noise_spread(channel, spot, gradient);
     lane_state[channel] = shaded_lane(
         project_colour(channel, refined),
         alpha,
-        corners_normal(corners, channel, component, false),
+        gradient,
         position,
+        spread,
     );
     if (lane_state[channel].a <= 0.0) {
         return -1.0;

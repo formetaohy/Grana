@@ -1,6 +1,6 @@
 use std::collections::BTreeSet;
 
-use crate::{Histogram, Intensity, NoData, VoxelData, VoxelSemantics};
+use crate::{Histogram, Intensity, NoData, Noise, VoxelData, VoxelSemantics};
 
 const DISTINCT_LIMIT: usize = 65536;
 
@@ -121,6 +121,15 @@ impl Measured {
         self.statistics.background()
     }
 
+    pub fn noise_at(&self, span: f32) -> Noise {
+        let measured = self.statistics.intensity().span();
+        if measured <= 0.0 || span <= 0.0 || !span.is_finite() {
+            return self.statistics.noise();
+        }
+        let ratio = measured / span;
+        self.statistics.noise().scaled(ratio * ratio)
+    }
+
     pub fn into_parts(self) -> (Statistics, Histogram) {
         (self.statistics, self.histogram)
     }
@@ -132,6 +141,7 @@ pub struct Statistics {
     distinct: u32,
     semantics: VoxelSemantics,
     background: f32,
+    noise: Noise,
     labels: Option<u32>,
 }
 
@@ -143,6 +153,7 @@ impl Statistics {
             distinct,
             semantics: infer(intensity, distinct),
             background: intensity.min(),
+            noise: Noise::silence(),
             labels: None,
         }
     }
@@ -153,6 +164,7 @@ impl Statistics {
             distinct: 0,
             semantics,
             background: intensity.min(),
+            noise: Noise::silence(),
             labels: None,
         }
     }
@@ -167,8 +179,20 @@ impl Statistics {
             distinct: 0,
             semantics: VoxelSemantics::Label,
             background: 0.0,
+            noise: Noise::silence(),
             labels: Some(labels),
         }
+    }
+
+    pub fn noise(self) -> Noise {
+        self.noise
+    }
+
+    pub fn with_noise(mut self, noise: Noise) -> Self {
+        if self.semantics == VoxelSemantics::Scalar {
+            self.noise = noise;
+        }
+        self
     }
 
     pub fn labels(self) -> Option<u32> {
@@ -253,11 +277,16 @@ impl Statistics {
         } else {
             VoxelSemantics::Scalar
         };
+        let noise = match self.noise.loudness() >= other.noise.loudness() {
+            true => self.noise,
+            false => other.noise,
+        };
         Self {
             intensity,
             distinct: self.distinct.max(other.distinct),
             semantics,
             background: self.background.min(other.background),
+            noise,
             labels: self.labels.filter(|held| Some(*held) == other.labels),
         }
     }

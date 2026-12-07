@@ -39,6 +39,9 @@ struct Step {
     zoom: Option<f32>,
     seek: Option<u32>,
     projection: Option<String>,
+    keyframe: Option<f32>,
+    film: Option<f32>,
+    clip: Option<[f32; 4]>,
     width: Option<u32>,
     height: Option<u32>,
 }
@@ -202,6 +205,48 @@ fn apply(
     }
     if let Some(scroll) = step.zoom {
         camera.zoom(scroll);
+    }
+    if let Some(plane) = step.clip {
+        let (normal, offset) = ([plane[0], plane[1], plane[2]], plane[3]);
+        let clip = grana_volume::Clip::restore(normal, offset)
+            .ok_or_else(|| "a session step clips along a finite plane".to_string())?;
+        session.execute(Command::SetClip(clip));
+    }
+    if let Some(at) = step.film {
+        let duration = session.timeline().duration();
+        if !at.is_finite() || at < 0.0 || at > duration {
+            return Err(format!(
+                "a film position lies on the timeline's {duration:.1} seconds, not {at}"
+            ));
+        }
+        let Some(sample) = session.timeline().sample(at) else {
+            return Err("the timeline holds no keyframe to film".to_string());
+        };
+        camera.restore(sample.camera);
+        if sample.time != session.scene().map_or(0, |scene| scene.time()) {
+            let frames = session.scene().map_or(0, |scene| scene.frame_count());
+            if sample.time >= frames {
+                return Err(format!(
+                    "frame {} lies outside the dataset's {frames} frames",
+                    sample.time
+                ));
+            }
+            session.execute(Command::SetTime(sample.time));
+        }
+    }
+    if let Some(at) = step.keyframe {
+        let duration = session.timeline().duration();
+        if !at.is_finite() || at < 0.0 || at > duration {
+            return Err(format!(
+                "a keyframe position lies on the timeline's {duration:.1} seconds, not {at}"
+            ));
+        }
+        let time = session.scene().map_or(0, |scene| scene.time());
+        session.insert_keyframe(grana_animation::Keyframe {
+            at,
+            time,
+            camera: camera.state(),
+        });
     }
     Ok(())
 }

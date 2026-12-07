@@ -34,6 +34,10 @@ struct ChannelData {
     label_span: f32,
     palette_base: f32,
     palette_width: f32,
+    noise_value: f32,
+    noise_gradient: f32,
+    reserved_a: f32,
+    reserved_b: f32,
 }
 
 #[repr(C)]
@@ -43,7 +47,7 @@ struct NeutralData {
 }
 
 const _: () = {
-    assert!(size_of::<ChannelData>() == 48);
+    assert!(size_of::<ChannelData>() == 64);
     assert!(size_of::<NeutralData>() == 432);
 };
 
@@ -374,6 +378,7 @@ fn channel_data(
                 channels |= 1 << index;
                 floor = floor.min(threshold);
             }
+            let noise = info.statistics().noise();
             ChannelData {
                 opacity,
                 start,
@@ -387,6 +392,10 @@ fn channel_data(
                 label_span: span as f32,
                 palette_base: coverage.base(index) as f32,
                 palette_width: coverage.width(index) as f32,
+                noise_value: noise.value(),
+                noise_gradient: noise.gradient(),
+                reserved_a: 0.0,
+                reserved_b: 0.0,
             }
         })
         .collect();

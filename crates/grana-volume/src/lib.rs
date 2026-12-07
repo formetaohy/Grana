@@ -13,6 +13,7 @@ mod histogram;
 mod intensity;
 mod level;
 mod no_data;
+mod noise;
 mod pack;
 mod prior;
 mod projection;
@@ -50,6 +51,7 @@ pub use histogram::Histogram;
 pub use intensity::Intensity;
 pub use level::Level;
 pub use no_data::NoData;
+pub use noise::Noise;
 pub use pack::{
     PACK, PACK_LIMIT, Pack, PackedBrick, components, depth, depths, fill_is_background, pack_count,
     packed_bytes, texels,

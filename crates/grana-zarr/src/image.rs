@@ -876,26 +876,21 @@ fn channels(
             let omero_window = metadata
                 .and_then(|metadata| metadata.window)
                 .and_then(valid);
-            let sampled = match data_range {
-                Some(_) => None,
-                None => Some(
-                    sample_range(store, levels, index as usize, frames, no_data)?.ok_or_else(
-                        || Error::Metadata {
-                            path: origin.to_string(),
-                            detail: format!("the channel {index} exposes no voxel to census"),
-                        },
-                    )?,
-                ),
-            };
-            let statistics = match &sampled {
-                Some(sampled) => match (sampled.labels(), semantics) {
+            let sampled = sample_range(store, levels, index as usize, frames, no_data)?
+                .ok_or_else(|| Error::Metadata {
+                    path: origin.to_string(),
+                    detail: format!("the channel {index} exposes no voxel to census"),
+                })?;
+            let statistics = match data_range {
+                Some(data_range) => {
+                    let noise = sampled.noise_at(data_range.span());
+                    Statistics::declared(data_range, semantics).with_noise(noise)
+                }
+                None => match (sampled.labels(), semantics) {
                     (Some(labels), VoxelSemantics::Scalar) => Statistics::labelled(labels),
-                    _ => Statistics::declared(sampled.statistics().intensity(), semantics),
+                    _ => Statistics::declared(sampled.statistics().intensity(), semantics)
+                        .with_noise(sampled.statistics().noise()),
                 },
-                None => Statistics::declared(
-                    data_range.expect("a declared channel names its own range"),
-                    semantics,
-                ),
             };
             let statistics = match prior.background {
                 Some(background) => statistics.with_background(background),
@@ -908,9 +903,9 @@ fn channels(
                 Some(appearance) => info.with_appearance(appearance),
                 None => info,
             };
-            let info = match sampled {
-                Some(sampled) => info.with_measured(sampled),
-                None => info,
+            let info = match data_range {
+                Some(_) => info,
+                None => info.with_measured(sampled),
             };
             Ok(match omero_window {
                 Some(window) => info.with_window(window),

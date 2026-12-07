@@ -413,6 +413,17 @@ fn open(source: Source, remote: bool, shared: &Shared, cancel: &Cancel, sender: 
     if cancel.cancelled() || shared.closed.load(AtomicOrdering::Relaxed) {
         return;
     }
+    if std::env::var_os("GRANA_TRACE").is_some() {
+        for channel in reader.pyramid().channels() {
+            let noise = channel.statistics().noise();
+            eprintln!(
+                "noise channel={} value={:.3e} gradient={:.3e}",
+                channel.name(),
+                noise.value(),
+                noise.gradient(),
+            );
+        }
+    }
     let reader = Arc::new(Channels::stored(Arc::new(reader)));
     let frames = reader.pyramid().frame_count();
     *shared

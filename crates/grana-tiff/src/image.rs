@@ -374,8 +374,10 @@ impl Image {
             })?;
             let info = match window {
                 Some(held) => {
+                    let noise = sampled.noise_at(held.data.span());
                     let statistics =
-                        Statistics::declared(held.data, sampled.statistics().semantics());
+                        Statistics::declared(held.data, sampled.statistics().semantics())
+                            .with_noise(noise);
                     let statistics = match held.background {
                         Some(background) => statistics.with_background(background),
                         None => statistics,

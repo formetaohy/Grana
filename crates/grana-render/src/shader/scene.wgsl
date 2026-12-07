@@ -60,6 +60,10 @@ struct ChannelData {
     label_span: f32,
     palette_base: f32,
     palette_width: f32,
+    noise_value: f32,
+    noise_gradient: f32,
+    reserved_a: f32,
+    reserved_b: f32,
 }
 
 @group(0) @binding(0) var<uniform> frame: FrameData;
@@ -262,6 +266,10 @@ fn label_selected(index: u32, unit: f32) -> f32 {
 
 fn channel_categorical(index: u32) -> bool {
     return channels[index].categorical > 0.5;
+}
+
+fn channel_noise(index: u32) -> vec2<f32> {
+    return vec2<f32>(channels[index].noise_value, channels[index].noise_gradient);
 }
 
 fn channel_projection(index: u32) -> u32 {

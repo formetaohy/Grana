@@ -47,20 +47,23 @@ fn shade_surface(
     ambient: f32,
     diffuse: f32,
     occlusion: f32,
+    normal_spread: f32,
 ) -> vec3<f32> {
-    let r = clamp(roughness, BRDF_ROUGHNESS_FLOOR, 1.0);
+    let spread = max(normal_spread, 0.0);
+    let effective = select(sqrt(roughness * roughness + spread), roughness, spread <= 0.0);
+    let r = clamp(effective, BRDF_ROUGHNESS_FLOOR, 1.0);
     let m = clamp(metallic, 0.0, 1.0);
     let f0 = mix(BRDF_DIELECTRIC, albedo, m);
     let n_dot_v = max(dot(normal, view), 1.0e-4);
-    let n_dot_l = max(dot(normal, light), 0.0);
+    let cosine = max(dot(normal, light), 0.0);
     let half_vector = normalize(light + view);
     let n_dot_h = max(dot(normal, half_vector), 0.0);
     let v_dot_h = max(dot(view, half_vector), 0.0);
     let fresnel = brdf_fresnel(v_dot_h, f0);
-    let specular = brdf_ggx(n_dot_h, r) * brdf_smith(n_dot_v, n_dot_l, r) * fresnel
-        / max(4.0 * n_dot_v * n_dot_l, 1.0e-4);
+    let specular = brdf_ggx(n_dot_h, r) * brdf_smith(n_dot_v, cosine, r) * fresnel
+        / max(4.0 * n_dot_v * cosine, 1.0e-4);
     let diffuse_weight = (vec3<f32>(1.0) - fresnel) * (1.0 - m);
-    let direct = (diffuse_weight * albedo + specular) * n_dot_l * diffuse * visibility;
+    let direct = (diffuse_weight * albedo + specular) * cosine * diffuse * visibility;
     let mirror = reflect(-view, normal);
     let reflected = mix(scene_environment(normal), scene_environment(mirror), 1.0 - r);
     let environment = ambient

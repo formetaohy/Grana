@@ -26,7 +26,7 @@ fn project_step_alpha(channel: u32, value: f32, advance: f32) -> f32 {
     );
 }
 
-fn project_shaded(albedo: vec3<f32>, normal: vec3<f32>, position: vec3<f32>) -> vec3<f32> {
+fn project_shaded(albedo: vec3<f32>, normal: vec3<f32>, position: vec3<f32>, normal_spread: f32) -> vec3<f32> {
     let view = view_direction(position);
     let facing = select(normal, -normal, dot(normal, view) < 0.0);
     return shade_surface(
@@ -40,5 +40,6 @@ fn project_shaded(albedo: vec3<f32>, normal: vec3<f32>, position: vec3<f32>) -> 
         frame.shading.x,
         frame.shading.y,
         1.0,
+        normal_spread,
     );
 }

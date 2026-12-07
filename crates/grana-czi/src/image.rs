@@ -136,17 +136,7 @@ impl Image {
             let format = pixel.format();
             let display = metadata.display.get(index);
             let embedded = display.and_then(|display| window(display.low, display.high, format));
-            let sampled = match embedded {
-                Some(_) => None,
-                None => Some(probe(
-                    &document.store,
-                    path,
-                    identity,
-                    base,
-                    format,
-                    index as u32,
-                )?),
-            };
+            let sampled = probe(&document.store, path, identity, base, format, index as u32)?;
             let source = metadata.channels.get(index);
             let name = display
                 .and_then(|display| display.name.clone())
@@ -164,17 +154,17 @@ impl Image {
                     channel.acquisition_mode.as_deref(),
                 ])
             });
-            let info = match sampled {
-                Some(sampled) => ChannelInfo::measured(name, tint, sampled, format),
-                None => ChannelInfo::new(
-                    name,
-                    tint,
-                    Statistics::declared(
-                        embedded.expect("a channel either declares its window or is probed"),
-                        VoxelSemantics::Scalar,
-                    ),
-                    format,
-                ),
+            let info = match embedded {
+                Some(embedded) => {
+                    let noise = sampled.noise_at(embedded.span());
+                    ChannelInfo::new(
+                        name,
+                        tint,
+                        Statistics::declared(embedded, VoxelSemantics::Scalar).with_noise(noise),
+                        format,
+                    )
+                }
+                None => ChannelInfo::measured(name, tint, sampled, format),
             };
             channels.push(info.with_illumination(illumination));
         }

@@ -19,6 +19,11 @@ struct Band {
     blocks: Vec<[Range<u32>; 3]>,
 }
 
+struct Sampled {
+    ranges: [Range<u32>; 3],
+    data: VoxelData,
+}
+
 pub struct Census {
     frames: u32,
     samples: u32,
@@ -47,7 +52,7 @@ impl Census {
         read: impl Fn(u32, [Range<u32>; 3]) -> Result<VoxelData, E> + Sync,
     ) -> Result<Measured, E> {
         let mut totals = Totals::empty();
-        let mut sampled: Vec<Vec<VoxelData>> = Vec::with_capacity(self.samples as usize);
+        let mut sampled: Vec<Vec<Sampled>> = Vec::with_capacity(self.samples as usize);
         for sample in 0..self.samples {
             let time = sample * self.frames / self.samples;
             let bands = self
@@ -59,11 +64,14 @@ impl Census {
                     for block in &band.blocks {
                         let data = read(time, block.clone())?;
                         held.add(&data, no_data);
-                        blocks.push(data);
+                        blocks.push(Sampled {
+                            ranges: block.clone(),
+                            data,
+                        });
                     }
                     Ok((held, blocks))
                 })
-                .collect::<Result<Vec<(Totals, Vec<VoxelData>)>, E>>()?;
+                .collect::<Result<Vec<(Totals, Vec<Sampled>)>, E>>()?;
             let mut retained = Vec::new();
             for (held, blocks) in bands {
                 totals.merge(held);
@@ -80,7 +88,9 @@ impl Census {
                 || Histogram::over(intensity),
                 |mut held, blocks| {
                     for block in blocks {
-                        block.for_each_present_wide(no_data, |value| held.add(value));
+                        block
+                            .data
+                            .for_each_present_wide(no_data, |value| held.add(value));
                     }
                     held
                 },
@@ -93,6 +103,22 @@ impl Census {
                 },
             );
         let statistics = statistics.with_background(histogram.background());
+        let noise = crate::noise::measure(
+            &sampled
+                .iter()
+                .flatten()
+                .map(|block| {
+                    (
+                        block.ranges[0].end - block.ranges[0].start,
+                        block.ranges[1].end - block.ranges[1].start,
+                        block.ranges[2].end - block.ranges[2].start,
+                        &block.data,
+                    )
+                })
+                .collect::<Vec<_>>(),
+            statistics.intensity().span(),
+        );
+        let statistics = statistics.with_noise(noise);
         let measured = Measured::of(statistics, histogram);
         Ok(match labels {
             Some(labels) => measured.labelled(labels),
