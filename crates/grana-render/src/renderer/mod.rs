@@ -103,9 +103,8 @@ impl FrameInfo {
         self.refinement.refined()
     }
 
-    pub fn presentable(self) -> bool {
+    pub fn stable(self) -> bool {
         self.drawn
-            && self.refinement.refined()
             && self.settled
             && !self.fading
             && !self.awaiting
@@ -113,6 +112,10 @@ impl FrameInfo {
             && !self.starved
             && self.view.resident >= self.view.demand
             && self.surfaces.complete()
+    }
+
+    pub fn presentable(self) -> bool {
+        self.stable() && self.refinement.refined()
     }
 }
 
@@ -144,6 +147,7 @@ pub struct Delivery {
     awaits: bool,
     holds: bool,
     prefetch: bool,
+    finest: bool,
 }
 
 impl Delivery {
@@ -153,6 +157,7 @@ impl Delivery {
         awaits: false,
         holds: false,
         prefetch: true,
+        finest: false,
     };
 
     pub const ASSURED: Self = Self {
@@ -161,6 +166,7 @@ impl Delivery {
         awaits: true,
         holds: true,
         prefetch: false,
+        finest: true,
     };
 
     pub fn sampled(samples: NonZeroU32) -> Self {
@@ -170,6 +176,7 @@ impl Delivery {
             awaits: true,
             holds: false,
             prefetch: true,
+            finest: false,
         }
     }
 
@@ -180,11 +187,16 @@ impl Delivery {
             awaits: false,
             holds: true,
             prefetch: true,
+            finest: true,
         }
     }
 
     pub fn awaits(self) -> bool {
         self.awaits
+    }
+
+    pub fn demands_finest(self) -> bool {
+        self.finest
     }
 
     pub fn assures(self) -> bool {

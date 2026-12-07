@@ -18,8 +18,6 @@ use crate::plan::{Destination, Plan, Pose, Still, camera, detail_lens, still};
 use crate::sink::Sink;
 use grana_page::Format;
 
-pub(crate) const SAMPLES: u32 = 32;
-
 const ATTEMPTS: u32 = 4096;
 const READBACK_SLOTS: usize = 2;
 
@@ -124,6 +122,7 @@ impl Export {
             poses,
             fps,
             region: _,
+            samples: _,
         } = plan;
         assert!(!poses.is_empty(), "an export holds at least one pose");
         if matches!(

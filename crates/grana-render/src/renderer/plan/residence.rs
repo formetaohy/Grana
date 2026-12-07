@@ -126,6 +126,40 @@ impl Visible {
     }
 }
 
+fn window_for(pyramid: &Pyramid, target: usize, budget: usize, assured: bool) -> Window {
+    match assured {
+        true => Window::assured(pyramid, target, budget),
+        false => Window::progressive(pyramid, target, budget),
+    }
+}
+
+fn fitted(
+    pyramid: &Pyramid,
+    camera: &Camera,
+    region: Region,
+    aspect: f32,
+    wanted: usize,
+    budget: usize,
+    assured: bool,
+) -> usize {
+    let radius = 0.5 * Vec3::from(pyramid.level(0).world_extent()).length();
+    let planes = crate::frame::planes(camera.view_projection(aspect, radius));
+    let frustum = crate::culling::Frustum::new(planes, region);
+    let count = pyramid.level_count();
+    let mut target = wanted;
+    while target + 1 < count {
+        let visible = window_for(pyramid, target, budget, assured)
+            .levels()
+            .map(|level| frustum.count(pyramid.level(level)))
+            .sum::<usize>();
+        if visible <= budget {
+            break;
+        }
+        target += 1;
+    }
+    target
+}
+
 pub(crate) struct Adapt<'a> {
     pub(crate) volume: bool,
     pub(crate) pyramid: &'a Pyramid,
@@ -138,6 +172,7 @@ pub(crate) struct Adapt<'a> {
     pub(crate) versions: Versions,
     pub(crate) assured: bool,
     pub(crate) awaits: bool,
+    pub(crate) finest: bool,
     pub(crate) first: usize,
     pub(crate) atlas: &'a Atlas,
 }
@@ -473,23 +508,19 @@ impl Residence {
             versions,
             assured,
             awaits,
+            finest,
             first,
             atlas: _,
         } = adapt;
-        let target = volume_target(TargetView {
+        let wanted = volume_target(TargetView {
             pyramid,
             camera,
             height: view.height as f32,
             first,
             kept: self.kept,
         });
-        self.kept = Some(target);
-        let quantum = Resolution::of(pyramid, target, camera, size[1]);
-        let window = match assured {
-            true => Window::assured(pyramid, target, budget),
-            false => Window::progressive(pyramid, target, budget),
-        };
-        let key = ViewKey::of(
+        let quantum = Resolution::of(pyramid, wanted, camera, size[1]);
+        let input = ViewKey::of(
             self.epoch,
             self.stamp(versions.topology()),
             Mode { assured },
@@ -498,16 +529,35 @@ impl Residence {
                 camera,
                 size,
                 region,
-                window,
+                window: window_for(pyramid, wanted, budget, assured),
                 quantum,
             },
         );
-        let changed = self.key != Some(key) || self.time != Some(time);
+        let changed = self.key != Some(input) || self.time != Some(time);
+        let window = match (changed, finest) {
+            (true, true) => window_for(pyramid, wanted, budget, assured),
+            (true, false) => {
+                let target = fitted(
+                    pyramid,
+                    camera,
+                    region,
+                    view.aspect,
+                    wanted,
+                    budget,
+                    assured,
+                );
+                window_for(pyramid, target, budget, assured)
+            }
+            (false, _) => self
+                .window
+                .unwrap_or_else(|| window_for(pyramid, wanted, budget, assured)),
+        };
+        self.kept = Some(window.target);
         let restored = self.window.is_some_and(|held| held.target != window.target);
         if !volume {
             self.planned = false;
         } else if changed || !self.planned {
-            self.key = Some(key);
+            self.key = Some(input);
             self.time = Some(time);
             self.window = Some(window);
             self.planned = true;

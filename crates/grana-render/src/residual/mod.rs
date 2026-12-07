@@ -4,7 +4,7 @@ use grana_gpu::Pipelines;
 use wgpu::{CommandEncoder, Device, Queue, TextureFormat};
 
 use crate::temporal::History;
-use gauge::{Gauge, Measure};
+use gauge::{Gauge, Reading};
 
 pub(crate) const DISPLAY_BUDGET: u32 = 256;
 
@@ -13,6 +13,8 @@ pub(crate) const CAPTURE_BUDGET: u32 = 2048;
 pub(crate) const TARGET: f32 = 1.0;
 
 pub(crate) const QUANTUM: f32 = 256.0;
+
+pub(crate) const MEASURE: u32 = 8;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Refinement {
@@ -35,7 +37,7 @@ impl Refinement {
         !matches!(self, Self::Refining { .. })
     }
 
-    fn of(measured: Option<Measured>, accumulated: u32, budget: u32) -> Self {
+    fn of(measured: Option<Measured>, budget: u32) -> Self {
         let Some(measured) = measured else {
             return Self::default();
         };
@@ -43,7 +45,7 @@ impl Refinement {
             0 => Self::Converged {
                 residual: measured.residual,
             },
-            _ => match accumulated >= budget {
+            _ => match measured.index >= budget {
                 true => Self::Spent {
                     residual: measured.residual,
                 },
@@ -60,6 +62,16 @@ impl Refinement {
 struct Measured {
     residual: f32,
     live: u32,
+    index: u32,
+}
+
+#[derive(Clone, Copy)]
+pub(crate) struct Stage<'a> {
+    pub(crate) history: &'a History,
+    pub(crate) region: [u32; 4],
+    pub(crate) exposure: f32,
+    pub(crate) index: u32,
+    pub(crate) judged: bool,
 }
 
 pub(crate) struct Residual {
@@ -89,24 +101,35 @@ impl Residual {
         self.armed
     }
 
+    pub(crate) fn congested(&self) -> bool {
+        self.gauge.congested()
+    }
+
     pub(crate) fn stage(
         &mut self,
         device: &Device,
         queue: &Queue,
         encoder: &mut CommandEncoder,
-        history: &History,
-        region: [u32; 4],
-        exposure: f32,
+        stage: Stage<'_>,
     ) {
+        let Stage {
+            history,
+            region,
+            exposure,
+            index,
+            judged,
+        } = stage;
         self.gauge.stage(
             device,
             queue,
             encoder,
             history,
-            Measure {
+            gauge::Measure {
                 region,
                 exposure,
                 generation: self.generation,
+                index,
+                judged,
             },
         );
         self.armed = true;
@@ -114,21 +137,18 @@ impl Residual {
 
     pub(crate) fn poll(&mut self, device: &Device, poll: grana_gpu::Poll) -> Result<(), String> {
         while self.gauge.pending() {
-            let Some((generation, tally)) = self.gauge.poll(device, poll)? else {
+            let Some(reading) = self.gauge.poll(device, poll)? else {
                 break;
             };
-            if generation == self.generation {
-                self.measured = Some(Measured {
-                    residual: tally.residual(),
-                    live: tally.live(),
-                });
+            if reading.generation == self.generation {
+                self.measured = Some(measured(&reading));
             }
         }
         Ok(())
     }
 
-    pub(crate) fn refinement(&self, accumulated: u32, budget: u32) -> Refinement {
-        Refinement::of(self.measured, accumulated, budget)
+    pub(crate) fn refinement(&self, budget: u32) -> Refinement {
+        Refinement::of(self.measured, budget)
     }
 
     pub(crate) fn submitted(&mut self, index: wgpu::SubmissionIndex) {
@@ -137,6 +157,14 @@ impl Residual {
 
     pub(crate) fn register(&mut self) {
         self.gauge.register();
+    }
+}
+
+fn measured(reading: &Reading) -> Measured {
+    Measured {
+        residual: reading.tally.residual(),
+        live: reading.tally.live(),
+        index: reading.index,
     }
 }
 

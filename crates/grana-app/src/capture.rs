@@ -108,6 +108,7 @@ impl Capture for OfflineCapture {
                 poses,
                 fps,
                 region: scene.region,
+                samples: grana_offline::SAMPLES,
             },
             scene: scene.snapshot().into_scene(),
             bricks: Arc::new(ImageBricks::new(rendered)),

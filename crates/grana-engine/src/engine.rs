@@ -156,6 +156,13 @@ impl Engine {
         self.info = FrameInfo::default();
     }
 
+    pub fn restart_capture(&mut self) {
+        self.renderer.restart();
+        self.content = None;
+        self.failure = None;
+        self.info = FrameInfo::default();
+    }
+
     pub fn damage(&mut self, damages: &[Damage]) {
         self.renderer.damage(damages);
         self.generation = self.renderer.generation();

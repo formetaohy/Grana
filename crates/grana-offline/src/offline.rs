@@ -230,7 +230,7 @@ impl Offline {
             };
         }
         let samples = match demand.volume {
-            true => crate::export::SAMPLES,
+            true => plan.samples.get(),
             false => 1,
         };
         self.renderer.begin_export(samples);

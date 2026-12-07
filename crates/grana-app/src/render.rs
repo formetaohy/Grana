@@ -121,6 +121,7 @@ pub fn run(request: &Request) -> Result<PathBuf, String> {
             }],
             fps: 0,
             region: scene.region,
+            samples: grana_offline::SAMPLES,
         }
     } else {
         let mut camera = Camera::new(35.0);
@@ -313,6 +314,7 @@ impl Job<'_> {
             poses,
             fps,
             region: self.scene.region,
+            samples: grana_offline::SAMPLES,
         })
     }
 }

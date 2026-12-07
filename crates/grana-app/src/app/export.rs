@@ -267,6 +267,7 @@ impl App {
             poses,
             fps: 0,
             region: scene.region,
+            samples: grana_offline::SAMPLES,
         });
     }
 
@@ -312,6 +313,7 @@ impl App {
             poses,
             fps: 0,
             region: scene.region,
+            samples: grana_offline::SAMPLES,
         });
     }
 
@@ -418,6 +420,7 @@ impl App {
             poses: vec![self.pose()],
             fps: 0,
             region,
+            samples: grana_offline::SAMPLES,
         });
         true
     }
@@ -492,6 +495,7 @@ impl App {
             poses: vec![self.pose()],
             fps: 0,
             region,
+            samples: grana_offline::SAMPLES,
         });
     }
 
@@ -551,6 +555,7 @@ impl App {
             poses,
             fps,
             region,
+            samples: grana_offline::SAMPLES,
         });
     }
 
@@ -605,6 +610,7 @@ impl App {
             poses,
             fps: 0,
             region,
+            samples: grana_offline::SAMPLES,
         });
     }
 

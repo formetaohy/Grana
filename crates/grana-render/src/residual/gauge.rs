@@ -30,6 +30,8 @@ pub(super) struct Measure {
     pub(super) region: [u32; 4],
     pub(super) exposure: f32,
     pub(super) generation: u64,
+    pub(super) index: u32,
+    pub(super) judged: bool,
 }
 
 #[derive(Clone, Copy)]
@@ -61,14 +63,27 @@ impl Tally {
     }
 }
 
+#[derive(Clone, Copy)]
+pub(super) struct Reading {
+    pub(super) generation: u64,
+    pub(super) index: u32,
+    pub(super) tally: Tally,
+}
+
 pub(super) struct Gauge {
     pipeline: ComputePipeline,
     layout: BindGroupLayout,
     limit: Buffer,
     tally: Buffer,
     readback: Readback,
-    staged: VecDeque<u64>,
+    staged: VecDeque<Staged>,
     codes: f32,
+}
+
+#[derive(Clone, Copy)]
+struct Staged {
+    generation: u64,
+    index: u32,
 }
 
 impl Gauge {
@@ -147,7 +162,10 @@ impl Gauge {
             measure.region[2] > 0 && measure.region[3] > 0,
             "a residual reduction covers a positive surface"
         );
-        let slot = self.readback.reserve();
+        let slot = match measure.judged {
+            true => self.readback.reserve(),
+            false => None,
+        };
         let group = device.create_bind_group(&BindGroupDescriptor {
             label: Some("grana.residual.group"),
             layout: &self.layout,
@@ -197,28 +215,33 @@ impl Gauge {
                 1,
             );
         }
-        if let Some(slot) = slot {
+        if measure.judged
+            && let Some(slot) = slot
+        {
             self.readback.stage(encoder, slot, 0, &self.tally, WORDS);
-            self.staged.push_back(measure.generation);
+            self.staged.push_back(Staged {
+                generation: measure.generation,
+                index: measure.index,
+            });
         }
     }
 
-    pub(super) fn poll(
-        &mut self,
-        device: &Device,
-        poll: Poll,
-    ) -> Result<Option<(u64, Tally)>, String> {
+    pub(super) fn poll(&mut self, device: &Device, poll: Poll) -> Result<Option<Reading>, String> {
         let measured = self
             .readback
             .take_with(device, poll, |_, bytes| Tally::of(bytes))?;
         let Some(tally) = measured else {
             return Ok(None);
         };
-        let generation = self
+        let staged = self
             .staged
             .pop_front()
             .expect("every residual readback is staged with its generation");
-        Ok(Some((generation, tally)))
+        Ok(Some(Reading {
+            generation: staged.generation,
+            index: staged.index,
+            tally,
+        }))
     }
 
     pub(super) fn submitted(&mut self, index: wgpu::SubmissionIndex) {
@@ -227,6 +250,10 @@ impl Gauge {
 
     pub(super) fn pending(&self) -> bool {
         !self.staged.is_empty()
+    }
+
+    pub(super) fn congested(&self) -> bool {
+        self.staged.len() >= SLOTS
     }
 
     pub(super) fn register(&mut self) {

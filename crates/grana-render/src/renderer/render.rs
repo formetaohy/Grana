@@ -141,9 +141,7 @@ impl Renderer {
             self.register();
             return Err(detail);
         }
-        self.info.refinement = self
-            .residual
-            .refinement(self.info.accumulated, frame.delivery.budget());
+        self.info.refinement = self.residual.refinement(frame.delivery.budget());
         profile::resolve(self.profiler.as_mut(), device, queue);
         self.register();
         if std::env::var_os("GRANA_TRACE").is_some() {
@@ -258,6 +256,7 @@ impl Renderer {
             versions: scene.versions,
             assured: shot.assured,
             awaits: frame.delivery.awaits(),
+            finest: frame.delivery.demands_finest(),
             first: resources.arena.first(),
             atlas: &resources.atlas,
         });
@@ -617,11 +616,19 @@ impl Renderer {
         frame: &Frame<'_, '_>,
         ready: bool,
     ) -> Result<(), String> {
-        self.residual.poll(device, Poll::Await)?;
+        let poll = match self.residual.congested() {
+            true => Poll::Await,
+            false => Poll::Now,
+        };
+        self.residual.poll(device, poll)?;
         if !ready || !self.info.drawn {
             return Ok(());
         }
         if let Some(history) = target.temporal.as_ref() {
+            let judged = self
+                .info
+                .accumulated
+                .is_multiple_of(crate::residual::MEASURE);
             let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
                 label: Some("grana.residual"),
             });
@@ -629,9 +636,13 @@ impl Renderer {
                 device,
                 queue,
                 &mut encoder,
-                history,
-                frame.viewport,
-                frame.exposure,
+                crate::residual::Stage {
+                    history,
+                    region: frame.viewport,
+                    exposure: frame.exposure,
+                    index: self.info.accumulated,
+                    judged,
+                },
             );
             let submitted = queue.submit([encoder.finish()]);
             self.residual.submitted(submitted);

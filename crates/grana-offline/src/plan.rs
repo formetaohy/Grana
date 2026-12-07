@@ -1,9 +1,13 @@
+use std::num::NonZeroU32;
 use std::path::{Path, PathBuf};
 
 use grana_display::{Camera, CameraState, OutputSize};
 use grana_volume::{Pyramid, Region};
 
 const WIDE_CEILING: u64 = 1 << 30;
+
+pub const SAMPLES: NonZeroU32 =
+    NonZeroU32::new(32).expect("an export draws a positive number of samples");
 
 #[derive(Clone, Copy, Debug)]
 pub struct Pose {
@@ -52,6 +56,7 @@ pub struct Plan {
     pub poses: Vec<Pose>,
     pub fps: u32,
     pub region: Region,
+    pub samples: NonZeroU32,
 }
 
 pub(crate) struct Needed {

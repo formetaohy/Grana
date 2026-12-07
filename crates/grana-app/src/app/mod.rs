@@ -98,6 +98,11 @@ pub enum Wake {
     Redraw,
 }
 
+pub(super) enum Source<'a> {
+    Live,
+    Picture(&'a wgpu::TextureView),
+}
+
 pub struct App {
     surface: Option<Surface>,
     session: Session,
@@ -108,8 +113,9 @@ pub struct App {
     pending_engine: Option<Receiver<Engine>>,
     start: Instant,
     capture: Option<Snapshot>,
-    fallback: Option<PathBuf>,
+    fallback: Option<Snapshot>,
     trace: Trace,
+    capture_started: bool,
     startup: Option<String>,
     requested_dataset: bool,
     exiting: bool,
@@ -201,6 +207,7 @@ impl App {
             capture,
             fallback: None,
             trace: Trace::new(),
+            capture_started: false,
             requested_dataset: startup.is_some(),
             startup,
             exiting: false,
@@ -429,6 +436,7 @@ impl App {
             self.repaint_at = Some(Instant::now());
             return;
         }
+        self.begin_capture();
         let mut delay = self.render(delivery).unwrap_or(Duration::MAX);
         self.reveal();
         if let Some(surface) = self.surface.as_ref()
@@ -518,6 +526,20 @@ impl App {
             ),
             None => "the dataset never opened".to_string(),
         })
+    }
+
+    pub(super) fn begin_capture(&mut self) {
+        if self.capture.is_none() || self.capture_started || !self.frame_info().stable() {
+            return;
+        }
+        if let Some(engine) = self.engine.as_mut() {
+            engine.restart_capture();
+        }
+        self.capture_started = true;
+        grana_log::info!(
+            target: "grana::capture",
+            "the residency holds the frame the capture takes, so the capture accumulates its own samples"
+        );
     }
 
     fn capture_gate(&self) -> gate::Gate {
@@ -630,13 +652,21 @@ impl App {
             .map(|deadline| deadline.saturating_duration_since(now))
     }
     pub(super) fn write_capture(&mut self, snapshot: &Snapshot) {
+        self.write_frame(snapshot, Source::Live);
+    }
+
+    pub(super) fn write_frame(&mut self, snapshot: &Snapshot, source: Source<'_>) {
         let path = snapshot.path();
         let state = self.capture_state();
-        let scene = self.engine.as_ref().and_then(grana_engine::Engine::view);
         let Some(surface) = self.surface.as_mut() else {
             return;
         };
-        let captured = surface.ui.capture(scene);
+        let captured = match source {
+            Source::Live => surface
+                .ui
+                .capture(self.engine.as_ref().and_then(grana_engine::Engine::view)),
+            Source::Picture(view) => surface.ui.capture(Some(view)),
+        };
         let (pixels, size, format) = match captured {
             Ok(captured) => captured,
             Err(detail) => {
