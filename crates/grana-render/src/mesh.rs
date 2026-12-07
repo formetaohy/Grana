@@ -638,7 +638,12 @@ impl MeshPasses {
         }
     }
 
-    pub fn write_uniforms(&self, queue: &Queue, frame: &crate::frame::FrameData, shading: Shading) {
+    pub fn write_uniforms(
+        &self,
+        upload: &mut crate::upload::Upload,
+        frame: &crate::frame::FrameData,
+        shading: Shading,
+    ) {
         let uniforms = MeshUniforms {
             view_projection: frame.view_projection,
             inverse_view_projection: frame.inv_view_projection,
@@ -658,7 +663,7 @@ impl MeshPasses {
             projection: frame.projection,
             lens: frame.lens,
         };
-        queue.write_buffer(&self.uniforms, 0, bytemuck::bytes_of(&uniforms));
+        upload.buffer(&self.uniforms, 0, bytemuck::bytes_of(&uniforms));
     }
 
     pub fn cull(

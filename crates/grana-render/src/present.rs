@@ -4,7 +4,7 @@ use wgpu::{
     AddressMode, BindGroup, BindGroupDescriptor, BindGroupEntry, BindGroupLayout,
     BindGroupLayoutDescriptor, BindGroupLayoutEntry, BindingResource, BindingType, Buffer,
     BufferDescriptor, BufferUsages, ColorTargetState, ColorWrites, CommandEncoder, Device,
-    FilterMode, FragmentState, LoadOp, Operations, PipelineLayoutDescriptor, PrimitiveState, Queue,
+    FilterMode, FragmentState, LoadOp, Operations, PipelineLayoutDescriptor, PrimitiveState,
     RenderPassColorAttachment, RenderPassDescriptor, RenderPipeline, RenderPipelineDescriptor,
     Sampler, SamplerDescriptor, ShaderModuleDescriptor, ShaderSource, ShaderStages, StoreOp,
     TextureFormat, TextureSampleType, TextureView, TextureViewDimension, VertexState,
@@ -160,7 +160,7 @@ impl Present {
 
     pub fn write(
         &self,
-        queue: &Queue,
+        upload: &mut crate::upload::Upload,
         exposure: f32,
         transparent: bool,
         fade: Option<f32>,
@@ -170,20 +170,20 @@ impl Present {
             encode: self.encode,
             grained: true,
         };
-        self.write_with(queue, tone, exposure, transparent, fade, source);
+        self.write_with(upload, tone, exposure, transparent, fade, source);
     }
 
-    pub fn write_wide(&self, queue: &Queue, exposure: f32, transparent: bool) {
+    pub fn write_wide(&self, upload: &mut crate::upload::Upload, exposure: f32, transparent: bool) {
         let tone = Tone {
             encode: true,
             grained: false,
         };
-        self.write_with(queue, tone, exposure, transparent, None, WHOLE);
+        self.write_with(upload, tone, exposure, transparent, None, WHOLE);
     }
 
     fn write_with(
         &self,
-        queue: &Queue,
+        upload: &mut crate::upload::Upload,
         tone: Tone,
         exposure: f32,
         transparent: bool,
@@ -209,7 +209,7 @@ impl Present {
             fade: [weight, 0.0, 0.0, 0.0],
             source,
         };
-        queue.write_buffer(&self.uniforms, 0, bytemuck::bytes_of(&uniforms));
+        upload.buffer(&self.uniforms, 0, bytemuck::bytes_of(&uniforms));
     }
 
     pub fn present(

@@ -9,6 +9,12 @@ use super::*;
 use crate::profile::{self, Marks};
 use glam::Mat4;
 
+struct Gpu<'a> {
+    device: &'a Device,
+    queue: &'a Queue,
+    upload: &'a mut crate::upload::Upload,
+}
+
 #[derive(Clone, Copy)]
 pub(super) struct Shot {
     pub(super) view: View,
@@ -80,6 +86,28 @@ impl Renderer {
         frame: Frame<'_, '_>,
         shot: Shot,
     ) -> Result<FrameInfo, String> {
+        let mut upload = self
+            .resources
+            .as_mut()
+            .map_or_else(crate::upload::Upload::new, |resources| {
+                std::mem::take(&mut resources.upload)
+            });
+        let outcome = self.render_with(device, queue, target, frame, shot, &mut upload);
+        if let Some(resources) = self.resources.as_mut() {
+            resources.upload = upload;
+        }
+        outcome
+    }
+
+    fn render_with(
+        &mut self,
+        device: &Device,
+        queue: &Queue,
+        target: &mut FrameTarget,
+        frame: Frame<'_, '_>,
+        shot: Shot,
+        upload: &mut crate::upload::Upload,
+    ) -> Result<FrameInfo, String> {
         if frame.delivery.judges()
             && let Some(refinement) = self.conclude(device, frame.delivery.budget())?
         {
@@ -95,7 +123,12 @@ impl Renderer {
         self.info.refinement = crate::Refinement::default();
         self.info.presented = self.residence.shown();
         profile::begin(self.profiler.as_mut(), &mut encoder);
-        let prepared = match self.prepare(device, queue, &mut encoder, target, &frame, shot) {
+        let mut gpu = Gpu {
+            device,
+            queue,
+            upload,
+        };
+        let prepared = match self.prepare(&mut gpu, &mut encoder, target, &frame, shot) {
             Ok(prepared) => prepared,
             Err(Halt::Blank) => {
                 blank(&mut encoder, frame.target);
@@ -128,33 +161,25 @@ impl Renderer {
             }
             target.accumulated = 0;
         }
-        self.record(device, queue, &mut encoder, target, &frame, &prepared);
-        self.accumulate(device, queue, &mut encoder, target, &frame, &prepared);
-        let judged =
-            frame.delivery.judges() && self.judge(device, queue, &mut encoder, target, &frame);
+        self.record(&mut gpu, &mut encoder, target, &frame, &prepared);
+        self.accumulate(&mut gpu, &mut encoder, target, &frame, &prepared);
+        let judged = frame.delivery.judges() && self.judge(&mut gpu, &mut encoder, target, &frame);
         if let Some(profiler) = self.profiler.as_mut() {
             profiler.mark(&mut encoder);
         }
-        self.show(device, queue, &mut encoder, target, &frame, prepared.ready);
+        self.show(&mut gpu, &mut encoder, target, &frame, prepared.ready);
         if let Some(profiler) = self.profiler.as_mut() {
             profiler.mark(&mut encoder);
         }
+        let counters = upload.flush(queue);
+        self.transfer.add(counters);
         let submitted = queue.submit([encoder.finish()]);
         if judged {
             self.residual.submitted(submitted.clone());
             self.residual.register();
         }
         if frame.delivery.fenced() {
-            device
-                .poll(wgpu::PollType::Wait {
-                    submission_index: Some(submitted),
-                    timeout: None,
-                })
-                .map_err(|error| {
-                    format!(
-                        "the graphics device failed while a capture waited for its sample: {error}"
-                    )
-                })?;
+            self.await_sample(device, submitted)?;
         }
         self.info.refinement = self.residual.refinement(frame.delivery.budget());
         profile::resolve(self.profiler.as_mut(), device, queue);
@@ -169,6 +194,22 @@ impl Renderer {
             );
         }
         Ok(self.info)
+    }
+
+    fn await_sample(
+        &mut self,
+        device: &Device,
+        submitted: wgpu::SubmissionIndex,
+    ) -> Result<(), String> {
+        device
+            .poll(wgpu::PollType::Wait {
+                submission_index: Some(submitted),
+                timeout: None,
+            })
+            .map(|_| ())
+            .map_err(|error| {
+                format!("the graphics device failed while a capture settled its sample: {error}")
+            })
     }
 
     pub(super) fn transparency(&mut self, frame: &Frame<'_, '_>) -> bool {
@@ -193,13 +234,13 @@ impl Renderer {
 
     fn prepare(
         &mut self,
-        device: &Device,
-        queue: &Queue,
+        gpu: &mut Gpu<'_>,
         encoder: &mut CommandEncoder,
         target: &mut FrameTarget,
         frame: &Frame<'_, '_>,
         shot: Shot,
     ) -> Result<Prepared, Halt> {
+        let (device, queue, upload) = (gpu.device, gpu.queue, &mut *gpu.upload);
         let view = shot.view;
         let switched = self.time != frame.time;
         self.time = frame.time;
@@ -225,7 +266,6 @@ impl Renderer {
             info,
             residence,
             pipelines,
-            transfer,
             layers: layer_limit,
             ..
         } = self;
@@ -280,13 +320,9 @@ impl Renderer {
         resources.atlas.pin(outlook.window.pin);
         let channel = channel_style(scene.channels);
         if residence.style_outdated(channel) {
-            resources.scene.publish(
-                device,
-                queue,
-                &mut resources.upload,
-                &resources.pyramid,
-                scene.channels,
-            );
+            resources
+                .scene
+                .publish(device, queue, upload, &resources.pyramid, scene.channels);
             residence.set_style(channel);
         }
         let stale = residence.passes_outdated(scene.versions);
@@ -304,25 +340,19 @@ impl Renderer {
             window: outlook.window,
             atlas: &resources.atlas,
             arena: &resources.arena,
-            upload: &mut resources.upload,
+            upload,
             time: frame.time,
             content: residence.content(),
         });
         let plan_time = planned.elapsed();
-        let flushing = std::time::Instant::now();
-        let counters = resources.upload.flush(queue);
-        transfer.add(counters);
-        let flushed = flushing.elapsed();
+        let counters = upload.pending();
         if std::env::var_os("GRANA_TRACE").is_some() {
             eprintln!(
-                "prepare adapt={:.1}ms plan={:.1}ms flush={:.1}ms staged={:.1}MiB payload={:.1}MiB copies={} chunks={} bricks={}",
+                "prepare adapt={:.1}ms plan={:.1}ms payload={:.1}MiB copies={} bricks={}",
                 adapt_time.as_secs_f64() * 1.0e3,
                 plan_time.as_secs_f64() * 1.0e3,
-                flushed.as_secs_f64() * 1.0e3,
-                counters.staged as f64 / (1u64 << 20) as f64,
                 counters.payload as f64 / (1u64 << 20) as f64,
                 counters.copies,
-                counters.chunks,
                 counters.bricks,
             );
         }
@@ -450,13 +480,13 @@ impl Renderer {
 
     fn record(
         &mut self,
-        device: &Device,
-        queue: &Queue,
+        gpu: &mut Gpu<'_>,
         encoder: &mut CommandEncoder,
         target: &mut FrameTarget,
         frame: &Frame<'_, '_>,
         prepared: &Prepared,
     ) {
+        let (device, queue, upload) = (gpu.device, gpu.queue, &mut *gpu.upload);
         let Self {
             layouts,
             resources,
@@ -491,13 +521,13 @@ impl Renderer {
             view.aspect,
         );
         data.tag[2] = splats.as_ref().map_or(0, SplatPasses::count);
-        resources.scene.write_frame(queue, data);
+        resources.scene.write_frame(upload, data);
         info.rebuilt = prepared.rebuilt;
         if !prepared.ready {
             return;
         }
         if let Some(passes) = meshes.as_mut() {
-            passes.write_uniforms(queue, &data, frame.scene.shading);
+            passes.write_uniforms(upload, &data, frame.scene.shading);
         }
         if let Some(passes) = splats.as_mut() {
             passes.cull_volume(queue, encoder, resources.scene.group(), &data);
@@ -524,7 +554,7 @@ impl Renderer {
         draw::encode(
             draw::Stage {
                 device,
-                queue,
+                upload,
                 layouts,
                 encoder,
                 target,
@@ -573,13 +603,13 @@ impl Renderer {
 
     fn accumulate(
         &mut self,
-        device: &Device,
-        queue: &Queue,
+        gpu: &mut Gpu<'_>,
         encoder: &mut CommandEncoder,
         target: &mut FrameTarget,
         frame: &Frame<'_, '_>,
         prepared: &Prepared,
     ) {
+        let (device, upload) = (gpu.device, &mut *gpu.upload);
         let Self {
             layouts,
             temporal,
@@ -603,7 +633,7 @@ impl Renderer {
         let restarted = target.accumulated == 1;
         let intact = resolve::accumulate(resolve::Accumulate {
             device,
-            queue,
+            upload,
             encoder,
             layouts,
             temporal,
@@ -626,12 +656,12 @@ impl Renderer {
 
     fn judge(
         &mut self,
-        device: &Device,
-        queue: &Queue,
+        gpu: &mut Gpu<'_>,
         encoder: &mut CommandEncoder,
         target: &FrameTarget,
         frame: &Frame<'_, '_>,
     ) -> bool {
+        let (device, upload) = (gpu.device, &mut *gpu.upload);
         if !self.info.drawn {
             return false;
         }
@@ -643,7 +673,7 @@ impl Renderer {
             index.is_multiple_of(crate::residual::MEASURE) && self.residual.outstanding().is_none();
         self.residual.stage(
             device,
-            queue,
+            upload,
             encoder,
             crate::residual::Stage {
                 history,
@@ -676,13 +706,13 @@ impl Renderer {
 
     fn show(
         &mut self,
-        device: &Device,
-        queue: &Queue,
+        gpu: &mut Gpu<'_>,
         encoder: &mut CommandEncoder,
         target: &mut FrameTarget,
         frame: &Frame<'_, '_>,
         ready: bool,
     ) {
+        let (device, queue, upload) = (gpu.device, gpu.queue, &mut *gpu.upload);
         if !ready || !self.info.drawn {
             return;
         }
@@ -699,6 +729,7 @@ impl Renderer {
         resolve::present(resolve::Present {
             device,
             queue,
+            upload,
             encoder,
             pass: present,
             target,

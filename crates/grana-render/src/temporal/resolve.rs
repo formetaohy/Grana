@@ -6,7 +6,7 @@ use wgpu::{
     AddressMode, BindGroup, BindGroupDescriptor, BindGroupEntry, BindGroupLayout,
     BindGroupLayoutEntry, BindingResource, BindingType, Buffer, BufferDescriptor, BufferUsages,
     ColorTargetState, ColorWrites, CommandEncoder, Device, FilterMode, FragmentState, LoadOp,
-    Operations, PipelineLayoutDescriptor, PrimitiveState, Queue, RenderPassColorAttachment,
+    Operations, PipelineLayoutDescriptor, PrimitiveState, RenderPassColorAttachment,
     RenderPassDescriptor, RenderPipeline, RenderPipelineDescriptor, Sampler, SamplerDescriptor,
     ShaderModuleDescriptor, ShaderSource, ShaderStages, StoreOp, TextureSampleType, TextureView,
     TextureViewDimension, VertexState,
@@ -208,7 +208,7 @@ impl Resolve {
         })
     }
 
-    pub(crate) fn write(&self, queue: &Queue, state: State) {
+    pub(crate) fn write(&self, upload: &mut crate::upload::Upload, state: State) {
         assert!(
             state.reach > 0.0 && state.reach.is_finite(),
             "a temporal resolve names a positive depth reach"
@@ -234,7 +234,7 @@ impl Resolve {
             depth: [1.0 / history, 1.0 / state.reach, history, state.reach],
             quantum: [history * DEPTH_QUANTUM, state.shift, 0.0, 0.0],
         };
-        queue.write_buffer(&self.uniforms, 0, bytemuck::bytes_of(&uniforms));
+        upload.buffer(&self.uniforms, 0, bytemuck::bytes_of(&uniforms));
     }
 
     pub(crate) fn encode(

@@ -9,7 +9,7 @@ const AMBIENT_STRENGTH: f32 = 0.9;
 
 pub(super) struct Stage<'a> {
     pub(super) device: &'a Device,
-    pub(super) queue: &'a Queue,
+    pub(super) upload: &'a mut crate::upload::Upload,
     pub(super) layouts: &'a Layouts,
     pub(super) encoder: &'a mut CommandEncoder,
     pub(super) target: &'a mut FrameTarget,
@@ -29,7 +29,7 @@ pub(super) struct Stage<'a> {
 pub(super) fn encode(stage: Stage<'_>, marks: &mut Marks<'_>) {
     let Stage {
         device,
-        queue,
+        upload,
         layouts,
         encoder,
         target,
@@ -91,7 +91,7 @@ pub(super) fn encode(stage: Stage<'_>, marks: &mut Marks<'_>) {
             crate::surface::Source::Objects(&objects),
         );
         ao.evaluate(
-            queue,
+            upload,
             encoder,
             data,
             resolution,

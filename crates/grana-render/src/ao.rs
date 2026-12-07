@@ -194,7 +194,7 @@ impl Ao {
 
     pub fn evaluate(
         &self,
-        queue: &Queue,
+        upload: &mut crate::upload::Upload,
         encoder: &mut CommandEncoder,
         frame: &FrameData,
         resolution: [u32; 2],
@@ -224,7 +224,7 @@ impl Ao {
                 frame.sampling[1],
             ],
         };
-        queue.write_buffer(&self.uniform, 0, bytemuck::bytes_of(&data));
+        upload.buffer(&self.uniform, 0, bytemuck::bytes_of(&data));
         let region = frame.viewport.map(|value| value as u32);
         let first = [region[0] / 2, region[1] / 2];
         let last = [

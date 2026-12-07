@@ -1484,13 +1484,15 @@ impl Renderer {
         if target.camera.is_none() {
             return false;
         }
+        let mut upload = crate::upload::Upload::new();
         self.present.write(
-            queue,
+            &mut upload,
             exposure,
             transparent,
             None,
             resolve::coverage(region, target.size),
         );
+        upload.flush(queue);
         let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
             label: Some("grana.present.only"),
         });
@@ -1517,7 +1519,9 @@ impl Renderer {
             target.size, size,
             "a presented picture covers the drawn frame"
         );
-        self.present.write_wide(queue, exposure, transparent);
+        let mut upload = crate::upload::Upload::new();
+        self.present.write_wide(&mut upload, exposure, transparent);
+        upload.flush(queue);
         let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
             label: Some("grana.picture"),
         });

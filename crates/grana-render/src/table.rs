@@ -234,8 +234,8 @@ impl SceneTable {
         self.packs
     }
 
-    pub fn write_frame(&self, queue: &Queue, frame: FrameData) {
-        queue.write_buffer(&self.frame, 0, bytemuck::bytes_of(&frame));
+    pub fn write_frame(&self, upload: &mut crate::upload::Upload, frame: FrameData) {
+        upload.buffer(&self.frame, 0, bytemuck::bytes_of(&frame));
     }
 
     fn write_transfer(&mut self, upload: &mut Upload, row: usize, transfer: &TransferFunction) {

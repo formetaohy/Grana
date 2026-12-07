@@ -1,7 +1,7 @@
 mod gauge;
 
 use grana_gpu::Pipelines;
-use wgpu::{CommandEncoder, Device, Queue, TextureFormat};
+use wgpu::{CommandEncoder, Device, TextureFormat};
 
 use crate::temporal::History;
 use gauge::{Gauge, Reading};
@@ -108,7 +108,7 @@ impl Residual {
     pub(crate) fn stage(
         &mut self,
         device: &Device,
-        queue: &Queue,
+        upload: &mut crate::upload::Upload,
         encoder: &mut CommandEncoder,
         stage: Stage<'_>,
     ) {
@@ -125,7 +125,7 @@ impl Residual {
         );
         self.gauge.stage(
             device,
-            queue,
+            upload,
             encoder,
             history,
             gauge::Measure {

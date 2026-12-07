@@ -4,7 +4,7 @@ use wgpu::{
     BindGroupDescriptor, BindGroupEntry, BindGroupLayout, BindGroupLayoutDescriptor,
     BindGroupLayoutEntry, BindingResource, BindingType, Buffer, BufferDescriptor, BufferUsages,
     CommandEncoder, ComputePassDescriptor, ComputePipeline, Device, PipelineLayoutDescriptor,
-    Queue, ShaderModuleDescriptor, ShaderSource, ShaderStages, StorageTextureAccess, TextureFormat,
+    ShaderModuleDescriptor, ShaderSource, ShaderStages, StorageTextureAccess, TextureFormat,
     TextureViewDimension,
 };
 
@@ -151,7 +151,7 @@ impl Gauge {
     pub(super) fn stage(
         &mut self,
         device: &Device,
-        queue: &Queue,
+        upload: &mut crate::upload::Upload,
         encoder: &mut CommandEncoder,
         history: &History,
         measure: Measure,
@@ -198,12 +198,12 @@ impl Gauge {
                 },
             ],
         });
-        queue.write_buffer(
+        upload.buffer(
             &self.limit,
             0,
             bytemuck::bytes_of(&Limit::new(measure, self.codes)),
         );
-        queue.write_buffer(&self.tally, 0, bytemuck::cast_slice(&[0u32; 2]));
+        upload.buffer(&self.tally, 0, bytemuck::cast_slice(&[0u32; 2]));
         {
             let mut pass = encoder.begin_compute_pass(&ComputePassDescriptor {
                 label: Some("grana.residual.pass"),

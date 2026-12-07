@@ -185,10 +185,11 @@ impl Overlays {
         &mut self,
         device: &Device,
         queue: &Queue,
+        upload: &mut crate::upload::Upload,
         overlays: &[Overlay<'_>],
         view_projection: Mat4,
     ) {
-        queue.write_buffer(
+        upload.buffer(
             &self.camera,
             0,
             bytemuck::bytes_of(&Camera {
@@ -243,7 +244,7 @@ impl Overlays {
             }));
         }
         let buffer = self.buffer.as_ref().expect("the overlay buffer is sized");
-        queue.write_buffer(buffer, 0, bytes);
+        upload.buffer(buffer, 0, bytes);
     }
 
     pub fn bytes(&self) -> u64 {

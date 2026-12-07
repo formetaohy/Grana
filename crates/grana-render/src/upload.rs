@@ -155,6 +155,22 @@ impl Upload {
         });
     }
 
+    pub fn pending(&self) -> Counters {
+        self.counters()
+    }
+
+    fn counters(&self) -> Counters {
+        Counters {
+            copies: self.commanded,
+            textures: self.textures,
+            columns: self.columns,
+            bricks: self.bricks,
+            chunks: self.chunks,
+            staged: self.staged,
+            payload: self.payload,
+        }
+    }
+
     pub fn flush(&mut self, queue: &Queue) -> Counters {
         for copy in &self.copies {
             match copy {
@@ -220,15 +236,7 @@ impl Upload {
             );
         }
         self.gather_seconds = 0.0;
-        let counters = Counters {
-            copies: self.commanded,
-            textures: self.textures,
-            columns: self.columns,
-            bricks: self.bricks,
-            chunks: self.chunks,
-            staged: self.staged,
-            payload: self.payload,
-        };
+        let counters = self.counters();
         self.copies.clear();
         self.bytes.clear();
         self.filled = 0;
