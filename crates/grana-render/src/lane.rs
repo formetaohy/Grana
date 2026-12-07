@@ -5,34 +5,33 @@ use wgpu::{
 
 use crate::layout::Layouts;
 
-const LANE_BYTES: u64 = 4;
+pub(crate) const LANE_BYTES: u64 = 16;
 
 pub(crate) const SUPPORT_BYTES: u64 = LANE_BYTES;
 
-pub(crate) const BUDGET_BYTES: u64 = grana_volume::CHANNEL_LIMIT as u64 * LANE_BYTES;
-
 pub(crate) fn bytes_of(size: [u32; 2], lanes: usize) -> u64 {
-    assert!(lanes > 0, "a peak target carries at least one lane");
+    assert!(lanes > 0, "a projection target carries at least one lane");
     u64::from(size[0]) * u64::from(size[1]) * lanes as u64 * LANE_BYTES
 }
 
-pub(crate) struct Peak {
+pub(crate) struct Lanes {
     buffer: Buffer,
     write: BindGroup,
     read: BindGroup,
     bytes: u64,
+    lanes: usize,
 }
 
-impl Peak {
+impl Lanes {
     pub(crate) fn new(device: &Device, layouts: &Layouts, size: [u32; 2], lanes: usize) -> Self {
         assert!(
             size[0] > 0 && size[1] > 0,
-            "a peak target covers a positive view"
+            "a projection target covers a positive view"
         );
-        assert!(lanes > 0, "a peak target carries at least one lane");
+        assert!(lanes > 0, "a projection target carries at least one lane");
         let bytes = bytes_of(size, lanes);
         let buffer = device.create_buffer(&BufferDescriptor {
-            label: Some("grana.peak"),
+            label: Some("grana.lanes"),
             size: bytes,
             usage: BufferUsages::STORAGE | BufferUsages::COPY_DST,
             mapped_at_creation: false,
@@ -43,11 +42,16 @@ impl Peak {
             write,
             read,
             bytes,
+            lanes,
         }
     }
 
     pub(crate) fn bytes(&self) -> u64 {
         self.bytes
+    }
+
+    pub(crate) fn lanes(&self) -> usize {
+        self.lanes
     }
 
     pub(crate) fn write(&self) -> BindGroup {
@@ -65,7 +69,7 @@ impl Peak {
 
 pub(crate) fn dummy(device: &Device, layouts: &Layouts) -> (BindGroup, BindGroup) {
     let buffer = device.create_buffer(&BufferDescriptor {
-        label: Some("grana.peak.dummy"),
+        label: Some("grana.lanes.dummy"),
         size: LANE_BYTES,
         usage: BufferUsages::STORAGE,
         mapped_at_creation: false,
@@ -85,7 +89,7 @@ fn groups(device: &Device, layouts: &Layouts, buffer: &Buffer) -> (BindGroup, Bi
         })
     };
     (
-        bind("grana.peak.write", &layouts.peak),
-        bind("grana.peak.read", &layouts.peak_read),
+        bind("grana.lanes.write", &layouts.lane),
+        bind("grana.lanes.read", &layouts.lane_read),
     )
 }

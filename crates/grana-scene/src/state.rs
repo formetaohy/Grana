@@ -3,7 +3,9 @@ use std::sync::Arc;
 use grana_display::Shading;
 use grana_measure::{Grouping, ObjectColoc};
 use grana_object::{ObjectId, ObjectIds, RelationFrame, TrackId, TrackSet};
-use grana_volume::{CalibrationOrigin, ChannelInfo, Clip, Intensity, Region, TransferFunction};
+use grana_volume::{
+    CalibrationOrigin, ChannelInfo, Clip, Intensity, Projection, Region, TransferFunction,
+};
 
 use crate::alignment::Alignment;
 use crate::annotation::AnnotationState;
@@ -59,6 +61,7 @@ pub struct ChannelState {
     pub enabled: bool,
     pub opacity: f32,
     pub window: Intensity,
+    pub projection: Projection,
     pub tint: Option<[f32; 3]>,
     pub transfer: Option<TransferFunction>,
 }
@@ -129,6 +132,7 @@ impl Scene {
                     enabled: channel.enabled,
                     opacity: channel.opacity,
                     window: channel.window,
+                    projection: channel.projection(),
                     tint: Some(channel.tint()),
                     transfer: match self.dataset.channels()[index].indexed() {
                         true => None,
@@ -219,6 +223,7 @@ impl Scene {
             let info = &self.dataset.channels()[index];
             channel.enabled = source.enabled;
             channel.opacity = source.opacity;
+            channel.set_projection(source.projection);
             channel.set_tint(source.tint.unwrap_or_else(|| info.tint()));
             match (info.indexed(), source.transfer) {
                 (true, _) => {

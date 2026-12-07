@@ -406,6 +406,7 @@ impl Encode for ChannelState {
     fn encode(&self, writer: &mut Encoder<'_>) {
         writer.bool(self.enabled);
         writer.f32(self.opacity);
+        writer.u8(self.projection.index() as u8);
         self.window.encode(writer);
         match self.tint {
             Some(tint) => {

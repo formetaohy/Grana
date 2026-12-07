@@ -69,7 +69,7 @@ pub struct Demand {
     pub transparent: bool,
     pub splats: bool,
     pub temporal: bool,
-    pub labels: u32,
+    pub lanes: u32,
 }
 
 impl Demand {
@@ -84,7 +84,7 @@ impl Demand {
             transparent: true,
             splats: true,
             temporal: true,
-            labels: grana_volume::CHANNEL_LIMIT as u32,
+            lanes: grana_volume::CHANNEL_LIMIT as u32,
         }
     }
 }
@@ -132,8 +132,7 @@ fn textures(size: [u32; 2], demand: Demand) -> u64 {
     }
     if demand.volume {
         textures += pixels * VOLUME_BYTES;
-        textures += pixels * crate::peak::BUDGET_BYTES;
-        textures += pixels * u64::from(demand.labels) * crate::record::LANE_BYTES;
+        textures += pixels * u64::from(demand.lanes) * crate::lane::LANE_BYTES;
     }
     if demand.surfaces {
         textures += pixels * (NORMAL_BYTES + AO_BYTES) + half * (AO_BYTES + SURFACE_BYTES);

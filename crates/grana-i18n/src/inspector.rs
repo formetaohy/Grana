@@ -40,6 +40,10 @@ labels! {
     depth => "Depth" / "深度";
     theoretical_model => "Theoretical Model" / "理论模型";
     opacity => "Opacity" / "不透明度";
+    projection => "Projection" / "投影";
+    maximum_projection => "MIP" / "最大投影";
+    blend => "Blend" / "混合";
+    normal_shading => "Normal Shading" / "法线着色";
     auto => "Auto" / "自动";
     tinted => "Tinted" / "通道着色";
     base_color => "Base color" / "基色";

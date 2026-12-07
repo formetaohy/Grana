@@ -36,7 +36,7 @@ use grana_optics::Psf;
 use grana_profile::SampleContext;
 use grana_volume::{
     Appearance, CHANNEL_LIMIT, Calibration, CalibrationOrigin, ChannelInfo, ChannelSet, Clip,
-    Intensity, Reach, Region, Space, Spacing, Statistics, Stretch, TransferFunction,
+    Intensity, Projection, Reach, Region, Space, Spacing, Statistics, Stretch, TransferFunction,
 };
 
 pub type MaskExtent = ([f32; 3], [f32; 3]);
@@ -747,6 +747,10 @@ impl Scene {
 
     pub fn set_transfer(&mut self, index: usize, transfer: TransferFunction) {
         self.channels[index].set_transfer(transfer);
+    }
+
+    pub fn set_channel_projection(&mut self, index: usize, projection: Projection) {
+        self.channels[index].set_projection(projection);
     }
 
     pub fn set_channel_tint(&mut self, index: usize, tint: [f32; 3]) {

@@ -2,12 +2,9 @@ const NO_ROW: u32 = 0xffffffffu;
 
 const PICK_LABEL: u32 = 3u;
 
-struct Peaks {
-    value: array<f32, CHANNEL_LIMIT>,
-}
+const LANE_EMPTY: f32 = -1.0e30;
 
 struct March {
-    peaks: Peaks,
     depth: f32,
     row: u32,
 }
@@ -21,46 +18,233 @@ struct PickOutput {
     @builtin(frag_depth) depth: f32,
 }
 
-@group(5) @binding(0) var<storage, read_write> peak_values: array<atomic<u32>>;
+@group(5) @binding(0) var<storage, read_write> lane_records: array<vec4<f32>>;
 
-@group(6) @binding(0) var<storage, read_write> label_records: array<LabelRecord>;
+var<private> lane_state: array<vec4<f32>, CHANNEL_LIMIT>;
 
-fn empty_march() -> March {
-    var march: March;
-    for (var channel = 0u; channel < CHANNEL_LIMIT; channel += 1u) {
-        march.peaks.value[channel] = -1.0;
+fn empty_lane(channel: u32) -> vec4<f32> {
+    let mode = channel_projection(channel);
+    if (mode == PROJECTION_BLEND) {
+        return vec4<f32>(0.0, 0.0, 0.0, 1.0);
     }
-    march.depth = UNREACHED_DEPTH;
-    march.row = NO_ROW;
-    return march;
+    if (mode == PROJECTION_SHADING) {
+        return vec4<f32>(0.0);
+    }
+    return vec4<f32>(0.0, 0.0, 0.0, LANE_EMPTY);
 }
 
-fn store_peaks(pixel: vec2<i32>, peaks: Peaks) {
-    let lanes = peak_lane();
-    let base = pixel_slot(pixel) * lanes;
-    for (var channel = 0u; channel < lanes; channel += 1u) {
-        let value = peaks.value[channel];
-        if (value < 0.0) {
+fn reset_lanes() {
+    for (var channel = 0u; channel < CHANNEL_LIMIT; channel += 1u) {
+        lane_state[channel] = empty_lane(channel);
+    }
+}
+
+fn resolve_lane(channel: u32) -> vec4<f32> {
+    let held = lane_state[channel];
+    let mode = channel_projection(channel);
+    if (mode == PROJECTION_BLEND) {
+        return vec4<f32>(held.rgb, clamp(1.0 - held.a, 0.0, 1.0));
+    }
+    if (mode == PROJECTION_SHADING) {
+        return held;
+    }
+    if (held.a <= 0.5 * LANE_EMPTY) {
+        return vec4<f32>(0.0);
+    }
+    if (channel_categorical(channel)) {
+        let alpha = clamp(held.a, 0.0, 1.0) * channel_opacity(channel);
+        return vec4<f32>(held.rgb * alpha, alpha);
+    }
+    let value = held.a;
+    let alpha = project_alpha(channel, value);
+    return vec4<f32>(project_colour(channel, value) * alpha, alpha);
+}
+
+fn store_lanes(pixel: vec2<i32>) {
+    let stride = lane_stride();
+    let base = pixel_slot(pixel) * stride;
+    for (var channel = 0u; channel < stride; channel += 1u) {
+        if (!channel_active(channel)) {
             continue;
         }
-        atomicMax(&peak_values[base + channel], peak_encode(value));
+        lane_records[base + channel] = resolve_lane(channel);
     }
 }
 
-fn store_label(pixel: vec2<i32>, channel: u32, depth: f32, colour: vec4<f32>) {
-    let at = pixel_slot(pixel) * label_lane() + channel_record(channel);
-    let bits = label_near_encode(depth);
-    let previous = atomicMax(&label_records[at].near, bits);
-    if (previous >= bits) {
-        return;
+fn corner_value(corner: vec4<f32>, channel: u32, component: u32, categorical: bool) -> f32 {
+    let value = corner[component];
+    if (categorical) {
+        return channel_present(channel, value);
     }
-    let packed = label_pack(colour);
-    label_records[at].rg = packed.x;
-    label_records[at].ba = packed.y;
+    return value;
 }
 
-fn march_volume(pixel: vec2<i32>, resolution: Resolution, picking: bool) -> March {
-    var march = empty_march();
+fn corners_value(corners: Corners, channel: u32, component: u32, categorical: bool) -> f32 {
+    let weight = corners.weight;
+    let x00 = corner_value(corners.x00, channel, component, categorical);
+    let x10 = corner_value(corners.x10, channel, component, categorical);
+    let x01 = corner_value(corners.x01, channel, component, categorical);
+    let x11 = corner_value(corners.x11, channel, component, categorical);
+    let y00 = corner_value(corners.y00, channel, component, categorical);
+    let y10 = corner_value(corners.y10, channel, component, categorical);
+    let y01 = corner_value(corners.y01, channel, component, categorical);
+    let y11 = corner_value(corners.y11, channel, component, categorical);
+    return mix(
+        mix(
+            mix(x00, x10, weight.x),
+            mix(x01, x11, weight.x),
+            weight.y,
+        ),
+        mix(
+            mix(y00, y10, weight.x),
+            mix(y01, y11, weight.x),
+            weight.y,
+        ),
+        weight.z,
+    );
+}
+
+fn corners_normal(corners: Corners, channel: u32, component: u32, categorical: bool) -> vec3<f32> {
+    let weight = corners.weight;
+    let x00 = corner_value(corners.x00, channel, component, categorical);
+    let x10 = corner_value(corners.x10, channel, component, categorical);
+    let x01 = corner_value(corners.x01, channel, component, categorical);
+    let x11 = corner_value(corners.x11, channel, component, categorical);
+    let y00 = corner_value(corners.y00, channel, component, categorical);
+    let y10 = corner_value(corners.y10, channel, component, categorical);
+    let y01 = corner_value(corners.y01, channel, component, categorical);
+    let y11 = corner_value(corners.y11, channel, component, categorical);
+    let along = mix(
+        mix(x10 - x00, x11 - x01, weight.y),
+        mix(y10 - y00, y11 - y01, weight.y),
+        weight.z,
+    );
+    let across = mix(
+        mix(x01 - x00, x11 - x10, weight.x),
+        mix(y01 - y00, y11 - y10, weight.x),
+        weight.z,
+    );
+    let through = mix(
+        mix(y00 - x00, y10 - x10, weight.x),
+        mix(y01 - x01, y11 - x11, weight.x),
+        weight.y,
+    );
+    return volume_gradient(vec3<f32>(along, across, through));
+}
+
+fn shaded_lane(albedo: vec3<f32>, alpha: f32, gradient: vec3<f32>, position: vec3<f32>) -> vec4<f32> {
+    let reach = dot(gradient, gradient);
+    if (reach <= 1.0e-30) {
+        return vec4<f32>(0.0);
+    }
+    let radiance = project_shaded(albedo, -gradient * inverseSqrt(reach), position);
+    return vec4<f32>(radiance * alpha, alpha);
+}
+
+fn project_label(
+    march: ptr<function, March>,
+    channel: u32,
+    component: u32,
+    corners: Corners,
+    position: vec3<f32>,
+    advance: f32,
+) -> bool {
+    let coverage = corners_value(corners, channel, component, true);
+    if (coverage <= 0.0) {
+        return false;
+    }
+    let label = corners_label(corners, channel, component);
+    if (label < 0.0) {
+        return false;
+    }
+    let held = lane_state[channel];
+    let mode = channel_projection(channel);
+    if (mode == PROJECTION_MAXIMUM) {
+        let weighted = coverage * label_alpha(channel, label);
+        if (weighted <= held.a) {
+            return false;
+        }
+        lane_state[channel] = vec4<f32>(project_colour(channel, label), weighted);
+        if ((*march).row == NO_ROW) {
+            (*march).row = label_index(channel, label);
+        }
+        return true;
+    }
+    if (mode == PROJECTION_BLEND) {
+        let alpha = project_step_alpha(channel, label, advance) * coverage;
+        if (alpha <= 0.0) {
+            return false;
+        }
+        let colour = project_colour(channel, label) * label_alpha(channel, label);
+        lane_state[channel] = vec4<f32>(held.rgb + held.a * alpha * colour, held.a * (1.0 - alpha));
+        return true;
+    }
+    if (held.a > 0.0 || coverage < LABEL_ISOVALUE) {
+        return false;
+    }
+    let alpha = label_alpha(channel, label) * channel_opacity(channel);
+    if (alpha <= 0.0) {
+        return false;
+    }
+    lane_state[channel] = shaded_lane(
+        project_colour(channel, label),
+        alpha,
+        corners_normal(corners, channel, component, true),
+        position,
+    );
+    return lane_state[channel].a > 0.0;
+}
+
+fn project_scalar(
+    march: ptr<function, March>,
+    channel: u32,
+    component: u32,
+    corners: Corners,
+    value: f32,
+    position: vec3<f32>,
+    advance: f32,
+) -> bool {
+    let held = lane_state[channel];
+    let mode = channel_projection(channel);
+    if (mode == PROJECTION_MAXIMUM) {
+        if (value <= held.a || project_alpha(channel, value) <= 0.0) {
+            return false;
+        }
+        lane_state[channel] = vec4<f32>(0.0, 0.0, 0.0, value);
+        (*march).row = label_index(channel, value);
+        return true;
+    }
+    if (channel_empty(channel, value)) {
+        return false;
+    }
+    if (mode == PROJECTION_BLEND) {
+        let alpha = project_step_alpha(channel, value, advance);
+        if (alpha <= 0.0) {
+            return false;
+        }
+        lane_state[channel] = vec4<f32>(
+            held.rgb + held.a * alpha * project_colour(channel, value),
+            held.a * (1.0 - alpha),
+        );
+        return true;
+    }
+    if (held.a > 0.0) {
+        return false;
+    }
+    let alpha = channel_opacity(channel);
+    lane_state[channel] = shaded_lane(
+        project_colour(channel, value),
+        alpha,
+        corners_normal(corners, channel, component, false),
+        position,
+    );
+    return lane_state[channel].a > 0.0;
+}
+
+fn march_volume(pixel: vec2<i32>, resolution: Resolution) -> March {
+    var march: March;
+    march.depth = UNREACHED_DEPTH;
+    march.row = NO_ROW;
     let begin = resolution.start;
     let finish = resolution.exit;
     if (finish <= begin) {
@@ -98,6 +282,7 @@ fn march_volume(pixel: vec2<i32>, resolution: Resolution, picking: bool) -> Marc
             continue;
         }
         let stride = frame.march.x / spot_scale(walk.spot);
+        let advance = max(length(walk.ray.rate) * stride, 1.0e-6);
         var cursor = t;
         while (cursor < limit && samples < frame.bounds.w && cells < frame.bounds.y) {
             cells += 1u;
@@ -111,6 +296,7 @@ fn march_volume(pixel: vec2<i32>, resolution: Resolution, picking: bool) -> Marc
                 cursor = min(cursor + max(walk_cell_span(walk, voxel), stride), limit);
                 continue;
             }
+            let position = origin + direction * cursor;
             var grew = false;
             for (var pack = 0u; pack < PACK_LIMIT; pack += 1u) {
                 if (!pack_active(pack)) {
@@ -123,52 +309,25 @@ fn march_volume(pixel: vec2<i32>, resolution: Resolution, picking: bool) -> Marc
                     if (!channel_active(channel)) {
                         continue;
                     }
+                    var grown = false;
                     if (channel_categorical(channel)) {
-                        let presence = corners_presence(corners, channel, component);
-                        if (presence.w < LABEL_ISOVALUE) {
-                            continue;
-                        }
-                        let label = corners_label(corners, channel, component);
-                        if (label < 0.0) {
-                            continue;
-                        }
-                        let opaque = label_alpha(channel, label) * channel_opacity(channel);
-                        if (opaque <= 0.0) {
-                            continue;
-                        }
-                        if (picking) {
-                            if (march.row == NO_ROW) {
-                                march.row = label_index(channel, label);
-                            }
-                            grew = true;
-                            continue;
-                        }
-                        let position = origin + direction * cursor;
-                        let gradient = volume_gradient(presence.xyz);
-                        let reach = dot(gradient, gradient);
-                        if (reach <= 1.0e-30) {
-                            continue;
-                        }
-                        let normal = gradient * inverseSqrt(reach);
-                        let albedo = project_colour(channel, label);
-                        let shaded = label_shaded(albedo, opaque, normal, position);
-                        store_label(pixel, channel, clip_depth(position), shaded);
-                        grew = true;
-                        continue;
+                        grown = project_label(&march, channel, component, corners, position, advance);
+                    } else {
+                        grown = project_scalar(
+                            &march,
+                            channel,
+                            component,
+                            corners,
+                            values[component],
+                            position,
+                            advance,
+                        );
                     }
-                    let value = values[component];
-                    if (!project_wins(channel, value, march.peaks.value[channel])) {
-                        continue;
-                    }
-                    march.peaks.value[channel] = value;
-                    if (picking) {
-                        march.row = label_index(channel, value);
-                    }
-                    grew = true;
+                    grew = grown || grew;
                 }
             }
             if (grew && march.depth >= UNREACHED_DEPTH) {
-                march.depth = clip_depth(origin + direction * cursor);
+                march.depth = clip_depth(position);
             }
             cursor += stride;
             samples += 1u;
@@ -181,12 +340,15 @@ fn march_volume(pixel: vec2<i32>, resolution: Resolution, picking: bool) -> Marc
 @fragment
 fn fs_main(input: VertexOutput) -> ProjectionOutput {
     let pixel = vec2<i32>(input.clip_position.xy);
-    var march = empty_march();
+    var march: March;
+    march.depth = UNREACHED_DEPTH;
+    march.row = NO_ROW;
     if (volume_active()) {
+        reset_lanes();
         let ndc = input.ndc - frame.jitter.xy;
         let resolution = resolve(pixel, ndc, frame.jitter.z, frame.lens);
-        march = march_volume(pixel, resolution, false);
-        store_peaks(pixel, march.peaks);
+        march = march_volume(pixel, resolution);
+        store_lanes(pixel);
     }
     return ProjectionOutput(march.depth);
 }
@@ -195,9 +357,12 @@ fn fs_main(input: VertexOutput) -> ProjectionOutput {
 fn fs_pick(input: VertexOutput) -> PickOutput {
     let pixel = scene_pixel(input.ndc);
     let resolution = resolve(pixel, input.ndc, 0.5, frame.lens);
-    let march = march_volume(pixel, resolution, true);
+    reset_lanes();
+    let march = march_volume(pixel, resolution);
     if (march.row == NO_ROW) {
         discard;
     }
     return PickOutput(vec2<u32>(PICK_LABEL, march.row + 1u), march.depth);
 }
+
+

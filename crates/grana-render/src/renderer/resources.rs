@@ -27,8 +27,8 @@ pub(super) struct Resources {
     pub(super) upload: crate::upload::Upload,
     pub(super) staged: Vec<(usize, u32, usize)>,
     pub(super) level_group: BindGroup,
-    pub(super) peak_dummy: BindGroup,
-    pub(super) peak_dummy_read: BindGroup,
+    pub(super) lane_dummy: BindGroup,
+    pub(super) lane_dummy_read: BindGroup,
     pub(super) shadow: Shadow,
     pub(super) scene: crate::table::SceneTable,
     pub(super) channels: usize,
@@ -115,7 +115,7 @@ impl Resources {
             coverage.entries(),
         );
         let upload = crate::upload::Upload::new();
-        let (peak_dummy, peak_dummy_read) = crate::peak::dummy(device, layouts);
+        let (lane_dummy, lane_dummy_read) = crate::lane::dummy(device, layouts);
         let resources = Self {
             pyramid: pyramid.clone(),
             atlas,
@@ -126,8 +126,8 @@ impl Resources {
             upload,
             staged: Vec::new(),
             level_group,
-            peak_dummy,
-            peak_dummy_read,
+            lane_dummy,
+            lane_dummy_read,
             shadow,
             scene,
             channels,
@@ -149,7 +149,7 @@ impl Resources {
             + self.occupancy.bytes()
             + self.shadow.bytes()
             + self.scene.bytes()
-            + 2 * crate::peak::SUPPORT_BYTES
+            + 2 * crate::lane::SUPPORT_BYTES
     }
 
     pub(super) fn carry(&mut self, device: &Device, queue: &Queue, old: &Self) {

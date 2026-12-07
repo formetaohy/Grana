@@ -571,6 +571,9 @@ impl Protocol {
             let index = channel(names, &spec.name)?;
             scene.channels[index].enabled = spec.enabled;
             scene.channels[index].opacity = spec.opacity;
+            if let Some(projection) = spec.projection {
+                scene.set_channel_projection(index, projection.projection());
+            }
             scene.set_window(index, spec.window.low, spec.window.high);
             if let Some(transfer) = &spec.transfer {
                 scene.set_transfer(index, transfer.transfer());

@@ -6,9 +6,7 @@ pub(super) struct Needed {
     pub(super) surfaces: bool,
     pub(super) slice: bool,
     pub(super) volume: bool,
-    pub(super) peaks: bool,
     pub(super) lanes: usize,
-    pub(super) labels: usize,
     pub(super) layers: Option<u64>,
     pub(super) fragments: u64,
 }
@@ -42,35 +40,17 @@ pub(super) fn targets(
             crate::clear::volume(encoder, volume.depth());
             target.volume = Some(volume);
         }
-    } else if target.volume.is_some() {
-        target.volume = None;
-        target.geometry = None;
-    }
-    if needed.peaks {
         let lanes = needed.lanes.max(1);
-        let stale = target
-            .peak
-            .as_ref()
-            .is_none_or(|peak| peak.bytes() < crate::peak::bytes_of(size, lanes));
+        let stale = target.lane.as_ref().is_none_or(|lane| lane.lanes() < lanes);
         if stale {
-            target.peak = Some(crate::peak::Peak::new(device, layouts, size, lanes));
-        }
-    } else if target.peak.is_some() {
-        target.peak = None;
-    }
-    if needed.labels > 0 {
-        let lanes = needed.labels;
-        let stale = target
-            .label
-            .as_ref()
-            .is_none_or(|label| label.lanes() < lanes);
-        if stale {
-            let records = crate::record::Records::new(device, layouts, size, lanes);
+            let records = crate::lane::Lanes::new(device, layouts, size, lanes);
             records.clear(encoder);
-            target.label = Some(records);
+            target.lane = Some(records);
         }
-    } else if target.label.is_some() {
-        target.label = None;
+    } else {
+        target.volume = None;
+        target.lane = None;
+        target.geometry = None;
     }
     if let Some(layers) = needed.layers {
         let plan = fragment::fit(size, needed.fragments, &device.limits(), layers)?;

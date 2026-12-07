@@ -141,6 +141,7 @@ pub(super) fn channel_style(channels: &[crate::ChannelRow]) -> u64 {
     let mut key = channels.len() as u64;
     for channel in channels {
         let mut row = (channel.visible as u64) ^ ((channel.opacity.to_bits() as u64) << 1);
+        row = row.rotate_left(17) ^ channel.projection.index() as u64;
         row = row.rotate_left(17) ^ (channel.intensity.min().to_bits() as u64);
         row = row.rotate_left(17) ^ (channel.intensity.max().to_bits() as u64);
         row = row.rotate_left(17) ^ u64::from(channel.transfer.stops().is_some());

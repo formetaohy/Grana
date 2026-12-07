@@ -28,7 +28,8 @@ struct ChannelData {
     start: f32,
     inverse: f32,
     threshold: f32,
-    record: f32,
+    projection: f32,
+    categorical: f32,
     value_min: f32,
     value_span: f32,
     label_base: f32,
@@ -44,7 +45,7 @@ struct NeutralData {
 }
 
 const _: () = {
-    assert!(size_of::<ChannelData>() == 44);
+    assert!(size_of::<ChannelData>() == 48);
     assert!(size_of::<NeutralData>() == 432);
 };
 
@@ -124,7 +125,6 @@ pub(crate) struct SceneTable {
     coverage: Coverage,
     floor: f32,
     packs: [u32; 4],
-    label_lanes: u32,
     group: BindGroup,
     labels_capacity: usize,
 }
@@ -180,7 +180,6 @@ impl SceneTable {
             coverage,
             floor: 0.0,
             packs: [0; 4],
-            label_lanes: 0,
             group,
             labels_capacity: labels,
         }
@@ -225,7 +224,6 @@ impl SceneTable {
         self.labels.write(device, queue, &labels);
         self.floor = data.floor;
         self.packs = data.packs;
-        self.label_lanes = data.label_lanes;
     }
 
     pub fn threshold_floor(&self) -> f32 {
@@ -234,10 +232,6 @@ impl SceneTable {
 
     pub fn packs(&self) -> [u32; 4] {
         self.packs
-    }
-
-    pub fn label_lanes(&self) -> u32 {
-        self.label_lanes
     }
 
     pub fn write_frame(&self, queue: &Queue, frame: FrameData) {
@@ -350,7 +344,6 @@ struct ChannelTable {
     rows: Vec<ChannelData>,
     floor: f32,
     packs: [u32; 4],
-    label_lanes: u32,
 }
 
 fn channel_data(
@@ -362,7 +355,6 @@ fn channel_data(
     let mut floor = f32::INFINITY;
     let mut channels = 0u32;
     let mut label_base = 0u32;
-    let mut label_lanes = 0u32;
     let rows = rows
         .iter()
         .enumerate()
@@ -378,14 +370,7 @@ fn channel_data(
             let span = row.labels.as_ref().map_or(0, Labels::span);
             let base = label_base;
             label_base += span;
-            let record = match row.labels.is_some() {
-                true => {
-                    let lane = label_lanes as f32;
-                    label_lanes += 1;
-                    lane
-                }
-                false => -1.0,
-            };
+            let categorical = if row.labels.is_some() { 1.0 } else { 0.0 };
             let visible =
                 opaque.map_or(f32::INFINITY, |position| unit_at(start, inverse, position));
             let threshold = match opaque {
@@ -403,7 +388,8 @@ fn channel_data(
                 start,
                 inverse,
                 threshold,
-                record,
+                projection: row.projection.code(),
+                categorical,
                 value_min: range.min(),
                 value_span: range.span(),
                 label_base: base as f32,
@@ -423,7 +409,6 @@ fn channel_data(
         rows,
         floor,
         packs: [channels, packs, 0, 0],
-        label_lanes,
     }
 }
 

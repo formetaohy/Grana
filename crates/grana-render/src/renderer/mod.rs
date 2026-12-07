@@ -253,8 +253,7 @@ pub struct Renderer {
     dummy_oit: Oit,
     dummy_ao: BindGroup,
     dummy_volume: crate::target::Unreached,
-    label_dummy: BindGroup,
-    label_dummy_read: BindGroup,
+
     atlas_sampler: Sampler,
     time: u32,
     budget: u64,
@@ -327,7 +326,6 @@ impl Renderer {
         let dummy_oit = Oit::new(device, &layouts, crate::fragment::Fragment::singleton());
         let dummy_ao = crate::ao::dummy(device, queue, &layouts);
         let dummy_volume = crate::target::Unreached::new(device, queue);
-        let (label_dummy, label_dummy_read) = crate::record::dummy(device, &layouts);
         let atlas_sampler = device.create_sampler(&SamplerDescriptor {
             label: Some("grana.atlas.sampler"),
             address_mode_u: wgpu::AddressMode::ClampToEdge,
@@ -361,8 +359,6 @@ impl Renderer {
             dummy_oit,
             dummy_ao,
             dummy_volume,
-            label_dummy,
-            label_dummy_read,
             atlas_sampler,
             time: 0,
             budget,
@@ -1242,11 +1238,11 @@ impl Renderer {
             return false;
         };
         let group = resources.scene.group();
-        let peak = self
+        let lane = self
             .targets
             .current()
-            .and_then(|target| target.peak.as_ref())
-            .map_or_else(|| resources.peak_dummy.clone(), crate::peak::Peak::write);
+            .and_then(|target| target.lane.as_ref())
+            .map_or_else(|| resources.lane_dummy.clone(), crate::lane::Lanes::write);
         let Self {
             meshes,
             splats,
@@ -1371,8 +1367,7 @@ impl Renderer {
                     atlas: resources.atlas.group(),
                     object: objects,
                     occupancy: &resources.occupancy_group,
-                    peak: &peak,
-                    label: &self.label_dummy,
+                    lane: &lane,
                 },
             );
             if let Some(meshes) = meshes.as_ref() {

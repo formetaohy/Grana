@@ -255,6 +255,21 @@ pub(super) fn display<'a>(
             opacity: value.clamp(0.0, 1.0),
         },
     ));
+    let projection = scene.channels[index].projection();
+    let modes = Projection::ALL.map(|mode| projection_label(language, mode));
+    children.push(view::segmented_fill(
+        ctx,
+        "display.projection",
+        &modes,
+        projection.index(),
+        move |selected| {
+            Message::Command(Command::SetChannelProjection {
+                channel: index,
+                projection: Projection::from_index(selected)
+                    .expect("the segment names a projection mode"),
+            })
+        },
+    ));
     if !indexed {
         let anchor = grana_ui::Key::new("display.tint");
         let swatch = grana_ui::widget::color_swatch(tint, 18.0).key(anchor);
@@ -638,6 +653,14 @@ pub(super) fn display<'a>(
         ));
     }
     view::card(ctx, 8.0, children)
+}
+
+fn projection_label(language: grana_i18n::Language, mode: Projection) -> &'static str {
+    match mode {
+        Projection::Maximum => grana_i18n::inspector::maximum_projection(language),
+        Projection::Blend => grana_i18n::inspector::blend(language),
+        Projection::Shading => grana_i18n::inspector::normal_shading(language),
+    }
 }
 
 pub(super) fn transfer_colors(transfer: &TransferFunction) -> Vec<Color> {

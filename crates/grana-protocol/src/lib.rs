@@ -20,10 +20,10 @@ pub use spec::{
     ColorSpec, CompositionSpec, CurationSpec, DerivedSpec, DriftSpec, EditSpec, ExportSpec,
     FilterSpec, GroupSpec, HiddenSpec, KeySpec, LassoSpec, LatticeSpec, LinearSpec, MaskEditSpec,
     MaskFilterSpec, MaskSpec, MaterialSpec, MeasureSpec, MeasuredSpec, MetricSpec, MoleculesSpec,
-    NamedViewSpec, NodeSpec, PairSpec, PartSpec, ProfileSampleSpec, ProfileSpec, RatioSpec,
-    RegionSpec, RegistrationSpec, RelationSpec, RemovalSpec, RenderSpec, RestoreSpec, SetSpec,
-    ShadingSpec, SliceSpec, SmoothSpec, SnapshotSpec, SortSpec, SourceSpec, StitchSpec, StopSpec,
-    SurfaceEditSpec, TermSpec, TimelineSpec, TrackSpec, TransferSpec, ViewSpec, WarpSpec,
+    NamedViewSpec, NodeSpec, PairSpec, PartSpec, ProfileSampleSpec, ProfileSpec, ProjectionSpec,
+    RatioSpec, RegionSpec, RegistrationSpec, RelationSpec, RemovalSpec, RenderSpec, RestoreSpec,
+    SetSpec, ShadingSpec, SliceSpec, SmoothSpec, SnapshotSpec, SortSpec, SourceSpec, StitchSpec,
+    StopSpec, SurfaceEditSpec, TermSpec, TimelineSpec, TrackSpec, TransferSpec, ViewSpec, WarpSpec,
     WindowSpec,
 };
 pub use stage::Staged;

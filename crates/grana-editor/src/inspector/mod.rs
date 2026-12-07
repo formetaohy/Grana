@@ -7,7 +7,7 @@ use grana_ui::{
     Align, BuildContext, Color, Corners, Edges, Element, Icon, IconStyle, Key, Length, Level,
     Motion, Rect, Role, TextStyle, icon,
 };
-use grana_volume::{Clip, Intensity, TransferFunction};
+use grana_volume::{Clip, Intensity, Projection, TransferFunction};
 
 use crate::message::Message;
 use crate::state::View;

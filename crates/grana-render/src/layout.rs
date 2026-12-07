@@ -32,10 +32,8 @@ pub(crate) struct Layouts {
     pub geometry: BindGroupLayout,
     pub occupancy: BindGroupLayout,
     pub volume_read: BindGroupLayout,
-    pub peak: BindGroupLayout,
-    pub peak_read: BindGroupLayout,
-    pub label: BindGroupLayout,
-    pub label_read: BindGroupLayout,
+    pub lane: BindGroupLayout,
+    pub lane_read: BindGroupLayout,
     pub volume_march: PipelineLayout,
     pub volume_composite: PipelineLayout,
     pub volume_slice: PipelineLayout,
@@ -263,20 +261,12 @@ impl Layouts {
             label: Some("grana.volume.read.layout"),
             entries: &[unfiltered(0)],
         });
-        let peak = device.create_bind_group_layout(&BindGroupLayoutDescriptor {
-            label: Some("grana.peak.layout"),
+        let lane = device.create_bind_group_layout(&BindGroupLayoutDescriptor {
+            label: Some("grana.lane.layout"),
             entries: &[storage(0, ShaderStages::FRAGMENT, false)],
         });
-        let peak_read = device.create_bind_group_layout(&BindGroupLayoutDescriptor {
-            label: Some("grana.peak.read.layout"),
-            entries: &[storage(0, ShaderStages::FRAGMENT, true)],
-        });
-        let label = device.create_bind_group_layout(&BindGroupLayoutDescriptor {
-            label: Some("grana.label.layout"),
-            entries: &[storage(0, ShaderStages::FRAGMENT, false)],
-        });
-        let label_read = device.create_bind_group_layout(&BindGroupLayoutDescriptor {
-            label: Some("grana.label.read.layout"),
+        let lane_read = device.create_bind_group_layout(&BindGroupLayoutDescriptor {
+            label: Some("grana.lane.read.layout"),
             entries: &[storage(0, ShaderStages::FRAGMENT, true)],
         });
         let volume_march = device.create_pipeline_layout(&PipelineLayoutDescriptor {
@@ -287,8 +277,7 @@ impl Layouts {
                 Some(&atlas),
                 Some(&depth),
                 Some(&occupancy),
-                Some(&peak),
-                Some(&label),
+                Some(&lane),
             ],
             immediate_size: 0,
         });
@@ -300,8 +289,7 @@ impl Layouts {
                 None,
                 None,
                 Some(&oit_read),
-                Some(&peak_read),
-                Some(&label_read),
+                Some(&lane_read),
             ],
             immediate_size: 0,
         });
@@ -398,10 +386,8 @@ impl Layouts {
             geometry,
             occupancy,
             volume_read,
-            peak,
-            peak_read,
-            label,
-            label_read,
+            lane,
+            lane_read,
             volume_march,
             volume_composite,
             volume_slice,

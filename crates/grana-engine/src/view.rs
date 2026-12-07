@@ -579,6 +579,7 @@ fn channel_rows(scene: &Scene, labels: Vec<Option<Labels>>) -> Vec<ChannelRow> {
         .map(|channel| ChannelRow {
             visible: channel.enabled,
             opacity: channel.opacity,
+            projection: channel.projection(),
             intensity: channel.window,
             transfer: channel.transfer().clone(),
             labels: labels.next().flatten(),

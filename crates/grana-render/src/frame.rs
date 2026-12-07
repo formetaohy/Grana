@@ -65,7 +65,7 @@ pub(crate) struct FrameData {
     pub packs: [u32; 4],
     pub levels: [LevelField; LEVEL_LIMIT],
     pub window: [u32; 4],
-    pub peak: [u32; 4],
+    pub lane: [u32; 4],
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -108,7 +108,7 @@ const _: () = {
     assert!(std::mem::offset_of!(FrameData, packs) == 880);
     assert!(std::mem::offset_of!(FrameData, levels) == 896);
     assert!(std::mem::offset_of!(FrameData, window) == 1536);
-    assert!(std::mem::offset_of!(FrameData, peak) == 1552);
+    assert!(std::mem::offset_of!(FrameData, lane) == 1552);
     assert!(size_of::<LevelField>() == 80);
 };
 
@@ -245,7 +245,7 @@ impl FrameData {
             inverses: std::array::from_fn(|axis| first.inverses[axis].extend(0.0).to_array()),
             levels,
             window: [window.count() as u32, span, 0, 0],
-            peak: [0; 4],
+            lane: [0; 4],
             projection: [
                 f32::from(u8::from(orthographic)),
                 0.0,

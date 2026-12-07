@@ -13,7 +13,7 @@ use grana_scene::{
     AnnotationId, BooleanOperator, MaskFilter, ObjectColor, ObjectKind, ObjectParams, ObjectSetId,
     Retention, SegmentParams, Selection, Term, TrackColor,
 };
-use grana_volume::{Clip, Intensity, Region, Spacing, TransferFunction};
+use grana_volume::{Clip, Intensity, Projection, Region, Spacing, TransferFunction};
 
 pub use grana_project::Export;
 
@@ -216,6 +216,10 @@ pub enum Command {
     SetChannelTint {
         channel: usize,
         tint: [f32; 3],
+    },
+    SetChannelProjection {
+        channel: usize,
+        projection: Projection,
     },
     SetWindow {
         channel: usize,
@@ -550,6 +554,7 @@ pub enum Action {
     DetachTrack,
     ChannelEnabled,
     ChannelOpacity,
+    ChannelProjection,
     ChannelTint,
     Window,
     ResetWindow,
@@ -871,6 +876,10 @@ impl Command {
             Self::SetChannelTint { channel, .. } => {
                 Nature::View(Some(Edit::targeted(Action::ChannelTint, *channel as u64)))
             }
+            Self::SetChannelProjection { channel, .. } => Nature::View(Some(Edit::targeted(
+                Action::ChannelProjection,
+                *channel as u64,
+            ))),
             Self::SetWindow { channel, .. } => {
                 Nature::View(Some(Edit::targeted(Action::Window, *channel as u64)))
             }

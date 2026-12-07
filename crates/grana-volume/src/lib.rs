@@ -15,6 +15,7 @@ mod level;
 mod no_data;
 mod pack;
 mod prior;
+mod projection;
 mod pyramid;
 mod ramp;
 mod reach;
@@ -54,6 +55,7 @@ pub use pack::{
     packed_bytes, texels,
 };
 pub use prior::{Evidence, Illumination, Prior};
+pub use projection::Projection;
 pub use pyramid::Pyramid;
 pub use ramp::Ramp;
 pub use reach::Reach;

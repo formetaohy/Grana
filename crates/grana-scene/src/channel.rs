@@ -1,10 +1,11 @@
-use grana_volume::{Appearance, Intensity, TransferFunction};
+use grana_volume::{Appearance, Intensity, Projection, TransferFunction};
 
 #[derive(Clone)]
 pub struct Channel {
     pub enabled: bool,
     pub opacity: f32,
     pub window: Intensity,
+    pub projection: Projection,
     tint: [f32; 3],
     transfer: TransferFunction,
 }
@@ -19,6 +20,7 @@ impl Channel {
             enabled: true,
             opacity: 1.0,
             window,
+            projection: Projection::default(),
             tint,
             transfer,
         }
@@ -52,6 +54,14 @@ impl Channel {
 
     pub fn set_transfer(&mut self, transfer: TransferFunction) {
         self.transfer = transfer;
+    }
+
+    pub fn projection(&self) -> Projection {
+        self.projection
+    }
+
+    pub fn set_projection(&mut self, projection: Projection) {
+        self.projection = projection;
     }
 
     pub fn appearance(&self) -> Appearance {

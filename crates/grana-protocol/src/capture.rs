@@ -12,10 +12,10 @@ use crate::{
     ClassifierSpec, ColocPairSpec, ColocSettingsSpec, ColocSpec, ColorSpec, CurationSpec,
     DerivedSpec, DriftSpec, FilterSpec, GroupSpec, LassoSpec, LatticeSpec, LinearSpec,
     MaskEditSpec, MaskFilterSpec, MaskSpec, MaterialSpec, MeasureSpec, MeasuredSpec, MetricSpec,
-    NamedViewSpec, OriginSpec, PairSpec, PartSpec, Protocol, ProtocolError, RatioSpec, RegionSpec,
-    RegistrationSpec, RelationSpec, RenderSpec, RestoreSpec, SetSpec, SmoothSpec, SnapshotSpec,
-    SortSpec, SourceSpec, SurfaceEditSpec, TermSpec, TrackSpec, TransferSpec, ViewSpec, WarpSpec,
-    WindowSpec,
+    NamedViewSpec, OriginSpec, PairSpec, PartSpec, ProjectionSpec, Protocol, ProtocolError,
+    RatioSpec, RegionSpec, RegistrationSpec, RelationSpec, RenderSpec, RestoreSpec, SetSpec,
+    SmoothSpec, SnapshotSpec, SortSpec, SourceSpec, SurfaceEditSpec, TermSpec, TrackSpec,
+    TransferSpec, ViewSpec, WarpSpec, WindowSpec,
 };
 
 impl Protocol {
@@ -213,6 +213,7 @@ impl Protocol {
                     low: channel.window.min(),
                     high: channel.window.max(),
                 },
+                projection: Some(ProjectionSpec::of(channel.projection())),
                 transfer: TransferSpec::of(channel.transfer()),
             })
             .collect::<Vec<_>>();

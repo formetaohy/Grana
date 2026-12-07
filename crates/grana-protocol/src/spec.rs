@@ -13,7 +13,7 @@ use grana_project::{Export, ViewState};
 use grana_scene::{
     Annotation, ObjectColor, ObjectKind, ObjectParams, ObjectSet, Scene, SegmentParams,
 };
-use grana_volume::{Clip, Reach, Stop, TransferFunction};
+use grana_volume::{Clip, Projection, Reach, Stop, TransferFunction};
 use grana_warp::{Grid, Warp};
 use serde::{Deserialize, Serialize};
 
@@ -28,7 +28,35 @@ pub struct ChannelSpec {
     pub opacity: f32,
     pub window: WindowSpec,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub projection: Option<ProjectionSpec>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub transfer: Option<TransferSpec>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ProjectionSpec {
+    Mip,
+    Blend,
+    Shading,
+}
+
+impl ProjectionSpec {
+    pub fn of(projection: Projection) -> Self {
+        match projection {
+            Projection::Maximum => Self::Mip,
+            Projection::Blend => Self::Blend,
+            Projection::Shading => Self::Shading,
+        }
+    }
+
+    pub fn projection(self) -> Projection {
+        match self {
+            Self::Mip => Projection::Maximum,
+            Self::Blend => Projection::Blend,
+            Self::Shading => Projection::Shading,
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]

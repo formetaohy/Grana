@@ -44,7 +44,7 @@ struct FrameData {
     packs: vec4<u32>,
     levels: array<LevelField, LEVEL_LIMIT>,
     window: vec4<u32>,
-    peak: vec4<u32>,
+    lane: vec4<u32>,
 }
 
 struct ChannelData {
@@ -52,7 +52,8 @@ struct ChannelData {
     start: f32,
     inverse: f32,
     threshold: f32,
-    record: f32,
+    projection: f32,
+    categorical: f32,
     value_min: f32,
     value_span: f32,
     label_base: f32,
@@ -174,12 +175,8 @@ fn window_count() -> u32 {
     return frame.window.x;
 }
 
-fn peak_lane() -> u32 {
-    return frame.peak.x;
-}
-
-fn label_lane() -> u32 {
-    return frame.peak.y;
+fn lane_stride() -> u32 {
+    return frame.lane.x;
 }
 
 fn pixel_slot(pixel: vec2<i32>) -> u32 {
@@ -264,11 +261,11 @@ fn label_selected(index: u32, unit: f32) -> f32 {
 }
 
 fn channel_categorical(index: u32) -> bool {
-    return channels[index].record >= 0.0;
+    return channels[index].categorical > 0.5;
 }
 
-fn channel_record(index: u32) -> u32 {
-    return u32(channels[index].record);
+fn channel_projection(index: u32) -> u32 {
+    return u32(channels[index].projection);
 }
 
 fn volume_active() -> bool {

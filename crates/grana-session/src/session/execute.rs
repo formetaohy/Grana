@@ -366,6 +366,16 @@ impl Session {
                     scene.set_channel_tint(channel, tint);
                 }
             }
+            Command::SetChannelProjection {
+                channel,
+                projection,
+            } => {
+                if let Some(scene) = self.scene.as_mut()
+                    && channel < scene.channels.len()
+                {
+                    scene.set_channel_projection(channel, projection);
+                }
+            }
             Command::SetWindow { channel, window } => {
                 if let Some(scene) = self.scene.as_mut() {
                     scene.set_window(channel, window.min(), window.max());

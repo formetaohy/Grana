@@ -33,8 +33,8 @@ use grana_scene::{
     SurfaceEdit, SurfaceEditKind, TrackAnchor, TrackColor, TrackEdit, TrackStyle, Visibility,
 };
 use grana_volume::{
-    CHANNEL_LIMIT, Calibration, CalibrationOrigin, Clip, Fingerprint, Intensity, Region, Spacing,
-    Stop, TransferFunction,
+    CHANNEL_LIMIT, Calibration, CalibrationOrigin, Clip, Fingerprint, Intensity, Projection,
+    Region, Spacing, Stop, TransferFunction,
 };
 use grana_warp::{Grid, Warp};
 
@@ -575,6 +575,10 @@ impl Decode for ChannelState {
     fn decode(reader: &mut Reader<'_>) -> Result<Self, &'static str> {
         let enabled = reader.bool()?;
         let opacity = unit(reader.f32()?)?;
+        let projection = match reader.schema() {
+            ..=108 => Projection::default(),
+            _ => Projection::from_index(reader.u8()? as usize).ok_or(FAULT_TAG)?,
+        };
         let window = Intensity::decode(reader)?;
         let tint = decode_tint(reader)?;
         let transfer = if reader.bool()? {
@@ -590,6 +594,7 @@ impl Decode for ChannelState {
             enabled,
             opacity,
             window,
+            projection,
             tint,
             transfer,
         })

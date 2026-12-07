@@ -21,8 +21,7 @@ pub(super) struct Stage<'a> {
     pub(super) surface: &'a crate::surface::Pipeline,
     pub(super) meshes: Option<&'a MeshPasses>,
     pub(super) data: &'a FrameData,
-    pub(super) peak: &'a BindGroup,
-    pub(super) label: &'a BindGroup,
+    pub(super) lane: &'a BindGroup,
     pub(super) features: Features,
     pub(super) sample: u32,
 }
@@ -42,8 +41,7 @@ pub(super) fn encode(stage: Stage<'_>, marks: &mut Marks<'_>) {
         surface,
         meshes,
         data,
-        peak,
-        label,
+        lane,
         features,
         sample,
     } = stage;
@@ -76,8 +74,7 @@ pub(super) fn encode(stage: Stage<'_>, marks: &mut Marks<'_>) {
                 atlas,
                 object: target.scene.depth_group(),
                 occupancy,
-                peak,
-                label,
+                lane,
             },
         );
     }

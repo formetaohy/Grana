@@ -17,12 +17,12 @@ mod occupancy;
 mod oit;
 mod oit_resolve;
 mod overlay;
-mod peak;
+
+mod lane;
 mod pick;
 mod planner;
 mod present;
 mod profile;
-mod record;
 mod renderer;
 mod reserve;
 mod residual;
