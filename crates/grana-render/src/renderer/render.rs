@@ -141,8 +141,20 @@ impl Renderer {
         }
         let submitted = queue.submit([encoder.finish()]);
         if judged {
-            self.residual.submitted(submitted);
+            self.residual.submitted(submitted.clone());
             self.residual.register();
+        }
+        if frame.delivery.fenced() {
+            device
+                .poll(wgpu::PollType::Wait {
+                    submission_index: Some(submitted),
+                    timeout: None,
+                })
+                .map_err(|error| {
+                    format!(
+                        "the graphics device failed while a capture waited for its sample: {error}"
+                    )
+                })?;
         }
         self.info.refinement = self.residual.refinement(frame.delivery.budget());
         profile::resolve(self.profiler.as_mut(), device, queue);

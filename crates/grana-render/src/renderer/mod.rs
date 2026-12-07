@@ -148,6 +148,7 @@ pub struct Delivery {
     holds: bool,
     prefetch: bool,
     finest: bool,
+    fenced: bool,
 }
 
 impl Delivery {
@@ -158,6 +159,7 @@ impl Delivery {
         holds: false,
         prefetch: true,
         finest: false,
+        fenced: false,
     };
 
     pub const ASSURED: Self = Self {
@@ -167,6 +169,7 @@ impl Delivery {
         holds: true,
         prefetch: false,
         finest: true,
+        fenced: false,
     };
 
     pub fn sampled(samples: NonZeroU32) -> Self {
@@ -177,6 +180,7 @@ impl Delivery {
             holds: false,
             prefetch: true,
             finest: false,
+            fenced: false,
         }
     }
 
@@ -188,7 +192,12 @@ impl Delivery {
             holds: true,
             prefetch: true,
             finest: true,
+            fenced: true,
         }
+    }
+
+    pub fn fenced(self) -> bool {
+        self.fenced
     }
 
     pub fn awaits(self) -> bool {
