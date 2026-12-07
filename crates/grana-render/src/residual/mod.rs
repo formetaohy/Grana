@@ -161,6 +161,10 @@ impl Residual {
     pub(crate) fn refinement(&self, budget: u32) -> Refinement {
         Refinement::of(self.measured, budget)
     }
+
+    pub(crate) fn settle(&self, exposure: f32) -> [f32; 4] {
+        [self.gauge.codes(), exposure, TARGET, 0.0]
+    }
 }
 
 fn measured(reading: &Reading) -> Measured {

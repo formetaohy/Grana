@@ -4,6 +4,7 @@ struct TemporalData {
     flags: vec4<f32>,
     depth: vec4<f32>,
     quantum: vec4<f32>,
+    settle: vec4<f32>,
 }
 
 @group(2) @binding(0) var<uniform> temporal: TemporalData;
@@ -12,8 +13,6 @@ struct TemporalData {
 @group(2) @binding(3) var history_statistics: texture_2d<f32>;
 @group(2) @binding(4) var history_sampler: sampler;
 @group(2) @binding(5) var history_spread: texture_2d<f32>;
-
-@group(2) @binding(6) var history_mask: texture_2d<u32>;
 
 const UNREACHED: f32 = 1.0e19;
 
@@ -169,7 +168,20 @@ fn fresh(color: vec4<f32>, world: Specimen) -> TemporalOutput {
 }
 
 fn settled(pixel: vec2<i32>) -> bool {
-    return temporal.flags.w > 0.5 && textureLoad(history_mask, pixel, 0).x != 0u;
+    if (temporal.flags.w <= 0.5) {
+        return false;
+    }
+    let value = textureLoad(history_color, pixel, 0);
+    if (!covered(value)) {
+        return true;
+    }
+    let error = settle_error(
+        value,
+        textureLoad(history_statistics, pixel, 0),
+        textureLoad(history_spread, pixel, 0),
+        temporal.settle,
+    );
+    return error <= temporal.settle.z;
 }
 
 fn retained(pixel: vec2<i32>) -> TemporalOutput {

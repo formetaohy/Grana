@@ -2,10 +2,9 @@ use grana_gpu::layout::{storage, texture, uniform};
 use grana_gpu::{Pipelines, Poll, Readback};
 use wgpu::{
     BindGroupDescriptor, BindGroupEntry, BindGroupLayout, BindGroupLayoutDescriptor,
-    BindGroupLayoutEntry, BindingResource, BindingType, Buffer, BufferDescriptor, BufferUsages,
-    CommandEncoder, ComputePassDescriptor, ComputePipeline, Device, PipelineLayoutDescriptor,
-    ShaderModuleDescriptor, ShaderSource, ShaderStages, StorageTextureAccess, TextureFormat,
-    TextureViewDimension,
+    BindingResource, Buffer, BufferDescriptor, BufferUsages, CommandEncoder, ComputePassDescriptor,
+    ComputePipeline, Device, PipelineLayoutDescriptor, ShaderModuleDescriptor, ShaderSource,
+    ShaderStages, util::DeviceExt,
 };
 
 use super::QUANTUM;
@@ -13,6 +12,8 @@ use crate::temporal::History;
 
 const SHADER: &str = concat!(
     include_str!("../shader/color.wgsl"),
+    "\n",
+    include_str!("../shader/settle.wgsl"),
     "\n",
     include_str!("../shader/residual.wgsl")
 );
@@ -73,6 +74,7 @@ pub(super) struct Gauge {
     layout: BindGroupLayout,
     limit: Buffer,
     tally: Buffer,
+    clear: Buffer,
     readback: Readback,
     staged: Option<Staged>,
     codes: f32,
@@ -94,17 +96,7 @@ impl Gauge {
                 texture(1, ShaderStages::COMPUTE),
                 texture(2, ShaderStages::COMPUTE),
                 texture(3, ShaderStages::COMPUTE),
-                BindGroupLayoutEntry {
-                    binding: 4,
-                    visibility: ShaderStages::COMPUTE,
-                    ty: BindingType::StorageTexture {
-                        access: StorageTextureAccess::WriteOnly,
-                        format: TextureFormat::R32Uint,
-                        view_dimension: TextureViewDimension::D2,
-                    },
-                    count: None,
-                },
-                storage(5, ShaderStages::COMPUTE, false),
+                storage(4, ShaderStages::COMPUTE, false),
             ],
         });
         let pipeline_layout = device.create_pipeline_layout(&PipelineLayoutDescriptor {
@@ -136,12 +128,18 @@ impl Gauge {
             usage: BufferUsages::STORAGE | BufferUsages::COPY_SRC | BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
+        let clear = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("grana.residual.clear"),
+            contents: bytemuck::cast_slice(&[0u32; 2]),
+            usage: BufferUsages::COPY_SRC,
+        });
         let readback = Readback::new(device, "grana.residual.readback", WORDS, SLOTS);
         Self {
             pipeline,
             layout,
             limit,
             tally,
+            clear,
             readback,
             staged: None,
             codes,
@@ -190,10 +188,6 @@ impl Gauge {
                 },
                 BindGroupEntry {
                     binding: 4,
-                    resource: BindingResource::TextureView(history.mask()),
-                },
-                BindGroupEntry {
-                    binding: 5,
                     resource: self.tally.as_entire_binding(),
                 },
             ],
@@ -203,7 +197,7 @@ impl Gauge {
             0,
             bytemuck::bytes_of(&Limit::new(measure, self.codes)),
         );
-        upload.buffer(&self.tally, 0, bytemuck::cast_slice(&[0u32; 2]));
+        encoder.copy_buffer_to_buffer(&self.clear, 0, &self.tally, 0, WORDS);
         {
             let mut pass = encoder.begin_compute_pass(&ComputePassDescriptor {
                 label: Some("grana.residual.pass"),
@@ -254,6 +248,10 @@ impl Gauge {
 
     pub(super) fn register(&mut self) {
         self.readback.register();
+    }
+
+    pub(super) fn codes(&self) -> f32 {
+        self.codes
     }
 }
 

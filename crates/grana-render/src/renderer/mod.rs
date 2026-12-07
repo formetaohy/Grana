@@ -200,6 +200,13 @@ impl Delivery {
         self.fenced
     }
 
+    pub fn quantum(self) -> u32 {
+        match self.fenced {
+            true => crate::residual::MEASURE,
+            false => 1,
+        }
+    }
+
     pub fn awaits(self) -> bool {
         self.awaits
     }

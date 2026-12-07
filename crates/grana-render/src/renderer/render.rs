@@ -122,7 +122,6 @@ impl Renderer {
         self.info.samples = 0;
         self.info.refinement = crate::Refinement::default();
         self.info.presented = self.residence.shown();
-        profile::begin(self.profiler.as_mut(), &mut encoder);
         let mut gpu = Gpu {
             device,
             queue,
@@ -145,9 +144,6 @@ impl Renderer {
                 return Err(detail);
             }
         };
-        if let Some(profiler) = self.profiler.as_mut() {
-            profiler.mark(&mut encoder);
-        }
         if prepared.started.resets_accumulation() {
             if std::env::var_os("GRANA_TRACE").is_some() {
                 eprintln!(
@@ -161,25 +157,47 @@ impl Renderer {
             }
             target.accumulated = 0;
         }
-        self.record(&mut gpu, &mut encoder, target, &frame, &prepared);
-        self.accumulate(&mut gpu, &mut encoder, target, &frame, &prepared);
-        let judged = frame.delivery.judges() && self.judge(&mut gpu, &mut encoder, target, &frame);
-        if let Some(profiler) = self.profiler.as_mut() {
-            profiler.mark(&mut encoder);
-        }
-        self.show(&mut gpu, &mut encoder, target, &frame, prepared.ready);
-        if let Some(profiler) = self.profiler.as_mut() {
-            profiler.mark(&mut encoder);
-        }
-        let counters = upload.flush(queue);
-        self.transfer.add(counters);
-        let submitted = queue.submit([encoder.finish()]);
-        if judged {
-            self.residual.submitted(submitted.clone());
-            self.residual.register();
-        }
-        if frame.delivery.fenced() {
-            self.await_sample(device, submitted)?;
+        let quantum = match prepared.started.resets_accumulation() {
+            true => 1,
+            false => frame.delivery.quantum(),
+        };
+        let mut first = Some(encoder);
+        for step in 0..quantum {
+            let mut encoder = first.take().unwrap_or_else(|| {
+                device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                    label: Some("grana.sample"),
+                })
+            });
+            let last = step + 1 == quantum;
+            if last {
+                profile::begin(self.profiler.as_mut(), &mut encoder);
+                if let Some(profiler) = self.profiler.as_mut() {
+                    profiler.mark(&mut encoder);
+                }
+            }
+            self.record(&mut gpu, &mut encoder, target, &frame, &prepared);
+            self.accumulate(&mut gpu, &mut encoder, target, &frame, &prepared);
+            let judged =
+                frame.delivery.judges() && self.judge(&mut gpu, &mut encoder, target, &frame);
+            if let Some(profiler) = self.profiler.as_mut() {
+                profiler.mark(&mut encoder);
+            }
+            if last {
+                self.show(&mut gpu, &mut encoder, target, &frame, prepared.ready);
+                if let Some(profiler) = self.profiler.as_mut() {
+                    profiler.mark(&mut encoder);
+                }
+            }
+            let counters = gpu.upload.flush(queue);
+            self.transfer.add(counters);
+            let submitted = queue.submit([encoder.finish()]);
+            if judged {
+                self.residual.submitted(submitted.clone());
+                self.residual.register();
+            }
+            if frame.delivery.fenced() {
+                self.await_sample(device, submitted)?;
+            }
         }
         self.info.refinement = self.residual.refinement(frame.delivery.budget());
         profile::resolve(self.profiler.as_mut(), device, queue);
@@ -647,6 +665,7 @@ impl Renderer {
             reset: prepared.started.refresh && restarted,
             clamp: prepared.started.clamps_history(),
             reach: prepared.reach,
+            exposure: frame.exposure,
             dummy_normal,
             dummy_volume,
         });
@@ -692,9 +711,6 @@ impl Renderer {
         budget: u32,
     ) -> Result<Option<crate::Refinement>, String> {
         if self.residual.outstanding().is_none() {
-            return Ok(None);
-        }
-        if !(self.info.accumulated + 1).is_multiple_of(crate::residual::MEASURE) {
             return Ok(None);
         }
         if !self.residual.poll(device, grana_gpu::Poll::Now)? {

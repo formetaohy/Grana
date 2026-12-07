@@ -11,11 +11,7 @@ pub(crate) const SPREAD_BYTES: u64 = 8;
 
 pub(crate) const STATISTICS_BYTES: u64 = 8;
 
-pub(crate) const MASK_BYTES: u64 = 4;
-
 const HELD: TextureUsages = TextureUsages::RENDER_ATTACHMENT.union(TextureUsages::TEXTURE_BINDING);
-
-const MASK: TextureUsages = TextureUsages::STORAGE_BINDING.union(TextureUsages::TEXTURE_BINDING);
 
 pub(crate) struct History {
     color: [TextureView; 2],
@@ -23,7 +19,6 @@ pub(crate) struct History {
     statistics: [TextureView; 2],
     resolved: Texture,
     resolved_view: TextureView,
-    mask: TextureView,
     read: usize,
     intact: bool,
     camera: Option<Mat4>,
@@ -72,20 +67,12 @@ impl History {
             HELD.union(TextureUsages::COPY_SRC),
         );
         let resolved_view = view(&resolved);
-        let mask = view(&image(
-            device,
-            "grana.temporal.mask",
-            size,
-            TextureFormat::R32Uint,
-            MASK,
-        ));
         Self {
             color,
             spread,
             statistics,
             resolved,
             resolved_view,
-            mask,
             read: 0,
             intact: false,
             camera: None,
@@ -96,8 +83,7 @@ impl History {
 
     pub(crate) fn size(size: [u32; 2]) -> u64 {
         let pixels = u64::from(size[0]) * u64::from(size[1]);
-        pixels
-            * (2 * COLOR_BYTES + 2 * SPREAD_BYTES + 2 * STATISTICS_BYTES + COLOR_BYTES + MASK_BYTES)
+        pixels * (2 * COLOR_BYTES + 2 * SPREAD_BYTES + 2 * STATISTICS_BYTES + COLOR_BYTES)
     }
 
     pub(crate) fn intact(&self) -> bool {
@@ -143,10 +129,6 @@ impl History {
 
     pub(crate) fn write_statistics(&self) -> &TextureView {
         &self.statistics[1 - self.read]
-    }
-
-    pub(crate) fn mask(&self) -> &TextureView {
-        &self.mask
     }
 
     pub(crate) fn resolved(&self) -> &TextureView {
