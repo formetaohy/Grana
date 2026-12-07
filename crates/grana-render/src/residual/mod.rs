@@ -8,7 +8,7 @@ use gauge::{Gauge, Reading};
 
 pub(crate) const DISPLAY_BUDGET: u32 = 256;
 
-pub(crate) const CAPTURE_BUDGET: u32 = 2048;
+pub(crate) const CAPTURE_BUDGET: u32 = 16384;
 
 pub(crate) const TARGET: f32 = 1.0;
 

@@ -80,7 +80,7 @@ impl Resolve {
                 uniform(0, ShaderStages::FRAGMENT),
                 texture(1, ShaderStages::FRAGMENT),
                 texture(2, ShaderStages::FRAGMENT),
-                texture(3, ShaderStages::FRAGMENT),
+                crate::temporal::statistics_layout(3, ShaderStages::FRAGMENT),
                 sampler(4, ShaderStages::FRAGMENT),
                 texture(5, ShaderStages::FRAGMENT),
             ],

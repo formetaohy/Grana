@@ -12,7 +12,7 @@ const INTEGRATED_SHARE: u64 = 8;
 
 const SCENE_BYTES: u64 = 12;
 
-const HISTORY_BYTES: u64 = 48;
+const HISTORY_BYTES: u64 = crate::temporal::HISTORY_BYTES;
 
 const MASK_BYTES: u64 = 4;
 

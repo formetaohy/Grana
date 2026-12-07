@@ -3,13 +3,16 @@ use wgpu::{Device, Texture, TextureFormat, TextureUsages, TextureView};
 
 use crate::target::{SCENE_FORMAT, image, view};
 
-pub(crate) const STATISTICS_FORMAT: TextureFormat = TextureFormat::Rgba16Float;
+pub(crate) const STATISTICS_FORMAT: TextureFormat = TextureFormat::Rgba32Float;
 
 pub(crate) const COLOR_BYTES: u64 = 8;
 
 pub(crate) const SPREAD_BYTES: u64 = 8;
 
-pub(crate) const STATISTICS_BYTES: u64 = 8;
+pub(crate) const STATISTICS_BYTES: u64 = 16;
+
+pub(crate) const HISTORY_BYTES: u64 =
+    2 * COLOR_BYTES + 2 * SPREAD_BYTES + 2 * STATISTICS_BYTES + COLOR_BYTES;
 
 const HELD: TextureUsages = TextureUsages::RENDER_ATTACHMENT.union(TextureUsages::TEXTURE_BINDING);
 
@@ -83,7 +86,7 @@ impl History {
 
     pub(crate) fn size(size: [u32; 2]) -> u64 {
         let pixels = u64::from(size[0]) * u64::from(size[1]);
-        pixels * (2 * COLOR_BYTES + 2 * SPREAD_BYTES + 2 * STATISTICS_BYTES + COLOR_BYTES)
+        pixels * HISTORY_BYTES
     }
 
     pub(crate) fn intact(&self) -> bool {

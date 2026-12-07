@@ -96,7 +96,7 @@ impl Gauge {
             entries: &[
                 uniform(0, ShaderStages::COMPUTE),
                 texture(1, ShaderStages::COMPUTE),
-                texture(2, ShaderStages::COMPUTE),
+                crate::temporal::statistics_layout(2, ShaderStages::COMPUTE),
                 texture(3, ShaderStages::COMPUTE),
                 storage(4, ShaderStages::COMPUTE, false),
             ],
