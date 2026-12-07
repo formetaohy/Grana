@@ -18,12 +18,11 @@ pub enum Phase {
     Composite,
     Finish,
     Accumulate,
-    Judge,
     Present,
 }
 
 impl Phase {
-    const LIMIT: usize = 10;
+    const LIMIT: usize = 9;
 
     const MARKS: u32 = Self::LIMIT as u32 + 1;
 
@@ -36,7 +35,6 @@ impl Phase {
         Self::Composite,
         Self::Finish,
         Self::Accumulate,
-        Self::Judge,
         Self::Present,
     ];
 
@@ -54,7 +52,6 @@ impl Phase {
             Self::Composite => "composite",
             Self::Finish => "finish",
             Self::Accumulate => "accumulate",
-            Self::Judge => "judge",
             Self::Present => "present",
         }
     }

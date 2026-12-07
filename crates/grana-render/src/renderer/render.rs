@@ -109,24 +109,11 @@ impl Renderer {
         if let Some(profiler) = self.profiler.as_mut() {
             profiler.mark(&mut encoder);
         }
-        queue.submit([encoder.finish()]);
         if prepared.started.resets_accumulation() {
             target.accumulated = 0;
         }
-        {
-            let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
-                label: Some("grana.sample"),
-            });
-            self.record(device, queue, &mut encoder, target, &frame, &prepared);
-            self.accumulate(device, queue, &mut encoder, target, &frame, &prepared);
-            if let Some(profiler) = self.profiler.as_mut() {
-                profiler.mark(&mut encoder);
-            }
-            queue.submit([encoder.finish()]);
-        }
-        let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
-            label: Some("grana.present"),
-        });
+        self.record(device, queue, &mut encoder, target, &frame, &prepared);
+        self.accumulate(device, queue, &mut encoder, target, &frame, &prepared);
         if let Some(profiler) = self.profiler.as_mut() {
             profiler.mark(&mut encoder);
         }
