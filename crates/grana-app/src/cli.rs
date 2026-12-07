@@ -7,6 +7,7 @@ use grana_i18n::console;
 use grana_pipeline::{Batch, BatchEvent, Control, Outcome, Plan, discover};
 use grana_protocol::Protocol;
 use grana_session::Access;
+use grana_volume::Projection;
 use winit::event_loop::{ControlFlow, EventLoop};
 
 use crate::app::{App, Snapshot};
@@ -15,6 +16,15 @@ use crate::render::Request;
 
 pub(crate) fn language() -> Language {
     Language::from_environment().unwrap_or_else(Language::system)
+}
+
+pub fn projection(value: &str) -> Option<Projection> {
+    match value {
+        "maximum" => Some(Projection::Maximum),
+        "blend" => Some(Projection::Blend),
+        "shading" => Some(Projection::Shading),
+        _ => None,
+    }
 }
 
 pub(crate) fn configure_budget() {
@@ -252,6 +262,7 @@ pub fn render(arguments: &[String]) -> Option<ExitCode> {
     let mut view = None;
     let mut lineage = None;
     let mut transparent = false;
+    let mut projection = None;
     let mut index = 0;
     while index < arguments.len() {
         match arguments[index].as_str() {
@@ -273,6 +284,10 @@ pub fn render(arguments: &[String]) -> Option<ExitCode> {
             }
             "--lineage" => {
                 lineage = Some(arguments.get(index + 1)?.clone());
+                index += 2;
+            }
+            "--projection" => {
+                projection = Some(self::projection(arguments.get(index + 1)?)?);
                 index += 2;
             }
             "--transparent" => {
@@ -298,6 +313,7 @@ pub fn render(arguments: &[String]) -> Option<ExitCode> {
         view,
         lineage,
         transparent,
+        projection,
     };
     match crate::render::run(&request) {
         Ok(path) => {

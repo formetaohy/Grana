@@ -9,7 +9,8 @@ use grana_offline::{Destination, Offline, Outcome, Plan, Pose, Task};
 use grana_pipeline::Channels;
 use grana_project::ViewState;
 use grana_scene::Scene;
-use grana_session::{Kind as MessageKind, Session, Transfer};
+use grana_session::{Command, Kind as MessageKind, Session, Transfer};
+use grana_volume::Projection;
 
 use crate::bricks::ImageBricks;
 
@@ -25,6 +26,7 @@ pub struct Request {
     pub view: Option<String>,
     pub lineage: Option<String>,
     pub transparent: bool,
+    pub projection: Option<Projection>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -76,6 +78,7 @@ pub fn run(request: &Request) -> Result<PathBuf, String> {
     let opening = Instant::now();
     let mut session = open(&request.input)?;
     let opened = opening.elapsed();
+    project(&mut session, request.projection);
     let view = named(&mut session, request.view.as_deref(), &request.input)?;
     let scene = session.scene().expect("the opened session holds a scene");
     let image = session.image().expect("the opened session holds an image");
@@ -376,6 +379,19 @@ fn open(input: &Path) -> Result<Session, String> {
             ));
         }
         std::thread::sleep(OPEN_POLL);
+    }
+}
+
+fn project(session: &mut Session, projection: Option<Projection>) {
+    let Some(projection) = projection else {
+        return;
+    };
+    let channels = session.scene().map_or(0, |scene| scene.channels.len());
+    for channel in 0..channels {
+        session.execute(Command::SetChannelProjection {
+            channel,
+            projection,
+        });
     }
 }
 

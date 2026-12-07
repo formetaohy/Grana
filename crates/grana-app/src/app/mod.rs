@@ -532,6 +532,7 @@ impl App {
         if self.capture.is_none() || self.capture_started || !self.frame_info().stable() {
             return;
         }
+        self.seed_capture_projection();
         if let Some(engine) = self.engine.as_mut() {
             engine.restart_capture();
         }
@@ -539,6 +540,21 @@ impl App {
         grana_log::info!(
             target: "grana::capture",
             "the residency holds the frame the capture takes, so the capture accumulates its own samples"
+        );
+    }
+
+    fn seed_capture_projection(&mut self) {
+        let Some(projection) = self.capture.as_ref().and_then(Snapshot::projection) else {
+            return;
+        };
+        let channels = self.session.scene().map_or(0, |scene| scene.channels.len());
+        self.apply(
+            (0..channels)
+                .map(|channel| Command::SetChannelProjection {
+                    channel,
+                    projection,
+                })
+                .collect(),
         );
     }
 

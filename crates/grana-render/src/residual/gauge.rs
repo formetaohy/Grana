@@ -1,5 +1,3 @@
-use std::collections::VecDeque;
-
 use grana_gpu::layout::{storage, texture, uniform};
 use grana_gpu::{Pipelines, Poll, Readback};
 use wgpu::{
@@ -23,7 +21,7 @@ const WORKGROUP: u32 = 8;
 
 const WORDS: u64 = 8;
 
-const SLOTS: usize = 2;
+const SLOTS: usize = 1;
 
 #[derive(Clone, Copy)]
 pub(super) struct Measure {
@@ -76,7 +74,7 @@ pub(super) struct Gauge {
     limit: Buffer,
     tally: Buffer,
     readback: Readback,
-    staged: VecDeque<Staged>,
+    staged: Option<Staged>,
     codes: f32,
 }
 
@@ -145,7 +143,7 @@ impl Gauge {
             limit,
             tally,
             readback,
-            staged: VecDeque::new(),
+            staged: None,
             codes,
         }
     }
@@ -163,7 +161,11 @@ impl Gauge {
             "a residual reduction covers a positive surface"
         );
         let slot = match measure.judged {
-            true => self.readback.reserve(),
+            true => Some(
+                self.readback
+                    .reserve()
+                    .expect("a judged sample reserves the readback slot the one before released"),
+            ),
             false => None,
         };
         let group = device.create_bind_group(&BindGroupDescriptor {
@@ -215,11 +217,9 @@ impl Gauge {
                 1,
             );
         }
-        if measure.judged
-            && let Some(slot) = slot
-        {
+        if let Some(slot) = slot {
             self.readback.stage(encoder, slot, 0, &self.tally, WORDS);
-            self.staged.push_back(Staged {
+            self.staged = Some(Staged {
                 generation: measure.generation,
                 index: measure.index,
             });
@@ -235,7 +235,7 @@ impl Gauge {
         };
         let staged = self
             .staged
-            .pop_front()
+            .take()
             .expect("every residual readback is staged with its generation");
         Ok(Some(Reading {
             generation: staged.generation,
@@ -248,12 +248,8 @@ impl Gauge {
         self.readback.submitted(index);
     }
 
-    pub(super) fn pending(&self) -> bool {
-        !self.staged.is_empty()
-    }
-
-    pub(super) fn congested(&self) -> bool {
-        self.staged.len() >= SLOTS
+    pub(super) fn outstanding(&self) -> Option<u32> {
+        self.staged.map(|staged| staged.index)
     }
 
     pub(super) fn register(&mut self) {

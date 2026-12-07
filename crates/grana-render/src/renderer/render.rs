@@ -80,6 +80,12 @@ impl Renderer {
         frame: Frame<'_, '_>,
         shot: Shot,
     ) -> Result<FrameInfo, String> {
+        if frame.delivery.judges()
+            && let Some(refinement) = self.conclude(device, frame.delivery.budget())?
+        {
+            self.info.refinement = refinement;
+            return Ok(self.info);
+        }
         let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
             label: Some("grana.frame"),
         });
@@ -110,10 +116,22 @@ impl Renderer {
             profiler.mark(&mut encoder);
         }
         if prepared.started.resets_accumulation() {
+            if std::env::var_os("GRANA_TRACE").is_some() {
+                eprintln!(
+                    "restart acc={} phase={} refresh={} changed={} moved={}",
+                    target.accumulated,
+                    target.phase,
+                    prepared.started.refresh,
+                    prepared.started.changed,
+                    prepared.started.moved
+                );
+            }
             target.accumulated = 0;
         }
         self.record(device, queue, &mut encoder, target, &frame, &prepared);
         self.accumulate(device, queue, &mut encoder, target, &frame, &prepared);
+        let judged =
+            frame.delivery.judges() && self.judge(device, queue, &mut encoder, target, &frame);
         if let Some(profiler) = self.profiler.as_mut() {
             profiler.mark(&mut encoder);
         }
@@ -121,16 +139,13 @@ impl Renderer {
         if let Some(profiler) = self.profiler.as_mut() {
             profiler.mark(&mut encoder);
         }
-        queue.submit([encoder.finish()]);
-        if frame.delivery.judges()
-            && let Err(detail) = self.refine(device, queue, target, &frame, prepared.ready)
-        {
-            self.register();
-            return Err(detail);
+        let submitted = queue.submit([encoder.finish()]);
+        if judged {
+            self.residual.submitted(submitted);
+            self.residual.register();
         }
         self.info.refinement = self.residual.refinement(frame.delivery.budget());
         profile::resolve(self.profiler.as_mut(), device, queue);
-        self.register();
         if std::env::var_os("GRANA_TRACE").is_some() {
             eprintln!(
                 "judge acc={} gen={} history={} settled={} refinement={:?}",
@@ -597,50 +612,54 @@ impl Renderer {
         info.accumulated = target.accumulated;
     }
 
-    fn refine(
+    fn judge(
         &mut self,
         device: &Device,
         queue: &Queue,
+        encoder: &mut CommandEncoder,
         target: &FrameTarget,
         frame: &Frame<'_, '_>,
-        ready: bool,
-    ) -> Result<(), String> {
-        let poll = match self.residual.congested() {
-            true => Poll::Await,
-            false => Poll::Now,
+    ) -> bool {
+        if !self.info.drawn {
+            return false;
+        }
+        let Some(history) = target.temporal.as_ref() else {
+            return false;
         };
-        self.residual.poll(device, poll)?;
-        if !ready || !self.info.drawn {
-            return Ok(());
-        }
-        if let Some(history) = target.temporal.as_ref() {
-            let judged = self
-                .info
-                .accumulated
-                .is_multiple_of(crate::residual::MEASURE);
-            let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
-                label: Some("grana.residual"),
-            });
-            self.residual.stage(
-                device,
-                queue,
-                &mut encoder,
-                crate::residual::Stage {
-                    history,
-                    region: frame.viewport,
-                    exposure: frame.exposure,
-                    index: self.info.accumulated,
-                    judged,
-                },
-            );
-            let submitted = queue.submit([encoder.finish()]);
-            self.residual.submitted(submitted);
-        }
-        Ok(())
+        let index = self.info.accumulated;
+        let judged =
+            index.is_multiple_of(crate::residual::MEASURE) && self.residual.outstanding().is_none();
+        self.residual.stage(
+            device,
+            queue,
+            encoder,
+            crate::residual::Stage {
+                history,
+                region: frame.viewport,
+                exposure: frame.exposure,
+                index,
+                judged,
+            },
+        );
+        judged
     }
 
-    fn register(&mut self) {
-        self.residual.register();
+    fn conclude(
+        &mut self,
+        device: &Device,
+        budget: u32,
+    ) -> Result<Option<crate::Refinement>, String> {
+        if self.residual.outstanding().is_none() {
+            return Ok(None);
+        }
+        if !(self.info.accumulated + 1).is_multiple_of(crate::residual::MEASURE) {
+            return Ok(None);
+        }
+        if !self.residual.poll(device, grana_gpu::Poll::Now)? {
+            self.residual.poll(device, grana_gpu::Poll::Await)?;
+        }
+        let refinement = self.residual.refinement(budget);
+        Ok(refinement.refined().then_some(refinement))
     }
 
     fn show(

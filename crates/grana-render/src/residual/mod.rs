@@ -101,8 +101,8 @@ impl Residual {
         self.armed
     }
 
-    pub(crate) fn congested(&self) -> bool {
-        self.gauge.congested()
+    pub(crate) fn outstanding(&self) -> Option<u32> {
+        self.gauge.outstanding()
     }
 
     pub(crate) fn stage(
@@ -119,6 +119,10 @@ impl Residual {
             index,
             judged,
         } = stage;
+        assert!(
+            !judged || self.outstanding().is_none(),
+            "a judged sample reads back before it stages the next measurement"
+        );
         self.gauge.stage(
             device,
             queue,
@@ -135,20 +139,15 @@ impl Residual {
         self.armed = true;
     }
 
-    pub(crate) fn poll(&mut self, device: &Device, poll: grana_gpu::Poll) -> Result<(), String> {
-        while self.gauge.pending() {
-            let Some(reading) = self.gauge.poll(device, poll)? else {
-                break;
-            };
-            if reading.generation == self.generation {
-                self.measured = Some(measured(&reading));
-            }
+    pub(crate) fn poll(&mut self, device: &Device, poll: grana_gpu::Poll) -> Result<bool, String> {
+        let Some(reading) = self.gauge.poll(device, poll)? else {
+            return Ok(false);
+        };
+        if reading.generation != self.generation {
+            return Ok(false);
         }
-        Ok(())
-    }
-
-    pub(crate) fn refinement(&self, budget: u32) -> Refinement {
-        Refinement::of(self.measured, budget)
+        self.measured = Some(measured(&reading));
+        Ok(true)
     }
 
     pub(crate) fn submitted(&mut self, index: wgpu::SubmissionIndex) {
@@ -157,6 +156,10 @@ impl Residual {
 
     pub(crate) fn register(&mut self) {
         self.gauge.register();
+    }
+
+    pub(crate) fn refinement(&self, budget: u32) -> Refinement {
+        Refinement::of(self.measured, budget)
     }
 }
 
