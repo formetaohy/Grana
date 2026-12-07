@@ -49,6 +49,7 @@ messages! {
     cleared(mib: f64) => "cleared {mib:.1} MiB of derived data" / "已清除 {mib:.1} MiB 派生数据";
     clear_failed(reason: &str) => "failed to clear the derived cache: {reason}" / "清除派生缓存失败：{reason}";
     capture_needs_png(path: &str) => "a capture writes a PNG image, so {path} needs a .png name" / "抓图写出 PNG 图像，{path} 需要 .png 扩展名";
+    capture_fell_back(path: &str, width: u32, height: u32) => "the residency cannot hold the {width} × {height} frame, so {path} paints the viewport through the offline exporter" / "驻留装不下 {width} × {height} 的画面，{path} 改用离线导出绘制视口";
     folder_failed(path: &str, reason: &str) => "failed to create the folder {path}: {reason}" / "创建文件夹 {path} 失败：{reason}";
     protocol_unreadable(path: &str, reason: &str) => "failed to read the protocol {path}: {reason}" / "读取协议 {path} 失败：{reason}";
     no_dataset(path: &str) => "{path} holds no dataset" / "{path} 中没有数据集";

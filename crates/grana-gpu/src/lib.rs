@@ -15,6 +15,10 @@ pub const REQUIRED_FEATURES: wgpu::Features = wgpu::Features::TEXTURE_BINDING_AR
     .union(wgpu::Features::TEXTURE_FORMAT_16BIT_NORM)
     .union(wgpu::Features::MULTI_DRAW_INDIRECT_COUNT);
 
+pub const OPTIONAL_FEATURES: wgpu::Features = wgpu::Features::PIPELINE_CACHE
+    .union(wgpu::Features::TIMESTAMP_QUERY)
+    .union(wgpu::Features::TIMESTAMP_QUERY_INSIDE_ENCODERS);
+
 pub use buffer::storage as storage_buffer;
 pub use command::{InstanceCommands, MultiDraw};
 pub use device::{Gpu, Graphics, HEADLESS_FORMAT, Headless, Lost, persist};

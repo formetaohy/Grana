@@ -26,6 +26,7 @@ mod dialog;
 mod editor;
 mod export;
 mod fail;
+mod fallback;
 mod frame;
 mod gate;
 mod input;
@@ -42,6 +43,7 @@ mod viewport;
 
 use self::dialog::{Awaiting, Service};
 use self::export::Export;
+use self::fallback::Trace;
 use self::placement::{Fit, Placement};
 use self::release::{Deferred, Release};
 pub use self::snapshot::Snapshot;
@@ -106,6 +108,8 @@ pub struct App {
     pending_engine: Option<Receiver<Engine>>,
     start: Instant,
     capture: Option<Snapshot>,
+    fallback: Option<PathBuf>,
+    trace: Trace,
     startup: Option<String>,
     requested_dataset: bool,
     exiting: bool,
@@ -195,6 +199,8 @@ impl App {
             pending_engine: None,
             start: Instant::now(),
             capture,
+            fallback: None,
+            trace: Trace::new(),
             requested_dataset: startup.is_some(),
             startup,
             exiting: false,
@@ -322,6 +328,12 @@ impl App {
             Err(TryRecvError::Disconnected) => panic!("the renderer failed to initialize"),
         };
         self.engine = Some(engine);
+        self.trace_engine();
+        if self.capture.is_some()
+            && let Some(engine) = self.engine.as_mut()
+        {
+            engine.set_profiling(true);
+        }
         grana_log::info!(target: "grana::engine", "the render engine is ready");
         if let Err(detail) = self.sync_dataset(false) {
             self.fail(detail);
@@ -355,9 +367,11 @@ impl App {
             return;
         };
         self.stage.set_surface(size);
+        let pumping = Instant::now();
         if !self.pump() {
             return;
         }
+        self.trace_pump(pumping.elapsed());
         self.poll_update();
         self.poll_storage();
         self.begin_update_check();
@@ -373,7 +387,12 @@ impl App {
         {
             self.workspace.seed = None;
         }
-        let (frame, wait) = self.run_ui(size);
+        let (frame, wait) = {
+            let laying = Instant::now();
+            let laid = self.run_ui(size);
+            self.trace_ui(laying.elapsed());
+            laid
+        };
         self.consume_settings();
         if let Some(choice) = frame.prompt {
             self.resolve_prompt(choice);
@@ -449,11 +468,7 @@ impl App {
                 self.abandon_capture(snapshot.path(), detail);
             } else if self.capture_gate().blocker() == crate::app::gate::Blocker::Truncated {
                 self.capture = None;
-                let detail = format!(
-                    "it cannot be captured: {}",
-                    self.capture_gate().blocker().describe()
-                );
-                self.abandon_capture(snapshot.path(), detail);
+                self.fall_back(&snapshot);
             } else if self.capture_ready() {
                 self.capture = None;
                 self.write_capture(&snapshot);
@@ -475,6 +490,7 @@ impl App {
                 self.abandon_capture(snapshot.path(), detail);
             }
         }
+        self.poll_fallback();
         if delay.is_zero() {
             self.repaint_at = Some(Instant::now());
         } else if delay < MAX_REPAINT_DELAY {
@@ -644,6 +660,7 @@ impl App {
             %state,
             "writing a settled capture"
         );
+        self.report_capture(path, &state);
         match grana_raster::write(path, &raster) {
             Ok(()) => grana_log::alert!("grana: saved {}", path.display()),
             Err(error) => self.abandon_capture(path, error.to_string()),
@@ -674,10 +691,11 @@ impl App {
             surface,
             placement,
             capture,
+            fallback,
             ..
         } = self;
         if let Some(surface) = surface.as_ref() {
-            placement.reveal(surface, capture.is_some());
+            placement.reveal(surface, capture.is_some() || fallback.is_some());
         }
     }
 
@@ -793,7 +811,7 @@ impl ApplicationHandler<Wake> for App {
                 return;
             }
         }
-        if self.capture.is_some() {
+        if self.capture.is_some() || self.fallback.is_some() {
             self.pump_capture(event_loop);
             return;
         }

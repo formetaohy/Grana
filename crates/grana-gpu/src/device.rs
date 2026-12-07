@@ -7,6 +7,7 @@ use wgpu::{
     TextureFormat, TextureUsages, Trace,
 };
 
+use crate::OPTIONAL_FEATURES;
 use crate::Pipelines;
 use crate::REQUIRED_FEATURES;
 use crate::ledger::Ledger;
@@ -373,10 +374,11 @@ fn request(
     };
     let adapter = pollster::block_on(instance.request_adapter(&options))
         .map_err(|_| "no graphics adapter is available".to_string())?;
-    if !adapter.features().contains(REQUIRED_FEATURES) {
+    let offered = adapter.features();
+    if !offered.contains(REQUIRED_FEATURES) {
         return Err("the graphics adapter cannot stream packed volume bricks".to_string());
     }
-    let features = adapter.features() - wgpu::Features::all_experimental_mask();
+    let features = REQUIRED_FEATURES | (offered & OPTIONAL_FEATURES);
     let (device, queue) = pollster::block_on(adapter.request_device(&DeviceDescriptor {
         label: Some("grana"),
         required_features: features,

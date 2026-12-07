@@ -67,6 +67,7 @@ impl App {
                 self.last_animation = None;
             }
         }
+        self.trace_open();
         let App {
             engine, session, ..
         } = self;
@@ -158,10 +159,14 @@ impl App {
     }
 
     pub(super) fn render(&mut self, delivery: Delivery) -> Option<Duration> {
+        if self.fallback.is_some() {
+            return None;
+        }
         let started = Instant::now();
         let viewport = self.viewport();
         let scene = self.session.scene();
         let overlays = scene.map_or_else(Vec::new, grana_engine::overlays);
+        let drawing = Instant::now();
         let outcome = {
             let App {
                 surface,
@@ -184,8 +189,13 @@ impl App {
                 _ => Ok(()),
             }
         };
+        self.trace_draw(drawing.elapsed());
+        let presenting = Instant::now();
         self.present_ui();
+        self.trace_present(presenting.elapsed());
         self.tune_playback_samples(started.elapsed());
+        self.trace_drawn();
+        self.trace_profile();
         match outcome {
             Ok(()) => Some(Duration::MAX),
             Err(detail) => {

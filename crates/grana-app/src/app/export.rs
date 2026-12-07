@@ -1,3 +1,4 @@
+use std::path::PathBuf;
 use std::sync::Arc;
 
 use grana_exec::Poll;
@@ -21,10 +22,19 @@ pub(crate) enum Report {
     Closed,
 }
 
+#[derive(Clone, Debug)]
+pub(super) enum Finish {
+    Complete(PathBuf),
+    Failed(String),
+    Cancelled,
+    Stopped,
+}
+
 pub(super) struct Export {
     worker: Worker,
     active: Option<Handle>,
     progress: Option<(u32, u32)>,
+    finish: Option<Finish>,
 }
 
 impl Default for Export {
@@ -39,11 +49,16 @@ impl Export {
             worker: Worker::spawn(),
             active: None,
             progress: None,
+            finish: None,
         }
     }
 
     pub fn running(&self) -> bool {
         self.active.is_some()
+    }
+
+    pub fn take_finish(&mut self) -> Option<Finish> {
+        self.finish.take()
     }
 
     pub fn progress(&self) -> Option<(u32, u32)> {
@@ -93,12 +108,18 @@ impl Export {
                     self.progress = Some((frame, total));
                 }
                 Poll::Event(Event::Finished { outcome }) => {
+                    self.finish = Some(match &outcome {
+                        Outcome::Complete { path } => Finish::Complete(path.clone()),
+                        Outcome::Failed { detail } => Finish::Failed(detail.clone()),
+                        Outcome::Cancelled => Finish::Cancelled,
+                    });
                     reports.push(Report::Finished(outcome));
                     ended = true;
                     break;
                 }
                 Poll::Empty => break,
                 Poll::Closed => {
+                    self.finish = Some(Finish::Stopped);
                     reports.push(Report::Closed);
                     ended = true;
                     break;
@@ -172,26 +193,31 @@ impl App {
 
     pub(super) fn start_export(&mut self, plan: Plan) {
         let language = self.workspace.language;
-        let Some(scene) = self.session.scene() else {
-            self.set_output_message(grana_i18n::app::open_dataset_first(language));
-            return;
-        };
-        let Some(image) = self.session.image() else {
-            self.set_output_message(grana_i18n::app::dataset_opening(language));
-            return;
-        };
-        let Some(cache) = self.session.surface_cache() else {
-            self.set_output_message(grana_i18n::app::dataset_opening(language));
-            return;
-        };
-        let surfaces = Arc::new(crate::surfaces::Traced::new(cache));
-        match self.export.start(plan, image, scene, surfaces, language) {
+        match self.submit_export(plan) {
             Ok(()) => {
                 self.output = None;
                 self.repaint_at = Some(Instant::now());
             }
             Err(detail) => self.output = Some(grana_i18n::app::export_unstarted(language, &detail)),
         }
+    }
+
+    pub(super) fn submit_export(&mut self, plan: Plan) -> Result<(), String> {
+        let language = self.workspace.language;
+        let scene = self
+            .session
+            .scene()
+            .ok_or_else(|| grana_i18n::app::open_dataset_first(language).to_string())?;
+        let image = self
+            .session
+            .image()
+            .ok_or_else(|| grana_i18n::app::dataset_opening(language).to_string())?;
+        let cache = self
+            .session
+            .surface_cache()
+            .ok_or_else(|| grana_i18n::app::dataset_opening(language).to_string())?;
+        let surfaces = Arc::new(crate::surfaces::Traced::new(cache));
+        self.export.start(plan, image, scene, surfaces, language)
     }
 
     pub(super) fn begin_snapshot(&mut self) {
