@@ -178,14 +178,14 @@ pub fn run(request: &Request) -> Result<PathBuf, String> {
     let mut progress = |frame: u32, total: u32| {
         if total > 1 && frame != shown {
             shown = frame;
-            eprint!("\rrendered {frame} of {total}");
+            grana_log::progress!("\rrendered {frame} of {total}");
         }
     };
     let running = Instant::now();
     let outcome = offline.run(task, &cancel, &mut progress);
     let rendered = running.elapsed();
     if shown != u32::MAX {
-        eprintln!();
+        grana_log::alert!("");
     }
     let passes = offline.passes();
     grana_log::info!(

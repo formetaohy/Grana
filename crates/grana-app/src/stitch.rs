@@ -36,7 +36,7 @@ pub fn command(arguments: &[String]) -> Option<ExitCode> {
         Ok(folder) => folder,
         Err(detail) => {
             grana_log::error!(target: "grana::stitch", %detail, "failed to read the tiles");
-            eprintln!(
+            grana_log::alert!(
                 "{}",
                 console::tiles_unreadable(language, &detail.to_string())
             );
@@ -51,7 +51,7 @@ pub fn command(arguments: &[String]) -> Option<ExitCode> {
             tiles = folder.count(),
             "the grid does not cover the tiles"
         );
-        eprintln!(
+        grana_log::alert!(
             "{}",
             console::stitch_grid(language, columns, rows, folder.count())
         );
@@ -64,7 +64,7 @@ pub fn command(arguments: &[String]) -> Option<ExitCode> {
             series_count = folder.series(),
             "the series is not present in the tiles"
         );
-        eprintln!(
+        grana_log::alert!(
             "{}",
             console::stitch_series(language, series, folder.series())
         );
@@ -77,7 +77,7 @@ pub fn command(arguments: &[String]) -> Option<ExitCode> {
             channels = folder.channels(series).len(),
             "the channel is not present in the tiles"
         );
-        eprintln!(
+        grana_log::alert!(
             "{}",
             console::stitch_channel(language, series, channel, folder.channels(series).len())
         );
@@ -102,7 +102,7 @@ pub fn command(arguments: &[String]) -> Option<ExitCode> {
                 tiles = summary.offsets().len(),
                 "the stitched volume was written"
             );
-            println!(
+            grana_log::out!(
                 "{}",
                 console::stitch_summary(
                     language,
@@ -120,17 +120,17 @@ pub fn command(arguments: &[String]) -> Option<ExitCode> {
                 )
             );
             for (index, offset) in summary.offsets().iter().enumerate() {
-                println!(
+                grana_log::out!(
                     "{}",
                     console::tile_at(language, index + 1, offset[0], offset[1])
                 );
             }
-            println!("{}", request.output.display());
+            grana_log::out!("{}", request.output.display());
             Some(ExitCode::SUCCESS)
         }
         Err(error) => {
             grana_log::error!(target: "grana::stitch", %error, "the stitch failed");
-            eprintln!("{}", console::stitch_failed(language, &error.to_string()));
+            grana_log::alert!("{}", console::stitch_failed(language, &error.to_string()));
             Some(ExitCode::FAILURE)
         }
     }

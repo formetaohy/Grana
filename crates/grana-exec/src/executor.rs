@@ -271,7 +271,7 @@ fn serve(inner: &Inner, index: usize) {
         if let Err(fault) = crate::fault::contain(move || work(&cancel)) {
             let detail = fault.describe("a background task");
             grana_log::error!(target: "grana::exec", "{detail}");
-            eprintln!("{detail}");
+            grana_log::alert!("{detail}");
         }
     }
 }

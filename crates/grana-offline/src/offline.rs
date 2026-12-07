@@ -125,7 +125,6 @@ impl Offline {
         let size = plan.size.to_array();
         let mut demand = grana_engine::demand(&scene);
         demand.transparent |= plan.transparent;
-        demand.temporal = !demand.volume;
         let needed = match plan::residency(&plan, &pyramid, demand.volume) {
             Ok(needed) => needed,
             Err(detail) => return Outcome::Failed { detail },
@@ -239,13 +238,16 @@ impl Offline {
         self.passes = None;
         self.profiled = 0;
         let mut export = match Export::start(
-            &self.device,
-            self.format,
             plan,
-            needed.levels,
-            claim,
-            footprint,
-            language,
+            crate::export::Setup {
+                device: &self.device,
+                format: self.format,
+                levels: needed.levels,
+                claim,
+                footprint,
+                language,
+                samples,
+            },
         ) {
             Ok(export) => export,
             Err(detail) => return Outcome::Failed { detail },

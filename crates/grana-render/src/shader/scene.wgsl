@@ -126,10 +126,6 @@ fn pixel_world(distance: f32) -> f32 {
     return select(distance, 1.0, orthographic()) / max(frame.sampling.x, 1.0e-6);
 }
 
-fn local_step(t: f32) -> f32 {
-    return max(frame.march.x, 0.5 * frame.march.w * pixel_world(t));
-}
-
 fn volume_origin() -> vec3<f32> {
     return frame.origin.xyz;
 }

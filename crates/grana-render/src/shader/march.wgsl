@@ -69,6 +69,7 @@ fn march_volume(resolution: Resolution, picking: bool) -> March {
             t = limit;
             continue;
         }
+        let stride = frame.march.x / spot_scale(walk.spot);
         var cursor = t;
         while (cursor < limit && samples < frame.bounds.w && cells < frame.bounds.y) {
             cells += 1u;
@@ -79,7 +80,7 @@ fn march_volume(resolution: Resolution, picking: bool) -> March {
                 occupied = occupied_cell(slot, cell);
             }
             if (!occupied) {
-                cursor = min(cursor + walk_cell_span(walk, voxel), limit);
+                cursor = min(cursor + max(walk_cell_span(walk, voxel), stride), limit);
                 continue;
             }
             let local = walk_local(walk, voxel);
@@ -108,7 +109,7 @@ fn march_volume(resolution: Resolution, picking: bool) -> March {
             if (grew && march.depth >= UNREACHED_DEPTH) {
                 march.depth = clip_depth(origin + direction * cursor);
             }
-            cursor += frame.march.x / spot_scale(walk.spot);
+            cursor += stride;
             samples += 1u;
         }
         t = min(max(cursor, t), limit);

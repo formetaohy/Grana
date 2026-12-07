@@ -201,7 +201,7 @@ impl Gpu {
 
     fn configure(graphics: Arc<Graphics>, surface: Surface<'static>, size: [u32; 2]) -> Self {
         let description = graphics.description();
-        println!("grana: using {description}");
+        grana_log::out!("grana: using {description}");
         let capabilities = surface.get_capabilities(graphics.adapter());
         let Some(format) = capabilities
             .formats

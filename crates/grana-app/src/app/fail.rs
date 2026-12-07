@@ -40,7 +40,7 @@ impl App {
             .set_level(rfd::MessageLevel::Error)
             .set_buttons(rfd::MessageButtons::Ok)
             .show();
-        eprintln!("{detail}");
+        grana_log::alert!("{detail}");
         self.fatal = Some(detail);
         self.exiting = true;
     }

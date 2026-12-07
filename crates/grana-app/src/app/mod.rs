@@ -531,7 +531,7 @@ impl App {
     fn abandon_capture(&mut self, path: &Path, detail: String) {
         let detail = format!("the capture at {} was abandoned: {detail}", path.display());
         grana_log::error!(target: "grana::app", "{detail}");
-        eprintln!("{detail}");
+        grana_log::alert!("{detail}");
         self.fatal = Some(detail);
         self.exiting = true;
     }
@@ -645,7 +645,7 @@ impl App {
             "writing a settled capture"
         );
         match grana_raster::write(path, &raster) {
-            Ok(()) => eprintln!("grana: saved {}", path.display()),
+            Ok(()) => grana_log::alert!("grana: saved {}", path.display()),
             Err(error) => self.abandon_capture(path, error.to_string()),
         }
     }

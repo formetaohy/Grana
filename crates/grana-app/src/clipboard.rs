@@ -19,7 +19,7 @@ impl Clipboard for SystemClipboard {
 
     fn write(&mut self, text: &str) {
         if let Err(detail) = self.clipboard.set_text(text.to_string()) {
-            eprintln!("grana: failed to copy text: {detail}");
+            grana_log::alert!("grana: failed to copy text: {detail}");
         }
     }
 }

@@ -59,10 +59,6 @@ fn spot_scale(spot: Spot) -> f32 {
     return min(spot.scale.x, min(spot.scale.y, spot.scale.z));
 }
 
-fn walk_stride(walk: Walk, cursor: f32) -> f32 {
-    return max(local_step(cursor), frame.march.x / spot_scale(walk.spot));
-}
-
 fn dda_crossing(voxel: vec3<f32>, rate: vec3<f32>) -> vec3<f32> {
     let magnitude = abs(rate);
     let moving = magnitude > vec3<f32>(1.0e-9);

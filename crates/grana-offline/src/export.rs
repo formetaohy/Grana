@@ -83,6 +83,7 @@ pub(crate) struct Export {
     viewport: grana_engine::Viewport,
     lens: Option<(Camera, u32)>,
     levels: Vec<usize>,
+    samples: u32,
     transparent: bool,
     language: grana_i18n::Language,
     figure: Option<Format>,
@@ -95,16 +96,27 @@ pub(crate) struct Export {
     _claim: Claim,
 }
 
+pub(crate) struct Setup<'a> {
+    pub(crate) device: &'a Device,
+    pub(crate) format: TextureFormat,
+    pub(crate) levels: Vec<usize>,
+    pub(crate) claim: Claim,
+    pub(crate) footprint: Footprint,
+    pub(crate) language: grana_i18n::Language,
+    pub(crate) samples: u32,
+}
+
 impl Export {
-    pub(crate) fn start(
-        device: &Device,
-        format: TextureFormat,
-        plan: Plan,
-        levels: Vec<usize>,
-        claim: Claim,
-        footprint: Footprint,
-        language: grana_i18n::Language,
-    ) -> Result<Self, String> {
+    pub(crate) fn start(plan: Plan, setup: Setup<'_>) -> Result<Self, String> {
+        let Setup {
+            device,
+            format,
+            levels,
+            claim,
+            footprint,
+            language,
+            samples,
+        } = setup;
         let Plan {
             destination,
             size,
@@ -205,6 +217,7 @@ impl Export {
             viewport,
             lens,
             levels,
+            samples,
             transparent,
             language,
             figure,
@@ -323,6 +336,15 @@ impl Export {
             if self.attempts > ATTEMPTS {
                 return self
                     .fail("the export could not resolve the volume being streamed".to_string());
+            }
+            return Step::Running;
+        }
+        if info.accumulated < self.samples {
+            if self.attempts > ATTEMPTS {
+                return self.fail(format!(
+                    "the export drew {} of the {} samples its frame promises",
+                    info.accumulated, self.samples
+                ));
             }
             return Step::Running;
         }
