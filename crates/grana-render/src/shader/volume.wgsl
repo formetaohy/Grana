@@ -2,6 +2,8 @@
 
 @group(5) @binding(0) var<storage, read> carried_peaks: array<u32>;
 
+@group(6) @binding(0) var<storage, read> label_records: array<LabelHeld>;
+
 struct Slab {
     colour: vec3<f32>,
     opacity: f32,
@@ -26,10 +28,46 @@ fn pixel_peaks(at: vec2<i32>) -> array<f32, CHANNEL_LIMIT> {
     return peaks;
 }
 
+fn pixel_labels(at: vec2<i32>) -> vec4<f32> {
+    let lanes = label_lane();
+    if (lanes == 0u) {
+        return vec4<f32>(0.0);
+    }
+    let base = pixel_slot(at) * lanes;
+    var colour = vec4<f32>(0.0);
+    for (var lane = 0u; lane < lanes; lane += 1u) {
+        let record = label_records[base + lane];
+        if (record.near == LABEL_NEAR_NONE) {
+            continue;
+        }
+        let held = label_unpack(record.rg, record.ba);
+        colour = held + (1.0 - held.a) * colour;
+    }
+    return colour;
+}
+
+fn pixel_label_depth(at: vec2<i32>) -> f32 {
+    let lanes = label_lane();
+    if (lanes == 0u) {
+        return 1.0;
+    }
+    let base = pixel_slot(at) * lanes;
+    var depth = 1.0;
+    for (var lane = 0u; lane < lanes; lane += 1u) {
+        let held = label_near_decode(label_records[base + lane].near);
+        depth = min(depth, held);
+    }
+    return depth;
+}
+
 fn resolve_slab(clip_position: vec4<f32>) -> Slab {
     let at = vec2<i32>(clip_position.xy);
     let projected = project_apply(pixel_peaks(at));
-    return Slab(projected.rgb, projected.a, textureLoad(volume_depth, volume_texel(at), 0).r);
+    let labels = pixel_labels(at);
+    let depth = min(textureLoad(volume_depth, volume_texel(at), 0).r, pixel_label_depth(at));
+    let colour = labels.rgb + (1.0 - labels.a) * projected.rgb;
+    let opacity = labels.a + (1.0 - labels.a) * projected.a;
+    return Slab(colour, opacity, depth);
 }
 
 @fragment

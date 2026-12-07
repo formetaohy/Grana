@@ -34,6 +34,8 @@ pub(crate) struct Layouts {
     pub volume_read: BindGroupLayout,
     pub peak: BindGroupLayout,
     pub peak_read: BindGroupLayout,
+    pub label: BindGroupLayout,
+    pub label_read: BindGroupLayout,
     pub volume_march: PipelineLayout,
     pub volume_composite: PipelineLayout,
     pub volume_slice: PipelineLayout,
@@ -269,6 +271,14 @@ impl Layouts {
             label: Some("grana.peak.read.layout"),
             entries: &[storage(0, ShaderStages::FRAGMENT, true)],
         });
+        let label = device.create_bind_group_layout(&BindGroupLayoutDescriptor {
+            label: Some("grana.label.layout"),
+            entries: &[storage(0, ShaderStages::FRAGMENT, false)],
+        });
+        let label_read = device.create_bind_group_layout(&BindGroupLayoutDescriptor {
+            label: Some("grana.label.read.layout"),
+            entries: &[storage(0, ShaderStages::FRAGMENT, true)],
+        });
         let volume_march = device.create_pipeline_layout(&PipelineLayoutDescriptor {
             label: Some("grana.volume.march.layout"),
             bind_group_layouts: &[
@@ -278,6 +288,7 @@ impl Layouts {
                 Some(&depth),
                 Some(&occupancy),
                 Some(&peak),
+                Some(&label),
             ],
             immediate_size: 0,
         });
@@ -290,6 +301,7 @@ impl Layouts {
                 None,
                 Some(&oit_read),
                 Some(&peak_read),
+                Some(&label_read),
             ],
             immediate_size: 0,
         });
@@ -388,6 +400,8 @@ impl Layouts {
             volume_read,
             peak,
             peak_read,
+            label,
+            label_read,
             volume_march,
             volume_composite,
             volume_slice,

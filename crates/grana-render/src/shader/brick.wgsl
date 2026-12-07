@@ -52,9 +52,6 @@ fn brick_tap(slot: u32, base: vec3<f32>) -> BrickTap {
     return BrickTap(slot, base);
 }
 
-fn tap_atlas_texel(tap: BrickTap) -> vec3<u32> {
-    return slot_cell(tap.slot) * PADDED_TEXEL + vec3<u32>(1u);
-}
 
 fn tap_local(tap: BrickTap, voxel: vec3<f32>) -> vec3<f32> {
     return clamp(voxel, tap.base, tap.base + vec3<f32>(BRICK_SIDE)) - tap.base;

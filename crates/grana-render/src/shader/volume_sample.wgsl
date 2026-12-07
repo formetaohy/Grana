@@ -116,54 +116,144 @@ fn cell_index(cell: vec3<u32>) -> u32 {
     return cell.x + CELL_GRID * (cell.y + CELL_GRID * cell.z);
 }
 
-fn tap_blend(pack: u32, tap: BrickTap, local: vec3<f32>) -> vec4<f32> {
+struct Corners {
+    x00: vec4<f32>,
+    x10: vec4<f32>,
+    x01: vec4<f32>,
+    x11: vec4<f32>,
+    y00: vec4<f32>,
+    y10: vec4<f32>,
+    y01: vec4<f32>,
+    y11: vec4<f32>,
+    weight: vec3<f32>,
+}
+
+fn weight_of(weight: vec3<f32>, index: u32) -> f32 {
+    let along = select(1.0 - weight.x, weight.x, (index & 1u) != 0u);
+    let across = select(1.0 - weight.y, weight.y, (index & 2u) != 0u);
+    let through = select(1.0 - weight.z, weight.z, (index & 4u) != 0u);
+    return along * across * through;
+}
+
+fn tap_corners(pack: u32, tap: BrickTap, local: vec3<f32>) -> Corners {
     let p = local - vec3<f32>(0.5);
     let base = clamp(vec3<i32>(floor(p)), vec3<i32>(-1), vec3<i32>(i32(BRICK_SIDE) - 1));
     let weight = clamp(p - vec3<f32>(base), vec3<f32>(0.0), vec3<f32>(1.0));
     let low = vec3<u32>(vec3<i32>(slot_cell(tap.slot) * PADDED_TEXEL) + vec3<i32>(1) + base);
-    let x00 = textureLoad(atlases[pack], low, 0);
-    let x10 = textureLoad(atlases[pack], low + vec3<u32>(1u, 0u, 0u), 0);
-    let x01 = textureLoad(atlases[pack], low + vec3<u32>(0u, 1u, 0u), 0);
-    let x11 = textureLoad(atlases[pack], low + vec3<u32>(1u, 1u, 0u), 0);
-    let y00 = textureLoad(atlases[pack], low + vec3<u32>(0u, 0u, 1u), 0);
-    let y10 = textureLoad(atlases[pack], low + vec3<u32>(1u, 0u, 1u), 0);
-    let y01 = textureLoad(atlases[pack], low + vec3<u32>(0u, 1u, 1u), 0);
-    let y11 = textureLoad(atlases[pack], low + vec3<u32>(1u, 1u, 1u), 0);
-    let near = mix(mix(x00, x10, weight.x), mix(x01, x11, weight.x), weight.y);
-    let far = mix(mix(y00, y10, weight.x), mix(y01, y11, weight.x), weight.y);
-    return mix(near, far, weight.z);
-}
-
-fn nearest_components(mask: u32) -> vec4<bool> {
-    return vec4<bool>(
-        (mask & 1u) != 0u,
-        (mask & 2u) != 0u,
-        (mask & 4u) != 0u,
-        (mask & 8u) != 0u,
+    let atlas = atlases[pack];
+    return Corners(
+        textureLoad(atlas, low, 0),
+        textureLoad(atlas, low + vec3<u32>(1u, 0u, 0u), 0),
+        textureLoad(atlas, low + vec3<u32>(0u, 1u, 0u), 0),
+        textureLoad(atlas, low + vec3<u32>(1u, 1u, 0u), 0),
+        textureLoad(atlas, low + vec3<u32>(0u, 0u, 1u), 0),
+        textureLoad(atlas, low + vec3<u32>(1u, 0u, 1u), 0),
+        textureLoad(atlas, low + vec3<u32>(0u, 1u, 1u), 0),
+        textureLoad(atlas, low + vec3<u32>(1u, 1u, 1u), 0),
+        weight,
     );
 }
 
-fn tap_nearest(pack: u32, tap: BrickTap, local: vec3<f32>) -> vec4<f32> {
-    let snapped = tap_atlas_texel(tap)
-        + vec3<u32>(floor(clamp(local, vec3<f32>(0.0), vec3<f32>(BRICK_SIDE - 1.0))));
-    return textureLoad(atlases[pack], snapped, 0);
+fn empty_corners() -> Corners {
+    return Corners(
+        vec4<f32>(0.0),
+        vec4<f32>(0.0),
+        vec4<f32>(0.0),
+        vec4<f32>(0.0),
+        vec4<f32>(0.0),
+        vec4<f32>(0.0),
+        vec4<f32>(0.0),
+        vec4<f32>(0.0),
+        vec3<f32>(0.0),
+    );
 }
 
-fn tap_fetch(pack: u32, tap: BrickTap, local: vec3<f32>) -> vec4<f32> {
-    let mask = pack_nearest(pack);
-    if (mask == 0u) {
-        return tap_blend(pack, tap, local);
-    }
-    let exact = tap_nearest(pack, tap, local);
-    if (mask == PACK_MASK) {
-        return exact;
-    }
-    return select(tap_blend(pack, tap, local), exact, nearest_components(mask));
+fn corners_blend(corners: Corners) -> vec4<f32> {
+    let weight = corners.weight;
+    let near = mix(
+        mix(corners.x00, corners.x10, weight.x),
+        mix(corners.x01, corners.x11, weight.x),
+        weight.y,
+    );
+    let far = mix(
+        mix(corners.y00, corners.y10, weight.x),
+        mix(corners.y01, corners.y11, weight.x),
+        weight.y,
+    );
+    return mix(near, far, weight.z);
 }
 
-fn spot_fetch(pack: u32, spot: Spot, voxel: vec3<f32>) -> vec4<f32> {
+fn corners_presence(corners: Corners, channel: u32, component: u32) -> vec4<f32> {
+    let x00 = channel_present(channel, corners.x00[component]);
+    let x10 = channel_present(channel, corners.x10[component]);
+    let x01 = channel_present(channel, corners.x01[component]);
+    let x11 = channel_present(channel, corners.x11[component]);
+    let y00 = channel_present(channel, corners.y00[component]);
+    let y10 = channel_present(channel, corners.y10[component]);
+    let y01 = channel_present(channel, corners.y01[component]);
+    let y11 = channel_present(channel, corners.y11[component]);
+    let weight = corners.weight;
+    let along = mix(
+        mix(x10 - x00, x11 - x01, weight.y),
+        mix(y10 - y00, y11 - y01, weight.y),
+        weight.z,
+    );
+    let across = mix(
+        mix(x01 - x00, x11 - x10, weight.x),
+        mix(y01 - y00, y11 - y10, weight.x),
+        weight.z,
+    );
+    let through = mix(
+        mix(y00 - x00, y10 - x10, weight.x),
+        mix(y01 - x01, y11 - x11, weight.x),
+        weight.y,
+    );
+    let coverage = mix(
+        mix(mix(x00, x10, weight.x), mix(x01, x11, weight.x), weight.y),
+        mix(mix(y00, y10, weight.x), mix(y01, y11, weight.x), weight.y),
+        weight.z,
+    );
+    return vec4<f32>(along, across, through, coverage);
+}
+
+fn corners_label(corners: Corners, channel: u32, component: u32) -> f32 {
+    let values = array<vec4<f32>, 8>(
+        corners.x00,
+        corners.x10,
+        corners.x01,
+        corners.x11,
+        corners.y00,
+        corners.y10,
+        corners.y01,
+        corners.y11,
+    );
+    var best = -1.0;
+    var held = 0.0;
+    for (var index = 0u; index < 8u; index += 1u) {
+        let value = values[index][component];
+        if (channel_present(channel, value) <= 0.0) {
+            continue;
+        }
+        let weight = weight_of(corners.weight, index);
+        if (weight <= held) {
+            continue;
+        }
+        held = weight;
+        best = value;
+    }
+    return best;
+}
+
+fn spot_corners(pack: u32, spot: Spot, voxel: vec3<f32>) -> Corners {
+    if (spot.kind != SPOT_DATA) {
+        return empty_corners();
+    }
+    return tap_corners(pack, spot.tap, spot_local(spot, voxel));
+}
+
+fn spot_blend(pack: u32, spot: Spot, voxel: vec3<f32>) -> vec4<f32> {
     if (spot.kind != SPOT_DATA) {
         return vec4<f32>(0.0);
     }
-    return tap_fetch(pack, spot.tap, spot_local(spot, voxel));
+    return corners_blend(tap_corners(pack, spot.tap, spot_local(spot, voxel)));
 }

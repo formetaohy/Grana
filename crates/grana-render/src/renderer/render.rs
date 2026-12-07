@@ -19,6 +19,7 @@ pub(super) struct Shot {
     pub(super) surfaces: bool,
     pub(super) splats: bool,
     pub(super) volume: bool,
+    pub(super) labels: u32,
 }
 
 impl Shot {
@@ -37,6 +38,12 @@ impl Shot {
                 .channels
                 .iter()
                 .any(|row| row.visible && row.opacity > 0.0),
+            labels: frame
+                .scene
+                .channels
+                .iter()
+                .filter(|row| row.labels.is_some())
+                .count() as u32,
         }
     }
 
@@ -47,6 +54,7 @@ impl Shot {
             transparent: self.transparent,
             splats: self.splats,
             temporal: true,
+            labels: self.labels,
         }
     }
 }
@@ -60,6 +68,7 @@ struct Prepared {
     ready: bool,
     reach: f32,
     lanes: u32,
+    labels: u32,
 }
 
 enum Halt {
@@ -313,6 +322,7 @@ impl Renderer {
 
         let march = plan::ray(frame.camera, table, scene.step_scale, view.height);
         let lanes = resources.channels.next_multiple_of(PACK);
+        let labels = resources.scene.label_lanes() as usize;
         let layers = shot.transparent.then_some(*layer_limit);
         if let Err(detail) = allocate::targets(
             device,
@@ -326,6 +336,7 @@ impl Renderer {
                 volume: shot.volume,
                 peaks: shot.volume && !shot.slice,
                 lanes,
+                labels,
                 layers,
                 fragments,
             },
@@ -428,6 +439,7 @@ impl Renderer {
             ready: outlook.ready,
             reach,
             lanes: lanes as u32,
+            labels: labels as u32,
         })
     }
 
@@ -453,6 +465,8 @@ impl Renderer {
             residence,
             dummy_ao,
             dummy_oit,
+            label_dummy,
+            label_dummy_read,
             profiler,
             ..
         } = self;
@@ -466,7 +480,7 @@ impl Renderer {
         let mut data = prepared.data;
         data.march[3] = frame.scene.step_scale.max(1.0e-3);
         data.jitter = [offset.x, offset.y, phase as f32, 0.0];
-        data.peak = [1, prepared.lanes, 0, 0];
+        data.peak = [prepared.lanes, prepared.labels, 0, 0];
         data.lens = crate::frame::lens(
             frame.camera,
             phase % crate::temporal::APERTURE_PHASE,
@@ -496,6 +510,12 @@ impl Renderer {
         {
             peak.clear(encoder);
         }
+        if shot.volume
+            && !shot.slice
+            && let Some(label) = target.label.as_ref()
+        {
+            label.clear(encoder);
+        }
         let peak = target
             .peak
             .as_ref()
@@ -504,6 +524,14 @@ impl Renderer {
             || resources.peak_dummy_read.clone(),
             crate::peak::Peak::read,
         );
+        let label = target
+            .label
+            .as_ref()
+            .map_or_else(|| label_dummy.clone(), crate::record::Records::write);
+        let label_read = target
+            .label
+            .as_ref()
+            .map_or_else(|| label_dummy_read.clone(), crate::record::Records::read);
         draw::encode(
             draw::Stage {
                 device,
@@ -529,6 +557,8 @@ impl Renderer {
                 data: &data,
                 peak: &peak,
                 peak_read: &peak_read,
+                label: &label,
+                label_read: &label_read,
                 features: draw::Features {
                     region: view.region,
                     slice: shot.slice,

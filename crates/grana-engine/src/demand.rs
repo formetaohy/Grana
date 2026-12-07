@@ -8,6 +8,9 @@ pub fn demand(scene: &Scene) -> Demand {
         .channels
         .iter()
         .any(|channel| channel.enabled && channel.opacity > 0.0);
+    demand.labels = (0..scene.channels.len())
+        .filter(|channel| scene.traced_object(*channel).is_some())
+        .count() as u32;
     for set in scene.objects.iter() {
         if !scene.shown(set) {
             continue;

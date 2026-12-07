@@ -17,6 +17,12 @@ const MARCH: &str = concat!(
     "\n",
     include_str!("shader/color.wgsl"),
     "\n",
+    include_str!("shader/brdf.wgsl"),
+    "\n",
+    include_str!("shader/label_record.wgsl"),
+    "\n",
+    include_str!("shader/label_shading.wgsl"),
+    "\n",
     include_str!("shader/geometry.wgsl"),
     "\n",
     include_str!("shader/brick.wgsl"),
@@ -45,6 +51,8 @@ const COMPOSITE: &str = concat!(
     "\n",
     include_str!("shader/scene.wgsl"),
     "\n",
+    include_str!("shader/label_record.wgsl"),
+    "\n",
     include_str!("shader/project.wgsl"),
     "\n",
     include_str!("shader/peak.wgsl"),
@@ -69,6 +77,8 @@ const SLICE: &str = concat!(
     include_str!("shader/brick.wgsl"),
     "\n",
     include_str!("shader/volume_sample.wgsl"),
+    "\n",
+    include_str!("shader/project.wgsl"),
     "\n",
     include_str!("shader/slice.wgsl")
 );
@@ -101,6 +111,7 @@ pub(crate) struct MarchFrame<'a> {
     pub object: &'a BindGroup,
     pub occupancy: &'a BindGroup,
     pub peak: &'a BindGroup,
+    pub label: &'a BindGroup,
 }
 
 pub(crate) struct PickFrame<'a> {
@@ -110,6 +121,7 @@ pub(crate) struct PickFrame<'a> {
     pub object: &'a BindGroup,
     pub occupancy: &'a BindGroup,
     pub peak: &'a BindGroup,
+    pub label: &'a BindGroup,
 }
 
 pub(crate) struct CompositeFrame<'a> {
@@ -119,6 +131,7 @@ pub(crate) struct CompositeFrame<'a> {
     pub volume: &'a BindGroup,
     pub oit: &'a BindGroup,
     pub peak: &'a BindGroup,
+    pub label: &'a BindGroup,
 }
 
 pub(crate) struct SliceFrame<'a> {
@@ -202,6 +215,7 @@ impl VolumePass {
         pass.set_bind_group(3, frame.object, &[]);
         pass.set_bind_group(4, frame.occupancy, &[]);
         pass.set_bind_group(5, frame.peak, &[]);
+        pass.set_bind_group(6, frame.label, &[]);
         pass.draw(0..3, 0..1);
     }
 
@@ -213,6 +227,7 @@ impl VolumePass {
         pass.set_bind_group(3, frame.object, &[]);
         pass.set_bind_group(4, frame.occupancy, &[]);
         pass.set_bind_group(5, frame.peak, &[]);
+        pass.set_bind_group(6, frame.label, &[]);
         pass.draw(0..3, 0..1);
     }
 
@@ -228,6 +243,7 @@ impl VolumePass {
         pass.set_bind_group(1, frame.volume, &[]);
         pass.set_bind_group(4, frame.oit, &[]);
         pass.set_bind_group(5, frame.peak, &[]);
+        pass.set_bind_group(6, frame.label, &[]);
         pass.draw(0..3, 0..1);
     }
 

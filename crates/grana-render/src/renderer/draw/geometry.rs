@@ -22,6 +22,7 @@ pub(super) struct Stage<'a> {
     pub(super) meshes: Option<&'a MeshPasses>,
     pub(super) data: &'a FrameData,
     pub(super) peak: &'a BindGroup,
+    pub(super) label: &'a BindGroup,
     pub(super) features: Features,
     pub(super) sample: u32,
 }
@@ -42,6 +43,7 @@ pub(super) fn encode(stage: Stage<'_>, marks: &mut Marks<'_>) {
         meshes,
         data,
         peak,
+        label,
         features,
         sample,
     } = stage;
@@ -75,6 +77,7 @@ pub(super) fn encode(stage: Stage<'_>, marks: &mut Marks<'_>) {
                 object: target.scene.depth_group(),
                 occupancy,
                 peak,
+                label,
             },
         );
     }

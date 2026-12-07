@@ -52,8 +52,7 @@ struct ChannelData {
     start: f32,
     inverse: f32,
     threshold: f32,
-    material: f32,
-    nearest: f32,
+    record: f32,
     value_min: f32,
     value_span: f32,
     label_base: f32,
@@ -176,6 +175,10 @@ fn window_count() -> u32 {
 }
 
 fn peak_lane() -> u32 {
+    return frame.peak.x;
+}
+
+fn label_lane() -> u32 {
     return frame.peak.y;
 }
 
@@ -227,8 +230,6 @@ fn channel_tau(index: u32, unit: f32) -> vec4<f32> {
 
 const PACK: u32 = 4u;
 
-const PACK_MASK: u32 = 15u;
-
 const CHANNEL_LIMIT: u32 = 16u;
 
 const PACK_LIMIT: u32 = CHANNEL_LIMIT / PACK;
@@ -241,8 +242,9 @@ fn pack_active(pack: u32) -> bool {
     return (frame.packs.y & (1u << pack)) != 0u;
 }
 
-fn channel_nearest(index: u32) -> bool {
-    return channels[index].nearest > 0.5;
+fn channel_present(index: u32, unit: f32) -> f32 {
+    let background = u32(channels[index].label_base);
+    return select(1.0, 0.0, label_index(index, unit) == background);
 }
 
 fn label_index(index: u32, unit: f32) -> u32 {
@@ -262,22 +264,15 @@ fn label_selected(index: u32, unit: f32) -> f32 {
 }
 
 fn channel_categorical(index: u32) -> bool {
-    return channels[index].material > 0.5;
+    return channels[index].record >= 0.0;
+}
+
+fn channel_record(index: u32) -> u32 {
+    return u32(channels[index].record);
 }
 
 fn volume_active() -> bool {
     return frame.packs.x != 0u;
-}
-
-fn pack_nearest(pack: u32) -> u32 {
-    var mask = 0u;
-    for (var component = 0u; component < PACK; component += 1u) {
-        let channel = pack * PACK + component;
-        if (channel_active(channel) && channel_nearest(channel)) {
-            mask |= 1u << component;
-        }
-    }
-    return mask;
 }
 
 fn region_active() -> bool {

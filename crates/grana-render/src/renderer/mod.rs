@@ -253,6 +253,8 @@ pub struct Renderer {
     dummy_oit: Oit,
     dummy_ao: BindGroup,
     dummy_volume: crate::target::Unreached,
+    label_dummy: BindGroup,
+    label_dummy_read: BindGroup,
     atlas_sampler: Sampler,
     time: u32,
     budget: u64,
@@ -325,6 +327,7 @@ impl Renderer {
         let dummy_oit = Oit::new(device, &layouts, crate::fragment::Fragment::singleton());
         let dummy_ao = crate::ao::dummy(device, queue, &layouts);
         let dummy_volume = crate::target::Unreached::new(device, queue);
+        let (label_dummy, label_dummy_read) = crate::record::dummy(device, &layouts);
         let atlas_sampler = device.create_sampler(&SamplerDescriptor {
             label: Some("grana.atlas.sampler"),
             address_mode_u: wgpu::AddressMode::ClampToEdge,
@@ -358,6 +361,8 @@ impl Renderer {
             dummy_oit,
             dummy_ao,
             dummy_volume,
+            label_dummy,
+            label_dummy_read,
             atlas_sampler,
             time: 0,
             budget,
@@ -1367,6 +1372,7 @@ impl Renderer {
                     object: objects,
                     occupancy: &resources.occupancy_group,
                     peak: &peak,
+                    label: &self.label_dummy,
                 },
             );
             if let Some(meshes) = meshes.as_ref() {
