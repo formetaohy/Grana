@@ -11,14 +11,6 @@ impl Frustum {
         Self { planes, region }
     }
 
-    pub(crate) fn count(&self, level: Level) -> usize {
-        let grid = BrickGrid::new(level.extent()).counts();
-        if grid.contains(&0) {
-            return 0;
-        }
-        self.visit(level, [0; 3], grid)
-    }
-
     pub(crate) fn gather(&self, level: Level) -> Vec<u32> {
         let grid = BrickGrid::new(level.extent()).counts();
         let mut indices = Vec::new();
@@ -73,36 +65,6 @@ impl Frustum {
         right[axis] = middle;
         self.collect(level, grid, low, left, indices);
         self.collect(level, grid, right, high, indices);
-    }
-
-    fn visit(&self, level: Level, low: [u32; 3], high: [u32; 3]) -> usize {
-        let extent = level.extent();
-        let limits = [extent.x(), extent.y(), extent.z()];
-        let first = low.map(|value| value * BRICK_SIDE);
-        let last = [0, 1, 2].map(|axis| (high[axis] * BRICK_SIDE).min(limits[axis]));
-        let (low_world, high_world) = level.cell_bounds(first, last);
-        let low_world = Vec3::from(low_world);
-        let high_world = Vec3::from(high_world);
-        if self.beyond_frustum(low_world, high_world) || self.outside_region(low_world, high_world)
-        {
-            return 0;
-        }
-        let bricks = brick_count(low, high);
-        if self.within_frustum(low_world, high_world) && self.within_region(low_world, high_world) {
-            return bricks;
-        }
-        if bricks == 1 {
-            return 1;
-        }
-        let axis = (0..3)
-            .max_by_key(|axis| high[*axis] - low[*axis])
-            .expect("a node spans three axes");
-        let middle = low[axis] + (high[axis] - low[axis]).div_ceil(2);
-        let mut left = high;
-        left[axis] = middle;
-        let mut right = low;
-        right[axis] = middle;
-        self.visit(level, low, left) + self.visit(level, right, high)
     }
 
     fn beyond_frustum(&self, low: Vec3, high: Vec3) -> bool {

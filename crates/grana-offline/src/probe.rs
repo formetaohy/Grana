@@ -50,20 +50,24 @@ pub(crate) fn scan(scan: Scan<'_>) -> Result<Option<Probe>, grana_i18n::Fault> {
             let camera = plan::camera(&pose.camera);
             (
                 pose.time,
-                grana_render::visible(pyramid, &camera, size, plan.region),
+                grana_render::demanded(pyramid, &camera, size, plan.region, 0),
             )
         })
         .collect::<Vec<_>>();
-    for (_, visible) in views.iter_mut() {
-        visible.bricks.sort_unstable();
+    for (_, levels) in views.iter_mut() {
+        for demand in levels.iter_mut() {
+            demand.bricks.sort_unstable();
+        }
     }
     let total = views
         .iter()
-        .map(|(_, visible)| visible.bricks.len())
+        .flat_map(|(_, levels)| levels.iter())
+        .map(|demand| demand.bricks.len())
         .sum::<usize>() as u32;
     let finest = views
         .iter()
-        .map(|(_, visible)| visible.level)
+        .flat_map(|(_, levels)| levels.iter())
+        .map(|demand| demand.level)
         .min()
         .unwrap_or(0);
     let mut visited = 0u32;
@@ -71,65 +75,67 @@ pub(crate) fn scan(scan: Scan<'_>) -> Result<Option<Probe>, grana_i18n::Fault> {
     let cache_bytes = (limit as u64).saturating_mul(pyramid.brick_bytes().max(1));
     let mut cache = Cache::new(cache_bytes.min(CACHE_LIMIT));
     let mut counts = Vec::with_capacity(views.len());
-    'views: for (time, visible) in &views {
+    'views: for (time, levels) in &views {
         let warps = scene.drift_warps(*time);
         let mut count = 0usize;
-        let grid = BrickGrid::new(pyramid.level(visible.level).extent());
-        for chunk in visible.bricks.chunks(CHUNK) {
-            if cancel.load(Ordering::Relaxed) {
-                return Ok(None);
-            }
-            let mut fresh = Vec::with_capacity(chunk.len());
-            for index in chunk {
-                match known.get(&(*time, visible.level, *index)) {
-                    Some(true) => {}
-                    Some(false) => count += 1,
-                    None => fresh.push(*index),
+        for demand in levels {
+            let grid = BrickGrid::new(pyramid.level(demand.level).extent());
+            for chunk in demand.bricks.chunks(CHUNK) {
+                if cancel.load(Ordering::Relaxed) {
+                    return Ok(None);
                 }
-            }
-            if count > limit {
-                counts.push(count);
-                break 'views;
-            }
-            let probed = fresh
-                .par_iter()
-                .map(|index| {
-                    let request =
-                        BrickRequest::new(*time, visible.level, grid.coord(*index as usize));
-                    let Some(fill) = bricks
-                        .empty(request, &warps)
-                        .map_err(|error| grana_i18n::Fault::external(error.to_string()))?
-                    else {
-                        let data = bricks
-                            .read(request, &warps)
-                            .map_err(|error| grana_i18n::Fault::external(error.to_string()))?;
-                        let packed = PackedBrick::of(&data, pyramid, request.channels);
-                        let empty = packed.empty();
-                        return Ok((*index, Some((request, packed)), empty));
-                    };
-                    Ok((
-                        *index,
-                        None,
-                        fill_is_background(pyramid, fill, request.channels),
-                    ))
-                })
-                .collect::<Result<Vec<_>, grana_i18n::Fault>>()?;
-            for (index, packed, hollow) in probed {
-                known.insert((*time, visible.level, index), hollow);
-                if hollow {
-                    continue;
-                }
-                count += 1;
-                if let Some((request, packed)) = packed {
-                    cache.insert(request, packed);
+                let mut fresh = Vec::with_capacity(chunk.len());
+                for index in chunk {
+                    match known.get(&(*time, demand.level, *index)) {
+                        Some(true) => {}
+                        Some(false) => count += 1,
+                        None => fresh.push(*index),
+                    }
                 }
                 if count > limit {
                     counts.push(count);
                     break 'views;
                 }
+                let probed = fresh
+                    .par_iter()
+                    .map(|index| {
+                        let request =
+                            BrickRequest::new(*time, demand.level, grid.coord(*index as usize));
+                        let Some(fill) = bricks
+                            .empty(request, &warps)
+                            .map_err(|error| grana_i18n::Fault::external(error.to_string()))?
+                        else {
+                            let data = bricks
+                                .read(request, &warps)
+                                .map_err(|error| grana_i18n::Fault::external(error.to_string()))?;
+                            let packed = PackedBrick::of(&data, pyramid, request.channels);
+                            let empty = packed.empty();
+                            return Ok((*index, Some((request, packed)), empty));
+                        };
+                        Ok((
+                            *index,
+                            None,
+                            fill_is_background(pyramid, fill, request.channels),
+                        ))
+                    })
+                    .collect::<Result<Vec<_>, grana_i18n::Fault>>()?;
+                for (index, packed, hollow) in probed {
+                    known.insert((*time, demand.level, index), hollow);
+                    if hollow {
+                        continue;
+                    }
+                    count += 1;
+                    if let Some((request, packed)) = packed {
+                        cache.insert(request, packed);
+                    }
+                    if count > limit {
+                        counts.push(count);
+                        break 'views;
+                    }
+                }
+                visited += chunk.len() as u32;
+                progress(visited, total);
             }
-            visited += chunk.len() as u32;
-            progress(visited, total);
         }
         counts.push(count);
     }

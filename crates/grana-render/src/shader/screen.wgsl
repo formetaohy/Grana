@@ -16,27 +16,6 @@ fn vs_main(@builtin(vertex_index) index: u32) -> VertexOutput {
     return output;
 }
 
-fn pcg2d(input: vec2<u32>) -> vec2<u32> {
-    var v = input * 1664525u + 1013904223u;
-    v.x += v.y * 1664525u;
-    v.y += v.x * 1664525u;
-    v ^= v >> vec2<u32>(16u, 16u);
-    v.x += v.y * 1664525u;
-    v.y += v.x * 1664525u;
-    v ^= v >> vec2<u32>(16u, 16u);
-    return v;
-}
-
-fn hp_mix(input: u32) -> u32 {
-    var value = input;
-    value ^= value >> 16u;
-    value *= 0x21f0aaadu;
-    value ^= value >> 15u;
-    value *= 0xd35a2d97u;
-    value ^= value >> 15u;
-    return value ^ 0xe6fe3bebu;
-}
-
 fn reversed_bit_owen(input: u32, seed: u32) -> u32 {
     var value = input;
     value ^= value * 0x3d20adeau;

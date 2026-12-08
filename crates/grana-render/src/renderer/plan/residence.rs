@@ -1,11 +1,10 @@
 use std::collections::HashSet;
 
-use super::super::residency::{Mode, Resolution, ViewKey, ViewState};
+use super::super::residency::{Resolution, ViewKey, ViewState};
 use super::super::signature::digest;
 use super::super::view::View;
 use super::super::*;
 use crate::atlas::Standing;
-use crate::planner::{TargetView, volume_target};
 use crate::schema::Versions;
 use crate::window::Window;
 use grana_volume::{BRICK_SIDE, BrickGrid, Reel};
@@ -129,38 +128,65 @@ impl Visible {
     }
 }
 
-fn window_for(pyramid: &Pyramid, target: usize, budget: usize, assured: bool) -> Window {
-    match assured {
-        true => Window::assured(pyramid, target, budget),
-        false => Window::progressive(pyramid, target, budget),
-    }
+fn window_for(pyramid: &Pyramid, target: usize, last: usize, budget: usize) -> Window {
+    Window::of(pyramid, target, last, budget)
 }
 
-fn fitted(
-    pyramid: &Pyramid,
-    camera: &Camera,
+struct Reach {
     region: Region,
     aspect: f32,
-    wanted: usize,
-    budget: usize,
-    assured: bool,
-) -> usize {
+    height: f32,
+    target: usize,
+    last: usize,
+}
+
+fn fitted(pyramid: &Pyramid, camera: &Camera, reach: &Reach, budget: usize) -> usize {
     let radius = 0.5 * Vec3::from(pyramid.level(0).world_extent()).length();
-    let planes = crate::frame::planes(camera.view_projection(aspect, radius));
-    let frustum = crate::culling::Frustum::new(planes, region);
-    let count = pyramid.level_count();
-    let mut target = wanted;
-    while target + 1 < count {
-        let visible = window_for(pyramid, target, budget, assured)
-            .levels()
-            .map(|level| frustum.count(pyramid.level(level)))
-            .sum::<usize>();
-        if visible <= budget {
+    let planes = crate::frame::planes(camera.view_projection(reach.aspect, radius));
+    let frustum = crate::culling::Frustum::new(planes, reach.region);
+    let visible = (reach.target..=reach.last)
+        .map(|level| {
+            frustum
+                .gather(pyramid.level(level))
+                .into_iter()
+                .filter(|index| needed(pyramid, camera, reach.height, level, *index as usize))
+                .count()
+        })
+        .collect::<Vec<_>>();
+    let mut fitted = reach.target;
+    while fitted + 1 < pyramid.level_count() && fitted < reach.last {
+        if visible.iter().skip(fitted - reach.target).sum::<usize>() <= budget {
             break;
         }
-        target += 1;
+        fitted += 1;
     }
-    target
+    fitted
+}
+
+fn needed(pyramid: &Pyramid, camera: &Camera, height: f32, level: usize, index: usize) -> bool {
+    let source = pyramid.level(level);
+    let grid = BrickGrid::new(source.extent());
+    let counts = grid.counts();
+    let cell = grid.coord(index);
+    let origin = [
+        cell.x() * BRICK_SIDE,
+        cell.y() * BRICK_SIDE,
+        cell.z() * BRICK_SIDE,
+    ];
+    let far = [
+        (origin[0] + BRICK_SIDE).min(counts[0] * BRICK_SIDE),
+        (origin[1] + BRICK_SIDE).min(counts[1] * BRICK_SIDE),
+        (origin[2] + BRICK_SIDE).min(counts[2] * BRICK_SIDE),
+    ];
+    let (low, high) = source.cell_bounds(origin, far);
+    crate::planner::brick_needed(
+        pyramid,
+        camera,
+        height,
+        level,
+        Vec3::from(low),
+        Vec3::from(high),
+    )
 }
 
 pub(crate) struct Adapt<'a> {
@@ -173,9 +199,7 @@ pub(crate) struct Adapt<'a> {
     pub(crate) size: [u32; 2],
     pub(crate) time: u32,
     pub(crate) versions: Versions,
-    pub(crate) assured: bool,
     pub(crate) awaits: bool,
-    pub(crate) finest: bool,
     pub(crate) level: Option<usize>,
     pub(crate) first: usize,
     pub(crate) atlas: &'a Atlas,
@@ -491,6 +515,7 @@ impl Residence {
         let planes = crate::frame::planes(camera.view_projection(view.aspect, radius));
         let frustum = crate::culling::Frustum::new(planes, region);
         let eye = camera.eye();
+        let height = view.height as f32;
         for held in &mut self.visible {
             held.begin(0);
         }
@@ -502,7 +527,11 @@ impl Residence {
             let count = grid.count();
             self.visible[level].begin(count);
             let source = pyramid.level(level);
-            let mut ranked = frustum.gather(source);
+            let mut ranked = frustum
+                .gather(source)
+                .into_iter()
+                .filter(|index| needed(pyramid, camera, height, level, *index as usize))
+                .collect::<Vec<_>>();
             total += ranked.len();
             if ranked.is_empty() {
                 continue;
@@ -567,21 +596,18 @@ impl Residence {
             size,
             time,
             versions,
-            assured,
             awaits,
-            finest,
             level: pinned,
             first,
             atlas: _,
         } = adapt;
-        let wanted = pinned.unwrap_or_else(|| {
-            volume_target(TargetView {
-                pyramid,
-                camera,
-                height: view.height as f32,
-                first,
-            })
-        });
+        let height = view.height as f32;
+        let spanned = crate::planner::span(pyramid, camera, height, first);
+        let wanted = match pinned {
+            Some(floor) => spanned.0.max(floor),
+            None => spanned.0,
+        };
+        let last = spanned.1.max(wanted);
         let shift = match self.shift {
             Some((level, frames)) if level == wanted => frames + 1,
             _ => 1,
@@ -595,34 +621,31 @@ impl Residence {
         let input = ViewKey::of(
             self.epoch,
             self.stamp(versions.topology()),
-            Mode { assured },
             time,
             ViewState {
                 camera,
                 size,
                 region,
-                window: window_for(pyramid, target, budget, assured),
+                window: window_for(pyramid, target, last, budget),
                 quantum,
             },
         );
         let changed = self.key != Some(input) || self.time != Some(time);
-        let window = match (changed, finest) {
-            (true, true) => window_for(pyramid, target, budget, assured),
-            (true, false) => {
-                let held = fitted(
-                    pyramid,
-                    camera,
+        let window = match changed {
+            true => {
+                let reach = Reach {
                     region,
-                    view.aspect,
+                    aspect: view.aspect,
+                    height,
                     target,
-                    budget,
-                    assured,
-                );
-                window_for(pyramid, held, budget, assured)
+                    last,
+                };
+                let held = fitted(pyramid, camera, &reach, budget);
+                window_for(pyramid, held, last, budget)
             }
-            (false, _) => self
+            false => self
                 .window
-                .unwrap_or_else(|| window_for(pyramid, target, budget, assured)),
+                .unwrap_or_else(|| window_for(pyramid, target, last, budget)),
         };
         let restored = self.window.is_some_and(|held| held.target != window.target);
         if !volume {
@@ -645,7 +668,7 @@ impl Residence {
         }
         let settled = !volume || self.complete();
         let starved = volume && self.paced.observe(self.absent);
-        let truncated = window.truncates() || self.lost > 0;
+        let truncated = window.target > wanted;
         let shown = !volume || self.shown.is_none_or(|held| held == time);
         let ready = settled || starved || truncated || (!awaits && shown);
         let awaiting = volume && !settled && !starved && shown;

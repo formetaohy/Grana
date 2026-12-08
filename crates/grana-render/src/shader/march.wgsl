@@ -149,12 +149,12 @@ fn corners_normal(
     return volume_gradient(vec3<f32>(along, across, through) * scale);
 }
 
-fn noise_spread(channel: u32, spot: Spot, gradient: vec3<f32>) -> f32 {
+fn noise_spread(channel: u32, scale: vec3<f32>, gradient: vec3<f32>) -> f32 {
     let noise = channel_noise(channel);
     if (noise.y <= 0.0) {
         return 0.0;
     }
-    let volume_ratio = spot.scale.x * spot.scale.y * spot.scale.z;
+    let volume_ratio = scale.x * scale.y * scale.z;
     if (volume_ratio <= 1.0e-6) {
         return 0.0;
     }
@@ -164,9 +164,9 @@ fn noise_spread(channel: u32, spot: Spot, gradient: vec3<f32>) -> f32 {
         return 0.0;
     }
     let covariance = vec3<f32>(
-        residual * spot.scale.x * spot.scale.x * dot(volume_inverse(0u), volume_inverse(0u)),
-        residual * spot.scale.y * spot.scale.y * dot(volume_inverse(1u), volume_inverse(1u)),
-        residual * spot.scale.z * spot.scale.z * dot(volume_inverse(2u), volume_inverse(2u)),
+        residual * scale.x * scale.x * dot(volume_inverse(0u), volume_inverse(0u)),
+        residual * scale.y * scale.y * dot(volume_inverse(1u), volume_inverse(1u)),
+        residual * scale.z * scale.z * dot(volume_inverse(2u), volume_inverse(2u)),
     );
     let total = covariance.x + covariance.y + covariance.z;
     let unit = gradient * inverseSqrt(reach);
@@ -201,32 +201,49 @@ fn label_field(coverage: f32) -> f32 {
     return coverage - LABEL_ISOVALUE;
 }
 
-fn field_at(pack: u32, channel: u32, component: u32, spot: Spot, voxel: vec3<f32>) -> f32 {
-    let corners = spot_corners(pack, spot, voxel);
+fn mixture_blend(walk: Walk, pack: u32, voxel: vec3<f32>) -> vec4<f32> {
+    var fine = vec4<f32>(0.0);
+    if (walk.fine.kind == SPOT_DATA) {
+        fine = corners_blend(spot_corners(pack, walk.fine, voxel));
+    }
+    if (walk.weight <= 0.0 || walk.coarse.kind != SPOT_DATA) {
+        return fine;
+    }
+    return mix(fine, corners_blend(spot_corners(pack, walk.coarse, voxel)), walk.weight);
+}
+
+fn mixture_scale(walk: Walk) -> vec3<f32> {
+    if (walk.weight <= 0.0 || walk.fine.tap.slot == walk.coarse.tap.slot) {
+        return walk.fine.scale;
+    }
+    return mix(walk.fine.scale, walk.coarse.scale, walk.weight);
+}
+
+fn field_at(walk: Walk, pack: u32, channel: u32, component: u32, voxel: vec3<f32>) -> f32 {
     if (channel_categorical(channel)) {
+        let corners = spot_corners(pack, walk.nearest, voxel);
         return label_field(corners_value(corners, channel, component, true));
     }
-    return scalar_field(channel, corners_blend(corners)[component]);
+    return scalar_field(channel, mixture_blend(walk, pack, voxel)[component]);
 }
 
 fn surface_hit(
+    walk: Walk,
     pack: u32,
     channel: u32,
     component: u32,
-    spot: Spot,
-    ray: VoxelRay,
     cursor: f32,
     stride: f32,
     begin: f32,
 ) -> f32 {
     var low = cursor - stride;
-    if (low < begin || field_at(pack, channel, component, spot, voxel_at(ray, low)) >= 0.0) {
+    if (low < begin || field_at(walk, pack, channel, component, voxel_at(walk.ray, low)) >= 0.0) {
         return cursor;
     }
     var high = cursor;
     for (var round = 0u; round < REFINE_ROUNDS; round += 1u) {
         let middle = 0.5 * (low + high);
-        let field = field_at(pack, channel, component, spot, voxel_at(ray, middle));
+        let field = field_at(walk, pack, channel, component, voxel_at(walk.ray, middle));
         if (field < 0.0) {
             low = middle;
         } else {
@@ -282,8 +299,7 @@ fn surface_label(
     channel: u32,
     component: u32,
     pack: u32,
-    spot: Spot,
-    ray: VoxelRay,
+    walk: Walk,
     origin: vec3<f32>,
     direction: vec3<f32>,
     cursor: f32,
@@ -295,9 +311,9 @@ fn surface_label(
     if (held.a > 0.0 || coverage < LABEL_ISOVALUE) {
         return -1.0;
     }
-    let hit = surface_hit(pack, channel, component, spot, ray, cursor, stride, begin);
-    let voxel = voxel_at(ray, hit);
-    let corners = spot_corners(pack, spot, voxel);
+    let hit = surface_hit(walk, pack, channel, component, cursor, stride, begin);
+    let voxel = voxel_at(walk.ray, hit);
+    let corners = spot_corners(pack, walk.nearest, voxel);
     if (corners_value(corners, channel, component, true) < LABEL_ISOVALUE) {
         return -1.0;
     }
@@ -310,7 +326,7 @@ fn surface_label(
         return -1.0;
     }
     let position = origin + direction * hit;
-    let gradient = corners_normal(corners, channel, component, true, spot.scale);
+    let gradient = corners_normal(corners, channel, component, true, walk.nearest.scale);
     lane_state[channel] = shaded_lane(
         project_colour(channel, label),
         alpha,
@@ -363,12 +379,22 @@ fn project_scalar(
     return false;
 }
 
+fn mixture_normal(walk: Walk, pack: u32, channel: u32, component: u32, voxel: vec3<f32>) -> vec3<f32> {
+    var gradient = vec3<f32>(0.0);
+    if (walk.fine.kind == SPOT_DATA) {
+        gradient = corners_normal(spot_corners(pack, walk.fine, voxel), channel, component, false, walk.fine.scale);
+    }
+    if (walk.weight <= 0.0 || walk.coarse.kind != SPOT_DATA) {
+        return gradient;
+    }
+    return mix(gradient, corners_normal(spot_corners(pack, walk.coarse, voxel), channel, component, false, walk.coarse.scale), walk.weight);
+}
+
 fn surface_scalar(
     channel: u32,
     component: u32,
     pack: u32,
-    spot: Spot,
-    ray: VoxelRay,
+    walk: Walk,
     origin: vec3<f32>,
     direction: vec3<f32>,
     cursor: f32,
@@ -380,10 +406,9 @@ fn surface_scalar(
     if (held.a > 0.0 || channel_empty(channel, value)) {
         return -1.0;
     }
-    let hit = surface_hit(pack, channel, component, spot, ray, cursor, stride, begin);
-    let voxel = voxel_at(ray, hit);
-    let corners = spot_corners(pack, spot, voxel);
-    let refined = corners_blend(corners)[component];
+    let hit = surface_hit(walk, pack, channel, component, cursor, stride, begin);
+    let voxel = voxel_at(walk.ray, hit);
+    let refined = mixture_blend(walk, pack, voxel)[component];
     if (channel_empty(channel, refined)) {
         return -1.0;
     }
@@ -392,8 +417,9 @@ fn surface_scalar(
         return -1.0;
     }
     let position = origin + direction * hit;
-    let gradient = corners_normal(corners, channel, component, false, spot.scale);
-    let spread = noise_spread(channel, spot, gradient);
+    let gradient = mixture_normal(walk, pack, channel, component, voxel);
+    let scale = mixture_scale(walk);
+    let spread = noise_spread(channel, scale, gradient);
     lane_state[channel] = shaded_lane(
         project_colour(channel, refined),
         alpha,
@@ -421,8 +447,8 @@ fn march_volume(pixel: vec2<i32>, resolution: Resolution) -> March {
     let ray = voxel_ray(origin, direction);
     var t = begin;
     var walk = walk_open(ray, begin, finish);
-    var held = 0xffffffffu;
-    var occupied = true;
+    var held = vec2<u32>(0xffffffffu, 0xffffffffu);
+    var occupied = vec2<bool>(true, true);
     var samples = 0u;
     var cells = 0u;
     while (t < finish && samples < frame.bounds.w && cells < frame.bounds.y) {
@@ -431,35 +457,47 @@ fn march_volume(pixel: vec2<i32>, resolution: Resolution) -> March {
         }
         if (t >= walk.exit) {
             walk = walk_open(ray, t, finish);
-            held = 0xffffffffu;
-            occupied = true;
+            held = vec2<u32>(0xffffffffu, 0xffffffffu);
+            occupied = vec2<bool>(true, true);
             continue;
         }
         let limit = min(walk.exit, finish);
-        if (walk.spot.kind != SPOT_DATA) {
+        if (walk.fine.kind != SPOT_DATA) {
             cells += 1u;
             t = limit;
             continue;
         }
-        let slot = walk.spot.tap.slot;
-        if (!occupied_brick(slot)) {
+        let slot = walk.fine.tap.slot;
+        let slot_coarse = select(0u, walk.coarse.tap.slot, walk.weight > 0.0 && walk.coarse.kind == SPOT_DATA);
+        if (!occupied_brick(slot) && (slot_coarse == 0u || !occupied_brick(slot_coarse))) {
             cells += 1u;
             t = limit;
             continue;
         }
-        let stride = frame.march.x / spot_scale(walk.spot);
+        let stride = frame.march.x / walk_scale(walk);
         let advance = max(length(walk.ray.rate) * stride, 1.0e-6);
         var cursor = t;
         while (cursor < limit && samples < frame.bounds.w && cells < frame.bounds.y) {
             cells += 1u;
             let voxel = walk_voxel(walk, cursor);
-            let cell = cell_index(cell_coord(walk_local(walk, voxel)));
-            if (cell != held) {
-                held = cell;
-                occupied = occupied_cell(slot, cell);
+            let local = spot_local(walk.fine, voxel);
+            let cell = cell_index(cell_coord(local));
+            if (cell != held.x) {
+                held.x = cell;
+                occupied.x = occupied_cell(slot, cell);
             }
-            if (!occupied) {
-                cursor = min(cursor + max(walk_cell_span(walk, voxel), stride), limit);
+            var skipped = !occupied.x;
+            if (walk.weight > 0.0 && walk.coarse.kind == SPOT_DATA) {
+                let local_coarse = spot_local(walk.coarse, voxel);
+                let cell_coarse = cell_index(cell_coord(local_coarse));
+                if (cell_coarse != held.y) {
+                    held.y = cell_coarse;
+                    occupied.y = occupied_cell(slot_coarse, cell_coarse);
+                }
+                skipped = skipped && !occupied.y;
+            }
+            if (skipped) {
+                cursor = min(cursor + max(cell_span(walk.fine, voxel, walk.ray.rate), stride), limit);
                 continue;
             }
             let position = origin + direction * cursor;
@@ -469,8 +507,8 @@ fn march_volume(pixel: vec2<i32>, resolution: Resolution) -> March {
                 if (!pack_active(pack)) {
                     continue;
                 }
-                let corners = spot_corners(pack, walk.spot, voxel);
-                let values = corners_blend(corners);
+                let values = mixture_blend(walk, pack, voxel);
+                let corners = spot_corners(pack, walk.nearest, voxel);
                 for (var component = 0u; component < PACK; component += 1u) {
                     let channel = pack * PACK + component;
                     if (!channel_active(channel)) {
@@ -485,8 +523,7 @@ fn march_volume(pixel: vec2<i32>, resolution: Resolution) -> March {
                                 channel,
                                 component,
                                 pack,
-                                walk.spot,
-                                ray,
+                                walk,
                                 origin,
                                 direction,
                                 cursor,
@@ -499,8 +536,7 @@ fn march_volume(pixel: vec2<i32>, resolution: Resolution) -> March {
                                 channel,
                                 component,
                                 pack,
-                                walk.spot,
-                                ray,
+                                walk,
                                 origin,
                                 direction,
                                 cursor,

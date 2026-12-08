@@ -3,7 +3,10 @@ const WALK_TIE: f32 = 1.0e-3;
 
 struct Walk {
     ray: VoxelRay,
-    spot: Spot,
+    fine: Spot,
+    coarse: Spot,
+    nearest: Spot,
+    weight: f32,
     exit: f32,
 }
 
@@ -13,28 +16,52 @@ fn inside_volume(voxel: vec3<f32>) -> bool {
     return all(voxel >= -slack) && all(voxel <= dims + slack);
 }
 
+fn walk_exit(ray: VoxelRay, spot: Spot) -> f32 {
+    let box = spot_box(spot);
+    return box_reach(ray, box[0], box[1]);
+}
+
 fn walk_open(ray: VoxelRay, begin: f32, finish: f32) -> Walk {
     let tie = WALK_TIE / max(length(ray.rate), 1.0e-9);
-    let spot = volume_spot(voxel_at(ray, begin + tie));
-    let box = spot_box(spot);
-    let reach = box_reach(ray, box[0], box[1]);
-    let floor = begin + max(begin, 1.0) * WALK_EPSILON;
-    return Walk(ray, spot, min(max(reach, floor), finish));
+    let entry = voxel_at(ray, begin + tie);
+    let pair = level_pair(level_measure(entry));
+    let base = u32(pair.x);
+    let count = window_count();
+    var fine = volume_spot(entry, base);
+    var coarse = volume_spot(entry, min(base + 1u, count - 1u));
+    var weight = pair.y;
+    if (base + 1u >= count || fine.kind != SPOT_DATA) {
+        fine = coarse;
+        weight = 0.0;
+    } else if (coarse.kind != SPOT_DATA) {
+        weight = 0.0;
+    }
+    let reach = min(walk_exit(ray, fine), walk_exit(ray, coarse));
+    let step = begin + max(begin, 1.0) * WALK_EPSILON;
+    return Walk(
+        ray,
+        fine,
+        coarse,
+        volume_spot(entry, base + u32(pair.y + 0.5)),
+        weight,
+        min(max(reach, step), finish),
+    );
 }
 
 fn walk_voxel(walk: Walk, t: f32) -> vec3<f32> {
     return voxel_at(walk.ray, t);
 }
 
-fn walk_local(walk: Walk, voxel: vec3<f32>) -> vec3<f32> {
-    return spot_local(walk.spot, voxel);
+fn walk_scale(walk: Walk) -> f32 {
+    let fine = min(walk.fine.scale.x, min(walk.fine.scale.y, walk.fine.scale.z));
+    if (walk.weight <= 0.0) {
+        return fine;
+    }
+    let coarse = min(walk.coarse.scale.x, min(walk.coarse.scale.y, walk.coarse.scale.z));
+    return mix(fine, coarse, walk.weight);
 }
 
-fn walk_cell_span(walk: Walk, voxel: vec3<f32>) -> f32 {
-    let box = spot_cell_box(walk.spot, voxel);
-    return box_span(box[0], box[1], voxel, walk.ray.rate);
-}
-
-fn spot_scale(spot: Spot) -> f32 {
-    return min(spot.scale.x, min(spot.scale.y, spot.scale.z));
+fn cell_span(spot: Spot, voxel: vec3<f32>, rate: vec3<f32>) -> f32 {
+    let box = spot_cell_box(spot, voxel);
+    return box_span(box[0], box[1], voxel, rate);
 }

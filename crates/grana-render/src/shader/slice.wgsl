@@ -1,7 +1,18 @@
 fn slice_color(point: vec3<f32>) -> vec4<f32> {
     let voxel = volume_local(point) * frame.dims.xyz;
-    let spot = volume_spot(voxel);
-    if (spot.kind != SPOT_DATA) {
+    let pair = level_pair(level_measure(voxel));
+    let base = u32(pair.x);
+    let count = window_count();
+    var fine = volume_spot(voxel, base);
+    var coarse = volume_spot(voxel, min(base + 1u, count - 1u));
+    var weight = pair.y;
+    if (base + 1u >= count || fine.kind != SPOT_DATA) {
+        fine = coarse;
+        weight = 0.0;
+    } else if (coarse.kind != SPOT_DATA) {
+        weight = 0.0;
+    }
+    if (fine.kind != SPOT_DATA) {
         return vec4<f32>(0.0);
     }
     var radiance = vec3<f32>(0.0);
@@ -10,7 +21,13 @@ fn slice_color(point: vec3<f32>) -> vec4<f32> {
         if (!pack_active(pack)) {
             continue;
         }
-        let values = spot_blend(pack, spot, voxel);
+        var values = vec4<f32>(0.0);
+        if (fine.kind == SPOT_DATA) {
+            values = spot_blend(pack, fine, voxel);
+        }
+        if (weight > 0.0 && coarse.kind == SPOT_DATA) {
+            values = mix(values, spot_blend(pack, coarse, voxel), weight);
+        }
         for (var component = 0u; component < PACK; component += 1u) {
             let channel = pack * PACK + component;
             if (!channel_active(channel)) {

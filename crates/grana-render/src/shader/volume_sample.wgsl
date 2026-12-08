@@ -35,30 +35,38 @@ fn volume_record(index: u32) -> BrickRecord {
     return bricks[index];
 }
 
-fn volume_spot(voxel: vec3<f32>) -> Spot {
+fn spot_data(rank: u32, voxel: vec3<f32>) -> Spot {
+    let field = level_field(rank);
+    let position = level_position(field, voxel);
+    let cell = brick_of(field.grid.xyz, field.dims.xyz, position);
+    let record = volume_record(field.grid.w + brick_index(field.grid.xyz, cell));
+    let slot = brick_slot(record);
+    let base = brick_origin(cell);
+    if (slot != 0u) {
+        return Spot(brick_tap(slot - 1u, base), field.scale.xyz, field.shift.xyz, SPOT_DATA);
+    }
+    if (brick_hollow(record)) {
+        return Spot(brick_tap(NO_SLOT, base), field.scale.xyz, field.shift.xyz, SPOT_EMPTY);
+    }
+    return Spot(brick_tap(NO_SLOT, base), field.scale.xyz, field.shift.xyz, SPOT_NONE);
+}
+
+fn volume_spot(voxel: vec3<f32>, floor: u32) -> Spot {
     let count = window_count();
-    for (var rank = 0u; rank < count; rank += 1u) {
-        let field = level_field(rank);
-        let position = level_position(field, voxel);
-        let cell = brick_of(field.grid.xyz, field.dims.xyz, position);
-        let record = volume_record(field.grid.w + brick_index(field.grid.xyz, cell));
-        let slot = brick_slot(record);
-        let base = brick_origin(cell);
-        if (slot != 0u) {
-            return Spot(brick_tap(slot - 1u, base), field.scale.xyz, field.shift.xyz, SPOT_DATA);
-        }
-        if (brick_hollow(record)) {
-            return Spot(brick_tap(NO_SLOT, base), field.scale.xyz, field.shift.xyz, SPOT_EMPTY);
+    let ideal = min(floor, count - 1u);
+    for (var rank = ideal; rank < count; rank += 1u) {
+        let spot = spot_data(rank, voxel);
+        if (spot.kind != SPOT_NONE) {
+            return spot;
         }
     }
-    let field = level_field(0u);
-    let cell = brick_of(field.grid.xyz, field.dims.xyz, level_position(field, voxel));
-    return Spot(
-        brick_tap(NO_SLOT, brick_origin(cell)),
-        field.scale.xyz,
-        field.shift.xyz,
-        SPOT_NONE,
-    );
+    for (var rank = ideal; rank > 0u; rank -= 1u) {
+        let spot = spot_data(rank - 1u, voxel);
+        if (spot.kind != SPOT_NONE) {
+            return spot;
+        }
+    }
+    return spot_data(0u, voxel);
 }
 
 fn spot_local(spot: Spot, voxel: vec3<f32>) -> vec3<f32> {

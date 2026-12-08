@@ -7,30 +7,15 @@ const PIN_SHARE: usize = 4;
 const PIN_BRICKS: usize = 2048;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub(crate) enum Shape {
-    Solid,
-    Ladder,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(crate) struct Window {
     pub(crate) target: usize,
     pub(crate) last: usize,
     pub(crate) pin: usize,
     pub(crate) capacity: usize,
-    shape: Shape,
 }
 
 impl Window {
-    pub(crate) fn progressive(pyramid: &Pyramid, target: usize, capacity: usize) -> Self {
-        Self::of(pyramid, target, capacity, Shape::Ladder)
-    }
-
-    pub(crate) fn assured(pyramid: &Pyramid, target: usize, capacity: usize) -> Self {
-        Self::of(pyramid, target, capacity, Shape::Solid)
-    }
-
-    fn of(pyramid: &Pyramid, target: usize, capacity: usize, shape: Shape) -> Self {
+    pub(crate) fn of(pyramid: &Pyramid, target: usize, last: usize, capacity: usize) -> Self {
         assert!(capacity > 0, "a window streams into a positive slot count");
         assert!(
             pyramid.level_count() > 0,
@@ -38,34 +23,22 @@ impl Window {
         );
         let count = pyramid.level_count();
         let target = target.min(count - 1);
-        let ladder = shape == Shape::Ladder;
-        let last = match ladder {
-            true => (target + LEVEL_LIMIT - 1).min(count - 1),
-            false => target,
-        };
+        let last = last.max(target).min(count - 1);
         let budget = (capacity / PIN_SHARE).clamp(1, PIN_BRICKS);
-        let total = (target..=last)
-            .map(|level| BrickGrid::new(pyramid.level(level).extent()).count())
-            .sum::<usize>();
         let mut pin = last + 1;
         let mut tail = 0usize;
-        if total <= capacity {
-            pin = target;
-        } else if ladder {
-            for level in (target..=last).rev() {
-                tail += BrickGrid::new(pyramid.level(level).extent()).count();
-                if tail > budget {
-                    break;
-                }
-                pin = level;
+        for level in (target..=last).rev() {
+            tail += BrickGrid::new(pyramid.level(level).extent()).count();
+            if tail > budget {
+                break;
             }
+            pin = level;
         }
         Self {
             target,
             last,
             pin,
             capacity,
-            shape,
         }
     }
 
@@ -73,25 +46,13 @@ impl Window {
         self.levels().count()
     }
 
-    pub(crate) fn truncates(self) -> bool {
-        self.shape == Shape::Ladder && self.pin > self.last
-    }
-
     pub(crate) fn levels_descending(self) -> impl Iterator<Item = usize> {
-        let coarse = match self.shape {
-            Shape::Ladder => Some((self.target + 1..=self.last).rev()),
-            Shape::Solid => None,
-        };
-        coarse
-            .into_iter()
-            .flatten()
+        (self.target + 1..=self.last)
+            .rev()
             .chain(std::iter::once(self.target))
     }
 
     pub(crate) fn levels(self) -> impl Iterator<Item = usize> {
-        match self.shape {
-            Shape::Ladder => self.target..=self.last,
-            Shape::Solid => self.target..=self.target,
-        }
+        self.target..=self.last
     }
 }

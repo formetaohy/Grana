@@ -89,7 +89,6 @@ impl SliceKey {
 pub(super) struct ViewKey {
     pub(super) epoch: u64,
     pub(super) data: u64,
-    pub(super) assured: bool,
     pub(super) time: u32,
     pub(super) size: [u32; 2],
     pub(super) window: Window,
@@ -101,11 +100,6 @@ pub(super) struct ViewKey {
     slice: Option<SliceKey>,
 }
 
-#[derive(Clone, Copy, PartialEq)]
-pub(super) struct Mode {
-    pub(super) assured: bool,
-}
-
 pub(super) struct ViewState<'a> {
     pub(super) camera: &'a Camera,
     pub(super) size: [u32; 2],
@@ -115,7 +109,7 @@ pub(super) struct ViewState<'a> {
 }
 
 impl ViewKey {
-    pub(super) fn of(epoch: u64, data: u64, mode: Mode, time: u32, view: ViewState<'_>) -> Self {
+    pub(super) fn of(epoch: u64, data: u64, time: u32, view: ViewState<'_>) -> Self {
         let ViewState {
             camera,
             size,
@@ -126,7 +120,6 @@ impl ViewKey {
         Self {
             epoch,
             data,
-            assured: mode.assured,
             time,
             size,
             window,

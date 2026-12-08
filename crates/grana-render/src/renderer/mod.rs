@@ -149,7 +149,6 @@ pub struct Delivery {
     awaits: bool,
     holds: bool,
     prefetch: bool,
-    finest: bool,
     fenced: bool,
 }
 
@@ -160,7 +159,6 @@ impl Delivery {
         awaits: false,
         holds: false,
         prefetch: true,
-        finest: false,
         fenced: false,
     };
 
@@ -170,7 +168,6 @@ impl Delivery {
         awaits: true,
         holds: true,
         prefetch: false,
-        finest: true,
         fenced: false,
     };
 
@@ -181,7 +178,6 @@ impl Delivery {
             awaits: true,
             holds: false,
             prefetch: true,
-            finest: false,
             fenced: false,
         }
     }
@@ -193,7 +189,6 @@ impl Delivery {
             awaits: false,
             holds: true,
             prefetch: true,
-            finest: true,
             fenced: true,
         }
     }
@@ -205,7 +200,6 @@ impl Delivery {
             awaits: false,
             holds: true,
             prefetch: true,
-            finest: true,
             fenced: true,
         }
     }
@@ -223,10 +217,6 @@ impl Delivery {
 
     pub fn awaits(self) -> bool {
         self.awaits
-    }
-
-    pub fn demands_finest(self) -> bool {
-        self.finest
     }
 
     pub fn assures(self) -> bool {
@@ -966,15 +956,15 @@ impl Renderer {
         }
     }
 
-    pub fn set_export_level(&mut self, level: usize) {
+    pub fn set_export_floor(&mut self, floor: usize) {
         assert!(
             self.exporting,
-            "an export names the level it draws while it is exporting"
+            "an export names the truncation floor it draws while it is exporting"
         );
-        if self.export_level != Some(level) {
+        if self.export_level != Some(floor) {
             self.fade = None;
         }
-        self.export_level = Some(level);
+        self.export_level = Some(floor);
     }
 
     pub fn set_dataset(

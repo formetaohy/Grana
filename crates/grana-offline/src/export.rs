@@ -287,7 +287,7 @@ impl Export {
         }
         let camera = camera(&pose.camera);
         renderer.set_transparent(self.transparent);
-        renderer.set_export_level(self.levels[self.frame.min(self.levels.len() - 1)]);
+        renderer.set_export_floor(self.levels[self.frame.min(self.levels.len() - 1)]);
         let overlays = grana_engine::overlays(scene);
         let frame = rendered.frame(&overlays);
         let info = match renderer.draw(
@@ -319,16 +319,6 @@ impl Export {
                 drawn: info.surfaces.drawn(),
                 carried: info.surfaces.requested(),
                 dropped: info.surfaces.dropped(),
-            });
-        }
-        if info.drawn
-            && let Some(needed) = self.levels.get(self.frame)
-            && info.view.level > *needed
-        {
-            return self.fail(Fault::LevelResidency {
-                level: info.view.level,
-                frame: (self.frame + 1) as u32,
-                needed: *needed,
             });
         }
         if !info.composed {

@@ -109,23 +109,18 @@ pub(crate) fn fitted(plan: &Plan, pyramid: &Pyramid, capacity: usize) -> Result<
     let mut levels = Vec::with_capacity(plan.poses.len());
     for pose in &plan.poses {
         let camera = camera(&pose.camera);
-        let level = grana_render::level_for(pyramid, &camera, size, plan.region, capacity)
-            .ok_or_else(|| Fault::ExportResidency {
+        let held = grana_render::fitted(pyramid, &camera, size, plan.region, capacity).ok_or_else(
+            || Fault::ExportResidency {
                 width: size[0],
                 height: size[1],
                 bricks: grana_render::count(pyramid, &camera, size, plan.region, coarsest),
                 level: coarsest,
                 capacity,
-            })?;
-        detail.level = detail.level.min(level);
-        detail.bricks = detail.bricks.max(grana_render::count(
-            pyramid,
-            &camera,
-            size,
-            plan.region,
-            level,
-        ));
-        levels.push(level);
+            },
+        )?;
+        detail.level = detail.level.min(held.level);
+        detail.bricks = detail.bricks.max(held.bricks);
+        levels.push(held.level);
     }
     Ok(Needed { detail, levels })
 }

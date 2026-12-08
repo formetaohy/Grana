@@ -345,13 +345,22 @@ impl Driver<'_> {
                 }
             } else if started.elapsed() >= self.limit {
                 return Err(format!(
-                    "step {} never converged within {} seconds: level {}, {} of {} bricks resident, truncated {}",
+                    "step {} never converged within {} seconds: level {}, {} of {} bricks resident, truncated {}, presentable {}, working {}, retrying {}, surfaces {}, requests {}, prefetch {}, drawn {}, accumulated {}, refined {}",
                     index + 1,
                     self.limit.as_secs(),
                     info.view.level,
                     info.view.resident,
                     info.view.demand,
-                    info.truncated
+                    info.truncated,
+                    info.presentable(),
+                    self.session.working(),
+                    self.session.retrying(),
+                    self.session.surfaces_settled(),
+                    self.engine.requests_pending(),
+                    self.engine.prefetch_pending(),
+                    drawn,
+                    info.accumulated,
+                    info.refined(),
                 ));
             }
             std::thread::sleep(IDLE_POLL);

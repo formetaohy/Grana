@@ -73,6 +73,27 @@ struct ChannelData {
 
 const MINIMUM_TRANSMITTANCE: f32 = 0.003;
 
+fn pcg2d(input: vec2<u32>) -> vec2<u32> {
+    var v = input * 1664525u + 1013904223u;
+    v.x += v.y * 1664525u;
+    v.y += v.x * 1664525u;
+    v ^= v >> vec2<u32>(16u, 16u);
+    v.x += v.y * 1664525u;
+    v.y += v.x * 1664525u;
+    v ^= v >> vec2<u32>(16u, 16u);
+    return v;
+}
+
+fn hp_mix(input: u32) -> u32 {
+    var value = input;
+    value ^= value >> 16u;
+    value *= 0x21f0aaadu;
+    value ^= value >> 15u;
+    value *= 0xd35a2d97u;
+    value ^= value >> 15u;
+    return value ^ 0xe6fe3bebu;
+}
+
 struct CameraRay {
     origin: vec3<f32>,
     direction: vec3<f32>,
@@ -128,6 +149,28 @@ fn lens_shift(clip_w: f32) -> vec2<f32> {
 
 fn pixel_world(distance: f32) -> f32 {
     return select(distance, 1.0, orthographic()) / max(frame.sampling.x, 1.0e-6);
+}
+
+fn level_measure(voxel: vec3<f32>) -> f32 {
+    let world = volume_world(voxel / frame.dims.xyz);
+    let width = pixel_world(distance(frame.eye.xyz, world));
+    let count = window_count();
+    var measure = 0.0;
+    for (var rank = 0u; rank + 1u < count; rank += 1u) {
+        let fine = max(level_field(rank).scale.w, 1.0e-9);
+        let coarse = max(level_field(rank + 1u).scale.w, fine * 1.0001);
+        if (width <= coarse) {
+            measure = f32(rank) + max(log2(max(width / fine, 1.0)) / log2(coarse / fine), 0.0);
+            break;
+        }
+        measure = f32(rank + 1u);
+    }
+    return measure;
+}
+
+fn level_pair(measure: f32) -> vec2<f32> {
+    let base = u32(floor(measure));
+    return vec2<f32>(f32(base), measure - f32(base));
 }
 
 fn volume_origin() -> vec3<f32> {

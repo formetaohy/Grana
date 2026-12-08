@@ -175,7 +175,12 @@ impl FrameData {
             let counts = table.grid.counts();
             let count = table.grid.count() as u32;
             levels[rank] = LevelField {
-                scale: [scale.x, scale.y, scale.z, 1.0],
+                scale: [
+                    scale.x,
+                    scale.y,
+                    scale.z,
+                    (table.voxel.x * table.voxel.y * table.voxel.z).cbrt(),
+                ],
                 shift: [shift.x, shift.y, shift.z, 0.0],
                 grid: [counts[0], counts[1], counts[2], table.record_base()],
                 dims: [table.dims.x, table.dims.y, table.dims.z, 0.0],
