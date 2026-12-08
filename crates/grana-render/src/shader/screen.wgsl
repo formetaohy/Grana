@@ -83,6 +83,19 @@ fn jitter_frame(ndc: vec2<f32>) -> vec2<f32> {
     return ndc - (frame.jitter.xy - 0.5) * 2.0 / frame.viewport.zw;
 }
 
+fn sobol_seed(pixel: vec2<i32>) -> u32 {
+    let stream = u32(frame.jitter.w + 0.5);
+    let hashed = pcg2d(vec2<u32>(u32(pixel.x), u32(pixel.y)));
+    var seed = hashed.x ^ hp_mix(hashed.y);
+    return seed ^ hp_mix(stream);
+}
+
+fn sobol_phase(pixel: vec2<i32>) -> f32 {
+    let seed = sobol_seed(pixel);
+    let reversed_index = reversed_bit_owen(reverseBits(frame.tag.y), seed ^ 0xf8ade99au);
+    return sobol_burley(reversed_index, 1u, seed ^ 0x8f3b7c1du);
+}
+
 fn jittered(pixel: vec2<i32>, ndc: vec2<f32>) -> vec2<f32> {
     let stream = u32(frame.jitter.w + 0.5);
     let offset = sobol_pixel(pixel, stream);

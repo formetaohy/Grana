@@ -21,10 +21,10 @@ fn walk_exit(ray: VoxelRay, spot: Spot) -> f32 {
     return box_reach(ray, box[0], box[1]);
 }
 
-fn walk_open(ray: VoxelRay, begin: f32, finish: f32) -> Walk {
+fn walk_open(ray: VoxelRay, direction: vec3<f32>, begin: f32, finish: f32) -> Walk {
     let tie = WALK_TIE / max(length(ray.rate), 1.0e-9);
     let entry = voxel_at(ray, begin + tie);
-    let pair = level_pair(level_measure(entry));
+    let pair = level_pair(level_measure(entry, direction, frame.march.x));
     let base = u32(pair.x);
     let count = window_count();
     var fine = volume_spot(entry, base);

@@ -436,6 +436,14 @@ impl Engine {
         Ok((pixels, size))
     }
 
+    pub fn read_streams(
+        &mut self,
+        device: &Device,
+        queue: &Queue,
+    ) -> Result<grana_render::Streams, String> {
+        self.renderer.read_streams(device, queue)
+    }
+
     pub fn image_revision(&self) -> u64 {
         self.image_revision
     }

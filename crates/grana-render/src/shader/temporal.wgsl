@@ -1,6 +1,5 @@
 struct TemporalData {
     flags: vec4<f32>,
-    settle: vec4<f32>,
     limit: vec4<f32>,
     stream: vec4<f32>,
 }
@@ -16,6 +15,9 @@ struct TemporalData {
 @group(2) @binding(0) var<storage, read_write> freeze_tiles: array<atomic<u32>>;
 @group(2) @binding(1) var<storage, read_write> settle_states: array<atomic<u32>>;
 @group(2) @binding(2) var<storage, read_write> stream_counts: array<atomic<u32>>;
+@group(2) @binding(3) var<storage, read_write> stream_squares: array<vec2<f32>>;
+
+const LUMA: vec3<f32> = vec3<f32>(0.2126, 0.7152, 0.0722);
 
 @group(3) @binding(1) var<storage, read> wavefront_pixels: array<u32>;
 @group(3) @binding(2) var<storage, read> wavefront_control: Control;
@@ -76,6 +78,18 @@ fn cs_main(
                 select(0.0, 1.0 / f32(next_second), !first_stream),
             );
         }
+        let luma = max(dot(max(colour.rgb, vec3<f32>(0.0)), LUMA), 0.0);
+        var squares = stream_squares[slot];
+        if (!valid) {
+            squares = vec2<f32>(
+                select(0.0, luma * luma, first_stream),
+                select(luma * luma, 0.0, first_stream),
+            );
+        } else {
+            squares.x = mix(squares.x, luma * luma, select(0.0, 1.0 / f32(next_first), first_stream));
+            squares.y = mix(squares.y, luma * luma, select(0.0, 1.0 / f32(next_second), !first_stream));
+        }
+        stream_squares[slot] = squares;
         textureStore(mean_first_write, pixel, mean_first);
         textureStore(mean_second_write, pixel, mean_second);
         textureStore(
@@ -90,26 +104,6 @@ fn cs_main(
                 atomicSub(&freeze_tiles[tiled], 1u);
             }
             atomicStore(&settle_states[slot], SETTLE_LIVE);
-        } else if (temporal.settle.x > 0.5 && min(next_first, next_second) >= u32(SETTLE_STREAM)) {
-            let error = split_error(
-                mean_first,
-                mean_second,
-                temporal.settle.y,
-                temporal.settle.z,
-            );
-            if (error <= temporal.settle.w) {
-                let was = atomicLoad(&settle_states[slot]);
-                if (was < SETTLE_CANDIDATE) {
-                    atomicStore(&settle_states[slot], SETTLE_CANDIDATE);
-                } else {
-                    atomicStore(&settle_states[slot], SETTLE_FROZEN);
-                    if (was < SETTLE_FROZEN) {
-                        atomicAdd(&freeze_tiles[tiled], 1u);
-                    }
-                }
-            } else {
-                atomicStore(&settle_states[slot], SETTLE_LIVE);
-            }
         }
     }
 }

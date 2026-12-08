@@ -32,6 +32,7 @@ mod shadow;
 mod slots;
 mod splat;
 mod statistics;
+mod streams;
 mod surface;
 mod table;
 mod target;
@@ -59,4 +60,5 @@ pub use splat::{
     SPLAT_LEVELS, Splat, SplatChunk, SplatGeometry, SplatLevel, SplatStyle, Splats, splat_bytes,
 };
 pub use statistics::Statistics;
+pub use streams::Streams;
 pub use table::Coverage as PaletteCoverage;

@@ -61,7 +61,11 @@ fn march_pick_shader() -> String {
 const WAVEFRONT: &str = concat!(
     include_str!("shader/scene.wgsl"),
     "\n",
+    include_str!("shader/color.wgsl"),
+    "\n",
     include_str!("shader/settle_constants.wgsl"),
+    "\n",
+    include_str!("shader/settle.wgsl"),
     "\n",
     include_str!("shader/wavefront_control.wgsl"),
     "\n",
@@ -119,6 +123,7 @@ pub(crate) const BLEND: BlendState = BlendState {
 pub(crate) struct VolumePass {
     fill: ComputePipeline,
     scan: ComputePipeline,
+    evaluate: ComputePipeline,
     expand: ComputePipeline,
     march: ComputePipeline,
     composite: RenderPipeline,
@@ -181,6 +186,7 @@ impl VolumePass {
         };
         let fill = wavefront_pipeline("wavefront_fill");
         let scan = wavefront_pipeline("wavefront_scan");
+        let evaluate = wavefront_pipeline("wavefront_evaluate");
         let expand = wavefront_pipeline("wavefront_expand");
         let march_module = device.create_shader_module(ShaderModuleDescriptor {
             label: Some("grana.volume.march"),
@@ -233,6 +239,7 @@ impl VolumePass {
         Self {
             fill,
             scan,
+            evaluate,
             expand,
             march,
             composite,
@@ -241,48 +248,71 @@ impl VolumePass {
         }
     }
 
-    pub fn wavefront(
+    pub fn fill(
         &self,
         encoder: &mut CommandEncoder,
         scene: &BindGroup,
         stats: &BindGroup,
+        settle: &BindGroup,
         wavefront: &crate::wavefront::Wavefront,
-        full: bool,
-        shifted: bool,
     ) {
-        if full {
-            let mut pass = encoder.begin_compute_pass(&ComputePassDescriptor {
-                label: Some("grana.wavefront.fill.pass"),
-                timestamp_writes: None,
-            });
-            pass.set_pipeline(&self.fill);
-            pass.set_bind_group(0, scene, &[]);
-            pass.set_bind_group(1, wavefront.build(), &[]);
-            pass.set_bind_group(2, stats, &[]);
-            pass.dispatch_workgroups(wavefront.groups(), 1, 1);
-        } else if shifted {
-            let mut pass = encoder.begin_compute_pass(&ComputePassDescriptor {
-                label: Some("grana.wavefront.scan.pass"),
-                timestamp_writes: None,
-            });
-            pass.set_pipeline(&self.scan);
-            pass.set_bind_group(0, scene, &[]);
-            pass.set_bind_group(1, wavefront.build(), &[]);
-            pass.set_bind_group(2, stats, &[]);
-            pass.dispatch_workgroups(1, 1, 1);
-        }
-        if full || shifted {
-            encoder.copy_buffer_to_buffer(
-                wavefront.control(),
-                0,
-                wavefront.indirect(),
-                0,
-                crate::wavefront::CONTROL_BYTES,
-            );
-        }
-        if full || !shifted {
-            return;
-        }
+        let mut pass = encoder.begin_compute_pass(&ComputePassDescriptor {
+            label: Some("grana.wavefront.fill.pass"),
+            timestamp_writes: None,
+        });
+        pass.set_pipeline(&self.fill);
+        pass.set_bind_group(0, scene, &[]);
+        pass.set_bind_group(1, wavefront.build(), &[]);
+        pass.set_bind_group(2, stats, &[]);
+        pass.set_bind_group(3, settle, &[]);
+        pass.dispatch_workgroups(wavefront.groups(), 1, 1);
+        drop(pass);
+        encoder.copy_buffer_to_buffer(
+            wavefront.control(),
+            0,
+            wavefront.indirect(),
+            0,
+            crate::wavefront::CONTROL_BYTES,
+        );
+    }
+
+    pub fn scan(
+        &self,
+        encoder: &mut CommandEncoder,
+        scene: &BindGroup,
+        stats: &BindGroup,
+        settle: &BindGroup,
+        wavefront: &crate::wavefront::Wavefront,
+    ) {
+        let mut pass = encoder.begin_compute_pass(&ComputePassDescriptor {
+            label: Some("grana.wavefront.evaluate.pass"),
+            timestamp_writes: None,
+        });
+        pass.set_pipeline(&self.evaluate);
+        pass.set_bind_group(0, scene, &[]);
+        pass.set_bind_group(1, wavefront.build(), &[]);
+        pass.set_bind_group(2, stats, &[]);
+        pass.set_bind_group(3, settle, &[]);
+        pass.dispatch_workgroups(wavefront.tile_groups(), 1, 1);
+        drop(pass);
+        let mut pass = encoder.begin_compute_pass(&ComputePassDescriptor {
+            label: Some("grana.wavefront.scan.pass"),
+            timestamp_writes: None,
+        });
+        pass.set_pipeline(&self.scan);
+        pass.set_bind_group(0, scene, &[]);
+        pass.set_bind_group(1, wavefront.build(), &[]);
+        pass.set_bind_group(2, stats, &[]);
+        pass.set_bind_group(3, settle, &[]);
+        pass.dispatch_workgroups(1, 1, 1);
+        drop(pass);
+        encoder.copy_buffer_to_buffer(
+            wavefront.control(),
+            0,
+            wavefront.indirect(),
+            0,
+            crate::wavefront::CONTROL_BYTES,
+        );
         encoder.copy_buffer_to_buffer(
             wavefront.span(),
             0,
@@ -298,6 +328,7 @@ impl VolumePass {
         pass.set_bind_group(0, scene, &[]);
         pass.set_bind_group(1, wavefront.build(), &[]);
         pass.set_bind_group(2, stats, &[]);
+        pass.set_bind_group(3, settle, &[]);
         pass.dispatch_workgroups_indirect(wavefront.expanded(), 0);
     }
 

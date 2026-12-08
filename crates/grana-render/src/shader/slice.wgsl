@@ -1,6 +1,6 @@
-fn slice_color(point: vec3<f32>) -> vec4<f32> {
+fn slice_color(point: vec3<f32>, direction: vec3<f32>) -> vec4<f32> {
     let voxel = volume_local(point) * frame.dims.xyz;
-    let pair = level_pair(level_measure(voxel));
+    let pair = level_pair(level_measure(voxel, direction, frame.slice_view.x * 2.0));
     let base = u32(pair.x);
     let count = window_count();
     var fine = volume_spot(voxel, base);
@@ -58,5 +58,5 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
     if (crossing.w < 0.5) {
         return vec4<f32>(0.0);
     }
-    return slice_color(crossing.xyz);
+    return slice_color(crossing.xyz, ray.direction);
 }

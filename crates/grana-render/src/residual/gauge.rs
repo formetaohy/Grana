@@ -107,6 +107,7 @@ impl Gauge {
                 texel(3, ShaderStages::COMPUTE),
                 storage(4, ShaderStages::COMPUTE, false),
                 storage(5, ShaderStages::COMPUTE, true),
+                storage(6, ShaderStages::COMPUTE, true),
             ],
         });
         let pipeline_layout = device.create_pipeline_layout(&PipelineLayoutDescriptor {
@@ -199,6 +200,10 @@ impl Gauge {
                 BindGroupEntry {
                     binding: 5,
                     resource: history.counts().as_entire_binding(),
+                },
+                BindGroupEntry {
+                    binding: 6,
+                    resource: history.squares().as_entire_binding(),
                 },
             ],
         });

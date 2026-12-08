@@ -553,6 +553,12 @@ impl Renderer {
             view.aspect,
         );
         data.tag[2] = splats.as_ref().map_or(0, SplatPasses::count);
+        data.settle = [
+            crate::residual::code_values(self.present.format()),
+            frame.exposure,
+            crate::residual::TARGET,
+            0.0,
+        ];
         resources.scene.write_frame(upload, slot as usize, data);
         info.rebuilt = prepared.rebuilt;
         if !prepared.ready {
@@ -566,16 +572,29 @@ impl Renderer {
                 .as_ref()
                 .expect("a wavefront frame holds its history");
             let stats = resolve::stats_group(device, layouts, history);
-            let full = data.jitter[2] < 0.5;
-            let shifted = !full && frame.delivery.judges() && target.accumulated.is_power_of_two();
-            volume.wavefront(
-                encoder,
-                resources.scene.group(slot as usize),
-                &stats,
-                wavefront,
-                full,
-                shifted,
-            );
+            if data.jitter[2] < 0.5 {
+                let settle = device.create_bind_group(&wgpu::BindGroupDescriptor {
+                    label: Some("grana.wavefront.settle.group"),
+                    layout: &layouts.wavefront_settle,
+                    entries: &[
+                        wgpu::BindGroupEntry {
+                            binding: 0,
+                            resource: wgpu::BindingResource::TextureView(history.read_first()),
+                        },
+                        wgpu::BindGroupEntry {
+                            binding: 1,
+                            resource: wgpu::BindingResource::TextureView(history.read_second()),
+                        },
+                    ],
+                });
+                volume.fill(
+                    encoder,
+                    resources.scene.group(slot as usize),
+                    &stats,
+                    &settle,
+                    wavefront,
+                );
+            }
         }
         if let Some(passes) = meshes.as_mut() {
             passes.write_uniforms(upload, slot as usize, &data, frame.scene.shading);
@@ -671,6 +690,7 @@ impl Renderer {
             temporal,
             resources,
             info,
+            volume,
             ..
         } = self;
         let (Some(resources), true) = (resources.as_ref(), prepared.ready) else {
@@ -696,11 +716,39 @@ impl Renderer {
             slot: slot as usize,
             depth: frame.delivery.depth(),
             valid,
-            measure,
-            exposure: frame.exposure,
-            codes: crate::residual::code_values(self.present.format()),
             stream,
         });
+        if valid && measure {
+            let Some(wavefront) = target.wavefront.as_ref() else {
+                return;
+            };
+            let history = target
+                .temporal
+                .as_ref()
+                .expect("an accumulated frame holds its history");
+            let stats = resolve::stats_group(device, layouts, history);
+            let settle = device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some("grana.wavefront.settle.group"),
+                layout: &layouts.wavefront_settle,
+                entries: &[
+                    wgpu::BindGroupEntry {
+                        binding: 0,
+                        resource: wgpu::BindingResource::TextureView(history.read_first()),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 1,
+                        resource: wgpu::BindingResource::TextureView(history.read_second()),
+                    },
+                ],
+            });
+            volume.scan(
+                encoder,
+                resources.scene.group(slot as usize),
+                &stats,
+                &settle,
+                wavefront,
+            );
+        }
         info.history = true;
         info.accumulated = target.accumulated;
     }

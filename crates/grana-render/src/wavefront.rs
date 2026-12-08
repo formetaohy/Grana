@@ -25,6 +25,7 @@ pub(crate) struct Wavefront {
     build: BindGroup,
     read: BindGroup,
     groups: u32,
+    tiles: u32,
     bytes: u64,
 }
 
@@ -120,8 +121,13 @@ impl Wavefront {
             build,
             read,
             groups: pixels.div_ceil(256) as u32,
+            tiles: tile_count,
             bytes: tile_bytes + pixel_bytes + CONTROL_BYTES * 4,
         }
+    }
+
+    pub(crate) fn tile_groups(&self) -> u32 {
+        self.tiles.div_ceil(64).min(GROUP_LIMIT)
     }
 
     pub(crate) fn bytes(&self) -> u64 {

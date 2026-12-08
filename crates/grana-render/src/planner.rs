@@ -17,11 +17,6 @@ pub(crate) fn volume_bricks(
     frustum.gather(pyramid.level(level))
 }
 
-pub(crate) fn spacing(level: grana_volume::Level) -> f32 {
-    let voxel = level.voxel();
-    (voxel[0] * voxel[1] * voxel[2]).cbrt()
-}
-
 pub(crate) fn width_at(camera: &Camera, height: f32, distance: f32) -> f32 {
     match camera.projection() {
         CameraProjection::Perspective => {
@@ -31,38 +26,66 @@ pub(crate) fn width_at(camera: &Camera, height: f32, distance: f32) -> f32 {
     }
 }
 
-pub(crate) fn measure_at(pyramid: &Pyramid, width: f32) -> f32 {
+pub(crate) fn measure_axes(pyramid: &Pyramid, need: Vec3) -> f32 {
+    let finest = pyramid.level(0).voxel();
     let count = pyramid.level_count();
-    let finest = spacing(pyramid.level(0)).max(1.0e-9);
-    if width <= finest {
-        return 0.0;
-    }
+    let violation = |level: usize| -> f32 {
+        let voxel = pyramid.level(level).voxel();
+        let mut worst = 0.0f32;
+        for axis in 0..3 {
+            worst = worst.max(voxel[axis] / finest[axis].max(1.0e-9) / need[axis].max(1.0e-9));
+        }
+        worst.max(1.0e-9)
+    };
     let mut measure = (count - 1) as f32;
     for level in 0..count - 1 {
-        let fine = spacing(pyramid.level(level)).max(1.0e-9);
-        let coarse = spacing(pyramid.level(level + 1)).max(fine * 1.0001);
-        if width <= coarse {
-            measure =
-                level as f32 + (width / fine).max(1.0).log2().max(0.0) / (coarse / fine).log2();
+        let fine = violation(level);
+        let coarse = violation(level + 1);
+        if coarse > 1.0 {
+            measure = level as f32
+                + if fine < 1.0 && coarse > fine {
+                    (1.0 / fine).ln() / (coarse / fine).ln()
+                } else {
+                    0.0
+                };
             break;
         }
+        measure = (level + 1) as f32;
     }
-    measure
+    measure.max(0.0)
+}
+
+fn axis_needs(pyramid: &Pyramid, direction: Vec3, width: f32) -> Vec3 {
+    let basis = pyramid.level(0).basis();
+    let mut need = Vec3::ZERO;
+    for axis in 0..3 {
+        let column = basis.matrix().col(axis);
+        let extent = column.length().max(1.0e-9);
+        let cosine = direction.dot(column) / extent;
+        let reach = width * ((1.0 - cosine * cosine).max(0.0).sqrt() + cosine.abs());
+        need[axis] = reach / extent;
+    }
+    need
+}
+
+pub(crate) fn measure_at(pyramid: &Pyramid, direction: Vec3, width: f32) -> f32 {
+    measure_axes(pyramid, axis_needs(pyramid, direction, width))
 }
 
 pub(crate) fn measure_range(
     pyramid: &Pyramid,
     camera: &Camera,
     height: f32,
+    direction: Vec3,
     near: f32,
     far: f32,
 ) -> (f32, f32) {
     if camera.projection() == CameraProjection::Orthographic {
-        let measure = measure_at(pyramid, width_at(camera, height, 1.0));
+        let measure = measure_at(pyramid, direction, width_at(camera, height, 1.0));
         return (measure, measure);
     }
-    let near_measure = measure_at(pyramid, width_at(camera, height, near));
-    let far_measure = measure_at(pyramid, width_at(camera, height, far));
+    let near_measure = measure_at(pyramid, direction, width_at(camera, height, near));
+    let far_measure = measure_at(pyramid, direction, width_at(camera, height, far));
     (near_measure.min(far_measure), near_measure.max(far_measure))
 }
 
@@ -84,7 +107,18 @@ pub(crate) fn brick_needed(
     high: Vec3,
 ) -> bool {
     let (near, far) = brick_distances(camera.eye(), low, high);
-    let (measure_min, measure_max) = measure_range(pyramid, camera, height, near, far);
+    let middle = 0.5 * (low + high);
+    let direction = if camera.projection() == CameraProjection::Perspective {
+        (middle - camera.eye()).normalize_or_zero()
+    } else {
+        camera.forward()
+    };
+    let direction = if direction.length_squared() > 0.0 {
+        direction.normalize()
+    } else {
+        camera.forward()
+    };
+    let (measure_min, measure_max) = measure_range(pyramid, camera, height, direction, near, far);
     let level = level as f32;
     measure_min < level + 1.0 && measure_max + 1.0 > level
 }
@@ -98,7 +132,13 @@ pub(crate) fn span(
     let count = pyramid.level_count();
     let (low, high) = pyramid.level(0).bounds();
     let (near, far) = brick_distances(camera.eye(), Vec3::from(low), Vec3::from(high));
-    let (measure_min, measure_max) = measure_range(pyramid, camera, height, near, far);
+    let middle = 0.5 * (Vec3::from(low) + Vec3::from(high));
+    let direction = if camera.projection() == CameraProjection::Perspective {
+        (middle - camera.eye()).normalize_or(camera.forward())
+    } else {
+        camera.forward()
+    };
+    let (measure_min, measure_max) = measure_range(pyramid, camera, height, direction, near, far);
     let target =
         ((measure_min.floor().max(0.0).min((count - 1) as f32)) as usize).max(first.min(count - 1));
     let last = (measure_max.ceil().max(0.0).min((count - 1) as f32) as usize)

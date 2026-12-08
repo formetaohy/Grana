@@ -15,11 +15,14 @@ pub(crate) const RESOLVED_BYTES: u64 = 8;
 pub(crate) const TILE_SIDE: u32 = 16;
 
 pub(crate) struct History {
-    first: [TextureView; 2],
-    second: [TextureView; 2],
+    first: [Texture; 2],
+    first_views: [TextureView; 2],
+    second: [Texture; 2],
+    second_views: [TextureView; 2],
     states: Buffer,
     counts: Buffer,
     tiles: Buffer,
+    squares: Buffer,
     resolved: Texture,
     resolved_view: TextureView,
     read: usize,
@@ -34,35 +37,22 @@ impl History {
         let usage = TextureUsages::TEXTURE_BINDING
             | TextureUsages::STORAGE_BINDING
             | TextureUsages::COPY_SRC;
-        let first = [0, 1].map(|_| {
-            view(&image(
-                device,
-                "grana.temporal.first",
-                size,
-                MEAN_FORMAT,
-                usage,
-            ))
-        });
-        let second = [0, 1].map(|_| {
-            view(&image(
-                device,
-                "grana.temporal.second",
-                size,
-                MEAN_FORMAT,
-                usage,
-            ))
-        });
+        let first = [0, 1].map(|_| image(device, "grana.temporal.first", size, MEAN_FORMAT, usage));
+        let first_views = [view(&first[0]), view(&first[1])];
+        let second =
+            [0, 1].map(|_| image(device, "grana.temporal.second", size, MEAN_FORMAT, usage));
+        let second_views = [view(&second[0]), view(&second[1])];
         let pixels = u64::from(size[0]) * u64::from(size[1]);
         let states = device.create_buffer(&BufferDescriptor {
             label: Some("grana.temporal.states"),
             size: pixels * STATES_BYTES,
-            usage: BufferUsages::STORAGE,
+            usage: BufferUsages::STORAGE | BufferUsages::COPY_SRC,
             mapped_at_creation: false,
         });
         let counts = device.create_buffer(&BufferDescriptor {
             label: Some("grana.temporal.counts"),
             size: pixels * COUNT_BYTES,
-            usage: BufferUsages::STORAGE,
+            usage: BufferUsages::STORAGE | BufferUsages::COPY_SRC,
             mapped_at_creation: false,
         });
         let tile_count = size[0].div_ceil(TILE_SIDE) * size[1].div_ceil(TILE_SIDE);
@@ -70,6 +60,12 @@ impl History {
             label: Some("grana.temporal.tiles"),
             size: u64::from(tile_count) * 4,
             usage: BufferUsages::STORAGE,
+            mapped_at_creation: false,
+        });
+        let squares = device.create_buffer(&BufferDescriptor {
+            label: Some("grana.temporal.squares"),
+            size: pixels * COUNT_BYTES * 2,
+            usage: BufferUsages::STORAGE | BufferUsages::COPY_SRC,
             mapped_at_creation: false,
         });
         let resolved = image(
@@ -84,10 +80,13 @@ impl History {
         let resolved_view = view(&resolved);
         Self {
             first,
+            first_views,
             second,
+            second_views,
             states,
             counts,
             tiles,
+            squares,
             resolved,
             resolved_view,
             read: 0,
@@ -101,19 +100,27 @@ impl History {
     }
 
     pub(crate) fn read_first(&self) -> &TextureView {
-        &self.first[self.read]
+        &self.first_views[self.read]
     }
 
     pub(crate) fn write_first(&self) -> &TextureView {
-        &self.first[1 - self.read]
+        &self.first_views[1 - self.read]
     }
 
     pub(crate) fn read_second(&self) -> &TextureView {
-        &self.second[self.read]
+        &self.second_views[self.read]
     }
 
     pub(crate) fn write_second(&self) -> &TextureView {
-        &self.second[1 - self.read]
+        &self.second_views[1 - self.read]
+    }
+
+    pub(crate) fn first_texture(&self) -> &Texture {
+        &self.first[self.read]
+    }
+
+    pub(crate) fn second_texture(&self) -> &Texture {
+        &self.second[self.read]
     }
 
     pub(crate) fn states(&self) -> &Buffer {
@@ -126,6 +133,10 @@ impl History {
 
     pub(crate) fn tiles(&self) -> &Buffer {
         &self.tiles
+    }
+
+    pub(crate) fn squares(&self) -> &Buffer {
+        &self.squares
     }
 
     pub(crate) fn resolved(&self) -> &TextureView {

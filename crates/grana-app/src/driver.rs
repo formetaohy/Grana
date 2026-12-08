@@ -506,7 +506,20 @@ impl Driver<'_> {
                             .to_string(),
                     );
                 }
+                let streams = self
+                    .engine
+                    .read_streams(&self.headless.device, &self.headless.queue)?;
+                let exposure = self.session.scene().map_or(1.0, |scene| scene.exposure);
+                write_streams(self.output, &stem, &streams, exposure)?;
                 let reference = self.reference(size)?;
+                let raster = grana_raster::Raster::new(
+                    image_size[0],
+                    image_size[1],
+                    reference.pixels.clone(),
+                );
+                let path = self.output.join(format!("{stem}-reference.png"));
+                grana_raster::write(&path, &raster)
+                    .map_err(|error| format!("failed to write {}: {error}", path.display()))?;
                 let (mut audit, map) = audit(&pixels, &reference.pixels);
                 audit.tiles = reference.tiles;
                 audit.resident = reference.resident;
@@ -699,6 +712,47 @@ impl Driver<'_> {
             std::thread::sleep(IDLE_POLL);
         }
     }
+}
+
+fn write_streams(
+    output: &Path,
+    stem: &str,
+    streams: &grana_render::Streams,
+    exposure: f32,
+) -> Result<(), String> {
+    let mut bytes = Vec::with_capacity(
+        (streams.first.len()
+            + streams.second.len()
+            + streams.states.len()
+            + streams.counts.len()
+            + streams.squares.len())
+            * 4,
+    );
+    for value in &streams.first {
+        bytes.extend_from_slice(&value.to_ne_bytes());
+    }
+    for value in &streams.second {
+        bytes.extend_from_slice(&value.to_ne_bytes());
+    }
+    for value in &streams.states {
+        bytes.extend_from_slice(&value.to_ne_bytes());
+    }
+    for value in &streams.counts {
+        bytes.extend_from_slice(&value.to_ne_bytes());
+    }
+    for value in &streams.squares {
+        bytes.extend_from_slice(&value.to_ne_bytes());
+    }
+    let path = output.join(format!("{stem}-streams.bin"));
+    std::fs::write(&path, &bytes)
+        .map_err(|error| format!("failed to write {}: {error}", path.display()))?;
+    let meta = format!(
+        "width = {}\nheight = {}\nexposure = {:.6}\n",
+        streams.size[0], streams.size[1], exposure
+    );
+    let path = output.join(format!("{stem}-streams.toml"));
+    std::fs::write(&path, meta)
+        .map_err(|error| format!("failed to write {}: {error}", path.display()))
 }
 
 const REFERENCE_TILE: u32 = 512;

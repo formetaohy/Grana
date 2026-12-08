@@ -27,10 +27,7 @@ const SHADER: &str = concat!(
 #[derive(Clone, Copy)]
 pub(crate) struct State {
     pub(crate) valid: bool,
-    pub(crate) measure: bool,
     pub(crate) ceiling: u32,
-    pub(crate) exposure: f32,
-    pub(crate) codes: f32,
     pub(crate) stream: bool,
 }
 
@@ -38,7 +35,6 @@ pub(crate) struct State {
 #[derive(Clone, Copy, Debug, Pod, Zeroable)]
 struct Uniforms {
     flags: [f32; 4],
-    settle: [f32; 4],
     limit: [f32; 4],
     stream: [f32; 4],
 }
@@ -151,12 +147,6 @@ impl Resolve {
     pub(crate) fn write(&self, upload: &mut grana_gpu::Upload, slot: usize, state: State) {
         let uniforms = Uniforms {
             flags: [f32::from(u8::from(state.valid)), 0.0, 0.0, 0.0],
-            settle: [
-                f32::from(u8::from(state.measure)),
-                state.exposure,
-                state.codes,
-                crate::residual::TARGET,
-            ],
             limit: [state.ceiling as f32, crate::residual::TARGET, 0.0, 0.0],
             stream: [f32::from(u8::from(state.stream)), 0.0, 0.0, 0.0],
         };

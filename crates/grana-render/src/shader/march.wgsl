@@ -433,7 +433,7 @@ fn surface_scalar(
     return hit;
 }
 
-fn march_volume(pixel: vec2<i32>, resolution: Resolution) -> March {
+fn march_volume(pixel: vec2<i32>, resolution: Resolution, phase: f32) -> March {
     var march: March;
     march.depth = UNREACHED_DEPTH;
     march.row = NO_ROW;
@@ -445,8 +445,8 @@ fn march_volume(pixel: vec2<i32>, resolution: Resolution) -> March {
     let origin = resolution.origin;
     let direction = resolution.direction;
     let ray = voxel_ray(origin, direction);
-    var t = begin;
-    var walk = walk_open(ray, begin, finish);
+    var walk = walk_open(ray, direction, begin, finish);
+    var t = begin + clamp(phase, 0.0, 1.0) * (frame.march.x / walk_scale(walk));
     var held = vec2<u32>(0xffffffffu, 0xffffffffu);
     var occupied = vec2<bool>(true, true);
     var samples = 0u;
@@ -456,7 +456,7 @@ fn march_volume(pixel: vec2<i32>, resolution: Resolution) -> March {
             break;
         }
         if (t >= walk.exit) {
-            walk = walk_open(ray, t, finish);
+            walk = walk_open(ray, direction, t, finish);
             held = vec2<u32>(0xffffffffu, 0xffffffffu);
             occupied = vec2<bool>(true, true);
             continue;

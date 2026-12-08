@@ -19,7 +19,7 @@ fn cs_main(
         reset_lanes();
         let ndc = jittered(pixel, base_ndc(pixel));
         let resolution = resolve(pixel, ndc, frame.lens);
-        let march = march_volume(pixel, resolution);
+        let march = march_volume(pixel, resolution, sobol_phase(pixel));
         store_lanes(pixel);
         textureStore(volume_write, pixel, vec4<f32>(march.depth, 0.0, 0.0, 0.0));
     }

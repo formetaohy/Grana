@@ -45,6 +45,7 @@ struct FrameData {
     levels: array<LevelField, LEVEL_LIMIT>,
     window: vec4<u32>,
     lane: vec4<u32>,
+    settle: vec4<f32>,
 }
 
 struct ChannelData {
@@ -151,21 +152,38 @@ fn pixel_world(distance: f32) -> f32 {
     return select(distance, 1.0, orthographic()) / max(frame.sampling.x, 1.0e-6);
 }
 
-fn level_measure(voxel: vec3<f32>) -> f32 {
+fn level_measure(voxel: vec3<f32>, direction: vec3<f32>, stride: f32) -> f32 {
     let world = volume_world(voxel / frame.dims.xyz);
     let width = pixel_world(distance(frame.eye.xyz, world));
+    var need = vec3<f32>(1.0e30);
+    for (var axis = 0u; axis < 3u; axis += 1u) {
+        let extent = length(frame.axes[axis].xyz);
+        let cosine = abs(dot(direction, frame.axes[axis].xyz)) / max(extent, 1.0e-9);
+        let reach = width * sqrt(max(1.0 - cosine * cosine, 0.0)) + stride * cosine;
+        need[axis] = reach / max(extent, 1.0e-9);
+    }
     let count = window_count();
     var measure = 0.0;
     for (var rank = 0u; rank + 1u < count; rank += 1u) {
-        let fine = max(level_field(rank).scale.w, 1.0e-9);
-        let coarse = max(level_field(rank + 1u).scale.w, fine * 1.0001);
-        if (width <= coarse) {
-            measure = f32(rank) + max(log2(max(width / fine, 1.0)) / log2(coarse / fine), 0.0);
+        let fine = level_violation(rank, need);
+        let coarse = level_violation(rank + 1u, need);
+        if (coarse > 1.0) {
+            if (fine < 1.0 && coarse > fine) {
+                measure = f32(rank) + log(1.0 / fine) / log(coarse / fine);
+            } else {
+                measure = f32(rank);
+            }
             break;
         }
         measure = f32(rank + 1u);
     }
     return measure;
+}
+
+fn level_violation(rank: u32, need: vec3<f32>) -> f32 {
+    let scale = level_field(rank).scale.xyz;
+    let margin = min(scale.x * need.x, min(scale.y * need.y, scale.z * need.z));
+    return 1.0 / max(margin, 1.0e-9);
 }
 
 fn level_pair(measure: f32) -> vec2<f32> {

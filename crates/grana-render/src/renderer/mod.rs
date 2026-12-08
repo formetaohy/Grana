@@ -1582,6 +1582,22 @@ impl Renderer {
         queue.submit([encoder.finish()]);
     }
 
+    pub fn read_streams(
+        &mut self,
+        device: &Device,
+        queue: &Queue,
+    ) -> Result<crate::Streams, String> {
+        let target = self
+            .targets
+            .current()
+            .ok_or_else(|| "a drawn frame holds no target".to_string())?;
+        let history = target
+            .temporal
+            .as_ref()
+            .ok_or_else(|| "an accumulated frame holds its stream history".to_string())?;
+        crate::streams::read(device, queue, history, target.size)
+    }
+
     pub fn picture<R>(
         &mut self,
         device: &Device,

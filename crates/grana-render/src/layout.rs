@@ -36,6 +36,7 @@ pub(crate) struct Layouts {
     pub wavefront_build: BindGroupLayout,
     pub wavefront_read: BindGroupLayout,
     pub wavefront_stats: BindGroupLayout,
+    pub wavefront_settle: BindGroupLayout,
     pub wavefront_march: BindGroupLayout,
     pub volume_march: PipelineLayout,
     pub volume_wavefront: PipelineLayout,
@@ -282,6 +283,32 @@ impl Layouts {
                 storage(0, ShaderStages::COMPUTE, false),
                 storage(1, ShaderStages::COMPUTE, false),
                 storage(2, ShaderStages::COMPUTE, false),
+                storage(3, ShaderStages::COMPUTE, false),
+            ],
+        });
+        let wavefront_settle = device.create_bind_group_layout(&BindGroupLayoutDescriptor {
+            label: Some("grana.wavefront.settle.layout"),
+            entries: &[
+                BindGroupLayoutEntry {
+                    binding: 0,
+                    visibility: ShaderStages::COMPUTE,
+                    ty: BindingType::Texture {
+                        sample_type: TextureSampleType::Float { filterable: false },
+                        view_dimension: TextureViewDimension::D2,
+                        multisampled: false,
+                    },
+                    count: None,
+                },
+                BindGroupLayoutEntry {
+                    binding: 1,
+                    visibility: ShaderStages::COMPUTE,
+                    ty: BindingType::Texture {
+                        sample_type: TextureSampleType::Float { filterable: false },
+                        view_dimension: TextureViewDimension::D2,
+                        multisampled: false,
+                    },
+                    count: None,
+                },
             ],
         });
         let wavefront_march = device.create_bind_group_layout(&BindGroupLayoutDescriptor {
@@ -308,7 +335,12 @@ impl Layouts {
         let volume_wavefront = pipeline_layout(
             device,
             "grana.volume.wavefront.layout",
-            &[&scene, &wavefront_build, &wavefront_stats],
+            &[
+                &scene,
+                &wavefront_build,
+                &wavefront_stats,
+                &wavefront_settle,
+            ],
         );
         let volume_composite = device.create_pipeline_layout(&PipelineLayoutDescriptor {
             label: Some("grana.volume.composite.layout"),
@@ -419,6 +451,7 @@ impl Layouts {
             wavefront_build,
             wavefront_read,
             wavefront_stats,
+            wavefront_settle,
             wavefront_march,
             volume_march,
             volume_wavefront,

@@ -13,9 +13,6 @@ pub(super) struct Accumulate<'a> {
     pub(super) slot: usize,
     pub(super) depth: u32,
     pub(super) valid: bool,
-    pub(super) measure: bool,
-    pub(super) exposure: f32,
-    pub(super) codes: f32,
     pub(super) stream: bool,
 }
 
@@ -39,6 +36,10 @@ pub(super) fn stats_group(
             wgpu::BindGroupEntry {
                 binding: 2,
                 resource: history.counts().as_entire_binding(),
+            },
+            wgpu::BindGroupEntry {
+                binding: 3,
+                resource: history.squares().as_entire_binding(),
             },
         ],
     })
@@ -71,9 +72,6 @@ pub(super) fn accumulate(stage: Accumulate<'_>) {
         slot,
         depth,
         valid,
-        measure,
-        exposure,
-        codes,
         stream,
     } = stage;
     let history = target
@@ -85,10 +83,7 @@ pub(super) fn accumulate(stage: Accumulate<'_>) {
         slot,
         temporal::State {
             valid,
-            measure,
             ceiling: depth,
-            exposure,
-            codes,
             stream,
         },
     );
