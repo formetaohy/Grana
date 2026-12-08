@@ -19,6 +19,7 @@ struct Content {
     scene: u64,
     overlays: u64,
     camera: CameraState,
+    tile: Option<grana_display::Tile>,
     region: Region,
     clip: Clip,
     exposure: u32,
@@ -31,6 +32,7 @@ impl Content {
         self.scene == other.scene
             && self.overlays == other.overlays
             && self.camera == other.camera
+            && self.tile == other.tile
             && self.region == other.region
             && self.clip == other.clip
             && self.size == other.size
@@ -267,6 +269,7 @@ impl Engine {
             scene: keys.digest(),
             overlays: grana_render::overlay_digest(view.overlays),
             camera: view.camera.state(),
+            tile: view.camera.tile(),
             region: view.scene.region,
             clip: view.scene.clip,
             exposure: view.scene.exposure.to_bits(),

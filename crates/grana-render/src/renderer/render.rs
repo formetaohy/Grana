@@ -566,12 +566,15 @@ impl Renderer {
                 .as_ref()
                 .expect("a wavefront frame holds its history");
             let stats = resolve::stats_group(device, layouts, history);
+            let full = data.jitter[2] < 0.5;
+            let shifted = !full && frame.delivery.judges() && target.accumulated.is_power_of_two();
             volume.wavefront(
                 encoder,
                 resources.scene.group(slot as usize),
                 &stats,
                 wavefront,
-                data.jitter[2] < 0.5,
+                full,
+                shifted,
             );
         }
         if let Some(passes) = meshes.as_mut() {

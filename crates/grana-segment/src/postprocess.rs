@@ -25,6 +25,7 @@ impl Prediction {
 
 pub(crate) fn labels(
     prediction: &Prediction,
+    spacing: [f64; 3],
     foreground_threshold: f32,
     density_threshold: f32,
 ) -> Vec<u32> {
@@ -49,7 +50,17 @@ pub(crate) fn labels(
         prediction.channels[2].as_slice(),
         z,
     ];
-    let mut density = flow_density(flow, &mask, shape);
+    let finest = spacing
+        .iter()
+        .copied()
+        .fold(f64::INFINITY, f64::min)
+        .max(f64::MIN_POSITIVE);
+    let scale = [
+        (spacing[0] / finest) as f32,
+        (spacing[1] / finest) as f32,
+        (spacing[2] / finest) as f32,
+    ];
+    let mut density = flow_density(flow, &mask, shape, scale);
     density = gaussian(&density, shape);
     for (value, mask) in density.iter_mut().zip(&mask) {
         if *mask == 0 {
@@ -65,7 +76,7 @@ pub(crate) fn labels(
     segmentation
 }
 
-fn flow_density(flow: [&[f32]; 3], mask: &[u8], shape: [usize; 3]) -> Vec<f32> {
+fn flow_density(flow: [&[f32]; 3], mask: &[u8], shape: [usize; 3], scale: [f32; 3]) -> Vec<f32> {
     let area = shape[0] * shape[1] * shape[2];
     let indices = (0..area)
         .filter(|index| mask[*index] != 0)
@@ -77,53 +88,68 @@ fn flow_density(flow: [&[f32]; 3], mask: &[u8], shape: [usize; 3]) -> Vec<f32> {
             .map(|index| coordinate(*index, shape))
             .collect::<Vec<_>>();
         positions.par_iter_mut().for_each(|position| {
-            trace(position, flow, mask, shape);
+            trace(position, flow, mask, shape, scale);
         });
         for position in positions {
-            density[flat_index(position, shape)] += 1.0;
+            density[flat_index(position, shape, scale)] += 1.0;
         }
     }
     density
 }
 
-fn trace(position: &mut [f32; 3], flow: [&[f32]; 3], mask: &[u8], shape: [usize; 3]) {
+fn trace(
+    position: &mut [f32; 3],
+    flow: [&[f32]; 3],
+    mask: &[u8],
+    shape: [usize; 3],
+    scale: [f32; 3],
+) {
     let upper = [
-        (shape[0] - 1) as f32,
-        (shape[1] - 1) as f32,
-        (shape[2] - 1) as f32,
+        (shape[0] - 1) as f32 * scale[0],
+        (shape[1] - 1) as f32 * scale[1],
+        (shape[2] - 1) as f32 * scale[2],
+    ];
+    *position = [
+        position[0] * scale[0],
+        position[1] * scale[1],
+        position[2] * scale[2],
     ];
     for _ in 0..INTEGRATION_STEPS {
-        let mut step = sample(flow, shape, *position);
+        let mut step = sample(flow, shape, *position, scale);
         let mut middle = [0f32; 3];
         for axis in 0..3 {
-            middle[axis] = position[axis] + 0.5 * STEP_SIZE * step[axis];
+            middle[axis] = position[axis] + 0.5 * STEP_SIZE * step[axis] * scale[axis];
         }
         clip(&mut middle, upper);
-        step = sample(flow, shape, middle);
+        step = sample(flow, shape, middle, scale);
         let convergence = (0..3)
-            .map(|axis| (STEP_SIZE * step[axis]).abs())
+            .map(|axis| (STEP_SIZE * step[axis] * scale[axis]).abs())
             .fold(0.0f32, f32::max);
         if convergence < CONVERGENCE {
             break;
         }
         let mut proposed = [0f32; 3];
         for axis in 0..3 {
-            proposed[axis] = position[axis] + STEP_SIZE * step[axis];
+            proposed[axis] = position[axis] + STEP_SIZE * step[axis] * scale[axis];
         }
-        if !inside(&proposed, upper) || mask[flat_index(proposed, shape)] == 0 {
+        if !inside(&proposed, upper) || mask[flat_index(proposed, shape, scale)] == 0 {
             break;
         }
         *position = proposed;
     }
 }
 
-fn sample(flow: [&[f32]; 3], shape: [usize; 3], position: [f32; 3]) -> [f32; 3] {
+fn sample(flow: [&[f32]; 3], shape: [usize; 3], position: [f32; 3], scale: [f32; 3]) -> [f32; 3] {
     let upper = [
         (shape[0] - 1) as f32,
         (shape[1] - 1) as f32,
         (shape[2] - 1) as f32,
     ];
-    let mut clamped = position;
+    let mut clamped = [
+        position[0] / scale[0],
+        position[1] / scale[1],
+        position[2] / scale[2],
+    ];
     clip(&mut clamped, upper);
     let lower = [
         clamped[0] as usize,
@@ -176,7 +202,7 @@ fn coordinate(index: usize, shape: [usize; 3]) -> [f32; 3] {
     [x as f32, y as f32, z as f32]
 }
 
-fn flat_index(position: [f32; 3], shape: [usize; 3]) -> usize {
+fn flat_index(position: [f32; 3], shape: [usize; 3], scale: [f32; 3]) -> usize {
     let upper = [
         (shape[0] - 1) as f32,
         (shape[1] - 1) as f32,
@@ -184,7 +210,7 @@ fn flat_index(position: [f32; 3], shape: [usize; 3]) -> usize {
     ];
     let mut index = [0usize; 3];
     for axis in 0..3 {
-        let value = position[axis].clamp(0.0, upper[axis]);
+        let value = (position[axis] / scale[axis]).clamp(0.0, upper[axis]);
         index[axis] = (value + 0.5) as usize;
     }
     index[0] + shape[0] * (index[1] + shape[1] * index[2])

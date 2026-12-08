@@ -77,6 +77,10 @@ const LUMINANCE_BUCKETS: usize = 16;
 struct Audit {
     differing: u32,
     delta: u8,
+    tiles: usize,
+    resident: usize,
+    demand: usize,
+    iterations: u32,
     buckets: Vec<Bucket>,
 }
 
@@ -174,6 +178,10 @@ fn audit(lefts: &[u8], rights: &[u8]) -> (Audit, Vec<u8>) {
         Audit {
             differing,
             delta,
+            tiles: 0,
+            resident: 0,
+            demand: 0,
+            iterations: 0,
             buckets,
         },
         map,
@@ -499,7 +507,11 @@ impl Driver<'_> {
                     );
                 }
                 let reference = self.reference(size)?;
-                let (audit, map) = audit(&pixels, &reference);
+                let (mut audit, map) = audit(&pixels, &reference.pixels);
+                audit.tiles = reference.tiles;
+                audit.resident = reference.resident;
+                audit.demand = reference.demand;
+                audit.iterations = reference.iterations;
                 let heatmap = grana_raster::Raster::new(image_size[0], image_size[1], map);
                 let path = self.output.join(format!("{stem}-deviation.png"));
                 grana_raster::write(&path, &heatmap)
@@ -548,8 +560,93 @@ impl Driver<'_> {
         })
     }
 
-    fn reference(&mut self, size: [u32; 2]) -> Result<Vec<u8>, String> {
+    fn reference(&mut self, size: [u32; 2]) -> Result<Reference, String> {
         self.engine.set_level_pin(Some(0));
+        let camera = self.camera.clone();
+        match self.reference_pass(&camera, size)? {
+            Pass::Complete {
+                pixels,
+                resident,
+                demand,
+                iterations,
+            } => {
+                return Ok(Reference {
+                    pixels,
+                    tiles: 1,
+                    resident,
+                    demand,
+                    iterations,
+                });
+            }
+            Pass::Incomplete => {}
+        }
+        self.reference_tiled(&camera, size)
+    }
+
+    fn reference_tiled(&mut self, camera: &Camera, size: [u32; 2]) -> Result<Reference, String> {
+        let mut side = REFERENCE_TILE;
+        loop {
+            match self.reference_grid(camera, size, side)? {
+                Grid::Complete(reference) => return Ok(reference),
+                Grid::Incomplete(tile) => {
+                    if side <= REFERENCE_FLOOR {
+                        return Err(format!(
+                            "an audit reference tile at {},{} never reaches complete level zero residency",
+                            tile.origin[0], tile.origin[1],
+                        ));
+                    }
+                    side /= 2;
+                }
+            }
+        }
+    }
+
+    fn reference_grid(
+        &mut self,
+        camera: &Camera,
+        size: [u32; 2],
+        side: u32,
+    ) -> Result<Grid, String> {
+        let tiles = grana_display::Tile::grid(size, side);
+        let count = tiles.len();
+        let mut pixels = vec![0u8; size[0] as usize * size[1] as usize * 4];
+        let mut resident = 0usize;
+        let mut demand = 0usize;
+        let mut iterations = 0u32;
+        for tile in tiles {
+            let tiled = camera.tiled(tile);
+            let pass = self.reference_pass(&tiled, tile.size)?;
+            let Pass::Complete {
+                pixels: fragment,
+                resident: tile_resident,
+                demand: tile_demand,
+                iterations: tile_iterations,
+            } = pass
+            else {
+                return Ok(Grid::Incomplete(tile));
+            };
+            resident = resident.max(tile_resident);
+            demand = demand.max(tile_demand);
+            iterations = iterations.saturating_add(tile_iterations);
+            let stride = tile.size[0] as usize * 4;
+            for row in 0..tile.size[1] as usize {
+                let source = row * stride;
+                let target = ((tile.origin[1] as usize + row) * size[0] as usize
+                    + tile.origin[0] as usize)
+                    * 4;
+                pixels[target..target + stride].copy_from_slice(&fragment[source..source + stride]);
+            }
+        }
+        Ok(Grid::Complete(Reference {
+            pixels,
+            tiles: count,
+            resident,
+            demand,
+            iterations,
+        }))
+    }
+
+    fn reference_pass(&mut self, camera: &Camera, size: [u32; 2]) -> Result<Pass, String> {
         self.engine.restart_capture();
         let depth = self
             .samples
@@ -559,6 +656,7 @@ impl Driver<'_> {
             NonZeroU32::new(depth).expect("an audit deepens the sample count"),
         );
         let mut iterations = 0u32;
+        let started = Instant::now();
         loop {
             self.session.poll();
             exchange(self.engine, self.session);
@@ -569,7 +667,7 @@ impl Driver<'_> {
                     &self.headless.queue,
                     View {
                         scene,
-                        camera: &self.camera,
+                        camera,
                         size,
                         delivery: reference,
                         overlays: &overlays,
@@ -580,19 +678,54 @@ impl Driver<'_> {
                 if info.accumulated >= reference.budget()
                     && converged_presentable(self.session, self.engine, info)
                 {
-                    break;
+                    let view = info.view;
+                    if view.demand == 0 || view.resident >= view.demand {
+                        let (pixels, _) = self
+                            .engine
+                            .read_image(&self.headless.device, &self.headless.queue)?;
+                        return Ok(Pass::Complete {
+                            pixels,
+                            resident: view.resident,
+                            demand: view.demand,
+                            iterations,
+                        });
+                    }
+                    return Ok(Pass::Incomplete);
                 }
             }
-            if iterations > 100000 {
-                return Err("an audit never reaches its reference depth".to_string());
+            if iterations > 100000 || started.elapsed() >= self.limit {
+                return Ok(Pass::Incomplete);
             }
             std::thread::sleep(IDLE_POLL);
         }
-        let (pixels, _) = self
-            .engine
-            .read_image(&self.headless.device, &self.headless.queue)?;
-        Ok(pixels)
     }
+}
+
+const REFERENCE_TILE: u32 = 512;
+
+const REFERENCE_FLOOR: u32 = 64;
+
+struct Reference {
+    pixels: Vec<u8>,
+    tiles: usize,
+    resident: usize,
+    demand: usize,
+    iterations: u32,
+}
+
+enum Pass {
+    Complete {
+        pixels: Vec<u8>,
+        resident: usize,
+        demand: usize,
+        iterations: u32,
+    },
+    Incomplete,
+}
+
+enum Grid {
+    Complete(Reference),
+    Incomplete(grana_display::Tile),
 }
 
 fn converged_presentable(
@@ -698,6 +831,10 @@ fn write_report(path: &Path, rows: &[Row]) -> Result<(), String> {
         if let Some(audit) = row.audit.as_ref() {
             text.push_str(&format!("audit_pixels = {}\n", audit.differing));
             text.push_str(&format!("audit_delta = {}\n", audit.delta));
+            text.push_str(&format!("audit_tiles = {}\n", audit.tiles));
+            text.push_str(&format!("audit_resident = {}\n", audit.resident));
+            text.push_str(&format!("audit_demand = {}\n", audit.demand));
+            text.push_str(&format!("audit_iterations = {}\n", audit.iterations));
             for (index, bucket) in audit.buckets.iter().enumerate() {
                 bucket.write(index, &mut text);
             }

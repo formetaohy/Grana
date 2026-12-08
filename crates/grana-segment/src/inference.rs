@@ -79,7 +79,7 @@ impl Segmenter {
         planes: &[Vec<f32>],
         width: u32,
         height: u32,
-        cell_measure: f64,
+        spacing: [f64; 3],
         plan: Plan,
         progress: &mut dyn FnMut(usize),
     ) -> Result<Volume> {
@@ -88,12 +88,17 @@ impl Segmenter {
         let prediction = prediction?;
         let labels = postprocess::labels(
             &prediction,
+            spacing,
             self.settings.foreground_threshold(),
             self.settings.density_threshold(),
         );
         drop(prediction);
         let mut volume = Volume::new(width, height, planes.len() as u32, labels);
-        volume.retain_above(self.settings.minimum_voxel_count(cell_measure));
+        let mut measure = spacing[0] * spacing[1] * spacing[2];
+        if planes.len() == 1 {
+            measure /= spacing[2];
+        }
+        volume.retain_above(self.settings.minimum_voxel_count(measure));
         Ok(volume)
     }
 

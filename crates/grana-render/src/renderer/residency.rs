@@ -98,6 +98,7 @@ pub(super) struct ViewKey {
     field_of_view: i32,
     projection: grana_display::CameraProjection,
     slice: Option<SliceKey>,
+    tile: Option<grana_display::Tile>,
 }
 
 pub(super) struct ViewState<'a> {
@@ -129,6 +130,7 @@ impl ViewKey {
             field_of_view: quantise(camera.fov_y(), quantum.angle),
             projection: camera.projection(),
             slice: camera.slice().map(|slice| SliceKey::of(slice, quantum)),
+            tile: camera.tile(),
         }
     }
 }

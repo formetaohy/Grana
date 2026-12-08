@@ -3,6 +3,7 @@ const TILE: u32 = 256u;
 @group(1) @binding(0) var<storage, read_write> blocks: array<u32>;
 @group(1) @binding(1) var<storage, read_write> wavefront: array<u32>;
 @group(1) @binding(2) var<storage, read_write> control: Control;
+@group(1) @binding(3) var<storage, read_write> span: vec4<u32>;
 
 @group(2) @binding(0) var<storage, read_write> freeze_tiles: array<atomic<u32>>;
 @group(2) @binding(1) var<storage, read_write> settle_states: array<u32>;
@@ -74,7 +75,9 @@ fn wavefront_scan(@builtin(local_invocation_id) id: vec3<u32>) {
         workgroupBarrier();
     }
     if (lane == 0u) {
+        let reused = running == control.count;
         write_control(running);
+        span = vec4<u32>(select(min(freeze_tile_count(), GROUP_LIMIT), 0u, reused), 1u, 1u, 0u);
     }
 }
 

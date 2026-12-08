@@ -7,7 +7,7 @@ mod size;
 mod slice;
 mod surface;
 
-pub use camera::{APERTURE_LIMIT, Camera, CameraProjection, CameraState, FOCUS_LIMIT, Ray};
+pub use camera::{APERTURE_LIMIT, Camera, CameraProjection, CameraState, FOCUS_LIMIT, Ray, Tile};
 pub use color::{ColorState, Coloring, Extent, merged};
 pub use material::Material;
 pub use palette::{

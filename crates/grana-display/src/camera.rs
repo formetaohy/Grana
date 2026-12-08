@@ -74,6 +74,44 @@ pub struct CameraState {
     pub slice: Option<Slice>,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Tile {
+    pub origin: [u32; 2],
+    pub size: [u32; 2],
+    pub frame: [u32; 2],
+}
+
+impl Tile {
+    pub fn new(origin: [u32; 2], size: [u32; 2], frame: [u32; 2]) -> Self {
+        assert!(size[0] > 0 && size[1] > 0, "a tile covers a positive area");
+        assert!(
+            origin[0] + size[0] <= frame[0] && origin[1] + size[1] <= frame[1],
+            "a tile lies inside its frame"
+        );
+        Self {
+            origin,
+            size,
+            frame,
+        }
+    }
+
+    pub fn grid(frame: [u32; 2], side: u32) -> Vec<Self> {
+        assert!(side > 0, "a tile grid uses a positive side");
+        let mut tiles = Vec::new();
+        let mut y = 0;
+        while y < frame[1] {
+            let mut x = 0;
+            while x < frame[0] {
+                let size = [(frame[0] - x).min(side), (frame[1] - y).min(side)];
+                tiles.push(Self::new([x, y], size, frame));
+                x += side;
+            }
+            y += side;
+        }
+        tiles
+    }
+}
+
 #[derive(Clone, Debug)]
 pub struct Camera {
     pivot: Vec3,
@@ -85,6 +123,7 @@ pub struct Camera {
     aperture: f32,
     focus: f32,
     slice: Option<Slice>,
+    tile: Option<Tile>,
 }
 
 impl Camera {
@@ -103,7 +142,18 @@ impl Camera {
             aperture: 0.0,
             focus: 1.0,
             slice: None,
+            tile: None,
         }
+    }
+
+    pub fn tile(&self) -> Option<Tile> {
+        self.tile
+    }
+
+    pub fn tiled(&self, tile: Tile) -> Self {
+        let mut camera = self.clone();
+        camera.tile = Some(tile);
+        camera
     }
 
     pub fn fov_y(&self) -> f32 {
@@ -237,6 +287,10 @@ impl Camera {
     }
 
     pub fn pixels_per_world_at(&self, height: f32) -> f32 {
+        let height = match self.tile {
+            Some(tile) => height / tile.size[1] as f32 * tile.frame[1] as f32,
+            None => height,
+        };
         let height = height.max(1.0);
         match self.effective_projection() {
             CameraProjection::Perspective => 0.5 * height / (0.5 * self.fov_y).tan(),
@@ -255,28 +309,37 @@ impl Camera {
     pub fn view_projection(&self, aspect: f32, scene_radius: f32) -> Mat4 {
         assert!(aspect > 0.0, "aspect ratio must be positive");
         assert!(scene_radius > 0.0, "scene radius must be positive");
-        if let Some(slice) = self.slice {
+        let aspect = match self.tile {
+            Some(tile) => tile.frame[0] as f32 / tile.frame[1].max(1) as f32,
+            None => aspect,
+        };
+        let base = if let Some(slice) = self.slice {
             let half = self.half_height();
             let near = (self.distance - 0.5 * slice.step()).max(1.0e-6);
             let far = self.distance + 0.5 * slice.step();
             let projection =
                 Mat4::orthographic_rh(-half * aspect, half * aspect, -half, half, near, far);
-            return projection * Mat4::look_at_rh(self.eye(), self.pivot, self.up());
-        }
-        let far = self.distance + scene_radius * 4.0;
-        let projection = match self.effective_projection() {
-            CameraProjection::Perspective => {
-                let near = (self.distance - scene_radius)
-                    .max(scene_radius * 0.01)
-                    .max(1e-4);
-                Mat4::perspective_rh(self.fov_y, aspect, near, far)
-            }
-            CameraProjection::Orthographic => {
-                let half = self.half_height();
-                Mat4::orthographic_rh(-half * aspect, half * aspect, -half, half, 0.0, far)
-            }
+            projection * Mat4::look_at_rh(self.eye(), self.pivot, self.up())
+        } else {
+            let far = self.distance + scene_radius * 4.0;
+            let projection = match self.effective_projection() {
+                CameraProjection::Perspective => {
+                    let near = (self.distance - scene_radius)
+                        .max(scene_radius * 0.01)
+                        .max(1e-4);
+                    Mat4::perspective_rh(self.fov_y, aspect, near, far)
+                }
+                CameraProjection::Orthographic => {
+                    let half = self.half_height();
+                    Mat4::orthographic_rh(-half * aspect, half * aspect, -half, half, 0.0, far)
+                }
+            };
+            projection * Mat4::look_at_rh(self.eye(), self.pivot, IMAGE_UP)
         };
-        projection * Mat4::look_at_rh(self.eye(), self.pivot, IMAGE_UP)
+        match self.tile {
+            Some(tile) => tile_clip(tile) * base,
+            None => base,
+        }
     }
 
     pub fn lens(&self, index: u32, samples: u32) -> Vec2 {
@@ -446,4 +509,31 @@ impl Camera {
         self.focus = focus;
         self.slice = slice;
     }
+}
+
+fn tile_clip(tile: Tile) -> Mat4 {
+    let frame_x = tile.frame[0] as f32;
+    let frame_y = tile.frame[1] as f32;
+    let scale_x = tile.size[0] as f32 / frame_x;
+    let scale_y = tile.size[1] as f32 / frame_y;
+    let center_x = (2.0 * tile.origin[0] as f32 + tile.size[0] as f32) / frame_x - 1.0;
+    let center_y = 1.0 - (2.0 * tile.origin[1] as f32 + tile.size[1] as f32) / frame_y;
+    Mat4::from_cols_array(&[
+        scale_x.recip(),
+        0.0,
+        0.0,
+        0.0, //
+        0.0,
+        scale_y.recip(),
+        0.0,
+        0.0, //
+        0.0,
+        0.0,
+        1.0,
+        0.0, //
+        -center_x / scale_x,
+        -center_y / scale_y,
+        0.0,
+        1.0,
+    ])
 }

@@ -244,16 +244,15 @@ impl Slicer<'_> {
             planes.push(plane);
             absents.push(absent);
         }
+        let spacing = self.info.spacing();
+        let spacing = [
+            f64::from(spacing.x()),
+            f64::from(spacing.y()),
+            f64::from(spacing.z()),
+        ];
         let mut volume = self
             .segmenter
-            .segment(
-                &planes,
-                width,
-                height,
-                cell_measure(core[2].end - core[2].start, self.info),
-                plan,
-                progress,
-            )
+            .segment(&planes, width, height, spacing, plan, progress)
             .map_err(|error| Fault::SegmentFailed {
                 detail: error.to_string(),
             })?;
@@ -326,15 +325,6 @@ impl Slicer<'_> {
         Ok(Some(
             ObjectFrame::Surfaces(set).committed(&self.request.ids),
         ))
-    }
-}
-
-fn cell_measure(depth: u32, level: Level) -> f64 {
-    let voxel = level.voxel_volume();
-    if depth > 1 {
-        voxel
-    } else {
-        voxel / f64::from(level.spacing().z())
     }
 }
 

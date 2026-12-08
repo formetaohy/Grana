@@ -81,10 +81,10 @@ impl Settings {
             "a segmented cell spans a positive physical volume"
         );
         let ratio = f64::from(self.minimum_volume) / cell_measure;
-        let rounded = (ratio + ROUNDING_TOLERANCE * ratio.max(1.0)).floor();
+        let rounded = (ratio - ROUNDING_TOLERANCE * ratio.max(1.0)).ceil();
         if rounded >= MAXIMUM_CELLS {
             return usize::MAX;
         }
-        rounded as usize
+        rounded.max(0.0) as usize
     }
 }

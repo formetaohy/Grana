@@ -248,6 +248,7 @@ impl VolumePass {
         stats: &BindGroup,
         wavefront: &crate::wavefront::Wavefront,
         full: bool,
+        shifted: bool,
     ) {
         if full {
             let mut pass = encoder.begin_compute_pass(&ComputePassDescriptor {
@@ -259,7 +260,7 @@ impl VolumePass {
             pass.set_bind_group(1, wavefront.build(), &[]);
             pass.set_bind_group(2, stats, &[]);
             pass.dispatch_workgroups(wavefront.groups(), 1, 1);
-        } else {
+        } else if shifted {
             let mut pass = encoder.begin_compute_pass(&ComputePassDescriptor {
                 label: Some("grana.wavefront.scan.pass"),
                 timestamp_writes: None,
@@ -270,16 +271,25 @@ impl VolumePass {
             pass.set_bind_group(2, stats, &[]);
             pass.dispatch_workgroups(1, 1, 1);
         }
+        if full || shifted {
+            encoder.copy_buffer_to_buffer(
+                wavefront.control(),
+                0,
+                wavefront.indirect(),
+                0,
+                crate::wavefront::CONTROL_BYTES,
+            );
+        }
+        if full || !shifted {
+            return;
+        }
         encoder.copy_buffer_to_buffer(
-            wavefront.control(),
+            wavefront.span(),
             0,
-            wavefront.indirect(),
+            wavefront.expanded(),
             0,
             crate::wavefront::CONTROL_BYTES,
         );
-        if full {
-            return;
-        }
         let mut pass = encoder.begin_compute_pass(&ComputePassDescriptor {
             label: Some("grana.wavefront.expand.pass"),
             timestamp_writes: None,
@@ -288,7 +298,7 @@ impl VolumePass {
         pass.set_bind_group(0, scene, &[]);
         pass.set_bind_group(1, wavefront.build(), &[]);
         pass.set_bind_group(2, stats, &[]);
-        pass.dispatch_workgroups(wavefront.tiles(), 1, 1);
+        pass.dispatch_workgroups_indirect(wavefront.expanded(), 0);
     }
 
     pub fn march(&self, encoder: &mut CommandEncoder, frame: MarchFrame<'_>) {
