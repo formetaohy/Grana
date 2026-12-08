@@ -1,6 +1,6 @@
 const SETTLE_BEYOND: f32 = 1.0e6;
 const SETTLE_STREAM: f32 = 32.0;
 
-const SETTLE_LIVE: f32 = 0.0;
-const SETTLE_CANDIDATE: f32 = 1.0;
-const SETTLE_FROZEN: f32 = 2.0;
+const SETTLE_LIVE: u32 = 0u;
+const SETTLE_CANDIDATE: u32 = 1u;
+const SETTLE_FROZEN: u32 = 2u;

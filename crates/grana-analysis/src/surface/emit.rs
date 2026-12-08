@@ -2,6 +2,7 @@ use std::ops::Range;
 
 use glam::Vec3;
 use grana_geometry::MeshVertex;
+use grana_i18n::Fault;
 
 use super::tile::Contact;
 use super::{EMPTY, OUTSIDE, Tile, find};
@@ -22,7 +23,7 @@ const DIRECTIONS: [[i64; 3]; 7] = [
 ];
 
 impl Tile<'_> {
-    pub(super) fn emit(&mut self, core: &[Range<u32>; 3]) -> Result<(), String> {
+    pub(super) fn emit(&mut self, core: &[Range<u32>; 3]) -> Result<(), Fault> {
         let plan = self.pass.plan;
         let mut low = [0i64; 3];
         let mut high = [0i64; 3];
@@ -62,10 +63,10 @@ impl Tile<'_> {
                 }
             }
             if self.fragment_bytes() > crate::work::SURFACE_FRAGMENT_BYTES {
-                return Err(format!(
-                    "a surface tile exceeds the {} byte fragment limit",
-                    crate::work::SURFACE_FRAGMENT_BYTES
-                ));
+                return Err(Fault::SurfaceFragment {
+                    bytes: self.fragment_bytes(),
+                    limit: crate::work::SURFACE_FRAGMENT_BYTES,
+                });
             }
         }
         self.band = Some(band);

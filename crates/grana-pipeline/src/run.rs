@@ -233,7 +233,7 @@ pub fn relation(
         Ok(Some(frames)) => frames,
         Ok(None) => return,
         Err(detail) => {
-            sink(Event::Failed(Fault::from(detail)));
+            sink(Event::Failed(detail));
             return;
         }
     };
@@ -249,11 +249,13 @@ pub fn relation(
     sink(Event::Done);
 }
 
-fn object_shape(frame: Option<Arc<ObjectFrame>>) -> Result<Option<ObjectShape>, String> {
+fn object_shape(frame: Option<Arc<ObjectFrame>>) -> Result<Option<ObjectShape>, Fault> {
     let Some(frame) = frame else {
         return Ok(None);
     };
-    let shape = frame.shape().map_err(|error| error.to_string())?;
+    let shape = frame
+        .shape()
+        .map_err(|error| Fault::external(error.to_string()))?;
     Ok(Some(ObjectShape::new(shape, frame.ids().clone())))
 }
 
@@ -347,13 +349,9 @@ pub fn coloc(
         &|time, channel, ranges| {
             reader
                 .read_region(time, scan_level, channel, ranges, &warps[time as usize])
-                .map_err(String::from)
+                .map_err(Fault::from)
         },
-        &|time| {
-            scan_domain
-                .mask(roi.as_ref(), time)
-                .map_err(|fault| fault.to_string())
-        },
+        &|time| scan_domain.mask(roi.as_ref(), time),
         &mut |done, _| {
             sink(Event::Progress {
                 time: 0,
@@ -484,15 +482,17 @@ pub fn object_coloc(
                 [pair.a(), pair.b()].map(|channel| pyramid.channels()[channel].no_data()),
                 &anchors,
             );
-            let shape = frame.shape().map_err(|error| error.to_string())?;
+            let shape = frame
+                .shape()
+                .map_err(|error| Fault::external(error.to_string()))?;
             let raster = LabelRaster::new(&shape, info);
-            let labels = |ranges: &[std::ops::Range<u32>; 3]| -> Result<Vec<u32>, String> {
+            let labels = |ranges: &[std::ops::Range<u32>; 3]| -> Result<Vec<u32>, Fault> {
                 Ok(raster.render(ranges[0].clone(), ranges[1].clone(), ranges[2].clone()))
             };
             let read = |time: u32, channel: usize, ranges: &[std::ops::Range<u32>; 3]| {
                 reader
                     .read_region(time, level_index, channel, ranges, &warps[time as usize])
-                    .map_err(String::from)
+                    .map_err(Fault::from)
             };
             let mut notify = |done: usize, blocks: usize| report(done, blocks);
             let values = scan.slice(share, cancel, &labels, &read, time, &mut notify)?;
@@ -548,7 +548,7 @@ fn spots(
     if intensity.span() <= 0.0 {
         return Err(Fault::DetectIntensity);
     }
-    let level_index = spot_level(pyramid, region, params, budget)?;
+    let level_index = spot_level(pyramid, region, params, budget);
     let level = pyramid.level(level_index);
     grana_analysis::applied::spot(level.spacing(), params.diameter()).report("spot diameter");
     let domain = Domain::new(region, level);
@@ -575,13 +575,11 @@ fn spots(
         cancel,
         || (),
         |(), time, report| {
-            let mask = domain
-                .mask(roi.as_ref(), time)
-                .map_err(|fault| fault.to_string())?;
+            let mask = domain.mask(roi.as_ref(), time)?;
             let read = |measured: usize, ranges: &[Range<u32>; 3]| {
                 reader
                     .read_region(time, level_index, measured, ranges, &warps[time as usize])
-                    .map_err(String::from)
+                    .map_err(Fault::from)
             };
             let set = scanner.frame(cancel, mask.as_ref(), &read, &mut |done, total| {
                 report(done, total)
@@ -665,9 +663,7 @@ fn surfaces(
                 pyramid.channels()[channel].intensity(),
             )
             .with_seeds(frame_seeds, policy);
-            let mask = domain
-                .mask(roi.as_ref(), time)
-                .map_err(|fault| fault.to_string())?;
+            let mask = domain.mask(roi.as_ref(), time)?;
             let set = builder.scan(
                 share,
                 cancel,
@@ -677,12 +673,12 @@ fn surfaces(
                     &|ranges| {
                         reader
                             .read_region(time, level_index, channel, ranges, &warps[time as usize])
-                            .map_err(String::from)
+                            .map_err(Fault::from)
                     },
                     &|measured, core| {
                         reader
                             .read_region(time, level_index, measured, core, &warps[time as usize])
-                            .map_err(String::from)
+                            .map_err(Fault::from)
                     },
                     &store,
                 ),
@@ -761,14 +757,10 @@ fn filaments(
         },
         |scan, time, _report| {
             let warps = &warps[time as usize];
-            let detection = full_region(reader, pyramid, time, level, channel, warps)
-                .map_err(|fault| fault.to_string())?;
-            let mask = domain
-                .mask(roi.as_ref(), time)
-                .map_err(|fault| fault.to_string())?;
+            let detection = full_region(reader, pyramid, time, level, channel, warps)?;
+            let mask = domain.mask(roi.as_ref(), time)?;
             let set = scan.frame(&detection, mask.as_ref(), &store, |measured| {
                 full_region(reader, pyramid, time, level, measured, warps)
-                    .map_err(|fault| fault.to_string())
             })?;
             Ok(Some(ObjectFrame::Filaments(set)))
         },
@@ -980,11 +972,11 @@ fn drift_window(
     channel: usize,
     ranges: &[Range<u32>; 3],
     warp: &Warp,
-) -> Result<Vec<f32>, String> {
+) -> Result<Vec<f32>, Fault> {
     let warps = grana_warp::Warps::pinned(channel, warp.clone());
     let data = reader
         .read_region(time, level, channel, ranges, &warps)
-        .map_err(String::from)?;
+        .map_err(Fault::from)?;
     Ok(grana_analysis::drift_window(
         &data,
         ranges,
@@ -999,10 +991,10 @@ fn stored_window(
     channel: usize,
     ranges: &[Range<u32>; 3],
     warp: &Warp,
-) -> Result<Vec<f32>, String> {
+) -> Result<Vec<f32>, Fault> {
     let data = reader
         .stored_region(time, level, channel, ranges, warp)
-        .map_err(String::from)?;
+        .map_err(Fault::from)?;
     Ok(grana_analysis::drift_window(
         &data,
         ranges,

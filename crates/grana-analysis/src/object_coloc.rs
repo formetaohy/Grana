@@ -1,6 +1,7 @@
 use std::collections::BTreeSet;
 use std::ops::Range;
 
+use grana_i18n::Fault;
 use grana_measure::{ColocPair, ObjectColocValue};
 use grana_object::ObjectAnchor;
 use grana_volume::{Level, NoData, Region};
@@ -9,7 +10,7 @@ use crate::coloc::ColocRead;
 use crate::schedule;
 use crate::work;
 
-pub type LabelRead<'a> = dyn Fn(&[Range<u32>; 3]) -> Result<Vec<u32>, String> + Sync + 'a;
+pub type LabelRead<'a> = dyn Fn(&[Range<u32>; 3]) -> Result<Vec<u32>, Fault> + Sync + 'a;
 
 pub const OBJECT_COLOC_FIELDS: usize = 6;
 
@@ -83,7 +84,7 @@ impl ObjectColocScan {
         read: &ColocRead<'_>,
         time: u32,
         progress: &mut dyn FnMut(usize, usize),
-    ) -> Result<Option<Vec<ObjectColocValue>>, String> {
+    ) -> Result<Option<Vec<ObjectColocValue>>, Fault> {
         let mut totals = vec![0.0f64; self.objects * OBJECT_COLOC_FIELDS];
         let workers = schedule::workers(workers);
         let mut done = 0usize;
@@ -224,7 +225,7 @@ impl Tile {
         &mut self,
         ranges: &[Range<u32>; 3],
         context: &TileContext<'_>,
-    ) -> Result<Vec<(u32, [f64; OBJECT_COLOC_FIELDS])>, String> {
+    ) -> Result<Vec<(u32, [f64; OBJECT_COLOC_FIELDS])>, Fault> {
         let TileContext {
             labels,
             read,

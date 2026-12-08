@@ -57,11 +57,11 @@ struct Field<'a> {
 }
 
 impl CellField for Field<'_> {
-    fn values(&self, ranges: &[Range<u32>; 3]) -> Result<Vec<f32>, String> {
+    fn values(&self, ranges: &[Range<u32>; 3]) -> Result<Vec<f32>, Fault> {
         let values = self
             .reader
             .read_region(self.time, self.level, self.channel, ranges, self.warps)
-            .map_err(|error| error.to_string())?;
+            .map_err(Fault::from)?;
         Ok(self.leveling.apply(&values, self.no_data))
     }
 }
@@ -203,7 +203,7 @@ pub fn grow(
                 data.push(
                     reader
                         .read_region(time, level, channel, &extent, &warps)
-                        .map_err(|error| error.to_string())?,
+                        .map_err(Fault::from)?,
                 );
             }
             let span = (band.labels().len() / (width as usize * height as usize)) as u32;

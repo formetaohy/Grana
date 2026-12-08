@@ -3,6 +3,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use glam::Vec3;
 use grana_geometry::{Bounds, Mesh, MeshVertex, SurfaceShape};
+use grana_i18n::Fault;
 use grana_object::{
     Basin, IntensityTable, ObjectIds, SampleAccumulator, SampleStatistics, SurfaceSet,
     SurfaceStatistics, SurfaceTopology,
@@ -29,7 +30,7 @@ pub(super) fn cut(
     workers: usize,
     store: Option<&Arc<SpillStore>>,
     cancel: Option<&AtomicBool>,
-) -> Result<Option<SurfaceSet>, String> {
+) -> Result<Option<SurfaceSet>, Fault> {
     let info = topology.info();
     let seeded = info.seeds() > 0;
     let mut merged = Merged::new(topology, removed);
@@ -94,10 +95,7 @@ pub(super) fn cut(
         let missing = (0..info.seeds())
             .find(|seed| !kept.contains(&(*seed as u32)))
             .expect("the kept seeds cover fewer seed points");
-        return Err(format!(
-            "the seed point {} no longer marks an object of the detected surface",
-            missing + 1
-        ));
+        return Err(Fault::SeedObjectLost { seed: missing + 1 });
     }
     Ok(Some(assemble(
         info.resolution(),
@@ -335,7 +333,7 @@ impl<'a> Merged<'a> {
             .collect()
     }
 
-    fn check_seeds(&self, targets: &[u32]) -> Result<(), String> {
+    fn check_seeds(&self, targets: &[u32]) -> Result<(), Fault> {
         let mut folded = vec![EMPTY; self.nodes.len()];
         for (index, node) in self.nodes.iter().enumerate() {
             let Some(seed) = node.seed() else {
@@ -347,11 +345,10 @@ impl<'a> Merged<'a> {
             }
             let slot = &mut folded[target as usize];
             if *slot != EMPTY && *slot != seed {
-                return Err(format!(
-                    "the seed points {} and {} share one watershed basin and cannot cut it apart",
-                    (*slot).min(seed) + 1,
-                    (*slot).max(seed) + 1
-                ));
+                return Err(Fault::SeedsShareBasin {
+                    first: (*slot).min(seed) as usize + 1,
+                    second: (*slot).max(seed) as usize + 1,
+                });
             }
             *slot = seed;
         }
@@ -538,7 +535,7 @@ pub(super) fn assemble(
     leaves: Vec<Vec<u32>>,
     removed: &[u32],
     store: Option<&Arc<SpillStore>>,
-) -> Result<SurfaceSet, String> {
+) -> Result<SurfaceSet, Fault> {
     assert_eq!(
         leaves.len(),
         pieces.len(),
@@ -565,7 +562,7 @@ pub(super) fn assemble(
     match store {
         Some(store) => SurfaceSet::paged(level, ids, store, mesh, objects, intensities)
             .map(|set| set.with_cut(leaves, removed))
-            .map_err(|error| error.to_string()),
+            .map_err(|error| Fault::external(error.to_string())),
         None => {
             Ok(SurfaceSet::new(level, ids, mesh, objects, intensities).with_cut(leaves, removed))
         }

@@ -1,3 +1,4 @@
+use grana_i18n::Fault;
 use grana_object::{
     Basin, BasinParts, SampleAccumulator, Seam, SurfacePatches, SurfaceTopology, TopologyInfo,
 };
@@ -44,7 +45,7 @@ impl<'a> Assembler<'a> {
         }
     }
 
-    pub(super) fn push(&mut self, index: usize, mut output: TileOutput) -> Result<(), String> {
+    pub(super) fn push(&mut self, index: usize, mut output: TileOutput) -> Result<(), Fault> {
         assert_eq!(
             index, self.next,
             "surface tiles are assembled in raster order"
@@ -83,11 +84,10 @@ impl<'a> Assembler<'a> {
                 continue;
             }
             if node.seed != EMPTY {
-                return Err(format!(
-                    "the seed points {} and {} share one watershed basin and cannot cut it apart",
-                    node.seed + 1,
-                    seed + 1
-                ));
+                return Err(Fault::SeedsShareBasin {
+                    first: node.seed as usize + 1,
+                    second: seed as usize + 1,
+                });
             }
             node.seed = seed;
         }

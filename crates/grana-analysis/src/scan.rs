@@ -1,6 +1,7 @@
 use std::ops::Range;
 use std::sync::atomic::AtomicBool;
 
+use grana_i18n::Fault;
 use grana_object::{IntensityTable, ObjectIds, SampleAccumulator, Spot, SpotSet};
 use grana_volume::{Intensity, Level, Pyramid, Region as VolumeRegion, VoxelData};
 
@@ -27,7 +28,7 @@ const RESPONSE_REACH: u32 = 2;
 const FIT_WINDOW_RULE: &str = "8 voxels of the widest sigma";
 const FIT_RATIO_RULE: &str = "a factor of two around the requested sigma";
 
-pub type ChannelRead<'a> = dyn Fn(usize, &[Range<u32>; 3]) -> Result<VoxelData, String> + Sync + 'a;
+pub type ChannelRead<'a> = dyn Fn(usize, &[Range<u32>; 3]) -> Result<VoxelData, Fault> + Sync + 'a;
 
 type Region = [[usize; 2]; 3];
 
@@ -36,7 +37,7 @@ pub fn spot_level(
     region: VolumeRegion,
     params: SpotParams,
     budget: Budget,
-) -> Result<usize, String> {
+) -> usize {
     let sigma = crate::applied::sigma(params.diameter()).axes();
     let resolvable = (0..pyramid.level_count())
         .rev()
@@ -51,7 +52,7 @@ pub fn spot_level(
     let affordable = pyramid
         .fit_level(region, budget.voxels())
         .unwrap_or(pyramid.level_count() - 1);
-    Ok(affordable.min(resolvable))
+    affordable.min(resolvable)
 }
 
 pub struct SpotScanner {
@@ -96,7 +97,7 @@ impl SpotScanner {
         roi: Option<&Mask>,
         read: &ChannelRead<'_>,
         progress: &mut dyn FnMut(usize, usize),
-    ) -> Result<Option<SpotSet>, String> {
+    ) -> Result<Option<SpotSet>, Fault> {
         let channels = self.channels.count();
         let detection = self.channels.detection();
         let total = self.template.block_count();
@@ -208,14 +209,14 @@ impl<'a> SpotWorker<'a> {
         image: &DetectionImage,
         field: &BlockField,
         read: &ChannelRead<'_>,
-    ) -> Result<SpotBlock, String> {
+    ) -> Result<SpotBlock, Fault> {
         let channels = self.channels.count();
         let detection = self.channels.detection();
         let range = self.scan.read_range(index);
         self.load(detection, &range, read)?;
         self.spots.clear();
         self.spots
-            .extend(self.scan.detect(index, image, field, self.roi)?);
+            .extend(self.scan.detect(index, image, field, self.roi));
         let limits = self.scan.limits;
         self.accumulators.clear();
         self.accumulators
@@ -246,7 +247,7 @@ impl<'a> SpotWorker<'a> {
         channel: usize,
         range: &[Range<u32>; 3],
         read: &ChannelRead<'_>,
-    ) -> Result<(), String> {
+    ) -> Result<(), Fault> {
         let data = read(channel, range)?;
         self.values.clear();
         self.values.resize(data.voxel_count(), 0.0);
@@ -475,7 +476,7 @@ impl SpotScan {
         image: &DetectionImage,
         field: &BlockField,
         roi: Option<&Mask>,
-    ) -> Result<Vec<Spot>, String> {
+    ) -> Vec<Spot> {
         self.limits = FitLimits::default();
         let core = self.core(index);
         let patch = image.patch(&[0, 1, 2].map(|axis| {
@@ -485,7 +486,7 @@ impl SpotScan {
                 .saturating_add(RESPONSE_REACH)
                 .min(self.extent[axis]);
             start..end
-        }))?;
+        }));
         let patch_dims = patch.dims();
         let patch_origin = [
             core[0].start.saturating_sub(RESPONSE_REACH),
@@ -601,7 +602,7 @@ impl SpotScan {
                 }
             }
         }
-        Ok(spots)
+        spots
     }
 
     fn measure(&self, index: usize, spots: &[Spot], values: &[f64]) -> Vec<SampleAccumulator> {

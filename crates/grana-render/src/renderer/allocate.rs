@@ -32,22 +32,14 @@ pub(super) fn targets(
         target.ao = None;
         target.surface = None;
         target.objects = None;
-        target.geometry = None;
+    }
+    if target.wavefront.is_none() {
+        target.wavefront = Some(crate::wavefront::Wavefront::new(device, layouts, size));
     }
     if needed.volume && !needed.slice {
         if target.volume.is_none() {
             let volume = crate::target::Volume::new(device, &layouts.volume_read, size);
             target.volume = Some(volume);
-        }
-        if target.wavefront.is_none() {
-            let depth = target
-                .volume
-                .as_ref()
-                .expect("a volume target precedes its wavefront")
-                .depth();
-            target.wavefront = Some(crate::wavefront::Wavefront::new(
-                device, layouts, size, depth,
-            ));
         }
         let lanes = needed.lanes.max(1);
         let stale = target.lane.as_ref().is_none_or(|lane| lane.lanes() < lanes);
@@ -59,8 +51,6 @@ pub(super) fn targets(
     } else {
         target.volume = None;
         target.lane = None;
-        target.wavefront = None;
-        target.geometry = None;
     }
     if let Some(layers) = needed.layers {
         let plan = fragment::fit(size, needed.fragments, &device.limits(), layers)?;

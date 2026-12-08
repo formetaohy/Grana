@@ -3413,6 +3413,7 @@ dependencies = [
  "grana-assign",
  "grana-display",
  "grana-geometry",
+ "grana-i18n",
  "grana-localization",
  "grana-log",
  "grana-measure",

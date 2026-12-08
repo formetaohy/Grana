@@ -7,6 +7,7 @@ use std::ops::Range;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc;
 
+use grana_i18n::Fault;
 use grana_volume::{Intensity, NoData, VoxelData};
 
 use self::spill::Storage;
@@ -15,7 +16,7 @@ use crate::local::{BlockField, BlockLevels};
 
 const BAND: u32 = 32;
 
-pub(crate) type Read<'a> = dyn Fn(&[Range<u32>; 3]) -> Result<VoxelData, String> + Sync + 'a;
+pub(crate) type Read<'a> = dyn Fn(&[Range<u32>; 3]) -> Result<VoxelData, Fault> + Sync + 'a;
 
 type Band = (u32, Vec<f32>);
 
@@ -75,7 +76,7 @@ impl Plan<'_> {
     pub(crate) fn build(
         self,
         progress: &mut dyn FnMut(usize, usize),
-    ) -> Result<Option<Build>, String> {
+    ) -> Result<Option<Build>, Fault> {
         let Plan {
             cover,
             kernels,
@@ -120,8 +121,8 @@ impl Plan<'_> {
             radius: kernels[2].len() / 2,
             workers: budget.workers(),
         };
-        let completed = std::thread::scope(|scope| -> Result<bool, String> {
-            let (sender, receiver) = mpsc::sync_channel::<Result<Band, String>>(1);
+        let completed = std::thread::scope(|scope| -> Result<bool, Fault> {
+            let (sender, receiver) = mpsc::sync_channel::<Result<Band, Fault>>(1);
             let (recycle_tx, recycle_rx) = mpsc::channel::<Vec<f32>>();
             {
                 let read = &*read;
@@ -138,12 +139,15 @@ impl Plan<'_> {
                         let mut raw = recycle_rx.try_recv().unwrap_or_default();
                         raw.resize(plane * (end - z) as usize, 0.0);
                         let band = match read(&ranges) {
-                            Ok(data) if data.voxel_count() == raw.len() => {
+                            Ok(data) => {
+                                assert_eq!(
+                                    data.voxel_count(),
+                                    raw.len(),
+                                    "the detection band covers the requested region"
+                                );
                                 data.write_values_absent_as_nan(no_data, &mut raw);
                                 Ok((z, raw))
                             }
-                            Ok(_) => Err("the detection band does not cover the requested region"
-                                .to_string()),
                             Err(detail) => Err(detail),
                         };
                         let failed = band.is_err();
@@ -206,7 +210,7 @@ impl DetectionImage {
         start: u32,
         end: u32,
         production: &mut Production<'_>,
-    ) -> Result<(), String> {
+    ) -> Result<(), Fault> {
         let plane = self.plane;
         let low = self.start[2] as u32;
         let planes = (end - start) as usize;
@@ -235,24 +239,24 @@ impl DetectionImage {
         Ok(())
     }
 
-    pub(crate) fn slab(&self, z: Range<u32>) -> Result<Option<Slab<'_>>, String> {
+    pub(crate) fn slab(&self, z: Range<u32>) -> Option<Slab<'_>> {
         let low = self.start[2] as u32;
         let high = low + self.dims[2] as u32;
         if z.is_empty() || z.start < low || z.end > high {
-            return Ok(None);
+            return None;
         }
         let offset = (z.start - low) as usize * self.plane;
         let length = (z.end - z.start) as usize * self.plane;
         let dims = [self.dims[0], self.dims[1], (z.end - z.start) as usize];
-        Ok(Some(Slab {
-            values: self.storage.floats(offset, length)?,
+        Some(Slab {
+            values: self.storage.floats(offset, length),
             start: [self.start[0], self.start[1], i64::from(z.start)],
             dims,
             strides: strides_of(dims),
-        }))
+        })
     }
 
-    pub(crate) fn patch(&self, range: &[Range<u32>; 3]) -> Result<Patch<'_>, String> {
+    pub(crate) fn patch(&self, range: &[Range<u32>; 3]) -> Patch<'_> {
         let low = [
             self.start[0] as u32,
             self.start[1] as u32,
@@ -260,16 +264,19 @@ impl DetectionImage {
         ];
         for axis in 0..3 {
             let high = low[axis] + self.dims[axis] as u32;
-            if range[axis].is_empty() || range[axis].start < low[axis] || range[axis].end > high {
-                return Err("the detection image does not cover the requested block".to_string());
-            }
+            assert!(
+                !range[axis].is_empty()
+                    && range[axis].start >= low[axis]
+                    && range[axis].end <= high,
+                "the detection image covers the requested block"
+            );
         }
         let dims = dims_of(range);
         let count = dims[0] * dims[1] * dims[2];
         let offset = [0, 1, 2].map(|axis| (range[axis].start - low[axis]) as usize);
         let values = if dims[0] == self.dims[0] && dims[1] == self.dims[1] {
             let base = offset[0] + self.dims[0] * (offset[1] + self.dims[1] * offset[2]);
-            Cow::Borrowed(self.storage.floats(base, count)?)
+            Cow::Borrowed(self.storage.floats(base, count))
         } else {
             let mut values = vec![0.0f32; count];
             if dims[0] == self.dims[0] {
@@ -279,7 +286,7 @@ impl DetectionImage {
                         offset[0] + self.dims[0] * (offset[1] + self.dims[1] * (offset[2] + z));
                     let target = length * z;
                     values[target..target + length]
-                        .copy_from_slice(self.storage.floats(source, length)?);
+                        .copy_from_slice(self.storage.floats(source, length));
                 }
             } else {
                 for z in 0..dims[2] {
@@ -288,13 +295,13 @@ impl DetectionImage {
                             + self.dims[0] * (offset[1] + y + self.dims[1] * (offset[2] + z));
                         let target = dims[0] * (y + dims[1] * z);
                         values[target..target + dims[0]]
-                            .copy_from_slice(self.storage.floats(source, dims[0])?);
+                            .copy_from_slice(self.storage.floats(source, dims[0]));
                     }
                 }
             }
             Cow::Owned(values)
         };
-        Ok(Patch { values, dims })
+        Patch { values, dims }
     }
 }
 

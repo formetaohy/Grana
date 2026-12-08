@@ -865,6 +865,85 @@ pub enum Fault {
     CouldNotOpen {
         path: String,
     },
+    FiducialBeads {
+        minimum: usize,
+        reference: usize,
+        moving: usize,
+    },
+    FiducialPairs {
+        pairs: usize,
+        reach: f32,
+    },
+    FiducialFinite,
+    FiducialField,
+    DriftOneFrame,
+    DriftReference {
+        frames: usize,
+        reference: u32,
+    },
+    DriftPoints {
+        points: usize,
+    },
+    DriftReferenceEmpty,
+    DriftUnresolved {
+        solved: usize,
+        segments: usize,
+        frames: usize,
+    },
+    DriftNonFinite,
+    FilamentSheet,
+    FilamentTooDense {
+        object: usize,
+    },
+    SeedMiss {
+        seed: usize,
+    },
+    SeedShared {
+        seed: usize,
+    },
+    SurfaceTooLarge,
+    SurfaceMemory {
+        volume: u64,
+        working: u64,
+        budget: u64,
+    },
+    SurfaceTileMemory {
+        tile: usize,
+        bytes: u64,
+        budget: u64,
+    },
+    SurfaceFragment {
+        bytes: u64,
+        limit: u64,
+    },
+    SeedsShareBasin {
+        first: usize,
+        second: usize,
+    },
+    SeedObjectLost {
+        seed: usize,
+    },
+    SurfaceEditAnchor {
+        verb: String,
+        frame: u32,
+        anchor: usize,
+        anchors: usize,
+    },
+    SurfaceEditCollision {
+        verb: String,
+        frame: u32,
+    },
+    SurfaceNoBasins,
+    SurfaceObject {
+        object: usize,
+    },
+    ObjectBasins,
+    SeededMergeSplit,
+    SurfaceNoTopology,
+    ObjectOneBasin,
+    ObjectNoTriangles {
+        object: usize,
+    },
 }
 
 impl Fault {
@@ -2715,6 +2794,186 @@ impl Fault {
                     "channel {channel} holds {nodes} displacement nodes and its lattice holds {lattice}"
                 ),
                 false => format!("通道 {channel} 有 {nodes} 个位移节点，而其晶格需要 {lattice} 个"),
+            },
+            Self::FiducialBeads {
+                minimum,
+                reference,
+                moving,
+            } => match english {
+                true => format!(
+                    "a fiducial registration reads at least {minimum} beads per channel and the table holds {reference} and {moving}"
+                ),
+                false => format!(
+                    "配准每个通道至少需要 {minimum} 颗微球，表中只有 {reference} 颗与 {moving} 颗"
+                ),
+            },
+            Self::FiducialPairs { pairs, reach } => match english {
+                true => format!(
+                    "the beads of the two channels share {pairs} positions within {reach:.2} µm to register"
+                ),
+                false => format!(
+                    "两个通道的微球在 {reach:.2} µm 内只共享 {pairs} 个位置，无法配准"
+                ),
+            },
+            Self::FiducialFinite => match english {
+                true => "a fiducial registration reads finite bead positions".to_string(),
+                false => "配准要求微球位置为有限值".to_string(),
+            },
+            Self::FiducialField => match english {
+                true => "the beads span no field to register".to_string(),
+                false => "微球没有张开可配准的视野".to_string(),
+            },
+            Self::DriftOneFrame => match english {
+                true => "the object set holds one frame to align".to_string(),
+                false => "对象集只有一帧，无法对齐".to_string(),
+            },
+            Self::DriftReference {
+                frames,
+                reference,
+            } => match english {
+                true => format!(
+                    "the object set holds {frames} frames but frame {reference} was requested as the drift reference"
+                ),
+                false => format!("对象集有 {frames} 帧，却请求第 {reference} 帧作为漂移参考"),
+            },
+            Self::DriftPoints { points } => match english {
+                true => format!("the object set holds {points} localizations, too few to align"),
+                false => format!("对象集只有 {points} 个定位点，太少而无法对齐"),
+            },
+            Self::DriftReferenceEmpty => match english {
+                true => "the reference frames hold no localization to pair".to_string(),
+                false => "参考帧没有可配对的定位点".to_string(),
+            },
+            Self::DriftUnresolved {
+                solved,
+                segments,
+                frames,
+            } => match english {
+                true => format!(
+                    "the drift is resolved on {solved} of {segments} segments, too few to interpolate across {frames} frames"
+                ),
+                false => format!(
+                    "{segments} 个分段只有 {solved} 个解出漂移，太少而无法在 {frames} 帧间插值"
+                ),
+            },
+            Self::DriftNonFinite => match english {
+                true => "the drift estimate carries a non-finite offset".to_string(),
+                false => "漂移估计给出了非有限的偏移".to_string(),
+            },
+            Self::FilamentSheet => match english {
+                true => {
+                    "the filament mask holds a sheet, and a sheet carries no thinned line to trace"
+                        .to_string()
+                }
+                false => "纤维掩膜是一个片层，片层没有可追踪的细化线".to_string(),
+            },
+            Self::FilamentTooDense { object } => match english {
+                true => format!(
+                    "the filament {object} outruns the cells an implicit body may hold"
+                ),
+                false => format!("纤维 {object} 超出了隐式体能够容纳的单元数"),
+            },
+            Self::SeedMiss { seed } => match english {
+                true => format!("the seed point {seed} does not mark a solid surface voxel"),
+                false => format!("种子点 {seed} 没有标出表面实体素"),
+            },
+            Self::SeedShared { seed } => match english {
+                true => format!("the seed point {seed} marks the voxel of another seed point"),
+                false => format!("种子点 {seed} 标出的体素与另一个种子点重复"),
+            },
+            Self::SurfaceTooLarge => match english {
+                true => "the dataset is too large to detect surfaces at any resolution level"
+                    .to_string(),
+                false => "数据集太大，任何分辨率层级都无法检测表面".to_string(),
+            },
+            Self::SurfaceMemory {
+                volume,
+                working,
+                budget,
+            } => match english {
+                true => format!(
+                    "the surface detection needs {volume} bytes of volume state and {working} bytes of working set, and its budget holds {budget} bytes"
+                ),
+                false => format!(
+                    "表面检测需要 {volume} 字节的体数据与 {working} 字节的工作集，而预算只有 {budget} 字节"
+                ),
+            },
+            Self::SurfaceTileMemory {
+                tile,
+                bytes,
+                budget,
+            } => match english {
+                true => format!(
+                    "the surface tile {tile} needs {bytes} bytes at its smallest pad, and a worker holds {budget} bytes"
+                ),
+                false => format!(
+                    "表面瓦片 {tile} 在最小填充下需要 {bytes} 字节，而一个工作线程只有 {budget} 字节"
+                ),
+            },
+            Self::SurfaceFragment { bytes, limit } => match english {
+                true => {
+                    format!("a surface tile grows to {bytes} bytes of fragments beyond the {limit} byte limit")
+                }
+                false => format!("表面瓦片的片段增长到 {bytes} 字节，超过 {limit} 字节的上限"),
+            },
+            Self::SeedsShareBasin { first, second } => match english {
+                true => format!(
+                    "the seed points {first} and {second} share one watershed basin and cannot cut it apart"
+                ),
+                false => format!("种子点 {first} 与 {second} 落在同一个汇水盆地，无法将其切开"),
+            },
+            Self::SeedObjectLost { seed } => match english {
+                true => format!(
+                    "the seed point {seed} no longer marks an object of the detected surface"
+                ),
+                false => format!("种子点 {seed} 不再标记检测表面的任何对象"),
+            },
+            Self::SurfaceEditAnchor {
+                verb,
+                frame,
+                anchor,
+                anchors,
+            } => match english {
+                true => format!(
+                    "the {verb} of frame {frame} cannot match its anchor {anchor} of {anchors} to an object of the surface set"
+                ),
+                false => format!(
+                    "第 {frame} 帧的{verb}无法将其 {anchors} 个锚点中的第 {anchor} 个匹配到表面集的对象"
+                ),
+            },
+            Self::SurfaceEditCollision { verb, frame } => match english {
+                true => format!(
+                    "the {verb} of frame {frame} matches two recorded objects to one surface"
+                ),
+                false => format!("第 {frame} 帧的{verb}把两个记录的对象匹配到了同一个表面"),
+            },
+            Self::SurfaceNoBasins => match english {
+                true => "the surface set names no watershed basins to edit".to_string(),
+                false => "表面集没有可编辑的汇水盆地".to_string(),
+            },
+            Self::SurfaceObject { object } => match english {
+                true => format!("the surface set holds no object {object}"),
+                false => format!("表面集没有对象 {object}"),
+            },
+            Self::ObjectBasins => match english {
+                true => "the object holds no watershed basins to split".to_string(),
+                false => "对象没有可拆分的汇水盆地".to_string(),
+            },
+            Self::SeededMergeSplit => match english {
+                true => "a seeded surface cannot be merged or split".to_string(),
+                false => "带种子的表面不能合并或拆分".to_string(),
+            },
+            Self::SurfaceNoTopology => match english {
+                true => "the surface set carries no watershed topology to edit".to_string(),
+                false => "表面集没有可编辑的汇水拓扑".to_string(),
+            },
+            Self::ObjectOneBasin => match english {
+                true => "the object is one watershed basin and cannot be split".to_string(),
+                false => "对象只有一个汇水盆地，无法拆分".to_string(),
+            },
+            Self::ObjectNoTriangles { object } => match english {
+                true => format!("the edited object {object} carries no surface triangles"),
+                false => format!("编辑后的对象 {object} 没有任何表面三角形"),
             },
             Self::External { detail } => detail.clone(),
         }

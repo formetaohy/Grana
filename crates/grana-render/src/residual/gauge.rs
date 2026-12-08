@@ -103,9 +103,10 @@ impl Gauge {
             entries: &[
                 uniform(0, ShaderStages::COMPUTE),
                 texel(1, ShaderStages::COMPUTE),
-                crate::temporal::statistics_layout(2, ShaderStages::COMPUTE),
+                storage(2, ShaderStages::COMPUTE, true),
                 texel(3, ShaderStages::COMPUTE),
                 storage(4, ShaderStages::COMPUTE, false),
+                storage(5, ShaderStages::COMPUTE, true),
             ],
         });
         let pipeline_layout = device.create_pipeline_layout(&PipelineLayoutDescriptor {
@@ -185,7 +186,7 @@ impl Gauge {
                 },
                 BindGroupEntry {
                     binding: 2,
-                    resource: BindingResource::TextureView(history.read_statistics()),
+                    resource: history.states().as_entire_binding(),
                 },
                 BindGroupEntry {
                     binding: 3,
@@ -194,6 +195,10 @@ impl Gauge {
                 BindGroupEntry {
                     binding: 4,
                     resource: self.tally.as_entire_binding(),
+                },
+                BindGroupEntry {
+                    binding: 5,
+                    resource: history.counts().as_entire_binding(),
                 },
             ],
         });

@@ -1,6 +1,7 @@
 use std::ops::Range;
 use std::sync::atomic::AtomicBool;
 
+use grana_i18n::Fault;
 use grana_object::{CellParams, Mask};
 use grana_volume::{Level, Pyramid, Region};
 
@@ -18,7 +19,7 @@ pub(crate) const CHECK: usize = 1 << 16;
 pub(crate) const SNAP: i64 = 2;
 
 pub trait CellField: Sync {
-    fn values(&self, ranges: &[Range<u32>; 3]) -> Result<Vec<f32>, String>;
+    fn values(&self, ranges: &[Range<u32>; 3]) -> Result<Vec<f32>, Fault>;
 }
 
 pub struct CellSeed {
@@ -122,7 +123,7 @@ impl<'a> Growth<'a> {
         field: GrowField<'a>,
         source: &'a dyn CellField,
         cancel: &'a AtomicBool,
-    ) -> Result<Option<Self>, String> {
+    ) -> Result<Option<Self>, Fault> {
         let GrowField {
             level,
             ranges,
@@ -181,7 +182,7 @@ impl<'a> Growth<'a> {
         plan::count(&self.ranges, self.band)
     }
 
-    pub fn band(&mut self, index: usize) -> Result<Option<Band>, String> {
+    pub fn band(&mut self, index: usize) -> Result<Option<Band>, Fault> {
         let [range_x, range_y, range_z] = &self.ranges;
         let width = (range_x.end - range_x.start) as usize;
         let height = (range_y.end - range_y.start) as usize;

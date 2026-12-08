@@ -1,9 +1,11 @@
 const TILE: u32 = 256u;
 
-@group(1) @binding(0) var frozen_statistics: texture_2d<f32>;
-@group(2) @binding(0) var<storage, read_write> blocks: array<u32>;
-@group(2) @binding(1) var<storage, read_write> wavefront: array<u32>;
-@group(2) @binding(2) var<storage, read_write> control: Control;
+@group(1) @binding(0) var<storage, read_write> blocks: array<u32>;
+@group(1) @binding(1) var<storage, read_write> wavefront: array<u32>;
+@group(1) @binding(2) var<storage, read_write> control: Control;
+
+@group(2) @binding(0) var<storage, read_write> freeze_tiles: array<atomic<u32>>;
+@group(2) @binding(1) var<storage, read_write> settle_states: array<u32>;
 
 var<workgroup> scan: array<u32, TILE>;
 var<workgroup> counted: atomic<u32>;
@@ -18,13 +20,6 @@ fn tile_scan(lane: u32) {
         scan[lane] = scan[lane] + gathered;
         workgroupBarrier();
     }
-}
-
-fn frozen_active(slot: u32) -> bool {
-    if (frame.jitter.z < 0.5) {
-        return true;
-    }
-    return textureLoad(frozen_statistics, wavefront_pixel(slot), 0).z < SETTLE_FROZEN;
 }
 
 fn write_control(count: u32) {
@@ -47,42 +42,30 @@ fn wavefront_fill(@builtin(global_invocation_id) id: vec3<u32>) {
     }
 }
 
-@compute @workgroup_size(256)
-fn wavefront_count(
-    @builtin(local_invocation_id) id: vec3<u32>,
-    @builtin(workgroup_id) group: vec3<u32>,
-) {
-    let lane = id.x;
-    if (lane == 0u) {
-        atomicStore(&counted, 0u);
-    }
-    workgroupBarrier();
-    let index = group.x * TILE + lane;
-    if (index < wavefront_pixel_count() && frozen_active(index)) {
-        atomicAdd(&counted, 1u);
-    }
-    workgroupBarrier();
-    if (lane == 0u) {
-        blocks[group.x] = atomicLoad(&counted);
-    }
+fn tile_live(tile: u32) -> bool {
+    return atomicLoad(&freeze_tiles[tile]) < freeze_tile_capacity(tile);
+}
+
+fn tile_live_count(tile: u32) -> u32 {
+    return freeze_tile_capacity(tile) - atomicLoad(&freeze_tiles[tile]);
 }
 
 @compute @workgroup_size(256)
 fn wavefront_scan(@builtin(local_invocation_id) id: vec3<u32>) {
     let lane = id.x;
-    let total = wavefront_pixel_count();
-    let blocks_total = (total + TILE - 1u) / TILE;
+    let tiles = freeze_tile_count();
     var running = 0u;
-    for (var chunk = 0u; chunk < blocks_total; chunk = chunk + TILE) {
-        scan[lane] = 0u;
-        let block = chunk + lane;
-        if (block < blocks_total) {
-            scan[lane] = blocks[block];
+    for (var chunk = 0u; chunk < tiles; chunk = chunk + TILE) {
+        var live = 0u;
+        let tile = chunk + lane;
+        if (tile < tiles && tile_live(tile)) {
+            live = tile_live_count(tile);
         }
+        scan[lane] = live;
         workgroupBarrier();
         tile_scan(lane);
-        if (block < blocks_total) {
-            blocks[block] = running + scan[lane] - blocks[block];
+        if (tile < tiles) {
+            blocks[tile] = running + scan[lane] - live;
         }
         workgroupBarrier();
         running = running + scan[TILE - 1u];
@@ -93,22 +76,65 @@ fn wavefront_scan(@builtin(local_invocation_id) id: vec3<u32>) {
     }
 }
 
-@compute @workgroup_size(256)
-fn wavefront_compact(
+fn tile_frozen(tile: u32) -> bool {
+    return atomicLoad(&freeze_tiles[tile]) >= freeze_tile_capacity(tile);
+}
+
+fn tile_full_live(tile: u32) -> bool {
+    return atomicLoad(&freeze_tiles[tile]) == 0u;
+}
+
+fn tile_pixel(tile_width: u32, origin: vec2<u32>, width: u32, index: u32) -> u32 {
+    return (origin.y + index / tile_width) * width + origin.x + index % tile_width;
+}
+
+@compute @workgroup_size(64)
+fn wavefront_expand(
     @builtin(local_invocation_id) id: vec3<u32>,
     @builtin(workgroup_id) group: vec3<u32>,
 ) {
-    let lane = id.x;
-    let index = group.x * TILE + lane;
-    var flag = 0u;
-    if (index < wavefront_pixel_count() && frozen_active(index)) {
-        flag = 1u;
+    let tile = group.x;
+    let across = freeze_tile_count_x();
+    let width = wavefront_width();
+    let origin = vec2<u32>(tile % across, tile / across) * FREEZE_TILE;
+    let capacity = freeze_tile_capacity(tile);
+    if (tile_frozen(tile)) {
+        return;
     }
-    scan[lane] = flag;
-    workgroupBarrier();
-    tile_scan(lane);
-    let slot = blocks[group.x] + scan[lane] - flag;
-    if (flag != 0u) {
-        wavefront[slot] = index;
+    let tile_width = min(FREEZE_TILE, width - origin.x);
+    let base = blocks[tile];
+    if (tile_full_live(tile)) {
+        for (var index = id.x; index < capacity; index = index + 64u) {
+            wavefront[base + index] = tile_pixel(tile_width, origin, width, index);
+        }
+        return;
+    }
+    var running = 0u;
+    for (var round = 0u; round * 64u < capacity; round = round + 1u) {
+        let index = round * 64u + id.x;
+        var flag = 0u;
+        if (index < capacity) {
+            let source = tile_pixel(tile_width, origin, width, index);
+            if (settle_states[source] < SETTLE_FROZEN) {
+                flag = 1u;
+            }
+        }
+        scan[id.x] = flag;
+        workgroupBarrier();
+        for (var shift = 1u; shift < 64u; shift = shift << 1u) {
+            var gathered = 0u;
+            if (id.x >= shift) {
+                gathered = scan[id.x - shift];
+            }
+            workgroupBarrier();
+            scan[id.x] = scan[id.x] + gathered;
+            workgroupBarrier();
+        }
+        let slot = base + running + scan[id.x] - flag;
+        if (flag != 0u) {
+            wavefront[slot] = tile_pixel(tile_width, origin, width, index);
+        }
+        running = running + scan[63u];
+        workgroupBarrier();
     }
 }

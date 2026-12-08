@@ -66,7 +66,6 @@ struct Prepared {
     shadow: plan::ShadowPlan,
     rebuilt: bool,
     ready: bool,
-    reach: f32,
     lanes: u32,
 }
 
@@ -406,8 +405,6 @@ impl Renderer {
             );
         }
         let table = plan::table(&resources.bricks, outlook.window);
-        let reach = crate::frame::reach(frame.camera, table);
-
         let march = plan::ray(frame.camera, table, scene.step_scale, view.height);
         let lanes = resources.channels;
         let layers = shot.transparent.then_some(*layer_limit);
@@ -522,7 +519,6 @@ impl Renderer {
             shadow: planned,
             rebuilt: stale,
             ready: outlook.ready,
-            reach,
             lanes: lanes as u32,
         })
     }
@@ -581,6 +577,22 @@ impl Renderer {
         info.rebuilt = prepared.rebuilt;
         if !prepared.ready {
             return;
+        }
+        if target.temporal.is_some()
+            && let Some(wavefront) = target.wavefront.as_ref()
+        {
+            let history = target
+                .temporal
+                .as_ref()
+                .expect("a wavefront frame holds its history");
+            let stats = resolve::stats_group(device, layouts, history);
+            volume.wavefront(
+                encoder,
+                resources.scene.group(),
+                &stats,
+                wavefront,
+                data.jitter[2] < 0.5,
+            );
         }
         if let Some(passes) = meshes.as_mut() {
             passes.write_uniforms(upload, &data, frame.scene.shading);
@@ -665,15 +677,15 @@ impl Renderer {
         frame: &Frame<'_, '_>,
         prepared: &Prepared,
     ) {
+        if prepared.started.resets_accumulation() {
+            self.residual.invalidate();
+        }
         let (device, upload) = (gpu.device, &mut *gpu.upload);
         let Self {
             layouts,
             temporal,
-            residual,
             resources,
             info,
-            dummy_normal,
-            dummy_volume,
             ..
         } = self;
         let (Some(resources), true) = (resources.as_ref(), prepared.ready) else {
@@ -685,36 +697,25 @@ impl Renderer {
             info.fading = false;
             return;
         }
-        let view = prepared.shot.view;
-        let restarted = target.accumulated == 1;
+        let valid = !prepared.started.resets_accumulation();
         let measure = frame.delivery.judges() && target.accumulated.is_power_of_two();
         let stream = target.phase % 2 == 1;
-        let intact = resolve::accumulate(resolve::Accumulate {
+        resolve::accumulate(resolve::Accumulate {
             device,
             upload,
             encoder,
             layouts,
             temporal,
-            residual,
             scene: resources.scene.group(),
             target,
-            data: &prepared.data,
-            region: view.region,
             depth: frame.delivery.depth(),
-            changed: prepared.started.resets_accumulation(),
-            reset: prepared.started.refresh && restarted,
-            clamp: prepared.started.clamps_history(),
-            reach: prepared.reach,
-            settling: !prepared.started.resets_accumulation(),
+            valid,
             measure,
-            freezing: frame.delivery.judges(),
             exposure: frame.exposure,
             codes: crate::residual::code_values(self.present.format()),
             stream,
-            dummy_normal,
-            dummy_volume,
         });
-        info.history = intact;
+        info.history = true;
         info.accumulated = target.accumulated;
     }
 

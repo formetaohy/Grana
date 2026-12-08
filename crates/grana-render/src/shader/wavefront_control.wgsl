@@ -7,12 +7,47 @@ struct Control {
 
 const MARCH_TILE: u32 = 64u;
 
+const FREEZE_TILE: u32 = 16u;
+
 fn wavefront_pixel_count() -> u32 {
     return u32(frame.viewport.z + 0.5) * u32(frame.viewport.w + 0.5);
 }
 
+fn wavefront_width() -> u32 {
+    return u32(frame.viewport.z + 0.5);
+}
+
+fn wavefront_height() -> u32 {
+    return u32(frame.viewport.w + 0.5);
+}
+
 fn wavefront_pixel(slot: u32) -> vec2<i32> {
-    let width = u32(frame.viewport.z + 0.5);
+    let width = wavefront_width();
     let local = vec2<u32>(slot % width, slot / width);
     return vec2<i32>(frame.viewport.xy + vec2<f32>(local));
+}
+
+fn freeze_tile_count_x() -> u32 {
+    return (wavefront_width() + FREEZE_TILE - 1u) / FREEZE_TILE;
+}
+
+fn freeze_tile_count() -> u32 {
+    let across = freeze_tile_count_x();
+    let down = (wavefront_height() + FREEZE_TILE - 1u) / FREEZE_TILE;
+    return across * down;
+}
+
+fn freeze_tile_index(slot: u32) -> u32 {
+    let width = wavefront_width();
+    let local = vec2<u32>(slot % width, slot / width);
+    let tile = local / vec2<u32>(FREEZE_TILE);
+    return tile.y * freeze_tile_count_x() + tile.x;
+}
+
+fn freeze_tile_capacity(tile: u32) -> u32 {
+    let across = freeze_tile_count_x();
+    let at = vec2<u32>(tile % across, tile / across) * FREEZE_TILE;
+    let width = min(FREEZE_TILE, wavefront_width() - at.x);
+    let height = min(FREEZE_TILE, wavefront_height() - at.y);
+    return width * height;
 }

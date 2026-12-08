@@ -1,5 +1,7 @@
 use std::sync::atomic::{AtomicBool, Ordering};
 
+use grana_i18n::Fault;
+
 use crate::local::{BLOCK, BlockField};
 use crate::morphology;
 use grana_object::Mask;
@@ -73,7 +75,7 @@ pub(super) fn build<'a>(
     step: usize,
     field: &'a BlockField,
     state: &mut Vec<MorphScratch>,
-) -> Result<Option<SurfaceMask<'a>>, String> {
+) -> Result<Option<SurfaceMask<'a>>, Fault> {
     let plan = source.plan();
     let dims = plan.dims();
     let blocks = plan.blocks();
@@ -89,9 +91,9 @@ pub(super) fn build<'a>(
     for row in 0..rows {
         let start = row * per_row;
         let core = plan.core_range(start)[2].clone();
-        let Some(detection) = source.slab(core)? else {
-            return Ok(None);
-        };
+        let detection = source
+            .slab(core)
+            .expect("a surface mask reads the detection rows of its tiles");
         let count = per_row.min(plan.tile_count - start);
         let row_pass = MaskRow {
             plan,
@@ -115,7 +117,7 @@ pub(super) fn build<'a>(
             || (),
             |(), local, _| {
                 row_pass.run(start + local);
-                Ok::<(), String>(())
+                Ok::<(), Fault>(())
             },
             |delivery| {
                 if let crate::schedule::Delivery::Unit { .. } = delivery {
@@ -292,7 +294,7 @@ impl MorphRun<'_> {
         solid: &Board,
         progress: &mut dyn FnMut(usize, usize),
         states: &mut Vec<MorphScratch>,
-    ) -> Result<bool, String> {
+    ) -> Result<bool, Fault> {
         let total = self.plan.tile_count();
         let pad = self.plan.pad_morph();
         let mut done = 0usize;
@@ -307,7 +309,7 @@ impl MorphRun<'_> {
             MorphScratch::default,
             |scratch, index, _| {
                 scratch.run(self, solid, index, pad);
-                Ok::<(), String>(())
+                Ok::<(), Fault>(())
             },
             |delivery| {
                 if let crate::schedule::Delivery::Unit { .. } = delivery {

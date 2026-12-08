@@ -234,7 +234,7 @@ impl Tile<'_> {
         core: &[Range<u32>; 3],
         array: &[Range<u32>; 3],
         measure: &Measure<'_>,
-    ) -> Result<(), String> {
+    ) -> Result<(), grana_i18n::Fault> {
         let plan = self.pass.plan;
         let dims = self.dims;
         let core_dims = super::dims_of(core);
@@ -260,9 +260,11 @@ impl Tile<'_> {
         let mut measured = Vec::with_capacity(channels);
         for channel in 0..channels {
             let data = measure(channel, &ranges)?;
-            if data.voxel_count() != measured_count {
-                return Err("the measured tile does not cover the requested region".to_string());
-            }
+            assert_eq!(
+                data.voxel_count(),
+                measured_count,
+                "the measured tile covers the requested region"
+            );
             measured.push(data);
         }
         for z in span[2].clone() {

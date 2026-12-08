@@ -160,9 +160,6 @@ impl TargetCache {
         target.layers = None;
         target.content = None;
         target.detail = None;
-        if let Some(temporal) = target.temporal.as_mut() {
-            temporal.invalidate();
-        }
         target.phase = 0;
         target.accumulated = 0;
     }
@@ -217,7 +214,6 @@ pub(super) struct FrameTarget {
     pub(super) present_group: BindGroup,
     pub(super) fade: Option<FadeTarget>,
     pub(super) oit: Option<Oit>,
-    pub(super) geometry: Option<(GeometryKey, BindGroup)>,
     pub(super) objects: Option<BindGroup>,
     pub(super) normal: Option<crate::target::NormalTarget>,
     pub(super) ao: Option<crate::ao::Ao>,
@@ -237,12 +233,6 @@ pub(super) struct FrameTarget {
     pub(super) window: Option<Window>,
     pub(super) accumulated: u32,
     pub(super) phase: u32,
-}
-
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub(super) struct GeometryKey {
-    pub(super) object: bool,
-    pub(super) volume: bool,
 }
 
 pub(super) struct FadeTarget {
@@ -280,7 +270,6 @@ impl FrameTarget {
             present_group,
             fade: None,
             oit: None,
-            geometry: None,
             objects: None,
             normal: None,
             ao: None,
@@ -301,54 +290,6 @@ impl FrameTarget {
             accumulated: 0,
             phase: 0,
         }
-    }
-
-    pub(super) fn geometry(
-        &mut self,
-        device: &Device,
-        layouts: &Layouts,
-        dummy_normal: &TextureView,
-        dummy_volume: &crate::target::Unreached,
-    ) -> BindGroup {
-        let key = GeometryKey {
-            object: self.normal.is_some(),
-            volume: self.volume.is_some(),
-        };
-        let stale = self.geometry.as_ref().is_none_or(|(held, _)| *held != key);
-        if stale {
-            let normal = self
-                .normal
-                .as_ref()
-                .map_or(dummy_normal, crate::target::NormalTarget::view);
-            let depth = match self.volume.as_ref() {
-                Some(volume) => volume.depth(),
-                None => dummy_volume.depth(),
-            };
-            let group = device.create_bind_group(&BindGroupDescriptor {
-                label: Some("grana.geometry.group"),
-                layout: &layouts.geometry,
-                entries: &[
-                    BindGroupEntry {
-                        binding: 0,
-                        resource: wgpu::BindingResource::TextureView(self.scene.depth()),
-                    },
-                    BindGroupEntry {
-                        binding: 1,
-                        resource: wgpu::BindingResource::TextureView(normal),
-                    },
-                    BindGroupEntry {
-                        binding: 2,
-                        resource: wgpu::BindingResource::TextureView(depth),
-                    },
-                ],
-            });
-            self.geometry = Some((key, group));
-        }
-        self.geometry
-            .as_ref()
-            .expect("the geometry group is ready")
-            .1
-            .clone()
     }
 
     pub(super) fn objects(&mut self, device: &Device, layouts: &Layouts) -> BindGroup {

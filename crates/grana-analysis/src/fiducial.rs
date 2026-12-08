@@ -2,6 +2,7 @@ use std::collections::HashMap;
 use std::sync::atomic::AtomicBool;
 
 use grana_assign::{self as assign, Edge};
+use grana_i18n::Fault;
 use grana_warp::Warp;
 
 use crate::drift::{self, Lattice, Sample};
@@ -38,28 +39,27 @@ pub fn fiducial_registration(
     reference: &[[f32; 3]],
     moving: &[[f32; 3]],
     scale: f32,
-) -> Result<Fiducial, String> {
+) -> Result<Fiducial, Fault> {
     assert!(
         scale.is_finite() && scale > 0.0,
         "a fiducial registration knows the scale of its beads"
     );
     if reference.len() < MINIMUM_BEADS || moving.len() < MINIMUM_BEADS {
-        return Err(format!(
-            "a fiducial registration reads at least {MINIMUM_BEADS} beads per channel and the table holds {} and {}",
-            reference.len(),
-            moving.len()
-        ));
+        return Err(Fault::FiducialBeads {
+            minimum: MINIMUM_BEADS,
+            reference: reference.len(),
+            moving: moving.len(),
+        });
     }
     let (low, high) = bounds(reference, moving)?;
     let shift = coarse(low, high, reference, moving)?;
     let reach = reach(reference, low, high);
     let pairs = pairs(reference, moving, low, high, shift, reach.max(scale));
     if pairs.len() < MINIMUM_PAIRS {
-        return Err(format!(
-            "the beads of the two channels share {} positions within {:.2} µm to register",
-            pairs.len(),
-            reach.max(scale)
-        ));
+        return Err(Fault::FiducialPairs {
+            pairs: pairs.len(),
+            reach: reach.max(scale),
+        });
     }
     let lattice = lattice(low, high);
     let mut samples = pairs
@@ -91,12 +91,12 @@ pub fn fiducial_registration(
     })
 }
 
-fn bounds(reference: &[[f32; 3]], moving: &[[f32; 3]]) -> Result<([f32; 3], [f32; 3]), String> {
+fn bounds(reference: &[[f32; 3]], moving: &[[f32; 3]]) -> Result<([f32; 3], [f32; 3]), Fault> {
     let mut low = [f32::INFINITY; 3];
     let mut high = [f32::NEG_INFINITY; 3];
     for point in reference.iter().chain(moving) {
         if point.iter().any(|value| !value.is_finite()) {
-            return Err("a fiducial registration reads finite bead positions".to_string());
+            return Err(Fault::FiducialFinite);
         }
         for (axis, value) in point.iter().enumerate() {
             low[axis] = low[axis].min(*value);
@@ -111,11 +111,11 @@ fn coarse(
     high: [f32; 3],
     reference: &[[f32; 3]],
     moving: &[[f32; 3]],
-) -> Result<[f32; 3], String> {
+) -> Result<[f32; 3], Fault> {
     let span = [0, 1, 2].map(|axis| high[axis] - low[axis]);
     let longest = span.iter().copied().fold(0.0f32, f32::max);
     if !(longest.is_finite() && longest > 0.0) {
-        return Err("the beads span no field to register".to_string());
+        return Err(Fault::FiducialField);
     }
     let dims = [0, 1, 2]
         .map(|axis| ((span[axis] / longest * BINS as f32).round() as usize).clamp(1, BINS));

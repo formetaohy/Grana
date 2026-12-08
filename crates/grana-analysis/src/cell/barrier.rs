@@ -2,6 +2,7 @@ use std::collections::HashSet;
 use std::ops::Range;
 use std::sync::atomic::{AtomicBool, Ordering};
 
+use grana_i18n::Fault;
 use grana_object::CellParams;
 use grana_volume::Level;
 
@@ -18,7 +19,7 @@ pub(super) struct Seeds<'a> {
     pub cancel: &'a AtomicBool,
 }
 
-pub(super) fn barrier(context: &Seeds<'_>) -> Result<Option<u16>, String> {
+pub(super) fn barrier(context: &Seeds<'_>) -> Result<Option<u16>, Fault> {
     let Seeds {
         level,
         ranges,
@@ -70,7 +71,7 @@ pub(super) fn barrier(context: &Seeds<'_>) -> Result<Option<u16>, String> {
 pub(super) fn snap(
     context: &Seeds<'_>,
     barrier: u16,
-) -> Result<Option<Vec<Option<[f32; 3]>>>, String> {
+) -> Result<Option<Vec<Option<[f32; 3]>>>, Fault> {
     let Seeds {
         level,
         ranges,

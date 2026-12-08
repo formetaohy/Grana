@@ -1,7 +1,6 @@
 use super::*;
 use crate::schema::Overlay;
 use crate::temporal;
-use glam::{Mat4, Vec3};
 
 pub(super) struct Accumulate<'a> {
     pub(super) device: &'a Device,
@@ -9,24 +8,39 @@ pub(super) struct Accumulate<'a> {
     pub(super) encoder: &'a mut CommandEncoder,
     pub(super) layouts: &'a Layouts,
     pub(super) temporal: &'a temporal::Resolve,
-    pub(super) residual: &'a mut crate::residual::Residual,
     pub(super) scene: &'a BindGroup,
     pub(super) target: &'a mut FrameTarget,
-    pub(super) data: &'a FrameData,
-    pub(super) region: [u32; 4],
     pub(super) depth: u32,
-    pub(super) changed: bool,
-    pub(super) reset: bool,
-    pub(super) clamp: bool,
-    pub(super) reach: f32,
-    pub(super) settling: bool,
+    pub(super) valid: bool,
     pub(super) measure: bool,
-    pub(super) freezing: bool,
     pub(super) exposure: f32,
     pub(super) codes: f32,
     pub(super) stream: bool,
-    pub(super) dummy_normal: &'a TextureView,
-    pub(super) dummy_volume: &'a crate::target::Unreached,
+}
+
+pub(super) fn stats_group(
+    device: &Device,
+    layouts: &Layouts,
+    history: &temporal::History,
+) -> BindGroup {
+    device.create_bind_group(&wgpu::BindGroupDescriptor {
+        label: Some("grana.temporal.stats.group"),
+        layout: &layouts.wavefront_stats,
+        entries: &[
+            wgpu::BindGroupEntry {
+                binding: 0,
+                resource: history.tiles().as_entire_binding(),
+            },
+            wgpu::BindGroupEntry {
+                binding: 1,
+                resource: history.states().as_entire_binding(),
+            },
+            wgpu::BindGroupEntry {
+                binding: 2,
+                resource: history.counts().as_entire_binding(),
+            },
+        ],
+    })
 }
 
 pub(super) struct Present<'a> {
@@ -44,77 +58,53 @@ pub(super) struct Present<'a> {
     pub(super) transparent: bool,
 }
 
-pub(super) fn accumulate(stage: Accumulate<'_>) -> bool {
+pub(super) fn accumulate(stage: Accumulate<'_>) {
     let Accumulate {
         device,
         upload,
         encoder,
         layouts,
         temporal: temporal_pass,
-        residual,
         scene,
         target,
-        data,
-        region,
         depth,
-        changed,
-        reset,
-        clamp,
-        reach,
-        settling,
+        valid,
         measure,
-        freezing,
         exposure,
         codes,
         stream,
-        dummy_normal,
-        dummy_volume,
     } = stage;
-    let current = Mat4::from_cols_array_2d(&data.view_projection);
-    let eye = Vec3::new(data.eye[0], data.eye[1], data.eye[2]);
     let history = target
         .temporal
         .as_ref()
         .expect("an accumulated frame holds its history");
-    let intact = history.intact() && !reset;
-    let previous = history.camera().unwrap_or(current);
-    let held = history.reach();
-    let shift = (eye - history.eye().unwrap_or(eye)).length();
-    if !intact || changed {
-        residual.invalidate();
-    }
     temporal_pass.write(
         upload,
         temporal::State {
-            previous,
-            eye,
-            intact,
-            clamp,
-            ceiling: depth as f32,
-            reach,
-            history: held,
-            shift,
-            settling,
+            valid,
             measure,
-            freezing,
+            ceiling: depth,
             exposure,
             codes,
             stream,
         },
     );
-    let geometry = target.geometry(device, layouts, dummy_normal, dummy_volume);
-    let history = target
-        .temporal
-        .as_ref()
-        .expect("an accumulated frame holds its history");
+    let stats = stats_group(device, layouts, history);
     let group = temporal_pass.bind(device, target.scene.color(), history);
-    temporal_pass.encode(encoder, [scene, &geometry, &group], history, region);
+    let wavefront = target
+        .wavefront
+        .as_ref()
+        .expect("an accumulated frame holds its wavefront");
+    temporal_pass.encode(
+        encoder,
+        [scene, &group, &stats, wavefront.read()],
+        wavefront,
+    );
     target
         .temporal
         .as_mut()
         .expect("an accumulated frame holds its history")
-        .advance(current, eye, reach);
-    intact
+        .advance();
 }
 
 pub(super) fn present(stage: Present<'_>) {

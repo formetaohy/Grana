@@ -1,6 +1,7 @@
 use std::sync::atomic::AtomicBool;
 
 use grana_analysis::{Delivery, Run, ordered};
+use grana_i18n::Fault;
 
 pub(crate) enum Notice<T> {
     Progress {
@@ -20,9 +21,9 @@ pub(crate) fn frames<L, T>(
     window: usize,
     cancel: &AtomicBool,
     local: impl Fn() -> L + Sync,
-    work: impl Fn(&mut L, u32, &mut dyn FnMut(usize, usize)) -> Result<Option<T>, String> + Sync,
+    work: impl Fn(&mut L, u32, &mut dyn FnMut(usize, usize)) -> Result<Option<T>, Fault> + Sync,
     emit: &mut dyn FnMut(Notice<T>),
-) -> Result<bool, String>
+) -> Result<bool, Fault>
 where
     L: Send,
     T: Send,

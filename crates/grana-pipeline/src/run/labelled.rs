@@ -65,7 +65,7 @@ pub(super) struct Labelled<'a> {
     pub(super) drifts: &'a Drifts,
 }
 
-pub(super) fn surfaces(labelled: Labelled<'_>) -> Result<Option<SurfaceSet>, String> {
+pub(super) fn surfaces(labelled: Labelled<'_>) -> Result<Option<SurfaceSet>, grana_i18n::Fault> {
     let Labelled {
         reader,
         time,
@@ -107,7 +107,7 @@ pub(super) fn surfaces(labelled: Labelled<'_>) -> Result<Option<SurfaceSet>, Str
             data.push(
                 reader
                     .read_region(time, level, channel, &extent, &warps)
-                    .map_err(|error| error.to_string())?,
+                    .map_err(grana_i18n::Fault::from)?,
             );
         }
         builder.push(

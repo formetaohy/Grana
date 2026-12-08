@@ -2,6 +2,7 @@ use std::ops::{Deref, DerefMut, Range};
 use std::sync::atomic::AtomicBool;
 
 use grana_geometry::MeshVertex;
+use grana_i18n::Fault;
 use grana_object::SampleAccumulator;
 
 use crate::hash::Map;
@@ -36,7 +37,7 @@ pub(super) struct TileOutput {
 pub(super) enum TileResult {
     Finished(Box<TileOutput>),
     Cancelled,
-    Failed(String),
+    Failed(Fault),
 }
 
 pub(super) struct Tile<'a> {
@@ -192,10 +193,10 @@ impl<'a> Tile<'a> {
             let nodes_bytes = self.nodes.len() as u64 * std::mem::size_of::<Node>() as u64
                 + self.accumulators.len() as u64 * std::mem::size_of::<SampleAccumulator>() as u64;
             if nodes_bytes > crate::work::SURFACE_FRAGMENT_BYTES {
-                return TileResult::Failed(format!(
-                    "the surface tile {index} exceeds the {} byte fragment limit",
-                    crate::work::SURFACE_FRAGMENT_BYTES
-                ));
+                return TileResult::Failed(Fault::SurfaceFragment {
+                    bytes: nodes_bytes,
+                    limit: crate::work::SURFACE_FRAGMENT_BYTES,
+                });
             }
             if let Err(detail) = self.accumulate(&core, &array, measure) {
                 return TileResult::Failed(detail);
@@ -232,9 +233,10 @@ impl<'a> Tile<'a> {
         };
         let bytes = output_bytes(&output);
         if bytes > crate::work::SURFACE_FRAGMENT_BYTES {
-            return TileResult::Failed(format!(
-                "the surface tile {index} exceeds the {bytes} byte fragment limit"
-            ));
+            return TileResult::Failed(Fault::SurfaceFragment {
+                bytes,
+                limit: crate::work::SURFACE_FRAGMENT_BYTES,
+            });
         }
         TileResult::Finished(Box::new(output))
     }

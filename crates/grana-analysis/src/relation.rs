@@ -3,6 +3,7 @@ use std::sync::atomic::AtomicBool;
 
 use glam::Vec3;
 use grana_geometry::{Bvh, PackedMesh, Primitive};
+use grana_i18n::Fault;
 use grana_object::{ObjectIds, RelationFrame, RelationPair, RelationReading, Shape, Spot};
 use grana_volume::Reach;
 
@@ -352,10 +353,10 @@ pub struct RelationRun<'a> {
 
 pub fn relate_frames(
     total: usize,
-    source: impl Fn(usize) -> Result<Option<ObjectShape>, String> + Sync,
-    target: impl Fn(usize) -> Result<Option<ObjectShape>, String> + Sync,
+    source: impl Fn(usize) -> Result<Option<ObjectShape>, Fault> + Sync,
+    target: impl Fn(usize) -> Result<Option<ObjectShape>, Fault> + Sync,
     run: RelationRun<'_>,
-) -> Result<Option<Vec<Option<RelationFrame>>>, String> {
+) -> Result<Option<Vec<Option<RelationFrame>>>, Fault> {
     let RelationRun {
         shift,
         gate,

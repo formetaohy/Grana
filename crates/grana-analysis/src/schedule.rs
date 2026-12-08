@@ -4,6 +4,7 @@ use std::sync::mpsc::{self, RecvTimeoutError};
 use std::sync::{Condvar, Mutex, OnceLock};
 use std::time::Duration;
 
+use grana_i18n::Fault;
 use rayon::{ThreadPool, ThreadPoolBuilder};
 
 pub(crate) const WORKER_LIMIT: usize = 16;
@@ -53,7 +54,7 @@ pub struct Run<'a> {
 
 enum Message<T> {
     Unit { index: usize, value: T },
-    Failed(String),
+    Failed(Fault),
 }
 
 struct Held {
@@ -102,10 +103,10 @@ pub fn ordered<L, T>(
     run: Run<'_>,
     window: usize,
     local: impl Fn() -> L + Sync,
-    work: impl Fn(&mut L, usize, &mut dyn FnMut(usize, usize)) -> Result<T, String> + Sync,
-    deliver: impl FnMut(Delivery<T>) -> Result<(), String>,
+    work: impl Fn(&mut L, usize, &mut dyn FnMut(usize, usize)) -> Result<T, Fault> + Sync,
+    deliver: impl FnMut(Delivery<T>) -> Result<(), Fault>,
     mut finish: impl FnMut(L),
-) -> Result<bool, String>
+) -> Result<bool, Fault>
 where
     L: Send,
     T: Send,
@@ -123,9 +124,9 @@ pub fn ordered_into<L, T>(
     window: usize,
     states: &mut Vec<L>,
     local: impl Fn() -> L,
-    work: impl Fn(&mut L, usize, &mut dyn FnMut(usize, usize)) -> Result<T, String> + Sync,
-    mut deliver: impl FnMut(Delivery<T>) -> Result<(), String>,
-) -> Result<bool, String>
+    work: impl Fn(&mut L, usize, &mut dyn FnMut(usize, usize)) -> Result<T, Fault> + Sync,
+    mut deliver: impl FnMut(Delivery<T>) -> Result<(), Fault>,
+) -> Result<bool, Fault>
 where
     L: Send,
     T: Send,
@@ -243,7 +244,10 @@ where
     if cancel.load(Ordering::Relaxed) {
         return Ok(false);
     }
-    Err("a worker stopped before its unit of work was completed".to_string())
+    Err(Fault::InternalFault {
+        subject: "the analysis scheduler".to_string(),
+        detail: "a worker stopped before its unit of work was completed".to_string(),
+    })
 }
 
 pub(crate) fn map<T, R>(items: &[T], workers: usize, work: impl Fn(&T) -> R + Sync) -> Vec<R>

@@ -5,46 +5,44 @@ use wgpu::{
 
 use crate::layout::Layouts;
 
-pub(crate) const TILE: u32 = 256;
 pub(crate) const CONTROL_BYTES: u64 = 16;
 
 pub(crate) fn bytes_of(size: [u32; 2]) -> u64 {
     let pixels = u64::from(size[0]) * u64::from(size[1]);
-    let blocks = pixels.div_ceil(u64::from(TILE));
-    pixels * 4 + blocks * 4 + CONTROL_BYTES * 2
+    let tiles = u64::from(size[0].div_ceil(crate::temporal::TILE_SIDE))
+        * u64::from(size[1].div_ceil(crate::temporal::TILE_SIDE));
+    pixels * 4 + tiles * 4 + CONTROL_BYTES * 2
 }
 
 pub(crate) struct Wavefront {
     control: Buffer,
     indirect: Buffer,
+    pixels: Buffer,
     build: BindGroup,
-    march: BindGroup,
+    read: BindGroup,
     groups: u32,
+    tiles: u32,
     bytes: u64,
 }
 
 impl Wavefront {
-    pub(crate) fn new(
-        device: &Device,
-        layouts: &Layouts,
-        size: [u32; 2],
-        depth: &TextureView,
-    ) -> Self {
+    pub(crate) fn new(device: &Device, layouts: &Layouts, size: [u32; 2]) -> Self {
         assert!(
             size[0] > 0 && size[1] > 0,
             "a wavefront covers a positive view"
         );
         let pixels = u64::from(size[0]) * u64::from(size[1]);
-        let block_bytes = pixels.div_ceil(u64::from(TILE)) * 4;
-        let groups = pixels.div_ceil(u64::from(TILE)) as u32;
+        let tile_count = size[0].div_ceil(crate::temporal::TILE_SIDE)
+            * size[1].div_ceil(crate::temporal::TILE_SIDE);
+        let tile_bytes = u64::from(tile_count) * 4;
         let pixel_bytes = pixels * 4;
-        let blocks = device.create_buffer(&BufferDescriptor {
-            label: Some("grana.wavefront.blocks"),
-            size: block_bytes,
+        let tile_offsets = device.create_buffer(&BufferDescriptor {
+            label: Some("grana.wavefront.tiles"),
+            size: tile_bytes,
             usage: BufferUsages::STORAGE,
             mapped_at_creation: false,
         });
-        let pixels = device.create_buffer(&BufferDescriptor {
+        let pixels_buffer = device.create_buffer(&BufferDescriptor {
             label: Some("grana.wavefront.pixels"),
             size: pixel_bytes,
             usage: BufferUsages::STORAGE,
@@ -68,11 +66,11 @@ impl Wavefront {
             entries: &[
                 BindGroupEntry {
                     binding: 0,
-                    resource: blocks.as_entire_binding(),
+                    resource: tile_offsets.as_entire_binding(),
                 },
                 BindGroupEntry {
                     binding: 1,
-                    resource: pixels.as_entire_binding(),
+                    resource: pixels_buffer.as_entire_binding(),
                 },
                 BindGroupEntry {
                     binding: 2,
@@ -80,44 +78,34 @@ impl Wavefront {
                 },
             ],
         });
-        let march = device.create_bind_group(&BindGroupDescriptor {
-            label: Some("grana.wavefront.march.group"),
-            layout: &layouts.wavefront_march,
+        let read = device.create_bind_group(&BindGroupDescriptor {
+            label: Some("grana.wavefront.read.group"),
+            layout: &layouts.wavefront_read,
             entries: &[
                 BindGroupEntry {
                     binding: 1,
-                    resource: pixels.as_entire_binding(),
+                    resource: pixels_buffer.as_entire_binding(),
                 },
                 BindGroupEntry {
                     binding: 2,
                     resource: control.as_entire_binding(),
-                },
-                BindGroupEntry {
-                    binding: 3,
-                    resource: wgpu::BindingResource::TextureView(depth),
                 },
             ],
         });
         Self {
             control,
             indirect,
+            pixels: pixels_buffer,
             build,
-            march,
-            groups,
-            bytes: block_bytes + pixel_bytes + CONTROL_BYTES * 2,
+            read,
+            groups: pixels.div_ceil(256) as u32,
+            tiles: tile_count,
+            bytes: tile_bytes + pixel_bytes + CONTROL_BYTES * 2,
         }
     }
 
     pub(crate) fn bytes(&self) -> u64 {
         self.bytes
-    }
-
-    pub(crate) fn build(&self) -> &BindGroup {
-        &self.build
-    }
-
-    pub(crate) fn march(&self) -> &BindGroup {
-        &self.march
     }
 
     pub(crate) fn control(&self) -> &Buffer {
@@ -128,7 +116,45 @@ impl Wavefront {
         &self.indirect
     }
 
+    pub(crate) fn build(&self) -> &BindGroup {
+        &self.build
+    }
+
+    pub(crate) fn read(&self) -> &BindGroup {
+        &self.read
+    }
+
     pub(crate) fn groups(&self) -> u32 {
         self.groups
+    }
+
+    pub(crate) fn tiles(&self) -> u32 {
+        self.tiles
+    }
+
+    pub(crate) fn march(
+        &self,
+        device: &Device,
+        layouts: &Layouts,
+        depth: &TextureView,
+    ) -> BindGroup {
+        device.create_bind_group(&BindGroupDescriptor {
+            label: Some("grana.wavefront.march.group"),
+            layout: &layouts.wavefront_march,
+            entries: &[
+                BindGroupEntry {
+                    binding: 1,
+                    resource: self.pixels.as_entire_binding(),
+                },
+                BindGroupEntry {
+                    binding: 2,
+                    resource: self.control.as_entire_binding(),
+                },
+                BindGroupEntry {
+                    binding: 3,
+                    resource: wgpu::BindingResource::TextureView(depth),
+                },
+            ],
+        })
     }
 }

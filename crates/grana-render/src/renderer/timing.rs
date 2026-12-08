@@ -29,10 +29,6 @@ pub(super) struct Started {
 }
 
 impl Started {
-    pub(super) fn clamps_history(self) -> bool {
-        self.moved
-    }
-
     pub(super) fn resets_accumulation(self) -> bool {
         self.refresh || self.changed || self.moved
     }
@@ -76,9 +72,6 @@ pub(super) fn begin(begin: Begin<'_>) -> Started {
     target.lens = Some(lens);
     target.camera = Some(camera);
     if refresh || changed {
-        if let Some(temporal) = target.temporal.as_mut() {
-            temporal.invalidate();
-        }
         target.phase = 0;
     }
     Started {

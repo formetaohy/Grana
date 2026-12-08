@@ -7,6 +7,7 @@ mod volume;
 use std::sync::Arc;
 
 use grana_geometry::Mesh;
+use grana_i18n::Fault;
 use grana_object::{FilamentSet, IntensityTable, ObjectIds, SampleAccumulator};
 use grana_store::SpillStore;
 use grana_volume::{Intensity, Level, Pyramid, Region, VoxelData};
@@ -176,8 +177,8 @@ impl FilamentScan {
         detection: &VoxelData,
         roi: Option<&Mask>,
         store: &Arc<SpillStore>,
-        mut read: impl FnMut(usize) -> Result<VoxelData, String>,
-    ) -> Result<FilamentSet, String> {
+        mut read: impl FnMut(usize) -> Result<VoxelData, Fault>,
+    ) -> Result<FilamentSet, Fault> {
         if self.empty {
             return Ok(FilamentSet::new(
                 self.level,
@@ -193,9 +194,11 @@ impl FilamentScan {
             .iter()
             .map(|value| u64::from(*value))
             .product::<u64>();
-        if detection.voxel_count() as u64 != expected {
-            return Err("the detection frame does not cover the requested level".to_string());
-        }
+        assert_eq!(
+            detection.voxel_count() as u64,
+            expected,
+            "the detection frame covers the requested level"
+        );
         let missing = self.channels.no_data(self.channels.detection());
         let field = LocalField::new(
             [0, 1, 2].map(|axis| self.extent[axis] as usize),
@@ -222,10 +225,7 @@ impl FilamentScan {
         self.tube.copy_from_slice(&self.mask);
         volume::distance(&self.mask, &self.grid, &mut self.distance);
         if skeleton::rejects_sheet(&self.mask, &self.grid, &self.distance) {
-            return Err(
-                "the filament mask holds a sheet, and a sheet carries no thinned line to trace"
-                    .to_string(),
-            );
+            return Err(Fault::FilamentSheet);
         }
         skeleton::thin(&mut self.mask, &self.distance, &self.grid);
         let traced = graph::trace(
@@ -244,11 +244,11 @@ impl FilamentScan {
             };
             let data = match &measured {
                 Some(data) => {
-                    if data.voxel_count() as u64 != expected {
-                        return Err(
-                            "the measured frame does not cover the requested level".to_string()
-                        );
-                    }
+                    assert_eq!(
+                        data.voxel_count() as u64,
+                        expected,
+                        "the measured frame covers the requested level"
+                    );
                     data
                 }
                 None => detection,
@@ -267,9 +267,7 @@ impl FilamentScan {
         for (index, filament) in traced.iter().enumerate() {
             let object = index as u32;
             let Some((mut shaped, faces)) = graph::mesh(filament, object) else {
-                return Err(format!(
-                    "the filament {index} outruns the cells an implicit body may hold"
-                ));
+                return Err(Fault::FilamentTooDense { object: index });
             };
             let base = vertices.len() as u32;
             vertices.append(&mut shaped);
@@ -300,7 +298,7 @@ impl FilamentScan {
             skeletons,
             intensities,
         )
-        .map_err(|error| error.to_string())
+        .map_err(|error| Fault::external(error.to_string()))
     }
 
     fn label(&mut self, traced: &[graph::Filament]) {

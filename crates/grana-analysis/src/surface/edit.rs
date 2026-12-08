@@ -1,5 +1,6 @@
 use std::sync::Arc;
 
+use grana_i18n::Fault;
 use grana_object::{
     Basin, ObjectAnchor, SampleAccumulator, SurfaceEdit, SurfaceEditKind, SurfaceSet,
     SurfaceTopology,
@@ -16,7 +17,7 @@ pub fn apply(
     edit: &SurfaceEdit,
     voxel: Spacing,
     store: Option<&Arc<SpillStore>>,
-) -> Result<SurfaceSet, String> {
+) -> Result<SurfaceSet, Fault> {
     let anchors = set
         .objects()
         .iter()
@@ -26,13 +27,12 @@ pub fn apply(
     let mut objects = Vec::with_capacity(resolved.len());
     for (index, anchor) in resolved.iter().enumerate() {
         let Some(object) = anchor else {
-            return Err(format!(
-                "the {} of frame {} finds {} of the {} recorded objects",
-                edit.kind().verb(),
-                edit.frame(),
-                index,
-                edit.anchors().len()
-            ));
+            return Err(Fault::SurfaceEditAnchor {
+                verb: edit.kind().verb().to_string(),
+                frame: edit.frame(),
+                anchor: index,
+                anchors: edit.anchors().len(),
+            });
         };
         objects.push(*object);
     }
@@ -40,11 +40,10 @@ pub fn apply(
     let recorded = objects.len();
     objects.dedup();
     if objects.len() != recorded {
-        return Err(format!(
-            "the {} of frame {} matches two recorded objects to one surface",
-            edit.kind().verb(),
-            edit.frame()
-        ));
+        return Err(Fault::SurfaceEditCollision {
+            verb: edit.kind().verb().to_string(),
+            frame: edit.frame(),
+        });
     }
     match edit.kind() {
         SurfaceEditKind::Merge => merge(set, &objects, store),
@@ -56,21 +55,21 @@ pub fn merge(
     set: &SurfaceSet,
     objects: &[usize],
     store: Option<&Arc<SpillStore>>,
-) -> Result<SurfaceSet, String> {
+) -> Result<SurfaceSet, Fault> {
     let topology = loaded(set)?;
     let count = set.object_count();
     let leaves = set.leaves();
     if leaves.len() != count {
-        return Err("the surface set names no watershed basins to edit".to_string());
+        return Err(Fault::SurfaceNoBasins);
     }
     let mut selected = objects.to_vec();
     selected.sort_unstable();
     selected.dedup();
     if selected.len() < 2 {
-        return Err("merging needs at least two objects".to_string());
+        return Err(Fault::MergeTwoSurfaces);
     }
     if let Some(object) = selected.iter().find(|object| **object >= count) {
-        return Err(format!("the surface set holds no object {object}"));
+        return Err(Fault::SurfaceObject { object: *object });
     }
     let mapping = mapping(count, &selected);
     let mut targets = identity(&topology, leaves);
@@ -94,16 +93,16 @@ pub fn split(
     set: &SurfaceSet,
     object: usize,
     store: Option<&Arc<SpillStore>>,
-) -> Result<SurfaceSet, String> {
+) -> Result<SurfaceSet, Fault> {
     let topology = loaded(set)?;
     let count = set.object_count();
     let leaves = set.leaves();
     if object >= count || leaves.len() != count {
-        return Err(format!("the surface set holds no object {object}"));
+        return Err(Fault::SurfaceObject { object });
     }
     let basins = &leaves[object];
     if basins.is_empty() {
-        return Err("the object holds no watershed basins to split".to_string());
+        return Err(Fault::ObjectBasins);
     }
     let parts = partition(&topology, basins)?;
     let mut targets = identity(&topology, leaves);
@@ -125,13 +124,15 @@ pub fn split(
     rebuild(&topology, set, targets, edited, store)
 }
 
-fn loaded(set: &SurfaceSet) -> Result<Arc<SurfaceTopology>, String> {
-    let topology = set
-        .topology()
-        .ok_or_else(|| "the surface set carries no watershed topology to edit".to_string())?;
-    let loaded = topology.load().map_err(|error| error.to_string())?;
+fn loaded(set: &SurfaceSet) -> Result<Arc<SurfaceTopology>, Fault> {
+    let Some(topology) = set.topology() else {
+        return Err(Fault::SurfaceNoTopology);
+    };
+    let loaded = topology
+        .load()
+        .map_err(|error| Fault::external(error.to_string()))?;
     if loaded.info().seeds() > 0 {
-        return Err("a seeded surface cannot be merged or split".to_string());
+        return Err(Fault::SeededMergeSplit);
     }
     Ok(loaded)
 }
@@ -162,7 +163,7 @@ fn mapping(count: usize, selected: &[usize]) -> Vec<u32> {
     mapping
 }
 
-fn partition(topology: &SurfaceTopology, basins: &[u32]) -> Result<Vec<Vec<u32>>, String> {
+fn partition(topology: &SurfaceTopology, basins: &[u32]) -> Result<Vec<Vec<u32>>, Fault> {
     let mut member = vec![false; topology.basins().len()];
     for basin in basins {
         member[*basin as usize] = true;
@@ -181,7 +182,7 @@ fn partition(topology: &SurfaceTopology, basins: &[u32]) -> Result<Vec<Vec<u32>>
             .then(left.1.cmp(&right.1))
     });
     if seams.is_empty() {
-        return Err("the object is one watershed basin and cannot be split".to_string());
+        return Err(Fault::ObjectOneBasin);
     }
     let mut joined = Union::new(topology.basins().len());
     let mut components = basins.len();
@@ -218,7 +219,7 @@ fn partition(topology: &SurfaceTopology, basins: &[u32]) -> Result<Vec<Vec<u32>>
         groups[slot].push(basin);
     }
     if groups.len() < 2 {
-        return Err("the object is one watershed basin and cannot be split".to_string());
+        return Err(Fault::ObjectOneBasin);
     }
     Ok(groups)
 }
@@ -229,7 +230,7 @@ fn rebuild(
     targets: Vec<u32>,
     leaves: Vec<Vec<u32>>,
     store: Option<&Arc<SpillStore>>,
-) -> Result<SurfaceSet, String> {
+) -> Result<SurfaceSet, Fault> {
     let objects = leaves.len();
     let channels = topology.info().channels();
     let (order, offsets) = cut::grouped(topology, &targets);
@@ -243,9 +244,7 @@ fn rebuild(
             triangles: &order[range],
         };
         let Some(chunk) = cut::mesh_piece(topology, piece, true, None) else {
-            return Err(format!(
-                "the edited object {object} carries no surface triangles"
-            ));
+            return Err(Fault::ObjectNoTriangles { object });
         };
         pieces.push(chunk);
     }
@@ -260,7 +259,7 @@ fn rebuild(
     match set.topology() {
         Some(topology) => assembled
             .with_topology(topology.clone())
-            .map_err(|error| error.to_string()),
+            .map_err(|error| Fault::external(error.to_string())),
         None => Ok(assembled),
     }
 }

@@ -47,7 +47,7 @@ impl<'a> DetectionSource<'a> {
         self.cancel
     }
 
-    pub(super) fn slab(&self, z: Range<u32>) -> Result<Option<Detection<'_>>, String> {
+    pub(super) fn slab(&self, z: Range<u32>) -> Option<Detection<'_>> {
         self.image.slab(z)
     }
 }

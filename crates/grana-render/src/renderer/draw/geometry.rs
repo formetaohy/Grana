@@ -59,19 +59,16 @@ pub(super) fn encode(stage: Stage<'_>, marks: &mut Marks<'_>) {
         }
     }
     marks.at(encoder);
-    if features.march && features.volume && !features.slice && target.volume.is_some() {
-        let held = target.temporal.as_ref().map_or_else(
-            || target.scene.color(),
-            crate::temporal::History::read_statistics,
-        );
-        let statistics = device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("grana.march.statistics.group"),
-            layout: &layouts.statistics,
-            entries: &[wgpu::BindGroupEntry {
-                binding: 0,
-                resource: wgpu::BindingResource::TextureView(held),
-            }],
-        });
+    if features.march
+        && features.volume
+        && !features.slice
+        && let Some(volume) = target.volume.as_ref()
+    {
+        let wavefront = target
+            .wavefront
+            .as_ref()
+            .expect("a marched volume holds its wavefront");
+        let marched = wavefront.march(device, layouts, volume.depth());
         volume_pass.march(
             encoder,
             MarchFrame {
@@ -81,12 +78,8 @@ pub(super) fn encode(stage: Stage<'_>, marks: &mut Marks<'_>) {
                 object: target.scene.depth_group(),
                 occupancy,
                 lane,
-                statistics: &statistics,
-                wavefront: target
-                    .wavefront
-                    .as_ref()
-                    .expect("a marched volume holds its wavefront"),
-                full: data.jitter[2] < 0.5,
+                wavefront,
+                march: &marched,
             },
         );
     }

@@ -12,9 +12,10 @@ const INTEGRATED_SHARE: u64 = 8;
 
 const SCENE_BYTES: u64 = 12;
 
-const HISTORY_BYTES: u64 = crate::temporal::HISTORY_BYTES;
-
-const MASK_BYTES: u64 = 4;
+const HISTORY_BYTES: u64 = 2 * crate::temporal::STREAM_BYTES
+    + crate::temporal::STATES_BYTES
+    + crate::temporal::COUNT_BYTES
+    + crate::temporal::RESOLVED_BYTES;
 
 const FADE_BYTES: u64 = 8;
 
@@ -128,12 +129,12 @@ fn textures(size: [u32; 2], demand: Demand) -> u64 {
     let half = u64::from(size[0].div_ceil(2)) * u64::from(size[1].div_ceil(2));
     let mut textures = pixels * SCENE_BYTES;
     if demand.temporal {
-        textures += pixels * (HISTORY_BYTES + MASK_BYTES + FADE_BYTES);
+        textures += pixels * HISTORY_BYTES + pixels * FADE_BYTES;
+        textures += crate::wavefront::bytes_of(size);
     }
     if demand.volume {
         textures += pixels * VOLUME_BYTES;
         textures += pixels * u64::from(demand.lanes) * crate::lane::LANE_BYTES;
-        textures += crate::wavefront::bytes_of(size);
     }
     if demand.surfaces {
         textures += pixels * (NORMAL_BYTES + AO_BYTES) + half * (AO_BYTES + SURFACE_BYTES);

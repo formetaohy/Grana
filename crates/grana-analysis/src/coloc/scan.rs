@@ -1,6 +1,7 @@
 use std::collections::BTreeMap;
 use std::sync::atomic::AtomicBool;
 
+use grana_i18n::Fault;
 use grana_measure::{
     COLOC_BINS_MAX, COLOC_BINS_MIN, ColocCell, ColocCost, ColocFrame, ColocJoint, ColocPair,
     ColocSample, ColocSeries, ColocSeriesInfo, ColocSignificance,
@@ -135,9 +136,9 @@ impl ColocScan {
         workers: usize,
         cancel: &AtomicBool,
         read: &ColocRead<'_>,
-        mask: &(dyn Fn(u32) -> Result<Option<Mask>, String> + Sync),
+        mask: &(dyn Fn(u32) -> Result<Option<Mask>, Fault> + Sync),
         progress: &mut dyn FnMut(usize, usize),
-    ) -> Result<bool, String> {
+    ) -> Result<bool, Fault> {
         let tiles = self.tile_count();
         let total = self.frames.len() * tiles;
         let sampling = &self.sampling;

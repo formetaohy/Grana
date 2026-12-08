@@ -17,6 +17,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
 use grana_geometry::Geometry;
+use grana_i18n::Fault;
 use grana_object::SurfaceSet;
 use grana_store::SpillStore;
 use grana_volume::{Intensity, Level, Pyramid, Region, VoxelData};
@@ -91,7 +92,7 @@ pub(crate) const REMOVED: f32 = 1.0e-3;
 
 pub(crate) use crate::detection::Read;
 pub(crate) type Measure<'a> =
-    dyn Fn(usize, &[Range<u32>; 3]) -> Result<VoxelData, String> + Sync + 'a;
+    dyn Fn(usize, &[Range<u32>; 3]) -> Result<VoxelData, Fault> + Sync + 'a;
 
 pub struct Sources<'a> {
     read: &'a Read<'a>,
@@ -473,7 +474,7 @@ impl SurfaceBuilder {
         nearest.map(|(_, voxel)| voxel)
     }
 
-    fn seeds(&self, solid: &SolidMask) -> Result<Option<Vec<[i64; 3]>>, String> {
+    fn seeds(&self, solid: &SolidMask) -> Result<Option<Vec<[i64; 3]>>, Fault> {
         if self.seed_policy == SeedPolicy::Unseeded {
             return Ok(Some(Vec::new()));
         }
@@ -483,19 +484,13 @@ impl SurfaceBuilder {
         for (index, seed) in self.seeds.iter().enumerate() {
             let Some(voxel) = self.landing(solid, *seed) else {
                 if strict {
-                    return Err(format!(
-                        "the seed point {} does not mark a solid surface voxel",
-                        index + 1
-                    ));
+                    return Err(Fault::SeedMiss { seed: index + 1 });
                 }
                 continue;
             };
             if !seen.insert(voxel) {
                 if strict {
-                    return Err(format!(
-                        "the seed point {} marks the voxel of another seed point",
-                        index + 1
-                    ));
+                    return Err(Fault::SeedShared { seed: index + 1 });
                 }
                 continue;
             }
@@ -512,7 +507,7 @@ impl SurfaceBuilder {
         progress: &mut dyn FnMut(usize, usize),
         sources: Sources<'_>,
         worker: &mut SurfaceWorker,
-    ) -> Result<SurfaceScan, String> {
+    ) -> Result<SurfaceScan, Fault> {
         let _inflight = Inflight::enter();
         if !self.restrict(roi) {
             return Ok(SurfaceScan::Empty);
@@ -526,11 +521,11 @@ impl SurfaceBuilder {
             .product::<u64>();
         let volume = budget.surface_volume(voxels);
         let Some(frame) = budget.surface_frame(volume) else {
-            return Err(format!(
-                "the surface detection needs {volume} bytes of volume state and {} bytes of working set, and its budget holds {} bytes",
-                work::SURFACE_FRAME_FLOOR_BYTES,
-                budget.bytes()
-            ));
+            return Err(Fault::SurfaceMemory {
+                volume,
+                working: work::SURFACE_FRAME_FLOOR_BYTES,
+                budget: budget.bytes(),
+            });
         };
         self.plan_tiles(frame);
         let desired = frame.workers();
@@ -564,10 +559,7 @@ impl SurfaceBuilder {
         let source = DetectionSource::new(&self, &cover, desired, cancel, &image);
         let Some(mask) = mask::build(&source, roi, progress, step, &field, &mut worker.morph)?
         else {
-            if cancel.load(Ordering::Relaxed) {
-                return Ok(SurfaceScan::Cancelled);
-            }
-            return Err("the surface detection lost the volume it had just detected".to_string());
+            return Ok(SurfaceScan::Cancelled);
         };
         let Some(seeds) = self.seeds(&mask.solid)? else {
             return Ok(SurfaceScan::Empty);
@@ -622,8 +614,11 @@ impl SurfaceBuilder {
             peak = measured.peak,
             "the surface detection reports its allocation"
         );
-        let topology = Geometry::paged(store, topology).map_err(|error| error.to_string())?;
-        let loaded = topology.load().map_err(|error| error.to_string())?;
+        let topology =
+            Geometry::paged(store, topology).map_err(|error| Fault::external(error.to_string()))?;
+        let loaded = topology
+            .load()
+            .map_err(|error| Fault::external(error.to_string()))?;
         let Some(set) = cut::cut(
             &loaded,
             self.params.cut(),
@@ -638,17 +633,15 @@ impl SurfaceBuilder {
         progress(step, step);
         Ok(SurfaceScan::Set(Box::new(
             set.with_topology(topology)
-                .map_err(|error| error.to_string())?,
+                .map_err(|error| Fault::external(error.to_string()))?,
         )))
     }
 }
 
-pub fn surface_level(pyramid: &Pyramid, region: Region, budget: Budget) -> Result<usize, String> {
+pub fn surface_level(pyramid: &Pyramid, region: Region, budget: Budget) -> Result<usize, Fault> {
     pyramid
         .fit_level(region, budget.surface_voxels())
-        .ok_or_else(|| {
-            "the dataset is too large to detect surfaces at any resolution level".to_string()
-        })
+        .ok_or(Fault::SurfaceTooLarge)
 }
 
 pub fn recut(
@@ -656,18 +649,20 @@ pub fn recut(
     spec: SurfaceCut,
     workers: usize,
     store: Option<&Arc<SpillStore>>,
-) -> Result<Option<SurfaceSet>, String> {
+) -> Result<Option<SurfaceSet>, Fault> {
     let Some(topology) = set.topology() else {
         return Ok(None);
     };
     let workers = crate::schedule::workers(workers);
-    let loaded = topology.load().map_err(|error| error.to_string())?;
+    let loaded = topology
+        .load()
+        .map_err(|error| Fault::external(error.to_string()))?;
     let Some(cut) = cut::cut(&loaded, spec, set.removed(), workers, store, None)? else {
         return Ok(None);
     };
     let cut = cut
         .with_topology(topology.clone())
-        .map_err(|error| error.to_string())?;
+        .map_err(|error| Fault::external(error.to_string()))?;
     Ok(Some(cut))
 }
 
@@ -700,7 +695,7 @@ impl<'a> Pass<'a> {
         self.plan.tile_count
     }
 
-    fn pad(&self, index: usize) -> Result<[u32; 3], String> {
+    fn pad(&self, index: usize) -> Result<[u32; 3], Fault> {
         let plan = self.plan;
         let bound = self
             .distance
@@ -714,10 +709,11 @@ impl<'a> Pass<'a> {
                 return Ok(pad);
             }
             if reach == 0 {
-                return Err(format!(
-                    "the surface tile {index} needs {bytes} bytes at its smallest pad, and a worker holds {} bytes",
-                    self.budget.worker_bytes()
-                ));
+                return Err(Fault::SurfaceTileMemory {
+                    tile: index,
+                    bytes,
+                    budget: self.budget.worker_bytes(),
+                });
             }
             reach = reach.saturating_sub(PAD_ALIGN);
         }
@@ -763,7 +759,7 @@ fn run_pass(
     window: usize,
     inputs: &mut Inputs<'_>,
     states: &mut Vec<tile::TileScratch>,
-) -> Result<PassOutcome, String> {
+) -> Result<PassOutcome, Fault> {
     let total = pass.total();
     let per_row = pass.plan.tiles[0] as usize * pass.plan.tiles[1] as usize;
     let stop = AtomicBool::new(false);
@@ -783,9 +779,10 @@ fn run_pass(
             core.start.saturating_sub(FIELD_REACH).max(cover[2].start),
             core.end.saturating_add(FIELD_REACH).min(cover[2].end),
         ];
-        let Some(detection) = inputs.source.slab(z[0]..z[1])? else {
-            return Ok(PassOutcome::Cancelled);
-        };
+        let detection = inputs
+            .source
+            .slab(z[0]..z[1])
+            .expect("a surface pass reads the detection rows of its tiles");
         let count = row_end - row_start;
         let mut refused = false;
         let completed = crate::schedule::ordered_into(
@@ -799,7 +796,7 @@ fn run_pass(
             tile::TileScratch::default,
             |scratch, local, _| {
                 let mut tile = Tile::new(pass, solid, field, &detection, &gate, scratch);
-                Ok::<TileResult, String>(tile.run(row_start + local, cancel, &stop, measure))
+                Ok::<TileResult, Fault>(tile.run(row_start + local, cancel, &stop, measure))
             },
             |delivery| match delivery {
                 Delivery::Progress { .. } => Ok(()),

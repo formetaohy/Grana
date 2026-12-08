@@ -1,33 +1,28 @@
-use glam::{Mat4, Vec3};
-use wgpu::{Device, Texture, TextureFormat, TextureUsages, TextureView};
+use wgpu::{Buffer, BufferDescriptor, BufferUsages, Device, Texture, TextureUsages, TextureView};
 
 use crate::target::{SCENE_FORMAT, image, view};
 
-pub(crate) const STATISTICS_FORMAT: TextureFormat = TextureFormat::Rgba32Float;
-
-pub(crate) const MEAN_FORMAT: TextureFormat = TextureFormat::Rgba32Float;
+pub(crate) const MEAN_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba32Float;
 
 pub(crate) const STREAM_BYTES: u64 = 16;
 
-pub(crate) const STATISTICS_BYTES: u64 = 16;
+pub(crate) const STATES_BYTES: u64 = 4;
+
+pub(crate) const COUNT_BYTES: u64 = 4;
 
 pub(crate) const RESOLVED_BYTES: u64 = 8;
 
-pub(crate) const HISTORY_BYTES: u64 = 4 * STREAM_BYTES + 2 * STATISTICS_BYTES + RESOLVED_BYTES;
-
-const HELD: TextureUsages = TextureUsages::RENDER_ATTACHMENT.union(TextureUsages::TEXTURE_BINDING);
+pub(crate) const TILE_SIDE: u32 = 16;
 
 pub(crate) struct History {
     first: [TextureView; 2],
     second: [TextureView; 2],
-    statistics: [TextureView; 2],
+    states: Buffer,
+    counts: Buffer,
+    tiles: Buffer,
     resolved: Texture,
     resolved_view: TextureView,
     read: usize,
-    intact: bool,
-    camera: Option<Mat4>,
-    eye: Option<Vec3>,
-    reach: f32,
 }
 
 impl History {
@@ -36,13 +31,16 @@ impl History {
             size[0] > 0 && size[1] > 0,
             "a temporal history covers a positive surface"
         );
+        let usage = TextureUsages::TEXTURE_BINDING
+            | TextureUsages::STORAGE_BINDING
+            | TextureUsages::COPY_SRC;
         let first = [0, 1].map(|_| {
             view(&image(
                 device,
                 "grana.temporal.first",
                 size,
                 MEAN_FORMAT,
-                HELD.union(TextureUsages::COPY_SRC),
+                usage,
             ))
         });
         let second = [0, 1].map(|_| {
@@ -51,64 +49,55 @@ impl History {
                 "grana.temporal.second",
                 size,
                 MEAN_FORMAT,
-                HELD,
+                usage,
             ))
         });
-        let statistics = [0, 1].map(|_| {
-            view(&image(
-                device,
-                "grana.temporal.statistics",
-                size,
-                STATISTICS_FORMAT,
-                HELD,
-            ))
+        let pixels = u64::from(size[0]) * u64::from(size[1]);
+        let states = device.create_buffer(&BufferDescriptor {
+            label: Some("grana.temporal.states"),
+            size: pixels * STATES_BYTES,
+            usage: BufferUsages::STORAGE,
+            mapped_at_creation: false,
+        });
+        let counts = device.create_buffer(&BufferDescriptor {
+            label: Some("grana.temporal.counts"),
+            size: pixels * COUNT_BYTES,
+            usage: BufferUsages::STORAGE,
+            mapped_at_creation: false,
+        });
+        let tile_count = size[0].div_ceil(TILE_SIDE) * size[1].div_ceil(TILE_SIDE);
+        let tiles = device.create_buffer(&BufferDescriptor {
+            label: Some("grana.temporal.tiles"),
+            size: u64::from(tile_count) * 4,
+            usage: BufferUsages::STORAGE,
+            mapped_at_creation: false,
         });
         let resolved = image(
             device,
             "grana.temporal.resolved",
             size,
             SCENE_FORMAT,
-            HELD.union(TextureUsages::COPY_SRC),
+            TextureUsages::TEXTURE_BINDING
+                | TextureUsages::STORAGE_BINDING
+                | TextureUsages::COPY_SRC,
         );
         let resolved_view = view(&resolved);
         Self {
             first,
             second,
-            statistics,
+            states,
+            counts,
+            tiles,
             resolved,
             resolved_view,
             read: 0,
-            intact: false,
-            camera: None,
-            eye: None,
-            reach: 0.0,
         }
     }
 
     pub(crate) fn size(size: [u32; 2]) -> u64 {
         let pixels = u64::from(size[0]) * u64::from(size[1]);
-        pixels * HISTORY_BYTES
-    }
-
-    pub(crate) fn intact(&self) -> bool {
-        self.intact
-    }
-
-    pub(crate) fn invalidate(&mut self) {
-        self.intact = false;
-        self.reach = 0.0;
-    }
-
-    pub(crate) fn camera(&self) -> Option<Mat4> {
-        self.camera
-    }
-
-    pub(crate) fn eye(&self) -> Option<Vec3> {
-        self.eye
-    }
-
-    pub(crate) fn reach(&self) -> f32 {
-        self.reach
+        let tiles = u64::from(size[0].div_ceil(TILE_SIDE) * size[1].div_ceil(TILE_SIDE));
+        pixels * (2 * STREAM_BYTES + STATES_BYTES + COUNT_BYTES + RESOLVED_BYTES) + tiles * 4
     }
 
     pub(crate) fn read_first(&self) -> &TextureView {
@@ -127,12 +116,16 @@ impl History {
         &self.second[1 - self.read]
     }
 
-    pub(crate) fn read_statistics(&self) -> &TextureView {
-        &self.statistics[self.read]
+    pub(crate) fn states(&self) -> &Buffer {
+        &self.states
     }
 
-    pub(crate) fn write_statistics(&self) -> &TextureView {
-        &self.statistics[1 - self.read]
+    pub(crate) fn counts(&self) -> &Buffer {
+        &self.counts
+    }
+
+    pub(crate) fn tiles(&self) -> &Buffer {
+        &self.tiles
     }
 
     pub(crate) fn resolved(&self) -> &TextureView {
@@ -143,15 +136,7 @@ impl History {
         &self.resolved
     }
 
-    pub(crate) fn advance(&mut self, camera: Mat4, eye: Vec3, reach: f32) {
-        assert!(
-            reach > 0.0 && reach.is_finite(),
-            "a temporal history names a positive depth reach"
-        );
+    pub(crate) fn advance(&mut self) {
         self.read = 1 - self.read;
-        self.intact = true;
-        self.camera = Some(camera);
-        self.eye = Some(eye);
-        self.reach = reach;
     }
 }

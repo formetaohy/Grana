@@ -1,3 +1,5 @@
+use grana_i18n::Fault;
+
 use crate::hash::Map;
 
 const SEGMENT_LIMIT: usize = 2048;
@@ -94,24 +96,25 @@ pub fn localization_drift(
     frames: &dyn LocalizationFrames,
     reference: u32,
     report: &mut dyn FnMut(usize, usize) -> bool,
-) -> Result<Option<LocalizationDrift>, String> {
+) -> Result<Option<LocalizationDrift>, Fault> {
     let count = frames.frames();
     if count < 2 {
-        return Err("the object set holds one frame to align".to_string());
+        return Err(Fault::DriftOneFrame);
     }
     if reference as usize >= count {
-        return Err("the drift reference lies outside the time series".to_string());
+        return Err(Fault::DriftReference {
+            frames: count,
+            reference,
+        });
     }
     let total = frames.total();
     if total < MINIMUM_POINTS {
-        return Err(format!(
-            "the object set holds {total} localizations, too few to align"
-        ));
+        return Err(Fault::DriftPoints { points: total });
     }
     let reach = Reach::measure(frames, total);
     let segmentation = Segmentation::new(count, reference);
     let Some(reference_cloud) = segmentation.centers(frames, segmentation.reference) else {
-        return Err("the reference frames hold no localization to pair".to_string());
+        return Err(Fault::DriftReferenceEmpty);
     };
     let cloud = Cloud::new(&reference_cloud, reach);
     let segments = segmentation.len();
@@ -140,9 +143,9 @@ pub fn localization_drift(
         }
     }
     let first = offsets(&drift, &segmentation, count);
-    let Some((resampled, sampled)) = segmentation.resampled(frames, &first, total) else {
-        return Err("the drift correction resamples no localization".to_string());
-    };
+    let (resampled, sampled) = segmentation
+        .resampled(frames, &first, total)
+        .expect("the drift correction resamples the localizations it counted");
     let cloud = Cloud::resampled(&resampled, sampled, reach);
     done += 1;
     if !report(done, total_steps) {
@@ -178,16 +181,18 @@ pub fn localization_drift(
     }
     let solved = drift.iter().flatten().count();
     let Some(offsets) = interpolate(&drift, &segmentation, count) else {
-        return Err(format!(
-            "the drift is resolved on {solved} of {segments} segments, too few to interpolate across {count} frames"
-        ));
+        return Err(Fault::DriftUnresolved {
+            solved,
+            segments,
+            frames: count,
+        });
     };
     if !report(total_steps, total_steps) {
         return Ok(None);
     }
     let anchor = offsets[reference as usize];
     if !anchor.iter().all(|value| value.is_finite()) {
-        return Err("the drift estimate carries a non-finite offset".to_string());
+        return Err(Fault::DriftNonFinite);
     }
     Ok(Some(LocalizationDrift {
         offsets: offsets

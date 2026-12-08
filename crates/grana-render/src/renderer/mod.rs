@@ -288,10 +288,8 @@ pub struct Renderer {
     meshes: Option<MeshPasses>,
     splats: Option<SplatPasses>,
     dummy: TextureView,
-    dummy_normal: TextureView,
     dummy_oit: Oit,
     dummy_ao: BindGroup,
-    dummy_volume: crate::target::Unreached,
 
     atlas_sampler: Sampler,
     time: u32,
@@ -362,10 +360,8 @@ impl Renderer {
         });
         let layouts = Layouts::new(device);
         let dummy = dummy_texture(device, queue);
-        let dummy_normal = dummy_normal(device);
         let dummy_oit = Oit::new(device, &layouts, crate::fragment::Fragment::singleton());
         let dummy_ao = crate::ao::dummy(device, queue, &layouts);
-        let dummy_volume = crate::target::Unreached::new(device, queue);
         let atlas_sampler = device.create_sampler(&SamplerDescriptor {
             label: Some("grana.atlas.sampler"),
             address_mode_u: wgpu::AddressMode::ClampToEdge,
@@ -395,10 +391,8 @@ impl Renderer {
             splats: None,
             layouts,
             dummy,
-            dummy_normal,
             dummy_oit,
             dummy_ao,
-            dummy_volume,
             atlas_sampler,
             time: 0,
             budget,
@@ -1080,6 +1074,10 @@ impl Renderer {
             frame.exposure.is_finite() && frame.exposure > 0.0,
             "an exposure scales radiance by a positive factor"
         );
+        assert!(
+            frame.viewport == [0, 0, frame.size[0], frame.size[1]],
+            "a frame renders the full target surface"
+        );
         let size = frame.size;
         if let Some(profiler) = self.profiler.as_mut() {
             profiler.poll(device)?;
@@ -1646,14 +1644,4 @@ pub(super) fn dummy_texture(device: &Device, queue: &Queue) -> TextureView {
         label: Some("grana.atlas.dummy.view"),
         ..Default::default()
     })
-}
-
-fn dummy_normal(device: &Device) -> TextureView {
-    crate::target::attachment(
-        device,
-        "grana.normal.dummy",
-        [1, 1],
-        crate::target::NORMAL_FORMAT,
-        TextureUsages::TEXTURE_BINDING,
-    )
 }

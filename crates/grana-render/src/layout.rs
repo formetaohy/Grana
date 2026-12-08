@@ -29,13 +29,13 @@ pub(crate) struct Layouts {
     pub ao_filter: BindGroupLayout,
     pub surface: BindGroupLayout,
     pub object_surface: BindGroupLayout,
-    pub geometry: BindGroupLayout,
     pub occupancy: BindGroupLayout,
     pub volume_read: BindGroupLayout,
     pub lane: BindGroupLayout,
     pub lane_read: BindGroupLayout,
-    pub statistics: BindGroupLayout,
     pub wavefront_build: BindGroupLayout,
+    pub wavefront_read: BindGroupLayout,
+    pub wavefront_stats: BindGroupLayout,
     pub wavefront_march: BindGroupLayout,
     pub volume_march: PipelineLayout,
     pub volume_wavefront: PipelineLayout,
@@ -224,23 +224,6 @@ impl Layouts {
                 texture(1, ShaderStages::FRAGMENT),
             ],
         });
-        let geometry = device.create_bind_group_layout(&BindGroupLayoutDescriptor {
-            label: Some("grana.geometry.layout"),
-            entries: &[
-                BindGroupLayoutEntry {
-                    binding: 0,
-                    visibility: ShaderStages::FRAGMENT,
-                    ty: BindingType::Texture {
-                        sample_type: TextureSampleType::Depth,
-                        view_dimension: TextureViewDimension::D2,
-                        multisampled: false,
-                    },
-                    count: None,
-                },
-                unfiltered(1),
-                unfiltered(2),
-            ],
-        });
         let surface = device.create_bind_group_layout(&BindGroupLayoutDescriptor {
             label: Some("grana.surface.layout"),
             entries: &[unfiltered(0)],
@@ -277,12 +260,23 @@ impl Layouts {
             label: Some("grana.lane.read.layout"),
             entries: &[storage(0, ShaderStages::FRAGMENT, true)],
         });
-        let statistics = device.create_bind_group_layout(&BindGroupLayoutDescriptor {
-            label: Some("grana.statistics.layout"),
-            entries: &[unfiltered(0)],
-        });
         let wavefront_build = device.create_bind_group_layout(&BindGroupLayoutDescriptor {
             label: Some("grana.wavefront.build.layout"),
+            entries: &[
+                storage(0, ShaderStages::COMPUTE, false),
+                storage(1, ShaderStages::COMPUTE, false),
+                storage(2, ShaderStages::COMPUTE, false),
+            ],
+        });
+        let wavefront_read = device.create_bind_group_layout(&BindGroupLayoutDescriptor {
+            label: Some("grana.wavefront.read.layout"),
+            entries: &[
+                storage(1, ShaderStages::COMPUTE, true),
+                storage(2, ShaderStages::COMPUTE, true),
+            ],
+        });
+        let wavefront_stats = device.create_bind_group_layout(&BindGroupLayoutDescriptor {
+            label: Some("grana.wavefront.stats.layout"),
             entries: &[
                 storage(0, ShaderStages::COMPUTE, false),
                 storage(1, ShaderStages::COMPUTE, false),
@@ -313,7 +307,7 @@ impl Layouts {
         let volume_wavefront = pipeline_layout(
             device,
             "grana.volume.wavefront.layout",
-            &[&scene, &statistics, &wavefront_build],
+            &[&scene, &wavefront_build, &wavefront_stats],
         );
         let volume_composite = device.create_pipeline_layout(&PipelineLayoutDescriptor {
             label: Some("grana.volume.composite.layout"),
@@ -417,13 +411,13 @@ impl Layouts {
             ao_filter,
             surface,
             object_surface,
-            geometry,
             occupancy,
             volume_read,
             lane,
             lane_read,
-            statistics,
             wavefront_build,
+            wavefront_read,
+            wavefront_stats,
             wavefront_march,
             volume_march,
             volume_wavefront,
