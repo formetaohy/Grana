@@ -1,6 +1,7 @@
 use std::io::{Read, Seek, SeekFrom};
 use std::path::Path;
 
+use grana_i18n::Fault;
 use grana_interop::Crate;
 use grana_interop::utc_now;
 use sha2::{Digest as _, Sha256};
@@ -28,18 +29,18 @@ const ROOT_PARTS: [(&str, &str); 14] = [
         grana_protocol::Protocol::MEDIA_TYPE,
     ),
     (super::manifest::RUN, "application/toml"),
-    ("summary.csv", "text/csv"),
-    ("quality.csv", "text/csv"),
-    ("comparison.csv", "text/csv"),
-    ("comparison_frames.csv", "text/csv"),
-    ("comparison_significance.csv", "text/csv"),
-    ("comparison_trend.csv", "text/csv"),
-    ("samples.csv", "text/csv"),
-    ("sheet.csv", "text/csv"),
-    ("comparison.svg", "image/svg+xml"),
-    ("report.pdf", "application/pdf"),
-    ("sheet.png", "image/png"),
-    ("significance.png", "image/png"),
+    (super::artifact::SUMMARY_CSV, "text/csv"),
+    (super::artifact::QUALITY_CSV, "text/csv"),
+    (super::artifact::COMPARISON_CSV, "text/csv"),
+    (super::artifact::FRAMES_CSV, "text/csv"),
+    (super::artifact::SIGNIFICANCE_CSV, "text/csv"),
+    (super::artifact::TREND_CSV, "text/csv"),
+    (super::artifact::SAMPLES_CSV, "text/csv"),
+    (super::artifact::SHEET_CSV, "text/csv"),
+    (super::artifact::COMPARISON_SVG, "image/svg+xml"),
+    (super::artifact::REPORT_PDF, "application/pdf"),
+    (super::artifact::SHEET_PNG, "image/png"),
+    (super::artifact::SIGNIFICANCE_PNG, "image/png"),
 ];
 
 struct Fingerprint {
@@ -52,7 +53,8 @@ pub(super) fn write(
     plan: &Plan,
     rows: &[Option<Row>],
     evidence: &[Evidence],
-) -> Result<(), String> {
+    produced: &[&str],
+) -> Result<(), Fault> {
     let name = plan.output.file_name().map_or_else(
         || "grana-batch".to_string(),
         |name| name.to_string_lossy().into_owned(),
@@ -66,7 +68,7 @@ pub(super) fn write(
     record.date(&utc_now());
     for (file, media) in ROOT_PARTS {
         let path = plan.output.join(file);
-        if !path.exists() {
+        if !produced.contains(&file) || !path.exists() {
             continue;
         }
         let digest = fingerprint(&path)?;
@@ -159,12 +161,14 @@ pub(super) fn write(
     record
         .write(&plan.output)
         .map(|_| ())
-        .map_err(|error| error.to_string())
+        .map_err(|error| Fault::external(error.to_string()))
 }
 
-fn fingerprint(path: &Path) -> Result<Fingerprint, String> {
-    let metadata = std::fs::metadata(path)
-        .map_err(|error| format!("failed to read {}: {error}", path.display()))?;
+fn fingerprint(path: &Path) -> Result<Fingerprint, Fault> {
+    let metadata = std::fs::metadata(path).map_err(|error| Fault::Read {
+        path: path.display().to_string(),
+        detail: error.to_string(),
+    })?;
     if metadata.is_file() {
         file_digest(path, metadata.len())
     } else {
@@ -172,16 +176,19 @@ fn fingerprint(path: &Path) -> Result<Fingerprint, String> {
     }
 }
 
-fn file_digest(path: &Path, size: u64) -> Result<Fingerprint, String> {
-    let mut file = std::fs::File::open(path)
-        .map_err(|error| format!("failed to open {}: {error}", path.display()))?;
+fn file_digest(path: &Path, size: u64) -> Result<Fingerprint, Fault> {
+    let mut file = std::fs::File::open(path).map_err(|error| Fault::Read {
+        path: path.display().to_string(),
+        detail: error.to_string(),
+    })?;
     let mut hasher = Sha256::new();
     if size <= FULL {
         let mut buffer = [0u8; 64 * 1024];
         loop {
-            let count = file
-                .read(&mut buffer)
-                .map_err(|error| format!("failed to read {}: {error}", path.display()))?;
+            let count = file.read(&mut buffer).map_err(|error| Fault::Read {
+                path: path.display().to_string(),
+                detail: error.to_string(),
+            })?;
             if count == 0 {
                 break;
             }
@@ -196,10 +203,14 @@ fn file_digest(path: &Path, size: u64) -> Result<Fingerprint, String> {
     let mut buffer = vec![0u8; SAMPLE as usize];
     for offset in [0, size / 2 - SAMPLE / 2, size - SAMPLE] {
         file.seek(SeekFrom::Start(offset))
-            .map_err(|error| format!("failed to seek {}: {error}", path.display()))?;
-        let count = file
-            .read(&mut buffer)
-            .map_err(|error| format!("failed to read {}: {error}", path.display()))?;
+            .map_err(|error| Fault::Seek {
+                path: path.display().to_string(),
+                detail: error.to_string(),
+            })?;
+        let count = file.read(&mut buffer).map_err(|error| Fault::Read {
+            path: path.display().to_string(),
+            detail: error.to_string(),
+        })?;
         hasher.update(offset.to_le_bytes());
         hasher.update(&buffer[..count]);
     }
@@ -210,7 +221,7 @@ fn file_digest(path: &Path, size: u64) -> Result<Fingerprint, String> {
     })
 }
 
-fn directory_digest(path: &Path) -> Result<Fingerprint, String> {
+fn directory_digest(path: &Path) -> Result<Fingerprint, Fault> {
     let mut listing = Listing::default();
     collect(path, path, &mut listing)?;
     listing.entries.sort();
@@ -252,36 +263,49 @@ struct Listing {
     truncated: bool,
 }
 
-fn content(path: &Path, length: u64) -> Result<Option<Vec<u8>>, String> {
-    let mut file = std::fs::File::open(path)
-        .map_err(|error| format!("failed to open {}: {error}", path.display()))?;
+fn content(path: &Path, length: u64) -> Result<Option<Vec<u8>>, Fault> {
+    let mut file = std::fs::File::open(path).map_err(|error| Fault::Read {
+        path: path.display().to_string(),
+        detail: error.to_string(),
+    })?;
     let mut sample = Vec::with_capacity((CONTENT_SAMPLE + CONTENT_TAIL) as usize);
     let mut head = vec![0u8; CONTENT_SAMPLE.min(length) as usize];
-    let count = file
-        .read(&mut head)
-        .map_err(|error| format!("failed to read {}: {error}", path.display()))?;
+    let count = file.read(&mut head).map_err(|error| Fault::Read {
+        path: path.display().to_string(),
+        detail: error.to_string(),
+    })?;
     sample.extend_from_slice(&head[..count]);
     if length > 2 * CONTENT_SAMPLE {
         file.seek(SeekFrom::Start(length - CONTENT_TAIL))
-            .map_err(|error| format!("failed to seek {}: {error}", path.display()))?;
+            .map_err(|error| Fault::Seek {
+                path: path.display().to_string(),
+                detail: error.to_string(),
+            })?;
         let mut tail = vec![0u8; CONTENT_TAIL as usize];
-        let count = file
-            .read(&mut tail)
-            .map_err(|error| format!("failed to read {}: {error}", path.display()))?;
+        let count = file.read(&mut tail).map_err(|error| Fault::Read {
+            path: path.display().to_string(),
+            detail: error.to_string(),
+        })?;
         sample.extend_from_slice(&tail[..count]);
     }
     Ok((!sample.is_empty()).then_some(sample))
 }
 
-fn collect(root: &Path, folder: &Path, listing: &mut Listing) -> Result<(), String> {
+fn collect(root: &Path, folder: &Path, listing: &mut Listing) -> Result<(), Fault> {
     let mut names = std::fs::read_dir(folder)
-        .map_err(|error| format!("failed to read {}: {error}", folder.display()))?
+        .map_err(|error| Fault::Read {
+            path: folder.display().to_string(),
+            detail: error.to_string(),
+        })?
         .map(|entry| {
             entry
                 .map(|entry| entry.file_name())
-                .map_err(|error| format!("failed to read {}: {error}", folder.display()))
+                .map_err(|error| Fault::Read {
+                    path: folder.display().to_string(),
+                    detail: error.to_string(),
+                })
         })
-        .collect::<Result<Vec<_>, String>>()?;
+        .collect::<Result<Vec<_>, Fault>>()?;
     names.sort();
     for name in names {
         if listing.entries.len() >= LISTING_LIMIT {
@@ -289,8 +313,10 @@ fn collect(root: &Path, folder: &Path, listing: &mut Listing) -> Result<(), Stri
             return Ok(());
         }
         let path = folder.join(&name);
-        let metadata = std::fs::symlink_metadata(&path)
-            .map_err(|error| format!("failed to read {}: {error}", path.display()))?;
+        let metadata = std::fs::symlink_metadata(&path).map_err(|error| Fault::Read {
+            path: path.display().to_string(),
+            detail: error.to_string(),
+        })?;
         if metadata.is_dir() {
             collect(root, &path, listing)?;
             continue;

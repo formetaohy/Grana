@@ -4,6 +4,7 @@ use grana_scene::Registration;
 use grana_warp::Warp;
 
 use crate::event::Event;
+use grana_i18n::Fault;
 
 pub struct FiducialChannel {
     channel: usize,
@@ -92,7 +93,7 @@ pub fn fiducial(
     request: FiducialRequest,
     cancel: &AtomicBool,
     sink: &mut dyn FnMut(Event),
-) -> Result<(), String> {
+) -> Result<(), Fault> {
     let FiducialRequest {
         reference,
         moving,
@@ -113,10 +114,9 @@ pub fn fiducial(
             return Ok(());
         }
         if channel.points.is_empty() {
-            return Err(format!(
-                "the channel {} carries no bead to register",
-                channel.channel
-            ));
+            return Err(Fault::BeadMissing {
+                channel: channel.channel,
+            });
         }
         let fiducial =
             grana_analysis::fiducial_registration(&reference.points, &channel.points, scale)?;

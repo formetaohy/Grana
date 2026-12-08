@@ -12,6 +12,7 @@ use grana_volume::{Calibration, Extent, Level, Spacing, VoxelData};
 
 use super::localization_window::LocalizationWindow;
 use crate::event::Event;
+use grana_i18n::Fault;
 
 const COMPOSITION_CHANNELS: [(&str, [f32; 3]); 3] = [
     ("Red", [1.0, 0.0, 0.0]),
@@ -26,7 +27,7 @@ enum Raster {
 }
 
 impl Raster {
-    fn of(path: &Path) -> Result<Self, String> {
+    fn of(path: &Path) -> Result<Self, Fault> {
         let extension = path
             .extension()
             .and_then(|value| value.to_str())
@@ -34,10 +35,10 @@ impl Raster {
         match extension.as_deref() {
             Some("png") => Ok(Self::Png),
             Some("tif" | "tiff") => Ok(Self::Stack),
-            Some(other) => Err(format!(
-                "a super-resolution image writes a PNG or an OME-TIFF, not `.{other}`"
-            )),
-            None => Err("a super-resolution image names a file extension to write".to_string()),
+            Some(other) => Err(Fault::SuperResolutionFormat {
+                extension: other.to_string(),
+            }),
+            None => Err(Fault::SuperResolutionExtension),
         }
     }
 }
@@ -62,7 +63,7 @@ impl LocalizationImageRequest {
         name: &str,
         layer: usize,
         path: &Path,
-    ) -> Result<Self, String> {
+    ) -> Result<Self, Fault> {
         assert!(
             pixel.is_finite() && pixel > 0.0,
             "a super-resolution image knows its positive camera pixel"
@@ -88,7 +89,7 @@ pub fn localization_image(
     request: LocalizationImageRequest,
     cancel: &AtomicBool,
     sink: &mut dyn FnMut(Event),
-) -> Result<Option<LocalizationPreview>, String> {
+) -> Result<Option<LocalizationPreview>, Fault> {
     let LocalizationImageRequest {
         window,
         spec,
@@ -143,7 +144,10 @@ pub fn localization_image(
         Raster::Png => {
             renderer.begin(layer.min(depth.layers().saturating_sub(1) as usize) as u32)?;
             grana_raster::write_stream(&path, geometry.size(), &mut |_, row| renderer.row(row))
-                .map_err(|error| error.to_string())?;
+                .map_err(|error| Fault::Write {
+                    path: path.display().to_string(),
+                    detail: error.to_string(),
+                })?;
             None
         }
         Raster::Stack => Some(write_stack(
@@ -196,7 +200,7 @@ fn write_stack(
     layered: &mut impl Layered,
     space: StackSpace,
     cancel: &AtomicBool,
-) -> Result<LocalizationPreview, String> {
+) -> Result<LocalizationPreview, Fault> {
     let StackSpace {
         geometry,
         depth,
@@ -206,9 +210,7 @@ fn write_stack(
     let size = geometry.size();
     let layers = depth.layers();
     let rendered = render_stack(layered, size, layers, cancel)?;
-    let pixels = rendered
-        .bytes()
-        .ok_or_else(|| "a rendered stack keeps its mapped pixels".to_string())?;
+    let pixels = rendered.bytes().ok_or(Fault::RenderedMapped)?;
     let layer = layers / 2;
     let plane = size[0] as usize * 3 * size[1] as usize;
     let preview = LocalizationPreview::of_layer(
@@ -266,7 +268,10 @@ fn write_stack(
             progress: &mut progress,
         },
     )
-    .map_err(|error| error.to_string())?;
+    .map_err(|error| Fault::Write {
+        path: path.display().to_string(),
+        detail: error.to_string(),
+    })?;
     Ok(preview)
 }
 
@@ -299,13 +304,13 @@ impl LocalizationCompositionRequest {
         name: &str,
         calibration: Calibration,
         path: &Path,
-    ) -> Result<Self, String> {
+    ) -> Result<Self, Fault> {
         if sources.is_empty() {
-            return Err("a composed image layers at least one source".to_string());
+            return Err(Fault::ComposeEmpty);
         }
         assert!(!name.trim().is_empty(), "a composed image carries a name");
         if Raster::of(path)? != Raster::Stack {
-            return Err("a composed image writes an OME-TIFF".to_string());
+            return Err(Fault::ComposeTiff);
         }
         Ok(Self {
             sources,
@@ -320,7 +325,7 @@ pub fn localization_composition(
     request: LocalizationCompositionRequest,
     cancel: &AtomicBool,
     sink: &mut dyn FnMut(Event),
-) -> Result<(), String> {
+) -> Result<(), Fault> {
     let LocalizationCompositionRequest {
         sources,
         name,
@@ -334,7 +339,7 @@ pub fn localization_composition(
     });
     let spec =
         CompositionSpec::covering(&sources.iter().map(|source| source.spec).collect::<Vec<_>>())
-            .ok_or_else(|| "a composed image layers at least one source".to_string())?;
+            .ok_or(Fault::ComposeEmpty)?;
     let report = std::cell::RefCell::new(&mut *sink);
     let tick = |done: usize, total: usize| {
         (report.borrow_mut())(Event::Progress {
@@ -378,28 +383,28 @@ pub fn localization_composition(
 }
 
 trait Layered {
-    fn begin_layer(&mut self, layer: u32) -> Result<(), String>;
+    fn begin_layer(&mut self, layer: u32) -> Result<(), Fault>;
 
-    fn compose_row(&mut self, row: &mut [u8]) -> Result<(), String>;
+    fn compose_row(&mut self, row: &mut [u8]) -> Result<(), Fault>;
 }
 
 impl Layered for LocalizationRenderer<'_> {
-    fn begin_layer(&mut self, layer: u32) -> Result<(), String> {
-        self.begin(layer)
+    fn begin_layer(&mut self, layer: u32) -> Result<(), Fault> {
+        self.begin(layer).map_err(Fault::from)
     }
 
-    fn compose_row(&mut self, row: &mut [u8]) -> Result<(), String> {
-        self.row_rgb(row)
+    fn compose_row(&mut self, row: &mut [u8]) -> Result<(), Fault> {
+        self.row_rgb(row).map_err(Fault::from)
     }
 }
 
 impl Layered for LocalizationComposition<'_> {
-    fn begin_layer(&mut self, layer: u32) -> Result<(), String> {
-        self.begin(layer)
+    fn begin_layer(&mut self, layer: u32) -> Result<(), Fault> {
+        self.begin(layer).map_err(Fault::from)
     }
 
-    fn compose_row(&mut self, row: &mut [u8]) -> Result<(), String> {
-        self.row_rgb(row)
+    fn compose_row(&mut self, row: &mut [u8]) -> Result<(), Fault> {
+        self.row_rgb(row).map_err(Fault::from)
     }
 }
 
@@ -408,15 +413,17 @@ fn render_stack(
     size: [u32; 2],
     layers: u32,
     cancel: &AtomicBool,
-) -> Result<grana_store::Scratch, String> {
+) -> Result<grana_store::Scratch, Fault> {
     let stride = size[0] as usize * 3;
     let plane = stride * size[1] as usize;
     let mut pixels = grana_store::Scratch::acquire((plane * layers as usize) as u64)
-        .map_err(|error| error.to_string())?;
-    let held = pixels.bytes_mut().map_err(|error| error.to_string())?;
+        .map_err(|error| Fault::external(error.to_string()))?;
+    let held = pixels
+        .bytes_mut()
+        .map_err(|error| Fault::external(error.to_string()))?;
     for (layer, rows) in held.chunks_mut(plane).enumerate() {
         if cancel.load(Ordering::Relaxed) {
-            return Err("the super-resolution image was cancelled".to_string());
+            return Err(Fault::Cancelled);
         }
         layered.begin_layer(layer as u32)?;
         for row in rows.chunks_mut(stride) {

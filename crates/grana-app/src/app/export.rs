@@ -25,7 +25,7 @@ pub(crate) enum Report {
 #[derive(Clone, Debug)]
 pub(super) enum Finish {
     Complete(PathBuf),
-    Failed(String),
+    Failed(grana_i18n::Fault),
     Cancelled,
     Stopped,
 }
@@ -143,7 +143,7 @@ impl App {
                     grana_i18n::app::saved(language, &grana_offline::name(&path))
                 }
                 Report::Finished(Outcome::Failed { detail }) => {
-                    grana_i18n::app::export_failed(language, &detail)
+                    grana_i18n::app::export_failed(language, &detail.text(language))
                 }
                 Report::Finished(Outcome::Cancelled) => {
                     grana_i18n::app::export_cancelled(language).to_string()

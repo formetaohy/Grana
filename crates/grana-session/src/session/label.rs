@@ -10,10 +10,11 @@ use grana_zarr::Written;
 
 use crate::task::{Poll, Progress};
 
+use grana_i18n::Fault;
 use grana_i18n::notice::Notice;
 const LABEL_LIMIT: usize = u32::MAX as usize;
 pub(super) struct Labels {
-    task: Progress<Result<Written, String>>,
+    task: Progress<Result<Written, Fault>>,
     set: ObjectSetId,
 }
 
@@ -50,9 +51,11 @@ impl Labels {
             let fill =
                 |level: usize, time: u32, origin: [u32; 3], extent: [u32; 3], data: &mut [u32]| {
                     if cancel.load(Ordering::Relaxed) {
-                        return Err("the label export was cancelled".to_string());
+                        return Err(Fault::Cancelled.to_string());
                     }
-                    labeling.fill(level, time, origin, extent, data)
+                    labeling
+                        .fill(level, time, origin, extent, data)
+                        .map_err(|fault| fault.to_string())
                 };
             grana_zarr::write_group_labels(
                 &path,
@@ -69,7 +72,7 @@ impl Labels {
                     progress,
                 },
             )
-            .map_err(|error| error.to_string())
+            .map_err(|error| Fault::external(error.to_string()))
         });
         Self { task, set }
     }
@@ -90,7 +93,7 @@ impl Labels {
         self.set
     }
 
-    pub(super) fn poll(&mut self) -> Poll<Result<Written, String>> {
+    pub(super) fn poll(&mut self) -> Poll<Result<Written, Fault>> {
         let outcome = self.task.poll();
         match &outcome {
             Poll::Event(Ok(written)) => {
@@ -102,8 +105,8 @@ impl Labels {
                     "the label export finished"
                 );
             }
-            Poll::Event(Err(detail)) => {
-                grana_log::error!(target: "grana::session", %detail, "the label export failed");
+            Poll::Event(Err(fault)) => {
+                grana_log::error!(target: "grana::session", %fault, "the label export failed");
             }
             Poll::Empty | Poll::Closed => {}
         }
@@ -115,10 +118,10 @@ impl super::Session {
     pub(super) fn export_labels(&mut self, set: ObjectSetId) {
         match self.begin_labels(set) {
             Ok(()) => {}
-            Err(detail) => self.notices.say(crate::Message::error(Notice::context(
+            Err(fault) => self.notices.say(crate::Message::error(Notice::context(
                 What::Exporting,
                 self.object_name(set),
-                Notice::detail(detail),
+                Notice::fault(fault),
             ))),
         }
     }
@@ -164,8 +167,8 @@ impl super::Session {
                 return;
             };
             self.labels_queue.remove(0);
-            if let Err(detail) = self.begin_labels(set) {
-                self.labels_failed.push(detail);
+            if let Err(fault) = self.begin_labels(set) {
+                self.labels_failed.push(fault);
                 continue;
             }
             return;
@@ -176,39 +179,47 @@ impl super::Session {
         if self.labels_failed.is_empty() {
             return;
         }
-        let detail = std::mem::take(&mut self.labels_failed);
+        let failed = std::mem::take(&mut self.labels_failed);
         self.notices
             .say(crate::Message::error(Notice::LabelEverySetFailed(
-                detail.join("; "),
+                failed
+                    .iter()
+                    .map(ToString::to_string)
+                    .collect::<Vec<_>>()
+                    .join("; "),
             )));
     }
 
-    pub(super) fn begin_labels(&mut self, set: ObjectSetId) -> Result<(), String> {
+    pub(super) fn begin_labels(&mut self, set: ObjectSetId) -> Result<(), Fault> {
         if self.tasks.labels.is_some() {
-            return Err("a label export is already running".to_string());
+            return Err(Fault::external("a label export is already running"));
         }
         if self
             .analysis
             .iter()
             .any(|analysis| matches!(analysis.job(), grana_scene::Job::Detect(id) | grana_scene::Job::Recut(id) if id == set))
         {
-            return Err("the object set is being detected before it is labelled".to_string());
+            return Err(Fault::external(
+                "the object set is being detected before it is labelled",
+            ));
         }
         let Some(scene) = self.scene.as_ref() else {
-            return Err("no dataset is open".to_string());
+            return Err(Fault::external("no dataset is open"));
         };
         let Some(object) = scene.objects.get(set) else {
-            return Err("the object set left the scene".to_string());
+            return Err(Fault::SetLeft);
         };
         if scene.dataset.origin() != grana_scene::Origin::Zarr {
-            return Err("label images are written into local OME-Zarr datasets".to_string());
+            return Err(Fault::LabelLocal);
         }
         let Some(path) = self
             .source
             .as_ref()
             .and_then(|loader| loader.source().path().map(PathBuf::from))
         else {
-            return Err("the dataset has no OME-Zarr folder to label".to_string());
+            return Err(Fault::external(
+                "the dataset has no OME-Zarr folder to label",
+            ));
         };
         let frames = (0..scene.frame_count())
             .filter(|time| object.frame_stamp(*time).is_some())
@@ -219,22 +230,26 @@ impl super::Session {
             .max()
             .unwrap_or(0);
         if labels == 0 {
-            return Err(format!("{} holds no objects to label", object.name()));
+            return Err(Fault::LabelObjects {
+                name: object.name().to_string(),
+            });
         }
         if labels > LABEL_LIMIT {
-            return Err(format!(
-                "a label image addresses at most {LABEL_LIMIT} objects"
-            ));
+            return Err(Fault::LabelAddress {
+                limit: LABEL_LIMIT as u32,
+            });
         }
         let visible = (0..scene.frame_count()).any(|time| {
             (0..object.object_count(time)).any(|index| object.visible_object(time, index))
         });
         if !visible {
-            return Err(format!("{} hides every object it labels", object.name()));
+            return Err(Fault::LabelHidden {
+                name: object.name().to_string(),
+            });
         }
         let levels = scene.dataset.pyramid().levels()[..scene.dataset.stored_levels()].to_vec();
         if levels.is_empty() {
-            return Err("the dataset holds no stored resolution level".to_string());
+            return Err(Fault::NoStoredLevel);
         }
         let group = self
             .source
@@ -258,7 +273,7 @@ impl super::Session {
         Ok(())
     }
 
-    pub(super) fn finish_labels(&mut self, set: ObjectSetId, outcome: Result<Written, String>) {
+    pub(super) fn finish_labels(&mut self, set: ObjectSetId, outcome: Result<Written, Fault>) {
         let mut success = false;
         match outcome {
             Ok(written) => {
@@ -285,7 +300,7 @@ impl super::Session {
                     written.path().display().to_string(),
                 )));
             }
-            Err(detail) => self.labels_failed.push(detail),
+            Err(fault) => self.labels_failed.push(fault),
         }
         let recipe = self
             .recipe

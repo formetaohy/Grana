@@ -16,7 +16,7 @@ const TRIES: u32 = 3;
 struct Trace {
     channel: usize,
     time: u32,
-    task: Progress<Result<Outcome, String>>,
+    task: Progress<Result<Outcome, grana_i18n::Fault>>,
 }
 
 enum Lift {
@@ -28,7 +28,7 @@ enum Lift {
 pub(super) struct Surfaces {
     tracing: Option<Trace>,
     lifted: HashMap<(usize, u32), Lift>,
-    tried: HashMap<(usize, u32), (u32, String)>,
+    tried: HashMap<(usize, u32), (u32, grana_i18n::Fault)>,
 }
 
 impl Surfaces {
@@ -100,47 +100,50 @@ impl Surfaces {
                 self.tracing = None;
                 (true, None)
             }
-            crate::task::Poll::Event(Err(detail)) => {
+            crate::task::Poll::Event(Err(fault)) => {
                 self.tracing = None;
-                (true, self.attempt(channel, time, detail))
+                (true, self.attempt(channel, time, fault))
             }
             crate::task::Poll::Empty => (false, None),
             crate::task::Poll::Closed => {
                 self.tracing = None;
-                let detail = "the surface task stopped before it traced".to_string();
-                (true, self.attempt(channel, time, detail))
+                let fault = grana_i18n::Fault::InternalFault {
+                    subject: "the surface trace".to_string(),
+                    detail: "the task stopped before it traced".to_string(),
+                };
+                (true, self.attempt(channel, time, fault))
             }
         }
     }
 
-    fn attempt(&mut self, channel: usize, time: u32, detail: String) -> Option<Notice> {
+    fn attempt(&mut self, channel: usize, time: u32, fault: grana_i18n::Fault) -> Option<Notice> {
         grana_log::warn!(
             target: "grana::session",
             channel,
             time,
-            %detail,
+            %fault,
             "the channel surface failed"
         );
         let key = (channel, time);
-        let held = self.tried.entry(key).or_insert((0, String::new()));
-        held.0 += 1;
-        held.1 = detail;
-        if held.0 < TRIES {
+        let count = self.tried.get(&key).map_or(0, |(count, _)| *count) + 1;
+        if count < TRIES {
+            self.tried.insert(key, (count, fault));
             return None;
         }
-        let (_, detail) = self
+        self.tried.remove(&key);
+        let (_, fault) = self
             .tried
             .remove(&key)
-            .expect("a surface that used its attempts keeps their last detail");
+            .expect("a surface that used its attempts keeps their last fault");
         grana_log::error!(
             target: "grana::session",
             channel,
             time,
-            %detail,
+            %fault,
             "the channel surface used its attempts and was lifted"
         );
         self.lifted.insert(key, Lift::Failed);
-        Some(Notice::SurfaceTraceFailed(detail))
+        Some(Notice::SurfaceTraceFailed(fault))
     }
 
     fn ensure(&mut self, scene: &Scene, cache: Arc<Cache>) {

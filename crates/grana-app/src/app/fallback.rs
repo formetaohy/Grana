@@ -139,9 +139,9 @@ impl App {
         self.fallback = None;
         match finish {
             Finish::Complete(written) => self.compose_fallback(&snapshot, &written),
-            Finish::Failed(detail) => {
+            Finish::Failed(fault) => {
                 discard(&viewport_path());
-                self.abandon_capture(snapshot.path(), detail);
+                self.abandon_capture(snapshot.path(), fault.text(self.workspace.language));
             }
             Finish::Cancelled => {
                 discard(&viewport_path());

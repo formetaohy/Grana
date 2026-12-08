@@ -7,6 +7,7 @@ use grana_volume::Region;
 
 use super::localization_window::LocalizationWindow;
 use crate::event::Event;
+use grana_i18n::Fault;
 
 pub struct LocalizationReportRequest {
     set: ObjectSetId,
@@ -52,7 +53,7 @@ pub fn localization_report(
     request: LocalizationReportRequest,
     cancel: &AtomicBool,
     sink: &mut dyn FnMut(Event),
-) -> Result<(), String> {
+) -> Result<(), Fault> {
     let LocalizationReportRequest {
         set,
         revision,

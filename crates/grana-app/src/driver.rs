@@ -304,7 +304,10 @@ impl Driver<'_> {
                 let overlays = grana_engine::overlays(scene);
                 let delivery = match self.samples {
                     Some(0) => grana_render::Delivery::captured(None),
-                    Some(samples) => grana_render::Delivery::captured(NonZeroU32::new(samples)),
+                    Some(samples) => grana_render::Delivery::exact(
+                        NonZeroU32::new(samples)
+                            .expect("a session script counts at least one sample per capture"),
+                    ),
                     None => grana_render::Delivery::IMMEDIATE,
                 };
                 self.engine.draw(

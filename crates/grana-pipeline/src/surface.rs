@@ -14,6 +14,7 @@ use grana_volume::ChannelInfo;
 
 use crate::channels::Channels;
 use crate::run::{SurfaceEvent, TraceRequest, trace};
+use grana_i18n::Fault;
 
 const RETAINED: usize = 4;
 const RETAINED_BYTES: u64 = 512 << 20;
@@ -195,7 +196,7 @@ impl Cache {
         time: u32,
         cancel: &AtomicBool,
         progress: &mut dyn FnMut(usize, usize),
-    ) -> Result<Outcome, String> {
+    ) -> Result<Outcome, Fault> {
         let _sole = self
             .tracing
             .lock()
@@ -299,7 +300,9 @@ impl Cache {
             return Ok(Outcome::Empty);
         };
         if let (Some(store), Some(key)) = (&self.disk, key) {
-            let mesh = set.geometry().map_err(|error| error.to_string())?;
+            let mesh = set
+                .geometry()
+                .map_err(|error| Fault::external(error.to_string()))?;
             let labels = set
                 .ids()
                 .as_slice()
@@ -314,13 +317,13 @@ impl Cache {
         Ok(Outcome::Traced(Box::new(surface)))
     }
 
-    fn source_stamp(&self, time: u32, depth: u32) -> Result<Option<u64>, String> {
+    fn source_stamp(&self, time: u32, depth: u32) -> Result<Option<u64>, Fault> {
         let mut digest = Digest::new();
         for channel in 0..self.channels.stored_channels() {
             let Some(stamp) = self
                 .channels
                 .source_stamp(time, channel, 0..depth)
-                .map_err(|error| error.to_string())?
+                .map_err(|error| Fault::external(error.to_string()))?
             else {
                 return Ok(None);
             };
@@ -351,22 +354,21 @@ fn restore_set(
     intensities: IntensityTable,
     channels: usize,
     store: &Arc<SpillStore>,
-) -> Result<SurfaceSet, String> {
+) -> Result<SurfaceSet, Fault> {
     let ids = labels
         .iter()
         .map(|label| ObjectId::from_raw(*label))
         .collect::<Option<Vec<_>>>()
         .and_then(ObjectIds::checked)
-        .ok_or_else(|| {
-            "the cached surface labels are not unique positive object ids".to_string()
-        })?;
+        .ok_or(Fault::CacheLabels)?;
     if intensities.channels() != channels {
-        return Err("the cached surface measures another set of channels".to_string());
+        return Err(Fault::CacheChannels);
     }
-    let geometry = MeshGeometry::paged(store, mesh).map_err(|error| error.to_string())?;
+    let geometry =
+        MeshGeometry::paged(store, mesh).map_err(|error| Fault::external(error.to_string()))?;
     SurfaceSet::from_geometry(0, ids, geometry, objects, intensities)
-        .map_err(|error| error.to_string())?
-        .ok_or_else(|| "the cached surface does not agree with its measurements".to_string())
+        .map_err(|error| Fault::external(error.to_string()))?
+        .ok_or(Fault::CacheMeasure)
 }
 
 fn channel_info(info: &ChannelInfo, digest: &mut Digest) {

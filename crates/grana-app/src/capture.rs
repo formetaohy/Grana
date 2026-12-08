@@ -26,7 +26,7 @@ impl OfflineCapture {
         }
     }
 
-    fn state(&self) -> Result<MutexGuard<'_, Option<Offline>>, String> {
+    fn state(&self) -> Result<MutexGuard<'_, Option<Offline>>, grana_i18n::Fault> {
         let mut state = self.state.lock().unwrap_or_else(|error| error.into_inner());
         if state.is_none() {
             *state = Some(Offline::headless()?);
@@ -36,7 +36,7 @@ impl OfflineCapture {
 }
 
 impl Capture for OfflineCapture {
-    fn open(&self) -> Result<(), String> {
+    fn open(&self) -> Result<(), grana_i18n::Fault> {
         self.state().map(|_| ())
     }
 
@@ -47,7 +47,7 @@ impl Capture for OfflineCapture {
         request: &CaptureRequest,
         cancel: &AtomicBool,
         path: &Path,
-    ) -> Result<(), String> {
+    ) -> Result<(), grana_i18n::Fault> {
         let mut slot = self.state()?;
         let offline = slot.as_mut().expect("the offline context is ready");
         let size = OutputSize::of(request.size[0], request.size[1]);
@@ -68,10 +68,9 @@ impl Capture for OfflineCapture {
             CaptureKind::Movie => {
                 let poses = grana_offline::poses(&request.view.timeline);
                 if poses.is_empty() {
-                    return Err(format!(
-                        "the timeline of {} holds no keyframe to film",
-                        path.display()
-                    ));
+                    return Err(grana_i18n::Fault::TimelineEmpty {
+                        path: path.display().to_string(),
+                    });
                 }
                 (
                     Destination::Movie {
@@ -84,7 +83,9 @@ impl Capture for OfflineCapture {
             CaptureKind::Sequence => {
                 let frames = scene.frame_count();
                 if frames == 0 {
-                    return Err(format!("{} holds no frame to render", path.display()));
+                    return Err(grana_i18n::Fault::NoFrameRender {
+                        path: path.display().to_string(),
+                    });
                 }
                 let poses = (0..frames).map(|time| Pose { time, camera }).collect();
                 (
@@ -119,7 +120,7 @@ impl Capture for OfflineCapture {
         match offline.run(task, cancel, &mut |_, _| {}) {
             Outcome::Complete { .. } => Ok(()),
             Outcome::Failed { detail } => Err(detail),
-            Outcome::Cancelled => Err(format!("the capture at {} was cancelled", path.display())),
+            Outcome::Cancelled => Err(grana_i18n::Fault::Cancelled),
         }
     }
 }

@@ -1,5 +1,6 @@
 use std::sync::{Arc, Mutex};
 
+use grana_i18n::Fault;
 use grana_object::{LabelRaster, Shape};
 use grana_scene::ObjectSource;
 use grana_volume::Level;
@@ -61,12 +62,9 @@ impl Labeling {
         origin: [u32; 3],
         extent: [u32; 3],
         data: &mut [u32],
-    ) -> Result<(), String> {
+    ) -> Result<(), Fault> {
         let held = self.frame(time)?;
-        let level =
-            self.levels.get(level).copied().ok_or_else(|| {
-                "the label image names a level the dataset does not hold".to_string()
-            })?;
+        let level = self.levels.get(level).copied().ok_or(Fault::LabelLevel)?;
         let raster = LabelRaster::new(&held.shape, level);
         let rendered = raster.render_visible(
             Some(&held.visible),
@@ -78,7 +76,7 @@ impl Labeling {
         Ok(())
     }
 
-    fn frame(&self, time: u32) -> Result<Arc<FrameShape>, String> {
+    fn frame(&self, time: u32) -> Result<Arc<FrameShape>, Fault> {
         let mut frames = self
             .frames
             .lock()
@@ -89,12 +87,14 @@ impl Labeling {
         let frame = self
             .source
             .frame(time)
-            .ok_or_else(|| format!("the object set holds no objects at frame {time}"))?;
+            .ok_or(Fault::LabelFrameEmpty { time })?;
         let visible = (0..frame.object_count())
             .map(|index| self.source.visible_object(time, index))
             .collect::<Vec<_>>();
         let held = Arc::new(FrameShape {
-            shape: frame.shape().map_err(|error| error.to_string())?,
+            shape: frame
+                .shape()
+                .map_err(|error| Fault::external(error.to_string()))?,
             visible,
         });
         if frames.len() == CACHED_FRAMES {

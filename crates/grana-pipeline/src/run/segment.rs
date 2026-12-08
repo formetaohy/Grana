@@ -12,6 +12,7 @@ use crate::channels::Channels;
 use crate::event::Event;
 use crate::run::domain::Domain;
 use crate::run::labelled;
+use grana_i18n::Fault;
 
 mod prompt;
 
@@ -55,13 +56,13 @@ pub(super) fn segmenter(
     params: &SegmentParams,
     cancel: &AtomicBool,
     sink: &mut dyn FnMut(Event),
-) -> Result<Option<Segmenter>, String> {
+) -> Result<Option<Segmenter>, Fault> {
     let settings = Settings::new(
         params.foreground_threshold(),
         params.density_threshold(),
         params.minimum_volume(),
     )
-    .map_err(|error| error.to_string())?;
+    .map_err(|error| Fault::external(error.to_string()))?;
     let path = match grana_weight::weights(cancel, &mut |done, total| {
         sink(Event::Progress {
             time: 0,
@@ -71,9 +72,10 @@ pub(super) fn segmenter(
     }) {
         Ok(path) => path,
         Err(grana_weight::Error::Cancelled) => return Ok(None),
-        Err(error) => return Err(error.to_string()),
+        Err(error) => return Err(Fault::external(error.to_string())),
     };
-    let segmenter = Segmenter::open(&path, settings).map_err(|error| error.to_string())?;
+    let segmenter =
+        Segmenter::open(&path, settings).map_err(|error| Fault::external(error.to_string()))?;
     Ok(Some(segmenter))
 }
 
@@ -82,16 +84,14 @@ pub fn segment(
     request: SegmentRequest,
     cancel: &AtomicBool,
     sink: &mut dyn FnMut(Event),
-) -> Result<(), String> {
+) -> Result<(), Fault> {
     let info = reader.pyramid().level(0);
-    let bounds = request
-        .region
-        .voxel_range(info)
-        .ok_or_else(|| "the segmentation region overlaps no voxel".to_string())?;
+    let bounds = request.region.voxel_range(info).ok_or(Fault::NoOverlap)?;
     let Some(segmenter) = segmenter(&request.params, cancel, sink)? else {
         return Ok(());
     };
-    let graphics = grana_gpu::Headless::shared()?;
+    let graphics =
+        grana_gpu::Headless::shared().map_err(|error| Fault::external(error.to_string()))?;
     let ledger = Arc::clone(graphics.graphics().ledger());
     let slicer = Slicer {
         reader,
@@ -113,7 +113,7 @@ fn dense(
     frames: u32,
     cancel: &AtomicBool,
     sink: &mut dyn FnMut(Event),
-) -> Result<(), String> {
+) -> Result<(), Fault> {
     let depth = slicer.depth() as usize;
     let total = frames as usize * depth;
     sink(Event::Progress {
@@ -181,7 +181,7 @@ impl Slicer<'_> {
         time: u32,
         cancel: &AtomicBool,
         progress: &mut dyn FnMut(usize),
-    ) -> Result<Option<Assembly>, String> {
+    ) -> Result<Option<Assembly>, Fault> {
         let mask = self.domain.mask(self.request.roi.as_ref(), time)?;
         let Some(core) = clip(&self.bounds, mask.as_ref(), self.info) else {
             return Ok(None);
@@ -195,12 +195,11 @@ impl Slicer<'_> {
         let plan = self
             .segmenter
             .plan(ranges[2].end - ranges[2].start, self.ledger.spare())
-            .map_err(|error| error.to_string())?;
+            .map_err(|error| Fault::external(error.to_string()))?;
         let Some(_lease) = self.ledger.claim(Consumer::Inference, plan.bytes()) else {
-            return Err(format!(
-                "the segmentation plan cannot claim the {:.1} GiB of graphics memory it needs",
-                plan.bytes() as f64 / (1u64 << 30) as f64,
-            ));
+            return Err(Fault::SegmentMemory {
+                gibibytes: plan.bytes() as f64 / (1u64 << 30) as f64,
+            });
         };
         grana_log::info!(
             target: "grana::segment",
@@ -226,7 +225,7 @@ impl Slicer<'_> {
             let values = self
                 .reader
                 .read_region(time, 0, self.request.channel, &slice, &warps)
-                .map_err(|error| error.to_string())?;
+                .map_err(|error| Fault::external(error.to_string()))?;
             let mut plane = vec![0.0f32; values.voxel_count()];
             values.write_values_absent_as_nan(no_data, &mut plane);
             let mut absent = None;
@@ -255,7 +254,9 @@ impl Slicer<'_> {
                 plan,
                 progress,
             )
-            .map_err(|error| format!("the segmentation model failed: {error}"))?;
+            .map_err(|error| Fault::SegmentFailed {
+                detail: error.to_string(),
+            })?;
         volume.filter(|[x, y, z]| {
             let position = [
                 ranges[0].start + x,
@@ -309,7 +310,7 @@ impl Slicer<'_> {
         &self,
         time: u32,
         assembly: &Assembly,
-    ) -> Result<Option<ObjectFrame>, String> {
+    ) -> Result<Option<ObjectFrame>, Fault> {
         let Some(set) = labelled::surfaces(labelled::Labelled {
             reader: self.reader,
             time,

@@ -46,6 +46,10 @@ impl<T: Pod> Table<T> {
         &self.buffer
     }
 
+    pub fn capacity(&self) -> usize {
+        self.capacity
+    }
+
     pub fn bytes(&self) -> u64 {
         (self.capacity * size_of::<T>()) as u64
     }

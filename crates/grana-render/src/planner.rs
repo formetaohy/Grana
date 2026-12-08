@@ -37,10 +37,7 @@ pub(crate) struct TargetView<'a> {
     pub(crate) camera: &'a Camera,
     pub(crate) height: f32,
     pub(crate) first: usize,
-    pub(crate) kept: Option<usize>,
 }
-
-const LEVEL_HYSTERESIS: f32 = 1.5;
 
 pub(crate) fn volume_target(view: TargetView<'_>) -> usize {
     let TargetView {
@@ -48,22 +45,9 @@ pub(crate) fn volume_target(view: TargetView<'_>) -> usize {
         camera,
         height,
         first,
-        kept,
     } = view;
-    let levels = pyramid.level_count();
     let footprint = pixel_world(pyramid, camera, height);
-    let wanted = finest_for(pyramid, first, footprint);
-    match kept {
-        Some(kept)
-            if kept >= first
-                && kept < levels
-                && kept != wanted
-                && holds(pyramid, kept, footprint) =>
-        {
-            kept
-        }
-        _ => wanted,
-    }
+    finest_for(pyramid, first, footprint)
 }
 
 fn pixel_world(pyramid: &Pyramid, camera: &Camera, height: f32) -> f32 {
@@ -86,16 +70,6 @@ fn finest_for(pyramid: &Pyramid, first: usize, footprint: f32) -> usize {
         }
     }
     target
-}
-
-fn holds(pyramid: &Pyramid, level: usize, footprint: f32) -> bool {
-    let spacing = minimum_spacing(pyramid, level);
-    let finer = spacing / LEVEL_HYSTERESIS;
-    let coarser = match level + 1 < pyramid.level_count() {
-        true => minimum_spacing(pyramid, level + 1) * LEVEL_HYSTERESIS,
-        false => f32::INFINITY,
-    };
-    footprint >= finer && footprint < coarser
 }
 
 fn nearest_distance(level: grana_volume::Level, eye: Vec3) -> f32 {

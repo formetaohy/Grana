@@ -16,6 +16,7 @@ use crate::compose::{self, Composer};
 use crate::figure::{self, Figure};
 use crate::plan::{Destination, Plan, Pose, Still, camera, detail_lens, still};
 use crate::sink::Sink;
+use grana_i18n::Fault;
 use grana_page::Format;
 
 const ATTEMPTS: u32 = 4096;
@@ -31,7 +32,7 @@ impl Footprint {
         device: &Device,
         format: TextureFormat,
         size: [u32; 2],
-    ) -> Result<Self, String> {
+    ) -> Result<Self, Fault> {
         if !matches!(
             format,
             TextureFormat::Rgba8Unorm
@@ -39,19 +40,18 @@ impl Footprint {
                 | TextureFormat::Bgra8Unorm
                 | TextureFormat::Bgra8UnormSrgb
         ) {
-            return Err("an export reads back an eight bit colour target".to_string());
+            return Err(Fault::ReadbackEightBit);
         }
         let stride = grana_render::picture_stride(size[0]);
         let slot = stride * u64::from(size[1]);
         let buffers = device.limits().max_buffer_size;
         if slot > buffers {
-            return Err(format!(
-                "a {} × {} export reads {} MiB back at a time and this device holds at most {} MiB per buffer; lower the export size",
-                size[0],
-                size[1],
-                slot >> 20,
-                buffers >> 20
-            ));
+            return Err(Fault::ReadbackMemory {
+                width: size[0],
+                height: size[1],
+                mebibytes: (slot >> 20) as u32,
+                limit: (buffers >> 20) as u32,
+            });
         }
         Ok(Self {
             bytes: 2 * capture::bytes(format, size)
@@ -69,7 +69,7 @@ impl Footprint {
 pub(crate) enum Step {
     Running,
     Complete(PathBuf),
-    Failed(String),
+    Failed(Fault),
 }
 
 pub(crate) struct Export {
@@ -105,7 +105,7 @@ pub(crate) struct Setup<'a> {
 }
 
 impl Export {
-    pub(crate) fn start(plan: Plan, setup: Setup<'_>) -> Result<Self, String> {
+    pub(crate) fn start(plan: Plan, setup: Setup<'_>) -> Result<Self, Fault> {
         let Setup {
             device,
             format,
@@ -129,7 +129,7 @@ impl Export {
             destination,
             Destination::Lineage { .. } | Destination::Chart { .. }
         ) {
-            return Err("a vector page is written without a renderer".to_string());
+            return Err(Fault::VectorNoRenderer);
         }
         let movie = matches!(destination, Destination::Movie { .. });
         assert!(!movie || fps > 0, "a movie holds a positive frame rate");
@@ -138,22 +138,22 @@ impl Export {
             "a movie frame holds an even number of pixels"
         );
         let figure = match &destination {
-            Destination::Figure { path } => Some(
-                Format::of(path)
-                    .ok_or_else(|| grana_page::Format::error(path, "a vector figure"))?,
-            ),
+            Destination::Figure { path } => {
+                Some(Format::of(path).ok_or_else(|| grana_page::Format::fault(path))?)
+            }
             _ => None,
         };
         if figure.is_some() && poses.len() != 1 {
-            return Err("a vector figure renders exactly one frame".to_string());
+            return Err(Fault::VectorOneFrame);
         }
         let viewport = grana_engine::Viewport::export(size);
         let limit = device.limits().max_texture_dimension_2d;
         if viewport.size[0] > limit || viewport.size[1] > limit {
-            return Err(format!(
-                "a {} × {} export exceeds the {limit} pixel limit of this device",
-                viewport.size[0], viewport.size[1]
-            ));
+            return Err(Fault::PixelLimit {
+                width: viewport.size[0],
+                height: viewport.size[1],
+                limit,
+            });
         }
         let kind = match &destination {
             Destination::Image { path } => Some(still(path)?),
@@ -184,12 +184,12 @@ impl Export {
             }
             Destination::Movie { path } => Sink::Movie {
                 recorder: grana_video::Recorder::start(&path, viewport.size, fps, transparent)
-                    .map_err(|error| error.to_string())?,
+                    .map_err(|error| Fault::external(error.to_string()))?,
                 path,
             },
             Destination::Sequence { directory, stem } => Sink::Sequence {
                 sequence: grana_video::Sequence::start(&directory, &stem, poses.len() as u32)
-                    .map_err(|error| error.to_string())?,
+                    .map_err(|error| Fault::external(error.to_string()))?,
             },
         };
         let lens = detail_lens(&poses, viewport.size[1]);
@@ -307,44 +307,42 @@ impl Export {
             },
         ) {
             Ok(info) => info,
-            Err(detail) => return self.fail(detail),
+            Err(error) => return self.fail(Fault::external(error.to_string())),
         };
         self.attempts += 1;
         if info.truncated || info.starved {
             return self.fail(truncation(info));
         }
         if info.drawn && !info.surfaces.complete() {
-            return self.fail(format!(
-                "frame {} of the export draws {} of the {} surface layers its scene carries and drops {} of them; the surface budget cannot hold the layers this frame promises",
-                self.frame + 1,
-                info.surfaces.drawn(),
-                info.surfaces.requested(),
-                info.surfaces.dropped()
-            ));
+            return self.fail(Fault::SurfaceLayers {
+                frame: (self.frame + 1) as u32,
+                drawn: info.surfaces.drawn(),
+                carried: info.surfaces.requested(),
+                dropped: info.surfaces.dropped(),
+            });
         }
         if info.drawn
             && let Some(needed) = self.levels.get(self.frame)
             && info.view.level > *needed
         {
-            return self.fail(format!(
-                "the export reached level {} while frame {} needs level {needed}; the residency cannot hold the detail this export promises",
-                info.view.level,
-                self.frame + 1
-            ));
+            return self.fail(Fault::LevelResidency {
+                level: info.view.level,
+                frame: (self.frame + 1) as u32,
+                needed: *needed,
+            });
         }
         if !info.composed {
             if self.attempts > ATTEMPTS {
-                return self
-                    .fail("the export could not resolve the volume being streamed".to_string());
+                return self.fail(Fault::StreamResolve);
             }
             return Step::Running;
         }
         if info.accumulated < self.samples {
             if self.attempts > ATTEMPTS {
-                return self.fail(format!(
-                    "the export drew {} of the {} samples its frame promises",
-                    info.accumulated, self.samples
-                ));
+                return self.fail(Fault::SampleCount {
+                    drawn: info.accumulated as usize,
+                    promised: self.samples as usize,
+                });
             }
             return Step::Running;
         }
@@ -357,7 +355,7 @@ impl Export {
         };
         match self.store(ui, drawn, composer) {
             Ok(step) => step,
-            Err(detail) => Step::Failed(detail),
+            Err(fault) => Step::Failed(fault),
         }
     }
 
@@ -367,11 +365,11 @@ impl Export {
         }
     }
 
-    fn fail(&mut self, detail: String) -> Step {
+    fn fail(&mut self, fault: Fault) -> Step {
         if let Some(sink) = self.sink.take() {
             sink.discard();
         }
-        Step::Failed(detail)
+        Step::Failed(fault)
     }
 
     fn harvest(&mut self, device: &Device, scene: &Scene, poll: Poll) -> Option<Step> {
@@ -381,7 +379,7 @@ impl Export {
         match self.readback.ready(device, poll) {
             Ok(true) => {}
             Ok(false) => return None,
-            Err(detail) => return Some(self.fail(detail)),
+            Err(error) => return Some(self.fail(Fault::external(error.to_string()))),
         }
         let pose = self.poses[self.written.min(self.poses.len() - 1)];
         let camera = camera(&pose.camera);
@@ -402,15 +400,15 @@ impl Export {
             );
         }
         self.staged.pop_front();
-        if let Err(detail) = written {
+        if let Err(fault) = written {
             sink.discard();
-            return Some(Step::Failed(detail));
+            return Some(Step::Failed(fault));
         }
         self.written += 1;
         if self.written == self.poses.len() {
             return Some(match sink.finish() {
                 Ok(path) => Step::Complete(path),
-                Err(detail) => Step::Failed(detail),
+                Err(fault) => Step::Failed(fault),
             });
         }
         self.sink = Some(sink);
@@ -421,7 +419,7 @@ impl Export {
         ui: &mut Ui<()>,
         mut drawn: Drawn<'_>,
         composer: &mut Composer,
-    ) -> Result<Step, String> {
+    ) -> Result<Step, Fault> {
         if let Some(format) = self.figure {
             return match self.write_figure(ui, &mut drawn, format) {
                 Ok(path) => Ok(Step::Complete(path)),
@@ -432,12 +430,9 @@ impl Export {
         let slot = match free {
             Some(slot) => slot,
             None => match self.harvest(drawn.device, drawn.scene, Poll::Await) {
-                Some(Step::Running) => self
-                    .readback
-                    .reserve()
-                    .ok_or_else(|| "the export readback ring stalled".to_string())?,
+                Some(Step::Running) => self.readback.reserve().ok_or(Fault::ReadbackStalled)?,
                 Some(step) => return Ok(step),
-                None => return Err("the export readback ring stalled".to_string()),
+                None => return Err(Fault::ReadbackStalled),
             },
         };
         let legends = grana_figure::legends(drawn.scene, self.language);
@@ -517,7 +512,7 @@ impl Export {
         ui: &mut Ui<()>,
         drawn: &mut Drawn<'_>,
         format: Format,
-    ) -> Result<PathBuf, String> {
+    ) -> Result<PathBuf, Fault> {
         let legends = grana_figure::legends(drawn.scene, self.language);
         let caption = grana_figure::caption(drawn.scene, drawn.pose.time, self.language);
         let labels = grana_figure::labels(drawn.scene, drawn.pose.time);
@@ -536,13 +531,16 @@ impl Export {
         };
         let marks = figure::marks(ui, figure);
         let transparent = self.transparent;
-        let image = drawn.renderer.picture(
-            drawn.device,
-            drawn.queue,
-            drawn.scene.exposure,
-            transparent,
-            |pixels| crate::quantize::rgba8(pixels, transparent),
-        )?;
+        let image = drawn
+            .renderer
+            .picture(
+                drawn.device,
+                drawn.queue,
+                drawn.scene.exposure,
+                transparent,
+                |pixels| crate::quantize::rgba8(pixels, transparent),
+            )
+            .map_err(|error| Fault::external(error.to_string()))?;
         let size = self.viewport.size;
         let sink = self.sink.take().expect("the export is alive");
         let Sink::Figure { path } = sink else {
@@ -576,17 +574,17 @@ struct Drawn<'a> {
     pose: Pose,
 }
 
-fn truncation(info: FrameInfo) -> String {
+fn truncation(info: FrameInfo) -> Fault {
     match info.truncated {
-        true => format!(
-            "an export at level {} shows {} bricks and the residency holds {} of them; lower the export width or zoom in",
-            info.view.level, info.view.visible, info.view.capacity
-        ),
-        false => format!(
-            "an export at level {} waits for {} of the {} bricks it shows; lower the export width or zoom in",
-            info.view.level,
-            info.view.demand.saturating_sub(info.view.resident),
-            info.view.demand
-        ),
+        true => Fault::TruncationShow {
+            level: info.view.level,
+            shown: info.view.visible,
+            total: info.view.capacity,
+        },
+        false => Fault::TruncationWait {
+            level: info.view.level,
+            waiting: info.view.demand.saturating_sub(info.view.resident),
+            total: info.view.demand,
+        },
     }
 }

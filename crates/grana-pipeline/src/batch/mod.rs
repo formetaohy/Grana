@@ -1,3 +1,4 @@
+mod artifact;
 mod channel;
 mod discover;
 mod gate;
@@ -11,15 +12,15 @@ mod sheet;
 mod sholl;
 mod stitch;
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Mutex, MutexGuard};
 
 use grana_exec::{Cancel, Pipe, Poll, Sender};
+use grana_i18n::Fault;
 use grana_i18n::stage::Stage;
 use grana_protocol::Protocol;
-use thiserror::Error;
 
 use crate::capture::Capture;
 use discover::dataset_workers;
@@ -80,13 +81,7 @@ pub(super) struct Row {
 
 const RESULT: &str = "result.toml";
 
-const COMPARISON: &str = "comparison.svg";
-
-const REPORT: &str = "report.pdf";
-
 const PAGES: &str = "pages.toml";
-
-const TREND: &str = "comparison_trend.csv";
 
 const CAPACITY: usize = 64;
 
@@ -123,7 +118,7 @@ pub enum Event {
         outcome: Outcome,
     },
     Comparison(ComparisonReport),
-    Failed(String),
+    Failed(Fault),
     Done {
         cancelled: bool,
     },
@@ -136,7 +131,7 @@ pub enum Outcome {
         resumed: bool,
     },
     Failed {
-        detail: String,
+        detail: Fault,
     },
 }
 
@@ -144,12 +139,6 @@ pub enum BatchPoll {
     Event(Event),
     Empty,
     Closed,
-}
-
-#[derive(Debug, Error)]
-pub enum DiscoverError {
-    #[error("failed to read {path}: {detail}")]
-    Read { path: String, detail: String },
 }
 
 pub struct Batch {
@@ -320,47 +309,84 @@ impl Progress<'_> {
 
 fn execute(plan: Plan, events: Sender<Event>, cancel: Cancel, gate: Arc<Gate>) {
     let mut plan = plan;
-    let corrections = match manifest::corrections(&plan) {
-        Ok(corrections) => corrections,
-        Err(detail) => {
-            let _ = events.send(Event::Failed(detail));
-            let _ = events.send(Event::Done { cancelled: false });
-            return;
+    let mut faults: Vec<Option<Fault>> = plan
+        .datasets
+        .iter()
+        .map(|dataset| dataset.scan_fault().cloned())
+        .collect();
+    let mut corrections = Vec::with_capacity(plan.datasets.len());
+    for (index, correction) in manifest::corrections(&plan).into_iter().enumerate() {
+        match correction {
+            Ok(protocol) => corrections.push(protocol),
+            Err(detail) => {
+                faults[index].get_or_insert(detail);
+                corrections.push(None);
+            }
         }
-    };
+    }
     if let Err(detail) = prepare(&plan, &corrections) {
         let _ = events.send(Event::Failed(detail));
         let _ = events.send(Event::Done { cancelled: false });
         return;
     }
-    if let Err(detail) = restitch(&mut plan, &events, &cancel, &gate) {
-        let _ = events.send(Event::Failed(detail));
-        let _ = events.send(Event::Done { cancelled: false });
-        return;
-    }
+    restitch(&mut plan, &mut faults, &events, &cancel, &gate);
     if cancel.cancelled() {
         let _ = events.send(Event::Done { cancelled: true });
         return;
     }
-    let evidence = match evidence_of(&plan, &cancel) {
-        Ok(Some(evidence)) => evidence,
-        Ok(None) => {
+    let gathered = match evidence_of(&plan, &faults, &cancel) {
+        Some(gathered) => gathered,
+        None => {
             let _ = events.send(Event::Done { cancelled: true });
             return;
         }
-        Err(detail) => {
-            let _ = events.send(Event::Failed(detail));
-            let _ = events.send(Event::Done { cancelled: false });
-            return;
-        }
     };
-    if let Err(detail) = manifest::write(&plan, &evidence, &[], &corrections) {
+    let mut evidence = Vec::with_capacity(gathered.len());
+    for (index, found) in gathered.into_iter().enumerate() {
+        match found {
+            Some(Ok(found)) => evidence.push(found),
+            Some(Err(detail)) => {
+                faults[index].get_or_insert(detail);
+                evidence.push(resume::empty());
+            }
+            None => evidence.push(resume::empty()),
+        }
+    }
+    if let Err(detail) = manifest::write(&plan, &evidence, &[], &corrections, &[]) {
         let _ = events.send(Event::Failed(detail));
         let _ = events.send(Event::Done { cancelled: false });
         return;
     }
-    let next = AtomicUsize::new(0);
     let rows = Mutex::new((0..plan.datasets.len()).map(|_| None).collect::<Vec<_>>());
+    for (index, fault) in faults.iter().enumerate() {
+        let Some(fault) = fault else {
+            continue;
+        };
+        let dataset = &plan.datasets[index];
+        let _ = events.send(Event::Started {
+            index,
+            name: dataset.label(),
+        });
+        let _ = events.send(Event::Dataset {
+            index,
+            outcome: Outcome::Failed {
+                detail: fault.clone(),
+            },
+        });
+        store(
+            &rows,
+            index,
+            Row {
+                status: Status::Failed,
+                objects: 0,
+                detail: fault.to_string(),
+                quality: Vec::new(),
+                voxel: None,
+                calibration: None,
+            },
+        );
+    }
+    let next = AtomicUsize::new(0);
     let jobs = plan.jobs.clamp(1, MAX_JOBS).min(plan.datasets.len().max(1));
     let workers = dataset_workers(jobs);
     std::thread::scope(|scope| {
@@ -379,6 +405,9 @@ fn execute(plan: Plan, events: Sender<Event>, cancel: Cancel, gate: Arc<Gate>) {
                     if index >= plan.datasets.len() {
                         break;
                     }
+                    if lock(rows)[index].is_some() {
+                        continue;
+                    }
                     let protocol = corrections[index].as_ref().unwrap_or(&plan.protocol);
                     let task = Task {
                         protocol,
@@ -394,21 +423,26 @@ fn execute(plan: Plan, events: Sender<Event>, cancel: Cancel, gate: Arc<Gate>) {
                         cancel: &cancel,
                         gate: &gate,
                     };
-                    if let Err(fault) = grana_exec::contain(|| work(plan, &task, rows)) {
-                        let detail = fault.describe(&plan.datasets[index].title());
+                    if let Err(contained) = grana_exec::contain(|| work(plan, &task, rows)) {
+                        let fault = contained.describe(&plan.datasets[index].title());
+                        let _ = events.send(Event::Dataset {
+                            index,
+                            outcome: Outcome::Failed {
+                                detail: fault.clone(),
+                            },
+                        });
                         store(
                             rows,
                             index,
                             Row {
                                 status: Status::Failed,
                                 objects: 0,
-                                detail: detail.clone(),
+                                detail: fault.to_string(),
                                 quality: Vec::new(),
                                 voxel: None,
                                 calibration: None,
                             },
                         );
-                        let _ = events.send(Event::Failed(detail));
                     }
                 }
             });
@@ -421,7 +455,7 @@ fn execute(plan: Plan, events: Sender<Event>, cancel: Cancel, gate: Arc<Gate>) {
                 *row = Some(Row {
                     status: Status::Cancelled,
                     objects: 0,
-                    detail: "the run was cancelled".to_string(),
+                    detail: Fault::Cancelled.to_string(),
                     quality: Vec::new(),
                     voxel: None,
                     calibration: None,
@@ -439,16 +473,17 @@ fn execute(plan: Plan, events: Sender<Event>, cancel: Cancel, gate: Arc<Gate>) {
             summary.push(row_line(dataset, row));
         }
     }
-    if let Err(error) = grana_file::write(
-        &plan.output.join("summary.csv"),
-        summary.concat().as_bytes(),
-    ) {
-        let _ = events.send(Event::Failed(format!(
-            "failed to write the batch summary: {error}"
-        )));
-    }
-    if let Err(error) = grana_file::write(
-        &plan.output.join("quality.csv"),
+    let mut produced: Vec<&'static str> = vec![grana_protocol::Protocol::FILE, manifest::RUN];
+    csv_output(
+        &plan.output,
+        artifact::SUMMARY_CSV,
+        summary.concat(),
+        &events,
+        &mut produced,
+    );
+    csv_output(
+        &plan.output,
+        artifact::QUALITY_CSV,
         grana_report::table(
             &plan
                 .datasets
@@ -468,13 +503,10 @@ fn execute(plan: Plan, events: Sender<Event>, cancel: Cancel, gate: Arc<Gate>) {
                         .map_or(&[][..], |row| row.quality.as_slice()),
                 })
                 .collect::<Vec<_>>(),
-        )
-        .as_bytes(),
-    ) {
-        let _ = events.send(Event::Failed(format!(
-            "failed to write the batch quality report: {error}"
-        )));
-    }
+        ),
+        &events,
+        &mut produced,
+    );
     let settled = |row: &&Option<Row>| {
         row.as_ref()
             .is_some_and(|row| row.status.captured() && !row.quality.is_empty())
@@ -511,50 +543,55 @@ fn execute(plan: Plan, events: Sender<Event>, cancel: Cancel, gate: Arc<Gate>) {
                 .map_or(&[][..], |row| row.quality.as_slice())
                 .iter()
         }));
-        if let Err(error) = grana_file::write(&plan.output.join("comparison.csv"), csv.as_bytes()) {
-            let _ = events.send(Event::Failed(format!(
-                "failed to write the batch comparison: {error}"
-            )));
-        }
-        if let Err(error) = grana_file::write(
-            &plan.output.join("comparison_significance.csv"),
-            grana_report::significance_table(&report.tests).as_bytes(),
-        ) {
-            let _ = events.send(Event::Failed(format!(
-                "failed to write the batch significance: {error}"
-            )));
-        }
-        if let Err(error) = grana_file::write(
-            &plan.output.join(TREND),
-            grana_report::interaction_table(&report.interactions).as_bytes(),
-        ) {
-            let _ = events.send(Event::Failed(format!(
-                "failed to write the batch time interaction: {error}"
-            )));
-        }
-        if let Err(error) = grana_file::write(
-            &plan.output.join("comparison_frames.csv"),
-            grana_report::comparison_frames(&report.metrics, &report.groups).as_bytes(),
-        ) {
-            let _ = events.send(Event::Failed(format!(
-                "failed to write the batch comparison frames: {error}"
-            )));
-        }
-        if let Err(error) = grana_file::write(
-            &plan.output.join("samples.csv"),
-            grana_report::samples(&report.metrics, &report.groups).as_bytes(),
-        ) {
-            let _ = events.send(Event::Failed(format!(
-                "failed to write the batch comparison samples: {error}"
-            )));
-        }
+        csv_output(
+            &plan.output,
+            artifact::COMPARISON_CSV,
+            csv,
+            &events,
+            &mut produced,
+        );
+        csv_output(
+            &plan.output,
+            artifact::SIGNIFICANCE_CSV,
+            grana_report::significance_table(&report.tests),
+            &events,
+            &mut produced,
+        );
+        csv_output(
+            &plan.output,
+            artifact::TREND_CSV,
+            grana_report::interaction_table(&report.interactions),
+            &events,
+            &mut produced,
+        );
+        csv_output(
+            &plan.output,
+            artifact::FRAMES_CSV,
+            grana_report::comparison_frames(&report.metrics, &report.groups),
+            &events,
+            &mut produced,
+        );
+        csv_output(
+            &plan.output,
+            artifact::SAMPLES_CSV,
+            grana_report::samples(&report.metrics, &report.groups),
+            &events,
+            &mut produced,
+        );
         let pages = grana_report::pages(
             &report,
             grana_chart::DistributionStyle::Box,
             pipeline::language(),
         );
         let mut recorded = Vec::new();
-        for dataset in &plan.datasets {
+        for (index, dataset) in plan.datasets.iter().enumerate() {
+            let captured = rows
+                .get(index)
+                .and_then(Option::as_ref)
+                .is_some_and(|row| row.status.captured());
+            if !captured {
+                continue;
+            }
             let path = plan.output.join(dataset.folder()).join(PAGES);
             if !path.exists() {
                 continue;
@@ -566,28 +603,44 @@ fn execute(plan: Plan, events: Sender<Event>, cancel: Cancel, gate: Arc<Gate>) {
                 }
             }
         }
-        if (!pages.is_empty() || !recorded.is_empty())
-            && let Err(detail) =
-                grana_page::write_report(&pages, &recorded, &plan.output.join(REPORT))
-        {
-            let _ = events.send(Event::Failed(detail));
+        if !pages.is_empty() || !recorded.is_empty() {
+            match grana_page::write_report(
+                &pages,
+                &recorded,
+                &plan.output.join(artifact::REPORT_PDF),
+            ) {
+                Ok(_) => produced.push(artifact::REPORT_PDF),
+                Err(detail) => {
+                    let _ = events.send(Event::Failed(detail));
+                }
+            }
         }
         if !pages.is_empty() {
             let sheet = grana_chart::Page::Sheet(Box::new(grana_chart::Sheet::new(pages, 2)));
-            if let Err(detail) = grana_page::write_page(&sheet, &plan.output.join(COMPARISON)) {
-                let _ = events.send(Event::Failed(detail));
+            match grana_page::write_page(&sheet, &plan.output.join(artifact::COMPARISON_SVG)) {
+                Ok(_) => produced.push(artifact::COMPARISON_SVG),
+                Err(detail) => {
+                    let _ = events.send(Event::Failed(detail));
+                }
             }
         }
-        if let Err(detail) = manifest::write(&plan, &evidence, &rows, &corrections) {
+        if let Err(detail) = sheet::write(&plan, &rows, &report, &mut produced) {
             let _ = events.send(Event::Failed(detail));
         }
-        if let Err(detail) = sheet::write(&plan, &rows, &report) {
+        if let Err(detail) = sheet::significance(&plan, &report, &mut produced) {
             let _ = events.send(Event::Failed(detail));
         }
-        if let Err(detail) = sheet::significance(&plan, &report) {
+        let artifacts = produced
+            .iter()
+            .map(|file| (*file).to_string())
+            .collect::<Vec<_>>();
+        if let Err(detail) = manifest::write(&plan, &evidence, &rows, &corrections, &artifacts) {
             let _ = events.send(Event::Failed(detail));
         }
-        if let Err(detail) = ro_crate::write(&plan, &rows, &evidence) {
+        if let Err(detail) = artifact::sweep(&plan.output, &produced) {
+            let _ = events.send(Event::Failed(detail));
+        }
+        if let Err(detail) = ro_crate::write(&plan, &rows, &evidence, &produced) {
             let _ = events.send(Event::Failed(detail));
         }
         report
@@ -601,17 +654,21 @@ fn execute(plan: Plan, events: Sender<Event>, cancel: Cancel, gate: Arc<Gate>) {
 
 fn restitch(
     plan: &mut Plan,
+    faults: &mut [Option<Fault>],
     events: &Sender<Event>,
     cancel: &Cancel,
     gate: &Gate,
-) -> Result<(), String> {
+) {
     let Some(spec) = plan.protocol.stitch().cloned() else {
-        return Ok(());
+        return;
     };
     let output = plan.output.clone();
     for (index, dataset) in plan.datasets.iter_mut().enumerate() {
         if !gate.hold(cancel) {
-            return Ok(());
+            return;
+        }
+        if faults[index].is_some() {
+            continue;
         }
         let progress = Progress {
             index,
@@ -619,36 +676,43 @@ fn restitch(
             cancel,
             gate,
         };
-        stitch::place(&output, dataset, &spec, &progress, cancel)?;
+        if let Err(detail) = stitch::place(&output, dataset, &spec, &progress, cancel) {
+            faults[index].get_or_insert(detail);
+        }
     }
-    Ok(())
 }
 
-fn prepare(plan: &Plan, corrections: &[Option<Protocol>]) -> Result<(), String> {
+fn prepare(plan: &Plan, corrections: &[Option<Protocol>]) -> Result<(), Fault> {
     let captures = plan.protocol.snapshot().is_some()
         || corrections
             .iter()
             .flatten()
             .any(|protocol| protocol.snapshot().is_some());
     if captures {
-        let capture = plan.capture.as_ref().ok_or_else(|| {
-            "the protocol requests captures but this run carries no renderer".to_string()
-        })?;
+        let capture = plan.capture.as_ref().ok_or(Fault::NoRenderer)?;
         capture.open()?;
     }
-    std::fs::create_dir_all(&plan.output)
-        .map_err(|error| format!("failed to create {}: {error}", plan.output.display()))?;
+    std::fs::create_dir_all(&plan.output).map_err(|error| Fault::Create {
+        path: plan.output.display().to_string(),
+        detail: error.to_string(),
+    })?;
     plan.protocol
         .write(&plan.output.join(grana_protocol::Protocol::FILE))
-        .map_err(|error| error.to_string())?;
+        .map_err(|error| Fault::Write {
+            path: plan
+                .output
+                .join(grana_protocol::Protocol::FILE)
+                .display()
+                .to_string(),
+            detail: error.to_string(),
+        })?;
     let mut folders = Vec::new();
     for dataset in &plan.datasets {
         let folder = dataset.folder();
         if folders.contains(&folder) {
-            return Err(format!(
-                "two datasets share the output folder {}",
-                folder.display()
-            ));
+            return Err(Fault::SharedFolder {
+                path: folder.display().to_string(),
+            });
         }
         folders.push(folder);
     }
@@ -721,7 +785,7 @@ fn work(plan: &Plan, task: &Task<'_>, rows: &Mutex<Vec<Option<Row>>>) {
                 },
             );
         }
-        Err(detail) => {
+        Err(fault) => {
             if task.cancel.cancelled() {
                 store(
                     rows,
@@ -729,7 +793,7 @@ fn work(plan: &Plan, task: &Task<'_>, rows: &Mutex<Vec<Option<Row>>>) {
                     Row {
                         status: Status::Cancelled,
                         objects: 0,
-                        detail: "the run was cancelled".to_string(),
+                        detail: Fault::Cancelled.to_string(),
                         quality: Vec::new(),
                         voxel: None,
                         calibration: None,
@@ -740,7 +804,7 @@ fn work(plan: &Plan, task: &Task<'_>, rows: &Mutex<Vec<Option<Row>>>) {
             let _ = task.events.send(Event::Dataset {
                 index,
                 outcome: Outcome::Failed {
-                    detail: detail.clone(),
+                    detail: fault.clone(),
                 },
             });
             store(
@@ -749,7 +813,7 @@ fn work(plan: &Plan, task: &Task<'_>, rows: &Mutex<Vec<Option<Row>>>) {
                 Row {
                     status: Status::Failed,
                     objects: 0,
-                    detail,
+                    detail: fault.to_string(),
                     quality: Vec::new(),
                     voxel: None,
                     calibration: None,
@@ -774,63 +838,75 @@ fn row_line(dataset: &DatasetEntry, row: &Row) -> String {
     ])
 }
 
-fn evidence_of(plan: &Plan, cancel: &Cancel) -> Result<Option<Vec<Evidence>>, String> {
-    let collected = Mutex::new((0..plan.datasets.len()).map(|_| None).collect::<Vec<_>>());
-    let failure: Mutex<Option<String>> = Mutex::new(None);
+fn evidence_of(
+    plan: &Plan,
+    faults: &[Option<Fault>],
+    cancel: &Cancel,
+) -> Option<Vec<Option<Result<Evidence, Fault>>>> {
+    let collected = Mutex::new(
+        (0..plan.datasets.len())
+            .map(|_| None)
+            .collect::<Vec<Option<Result<Evidence, Fault>>>>(),
+    );
     let next = AtomicUsize::new(0);
     let threads = plan.jobs.clamp(1, MAX_JOBS).min(plan.datasets.len().max(1));
     std::thread::scope(|scope| {
         for _ in 0..threads {
             let collected = &collected;
-            let failure = &failure;
             let next = &next;
             scope.spawn(move || {
                 loop {
-                    if cancel.cancelled()
-                        || failure
-                            .lock()
-                            .unwrap_or_else(|error| error.into_inner())
-                            .is_some()
-                    {
+                    if cancel.cancelled() {
                         return;
                     }
                     let index = next.fetch_add(1, Ordering::Relaxed);
                     if index >= plan.datasets.len() {
                         return;
                     }
+                    if faults[index].is_some() {
+                        continue;
+                    }
                     match evidence(plan.datasets[index].image_path(), cancel) {
                         Ok(Some(found)) => {
                             collected.lock().unwrap_or_else(|error| error.into_inner())[index] =
-                                Some(found);
+                                Some(Ok(found));
                         }
                         Ok(None) => return,
                         Err(detail) => {
-                            let mut failure =
-                                failure.lock().unwrap_or_else(|error| error.into_inner());
-                            if failure.is_none() {
-                                *failure = Some(detail);
-                            }
-                            return;
+                            collected.lock().unwrap_or_else(|error| error.into_inner())[index] =
+                                Some(Err(detail));
                         }
                     }
                 }
             });
         }
     });
-    if let Some(detail) = failure
-        .into_inner()
-        .unwrap_or_else(|error| error.into_inner())
-    {
-        return Err(detail);
-    }
     if cancel.cancelled() {
-        return Ok(None);
+        return None;
     }
-    Ok(collected
-        .into_inner()
-        .unwrap_or_else(|error| error.into_inner())
-        .into_iter()
-        .collect())
+    Some(
+        collected
+            .into_inner()
+            .unwrap_or_else(|error| error.into_inner()),
+    )
+}
+
+fn csv_output(
+    output: &Path,
+    file: &'static str,
+    text: String,
+    events: &Sender<Event>,
+    produced: &mut Vec<&'static str>,
+) {
+    match grana_file::write(&output.join(file), text.as_bytes()) {
+        Ok(()) => produced.push(file),
+        Err(error) => {
+            let _ = events.send(Event::Failed(Fault::Write {
+                path: output.join(file).display().to_string(),
+                detail: error.to_string(),
+            }));
+        }
+    }
 }
 
 fn lock(rows: &Mutex<Vec<Option<Row>>>) -> MutexGuard<'_, Vec<Option<Row>>> {

@@ -19,7 +19,6 @@ pub(super) struct Accumulate<'a> {
     pub(super) reset: bool,
     pub(super) clamp: bool,
     pub(super) reach: f32,
-    pub(super) exposure: f32,
     pub(super) dummy_normal: &'a TextureView,
     pub(super) dummy_volume: &'a crate::target::Unreached,
 }
@@ -56,7 +55,6 @@ pub(super) fn accumulate(stage: Accumulate<'_>) -> bool {
         reset,
         clamp,
         reach,
-        exposure,
         dummy_normal,
         dummy_volume,
     } = stage;
@@ -84,7 +82,6 @@ pub(super) fn accumulate(stage: Accumulate<'_>) -> bool {
             reach,
             history: held,
             shift,
-            settle: residual.settle(exposure),
         },
     );
     let geometry = target.geometry(device, layouts, dummy_normal, dummy_volume);

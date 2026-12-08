@@ -76,7 +76,7 @@ impl Plate {
         }
     }
 
-    pub fn page(&self, recorded: &[&Recorded]) -> Result<grana_vector::Page, String> {
+    pub fn page(&self, recorded: &[&Recorded]) -> Result<grana_vector::Page, grana_i18n::Fault> {
         let mut page = grana_vector::Page::new(self.size[0], self.size[1]);
         for (entry, panel) in recorded.iter().zip(&self.panels) {
             let raster = entry.raster()?;

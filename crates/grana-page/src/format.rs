@@ -20,7 +20,9 @@ impl Format {
         }
     }
 
-    pub fn error(path: &Path, subject: &str) -> String {
-        format!("{subject} is saved as SVG or PDF, not `{}`", path.display())
+    pub fn fault(path: &Path) -> grana_i18n::Fault {
+        grana_i18n::Fault::VectorFormat {
+            path: path.display().to_string(),
+        }
     }
 }

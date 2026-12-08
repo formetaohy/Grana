@@ -1,3 +1,4 @@
+use grana_i18n::Fault;
 use grana_i18n::notice::Notice;
 use grana_i18n::task::Label;
 use std::path::PathBuf;
@@ -52,7 +53,7 @@ pub(super) enum Completion {
     },
     Labels {
         set: ObjectSetId,
-        outcome: Result<Written, String>,
+        outcome: Result<Written, Fault>,
     },
     Meshes {
         format: MeshFormat,
@@ -68,7 +69,7 @@ pub(super) enum Completion {
     Package(Result<PathBuf, String>),
     Dataset {
         subject: String,
-        outcome: Result<Summary, String>,
+        outcome: Result<Summary, Fault>,
     },
     Montage(Result<PathBuf, String>),
     Superres(Result<PathBuf, String>),
@@ -180,7 +181,7 @@ pub(super) struct Tasks {
     pub package: Option<Package>,
     pub dataset: Option<DatasetExport>,
     pub montage: Option<Montage>,
-    pub batch: Option<Progress<Result<super::batch::Scan, String>>>,
+    pub batch: Option<Progress<Result<super::batch::Scan, Fault>>>,
     pub superres: Option<Writer>,
     previews: Option<Previews>,
     autosave: Option<Progress<Result<RecoveryEntry, String>>>,
@@ -292,9 +293,10 @@ impl Tasks {
                     self.labels = None;
                     completions.push(Completion::Labels {
                         set,
-                        outcome: Err(
-                            "the label export stopped before the image was written".to_string()
-                        ),
+                        outcome: Err(grana_i18n::Fault::InternalFault {
+                            subject: "the label export".to_string(),
+                            detail: "the worker stopped before the image was written".to_string(),
+                        }),
                     });
                 }
             }
@@ -415,9 +417,10 @@ impl Tasks {
                     self.dataset = None;
                     completions.push(Completion::Dataset {
                         subject,
-                        outcome: Err(
-                            "the dataset export stopped before the image was written".to_string()
-                        ),
+                        outcome: Err(Fault::InternalFault {
+                            subject: "the dataset export".to_string(),
+                            detail: "the worker stopped before the image was written".to_string(),
+                        }),
                     });
                 }
             }

@@ -7,6 +7,7 @@ use grana_scene::{PointSampler, PointsSource, Scene};
 use grana_volume::{Level, Reach};
 
 use crate::channels::Channels;
+use grana_i18n::Fault;
 
 pub struct Sampler {
     channels: Arc<Channels>,
@@ -114,7 +115,7 @@ impl PointSampler for Sampler {
     }
 }
 
-pub fn table(scene: &Scene, channels: &Arc<Channels>) -> Result<Table, String> {
+pub fn table(scene: &Scene, channels: &Arc<Channels>) -> Result<Table, Fault> {
     let source = Arc::new(PointsSource::new(
         scene,
         Arc::new(Sampler::new(Arc::clone(channels))),
@@ -123,7 +124,7 @@ pub fn table(scene: &Scene, channels: &Arc<Channels>) -> Result<Table, String> {
     build(source, scene.dataset.frame_interval())
 }
 
-pub fn build(source: Arc<PointsSource>, frame_interval: f32) -> Result<Table, String> {
+pub fn build(source: Arc<PointsSource>, frame_interval: f32) -> Result<Table, Fault> {
     let frames: Arc<dyn FrameSource> = source.clone();
     let table = Table::build(
         frames,
@@ -133,9 +134,9 @@ pub fn build(source: Arc<PointsSource>, frame_interval: f32) -> Result<Table, St
         Aggregate::MEAN,
         None,
     )
-    .ok_or_else(|| "the scene holds no measurement point to tabulate".to_string())?;
+    .ok_or(Fault::NoMeasurementPoint)?;
     if let Some(detail) = source.fault() {
-        return Err(detail.to_string());
+        return Err(Fault::external(detail.to_string()));
     }
     let columns = (0..table.columns().len()).collect::<Vec<_>>();
     table.retain(columns.iter().copied());

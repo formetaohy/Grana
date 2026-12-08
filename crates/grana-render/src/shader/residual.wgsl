@@ -11,8 +11,9 @@ struct Tally {
 @group(0) @binding(0) var<uniform> limit: Limit;
 @group(0) @binding(1) var mean: texture_2d<f32>;
 @group(0) @binding(2) var statistics: texture_2d<f32>;
-@group(0) @binding(3) var spread: texture_2d<f32>;
+@group(0) @binding(3) var checkpoint: texture_2d<f32>;
 @group(0) @binding(4) var<storage, read_write> tally: Tally;
+@group(0) @binding(5) var drift: texture_storage_2d<r32float, read_write>;
 
 const QUANTUM: f32 = 256.0;
 
@@ -25,7 +26,12 @@ fn gauge(@builtin(global_invocation_id) id: vec3<u32>) {
     let pixel = vec2<i32>(at);
     let value = textureLoad(mean, pixel, 0);
     let held = textureLoad(statistics, pixel, 0);
-    let error = settle_error(value, held, textureLoad(spread, pixel, 0), limit.scale);
+    let previous = textureLoad(drift, pixel).x;
+    let pair = settle_error(value, held, textureLoad(checkpoint, pixel, 0), previous, limit.scale);
+    if (pair.x < SETTLE_BEYOND) {
+        textureStore(drift, pixel, vec4<f32>(pair.y, 0.0, 0.0, 0.0));
+    }
+    let error = pair.x;
     let settled = !covered(value) || error <= limit.scale.z;
     if (!settled) {
         atomicAdd(&tally.live, 1u);

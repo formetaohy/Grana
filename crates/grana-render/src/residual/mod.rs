@@ -14,7 +14,9 @@ pub(crate) const TARGET: f32 = 1.0;
 
 pub(crate) const QUANTUM: f32 = 256.0;
 
-pub(crate) const MEASURE: u32 = 8;
+pub(crate) const SETTLE_FLOOR: u32 = 32;
+
+pub(crate) const CAPTURE_BATCH: u32 = 8;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Refinement {
@@ -73,7 +75,7 @@ pub(crate) struct Stage<'a> {
     pub(crate) region: [u32; 4],
     pub(crate) exposure: f32,
     pub(crate) index: u32,
-    pub(crate) judged: bool,
+    pub(crate) octave: u32,
 }
 
 pub(crate) struct Residual {
@@ -112,11 +114,11 @@ impl Residual {
             region,
             exposure,
             index,
-            judged,
+            octave,
         } = stage;
         assert!(
-            !judged || self.outstanding().is_none(),
-            "a judged sample reads back before it stages the next measurement"
+            self.outstanding().is_none(),
+            "a measured sample reads back before it stages the next measurement"
         );
         self.gauge.stage(
             device,
@@ -128,7 +130,7 @@ impl Residual {
                 exposure,
                 generation: self.generation,
                 index,
-                judged,
+                octave,
             },
         );
     }
@@ -154,10 +156,6 @@ impl Residual {
 
     pub(crate) fn refinement(&self, budget: u32) -> Refinement {
         Refinement::of(self.measured, budget)
-    }
-
-    pub(crate) fn settle(&self, exposure: f32) -> [f32; 4] {
-        [self.gauge.codes(), exposure, TARGET, 0.0]
     }
 }
 

@@ -5,6 +5,7 @@ use grana_scene::{Drift, ObjectSource};
 use grana_warp::Warp;
 
 use crate::event::Event;
+use grana_i18n::Fault;
 
 pub struct LocalizationDriftRequest {
     source: LocalizationCloud,
@@ -69,7 +70,7 @@ pub fn localization_drift(
     request: LocalizationDriftRequest,
     cancel: &AtomicBool,
     sink: &mut dyn FnMut(Event),
-) -> Result<(), String> {
+) -> Result<(), Fault> {
     let LocalizationDriftRequest {
         source,
         reference,

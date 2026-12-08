@@ -6,6 +6,7 @@ use grana_scene::{
 use grana_volume::{ChannelInfo, Level, Spacing, VoxelData};
 
 use super::ChannelsError;
+use grana_i18n::Fault;
 
 const HALO_LIMIT: u32 = 256;
 
@@ -35,12 +36,9 @@ pub(super) fn halo(spec: &DerivedSpec, info: Level) -> Result<[u32; 3], Channels
     };
     for axis in 0..3 {
         if result[axis] > HALO_LIMIT || result[axis] >= limits[axis] {
-            return Err(ChannelsError::Derived {
-                detail: format!(
-                    "the operator channel {} needs a halo wider than its volume",
-                    spec.name()
-                ),
-            });
+            return Err(ChannelsError::derived(Fault::OperatorHalo {
+                name: spec.name().to_string(),
+            }));
         }
     }
     Ok(result)
@@ -64,9 +62,9 @@ pub(super) fn read(
         Operation::Linear(linear) => linear_channel(spec, reader, ranges, channels, linear),
         Operation::Boolean(boolean) => boolean_channel(spec, reader, ranges, channels, boolean),
         Operation::Mask { .. } | Operation::Restore(_) | Operation::Bleach => {
-            Err(ChannelsError::Derived {
-                detail: format!("{} is not an operator channel", spec.name()),
-            })
+            Err(ChannelsError::derived(Fault::NotOperator {
+                name: spec.name().to_string(),
+            }))
         }
     }
 }
@@ -76,11 +74,10 @@ fn channel_info<'a>(
     spec: &DerivedSpec,
     channel: usize,
 ) -> Result<&'a ChannelInfo, ChannelsError> {
-    channels.get(channel).ok_or_else(|| ChannelsError::Derived {
-        detail: format!(
-            "the operator channel {} reads a channel of the dataset",
-            spec.name()
-        ),
+    channels.get(channel).ok_or_else(|| {
+        ChannelsError::derived(Fault::OperatorReadsDataset {
+            name: spec.name().to_string(),
+        })
     })
 }
 

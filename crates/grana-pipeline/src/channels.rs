@@ -4,6 +4,7 @@ use std::collections::HashMap;
 use std::ops::Range;
 use std::sync::{Arc, Mutex};
 
+use grana_i18n::Fault;
 use grana_image::{Format, Image, Labels, Metric};
 use grana_object::Mask;
 use grana_optics::{KernelBank, Psf};
@@ -31,8 +32,14 @@ const BLEACH_PERCENTILE: usize = 99;
 pub enum ChannelsError {
     #[error(transparent)]
     Image(#[from] grana_image::Error),
-    #[error("the derived channel cannot be read: {detail}")]
-    Derived { detail: String },
+    #[error("{0}")]
+    Derived(Fault),
+}
+
+impl ChannelsError {
+    fn derived(fault: Fault) -> Self {
+        Self::Derived(fault)
+    }
 }
 
 impl From<ChannelsError> for String {
@@ -41,11 +48,20 @@ impl From<ChannelsError> for String {
     }
 }
 
+impl From<ChannelsError> for Fault {
+    fn from(error: ChannelsError) -> Self {
+        match error {
+            ChannelsError::Image(error) => Fault::external(error.to_string()),
+            ChannelsError::Derived(fault) => fault,
+        }
+    }
+}
+
 impl ChannelsError {
     pub fn retryable(&self) -> bool {
         match self {
             Self::Image(error) => error.retryable(),
-            Self::Derived { .. } => true,
+            Self::Derived(_) => true,
         }
     }
 }
@@ -56,7 +72,7 @@ enum Kind {
     Operator,
     Bleach {
         source: usize,
-        factors: Result<Arc<[f32]>, String>,
+        factors: Result<Arc<[f32]>, Fault>,
     },
 }
 
@@ -302,9 +318,7 @@ impl Channels {
     ) -> Result<Intensity, ChannelsError> {
         let stored = self.stored_channels();
         if source >= stored {
-            return Err(ChannelsError::Derived {
-                detail: "a restored channel restores a stored channel".to_string(),
-            });
+            return Err(ChannelsError::derived(Fault::RestoreStored));
         }
         let info = self.level(0)?;
         let extent = info.extent();
@@ -335,9 +349,7 @@ impl Channels {
         let min = range.min().min(fundus.min());
         let max = (range.max() * 1.35).max(fundus.max());
         if !(min.is_finite() && max.is_finite() && min < max) {
-            return Err(ChannelsError::Derived {
-                detail: "the restored channel carries no intensity range".to_string(),
-            });
+            return Err(ChannelsError::derived(Fault::RestoreIntensity));
         }
         Ok(Intensity::new(min, max))
     }
@@ -349,9 +361,7 @@ impl Channels {
     ) -> Result<Intensity, ChannelsError> {
         let channels = self.channels();
         if numerator >= channels || denominator >= channels || numerator == denominator {
-            return Err(ChannelsError::Derived {
-                detail: "a ratio channel divides two distinct channels of the dataset".to_string(),
-            });
+            return Err(ChannelsError::derived(Fault::RatioChannels));
         }
         let info = self.level(0)?;
         let extent = info.extent();
@@ -379,14 +389,10 @@ impl Channels {
     pub fn linear_range(&self, terms: &[Term], offset: f32) -> Result<Intensity, ChannelsError> {
         let channels = self.channels();
         if terms.is_empty() {
-            return Err(ChannelsError::Derived {
-                detail: "a linear channel sums the channels it names".to_string(),
-            });
+            return Err(ChannelsError::derived(Fault::LinearEmpty));
         }
         if terms.iter().any(|term| term.channel() >= channels) {
-            return Err(ChannelsError::Derived {
-                detail: "a linear channel sums channels of the dataset".to_string(),
-            });
+            return Err(ChannelsError::derived(Fault::LinearChannels));
         }
         let info = self.level(0)?;
         let extent = info.extent();
@@ -444,9 +450,7 @@ impl Channels {
             .levels()
             .get(level)
             .copied()
-            .ok_or_else(|| ChannelsError::Derived {
-                detail: format!("the derived channel has no resolution level {level}"),
-            })
+            .ok_or_else(|| ChannelsError::derived(Fault::DerivedLevel { level }))
     }
 
     pub fn read_region(
@@ -465,11 +469,7 @@ impl Channels {
         let node = self
             .derived
             .get(channel - stored)
-            .ok_or_else(|| ChannelsError::Derived {
-                detail: format!(
-                    "the dataset holds {stored} stored channels and no channel {channel}"
-                ),
-            })?;
+            .ok_or_else(|| ChannelsError::derived(Fault::StoredChannels { stored, channel }))?;
         let info = self.level(level)?;
         let reader = ChannelSource {
             channels: self,
@@ -482,7 +482,7 @@ impl Channels {
                 let data = reader.read(mask_channel.source(), ranges)?;
                 let mask = mask_channel
                     .mask(time, info)
-                    .map_err(|detail| ChannelsError::Derived { detail })?;
+                    .map_err(|detail| ChannelsError::derived(Fault::external(detail)))?;
                 Ok(masked(&data, ranges, &mask))
             }
             Kind::Restore(restore) => restore.region(
@@ -499,9 +499,9 @@ impl Channels {
                 operator::read(&node.spec, &reader, ranges, info, self.pyramid.channels())
             }
             Kind::Bleach { source, factors } => {
-                let factors = factors.as_ref().map_err(|detail| ChannelsError::Derived {
-                    detail: detail.clone(),
-                })?;
+                let factors = factors
+                    .as_ref()
+                    .map_err(|fault| ChannelsError::derived(fault.clone()))?;
                 let data = reader.read(*source, ranges)?;
                 let factor = factors
                     .get(time as usize)
@@ -698,7 +698,7 @@ impl Channels {
                         source: spec.source(),
                         factors: self
                             .bleach_factors(spec.source(), scene.drifts())
-                            .map_err(|error| error.to_string()),
+                            .map_err(Fault::from),
                     },
                     Operation::Smooth(_)
                     | Operation::Background(_)
@@ -718,9 +718,7 @@ impl Channels {
     ) -> Result<Arc<[f32]>, ChannelsError> {
         let stored = self.stored_channels();
         if source >= stored {
-            return Err(ChannelsError::Derived {
-                detail: "a bleach correction normalizes a stored channel".to_string(),
-            });
+            return Err(ChannelsError::derived(Fault::BleachStored));
         }
         let frames = self.pyramid.frame_count();
         let level = self.bleach_level();
@@ -869,9 +867,7 @@ impl RestoreChannel {
         if (0..3)
             .any(|axis| ranges[axis].start >= ranges[axis].end || ranges[axis].end > limits[axis])
         {
-            return Err(ChannelsError::Derived {
-                detail: "the requested region lies outside the volume".to_string(),
-            });
+            return Err(ChannelsError::derived(Fault::RegionOutside));
         }
         let bank = self.bank(site);
         let dims = [0, 1, 2].map(|axis| ranges[axis].end - ranges[axis].start);
@@ -997,10 +993,11 @@ impl RestoreChannel {
                 iterations: self.iterations,
             })
             .collect::<Vec<_>>();
-        let restorer = Restorer::shared().map_err(|detail| ChannelsError::Derived { detail })?;
+        let restorer =
+            Restorer::shared().map_err(|detail| ChannelsError::derived(Fault::external(detail)))?;
         let restored = restorer
             .restore_batch(bank, &jobs)
-            .map_err(|detail| ChannelsError::Derived { detail })?;
+            .map_err(|detail| ChannelsError::derived(Fault::external(detail)))?;
         let mut tiles = self.tiles.lock().unwrap_or_else(|error| error.into_inner());
         for (plan, values) in plans.iter().zip(&restored) {
             let covered = extent_of(&plan.ranges);

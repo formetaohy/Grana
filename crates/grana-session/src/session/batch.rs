@@ -41,9 +41,7 @@ impl Session {
             .as_ref()
             .is_some_and(|protocol| protocol.stitch().is_some());
         let task = Progress::spawn(grana_exec::Role::Read, move |_, _| {
-            grana_pipeline::discover(&root, tiles)
-                .map(Scan::Discovered)
-                .map_err(|error| error.to_string())
+            grana_pipeline::discover(&root, tiles).map(Scan::Discovered)
         });
         self.tasks.batch = Some(task);
         self.batch_message = None;
@@ -132,9 +130,9 @@ impl Session {
                 self.install_batch_run(folder, *read);
                 true
             }
-            Poll::Event(Err(detail)) => {
+            Poll::Event(Err(fault)) => {
                 self.tasks.batch = None;
-                self.batch_message = Some(Notice::detail(detail));
+                self.batch_message = Some(Notice::fault(fault));
                 true
             }
             Poll::Empty => false,
@@ -366,7 +364,7 @@ impl Session {
                             }
                             Outcome::Failed { detail } => {
                                 row.state = RowState::Failed;
-                                row.detail = RowDetail::Reason(detail);
+                                row.detail = RowDetail::Fault(detail);
                             }
                         }
                     }
@@ -377,9 +375,9 @@ impl Session {
                     self.batch_significance = report.tests;
                     self.batch_interactions = report.interactions;
                 }
-                BatchEvent::Failed(detail) => {
+                BatchEvent::Failed(fault) => {
                     fatal = true;
-                    self.batch_message = Some(Notice::detail(detail));
+                    self.batch_message = Some(Notice::fault(fault));
                 }
                 BatchEvent::Done { cancelled } => {
                     finished = true;
@@ -398,19 +396,22 @@ impl Session {
     }
 }
 
-fn read_run(folder: PathBuf) -> Result<Scan, String> {
+fn read_run(folder: PathBuf) -> Result<Scan, grana_i18n::Fault> {
     let Some(run) = grana_pipeline::read_run(&folder)? else {
-        return Err(format!("{} holds no run record", folder.display()));
+        return Err(grana_i18n::Fault::NoRunRecord {
+            path: folder.display().to_string(),
+        });
     };
     let protocol = grana_protocol::Protocol::read(&folder.join(grana_protocol::Protocol::FILE))
-        .map_err(|error| format!("the run carries no readable protocol: {error}"))?;
+        .map_err(|error| grana_i18n::Fault::RunProtocolUnreadable {
+            detail: error.to_string(),
+        })?;
     let mut datasets = Vec::with_capacity(run.datasets().len());
     for dataset in run.datasets() {
         let Some(entry) = dataset.entry() else {
-            return Err(format!(
-                "the run record names the dataset {} it cannot reopen",
-                dataset.title()
-            ));
+            return Err(grana_i18n::Fault::RunRecordReopen {
+                title: dataset.title().to_string(),
+            });
         };
         datasets.push(entry);
     }
@@ -425,11 +426,10 @@ fn read_run(folder: PathBuf) -> Result<Scan, String> {
                 Some(grana_pipeline::Status::Failed) => RowState::Failed,
                 Some(grana_pipeline::Status::Cancelled) => RowState::Cancelled,
                 None => {
-                    return Err(format!(
-                        "the run record holds the status {} of {}",
-                        dataset.status(),
-                        dataset.title()
-                    ));
+                    return Err(grana_i18n::Fault::RunRecordStatus {
+                        status: dataset.status().to_string(),
+                        title: dataset.title().to_string(),
+                    });
                 }
             }
         };

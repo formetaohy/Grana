@@ -3,8 +3,6 @@ use std::path::{Path, PathBuf};
 use grana_scene::slug;
 use serde::{Deserialize, Serialize};
 
-use super::DiscoverError;
-
 const DEFAULT_JOBS: usize = 4;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
@@ -33,7 +31,7 @@ impl WellKey {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct DatasetEntry {
     path: PathBuf,
     stitched: Option<PathBuf>,
@@ -43,6 +41,7 @@ pub struct DatasetEntry {
     scene_name: Option<String>,
     well: Option<WellKey>,
     plate_label: Option<String>,
+    scan: Option<grana_i18n::Fault>,
 }
 
 impl DatasetEntry {
@@ -56,6 +55,14 @@ impl DatasetEntry {
             scene_name: None,
             well: None,
             plate_label: None,
+            scan: None,
+        }
+    }
+
+    pub fn broken(path: PathBuf, group: String, fault: grana_i18n::Fault) -> Self {
+        Self {
+            scan: Some(fault),
+            ..Self::new(path, group)
         }
     }
 
@@ -79,6 +86,7 @@ impl DatasetEntry {
             scene_name,
             well: None,
             plate_label: None,
+            scan: None,
         }
     }
 
@@ -92,6 +100,7 @@ impl DatasetEntry {
             scene_name: None,
             well: Some(key),
             plate_label: Some(field),
+            scan: None,
         }
     }
 
@@ -117,7 +126,12 @@ impl DatasetEntry {
             scene_name,
             well,
             plate_label,
+            scan: None,
         }
+    }
+
+    pub fn scan_fault(&self) -> Option<&grana_i18n::Fault> {
+        self.scan.as_ref()
     }
 
     pub fn at_stitched(mut self, path: Option<PathBuf>) -> Self {
@@ -293,20 +307,20 @@ pub(super) fn dataset_workers(jobs: usize) -> usize {
         .max(1)
 }
 
-pub fn discover(root: &Path, tiles: bool) -> Result<Vec<DatasetEntry>, DiscoverError> {
-    if let Some(plate) = grana_image::plate_at(root).map_err(|error| DiscoverError::Read {
+pub fn discover(root: &Path, tiles: bool) -> Result<Vec<DatasetEntry>, grana_i18n::Fault> {
+    if let Some(plate) = grana_image::plate_at(root).map_err(|error| grana_i18n::Fault::Read {
         path: root.display().to_string(),
         detail: error.to_string(),
     })? {
         return Ok(plate_entries(root, &plate));
     }
     if grana_image::is_image(root) {
-        return entries_of(root, "");
+        return Ok(entries_of(root, ""));
     }
     if tiles {
         let found = tiles_of(root)?;
         if found > 1 {
-            return tile_entries(root, "");
+            return Ok(tile_entries(root, ""));
         }
     }
     let mut datasets = Vec::new();
@@ -321,14 +335,14 @@ pub fn discover(root: &Path, tiles: bool) -> Result<Vec<DatasetEntry>, DiscoverE
     Ok(datasets)
 }
 
-fn tiles_of(folder: &Path) -> Result<usize, DiscoverError> {
-    let entries = std::fs::read_dir(folder).map_err(|error| DiscoverError::Read {
+fn tiles_of(folder: &Path) -> Result<usize, grana_i18n::Fault> {
+    let entries = std::fs::read_dir(folder).map_err(|error| grana_i18n::Fault::Read {
         path: folder.display().to_string(),
         detail: error.to_string(),
     })?;
     let mut count = 0;
     for entry in entries {
-        let entry = entry.map_err(|error| DiscoverError::Read {
+        let entry = entry.map_err(|error| grana_i18n::Fault::Read {
             path: folder.display().to_string(),
             detail: error.to_string(),
         })?;
@@ -339,24 +353,28 @@ fn tiles_of(folder: &Path) -> Result<usize, DiscoverError> {
     Ok(count)
 }
 
-fn tile_entries(folder: &Path, group: &str) -> Result<Vec<DatasetEntry>, DiscoverError> {
-    let scenes = grana_stitch::folder(folder)
-        .map(|folder| folder.series())
-        .map_err(|error| DiscoverError::Read {
-            path: folder.display().to_string(),
-            detail: error.to_string(),
-        })?;
+fn tile_entries(folder: &Path, group: &str) -> Vec<DatasetEntry> {
+    let scenes = match grana_stitch::folder(folder).map(|folder| folder.series()) {
+        Ok(scenes) => scenes,
+        Err(error) => {
+            return vec![DatasetEntry::broken(
+                folder.to_path_buf(),
+                group.to_string(),
+                grana_i18n::Fault::Read {
+                    path: folder.display().to_string(),
+                    detail: error.to_string(),
+                },
+            )];
+        }
+    };
     if scenes < 2 {
-        return Ok(vec![DatasetEntry::new(
-            folder.to_path_buf(),
-            group.to_string(),
-        )]);
+        return vec![DatasetEntry::new(folder.to_path_buf(), group.to_string())];
     }
-    Ok((0..scenes)
+    (0..scenes)
         .map(|scene| {
             DatasetEntry::scene_of(folder.to_path_buf(), group.to_string(), scene, scenes, None)
         })
-        .collect())
+        .collect()
 }
 
 fn plate_entries(root: &Path, plate: &grana_image::Plate) -> Vec<DatasetEntry> {
@@ -383,22 +401,29 @@ fn plate_entries(root: &Path, plate: &grana_image::Plate) -> Vec<DatasetEntry> {
     entries
 }
 
-fn entries_of(path: &Path, group: &str) -> Result<Vec<DatasetEntry>, DiscoverError> {
-    let scenes = grana_image::series_count(path).map_err(|error| DiscoverError::Read {
-        path: path.display().to_string(),
-        detail: error.to_string(),
-    })?;
-    if scenes < 2 {
-        return Ok(vec![DatasetEntry::new(
+fn entries_of(path: &Path, group: &str) -> Vec<DatasetEntry> {
+    let unreadable = |error: grana_image::Error| {
+        vec![DatasetEntry::broken(
             path.to_path_buf(),
             group.to_string(),
-        )]);
+            grana_i18n::Fault::Read {
+                path: path.display().to_string(),
+                detail: error.to_string(),
+            },
+        )]
+    };
+    let scenes = match grana_image::series_count(path) {
+        Ok(scenes) => scenes,
+        Err(error) => return unreadable(error),
+    };
+    if scenes < 2 {
+        return vec![DatasetEntry::new(path.to_path_buf(), group.to_string())];
     }
-    let names = grana_image::series_names(path).map_err(|error| DiscoverError::Read {
-        path: path.display().to_string(),
-        detail: error.to_string(),
-    })?;
-    Ok((0..scenes)
+    let names = match grana_image::series_names(path) {
+        Ok(names) => names,
+        Err(error) => return unreadable(error),
+    };
+    (0..scenes)
         .map(|scene| {
             DatasetEntry::scene_of(
                 path.to_path_buf(),
@@ -408,7 +433,7 @@ fn entries_of(path: &Path, group: &str) -> Result<Vec<DatasetEntry>, DiscoverErr
                 names.get(scene).cloned().flatten(),
             )
         })
-        .collect())
+        .collect()
 }
 
 fn walk(
@@ -416,30 +441,67 @@ fn walk(
     folder: &Path,
     datasets: &mut Vec<DatasetEntry>,
     tiles: bool,
-) -> Result<(), DiscoverError> {
-    let mut entries = std::fs::read_dir(folder)
-        .map_err(|error| DiscoverError::Read {
-            path: folder.display().to_string(),
-            detail: error.to_string(),
-        })?
-        .collect::<Result<Vec<_>, _>>()
-        .map_err(|error| DiscoverError::Read {
-            path: folder.display().to_string(),
-            detail: error.to_string(),
-        })?;
-    entries.sort_by_key(std::fs::DirEntry::file_name);
+) -> Result<(), grana_i18n::Fault> {
+    let unreadable = |error: &std::io::Error| grana_i18n::Fault::Read {
+        path: folder.display().to_string(),
+        detail: error.to_string(),
+    };
+    let mut entries = match std::fs::read_dir(folder) {
+        Ok(entries) => entries,
+        Err(error) => {
+            if folder == root {
+                return Err(unreadable(&error));
+            }
+            datasets.push(DatasetEntry::broken(
+                folder.to_path_buf(),
+                group_of(root, folder),
+                unreadable(&error),
+            ));
+            return Ok(());
+        }
+    }
+    .collect::<Vec<_>>();
+    entries.sort_by_key(|entry| {
+        entry
+            .as_ref()
+            .map_or_else(|_| std::ffi::OsString::new(), std::fs::DirEntry::file_name)
+    });
     for entry in entries {
+        let entry = match entry {
+            Ok(entry) => entry,
+            Err(error) => {
+                datasets.push(DatasetEntry::broken(
+                    folder.to_path_buf(),
+                    group_of(root, folder),
+                    unreadable(&error),
+                ));
+                continue;
+            }
+        };
         let path = entry.path();
         if grana_image::is_image(&path) {
-            datasets.extend(entries_of(&path, &group_of(root, &entry.path()))?);
+            datasets.extend(entries_of(&path, &group_of(root, &entry.path())));
             continue;
         }
         let directory = entry.file_type().is_ok_and(|kind| kind.is_dir())
             && !entry.file_name().to_string_lossy().starts_with('.');
         if directory {
-            if tiles && tiles_of(&path)? > 1 {
-                datasets.extend(tile_entries(&path, &group_of(root, &path))?);
-                continue;
+            if tiles {
+                match tiles_of(&path) {
+                    Ok(count) if count > 1 => {
+                        datasets.extend(tile_entries(&path, &group_of(root, &path)));
+                        continue;
+                    }
+                    Ok(_) => {}
+                    Err(error) => {
+                        datasets.push(DatasetEntry::broken(
+                            path.clone(),
+                            group_of(root, &path),
+                            error,
+                        ));
+                        continue;
+                    }
+                }
             }
             walk(root, &path, datasets, tiles)?;
         }

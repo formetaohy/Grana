@@ -12,6 +12,7 @@ use crate::event::Event;
 use crate::run::domain::Domain;
 use crate::run::labelled;
 use crate::run::level::Leveling;
+use grana_i18n::Fault;
 
 pub struct GrowRequest {
     channel: usize,
@@ -70,17 +71,16 @@ pub fn grow(
     request: GrowRequest,
     cancel: &AtomicBool,
     sink: &mut dyn FnMut(Event),
-) -> Result<(), String> {
+) -> Result<(), Fault> {
     let pyramid = reader.pyramid();
     if request.channel >= pyramid.channel_count() {
-        return Err(format!(
-            "the dataset has {} channels but channel {} was requested",
-            pyramid.channel_count(),
-            request.channel
-        ));
+        return Err(Fault::ChannelRequested {
+            channels: pyramid.channel_count(),
+            channel: request.channel,
+        });
     }
     if pyramid.channels()[request.channel].intensity().span() <= 0.0 {
-        return Err("the cell membrane channel has no intensity range".to_string());
+        return Err(Fault::MembraneIntensity);
     }
     let mut radius = 0.0f32;
     for time in 0..request.sources.frames() {
@@ -88,7 +88,7 @@ pub fn grow(
             continue;
         };
         if !matches!(frame.as_ref(), ObjectFrame::Surfaces(_)) {
-            return Err("the cells grow from a surface object set".to_string());
+            return Err(Fault::CellSurface);
         }
         for detection in frame.detections() {
             radius = radius.max(detection.radius());
@@ -109,14 +109,11 @@ pub fn grow(
         return Ok(());
     }
     let Some(level) = cell_level(pyramid, request.region, request.params, radius) else {
-        return Err("the dataset is too large to grow cells at any resolution level".to_string());
+        return Err(Fault::GrowTooLarge);
     };
     let info = pyramid.level(level);
     grana_analysis::applied::nucleus(info.spacing(), request.params.grain()).report("cell grain");
-    let ranges = request
-        .region
-        .voxel_range(info)
-        .ok_or_else(|| "the cell growth region overlaps no voxel".to_string())?;
+    let ranges = request.region.voxel_range(info).ok_or(Fault::NoOverlap)?;
     let band = cell_band(
         info,
         &ranges,
@@ -135,7 +132,7 @@ pub fn grow(
             continue;
         };
         let ObjectFrame::Surfaces(nuclei) = frame.as_ref() else {
-            return Err("the cells grow from a surface object set".to_string());
+            return Err(Fault::CellSurface);
         };
         if nuclei.is_empty() {
             continue;

@@ -72,13 +72,13 @@ fn run(task: Task, cancel: &Cancel, sender: &grana_exec::Sender<Event>) {
                 sender.send_until(Event::Progress { frame: 1, total: 1 }, stopped);
                 Outcome::Complete { path }
             }
-            Err(detail) => Outcome::Failed { detail },
+            Err(fault) => Outcome::Failed { detail: fault },
         };
         return finish(outcome);
     }
     let mut context = match Offline::headless() {
         Ok(context) => context,
-        Err(detail) => return finish(Outcome::Failed { detail }),
+        Err(fault) => return finish(Outcome::Failed { detail: fault }),
     };
     let outcome = context.run(task, cancel, &mut |frame, total| {
         sender.send_until(Event::Progress { frame, total }, stopped);

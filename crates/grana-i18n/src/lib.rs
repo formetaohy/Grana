@@ -8,6 +8,7 @@ pub mod coloc;
 pub mod common;
 pub mod console;
 pub mod export;
+pub mod fault;
 pub mod figure;
 pub mod header;
 pub mod inspector;
@@ -26,6 +27,7 @@ pub mod timeline;
 pub mod track;
 pub mod what;
 
+pub use fault::Fault;
 pub use language::Language;
 
 #[macro_export]

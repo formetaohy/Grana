@@ -595,7 +595,7 @@ impl MeshPasses {
                 .expect("the mesh rows are resident");
             rows.touch(order);
             rows.write_styles(upload, &layer.styles);
-            rows.write_pick(device, upload, layer.pick_base);
+            rows.write_pick(upload, layer.pick_base);
             self.active.push((geometry_key, layer.key));
         }
         self.evict();
@@ -1054,7 +1054,7 @@ struct MeshRows {
     pick: Table<u32>,
     pick_group: BindGroup,
     cached_styles: Vec<StyleData>,
-    pick_base: Option<u32>,
+    cached_pick: Vec<u32>,
     bytes: u64,
     used: u64,
 }
@@ -1079,7 +1079,7 @@ impl MeshRows {
             pick,
             pick_group,
             cached_styles: Vec::new(),
-            pick_base: None,
+            cached_pick: Vec::new(),
             bytes,
             used: 0,
         }
@@ -1121,17 +1121,21 @@ impl MeshRows {
         }
     }
 
-    fn write_pick(&mut self, device: &Device, upload: &mut grana_gpu::Upload, pick_base: u32) {
-        if self.pick_base == Some(pick_base) {
-            return;
-        }
+    fn write_pick(&mut self, upload: &mut grana_gpu::Upload, pick_base: u32) {
         let first = pick_base.checked_add(1).expect("a style row fits u32");
         let rows = (0..self.objects)
             .map(|index| first + index as u32)
             .collect::<Vec<_>>();
-        let grown = self.pick.write(device, upload, &rows);
-        assert!(!grown, "the pick table holds every mesh object");
-        self.pick_base = Some(pick_base);
+        if self.cached_pick == rows {
+            return;
+        }
+        assert_eq!(
+            rows.len(),
+            self.pick.capacity(),
+            "the pick table holds one row per mesh object"
+        );
+        upload.buffer(self.pick.buffer(), 0, bytemuck::cast_slice(&rows));
+        self.cached_pick = rows;
     }
 }
 

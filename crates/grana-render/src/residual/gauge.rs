@@ -1,4 +1,4 @@
-use grana_gpu::layout::{storage, texture, uniform};
+use grana_gpu::layout::{storage, storage_texture, texel, uniform};
 use grana_gpu::{Pipelines, Poll, Readback};
 use wgpu::{
     BindGroupDescriptor, BindGroupEntry, BindGroupLayout, BindGroupLayoutDescriptor,
@@ -30,7 +30,7 @@ pub(super) struct Measure {
     pub(super) exposure: f32,
     pub(super) generation: u64,
     pub(super) index: u32,
-    pub(super) judged: bool,
+    pub(super) octave: u32,
 }
 
 #[derive(Clone, Copy)]
@@ -95,10 +95,11 @@ impl Gauge {
             label: Some("grana.residual.layout"),
             entries: &[
                 uniform(0, ShaderStages::COMPUTE),
-                texture(1, ShaderStages::COMPUTE),
+                texel(1, ShaderStages::COMPUTE),
                 crate::temporal::statistics_layout(2, ShaderStages::COMPUTE),
-                texture(3, ShaderStages::COMPUTE),
+                texel(3, ShaderStages::COMPUTE),
                 storage(4, ShaderStages::COMPUTE, false),
+                storage_texture(5, ShaderStages::COMPUTE),
             ],
         });
         let pipeline_layout = device.create_pipeline_layout(&PipelineLayoutDescriptor {
@@ -160,14 +161,10 @@ impl Gauge {
             measure.region[2] > 0 && measure.region[3] > 0,
             "a residual reduction covers a positive surface"
         );
-        let slot = match measure.judged {
-            true => Some(
-                self.readback
-                    .reserve()
-                    .expect("a judged sample reserves the readback slot the one before released"),
-            ),
-            false => None,
-        };
+        let slot = self
+            .readback
+            .reserve()
+            .expect("a measured sample reserves the readback slot the one before released");
         let group = device.create_bind_group(&BindGroupDescriptor {
             label: Some("grana.residual.group"),
             layout: &self.layout,
@@ -178,7 +175,7 @@ impl Gauge {
                 },
                 BindGroupEntry {
                     binding: 1,
-                    resource: BindingResource::TextureView(history.resolved()),
+                    resource: BindingResource::TextureView(history.mean()),
                 },
                 BindGroupEntry {
                     binding: 2,
@@ -186,11 +183,15 @@ impl Gauge {
                 },
                 BindGroupEntry {
                     binding: 3,
-                    resource: BindingResource::TextureView(history.read_spread()),
+                    resource: BindingResource::TextureView(history.checkpoint()),
                 },
                 BindGroupEntry {
                     binding: 4,
                     resource: self.tally.as_entire_binding(),
+                },
+                BindGroupEntry {
+                    binding: 5,
+                    resource: BindingResource::TextureView(history.drift()),
                 },
             ],
         });
@@ -213,14 +214,12 @@ impl Gauge {
                 1,
             );
         }
-        if let Some(slot) = slot {
-            self.readback.stage(encoder, slot, 0, &self.tally, WORDS);
-            self.staged = Some(Staged {
-                generation: measure.generation,
-                index: measure.index,
-                pixels: u64::from(measure.region[2]) * u64::from(measure.region[3]),
-            });
-        }
+        self.readback.stage(encoder, slot, 0, &self.tally, WORDS);
+        self.staged = Some(Staged {
+            generation: measure.generation,
+            index: measure.index,
+            pixels: u64::from(measure.region[2]) * u64::from(measure.region[3]),
+        });
     }
 
     pub(super) fn poll(&mut self, device: &Device, poll: Poll) -> Result<Option<Reading>, String> {
@@ -253,10 +252,6 @@ impl Gauge {
     pub(super) fn register(&mut self) {
         self.readback.register();
     }
-
-    pub(super) fn codes(&self) -> f32 {
-        self.codes
-    }
 }
 
 #[repr(C)]
@@ -270,7 +265,12 @@ impl Limit {
     fn new(measure: Measure, codes: f32) -> Self {
         Self {
             region: measure.region,
-            scale: [codes, measure.exposure, super::TARGET, 0.0],
+            scale: [
+                codes,
+                measure.exposure,
+                super::TARGET,
+                measure.octave as f32,
+            ],
         }
     }
 }

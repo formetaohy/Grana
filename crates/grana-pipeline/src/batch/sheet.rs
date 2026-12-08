@@ -1,13 +1,10 @@
+use grana_i18n::Fault;
 use grana_raster::{Cell, Group, Raster, Row, Sheet, Table};
 use grana_report::{ComparisonReport, Metric, Significance};
 use grana_text::Fonts;
 
+use super::artifact::{SHEET_CSV, SHEET_PNG, SIGNIFICANCE_PNG};
 use super::{Plan, Row as ResultRow};
-pub(super) const SHEET: &str = "sheet.png";
-
-pub(super) const SIGNIFICANCE: &str = "significance.png";
-
-pub(super) const MANIFEST: &str = "sheet.csv";
 
 const TILE: [u32; 2] = [720, 450];
 
@@ -28,7 +25,8 @@ pub(super) fn write(
     plan: &Plan,
     rows: &[Option<ResultRow>],
     comparison: &ComparisonReport,
-) -> Result<(), String> {
+    produced: &mut Vec<&'static str>,
+) -> Result<(), Fault> {
     let mut entries = Vec::new();
     let mut cells = vec![None; plan.datasets.len()];
     let files = super::pipeline::capture_files(&plan.protocol, "snapshot", Some("png"));
@@ -45,11 +43,9 @@ pub(super) fn write(
             .status
             .captured()
             .then(|| {
-                grana_raster::read(&path).map_err(|error| {
-                    format!(
-                        "the quality sheet cannot read the snapshot {}: {error}",
-                        path.display()
-                    )
+                grana_raster::read(&path).map_err(|error| Fault::Read {
+                    path: path.display().to_string(),
+                    detail: error.to_string(),
                 })
             })
             .transpose()?;
@@ -63,10 +59,7 @@ pub(super) fn write(
         });
     }
     if entries.is_empty() {
-        return Err(
-            "the quality sheet found no dataset snapshot to draw, so the batch wrote none"
-                .to_string(),
-        );
+        return Err(Fault::SheetEmpty);
     }
     entries.sort_by(|left, right| {
         left.group
@@ -90,7 +83,11 @@ pub(super) fn write(
     let groups = groups(&entries, &tables);
     let mut fonts = Fonts::system();
     let sheet = Sheet::new(TILE, COLUMNS).compose(&mut fonts, &groups);
-    grana_raster::write(&plan.output.join(SHEET), &sheet).map_err(String::from)?;
+    grana_raster::write(&plan.output.join(SHEET_PNG), &sheet).map_err(|error| Fault::Write {
+        path: plan.output.join(SHEET_PNG).display().to_string(),
+        detail: error.to_string(),
+    })?;
+    produced.push(SHEET_PNG);
     let mut lines = vec![grana_measure::csv::line(&[
         "cell", "group", "dataset", "well", "row", "column", "field", "scene", "status",
     ])];
@@ -112,8 +109,14 @@ pub(super) fn write(
             status,
         ]));
     }
-    grana_file::write(&plan.output.join(MANIFEST), lines.concat().as_bytes())
-        .map_err(|error| format!("failed to write the quality sheet manifest: {error}"))
+    grana_file::write(&plan.output.join(SHEET_CSV), lines.concat().as_bytes()).map_err(
+        |error| Fault::Write {
+            path: plan.output.join(SHEET_CSV).display().to_string(),
+            detail: error.to_string(),
+        },
+    )?;
+    produced.push(SHEET_CSV);
+    Ok(())
 }
 
 fn tables(comparison: &ComparisonReport) -> Vec<(String, Table)> {
@@ -170,7 +173,11 @@ fn metric_label(metric: &Metric) -> String {
     }
 }
 
-pub(super) fn significance(plan: &Plan, report: &ComparisonReport) -> Result<(), String> {
+pub(super) fn significance(
+    plan: &Plan,
+    report: &ComparisonReport,
+    produced: &mut Vec<&'static str>,
+) -> Result<(), Fault> {
     let tests = report
         .tests
         .iter()
@@ -197,7 +204,14 @@ pub(super) fn significance(plan: &Plan, report: &ComparisonReport) -> Result<(),
         .collect::<Vec<_>>();
     let mut fonts = Fonts::system();
     let sheet = Sheet::grid(SIGNIFICANCE_TILE, 1).compose(&mut fonts, &groups);
-    grana_raster::write(&plan.output.join(SIGNIFICANCE), &sheet).map_err(String::from)
+    grana_raster::write(&plan.output.join(SIGNIFICANCE_PNG), &sheet).map_err(|error| {
+        Fault::Write {
+            path: plan.output.join(SIGNIFICANCE_PNG).display().to_string(),
+            detail: error.to_string(),
+        }
+    })?;
+    produced.push(SIGNIFICANCE_PNG);
+    Ok(())
 }
 
 fn significance_tables(report: &ComparisonReport, tests: &[&Significance]) -> Vec<(String, Table)> {

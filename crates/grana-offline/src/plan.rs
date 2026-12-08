@@ -2,6 +2,7 @@ use std::num::NonZeroU32;
 use std::path::{Path, PathBuf};
 
 use grana_display::{Camera, CameraState, OutputSize};
+use grana_i18n::Fault;
 use grana_volume::{Pyramid, Region};
 
 const WIDE_CEILING: u64 = 1 << 30;
@@ -64,9 +65,9 @@ pub(crate) struct Needed {
     pub levels: Vec<usize>,
 }
 
-pub(crate) fn residency(plan: &Plan, pyramid: &Pyramid, volume: bool) -> Result<Needed, String> {
+pub(crate) fn residency(plan: &Plan, pyramid: &Pyramid, volume: bool) -> Result<Needed, Fault> {
     if plan.poses.is_empty() {
-        return Err("an export holds at least one pose".to_string());
+        return Err(Fault::PoseMissing);
     }
     let movie = matches!(plan.destination, Destination::Movie { .. });
     assert!(
@@ -98,7 +99,7 @@ pub(crate) fn residency(plan: &Plan, pyramid: &Pyramid, volume: bool) -> Result<
     Ok(Needed { detail, levels })
 }
 
-pub(crate) fn fitted(plan: &Plan, pyramid: &Pyramid, capacity: usize) -> Result<Needed, String> {
+pub(crate) fn fitted(plan: &Plan, pyramid: &Pyramid, capacity: usize) -> Result<Needed, Fault> {
     let size = plan.size.to_array();
     let coarsest = pyramid.level_count() - 1;
     let mut detail = grana_render::Detail {
@@ -109,13 +110,12 @@ pub(crate) fn fitted(plan: &Plan, pyramid: &Pyramid, capacity: usize) -> Result<
     for pose in &plan.poses {
         let camera = camera(&pose.camera);
         let level = grana_render::level_for(pyramid, &camera, size, plan.region, capacity)
-            .ok_or_else(|| {
-                format!(
-                    "a {} × {} export shows {} bricks at the coarsest level {coarsest} and the residency holds {capacity}; lower the export width or zoom in",
-                    size[0],
-                    size[1],
-                    grana_render::count(pyramid, &camera, size, plan.region, coarsest)
-                )
+            .ok_or_else(|| Fault::ExportResidency {
+                width: size[0],
+                height: size[1],
+                bricks: grana_render::count(pyramid, &camera, size, plan.region, coarsest),
+                level: coarsest,
+                capacity,
             })?;
         detail.level = detail.level.min(level);
         detail.bricks = detail.bricks.max(grana_render::count(
@@ -130,37 +130,37 @@ pub(crate) fn fitted(plan: &Plan, pyramid: &Pyramid, capacity: usize) -> Result<
     Ok(Needed { detail, levels })
 }
 
-pub(crate) fn validate(plan: &Plan) -> Result<(), String> {
+pub(crate) fn validate(plan: &Plan) -> Result<(), Fault> {
     if plan.poses.is_empty() {
-        return Err("an export holds at least one pose".to_string());
+        return Err(Fault::PoseMissing);
     }
     if matches!(plan.destination, Destination::Image { .. }) && plan.poses.len() != 1 {
-        return Err("an image export renders exactly one frame".to_string());
+        return Err(Fault::ImageOneFrame);
     }
     if matches!(plan.destination, Destination::Lineage { .. }) {
         if plan.poses.len() != 1 {
-            return Err("a lineage page highlights exactly one frame".to_string());
+            return Err(Fault::LineageOneFrame);
         }
         if plan.transparent {
-            return Err("a lineage page paints its own backdrop".to_string());
+            return Err(Fault::LineageBackdrop);
         }
     }
     if let Destination::Chart { path, .. } = &plan.destination {
         if plan.poses.len() != 1 {
-            return Err("a statistics chart names exactly one frame".to_string());
+            return Err(Fault::ChartOneFrame);
         }
         if plan.transparent {
-            return Err("a statistics chart paints its own backdrop".to_string());
+            return Err(Fault::ChartBackdrop);
         }
         if grana_page::Format::of(path).is_none() {
-            return Err(grana_page::Format::error(path, "a statistics chart"));
+            return Err(grana_page::Format::fault(path));
         }
     }
     if let Destination::Movie { path } = &plan.destination {
         let format = grana_video::Format::required(path, plan.transparent)
-            .map_err(|error| error.to_string())?;
+            .map_err(|error| Fault::external(error.to_string()))?;
         let expected = format.planned_bytes(plan.size.to_array(), plan.fps, plan.poses.len());
-        grana_file::require(path, expected).map_err(|error| error.to_string())?;
+        grana_file::require(path, expected).map_err(|error| Fault::external(error.to_string()))?;
     }
     let wide = match &plan.destination {
         Destination::Image { path } => still(path)? == Still::Tiff,
@@ -174,12 +174,11 @@ pub(crate) fn validate(plan: &Plan) -> Result<(), String> {
         let size = plan.size.to_array();
         let bytes = grana_render::picture_bytes(size);
         if bytes > WIDE_CEILING {
-            return Err(format!(
-                "a sixteen bit still at {} × {} needs more than {} GiB of texture memory; lower the export width",
-                size[0],
-                size[1],
-                WIDE_CEILING >> 30
-            ));
+            return Err(Fault::TextureMemory {
+                width: size[0],
+                height: size[1],
+                gibibytes: (WIDE_CEILING >> 30) as u32,
+            });
         }
     }
     Ok(())
@@ -217,7 +216,7 @@ pub(crate) enum Still {
     Tiff,
 }
 
-pub(crate) fn still(path: &Path) -> Result<Still, String> {
+pub(crate) fn still(path: &Path) -> Result<Still, Fault> {
     let extension = path
         .extension()
         .and_then(|extension| extension.to_str())
@@ -225,9 +224,8 @@ pub(crate) fn still(path: &Path) -> Result<Still, String> {
     match extension.as_deref() {
         Some("png") => Ok(Still::Png),
         Some("tif" | "tiff") => Ok(Still::Tiff),
-        other => Err(format!(
-            "a still image is saved as PNG or OME-TIFF, not `{}`",
-            other.unwrap_or("a nameless file")
-        )),
+        other => Err(Fault::StillFormat {
+            path: other.unwrap_or("a nameless file").to_string(),
+        }),
     }
 }

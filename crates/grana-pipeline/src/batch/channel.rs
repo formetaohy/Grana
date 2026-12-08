@@ -1,5 +1,6 @@
 use std::path::Path;
 
+use grana_i18n::Fault;
 use grana_i18n::stage::Stage;
 use grana_scene::{Scene, slug};
 
@@ -12,10 +13,10 @@ pub(super) fn write(
     scene: &Scene,
     channels: &Channels,
     folder: &Path,
-) -> Result<(), String> {
+) -> Result<(), Fault> {
     let stored = &scene.dataset.pyramid().levels()[..scene.dataset.stored_levels()];
     if stored.is_empty() {
-        return Err("the dataset holds no stored resolution level".to_string());
+        return Err(Fault::NoStoredLevel);
     }
     let cropped = cropped_levels(scene.region, stored)?;
     let name = scene.dataset.name().to_string();
@@ -28,7 +29,7 @@ pub(super) fn write(
         .objects
         .iter()
         .map(|set| LabelLayer::of(set, &cropped.levels))
-        .collect::<Result<Vec<_>, String>>()?
+        .collect::<Result<Vec<_>, Fault>>()?
         .into_iter()
         .flatten()
         .collect::<Vec<_>>();
@@ -61,10 +62,9 @@ pub(super) fn write(
         channels,
         task.cancel,
         &mut progress,
-    )
-    .map_err(|error| error.to_string())?;
+    )?;
     if !task.gate.hold(task.cancel) {
-        return Err("the dataset export was cancelled".to_string());
+        return Err(Fault::Cancelled);
     }
     Ok(())
 }

@@ -9,6 +9,8 @@ use grana_volume::{
 };
 use grana_warp::Warps;
 
+use grana_i18n::Fault;
+
 use crate::channels::Channels;
 
 const LABEL_LIMIT: usize = u32::MAX as usize;
@@ -18,13 +20,13 @@ pub struct Crop {
     pub origins: Vec<[u32; 3]>,
 }
 
-pub fn cropped_levels(region: Region, levels: &[Level]) -> Result<Crop, String> {
+pub fn cropped_levels(region: Region, levels: &[Level]) -> Result<Crop, Fault> {
     let mut cropped = Vec::with_capacity(levels.len());
     let mut origins = Vec::with_capacity(levels.len());
     for (index, level) in levels.iter().enumerate() {
-        let ranges = region.voxel_range(*level).ok_or_else(|| {
-            format!("the region does not overlap resolution level {index} of the dataset")
-        })?;
+        let ranges = region
+            .voxel_range(*level)
+            .ok_or(Fault::LevelOverlap { level: index })?;
         let start = [ranges[0].start, ranges[1].start, ranges[2].start];
         let extent = Extent::new(
             ranges[0].end - ranges[0].start,
@@ -99,7 +101,7 @@ pub struct LabelLayer {
 }
 
 impl LabelLayer {
-    pub fn of(set: &ObjectSet, levels: &[Level]) -> Result<Option<Self>, String> {
+    pub fn of(set: &ObjectSet, levels: &[Level]) -> Result<Option<Self>, Fault> {
         let frames = (0..set.frame_count())
             .filter(|time| set.frame_stamp(*time).is_some())
             .collect::<Vec<_>>();
@@ -112,10 +114,11 @@ impl LabelLayer {
             return Ok(None);
         }
         if labels > LABEL_LIMIT {
-            return Err(format!(
-                "a label image addresses at most {LABEL_LIMIT} objects, and {} holds {labels}",
-                set.name()
-            ));
+            return Err(Fault::LabelLimit {
+                name: set.name().to_string(),
+                labels,
+                limit: LABEL_LIMIT as u32,
+            });
         }
         if !(0..set.frame_count())
             .any(|time| (0..set.object_count(time)).any(|index| set.visible_object(time, index)))
@@ -167,7 +170,7 @@ impl LabelLayer {
         origin: [u32; 3],
         extent: [u32; 3],
         data: &mut [u32],
-    ) -> Result<(), String> {
+    ) -> Result<(), Fault> {
         self.labeling.fill(level, time, origin, extent, data)
     }
 }
@@ -226,7 +229,7 @@ pub fn write_dataset(
     channels: &Channels,
     cancel: &AtomicBool,
     progress: &mut dyn FnMut(usize, usize),
-) -> Result<Summary, String> {
+) -> Result<Summary, Fault> {
     let DatasetSpec {
         path,
         name,
@@ -241,37 +244,34 @@ pub fn write_dataset(
         labels,
     } = spec;
     if layers.is_empty() {
-        return Err("the dataset holds no channel to export".to_string());
+        return Err(Fault::NoChannelExport);
     }
     if levels.is_empty() {
-        return Err("the dataset holds no stored resolution level".to_string());
+        return Err(Fault::NoStoredLevel);
     }
     assert_eq!(
         origins.len(),
         levels.len(),
         "every exported level names the voxel its crop starts at"
     );
-    let format = Format::of(&path).ok_or_else(|| {
-        format!(
-            "an archive path ends with .ome.zarr or .ome.tif, not {}",
-            path.display()
-        )
+    let format = Format::of(&path).ok_or_else(|| Fault::ArchiveExtension {
+        path: path.display().to_string(),
     })?;
     if format == Format::Tiff && !labels.is_empty() {
-        return Err(format!(
-            "an OME-TIFF archive carries no object label layer, and this dataset holds {}; export it as OME-Zarr to keep them",
-            labels.len()
-        ));
+        return Err(Fault::TiffLabels {
+            labels: labels.len(),
+        });
     }
     let (levels, origins) = match format {
         Format::Zarr => (levels, origins),
         Format::Tiff => {
             let depth = levels[0].extent().z();
             if let Some(index) = levels.iter().position(|level| level.extent().z() != depth) {
-                return Err(format!(
-                    "resolution level {index} stores {} planes where level 0 stores {depth}, and an OME-TIFF keeps one depth for every level; export it as OME-Zarr to keep the whole pyramid",
-                    levels[index].extent().z()
-                ));
+                return Err(Fault::TiffDepth {
+                    level: index,
+                    planes: levels[index].extent().z(),
+                    depth,
+                });
             }
             (levels, origins)
         }
@@ -295,15 +295,20 @@ pub fn write_dataset(
         .collect::<Vec<_>>();
     let fill = |block: Block| -> Result<VoxelData, String> {
         if cancel.load(Ordering::Relaxed) {
-            return Err("the dataset export was cancelled".to_string());
+            return Err(Fault::Cancelled.to_string());
         }
         let index = layers
             .get(block.channel)
             .map(|layer| layer.index)
-            .ok_or_else(|| format!("the export names no channel {}", block.channel))?;
+            .ok_or_else(|| {
+                Fault::ExportChannel {
+                    channel: block.channel,
+                }
+                .to_string()
+            })?;
         let base = origins
             .get(block.level)
-            .ok_or_else(|| format!("the export names no resolution level {}", block.level))?;
+            .ok_or_else(|| Fault::ExportLevel { level: block.level }.to_string())?;
         let start = [
             block.origin[0] + base[0],
             block.origin[1] + base[1],
@@ -347,11 +352,11 @@ pub fn write_dataset(
                         grana_zarr::label_space(&levels, layer.frames().len(), layer.labels())
                     })
                     .sum::<u64>();
-            let mut archive =
-                grana_zarr::Archive::create(&path, expected).map_err(|error| error.to_string())?;
+            let mut archive = grana_zarr::Archive::create(&path, expected)
+                .map_err(|error| Fault::external(error.to_string()))?;
             archive
                 .image(&mut image)
-                .map_err(|error| error.to_string())?;
+                .map_err(|error| Fault::external(error.to_string()))?;
             let mut base = image_total;
             for layer in labels {
                 let label_name = layer.name().to_string();
@@ -366,9 +371,11 @@ pub fn write_dataset(
                             extent: [u32; 3],
                             data: &mut [u32]| {
                     if cancel.load(Ordering::Relaxed) {
-                        return Err("the dataset export was cancelled".to_string());
+                        return Err(Fault::Cancelled.to_string());
                     }
-                    layer.fill(level, time, origin, extent, data)
+                    layer
+                        .fill(level, time, origin, extent, data)
+                        .map_err(|fault| fault.to_string())
                 };
                 let mut total = 0usize;
                 let mut label_progress = |done: usize, total_seen: usize| {
@@ -390,14 +397,17 @@ pub fn write_dataset(
                             progress: &mut label_progress,
                         },
                     )
-                    .map_err(|error| error.to_string())?;
+                    .map_err(|error| Fault::external(error.to_string()))?;
                 base += total;
                 written += 1;
             }
-            archive.commit().map_err(|error| error.to_string())?;
+            archive
+                .commit()
+                .map_err(|error| Fault::external(error.to_string()))?;
         }
         Format::Tiff => {
-            grana_tiff::write_archive(&path, &mut image).map_err(|error| error.to_string())?;
+            grana_tiff::write_archive(&path, &mut image)
+                .map_err(|error| Fault::external(error.to_string()))?;
         }
     }
     Ok(Summary {
@@ -410,23 +420,24 @@ pub fn write_dataset(
     })
 }
 
-fn sample_of(channels: &Channels, layers: &[ChannelLayer]) -> Result<VoxelFormat, String> {
+fn sample_of(channels: &Channels, layers: &[ChannelLayer]) -> Result<VoxelFormat, Fault> {
     let mut sample: Option<VoxelFormat> = None;
     for layer in layers {
         let format = channels
             .pyramid()
             .channels()
             .get(layer.index)
-            .ok_or_else(|| format!("the export names no channel {}", layer.index))?
+            .ok_or(Fault::ExportChannel {
+                channel: layer.index,
+            })?
             .format();
         sample = Some(match sample {
             None => format,
-            Some(held) => held.union(format).ok_or_else(|| {
-                format!(
-                    "the dataset stores the voxel types {held:?} and {format:?}, and one archive image holds a single type"
-                )
+            Some(held) => held.union(format).ok_or_else(|| Fault::VoxelTypes {
+                held: format!("{held:?}"),
+                format: format!("{format:?}"),
             })?,
         });
     }
-    sample.ok_or_else(|| "the dataset holds no channel to export".to_string())
+    sample.ok_or(Fault::NoChannelExport)
 }

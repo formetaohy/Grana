@@ -8,6 +8,7 @@ use grana_scene::{Drifts, ObjectFrame, ObjectSource};
 use grana_volume::{Level, Spacing, VoxelData};
 
 use crate::channels::Channels;
+use grana_i18n::Fault;
 
 const SLAB: u32 = 32;
 const WAND_MARGIN: u32 = 16;
@@ -25,21 +26,17 @@ pub fn mask(
     source: &ObjectSource,
     voxel: Spacing,
     request: &MaskRequest<'_>,
-) -> Result<Vec<crate::run::EditedFrame>, String> {
+) -> Result<Vec<crate::run::EditedFrame>, Fault> {
     let mut edited = Vec::new();
     for (frame, strokes) in grouped(request.strokes) {
         if frame >= source.frames() {
-            return Err(format!(
-                "the mask edits name frame {frame}, which the object set does not hold"
-            ));
+            return Err(Fault::EditFrame { frame });
         }
         let Some(current) = source.frame(frame) else {
-            return Err(format!(
-                "the mask edits name frame {frame}, which detected no objects"
-            ));
+            return Err(Fault::EditNoObjects { frame });
         };
         let ObjectFrame::Surfaces(set) = current.as_ref() else {
-            return Err("only surfaces carry an editable mask".to_string());
+            return Err(Fault::MaskSurfaceOnly);
         };
         let level = set.level();
         let targets = targets(set, &strokes, voxel, frame)?;
@@ -54,7 +51,9 @@ pub fn mask(
             .iter()
             .map(|(object, replacement)| (*object, replacement.as_ref()))
             .collect::<Vec<_>>();
-        let next = set.edited(&patches).map_err(|error| error.to_string())?;
+        let next = set
+            .edited(&patches)
+            .map_err(|error| Fault::external(error.to_string()))?;
         edited.push((
             frame,
             next.filter(|set| !set.is_empty())
@@ -84,7 +83,7 @@ fn targets<'a>(
     strokes: &[&'a MaskEdit],
     voxel: Spacing,
     frame: u32,
-) -> Result<Vec<(usize, Vec<&'a MaskEdit>)>, String> {
+) -> Result<Vec<(usize, Vec<&'a MaskEdit>)>, Fault> {
     let anchors = current
         .objects()
         .iter()
@@ -98,9 +97,10 @@ fn targets<'a>(
     let mut targets: Vec<(usize, Vec<&MaskEdit>)> = Vec::new();
     for (index, target) in resolved.into_iter().enumerate() {
         let Some(target) = target else {
-            return Err(format!(
-                "the mask edits of frame {frame} find no surface for stroke {index}"
-            ));
+            return Err(Fault::StrokeNoSurface {
+                frame,
+                stroke: index,
+            });
         };
         match targets.iter_mut().find(|(object, _)| *object == target) {
             Some((_, edits)) => edits.push(strokes[index]),
@@ -118,7 +118,7 @@ fn edit_object(
     frame: u32,
     request: &MaskRequest<'_>,
     level: usize,
-) -> Result<Option<SurfaceSet>, String> {
+) -> Result<Option<SurfaceSet>, Fault> {
     let inspected = level_of(reader, level)?;
     let roi = Roi::new(vec![Some(single_shape(current, object)?)]);
     let base = roi.mask(inspected, 0)?;
@@ -158,21 +158,23 @@ fn edit_object(
     rebuild(reader, level, &mask, frame, request).map(Some)
 }
 
-fn single_shape(set: &SurfaceSet, object: usize) -> Result<Shape, String> {
-    let packed = set.geometry().map_err(|error| error.to_string())?;
+fn single_shape(set: &SurfaceSet, object: usize) -> Result<Shape, Fault> {
+    let packed = set
+        .geometry()
+        .map_err(|error| Fault::external(error.to_string()))?;
     let keep = (0..packed.object_count())
         .map(|index| index == object)
         .collect::<Vec<_>>();
     Ok(Shape::mesh(Arc::new(packed.retain(&keep))))
 }
 
-fn level_of(reader: &Channels, level: usize) -> Result<Level, String> {
+fn level_of(reader: &Channels, level: usize) -> Result<Level, Fault> {
     reader
         .pyramid()
         .levels()
         .get(level)
         .copied()
-        .ok_or_else(|| format!("the dataset holds no resolution level {level}"))
+        .ok_or(Fault::LevelMissing { level })
 }
 
 struct Block {
@@ -241,7 +243,7 @@ fn flood(
     window: &Block,
     frame: u32,
     level: usize,
-) -> Result<Mask, String> {
+) -> Result<Mask, Fault> {
     let inspected = level_of(reader, level)?;
     let limits = inspected.extent();
     let limits = [limits.x(), limits.y(), limits.z()];
@@ -264,7 +266,7 @@ fn flood(
                     .drifts
                     .warps(frame, reader.pyramid().channel_count()),
             )
-            .map_err(|error| error.to_string())?;
+            .map_err(|error| Fault::external(error.to_string()))?;
         let region = grow(
             inspected,
             origin,
@@ -285,7 +287,7 @@ fn flood(
         }
         extent = grown;
     }
-    Err("the magic wand reaches the volume before it closes".to_string())
+    Err(Fault::WandUnclosed)
 }
 
 fn values_of(data: &VoxelData) -> Vec<f32> {
@@ -294,12 +296,12 @@ fn values_of(data: &VoxelData) -> Vec<f32> {
     values
 }
 
-fn channel_span(reader: &Channels, channel: usize) -> Result<f32, String> {
+fn channel_span(reader: &Channels, channel: usize) -> Result<f32, Fault> {
     let intensity = reader
         .pyramid()
         .channels()
         .get(channel)
-        .ok_or_else(|| format!("the dataset holds no channel {channel}"))?
+        .ok_or(Fault::ChannelMissing { channel })?
         .intensity();
     Ok((intensity.max() - intensity.min()).max(1.0e-6))
 }
@@ -371,7 +373,7 @@ fn rebuild(
     mask: &Mask,
     frame: u32,
     request: &MaskRequest<'_>,
-) -> Result<SurfaceSet, String> {
+) -> Result<SurfaceSet, Fault> {
     let inspected = level_of(reader, level)?;
     let origin = mask.origin();
     let extent = mask.extent();
@@ -380,9 +382,7 @@ fn rebuild(
         .map(|value| u64::from(*value))
         .product::<u64>();
     if voxels > BLOCK_LIMIT {
-        return Err(format!(
-            "an edited mask covers {voxels} voxels and cannot rebuild its surface"
-        ));
+        return Err(Fault::MaskRebuild { voxels });
     }
     let channels = reader.pyramid().channel_count();
     let no_data = reader.no_data();
@@ -410,7 +410,7 @@ fn rebuild(
             data.push(
                 reader
                     .read_region(frame, level, channel, &ranges, &warps)
-                    .map_err(|error| error.to_string())?,
+                    .map_err(|error| Fault::external(error.to_string()))?,
             );
         }
         builder.push(LabelSlab {
@@ -425,7 +425,7 @@ fn rebuild(
         start += core;
     }
     let built = builder.finish();
-    built.ok_or_else(|| "the edited mask closes no surface".to_string())
+    built.ok_or(Fault::MaskClosed)
 }
 
 fn labels(mask: &Mask, origin: [u32; 3], extent: [u32; 3], start: u32) -> Vec<u32> {

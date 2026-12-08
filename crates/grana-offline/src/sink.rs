@@ -7,6 +7,8 @@ use grana_scene::Scene;
 use grana_video::{Recorder, Sequence};
 use grana_volume::{Extent, Level, Spacing, VoxelData};
 
+use grana_i18n::Fault;
+
 use crate::quantize::{Depth, Quantizer};
 
 const CHANNELS: [(&str, [f32; 3]); 4] = [
@@ -32,7 +34,7 @@ impl Sink {
         scene: &Scene,
         physical: f32,
         transparent: bool,
-    ) -> Result<(), String> {
+    ) -> Result<(), Fault> {
         let size = picture.size();
         match self {
             Self::Png { path } => {
@@ -47,7 +49,10 @@ impl Sink {
                     quantizer.row16(line, picture.row(line), row);
                     Ok(())
                 })
-                .map_err(String::from)
+                .map_err(|error| Fault::Write {
+                    path: path.display().to_string(),
+                    detail: error.to_string(),
+                })
             }
             Self::Tiff { path } => {
                 let name = picture_name(scene, time);
@@ -110,7 +115,7 @@ impl Sink {
                     },
                 )
                 .map(|_| ())
-                .map_err(|error| error.to_string())
+                .map_err(|error| Fault::external(error.to_string()))
             }
             Self::Figure { .. } => {
                 unreachable!("a vector figure is written from the resolved frame")
@@ -122,7 +127,9 @@ impl Sink {
                 for (line, row) in frame.chunks_mut(stride).enumerate() {
                     quantizer.row(line as u32, picture.row(line as u32), row);
                 }
-                recorder.push(frame).map_err(|error| error.to_string())
+                recorder
+                    .push(frame)
+                    .map_err(|error| Fault::external(error.to_string()))
             }
             Self::Sequence { sequence } => {
                 let quantizer = Quantizer::new(
@@ -137,22 +144,28 @@ impl Sink {
                         quantizer.row16(line, picture.row(line), row);
                         Ok(())
                     })
-                    .map_err(String::from)?;
-                sequence.push(time, &png).map_err(|error| error.to_string())
+                    .map_err(|error| Fault::external(error.to_string()))?;
+                sequence
+                    .push(time, &png)
+                    .map_err(|error| Fault::external(error.to_string()))
             }
         }
     }
 
-    pub(crate) fn finish(self) -> Result<PathBuf, String> {
+    pub(crate) fn finish(self) -> Result<PathBuf, Fault> {
         match self {
             Self::Png { path } => Ok(path),
             Self::Tiff { path } => Ok(path),
             Self::Figure { path } => Ok(path),
             Self::Movie { path, recorder } => {
-                recorder.finish().map_err(|error| error.to_string())?;
+                recorder
+                    .finish()
+                    .map_err(|error| Fault::external(error.to_string()))?;
                 Ok(path)
             }
-            Self::Sequence { sequence } => sequence.finish().map_err(|error| error.to_string()),
+            Self::Sequence { sequence } => sequence
+                .finish()
+                .map_err(|error| Fault::external(error.to_string())),
         }
     }
 

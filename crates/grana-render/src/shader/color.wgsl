@@ -24,13 +24,3 @@ fn aces(radiance: vec3<f32>) -> vec3<f32> {
         vec3<f32>(1.0),
     );
 }
-
-fn sample_noise(position: vec2<f32>, sample: f32) -> f32 {
-    var seed = u32(position.x) * 1973u + u32(position.y) * 9277u + u32(sample) * 26699u + 1u;
-    seed = (seed ^ 61u) ^ (seed >> 16u);
-    seed = seed * 9u;
-    seed = seed ^ (seed >> 4u);
-    seed = seed * 0x27d4ebu;
-    seed = seed ^ (seed >> 15u);
-    return f32(seed) * 2.3283064e-10;
-}

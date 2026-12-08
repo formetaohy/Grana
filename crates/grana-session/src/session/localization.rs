@@ -420,6 +420,7 @@ impl Session {
                         progress(done, total);
                     }
                 })
+                .map_err(|fault| fault.to_string())
             },
         ));
         Ok(())
@@ -462,6 +463,7 @@ impl Session {
                         progress(done, total);
                     }
                 })
+                .map_err(|fault| fault.to_string())
                 .map(|_| ())
             },
         ));

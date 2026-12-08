@@ -196,13 +196,25 @@ impl Delivery {
         }
     }
 
+    pub fn exact(samples: NonZeroU32) -> Self {
+        Self {
+            budget: samples.get(),
+            judge: false,
+            awaits: false,
+            holds: true,
+            prefetch: true,
+            finest: true,
+            fenced: true,
+        }
+    }
+
     pub fn fenced(self) -> bool {
         self.fenced
     }
 
     pub fn quantum(self) -> u32 {
         match self.fenced {
-            true => crate::residual::MEASURE,
+            true => crate::residual::CAPTURE_BATCH,
             false => 1,
         }
     }
@@ -236,10 +248,7 @@ impl Delivery {
     }
 
     pub fn depth(self) -> u32 {
-        match self.judge {
-            true => self.budget,
-            false => crate::residual::DISPLAY_BUDGET,
-        }
+        self.budget
     }
 }
 

@@ -3,6 +3,7 @@ use std::io::BufWriter;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 
+use grana_i18n::Fault;
 use grana_mesh::{Format, Material};
 use grana_scene::{ObjectSetId, ObjectSource, Scene};
 
@@ -33,11 +34,8 @@ impl Job {
         time: u32,
         format: Format,
         target: PathBuf,
-    ) -> Result<Self, String> {
-        let object = scene
-            .objects
-            .get(set)
-            .ok_or_else(|| "the mesh export names no object set".to_string())?;
+    ) -> Result<Self, Fault> {
+        let object = scene.objects.get(set).ok_or(Fault::MeshNoSet)?;
         Ok(Self {
             set,
             object: object.source(),
@@ -61,7 +59,7 @@ impl Job {
         &self.target
     }
 
-    pub fn write(self, cancel: &AtomicBool) -> Result<Export, String> {
+    pub fn write(self, cancel: &AtomicBool) -> Result<Export, Fault> {
         let Self {
             object,
             name,
@@ -71,10 +69,14 @@ impl Job {
             target,
             ..
         } = &self;
-        let frame = object
-            .frame(*time)
-            .ok_or_else(|| format!("{name} holds no frame {time}"))?;
-        let geometry = match frame.geometry().map_err(|error| error.to_string())? {
+        let frame = object.frame(*time).ok_or(Fault::MeshFrame {
+            name: name.clone(),
+            time: *time,
+        })?;
+        let geometry = match frame
+            .geometry()
+            .map_err(|error| Fault::external(error.to_string()))?
+        {
             Some(geometry) if geometry.object_count() > 0 => geometry,
             _ => return Ok(Export::Empty),
         };
@@ -93,7 +95,7 @@ impl Job {
                     grana_file::Atomic::directory(target).map_err(|error| failed(target, error))?;
                 for index in 0..geometry.object_count() {
                     if cancel.load(Ordering::Relaxed) {
-                        return Err("the mesh export was cancelled".to_string());
+                        return Err(Fault::Cancelled);
                     }
                     let path = atomic.staging().join(format!("{index:06}.stl"));
                     let file = File::create(&path).map_err(|error| failed(&path, error))?;
@@ -130,14 +132,14 @@ pub fn write(
     time: u32,
     format: Format,
     target: &Path,
-) -> Result<Export, String> {
+) -> Result<Export, Fault> {
     Job::new(scene, set, time, format, target.to_path_buf())?.write(&AtomicBool::new(false))
 }
 
 fn atomic(
     target: &Path,
     write: impl FnOnce(File) -> Result<(), grana_mesh::Error>,
-) -> Result<(), String> {
+) -> Result<(), Fault> {
     let atomic = grana_file::Atomic::file(target).map_err(|error| failed(target, error))?;
     let file = File::create(atomic.staging()).map_err(|error| failed(target, error))?;
     write(file).map_err(|error| failed(target, mesh_error(error)))?;
@@ -148,6 +150,9 @@ fn mesh_error(error: grana_mesh::Error) -> std::io::Error {
     std::io::Error::other(error.to_string())
 }
 
-fn failed(path: &Path, error: std::io::Error) -> String {
-    format!("failed to write {}: {error}", path.display())
+fn failed(path: &Path, error: std::io::Error) -> Fault {
+    Fault::Write {
+        path: path.display().to_string(),
+        detail: error.to_string(),
+    }
 }

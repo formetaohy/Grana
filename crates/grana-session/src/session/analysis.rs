@@ -35,7 +35,7 @@ impl DetectPlan {
 }
 
 impl Session {
-    fn job_failure(&self, job: Job, detail: String) -> Message {
+    fn job_failure(&self, job: Job, fault: grana_i18n::Fault) -> Message {
         let (what, subject) = match job {
             Job::Detect(set) | Job::Recut(set) => (What::Detecting, self.object_name(set)),
             Job::Import(set) => (What::Importing, self.object_name(set)),
@@ -49,7 +49,7 @@ impl Session {
             Job::Drift | Job::Register => (What::Registering, self.dataset_name()),
             Job::Calibrate => (What::Calibrating, self.dataset_name()),
         };
-        Message::error(Notice::context(what, subject, Notice::detail(detail)))
+        Message::error(Notice::context(what, subject, Notice::fault(fault)))
     }
 
     pub(super) fn sample_profile(&mut self, id: AnnotationId) {
@@ -253,7 +253,7 @@ impl Session {
                 iterations: u32,
             },
             Done,
-            Failed(String),
+            Failed(grana_i18n::Fault),
         }
         let mut repaint = false;
         let mut updates: Vec<(usize, Job, Update)> = Vec::new();
@@ -385,7 +385,10 @@ impl Session {
                         updates.push((
                             index,
                             job,
-                            Update::Failed("the analysis worker stopped".to_string()),
+                            Update::Failed(grana_i18n::Fault::InternalFault {
+                                subject: "the analysis".to_string(),
+                                detail: "the worker stopped".to_string(),
+                            }),
                         ));
                         break;
                     }

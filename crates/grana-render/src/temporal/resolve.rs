@@ -1,14 +1,13 @@
 use bytemuck::{Pod, Zeroable};
 use glam::{Mat4, Vec3};
 use grana_gpu::Pipelines;
-use grana_gpu::layout::{sampler, texture, uniform};
+use grana_gpu::layout::{texel, texture, uniform};
 use wgpu::{
-    AddressMode, BindGroup, BindGroupDescriptor, BindGroupEntry, BindGroupLayout, BindingResource,
-    Buffer, BufferDescriptor, BufferUsages, ColorTargetState, ColorWrites, CommandEncoder, Device,
-    FilterMode, FragmentState, LoadOp, Operations, PipelineLayoutDescriptor, PrimitiveState,
+    BindGroup, BindGroupDescriptor, BindGroupEntry, BindGroupLayout, BindingResource, Buffer,
+    BufferDescriptor, BufferUsages, ColorTargetState, ColorWrites, CommandEncoder, Device,
+    FragmentState, LoadOp, Operations, PipelineLayoutDescriptor, PrimitiveState,
     RenderPassColorAttachment, RenderPassDescriptor, RenderPipeline, RenderPipelineDescriptor,
-    Sampler, SamplerDescriptor, ShaderModuleDescriptor, ShaderSource, ShaderStages, StoreOp,
-    TextureView, VertexState,
+    ShaderModuleDescriptor, ShaderSource, ShaderStages, StoreOp, TextureView, VertexState,
 };
 
 use super::History;
@@ -17,8 +16,6 @@ use crate::target::{SCENE_FORMAT, viewport};
 
 const SHADER: &str = concat!(
     include_str!("../shader/color.wgsl"),
-    "\n",
-    include_str!("../shader/settle.wgsl"),
     "\n",
     include_str!("../shader/scene.wgsl"),
     "\n",
@@ -51,7 +48,6 @@ pub(crate) struct State {
     pub(crate) reach: f32,
     pub(crate) history: f32,
     pub(crate) shift: f32,
-    pub(crate) settle: [f32; 4],
 }
 
 #[repr(C)]
@@ -62,14 +58,12 @@ struct Uniforms {
     flags: [f32; 4],
     depth: [f32; 4],
     quantum: [f32; 4],
-    settle: [f32; 4],
 }
 
 pub(crate) struct Resolve {
     pipeline: RenderPipeline,
     layout: BindGroupLayout,
     uniforms: Buffer,
-    sampler: Sampler,
 }
 
 impl Resolve {
@@ -79,10 +73,8 @@ impl Resolve {
             entries: &[
                 uniform(0, ShaderStages::FRAGMENT),
                 texture(1, ShaderStages::FRAGMENT),
-                texture(2, ShaderStages::FRAGMENT),
+                texel(2, ShaderStages::FRAGMENT),
                 crate::temporal::statistics_layout(3, ShaderStages::FRAGMENT),
-                sampler(4, ShaderStages::FRAGMENT),
-                texture(5, ShaderStages::FRAGMENT),
             ],
         });
         let pipeline_layout = device.create_pipeline_layout(&PipelineLayoutDescriptor {
@@ -112,7 +104,7 @@ impl Resolve {
                 compilation_options: Default::default(),
                 targets: &[
                     Some(ColorTargetState {
-                        format: SCENE_FORMAT,
+                        format: super::MEAN_FORMAT,
                         blend: None,
                         write_mask: ColorWrites::ALL,
                     }),
@@ -123,11 +115,6 @@ impl Resolve {
                     }),
                     Some(ColorTargetState {
                         format: super::STATISTICS_FORMAT,
-                        blend: None,
-                        write_mask: ColorWrites::ALL,
-                    }),
-                    Some(ColorTargetState {
-                        format: SCENE_FORMAT,
                         blend: None,
                         write_mask: ColorWrites::ALL,
                     }),
@@ -142,19 +129,10 @@ impl Resolve {
             usage: BufferUsages::UNIFORM | BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
-        let sampler = device.create_sampler(&SamplerDescriptor {
-            label: Some("grana.temporal.sampler"),
-            address_mode_u: AddressMode::ClampToEdge,
-            address_mode_v: AddressMode::ClampToEdge,
-            mag_filter: FilterMode::Linear,
-            min_filter: FilterMode::Linear,
-            ..Default::default()
-        });
         Self {
             pipeline,
             layout,
             uniforms,
-            sampler,
         }
     }
 
@@ -183,14 +161,6 @@ impl Resolve {
                 BindGroupEntry {
                     binding: 3,
                     resource: BindingResource::TextureView(history.read_statistics()),
-                },
-                BindGroupEntry {
-                    binding: 4,
-                    resource: BindingResource::Sampler(&self.sampler),
-                },
-                BindGroupEntry {
-                    binding: 5,
-                    resource: BindingResource::TextureView(history.read_spread()),
                 },
             ],
         })
@@ -221,7 +191,6 @@ impl Resolve {
             ],
             depth: [1.0 / history, 1.0 / state.reach, history, state.reach],
             quantum: [history * DEPTH_QUANTUM, state.shift, 0.0, 0.0],
-            settle: state.settle,
         };
         upload.buffer(&self.uniforms, 0, bytemuck::bytes_of(&uniforms));
     }
@@ -239,7 +208,6 @@ impl Resolve {
                 Some(loaded(history.write_color())),
                 Some(loaded(history.resolved())),
                 Some(loaded(history.write_statistics())),
-                Some(loaded(history.write_spread())),
             ],
             ..Default::default()
         });

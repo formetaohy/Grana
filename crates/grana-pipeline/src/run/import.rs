@@ -7,6 +7,7 @@ use grana_scene::{Drifts, ObjectFrame};
 use grana_volume::{Pyramid, VoxelData};
 
 use crate::event::Event;
+use grana_i18n::Fault;
 
 const TILE_X: u32 = 128;
 const TILE_Y: u32 = 128;
@@ -40,11 +41,15 @@ pub fn import(
     request: ImportRequest,
     cancel: &AtomicBool,
     sink: &mut dyn FnMut(Event),
-) -> Result<(), String> {
-    let labels = reader.labels().map_err(String::from)?;
+) -> Result<(), Fault> {
+    let labels = reader
+        .labels()
+        .map_err(|error| Fault::external(String::from(error)))?;
     let label = labels
         .get(&request.label)
-        .ok_or_else(|| format!("the dataset holds no label image named {}", request.label))?;
+        .ok_or_else(|| Fault::NoLabelImage {
+            name: request.label.clone(),
+        })?;
     let pyramid = reader.pyramid();
     let (label_level, image_level) = match_levels(pyramid, label)?;
     let info = pyramid.level(image_level);
@@ -109,7 +114,7 @@ pub fn import(
             let data = match warp.field_grid() {
                 None => label
                     .read(time, label_level, &ranges, voxels)
-                    .map_err(|error| error.to_string())?,
+                    .map_err(|error| Fault::external(error.to_string()))?,
                 Some(_) => warped(label, time, label_level, &ranges, info, warp, limits)?,
             };
             let warps = request.drifts.warps(time, pyramid.channel_count());
@@ -117,7 +122,7 @@ pub fn import(
             for channel in 0..pyramid.channel_count() {
                 let values: VoxelData = reader
                     .read_region(time, image_level, channel, &ranges, &warps)
-                    .map_err(|error| error.to_string())?;
+                    .map_err(|error| Fault::external(error.to_string()))?;
                 channels.push(values);
             }
             let truncated = grana_analysis::truncated_objects(
@@ -162,7 +167,7 @@ fn warped(
     info: grana_volume::Level,
     warp: &grana_warp::Warp,
     limits: [u32; 3],
-) -> Result<Vec<u32>, String> {
+) -> Result<Vec<u32>, Fault> {
     use glam::Vec3;
     let inverse = info.basis().inverse();
     let magnitude = warp.magnitude();
@@ -186,7 +191,7 @@ fn warped(
     }
     let raw = label
         .read(time, level, &source, [0; 3])
-        .map_err(|error| error.to_string())?;
+        .map_err(|error| Fault::external(error.to_string()))?;
     let dims = [0, 1, 2].map(|axis| (source[axis].end - source[axis].start) as usize);
     let origin = Vec3::from(info.origin());
     let matrix = info.basis().matrix();
@@ -232,7 +237,7 @@ fn warped(
 
 const SLIP: f32 = 1.0e-3;
 
-fn match_levels(pyramid: &Pyramid, label: &grana_image::Label) -> Result<(usize, usize), String> {
+fn match_levels(pyramid: &Pyramid, label: &grana_image::Label) -> Result<(usize, usize), Fault> {
     let matched = (0..label.level_count())
         .filter_map(|label_level| {
             let info = label.level(label_level)?;
@@ -243,12 +248,11 @@ fn match_levels(pyramid: &Pyramid, label: &grana_image::Label) -> Result<(usize,
         })
         .collect::<Vec<_>>();
     let Some((label_level, image_level)) = matched.first().copied() else {
-        return Err(format!(
-            "the label image {} samples no grid of the dataset: the label holds {}, the dataset holds {}",
-            label.name(),
-            grids((0..label.level_count()).filter_map(|index| label.level(index))),
-            grids(pyramid.levels().iter().copied()),
-        ));
+        return Err(Fault::LabelGrid {
+            name: label.name().to_string(),
+            held: grids((0..label.level_count()).filter_map(|index| label.level(index))),
+            dataset: grids(pyramid.levels().iter().copied()),
+        });
     };
     let info = label
         .level(label_level)
@@ -263,10 +267,10 @@ fn match_levels(pyramid: &Pyramid, label: &grana_image::Label) -> Result<(usize,
         slip.max((level.origin()[axis] - info.origin()[axis]).abs() / spacing[axis])
     });
     if slip > SLIP {
-        return Err(format!(
-            "the label image {} sits {slip:.3} voxels off the grid it samples, so its voxels would not line up with the dataset",
-            label.name()
-        ));
+        return Err(Fault::LabelSlip {
+            name: label.name().to_string(),
+            slip,
+        });
     }
     Ok((label_level, image_level))
 }

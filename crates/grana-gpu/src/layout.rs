@@ -55,6 +55,19 @@ pub fn texel(binding: u32, visibility: ShaderStages) -> BindGroupLayoutEntry {
     }
 }
 
+pub fn storage_texture(binding: u32, visibility: ShaderStages) -> BindGroupLayoutEntry {
+    BindGroupLayoutEntry {
+        binding,
+        visibility,
+        ty: BindingType::StorageTexture {
+            access: wgpu::StorageTextureAccess::ReadWrite,
+            format: wgpu::TextureFormat::R32Float,
+            view_dimension: TextureViewDimension::D2,
+        },
+        count: None,
+    }
+}
+
 pub fn sampler(binding: u32, visibility: ShaderStages) -> BindGroupLayoutEntry {
     BindGroupLayoutEntry {
         binding,

@@ -5,21 +5,32 @@ use crate::target::{SCENE_FORMAT, image, view};
 
 pub(crate) const STATISTICS_FORMAT: TextureFormat = TextureFormat::Rgba32Float;
 
-pub(crate) const COLOR_BYTES: u64 = 8;
+pub(crate) const MEAN_FORMAT: TextureFormat = TextureFormat::Rgba32Float;
 
-pub(crate) const SPREAD_BYTES: u64 = 8;
+pub(crate) const DRIFT_FORMAT: TextureFormat = TextureFormat::R32Float;
+
+pub(crate) const COLOR_BYTES: u64 = 16;
+
+pub(crate) const CHECKPOINT_BYTES: u64 = 16;
 
 pub(crate) const STATISTICS_BYTES: u64 = 16;
 
+pub(crate) const DRIFT_BYTES: u64 = 4;
+
+pub(crate) const RESOLVED_BYTES: u64 = 8;
+
 pub(crate) const HISTORY_BYTES: u64 =
-    2 * COLOR_BYTES + 2 * SPREAD_BYTES + 2 * STATISTICS_BYTES + COLOR_BYTES;
+    2 * COLOR_BYTES + CHECKPOINT_BYTES + 2 * STATISTICS_BYTES + DRIFT_BYTES + RESOLVED_BYTES;
 
 const HELD: TextureUsages = TextureUsages::RENDER_ATTACHMENT.union(TextureUsages::TEXTURE_BINDING);
 
 pub(crate) struct History {
     color: [TextureView; 2],
-    spread: [TextureView; 2],
+    color_texture: [Texture; 2],
+    checkpoint: Texture,
+    checkpoint_view: TextureView,
     statistics: [TextureView; 2],
+    drift: TextureView,
     resolved: Texture,
     resolved_view: TextureView,
     read: usize,
@@ -35,24 +46,25 @@ impl History {
             size[0] > 0 && size[1] > 0,
             "a temporal history covers a positive surface"
         );
-        let color = [0, 1].map(|_| {
-            view(&image(
+        let color_texture = [0, 1].map(|index| {
+            let label = ["grana.temporal.history.0", "grana.temporal.history.1"][index];
+            image(
                 device,
-                "grana.temporal.history",
+                label,
                 size,
-                SCENE_FORMAT,
-                HELD,
-            ))
+                MEAN_FORMAT,
+                HELD.union(TextureUsages::COPY_SRC),
+            )
         });
-        let spread = [0, 1].map(|_| {
-            view(&image(
-                device,
-                "grana.temporal.spread",
-                size,
-                SCENE_FORMAT,
-                HELD,
-            ))
-        });
+        let color = [0, 1].map(|index| view(&color_texture[index]));
+        let checkpoint = image(
+            device,
+            "grana.temporal.checkpoint",
+            size,
+            MEAN_FORMAT,
+            HELD.union(TextureUsages::COPY_DST),
+        );
+        let checkpoint_view = view(&checkpoint);
         let statistics = [0, 1].map(|_| {
             view(&image(
                 device,
@@ -62,6 +74,13 @@ impl History {
                 HELD,
             ))
         });
+        let drift = view(&image(
+            device,
+            "grana.temporal.drift",
+            size,
+            DRIFT_FORMAT,
+            TextureUsages::STORAGE_BINDING.union(TextureUsages::COPY_DST),
+        ));
         let resolved = image(
             device,
             "grana.temporal.resolved",
@@ -72,8 +91,11 @@ impl History {
         let resolved_view = view(&resolved);
         Self {
             color,
-            spread,
+            color_texture,
+            checkpoint,
+            checkpoint_view,
             statistics,
+            drift,
             resolved,
             resolved_view,
             read: 0,
@@ -118,12 +140,20 @@ impl History {
         &self.color[1 - self.read]
     }
 
-    pub(crate) fn read_spread(&self) -> &TextureView {
-        &self.spread[self.read]
+    pub(crate) fn mean(&self) -> &TextureView {
+        self.read_color()
     }
 
-    pub(crate) fn write_spread(&self) -> &TextureView {
-        &self.spread[1 - self.read]
+    pub(crate) fn mean_texture(&self) -> &Texture {
+        &self.color_texture[self.read]
+    }
+
+    pub(crate) fn checkpoint(&self) -> &TextureView {
+        &self.checkpoint_view
+    }
+
+    pub(crate) fn checkpoint_texture(&self) -> &Texture {
+        &self.checkpoint
     }
 
     pub(crate) fn read_statistics(&self) -> &TextureView {
@@ -132,6 +162,10 @@ impl History {
 
     pub(crate) fn write_statistics(&self) -> &TextureView {
         &self.statistics[1 - self.read]
+    }
+
+    pub(crate) fn drift(&self) -> &TextureView {
+        &self.drift
     }
 
     pub(crate) fn resolved(&self) -> &TextureView {

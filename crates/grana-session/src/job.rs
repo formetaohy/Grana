@@ -246,7 +246,9 @@ pub fn calibration(
 
 fn analyse(
     job: Job,
-    work: impl FnOnce(&AtomicBool, &mut dyn FnMut(Event)) -> Result<(), String> + Send + 'static,
+    work: impl FnOnce(&AtomicBool, &mut dyn FnMut(Event)) -> Result<(), grana_i18n::Fault>
+    + Send
+    + 'static,
 ) -> Analysis {
     let task = Task::spawn(grana_exec::Role::Compute, move |cancel, sink| {
         if let Err(detail) = work(cancel, sink) {

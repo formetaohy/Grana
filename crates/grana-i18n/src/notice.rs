@@ -13,6 +13,7 @@ pub struct ImarisSample {
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Notice {
+    Fault(crate::Fault),
     Detail(String),
     ImarisUnread(Vec<(String, String)>),
     ImarisSampled(ImarisSample),
@@ -251,7 +252,7 @@ pub enum Notice {
     ExportedSuperResolution(String),
     ClusteredLocalizations(u64, u32),
     ClusterRadius(f32, u32),
-    SurfaceTraceFailed(String),
+    SurfaceTraceFailed(crate::Fault),
     RowsInterrupted,
     ValuesInterrupted,
     ThumbnailFailed(String),
@@ -260,7 +261,7 @@ pub enum Notice {
     DriftAligned(usize, usize),
     RegisteredChannels(usize, usize, f32),
     CalibratedBeads(usize),
-    AnalysisStoppedKept(String),
+    AnalysisStoppedKept(crate::Fault),
     SeedDetectedNone(String),
     NoObjectsToColocalize(String),
     PairChannelsBeyond(String, usize),
@@ -296,6 +297,10 @@ impl Notice {
         Self::Detail(detail.into())
     }
 
+    pub fn fault(fault: crate::Fault) -> Self {
+        Self::Fault(fault)
+    }
+
     pub fn context(what: What, subject: impl Into<String>, detail: impl Into<Self>) -> Self {
         let subject = subject.into();
         assert!(
@@ -319,6 +324,7 @@ impl Notice {
     pub fn text(&self, language: Language) -> String {
         let english = language == Language::English;
         match self {
+            Self::Fault(fault) => fault.text(language),
             Self::Detail(detail) => detail.clone(),
             Self::BatchFolderHoldsNoNewDataset => match english {
                 true => "the folder holds no new dataset".to_string(),
@@ -1332,9 +1338,12 @@ impl Notice {
                 true => format!("estimated a cluster radius of {radius:.1} nm over {dark} dark frames"),
                 false => format!("估计簇半径 {radius:.1} nm，来自 {dark} 个暗帧"),
             },
-            Self::SurfaceTraceFailed(detail) => match english {
-                true => format!("the surface of a channel could not be traced: {detail}"),
-                false => format!("通道表面追踪失败：{detail}"),
+            Self::SurfaceTraceFailed(fault) => match english {
+                true => format!(
+                    "the surface of a channel could not be traced: {}",
+                    fault.text(Language::English)
+                ),
+                false => format!("通道表面追踪失败：{}", fault.text(Language::Chinese)),
             },
             Self::RowsInterrupted => match english {
                 true => "the statistics rows stopped before they arrived".to_string(),
@@ -1368,9 +1377,9 @@ impl Notice {
                 true => format!("a measured point spread function was calibrated from {beads} beads"),
                 false => format!("已用 {beads} 个微球标定实测 PSF"),
             },
-            Self::AnalysisStoppedKept(detail) => match english {
-                true => format!("{detail}; the object set kept the geometry, curation and tracks it held before the analysis"),
-                false => format!("{detail}；对象集保留了分析前的几何、整理与轨迹"),
+            Self::AnalysisStoppedKept(fault) => match english {
+                true => format!("{}; the object set kept the geometry, curation and tracks it held before the analysis", fault.text(Language::English)),
+                false => format!("{}；对象集保留了分析前的几何、整理与轨迹", fault.text(Language::Chinese)),
             },
             Self::SeedDetectedNone(name) => match english {
                 true => format!("the seed source {name} detected no objects"),

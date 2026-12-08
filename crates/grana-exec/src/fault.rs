@@ -22,8 +22,11 @@ impl Fault {
         Self { detail }
     }
 
-    pub fn describe(&self, subject: &str) -> String {
-        format!("{subject} failed after an internal fault: {}", self.detail)
+    pub fn describe(&self, subject: &str) -> grana_i18n::Fault {
+        grana_i18n::Fault::InternalFault {
+            subject: subject.to_string(),
+            detail: self.detail.clone(),
+        }
     }
 }
 

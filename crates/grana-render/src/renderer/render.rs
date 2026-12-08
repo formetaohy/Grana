@@ -115,6 +115,14 @@ impl Renderer {
         if frame.delivery.judges()
             && let Some(refinement) = self.conclude(device, frame.delivery.budget())?
         {
+            if std::env::var_os("GRANA_TRACE").is_some() {
+                eprintln!(
+                    "concluded acc={} gen={} refinement={:?}",
+                    self.info.accumulated,
+                    self.residence.generation(),
+                    refinement
+                );
+            }
             self.info.refinement = refinement;
             return Ok(self.info);
         }
@@ -190,7 +198,13 @@ impl Renderer {
                 self.await_sample(device, submitted)?;
             }
         }
-        self.info.refinement = self.residual.refinement(frame.delivery.budget());
+        self.info.refinement = match frame.delivery.judges() {
+            true => self.residual.refinement(frame.delivery.budget()),
+            false => match target.accumulated >= frame.delivery.budget() {
+                true => crate::Refinement::Spent { residual: 0.0 },
+                false => crate::Refinement::default(),
+            },
+        };
         profile::resolve(self.profiler.as_mut(), device, queue);
         if std::env::var_os("GRANA_TRACE").is_some() {
             eprintln!(
@@ -223,6 +237,16 @@ impl Renderer {
         self.record(gpu, &mut encoder, target, frame, prepared);
         self.accumulate(gpu, &mut encoder, target, frame, prepared);
         let judged = frame.delivery.judges() && self.judge(gpu, &mut encoder, target, frame);
+        if self.info.drawn
+            && target.accumulated.is_power_of_two()
+            && let Some(history) = target.temporal.as_ref()
+        {
+            encoder.copy_texture_to_texture(
+                history.mean_texture().as_image_copy(),
+                history.checkpoint_texture().as_image_copy(),
+                history.mean_texture().size(),
+            );
+        }
         if let Some(profiler) = self.profiler.as_mut() {
             profiler.mark(&mut encoder);
         }
@@ -689,7 +713,6 @@ impl Renderer {
             reset: prepared.started.refresh && restarted,
             clamp: prepared.started.clamps_history(),
             reach: prepared.reach,
-            exposure: frame.exposure,
             dummy_normal,
             dummy_volume,
         });
@@ -712,8 +735,12 @@ impl Renderer {
             return false;
         };
         let index = self.info.accumulated;
-        let judged =
-            index.is_multiple_of(crate::residual::MEASURE) && self.residual.outstanding().is_none();
+        let judged = index.is_power_of_two()
+            && index >= crate::residual::SETTLE_FLOOR
+            && self.residual.outstanding().is_none();
+        if !judged {
+            return false;
+        }
         self.residual.stage(
             device,
             upload,
@@ -723,10 +750,10 @@ impl Renderer {
                 region: frame.viewport,
                 exposure: frame.exposure,
                 index,
-                judged,
+                octave: index,
             },
         );
-        judged
+        true
     }
 
     fn conclude(

@@ -3,6 +3,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use grana_volume::Level;
 
 use crate::event::Event;
+use grana_i18n::Fault;
 
 use super::Slicer;
 
@@ -10,11 +11,11 @@ pub(super) fn segment(
     slicer: &Slicer<'_>,
     cancel: &AtomicBool,
     sink: &mut dyn FnMut(Event),
-) -> Result<(), String> {
+) -> Result<(), Fault> {
     let seeds = &slicer.request.seeds;
     let frames = slicer.reader.pyramid().frame_count();
     if seeds.len() != frames as usize {
-        return Err("the seed points cover every frame of the dataset".to_string());
+        return Err(Fault::SeedEveryFrame);
     }
     let depth = slicer.depth() as usize;
     let mut found = 0usize;
@@ -71,7 +72,7 @@ pub(super) fn segment(
         return Ok(());
     }
     if found == 0 {
-        return Err("the seed points mark no object".to_string());
+        return Err(Fault::SeedNoObject);
     }
     sink(Event::Done);
     Ok(())

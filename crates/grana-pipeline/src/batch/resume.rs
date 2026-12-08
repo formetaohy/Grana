@@ -4,6 +4,7 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 use grana_exec::Cancel;
+use grana_i18n::Fault;
 use grana_report::Quality;
 use grana_volume::Fingerprint;
 
@@ -63,12 +64,20 @@ pub(super) struct Evidence {
     pub(super) modified: Option<u64>,
 }
 
-pub(super) fn evidence(dataset: &Path, cancel: &Cancel) -> Result<Option<Evidence>, String> {
+pub(super) fn empty() -> Evidence {
+    Evidence {
+        content: Fingerprint::new([0; 32]),
+        bytes: 0,
+        modified: None,
+    }
+}
+
+pub(super) fn evidence(dataset: &Path, cancel: &Cancel) -> Result<Option<Evidence>, Fault> {
     match std::fs::metadata(dataset) {
-        Err(error) => Err(format!(
-            "the batch cannot measure {}: {error}",
-            dataset.display()
-        )),
+        Err(error) => Err(Fault::Read {
+            path: dataset.display().to_string(),
+            detail: error.to_string(),
+        }),
         Ok(metadata) if metadata.is_dir() => directory_evidence(dataset, cancel),
         Ok(metadata) => {
             let mut hasher = Sha256::new();
@@ -84,7 +93,7 @@ pub(super) fn evidence(dataset: &Path, cancel: &Cancel) -> Result<Option<Evidenc
     }
 }
 
-fn directory_evidence(root: &Path, cancel: &Cancel) -> Result<Option<Evidence>, String> {
+fn directory_evidence(root: &Path, cancel: &Cancel) -> Result<Option<Evidence>, Fault> {
     let mut entries = Vec::new();
     if !collect(root, root, &mut entries, cancel)? {
         return Ok(None);
@@ -122,23 +131,24 @@ fn collect(
     folder: &Path,
     entries: &mut Vec<Entry>,
     cancel: &Cancel,
-) -> Result<bool, String> {
+) -> Result<bool, Fault> {
     if cancel.cancelled() {
         return Ok(false);
     }
-    let listing = std::fs::read_dir(folder)
-        .map_err(|error| format!("the batch cannot list {}: {error}", folder.display()))?;
+    let listing = std::fs::read_dir(folder).map_err(|error| Fault::Read {
+        path: folder.display().to_string(),
+        detail: error.to_string(),
+    })?;
     for entry in listing {
-        let entry = entry.map_err(|error| {
-            format!(
-                "the batch cannot read an entry of {}: {error}",
-                folder.display()
-            )
+        let entry = entry.map_err(|error| Fault::Read {
+            path: folder.display().to_string(),
+            detail: error.to_string(),
         })?;
         let path = entry.path();
-        let metadata = entry
-            .metadata()
-            .map_err(|error| format!("the batch cannot measure {}: {error}", path.display()))?;
+        let metadata = entry.metadata().map_err(|error| Fault::Read {
+            path: path.display().to_string(),
+            detail: error.to_string(),
+        })?;
         if metadata.is_dir() {
             if !collect(root, &path, entries, cancel)? {
                 return Ok(false);
@@ -175,24 +185,20 @@ fn modified(metadata: &std::fs::Metadata) -> Option<u64> {
         .map(|elapsed| elapsed.as_secs())
 }
 
-fn digest_file(hasher: &mut Sha256, path: &Path, cancel: &Cancel) -> Result<bool, String> {
+fn digest_file(hasher: &mut Sha256, path: &Path, cancel: &Cancel) -> Result<bool, Fault> {
     use std::io::Read;
-    let mut file = std::fs::File::open(path).map_err(|error| {
-        format!(
-            "the batch cannot open {} to fingerprint it: {error}",
-            path.display()
-        )
+    let mut file = std::fs::File::open(path).map_err(|error| Fault::Read {
+        path: path.display().to_string(),
+        detail: error.to_string(),
     })?;
     let mut buffer = vec![0u8; CHUNK];
     loop {
         if cancel.cancelled() {
             return Ok(false);
         }
-        let count = file.read(&mut buffer).map_err(|error| {
-            format!(
-                "the batch cannot read {} to fingerprint it: {error}",
-                path.display()
-            )
+        let count = file.read(&mut buffer).map_err(|error| Fault::Read {
+            path: path.display().to_string(),
+            detail: error.to_string(),
         })?;
         if count == 0 {
             return Ok(true);

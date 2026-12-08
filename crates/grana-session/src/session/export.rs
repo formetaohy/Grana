@@ -728,7 +728,14 @@ impl Session {
             }
         }
         if !failed.is_empty() {
-            let detail = format!("could not write every mesh: {}", failed.join("; "));
+            let detail = format!(
+                "could not write every mesh: {}",
+                failed
+                    .iter()
+                    .map(ToString::to_string)
+                    .collect::<Vec<_>>()
+                    .join("; ")
+            );
             for failure in failed {
                 grana_log::error!(target: "grana::session", %failure, "a mesh export failed");
             }

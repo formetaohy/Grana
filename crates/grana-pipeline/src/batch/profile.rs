@@ -1,13 +1,13 @@
 use std::path::Path;
 
 use grana_chart::{DistributionStyle, Heading, Page, SeriesPage};
-use grana_i18n::Language;
+use grana_i18n::{Fault, Language};
 use grana_profile::Profile;
 use grana_scene::{Annotation, Scene};
 
 const FALLBACK_TINT: [f32; 3] = [0.72, 0.78, 0.88];
 
-pub(super) fn write(scene: &Scene, folder: &Path, language: Language) -> Result<Vec<Page>, String> {
+pub(super) fn write(scene: &Scene, folder: &Path, language: Language) -> Result<Vec<Page>, Fault> {
     let tints = scene
         .dataset
         .channels()
@@ -25,8 +25,12 @@ pub(super) fn write(scene: &Scene, folder: &Path, language: Language) -> Result<
             grana_scene::slug(annotation.name())
         );
         let csv = format!("{stem}.csv");
-        grana_file::write(&folder.join(&csv), table(profile).as_bytes())
-            .map_err(|error| format!("failed to write {csv}: {error}"))?;
+        grana_file::write(&folder.join(&csv), table(profile).as_bytes()).map_err(|error| {
+            Fault::Write {
+                path: folder.join(&csv).display().to_string(),
+                detail: error.to_string(),
+            }
+        })?;
         let page = page(
             annotation,
             profile,

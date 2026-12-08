@@ -15,6 +15,7 @@ use grana_volume::{Level, VoxelData};
 
 use crate::channels::Channels;
 use crate::event::Event;
+use grana_i18n::Fault;
 
 pub struct InteropRequest {
     file: String,
@@ -42,14 +43,20 @@ pub fn interop(
     request: InteropRequest,
     cancel: &AtomicBool,
     sink: &mut dyn FnMut(Event),
-) -> Result<(), String> {
+) -> Result<(), Fault> {
     let spacing = reader.pyramid().level(0).spacing();
     let fallback = spacing.axes();
     let (lineage, objects) = grana_interop::geff::read_objects(Path::new(&request.file), fallback)
-        .map_err(|error| error.to_string())?;
+        .map_err(|error| Fault::Read {
+            path: request.file.clone(),
+            detail: error.to_string(),
+        })?;
     let tracks = lineage
         .tracks(reader.pyramid().frame_interval())
-        .map_err(|error| error.to_string())?;
+        .map_err(|error| Fault::Read {
+            path: request.file.clone(),
+            detail: error.to_string(),
+        })?;
     let frames = group(&lineage);
     let total = frames.len();
     sink(Event::Progress {
@@ -87,7 +94,7 @@ pub fn interop(
                 )?;
                 ObjectFrame::Surfaces(
                     SurfaceSet::paged(0, ids, &request.store, mesh, statistics, table)
-                        .map_err(|error| error.to_string())?,
+                        .map_err(|error| Fault::external(error.to_string()))?,
                 )
             }
             Kind::Filaments => {
@@ -98,7 +105,7 @@ pub fn interop(
                 let skeletons = vec![Skeleton::default(); statistics.len()];
                 ObjectFrame::Filaments(
                     FilamentSet::paged(0, ids, &request.store, mesh, statistics, skeletons, table)
-                        .map_err(|error| error.to_string())?,
+                        .map_err(|error| Fault::external(error.to_string()))?,
                 )
             }
         };
@@ -159,7 +166,7 @@ fn surfaces(
     slots: &[usize],
     detections: &[grana_interop::Detection],
     objects: &Objects,
-) -> Result<(Mesh, Vec<SurfaceStatistics>), String> {
+) -> Result<(Mesh, Vec<SurfaceStatistics>), Fault> {
     let mut vertices = Vec::new();
     let mut indices = Vec::new();
     let mut statistics = Vec::with_capacity(slots.len());
@@ -172,7 +179,7 @@ fn surfaces(
             area,
         } = shape
         else {
-            return Err("a surface graph holds a shape that is not a surface".to_string());
+            return Err(Fault::GraphNotSurface);
         };
         let base = vertices.len() as u32;
         for (position, normal) in mesh.positions().iter().zip(mesh.normals()) {
@@ -204,7 +211,7 @@ fn filaments(
     slots: &[usize],
     detections: &[grana_interop::Detection],
     objects: &Objects,
-) -> Result<(Mesh, Vec<FilamentStatistics>), String> {
+) -> Result<(Mesh, Vec<FilamentStatistics>), Fault> {
     let mut vertices = Vec::new();
     let mut indices = Vec::new();
     let mut statistics = Vec::with_capacity(slots.len());
@@ -221,7 +228,7 @@ fn filaments(
             nodes,
         } = shape
         else {
-            return Err("a filament graph holds a shape that is not a filament".to_string());
+            return Err(Fault::GraphNotFilament);
         };
         let base = vertices.len() as u32;
         for (position, normal) in mesh.positions().iter().zip(mesh.normals()) {
@@ -262,18 +269,17 @@ fn intensities(
     detections: &[grana_interop::Detection],
     objects: &Objects,
     samples: &Option<HashMap<u64, Vec<SampleStatistics>>>,
-) -> Result<IntensityTable, String> {
+) -> Result<IntensityTable, Fault> {
     if let Some(samples) = samples {
         let channels = objects.channels();
         let mut values = Vec::with_capacity(slots.len() * channels);
         for slot in slots {
             let detection = &detections[*slot];
-            let measured = samples.get(&detection.id()).ok_or_else(|| {
-                format!(
-                    "the graph carries no intensities for node {}",
-                    detection.id()
-                )
-            })?;
+            let measured = samples
+                .get(&detection.id())
+                .ok_or_else(|| Fault::GraphNoIntensity {
+                    node: detection.id().to_string(),
+                })?;
             values.extend(measured.iter().copied().map(Some));
         }
         return Ok(IntensityTable::new(channels, values));
@@ -297,7 +303,7 @@ fn measure(
     time: u32,
     spots: &[Spot],
     warps: &grana_warp::Warps,
-) -> Result<IntensityTable, String> {
+) -> Result<IntensityTable, Fault> {
     let channels = reader.pyramid().channel_count();
     let extent = info.extent();
     let dims = [extent.x(), extent.y(), extent.z()];
@@ -329,7 +335,7 @@ fn measure(
             ];
             let data: VoxelData = reader
                 .read_region(time, 0, channel, &ranges, warps)
-                .map_err(|error| error.to_string())?;
+                .map_err(|error| Fault::external(error.to_string()))?;
             let mut samples = vec![0.0f64; data.voxel_count()];
             data.write_wide_values_absent_as_nan(
                 reader.pyramid().channels()[channel].no_data(),

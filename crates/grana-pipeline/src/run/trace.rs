@@ -17,6 +17,7 @@ use rayon::prelude::*;
 
 use crate::channels::Channels;
 use crate::surface::occupancy;
+use grana_i18n::Fault;
 
 pub enum SurfaceEvent {
     Progress { done: usize, total: usize },
@@ -71,17 +72,19 @@ pub fn trace(
     request: TraceRequest,
     cancel: &AtomicBool,
     sink: &mut dyn FnMut(SurfaceEvent),
-) -> Result<(), String> {
+) -> Result<(), Fault> {
     let pyramid = reader.pyramid();
     let level = request.level;
     let info = pyramid
         .channels()
         .get(request.channel)
-        .ok_or_else(|| format!("the dataset holds no channel {}", request.channel + 1))?;
+        .ok_or(Fault::ChannelMissing {
+            channel: request.channel + 1,
+        })?;
     let extent = level.extent();
     let dims = [extent.x(), extent.y(), extent.z()];
     if dims.contains(&0) {
-        return Err("the dataset holds no voxel to trace a surface from".to_string());
+        return Err(Fault::NoVoxelTrace);
     }
     let channels = pyramid.channel_count();
     let format = info.format();
@@ -201,7 +204,7 @@ pub fn trace(
     );
     let intensities = IntensityTable::new(channels, measured);
     let set = SurfaceSet::paged(0, ids, &request.store, traced.mesh, objects, intensities)
-        .map_err(|error| error.to_string())?;
+        .map_err(|error| Fault::external(error.to_string()))?;
     sink(SurfaceEvent::Surface { set });
     Ok(())
 }
@@ -222,14 +225,14 @@ struct Reader<'a> {
 }
 
 impl Reader<'_> {
-    fn read(&self, channel: usize, z: Range<u32>) -> Result<VoxelData, String> {
+    fn read(&self, channel: usize, z: Range<u32>) -> Result<VoxelData, Fault> {
         let warps = self
             .drifts
             .warps(self.time, self.reader.pyramid().channel_count());
         let ranges = [0..self.dims[0], 0..self.dims[1], z];
         self.reader
             .read_region(self.time, 0, channel, &ranges, &warps)
-            .map_err(|error| error.to_string())
+            .map_err(|error| Fault::external(error.to_string()))
     }
 }
 
@@ -299,7 +302,7 @@ impl<'a> Closing<'a> {
         self.source.dims[0] as usize * self.source.dims[1] as usize
     }
 
-    fn advance(&mut self, until: u32) -> Result<(), String> {
+    fn advance(&mut self, until: u32) -> Result<(), Fault> {
         let depth = self.source.dims[2];
         let until = until.min(depth);
         let plane = self.plane();
@@ -324,7 +327,7 @@ impl<'a> Closing<'a> {
         Ok(())
     }
 
-    fn hold(&mut self, low: u32, high: u32) -> Result<(), String> {
+    fn hold(&mut self, low: u32, high: u32) -> Result<(), Fault> {
         let plane = self.plane();
         assert!(
             self.raw_from <= low && low <= self.raw_to && self.raw_to <= high,
@@ -345,7 +348,7 @@ impl<'a> Closing<'a> {
         Ok(())
     }
 
-    fn read(&mut self, from: u32, to: u32) -> Result<(), String> {
+    fn read(&mut self, from: u32, to: u32) -> Result<(), Fault> {
         let plane = self.plane();
         let batch = self.source.windows.max(1);
         let mut z = from;
@@ -360,7 +363,7 @@ impl<'a> Closing<'a> {
                         .read(self.channel, at..at + 1)
                         .map(|data| (at, data))
                 })
-                .collect::<Result<Vec<_>, String>>()?;
+                .collect::<Result<Vec<_>, Fault>>()?;
             for (at, data) in fetched {
                 let start = (at - self.raw_from) as usize * plane;
                 labels_into(&data, &mut self.planes[start..start + plane]);
@@ -471,7 +474,7 @@ fn measure(
     no_data: Option<NoData>,
     window: &ScanWindow,
     voxels: &mut LabelVoxels,
-) -> Result<(), String> {
+) -> Result<(), Fault> {
     let extent = cubes.extent();
     let plane = extent[0] as usize * extent[1] as usize;
     let mut z = window.span.start;

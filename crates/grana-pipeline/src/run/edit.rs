@@ -11,21 +11,17 @@ pub fn edit(
     voxel: Spacing,
     store: Option<&Arc<SpillStore>>,
     ids: &ObjectIdSource,
-) -> Result<Vec<crate::run::EditedFrame>, String> {
+) -> Result<Vec<crate::run::EditedFrame>, grana_i18n::Fault> {
     let mut edited = Vec::new();
     for (frame, edits) in grouped(edits) {
         if frame >= source.frames() {
-            return Err(format!(
-                "the surface edits name frame {frame}, which the object set does not hold"
-            ));
+            return Err(grana_i18n::Fault::EditFrame { frame });
         }
         let Some(current) = source.frame(frame) else {
-            return Err(format!(
-                "the surface edits name frame {frame}, which detected no objects"
-            ));
+            return Err(grana_i18n::Fault::EditNoObjects { frame });
         };
         let ObjectFrame::Surfaces(set) = current.as_ref() else {
-            return Err("only surfaces can be merged or split".to_string());
+            return Err(grana_i18n::Fault::SurfaceMergeOnly);
         };
         let mut next: Option<SurfaceSet> = None;
         for edit in edits {

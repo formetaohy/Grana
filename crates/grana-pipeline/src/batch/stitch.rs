@@ -1,6 +1,7 @@
 use std::path::Path;
 
 use grana_exec::Cancel;
+use grana_i18n::Fault;
 use grana_i18n::stage::Stage;
 use grana_image::Source;
 use grana_protocol::StitchSpec;
@@ -16,19 +17,24 @@ pub(super) fn place(
     spec: &StitchSpec,
     progress: &Progress<'_>,
     cancel: &Cancel,
-) -> Result<(), String> {
-    let folder = grana_stitch::folder(dataset.path()).map_err(|error| error.to_string())?;
+) -> Result<(), Fault> {
+    let folder = grana_stitch::folder(dataset.path()).map_err(|error| Fault::Read {
+        path: dataset.path().display().to_string(),
+        detail: error.to_string(),
+    })?;
     if folder.count() != spec.tiles() {
-        return Err(format!(
-            "{} holds {} tiles and the grid names {}",
-            dataset.path().display(),
-            folder.count(),
-            spec.tiles()
-        ));
+        return Err(Fault::TileCount {
+            path: dataset.path().display().to_string(),
+            tiles: folder.count(),
+            grid: spec.tiles(),
+        });
     }
     let channel = folder
         .channel(dataset.scene(), &spec.channel)
-        .map_err(|error| error.to_string())?;
+        .map_err(|error| Fault::Read {
+            path: dataset.path().display().to_string(),
+            detail: error.to_string(),
+        })?;
     let tiles = folder.tiles().to_vec();
     let folder = output.join(STITCHED).join(dataset.key());
     let path = folder.join(format!(
@@ -50,8 +56,10 @@ pub(super) fn place(
             dataset: dataset.title(),
         },
     });
-    std::fs::create_dir_all(&folder)
-        .map_err(|error| format!("failed to create {}: {error}", folder.display()))?;
+    std::fs::create_dir_all(&folder).map_err(|error| Fault::Create {
+        path: folder.display().to_string(),
+        detail: error.to_string(),
+    })?;
     let request = Request {
         tiles,
         output: path.clone(),
@@ -63,7 +71,7 @@ pub(super) fn place(
     match grana_stitch::stitch(&request, cancel) {
         Ok(_) => {}
         Err(_) if cancel.cancelled() => return Ok(()),
-        Err(error) => return Err(error.to_string()),
+        Err(error) => return Err(Fault::external(error.to_string())),
     }
     dataset.set_stitched(path);
     Ok(())

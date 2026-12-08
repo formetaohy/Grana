@@ -9,6 +9,7 @@ use grana_scene::{Alignment, ObjectFrame};
 
 use crate::channels::Channels;
 use crate::event::Event;
+use grana_i18n::Fault;
 
 const TILE: u32 = 64;
 const SAMPLE_LEVEL: usize = 0;
@@ -42,14 +43,17 @@ pub fn localization(
     request: LocalizationRequest,
     cancel: &AtomicBool,
     sink: &mut dyn FnMut(Event),
-) -> Result<(), String> {
+) -> Result<(), Fault> {
     let pyramid = reader.pyramid();
     let level = pyramid.level(SAMPLE_LEVEL);
     let frames = pyramid.frame_count();
     let path = Path::new(&request.file);
     let mut carry_on = |_done: u64, _total: u64| !cancel.load(Ordering::Relaxed);
-    let Some(mut table) = localization::open(path, level, frames, &mut carry_on)
-        .map_err(|error| error.to_string())?
+    let Some(mut table) =
+        localization::open(path, level, frames, &mut carry_on).map_err(|error| Fault::Read {
+            path: request.file.clone(),
+            detail: error.to_string(),
+        })?
     else {
         return Ok(());
     };
@@ -67,9 +71,10 @@ pub fn localization(
         if cancel.load(Ordering::Relaxed) {
             return Ok(());
         }
-        let Some(frame) = table
-            .next(&mut carry_on)
-            .map_err(|error| error.to_string())?
+        let Some(frame) = table.next(&mut carry_on).map_err(|error| Fault::Read {
+            path: request.file.clone(),
+            detail: error.to_string(),
+        })?
         else {
             break;
         };
@@ -101,7 +106,7 @@ fn spots(
     entries: &[Localization],
     alignment: &Alignment,
     ids: &ObjectIdSource,
-) -> Result<Option<SpotSet>, String> {
+) -> Result<Option<SpotSet>, Fault> {
     if entries.is_empty() {
         return Ok(None);
     }
@@ -131,7 +136,7 @@ fn intensities(
     time: u32,
     spots: &[Spot],
     warps: &grana_warp::Warps,
-) -> Result<IntensityTable, String> {
+) -> Result<IntensityTable, Fault> {
     let channels = reader.pyramid().channel_count();
     let level = reader.pyramid().level(SAMPLE_LEVEL);
     let extent = level.extent();
@@ -160,9 +165,9 @@ fn intensities(
         for channel in 0..channels {
             let data = reader
                 .read_region(time, SAMPLE_LEVEL, channel, &ranges, warps)
-                .map_err(|error| error.to_string())?;
+                .map_err(|error| Fault::external(error.to_string()))?;
             if data.voxel_count() != size.iter().product::<usize>() {
-                return Err("the sampled tile disagrees with its extent".to_string());
+                return Err(Fault::TileExtent);
             }
             let mut samples = vec![0.0f64; data.voxel_count()];
             let no_data = reader.pyramid().channels()[channel].no_data();

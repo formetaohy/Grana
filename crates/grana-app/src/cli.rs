@@ -216,12 +216,18 @@ pub fn batch(
                     grana_log::out!("{line}");
                 }
                 Outcome::Failed { detail } => {
-                    grana_log::alert!("{}", console::dataset_failed(language, &detail));
+                    grana_log::alert!(
+                        "{}",
+                        console::dataset_failed(language, &detail.text(language))
+                    );
                     failures += 1;
                 }
             },
             BatchEvent::Failed(detail) => {
-                grana_log::alert!("{}", console::batch_failed(language, &detail));
+                grana_log::alert!(
+                    "{}",
+                    console::batch_failed(language, &detail.text(language))
+                );
                 failures += 1;
             }
             BatchEvent::Comparison(report) => {
@@ -347,9 +353,12 @@ pub fn render(arguments: &[String]) -> Option<ExitCode> {
             grana_log::out!("{}", path.display());
             Some(ExitCode::SUCCESS)
         }
-        Err(detail) => {
-            grana_log::error!(target: "grana::render", %detail, "the render failed");
-            grana_log::alert!("{}", console::render_failed(language(), &detail));
+        Err(fault) => {
+            grana_log::error!(target: "grana::render", detail = %fault, "the render failed");
+            grana_log::alert!(
+                "{}",
+                console::render_failed(language(), &fault.text(language()))
+            );
             Some(ExitCode::FAILURE)
         }
     }

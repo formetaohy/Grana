@@ -1,5 +1,6 @@
 use std::path::{Path, PathBuf};
 
+use grana_i18n::Fault;
 use grana_scene::{ObjectSetId, Scene};
 use grana_ui::Ui;
 
@@ -11,7 +12,7 @@ pub(crate) fn write(
     set: ObjectSetId,
     path: &Path,
     size: [u32; 2],
-) -> Result<PathBuf, String> {
+) -> Result<PathBuf, Fault> {
     let Surface {
         device,
         queue,
@@ -19,10 +20,12 @@ pub(crate) fn write(
         pipelines,
     } = *surface;
     let Some(object) = scene.objects.get(set) else {
-        return Err("the lineage names an object set the scene does not hold".to_string());
+        return Err(Fault::LineageSetMissing);
     };
     let Some(tracks) = object.tracks().map(|layer| layer.set()) else {
-        return Err(format!("{} holds no tracked lineage", object.name()));
+        return Err(Fault::LineageNone {
+            name: object.name().to_string(),
+        });
     };
     let frames = scene.frame_count();
     if tracks
@@ -31,24 +34,24 @@ pub(crate) fn write(
         .flat_map(|track| track.nodes())
         .any(|node| node.time() >= frames)
     {
-        return Err(format!(
-            "the lineage of {} names a frame outside the {frames} frames",
-            object.name()
-        ));
+        return Err(Fault::LineageFrame {
+            name: object.name().to_string(),
+            frames: frames as usize,
+        });
     }
-    let page = grana_figure::lineage::page_size(tracks.len(), size[0])?;
+    let page = grana_figure::lineage::page_size(tracks.len(), size[0])
+        .map_err(|error| Fault::external(error.to_string()))?;
     if page != size {
-        return Err(format!(
-            "a lineage of {} tracks spans {} × {} points, not {} × {}",
-            tracks.len(),
-            page[0],
-            page[1],
-            size[0],
-            size[1]
-        ));
+        return Err(Fault::LineagePoints {
+            tracks: tracks.len(),
+            wide: page[0],
+            tall: page[1],
+            width: size[0],
+            height: size[1],
+        });
     }
-    let page_format = grana_page::Format::of(path)
-        .ok_or_else(|| grana_page::Format::error(path, "a lineage page"))?;
+    let page_format =
+        grana_page::Format::of(path).ok_or_else(|| grana_page::Format::fault(path))?;
     let colors = tracks
         .layout()
         .order()

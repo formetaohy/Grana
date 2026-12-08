@@ -1,3 +1,4 @@
+use grana_i18n::Fault;
 use grana_i18n::task::Label;
 use grana_i18n::what::What;
 use std::path::PathBuf;
@@ -13,7 +14,7 @@ use crate::task::{Poll, Progress};
 
 use grana_i18n::notice::Notice;
 pub(super) struct DatasetExport {
-    task: Progress<Result<Summary, String>>,
+    task: Progress<Result<Summary, Fault>>,
     subject: String,
 }
 
@@ -88,7 +89,7 @@ impl DatasetExport {
         self.task.stepped()
     }
 
-    pub(super) fn poll(&mut self) -> Poll<Result<Summary, String>> {
+    pub(super) fn poll(&mut self) -> Poll<Result<Summary, Fault>> {
         let outcome = self.task.poll();
         match &outcome {
             Poll::Event(Ok(summary)) => {
@@ -101,8 +102,8 @@ impl DatasetExport {
                     "the dataset export finished"
                 );
             }
-            Poll::Event(Err(detail)) => {
-                grana_log::error!(target: "grana::session", %detail, "the dataset export failed");
+            Poll::Event(Err(fault)) => {
+                grana_log::error!(target: "grana::session", detail = %fault, "the dataset export failed");
             }
             Poll::Empty | Poll::Closed => {}
         }
@@ -154,11 +155,11 @@ impl super::Session {
         }
         let cropped = match cropped_levels(scene.region, &stored) {
             Ok(cropped) => cropped,
-            Err(detail) => {
+            Err(fault) => {
                 self.notices.say(crate::Message::error(Notice::context(
                     What::Exporting,
                     scene.dataset.name(),
-                    Notice::detail(detail),
+                    Notice::fault(fault),
                 )));
                 return;
             }
@@ -168,14 +169,14 @@ impl super::Session {
             .objects
             .iter()
             .map(|set| LabelLayer::of(set, &cropped.levels))
-            .collect::<Result<Vec<_>, String>>()
+            .collect::<Result<Vec<_>, Fault>>()
         {
             Ok(labels) => labels.into_iter().flatten().collect::<Vec<_>>(),
-            Err(detail) => {
+            Err(fault) => {
                 self.notices.say(crate::Message::error(Notice::context(
                     What::Exporting,
                     scene.dataset.name(),
-                    Notice::detail(detail),
+                    Notice::fault(fault),
                 )));
                 return;
             }
@@ -224,7 +225,7 @@ impl super::Session {
         self.tasks.dataset = Some(DatasetExport::start(request));
     }
 
-    pub(super) fn finish_dataset(&mut self, subject: String, outcome: Result<Summary, String>) {
+    pub(super) fn finish_dataset(&mut self, subject: String, outcome: Result<Summary, Fault>) {
         self.notices.say(match outcome {
             Ok(written) => {
                 let tiff =
@@ -249,10 +250,10 @@ impl super::Session {
                     }
                 })
             }
-            Err(detail) => crate::Message::error(Notice::context(
+            Err(fault) => crate::Message::error(Notice::context(
                 What::Exporting,
                 subject,
-                Notice::detail(detail),
+                Notice::fault(fault),
             )),
         });
     }

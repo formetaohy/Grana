@@ -1,6 +1,7 @@
 use std::path::{Path, PathBuf};
 
 use grana_chart::Page as Chart;
+use grana_i18n::Fault;
 use grana_text::{Contour, Curve};
 use grana_ui::{Color, Corners, Mark, Rect};
 use grana_vector::{Document, Paint, Rgba, Shape};
@@ -12,12 +13,12 @@ pub fn write(
     format: Format,
     size: [u32; 2],
     marks: &[Mark],
-) -> Result<PathBuf, String> {
+) -> Result<PathBuf, Fault> {
     let page = canvas(size, marks)?;
     write_document(path, format, &Document::of(page))
 }
 
-pub fn write_document(path: &Path, format: Format, document: &Document) -> Result<PathBuf, String> {
+pub fn write_document(path: &Path, format: Format, document: &Document) -> Result<PathBuf, Fault> {
     assert!(
         !document.pages().is_empty(),
         "a vector document holds at least one page"
@@ -26,21 +27,22 @@ pub fn write_document(path: &Path, format: Format, document: &Document) -> Resul
         Format::Svg => match document.pages() {
             [page] => grana_vector::write_svg(page).into_bytes(),
             pages => {
-                return Err(format!(
-                    "{} is written as SVG one page at a time, not {} pages",
-                    path.display(),
-                    pages.len()
-                ));
+                return Err(Fault::SvgPages {
+                    path: path.display().to_string(),
+                    pages: pages.len(),
+                });
             }
         },
         Format::Pdf => grana_vector::write_pdf(document),
     };
-    grana_file::write(path, &bytes)
-        .map_err(|error| format!("failed to write {}: {error}", path.display()))?;
+    grana_file::write(path, &bytes).map_err(|error| Fault::Write {
+        path: path.display().to_string(),
+        detail: error.to_string(),
+    })?;
     Ok(path.to_path_buf())
 }
 
-pub fn compose(pages: &[Chart]) -> Result<Document, String> {
+pub fn compose(pages: &[Chart]) -> Result<Document, Fault> {
     assert!(
         !pages.is_empty(),
         "a vector document holds at least one page"
@@ -55,16 +57,16 @@ pub fn compose(pages: &[Chart]) -> Result<Document, String> {
     Ok(document)
 }
 
-pub fn canvas(size: [u32; 2], marks: &[Mark]) -> Result<grana_vector::Page, String> {
+pub fn canvas(size: [u32; 2], marks: &[Mark]) -> Result<grana_vector::Page, Fault> {
     if size[0] == 0 || size[1] == 0 {
-        return Err("a vector page covers at least one point".to_string());
+        return Err(Fault::VectorPoint);
     }
     let mut page = grana_vector::Page::new(size[0] as f32, size[1] as f32);
     push(&mut page, marks)?;
     Ok(page)
 }
 
-pub fn push(page: &mut grana_vector::Page, marks: &[Mark]) -> Result<(), String> {
+pub fn push(page: &mut grana_vector::Page, marks: &[Mark]) -> Result<(), Fault> {
     for mark in marks {
         match *mark {
             Mark::Rect {
@@ -182,9 +184,7 @@ pub fn push(page: &mut grana_vector::Page, marks: &[Mark]) -> Result<(), String>
                 page.push(shape);
             }
             Mark::Bitmap { .. } => {
-                return Err(
-                    "a vector page holds outlines, lines and fields, not rasters".to_string(),
-                );
+                return Err(Fault::VectorRaster);
             }
         }
     }

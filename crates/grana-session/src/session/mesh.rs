@@ -12,7 +12,7 @@ use crate::task::{Poll, Progress};
 pub(super) enum Outcome {
     Written(PathBuf),
     Empty,
-    Failed(String),
+    Failed(grana_i18n::Fault),
 }
 
 pub(super) struct Meshes {
@@ -37,7 +37,7 @@ impl Meshes {
                 let outcome = match job.write(cancel) {
                     Ok(Export::Written) => Outcome::Written(target),
                     Ok(Export::Empty) => Outcome::Empty,
-                    Err(detail) => Outcome::Failed(detail),
+                    Err(fault) => Outcome::Failed(fault),
                 };
                 outcomes.push((set, outcome));
             }

@@ -3,13 +3,13 @@ use std::path::Path;
 use grana_chart::{
     Axis, Curve, CurvePoint, DistributionStyle, Heading, Page, SeriesChart, SeriesPage,
 };
-use grana_i18n::Language;
+use grana_i18n::{Fault, Language};
 use grana_measure::Unit;
 use grana_scene::{ObjectKind, ObjectSet, Scene};
 
 use crate::sholl::Sweep;
 
-pub(super) fn write(scene: &Scene, folder: &Path, language: Language) -> Result<Vec<Page>, String> {
+pub(super) fn write(scene: &Scene, folder: &Path, language: Language) -> Result<Vec<Page>, Fault> {
     let mut pages = Vec::new();
     for set in scene
         .objects
@@ -20,8 +20,12 @@ pub(super) fn write(scene: &Scene, folder: &Path, language: Language) -> Result<
             continue;
         };
         let file = format!("{}-sholl.csv", set.key().as_str());
-        grana_file::write(&folder.join(&file), sweep.text().as_bytes())
-            .map_err(|error| format!("failed to write {file}: {error}"))?;
+        grana_file::write(&folder.join(&file), sweep.text().as_bytes()).map_err(|error| {
+            Fault::Write {
+                path: folder.join(&file).display().to_string(),
+                detail: error.to_string(),
+            }
+        })?;
         if sweep.objects() == 0 {
             continue;
         }

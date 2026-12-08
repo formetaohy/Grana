@@ -29,13 +29,14 @@ impl RowState {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum RowDetail {
     Empty,
     Progress { done: usize, total: usize },
     Objects(usize),
     Recorded(Box<RowDetail>),
     Cleared,
+    Fault(crate::Fault),
     Reason(String),
 }
 
@@ -53,6 +54,7 @@ impl RowDetail {
                 }
             }
             Self::Cleared => Some(correction_cleared(language).to_string()),
+            Self::Fault(fault) => Some(fault.text(language)),
             Self::Reason(reason) => Some(reason.clone()),
         }
     }

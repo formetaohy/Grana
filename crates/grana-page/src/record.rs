@@ -1,6 +1,7 @@
 use std::path::{Path, PathBuf};
 
 use grana_chart::Page;
+use grana_i18n::Fault;
 use grana_text::{Contour, Curve};
 use grana_ui::{Color, Corners, Mark, Rect, Vec2};
 
@@ -30,9 +31,11 @@ impl Recorded {
         title: &str,
         detail: &str,
         plate: Option<&str>,
-    ) -> Result<Self, String> {
-        let raster = grana_raster::read(path)
-            .map_err(|error| format!("the snapshot {} cannot be read: {error}", path.display()))?;
+    ) -> Result<Self, Fault> {
+        let raster = grana_raster::read(path).map_err(|error| Fault::Read {
+            path: path.display().to_string(),
+            detail: error.to_string(),
+        })?;
         Ok(Self {
             size: raster.size(),
             marks: Vec::new(),
@@ -67,31 +70,25 @@ impl Recorded {
         self.plate.as_deref()
     }
 
-    pub fn raster(&self) -> Result<grana_raster::Raster, String> {
-        let image = self
-            .image
-            .as_deref()
-            .ok_or_else(|| "a recorded page carries no picture to read".to_string())?;
-        let raster = grana_raster::read(image).map_err(|error| {
-            format!(
-                "the recorded picture {} cannot be read: {error}",
-                image.display()
-            )
+    pub fn raster(&self) -> Result<grana_raster::Raster, Fault> {
+        let image = self.image.as_deref().ok_or(Fault::RecordedNoPicture)?;
+        let raster = grana_raster::read(image).map_err(|error| Fault::Read {
+            path: image.display().to_string(),
+            detail: error.to_string(),
         })?;
         if raster.size() != self.size {
-            return Err(format!(
-                "the recorded picture {} spans {} by {}, not the page's {} by {}",
-                image.display(),
-                raster.width(),
-                raster.height(),
-                self.size[0],
-                self.size[1]
-            ));
+            return Err(Fault::RecordedSize {
+                path: image.display().to_string(),
+                width: raster.width(),
+                height: raster.height(),
+                page_width: self.size[0],
+                page_height: self.size[1],
+            });
         }
         Ok(raster)
     }
 
-    pub fn encode(pages: &[Self]) -> Result<String, String> {
+    pub fn encode(pages: &[Self]) -> Result<String, Fault> {
         let records = pages
             .iter()
             .map(|page| {
@@ -101,7 +98,7 @@ impl Recorded {
                         .marks
                         .iter()
                         .map(MarkRecord::of)
-                        .collect::<Result<Vec<_>, String>>()?,
+                        .collect::<Result<Vec<_>, Fault>>()?,
                     image: page
                         .image
                         .as_ref()
@@ -112,28 +109,37 @@ impl Recorded {
                     plate: page.plate.clone(),
                 })
             })
-            .collect::<Result<Vec<_>, String>>()?;
-        toml::to_string(&PageRecords { pages: records })
-            .map_err(|error| format!("a page cannot be recorded: {error}"))
+            .collect::<Result<Vec<_>, Fault>>()?;
+        toml::to_string(&PageRecords { pages: records }).map_err(|error| Fault::PageSerialize {
+            detail: error.to_string(),
+        })
     }
 
-    pub fn decode(text: &str) -> Result<Vec<Self>, String> {
+    pub fn decode(text: &str) -> Result<Vec<Self>, Fault> {
         let records = toml::from_str::<PageRecords>(text)
-            .map_err(|error| format!("a recorded page cannot be read: {error}"))?
+            .map_err(|error| Fault::PageParse {
+                detail: error.to_string(),
+            })?
             .pages;
         records.into_iter().map(PageRecord::into_page).collect()
     }
 
-    pub fn write(path: &Path, pages: &[Self]) -> Result<(), String> {
-        grana_file::write(path, Self::encode(pages)?.as_bytes())
-            .map_err(|error| format!("failed to write {}: {error}", path.display()))
+    pub fn write(path: &Path, pages: &[Self]) -> Result<(), Fault> {
+        grana_file::write(path, Self::encode(pages)?.as_bytes()).map_err(|error| Fault::Write {
+            path: path.display().to_string(),
+            detail: error.to_string(),
+        })
     }
 
-    pub fn read(path: &Path) -> Result<Vec<Self>, String> {
-        let bytes = std::fs::read(path)
-            .map_err(|error| format!("failed to read {}: {error}", path.display()))?;
-        let text = std::str::from_utf8(&bytes)
-            .map_err(|error| format!("{} holds no recorded page: {error}", path.display()))?;
+    pub fn read(path: &Path) -> Result<Vec<Self>, Fault> {
+        let bytes = std::fs::read(path).map_err(|error| Fault::Read {
+            path: path.display().to_string(),
+            detail: error.to_string(),
+        })?;
+        let text = std::str::from_utf8(&bytes).map_err(|error| Fault::PageUtf8 {
+            path: path.display().to_string(),
+            detail: error.to_string(),
+        })?;
         let mut pages = Self::decode(text)?;
         if let Some(parent) = path.parent() {
             for page in &mut pages {
@@ -170,14 +176,14 @@ struct PageRecord {
 }
 
 impl PageRecord {
-    fn into_page(self) -> Result<Recorded, String> {
+    fn into_page(self) -> Result<Recorded, Fault> {
         Ok(Recorded {
             size: self.size,
             marks: self
                 .marks
                 .into_iter()
                 .map(MarkRecord::into_mark)
-                .collect::<Result<Vec<_>, String>>()?,
+                .collect::<Result<Vec<_>, Fault>>()?,
             image: self.image.map(PathBuf::from),
             title: self.title,
             detail: self.detail,
@@ -238,7 +244,7 @@ enum MarkRecord {
 }
 
 impl MarkRecord {
-    fn of(mark: &Mark) -> Result<Self, String> {
+    fn of(mark: &Mark) -> Result<Self, Fault> {
         Ok(match *mark {
             Mark::Rect {
                 rect,
@@ -328,12 +334,12 @@ impl MarkRecord {
                 clip: rect_of(clip),
             },
             Mark::Bitmap { .. } => {
-                return Err("a raster is not part of a recorded vector page".to_string());
+                return Err(Fault::RecordedBitmap);
             }
         })
     }
 
-    fn into_mark(self) -> Result<Mark, String> {
+    fn into_mark(self) -> Result<Mark, Fault> {
         Ok(match self {
             Self::Rect {
                 rect,

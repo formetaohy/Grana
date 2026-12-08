@@ -2,6 +2,7 @@ use std::path::Path;
 
 use serde::{Deserialize, Serialize};
 
+use grana_i18n::Fault;
 use grana_protocol::Protocol;
 use grana_report::{ComparisonReport, Quality, comparison_of};
 use grana_volume::Fingerprint;
@@ -26,6 +27,8 @@ pub struct Run {
     jobs: usize,
     project: bool,
     channels: bool,
+    #[serde(default)]
+    artifacts: Vec<String>,
     datasets: Vec<RunDataset>,
 }
 
@@ -139,77 +142,105 @@ impl RunDataset {
     }
 }
 
-pub(super) fn corrections(plan: &Plan) -> Result<Vec<Option<Protocol>>, String> {
+pub(super) fn corrections(plan: &Plan) -> Vec<Result<Option<Protocol>, Fault>> {
     plan.datasets
         .iter()
         .map(|dataset| correction_at(&plan.output.join(dataset.folder())))
         .collect()
 }
 
-fn correction_at(folder: &Path) -> Result<Option<Protocol>, String> {
+fn correction_at(folder: &Path) -> Result<Option<Protocol>, Fault> {
     let path = folder.join(CORRECTION);
     let text = match std::fs::read_to_string(&path) {
         Ok(text) => text,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
         Err(error) => {
-            return Err(format!("failed to read {}: {error}", path.display()));
+            return Err(Fault::Read {
+                path: path.display().to_string(),
+                detail: error.to_string(),
+            });
         }
     };
     Protocol::from_toml(&text)
         .map(Some)
-        .map_err(|error| format!("{} is not a valid correction: {error}", path.display()))
+        .map_err(|error| Fault::InvalidCorrection {
+            path: path.display().to_string(),
+            detail: error.to_string(),
+        })
 }
 
-pub(super) fn carry_correction(folder: &Path, staging: &Path) -> Result<(), String> {
+pub(super) fn carry_correction(folder: &Path, staging: &Path) -> Result<(), Fault> {
     let path = folder.join(CORRECTION);
     let text = match std::fs::read(&path) {
         Ok(text) => text,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
         Err(error) => {
-            return Err(format!("failed to read {}: {error}", path.display()));
+            return Err(Fault::Read {
+                path: path.display().to_string(),
+                detail: error.to_string(),
+            });
         }
     };
     let target = staging.join(CORRECTION);
-    grana_file::write(&target, &text)
-        .map_err(|error| format!("failed to write {}: {error}", target.display()))
+    grana_file::write(&target, &text).map_err(|error| Fault::Write {
+        path: target.display().to_string(),
+        detail: error.to_string(),
+    })
 }
 
-pub fn record(run: &Path, dataset: &Path, scene: usize, protocol: &Protocol) -> Result<(), String> {
-    let mut record = read(run)?.ok_or_else(|| format!("{} holds no run record", run.display()))?;
+pub fn record(run: &Path, dataset: &Path, scene: usize, protocol: &Protocol) -> Result<(), Fault> {
+    let mut record = read(run)?.ok_or_else(|| Fault::NoRunRecord {
+        path: run.display().to_string(),
+    })?;
     let key = dataset.display().to_string();
     let entry = record
         .datasets
         .iter_mut()
         .find(|entry| entry.path == key && entry.scene == scene)
-        .ok_or_else(|| format!("the run record does not name the dataset {key} scene {scene}"))?;
+        .ok_or_else(|| Fault::RunRecordDataset {
+            key: key.clone(),
+            scene,
+        })?;
     let folder = run.join(&entry.folder);
-    std::fs::create_dir_all(&folder)
-        .map_err(|error| format!("failed to create {}: {error}", folder.display()))?;
-    let text = protocol
-        .to_toml()
-        .map_err(|error| format!("the correction does not serialize: {error}"))?;
+    std::fs::create_dir_all(&folder).map_err(|error| Fault::Create {
+        path: folder.display().to_string(),
+        detail: error.to_string(),
+    })?;
+    let text = protocol.to_toml().map_err(|error| Fault::Serialize {
+        detail: error.to_string(),
+    })?;
     let path = folder.join(CORRECTION);
-    grana_file::write(&path, text.as_bytes())
-        .map_err(|error| format!("failed to write {}: {error}", path.display()))?;
+    grana_file::write(&path, text.as_bytes()).map_err(|error| Fault::Write {
+        path: path.display().to_string(),
+        detail: error.to_string(),
+    })?;
     entry.correction = Some(protocol.digest());
     write_run(run, &record)
 }
 
-pub fn clear(run: &Path, dataset: &Path, scene: usize) -> Result<(), String> {
-    let mut record = read(run)?.ok_or_else(|| format!("{} holds no run record", run.display()))?;
+pub fn clear(run: &Path, dataset: &Path, scene: usize) -> Result<(), Fault> {
+    let mut record = read(run)?.ok_or_else(|| Fault::NoRunRecord {
+        path: run.display().to_string(),
+    })?;
     let key = dataset.display().to_string();
     let entry = record
         .datasets
         .iter_mut()
         .find(|entry| entry.path == key && entry.scene == scene)
-        .ok_or_else(|| format!("the run record does not name the dataset {key} scene {scene}"))?;
+        .ok_or_else(|| Fault::RunRecordDataset {
+            key: key.clone(),
+            scene,
+        })?;
     let folder = run.join(&entry.folder);
     let path = folder.join(CORRECTION);
     match std::fs::remove_file(&path) {
         Ok(()) => {}
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
         Err(error) => {
-            return Err(format!("failed to remove {}: {error}", path.display()));
+            return Err(Fault::Remove {
+                path: path.display().to_string(),
+                detail: error.to_string(),
+            });
         }
     }
     entry.correction = None;
@@ -221,7 +252,8 @@ pub(super) fn write(
     evidence: &[resume::Evidence],
     rows: &[Option<Row>],
     corrections: &[Option<Protocol>],
-) -> Result<(), String> {
+    artifacts: &[String],
+) -> Result<(), Fault> {
     let run = Run {
         format: FORMAT,
         build: resume::build(),
@@ -229,17 +261,14 @@ pub(super) fn write(
         jobs: plan.jobs,
         project: plan.project,
         channels: plan.channels,
+        artifacts: artifacts.to_vec(),
         datasets: plan
             .datasets
             .iter()
             .enumerate()
             .map(|(index, dataset)| {
                 let row = rows.get(index).and_then(Option::as_ref);
-                let held = evidence.get(index).copied().unwrap_or(resume::Evidence {
-                    content: Fingerprint::new([0; 32]),
-                    bytes: 0,
-                    modified: None,
-                });
+                let held = evidence.get(index).copied().unwrap_or_else(resume::empty);
                 RunDataset {
                     path: dataset.path().display().to_string(),
                     stitched: dataset.stitched().map(|path| path.display().to_string()),
@@ -276,30 +305,37 @@ pub(super) fn write(
     write_run(&plan.output, &run)
 }
 
-fn write_run(output: &Path, run: &Run) -> Result<(), String> {
-    let text = toml::to_string_pretty(run)
-        .map_err(|error| format!("failed to record the batch run: {error}"))?;
+fn write_run(output: &Path, run: &Run) -> Result<(), Fault> {
+    let text = toml::to_string_pretty(run).map_err(|error| Fault::Serialize {
+        detail: error.to_string(),
+    })?;
     let path = output.join(RUN);
-    grana_file::write(&path, text.as_bytes())
-        .map_err(|error| format!("failed to write {}: {error}", path.display()))
+    grana_file::write(&path, text.as_bytes()).map_err(|error| Fault::Write {
+        path: path.display().to_string(),
+        detail: error.to_string(),
+    })
 }
 
-pub fn read(output: &Path) -> Result<Option<Run>, String> {
+pub fn read(output: &Path) -> Result<Option<Run>, Fault> {
     let path = output.join(RUN);
     let text = match std::fs::read_to_string(&path) {
         Ok(text) => text,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
         Err(error) => {
-            return Err(format!("failed to read {}: {error}", path.display()));
+            return Err(Fault::Read {
+                path: path.display().to_string(),
+                detail: error.to_string(),
+            });
         }
     };
-    let run = toml::from_str::<Run>(&text)
-        .map_err(|error| format!("{} is not a valid run record: {error}", path.display()))?;
+    let run = toml::from_str::<Run>(&text).map_err(|error| Fault::InvalidRunRecord {
+        path: path.display().to_string(),
+        detail: error.to_string(),
+    })?;
     if run.format != FORMAT {
-        return Err(format!(
-            "{} was written by another version of the run record",
-            path.display()
-        ));
+        return Err(Fault::RunRecordVersion {
+            path: path.display().to_string(),
+        });
     }
     Ok(Some(run))
 }

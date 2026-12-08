@@ -284,7 +284,7 @@ pub struct Session {
     history: History,
     export: Export,
     labels_queue: Vec<ObjectSetId>,
-    labels_failed: Vec<String>,
+    labels_failed: Vec<grana_i18n::Fault>,
     edits: Edits,
     label_images: Vec<String>,
     resume: Vec<(ObjectSetId, ObjectSetId, i32)>,

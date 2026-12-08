@@ -12,6 +12,8 @@ use grana_volume::{BRICK_SIDE, BrickGrid, Reel};
 
 const STARVE_FRAMES: u32 = 240;
 
+const SHIFT_FRAMES: u32 = 8;
+
 const PREFETCH_LIMIT: usize = 512;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -254,7 +256,7 @@ pub(crate) struct Residence {
     visible: Vec<Visible>,
     failed: Vec<Vec<u64>>,
     window: Option<Window>,
-    kept: Option<usize>,
+    shift: Option<(usize, u32)>,
     key: Option<ViewKey>,
     epoch: u64,
     time: Option<u32>,
@@ -284,7 +286,7 @@ impl Residence {
             visible: Vec::new(),
             failed: Vec::new(),
             window: None,
-            kept: None,
+            shift: None,
             key: None,
             epoch: 0,
             time: None,
@@ -339,7 +341,7 @@ impl Residence {
         self.key = None;
         self.time = None;
         self.planned = false;
-        self.kept = None;
+        self.shift = None;
         for held in &mut self.visible {
             held.begin(0);
         }
@@ -355,7 +357,7 @@ impl Residence {
         self.planned = false;
         self.refreshes.clear();
         self.prefetched.clear();
-        self.kept = None;
+        self.shift = None;
         for held in &mut self.visible {
             held.begin(0);
         }
@@ -578,10 +580,18 @@ impl Residence {
                 camera,
                 height: view.height as f32,
                 first,
-                kept: self.kept,
             })
         });
-        let quantum = Resolution::of(pyramid, wanted, camera, size[1]);
+        let shift = match self.shift {
+            Some((level, frames)) if level == wanted => frames + 1,
+            _ => 1,
+        };
+        self.shift = Some((wanted, shift));
+        let target = match self.window {
+            Some(window) if window.target != wanted && shift < SHIFT_FRAMES => window.target,
+            _ => wanted,
+        };
+        let quantum = Resolution::of(pyramid, target, camera, size[1]);
         let input = ViewKey::of(
             self.epoch,
             self.stamp(versions.topology()),
@@ -591,30 +601,29 @@ impl Residence {
                 camera,
                 size,
                 region,
-                window: window_for(pyramid, wanted, budget, assured),
+                window: window_for(pyramid, target, budget, assured),
                 quantum,
             },
         );
         let changed = self.key != Some(input) || self.time != Some(time);
         let window = match (changed, finest) {
-            (true, true) => window_for(pyramid, wanted, budget, assured),
+            (true, true) => window_for(pyramid, target, budget, assured),
             (true, false) => {
-                let target = fitted(
+                let held = fitted(
                     pyramid,
                     camera,
                     region,
                     view.aspect,
-                    wanted,
+                    target,
                     budget,
                     assured,
                 );
-                window_for(pyramid, target, budget, assured)
+                window_for(pyramid, held, budget, assured)
             }
             (false, _) => self
                 .window
-                .unwrap_or_else(|| window_for(pyramid, wanted, budget, assured)),
+                .unwrap_or_else(|| window_for(pyramid, target, budget, assured)),
         };
-        self.kept = Some(window.target);
         let restored = self.window.is_some_and(|held| held.target != window.target);
         if !volume {
             self.planned = false;

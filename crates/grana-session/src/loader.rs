@@ -207,10 +207,10 @@ impl Loader {
                 open(opening, remote, &opening_shared, cancel, &opening_sender)
             });
             if let Err(fault) = opened {
-                opening_sender
-                    .send_until(Event::Failed(fault.describe("opening the dataset")), || {
-                        cancel.cancelled()
-                    });
+                opening_sender.send_until(
+                    Event::Failed(fault.describe("opening the dataset").to_string()),
+                    || cancel.cancelled(),
+                );
             }
         });
         Self {
@@ -278,7 +278,7 @@ impl Loader {
                             Event::ReadFailed {
                                 generation,
                                 request,
-                                detail: fault.describe("reading a brick"),
+                                detail: fault.describe("reading a brick").to_string(),
                                 retryable: false,
                             },
                             || cancel.cancelled(),

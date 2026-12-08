@@ -13,6 +13,8 @@ use grana_volume::PackedBrick;
 use rayon::prelude::*;
 use wgpu::{Device, Queue, TextureFormat};
 
+use grana_i18n::Fault;
+
 use crate::compose::Composer;
 use crate::export::{Export, Footprint, Step};
 use crate::plan::{self, Destination};
@@ -25,7 +27,7 @@ const STREAM_BYTES: u64 = 4 << 30;
 
 pub enum Outcome {
     Complete { path: PathBuf },
-    Failed { detail: String },
+    Failed { detail: Fault },
     Cancelled,
 }
 
@@ -42,8 +44,8 @@ pub struct Offline {
 }
 
 impl Offline {
-    pub fn headless() -> Result<Self, String> {
-        let headless = Headless::shared()?;
+    pub fn headless() -> Result<Self, Fault> {
+        let headless = Headless::shared().map_err(|error| Fault::external(error.to_string()))?;
         let pipelines = headless.pipelines().clone();
         let ledger = Arc::clone(headless.graphics().ledger());
         let renderer = Renderer::new(
@@ -113,7 +115,7 @@ impl Offline {
             let outcome =
                 match crate::lineage::write(&surface, &scene, *set, path, plan.size.to_array()) {
                     Ok(path) => Outcome::Complete { path },
-                    Err(detail) => Outcome::Failed { detail },
+                    Err(fault) => Outcome::Failed { detail: fault },
                 };
             if matches!(outcome, Outcome::Complete { .. }) {
                 progress(1, 1);
@@ -164,7 +166,11 @@ impl Offline {
             },
         ) {
             Ok(room) => room,
-            Err(detail) => return Outcome::Failed { detail },
+            Err(error) => {
+                return Outcome::Failed {
+                    detail: Fault::external(error.to_string()),
+                };
+            }
         };
         let mut detail = needed.detail;
         let mut levels = needed.levels.clone();
@@ -183,7 +189,7 @@ impl Offline {
             }) {
                 Ok(Some(scanned)) => scanned,
                 Ok(None) => return Outcome::Cancelled,
-                Err(detail) => return Outcome::Failed { detail },
+                Err(fault) => return Outcome::Failed { detail: fault },
             };
             if std::env::var_os("GRANA_TRACE").is_some() {
                 eprintln!(
@@ -217,7 +223,7 @@ impl Offline {
             detail = held.detail;
             levels = held.levels;
         }
-        if let Err(detail) = self.renderer.reserve(
+        if let Err(error) = self.renderer.reserve(
             &self.device,
             &pyramid,
             grana_render::Placement {
@@ -228,7 +234,9 @@ impl Offline {
                 ceiling,
             },
         ) {
-            return Outcome::Failed { detail };
+            return Outcome::Failed {
+                detail: Fault::external(error.to_string()),
+            };
         }
         if self.renderer.streaming() {
             bricks_held.grow(STREAM_BYTES);
@@ -238,10 +246,10 @@ impl Offline {
         let first = self.renderer.first_level();
         if first > detail.level {
             return Outcome::Failed {
-                detail: format!(
-                    "an export at this size needs level {} but the renderer addresses levels {first} and coarser",
-                    detail.level
-                ),
+                detail: Fault::LevelAddress {
+                    level: detail.level,
+                    first,
+                },
             };
         }
         let samples = match demand.volume {
@@ -313,9 +321,11 @@ impl Offline {
                         }
                         shown = Some(pose.time);
                     }
-                    Err(detail) => {
+                    Err(error) => {
                         export.discard();
-                        return Outcome::Failed { detail };
+                        return Outcome::Failed {
+                            detail: Fault::external(error.to_string()),
+                        };
                     }
                 }
                 if cancel.load(Ordering::Relaxed) {
@@ -336,9 +346,11 @@ impl Offline {
                 let budget = self.renderer.splat_budget();
                 match grana_engine::frame(&scene, &targets, &mut cache, budget) {
                     Ok(rendered) => prepared = Some((pose.time, targets, topology, rendered)),
-                    Err(detail) => {
+                    Err(error) => {
                         export.discard();
-                        return Outcome::Failed { detail };
+                        return Outcome::Failed {
+                            detail: Fault::external(error.to_string()),
+                        };
                     }
                 }
             }
@@ -352,7 +364,7 @@ impl Offline {
             if let Some(detail) = self.renderer.degraded() {
                 export.discard();
                 return Outcome::Failed {
-                    detail: detail.to_string(),
+                    detail: Fault::external(detail.to_string()),
                 };
             }
             let rendered = &prepared.as_ref().expect("the prepared scene is ready").3;
@@ -374,7 +386,7 @@ impl Offline {
                     progress(frame, total);
                     return Outcome::Complete { path };
                 }
-                Step::Failed(detail) => return Outcome::Failed { detail },
+                Step::Failed(fault) => return Outcome::Failed { detail: fault },
             }
             if traced {
                 let after = self.renderer.statistics();
@@ -405,21 +417,22 @@ impl Offline {
         }
     }
 
-    fn split(&mut self, size: [u32; 2], footprint: Footprint) -> Result<Claim, String> {
+    fn split(&mut self, size: [u32; 2], footprint: Footprint) -> Result<Claim, Fault> {
         let total = self.ledger.total();
         let export = footprint.bytes();
         let others = self.ledger.claimed(Consumer::Inference);
         if export.saturating_add(others) >= total {
-            return Err(format!(
-                "a {} × {} export holds {:.1} MiB of its own textures, the other consumers hold {:.1} MiB and the device allowance holds {:.1} MiB; lower the export size",
-                size[0],
-                size[1],
-                export as f64 / (1u64 << 20) as f64,
-                others as f64 / (1u64 << 20) as f64,
-                total as f64 / (1u64 << 20) as f64
-            ));
+            return Err(Fault::TextureBudget {
+                width: size[0],
+                height: size[1],
+                own: export as f64 / (1u64 << 20) as f64,
+                consumers: others as f64 / (1u64 << 20) as f64,
+                allowance: total as f64 / (1u64 << 20) as f64,
+            });
         }
-        self.renderer.rebudget(total - export - others)?;
+        self.renderer
+            .rebudget(total - export - others)
+            .map_err(|error| Fault::external(error.to_string()))?;
         Ok(self
             .ledger
             .claim(Consumer::Export, export)
@@ -431,7 +444,7 @@ impl Offline {
         bricks: &Arc<dyn Bricks>,
         scene: &Scene,
         held: &mut probe::Cache,
-    ) -> Result<(), String> {
+    ) -> Result<(), Fault> {
         let Some(requests) = self
             .renderer
             .poll_requests(&HashSet::new(), &HashSet::new())
@@ -466,13 +479,15 @@ impl Offline {
             .par_iter()
             .map(|request| {
                 let at = std::time::Instant::now();
-                let data = bricks.read(*request, &warps)?;
+                let data = bricks
+                    .read(*request, &warps)
+                    .map_err(|error| Fault::external(error.to_string()))?;
                 let read = at.elapsed();
                 let at = std::time::Instant::now();
                 let packed = PackedBrick::of(&data, pyramid, request.channels);
                 Ok((*request, packed, read, at.elapsed()))
             })
-            .collect::<Result<Vec<_>, String>>()?;
+            .collect::<Result<Vec<_>, Fault>>()?;
         let stream_seconds = started.elapsed().as_secs_f64();
         let read_seconds = read.iter().map(|held| held.2.as_secs_f64()).sum::<f64>();
         let pack_seconds = read.iter().map(|held| held.3.as_secs_f64()).sum::<f64>();

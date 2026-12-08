@@ -5,6 +5,7 @@ use grana_volume::{Intensity, NoData, VoxelData};
 use grana_warp::Warps;
 
 use crate::channels::Channels;
+use grana_i18n::Fault;
 
 const SAMPLE_PLANES: u32 = 8;
 const SAMPLE_VOXELS: usize = 1 << 18;
@@ -25,7 +26,7 @@ impl Leveling {
         ranges: &[Range<u32>; 3],
         mask: Option<&Mask>,
         warps: &Warps,
-    ) -> Result<Self, String> {
+    ) -> Result<Self, Fault> {
         Self::collect(reader, time, channel, level, ranges, mask, warps)
     }
 
@@ -37,7 +38,7 @@ impl Leveling {
         ranges: &[Range<u32>; 3],
         mask: Option<&Mask>,
         warps: &Warps,
-    ) -> Result<Self, String> {
+    ) -> Result<Self, Fault> {
         let intensity = reader.pyramid().channels()[channel].intensity();
         let no_data = reader.pyramid().channels()[channel].no_data();
         let width = (ranges[0].end - ranges[0].start) as usize;
@@ -52,7 +53,7 @@ impl Leveling {
             let slice = [ranges[0].clone(), ranges[1].clone(), z..z + 1];
             let values = reader
                 .read_region(time, level, channel, &slice, warps)
-                .map_err(|error| error.to_string())?;
+                .map_err(|error| Fault::external(error.to_string()))?;
             let mut voxels = vec![0.0f32; values.voxel_count()];
             values.write_values_absent_as_nan(no_data, &mut voxels);
             for (index, value) in voxels.iter().enumerate().step_by(step) {

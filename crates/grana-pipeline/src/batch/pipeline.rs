@@ -16,6 +16,7 @@ use grana_store::SPILL_BUDGET;
 use grana_store::SpillStore;
 use grana_volume::Pyramid;
 
+use grana_i18n::Fault;
 use grana_i18n::stage::Stage;
 
 use crate::capture::{Capture, CaptureRequest, Kind as CaptureKind};
@@ -45,54 +46,67 @@ pub(super) fn analyse(
     task: &Task<'_>,
     dataset: &DatasetEntry,
     output: &Path,
-) -> Result<Report, String> {
+) -> Result<Report, Fault> {
     let folder = output.join(dataset.folder());
-    let atomic = grana_file::Atomic::directory(&folder)
-        .map_err(|error| format!("failed to prepare {}: {error}", folder.display()))?;
-    if let Err(detail) = super::manifest::carry_correction(&folder, atomic.staging()) {
+    let atomic = grana_file::Atomic::directory(&folder).map_err(|error| Fault::Create {
+        path: folder.display().to_string(),
+        detail: error.to_string(),
+    })?;
+    if let Err(fault) = super::manifest::carry_correction(&folder, atomic.staging()) {
         drop(atomic);
-        return Err(detail);
+        return Err(fault);
     }
     let report = match write_dataset(task, dataset, atomic.staging()) {
         Ok(report) => report,
-        Err(detail) => {
+        Err(fault) => {
             drop(atomic);
-            return Err(detail);
+            return Err(fault);
         }
     };
-    atomic
-        .commit()
-        .map_err(|error| format!("failed to write {}: {error}", folder.display()))?;
+    atomic.commit().map_err(|error| Fault::Write {
+        path: folder.display().to_string(),
+        detail: error.to_string(),
+    })?;
     Ok(report)
 }
 
-fn write_dataset(task: &Task<'_>, dataset: &DatasetEntry, folder: &Path) -> Result<Report, String> {
+fn write_dataset(task: &Task<'_>, dataset: &DatasetEntry, folder: &Path) -> Result<Report, Fault> {
     let path = dataset.image_path();
     let scene = dataset.image_scene();
-    let source = match grana_image::series_group(path, scene)? {
+    let source = match grana_image::series_group(path, scene).map_err(|error| Fault::Read {
+        path: path.display().to_string(),
+        detail: error.to_string(),
+    })? {
         Some(group) => Source::file_group(path.to_path_buf(), scene, group),
         None => Source::file_series(path.to_path_buf(), scene),
     };
-    let reader = Arc::new(Image::open(&source)?);
-    let store = SpillStore::temporary(SPILL_BUDGET)
-        .map_err(|error| format!("the dataset cannot page its geometry: {error}"))?;
+    let reader = Arc::new(Image::open(&source).map_err(|error| Fault::Read {
+        path: path.display().to_string(),
+        detail: error.to_string(),
+    })?);
+    let store =
+        SpillStore::temporary(SPILL_BUDGET).map_err(|error| Fault::external(error.to_string()))?;
     let name = dataset.title();
     let mut artifacts = artifacts(task.protocol, &name, task.project, task.channels);
     let mut scene = Scene::new(dataset_of(reader.format(), &name, reader.pyramid()));
     let infos = task
         .protocol
         .derived_infos(reader.pyramid().channels())
-        .map_err(|error| error.to_string())?;
-    scene.set_derived_layout(infos)?;
+        .map_err(|error| Fault::external(error.to_string()))?;
+    scene
+        .set_derived_layout(infos)
+        .map_err(|error| Fault::external(error.to_string()))?;
     let staged = task
         .protocol
         .stage(&mut scene)
-        .map_err(|error: ProtocolError| error.to_string())?;
+        .map_err(|error: ProtocolError| Fault::external(error.to_string()))?;
     let derived = task
         .protocol
         .derived_specs(&scene, &staged)
-        .map_err(|error| error.to_string())?;
-    scene.bind_derived(derived)?;
+        .map_err(|error| Fault::external(error.to_string()))?;
+    scene
+        .bind_derived(derived)
+        .map_err(|error| Fault::external(error.to_string()))?;
     let channels = Channels::analysis(Arc::clone(&reader), &scene);
     let mut run = Run {
         task,
@@ -113,7 +127,7 @@ fn write_dataset(task: &Task<'_>, dataset: &DatasetEntry, folder: &Path) -> Resu
     let mut measure = Measure::new();
     for step in staged.steps() {
         if !task.gate.hold(task.cancel) {
-            return Err("cancelled".to_string());
+            return Err(Fault::Cancelled);
         }
         match step {
             Step::Drift {
@@ -183,8 +197,12 @@ fn write_dataset(task: &Task<'_>, dataset: &DatasetEntry, folder: &Path) -> Resu
     for (index, spec) in task.protocol.sets().iter().enumerate() {
         let table = scene
             .table(sets[index], spec.group(), spec.aggregate())
-            .ok_or_else(|| format!("the set {} detected no frame", spec.name))?;
-        let filters = spec.filters(&table)?;
+            .ok_or_else(|| Fault::NoFrameDetected {
+                set: spec.name.clone(),
+            })?;
+        let filters = spec
+            .filters(&table)
+            .map_err(|error| Fault::external(error.to_string()))?;
         let lasso = spec
             .measure()
             .and_then(|measure| measure.lasso())
@@ -204,12 +222,12 @@ fn write_dataset(task: &Task<'_>, dataset: &DatasetEntry, folder: &Path) -> Resu
         if let Some(measure) = spec.measure()
             && let Some(sort) = &measure.sort
         {
-            let column = table.column(&sort.column).ok_or_else(|| {
-                format!(
-                    "the statistics of {} sort by the missing column {}",
-                    spec.name, sort.column
-                )
-            })?;
+            let column = table
+                .column(&sort.column)
+                .ok_or_else(|| Fault::SortColumn {
+                    set: spec.name.clone(),
+                    column: sort.column.clone(),
+                })?;
             table.sort(&mut rows, column, sort.descending);
         }
         let file = format!("{}-{}.csv", spec.key(), spec.group().key());
@@ -239,20 +257,23 @@ fn write_dataset(task: &Task<'_>, dataset: &DatasetEntry, folder: &Path) -> Resu
             .get(sets[index])
             .expect("the batch measures its detected set");
         let compare = spec.measure().map_or(&[][..], |measure| measure.compare());
-        quality.push(grana_report::quality_of(
-            &table,
-            &rows,
-            &grana_report::QualityInput {
-                dataset: &name,
-                group: dataset.group(),
-                key: spec.key(),
-                name: spec.name.as_str(),
-                kind: object.kind().name(),
-                channel: object.channel(),
-            },
-            &keys,
-            compare,
-        )?);
+        quality.push(
+            grana_report::quality_of(
+                &table,
+                &rows,
+                &grana_report::QualityInput {
+                    dataset: &name,
+                    group: dataset.group(),
+                    key: spec.key(),
+                    name: spec.name.as_str(),
+                    kind: object.kind().name(),
+                    channel: object.channel(),
+                },
+                &keys,
+                compare,
+            )
+            .map_err(|error| Fault::external(error.to_string()))?,
+        );
     }
     for set in scene.objects.iter() {
         for relation in set.relations() {
@@ -392,9 +413,7 @@ fn write_dataset(task: &Task<'_>, dataset: &DatasetEntry, folder: &Path) -> Resu
         calibration: scene.dataset.pyramid().calibration(),
     };
     if let Some(spec) = task.protocol.snapshot() {
-        let capture = task.capture.ok_or_else(|| {
-            "the protocol requests captures but this run carries no renderer".to_string()
-        })?;
+        let capture = task.capture.ok_or(Fault::NoRenderer)?;
         let render = Channels::render(Arc::clone(&reader), &scene);
         let time = task.protocol.view().map_or(scene.time(), |view| view.time);
         scene.set_time(time.min(scene.frame_count() - 1));
@@ -473,7 +492,7 @@ fn write_dataset(task: &Task<'_>, dataset: &DatasetEntry, folder: &Path) -> Resu
         let fingerprint = channels
             .image()
             .fingerprint()
-            .map_err(|error| format!("the dataset cannot be fingerprinted: {error}"))?;
+            .map_err(|error| Fault::external(error.to_string()))?;
         let project = Project::capture(
             &scene,
             &measure,
@@ -502,7 +521,10 @@ fn write_dataset(task: &Task<'_>, dataset: &DatasetEntry, folder: &Path) -> Resu
         };
         project
             .write(&folder.join(&file), task.cancel, &mut progress)
-            .map_err(|error| format!("failed to write {file}: {error}"))?;
+            .map_err(|error| Fault::Write {
+                path: folder.join(&file).display().to_string(),
+                detail: error.to_string(),
+            })?;
     }
     let record = toml::to_string(&Record {
         protocol: task.digest,
@@ -517,7 +539,9 @@ fn write_dataset(task: &Task<'_>, dataset: &DatasetEntry, folder: &Path) -> Resu
         calibration: grana_archive::calibration_name(report.calibration).to_string(),
         modified: task.evidence.modified,
     })
-    .map_err(|error| format!("failed to record the dataset: {error}"))?;
+    .map_err(|error| Fault::Serialize {
+        detail: error.to_string(),
+    })?;
     write(&folder.join(RESULT), &record)?;
     Ok(report)
 }
@@ -540,7 +564,7 @@ impl Run<'_, '_> {
         channel: usize,
         reference: u32,
         warps: &[grana_warp::Warp],
-    ) -> Result<(), String> {
+    ) -> Result<(), Fault> {
         let task = self.task;
         let _ = task.events.send(Event::Step {
             index: task.index,
@@ -551,7 +575,7 @@ impl Run<'_, '_> {
         Ok(())
     }
 
-    fn register(&mut self, reference: usize, warps: &[grana_warp::Warp]) -> Result<(), String> {
+    fn register(&mut self, reference: usize, warps: &[grana_warp::Warp]) -> Result<(), Fault> {
         let task = self.task;
         let _ = task.events.send(Event::Step {
             index: task.index,
@@ -570,7 +594,7 @@ impl Run<'_, '_> {
         mask: Option<ObjectSetId>,
         mask_radius: f32,
         filter: Option<MaskFilter>,
-    ) -> Result<(), String> {
+    ) -> Result<(), Fault> {
         let task = self.task;
         self.scene.set_mask(mask);
         self.scene.set_mask_radius(mask_radius);
@@ -590,11 +614,14 @@ impl Run<'_, '_> {
                         .get(mask)
                         .map_or("the analysis mask", |set| set.name());
                     let set = self.name(id);
-                    return Err(format!(
-                        "the set {set} is masked by {name}, which detected no objects"
-                    ));
+                    return Err(Fault::MaskedEmpty {
+                        set,
+                        mask: name.to_string(),
+                    });
                 }
-                self.scene.mask_frames()?
+                self.scene
+                    .mask_frames()
+                    .map_err(|error| Fault::external(error.to_string()))?
             }
         };
         let object = self
@@ -632,7 +659,9 @@ impl Run<'_, '_> {
             .objects
             .get(id)
             .map(|set| set.id_source())
-            .ok_or_else(|| format!("the staged object set {name} left the scene"))?;
+            .ok_or_else(|| Fault::LeftScene {
+                name: name.to_string(),
+            })?;
         let progress = &self.progress;
         let channels = &self.channels;
         arrive(&mut self.scene, id, progress, &mut |_| {}, |sink| {
@@ -652,8 +681,8 @@ impl Run<'_, '_> {
                     sink,
                 ),
                 (None, ObjectParams::Cells(params)) => {
-                    let sources = sources.ok_or_else(|| {
-                        format!("the cells {name} grow from no nucleus object set")
+                    let sources = sources.ok_or_else(|| Fault::CellNoNucleus {
+                        name: name.to_string(),
                     })?;
                     run::grow(
                         channels,
@@ -691,19 +720,19 @@ impl Run<'_, '_> {
             }
         })?;
         if task.cancel.load(Ordering::Relaxed) {
-            return Err("cancelled".to_string());
+            return Err(Fault::Cancelled);
         }
         self.scene.apply_curation(id)?;
         self.track(id)
     }
 
-    fn import(&mut self, id: ObjectSetId) -> Result<(), String> {
+    fn import(&mut self, id: ObjectSetId) -> Result<(), Fault> {
         let provenance = self
             .scene
             .objects
             .get(id)
             .map(|set| set.provenance().clone())
-            .ok_or_else(|| "the object set left the scene".to_string())?;
+            .ok_or(Fault::SetLeft)?;
         match provenance {
             grana_scene::Provenance::Imported { label } => self.import_labels(id, &label)?,
             grana_scene::Provenance::Interop { file }
@@ -712,9 +741,7 @@ impl Run<'_, '_> {
                 self.import_localizations(id, &file)?;
             }
             grana_scene::Provenance::Interop { .. } | grana_scene::Provenance::Attached { .. } => {
-                return Err(
-                    "imported tracks belong to a single dataset and cannot be batched".to_string(),
-                );
+                return Err(Fault::TrackImport);
             }
             grana_scene::Provenance::Detection
             | grana_scene::Provenance::Traced { .. }
@@ -724,10 +751,12 @@ impl Run<'_, '_> {
             | grana_scene::Provenance::Edited { .. }
             | grana_scene::Provenance::Masked { .. }
             | grana_scene::Provenance::Merged { .. } => {
-                return Err("the object set names no label image".to_string());
+                return Err(Fault::NoLabelImageNamed);
             }
         }
-        self.scene.apply_curation(id)?;
+        self.scene
+            .apply_curation(id)
+            .map_err(|error| Fault::external(error.to_string()))?;
         let carried = self
             .scene
             .objects
@@ -739,7 +768,7 @@ impl Run<'_, '_> {
         self.track(id)
     }
 
-    fn import_labels(&mut self, id: ObjectSetId, label: &str) -> Result<(), String> {
+    fn import_labels(&mut self, id: ObjectSetId, label: &str) -> Result<(), Fault> {
         let task = self.task;
         let name = self.name(id);
         let _ = task.events.send(Event::Step {
@@ -754,7 +783,9 @@ impl Run<'_, '_> {
             .objects
             .get(id)
             .map(|set| set.id_source())
-            .ok_or_else(|| format!("the staged object set {name} left the scene"))?;
+            .ok_or_else(|| Fault::LeftScene {
+                name: name.to_string(),
+            })?;
         let progress = &self.progress;
         arrive(&mut self.scene, id, progress, &mut |_| {}, |sink| {
             crate::run::import(
@@ -765,12 +796,12 @@ impl Run<'_, '_> {
             )
         })?;
         if task.cancel.load(Ordering::Relaxed) {
-            return Err("cancelled".to_string());
+            return Err(Fault::Cancelled);
         }
         Ok(())
     }
 
-    fn import_localizations(&mut self, id: ObjectSetId, file: &str) -> Result<(), String> {
+    fn import_localizations(&mut self, id: ObjectSetId, file: &str) -> Result<(), Fault> {
         let task = self.task;
         let name = self.name(id);
         let _ = task.events.send(Event::Step {
@@ -784,7 +815,9 @@ impl Run<'_, '_> {
             .objects
             .get(id)
             .map(|set| set.id_source())
-            .ok_or_else(|| format!("the staged object set {name} left the scene"))?;
+            .ok_or_else(|| Fault::LeftScene {
+                name: name.to_string(),
+            })?;
         let progress = &self.progress;
         let mut localization = None;
         let mut extra = |event| {
@@ -809,27 +842,26 @@ impl Run<'_, '_> {
             )
         })?;
         if task.cancel.load(Ordering::Relaxed) {
-            return Err("cancelled".to_string());
+            return Err(Fault::Cancelled);
         }
-        let (pixel, width, height, volume, photons, alignment) = localization
-            .ok_or_else(|| format!("the localization table of {name} holds no localization"))?;
+        let (pixel, width, height, volume, photons, alignment) =
+            localization.ok_or_else(|| Fault::LocalizationEmpty {
+                name: name.to_string(),
+            })?;
         let spec = grana_object::LocalizationSpec::cover(self.scene.frame_count());
         self.scene.set_localization(
             id,
             grana_scene::LocalizationSource::new(pixel, width, height, volume, photons, spec),
         );
         self.scene.objects.align(id, alignment);
-        self.scene.rebuild_molecule_tracks(id)?;
+        self.scene
+            .rebuild_molecule_tracks(id)
+            .map_err(|error| Fault::external(error.to_string()))?;
         Ok(())
     }
 
-    fn alignment(&self, id: ObjectSetId) -> Result<grana_scene::Alignment, String> {
-        let channel = self
-            .scene
-            .objects
-            .get(id)
-            .ok_or_else(|| "the object set left the scene".to_string())?
-            .channel();
+    fn alignment(&self, id: ObjectSetId) -> Result<grana_scene::Alignment, Fault> {
+        let channel = self.scene.objects.get(id).ok_or(Fault::SetLeft)?.channel();
         Ok(grana_scene::Alignment::new(
             channel,
             self.scene.drift(channel).cloned().unwrap_or_default(),
@@ -841,7 +873,7 @@ impl Run<'_, '_> {
         &mut self,
         id: ObjectSetId,
         molecules: &grana_protocol::MoleculesSpec,
-    ) -> Result<(), String> {
+    ) -> Result<(), Fault> {
         let filter = molecules.filter();
         if filter.photons() > 0.0 {
             let supported = self
@@ -851,10 +883,9 @@ impl Run<'_, '_> {
                 .and_then(|object| object.localization())
                 .is_some_and(|source| source.photons());
             if !supported {
-                return Err(format!(
-                    "the localization table of {} carries no photon count to filter",
-                    self.name(id)
-                ));
+                return Err(Fault::PhotonMissing {
+                    name: self.name(id),
+                });
             }
         }
         self.scene
@@ -875,16 +906,15 @@ impl Run<'_, '_> {
         &mut self,
         id: ObjectSetId,
         molecules: &grana_protocol::MoleculesSpec,
-    ) -> Result<(), String> {
+    ) -> Result<(), Fault> {
         let spec = molecules.localization().fitted(self.scene.frame_count());
         let Some(object) = self.scene.objects.get(id) else {
-            return Err("the localization set left the scene".to_string());
+            return Err(Fault::SetLeft);
         };
         let Some(source) = object.localization() else {
-            return Err(format!(
-                "{} carries no localization table to render",
-                object.name()
-            ));
+            return Err(Fault::NoLocalizationTable {
+                name: object.name().to_string(),
+            });
         };
         let name = object.name().to_string();
         let key = object.key().as_str().to_string();
@@ -932,7 +962,7 @@ impl Run<'_, '_> {
         &self,
         sets: &[ObjectSetId],
         composition: &grana_protocol::CompositionSpec,
-    ) -> Result<(), String> {
+    ) -> Result<(), Fault> {
         let mut sources = Vec::with_capacity(composition.sets.len());
         for key in &composition.sets {
             let index = self
@@ -941,15 +971,11 @@ impl Run<'_, '_> {
                 .sets()
                 .iter()
                 .position(|spec| &spec.key == key)
-                .ok_or_else(|| format!("the composition names the missing object set {key}"))?;
-            let object = self
-                .scene
-                .objects
-                .get(sets[index])
-                .ok_or_else(|| format!("the object set {key} left the scene"))?;
-            let source = object.localization().ok_or_else(|| {
-                format!("the composition names {key}, which carries no localization table")
-            })?;
+                .ok_or_else(|| Fault::CompositionMissing { key: key.clone() })?;
+            let object = self.scene.objects.get(sets[index]).ok_or(Fault::SetLeft)?;
+            let source = object
+                .localization()
+                .ok_or_else(|| Fault::CompositionTable { key: key.clone() })?;
             let spec = source.spec().fitted(self.scene.frame_count());
             sources.push(run::CompositionSource::new(
                 run::LocalizationWindow::of(object, spec.frames()),
@@ -983,11 +1009,13 @@ impl Run<'_, '_> {
         })
     }
 
-    fn cluster(&mut self, id: ObjectSetId, spec: grana_object::ClusterSpec) -> Result<(), String> {
+    fn cluster(&mut self, id: ObjectSetId, spec: grana_object::ClusterSpec) -> Result<(), Fault> {
         let task = self.task;
         let name = self.name(id);
         let Some(object) = self.scene.objects.get(id) else {
-            return Err(format!("{name} left the scene before it clustered"));
+            return Err(Fault::LeftScene {
+                name: name.to_string(),
+            });
         };
         let grouped = object
             .localization()
@@ -1026,30 +1054,34 @@ impl Run<'_, '_> {
             &mut sink,
         )?;
         if task.cancel.load(Ordering::Relaxed) {
-            return Err("cancelled".to_string());
+            return Err(Fault::Cancelled);
         }
-        if let Some(detail) = failure {
-            return Err(detail);
+        if let Some(fault) = failure {
+            return Err(fault);
         }
-        let clusters =
-            found.ok_or_else(|| format!("the localizations of {name} produced no molecule"))?;
+        let clusters = found.ok_or_else(|| Fault::MoleculeNone {
+            name: name.to_string(),
+        })?;
         self.scene
             .install_molecules(id, clusters.groups())
+            .map_err(|error| Fault::external(error.to_string()))
             .map(|_| ())
     }
 
-    fn refilter(&mut self, id: ObjectSetId) -> Result<(), String> {
+    fn refilter(&mut self, id: ObjectSetId) -> Result<(), Fault> {
         let name = self.name(id);
         let _ = self.task.events.send(Event::Step {
             index: self.task.index,
             label: Stage::Filtering(name.to_string()),
         });
-        self.scene.refresh_filtered(id)?;
+        self.scene
+            .refresh_filtered(id)
+            .map_err(|error| Fault::external(error.to_string()))?;
         self.scene.clear_tracks(id);
         self.track(id)
     }
 
-    fn copy(&mut self, id: ObjectSetId, source: ObjectSetId) -> Result<(), String> {
+    fn copy(&mut self, id: ObjectSetId, source: ObjectSetId) -> Result<(), Fault> {
         let frames = (0..self.scene.frame_count())
             .map(|time| {
                 self.scene
@@ -1067,13 +1099,13 @@ impl Run<'_, '_> {
         Ok(())
     }
 
-    fn merge(&mut self, id: ObjectSetId, part: ObjectSetId) -> Result<(), String> {
+    fn merge(&mut self, id: ObjectSetId, part: ObjectSetId) -> Result<(), Fault> {
         self.scene.merge_objects(part, id)?;
         self.scene.apply_curation(id)?;
         Ok(())
     }
 
-    fn edit(&mut self, id: ObjectSetId) -> Result<(), String> {
+    fn edit(&mut self, id: ObjectSetId) -> Result<(), Fault> {
         let name = self.name(id);
         let _ = self.task.events.send(Event::Step {
             index: self.task.index,
@@ -1093,19 +1125,25 @@ impl Run<'_, '_> {
                     )
                 })
             })
-            .ok_or_else(|| format!("{name} carries no edits"))?;
+            .ok_or_else(|| Fault::NoEdits {
+                name: name.to_string(),
+            })?;
         let objects = self
             .scene
             .objects
             .get(source)
             .map(|object| object.source())
-            .ok_or_else(|| format!("{name} carries an edited object set that left the scene"))?;
+            .ok_or_else(|| Fault::LeftScene {
+                name: name.to_string(),
+            })?;
         let ids = self
             .scene
             .objects
             .get(id)
             .map(|set| set.id_source())
-            .ok_or_else(|| format!("the staged object set {name} left the scene"))?;
+            .ok_or_else(|| Fault::LeftScene {
+                name: name.to_string(),
+            })?;
         let edited = match &provenance {
             grana_scene::Provenance::Edited { edits, .. } => {
                 crate::run::edit(&objects, edits, voxel, Some(self.store), &ids)?
@@ -1118,7 +1156,11 @@ impl Run<'_, '_> {
                 };
                 crate::run::mask(&self.channels, &objects, voxel, &request)?
             }
-            _ => return Err(format!("{name} carries no edits")),
+            _ => {
+                return Err(Fault::NoEdits {
+                    name: name.to_string(),
+                });
+            }
         };
         for (time, frame) in edited {
             match frame {
@@ -1137,7 +1179,7 @@ impl Run<'_, '_> {
             .map_or_else(String::new, |set| set.name().to_string())
     }
 
-    fn track(&mut self, id: ObjectSetId) -> Result<(), String> {
+    fn track(&mut self, id: ObjectSetId) -> Result<(), Fault> {
         let Some(object) = self.scene.objects.get(id) else {
             return Ok(());
         };
@@ -1175,7 +1217,7 @@ impl Run<'_, '_> {
             &mut sink,
         );
         if task.cancel.load(Ordering::Relaxed) {
-            return Err("cancelled".to_string());
+            return Err(Fault::Cancelled);
         }
         if let Some(tracks) = tracks {
             self.scene.install_tracks(id, tracks);
@@ -1188,7 +1230,7 @@ impl Run<'_, '_> {
         source_id: ObjectSetId,
         target_id: ObjectSetId,
         shift: i32,
-    ) -> Result<(), String> {
+    ) -> Result<(), Fault> {
         let task = self.task;
         let source_name = self
             .scene
@@ -1253,30 +1295,26 @@ impl Run<'_, '_> {
             task.cancel,
             &mut sink,
         );
-        if let Some(detail) = failure {
-            return Err(detail);
+        if let Some(fault) = failure {
+            return Err(fault);
         }
         if task.cancel.load(Ordering::Relaxed) {
-            return Err("cancelled".to_string());
+            return Err(Fault::Cancelled);
         }
         Ok(())
     }
 
-    fn label(&mut self, set: ObjectSetId) -> Result<(), String> {
+    fn label(&mut self, set: ObjectSetId) -> Result<(), Fault> {
         let task = self.task;
         let dataset = self.dataset;
-        let object = self
-            .scene
-            .objects
-            .get(set)
-            .ok_or_else(|| "the labelled object set left the scene".to_string())?;
+        let object = self.scene.objects.get(set).ok_or(Fault::SetLeft)?;
         let name = object.name().to_string();
         let _ = task.events.send(Event::Step {
             index: task.index,
             label: Stage::LabelImage(name.to_string()),
         });
         if self.scene.dataset.origin() != grana_scene::Origin::Zarr {
-            return Err("label images are written into local OME-Zarr datasets".to_string());
+            return Err(Fault::LabelLocal);
         }
         let frames = (0..self.scene.frame_count())
             .filter(|time| object.frame_stamp(*time).is_some())
@@ -1287,19 +1325,16 @@ impl Run<'_, '_> {
             .max()
             .unwrap_or(0);
         if labels == 0 {
-            return Err(format!("{name} holds no objects to label"));
+            return Err(Fault::LabelObjects { name });
         }
         if labels > u32::MAX as usize {
-            return Err(format!(
-                "a label image addresses at most {} objects",
-                u32::MAX
-            ));
+            return Err(Fault::LabelAddress { limit: u32::MAX });
         }
         let shapes = object.source();
         let levels =
             self.scene.dataset.pyramid().levels()[..self.scene.dataset.stored_levels()].to_vec();
         if levels.is_empty() {
-            return Err("the dataset holds no stored resolution level".to_string());
+            return Err(Fault::NoStoredLevel);
         }
         let labeling = Labeling::new(shapes, labels, levels, name.clone());
         let properties = labeling.properties();
@@ -1307,9 +1342,11 @@ impl Run<'_, '_> {
         let fill =
             |level: usize, time: u32, origin: [u32; 3], extent: [u32; 3], data: &mut [u32]| {
                 if cancel.load(Ordering::Relaxed) {
-                    return Err("cancelled".to_string());
+                    return Err(Fault::Cancelled.to_string());
                 }
-                labeling.fill(level, time, origin, extent, data)
+                labeling
+                    .fill(level, time, origin, extent, data)
+                    .map_err(|fault| fault.to_string())
             };
         let events = task.events;
         let index = task.index;
@@ -1332,7 +1369,7 @@ impl Run<'_, '_> {
                 progress: &mut progress,
             },
         )
-        .map_err(|error| error.to_string())?;
+        .map_err(|error| Fault::external(error.to_string()))?;
         self.scene.set_label_export(
             set,
             Some(grana_scene::LabelExport::new(
@@ -1350,7 +1387,7 @@ impl Run<'_, '_> {
         mask: Option<ObjectSetId>,
         mask_radius: f32,
         filter: Option<MaskFilter>,
-    ) -> Result<(), String> {
+    ) -> Result<(), Fault> {
         let task = self.task;
         let coloc = task
             .protocol
@@ -1369,10 +1406,15 @@ impl Run<'_, '_> {
             Some(mask) => {
                 let object = self.scene.objects.get(mask);
                 if !object.is_some_and(|set| set.detected() > 0) {
-                    let name = object.map_or("the colocalization mask", |set| set.name());
-                    return Err(format!("{name} detected no objects"));
+                    return Err(Fault::ObjectsNone {
+                        name: object.map_or("the colocalization mask".to_string(), |set| {
+                            set.name().to_string()
+                        }),
+                    });
                 }
-                self.scene.mask_frames()?
+                self.scene
+                    .mask_frames()
+                    .map_err(|error| Fault::external(error.to_string()))?
             }
         };
         let region = self.scene.region;
@@ -1412,13 +1454,11 @@ impl Run<'_, '_> {
             &mut sink,
         )?;
         if task.cancel.load(Ordering::Relaxed) {
-            return Err("cancelled".to_string());
+            return Err(Fault::Cancelled);
         }
-        let series = series.ok_or_else(|| {
-            format!(
-                "the colocalization of {} with {} produced no result",
-                spec.a, spec.b
-            )
+        let series = series.ok_or_else(|| Fault::ColocNoResult {
+            first: spec.a.clone(),
+            second: spec.b.clone(),
         })?;
         self.scene.coloc.install(*series);
         self.scene
@@ -1429,7 +1469,7 @@ impl Run<'_, '_> {
             ));
         Ok(())
     }
-    fn object_coloc(&mut self, set: ObjectSetId, pair: ColocPair) -> Result<(), String> {
+    fn object_coloc(&mut self, set: ObjectSetId, pair: ColocPair) -> Result<(), Fault> {
         let task = self.task;
         let name = self.name(set);
         if self
@@ -1438,7 +1478,9 @@ impl Run<'_, '_> {
             .get(set)
             .is_none_or(|object| object.detected() == 0)
         {
-            return Err(format!("{name} detected no objects to colocalize"));
+            return Err(Fault::ObjectColocNone {
+                name: name.to_string(),
+            });
         }
         let source = self
             .scene
@@ -1452,7 +1494,7 @@ impl Run<'_, '_> {
                 .voxel_range(self.channels.pyramid().level(0))
                 .is_none()
         {
-            return Err("the region does not overlap the dataset".to_string());
+            return Err(Fault::NoOverlap);
         }
         let _ = task.events.send(Event::Step {
             index: task.index,
@@ -1486,13 +1528,14 @@ impl Run<'_, '_> {
             &mut sink,
         )?;
         if task.cancel.load(Ordering::Relaxed) {
-            return Err("cancelled".to_string());
+            return Err(Fault::Cancelled);
         }
-        if let Some(detail) = failure {
-            return Err(detail);
+        if let Some(fault) = failure {
+            return Err(fault);
         }
-        let coloc = found
-            .ok_or_else(|| format!("the object colocalization of {name} produced no result"))?;
+        let coloc = found.ok_or_else(|| Fault::ObjectColocNoResult {
+            name: name.to_string(),
+        })?;
         self.scene.install_object_coloc(set, *coloc);
         Ok(())
     }
@@ -1503,8 +1546,8 @@ fn arrive(
     id: ObjectSetId,
     progress: &Progress<'_>,
     extra: &mut dyn FnMut(RunEvent),
-    run: impl FnOnce(&mut dyn FnMut(RunEvent)) -> Result<(), String>,
-) -> Result<(), String> {
+    run: impl FnOnce(&mut dyn FnMut(RunEvent)) -> Result<(), Fault>,
+) -> Result<(), Fault> {
     let mut failure = None;
     let outcome = {
         let mut sink = |event: RunEvent| match event {
@@ -1526,7 +1569,7 @@ fn arrive(
     };
     match outcome {
         Ok(()) => failure.map_or(Ok(()), Err),
-        Err(detail) => Err(detail),
+        Err(fault) => Err(fault),
     }
 }
 
@@ -1540,7 +1583,7 @@ struct ViewCapture<'a> {
 }
 
 impl ViewCapture<'_> {
-    fn view(&self, view: ViewState, stem: &str) -> Result<(), String> {
+    fn view(&self, view: ViewState, stem: &str) -> Result<(), Fault> {
         let still_size = self.spec.size_for(Some(view.export));
         let film_size = self.spec.film_size_for(Some(view.export));
         let still = CaptureRequest {
@@ -1790,13 +1833,18 @@ fn number(value: Option<f64>) -> String {
     value.map_or_else(|| "\u{2014}".to_string(), |value| format!("{value:.3}"))
 }
 
-fn write(path: &Path, text: &str) -> Result<(), String> {
-    grana_file::write(path, text.as_bytes())
-        .map_err(|error| format!("failed to write {}: {error}", path.display()))
+fn write(path: &Path, text: &str) -> Result<(), Fault> {
+    grana_file::write(path, text.as_bytes()).map_err(|error| Fault::Write {
+        path: path.display().to_string(),
+        detail: error.to_string(),
+    })
 }
 
-fn stream(path: &Path, table: &grana_measure::Table, rows: &[u32]) -> Result<(), String> {
-    let fault = |error: std::io::Error| format!("failed to write {}: {error}", path.display());
+fn stream(path: &Path, table: &grana_measure::Table, rows: &[u32]) -> Result<(), Fault> {
+    let fault = |error: std::io::Error| Fault::Write {
+        path: path.display().to_string(),
+        detail: error.to_string(),
+    };
     let mut writer = std::io::BufWriter::new(std::fs::File::create(path).map_err(fault)?);
     table
         .write_csv_rows(&mut writer, rows, &mut |_, _| {})

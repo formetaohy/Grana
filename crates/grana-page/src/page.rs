@@ -1,19 +1,20 @@
 use std::path::{Path, PathBuf};
 
 use grana_chart::Page;
+use grana_i18n::Fault;
 
 use crate::Format;
 use crate::document::{canvas, compose, write_document};
 use crate::plate::Plate;
 use crate::record::Recorded;
 
-pub fn write_page(page: &Page, path: &Path) -> Result<PathBuf, String> {
-    let format = Format::of(path).ok_or_else(|| Format::error(path, "a statistics page"))?;
+pub fn write_page(page: &Page, path: &Path) -> Result<PathBuf, Fault> {
+    let format = Format::of(path).ok_or_else(|| Format::fault(path))?;
     write_document(path, format, &compose(std::slice::from_ref(page))?)
 }
 
-pub fn write_report(pages: &[Page], recorded: &[Recorded], path: &Path) -> Result<PathBuf, String> {
-    let format = Format::of(path).ok_or_else(|| Format::error(path, "a report"))?;
+pub fn write_report(pages: &[Page], recorded: &[Recorded], path: &Path) -> Result<PathBuf, Fault> {
+    let format = Format::of(path).ok_or_else(|| Format::fault(path))?;
     let mut document = grana_vector::Document::new();
     for page in pages {
         document.push(canvas(page.size(), &page.marks())?);
@@ -25,7 +26,9 @@ pub fn write_report(pages: &[Page], recorded: &[Recorded], path: &Path) -> Resul
         });
     }
     if document.pages().is_empty() {
-        return Err(format!("{} carries no page to write", path.display()));
+        return Err(Fault::NoPage {
+            path: path.display().to_string(),
+        });
     }
     write_document(path, format, &document)
 }

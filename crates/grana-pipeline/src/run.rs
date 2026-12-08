@@ -17,6 +17,7 @@ use grana_volume::VoxelData;
 use grana_warp::Warp;
 
 use crate::event::Event;
+use grana_i18n::Fault;
 
 mod calibration;
 mod domain;
@@ -150,12 +151,12 @@ pub fn detect(
     request: DetectRequest,
     cancel: &AtomicBool,
     sink: &mut dyn FnMut(Event),
-) -> Result<(), String> {
+) -> Result<(), Fault> {
     match request.params {
         ObjectParams::Spots(params) => spots(reader, params, request, cancel, sink),
         ObjectParams::Surfaces(params) => surfaces(reader, params, request, cancel, sink),
         ObjectParams::Filaments(params) => filaments(reader, params, request, cancel, sink),
-        ObjectParams::Cells(_) => Err("cells grow from a nucleus object set".to_string()),
+        ObjectParams::Cells(_) => Err(Fault::CellNucleus),
     }
 }
 
@@ -232,7 +233,7 @@ pub fn relation(
         Ok(Some(frames)) => frames,
         Ok(None) => return,
         Err(detail) => {
-            sink(Event::Failed(detail));
+            sink(Event::Failed(Fault::from(detail)));
             return;
         }
     };
@@ -293,7 +294,7 @@ pub fn coloc(
     request: ColocRequest,
     cancel: &AtomicBool,
     sink: &mut dyn FnMut(Event),
-) -> Result<(), String> {
+) -> Result<(), Fault> {
     let ColocRequest {
         pair,
         region,
@@ -306,18 +307,18 @@ pub fn coloc(
     let pyramid = reader.pyramid();
     let channels = pyramid.channel_count();
     if pair.a() >= channels || pair.b() >= channels {
-        return Err(format!(
-            "the dataset has {channels} channels but the pair names {} and {}",
-            pair.a(),
-            pair.b()
-        ));
+        return Err(Fault::PairChannels {
+            channels,
+            first: pair.a(),
+            second: pair.b(),
+        });
     }
     let intensities = [pair.a(), pair.b()].map(|channel| pyramid.channels()[channel].intensity());
     if intensities.iter().any(|intensity| intensity.span() <= 0.0) {
-        return Err("the selected channels have no intensity range to colocalize".to_string());
+        return Err(Fault::ColocIntensity);
     }
     if region.enabled() && region.voxel_range(pyramid.level(0)).is_none() {
-        return Err("the region does not overlap the dataset".to_string());
+        return Err(Fault::NoOverlap);
     }
     let frames = pyramid.frame_count();
     let sampling = coloc_sampling(pyramid, region, settings.precision(), settings.block());
@@ -361,7 +362,7 @@ pub fn coloc(
         return Ok(());
     }
     if scan.voxels() == 0 {
-        return Err("the analysis mask covers no voxels of the colocalization region".to_string());
+        return Err(Fault::MaskNoVoxel);
     }
     let significance = scan.test(settings.permutations(), workers, cancel, &mut |done, _| {
         sink(Event::Progress {
@@ -413,7 +414,7 @@ pub fn object_coloc(
     request: ObjectColocRequest,
     cancel: &AtomicBool,
     sink: &mut dyn FnMut(Event),
-) -> Result<(), String> {
+) -> Result<(), Fault> {
     let ObjectColocRequest {
         pair,
         region,
@@ -424,25 +425,25 @@ pub fn object_coloc(
     let pyramid = reader.pyramid();
     let channels = pyramid.channel_count();
     if pair.a() >= channels || pair.b() >= channels {
-        return Err(format!(
-            "the dataset has {channels} channels but the pair names {} and {}",
-            pair.a(),
-            pair.b()
-        ));
+        return Err(Fault::PairChannels {
+            channels,
+            first: pair.a(),
+            second: pair.b(),
+        });
     }
     let intensities = [pair.a(), pair.b()].map(|channel| pyramid.channels()[channel].intensity());
     if intensities.iter().any(|intensity| intensity.span() <= 0.0) {
-        return Err("the selected channels have no intensity range to colocalize".to_string());
+        return Err(Fault::ColocIntensity);
     }
     if region.enabled() && region.voxel_range(pyramid.level(0)).is_none() {
-        return Err("the region does not overlap the dataset".to_string());
+        return Err(Fault::NoOverlap);
     }
     let totals = pyramid.frame_count();
     if source.frames() != totals {
-        return Err(format!(
-            "the object masks cover {} frames and the dataset holds {totals}",
-            source.frames()
-        ));
+        return Err(Fault::MaskFrames {
+            masked: source.frames(),
+            frames: totals,
+        });
     }
     let level_index = grana_analysis::object_coloc_level(pyramid, totals, region, &|time| {
         source
@@ -522,7 +523,7 @@ fn spots(
     request: DetectRequest,
     cancel: &AtomicBool,
     sink: &mut dyn FnMut(Event),
-) -> Result<(), String> {
+) -> Result<(), Fault> {
     let DetectRequest {
         channel,
         ids,
@@ -534,14 +535,14 @@ fn spots(
     } = request;
     let pyramid = reader.pyramid();
     if channel >= pyramid.channel_count() {
-        return Err(format!(
-            "the dataset has {} channels but channel {channel} was requested",
-            pyramid.channel_count()
-        ));
+        return Err(Fault::ChannelRequested {
+            channels: pyramid.channel_count(),
+            channel,
+        });
     }
     let intensity = pyramid.channels()[channel].intensity();
     if intensity.span() <= 0.0 {
-        return Err("the selected channel has no intensity range to detect".to_string());
+        return Err(Fault::DetectIntensity);
     }
     let level_index = spot_level(pyramid, region, params, budget)?;
     let level = pyramid.level(level_index);
@@ -595,7 +596,7 @@ fn surfaces(
     request: DetectRequest,
     cancel: &AtomicBool,
     sink: &mut dyn FnMut(Event),
-) -> Result<(), String> {
+) -> Result<(), Fault> {
     let DetectRequest {
         channel,
         ids,
@@ -610,14 +611,14 @@ fn surfaces(
     } = request;
     let pyramid = reader.pyramid();
     if channel >= pyramid.channel_count() {
-        return Err(format!(
-            "the dataset has {} channels but channel {channel} was requested",
-            pyramid.channel_count()
-        ));
+        return Err(Fault::ChannelRequested {
+            channels: pyramid.channel_count(),
+            channel,
+        });
     }
     let span = pyramid.channels()[channel].intensity().span();
     if span <= 0.0 {
-        return Err("the selected channel has no intensity range to detect".to_string());
+        return Err(Fault::DetectIntensity);
     }
     let level_index = surface_level(pyramid, region, budget)?;
     let level = pyramid.level(level_index);
@@ -700,7 +701,7 @@ fn filaments(
     request: DetectRequest,
     cancel: &AtomicBool,
     sink: &mut dyn FnMut(Event),
-) -> Result<(), String> {
+) -> Result<(), Fault> {
     let DetectRequest {
         channel,
         ids,
@@ -713,20 +714,18 @@ fn filaments(
     } = request;
     let pyramid = reader.pyramid();
     if channel >= pyramid.channel_count() {
-        return Err(format!(
-            "the dataset has {} channels but channel {channel} was requested",
-            pyramid.channel_count()
-        ));
+        return Err(Fault::ChannelRequested {
+            channels: pyramid.channel_count(),
+            channel,
+        });
     }
     if pyramid.channels()[channel].intensity().span() <= 0.0 {
-        return Err("the selected channel has no intensity range to detect".to_string());
+        return Err(Fault::DetectIntensity);
     }
-    let level = filament_level(pyramid, budget).ok_or_else(|| {
-        "the dataset is too large to trace filaments at any resolution level".to_string()
-    })?;
+    let level = filament_level(pyramid, budget).ok_or(Fault::FilamentTooLarge)?;
     let info = pyramid.level(level);
     if !grana_analysis::filament_fits(info, budget) {
-        return Err("the dataset is too small to trace filaments".to_string());
+        return Err(Fault::FilamentTooSmall);
     }
     let domain = Domain::new(region, info);
     let extent = info.extent();
@@ -822,29 +821,26 @@ pub fn drift(
     request: DriftRequest,
     cancel: &AtomicBool,
     sink: &mut dyn FnMut(Event),
-) -> Result<(), String> {
+) -> Result<(), Fault> {
     let DriftRequest { channel, reference } = request;
     let pyramid = reader.pyramid();
     let frames = pyramid.frame_count();
     if frames < 2 {
-        return Err("the dataset holds one frame to align".to_string());
+        return Err(Fault::OneFrameAlign);
     }
     if reference >= frames {
-        return Err(format!(
-            "the dataset holds {frames} frames but frame {reference} was requested as the reference"
-        ));
+        return Err(Fault::ReferenceFrame { frames, reference });
     }
     if channel >= pyramid.channel_count() {
-        return Err(format!(
-            "the dataset has {} channels but channel {channel} was requested",
-            pyramid.channel_count()
-        ));
+        return Err(Fault::ChannelRequested {
+            channels: pyramid.channel_count(),
+            channel,
+        });
     }
     if pyramid.channels()[channel].intensity().span() <= 0.0 {
-        return Err("the selected channel has no intensity range to align".to_string());
+        return Err(Fault::AlignIntensity);
     }
-    let level = grana_analysis::drift_level(pyramid)
-        .ok_or_else(|| "the dataset is too small to align".to_string())?;
+    let level = grana_analysis::drift_level(pyramid).ok_or(Fault::TooSmallAlign)?;
     let ratio = (1u64 << level) as f32;
     let base = pyramid.level(0);
     let ranges = grana_analysis::drift_spans(pyramid, level);
@@ -1018,26 +1014,26 @@ pub fn register(
     request: RegisterRequest,
     cancel: &AtomicBool,
     sink: &mut dyn FnMut(Event),
-) -> Result<(), String> {
+) -> Result<(), Fault> {
     let RegisterRequest { reference, time } = request;
     let pyramid = reader.pyramid();
     let channels = pyramid.channel_count();
     if channels < 2 {
-        return Err("the dataset holds one channel to align".to_string());
+        return Err(Fault::OneChannelAlign);
     }
     if reference >= channels {
-        return Err(format!(
-            "the dataset has {channels} channels but channel {reference} was requested as the reference"
-        ));
+        return Err(Fault::ReferenceChannel {
+            channels,
+            reference,
+        });
     }
     if time >= pyramid.frame_count() {
-        return Err(format!(
-            "the dataset holds {} frames but frame {time} was requested",
-            pyramid.frame_count()
-        ));
+        return Err(Fault::FrameOutside {
+            frames: pyramid.frame_count(),
+            frame: time,
+        });
     }
-    let level = grana_analysis::drift_level(pyramid)
-        .ok_or_else(|| "the dataset is too small to align".to_string())?;
+    let level = grana_analysis::drift_level(pyramid).ok_or(Fault::TooSmallAlign)?;
     let ratio = (1u64 << level) as f32;
     let base = pyramid.level(0);
     let ranges = grana_analysis::drift_spans(pyramid, level);
@@ -1097,10 +1093,9 @@ pub fn register(
             continue;
         }
         if pyramid.channels()[channel].intensity().span() <= 0.0 {
-            return Err(format!(
-                "the channel {} has no intensity range to align",
-                pyramid.channels()[channel].name()
-            ));
+            return Err(Fault::ChannelAlignIntensity {
+                channel: pyramid.channels()[channel].name().to_string(),
+            });
         }
         let moving = stored_window(reader, time, level, channel, &ranges, &Warp::IDENTITY)?;
         let coarse = grana_analysis::drift_shift(&anchor, &moving, dims);
@@ -1122,11 +1117,10 @@ pub fn register(
         let moving = stored_window(reader, time, matched_level, channel, matched, &placed)?;
         let agreement = grana_analysis::drift_correlation(probe, &moving);
         if !(agreement.is_finite() && agreement >= MINIMUM_AGREEMENT) {
-            return Err(format!(
-                "the channel {} shares too little structure with {} to align",
-                pyramid.channels()[channel].name(),
-                pyramid.channels()[reference].name()
-            ));
+            return Err(Fault::AlignStructure {
+                first: pyramid.channels()[channel].name().to_string(),
+                second: pyramid.channels()[reference].name().to_string(),
+            });
         }
         let global = base.basis().transform(shift);
         let warp = if plan.ranges.len() < 4 {

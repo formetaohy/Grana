@@ -6,6 +6,7 @@ use grana_scene::{ObjectSetId, Revision};
 
 use super::localization_window::LocalizationWindow;
 use crate::event::Event;
+use grana_i18n::Fault;
 
 pub struct LocalizationClusterRequest {
     set: ObjectSetId,
@@ -44,7 +45,7 @@ pub fn localization_cluster(
     request: LocalizationClusterRequest,
     cancel: &AtomicBool,
     sink: &mut dyn FnMut(Event),
-) -> Result<(), String> {
+) -> Result<(), Fault> {
     let LocalizationClusterRequest {
         set,
         revision,
