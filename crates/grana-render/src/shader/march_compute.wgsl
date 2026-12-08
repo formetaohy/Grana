@@ -8,16 +8,19 @@ fn base_ndc(pixel: vec2<i32>) -> vec2<f32> {
 }
 
 @compute @workgroup_size(64)
-fn cs_main(@builtin(global_invocation_id) id: vec3<u32>) {
-    if (id.x >= wavefront_control.count) {
-        return;
+fn cs_main(
+    @builtin(global_invocation_id) id: vec3<u32>,
+    @builtin(num_workgroups) groups: vec3<u32>,
+) {
+    let stride = groups.x * MARCH_TILE;
+    for (var serial = id.x; serial < wavefront_control.count; serial = serial + stride) {
+        let slot = wavefront_pixels[serial];
+        let pixel = wavefront_pixel(slot);
+        reset_lanes();
+        let ndc = jittered(pixel, base_ndc(pixel));
+        let resolution = resolve(pixel, ndc, frame.lens);
+        let march = march_volume(pixel, resolution);
+        store_lanes(pixel);
+        textureStore(volume_write, pixel, vec4<f32>(march.depth, 0.0, 0.0, 0.0));
     }
-    let slot = wavefront_pixels[id.x];
-    let pixel = wavefront_pixel(slot);
-    reset_lanes();
-    let ndc = jittered(pixel, base_ndc(pixel));
-    let resolution = resolve(pixel, ndc, frame.lens);
-    let march = march_volume(pixel, resolution);
-    store_lanes(pixel);
-    textureStore(volume_write, pixel, vec4<f32>(march.depth, 0.0, 0.0, 0.0));
 }

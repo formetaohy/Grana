@@ -303,7 +303,10 @@ impl Export {
                 clip: scene.clip,
                 exposure: scene.exposure,
                 scene: &frame,
-                delivery: Delivery::ASSURED,
+                delivery: Delivery::assured(
+                    std::num::NonZeroU32::new(self.samples)
+                        .expect("an export accumulates at least one sample"),
+                ),
             },
         ) {
             Ok(info) => info,

@@ -9,6 +9,7 @@ pub(super) struct Stage<'a> {
     pub(super) shadow: Option<&'a mut Shadow>,
     pub(super) meshes: Option<&'a MeshPasses>,
     pub(super) features: Features,
+    pub(super) slot: usize,
 }
 
 pub(super) fn encode(stage: Stage<'_>) {
@@ -19,6 +20,7 @@ pub(super) fn encode(stage: Stage<'_>) {
         shadow,
         meshes,
         features,
+        slot,
     } = stage;
     let Some(shadow) = shadow.filter(|_| !features.slice && scene.shading.shadows > 0.0) else {
         return;
@@ -30,6 +32,6 @@ pub(super) fn encode(stage: Stage<'_>) {
     if shadow.object_key() != Some(object) {
         shadow.set_object_key(object);
         shadow.clear_objects(encoder);
-        meshes.draw_shadow(encoder, shadow.objects());
+        meshes.draw_shadow(slot, encoder, shadow.objects());
     }
 }

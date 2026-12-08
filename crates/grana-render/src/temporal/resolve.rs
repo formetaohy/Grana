@@ -47,6 +47,7 @@ pub(crate) struct Resolve {
     pipeline: ComputePipeline,
     layout: BindGroupLayout,
     uniforms: Buffer,
+    stride: u64,
 }
 
 impl Resolve {
@@ -85,9 +86,10 @@ impl Resolve {
             compilation_options: Default::default(),
             cache: pipelines.cache(),
         });
+        let stride = (size_of::<Uniforms>() as u64).next_multiple_of(256);
         let uniforms = device.create_buffer(&BufferDescriptor {
             label: Some("grana.temporal.uniforms"),
-            size: size_of::<Uniforms>() as u64,
+            size: stride * crate::table::SAMPLE_SLOTS as u64,
             usage: BufferUsages::UNIFORM | BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
@@ -95,12 +97,14 @@ impl Resolve {
             pipeline,
             layout,
             uniforms,
+            stride,
         }
     }
 
     pub(crate) fn bind(
         &self,
         device: &Device,
+        slot: usize,
         current: &wgpu::TextureView,
         history: &History,
     ) -> BindGroup {
@@ -110,7 +114,11 @@ impl Resolve {
             entries: &[
                 BindGroupEntry {
                     binding: 0,
-                    resource: self.uniforms.as_entire_binding(),
+                    resource: wgpu::BindingResource::Buffer(wgpu::BufferBinding {
+                        buffer: &self.uniforms,
+                        offset: (slot % crate::table::SAMPLE_SLOTS) as u64 * self.stride,
+                        size: wgpu::BufferSize::new(size_of::<Uniforms>() as u64),
+                    }),
                 },
                 BindGroupEntry {
                     binding: 1,
@@ -140,7 +148,7 @@ impl Resolve {
         })
     }
 
-    pub(crate) fn write(&self, upload: &mut grana_gpu::Upload, state: State) {
+    pub(crate) fn write(&self, upload: &mut grana_gpu::Upload, slot: usize, state: State) {
         let uniforms = Uniforms {
             flags: [f32::from(u8::from(state.valid)), 0.0, 0.0, 0.0],
             settle: [
@@ -152,7 +160,11 @@ impl Resolve {
             limit: [state.ceiling as f32, crate::residual::TARGET, 0.0, 0.0],
             stream: [f32::from(u8::from(state.stream)), 0.0, 0.0, 0.0],
         };
-        upload.buffer(&self.uniforms, 0, bytemuck::bytes_of(&uniforms));
+        upload.buffer(
+            &self.uniforms,
+            (slot % crate::table::SAMPLE_SLOTS) as u64 * self.stride,
+            bytemuck::bytes_of(&uniforms),
+        );
     }
 
     pub(crate) fn encode(

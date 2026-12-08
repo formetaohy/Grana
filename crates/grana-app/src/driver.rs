@@ -44,6 +44,7 @@ struct Step {
     clip: Option<[f32; 4]>,
     width: Option<u32>,
     height: Option<u32>,
+    audit: Option<bool>,
 }
 
 struct Row {
@@ -63,6 +64,11 @@ struct Row {
     idle_iterations: u32,
     idle_submissions: u64,
     image: String,
+    accumulated: u32,
+    residual: Option<f32>,
+    refinement: String,
+    audit_pixels: Option<u32>,
+    audit_delta: Option<u8>,
 }
 
 pub fn run(input: &Path, script: &Path) -> Result<PathBuf, String> {
@@ -368,16 +374,55 @@ impl Driver<'_> {
         let (pixels, image_size) = self
             .engine
             .read_image(&self.headless.device, &self.headless.queue)?;
-        let raster = grana_raster::Raster::new(image_size[0], image_size[1], pixels);
         let stem = step
             .image
             .clone()
             .unwrap_or_else(|| format!("{:02}", index + 1));
+        let (audit_pixels, audit_delta) = match step.audit {
+            Some(true) => {
+                if self.samples.is_none() {
+                    return Err(
+                        "a session step audits a capture convergence, not interactive playback"
+                            .to_string(),
+                    );
+                }
+                let reference = self.audit(size)?;
+                let mut differing = 0u32;
+                let mut delta = 0u8;
+                let (lefts, _) = pixels.as_chunks::<4>();
+                let (rights, _) = reference.as_chunks::<4>();
+                for (left, right) in lefts.iter().zip(rights.iter()) {
+                    let gap = left
+                        .iter()
+                        .zip(right.iter())
+                        .take(3)
+                        .map(|(a, b)| a.abs_diff(*b))
+                        .max()
+                        .unwrap_or(0);
+                    if gap > 0 {
+                        differing += 1;
+                        delta = delta.max(gap);
+                    }
+                }
+                (Some(differing), Some(delta))
+            }
+            Some(false) | None => (None, None),
+        };
+        let raster = grana_raster::Raster::new(image_size[0], image_size[1], pixels);
         let image = format!("{stem}.png");
         let path = self.output.join(&image);
         grana_raster::write(&path, &raster)
             .map_err(|error| format!("failed to write {}: {error}", path.display()))?;
         let time = self.session.scene().map_or(0, |scene| scene.time());
+        let (residual, refinement) = match info.refinement {
+            grana_render::Refinement::Refining { residual, .. } => {
+                (Some(residual), "refining".to_string())
+            }
+            grana_render::Refinement::Converged { residual } => {
+                (Some(residual), "converged".to_string())
+            }
+            grana_render::Refinement::Spent { residual } => (Some(residual), "spent".to_string()),
+        };
         Ok(Row {
             name: step.name.clone().unwrap_or(stem),
             time,
@@ -395,8 +440,73 @@ impl Driver<'_> {
             idle_iterations,
             idle_submissions,
             image,
+            accumulated: info.accumulated,
+            residual,
+            refinement,
+            audit_pixels,
+            audit_delta,
         })
     }
+
+    fn audit(&mut self, size: [u32; 2]) -> Result<Vec<u8>, String> {
+        self.engine.restart_capture();
+        let depth = self
+            .samples
+            .and_then(NonZeroU32::new)
+            .map_or(8192, |samples| samples.get().saturating_mul(2).max(8192));
+        let reference = grana_render::Delivery::exact(
+            NonZeroU32::new(depth).expect("an audit deepens the sample count"),
+        );
+        let mut iterations = 0u32;
+        loop {
+            self.session.poll();
+            exchange(self.engine, self.session);
+            if let Some(scene) = self.session.scene() {
+                let overlays = grana_engine::overlays(scene);
+                self.engine.draw(
+                    &self.headless.device,
+                    &self.headless.queue,
+                    View {
+                        scene,
+                        camera: &self.camera,
+                        size,
+                        delivery: reference,
+                        overlays: &overlays,
+                    },
+                )?;
+                iterations += 1;
+                let info = self.engine.info();
+                if info.accumulated >= reference.budget()
+                    && converged_presentable(self.session, self.engine, info)
+                {
+                    break;
+                }
+            }
+            if iterations > 100000 {
+                return Err("an audit never reaches its reference depth".to_string());
+            }
+            std::thread::sleep(IDLE_POLL);
+        }
+        let (pixels, _) = self
+            .engine
+            .read_image(&self.headless.device, &self.headless.queue)?;
+        Ok(pixels)
+    }
+}
+
+fn converged_presentable(
+    session: &Session,
+    engine: &Engine,
+    info: grana_render::FrameInfo,
+) -> bool {
+    session.scene().is_some()
+        && !session.working()
+        && !session.retrying()
+        && session.surfaces_settled()
+        && !engine.requests_pending()
+        && !engine.prefetch_pending()
+        && info.composed
+        && !info.truncated
 }
 
 fn converged(
@@ -471,6 +581,17 @@ fn write_report(path: &Path, rows: &[Row]) -> Result<(), String> {
         text.push_str(&format!("frozen = {}\n", row.frozen));
         text.push_str(&format!("idle_iterations = {}\n", row.idle_iterations));
         text.push_str(&format!("idle_submissions = {}\n", row.idle_submissions));
+        text.push_str(&format!("accumulated = {}\n", row.accumulated));
+        text.push_str(&format!("refinement = \"{}\"\n", row.refinement));
+        if let Some(residual) = row.residual {
+            text.push_str(&format!("residual = {residual:.4}\n"));
+        }
+        if let Some(pixels) = row.audit_pixels {
+            text.push_str(&format!("audit_pixels = {pixels}\n"));
+        }
+        if let Some(delta) = row.audit_delta {
+            text.push_str(&format!("audit_delta = {delta}\n"));
+        }
         text.push_str(&format!("image = \"{}\"\n", row.image));
     }
     std::fs::write(path, text)

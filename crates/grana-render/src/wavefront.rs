@@ -7,6 +7,8 @@ use crate::layout::Layouts;
 
 pub(crate) const CONTROL_BYTES: u64 = 16;
 
+pub(crate) const GROUP_LIMIT: u32 = 65535;
+
 pub(crate) fn bytes_of(size: [u32; 2]) -> u64 {
     let pixels = u64::from(size[0]) * u64::from(size[1]);
     let tiles = u64::from(size[0].div_ceil(crate::temporal::TILE_SIDE))
@@ -125,11 +127,11 @@ impl Wavefront {
     }
 
     pub(crate) fn groups(&self) -> u32 {
-        self.groups
+        self.groups.min(GROUP_LIMIT)
     }
 
     pub(crate) fn tiles(&self) -> u32 {
-        self.tiles
+        self.tiles.min(GROUP_LIMIT)
     }
 
     pub(crate) fn march(

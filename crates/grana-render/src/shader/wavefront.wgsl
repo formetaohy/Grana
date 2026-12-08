@@ -23,22 +23,24 @@ fn tile_scan(lane: u32) {
 }
 
 fn write_control(count: u32) {
-    control.x = max((count + MARCH_TILE - 1u) / MARCH_TILE, 1u);
+    control.x = clamp((count + MARCH_TILE - 1u) / MARCH_TILE, 1u, GROUP_LIMIT);
     control.y = 1u;
     control.z = 1u;
     control.count = count;
 }
 
 @compute @workgroup_size(256)
-fn wavefront_fill(@builtin(global_invocation_id) id: vec3<u32>) {
-    let index = id.x;
-    let total = wavefront_pixel_count();
-    if (index >= total) {
-        return;
+fn wavefront_fill(
+    @builtin(global_invocation_id) id: vec3<u32>,
+    @builtin(num_workgroups) groups: vec3<u32>,
+) {
+    if (id.x == 0u) {
+        write_control(wavefront_pixel_count());
     }
-    wavefront[index] = index;
-    if (index == 0u) {
-        write_control(total);
+    let total = wavefront_pixel_count();
+    let stride = groups.x * 256u;
+    for (var index = id.x; index < total; index = index + stride) {
+        wavefront[index] = index;
     }
 }
 
@@ -92,49 +94,51 @@ fn tile_pixel(tile_width: u32, origin: vec2<u32>, width: u32, index: u32) -> u32
 fn wavefront_expand(
     @builtin(local_invocation_id) id: vec3<u32>,
     @builtin(workgroup_id) group: vec3<u32>,
+    @builtin(num_workgroups) groups: vec3<u32>,
 ) {
-    let tile = group.x;
     let across = freeze_tile_count_x();
     let width = wavefront_width();
-    let origin = vec2<u32>(tile % across, tile / across) * FREEZE_TILE;
-    let capacity = freeze_tile_capacity(tile);
-    if (tile_frozen(tile)) {
-        return;
-    }
-    let tile_width = min(FREEZE_TILE, width - origin.x);
-    let base = blocks[tile];
-    if (tile_full_live(tile)) {
-        for (var index = id.x; index < capacity; index = index + 64u) {
-            wavefront[base + index] = tile_pixel(tile_width, origin, width, index);
+    for (var tile = group.x; tile < freeze_tile_count(); tile = tile + groups.x) {
+        let origin = vec2<u32>(tile % across, tile / across) * FREEZE_TILE;
+        let capacity = freeze_tile_capacity(tile);
+        if (tile_frozen(tile)) {
+            continue;
         }
-        return;
-    }
-    var running = 0u;
-    for (var round = 0u; round * 64u < capacity; round = round + 1u) {
-        let index = round * 64u + id.x;
-        var flag = 0u;
-        if (index < capacity) {
-            let source = tile_pixel(tile_width, origin, width, index);
-            if (settle_states[source] < SETTLE_FROZEN) {
-                flag = 1u;
+        let tile_width = min(FREEZE_TILE, width - origin.x);
+        let base = blocks[tile];
+        if (tile_full_live(tile)) {
+            for (var index = id.x; index < capacity; index = index + 64u) {
+                wavefront[base + index] = tile_pixel(tile_width, origin, width, index);
             }
+            continue;
         }
-        scan[id.x] = flag;
-        workgroupBarrier();
-        for (var shift = 1u; shift < 64u; shift = shift << 1u) {
-            var gathered = 0u;
-            if (id.x >= shift) {
-                gathered = scan[id.x - shift];
+        var running = 0u;
+        for (var round = 0u; round * 64u < capacity; round = round + 1u) {
+            let index = round * 64u + id.x;
+            var flag = 0u;
+            if (index < capacity) {
+                let source = tile_pixel(tile_width, origin, width, index);
+                if (settle_states[source] < SETTLE_FROZEN) {
+                    flag = 1u;
+                }
             }
+            scan[id.x] = flag;
             workgroupBarrier();
-            scan[id.x] = scan[id.x] + gathered;
+            for (var shift = 1u; shift < 64u; shift = shift << 1u) {
+                var gathered = 0u;
+                if (id.x >= shift) {
+                    gathered = scan[id.x - shift];
+                }
+                workgroupBarrier();
+                scan[id.x] = scan[id.x] + gathered;
+                workgroupBarrier();
+            }
+            let slot = base + running + scan[id.x] - flag;
+            if (flag != 0u) {
+                wavefront[slot] = tile_pixel(tile_width, origin, width, index);
+            }
+            running = running + scan[63u];
             workgroupBarrier();
         }
-        let slot = base + running + scan[id.x] - flag;
-        if (flag != 0u) {
-            wavefront[slot] = tile_pixel(tile_width, origin, width, index);
-        }
-        running = running + scan[63u];
-        workgroupBarrier();
     }
 }

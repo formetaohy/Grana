@@ -34,75 +34,82 @@ fn combine(first: vec4<f32>, count_first: u32, second: vec4<f32>, count_second: 
 }
 
 @compute @workgroup_size(64)
-fn cs_main(@builtin(global_invocation_id) id: vec3<u32>) {
-    if (id.x >= wavefront_control.count) {
-        return;
-    }
-    let slot = wavefront_pixels[id.x];
-    let pixel = wavefront_pixel(slot);
-    let tiled = freeze_tile_index(slot);
-    let held_counts = atomicLoad(&stream_counts[slot]);
-    let count_first = held_counts & COUNT_LIMIT;
-    let count_second = (held_counts >> COUNT_SHIFT) & COUNT_LIMIT;
-    let first_stream = temporal.stream.x > 0.5;
-    let colour = textureLoad(current, pixel, 0);
-    let valid = temporal.flags.x > 0.5;
-    var next_first = count_first;
-    var next_second = count_second;
-    if (!valid) {
-        next_first = select(0u, 1u, first_stream);
-        next_second = select(0u, 1u, !first_stream);
-    } else {
-        let ceiling = max(u32(temporal.limit.x + 0.5), 2u) - 1u;
-        next_first = min(count_first, ceiling) + select(0u, 1u, first_stream);
-        next_second = min(count_second, ceiling) + select(0u, 1u, !first_stream);
-    }
-    var mean_first = vec4<f32>(0.0);
-    var mean_second = vec4<f32>(0.0);
-    if (!valid) {
-        mean_first = select(vec4<f32>(0.0), colour, first_stream);
-        mean_second = select(colour, vec4<f32>(0.0), first_stream);
-    } else {
-        mean_first = mix(
-            textureLoad(mean_first_read, pixel, 0),
-            colour,
-            select(0.0, 1.0 / f32(next_first), first_stream),
-        );
-        mean_second = mix(
-            textureLoad(mean_second_read, pixel, 0),
-            colour,
-            select(0.0, 1.0 / f32(next_second), !first_stream),
-        );
-    }
-    textureStore(mean_first_write, pixel, mean_first);
-    textureStore(mean_second_write, pixel, mean_second);
-    textureStore(resolved_write, pixel, combine(mean_first, next_first, mean_second, next_second));
-    atomicStore(&stream_counts[slot], next_first | (next_second << COUNT_SHIFT));
-    if (!valid) {
-        let was = atomicLoad(&settle_states[slot]);
-        if (was >= SETTLE_FROZEN) {
-            atomicSub(&freeze_tiles[tiled], 1u);
-        }
-        atomicStore(&settle_states[slot], SETTLE_LIVE);
-    } else if (temporal.settle.x > 0.5 && min(next_first, next_second) >= u32(SETTLE_STREAM)) {
-        let error = split_error(
-            mean_first,
-            mean_second,
-            temporal.settle.y,
-            temporal.settle.z,
-        );
-        if (error <= temporal.settle.w) {
-            let was = atomicLoad(&settle_states[slot]);
-            if (was < SETTLE_CANDIDATE) {
-                atomicStore(&settle_states[slot], SETTLE_CANDIDATE);
-            } else {
-                atomicStore(&settle_states[slot], SETTLE_FROZEN);
-                if (was < SETTLE_FROZEN) {
-                    atomicAdd(&freeze_tiles[tiled], 1u);
-                }
-            }
+fn cs_main(
+    @builtin(global_invocation_id) id: vec3<u32>,
+    @builtin(num_workgroups) groups: vec3<u32>,
+) {
+    let stride = groups.x * MARCH_TILE;
+    for (var serial = id.x; serial < wavefront_control.count; serial = serial + stride) {
+        let slot = wavefront_pixels[serial];
+        let pixel = wavefront_pixel(slot);
+        let tiled = freeze_tile_index(slot);
+        let held_counts = atomicLoad(&stream_counts[slot]);
+        let count_first = held_counts & COUNT_LIMIT;
+        let count_second = (held_counts >> COUNT_SHIFT) & COUNT_LIMIT;
+        let first_stream = temporal.stream.x > 0.5;
+        let colour = textureLoad(current, pixel, 0);
+        let valid = temporal.flags.x > 0.5;
+        var next_first = count_first;
+        var next_second = count_second;
+        if (!valid) {
+            next_first = select(0u, 1u, first_stream);
+            next_second = select(0u, 1u, !first_stream);
         } else {
+            let ceiling = max(u32(temporal.limit.x + 0.5), 2u) - 1u;
+            next_first = min(count_first, ceiling) + select(0u, 1u, first_stream);
+            next_second = min(count_second, ceiling) + select(0u, 1u, !first_stream);
+        }
+        var mean_first = vec4<f32>(0.0);
+        var mean_second = vec4<f32>(0.0);
+        if (!valid) {
+            mean_first = select(vec4<f32>(0.0), colour, first_stream);
+            mean_second = select(colour, vec4<f32>(0.0), first_stream);
+        } else {
+            mean_first = mix(
+                textureLoad(mean_first_read, pixel, 0),
+                colour,
+                select(0.0, 1.0 / f32(next_first), first_stream),
+            );
+            mean_second = mix(
+                textureLoad(mean_second_read, pixel, 0),
+                colour,
+                select(0.0, 1.0 / f32(next_second), !first_stream),
+            );
+        }
+        textureStore(mean_first_write, pixel, mean_first);
+        textureStore(mean_second_write, pixel, mean_second);
+        textureStore(
+            resolved_write,
+            pixel,
+            combine(mean_first, next_first, mean_second, next_second),
+        );
+        atomicStore(&stream_counts[slot], next_first | (next_second << COUNT_SHIFT));
+        if (!valid) {
+            let was = atomicLoad(&settle_states[slot]);
+            if (was >= SETTLE_FROZEN) {
+                atomicSub(&freeze_tiles[tiled], 1u);
+            }
             atomicStore(&settle_states[slot], SETTLE_LIVE);
+        } else if (temporal.settle.x > 0.5 && min(next_first, next_second) >= u32(SETTLE_STREAM)) {
+            let error = split_error(
+                mean_first,
+                mean_second,
+                temporal.settle.y,
+                temporal.settle.z,
+            );
+            if (error <= temporal.settle.w) {
+                let was = atomicLoad(&settle_states[slot]);
+                if (was < SETTLE_CANDIDATE) {
+                    atomicStore(&settle_states[slot], SETTLE_CANDIDATE);
+                } else {
+                    atomicStore(&settle_states[slot], SETTLE_FROZEN);
+                    if (was < SETTLE_FROZEN) {
+                        atomicAdd(&freeze_tiles[tiled], 1u);
+                    }
+                }
+            } else {
+                atomicStore(&settle_states[slot], SETTLE_LIVE);
+            }
         }
     }
 }

@@ -105,7 +105,8 @@ fn width_of(channel: &ChannelInfo) -> usize {
 }
 
 pub(crate) fn bytes(labels: usize, palette: usize) -> u64 {
-    let frames = size_of::<FrameData>() as u64;
+    let stride = (size_of::<FrameData>() as u64).next_multiple_of(256);
+    let frames = stride * SAMPLE_SLOTS as u64;
     let neutral = size_of::<NeutralData>() as u64;
     let rows = (CHANNEL_LIMIT * size_of::<ChannelData>()) as u64;
     let palette = palette as u64 * size_of::<[f32; 4]>() as u64;
@@ -117,6 +118,8 @@ pub(crate) fn labels_bytes(capacity: usize) -> usize {
     capacity * size_of::<[f32; 2]>()
 }
 
+pub(crate) const SAMPLE_SLOTS: usize = 8;
+
 pub(crate) struct SceneTable {
     frame: Buffer,
     channels: Table<ChannelData>,
@@ -127,7 +130,8 @@ pub(crate) struct SceneTable {
     coverage: Coverage,
     floor: f32,
     packs: [u32; 4],
-    group: BindGroup,
+    groups: Vec<BindGroup>,
+    stride: u64,
     labels_capacity: usize,
 }
 
@@ -152,7 +156,13 @@ impl SceneTable {
             palette * size_of::<[f32; 4]>(),
             device.limits().max_storage_buffer_binding_size
         );
-        let frame = uniform_buffer(device, "grana.frame.uniforms", size_of::<FrameData>());
+        let stride = (size_of::<FrameData>() as u64).next_multiple_of(256);
+        let frame = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("grana.frame.uniforms"),
+            size: stride * SAMPLE_SLOTS as u64,
+            usage: BufferUsages::UNIFORM | BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
         let neutral = NeutralData {
             words: [0; NEUTRAL_WORDS],
         };
@@ -164,14 +174,22 @@ impl SceneTable {
         let table = Table::with_capacity(device, "grana.channels", CHANNEL_LIMIT);
         let palette_table = Table::with_capacity(device, "grana.palette", palette);
         let labels_table = Table::with_capacity(device, "grana.labels", labels);
-        let binding = SceneBinding {
-            frame: &frame,
-            neutral: &neutral,
-            channels: table.buffer(),
-            palette: palette_table.buffer(),
-            labels: labels_table.buffer(),
-        };
-        let group = scene_group(device, layouts, &binding);
+        let groups = (0..SAMPLE_SLOTS)
+            .map(|slot| {
+                let binding = SceneBinding {
+                    frame: wgpu::BufferBinding {
+                        buffer: &frame,
+                        offset: slot as u64 * stride,
+                        size: wgpu::BufferSize::new(size_of::<FrameData>() as u64),
+                    },
+                    neutral: neutral.as_entire_binding(),
+                    channels: table.buffer().as_entire_binding(),
+                    palette: palette_table.buffer().as_entire_binding(),
+                    labels: labels_table.buffer().as_entire_binding(),
+                };
+                scene_group(device, layouts, &binding)
+            })
+            .collect();
         Self {
             frame,
             channels: table,
@@ -182,13 +200,14 @@ impl SceneTable {
             coverage,
             floor: 0.0,
             packs: [0; 4],
-            group,
+            groups,
+            stride,
             labels_capacity: labels,
         }
     }
 
-    pub fn group(&self) -> &BindGroup {
-        &self.group
+    pub fn group(&self, slot: usize) -> &BindGroup {
+        &self.groups[slot % SAMPLE_SLOTS]
     }
 
     pub fn bytes(&self) -> u64 {
@@ -235,8 +254,12 @@ impl SceneTable {
         self.packs
     }
 
-    pub fn write_frame(&self, upload: &mut grana_gpu::Upload, frame: FrameData) {
-        upload.buffer(&self.frame, 0, bytemuck::bytes_of(&frame));
+    pub fn write_frame(&self, upload: &mut grana_gpu::Upload, slot: usize, frame: FrameData) {
+        upload.buffer(
+            &self.frame,
+            (slot % SAMPLE_SLOTS) as u64 * self.stride,
+            bytemuck::bytes_of(&frame),
+        );
     }
 
     fn write_transfer(&mut self, row: usize, transfer: &TransferFunction) {
@@ -254,11 +277,11 @@ impl SceneTable {
 }
 
 struct SceneBinding<'a> {
-    frame: &'a Buffer,
-    neutral: &'a Buffer,
-    channels: &'a Buffer,
-    palette: &'a Buffer,
-    labels: &'a Buffer,
+    frame: wgpu::BufferBinding<'a>,
+    neutral: wgpu::BindingResource<'a>,
+    channels: wgpu::BindingResource<'a>,
+    palette: wgpu::BindingResource<'a>,
+    labels: wgpu::BindingResource<'a>,
 }
 
 fn scene_group(device: &Device, layouts: &Layouts, binding: &SceneBinding<'_>) -> BindGroup {
@@ -268,34 +291,25 @@ fn scene_group(device: &Device, layouts: &Layouts, binding: &SceneBinding<'_>) -
         entries: &[
             BindGroupEntry {
                 binding: 0,
-                resource: binding.frame.as_entire_binding(),
+                resource: wgpu::BindingResource::Buffer(binding.frame.clone()),
             },
             BindGroupEntry {
                 binding: 1,
-                resource: binding.neutral.as_entire_binding(),
+                resource: binding.neutral.clone(),
             },
             BindGroupEntry {
                 binding: 2,
-                resource: binding.channels.as_entire_binding(),
+                resource: binding.channels.clone(),
             },
             BindGroupEntry {
                 binding: 4,
-                resource: binding.palette.as_entire_binding(),
+                resource: binding.palette.clone(),
             },
             BindGroupEntry {
                 binding: 6,
-                resource: binding.labels.as_entire_binding(),
+                resource: binding.labels.clone(),
             },
         ],
-    })
-}
-
-fn uniform_buffer(device: &Device, label: &'static str, size: usize) -> Buffer {
-    device.create_buffer(&wgpu::BufferDescriptor {
-        label: Some(label),
-        size: size as u64,
-        usage: BufferUsages::UNIFORM | BufferUsages::COPY_DST,
-        mapped_at_creation: false,
     })
 }
 

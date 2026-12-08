@@ -149,7 +149,7 @@ pub struct Delivery {
     awaits: bool,
     holds: bool,
     prefetch: bool,
-    fenced: bool,
+    reproducible: bool,
 }
 
 impl Delivery {
@@ -159,17 +159,19 @@ impl Delivery {
         awaits: false,
         holds: false,
         prefetch: true,
-        fenced: false,
+        reproducible: false,
     };
 
-    pub const ASSURED: Self = Self {
-        budget: 1,
-        judge: false,
-        awaits: true,
-        holds: true,
-        prefetch: false,
-        fenced: false,
-    };
+    pub fn assured(samples: NonZeroU32) -> Self {
+        Self {
+            budget: samples.get(),
+            judge: false,
+            awaits: true,
+            holds: true,
+            prefetch: false,
+            reproducible: true,
+        }
+    }
 
     pub fn sampled(samples: NonZeroU32) -> Self {
         Self {
@@ -178,7 +180,7 @@ impl Delivery {
             awaits: true,
             holds: false,
             prefetch: true,
-            fenced: false,
+            reproducible: true,
         }
     }
 
@@ -189,7 +191,7 @@ impl Delivery {
             awaits: false,
             holds: true,
             prefetch: true,
-            fenced: true,
+            reproducible: true,
         }
     }
 
@@ -200,16 +202,16 @@ impl Delivery {
             awaits: false,
             holds: true,
             prefetch: true,
-            fenced: true,
+            reproducible: true,
         }
     }
 
-    pub fn fenced(self) -> bool {
-        self.fenced
+    pub fn reproducible(self) -> bool {
+        self.reproducible
     }
 
     pub fn quantum(self) -> u32 {
-        match self.fenced {
+        match self.reproducible {
             true => crate::residual::CAPTURE_BATCH,
             false => 1,
         }
@@ -1290,7 +1292,7 @@ impl Renderer {
         else {
             return false;
         };
-        let group = resources.scene.group();
+        let group = resources.scene.group(0);
         let lane = self
             .targets
             .current()
@@ -1415,7 +1417,7 @@ impl Renderer {
             volume_pass.pick(
                 &mut pass,
                 crate::volume::PickFrame {
-                    scene: resources.scene.group(),
+                    scene: resources.scene.group(0),
                     level: &resources.level_group,
                     atlas: resources.atlas.group(),
                     object: objects,
@@ -1424,7 +1426,7 @@ impl Renderer {
                 },
             );
             if let Some(meshes) = meshes.as_ref() {
-                meshes.draw_pick(&mut pass);
+                meshes.draw_pick(0, &mut pass);
             }
             if let Some(splats) = splats.as_ref() {
                 splats.draw_pick(&mut pass, group);

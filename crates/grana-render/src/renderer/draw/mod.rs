@@ -48,6 +48,7 @@ pub(super) struct Stage<'a> {
     pub(super) lane_read: &'a BindGroup,
     pub(super) features: Features,
     pub(super) sample: u32,
+    pub(super) slot: usize,
     pub(super) dummy_ao: &'a BindGroup,
     pub(super) dummy_oit: &'a Oit,
 }
@@ -75,6 +76,7 @@ pub(super) fn encode(stage: Stage<'_>, marks: &mut Marks<'_>) {
         lane_read,
         features,
         sample,
+        slot,
         dummy_ao,
         dummy_oit,
     } = stage;
@@ -90,6 +92,7 @@ pub(super) fn encode(stage: Stage<'_>, marks: &mut Marks<'_>) {
         shadow: shadow.as_deref_mut(),
         meshes,
         features,
+        slot,
     });
     marks.at(encoder);
     let shadow_group = shadow.as_deref().map(Shadow::group);
@@ -111,6 +114,7 @@ pub(super) fn encode(stage: Stage<'_>, marks: &mut Marks<'_>) {
             lane,
             features,
             sample,
+            slot,
         },
         marks,
     );
@@ -125,6 +129,7 @@ pub(super) fn encode(stage: Stage<'_>, marks: &mut Marks<'_>) {
         splats,
         lane: lane_read,
         features,
+        slot,
         dummy_ao,
         dummy_oit,
     });
@@ -140,6 +145,7 @@ pub(super) fn encode(stage: Stage<'_>, marks: &mut Marks<'_>) {
         sections,
         volume_pass,
         features,
+        slot,
     });
     marks.at(encoder);
 }

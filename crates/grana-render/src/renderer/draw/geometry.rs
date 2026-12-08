@@ -24,6 +24,7 @@ pub(super) struct Stage<'a> {
     pub(super) lane: &'a BindGroup,
     pub(super) features: Features,
     pub(super) sample: u32,
+    pub(super) slot: usize,
 }
 
 pub(super) fn encode(stage: Stage<'_>, marks: &mut Marks<'_>) {
@@ -44,6 +45,7 @@ pub(super) fn encode(stage: Stage<'_>, marks: &mut Marks<'_>) {
         lane,
         features,
         sample,
+        slot,
     } = stage;
     let region = features.region;
     let surfacing = features.surfaces && !features.slice && target.normal.is_some();
@@ -51,6 +53,7 @@ pub(super) fn encode(stage: Stage<'_>, marks: &mut Marks<'_>) {
         crate::clear::scene(encoder, target.scene.color(), target.scene.depth());
         if surfacing && let Some(meshes) = meshes {
             meshes.draw_normal(
+                slot,
                 encoder,
                 region,
                 target.normal.as_ref().expect("the normal target is ready"),
@@ -72,7 +75,7 @@ pub(super) fn encode(stage: Stage<'_>, marks: &mut Marks<'_>) {
         volume_pass.march(
             encoder,
             MarchFrame {
-                scene: table.group(),
+                scene: table.group(slot),
                 level,
                 atlas,
                 object: target.scene.depth_group(),
@@ -95,13 +98,14 @@ pub(super) fn encode(stage: Stage<'_>, marks: &mut Marks<'_>) {
             region,
             crate::surface::Source::Objects(&objects),
         );
-        ao.evaluate(
+        ao.evaluate(crate::ao::Evaluate {
             upload,
+            slot,
             encoder,
-            data,
+            frame: data,
             resolution,
-            crate::ao::Ambient::new(AMBIENT_REACH, AMBIENT_STRENGTH, sample),
-            resolved.read(),
-        );
+            ambient: crate::ao::Ambient::new(AMBIENT_REACH, AMBIENT_STRENGTH, sample),
+            surface: resolved.read(),
+        });
     }
 }

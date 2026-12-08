@@ -10,6 +10,7 @@ pub(super) struct Accumulate<'a> {
     pub(super) temporal: &'a temporal::Resolve,
     pub(super) scene: &'a BindGroup,
     pub(super) target: &'a mut FrameTarget,
+    pub(super) slot: usize,
     pub(super) depth: u32,
     pub(super) valid: bool,
     pub(super) measure: bool,
@@ -67,6 +68,7 @@ pub(super) fn accumulate(stage: Accumulate<'_>) {
         temporal: temporal_pass,
         scene,
         target,
+        slot,
         depth,
         valid,
         measure,
@@ -80,6 +82,7 @@ pub(super) fn accumulate(stage: Accumulate<'_>) {
         .expect("an accumulated frame holds its history");
     temporal_pass.write(
         upload,
+        slot,
         temporal::State {
             valid,
             measure,
@@ -90,7 +93,7 @@ pub(super) fn accumulate(stage: Accumulate<'_>) {
         },
     );
     let stats = stats_group(device, layouts, history);
-    let group = temporal_pass.bind(device, target.scene.color(), history);
+    let group = temporal_pass.bind(device, slot, target.scene.color(), history);
     let wavefront = target
         .wavefront
         .as_ref()

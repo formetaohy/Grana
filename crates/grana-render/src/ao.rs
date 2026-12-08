@@ -82,12 +82,23 @@ pub(crate) struct Ao {
     half: TextureView,
     view: TextureView,
     read: BindGroup,
-    data: BindGroup,
-    filter: BindGroup,
+    data: Vec<BindGroup>,
+    filter: Vec<BindGroup>,
     pipeline: RenderPipeline,
     filter_pipeline: RenderPipeline,
     uniform: Buffer,
+    stride: u64,
     bytes: u64,
+}
+
+pub(crate) struct Evaluate<'a> {
+    pub(crate) upload: &'a mut grana_gpu::Upload,
+    pub(crate) slot: usize,
+    pub(crate) encoder: &'a mut CommandEncoder,
+    pub(crate) frame: &'a FrameData,
+    pub(crate) resolution: [u32; 2],
+    pub(crate) ambient: Ambient,
+    pub(crate) surface: &'a BindGroup,
 }
 
 pub(crate) struct AoPipeline {
@@ -128,9 +139,10 @@ impl Ao {
         let full_texture = output(device, "grana.ao.full", size);
         let half_view = half_texture.create_view(&TextureViewDescriptor::default());
         let view = full_texture.create_view(&TextureViewDescriptor::default());
+        let stride = (size_of::<AoData>() as u64).next_multiple_of(256);
         let uniform = device.create_buffer(&BufferDescriptor {
             label: Some("grana.ao.uniforms"),
-            size: size_of::<AoData>() as u64,
+            size: stride * crate::table::SAMPLE_SLOTS as u64,
             usage: BufferUsages::UNIFORM | BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
@@ -143,31 +155,40 @@ impl Ao {
             }],
         });
         let noise = crate::noise::Noise::new(device);
-        let data = device.create_bind_group(&BindGroupDescriptor {
-            label: Some("grana.ao.data.group"),
-            layout: &layouts.ao_data,
-            entries: &[
-                BindGroupEntry {
-                    binding: 0,
-                    resource: uniform.as_entire_binding(),
-                },
-                noise.entry(1),
-            ],
-        });
-        let filter = device.create_bind_group(&BindGroupDescriptor {
-            label: Some("grana.ao.filter.group"),
-            layout: &layouts.ao_filter,
-            entries: &[
-                BindGroupEntry {
-                    binding: 0,
-                    resource: uniform.as_entire_binding(),
-                },
-                BindGroupEntry {
-                    binding: 1,
-                    resource: BindingResource::TextureView(&half_view),
-                },
-            ],
-        });
+        let noise_entry = noise.entry(1);
+        let data = (0..crate::table::SAMPLE_SLOTS)
+            .map(|slot| {
+                device.create_bind_group(&BindGroupDescriptor {
+                    label: Some("grana.ao.data.group"),
+                    layout: &layouts.ao_data,
+                    entries: &[
+                        BindGroupEntry {
+                            binding: 0,
+                            resource: ao_entry(&uniform, stride, slot),
+                        },
+                        noise_entry.clone(),
+                    ],
+                })
+            })
+            .collect();
+        let filter = (0..crate::table::SAMPLE_SLOTS)
+            .map(|slot| {
+                device.create_bind_group(&BindGroupDescriptor {
+                    label: Some("grana.ao.filter.group"),
+                    layout: &layouts.ao_filter,
+                    entries: &[
+                        BindGroupEntry {
+                            binding: 0,
+                            resource: ao_entry(&uniform, stride, slot),
+                        },
+                        BindGroupEntry {
+                            binding: 1,
+                            resource: BindingResource::TextureView(&half_view),
+                        },
+                    ],
+                })
+            })
+            .collect();
         Self {
             _half: half_texture,
             _full: full_texture,
@@ -179,6 +200,7 @@ impl Ao {
             pipeline: pipeline.gtao.clone(),
             filter_pipeline: pipeline.filter.clone(),
             uniform,
+            stride,
             bytes: (crate::target::bytes(OUTPUT_FORMAT, half)
                 + crate::target::bytes(OUTPUT_FORMAT, size)),
         }
@@ -192,15 +214,16 @@ impl Ao {
         &self.read
     }
 
-    pub fn evaluate(
-        &self,
-        upload: &mut grana_gpu::Upload,
-        encoder: &mut CommandEncoder,
-        frame: &FrameData,
-        resolution: [u32; 2],
-        ambient: Ambient,
-        surface: &BindGroup,
-    ) {
+    pub fn evaluate(&self, evaluate: Evaluate<'_>) {
+        let Evaluate {
+            upload,
+            slot,
+            encoder,
+            frame,
+            resolution,
+            ambient,
+            surface,
+        } = evaluate;
         assert!(
             frame.viewport[0] + frame.viewport[2] <= resolution[0] as f32
                 && frame.viewport[1] + frame.viewport[3] <= resolution[1] as f32,
@@ -224,7 +247,12 @@ impl Ao {
                 frame.sampling[1],
             ],
         };
-        upload.buffer(&self.uniform, 0, bytemuck::bytes_of(&data));
+        let slot = slot % crate::table::SAMPLE_SLOTS;
+        upload.buffer(
+            &self.uniform,
+            slot as u64 * self.stride,
+            bytemuck::bytes_of(&data),
+        );
         let region = frame.viewport.map(|value| value as u32);
         let first = [region[0] / 2, region[1] / 2];
         let last = [
@@ -237,7 +265,7 @@ impl Ao {
                 label: "grana.ao.pass",
                 target: &self.half,
                 pipeline: &self.pipeline,
-                group: &self.data,
+                group: &self.data[slot],
             },
             surface,
             [
@@ -253,7 +281,7 @@ impl Ao {
                 label: "grana.ao.filter.pass",
                 target: &self.view,
                 pipeline: &self.filter_pipeline,
-                group: &self.filter,
+                group: &self.filter[slot],
             },
             surface,
             region,
@@ -294,6 +322,14 @@ struct Stage<'a> {
     target: &'a TextureView,
     pipeline: &'a RenderPipeline,
     group: &'a BindGroup,
+}
+
+fn ao_entry(buffer: &Buffer, stride: u64, slot: usize) -> wgpu::BindingResource<'_> {
+    wgpu::BindingResource::Buffer(wgpu::BufferBinding {
+        buffer,
+        offset: slot as u64 * stride,
+        size: wgpu::BufferSize::new(size_of::<AoData>() as u64),
+    })
 }
 
 fn output(device: &Device, label: &'static str, size: [u32; 2]) -> Texture {

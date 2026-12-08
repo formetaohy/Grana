@@ -7,6 +7,8 @@ struct Control {
 
 const MARCH_TILE: u32 = 64u;
 
+const GROUP_LIMIT: u32 = 65535u;
+
 const FREEZE_TILE: u32 = 16u;
 
 fn wavefront_pixel_count() -> u32 {

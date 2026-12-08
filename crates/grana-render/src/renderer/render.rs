@@ -162,34 +162,64 @@ impl Renderer {
         }
         let quantum = match prepared.started.resets_accumulation() {
             true => 1,
-            false => frame.delivery.quantum(),
+            false => frame
+                .delivery
+                .quantum()
+                .min(frame.delivery.budget().saturating_sub(target.accumulated)),
         };
+        if quantum == 0 {
+            self.info.drawn = true;
+            self.info.composed = true;
+            self.info.accumulated = target.accumulated;
+            self.info.refinement = crate::Refinement::Spent { residual: 0.0 };
+            return Ok(self.info);
+        }
+        assert!(
+            quantum as usize <= crate::table::SAMPLE_SLOTS,
+            "a sample quantum fits the uniform ring"
+        );
+        let mut judged = false;
         for done in 1..=quantum {
-            let judged = self.sample(
-                &mut gpu,
-                &mut encoder,
-                target,
-                &frame,
-                &prepared,
-                done == quantum,
-            );
-            let counters = gpu.upload.flush(queue);
-            self.transfer.add(counters);
-            self.info.submissions += 1;
-            let finished = std::mem::replace(
-                &mut encoder,
-                device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
-                    label: Some("grana.sample"),
-                }),
-            );
-            let submitted = queue.submit([finished.finish()]);
-            if judged {
-                self.residual.submitted(submitted.clone());
-                self.residual.register();
+            let last = done == quantum;
+            let slot = done - 1;
+            if last {
+                profile::begin(self.profiler.as_mut(), &mut encoder);
+                if let Some(profiler) = self.profiler.as_mut() {
+                    profiler.mark(&mut encoder);
+                }
             }
-            if frame.delivery.fenced() {
-                self.await_sample(device, submitted)?;
+            self.record(&mut gpu, &mut encoder, target, &frame, &prepared, slot);
+            self.accumulate(&mut gpu, &mut encoder, target, &frame, &prepared, slot);
+            judged |= frame.delivery.judges() && self.judge(&mut gpu, &mut encoder, target, &frame);
+            if let Some(profiler) = self.profiler.as_mut() {
+                profiler.mark(&mut encoder);
             }
+            if last {
+                self.show(&mut gpu, &mut encoder, target, &frame, prepared.ready);
+                if let Some(profiler) = self.profiler.as_mut() {
+                    profiler.mark(&mut encoder);
+                }
+            }
+        }
+        let counters = gpu.upload.flush(queue);
+        self.transfer.add(counters);
+        self.info.submissions += 1;
+        let submitted = queue.submit([encoder.finish()]);
+        if judged {
+            self.residual.submitted(submitted.clone());
+            self.residual.register();
+        }
+        if frame.delivery.reproducible() {
+            device
+                .poll(wgpu::PollType::Wait {
+                    submission_index: Some(submitted),
+                    timeout: None,
+                })
+                .map_err(|error| {
+                    format!(
+                        "the graphics device failed while a reproduction settled its quantum: {error}"
+                    )
+                })?;
         }
         self.info.refinement = match frame.delivery.judges() {
             true => self.residual.refinement(frame.delivery.budget()),
@@ -212,52 +242,6 @@ impl Renderer {
             );
         }
         Ok(self.info)
-    }
-
-    fn sample(
-        &mut self,
-        gpu: &mut Gpu<'_>,
-        encoder: &mut CommandEncoder,
-        target: &mut FrameTarget,
-        frame: &Frame<'_, '_>,
-        prepared: &Prepared,
-        last: bool,
-    ) -> bool {
-        if last {
-            profile::begin(self.profiler.as_mut(), encoder);
-            if let Some(profiler) = self.profiler.as_mut() {
-                profiler.mark(encoder);
-            }
-        }
-        self.record(gpu, encoder, target, frame, prepared);
-        self.accumulate(gpu, encoder, target, frame, prepared);
-        let judged = frame.delivery.judges() && self.judge(gpu, encoder, target, frame);
-        if let Some(profiler) = self.profiler.as_mut() {
-            profiler.mark(encoder);
-        }
-        if last {
-            self.show(gpu, encoder, target, frame, prepared.ready);
-            if let Some(profiler) = self.profiler.as_mut() {
-                profiler.mark(encoder);
-            }
-        }
-        judged
-    }
-
-    fn await_sample(
-        &mut self,
-        device: &Device,
-        submitted: wgpu::SubmissionIndex,
-    ) -> Result<(), String> {
-        device
-            .poll(wgpu::PollType::Wait {
-                submission_index: Some(submitted),
-                timeout: None,
-            })
-            .map(|_| ())
-            .map_err(|error| {
-                format!("the graphics device failed while a capture settled its sample: {error}")
-            })
     }
 
     pub(super) fn transparency(&mut self, frame: &Frame<'_, '_>) -> bool {
@@ -528,6 +512,7 @@ impl Renderer {
         target: &mut FrameTarget,
         frame: &Frame<'_, '_>,
         prepared: &Prepared,
+        slot: u32,
     ) {
         let (device, upload) = (gpu.device, &mut *gpu.upload);
         let Self {
@@ -571,7 +556,7 @@ impl Renderer {
             view.aspect,
         );
         data.tag[2] = splats.as_ref().map_or(0, SplatPasses::count);
-        resources.scene.write_frame(upload, data);
+        resources.scene.write_frame(upload, slot as usize, data);
         info.rebuilt = prepared.rebuilt;
         if !prepared.ready {
             return;
@@ -586,22 +571,22 @@ impl Renderer {
             let stats = resolve::stats_group(device, layouts, history);
             volume.wavefront(
                 encoder,
-                resources.scene.group(),
+                resources.scene.group(slot as usize),
                 &stats,
                 wavefront,
                 data.jitter[2] < 0.5,
             );
         }
         if let Some(passes) = meshes.as_mut() {
-            passes.write_uniforms(upload, &data, frame.scene.shading);
+            passes.write_uniforms(upload, slot as usize, &data, frame.scene.shading);
         }
         if let Some(passes) = splats.as_mut() {
-            passes.cull_volume(upload, encoder, resources.scene.group(), &data);
+            passes.cull_volume(upload, encoder, resources.scene.group(slot as usize), &data);
         }
         if !shot.slice
             && let Some(passes) = meshes.as_mut()
         {
-            passes.cull(upload, encoder, resources.scene.group(), &data);
+            passes.cull(upload, encoder, resources.scene.group(slot as usize), &data);
         }
         if shot.volume
             && !shot.slice
@@ -652,6 +637,7 @@ impl Renderer {
                     march: true,
                 },
                 sample: phase,
+                slot: slot as usize,
                 dummy_ao,
                 dummy_oit,
             },
@@ -674,6 +660,7 @@ impl Renderer {
         target: &mut FrameTarget,
         frame: &Frame<'_, '_>,
         prepared: &Prepared,
+        slot: u32,
     ) {
         if prepared.started.resets_accumulation() {
             self.residual.invalidate();
@@ -704,8 +691,9 @@ impl Renderer {
             encoder,
             layouts,
             temporal,
-            scene: resources.scene.group(),
+            scene: resources.scene.group(slot as usize),
             target,
+            slot: slot as usize,
             depth: frame.delivery.depth(),
             valid,
             measure,
