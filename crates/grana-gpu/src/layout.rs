@@ -60,7 +60,7 @@ pub fn storage_texture(binding: u32, visibility: ShaderStages) -> BindGroupLayou
         binding,
         visibility,
         ty: BindingType::StorageTexture {
-            access: wgpu::StorageTextureAccess::ReadWrite,
+            access: wgpu::StorageTextureAccess::WriteOnly,
             format: wgpu::TextureFormat::R32Float,
             view_dimension: TextureViewDimension::D2,
         },

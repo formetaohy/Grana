@@ -1308,20 +1308,6 @@ impl Renderer {
             .current()
             .and_then(|target| target.lane.as_ref())
             .map_or_else(|| resources.lane_dummy.clone(), crate::lane::Lanes::write);
-        let statistics = self
-            .targets
-            .current()
-            .and_then(|target| target.temporal.as_ref())
-            .map(|history| {
-                device.create_bind_group(&wgpu::BindGroupDescriptor {
-                    label: Some("grana.pick.statistics.group"),
-                    layout: &self.layouts.statistics,
-                    entries: &[wgpu::BindGroupEntry {
-                        binding: 0,
-                        resource: wgpu::BindingResource::TextureView(history.read_statistics()),
-                    }],
-                })
-            });
         let Self {
             meshes,
             splats,
@@ -1447,9 +1433,6 @@ impl Renderer {
                     object: objects,
                     occupancy: &resources.occupancy_group,
                     lane: &lane,
-                    statistics: statistics
-                        .as_ref()
-                        .expect("a pick within a drawn scene holds its statistics"),
                 },
             );
             if let Some(meshes) = meshes.as_ref() {

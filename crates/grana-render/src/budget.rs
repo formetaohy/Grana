@@ -133,6 +133,7 @@ fn textures(size: [u32; 2], demand: Demand) -> u64 {
     if demand.volume {
         textures += pixels * VOLUME_BYTES;
         textures += pixels * u64::from(demand.lanes) * crate::lane::LANE_BYTES;
+        textures += crate::wavefront::bytes_of(size);
     }
     if demand.surfaces {
         textures += pixels * (NORMAL_BYTES + AO_BYTES) + half * (AO_BYTES + SURFACE_BYTES);

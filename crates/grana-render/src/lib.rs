@@ -8,7 +8,6 @@ mod detail;
 mod fragment;
 mod frame;
 mod image;
-mod jitter;
 mod label;
 mod layout;
 mod mesh;
@@ -17,6 +16,7 @@ mod occupancy;
 mod oit;
 mod oit_resolve;
 mod overlay;
+mod sobol;
 
 mod lane;
 mod pick;
@@ -37,6 +37,7 @@ mod table;
 mod target;
 mod temporal;
 mod volume;
+mod wavefront;
 mod window;
 
 pub use budget::{Demand, FrameBudget, splat_budget, target_bytes, texture_budget};

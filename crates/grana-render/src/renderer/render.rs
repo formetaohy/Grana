@@ -558,15 +558,17 @@ impl Renderer {
         let shot = prepared.shot;
         let view = shot.view;
         let phase = target.phase;
-        let offset = crate::jitter::offset(phase / 2 + 1);
+        let offset = crate::sobol::offset(phase / 2, phase % 2);
         let mut data = prepared.data;
         data.march[3] = frame.scene.step_scale.max(1.0e-3);
+        let continuing = !prepared.started.resets_accumulation();
         data.jitter = [
             offset.x,
             offset.y,
-            f32::from(u8::from(!prepared.started.resets_accumulation())),
+            f32::from(u8::from(continuing && frame.delivery.judges())),
             (phase % 2) as f32,
         ];
+        data.tag[1] = phase / 2;
         data.lane = [prepared.lanes, 0, 0, 0];
         data.lens = crate::frame::lens(
             frame.camera,
@@ -705,6 +707,7 @@ impl Renderer {
             reach: prepared.reach,
             settling: !prepared.started.resets_accumulation(),
             measure,
+            freezing: frame.delivery.judges(),
             exposure: frame.exposure,
             codes: crate::residual::code_values(self.present.format()),
             stream,

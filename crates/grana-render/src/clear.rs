@@ -12,23 +12,6 @@ pub(crate) fn scene(encoder: &mut CommandEncoder, color: &TextureView, depth: &T
     });
 }
 
-pub(crate) fn volume(encoder: &mut CommandEncoder, depth: &TextureView) {
-    let _ = encoder.begin_render_pass(&RenderPassDescriptor {
-        label: Some("grana.volume.clear.pass"),
-        color_attachments: &[Some(cleared(
-            depth,
-            wgpu::Color {
-                r: 1.0,
-                g: 0.0,
-                b: 0.0,
-                a: 0.0,
-            },
-        ))],
-        depth_stencil_attachment: None,
-        ..Default::default()
-    });
-}
-
 fn cleared(view: &TextureView, color: wgpu::Color) -> RenderPassColorAttachment<'_> {
     RenderPassColorAttachment {
         view,

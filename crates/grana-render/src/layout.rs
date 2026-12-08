@@ -1,6 +1,6 @@
 use std::num::NonZeroU32;
 
-use grana_gpu::layout::{sampler, storage, texture, uniform};
+use grana_gpu::layout::{sampler, storage, storage_texture, texture, uniform};
 use wgpu::{
     BindGroupLayout, BindGroupLayoutDescriptor, BindGroupLayoutEntry, BindingType, Device,
     PipelineLayout, PipelineLayoutDescriptor, SamplerBindingType, ShaderStages, TextureSampleType,
@@ -35,7 +35,10 @@ pub(crate) struct Layouts {
     pub lane: BindGroupLayout,
     pub lane_read: BindGroupLayout,
     pub statistics: BindGroupLayout,
+    pub wavefront_build: BindGroupLayout,
+    pub wavefront_march: BindGroupLayout,
     pub volume_march: PipelineLayout,
+    pub volume_wavefront: PipelineLayout,
     pub volume_composite: PipelineLayout,
     pub volume_slice: PipelineLayout,
     pub mesh_cull_pipeline: PipelineLayout,
@@ -127,7 +130,7 @@ impl Layouts {
             label: Some("grana.depth.layout"),
             entries: &[BindGroupLayoutEntry {
                 binding: 0,
-                visibility: ShaderStages::FRAGMENT,
+                visibility: ShaderStages::FRAGMENT.union(ShaderStages::COMPUTE),
                 ty: BindingType::Texture {
                     sample_type: TextureSampleType::Depth,
                     view_dimension: TextureViewDimension::D2,
@@ -264,7 +267,11 @@ impl Layouts {
         });
         let lane = device.create_bind_group_layout(&BindGroupLayoutDescriptor {
             label: Some("grana.lane.layout"),
-            entries: &[storage(0, ShaderStages::FRAGMENT, false)],
+            entries: &[storage(
+                0,
+                ShaderStages::FRAGMENT.union(ShaderStages::COMPUTE),
+                false,
+            )],
         });
         let lane_read = device.create_bind_group_layout(&BindGroupLayoutDescriptor {
             label: Some("grana.lane.read.layout"),
@@ -273,6 +280,22 @@ impl Layouts {
         let statistics = device.create_bind_group_layout(&BindGroupLayoutDescriptor {
             label: Some("grana.statistics.layout"),
             entries: &[unfiltered(0)],
+        });
+        let wavefront_build = device.create_bind_group_layout(&BindGroupLayoutDescriptor {
+            label: Some("grana.wavefront.build.layout"),
+            entries: &[
+                storage(0, ShaderStages::COMPUTE, false),
+                storage(1, ShaderStages::COMPUTE, false),
+                storage(2, ShaderStages::COMPUTE, false),
+            ],
+        });
+        let wavefront_march = device.create_bind_group_layout(&BindGroupLayoutDescriptor {
+            label: Some("grana.wavefront.march.layout"),
+            entries: &[
+                storage(1, ShaderStages::COMPUTE, true),
+                storage(2, ShaderStages::COMPUTE, true),
+                storage_texture(3, ShaderStages::COMPUTE),
+            ],
         });
         let volume_march = device.create_pipeline_layout(&PipelineLayoutDescriptor {
             label: Some("grana.volume.march.layout"),
@@ -283,10 +306,15 @@ impl Layouts {
                 Some(&depth),
                 Some(&occupancy),
                 Some(&lane),
-                Some(&statistics),
+                Some(&wavefront_march),
             ],
             immediate_size: 0,
         });
+        let volume_wavefront = pipeline_layout(
+            device,
+            "grana.volume.wavefront.layout",
+            &[&scene, &statistics, &wavefront_build],
+        );
         let volume_composite = device.create_pipeline_layout(&PipelineLayoutDescriptor {
             label: Some("grana.volume.composite.layout"),
             bind_group_layouts: &[
@@ -395,7 +423,10 @@ impl Layouts {
             lane,
             lane_read,
             statistics,
+            wavefront_build,
+            wavefront_march,
             volume_march,
+            volume_wavefront,
             volume_composite,
             volume_slice,
             mesh_cull_pipeline,
@@ -428,7 +459,7 @@ fn pipeline_layout(device: &Device, label: &str, layouts: &[&BindGroupLayout]) -
 fn unfiltered(binding: u32) -> BindGroupLayoutEntry {
     BindGroupLayoutEntry {
         binding,
-        visibility: ShaderStages::FRAGMENT,
+        visibility: ShaderStages::FRAGMENT.union(ShaderStages::COMPUTE),
         ty: BindingType::Texture {
             sample_type: TextureSampleType::Float { filterable: false },
             view_dimension: TextureViewDimension::D2,

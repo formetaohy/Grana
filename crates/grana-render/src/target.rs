@@ -123,8 +123,8 @@ impl Volume {
             "grana.volume.depth",
             size,
             VOLUME_DEPTH_FORMAT,
-            TextureUsages::RENDER_ATTACHMENT
-                | TextureUsages::TEXTURE_BINDING
+            TextureUsages::TEXTURE_BINDING
+                | TextureUsages::STORAGE_BINDING
                 | TextureUsages::COPY_SRC,
         );
         let view = view(&texture);

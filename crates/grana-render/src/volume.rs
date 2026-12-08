@@ -1,21 +1,24 @@
 use grana_gpu::Pipelines;
 use wgpu::{
     BindGroup, BlendComponent, BlendFactor, BlendOperation, BlendState, ColorTargetState,
-    ColorWrites, CommandEncoder, CompareFunction, DepthStencilState, Device, FragmentState, LoadOp,
-    MultisampleState, Operations, PipelineLayout, PrimitiveState, RenderPass,
-    RenderPassColorAttachment, RenderPassDescriptor, RenderPipeline, RenderPipelineDescriptor,
-    ShaderModuleDescriptor, ShaderSource, StencilState, StoreOp, TextureView, VertexState,
+    ColorWrites, CommandEncoder, CompareFunction, ComputePassDescriptor, ComputePipeline,
+    ComputePipelineDescriptor, DepthStencilState, Device, FragmentState, LoadOp, MultisampleState,
+    Operations, PipelineLayout, PrimitiveState, RenderPass, RenderPassColorAttachment,
+    RenderPassDescriptor, RenderPipeline, RenderPipelineDescriptor, ShaderModuleDescriptor,
+    ShaderSource, StencilState, StoreOp, TextureView, VertexState,
 };
 
 use crate::layout::Layouts;
-use crate::target::{DEPTH_FORMAT, PICK_FORMAT, SCENE_FORMAT, VOLUME_DEPTH_FORMAT};
+use crate::target::{DEPTH_FORMAT, PICK_FORMAT, SCENE_FORMAT};
 
-const MARCH: &str = concat!(
+const MARCH_CORE: &str = concat!(
     include_str!("shader/screen.wgsl"),
     "\n",
     include_str!("shader/scene.wgsl"),
     "\n",
     include_str!("shader/color.wgsl"),
+    "\n",
+    include_str!("shader/settle_constants.wgsl"),
     "\n",
     include_str!("shader/settle.wgsl"),
     "\n",
@@ -38,9 +41,32 @@ const MARCH: &str = concat!(
     include_str!("shader/march.wgsl")
 );
 
-fn march_shader() -> String {
-    format!("enable wgpu_binding_array;\n{MARCH}")
+fn march_compute_shader() -> String {
+    format!(
+        "enable wgpu_binding_array;\n{}{}{}",
+        MARCH_CORE,
+        include_str!("shader/wavefront_control.wgsl"),
+        include_str!("shader/march_compute.wgsl")
+    )
 }
+
+fn march_pick_shader() -> String {
+    format!(
+        "enable wgpu_binding_array;\n{}{}",
+        MARCH_CORE,
+        include_str!("shader/march_pick.wgsl")
+    )
+}
+
+const WAVEFRONT: &str = concat!(
+    include_str!("shader/scene.wgsl"),
+    "\n",
+    include_str!("shader/settle_constants.wgsl"),
+    "\n",
+    include_str!("shader/wavefront_control.wgsl"),
+    "\n",
+    include_str!("shader/wavefront.wgsl")
+);
 
 const COMPOSITE: &str = concat!(
     include_str!("shader/screen.wgsl"),
@@ -91,14 +117,17 @@ pub(crate) const BLEND: BlendState = BlendState {
 };
 
 pub(crate) struct VolumePass {
-    march: RenderPipeline,
+    fill: ComputePipeline,
+    count: ComputePipeline,
+    scan: ComputePipeline,
+    compact: ComputePipeline,
+    march: ComputePipeline,
     composite: RenderPipeline,
     slice: RenderPipeline,
     pick: RenderPipeline,
 }
 
 pub(crate) struct MarchFrame<'a> {
-    pub depth: &'a TextureView,
     pub scene: &'a BindGroup,
     pub level: &'a BindGroup,
     pub atlas: &'a BindGroup,
@@ -106,6 +135,8 @@ pub(crate) struct MarchFrame<'a> {
     pub occupancy: &'a BindGroup,
     pub lane: &'a BindGroup,
     pub statistics: &'a BindGroup,
+    pub wavefront: &'a crate::wavefront::Wavefront,
+    pub full: bool,
 }
 
 pub(crate) struct PickFrame<'a> {
@@ -115,7 +146,6 @@ pub(crate) struct PickFrame<'a> {
     pub object: &'a BindGroup,
     pub occupancy: &'a BindGroup,
     pub lane: &'a BindGroup,
-    pub statistics: &'a BindGroup,
 }
 
 pub(crate) struct CompositeFrame<'a> {
@@ -137,18 +167,36 @@ pub(crate) struct SliceFrame<'a> {
 
 impl VolumePass {
     pub fn new(device: &Device, layouts: &Layouts, pipelines: &Pipelines) -> Self {
-        let march = pipeline(
-            device,
-            &layouts.volume_march,
-            pipelines,
-            Spec {
-                label: "grana.volume.march",
-                fragment: "fs_main",
-                source: &march_shader(),
-                targets: &[(VOLUME_DEPTH_FORMAT, None)],
-                depth: None,
-            },
-        );
+        let wavefront_module = device.create_shader_module(ShaderModuleDescriptor {
+            label: Some("grana.volume.wavefront"),
+            source: ShaderSource::Wgsl(WAVEFRONT.into()),
+        });
+        let wavefront_pipeline = |entry: &'static str| {
+            device.create_compute_pipeline(&ComputePipelineDescriptor {
+                label: Some(entry),
+                layout: Some(&layouts.volume_wavefront),
+                module: &wavefront_module,
+                entry_point: Some(entry),
+                compilation_options: Default::default(),
+                cache: pipelines.cache(),
+            })
+        };
+        let fill = wavefront_pipeline("wavefront_fill");
+        let count = wavefront_pipeline("wavefront_count");
+        let scan = wavefront_pipeline("wavefront_scan");
+        let compact = wavefront_pipeline("wavefront_compact");
+        let march_module = device.create_shader_module(ShaderModuleDescriptor {
+            label: Some("grana.volume.march"),
+            source: ShaderSource::Wgsl(march_compute_shader().into()),
+        });
+        let march = device.create_compute_pipeline(&ComputePipelineDescriptor {
+            label: Some("grana.volume.march"),
+            layout: Some(&layouts.volume_march),
+            module: &march_module,
+            entry_point: Some("cs_main"),
+            compilation_options: Default::default(),
+            cache: pipelines.cache(),
+        });
         let composite = pipeline(
             device,
             &layouts.volume_composite,
@@ -180,12 +228,16 @@ impl VolumePass {
             Spec {
                 label: "grana.volume.pick",
                 fragment: "fs_pick",
-                source: &march_shader(),
+                source: &march_pick_shader(),
                 targets: &[(PICK_FORMAT, None)],
                 depth: Some(depth_state(true, CompareFunction::LessEqual)),
             },
         );
         Self {
+            fill,
+            count,
+            scan,
+            compact,
             march,
             composite,
             slice,
@@ -193,14 +245,53 @@ impl VolumePass {
         }
     }
 
-    pub fn march(&self, encoder: &mut CommandEncoder, region: [u32; 4], frame: MarchFrame<'_>) {
-        let mut pass = encoder.begin_render_pass(&RenderPassDescriptor {
+    pub fn march(&self, encoder: &mut CommandEncoder, frame: MarchFrame<'_>) {
+        if frame.full {
+            let mut pass = encoder.begin_compute_pass(&ComputePassDescriptor {
+                label: Some("grana.wavefront.fill.pass"),
+                timestamp_writes: None,
+            });
+            pass.set_pipeline(&self.fill);
+            pass.set_bind_group(0, frame.scene, &[]);
+            pass.set_bind_group(1, frame.statistics, &[]);
+            pass.set_bind_group(2, frame.wavefront.build(), &[]);
+            pass.dispatch_workgroups(frame.wavefront.groups(), 1, 1);
+        } else {
+            for (label, pipeline, groups) in [
+                (
+                    "grana.wavefront.count.pass",
+                    &self.count,
+                    frame.wavefront.groups(),
+                ),
+                ("grana.wavefront.scan.pass", &self.scan, 1),
+                (
+                    "grana.wavefront.compact.pass",
+                    &self.compact,
+                    frame.wavefront.groups(),
+                ),
+            ] {
+                let mut pass = encoder.begin_compute_pass(&ComputePassDescriptor {
+                    label: Some(label),
+                    timestamp_writes: None,
+                });
+                pass.set_pipeline(pipeline);
+                pass.set_bind_group(0, frame.scene, &[]);
+                pass.set_bind_group(1, frame.statistics, &[]);
+                pass.set_bind_group(2, frame.wavefront.build(), &[]);
+                pass.dispatch_workgroups(groups, 1, 1);
+            }
+        }
+        encoder.copy_buffer_to_buffer(
+            frame.wavefront.control(),
+            0,
+            frame.wavefront.indirect(),
+            0,
+            crate::wavefront::CONTROL_BYTES,
+        );
+        let mut pass = encoder.begin_compute_pass(&ComputePassDescriptor {
             label: Some("grana.volume.march.pass"),
-            color_attachments: &[Some(load(frame.depth))],
-            depth_stencil_attachment: None,
-            ..Default::default()
+            timestamp_writes: None,
         });
-        crate::target::viewport(&mut pass, region);
         pass.set_pipeline(&self.march);
         pass.set_bind_group(0, frame.scene, &[]);
         pass.set_bind_group(1, frame.level, &[]);
@@ -208,8 +299,8 @@ impl VolumePass {
         pass.set_bind_group(3, frame.object, &[]);
         pass.set_bind_group(4, frame.occupancy, &[]);
         pass.set_bind_group(5, frame.lane, &[]);
-        pass.set_bind_group(6, frame.statistics, &[]);
-        pass.draw(0..3, 0..1);
+        pass.set_bind_group(6, frame.wavefront.march(), &[]);
+        pass.dispatch_workgroups_indirect(frame.wavefront.indirect(), 0);
     }
 
     pub fn pick(&self, pass: &mut RenderPass<'_>, frame: PickFrame<'_>) {
@@ -220,7 +311,6 @@ impl VolumePass {
         pass.set_bind_group(3, frame.object, &[]);
         pass.set_bind_group(4, frame.occupancy, &[]);
         pass.set_bind_group(5, frame.lane, &[]);
-        pass.set_bind_group(6, frame.statistics, &[]);
         pass.draw(0..3, 0..1);
     }
 

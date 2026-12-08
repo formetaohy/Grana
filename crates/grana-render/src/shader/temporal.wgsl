@@ -195,7 +195,7 @@ fn fresh(color: vec4<f32>, world: Specimen) -> TemporalOutput {
 }
 
 fn frozen_static(pixel: vec2<i32>, valid: bool) -> bool {
-    if (!valid) {
+    if (!valid || temporal.flags.w <= 0.5) {
         return false;
     }
     return textureLoad(history_statistics, pixel, 0).z >= SETTLE_FROZEN;

@@ -9,17 +9,12 @@ struct March {
     row: u32,
 }
 
-struct ProjectionOutput {
-    @location(0) depth: f32,
-}
-
 struct PickOutput {
     @location(0) identity: vec2<u32>,
     @builtin(frag_depth) depth: f32,
 }
 
 @group(5) @binding(0) var<storage, read_write> lane_records: array<vec4<f32>>;
-@group(6) @binding(0) var frozen_statistics: texture_2d<f32>;
 
 var<private> lane_state: array<vec4<f32>, CHANNEL_LIMIT>;
 
@@ -545,40 +540,4 @@ fn march_volume(pixel: vec2<i32>, resolution: Resolution) -> March {
     }
     return march;
 }
-
-fn frozen(pixel: vec2<i32>) -> bool {
-    if (frame.jitter.z <= 0.5) {
-        return false;
-    }
-    return textureLoad(frozen_statistics, pixel, 0).z >= SETTLE_FROZEN;
-}
-
-@fragment
-fn fs_main(input: VertexOutput) -> ProjectionOutput {
-    let pixel = vec2<i32>(input.clip_position.xy);
-    var march: March;
-    march.depth = UNREACHED_DEPTH;
-    march.row = NO_ROW;
-    if (volume_active() && !frozen(pixel)) {
-        reset_lanes();
-        let ndc = jittered(pixel, input.ndc);
-        let resolution = resolve(pixel, ndc, frame.lens);
-        march = march_volume(pixel, resolution);
-        store_lanes(pixel);
-    }
-    return ProjectionOutput(march.depth);
-}
-
-@fragment
-fn fs_pick(input: VertexOutput) -> PickOutput {
-    let pixel = scene_pixel(input.ndc);
-    let resolution = resolve(pixel, input.ndc, frame.lens);
-    reset_lanes();
-    let march = march_volume(pixel, resolution);
-    if (march.row == NO_ROW) {
-        discard;
-    }
-    return PickOutput(vec2<u32>(PICK_LABEL, march.row + 1u), march.depth);
-}
-
 

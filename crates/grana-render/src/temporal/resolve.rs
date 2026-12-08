@@ -17,6 +17,8 @@ use crate::target::{SCENE_FORMAT, viewport};
 const SHADER: &str = concat!(
     include_str!("../shader/color.wgsl"),
     "\n",
+    include_str!("../shader/settle_constants.wgsl"),
+    "\n",
     include_str!("../shader/settle.wgsl"),
     "\n",
     include_str!("../shader/scene.wgsl"),
@@ -52,6 +54,7 @@ pub(crate) struct State {
     pub(crate) shift: f32,
     pub(crate) settling: bool,
     pub(crate) measure: bool,
+    pub(crate) freezing: bool,
     pub(crate) exposure: f32,
     pub(crate) codes: f32,
     pub(crate) stream: bool,
@@ -206,7 +209,7 @@ impl Resolve {
                 f32::from(u8::from(state.intact)),
                 f32::from(u8::from(state.clamp)),
                 state.ceiling,
-                0.0,
+                f32::from(u8::from(state.freezing)),
             ],
             depth: [1.0 / history, 1.0 / state.reach, history, state.reach],
             quantum: [

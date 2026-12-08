@@ -59,11 +59,7 @@ pub(super) fn encode(stage: Stage<'_>, marks: &mut Marks<'_>) {
         }
     }
     marks.at(encoder);
-    if features.march
-        && features.volume
-        && !features.slice
-        && let Some(staged) = target.volume.as_ref()
-    {
+    if features.march && features.volume && !features.slice && target.volume.is_some() {
         let held = target.temporal.as_ref().map_or_else(
             || target.scene.color(),
             crate::temporal::History::read_statistics,
@@ -78,9 +74,7 @@ pub(super) fn encode(stage: Stage<'_>, marks: &mut Marks<'_>) {
         });
         volume_pass.march(
             encoder,
-            region,
             MarchFrame {
-                depth: staged.depth(),
                 scene: table.group(),
                 level,
                 atlas,
@@ -88,6 +82,11 @@ pub(super) fn encode(stage: Stage<'_>, marks: &mut Marks<'_>) {
                 occupancy,
                 lane,
                 statistics: &statistics,
+                wavefront: target
+                    .wavefront
+                    .as_ref()
+                    .expect("a marched volume holds its wavefront"),
+                full: data.jitter[2] < 0.5,
             },
         );
     }

@@ -224,6 +224,7 @@ pub(super) struct FrameTarget {
     pub(super) surface: Option<crate::surface::Target>,
     pub(super) volume: Option<crate::target::Volume>,
     pub(super) lane: Option<crate::lane::Lanes>,
+    pub(super) wavefront: Option<crate::wavefront::Wavefront>,
     pub(super) size: [u32; 2],
     pub(super) layers: Option<u64>,
     pub(super) content: Option<u64>,
@@ -286,6 +287,7 @@ impl FrameTarget {
             surface: None,
             volume: None,
             lane: None,
+            wavefront: None,
             size,
             layers: None,
             content: None,
@@ -437,6 +439,10 @@ impl FrameTarget {
                 .map_or(0, crate::surface::Target::bytes)
             + self.volume.as_ref().map_or(0, crate::target::Volume::bytes)
             + self.lane.as_ref().map_or(0, crate::lane::Lanes::bytes)
+            + self
+                .wavefront
+                .as_ref()
+                .map_or(0, crate::wavefront::Wavefront::bytes)
     }
 
     pub(super) fn snapshot(&mut self, encoder: &mut CommandEncoder, region: [u32; 4]) {

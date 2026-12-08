@@ -13,6 +13,8 @@ use crate::temporal::History;
 const SHADER: &str = concat!(
     include_str!("../shader/color.wgsl"),
     "\n",
+    include_str!("../shader/settle_constants.wgsl"),
+    "\n",
     include_str!("../shader/settle.wgsl"),
     "\n",
     include_str!("../shader/residual.wgsl")
