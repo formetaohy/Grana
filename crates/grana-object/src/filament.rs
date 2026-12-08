@@ -3,6 +3,7 @@ use std::sync::Arc;
 use crate::{IntensityTable, ObjectId, ObjectIds};
 use glam::Vec3;
 use grana_geometry::{Bounds, Mesh, MeshGeometry, MeshProbe, PackedMesh, Reframe};
+use grana_i18n::Fault;
 use grana_store::SpillStore;
 use grana_volume::Stretch;
 
@@ -456,16 +457,16 @@ impl FilamentSet {
         }
     }
 
-    pub fn scaled(&self, stretch: Stretch) -> Result<Self, String> {
+    pub fn scaled(&self, stretch: Stretch) -> Result<Self, Fault> {
         let geometry = self
             .geometry
             .replace(
                 self.geometry
                     .load()
-                    .map_err(|error| error.to_string())?
+                    .map_err(|error| Fault::external(error.to_string()))?
                     .scaled(stretch),
             )
-            .map_err(|error| error.to_string())?;
+            .map_err(|error| Fault::external(error.to_string()))?;
         let mut objects = Vec::with_capacity(self.objects.len());
         let skeletons = self
             .skeletons
@@ -477,10 +478,7 @@ impl FilamentSet {
                 false => object.remeasured(stretch, skeleton.measures()),
                 true if stretch.is_uniform() => object.scaled(stretch),
                 true => {
-                    return Err(
-                        "the filament set keeps no centreline to measure its lengths from, so a per-axis voxel size cannot carry it"
-                            .to_string(),
-                    );
+                    return Err(Fault::FilamentRescale);
                 }
             };
             objects.push(remeasured);

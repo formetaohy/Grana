@@ -67,6 +67,7 @@ struct Measured {
     live: u32,
     pixels: u32,
     index: u32,
+    frozen: u32,
 }
 
 #[derive(Clone, Copy)]
@@ -75,7 +76,6 @@ pub(crate) struct Stage<'a> {
     pub(crate) region: [u32; 4],
     pub(crate) exposure: f32,
     pub(crate) index: u32,
-    pub(crate) octave: u32,
 }
 
 pub(crate) struct Residual {
@@ -114,7 +114,6 @@ impl Residual {
             region,
             exposure,
             index,
-            octave,
         } = stage;
         assert!(
             self.outstanding().is_none(),
@@ -130,7 +129,6 @@ impl Residual {
                 exposure,
                 generation: self.generation,
                 index,
-                octave,
             },
         );
     }
@@ -157,6 +155,10 @@ impl Residual {
     pub(crate) fn refinement(&self, budget: u32) -> Refinement {
         Refinement::of(self.measured, budget)
     }
+
+    pub(crate) fn frozen(&self) -> u32 {
+        self.measured.map_or(0, |measured| measured.frozen)
+    }
 }
 
 fn measured(reading: &Reading) -> Measured {
@@ -168,10 +170,11 @@ fn measured(reading: &Reading) -> Measured {
             .try_into()
             .expect("a residual region covers fewer than four billion pixels"),
         index: reading.index,
+        frozen: reading.tally.frozen(),
     }
 }
 
-fn code_values(format: TextureFormat) -> f32 {
+pub(crate) fn code_values(format: TextureFormat) -> f32 {
     match format {
         TextureFormat::Bgra8Unorm
         | TextureFormat::Bgra8UnormSrgb

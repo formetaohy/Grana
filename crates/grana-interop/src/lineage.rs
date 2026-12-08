@@ -225,7 +225,9 @@ impl Lineage {
             .map(|edge| (keys[&edge.source], keys[&edge.target]))
             .collect::<Vec<_>>();
         let set = TrackSet::linked(frame_interval, &nodes, &edges)
-            .map_err(|detail| Error::Format { detail })?
+            .map_err(|fault| Error::Format {
+                detail: fault.to_string(),
+            })?
             .ok_or_else(|| Error::Format {
                 detail: "the lineage holds no spot to track".to_string(),
             })?;
@@ -251,8 +253,11 @@ impl Lineage {
                 LinkConfidence::Manual => TrackLink::new(link.parent(), link.child(), link.kind()),
             })
             .collect::<Vec<_>>();
-        TrackSet::try_with_links(frame_interval, set.tracks().to_vec(), links)
-            .map_err(|detail| Error::Format { detail })
+        TrackSet::try_with_links(frame_interval, set.tracks().to_vec(), links).map_err(|fault| {
+            Error::Format {
+                detail: fault.to_string(),
+            }
+        })
     }
 
     pub fn tracklets(&self) -> Vec<u64> {

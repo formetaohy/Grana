@@ -19,6 +19,7 @@ struct PickOutput {
 }
 
 @group(5) @binding(0) var<storage, read_write> lane_records: array<vec4<f32>>;
+@group(6) @binding(0) var frozen_statistics: texture_2d<f32>;
 
 var<private> lane_state: array<vec4<f32>, CHANNEL_LIMIT>;
 
@@ -545,15 +546,22 @@ fn march_volume(pixel: vec2<i32>, resolution: Resolution) -> March {
     return march;
 }
 
+fn frozen(pixel: vec2<i32>) -> bool {
+    if (frame.jitter.z <= 0.5) {
+        return false;
+    }
+    return textureLoad(frozen_statistics, pixel, 0).z >= SETTLE_FROZEN;
+}
+
 @fragment
 fn fs_main(input: VertexOutput) -> ProjectionOutput {
     let pixel = vec2<i32>(input.clip_position.xy);
     var march: March;
     march.depth = UNREACHED_DEPTH;
     march.row = NO_ROW;
-    if (volume_active()) {
+    if (volume_active() && !frozen(pixel)) {
         reset_lanes();
-        let ndc = input.ndc - frame.jitter.xy;
+        let ndc = jittered(pixel, input.ndc);
         let resolution = resolve(pixel, ndc, frame.lens);
         march = march_volume(pixel, resolution);
         store_lanes(pixel);

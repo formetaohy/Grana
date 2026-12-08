@@ -42,10 +42,10 @@ impl<'a> Sampler<'a> {
         &mut self,
         time: u32,
         surface: &ImportedSurface,
-    ) -> Result<Sampled, String> {
+    ) -> Result<Sampled, grana_i18n::Fault> {
         let positions = surface.vertices();
         if positions.is_empty() || surface.triangles().is_empty() {
-            return Err("the surface holds no triangle to sample".to_string());
+            return Err(grana_i18n::Fault::SampleNoTriangle);
         }
         let low = [0, 1, 2].map(|axis| {
             positions
@@ -65,7 +65,11 @@ impl<'a> Sampler<'a> {
         })
     }
 
-    pub(super) fn spot(&mut self, time: u32, spot: &ImportedSpot) -> Result<Sampled, String> {
+    pub(super) fn spot(
+        &mut self,
+        time: u32,
+        spot: &ImportedSpot,
+    ) -> Result<Sampled, grana_i18n::Fault> {
         let ellipsoid = Ellipsoid::sphere(spot.center(), spot.radius());
         let (low, high) = ellipsoid.bounds();
         self.sample(time, low, high, |level, low, high, mask| {
@@ -77,11 +81,11 @@ impl<'a> Sampler<'a> {
         &mut self,
         time: u32,
         filament: &ImportedFilament,
-    ) -> Result<Sampled, String> {
+    ) -> Result<Sampled, grana_i18n::Fault> {
         let positions = filament.positions();
         let radii = filament.radii();
         if positions.is_empty() || filament.edges().is_empty() {
-            return Err("the filament holds no edge to sample".to_string());
+            return Err(grana_i18n::Fault::SampleNoEdge);
         }
         let reach = radii.iter().copied().fold(0.0f32, f32::max);
         let low = [0, 1, 2].map(|axis| {
@@ -110,7 +114,7 @@ impl<'a> Sampler<'a> {
         low: [f32; 3],
         high: [f32; 3],
         mut fill: impl FnMut(Level, [u32; 3], [u32; 3], &mut [bool]),
-    ) -> Result<Sampled, String> {
+    ) -> Result<Sampled, grana_i18n::Fault> {
         let channels = self.channels.pyramid().channel_count();
         let warps = self.drifts.warps(time, channels);
         let allowance = self.per_object;
@@ -147,9 +151,9 @@ impl<'a> Sampler<'a> {
                 let data = self
                     .channels
                     .read_region(time, index, channel, &ranges, &warps)
-                    .map_err(|error| error.to_string())?;
+                    .map_err(grana_i18n::Fault::from)?;
                 if data.voxel_count() != mask.len() {
-                    return Err("the sampled region disagrees with its extent".to_string());
+                    return Err(grana_i18n::Fault::SampleExtent);
                 }
                 for (slot, inside) in mask.iter().enumerate() {
                     if *inside {
@@ -169,7 +173,7 @@ impl<'a> Sampler<'a> {
                 let region = self
                     .channels
                     .read_region(time, index, channel, &ranges, &warps)
-                    .map_err(|error| error.to_string())?;
+                    .map_err(grana_i18n::Fault::from)?;
                 accumulator.push(region.wide_value(0));
             }
         } else {
@@ -192,7 +196,7 @@ impl<'a> Sampler<'a> {
         low: [f32; 3],
         high: [f32; 3],
         allowance: u64,
-    ) -> Result<(usize, [u32; 3], [u32; 3], f32), String> {
+    ) -> Result<(usize, [u32; 3], [u32; 3], f32), grana_i18n::Fault> {
         let pyramid = self.channels.pyramid();
         let allowed = (allowance / TILE_VOXELS).max(1);
         let mut coarsest = None;
@@ -207,7 +211,7 @@ impl<'a> Sampler<'a> {
                 return Ok((index, low, high, outside));
             }
         }
-        coarsest.ok_or_else(|| "the object lies outside the dataset".to_string())
+        coarsest.ok_or(grana_i18n::Fault::SampleObjectOutside)
     }
 }
 
@@ -246,7 +250,7 @@ fn voxel_bounds(
     level: Level,
     low: [f32; 3],
     high: [f32; 3],
-) -> Result<([u32; 3], [u32; 3], f32), String> {
+) -> Result<([u32; 3], [u32; 3], f32), grana_i18n::Fault> {
     let low = level.voxel_of(low);
     let high = level.voxel_of(high);
     let extent = level.extent();
@@ -259,13 +263,13 @@ fn voxel_bounds(
         let first = low[axis].min(high[axis]).floor();
         let last = low[axis].max(high[axis]).ceil() + 1.0;
         if !(first.is_finite() && last.is_finite()) {
-            return Err("the sampled object holds a finite extent".to_string());
+            return Err(grana_i18n::Fault::SampleFiniteExtent);
         }
         whole *= f64::from((last - first).max(0.0));
         start[axis] = first.max(0.0) as u32;
         end[axis] = (last as i64).clamp(0, i64::from(limits[axis])) as u32;
         if start[axis] >= end[axis] {
-            return Err("the sampled object lies outside the dataset".to_string());
+            return Err(grana_i18n::Fault::SampleObjectOutside);
         }
         held *= f64::from(end[axis] - start[axis]);
     }

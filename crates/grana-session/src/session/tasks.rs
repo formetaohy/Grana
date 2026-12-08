@@ -61,20 +61,20 @@ pub(super) enum Completion {
     },
     Csv {
         name: String,
-        outcome: Result<PathBuf, String>,
+        outcome: Result<PathBuf, Fault>,
     },
-    Geff(Result<PathBuf, String>),
-    Localizations(Result<PathBuf, String>),
-    Provenance(Result<PathBuf, String>),
-    Package(Result<PathBuf, String>),
+    Geff(Result<PathBuf, Fault>),
+    Localizations(Result<PathBuf, Fault>),
+    Provenance(Result<PathBuf, Fault>),
+    Package(Result<PathBuf, Fault>),
     Dataset {
         subject: String,
         outcome: Result<Summary, Fault>,
     },
-    Montage(Result<PathBuf, String>),
-    Superres(Result<PathBuf, String>),
-    Autosave(Result<RecoveryEntry, String>),
-    Channel(PendingChannel, Result<Intensity, String>),
+    Montage(Result<PathBuf, Fault>),
+    Superres(Result<PathBuf, Fault>),
+    Autosave(Result<RecoveryEntry, Fault>),
+    Channel(PendingChannel, Result<Intensity, Fault>),
 }
 
 pub(super) struct Measure {
@@ -184,7 +184,7 @@ pub(super) struct Tasks {
     pub batch: Option<Progress<Result<super::batch::Scan, Fault>>>,
     pub superres: Option<Writer>,
     previews: Option<Previews>,
-    autosave: Option<Progress<Result<RecoveryEntry, String>>>,
+    autosave: Option<Progress<Result<RecoveryEntry, Fault>>>,
     channels: Vec<PendingChannel>,
     pending_csv: Option<(PathBuf, MeasureKey, String)>,
 }
@@ -273,9 +273,10 @@ impl Tasks {
                         path,
                         hash,
                         target,
-                        outcome: DocumentOutcome::Failed(
-                            "the project worker stopped before it finished".to_string(),
-                        ),
+                        outcome: DocumentOutcome::Failed(Fault::InternalFault {
+                            subject: "the project transfer".to_string(),
+                            detail: "the worker stopped before it finished".to_string(),
+                        }),
                     });
                 }
             }
@@ -332,9 +333,10 @@ impl Tasks {
                     self.csv = None;
                     completions.push(Completion::Csv {
                         name,
-                        outcome: Err(
-                            "the statistics export stopped before the file was written".to_string()
-                        ),
+                        outcome: Err(Fault::InternalFault {
+                            subject: "the statistics export".to_string(),
+                            detail: "the worker stopped before the file was written".to_string(),
+                        }),
                     });
                 }
             }
@@ -349,9 +351,10 @@ impl Tasks {
                 Poll::Empty => {}
                 Poll::Closed => {
                     self.geff = None;
-                    completions.push(Completion::Geff(Err(
-                        "the graph export stopped before the file was written".to_string(),
-                    )));
+                    completions.push(Completion::Geff(Err(Fault::InternalFault {
+                        subject: "the graph export".to_string(),
+                        detail: "the worker stopped before the file was written".to_string(),
+                    })));
                 }
             }
         }
@@ -365,9 +368,10 @@ impl Tasks {
                 Poll::Empty => {}
                 Poll::Closed => {
                     self.localizations = None;
-                    completions.push(Completion::Localizations(Err(
-                        "the localization export stopped before the file was written".to_string(),
-                    )));
+                    completions.push(Completion::Localizations(Err(Fault::InternalFault {
+                        subject: "the localization export".to_string(),
+                        detail: "the worker stopped before the file was written".to_string(),
+                    })));
                 }
             }
         }
@@ -381,9 +385,10 @@ impl Tasks {
                 Poll::Empty => {}
                 Poll::Closed => {
                     self.provenance = None;
-                    completions.push(Completion::Provenance(Err(
-                        "the provenance worker stopped before the crate was written".to_string(),
-                    )));
+                    completions.push(Completion::Provenance(Err(Fault::InternalFault {
+                        subject: "the provenance export".to_string(),
+                        detail: "the worker stopped before the crate was written".to_string(),
+                    })));
                 }
             }
         }
@@ -397,9 +402,10 @@ impl Tasks {
                 Poll::Empty => {}
                 Poll::Closed => {
                     self.package = None;
-                    completions.push(Completion::Package(Err(
-                        "the package worker stopped before the package was written".to_string(),
-                    )));
+                    completions.push(Completion::Package(Err(Fault::InternalFault {
+                        subject: "the package export".to_string(),
+                        detail: "the worker stopped before the package was written".to_string(),
+                    })));
                 }
             }
         }
@@ -435,9 +441,10 @@ impl Tasks {
                 Poll::Empty => {}
                 Poll::Closed => {
                     self.montage = None;
-                    completions.push(Completion::Montage(Err(
-                        "the plate montage stopped before the sheet was written".to_string(),
-                    )));
+                    completions.push(Completion::Montage(Err(Fault::InternalFault {
+                        subject: "the plate montage".to_string(),
+                        detail: "the worker stopped before the sheet was written".to_string(),
+                    })));
                 }
             }
         }
@@ -451,10 +458,10 @@ impl Tasks {
                 Poll::Empty => {}
                 Poll::Closed => {
                     self.superres = None;
-                    completions.push(Completion::Superres(Err(
-                        "the super-resolution export stopped before the image was written"
-                            .to_string(),
-                    )));
+                    completions.push(Completion::Superres(Err(Fault::InternalFault {
+                        subject: "the super-resolution export".to_string(),
+                        detail: "the worker stopped before the image was written".to_string(),
+                    })));
                 }
             }
         }
@@ -470,7 +477,10 @@ impl Tasks {
                 Poll::Event(outcome) => autosaved = Some(outcome),
                 Poll::Empty => {}
                 Poll::Closed => {
-                    autosaved = Some(Err("the autosave worker stopped".to_string()));
+                    autosaved = Some(Err(Fault::InternalFault {
+                        subject: "the autosave".to_string(),
+                        detail: "the worker stopped".to_string(),
+                    }));
                 }
             }
         }
@@ -490,9 +500,10 @@ impl Tasks {
             let outcome = match self.channels[index].task().poll() {
                 Poll::Event(outcome) => Some(outcome),
                 Poll::Empty => None,
-                Poll::Closed => Some(Err(
-                    "a derived channel stopped before it was calibrated".to_string()
-                )),
+                Poll::Closed => Some(Err(Fault::InternalFault {
+                    subject: "a derived channel".to_string(),
+                    detail: "the worker stopped before it was calibrated".to_string(),
+                })),
             };
             match outcome {
                 Some(outcome) => {
@@ -571,7 +582,7 @@ impl Tasks {
         self.previews = None;
     }
 
-    pub(super) fn start_autosave(&mut self, task: Progress<Result<RecoveryEntry, String>>) {
+    pub(super) fn start_autosave(&mut self, task: Progress<Result<RecoveryEntry, Fault>>) {
         self.autosave = Some(task);
     }
 

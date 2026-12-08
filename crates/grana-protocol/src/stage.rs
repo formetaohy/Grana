@@ -100,7 +100,10 @@ impl Protocol {
                     scene.frame_count()
                 )));
             }
-            if !drift.built().map_err(ProtocolError::Invalid)?[drift.reference() as usize]
+            if !drift
+                .built()
+                .map_err(|fault| ProtocolError::Invalid(fault.to_string()))?
+                [drift.reference() as usize]
                 .identity()
             {
                 return Err(ProtocolError::Invalid(
@@ -117,7 +120,9 @@ impl Protocol {
                     scene.base_channels()
                 )));
             }
-            let built = registration.built().map_err(ProtocolError::Invalid)?;
+            let built = registration
+                .built()
+                .map_err(|fault| ProtocolError::Invalid(fault.to_string()))?;
             let reference = built.iter().position(Warp::identity).ok_or_else(|| {
                 ProtocolError::Invalid(
                     "the channel registration holds no still reference channel".to_string(),
@@ -366,12 +371,16 @@ impl Protocol {
             .scene
             .set_registration(grana_scene::Registration::default());
         if let Some(registration) = &self.registration {
-            let warps = registration.built().map_err(ProtocolError::Invalid)?;
+            let warps = registration
+                .built()
+                .map_err(|fault| ProtocolError::Invalid(fault.to_string()))?;
             let reference = channel(&names, registration.reference())?;
             builder.steps.push(Step::Register { reference, warps });
         }
         for drift in &self.drifts {
-            let warps = drift.built().map_err(ProtocolError::Invalid)?;
+            let warps = drift
+                .built()
+                .map_err(|fault| ProtocolError::Invalid(fault.to_string()))?;
             builder.steps.push(Step::Drift {
                 channel: channel(&names, drift.channel())?,
                 reference: drift.reference(),
@@ -650,8 +659,8 @@ impl Builder<'_> {
                 let plan = edits
                     .iter()
                     .map(|edit| edit.clone().edit())
-                    .collect::<Result<Vec<_>, String>>()
-                    .map_err(ProtocolError::Invalid)?;
+                    .collect::<Result<Vec<_>, grana_i18n::Fault>>()
+                    .map_err(|fault| ProtocolError::Invalid(fault.to_string()))?;
                 let id = self
                     .scene
                     .edited_object(source, "edited", plan)
@@ -673,8 +682,8 @@ impl Builder<'_> {
                 let strokes = edits
                     .iter()
                     .map(|edit| edit.clone().edit())
-                    .collect::<Result<Vec<_>, String>>()
-                    .map_err(ProtocolError::Invalid)?;
+                    .collect::<Result<Vec<_>, grana_i18n::Fault>>()
+                    .map_err(|fault| ProtocolError::Invalid(fault.to_string()))?;
                 let id = self
                     .scene
                     .masked_object(source, "masked", strokes)

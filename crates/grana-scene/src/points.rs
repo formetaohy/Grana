@@ -15,7 +15,7 @@ pub trait PointSampler: Send + Sync {
         points: &[[f32; 3]],
         reach: Reach,
         warps: &Warps,
-    ) -> Result<IntensityTable, String>;
+    ) -> Result<IntensityTable, grana_i18n::Fault>;
 }
 
 pub struct PointsSource {
@@ -27,7 +27,7 @@ pub struct PointsSource {
     reach: Reach,
     warps: Vec<Warps>,
     entries: Vec<(Option<u32>, [f32; 3])>,
-    fault: OnceLock<String>,
+    fault: OnceLock<grana_i18n::Fault>,
 }
 
 impl PointsSource {
@@ -59,8 +59,8 @@ impl PointsSource {
         }
     }
 
-    pub fn fault(&self) -> Option<&str> {
-        self.fault.get().map(String::as_str)
+    pub fn fault(&self) -> Option<&grana_i18n::Fault> {
+        self.fault.get()
     }
 
     fn points(&self, time: u32) -> Points {
@@ -84,17 +84,16 @@ impl PointsSource {
         {
             Ok(intensities) => {
                 if intensities.channels() != self.channels.len() {
-                    let _ = self.fault.set(format!(
-                        "the point sampler measured {} channels where the dataset holds {}",
-                        intensities.channels(),
-                        self.channels.len()
-                    ));
+                    let _ = self.fault.set(grana_i18n::Fault::PointSamplerChannels {
+                        measured: intensities.channels(),
+                        channels: self.channels.len(),
+                    });
                     return self.unsampled();
                 }
                 Points::new(Arc::from(positions), ids, intensities)
             }
-            Err(detail) => {
-                let _ = self.fault.set(detail);
+            Err(fault) => {
+                let _ = self.fault.set(fault);
                 self.unsampled()
             }
         }

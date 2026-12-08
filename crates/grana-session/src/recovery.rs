@@ -151,7 +151,11 @@ impl Recovery {
         self.refused = true;
     }
 
-    pub fn start(&self, project: Project, entry: Entry) -> Option<Progress<Result<Entry, String>>> {
+    pub fn start(
+        &self,
+        project: Project,
+        entry: Entry,
+    ) -> Option<Progress<Result<Entry, grana_i18n::Fault>>> {
         let root = self.root.clone()?;
         Some(Progress::spawn(
             grana_exec::Role::Write,
@@ -159,9 +163,9 @@ impl Recovery {
         ))
     }
 
-    pub fn write(&mut self, project: Project, entry: Entry) -> Result<(), String> {
+    pub fn write(&mut self, project: Project, entry: Entry) -> Result<(), grana_i18n::Fault> {
         let Some(root) = self.root.clone() else {
-            return Err("the recovery store is not available".to_string());
+            return Err(grana_i18n::Fault::RecoveryStore);
         };
         let held = store(&root, project, entry, &AtomicBool::new(false))?;
         self.refused = false;
@@ -187,27 +191,51 @@ fn store(
     project: Project,
     mut entry: Entry,
     cancel: &AtomicBool,
-) -> Result<Entry, String> {
-    let atomic = grana_file::Atomic::directory(root)
-        .map_err(|error| format!("failed to prepare {}: {error}", root.display()))?;
+) -> Result<Entry, grana_i18n::Fault> {
+    let atomic =
+        grana_file::Atomic::directory(root).map_err(|error| grana_i18n::Fault::Create {
+            path: root.display().to_string(),
+            detail: error.to_string(),
+        })?;
     let snapshot = atomic.staging().join(SNAPSHOT);
     project
         .write(&snapshot, cancel, &mut |_, _| {})
-        .map_err(|error| format!("autosave failed: {error}"))?;
+        .map_err(project_fault)?;
     if cancel.load(Ordering::Relaxed) {
-        return Err("autosave cancelled".to_string());
+        return Err(grana_i18n::Fault::Cancelled);
     }
     entry.snapshot = std::fs::metadata(&snapshot)
-        .map_err(|error| format!("failed to measure the autosave: {error}"))?
+        .map_err(|error| grana_i18n::Fault::Read {
+            path: snapshot.display().to_string(),
+            detail: error.to_string(),
+        })?
         .len();
-    let text = toml::to_string_pretty(&entry)
-        .map_err(|error| format!("the recovery does not serialize: {error}"))?;
-    grana_file::write(&atomic.staging().join(FILE), text.as_bytes())
-        .map_err(|error| format!("failed to write the recovery record: {error}"))?;
-    atomic
-        .commit()
-        .map_err(|error| format!("autosave failed: {error}"))?;
+    let text =
+        toml::to_string_pretty(&entry).map_err(|error| grana_i18n::Fault::RecoverySerialize {
+            detail: error.to_string(),
+        })?;
+    grana_file::write(&atomic.staging().join(FILE), text.as_bytes()).map_err(|error| {
+        grana_i18n::Fault::Write {
+            path: atomic.staging().join(FILE).display().to_string(),
+            detail: error.to_string(),
+        }
+    })?;
+    atomic.commit().map_err(|error| grana_i18n::Fault::Write {
+        path: root.display().to_string(),
+        detail: error.to_string(),
+    })?;
     Ok(entry)
+}
+
+fn project_fault(error: grana_project::Error) -> grana_i18n::Fault {
+    match error {
+        grana_project::Error::Cancelled => grana_i18n::Fault::Cancelled,
+        grana_project::Error::Write { path, detail } => grana_i18n::Fault::Write {
+            path: path.display().to_string(),
+            detail,
+        },
+        other => grana_i18n::Fault::external(other.to_string()),
+    }
 }
 
 fn holds(root: &Path, entry: &Entry) -> bool {

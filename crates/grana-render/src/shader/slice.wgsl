@@ -35,7 +35,8 @@ fn slice_color(point: vec3<f32>) -> vec4<f32> {
 
 @fragment
 fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
-    let ray = camera_ray(input.ndc - frame.jitter.xy, frame.lens);
+    let pixel = vec2<i32>(input.clip_position.xy);
+    let ray = camera_ray(jittered(pixel, input.ndc), frame.lens);
     let crossing = slice_crossing(ray.origin, ray.direction);
     if (crossing.w < 0.5) {
         return vec4<f32>(0.0);

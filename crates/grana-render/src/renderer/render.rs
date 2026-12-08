@@ -70,14 +70,9 @@ struct Prepared {
     lanes: u32,
 }
 
-struct Recorded {
-    buffer: CommandEncoder,
-    judged: bool,
-}
-
 enum Halt {
     Blank,
-    Hold(FrameInfo),
+    Hold(Box<FrameInfo>),
     Fail(String),
 }
 
@@ -112,6 +107,7 @@ impl Renderer {
         shot: Shot,
         upload: &mut grana_gpu::Upload,
     ) -> Result<FrameInfo, String> {
+        self.info.submissions = 0;
         if frame.delivery.judges()
             && let Some(refinement) = self.conclude(device, frame.delivery.budget())?
         {
@@ -145,7 +141,7 @@ impl Renderer {
             Err(Halt::Hold(info)) => {
                 self.waits += 1;
                 queue.submit([encoder.finish()]);
-                return Ok(info);
+                return Ok(*info);
             }
             Err(Halt::Fail(detail)) => {
                 queue.submit([encoder.finish()]);
@@ -169,31 +165,29 @@ impl Renderer {
             true => 1,
             false => frame.delivery.quantum(),
         };
-        let mut done = 0u32;
-        let mut pending =
-            Some(self.sample(&mut gpu, encoder, target, &frame, &prepared, quantum == 1));
-        while let Some(recorded) = pending {
+        for done in 1..=quantum {
+            let judged = self.sample(
+                &mut gpu,
+                &mut encoder,
+                target,
+                &frame,
+                &prepared,
+                done == quantum,
+            );
             let counters = gpu.upload.flush(queue);
             self.transfer.add(counters);
-            let submitted = queue.submit([recorded.buffer.finish()]);
-            if recorded.judged {
+            self.info.submissions += 1;
+            let finished = std::mem::replace(
+                &mut encoder,
+                device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                    label: Some("grana.sample"),
+                }),
+            );
+            let submitted = queue.submit([finished.finish()]);
+            if judged {
                 self.residual.submitted(submitted.clone());
                 self.residual.register();
             }
-            done += 1;
-            pending = (done < quantum).then(|| {
-                let encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
-                    label: Some("grana.sample"),
-                });
-                self.sample(
-                    &mut gpu,
-                    encoder,
-                    target,
-                    &frame,
-                    &prepared,
-                    done + 1 == quantum,
-                )
-            });
             if frame.delivery.fenced() {
                 self.await_sample(device, submitted)?;
             }
@@ -205,14 +199,16 @@ impl Renderer {
                 false => crate::Refinement::default(),
             },
         };
+        self.info.frozen = self.residual.frozen();
         profile::resolve(self.profiler.as_mut(), device, queue);
         if std::env::var_os("GRANA_TRACE").is_some() {
             eprintln!(
-                "judge acc={} gen={} history={} settled={} refinement={:?}",
+                "judge acc={} gen={} history={} settled={} frozen={} refinement={:?}",
                 self.info.accumulated,
                 self.residence.generation(),
                 self.info.history,
                 self.info.settled,
+                self.info.frozen,
                 self.info.refinement
             );
         }
@@ -222,44 +218,31 @@ impl Renderer {
     fn sample(
         &mut self,
         gpu: &mut Gpu<'_>,
-        mut encoder: CommandEncoder,
+        encoder: &mut CommandEncoder,
         target: &mut FrameTarget,
         frame: &Frame<'_, '_>,
         prepared: &Prepared,
         last: bool,
-    ) -> Recorded {
+    ) -> bool {
         if last {
-            profile::begin(self.profiler.as_mut(), &mut encoder);
+            profile::begin(self.profiler.as_mut(), encoder);
             if let Some(profiler) = self.profiler.as_mut() {
-                profiler.mark(&mut encoder);
+                profiler.mark(encoder);
             }
         }
-        self.record(gpu, &mut encoder, target, frame, prepared);
-        self.accumulate(gpu, &mut encoder, target, frame, prepared);
-        let judged = frame.delivery.judges() && self.judge(gpu, &mut encoder, target, frame);
-        if self.info.drawn
-            && target.accumulated.is_power_of_two()
-            && let Some(history) = target.temporal.as_ref()
-        {
-            encoder.copy_texture_to_texture(
-                history.mean_texture().as_image_copy(),
-                history.checkpoint_texture().as_image_copy(),
-                history.mean_texture().size(),
-            );
-        }
+        self.record(gpu, encoder, target, frame, prepared);
+        self.accumulate(gpu, encoder, target, frame, prepared);
+        let judged = frame.delivery.judges() && self.judge(gpu, encoder, target, frame);
         if let Some(profiler) = self.profiler.as_mut() {
-            profiler.mark(&mut encoder);
+            profiler.mark(encoder);
         }
         if last {
-            self.show(gpu, &mut encoder, target, frame, prepared.ready);
+            self.show(gpu, encoder, target, frame, prepared.ready);
             if let Some(profiler) = self.profiler.as_mut() {
-                profiler.mark(&mut encoder);
+                profiler.mark(encoder);
             }
         }
-        Recorded {
-            buffer: encoder,
-            judged,
-        }
+        judged
     }
 
     fn await_sample(
@@ -448,7 +431,7 @@ impl Renderer {
         if frame.delivery.holds() && !outlook.arrived {
             info.rebuilt = false;
             info.fading = false;
-            return Err(Halt::Hold(*info));
+            return Err(Halt::Hold(Box::new(*info)));
         }
         let planned = plan::shadow(plan::ShadowFrame {
             scene,
@@ -575,10 +558,15 @@ impl Renderer {
         let shot = prepared.shot;
         let view = shot.view;
         let phase = target.phase;
-        let offset = crate::jitter::offset(phase, [view.region[2], view.region[3]]);
+        let offset = crate::jitter::offset(phase / 2 + 1);
         let mut data = prepared.data;
         data.march[3] = frame.scene.step_scale.max(1.0e-3);
-        data.jitter = [offset.x, offset.y, phase as f32, 0.0];
+        data.jitter = [
+            offset.x,
+            offset.y,
+            f32::from(u8::from(!prepared.started.resets_accumulation())),
+            (phase % 2) as f32,
+        ];
         data.lane = [prepared.lanes, 0, 0, 0];
         data.lens = crate::frame::lens(
             frame.camera,
@@ -697,6 +685,8 @@ impl Renderer {
         }
         let view = prepared.shot.view;
         let restarted = target.accumulated == 1;
+        let measure = frame.delivery.judges() && target.accumulated.is_power_of_two();
+        let stream = target.phase % 2 == 1;
         let intact = resolve::accumulate(resolve::Accumulate {
             device,
             upload,
@@ -713,6 +703,11 @@ impl Renderer {
             reset: prepared.started.refresh && restarted,
             clamp: prepared.started.clamps_history(),
             reach: prepared.reach,
+            settling: !prepared.started.resets_accumulation(),
+            measure,
+            exposure: frame.exposure,
+            codes: crate::residual::code_values(self.present.format()),
+            stream,
             dummy_normal,
             dummy_volume,
         });
@@ -750,7 +745,6 @@ impl Renderer {
                 region: frame.viewport,
                 exposure: frame.exposure,
                 index,
-                octave: index,
             },
         );
         true

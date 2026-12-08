@@ -31,7 +31,7 @@ impl<'a> ProfileSource<'a> {
         spacing: f32,
         names: &[String],
         context: SampleContext,
-    ) -> Result<Profile, String> {
+    ) -> Result<Profile, grana_i18n::Fault> {
         assert_eq!(
             context.frame(),
             self.time,
@@ -51,9 +51,13 @@ impl Source for ProfileSource<'_> {
         [spacing.x(), spacing.y(), spacing.z()]
     }
 
-    fn read(&self, channel: usize, ranges: &[Range<u32>; 3]) -> Result<VoxelData, String> {
+    fn read(
+        &self,
+        channel: usize,
+        ranges: &[Range<u32>; 3],
+    ) -> Result<VoxelData, grana_i18n::Fault> {
         self.channels
             .read_region(self.time, 0, channel, ranges, &self.warps)
-            .map_err(|error| error.to_string())
+            .map_err(grana_i18n::Fault::from)
     }
 }

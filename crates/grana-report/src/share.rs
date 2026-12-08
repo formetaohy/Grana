@@ -200,7 +200,8 @@ fn plot(panel: Panel<'_>) -> Result<String, String> {
         distribution: DistributionStyle::Box,
     };
     let page = Page::Plot(Box::new(built));
-    let canvas = grana_page::canvas(page.size(), &page.marks())?;
+    let canvas =
+        grana_page::canvas(page.size(), &page.marks()).map_err(|fault| fault.to_string())?;
     Ok(format!(
         "<div class=\"chart\">{}</div>\n",
         grana_vector::write_svg_inline(&canvas, &format!("{CHART_NAMESPACE}{}-", panel.namespace))

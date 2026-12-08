@@ -1,3 +1,5 @@
+use grana_i18n::Fault;
+
 use crate::ObjectAnchor;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -57,21 +59,21 @@ impl SurfaceEdit {
         frame: u32,
         kind: SurfaceEditKind,
         anchors: Vec<ObjectAnchor>,
-    ) -> Result<Self, String> {
+    ) -> Result<Self, Fault> {
         Self::new(frame, kind, anchors)
     }
 
-    fn new(frame: u32, kind: SurfaceEditKind, anchors: Vec<ObjectAnchor>) -> Result<Self, String> {
+    fn new(frame: u32, kind: SurfaceEditKind, anchors: Vec<ObjectAnchor>) -> Result<Self, Fault> {
         if !kind.admits(anchors.len()) {
             return Err(match kind {
-                SurfaceEditKind::Merge => format!(
-                    "a merge of frame {frame} joins at least two objects and names {}",
-                    anchors.len()
-                ),
-                SurfaceEditKind::Split => format!(
-                    "a split of frame {frame} divides one object and names {}",
-                    anchors.len()
-                ),
+                SurfaceEditKind::Merge => Fault::MergeAnchors {
+                    frame,
+                    anchors: anchors.len(),
+                },
+                SurfaceEditKind::Split => Fault::SplitAnchors {
+                    frame,
+                    anchors: anchors.len(),
+                },
             });
         }
         Ok(Self {

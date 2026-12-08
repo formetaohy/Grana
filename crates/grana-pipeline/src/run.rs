@@ -349,7 +349,11 @@ pub fn coloc(
                 .read_region(time, scan_level, channel, ranges, &warps[time as usize])
                 .map_err(String::from)
         },
-        &|time| scan_domain.mask(roi.as_ref(), time),
+        &|time| {
+            scan_domain
+                .mask(roi.as_ref(), time)
+                .map_err(|fault| fault.to_string())
+        },
         &mut |done, _| {
             sink(Event::Progress {
                 time: 0,
@@ -571,7 +575,9 @@ fn spots(
         cancel,
         || (),
         |(), time, report| {
-            let mask = domain.mask(roi.as_ref(), time)?;
+            let mask = domain
+                .mask(roi.as_ref(), time)
+                .map_err(|fault| fault.to_string())?;
             let read = |measured: usize, ranges: &[Range<u32>; 3]| {
                 reader
                     .read_region(time, level_index, measured, ranges, &warps[time as usize])
@@ -659,7 +665,9 @@ fn surfaces(
                 pyramid.channels()[channel].intensity(),
             )
             .with_seeds(frame_seeds, policy);
-            let mask = domain.mask(roi.as_ref(), time)?;
+            let mask = domain
+                .mask(roi.as_ref(), time)
+                .map_err(|fault| fault.to_string())?;
             let set = builder.scan(
                 share,
                 cancel,
@@ -753,10 +761,14 @@ fn filaments(
         },
         |scan, time, _report| {
             let warps = &warps[time as usize];
-            let detection = full_region(reader, pyramid, time, level, channel, warps)?;
-            let mask = domain.mask(roi.as_ref(), time)?;
+            let detection = full_region(reader, pyramid, time, level, channel, warps)
+                .map_err(|fault| fault.to_string())?;
+            let mask = domain
+                .mask(roi.as_ref(), time)
+                .map_err(|fault| fault.to_string())?;
             let set = scan.frame(&detection, mask.as_ref(), &store, |measured| {
                 full_region(reader, pyramid, time, level, measured, warps)
+                    .map_err(|fault| fault.to_string())
             })?;
             Ok(Some(ObjectFrame::Filaments(set)))
         },
@@ -792,7 +804,7 @@ fn full_region(
     level: usize,
     channel: usize,
     warps: &grana_warp::Warps,
-) -> Result<VoxelData, String> {
+) -> Result<VoxelData, Fault> {
     let extent = pyramid.level(level).extent();
     reader
         .read_region(
@@ -802,7 +814,7 @@ fn full_region(
             &[0..extent.x(), 0..extent.y(), 0..extent.z()],
             warps,
         )
-        .map_err(String::from)
+        .map_err(Fault::from)
 }
 
 pub struct DriftRequest {

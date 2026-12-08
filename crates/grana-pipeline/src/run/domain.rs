@@ -14,7 +14,7 @@ impl Domain {
         Self { boxed, level }
     }
 
-    pub fn mask(&self, roi: Option<&Roi>, time: u32) -> Result<Option<Mask>, String> {
+    pub fn mask(&self, roi: Option<&Roi>, time: u32) -> Result<Option<Mask>, grana_i18n::Fault> {
         let shaped = match roi {
             Some(roi) => Some(roi.mask(self.level, time)?),
             None => None,

@@ -488,18 +488,16 @@ impl ObjectFrame {
         Self::Spots(Arc::new(set))
     }
 
-    pub fn scaled(&self, stretch: Stretch) -> Result<Self, String> {
+    pub fn scaled(&self, stretch: Stretch) -> Result<Self, grana_i18n::Fault> {
         Ok(match self {
             Self::Spots(set) => Self::Spots(Arc::new(set.scaled(stretch))),
-            Self::Surfaces(set) => {
-                Self::Surfaces(set.scaled(stretch).map_err(|error| error.to_string())?)
-            }
+            Self::Surfaces(set) => Self::Surfaces(
+                set.scaled(stretch)
+                    .map_err(|error| grana_i18n::Fault::external(error.to_string()))?,
+            ),
             Self::Filaments(set) => Self::Filaments(set.scaled(stretch)?),
             Self::Cells(_) => {
-                return Err(
-                    "a cell frame is rescaled with the nucleus statistics of the set it grew from"
-                        .to_string(),
-                );
+                return Err(grana_i18n::Fault::CellRescale);
             }
         })
     }
@@ -766,21 +764,27 @@ impl ObjectFrame {
         }))
     }
 
-    pub fn merge(&self, other: &Self) -> Result<Self, String> {
+    pub fn merge(&self, other: &Self) -> Result<Self, grana_i18n::Fault> {
         Ok(match (self, other) {
             (Self::Spots(carried), Self::Spots(absorbed)) => {
                 Self::Spots(Arc::new(carried.merge(absorbed)))
             }
-            (Self::Surfaces(carried), Self::Surfaces(absorbed)) => {
-                Self::Surfaces(carried.merge(absorbed).map_err(|error| error.to_string())?)
-            }
-            (Self::Filaments(carried), Self::Filaments(absorbed)) => {
-                Self::Filaments(carried.merge(absorbed).map_err(|error| error.to_string())?)
-            }
-            (Self::Cells(carried), Self::Cells(absorbed)) => {
-                Self::Cells(carried.merge(absorbed).map_err(|error| error.to_string())?)
-            }
-            _ => return Err("an object frame merges into a frame of its own kind".to_string()),
+            (Self::Surfaces(carried), Self::Surfaces(absorbed)) => Self::Surfaces(
+                carried
+                    .merge(absorbed)
+                    .map_err(|error| grana_i18n::Fault::external(error.to_string()))?,
+            ),
+            (Self::Filaments(carried), Self::Filaments(absorbed)) => Self::Filaments(
+                carried
+                    .merge(absorbed)
+                    .map_err(|error| grana_i18n::Fault::external(error.to_string()))?,
+            ),
+            (Self::Cells(carried), Self::Cells(absorbed)) => Self::Cells(
+                carried
+                    .merge(absorbed)
+                    .map_err(|error| grana_i18n::Fault::external(error.to_string()))?,
+            ),
+            _ => return Err(grana_i18n::Fault::FrameMergeKind),
         })
     }
 }

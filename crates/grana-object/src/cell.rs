@@ -7,6 +7,7 @@ use grana_volume::Stretch;
 use crate::intensity::IntensityTable;
 use crate::surface::{SurfaceSet, SurfaceStatistics};
 use crate::{ObjectId, ObjectIds};
+use grana_i18n::Fault;
 
 #[derive(Clone, Debug)]
 pub struct CellSet {
@@ -102,12 +103,12 @@ impl CellSet {
         )
     }
 
-    pub fn scaled_bodies(&self, stretch: Stretch) -> Result<Self, String> {
+    pub fn scaled_bodies(&self, stretch: Stretch) -> Result<Self, Fault> {
         Ok(Self {
             bodies: self
                 .bodies
                 .scaled(stretch)
-                .map_err(|error| error.to_string())?,
+                .map_err(|error| Fault::external(error.to_string()))?,
             nuclei: self.nuclei.clone(),
             nucleus_ids: self.nucleus_ids.clone(),
         })
@@ -117,7 +118,7 @@ impl CellSet {
         &self,
         ids: &ObjectIds,
         objects: &[SurfaceStatistics],
-    ) -> Result<Self, String> {
+    ) -> Result<Self, Fault> {
         assert_eq!(
             ids.len(),
             objects.len(),
@@ -125,11 +126,9 @@ impl CellSet {
         );
         let mut nuclei = Vec::with_capacity(self.nucleus_ids.len());
         for (cell, nucleus) in self.nucleus_ids.iter().enumerate() {
-            let index = ids.index_of(*nucleus).ok_or_else(|| {
-                format!(
-                    "the nucleus {} of cell {cell} left the object set it grew from",
-                    nucleus.raw()
-                )
+            let index = ids.index_of(*nucleus).ok_or(Fault::NucleusLeft {
+                nucleus: nucleus.raw(),
+                cell,
             })?;
             nuclei.push(objects[index]);
         }

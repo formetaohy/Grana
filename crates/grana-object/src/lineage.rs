@@ -1,3 +1,5 @@
+use grana_i18n::Fault;
+
 use std::collections::HashMap;
 
 use crate::NodeRef;
@@ -127,7 +129,7 @@ impl Lineage {
     pub(crate) fn from_edges(
         nodes: &[(u32, ObjectId, [f32; 3])],
         edges: &[(NodeRef, NodeRef)],
-    ) -> Result<Self, String> {
+    ) -> Result<Self, Fault> {
         let mut detections = nodes
             .iter()
             .map(|(time, id, centroid)| Detection {
@@ -142,7 +144,7 @@ impl Lineage {
             .windows(2)
             .any(|pair| (pair[0].time, pair[0].id) == (pair[1].time, pair[1].id))
         {
-            return Err("a detection appears twice".to_string());
+            return Err(Fault::DetectionTwice);
         }
         let mut held = Vec::new();
         for (source, target) in edges {
@@ -176,20 +178,18 @@ impl Lineage {
         let adjacency = lineage.adjacency();
         for node in 0..lineage.detections.len() {
             if adjacency.incoming[node].len() > 2 {
-                return Err(format!(
-                    "the detection {} of the frame {} follows {} detections",
-                    lineage.detections[node].id.raw(),
-                    lineage.detections[node].time,
-                    adjacency.incoming[node].len()
-                ));
+                return Err(Fault::LineageFanIn {
+                    detection: lineage.detections[node].id.raw(),
+                    frame: lineage.detections[node].time,
+                    sources: adjacency.incoming[node].len(),
+                });
             }
             if adjacency.outgoing[node].len() > 2 {
-                return Err(format!(
-                    "the detection {} of the frame {} leads to {} detections",
-                    lineage.detections[node].id.raw(),
-                    lineage.detections[node].time,
-                    adjacency.outgoing[node].len()
-                ));
+                return Err(Fault::LineageFanOut {
+                    detection: lineage.detections[node].id.raw(),
+                    frame: lineage.detections[node].time,
+                    targets: adjacency.outgoing[node].len(),
+                });
             }
         }
         lineage.check()?;
@@ -396,7 +396,7 @@ impl Lineage {
         mut self,
         frame_interval: f32,
         source: &TrackIdSource,
-    ) -> Result<TrackSet, String> {
+    ) -> Result<TrackSet, Fault> {
         self.normalize();
         self.check()?;
         let adjacency = self.adjacency();
@@ -420,7 +420,7 @@ impl Lineage {
             chains.push(held);
         }
         if chains.iter().map(Vec::len).sum::<usize>() != count {
-            return Err("the detections of a lineage form a cycle".to_string());
+            return Err(Fault::LineageCycle);
         }
         let mut chosen = chains
             .iter()
@@ -532,11 +532,11 @@ impl Lineage {
         self
     }
 
-    fn check(&self) -> Result<(), String> {
+    fn check(&self) -> Result<(), Fault> {
         let adjacency = self.adjacency();
         for node in 0..self.detections.len() {
             if adjacency.outgoing[node].len() == 2 && adjacency.incoming[node].len() == 2 {
-                return Err("a detection divides into a merge".to_string());
+                return Err(Fault::LineageDivideMerge);
             }
         }
         for edge in &self.edges {
@@ -551,7 +551,7 @@ impl Lineage {
                 Kind::Merge => backwards == 2,
             };
             if !valid {
-                return Err("a lineage link carries a kind its detections do not hold".to_string());
+                return Err(Fault::LineageLinkKind);
             }
         }
         Ok(())

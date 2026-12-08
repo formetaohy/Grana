@@ -48,11 +48,19 @@ impl Session {
     }
 
     fn install_batch_datasets(&mut self, found: Vec<grana_pipeline::DatasetEntry>) {
+        let mut positions: HashMap<(PathBuf, String, usize), usize> = HashMap::new();
+        for (index, dataset) in self.batch_datasets.iter().enumerate() {
+            positions.insert(dataset.identity(), index);
+        }
         let mut added = 0;
         for dataset in found {
-            if !self.batch_datasets.contains(&dataset) {
-                self.batch_datasets.push(dataset);
-                added += 1;
+            match positions.get(&dataset.identity()) {
+                Some(position) => self.batch_datasets[*position] = dataset,
+                None => {
+                    positions.insert(dataset.identity(), self.batch_datasets.len());
+                    self.batch_datasets.push(dataset);
+                    added += 1;
+                }
             }
         }
         self.batch_message = if added == 0 {
@@ -194,8 +202,8 @@ impl Session {
         };
         let protocol = match self.protocol_of() {
             Ok(protocol) => protocol,
-            Err(detail) => {
-                self.batch_message = Some(Notice::detail(detail));
+            Err(fault) => {
+                self.batch_message = Some(Notice::fault(fault));
                 return;
             }
         };
@@ -207,7 +215,7 @@ impl Session {
                 }
                 self.batch_message = None;
             }
-            Err(detail) => self.batch_message = Some(Notice::detail(detail)),
+            Err(fault) => self.batch_message = Some(Notice::fault(fault)),
         }
     }
 
@@ -232,7 +240,7 @@ impl Session {
                 }
                 self.batch_message = None;
             }
-            Err(detail) => self.batch_message = Some(Notice::detail(detail)),
+            Err(fault) => self.batch_message = Some(Notice::fault(fault)),
         }
     }
 
@@ -301,13 +309,39 @@ impl Session {
     }
 
     pub(super) fn reset_batch_rows(&mut self) {
+        let previous = std::mem::take(&mut self.batch_rows);
+        let rows_of = self
+            .batch_datasets
+            .iter()
+            .enumerate()
+            .map(|(index, dataset)| (dataset.identity(), index))
+            .collect::<HashMap<_, _>>();
         self.batch_rows = self
             .batch_datasets
             .iter()
-            .map(|dataset| BatchDataset {
-                name: dataset.label(),
-                state: RowState::Queued,
-                detail: RowDetail::Empty,
+            .map(|dataset| {
+                if let Some(fault) = dataset.scan_fault() {
+                    return BatchDataset {
+                        name: dataset.label(),
+                        state: RowState::Unreadable,
+                        detail: RowDetail::Fault(fault.clone()),
+                    };
+                }
+                match rows_of
+                    .get(&dataset.identity())
+                    .and_then(|position| previous.get(*position))
+                {
+                    Some(row) => BatchDataset {
+                        name: dataset.label(),
+                        state: row.state.clone(),
+                        detail: row.detail.clone(),
+                    },
+                    None => BatchDataset {
+                        name: dataset.label(),
+                        state: RowState::Queued,
+                        detail: RowDetail::Empty,
+                    },
+                }
             })
             .collect();
     }
@@ -407,16 +441,13 @@ fn read_run(folder: PathBuf) -> Result<Scan, grana_i18n::Fault> {
             detail: error.to_string(),
         })?;
     let mut datasets = Vec::with_capacity(run.datasets().len());
+    let mut rows = Vec::with_capacity(run.datasets().len());
     for dataset in run.datasets() {
         let Some(entry) = dataset.entry() else {
             return Err(grana_i18n::Fault::RunRecordReopen {
                 title: dataset.title().to_string(),
             });
         };
-        datasets.push(entry);
-    }
-    let mut rows = Vec::with_capacity(run.datasets().len());
-    for dataset in run.datasets() {
         let state = if dataset.correction().is_some() {
             RowState::Corrected
         } else {
@@ -433,6 +464,7 @@ fn read_run(folder: PathBuf) -> Result<Scan, grana_i18n::Fault> {
                 }
             }
         };
+        datasets.push(entry);
         rows.push(BatchDataset {
             name: dataset.title().to_string(),
             state,

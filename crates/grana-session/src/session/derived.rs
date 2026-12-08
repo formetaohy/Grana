@@ -15,7 +15,7 @@ pub(super) enum PendingChannel {
         tint: [f32; 3],
         psf: Psf,
         iterations: u32,
-        task: Task<Result<Intensity, String>>,
+        task: Task<Result<Intensity, grana_i18n::Fault>>,
     },
     AddRatio {
         channels: Arc<Channels>,
@@ -23,14 +23,14 @@ pub(super) enum PendingChannel {
         denominator: usize,
         name: String,
         tint: [f32; 3],
-        task: Task<Result<Intensity, String>>,
+        task: Task<Result<Intensity, grana_i18n::Fault>>,
     },
     SetRatio {
         channels: Arc<Channels>,
         channel: usize,
         numerator: usize,
         denominator: usize,
-        task: Task<Result<Intensity, String>>,
+        task: Task<Result<Intensity, grana_i18n::Fault>>,
     },
     AddArithmetic {
         channels: Arc<Channels>,
@@ -38,7 +38,7 @@ pub(super) enum PendingChannel {
         offset: f32,
         name: String,
         tint: [f32; 3],
-        task: Task<Result<Intensity, String>>,
+        task: Task<Result<Intensity, grana_i18n::Fault>>,
     },
     SetArithmetic {
         channels: Arc<Channels>,
@@ -46,19 +46,19 @@ pub(super) enum PendingChannel {
         name: String,
         terms: Vec<Term>,
         offset: f32,
-        task: Task<Result<Intensity, String>>,
+        task: Task<Result<Intensity, grana_i18n::Fault>>,
     },
     AddBleach {
         channels: Arc<Channels>,
         source: usize,
         name: String,
         tint: [f32; 3],
-        task: Task<Result<Intensity, String>>,
+        task: Task<Result<Intensity, grana_i18n::Fault>>,
     },
 }
 
 impl PendingChannel {
-    pub(super) fn task(&self) -> &Task<Result<Intensity, String>> {
+    pub(super) fn task(&self) -> &Task<Result<Intensity, grana_i18n::Fault>> {
         match self {
             Self::AddRestore { task, .. } => task,
             Self::AddRatio { task, .. } => task,
@@ -83,8 +83,8 @@ impl PendingChannel {
 
 pub(super) fn calibrate(
     channels: Arc<Channels>,
-    work: impl FnOnce(&Channels) -> Result<Intensity, String> + Send + 'static,
-) -> Task<Result<Intensity, String>> {
+    work: impl FnOnce(&Channels) -> Result<Intensity, grana_i18n::Fault> + Send + 'static,
+) -> Task<Result<Intensity, grana_i18n::Fault>> {
     Task::spawn(grana_exec::Role::Compute, move |cancel, sink| {
         if cancel.load(std::sync::atomic::Ordering::Relaxed) {
             return;

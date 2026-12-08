@@ -1,4 +1,5 @@
 use crate::Language;
+use crate::fault::Fault;
 use crate::what::What;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -14,7 +15,6 @@ pub struct ImarisSample {
 #[derive(Clone, Debug, PartialEq)]
 pub enum Notice {
     Fault(crate::Fault),
-    Detail(String),
     ImarisUnread(Vec<(String, String)>),
     ImarisSampled(ImarisSample),
     ClassifierTrained {
@@ -243,8 +243,8 @@ pub enum Notice {
     NotLocalizationTable(String),
     ExportedGraph(String),
     ExportedLocalizations(String),
-    GraphExportFailed(String, String),
-    LocalizationExportFailed(String, String),
+    GraphExportFailed(String, Fault),
+    LocalizationExportFailed(String, Fault),
     WroteLabels(usize, usize, String),
     SharePackageAt(String),
     NoDatasetNamed(String),
@@ -293,10 +293,6 @@ pub enum Notice {
 }
 
 impl Notice {
-    pub fn detail(detail: impl Into<String>) -> Self {
-        Self::Detail(detail.into())
-    }
-
     pub fn fault(fault: crate::Fault) -> Self {
         Self::Fault(fault)
     }
@@ -325,7 +321,6 @@ impl Notice {
         let english = language == Language::English;
         match self {
             Self::Fault(fault) => fault.text(language),
-            Self::Detail(detail) => detail.clone(),
             Self::BatchFolderHoldsNoNewDataset => match english {
                 true => "the folder holds no new dataset".to_string(),
                 false => "文件夹里没有新数据集".to_string(),
@@ -1302,13 +1297,19 @@ impl Notice {
                 true => format!("exported the localizations to {path}"),
                 false => format!("已导出定位点到 {path}"),
             },
-            Self::GraphExportFailed(path, detail) => match english {
-                true => format!("failed to export the graph to {path}: {detail}"),
-                false => format!("导出图到 {path} 失败：{detail}"),
+            Self::GraphExportFailed(path, fault) => match english {
+                true => format!(
+                    "failed to export the graph to {path}: {}",
+                    fault.text(language)
+                ),
+                false => format!("导出图到 {path} 失败：{}", fault.text(language)),
             },
-            Self::LocalizationExportFailed(path, detail) => match english {
-                true => format!("failed to export the localizations to {path}: {detail}"),
-                false => format!("导出定位点到 {path} 失败：{detail}"),
+            Self::LocalizationExportFailed(path, fault) => match english {
+                true => format!(
+                    "failed to export the localizations to {path}: {}",
+                    fault.text(language)
+                ),
+                false => format!("导出定位点到 {path} 失败：{}", fault.text(language)),
             },
             Self::WroteLabels(labels, frames, path) => match english {
                 true => format!("wrote {labels} labels over {frames} frames to {path}"),

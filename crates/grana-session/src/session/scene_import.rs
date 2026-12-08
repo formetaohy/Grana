@@ -57,9 +57,9 @@ impl Sampling<'_, '_> {
         &mut self,
         time: u32,
         surface: &ImportedSurface,
-    ) -> Result<Vec<Option<SampleStatistics>>, String> {
+    ) -> Result<Vec<Option<SampleStatistics>>, Fault> {
         let Some(sampler) = self.sampler.as_mut() else {
-            return Err("the Imaris statistics do not measure every channel".to_string());
+            return Err(Fault::ImarisChannels);
         };
         let measured = sampler.surface(time, surface)?;
         *self.sampled += 1;
@@ -74,9 +74,9 @@ impl Sampling<'_, '_> {
         &mut self,
         time: u32,
         spot: &ImportedSpot,
-    ) -> Result<Vec<Option<SampleStatistics>>, String> {
+    ) -> Result<Vec<Option<SampleStatistics>>, Fault> {
         let Some(sampler) = self.sampler.as_mut() else {
-            return Err("the Imaris statistics do not measure every channel".to_string());
+            return Err(Fault::ImarisChannels);
         };
         let measured = sampler.spot(time, spot)?;
         *self.sampled += 1;
@@ -91,9 +91,9 @@ impl Sampling<'_, '_> {
         &mut self,
         time: u32,
         filament: &ImportedFilament,
-    ) -> Result<Vec<Option<SampleStatistics>>, String> {
+    ) -> Result<Vec<Option<SampleStatistics>>, Fault> {
         let Some(sampler) = self.sampler.as_mut() else {
-            return Err("the Imaris statistics do not measure every channel".to_string());
+            return Err(Fault::ImarisChannels);
         };
         let measured = sampler.filament(time, filament)?;
         *self.sampled += 1;
@@ -188,13 +188,13 @@ impl Session {
                         scene.objects.remove(set);
                         failed.push(ImportNote::new(
                             object.name(),
-                            "the object holds no frame with geometry",
+                            &Fault::ImportFramesGeometry.to_string(),
                         ));
                         continue;
                     }
-                    Err(detail) => {
+                    Err(fault) => {
                         scene.objects.remove(set);
-                        failed.push(ImportNote::new(object.name(), &detail));
+                        failed.push(ImportNote::new(object.name(), &fault.to_string()));
                         continue;
                     }
                 }
@@ -220,7 +220,9 @@ impl Session {
                             scene.objects.install_tracks(set, tracks);
                         }
                         Ok(None) => {}
-                        Err(detail) => failed.push(ImportNote::new(object.name(), &detail)),
+                        Err(fault) => {
+                            failed.push(ImportNote::new(object.name(), &fault.to_string()))
+                        }
                     }
                 }
             }
@@ -298,7 +300,7 @@ fn surfaces(
     sampling: &mut Sampling<'_, '_>,
     install: Install<'_>,
     ids: &ObjectIdSource,
-) -> Result<usize, String> {
+) -> Result<usize, Fault> {
     let (channels, spacing, frames) = (geometry.channels, geometry.spacing, geometry.frames);
     let mut installed = 0;
     for (time, frame) in object.frames() {
@@ -306,7 +308,7 @@ fn surfaces(
             continue;
         }
         let ImportedFrame::Surfaces(surfaces) = frame else {
-            return Err("the object holds mixed frames".to_string());
+            return Err(Fault::ObjectMixedFrames);
         };
         let mut vertices = Vec::new();
         let mut indices = Vec::new();
@@ -322,8 +324,7 @@ fn surfaces(
                     .collect::<Vec<_>>(),
                 _ => sampling.surface(*time, surface)?,
             };
-            let base = u32::try_from(vertices.len())
-                .map_err(|_| "the surface holds more vertices than a mesh addresses".to_string())?;
+            let base = u32::try_from(vertices.len()).map_err(|_| Fault::MeshVertexLimit)?;
             for (position, normal) in surface.vertices().iter().zip(surface.normals()) {
                 vertices.push(MeshVertex::new(*position, *normal, index as u32));
             }
@@ -332,9 +333,7 @@ fn surfaces(
                     .iter()
                     .any(|slot| *slot as usize >= surface.vertices().len())
                 {
-                    return Err(
-                        "a surface triangle names a vertex the file does not hold".to_string()
-                    );
+                    return Err(Fault::SurfaceTriangleVertex);
                 }
                 indices.extend(triangle.map(|slot| base + slot));
             }
@@ -348,7 +347,7 @@ fn surfaces(
         let table = IntensityTable::new(channels, intensities);
         let ids = ids.commit(objects.len());
         let set = SurfaceSet::paged(0, ids, store, mesh, objects, table)
-            .map_err(|error| error.to_string())?;
+            .map_err(|error| Fault::external(error.to_string()))?;
         install(*time, ObjectFrame::Surfaces(set));
         installed += 1;
     }
@@ -361,7 +360,7 @@ fn spots(
     sampling: &mut Sampling<'_, '_>,
     install: Install<'_>,
     ids: &ObjectIdSource,
-) -> Result<usize, String> {
+) -> Result<usize, Fault> {
     let (channels, frames) = (geometry.channels, geometry.frames);
     let mut installed = 0;
     for (time, frame) in object.frames() {
@@ -369,7 +368,7 @@ fn spots(
             continue;
         }
         let ImportedFrame::Spots(spots) = frame else {
-            return Err("the object holds mixed frames".to_string());
+            return Err(Fault::ObjectMixedFrames);
         };
         let mut held = Vec::with_capacity(spots.len());
         let mut intensities = Vec::new();
@@ -410,7 +409,7 @@ fn filaments(
     sampling: &mut Sampling<'_, '_>,
     install: Install<'_>,
     ids: &ObjectIdSource,
-) -> Result<usize, String> {
+) -> Result<usize, Fault> {
     let (channels, frames) = (geometry.channels, geometry.frames);
     let mut installed = 0;
     for (time, frame) in object.frames() {
@@ -418,7 +417,7 @@ fn filaments(
             continue;
         }
         let ImportedFrame::Filaments(filaments) = frame else {
-            return Err("the object holds mixed frames".to_string());
+            return Err(Fault::ObjectMixedFrames);
         };
         let mut vertices = Vec::new();
         let mut indices = Vec::new();
@@ -464,7 +463,7 @@ fn filaments(
         let table = IntensityTable::new(channels, intensities);
         let ids = ids.commit(objects.len());
         let set = FilamentSet::paged(0, ids, store, mesh, objects, skeletons, table)
-            .map_err(|error| error.to_string())?;
+            .map_err(|error| Fault::external(error.to_string()))?;
         install(*time, ObjectFrame::Filaments(set));
         installed += 1;
     }
@@ -528,7 +527,7 @@ fn measures(
     edges: &[[u32; 2]],
     union: &Union,
     skeleton: &Skeleton,
-) -> Result<FilamentStatistics, String> {
+) -> Result<FilamentStatistics, Fault> {
     let positions = filament.positions();
     let mut moment = Vec3::ZERO;
     for edge in edges {
@@ -552,7 +551,7 @@ fn measures(
     let branches = degree.iter().filter(|degree| **degree != 2).count();
     let volume = union.volume();
     if !(length.is_finite() && length > 0.0 && volume.is_finite() && volume > 0.0) {
-        return Err("a filament holds no measurable length".to_string());
+        return Err(Fault::FilamentLength);
     }
     let mut low = [f32::INFINITY; 3];
     let mut high = [f32::NEG_INFINITY; 3];
@@ -590,11 +589,11 @@ fn statistics_sample(sample: ImportedSample) -> SampleStatistics {
     )
 }
 
-fn statistics_of(surface: &ImportedSurface, spacing: Spacing) -> Result<SurfaceStatistics, String> {
+fn statistics_of(surface: &ImportedSurface, spacing: Spacing) -> Result<SurfaceStatistics, Fault> {
     let vertices = surface.vertices();
     let triangles = surface.triangles();
     if vertices.is_empty() || triangles.is_empty() {
-        return Err("the surface is empty".to_string());
+        return Err(Fault::SurfaceEmpty);
     }
     let point = |index: usize| Vec3::from(vertices[index]);
     let mut area = 0.0f64;
@@ -619,7 +618,7 @@ fn statistics_of(surface: &ImportedSurface, spacing: Spacing) -> Result<SurfaceS
         || area <= 1.0e-9
         || signed.abs() < 1.0e-9
     {
-        return Err("the surface encloses no volume".to_string());
+        return Err(Fault::SurfaceEnclosesNoVolume);
     }
     let centroid = moment / signed as f32;
     let mut low = [f32::INFINITY; 3];
@@ -631,7 +630,7 @@ fn statistics_of(surface: &ImportedSurface, spacing: Spacing) -> Result<SurfaceS
         }
     }
     if !centroid.is_finite() || !low.iter().chain(high.iter()).all(|value| value.is_finite()) {
-        return Err("the surface names a degenerate extent".to_string());
+        return Err(Fault::SurfaceExtentDegenerate);
     }
     let voxels = (volume / f64::from(spacing.volume().max(1.0e-9)))
         .round()

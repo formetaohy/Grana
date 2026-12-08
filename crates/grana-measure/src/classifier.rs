@@ -1,3 +1,5 @@
+use grana_i18n::Fault;
+
 use crate::column::{Column, Unit};
 use crate::measured::Measured;
 use crate::metric::Measurement;
@@ -41,28 +43,27 @@ impl Classifier {
         keys: &[String],
         features: &[Measurement],
         positives: &[u32],
-    ) -> Result<Self, String> {
+    ) -> Result<Self, Fault> {
         if features.is_empty() {
-            return Err("a classifier trains on at least one measurement".to_string());
+            return Err(Fault::ClassifierFeatures);
         }
         let mut columns = Vec::with_capacity(features.len());
         for feature in features {
             let key = feature.key(keys);
             let column = table
                 .column(&key)
-                .ok_or_else(|| format!("the table holds no {key} measurement"))?;
+                .ok_or(Fault::ClassifierMeasurement { key })?;
             columns.push(table.materialize(column));
         }
         let rows = table.rows();
         if rows == 0 {
-            return Err("the object set holds no measurement to train on".to_string());
+            return Err(Fault::ClassifierMeasurements);
         }
         let mut positive = vec![false; rows];
         for row in positives {
-            let row = usize::try_from(*row)
-                .map_err(|_| "a training row names a row a word addresses".to_string())?;
+            let row = usize::try_from(*row).map_err(|_| Fault::ClassifierRows)?;
             if row >= rows {
-                return Err("a training row lies outside the measurement table".to_string());
+                return Err(Fault::ClassifierRows);
             }
             positive[row] = true;
         }
@@ -86,10 +87,11 @@ impl Classifier {
         let positives = labels.iter().filter(|label| **label).count();
         let negatives = labels.len() - positives;
         if positives < MINIMUM_SAMPLES || negatives < MINIMUM_SAMPLES {
-            return Err(format!(
-                "a classifier needs at least {MINIMUM_SAMPLES} kept and {MINIMUM_SAMPLES} excluded objects with finite measurements, and the gate keeps {positives} of {}",
-                labels.len()
-            ));
+            return Err(Fault::ClassifierSamples {
+                minimum: MINIMUM_SAMPLES,
+                positives,
+                rows: labels.len(),
+            });
         }
         let fit = fit(&samples, &labels).expect("a gated sample holds both classes");
         let accuracy = cross_validated(&samples, &labels, positives, negatives);
@@ -186,7 +188,7 @@ impl Classifier {
         }
     }
 
-    pub fn restore(state: ClassifierState) -> Result<Self, String> {
+    pub fn restore(state: ClassifierState) -> Result<Self, Fault> {
         let ClassifierState {
             features,
             mean,
@@ -198,13 +200,13 @@ impl Classifier {
             accuracy,
         } = state;
         if features.is_empty() {
-            return Err("a classifier keeps at least one measurement".to_string());
+            return Err(Fault::ClassifierKeepFeatures);
         }
         if mean.len() != features.len()
             || scale.len() != features.len()
             || weights.len() != features.len()
         {
-            return Err("a classifier keeps one weight per measurement".to_string());
+            return Err(Fault::ClassifierWeights);
         }
         if !mean
             .iter()
@@ -213,10 +215,10 @@ impl Classifier {
             .chain([&bias])
             .all(|value| value.is_finite())
         {
-            return Err("a classifier keeps finite coefficients".to_string());
+            return Err(Fault::ClassifierFinite);
         }
         if scale.iter().any(|value| *value <= 0.0) {
-            return Err("a classifier scales its measurements by positive factors".to_string());
+            return Err(Fault::ClassifierPositiveScale);
         }
         if accuracy.is_finite() {
             Ok(Self {
@@ -230,7 +232,7 @@ impl Classifier {
                 accuracy,
             })
         } else {
-            Err("a classifier records a finite accuracy".to_string())
+            Err(Fault::ClassifierAccuracy)
         }
     }
 }

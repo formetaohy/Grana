@@ -63,7 +63,7 @@ impl Frame {
         }
     }
 
-    pub fn scaled(&self, stretch: Stretch) -> Result<Self, String> {
+    pub fn scaled(&self, stretch: Stretch) -> Result<Self, grana_i18n::Fault> {
         match self {
             Self::Resident(frame) => Ok(Self::Resident(Arc::new(frame.scaled(stretch)?))),
             Self::Paged { page, .. } => {

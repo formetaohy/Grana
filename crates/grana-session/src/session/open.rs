@@ -433,7 +433,7 @@ impl Session {
                 self.notices.say(Message::error(Notice::context(
                     What::Opening,
                     path.display().to_string(),
-                    Notice::detail(detail),
+                    Notice::fault(detail),
                 )));
             }
             document::Outcome::Cancelled => {
@@ -695,14 +695,14 @@ impl Session {
                         self.notices.say(Message::error(Notice::context(
                             What::Reading,
                             self.dataset_name(),
-                            Notice::detail(detail),
+                            Notice::fault(detail),
                         )));
                     }
                     if let Some(detail) = opened.imports_error {
                         self.notices.say(Message::error(Notice::context(
                             What::Reading,
                             self.dataset_name(),
-                            Notice::detail(detail),
+                            Notice::fault(detail),
                         )));
                     }
                     if imported {
@@ -769,7 +769,7 @@ impl Session {
                     self.notices.say(Message::error(Notice::context(
                         What::Reading,
                         self.dataset_name(),
-                        Notice::detail(detail),
+                        Notice::fault(detail),
                     )));
                     self.analysis.clear();
                     self.progress.clear();

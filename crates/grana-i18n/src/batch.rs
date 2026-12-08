@@ -10,6 +10,7 @@ pub enum RowState {
     Running(Stage),
     Complete { resumed: bool },
     Failed,
+    Unreadable,
     Cancelled,
     Corrected,
 }
@@ -23,6 +24,7 @@ impl RowState {
             Self::Complete { resumed: false } => complete(language).to_string(),
             Self::Complete { resumed: true } => resumed(language).to_string(),
             Self::Failed => failed(language).to_string(),
+            Self::Unreadable => unreadable(language).to_string(),
             Self::Cancelled => cancelled(language).to_string(),
             Self::Corrected => corrected(language).to_string(),
         }
@@ -90,6 +92,7 @@ labels! {
     resumed => "Resumed" / "已继续";
     corrected => "Corrected" / "已修正";
     failed => "Failed" / "失败";
+    unreadable => "Unreadable" / "不可读";
     cancelled => "Cancelled" / "已取消";
     running_state => "Running" / "运行中";
     pending => "Pending" / "待处理";

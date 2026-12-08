@@ -59,6 +59,9 @@ struct Row {
     truncated: bool,
     starved: bool,
     presentable: bool,
+    frozen: u32,
+    idle_iterations: u32,
+    idle_submissions: u64,
     image: String,
 }
 
@@ -287,9 +290,13 @@ impl Driver<'_> {
         let mut iterations = 0u32;
         let mut info = grana_render::FrameInfo::default();
         let mut drawn = false;
+        let mut idle_iterations = 0u32;
+        let mut idle_submissions = 0u64;
+        const IDLE_PROOF: u32 = 12;
         loop {
             self.session.poll();
             exchange(self.engine, self.session);
+            let mut submitted = 0u64;
             if let Some(scene) = self.session.scene() {
                 if !self.engine.holds(scene.dataset.pyramid()) {
                     let demand = grana_engine::demand(scene);
@@ -323,12 +330,20 @@ impl Driver<'_> {
                 )?;
                 iterations += 1;
                 info = self.engine.info();
+                submitted = info.submissions;
                 drawn = true;
             }
             if converged(self.session, self.engine, info, drawn) {
-                break;
-            }
-            if started.elapsed() >= self.limit {
+                if self.samples.is_none() {
+                    idle_iterations += 1;
+                    idle_submissions += submitted;
+                    if idle_iterations >= IDLE_PROOF {
+                        break;
+                    }
+                } else {
+                    break;
+                }
+            } else if started.elapsed() >= self.limit {
                 return Err(format!(
                     "step {} never converged within {} seconds: level {}, {} of {} bricks resident, truncated {}",
                     index + 1,
@@ -367,6 +382,9 @@ impl Driver<'_> {
             truncated: info.truncated,
             starved: info.starved,
             presentable: info.presentable(),
+            frozen: info.frozen,
+            idle_iterations,
+            idle_submissions,
             image,
         })
     }
@@ -441,6 +459,9 @@ fn write_report(path: &Path, rows: &[Row]) -> Result<(), String> {
         text.push_str(&format!("truncated = {}\n", row.truncated));
         text.push_str(&format!("starved = {}\n", row.starved));
         text.push_str(&format!("presentable = {}\n", row.presentable));
+        text.push_str(&format!("frozen = {}\n", row.frozen));
+        text.push_str(&format!("idle_iterations = {}\n", row.idle_iterations));
+        text.push_str(&format!("idle_submissions = {}\n", row.idle_submissions));
         text.push_str(&format!("image = \"{}\"\n", row.image));
     }
     std::fs::write(path, text)

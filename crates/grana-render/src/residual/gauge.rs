@@ -1,4 +1,4 @@
-use grana_gpu::layout::{storage, storage_texture, texel, uniform};
+use grana_gpu::layout::{storage, texel, uniform};
 use grana_gpu::{Pipelines, Poll, Readback};
 use wgpu::{
     BindGroupDescriptor, BindGroupEntry, BindGroupLayout, BindGroupLayoutDescriptor,
@@ -20,7 +20,7 @@ const SHADER: &str = concat!(
 
 const WORKGROUP: u32 = 8;
 
-const WORDS: u64 = 8;
+const WORDS: u64 = 16;
 
 const SLOTS: usize = 1;
 
@@ -30,13 +30,13 @@ pub(super) struct Measure {
     pub(super) exposure: f32,
     pub(super) generation: u64,
     pub(super) index: u32,
-    pub(super) octave: u32,
 }
 
 #[derive(Clone, Copy)]
 pub(super) struct Tally {
     live: u32,
     worst: u32,
+    frozen: u32,
 }
 
 impl Tally {
@@ -44,17 +44,22 @@ impl Tally {
         let words = bytes.as_chunks::<4>().0;
         assert_eq!(
             words.len(),
-            2,
-            "a residual tally holds a live count and a worst residual"
+            4,
+            "a residual tally holds a live count, a worst residual and a frozen count"
         );
         Self {
             live: u32::from_ne_bytes(words[0]),
             worst: u32::from_ne_bytes(words[1]),
+            frozen: u32::from_ne_bytes(words[2]),
         }
     }
 
     pub(super) fn live(self) -> u32 {
         self.live
+    }
+
+    pub(super) fn frozen(self) -> u32 {
+        self.frozen
     }
 
     pub(super) fn residual(self) -> f32 {
@@ -99,7 +104,6 @@ impl Gauge {
                 crate::temporal::statistics_layout(2, ShaderStages::COMPUTE),
                 texel(3, ShaderStages::COMPUTE),
                 storage(4, ShaderStages::COMPUTE, false),
-                storage_texture(5, ShaderStages::COMPUTE),
             ],
         });
         let pipeline_layout = device.create_pipeline_layout(&PipelineLayoutDescriptor {
@@ -133,7 +137,7 @@ impl Gauge {
         });
         let clear = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("grana.residual.clear"),
-            contents: bytemuck::cast_slice(&[0u32; 2]),
+            contents: bytemuck::cast_slice(&[0u32; 8]),
             usage: BufferUsages::COPY_SRC,
         });
         let readback = Readback::new(device, "grana.residual.readback", WORDS, SLOTS);
@@ -175,7 +179,7 @@ impl Gauge {
                 },
                 BindGroupEntry {
                     binding: 1,
-                    resource: BindingResource::TextureView(history.mean()),
+                    resource: BindingResource::TextureView(history.read_first()),
                 },
                 BindGroupEntry {
                     binding: 2,
@@ -183,15 +187,11 @@ impl Gauge {
                 },
                 BindGroupEntry {
                     binding: 3,
-                    resource: BindingResource::TextureView(history.checkpoint()),
+                    resource: BindingResource::TextureView(history.read_second()),
                 },
                 BindGroupEntry {
                     binding: 4,
                     resource: self.tally.as_entire_binding(),
-                },
-                BindGroupEntry {
-                    binding: 5,
-                    resource: BindingResource::TextureView(history.drift()),
                 },
             ],
         });
@@ -265,12 +265,7 @@ impl Limit {
     fn new(measure: Measure, codes: f32) -> Self {
         Self {
             region: measure.region,
-            scale: [
-                codes,
-                measure.exposure,
-                super::TARGET,
-                measure.octave as f32,
-            ],
+            scale: [codes, measure.exposure, super::TARGET, 0.0],
         }
     }
 }

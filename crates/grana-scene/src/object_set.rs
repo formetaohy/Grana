@@ -1843,7 +1843,7 @@ impl ObjectSet {
         &mut self,
         plan: &[(u32, Vec<bool>)],
         stamp: Revision,
-    ) -> Result<usize, String> {
+    ) -> Result<usize, grana_i18n::Fault> {
         let mut pruned = Vec::with_capacity(plan.len());
         for (time, keep) in plan {
             let Some(frame) = self
@@ -1851,21 +1851,24 @@ impl ObjectSet {
                 .get(*time as usize)
                 .and_then(|slot| slot.shared())
             else {
-                return Err(format!("the object set holds no frame {time}"));
+                return Err(grana_i18n::Fault::DeleteFrameMissing { time: *time });
             };
             if keep.len() != frame.object_count() {
-                return Err(format!(
-                    "the frame {time} holds {} objects and {} are named",
-                    frame.object_count(),
-                    keep.len()
-                ));
+                return Err(grana_i18n::Fault::KeepCountMismatch {
+                    time: *time,
+                    held: frame.object_count(),
+                    named: keep.len(),
+                });
             }
             if keep.iter().all(|kept| *kept) {
                 continue;
             }
-            let retained = frame.retain(keep).map_err(|error| {
-                format!("the objects of frame {time} cannot be dropped: {error}")
-            })?;
+            let retained = frame
+                .retain(keep)
+                .map_err(|error| grana_i18n::Fault::ObjectRetain {
+                    time: *time,
+                    detail: error.to_string(),
+                })?;
             pruned.push((*time, retained, keep, frame));
         }
         if pruned.is_empty() {
@@ -1903,7 +1906,7 @@ impl ObjectSet {
         true
     }
 
-    pub(crate) fn apply_curation(&mut self, stamp: Revision) -> Result<usize, String> {
+    pub(crate) fn apply_curation(&mut self, stamp: Revision) -> Result<usize, grana_i18n::Fault> {
         let mut keeps = Vec::new();
         let mut pending = 0;
         for time in 0..self.frames.len() {
@@ -1924,9 +1927,12 @@ impl ObjectSet {
             let Some(frame) = self.frames[time as usize].shared() else {
                 continue;
             };
-            let retained = frame.retain(&keep).map_err(|error| {
-                format!("the edits of frame {time} cannot drop the objects they hide: {error}")
-            })?;
+            let retained = frame
+                .retain(&keep)
+                .map_err(|error| grana_i18n::Fault::EditRetain {
+                    time,
+                    detail: error.to_string(),
+                })?;
             let ids = removed_ids(&frame, &keep);
             pruned.push((time, ids, retained));
         }
@@ -2309,23 +2315,21 @@ impl ObjectSet {
         duplicate
     }
 
-    pub(crate) fn merged(&self, other: &Self, stamp: Revision) -> Result<Self, String> {
+    pub(crate) fn merged(&self, other: &Self, stamp: Revision) -> Result<Self, grana_i18n::Fault> {
         assert_eq!(self.kind, other.kind, "a merge combines one object kind");
         assert_eq!(
             self.channels, other.channels,
             "a merge measures one set of channels"
         );
         if self.frames.len() != other.frames.len() {
-            return Err(format!(
-                "the object set {} covers another set of frames",
-                other.name
-            ));
+            return Err(grana_i18n::Fault::SetFramesMismatch {
+                name: other.name.clone(),
+            });
         }
         if self.alignment != other.alignment {
-            return Err(format!(
-                "the object set {} stands in another frame",
-                other.name
-            ));
+            return Err(grana_i18n::Fault::SetAlignmentMismatch {
+                name: other.name.clone(),
+            });
         }
         let mut renumber = HashMap::new();
         let mut absorbed_frames = Vec::with_capacity(other.frames.len());
@@ -2346,10 +2350,9 @@ impl ObjectSet {
             let frame = match (left.frame.as_ref().map(Frame::shared), absorbed) {
                 (Some(carried), Some(absorbed)) => {
                     if carried.level() != absorbed.level() {
-                        return Err(format!(
-                            "the object set {} detects another resolution",
-                            other.name
-                        ));
+                        return Err(grana_i18n::Fault::SetResolutionMismatch {
+                            name: other.name.clone(),
+                        });
                     }
                     Some(Frame::resident(Arc::new(carried.merge(&absorbed)?)))
                 }

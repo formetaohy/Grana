@@ -31,7 +31,7 @@ impl WellKey {
     }
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug)]
 pub struct DatasetEntry {
     path: PathBuf,
     stitched: Option<PathBuf>,
@@ -132,6 +132,10 @@ impl DatasetEntry {
 
     pub fn scan_fault(&self) -> Option<&grana_i18n::Fault> {
         self.scan.as_ref()
+    }
+
+    pub fn identity(&self) -> (PathBuf, String, usize) {
+        (self.path.clone(), self.group.clone(), self.scene)
     }
 
     pub fn at_stitched(mut self, path: Option<PathBuf>) -> Self {

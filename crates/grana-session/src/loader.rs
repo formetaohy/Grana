@@ -24,11 +24,11 @@ pub struct Opened {
     pub fingerprint: Fingerprint,
     pub remote: bool,
     pub labels: Vec<String>,
-    pub labels_error: Option<String>,
+    pub labels_error: Option<grana_i18n::Fault>,
     pub plate: Option<Plate>,
     pub field: usize,
     pub imports: grana_readout::Imported,
-    pub imports_error: Option<String>,
+    pub imports_error: Option<grana_i18n::Fault>,
     pub transfer: Option<Arc<grana_image::Transfer>>,
 }
 
@@ -46,7 +46,7 @@ pub enum Event {
         detail: String,
         retryable: bool,
     },
-    Failed(String),
+    Failed(grana_i18n::Fault),
 }
 
 pub struct Loader {
@@ -208,7 +208,9 @@ impl Loader {
             });
             if let Err(fault) = opened {
                 opening_sender.send_until(
-                    Event::Failed(fault.describe("opening the dataset").to_string()),
+                    Event::Failed(grana_i18n::Fault::external(
+                        fault.describe("opening the dataset").to_string(),
+                    )),
                     || cancel.cancelled(),
                 );
             }
@@ -340,16 +342,16 @@ impl Drop for Loader {
 
 fn open(source: Source, remote: bool, shared: &Shared, cancel: &Cancel, sender: &Sender<Event>) {
     let stopped = || shared.closed.load(AtomicOrdering::Relaxed) || cancel.cancelled();
-    let fail = |detail: String| {
+    let fail = |detail: grana_i18n::Fault| {
         sender.send_until(Event::Failed(detail), stopped);
     };
     let plate = match grana_image::plate(&source) {
         Ok(plate) => plate,
-        Err(detail) => return fail(detail.to_string()),
+        Err(detail) => return fail(grana_i18n::Fault::external(detail.to_string())),
     };
     let source = match grana_image::resolve_series(&source) {
         Ok(source) => source,
-        Err(detail) => return fail(detail.to_string()),
+        Err(detail) => return fail(grana_i18n::Fault::external(detail.to_string())),
     };
     let field = plate.as_ref().map_or(0, |plate| {
         source
@@ -364,32 +366,40 @@ fn open(source: Source, remote: bool, shared: &Shared, cancel: &Cancel, sender: 
     });
     let reader = match Image::open(&source) {
         Ok(reader) => reader,
-        Err(detail) => return fail(detail.to_string()),
+        Err(detail) => return fail(grana_i18n::Fault::external(detail.to_string())),
     };
     let count = reader.pyramid().channel_count();
     if count > CHANNEL_LIMIT {
-        return fail(format!(
-            "the dataset has {count} channels, grana displays at most {CHANNEL_LIMIT}"
-        ));
+        return fail(grana_i18n::Fault::DatasetChannels {
+            count,
+            limit: CHANNEL_LIMIT,
+        });
     }
     let format = reader.format().expect("a file image declares its format");
     let fingerprint = match reader.fingerprint() {
         Ok(fingerprint) => fingerprint,
-        Err(detail) => return fail(format!("the dataset cannot be fingerprinted: {detail}")),
+        Err(detail) => {
+            return fail(grana_i18n::Fault::DatasetFingerprint {
+                detail: detail.to_string(),
+            });
+        }
     };
     let (labels, labels_error) = match reader.labels() {
         Ok(labels) => (labels.names().map(str::to_string).collect(), None),
-        Err(detail) => (Vec::new(), Some(detail.to_string())),
+        Err(detail) => (
+            Vec::new(),
+            Some(grana_i18n::Fault::external(detail.to_string())),
+        ),
     };
     let (imports, imports_error) = match (reader.family(), source.path()) {
         (Some(grana_readout::Family::Imaris), Some(path)) => match grana_readout::imported(path) {
             Ok(imported) => (imported, None),
             Err(detail) => (
                 grana_readout::Imported::default(),
-                Some(format!(
-                    "the objects of {} could not be read: {detail}",
-                    path.display()
-                )),
+                Some(grana_i18n::Fault::ImportsObjects {
+                    path: path.display().to_string(),
+                    detail: detail.to_string(),
+                }),
             ),
         },
         _ => (grana_readout::Imported::default(), None),

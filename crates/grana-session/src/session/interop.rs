@@ -33,7 +33,7 @@ impl Session {
                 self.notices.say(Message::error(Notice::context(
                     What::Importing,
                     file,
-                    Notice::detail(error.to_string()),
+                    Notice::fault(Fault::external(error.to_string())),
                 )));
                 return false;
             }
@@ -73,22 +73,16 @@ impl Session {
         true
     }
 
-    pub fn export_geff(&mut self, set: ObjectSetId, path: &Path) -> Result<(), String> {
+    pub fn export_geff(&mut self, set: ObjectSetId, path: &Path) -> Result<(), Fault> {
         if self.tasks.writing() {
-            return Err("an export is already running".to_string());
+            return Err(Fault::ExportAlreadyRunning);
         }
         let image = self
             .source
             .as_ref()
             .and_then(|loader| loader.source().path().map(PathBuf::from));
-        let scene = self
-            .scene
-            .as_ref()
-            .ok_or_else(|| "no dataset is open".to_string())?;
-        let object = scene
-            .objects
-            .get(set)
-            .ok_or_else(|| "the object set left the scene".to_string())?;
+        let scene = self.scene.as_ref().ok_or(Fault::DatasetNotOpen)?;
+        let object = scene.objects.get(set).ok_or(Fault::SetLeft)?;
         let frames = visible_frames(object, 0..scene.frame_count());
         let tracks = object.tracks().map(|layer| layer.shared_set());
         let spacing = scene.dataset.spacing();
@@ -112,20 +106,14 @@ impl Session {
         Ok(())
     }
 
-    pub fn export_localizations(&mut self, set: ObjectSetId, path: &Path) -> Result<(), String> {
+    pub fn export_localizations(&mut self, set: ObjectSetId, path: &Path) -> Result<(), Fault> {
         if self.tasks.writing() {
-            return Err("an export is already running".to_string());
+            return Err(Fault::ExportAlreadyRunning);
         }
-        let scene = self
-            .scene
-            .as_ref()
-            .ok_or_else(|| "no dataset is open".to_string())?;
-        let object = scene
-            .objects
-            .get(set)
-            .ok_or_else(|| "the object set left the scene".to_string())?;
+        let scene = self.scene.as_ref().ok_or(Fault::DatasetNotOpen)?;
+        let object = scene.objects.get(set).ok_or(Fault::SetLeft)?;
         if object.kind() != ObjectKind::Spots {
-            return Err("only a spot object set exports localizations".to_string());
+            return Err(Fault::LocalizationSpotExport);
         }
         let extent = scene.dataset.extent();
         let level = scene.dataset.pyramid().level(0);
@@ -150,26 +138,26 @@ impl Session {
         Ok(())
     }
 
-    pub(super) fn finish_geff(&mut self, outcome: Result<PathBuf, String>) {
+    pub(super) fn finish_geff(&mut self, outcome: Result<PathBuf, Fault>) {
         let subject = self.dataset_name();
         self.notices.say(match outcome {
             Ok(path) => Message::info(Notice::ExportedGraph(path.display().to_string())),
             Err(detail) => Message::error(Notice::context(
                 What::Exporting,
                 subject,
-                Notice::detail(detail),
+                Notice::fault(detail),
             )),
         });
     }
 
-    pub(super) fn finish_localizations(&mut self, outcome: Result<PathBuf, String>) {
+    pub(super) fn finish_localizations(&mut self, outcome: Result<PathBuf, Fault>) {
         let subject = self.dataset_name();
         self.notices.say(match outcome {
             Ok(path) => Message::info(Notice::ExportedLocalizations(path.display().to_string())),
             Err(detail) => Message::error(Notice::context(
                 What::Exporting,
                 subject,
-                Notice::detail(detail),
+                Notice::fault(detail),
             )),
         });
     }
@@ -323,11 +311,12 @@ fn start_graph_export(request: GraphRequest) -> Writer {
         let total = 2 * frames.len() + 1;
         let lineage = lineage(&frames, tracks.as_deref(), floor, total, cancel, progress)?;
         if lineage.is_empty() {
-            return Err(format!("{name} holds no visible object to export"));
+            return Err(Fault::GeffObjectsEmpty { name });
         }
         let objects = objects(&frames, kind, channels, related, total, cancel, progress)?;
         progress(total, total);
-        geff::write_objects(path, &lineage, &axes, &objects).map_err(|error| error.to_string())
+        geff::write_objects(path, &lineage, &axes, &objects)
+            .map_err(|error| Fault::external(error.to_string()))
     })
 }
 
@@ -340,10 +329,10 @@ fn start_table_export(request: TableRequest) -> Writer {
         } = request;
         let total = frames.len() + 1;
         let mut table = grana_readout::localization::Table::new(path, metadata)
-            .map_err(|error| error.to_string())?;
+            .map_err(|error| Fault::external(error.to_string()))?;
         for (done, row) in frames.iter().enumerate() {
             if cancel.load(Ordering::Relaxed) {
-                return Err("the localization export was cancelled".to_string());
+                return Err(Fault::Cancelled);
             }
             for (index, spot) in row.frame.spots_of().iter().enumerate() {
                 if !row.visible(index) {
@@ -357,11 +346,13 @@ fn start_table_export(request: TableRequest) -> Writer {
                         spot.quality(),
                         spot.group(),
                     )
-                    .map_err(|error| error.to_string())?;
+                    .map_err(|error| Fault::external(error.to_string()))?;
             }
             progress(done + 1, total);
         }
-        table.write().map_err(|error| error.to_string())?;
+        table
+            .write()
+            .map_err(|error| Fault::external(error.to_string()))?;
         progress(total, total);
         Ok(())
     })
@@ -374,13 +365,13 @@ fn lineage(
     total: usize,
     cancel: &AtomicBool,
     progress: &mut dyn FnMut(usize, usize),
-) -> Result<Lineage, String> {
+) -> Result<Lineage, Fault> {
     let mut detections = Vec::new();
     let mut ids = HashMap::new();
     let mut next = 0u64;
     for (done, row) in frames.iter().enumerate() {
         if cancel.load(Ordering::Relaxed) {
-            return Err("the graph export was cancelled".to_string());
+            return Err(Fault::Cancelled);
         }
         let spots = row.frame.spots_of();
         for (object, anchor) in row.frame.anchors().into_iter().enumerate() {
@@ -451,7 +442,7 @@ fn lineage(
             }
         }
     }
-    Lineage::new(detections, edges).map_err(|error| error.to_string())
+    Lineage::new(detections, edges).map_err(|error| Fault::external(error.to_string()))
 }
 
 fn objects(
@@ -462,7 +453,7 @@ fn objects(
     total: usize,
     cancel: &AtomicBool,
     progress: &mut dyn FnMut(usize, usize),
-) -> Result<Objects, String> {
+) -> Result<Objects, Fault> {
     let kind = match kind {
         ObjectKind::Spots => geff::Kind::Points,
         ObjectKind::Surfaces | ObjectKind::Cells => geff::Kind::Surfaces,
@@ -475,9 +466,12 @@ fn objects(
     let offset = total - frames.len();
     for (done, row) in frames.iter().enumerate() {
         if cancel.load(Ordering::Relaxed) {
-            return Err("the graph export was cancelled".to_string());
+            return Err(Fault::Cancelled);
         }
-        let geometry = row.frame.geometry().map_err(|error| error.to_string())?;
+        let geometry = row
+            .frame
+            .geometry()
+            .map_err(|error| Fault::external(error.to_string()))?;
         let table = row.frame.intensities();
         let complete = table.channels() == channels
             && table.objects() == row.frame.object_count()
@@ -517,14 +511,14 @@ fn shape(
     frame: &ObjectFrame,
     geometry: Option<&PackedMesh>,
     object: usize,
-) -> Result<Shape, String> {
+) -> Result<Shape, Fault> {
     match frame {
         ObjectFrame::Spots(_) => Ok(Shape::Point),
         ObjectFrame::Surfaces(set) => {
             let statistics = set
                 .objects()
                 .get(object)
-                .ok_or_else(|| format!("the surface {object} left its frame"))?;
+                .ok_or(Fault::GeffSurfaceMissing { object })?;
             Ok(Shape::Surface {
                 mesh: mesh(geometry, object)?,
                 voxels: statistics.voxel_count(),
@@ -537,7 +531,7 @@ fn shape(
                 .bodies()
                 .objects()
                 .get(object)
-                .ok_or_else(|| format!("the cell {object} left its frame"))?;
+                .ok_or(Fault::GeffCellMissing { object })?;
             Ok(Shape::Surface {
                 mesh: mesh(geometry, object)?,
                 voxels: statistics.voxel_count(),
@@ -549,7 +543,7 @@ fn shape(
             let statistics = set
                 .objects()
                 .get(object)
-                .ok_or_else(|| format!("the filament {object} left its frame"))?;
+                .ok_or(Fault::GeffFilamentMissing { object })?;
             Ok(Shape::Filament {
                 mesh: mesh(geometry, object)?,
                 length: statistics.length(),
@@ -564,12 +558,12 @@ fn shape(
     }
 }
 
-fn mesh(geometry: Option<&PackedMesh>, object: usize) -> Result<Mesh, String> {
-    let packed = geometry.ok_or_else(|| "the object frame carries no mesh".to_string())?;
+fn mesh(geometry: Option<&PackedMesh>, object: usize) -> Result<Mesh, Fault> {
+    let packed = geometry.ok_or(Fault::GeffMeshAbsent)?;
     let group = packed
         .groups()
         .get(object)
-        .ok_or_else(|| format!("the object {object} carries no mesh"))?;
+        .ok_or(Fault::GeffObjectMesh { object })?;
     let vertices = group.vertex_count() as usize;
     let mut positions = Vec::with_capacity(vertices);
     let mut normals = Vec::with_capacity(vertices);

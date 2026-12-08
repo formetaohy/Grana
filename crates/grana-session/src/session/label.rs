@@ -192,19 +192,17 @@ impl super::Session {
 
     pub(super) fn begin_labels(&mut self, set: ObjectSetId) -> Result<(), Fault> {
         if self.tasks.labels.is_some() {
-            return Err(Fault::external("a label export is already running"));
+            return Err(Fault::LabelExportRunning);
         }
         if self
             .analysis
             .iter()
             .any(|analysis| matches!(analysis.job(), grana_scene::Job::Detect(id) | grana_scene::Job::Recut(id) if id == set))
         {
-            return Err(Fault::external(
-                "the object set is being detected before it is labelled",
-            ));
+            return Err(Fault::LabelDetection);
         }
         let Some(scene) = self.scene.as_ref() else {
-            return Err(Fault::external("no dataset is open"));
+            return Err(Fault::DatasetNotOpen);
         };
         let Some(object) = scene.objects.get(set) else {
             return Err(Fault::SetLeft);
@@ -217,9 +215,7 @@ impl super::Session {
             .as_ref()
             .and_then(|loader| loader.source().path().map(PathBuf::from))
         else {
-            return Err(Fault::external(
-                "the dataset has no OME-Zarr folder to label",
-            ));
+            return Err(Fault::LabelNoZarr);
         };
         let frames = (0..scene.frame_count())
             .filter(|time| object.frame_stamp(*time).is_some())

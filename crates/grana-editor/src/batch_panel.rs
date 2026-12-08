@@ -812,7 +812,7 @@ fn state_tint(state: &RowState, theme: &grana_ui::Theme) -> Color {
     match state {
         RowState::Complete { .. } => theme.palette.success,
         RowState::Corrected => theme.palette.warning,
-        RowState::Failed => theme.palette.error,
+        RowState::Failed | RowState::Unreadable => theme.palette.error,
         RowState::Cancelled => theme.palette.outline,
         RowState::Started | RowState::Running(_) => theme.palette.tertiary,
         RowState::Queued => theme.palette.on_surface_variant,

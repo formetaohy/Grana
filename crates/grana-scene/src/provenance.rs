@@ -1,5 +1,6 @@
 use std::collections::BTreeSet;
 
+use grana_i18n::Fault;
 use grana_measure::{Filter, Group, Lasso, Table};
 use grana_object::{MaskEdit, ObjectIds, SurfaceEdit, TrackSet};
 use grana_volume::Stretch;
@@ -47,12 +48,9 @@ impl FilterRange {
         self.maximum
     }
 
-    fn filter(&self, table: &Table) -> Result<Filter, String> {
-        let column = table.column(&self.key).ok_or_else(|| {
-            format!(
-                "the derived object set filters the missing column {}",
-                self.key
-            )
+    fn filter(&self, table: &Table) -> Result<Filter, Fault> {
+        let column = table.column(&self.key).ok_or_else(|| Fault::FilterColumn {
+            key: self.key.clone(),
         })?;
         Ok(Filter::new(column, self.minimum, self.maximum))
     }
@@ -103,14 +101,14 @@ impl LassoPath {
         &self.points
     }
 
-    fn path(&self, table: &Table) -> Result<Lasso, String> {
+    fn path(&self, table: &Table) -> Result<Lasso, Fault> {
         let axis = |key: &str| {
-            table
-                .column(key)
-                .ok_or_else(|| format!("the derived object set gates the missing column {key}"))
+            table.column(key).ok_or_else(|| Fault::LassoColumn {
+                key: key.to_string(),
+            })
         };
         Lasso::new(axis(&self.x)?, axis(&self.y)?, self.points.clone())
-            .ok_or_else(|| "the derived object set gates a degenerate polygon".to_string())
+            .ok_or(Fault::LassoDegenerate)
     }
 
     fn migrate(&self, stretch: Stretch) -> Option<Self> {
@@ -183,12 +181,12 @@ impl Criteria {
         tracks: Option<&TrackSet>,
         groups: &[Vec<Option<u32>>],
         ids: &[ObjectIds],
-    ) -> Result<Vec<Vec<bool>>, String> {
+    ) -> Result<Vec<Vec<bool>>, Fault> {
         let filters = self
             .filters
             .iter()
             .map(|filter| filter.filter(table))
-            .collect::<Result<Vec<_>, String>>()?;
+            .collect::<Result<Vec<_>, Fault>>()?;
         let lasso = match &self.lasso {
             Some(lasso) => Some(lasso.path(table)?),
             None => None,

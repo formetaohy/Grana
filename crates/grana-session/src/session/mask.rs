@@ -52,7 +52,7 @@ impl Session {
                     self.notices.say(Message::error(Notice::context(
                         What::Applying,
                         self.object_name(set),
-                        Notice::detail(detail),
+                        Notice::fault(detail),
                     )));
                     return;
                 }
@@ -90,7 +90,7 @@ impl Session {
         let task = calibrate(Arc::clone(&channels), move |channels| {
             channels
                 .restored_range(source, restoring, iterations)
-                .map_err(|error| error.to_string())
+                .map_err(grana_i18n::Fault::from)
         });
         self.notices
             .say(Message::info(Notice::CalibratingRestored(name.clone())));
@@ -142,7 +142,7 @@ impl Session {
             Err(detail) => self.notices.say(Message::error(Notice::context(
                 What::Applying,
                 subject,
-                Notice::detail(detail),
+                Notice::fault(detail),
             ))),
         }
     }
@@ -181,7 +181,7 @@ impl Session {
             Err(detail) => self.notices.say(Message::error(Notice::context(
                 What::Applying,
                 subject,
-                Notice::detail(detail),
+                Notice::fault(detail),
             ))),
         }
     }
@@ -220,7 +220,7 @@ impl Session {
         let task = calibrate(Arc::clone(&channels), move |channels| {
             channels
                 .ratio_range(numerator, denominator)
-                .map_err(|error| error.to_string())
+                .map_err(grana_i18n::Fault::from)
         });
         self.notices
             .say(Message::info(Notice::CalibratingRatio(name.clone())));
@@ -274,7 +274,7 @@ impl Session {
         let task = calibrate(Arc::clone(&channels), move |channels| {
             channels
                 .linear_range(&requested, offset)
-                .map_err(|error| error.to_string())
+                .map_err(grana_i18n::Fault::from)
         });
         self.notices
             .say(Message::info(Notice::CalibratingLinear(name.clone())));
@@ -323,7 +323,7 @@ impl Session {
         let task = calibrate(Arc::clone(&channels), move |channels| {
             channels
                 .linear_range(&requested, offset)
-                .map_err(|error| error.to_string())
+                .map_err(grana_i18n::Fault::from)
         });
         self.tasks.start_channel(PendingChannel::SetArithmetic {
             channels,
@@ -370,7 +370,7 @@ impl Session {
             Err(detail) => self.notices.say(Message::error(Notice::context(
                 What::Applying,
                 name,
-                Notice::detail(detail),
+                Notice::fault(detail),
             ))),
         }
     }
@@ -413,7 +413,7 @@ impl Session {
             Some(Err(detail)) => self.notices.say(Message::error(Notice::context(
                 What::Applying,
                 self.channel_name(channel),
-                Notice::detail(detail),
+                Notice::fault(detail),
             ))),
             None => {}
         }
@@ -461,7 +461,7 @@ impl Session {
         let task = calibrate(Arc::clone(&channels), move |channels| {
             channels
                 .bleach_range(source, &drifts)
-                .map_err(|error| error.to_string())
+                .map_err(grana_i18n::Fault::from)
         });
         self.notices
             .say(Message::info(Notice::NormalizingBleach(source_name)));
@@ -489,7 +489,7 @@ impl Session {
             Err(detail) => self.notices.say(Message::error(Notice::context(
                 What::Applying,
                 self.channel_name(channel),
-                Notice::detail(detail),
+                Notice::fault(detail),
             ))),
         }
     }
@@ -509,7 +509,7 @@ impl Session {
             Err(detail) => self.notices.say(Message::error(Notice::context(
                 What::Applying,
                 self.channel_name(channel),
-                Notice::detail(detail),
+                Notice::fault(detail),
             ))),
         }
     }
@@ -537,7 +537,7 @@ impl Session {
         let task = calibrate(Arc::clone(&channels), move |channels| {
             channels
                 .ratio_range(numerator, denominator)
-                .map_err(|error| error.to_string())
+                .map_err(grana_i18n::Fault::from)
         });
         self.tasks.start_channel(PendingChannel::SetRatio {
             channels,
@@ -563,7 +563,7 @@ impl Session {
             Err(detail) => self.notices.say(Message::error(Notice::context(
                 What::Applying,
                 self.channel_name(channel),
-                Notice::detail(detail),
+                Notice::fault(detail),
             ))),
         }
     }
@@ -604,7 +604,7 @@ impl Session {
                     self.notices.say(Message::error(Notice::context(
                         What::Applying,
                         self.channel_name(channel),
-                        Notice::detail(detail),
+                        Notice::fault(detail),
                     )));
                     false
                 }
@@ -658,7 +658,7 @@ impl Session {
     pub(super) fn finish_channel(
         &mut self,
         pending: PendingChannel,
-        outcome: Result<Intensity, String>,
+        outcome: Result<Intensity, Fault>,
     ) {
         match outcome {
             Ok(intensity) => {
@@ -676,7 +676,7 @@ impl Session {
             Err(detail) => self.notices.say(Message::error(Notice::context(
                 What::Applying,
                 self.dataset_name(),
-                Notice::detail(detail),
+                Notice::fault(detail),
             ))),
         }
     }
@@ -724,7 +724,7 @@ impl Session {
                         self.notices.say(Message::error(Notice::context(
                             What::Applying,
                             name,
-                            Notice::detail(detail),
+                            Notice::fault(detail),
                         )));
                     }
                 }
@@ -772,7 +772,7 @@ impl Session {
                         self.notices.say(Message::error(Notice::context(
                             What::Applying,
                             name,
-                            Notice::detail(detail),
+                            Notice::fault(detail),
                         )));
                     }
                 }
@@ -803,7 +803,7 @@ impl Session {
                         self.notices.say(Message::error(Notice::context(
                             What::Applying,
                             name,
-                            Notice::detail(detail),
+                            Notice::fault(detail),
                         )));
                     }
                 }
@@ -835,7 +835,7 @@ impl Session {
                     Some(Err(detail)) => self.notices.say(Message::error(Notice::context(
                         What::Applying,
                         self.channel_name(channel),
-                        Notice::detail(detail),
+                        Notice::fault(detail),
                     ))),
                     None => {}
                 }
@@ -864,7 +864,7 @@ impl Session {
                     Err(detail) => self.notices.say(Message::error(Notice::context(
                         What::Applying,
                         name,
-                        Notice::detail(detail),
+                        Notice::fault(detail),
                     ))),
                 }
             }
@@ -902,7 +902,7 @@ impl Session {
                     Some(Err(detail)) => self.notices.say(Message::error(Notice::context(
                         What::Applying,
                         self.channel_name(channel),
-                        Notice::detail(detail),
+                        Notice::fault(detail),
                     ))),
                     None => {}
                 }

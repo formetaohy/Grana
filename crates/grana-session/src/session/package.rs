@@ -34,7 +34,7 @@ const MEASUREMENT_FOLDER: &str = "measurements";
 const THUMBNAIL_SIZE: [u32; 2] = [1440, 960];
 
 pub(super) struct Export {
-    task: Progress<Result<PathBuf, String>>,
+    task: Progress<Result<PathBuf, Fault>>,
 }
 
 pub(super) struct Request {
@@ -92,7 +92,7 @@ impl Export {
         self.task.stepped()
     }
 
-    pub fn poll(&mut self) -> Poll<Result<PathBuf, String>> {
+    pub fn poll(&mut self) -> Poll<Result<PathBuf, Fault>> {
         let outcome = self.task.poll();
         match &outcome {
             Poll::Event(Ok(path)) => {
@@ -111,13 +111,17 @@ fn write(
     request: Request,
     cancel: &AtomicBool,
     progress: &mut dyn FnMut(usize, usize),
-) -> Result<PathBuf, String> {
+) -> Result<PathBuf, Fault> {
     let root = request.root.clone();
     if root.exists() {
-        return Err(format!("{} already exists", root.display()));
+        return Err(Fault::PackageExists {
+            path: root.display().to_string(),
+        });
     }
-    std::fs::create_dir_all(&root)
-        .map_err(|error| format!("failed to create {}: {error}", root.display()))?;
+    std::fs::create_dir_all(&root).map_err(|error| Fault::Create {
+        path: root.display().to_string(),
+        detail: error.to_string(),
+    })?;
     match assemble(request, cancel, progress) {
         Ok(()) => Ok(root),
         Err(detail) => {
@@ -131,7 +135,7 @@ fn assemble(
     request: Request,
     cancel: &AtomicBool,
     progress: &mut dyn FnMut(usize, usize),
-) -> Result<(), String> {
+) -> Result<(), Fault> {
     let Request {
         root,
         name,
@@ -158,9 +162,9 @@ fn assemble(
     };
     project
         .write(&analysis, cancel, &mut steps)
-        .map_err(|error| error.to_string())?;
+        .map_err(|error| Fault::external(error.to_string()))?;
     if stopped(cancel) {
-        return Err("the share package was cancelled".to_string());
+        return Err(Fault::Cancelled);
     }
     progress(written, TOTAL);
     let mut record = Crate::new(
@@ -179,7 +183,9 @@ fn assemble(
     let reproduced = match protocol.as_ref() {
         Some(protocol) => {
             let path = root.join(PROTOCOL_FILE);
-            protocol.write(&path).map_err(|error| error.to_string())?;
+            protocol
+                .write(&path)
+                .map_err(|error| Fault::external(error.to_string()))?;
             record.part(
                 PROTOCOL_FILE,
                 PROTOCOL_FILE,
@@ -202,7 +208,7 @@ fn assemble(
     let mut measured = Vec::with_capacity(sets.len());
     for (index, set) in sets.into_iter().enumerate() {
         if stopped(cancel) {
-            return Err("the share package was cancelled".to_string());
+            return Err(Fault::Cancelled);
         }
         let Set {
             key,
@@ -218,8 +224,10 @@ fn assemble(
         let file = format!("{MEASUREMENT_FOLDER}/{key}-objects.csv");
         let path = root.join(&file);
         if let Some(folder) = path.parent() {
-            std::fs::create_dir_all(folder)
-                .map_err(|error| format!("failed to create {}: {error}", folder.display()))?;
+            std::fs::create_dir_all(folder).map_err(|error| Fault::Create {
+                path: folder.display().to_string(),
+                detail: error.to_string(),
+            })?;
         }
         super::export::write_whole(&path, &table)?;
         record.part(
@@ -278,10 +286,13 @@ fn assemble(
         files: &document.files,
         version: env!("CARGO_PKG_VERSION"),
         created: &document.created,
-    })?;
+    })
+    .map_err(Fault::external)?;
     let path = root.join(REPORT_FILE);
-    std::fs::write(&path, page)
-        .map_err(|error| format!("failed to write {}: {error}", path.display()))?;
+    std::fs::write(&path, page).map_err(|error| Fault::Write {
+        path: path.display().to_string(),
+        detail: error.to_string(),
+    })?;
     record.date(&document.created);
     record.part(
         REPORT_FILE,
@@ -297,7 +308,9 @@ fn assemble(
             "the recorded view of this report",
         );
     }
-    record.write(&root).map_err(|error| error.to_string())?;
+    record
+        .write(&root)
+        .map_err(|error| Fault::external(error.to_string()))?;
     progress(TOTAL, TOTAL);
     Ok(())
 }
@@ -309,9 +322,9 @@ fn thumbnail(
     capture: &dyn Capture,
     view: &ViewState,
     cancel: &AtomicBool,
-) -> Result<Option<Vec<u8>>, String> {
+) -> Result<Option<Vec<u8>>, Fault> {
     if stopped(cancel) {
-        return Err("the share package was cancelled".to_string());
+        return Err(Fault::Cancelled);
     }
     let path = root.join(THUMBNAIL_FILE);
     let render = Channels::render(channels.image_shared(), scene);
@@ -322,9 +335,10 @@ fn thumbnail(
         kind: CaptureKind::Still { time: scene.time() },
     };
     capture.capture(&render, scene, &request, cancel, &path)?;
-    std::fs::read(&path)
-        .map(Some)
-        .map_err(|error| format!("failed to read {}: {error}", path.display()))
+    std::fs::read(&path).map(Some).map_err(|error| Fault::Read {
+        path: path.display().to_string(),
+        detail: error.to_string(),
+    })
 }
 
 struct Document<'a> {
@@ -497,17 +511,24 @@ fn stopped(cancel: &AtomicBool) -> bool {
     cancel.load(Ordering::Relaxed)
 }
 
-fn measure(path: &Path) -> Result<u64, String> {
-    let metadata = std::fs::metadata(path)
-        .map_err(|error| format!("failed to read {}: {error}", path.display()))?;
+fn measure(path: &Path) -> Result<u64, Fault> {
+    let metadata = std::fs::metadata(path).map_err(|error| Fault::Read {
+        path: path.display().to_string(),
+        detail: error.to_string(),
+    })?;
     if !metadata.is_dir() {
         return Ok(metadata.len());
     }
-    let entries = std::fs::read_dir(path)
-        .map_err(|error| format!("failed to list {}: {error}", path.display()))?;
+    let entries = std::fs::read_dir(path).map_err(|error| Fault::Read {
+        path: path.display().to_string(),
+        detail: error.to_string(),
+    })?;
     let mut total = 0;
     for entry in entries {
-        let entry = entry.map_err(|error| format!("failed to list {}: {error}", path.display()))?;
+        let entry = entry.map_err(|error| Fault::Read {
+            path: path.display().to_string(),
+            detail: error.to_string(),
+        })?;
         total += measure(&entry.path())?;
     }
     Ok(total)
@@ -519,7 +540,7 @@ fn copy(
     total: u64,
     cancel: &AtomicBool,
     progress: &mut dyn FnMut(usize, usize),
-) -> Result<(), String> {
+) -> Result<(), Fault> {
     let mut copied = 0u64;
     copy_entry(source, target, total, &mut copied, cancel, progress)
 }
@@ -531,20 +552,28 @@ fn copy_entry(
     copied: &mut u64,
     cancel: &AtomicBool,
     progress: &mut dyn FnMut(usize, usize),
-) -> Result<(), String> {
+) -> Result<(), Fault> {
     if stopped(cancel) {
-        return Err("the share package was cancelled".to_string());
+        return Err(Fault::Cancelled);
     }
-    let metadata = std::fs::metadata(source)
-        .map_err(|error| format!("failed to read {}: {error}", source.display()))?;
+    let metadata = std::fs::metadata(source).map_err(|error| Fault::Read {
+        path: source.display().to_string(),
+        detail: error.to_string(),
+    })?;
     if metadata.is_dir() {
-        std::fs::create_dir_all(target)
-            .map_err(|error| format!("failed to create {}: {error}", target.display()))?;
-        let entries = std::fs::read_dir(source)
-            .map_err(|error| format!("failed to list {}: {error}", source.display()))?;
+        std::fs::create_dir_all(target).map_err(|error| Fault::Create {
+            path: target.display().to_string(),
+            detail: error.to_string(),
+        })?;
+        let entries = std::fs::read_dir(source).map_err(|error| Fault::Read {
+            path: source.display().to_string(),
+            detail: error.to_string(),
+        })?;
         for entry in entries {
-            let entry =
-                entry.map_err(|error| format!("failed to list {}: {error}", source.display()))?;
+            let entry = entry.map_err(|error| Fault::Read {
+                path: source.display().to_string(),
+                detail: error.to_string(),
+            })?;
             copy_entry(
                 &entry.path(),
                 &target.join(entry.file_name()),
@@ -566,36 +595,47 @@ fn copy_file(
     copied: &mut u64,
     cancel: &AtomicBool,
     progress: &mut dyn FnMut(usize, usize),
-) -> Result<(), String> {
-    let mut reader = std::fs::File::open(source)
-        .map_err(|error| format!("failed to open {}: {error}", source.display()))?;
+) -> Result<(), Fault> {
+    let mut reader = std::fs::File::open(source).map_err(|error| Fault::Read {
+        path: source.display().to_string(),
+        detail: error.to_string(),
+    })?;
     if let Some(folder) = target.parent() {
-        std::fs::create_dir_all(folder)
-            .map_err(|error| format!("failed to create {}: {error}", folder.display()))?;
+        std::fs::create_dir_all(folder).map_err(|error| Fault::Create {
+            path: folder.display().to_string(),
+            detail: error.to_string(),
+        })?;
     }
-    let mut writer = std::fs::File::create(target)
-        .map_err(|error| format!("failed to create {}: {error}", target.display()))?;
+    let mut writer = std::fs::File::create(target).map_err(|error| Fault::Create {
+        path: target.display().to_string(),
+        detail: error.to_string(),
+    })?;
     let mut buffer = vec![0u8; BUFFER];
     loop {
         if stopped(cancel) {
-            return Err("the share package was cancelled".to_string());
+            return Err(Fault::Cancelled);
         }
-        let read = reader
-            .read(&mut buffer)
-            .map_err(|error| format!("failed to read {}: {error}", source.display()))?;
+        let read = reader.read(&mut buffer).map_err(|error| Fault::Read {
+            path: source.display().to_string(),
+            detail: error.to_string(),
+        })?;
         if read == 0 {
             break;
         }
         writer
             .write_all(&buffer[..read])
-            .map_err(|error| format!("failed to write {}: {error}", target.display()))?;
+            .map_err(|error| Fault::Write {
+                path: target.display().to_string(),
+                detail: error.to_string(),
+            })?;
         *copied += read as u64;
         let share = COPY_SHARE * (*copied).min(total) as usize / total.max(1) as usize;
         progress(share.min(COPY_SHARE), TOTAL);
     }
-    writer
-        .sync_all()
-        .map_err(|error| format!("failed to flush {}: {error}", target.display()))?;
+    writer.sync_all().map_err(|error| Fault::Write {
+        path: target.display().to_string(),
+        detail: error.to_string(),
+    })?;
     Ok(())
 }
 
@@ -713,14 +753,14 @@ impl Session {
         true
     }
 
-    pub(super) fn finish_package(&mut self, outcome: Result<PathBuf, String>) {
+    pub(super) fn finish_package(&mut self, outcome: Result<PathBuf, Fault>) {
         let subject = self.dataset_name();
         self.notices.say(match outcome {
             Ok(path) => Message::info(Notice::SharePackageAt(path.display().to_string())),
-            Err(detail) => Message::error(Notice::context(
+            Err(fault) => Message::error(Notice::context(
                 What::Writing,
                 subject,
-                Notice::detail(detail),
+                Notice::fault(fault),
             )),
         });
     }

@@ -187,7 +187,7 @@ impl Session {
                     Some(Err(detail)) => self.notices.say(Message::error(Notice::context(
                         What::Applying,
                         self.object_name(set),
-                        Notice::detail(detail),
+                        Notice::fault(detail),
                     ))),
                     Some(Ok(false)) | None => {}
                 }
@@ -669,7 +669,7 @@ impl Session {
                         self.notices.say(Message::error(Notice::context(
                             What::Calibrating,
                             self.dataset_name(),
-                            Notice::detail(detail),
+                            Notice::fault(detail),
                         )));
                         return Effects {
                             repaint: true,
@@ -834,7 +834,7 @@ impl Session {
                     self.notices.say(Message::error(Notice::context(
                         What::Applying,
                         self.object_name(set),
-                        Notice::detail(detail),
+                        Notice::fault(detail),
                     )));
                 }
             }
@@ -843,7 +843,7 @@ impl Session {
                     self.notices.say(Message::error(Notice::context(
                         What::Detecting,
                         self.object_name(set),
-                        Notice::detail(detail),
+                        Notice::fault(detail),
                     )));
                 }
             }

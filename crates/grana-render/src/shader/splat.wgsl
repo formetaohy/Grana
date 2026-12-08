@@ -180,7 +180,7 @@ fn vs_main(@builtin(vertex_index) index: u32, @builtin(instance_index) instance:
     let shifted = surface.w > 0.0 && !slice_active();
     var output: SplatVertex;
     output.clip_position = vec4<f32>(
-        clip.xy + frame.jitter.xy * clip.w + lens_shift(clip.w),
+        clip.xy + (frame.jitter.xy - 0.5) * 2.0 / frame.viewport.zw * clip.w + lens_shift(clip.w),
         select(clip.z, depth, shifted),
         clip.w,
     );

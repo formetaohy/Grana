@@ -34,6 +34,7 @@ pub(crate) struct Layouts {
     pub volume_read: BindGroupLayout,
     pub lane: BindGroupLayout,
     pub lane_read: BindGroupLayout,
+    pub statistics: BindGroupLayout,
     pub volume_march: PipelineLayout,
     pub volume_composite: PipelineLayout,
     pub volume_slice: PipelineLayout,
@@ -269,6 +270,10 @@ impl Layouts {
             label: Some("grana.lane.read.layout"),
             entries: &[storage(0, ShaderStages::FRAGMENT, true)],
         });
+        let statistics = device.create_bind_group_layout(&BindGroupLayoutDescriptor {
+            label: Some("grana.statistics.layout"),
+            entries: &[unfiltered(0)],
+        });
         let volume_march = device.create_pipeline_layout(&PipelineLayoutDescriptor {
             label: Some("grana.volume.march.layout"),
             bind_group_layouts: &[
@@ -278,6 +283,7 @@ impl Layouts {
                 Some(&depth),
                 Some(&occupancy),
                 Some(&lane),
+                Some(&statistics),
             ],
             immediate_size: 0,
         });
@@ -388,6 +394,7 @@ impl Layouts {
             volume_read,
             lane,
             lane_read,
+            statistics,
             volume_march,
             volume_composite,
             volume_slice,

@@ -1066,7 +1066,9 @@ impl DriftSpec {
         if let Some(lattice) = &self.lattice {
             lattice.checked(deformed)?;
         }
-        let built = self.built().map_err(ProtocolError::Invalid)?;
+        let built = self
+            .built()
+            .map_err(|fault| ProtocolError::Invalid(fault.to_string()))?;
         if !built[self.reference as usize].identity() {
             return Err(ProtocolError::Invalid(
                 "the drift reference frame holds still".to_string(),
@@ -1075,26 +1077,24 @@ impl DriftSpec {
         Ok(())
     }
 
-    pub fn built(&self) -> Result<Vec<Warp>, String> {
+    pub fn built(&self) -> Result<Vec<Warp>, grana_i18n::Fault> {
         let mut warps = Vec::with_capacity(self.warps.len());
         for (index, warp) in self.warps.iter().enumerate() {
             warps.push(match warp {
                 WarpSpec::Shift { offset } => Warp::shift(*offset),
                 WarpSpec::Field { values } => {
-                    let lattice = self.lattice.as_ref().ok_or_else(|| {
-                        format!(
-                            "the deformation of frame {} names no displacement lattice",
-                            index + 1
-                        )
-                    })?;
+                    let lattice = self
+                        .lattice
+                        .as_ref()
+                        .ok_or(grana_i18n::Fault::DeformLatticeMissing { frame: index + 1 })?;
                     let count =
                         lattice.dims[0] as u64 * lattice.dims[1] as u64 * lattice.dims[2] as u64;
                     if count != values.len() as u64 {
-                        return Err(format!(
-                            "frame {} holds {} displacement nodes and its lattice holds {count}",
-                            index + 1,
-                            values.len()
-                        ));
+                        return Err(grana_i18n::Fault::DeformLatticeCount {
+                            frame: index + 1,
+                            nodes: values.len() as u64,
+                            lattice: count,
+                        });
                     }
                     Warp::field(Grid::new(
                         lattice.dims,
@@ -1183,25 +1183,21 @@ impl RegistrationSpec {
         Ok(())
     }
 
-    pub fn built(&self) -> Result<Vec<Warp>, String> {
+    pub fn built(&self) -> Result<Vec<Warp>, grana_i18n::Fault> {
         let mut warps = Vec::with_capacity(self.warps.len());
         for (index, warp) in self.warps.iter().enumerate() {
             warps.push(match warp {
                 WarpSpec::Shift { offset } => Warp::shift(*offset),
                 WarpSpec::Field { values } => {
-                    let lattice = self.lattice.as_ref().ok_or_else(|| {
-                        format!(
-                            "the deformation of channel {} names no displacement lattice",
-                            index + 1
-                        )
-                    })?;
+                    let lattice = self.lattice.as_ref().ok_or(
+                        grana_i18n::Fault::RegistrationLatticeMissing { channel: index + 1 },
+                    )?;
                     if lattice.nodes() != values.len() as u64 {
-                        return Err(format!(
-                            "channel {} holds {} displacement nodes and its lattice holds {}",
-                            index + 1,
-                            values.len(),
-                            lattice.nodes()
-                        ));
+                        return Err(grana_i18n::Fault::RegistrationLatticeCount {
+                            channel: index + 1,
+                            nodes: values.len() as u64,
+                            lattice: lattice.nodes(),
+                        });
                     }
                     Warp::field(Grid::new(
                         lattice.dims,
@@ -1758,25 +1754,28 @@ impl CurationSpec {
         })
     }
 
-    pub fn curation(&self, set: &grana_scene::ObjectSet) -> Result<grana_scene::Curation, String> {
+    pub fn curation(
+        &self,
+        set: &grana_scene::ObjectSet,
+    ) -> Result<grana_scene::Curation, grana_i18n::Fault> {
         let frames = set.frame_count() as usize;
         let mut removed = vec![Vec::new(); frames];
         for spec in &self.removed {
             let Some(slot) = removed.get_mut(spec.frame as usize) else {
-                return Err(format!(
-                    "the protocol removes objects from the frame {} of {frames}",
-                    spec.frame
-                ));
+                return Err(grana_i18n::Fault::ProtocolRemovedFrame {
+                    frame: spec.frame,
+                    frames,
+                });
             };
             *slot = spec.anchors.iter().map(|anchor| anchor.anchor()).collect();
         }
         let mut hidden = vec![Vec::new(); frames];
         for spec in &self.hidden {
             let Some(slot) = hidden.get_mut(spec.frame as usize) else {
-                return Err(format!(
-                    "the protocol hides objects of the frame {} of {frames}",
-                    spec.frame
-                ));
+                return Err(grana_i18n::Fault::ProtocolHiddenFrame {
+                    frame: spec.frame,
+                    frames,
+                });
             };
             *slot = spec.anchors.iter().map(|anchor| anchor.anchor()).collect();
         }
@@ -1855,14 +1854,13 @@ impl EditSpec {
     pub fn edit(
         self,
         mut resolve: impl FnMut(u32, [f32; 3]) -> Option<grana_object::ObjectId>,
-    ) -> Result<grana_scene::TrackEdit, String> {
-        let mut node = |spec: NodeSpec| -> Result<grana_scene::TrackAnchor, String> {
-            let id = resolve(spec.frame, spec.position).ok_or_else(|| {
-                format!(
-                    "the track edit names no object of the frame {} near {:?}",
-                    spec.frame, spec.position
-                )
-            })?;
+    ) -> Result<grana_scene::TrackEdit, grana_i18n::Fault> {
+        let mut node = |spec: NodeSpec| -> Result<grana_scene::TrackAnchor, grana_i18n::Fault> {
+            let id =
+                resolve(spec.frame, spec.position).ok_or(grana_i18n::Fault::TrackEditObject {
+                    frame: spec.frame,
+                    position: spec.position,
+                })?;
             Ok(grana_scene::TrackAnchor::new(spec.frame, id, spec.position))
         };
         match self {
@@ -1939,7 +1937,7 @@ impl SurfaceEditSpec {
         }
     }
 
-    pub(super) fn edit(self) -> Result<grana_scene::SurfaceEdit, String> {
+    pub(super) fn edit(self) -> Result<grana_scene::SurfaceEdit, grana_i18n::Fault> {
         match self {
             Self::Merge { frame, anchors } => grana_scene::SurfaceEdit::restored(
                 frame,
@@ -2002,7 +2000,7 @@ impl MaskEditSpec {
         }
     }
 
-    pub(super) fn edit(self) -> Result<grana_object::MaskEdit, String> {
+    pub(super) fn edit(self) -> Result<grana_object::MaskEdit, grana_i18n::Fault> {
         match self {
             Self::Brush {
                 frame,
@@ -2041,11 +2039,13 @@ fn mask_mode(mode: grana_object::MaskMode) -> &'static str {
     }
 }
 
-fn mask_mode_of(mode: &str) -> Result<grana_object::MaskMode, String> {
+fn mask_mode_of(mode: &str) -> Result<grana_object::MaskMode, grana_i18n::Fault> {
     match mode {
         "add" => Ok(grana_object::MaskMode::Add),
         "remove" => Ok(grana_object::MaskMode::Remove),
-        _ => Err(format!("the mask edit carries the unknown mode {mode}")),
+        _ => Err(grana_i18n::Fault::MaskEditMode {
+            mode: mode.to_string(),
+        }),
     }
 }
 
@@ -2321,7 +2321,7 @@ impl ClassifierSpec {
             negatives: self.negatives as usize,
             accuracy: self.accuracy,
         })
-        .map_err(ProtocolError::Invalid)
+        .map_err(|fault| ProtocolError::Invalid(fault.to_string()))
     }
 
     pub(super) fn checked(&self, what: &str) -> Result<(), ProtocolError> {

@@ -1,5 +1,6 @@
 use glam::Vec3;
 use grana_geometry::{Ellipsoid, PackedMesh};
+use grana_i18n::Fault;
 use grana_volume::{Level, Region};
 
 use crate::Shape;
@@ -266,7 +267,7 @@ impl Mask {
         self.extent.contains(&0)
     }
 
-    pub fn dilated(&self, radius: f32) -> Result<Mask, String> {
+    pub fn dilated(&self, radius: f32) -> Result<Mask, Fault> {
         assert!(
             radius.is_finite() && radius >= 0.0,
             "an analysis mask grows by a finite radius"
@@ -283,9 +284,7 @@ impl Mask {
             .map(|value| u64::from(*value))
             .product::<u64>();
         if voxels > DILATE_LIMIT {
-            return Err(format!(
-                "the analysis mask holds {voxels} voxels and cannot grow by {radius} µm"
-            ));
+            return Err(Fault::MaskVoxels { voxels, radius });
         }
         let mut field = vec![FAR; voxels as usize];
         for (index, word) in self.bits.iter().enumerate() {
@@ -366,7 +365,7 @@ impl Iterator for Cells<'_> {
 pub struct Roi {
     frames: usize,
     radius: f32,
-    shape: Box<dyn Fn(u32) -> Result<Option<Shape>, String> + Send + Sync>,
+    shape: Box<dyn Fn(u32) -> Result<Option<Shape>, Fault> + Send + Sync>,
 }
 
 impl Roi {
@@ -381,7 +380,7 @@ impl Roi {
 
     pub fn paged(
         frames: usize,
-        shape: impl Fn(u32) -> Result<Option<Shape>, String> + Send + Sync + 'static,
+        shape: impl Fn(u32) -> Result<Option<Shape>, Fault> + Send + Sync + 'static,
     ) -> Self {
         Self {
             frames,
@@ -403,7 +402,7 @@ impl Roi {
         self.frames
     }
 
-    pub fn mask(&self, level: Level, time: u32) -> Result<Mask, String> {
+    pub fn mask(&self, level: Level, time: u32) -> Result<Mask, Fault> {
         let Some(frame) = (self.shape)(time)? else {
             return Ok(Mask::empty(level));
         };
@@ -411,7 +410,7 @@ impl Roi {
     }
 }
 
-pub fn rasterize(frame: &Shape, level: Level, radius: f32) -> Result<Mask, String> {
+pub fn rasterize(frame: &Shape, level: Level, radius: f32) -> Result<Mask, Fault> {
     assert!(
         radius.is_finite() && radius >= 0.0,
         "an analysis mask grows by a finite radius"

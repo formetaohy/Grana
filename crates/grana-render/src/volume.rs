@@ -17,6 +17,8 @@ const MARCH: &str = concat!(
     "\n",
     include_str!("shader/color.wgsl"),
     "\n",
+    include_str!("shader/settle.wgsl"),
+    "\n",
     include_str!("shader/brdf.wgsl"),
     "\n",
     include_str!("shader/project.wgsl"),
@@ -103,6 +105,7 @@ pub(crate) struct MarchFrame<'a> {
     pub object: &'a BindGroup,
     pub occupancy: &'a BindGroup,
     pub lane: &'a BindGroup,
+    pub statistics: &'a BindGroup,
 }
 
 pub(crate) struct PickFrame<'a> {
@@ -112,6 +115,7 @@ pub(crate) struct PickFrame<'a> {
     pub object: &'a BindGroup,
     pub occupancy: &'a BindGroup,
     pub lane: &'a BindGroup,
+    pub statistics: &'a BindGroup,
 }
 
 pub(crate) struct CompositeFrame<'a> {
@@ -204,6 +208,7 @@ impl VolumePass {
         pass.set_bind_group(3, frame.object, &[]);
         pass.set_bind_group(4, frame.occupancy, &[]);
         pass.set_bind_group(5, frame.lane, &[]);
+        pass.set_bind_group(6, frame.statistics, &[]);
         pass.draw(0..3, 0..1);
     }
 
@@ -215,6 +220,7 @@ impl VolumePass {
         pass.set_bind_group(3, frame.object, &[]);
         pass.set_bind_group(4, frame.occupancy, &[]);
         pass.set_bind_group(5, frame.lane, &[]);
+        pass.set_bind_group(6, frame.statistics, &[]);
         pass.draw(0..3, 0..1);
     }
 

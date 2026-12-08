@@ -94,12 +94,12 @@ impl Session {
         true
     }
 
-    pub fn autosave_now(&mut self, view: ViewState) -> Result<(), String> {
+    pub fn autosave_now(&mut self, view: ViewState) -> Result<(), Fault> {
         if self.access().viewer() || !self.dirty() {
             return Ok(());
         }
         let Some((project, entry)) = self.recovery_document(view) else {
-            return Err("the analysis holds no recoverable document".to_string());
+            return Err(Fault::RecoveryDocument);
         };
         self.tasks.cancel_autosave();
         match self.recovery.write(project, entry) {
@@ -177,7 +177,7 @@ impl Session {
         self.recovery.discard();
     }
 
-    pub(super) fn finish_autosave(&mut self, outcome: Result<RecoveryEntry, String>) {
+    pub(super) fn finish_autosave(&mut self, outcome: Result<RecoveryEntry, Fault>) {
         match outcome {
             Ok(entry) if self.dirty() => self.recovery.accept(entry),
             Ok(_) => {
@@ -189,7 +189,7 @@ impl Session {
                 self.notices.say(Message::error(Notice::context(
                     What::Writing,
                     self.dataset_name(),
-                    Notice::detail(detail),
+                    Notice::fault(detail),
                 )));
             }
         }

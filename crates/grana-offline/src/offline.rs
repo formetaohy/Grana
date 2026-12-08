@@ -321,11 +321,9 @@ impl Offline {
                         }
                         shown = Some(pose.time);
                     }
-                    Err(error) => {
+                    Err(fault) => {
                         export.discard();
-                        return Outcome::Failed {
-                            detail: Fault::external(error.to_string()),
-                        };
+                        return Outcome::Failed { detail: fault };
                     }
                 }
                 if cancel.load(Ordering::Relaxed) {

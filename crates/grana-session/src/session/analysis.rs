@@ -107,7 +107,7 @@ impl Session {
             Err(detail) => self.notices.say(Message::error(Notice::context(
                 What::Sampling,
                 annotation_name,
-                Notice::detail(detail),
+                Notice::fault(detail),
             ))),
         }
     }
@@ -168,7 +168,7 @@ impl Session {
                 self.notices.say(Message::error(Notice::context(
                     What::Sampling,
                     point_name,
-                    Notice::detail(detail),
+                    Notice::fault(detail),
                 )));
                 return;
             }
@@ -655,7 +655,7 @@ impl Session {
                                     self.notices.say(Message::error(Notice::context(
                                         What::Tracing,
                                         self.object_name(set),
-                                        Notice::detail(detail),
+                                        Notice::fault(detail),
                                     )));
                                 }
                                 imported.push(set);
@@ -817,7 +817,7 @@ impl Session {
                     self.notices.say(Message::error(Notice::context(
                         What::Analysis,
                         self.object_name(set),
-                        Notice::detail(detail),
+                        Notice::fault(detail),
                     )));
                     continue;
                 }
@@ -901,7 +901,7 @@ impl Session {
             Err(detail) => self.notices.say(Message::error(Notice::context(
                 What::Analysis,
                 self.object_name(set),
-                Notice::detail(detail),
+                Notice::fault(detail),
             ))),
         }
     }
@@ -1424,7 +1424,7 @@ impl Session {
                             self.notices.say(Message::error(Notice::context(
                                 What::Detecting,
                                 self.object_name(source),
-                                Notice::detail(detail),
+                                Notice::fault(detail),
                             )));
                             return None;
                         }
@@ -1738,7 +1738,7 @@ impl Session {
                         self.notices.say(Message::error(Notice::context(
                             What::Measuring,
                             self.object_name(mask),
-                            Notice::detail(detail),
+                            Notice::fault(detail),
                         )));
                         return;
                     }

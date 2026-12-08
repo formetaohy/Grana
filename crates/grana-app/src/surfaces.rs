@@ -38,7 +38,7 @@ impl grana_offline::Surfaces for Traced {
         scene: &Scene,
         time: u32,
         cancel: &AtomicBool,
-    ) -> Result<Vec<(usize, ObjectFrame)>, String> {
+    ) -> Result<Vec<(usize, ObjectFrame)>, grana_i18n::Fault> {
         let mut traced = Vec::new();
         for channel in 0..scene.channels.len() {
             if !surface::wanted(scene, channel) {

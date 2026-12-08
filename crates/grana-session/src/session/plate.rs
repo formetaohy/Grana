@@ -24,7 +24,7 @@ impl Session {
         self.tasks.montage = None;
     }
 
-    pub(super) fn finish_montage(&mut self, outcome: Result<PathBuf, String>) {
+    pub(super) fn finish_montage(&mut self, outcome: Result<PathBuf, Fault>) {
         let subject = self
             .plate
             .as_ref()
@@ -34,7 +34,7 @@ impl Session {
             Err(detail) => Message::error(Notice::context(
                 What::Writing,
                 subject,
-                Notice::detail(detail),
+                Notice::fault(detail),
             )),
         });
     }

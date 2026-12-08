@@ -1,3 +1,5 @@
+use grana_i18n::Fault;
+
 use crate::ObjectAnchor;
 
 const POINT_LIMIT: usize = 4096;
@@ -66,12 +68,12 @@ impl MaskEdit {
         mode: MaskMode,
         radius: f32,
         points: Vec<[f32; 3]>,
-    ) -> Result<Self, String> {
+    ) -> Result<Self, Fault> {
         if !(radius.is_finite() && radius > 0.0) {
-            return Err("a brush stroke carries a positive radius".to_string());
+            return Err(Fault::BrushRadius);
         }
         if points.is_empty() {
-            return Err("a brush stroke paints at least one point".to_string());
+            return Err(Fault::BrushPoints);
         }
         Self::new(frame, anchor, MaskTool::Brush, mode, radius, 0.0, points)
     }
@@ -82,9 +84,9 @@ impl MaskEdit {
         mode: MaskMode,
         tolerance: f32,
         at: [f32; 3],
-    ) -> Result<Self, String> {
+    ) -> Result<Self, Fault> {
         if !(tolerance.is_finite() && (0.0..=1.0).contains(&tolerance)) {
-            return Err("a wand stroke carries a unit tolerance".to_string());
+            return Err(Fault::WandTolerance);
         }
         Self::new(
             frame,
@@ -105,15 +107,15 @@ impl MaskEdit {
         radius: f32,
         tolerance: f32,
         points: Vec<[f32; 3]>,
-    ) -> Result<Self, String> {
+    ) -> Result<Self, Fault> {
         if points.len() > POINT_LIMIT {
-            return Err(format!(
-                "a mask stroke reaches {POINT_LIMIT} points and names {}",
-                points.len()
-            ));
+            return Err(Fault::MaskStrokeLimit {
+                limit: POINT_LIMIT,
+                points: points.len(),
+            });
         }
         if points.iter().flatten().any(|value| !value.is_finite()) {
-            return Err("a mask stroke paints finite points".to_string());
+            return Err(Fault::MaskStrokeFinite);
         }
         Ok(Self {
             frame,

@@ -413,7 +413,7 @@ impl Objects {
         &mut self,
         id: ObjectSetId,
         plan: &[(u32, Vec<bool>)],
-    ) -> Result<usize, String> {
+    ) -> Result<usize, grana_i18n::Fault> {
         let stamp = self.revisions.mint();
         let removed = match self.get_mut(id) {
             Some(set) => set.retain_objects(plan, stamp)?,
@@ -558,42 +558,39 @@ impl Objects {
         })
     }
 
-    pub fn merge(&mut self, source: ObjectSetId, target: ObjectSetId) -> Result<(), String> {
+    pub fn merge(
+        &mut self,
+        source: ObjectSetId,
+        target: ObjectSetId,
+    ) -> Result<(), grana_i18n::Fault> {
         if source == target {
-            return Err("an object set merges into another object set".to_string());
+            return Err(grana_i18n::Fault::SetMergeItself);
         }
         let source_index = self
             .sets
             .iter()
             .position(|set| set.id() == source)
-            .ok_or("the absorbed object set is missing from the scene")?;
+            .ok_or(grana_i18n::Fault::MergeSourceMissing)?;
         let target_index = self
             .sets
             .iter()
             .position(|set| set.id() == target)
-            .ok_or("the merged object set is missing from the scene")?;
+            .ok_or(grana_i18n::Fault::MergeTargetMissing)?;
         if self.sets[source_index].kind() != self.sets[target_index].kind() {
-            return Err("an object set merges into a set of its own kind".to_string());
+            return Err(grana_i18n::Fault::SetMergeKind);
         }
         if self
             .sets
             .iter()
             .any(|set| set.provenance().depends_on(source))
         {
-            return Err(
-                "an object set that other object sets filter from cannot be merged".to_string(),
-            );
+            return Err(grana_i18n::Fault::MergeFiltered);
         }
         if self.sets[source_index].provenance().depends_on(target) {
-            return Err(
-                "an object set derived from the merged object set cannot be merged into it"
-                    .to_string(),
-            );
+            return Err(grana_i18n::Fault::MergeDerived);
         }
         if self.sets[target_index].seed_source() == Some(source) {
-            return Err(
-                "an object set seeded by the merged object set cannot absorb it".to_string(),
-            );
+            return Err(grana_i18n::Fault::MergeSeeded);
         }
         for set in &self.sets {
             if set.seed_source() != Some(source) || set.id() == target {
@@ -602,7 +599,7 @@ impl Objects {
             let mut held = self.sets[target_index].seed_source();
             while let Some(current) = held {
                 if current == set.id() {
-                    return Err("the merge would close a cycle of seed sources".to_string());
+                    return Err(grana_i18n::Fault::MergeSeedCycle);
                 }
                 held = self
                     .sets
@@ -648,26 +645,25 @@ impl Objects {
         Ok(())
     }
 
-    pub fn nucleus_fault(&self) -> Option<String> {
+    pub fn nucleus_fault(&self) -> Option<grana_i18n::Fault> {
         for set in &self.sets {
             if set.kind() != ObjectKind::Cells || set.detected() == 0 {
                 continue;
             }
             let Some(source) = set.seed_source().and_then(|id| self.get(id)) else {
-                return Some(format!(
-                    "the cell object set {} names no nucleus set the scene still holds",
-                    set.name()
-                ));
+                return Some(grana_i18n::Fault::CellNucleusMissing {
+                    name: set.name().to_string(),
+                });
             };
             for (time, frame) in set.frames() {
                 let ObjectFrame::Cells(cells) = frame.as_ref() else {
                     continue;
                 };
                 let Some((ids, objects)) = source.nucleus_frame(time) else {
-                    return Some(format!(
-                        "the cell object set {} grows from a nucleus set that holds no frame {time}",
-                        set.name()
-                    ));
+                    return Some(grana_i18n::Fault::CellNucleusFrame {
+                        name: set.name().to_string(),
+                        time,
+                    });
                 };
                 let missing = cells
                     .nucleus_ids()
@@ -676,11 +672,13 @@ impl Objects {
                     .find(|(_, id)| ids.index_of(**id).is_none())
                     .map(|(cell, id)| (cell, *id, objects.len()));
                 if let Some((cell, id, held)) = missing {
-                    return Some(format!(
-                        "the cell object set {} names the nucleus {} of cell {cell} at frame {time}, and the set it grew from holds {held} other nuclei",
-                        set.name(),
-                        id.raw()
-                    ));
+                    return Some(grana_i18n::Fault::CellNucleusIndex {
+                        name: set.name().to_string(),
+                        nucleus: id.raw(),
+                        cell,
+                        time,
+                        held,
+                    });
                 }
             }
         }
@@ -980,7 +978,7 @@ impl Objects {
         }
     }
 
-    pub fn apply_curation(&mut self, id: ObjectSetId) -> Result<usize, String> {
+    pub fn apply_curation(&mut self, id: ObjectSetId) -> Result<usize, grana_i18n::Fault> {
         let stamp = self.revisions.mint();
         self.get_mut(id)
             .map_or(Ok(0), |set| set.apply_curation(stamp))

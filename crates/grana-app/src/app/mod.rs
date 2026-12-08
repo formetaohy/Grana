@@ -612,7 +612,7 @@ impl App {
                     }
                 };
                 format!(
-                    "{refinement} after {} samples, level {}, {} of {} bricks resident, {} of {} surface layers drawn with {} dropped, fading {}, settled {}, awaiting {}, and {}",
+                    "{refinement} after {} samples, level {}, {} of {} bricks resident, {} of {} surface layers drawn with {} dropped, {} pixels frozen, fading {}, settled {}, awaiting {}, and {}",
                     info.accumulated,
                     info.view.level,
                     info.view.resident,
@@ -620,6 +620,7 @@ impl App {
                     surfaces.drawn(),
                     surfaces.requested(),
                     surfaces.dropped(),
+                    info.frozen,
                     info.fading,
                     info.settled,
                     info.awaiting,

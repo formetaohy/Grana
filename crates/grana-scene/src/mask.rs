@@ -125,12 +125,15 @@ impl MaskGate {
         self.source.frames()
     }
 
-    pub fn shape(&self, time: u32) -> Result<Option<Shape>, String> {
+    pub fn shape(&self, time: u32) -> Result<Option<Shape>, grana_i18n::Fault> {
         let Some(frame) = self.source.frame(time) else {
             return Ok(None);
         };
         if !self.source.filtered() && self.filter.is_none() {
-            return frame.shape().map(Some).map_err(|error| error.to_string());
+            return frame
+                .shape()
+                .map(Some)
+                .map_err(|error| grana_i18n::Fault::external(error.to_string()));
         }
         let objects = frame.object_count();
         let ids = frame.ids();
@@ -148,17 +151,17 @@ impl MaskGate {
                 .frames
                 .get(time as usize)
                 .and_then(Option::as_deref)
-                .ok_or_else(|| {
-                    format!(
-                        "the analysis mask needs the relation of {} to {} at frame {time}",
-                        relation.source, relation.target
-                    )
+                .ok_or_else(|| grana_i18n::Fault::MaskRelationMissing {
+                    source: relation.source.clone(),
+                    target: relation.target.clone(),
+                    time,
                 })?;
             if measured.sources() != ids {
-                return Err(format!(
-                    "the relation of {} to {} measures other objects at frame {time} than the frame holds",
-                    relation.source, relation.target
-                ));
+                return Err(grana_i18n::Fault::MaskRelationMismatch {
+                    source: relation.source.clone(),
+                    target: relation.target.clone(),
+                    time,
+                });
             }
             for (object, id) in ids.as_slice().iter().enumerate() {
                 keep[object] &= filter.holds(measured, *id);
@@ -167,12 +170,18 @@ impl MaskGate {
         let frame = if keep.iter().all(|kept| *kept) {
             frame
         } else {
-            let Some(retained) = frame.retain(&keep).map_err(|error| error.to_string())? else {
+            let Some(retained) = frame
+                .retain(&keep)
+                .map_err(|error| grana_i18n::Fault::external(error.to_string()))?
+            else {
                 return Ok(None);
             };
             Arc::new(retained)
         };
-        frame.shape().map(Some).map_err(|error| error.to_string())
+        frame
+            .shape()
+            .map(Some)
+            .map_err(|error| grana_i18n::Fault::external(error.to_string()))
     }
 
     pub fn roi(self: &Arc<Self>) -> Roi {

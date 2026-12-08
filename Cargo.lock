@@ -3704,6 +3704,7 @@ dependencies = [
 name = "grana-measure"
 version = "0.2.3"
 dependencies = [
+ "grana-i18n",
  "grana-object",
  "grana-volume",
  "serde",
@@ -3741,6 +3742,7 @@ dependencies = [
  "grana-codec",
  "grana-exec",
  "grana-geometry",
+ "grana-i18n",
  "grana-lod",
  "grana-store",
  "grana-volume",
@@ -3887,6 +3889,7 @@ name = "grana-profile"
 version = "0.2.3"
 dependencies = [
  "glam",
+ "grana-i18n",
  "grana-volume",
 ]
 
@@ -3920,6 +3923,7 @@ dependencies = [
  "grana-display",
  "grana-file",
  "grana-geometry",
+ "grana-i18n",
  "grana-interop",
  "grana-measure",
  "grana-mesh",
@@ -4017,6 +4021,7 @@ dependencies = [
  "glam",
  "grana-display",
  "grana-geometry",
+ "grana-i18n",
  "grana-measure",
  "grana-object",
  "grana-optics",

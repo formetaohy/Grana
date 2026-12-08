@@ -10,7 +10,7 @@ use super::*;
 use crate::task::Progress;
 
 pub(super) struct Export {
-    task: Progress<Result<PathBuf, String>>,
+    task: Progress<Result<PathBuf, Fault>>,
 }
 
 pub(super) struct Request {
@@ -49,7 +49,7 @@ impl Export {
         self.task.stepped()
     }
 
-    pub fn poll(&mut self) -> Poll<Result<PathBuf, String>> {
+    pub fn poll(&mut self) -> Poll<Result<PathBuf, Fault>> {
         let outcome = self.task.poll();
         match &outcome {
             Poll::Event(Ok(path)) => {
@@ -68,7 +68,7 @@ fn write(
     request: Request,
     cancel: &AtomicBool,
     progress: &mut dyn FnMut(usize, usize),
-) -> Result<PathBuf, String> {
+) -> Result<PathBuf, Fault> {
     let Request {
         root,
         name,
@@ -81,7 +81,7 @@ fn write(
     let protocol_path = root.join(grana_protocol::Protocol::FILE);
     protocol
         .write(&protocol_path)
-        .map_err(|error| error.to_string())?;
+        .map_err(|error| Fault::external(error.to_string()))?;
     let mut record = Crate::new(
         &name,
         "The analysis of a microscopy dataset",
@@ -103,7 +103,7 @@ fn write(
     let total = sets.len();
     for (done, set) in sets.into_iter().enumerate() {
         if stopped() {
-            return Err("the provenance export was cancelled".to_string());
+            return Err(Fault::Cancelled);
         }
         progress(done, total);
         let Set {
@@ -118,8 +118,10 @@ fn write(
         let file = format!("measurements/{key}-objects.csv");
         let path = root.join(&file);
         if let Some(folder) = path.parent() {
-            std::fs::create_dir_all(folder)
-                .map_err(|error| format!("failed to create {}: {error}", folder.display()))?;
+            std::fs::create_dir_all(folder).map_err(|error| Fault::Create {
+                path: folder.display().to_string(),
+                detail: error.to_string(),
+            })?;
         }
         super::export::write_whole(&path, &table)?;
         record.part(
@@ -141,5 +143,7 @@ fn write(
         );
     }
     progress(total, total);
-    record.write(&root).map_err(|error| error.to_string())
+    record
+        .write(&root)
+        .map_err(|error| Fault::external(error.to_string()))
 }

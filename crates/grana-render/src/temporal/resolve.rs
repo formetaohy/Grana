@@ -17,6 +17,8 @@ use crate::target::{SCENE_FORMAT, viewport};
 const SHADER: &str = concat!(
     include_str!("../shader/color.wgsl"),
     "\n",
+    include_str!("../shader/settle.wgsl"),
+    "\n",
     include_str!("../shader/scene.wgsl"),
     "\n",
     include_str!("../shader/octahedral.wgsl"),
@@ -48,6 +50,11 @@ pub(crate) struct State {
     pub(crate) reach: f32,
     pub(crate) history: f32,
     pub(crate) shift: f32,
+    pub(crate) settling: bool,
+    pub(crate) measure: bool,
+    pub(crate) exposure: f32,
+    pub(crate) codes: f32,
+    pub(crate) stream: bool,
 }
 
 #[repr(C)]
@@ -58,6 +65,8 @@ struct Uniforms {
     flags: [f32; 4],
     depth: [f32; 4],
     quantum: [f32; 4],
+    settle: [f32; 4],
+    stream: [f32; 4],
 }
 
 pub(crate) struct Resolve {
@@ -75,6 +84,7 @@ impl Resolve {
                 texture(1, ShaderStages::FRAGMENT),
                 texel(2, ShaderStages::FRAGMENT),
                 crate::temporal::statistics_layout(3, ShaderStages::FRAGMENT),
+                texel(4, ShaderStages::FRAGMENT),
             ],
         });
         let pipeline_layout = device.create_pipeline_layout(&PipelineLayoutDescriptor {
@@ -103,6 +113,11 @@ impl Resolve {
                 entry_point: Some("fs_main"),
                 compilation_options: Default::default(),
                 targets: &[
+                    Some(ColorTargetState {
+                        format: super::MEAN_FORMAT,
+                        blend: None,
+                        write_mask: ColorWrites::ALL,
+                    }),
                     Some(ColorTargetState {
                         format: super::MEAN_FORMAT,
                         blend: None,
@@ -156,11 +171,15 @@ impl Resolve {
                 },
                 BindGroupEntry {
                     binding: 2,
-                    resource: BindingResource::TextureView(history.read_color()),
+                    resource: BindingResource::TextureView(history.read_first()),
                 },
                 BindGroupEntry {
                     binding: 3,
                     resource: BindingResource::TextureView(history.read_statistics()),
+                },
+                BindGroupEntry {
+                    binding: 4,
+                    resource: BindingResource::TextureView(history.read_second()),
                 },
             ],
         })
@@ -190,7 +209,19 @@ impl Resolve {
                 0.0,
             ],
             depth: [1.0 / history, 1.0 / state.reach, history, state.reach],
-            quantum: [history * DEPTH_QUANTUM, state.shift, 0.0, 0.0],
+            quantum: [
+                history * DEPTH_QUANTUM,
+                state.shift,
+                0.0,
+                crate::residual::TARGET,
+            ],
+            settle: [
+                f32::from(u8::from(state.settling)),
+                f32::from(u8::from(state.measure)),
+                state.exposure,
+                state.codes,
+            ],
+            stream: [f32::from(u8::from(state.stream)), 0.0, 0.0, 0.0],
         };
         upload.buffer(&self.uniforms, 0, bytemuck::bytes_of(&uniforms));
     }
@@ -205,7 +236,8 @@ impl Resolve {
         let mut pass = encoder.begin_render_pass(&RenderPassDescriptor {
             label: Some("grana.temporal.resolve.pass"),
             color_attachments: &[
-                Some(loaded(history.write_color())),
+                Some(loaded(history.write_first())),
+                Some(loaded(history.write_second())),
                 Some(loaded(history.resolved())),
                 Some(loaded(history.write_statistics())),
             ],

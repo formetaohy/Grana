@@ -80,7 +80,7 @@ impl PointSampler for Sampler {
         points: &[[f32; 3]],
         reach: Reach,
         warps: &grana_warp::Warps,
-    ) -> Result<IntensityTable, String> {
+    ) -> Result<IntensityTable, Fault> {
         let level = self.channels.pyramid().level(0);
         let channels = self.channels.pyramid().channels().len();
         let no_data = self.channels.no_data();
@@ -135,8 +135,8 @@ pub fn build(source: Arc<PointsSource>, frame_interval: f32) -> Result<Table, Fa
         None,
     )
     .ok_or(Fault::NoMeasurementPoint)?;
-    if let Some(detail) = source.fault() {
-        return Err(Fault::external(detail.to_string()));
+    if let Some(fault) = source.fault() {
+        return Err(fault.clone());
     }
     let columns = (0..table.columns().len()).collect::<Vec<_>>();
     table.retain(columns.iter().copied());

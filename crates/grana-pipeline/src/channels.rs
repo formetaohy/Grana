@@ -482,7 +482,7 @@ impl Channels {
                 let data = reader.read(mask_channel.source(), ranges)?;
                 let mask = mask_channel
                     .mask(time, info)
-                    .map_err(|detail| ChannelsError::derived(Fault::external(detail)))?;
+                    .map_err(ChannelsError::derived)?;
                 Ok(masked(&data, ranges, &mask))
             }
             Kind::Restore(restore) => restore.region(

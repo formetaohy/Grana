@@ -84,16 +84,15 @@ impl Localizations {
         self.entries.len()
     }
 
-    pub(super) fn set_layer(&mut self, set: ObjectSetId, layer: usize) -> Result<bool, String> {
+    pub(super) fn set_layer(&mut self, set: ObjectSetId, layer: usize) -> Result<bool, Fault> {
         let Some(entry) = self.entries.get_mut(&set) else {
-            return Err("the object set holds no super-resolution image".to_string());
+            return Err(Fault::SuperresTableAbsent);
         };
         if layer >= entry.bitmaps.len() {
-            return Err(format!(
-                "the super-resolution image holds {} slices and slice {} is past its deepest",
-                entry.bitmaps.len(),
-                layer + 1
-            ));
+            return Err(Fault::SuperresSlice {
+                slices: entry.bitmaps.len(),
+                slice: layer + 1,
+            });
         }
         if entry.layer == layer {
             return Ok(false);
@@ -206,7 +205,7 @@ impl Session {
                 self.notices.say(Message::error(Notice::context(
                     What::Detecting,
                     self.object_name(set),
-                    Notice::detail(detail),
+                    Notice::fault(detail),
                 )));
                 return;
             }
@@ -218,23 +217,20 @@ impl Session {
         ));
     }
 
-    fn prepare_localizations(&self, set: ObjectSetId) -> Result<Prepared, String> {
-        let scene = self.scene.as_ref().ok_or("open a dataset first")?;
-        let object = scene
-            .objects
-            .get(set)
-            .ok_or("the object set left the scene")?;
+    fn prepare_localizations(&self, set: ObjectSetId) -> Result<Prepared, Fault> {
+        let scene = self.scene.as_ref().ok_or(Fault::DatasetNotOpen)?;
+        let object = scene.objects.get(set).ok_or(Fault::SetLeft)?;
         if object.kind() != grana_scene::ObjectKind::Spots {
-            return Err("a super-resolution image renders a spot object set".to_string());
+            return Err(Fault::SuperresSpotSet);
         }
         let source = object
             .localization()
-            .ok_or("the object set carries no localization table to render")?;
+            .ok_or(Fault::LocalizationTableRender)?;
         let spec = source.spec().fitted(scene.frame_count());
         let window = LocalizationWindow::of(object, spec.frames());
         let pixel = source.pixel() * 0.001;
         if !(pixel.is_finite() && pixel > 0.0) {
-            return Err("the localization table carries no camera pixel".to_string());
+            return Err(Fault::LocalizationCamera);
         }
         Ok((
             object.revision(),
@@ -250,7 +246,7 @@ impl Session {
         self.cancel(Job::Localizations(set));
     }
 
-    pub(super) fn start_clusters(&mut self, set: ObjectSetId) -> Result<(), String> {
+    pub(super) fn start_clusters(&mut self, set: ObjectSetId) -> Result<(), Fault> {
         if self
             .analysis
             .iter()
@@ -259,10 +255,10 @@ impl Session {
             return Ok(());
         }
         if self.loading.is_some() {
-            return Err("the dataset is still opening".to_string());
+            return Err(Fault::DatasetStillOpening);
         }
         if self.scene.is_none() {
-            return Err("open a dataset before analysing it".to_string());
+            return Err(Fault::DatasetBeforeAnalysis);
         }
         let (revision, clusters, filter, window, grouped) = self.prepare_clusters(set)?;
         self.record_progress(Job::Clusters(set), 0, 0, window.len());
@@ -273,18 +269,15 @@ impl Session {
         Ok(())
     }
 
-    fn prepare_clusters(&self, set: ObjectSetId) -> Result<PreparedClusters, String> {
-        let scene = self.scene.as_ref().ok_or("open a dataset first")?;
-        let object = scene
-            .objects
-            .get(set)
-            .ok_or("the object set left the scene")?;
+    fn prepare_clusters(&self, set: ObjectSetId) -> Result<PreparedClusters, Fault> {
+        let scene = self.scene.as_ref().ok_or(Fault::DatasetNotOpen)?;
+        let object = scene.objects.get(set).ok_or(Fault::SetLeft)?;
         if object.kind() != grana_scene::ObjectKind::Spots {
-            return Err("molecules cluster a spot object set".to_string());
+            return Err(Fault::MoleculeSpotSet);
         }
         let source = object
             .localization()
-            .ok_or("the object set carries no localization table to cluster")?;
+            .ok_or(Fault::LocalizationTableCluster)?;
         let window = LocalizationWindow::of(object, [0, scene.frame_count() - 1]);
         Ok((
             object.revision(),
@@ -310,7 +303,7 @@ impl Session {
             Err(detail) => self.notices.say(Message::error(Notice::context(
                 What::Detecting,
                 self.object_name(set),
-                Notice::detail(detail),
+                Notice::fault(detail),
             ))),
         }
     }
@@ -348,7 +341,7 @@ impl Session {
                     session.notices.say(Message::error(Notice::context(
                         What::Exporting,
                         path.display().to_string(),
-                        Notice::detail(detail),
+                        Notice::fault(detail),
                     )));
                 }
             },
@@ -374,24 +367,21 @@ impl Session {
                     session.notices.say(Message::error(Notice::context(
                         What::Exporting,
                         path.display().to_string(),
-                        Notice::detail(detail),
+                        Notice::fault(detail),
                     )));
                 }
             },
         );
     }
 
-    pub fn export_localization_composite_to(&mut self, path: &Path) -> Result<(), String> {
+    pub fn export_localization_composite_to(&mut self, path: &Path) -> Result<(), Fault> {
         if self.tasks.writing() {
-            return Err("an export is already running".to_string());
+            return Err(Fault::ExportAlreadyRunning);
         }
-        let scene = self.scene.as_ref().ok_or("open a dataset first")?;
+        let scene = self.scene.as_ref().ok_or(Fault::DatasetNotOpen)?;
         let rendered = self.localization.rendered();
         if rendered < 2 {
-            return Err(
-                "render at least two localization channels before composing their image"
-                    .to_string(),
-            );
+            return Err(Fault::SuperresComposeTwo);
         }
         let mut sources = Vec::with_capacity(rendered);
         for object in scene.objects.iter() {
@@ -420,7 +410,6 @@ impl Session {
                         progress(done, total);
                     }
                 })
-                .map_err(|fault| fault.to_string())
             },
         ));
         Ok(())
@@ -430,18 +419,19 @@ impl Session {
         &mut self,
         set: ObjectSetId,
         path: &Path,
-    ) -> Result<(), String> {
+    ) -> Result<(), Fault> {
         if self.tasks.writing() {
-            return Err("an export is already running".to_string());
+            return Err(Fault::ExportAlreadyRunning);
         }
         let (window, spec, pixel, calibration, name, selected) = {
-            let scene = self.scene.as_ref().ok_or("open a dataset first")?;
-            let object = scene.objects.get(set).ok_or_else(|| {
-                "the object set carries no localization table to export".to_string()
-            })?;
-            let source = object.localization().ok_or_else(|| {
-                "the object set carries no localization table to export".to_string()
-            })?;
+            let scene = self.scene.as_ref().ok_or(Fault::DatasetNotOpen)?;
+            let object = scene
+                .objects
+                .get(set)
+                .ok_or(Fault::LocalizationTableExport)?;
+            let source = object
+                .localization()
+                .ok_or(Fault::LocalizationTableExport)?;
             let spec = source.spec().fitted(scene.frame_count());
             (
                 LocalizationWindow::of(object, spec.frames()),
@@ -463,7 +453,6 @@ impl Session {
                         progress(done, total);
                     }
                 })
-                .map_err(|fault| fault.to_string())
                 .map(|_| ())
             },
         ));
@@ -502,14 +491,14 @@ impl Session {
         }
     }
 
-    pub(super) fn finish_superres(&mut self, outcome: Result<PathBuf, String>) {
+    pub(super) fn finish_superres(&mut self, outcome: Result<PathBuf, Fault>) {
         let subject = self.dataset_name();
         self.notices.say(match outcome {
             Ok(path) => Message::info(Notice::ExportedSuperResolution(path.display().to_string())),
             Err(detail) => Message::error(Notice::context(
                 What::Exporting,
                 subject,
-                Notice::detail(detail),
+                Notice::fault(detail),
             )),
         });
     }

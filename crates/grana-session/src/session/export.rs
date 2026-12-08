@@ -19,17 +19,21 @@ fn write(
     table: &Table,
     rows: &[u32],
     progress: &mut dyn FnMut(usize, usize),
-) -> Result<PathBuf, String> {
-    let fault = |error: std::io::Error| {
-        format!("failed to export statistics to {}: {error}", path.display())
+) -> Result<PathBuf, Fault> {
+    let fault = |error: std::io::Error| Fault::Write {
+        path: path.display().to_string(),
+        detail: error.to_string(),
     };
     stream(path, |writer| table.write_csv_rows(writer, rows, progress)).map_err(fault)?;
     table.release();
     Ok(path.to_path_buf())
 }
 
-pub(super) fn write_whole(path: &Path, table: &Table) -> Result<(), String> {
-    let fault = |error: std::io::Error| format!("failed to write {}: {error}", path.display());
+pub(super) fn write_whole(path: &Path, table: &Table) -> Result<(), Fault> {
+    let fault = |error: std::io::Error| Fault::Write {
+        path: path.display().to_string(),
+        detail: error.to_string(),
+    };
     stream(path, |writer| table.write_csv(writer, &mut |_, _| {})).map_err(fault)?;
     table.release();
     Ok(())
@@ -49,7 +53,7 @@ fn stream(
 }
 
 pub(super) struct Writer {
-    task: Progress<Result<PathBuf, String>>,
+    task: Progress<Result<PathBuf, Fault>>,
     label: Label,
 }
 
@@ -57,7 +61,7 @@ impl Writer {
     pub(super) fn start(
         label: Label,
         path: PathBuf,
-        work: impl FnOnce(&AtomicBool, &mut dyn FnMut(usize, usize), &Path) -> Result<(), String>
+        work: impl FnOnce(&AtomicBool, &mut dyn FnMut(usize, usize), &Path) -> Result<(), Fault>
         + Send
         + 'static,
     ) -> Self {
@@ -81,7 +85,7 @@ impl Writer {
         self.task.stepped()
     }
 
-    pub(super) fn poll(&mut self) -> Poll<Result<PathBuf, String>> {
+    pub(super) fn poll(&mut self) -> Poll<Result<PathBuf, Fault>> {
         let outcome = self.task.poll();
         match &outcome {
             Poll::Event(Ok(path)) => {
@@ -157,14 +161,14 @@ impl Session {
         }));
     }
 
-    pub(super) fn finish_provenance(&mut self, outcome: Result<PathBuf, String>) {
+    pub(super) fn finish_provenance(&mut self, outcome: Result<PathBuf, Fault>) {
         let subject = self.dataset_name();
         self.notices.say(match outcome {
             Ok(path) => Message::info(Notice::ProvenanceCrate(path.display().to_string())),
-            Err(detail) => Message::error(Notice::context(
+            Err(fault) => Message::error(Notice::context(
                 What::Exporting,
                 subject,
-                Notice::detail(detail),
+                Notice::fault(fault),
             )),
         });
     }
@@ -207,8 +211,11 @@ impl Session {
             Err(error) => {
                 self.notices.say(Message::error(Notice::context(
                     What::Exporting,
-                    subject,
-                    Notice::detail(error.to_string()),
+                    subject.clone(),
+                    Notice::fault(Fault::Write {
+                        path: subject,
+                        detail: error.to_string(),
+                    }),
                 )));
             }
         }
@@ -398,11 +405,9 @@ impl Session {
         self.tasks.csv = Some((
             Writer::start(label, path, move |_, progress, path| {
                 progress(0, 1);
-                grana_file::write(path, text.as_bytes()).map_err(|error| {
-                    format!(
-                        "failed to export the Sholl analysis to {}: {error}",
-                        path.display()
-                    )
+                grana_file::write(path, text.as_bytes()).map_err(|error| Fault::Write {
+                    path: path.display().to_string(),
+                    detail: error.to_string(),
                 })?;
                 progress(1, 1);
                 Ok(())
@@ -497,14 +502,12 @@ impl Session {
         self.measure.install_rows(rows);
     }
 
-    pub(super) fn finish_csv(&mut self, name: String, outcome: Result<PathBuf, String>) {
+    pub(super) fn finish_csv(&mut self, name: String, outcome: Result<PathBuf, Fault>) {
         self.notices.say(match outcome {
             Ok(path) => Message::info(Notice::WroteStatistics(name, path.display().to_string())),
-            Err(detail) => Message::error(Notice::context(
-                What::Exporting,
-                name,
-                Notice::detail(detail),
-            )),
+            Err(fault) => {
+                Message::error(Notice::context(What::Exporting, name, Notice::fault(fault)))
+            }
         });
     }
 
@@ -598,8 +601,11 @@ impl Session {
             Err(error) => {
                 self.notices.say(Message::error(Notice::context(
                     What::Exporting,
-                    subject,
-                    Notice::detail(error.to_string()),
+                    subject.clone(),
+                    Notice::fault(Fault::Write {
+                        path: subject,
+                        detail: error.to_string(),
+                    }),
                 )));
             }
         }
@@ -686,11 +692,11 @@ impl Session {
             };
             match grana_pipeline::mesh::Job::new(scene, set, time, format, target) {
                 Ok(job) => jobs.push(job),
-                Err(detail) => {
+                Err(fault) => {
                     self.notices.say(Message::error(Notice::context(
                         What::Writing,
                         self.object_name(set),
-                        Notice::detail(detail),
+                        Notice::fault(fault),
                     )));
                     return;
                 }
@@ -728,21 +734,18 @@ impl Session {
             }
         }
         if !failed.is_empty() {
-            let detail = format!(
-                "could not write every mesh: {}",
-                failed
-                    .iter()
-                    .map(ToString::to_string)
-                    .collect::<Vec<_>>()
-                    .join("; ")
-            );
-            for failure in failed {
+            let detail = failed
+                .iter()
+                .map(ToString::to_string)
+                .collect::<Vec<_>>()
+                .join("; ");
+            for failure in &failed {
                 grana_log::error!(target: "grana::session", %failure, "a mesh export failed");
             }
             self.notices.say(Message::error(Notice::context(
                 What::Writing,
                 self.dataset_name(),
-                Notice::detail(detail),
+                Notice::fault(Fault::MeshExports { detail }),
             )));
             return;
         }
@@ -759,9 +762,9 @@ impl Session {
             None => Message::error(Notice::context(
                 What::Writing,
                 self.dataset_name(),
-                Notice::detail(match empty {
-                    1 => "the object set holds no mesh at this frame".to_string(),
-                    empty => format!("none of the {empty} object sets holds a mesh at this frame"),
+                Notice::fault(match empty {
+                    1 => Fault::ObjectHoldsNoMesh,
+                    empty => Fault::ObjectsHoldNoMesh { count: empty },
                 }),
             )),
         });

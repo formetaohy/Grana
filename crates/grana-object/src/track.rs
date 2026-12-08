@@ -1,5 +1,7 @@
 use std::collections::{HashMap, HashSet};
 
+use grana_i18n::Fault;
+
 use grana_volume::Stretch;
 
 use crate::TrackLayout;
@@ -299,11 +301,11 @@ impl TrackSet {
     pub fn with_links(frame_interval: f32, tracks: Vec<Track>, links: Vec<TrackLink>) -> Self {
         match Self::try_with_links(frame_interval, tracks, links) {
             Ok(set) => set,
-            Err(detail) => panic!("{detail}"),
+            Err(fault) => panic!("{fault}"),
         }
     }
 
-    pub fn try_new(frame_interval: f32, tracks: Vec<Track>) -> Result<Self, String> {
+    pub fn try_new(frame_interval: f32, tracks: Vec<Track>) -> Result<Self, Fault> {
         Self::try_with_links(frame_interval, tracks, Vec::new())
     }
 
@@ -311,7 +313,7 @@ impl TrackSet {
         frame_interval: f32,
         tracks: Vec<Track>,
         links: Vec<TrackLink>,
-    ) -> Result<Self, String> {
+    ) -> Result<Self, Fault> {
         Self::assembled(frame_interval, tracks, links, TrackIdSource::new())
     }
 
@@ -320,13 +322,13 @@ impl TrackSet {
         mut tracks: Vec<Track>,
         mut links: Vec<TrackLink>,
         source: TrackIdSource,
-    ) -> Result<Self, String> {
+    ) -> Result<Self, Fault> {
         if !(frame_interval.is_finite() && frame_interval > 0.0) {
-            return Err("the frame interval is a positive duration".to_string());
+            return Err(Fault::TrackInterval);
         }
         tracks.sort_unstable_by_key(Track::id);
         if tracks.windows(2).any(|pair| pair[0].id() == pair[1].id()) {
-            return Err("a track id appears twice".to_string());
+            return Err(Fault::TrackIdTwice);
         }
         if let Some(ids) = TrackIds::checked(tracks.iter().map(Track::id).collect()) {
             source.observe(&ids);
@@ -334,14 +336,14 @@ impl TrackSet {
         let mut detections = Vec::new();
         for track in &tracks {
             if track.nodes().is_empty() {
-                return Err("a track holds at least one node".to_string());
+                return Err(Fault::TrackNoNodes);
             }
             if track
                 .nodes()
                 .windows(2)
                 .any(|pair| pair[1].time() != pair[0].time() + 1)
             {
-                return Err("track nodes follow consecutive frames".to_string());
+                return Err(Fault::TrackConsecutive);
             }
             for node in track.nodes() {
                 detections.push((node.time(), node.id(), track.id()));
@@ -352,14 +354,14 @@ impl TrackSet {
             .windows(2)
             .any(|pair| (pair[0].0, pair[0].1) == (pair[1].0, pair[1].1))
         {
-            return Err("every detection belongs to one track".to_string());
+            return Err(Fault::DetectionOneTrack);
         }
         links.sort_unstable_by_key(|link| (link.parent().raw(), link.child().raw()));
         if links
             .windows(2)
             .any(|pair| (pair[0].parent(), pair[0].child()) == (pair[1].parent(), pair[1].child()))
         {
-            return Err("a track link appears twice".to_string());
+            return Err(Fault::TrackLinkTwice);
         }
         let slot = tracks
             .iter()
@@ -369,17 +371,13 @@ impl TrackSet {
         let mut incoming = vec![0u8; tracks.len()];
         let mut outgoing = vec![0u8; tracks.len()];
         for link in &links {
-            let parent = *slot
-                .get(&link.parent())
-                .ok_or_else(|| "a track link names a missing track".to_string())?;
-            let child = *slot
-                .get(&link.child())
-                .ok_or_else(|| "a track link names a missing track".to_string())?;
+            let parent = *slot.get(&link.parent()).ok_or(Fault::TrackLinkMissing)?;
+            let child = *slot.get(&link.child()).ok_or(Fault::TrackLinkMissing)?;
             if tracks[parent].end() >= tracks[child].start() {
-                return Err("a child track starts after its parent ends".to_string());
+                return Err(Fault::TrackChildOrder);
             }
             if incoming[child] == 2 || outgoing[parent] == 2 {
-                return Err("a track follows at most two tracks and leads to two".to_string());
+                return Err(Fault::TrackLinkDegree);
             }
             incoming[child] += 1;
             outgoing[parent] += 1;
@@ -388,7 +386,7 @@ impl TrackSet {
             let parent = slot[&link.parent()];
             let child = slot[&link.child()];
             if outgoing[parent] == 2 && incoming[child] == 2 {
-                return Err("a track divides into a merge".to_string());
+                return Err(Fault::TrackDivideMerge);
             }
             let kind = if outgoing[parent] == 2 {
                 Link::Division
@@ -398,7 +396,7 @@ impl TrackSet {
                 Link::Gap
             };
             if link.kind != kind {
-                return Err("a track link carries the wrong kind".to_string());
+                return Err(Fault::TrackLinkKind);
             }
         }
         let divisions = outgoing.iter().filter(|count| **count == 2).count();
@@ -424,7 +422,7 @@ impl TrackSet {
         frame_interval: f32,
         nodes: &[(u32, ObjectId, [f32; 3])],
         edges: &[(NodeRef, NodeRef)],
-    ) -> Result<Option<Self>, String> {
+    ) -> Result<Option<Self>, Fault> {
         if nodes.is_empty() {
             return Ok(None);
         }
@@ -947,7 +945,7 @@ fn distance(left: [f32; 3], right: [f32; 3]) -> f64 {
 pub fn grouped_tracks(
     frame_interval: f32,
     groups: impl IntoIterator<Item = (u32, u32, ObjectId, [f32; 3])>,
-) -> Result<TrackSet, String> {
+) -> Result<TrackSet, Fault> {
     let mut held = std::collections::BTreeMap::<u32, Vec<TrackNode>>::new();
     for (group, time, id, centroid) in groups {
         held.entry(group)

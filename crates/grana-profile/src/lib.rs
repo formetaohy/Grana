@@ -1,6 +1,7 @@
 use std::ops::Range;
 
 use glam::Vec3;
+use grana_i18n::Fault;
 use grana_volume::{Extent, Stretch, VoxelData};
 
 const SAMPLE_LIMIT: usize = 4096;
@@ -190,7 +191,7 @@ pub trait Source {
 
     fn voxel(&self) -> [f32; 3];
 
-    fn read(&self, channel: usize, ranges: &[Range<u32>; 3]) -> Result<VoxelData, String>;
+    fn read(&self, channel: usize, ranges: &[Range<u32>; 3]) -> Result<VoxelData, Fault>;
 }
 
 pub fn sample(
@@ -199,9 +200,9 @@ pub fn sample(
     spacing: f32,
     names: &[String],
     context: SampleContext,
-) -> Result<Profile, String> {
+) -> Result<Profile, Fault> {
     if names.is_empty() {
-        return Err("a profile samples at least one channel".to_string());
+        return Err(Fault::ProfileChannels);
     }
     let extent = source.extent();
     let voxel = source.voxel();
@@ -209,7 +210,7 @@ pub fn sample(
         .iter()
         .any(|value| !value.is_finite() || *value <= 0.0)
     {
-        return Err("the dataset declares a positive voxel size".to_string());
+        return Err(Fault::ProfileVoxelSize);
     }
     let length = line.length();
     let requested = spacing.max(FLOOR);
@@ -288,7 +289,7 @@ fn groups(points: &[Vec3]) -> Vec<Vec<usize>> {
     groups
 }
 
-fn ranges(points: &[Vec3], group: &[usize], limits: &Vec3) -> Result<[Range<u32>; 3], String> {
+fn ranges(points: &[Vec3], group: &[usize], limits: &Vec3) -> Result<[Range<u32>; 3], Fault> {
     let mut low = Vec3::splat(f32::INFINITY);
     let mut high = Vec3::splat(f32::NEG_INFINITY);
     for index in group {
@@ -303,19 +304,19 @@ fn ranges(points: &[Vec3], group: &[usize], limits: &Vec3) -> Result<[Range<u32>
         start..end
     });
     if ranges.iter().any(|range| range.start >= range.end) {
-        return Err("a profile segment falls outside the dataset".to_string());
+        return Err(Fault::ProfileOutside);
     }
     Ok(ranges)
 }
 
-fn interpolate(data: &VoxelData, ranges: &[Range<u32>; 3], local: Vec3) -> Result<f32, String> {
+fn interpolate(data: &VoxelData, ranges: &[Range<u32>; 3], local: Vec3) -> Result<f32, Fault> {
     let size = [
         ranges[0].end - ranges[0].start,
         ranges[1].end - ranges[1].start,
         ranges[2].end - ranges[2].start,
     ];
     if size.contains(&0) {
-        return Err("a profile segment covers no voxel".to_string());
+        return Err(Fault::ProfileNoVoxel);
     }
     let within = |axis: usize| local[axis].clamp(0.0, (size[axis] - 1) as f32);
     let x = within(0);

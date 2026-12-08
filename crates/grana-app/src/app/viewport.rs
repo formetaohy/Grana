@@ -375,8 +375,8 @@ impl App {
                             None => return,
                         },
                     },
-                    Err(detail) => {
-                        self.output = Some(detail);
+                    Err(fault) => {
+                        self.output = Some(fault.text(self.workspace.language));
                         return;
                     }
                 }

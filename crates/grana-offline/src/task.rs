@@ -22,7 +22,7 @@ pub trait Surfaces: Send + Sync {
         scene: &Scene,
         time: u32,
         cancel: &AtomicBool,
-    ) -> Result<Vec<(usize, ObjectFrame)>, String>;
+    ) -> Result<Vec<(usize, ObjectFrame)>, grana_i18n::Fault>;
 
     fn prefetch(&self, _: &Scene, _: u32) {}
 }
@@ -43,7 +43,7 @@ impl Surfaces for NoSurfaces {
         _: &Scene,
         _: u32,
         _: &AtomicBool,
-    ) -> Result<Vec<(usize, ObjectFrame)>, String> {
+    ) -> Result<Vec<(usize, ObjectFrame)>, grana_i18n::Fault> {
         Ok(Vec::new())
     }
 }

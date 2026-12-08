@@ -12,7 +12,7 @@ const TILE: [u32; 2] = [192, 144];
 const SAMPLE: u32 = 256;
 
 pub(super) struct Montage {
-    task: Progress<Result<PathBuf, String>>,
+    task: Progress<Result<PathBuf, grana_i18n::Fault>>,
 }
 
 impl Montage {
@@ -38,7 +38,7 @@ impl Montage {
         self.task.stepped()
     }
 
-    pub(super) fn poll(&mut self) -> Poll<Result<PathBuf, String>> {
+    pub(super) fn poll(&mut self) -> Poll<Result<PathBuf, grana_i18n::Fault>> {
         let outcome = self.task.poll();
         match &outcome {
             Poll::Event(Ok(path)) => {
@@ -53,13 +53,22 @@ impl Montage {
     }
 }
 
+fn raster_fault(error: grana_raster::Error) -> grana_i18n::Fault {
+    match error {
+        grana_raster::Error::Write { path, detail } => grana_i18n::Fault::Write {
+            path: path.display().to_string(),
+            detail,
+        },
+        other => grana_i18n::Fault::external(other.to_string()),
+    }
+}
 fn compose(
     plate: &Plate,
     base: &Source,
     path: &std::path::Path,
     cancel: &std::sync::atomic::AtomicBool,
     mut progress: impl FnMut(usize, usize),
-) -> Result<PathBuf, String> {
+) -> Result<PathBuf, grana_i18n::Fault> {
     let columns = plate.columns();
     let rows = plate.rows();
     let total = plate.len();
@@ -86,10 +95,11 @@ fn compose(
                 continue;
             };
             if cancel.load(Ordering::Relaxed) {
-                return Err("the plate montage was cancelled".to_string());
+                return Err(grana_i18n::Fault::Cancelled);
             }
             let source = field_source(base, field.series(), field.path());
-            let image = grana_preview::field(&source, SAMPLE)?;
+            let image =
+                grana_preview::field(&source, SAMPLE).map_err(grana_i18n::Fault::external)?;
             images.push(Some(image.raster()));
             progress(images.len(), total);
         }
@@ -114,7 +124,7 @@ fn compose(
         cells,
     }];
     let raster = Sheet::grid(TILE, columns as u32).compose(&mut Fonts::system(), &groups);
-    grana_raster::write(path, &raster).map_err(String::from)?;
+    grana_raster::write(path, &raster).map_err(raster_fault)?;
     Ok(path.to_path_buf())
 }
 

@@ -14,7 +14,7 @@ use grana_i18n::notice::Notice;
 pub struct Stitch {
     folder: PathBuf,
     scan: Option<Arc<Folder>>,
-    scanning: Option<Task<Result<Arc<Folder>, String>>>,
+    scanning: Option<Task<Result<Arc<Folder>, grana_i18n::Fault>>>,
     channel: usize,
     series: usize,
     rows: usize,
@@ -25,7 +25,7 @@ pub struct Stitch {
 
 struct Running {
     job: Job,
-    outcome: mpsc::Receiver<Result<PathBuf, String>>,
+    outcome: mpsc::Receiver<Result<PathBuf, grana_i18n::Fault>>,
 }
 
 impl Stitch {
@@ -83,7 +83,10 @@ impl Session {
         let output = parent.join(format!("{name}-stitched.ome.zarr"));
         let scanning = folder.clone();
         let task = Task::spawn(Role::Read, move |_, sink| {
-            sink(grana_stitch::folder(&scanning).map_err(|error| error.to_string()));
+            sink(
+                grana_stitch::folder(&scanning)
+                    .map_err(|error| grana_i18n::Fault::external(error.to_string())),
+            );
         });
         self.stitch = Some(Stitch {
             folder,
@@ -179,11 +182,14 @@ impl Session {
             let written = grana_stitch::folder(&folder)
                 .and_then(|folder| {
                     if rows * columns != folder.count() {
-                        return Err(grana_stitch::Error::new(format!(
-                            "the {} × {rows} grid does not cover {} tiles",
-                            columns,
-                            folder.count()
-                        )));
+                        return Err(grana_stitch::Error::new(
+                            grana_i18n::Fault::StitchGrid {
+                                columns,
+                                rows,
+                                tiles: folder.count(),
+                            }
+                            .to_string(),
+                        ));
                     }
                     let request = grana_stitch::Request {
                         tiles: folder.tiles().to_vec(),
@@ -195,7 +201,7 @@ impl Session {
                     };
                     grana_stitch::stitch(&request, cancel).map(|_| output)
                 })
-                .map_err(|error| error.to_string());
+                .map_err(|error| grana_i18n::Fault::external(error.to_string()));
             let _ = sender.send(written);
         });
         stitch.running = Some(Running { job, outcome });
@@ -246,7 +252,7 @@ impl Session {
                 self.notices.say(Message::error(Notice::context(
                     What::Stitching,
                     self.dataset_name(),
-                    Notice::detail(detail),
+                    Notice::fault(detail),
                 )));
                 true
             }
@@ -304,7 +310,7 @@ impl Session {
                 self.notices.say(Message::error(Notice::context(
                     What::Stitching,
                     self.dataset_name(),
-                    Notice::detail(detail),
+                    Notice::fault(detail),
                 )));
                 self.stitch = None;
                 true

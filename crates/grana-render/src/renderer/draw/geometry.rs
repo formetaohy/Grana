@@ -64,6 +64,18 @@ pub(super) fn encode(stage: Stage<'_>, marks: &mut Marks<'_>) {
         && !features.slice
         && let Some(staged) = target.volume.as_ref()
     {
+        let held = target.temporal.as_ref().map_or_else(
+            || target.scene.color(),
+            crate::temporal::History::read_statistics,
+        );
+        let statistics = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("grana.march.statistics.group"),
+            layout: &layouts.statistics,
+            entries: &[wgpu::BindGroupEntry {
+                binding: 0,
+                resource: wgpu::BindingResource::TextureView(held),
+            }],
+        });
         volume_pass.march(
             encoder,
             region,
@@ -75,6 +87,7 @@ pub(super) fn encode(stage: Stage<'_>, marks: &mut Marks<'_>) {
                 object: target.scene.depth_group(),
                 occupancy,
                 lane,
+                statistics: &statistics,
             },
         );
     }

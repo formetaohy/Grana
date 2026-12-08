@@ -1,4 +1,5 @@
 use grana_geometry::Reframe;
+use grana_i18n::Fault;
 use grana_object::{ObjectAnchor, ObjectId, assign};
 use grana_volume::{Spacing, Stretch};
 
@@ -205,27 +206,27 @@ impl Curation {
         removed: &[Vec<ObjectAnchor>],
         hidden: &[Vec<ObjectAnchor>],
         edits: &[TrackEdit],
-    ) -> Result<Self, String> {
+    ) -> Result<Self, Fault> {
         if removed.len() != frames {
-            return Err("the manual removals cover another set of frames".to_string());
+            return Err(Fault::CurationRemovedFrames);
         }
         if !hidden.is_empty() && hidden.len() != frames {
-            return Err("the hidden objects cover another set of frames".to_string());
+            return Err(Fault::CurationHiddenFrames);
         }
         for edit in edits {
             for node in edit.anchors() {
                 if node.time as usize >= frames {
-                    return Err(format!(
-                        "a track edit names the frame {} of {frames}",
-                        node.time
-                    ));
+                    return Err(Fault::TrackEditFrame {
+                        frame: node.time,
+                        frames,
+                    });
                 }
             }
             match edit {
                 TrackEdit::Cut(_) | TrackEdit::Detach { .. } => {}
                 TrackEdit::Join { source, target } => {
                     if target.time <= source.time {
-                        return Err("a track join follows the time axis".to_string());
+                        return Err(Fault::JoinTimeAxis);
                     }
                 }
                 TrackEdit::Divide {
@@ -234,15 +235,15 @@ impl Curation {
                     second,
                 } => {
                     if first.time <= parent.time || second.time <= parent.time {
-                        return Err("a division follows the time axis".to_string());
+                        return Err(Fault::DivisionTimeAxis);
                     }
                     if first.id == second.id {
-                        return Err("a division names two daughter tracks".to_string());
+                        return Err(Fault::DivisionTwoDaughters);
                     }
                 }
                 TrackEdit::Reparent { child, parent } => {
                     if child.time <= parent.time {
-                        return Err("a parent track ends before its daughter starts".to_string());
+                        return Err(Fault::ReparentTimeAxis);
                     }
                 }
                 TrackEdit::Merge {
@@ -251,10 +252,10 @@ impl Curation {
                     child,
                 } => {
                     if first.time >= child.time || second.time >= child.time {
-                        return Err("a merge follows the time axis".to_string());
+                        return Err(Fault::MergeTimeAxis);
                     }
                     if first.id == second.id {
-                        return Err("a merge names two parent tracks".to_string());
+                        return Err(Fault::MergeTwoParents);
                     }
                 }
             }

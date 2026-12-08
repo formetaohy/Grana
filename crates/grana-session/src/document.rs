@@ -11,7 +11,7 @@ use crate::task::{Poll, Progress};
 pub enum Outcome {
     Saved,
     Opened(Box<Project>),
-    Failed(String),
+    Failed(grana_i18n::Fault),
     Cancelled,
 }
 
@@ -119,7 +119,7 @@ fn saved(outcome: Result<(), Error>) -> Outcome {
     match outcome {
         Ok(()) => Outcome::Saved,
         Err(Error::Cancelled) => Outcome::Cancelled,
-        Err(error) => Outcome::Failed(error.to_string()),
+        Err(error) => Outcome::Failed(project_fault(error)),
     }
 }
 
@@ -127,6 +127,24 @@ fn opened(outcome: Result<Project, Error>) -> Outcome {
     match outcome {
         Ok(project) => Outcome::Opened(Box::new(project)),
         Err(Error::Cancelled) => Outcome::Cancelled,
-        Err(error) => Outcome::Failed(error.to_string()),
+        Err(error) => Outcome::Failed(project_fault(error)),
+    }
+}
+
+fn project_fault(error: Error) -> grana_i18n::Fault {
+    match error {
+        Error::Cancelled => grana_i18n::Fault::Cancelled,
+        Error::Write { path, detail } => grana_i18n::Fault::Write {
+            path: path.display().to_string(),
+            detail,
+        },
+        Error::Read { path, detail } => grana_i18n::Fault::Read {
+            path: path.display().to_string(),
+            detail,
+        },
+        Error::Format { path, detail } => grana_i18n::Fault::ProjectFormat {
+            path: path.display().to_string(),
+            detail,
+        },
     }
 }

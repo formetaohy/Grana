@@ -433,6 +433,398 @@ pub enum Fault {
         waiting: usize,
         total: usize,
     },
+    CurationRemovedFrames,
+    CurationHiddenFrames,
+    TrackEditFrame {
+        frame: u32,
+        frames: usize,
+    },
+    JoinTimeAxis,
+    DivisionTimeAxis,
+    DivisionTwoDaughters,
+    ReparentTimeAxis,
+    MergeTimeAxis,
+    MergeTwoParents,
+    FrameMergeKind,
+    SetMergeItself,
+    MergeSourceMissing,
+    MergeTargetMissing,
+    SetMergeKind,
+    MergeFiltered,
+    MergeDerived,
+    MergeSeeded,
+    MergeSeedCycle,
+    SetFramesMismatch {
+        name: String,
+    },
+    SetAlignmentMismatch {
+        name: String,
+    },
+    SetResolutionMismatch {
+        name: String,
+    },
+    CellNucleusMissing {
+        name: String,
+    },
+    CellNucleusFrame {
+        name: String,
+        time: u32,
+    },
+    CellNucleusIndex {
+        name: String,
+        nucleus: u32,
+        cell: usize,
+        time: u32,
+        held: usize,
+    },
+    NucleusLeft {
+        nucleus: u32,
+        cell: usize,
+    },
+    ChannelLimit {
+        base: usize,
+        limit: usize,
+    },
+    DerivedOutsideDataset,
+    DerivedNameMismatch {
+        derived: String,
+        channel: String,
+    },
+    DerivedNameRepeat {
+        name: String,
+    },
+    DerivedReadsForward {
+        name: String,
+    },
+    RatioReadsForward {
+        name: String,
+    },
+    RatioSelfDivide {
+        name: String,
+    },
+    MaskSetMissing {
+        name: String,
+    },
+    DerivedReadsMissing {
+        name: String,
+    },
+    DerivedOperandMissing {
+        name: String,
+        operand: usize,
+    },
+    MaskChannelDataset,
+    MaskSetAbsent,
+    MaskNoObjects {
+        name: String,
+    },
+    MaskAlready {
+        object: String,
+        channel: String,
+    },
+    MaskChannelBinds,
+    DerivedReadsDataset,
+    RatioReadsDataset,
+    RatioDistinct,
+    DerivedHeld {
+        name: String,
+    },
+    RemoveDerivedOnly,
+    DerivedReadByDerived,
+    DerivedMeasured,
+    DerivedAligned,
+    OperatorDerivedOnly,
+    DerivedMissing,
+    OperatorIntensity {
+        name: String,
+    },
+    OperatorKind {
+        name: String,
+    },
+    DerivedMasksMerge,
+    DeleteFrameMissing {
+        time: u32,
+    },
+    DeleteObjectMissing {
+        time: u32,
+        object: u32,
+    },
+    KeepCountMismatch {
+        time: u32,
+        held: usize,
+        named: usize,
+    },
+    ObjectRetain {
+        time: u32,
+        detail: String,
+    },
+    EditRetain {
+        time: u32,
+        detail: String,
+    },
+    CellRescale,
+    FilterSourceLeft {
+        name: String,
+    },
+    FilterNoTable {
+        source: String,
+        derived: String,
+    },
+    FilterKeepsNone {
+        derived: String,
+        source: String,
+    },
+    RecalibrationBlocked {
+        work: String,
+    },
+    RecalibrationScaling {
+        blocked: Vec<Fault>,
+    },
+    RescaleScalarLength,
+    RescaleMaskRadius,
+    RescaleSurfaceRadius,
+    RescaleFilamentLength,
+    RescaleLocalizationLength,
+    MaskRadiusAxis,
+    RegionRotated,
+    MaskRelationLeft {
+        name: String,
+    },
+    MaskRelationMissing {
+        source: String,
+        target: String,
+        time: u32,
+    },
+    MaskRelationMismatch {
+        source: String,
+        target: String,
+        time: u32,
+    },
+    ClassifierFeatures,
+    ClassifierFeatureSet,
+    ClassifierMeasurements,
+    ClassifierMeasurement {
+        key: String,
+    },
+    ClassifierRows,
+    ClassifierSamples {
+        minimum: usize,
+        positives: usize,
+        rows: usize,
+    },
+    ClassifierKeepFeatures,
+    ClassifierWeights,
+    ClassifierFinite,
+    ClassifierPositiveScale,
+    ClassifierAccuracy,
+    PointSamplerChannels {
+        measured: usize,
+        channels: usize,
+    },
+    FilterColumn {
+        key: String,
+    },
+    LassoColumn {
+        key: String,
+    },
+    LassoDegenerate,
+    BrushRadius,
+    BrushPoints,
+    WandTolerance,
+    MaskStrokeLimit {
+        limit: usize,
+        points: usize,
+    },
+    MaskStrokeFinite,
+    MergeAnchors {
+        frame: u32,
+        anchors: usize,
+    },
+    SplitAnchors {
+        frame: u32,
+        anchors: usize,
+    },
+    TrackInterval,
+    TrackIdTwice,
+    TrackNoNodes,
+    TrackConsecutive,
+    DetectionOneTrack,
+    TrackLinkTwice,
+    TrackLinkMissing,
+    TrackChildOrder,
+    TrackLinkDegree,
+    TrackDivideMerge,
+    TrackLinkKind,
+    DetectionTwice,
+    LineageFanIn {
+        detection: u32,
+        frame: u32,
+        sources: usize,
+    },
+    LineageFanOut {
+        detection: u32,
+        frame: u32,
+        targets: usize,
+    },
+    LineageCycle,
+    LineageDivideMerge,
+    LineageLinkKind,
+    MaskVoxels {
+        voxels: u64,
+        radius: f32,
+    },
+    FilamentRescale,
+    ProfileChannels,
+    ProfileVoxelSize,
+    ProfileOutside,
+    ProfileNoVoxel,
+    RecoveryStore,
+    RecoverySerialize {
+        detail: String,
+    },
+    RecoveryDocument,
+    FilterInputNeeded,
+    FilterTimepoint,
+    ObjectSetBusy,
+    MeasurementTableMissing,
+    ObjectSetMissing,
+    DatasetNotOpen,
+    ObjectTracksMissing,
+    FilterKeepsNoObject,
+    ObjectSetNoFilter,
+    EditSceneLeft,
+    ObjectSetEditsMissing,
+    SurfaceEditedSet,
+    EditSurfaceTwice,
+    MergeTwoSurfaces,
+    EditNoSurface,
+    SurfaceEditKindOnly,
+    SurfaceEditMissing {
+        time: u32,
+        surfaces: usize,
+    },
+    EditSurfacesFrame,
+    FilterObjectSet,
+    FilterColumnIndex,
+    LassoPolygon,
+    EditSetLeft,
+    DatasetBeforePaint,
+    ExportAlreadyRunning,
+    LocalizationSpotExport,
+    LabelExportRunning,
+    LabelDetection,
+    LabelNoZarr,
+    GeffObjectsEmpty {
+        name: String,
+    },
+    GeffSurfaceMissing {
+        object: usize,
+    },
+    GeffCellMissing {
+        object: usize,
+    },
+    GeffFilamentMissing {
+        object: usize,
+    },
+    GeffMeshAbsent,
+    GeffObjectMesh {
+        object: usize,
+    },
+    SampleNoTriangle,
+    SampleNoEdge,
+    SampleExtent,
+    SampleFiniteExtent,
+    SampleObjectOutside,
+    SuperresTableAbsent,
+    SuperresSlice {
+        slices: usize,
+        slice: usize,
+    },
+    SuperresComposeTwo,
+    LocalizationTableRender,
+    LocalizationTableExport,
+    LocalizationTableCluster,
+    SuperresSpotSet,
+    LocalizationCamera,
+    DatasetStillOpening,
+    DatasetBeforeAnalysis,
+    MoleculeSpotSet,
+    DatasetBeforeCapture,
+    DatasetBeforeProtocol,
+    ImarisChannels,
+    DatasetChannels {
+        count: usize,
+        limit: usize,
+    },
+    DatasetFingerprint {
+        detail: String,
+    },
+    ImportsObjects {
+        path: String,
+        detail: String,
+    },
+    ProjectFormat {
+        path: String,
+        detail: String,
+    },
+    StitchGrid {
+        columns: usize,
+        rows: usize,
+        tiles: usize,
+    },
+    ImportFramesGeometry,
+    MeshVertexLimit,
+    SurfaceTriangleVertex,
+    ProtocolChannelLimit {
+        derived: usize,
+        base: usize,
+        limit: usize,
+    },
+    ObjectMixedFrames,
+    FilamentLength,
+    SurfaceEmpty,
+    SurfaceEnclosesNoVolume,
+    SurfaceExtentDegenerate,
+    ObjectHoldsNoMesh,
+    ObjectsHoldNoMesh {
+        count: usize,
+    },
+    MeshExports {
+        detail: String,
+    },
+    PackageExists {
+        path: String,
+    },
+    ProtocolRemovedFrame {
+        frame: u32,
+        frames: usize,
+    },
+    ProtocolHiddenFrame {
+        frame: u32,
+        frames: usize,
+    },
+    TrackEditObject {
+        frame: u32,
+        position: [f32; 3],
+    },
+    MaskEditMode {
+        mode: String,
+    },
+    DeformLatticeMissing {
+        frame: usize,
+    },
+    DeformLatticeCount {
+        frame: usize,
+        nodes: u64,
+        lattice: u64,
+    },
+    RegistrationLatticeMissing {
+        channel: usize,
+    },
+    RegistrationLatticeCount {
+        channel: usize,
+        nodes: u64,
+        lattice: u64,
+    },
     External {
         detail: String,
     },
@@ -1382,6 +1774,948 @@ impl Fault {
                 true => format!("{path} could not be opened"),
                 false => format!("无法打开 {path}"),
             },
+            Self::CurationRemovedFrames => match english {
+                true => "the manual removals cover another set of frames".to_string(),
+                false => "手动移除覆盖的是另一组帧".to_string(),
+            },
+            Self::CurationHiddenFrames => match english {
+                true => "the hidden objects cover another set of frames".to_string(),
+                false => "隐藏对象覆盖的是另一组帧".to_string(),
+            },
+            Self::TrackEditFrame { frame, frames } => match english {
+                true => format!("a track edit names the frame {frame} of {frames}"),
+                false => format!("轨迹编辑指定的第 {frame} 帧超出 {frames} 帧范围"),
+            },
+            Self::JoinTimeAxis => match english {
+                true => "a track join follows the time axis".to_string(),
+                false => "轨迹连接必须沿时间轴方向".to_string(),
+            },
+            Self::DivisionTimeAxis => match english {
+                true => "a division follows the time axis".to_string(),
+                false => "分裂必须沿时间轴方向".to_string(),
+            },
+            Self::DivisionTwoDaughters => match english {
+                true => "a division names two daughter tracks".to_string(),
+                false => "分裂需要指定两条子轨迹".to_string(),
+            },
+            Self::ReparentTimeAxis => match english {
+                true => "a parent track ends before its daughter starts".to_string(),
+                false => "父轨迹必须在子轨迹开始前结束".to_string(),
+            },
+            Self::MergeTimeAxis => match english {
+                true => "a merge follows the time axis".to_string(),
+                false => "合并必须沿时间轴方向".to_string(),
+            },
+            Self::MergeTwoParents => match english {
+                true => "a merge names two parent tracks".to_string(),
+                false => "合并需要指定两条父轨迹".to_string(),
+            },
+            Self::FrameMergeKind => match english {
+                true => "an object frame merges into a frame of its own kind".to_string(),
+                false => "对象帧只能合并到同类型的帧".to_string(),
+            },
+            Self::SetMergeItself => match english {
+                true => "an object set merges into another object set".to_string(),
+                false => "对象集只能合并到另一个对象集".to_string(),
+            },
+            Self::MergeSourceMissing => match english {
+                true => "the absorbed object set is missing from the scene".to_string(),
+                false => "被吸收的对象集不在场景中".to_string(),
+            },
+            Self::MergeTargetMissing => match english {
+                true => "the merged object set is missing from the scene".to_string(),
+                false => "被合并的对象集不在场景中".to_string(),
+            },
+            Self::SetMergeKind => match english {
+                true => "an object set merges into a set of its own kind".to_string(),
+                false => "对象集只能合并到同类型的对象集".to_string(),
+            },
+            Self::MergeFiltered => match english {
+                true => "an object set that other object sets filter from cannot be merged"
+                    .to_string(),
+                false => "被其他对象集过滤的对象集不能合并".to_string(),
+            },
+            Self::MergeDerived => match english {
+                true => "an object set derived from the merged object set cannot be merged into it"
+                    .to_string(),
+                false => "从被合并对象集派生的对象集不能合并进它".to_string(),
+            },
+            Self::MergeSeeded => match english {
+                true => "an object set seeded by the merged object set cannot absorb it"
+                    .to_string(),
+                false => "以被合并对象集为种子的对象集不能吸收它".to_string(),
+            },
+            Self::MergeSeedCycle => match english {
+                true => "the merge would close a cycle of seed sources".to_string(),
+                false => "合并会形成种子来源的循环".to_string(),
+            },
+            Self::SetFramesMismatch { name } => match english {
+                true => format!("the object set {name} covers another set of frames"),
+                false => format!("对象集 {name} 覆盖的是另一组帧"),
+            },
+            Self::SetAlignmentMismatch { name } => match english {
+                true => format!("the object set {name} stands in another frame"),
+                false => format!("对象集 {name} 处于另一个坐标系"),
+            },
+            Self::SetResolutionMismatch { name } => match english {
+                true => format!("the object set {name} detects another resolution"),
+                false => format!("对象集 {name} 检测的是另一种分辨率"),
+            },
+            Self::CellNucleusMissing { name } => match english {
+                true => format!(
+                    "the cell object set {name} names no nucleus set the scene still holds"
+                ),
+                false => format!("细胞对象集 {name} 指定的核对象集不在场景中"),
+            },
+            Self::CellNucleusFrame { name, time } => match english {
+                true => format!(
+                    "the cell object set {name} grows from a nucleus set that holds no frame {time}"
+                ),
+                false => format!("细胞对象集 {name} 生长的核对象集没有第 {time} 帧"),
+            },
+            Self::CellNucleusIndex {
+                name,
+                nucleus,
+                cell,
+                time,
+                held,
+            } => match english {
+                true => format!(
+                    "the cell object set {name} names the nucleus {nucleus} of cell {cell} at frame {time}, and the set it grew from holds {held} other nuclei"
+                ),
+                false => format!(
+                    "细胞对象集 {name} 引用了第 {time} 帧细胞 {cell} 的核 {nucleus}，而其生长的核对象集只持有另外 {held} 个核"
+                ),
+            },
+            Self::NucleusLeft { nucleus, cell } => match english {
+                true => format!(
+                    "the nucleus {nucleus} of cell {cell} left the object set it grew from"
+                ),
+                false => format!("细胞 {cell} 的核 {nucleus} 离开了其生长的对象集"),
+            },
+            Self::ChannelLimit { base, limit } => match english {
+                true => format!("the dataset holds {base} channels and grana displays at most {limit}"),
+                false => format!("数据集有 {base} 个通道，grana 最多显示 {limit} 个"),
+            },
+            Self::DerivedOutsideDataset => match english {
+                true => "a derived channel lies outside the dataset".to_string(),
+                false => "派生通道超出数据集范围".to_string(),
+            },
+            Self::DerivedNameMismatch { derived, channel } => match english {
+                true => format!(
+                    "the derived channel {derived} does not match the dataset channel {channel}"
+                ),
+                false => format!("派生通道 {derived} 与数据集通道 {channel} 不一致"),
+            },
+            Self::DerivedNameRepeat { name } => match english {
+                true => format!("the derived channel {name} repeats a channel name"),
+                false => format!("派生通道 {name} 重复了通道名"),
+            },
+            Self::DerivedReadsForward { name } => match english {
+                true => format!("the derived channel {name} reads a channel that follows it"),
+                false => format!("派生通道 {name} 读取了排在它之后的通道"),
+            },
+            Self::RatioReadsForward { name } => match english {
+                true => format!("the ratio channel {name} divides a channel that follows it"),
+                false => format!("比值通道 {name} 除了排在它之后的通道"),
+            },
+            Self::RatioSelfDivide { name } => match english {
+                true => format!("the ratio channel {name} divides two distinct channels"),
+                false => format!("比值通道 {name} 只能除两个不同的通道"),
+            },
+            Self::MaskSetMissing { name } => match english {
+                true => format!(
+                    "the mask channel {name} names an object set that left the scene"
+                ),
+                false => format!("掩膜通道 {name} 指定的对象集已离开场景"),
+            },
+            Self::DerivedReadsMissing { name } => match english {
+                true => format!(
+                    "the derived channel {name} reads a channel the dataset does not hold"
+                ),
+                false => format!("派生通道 {name} 读取了数据集没有的通道"),
+            },
+            Self::DerivedOperandMissing { name, operand } => match english {
+                true => format!(
+                    "the derived channel {name} reads the channel {operand} the dataset does not hold"
+                ),
+                false => format!("派生通道 {name} 读取了数据集没有的通道 {operand}"),
+            },
+            Self::MaskChannelDataset => match english {
+                true => "a mask channel masks a channel of the dataset".to_string(),
+                false => "掩膜通道只能掩膜数据集的通道".to_string(),
+            },
+            Self::MaskSetAbsent => match english {
+                true => "the masked object set is missing from the scene".to_string(),
+                false => "被掩膜的对象集不在场景中".to_string(),
+            },
+            Self::MaskNoObjects { name } => match english {
+                true => format!("{name} detected no objects to mask"),
+                false => format!("{name} 没有可掩膜的检测对象"),
+            },
+            Self::MaskAlready { object, channel } => match english {
+                true => format!("{object} already masks {channel}"),
+                false => format!("{object} 已经掩膜了 {channel}"),
+            },
+            Self::MaskChannelBinds => match english {
+                true => "a mask channel binds the objects it masks".to_string(),
+                false => "掩膜通道必须绑定其掩膜的对象".to_string(),
+            },
+            Self::DerivedReadsDataset => match english {
+                true => "a derived channel reads a channel of the dataset".to_string(),
+                false => "派生通道只能读取数据集的通道".to_string(),
+            },
+            Self::RatioReadsDataset => match english {
+                true => "a ratio channel divides a channel of the dataset".to_string(),
+                false => "比值通道只能除数据集的通道".to_string(),
+            },
+            Self::RatioDistinct => match english {
+                true => "a ratio channel divides two distinct channels".to_string(),
+                false => "比值通道只能除两个不同的通道".to_string(),
+            },
+            Self::DerivedHeld { name } => match english {
+                true => format!("the scene already holds {name}"),
+                false => format!("场景已持有 {name}"),
+            },
+            Self::RemoveDerivedOnly => match english {
+                true => "only a derived channel can be removed".to_string(),
+                false => "只有派生通道可以移除".to_string(),
+            },
+            Self::DerivedReadByDerived => match english {
+                true => "a derived channel reads this derived channel".to_string(),
+                false => "有派生通道读取了这个派生通道".to_string(),
+            },
+            Self::DerivedMeasured => match english {
+                true => "an object set measures this derived channel".to_string(),
+                false => "有对象集在量测这个派生通道".to_string(),
+            },
+            Self::DerivedAligned => match english {
+                true => "the drift correction aligns this derived channel".to_string(),
+                false => "漂移校正正在对齐这个派生通道".to_string(),
+            },
+            Self::OperatorDerivedOnly => match english {
+                true => "only a derived channel is an operator".to_string(),
+                false => "只有派生通道是算子".to_string(),
+            },
+            Self::DerivedMissing => match english {
+                true => "the derived channel is missing from the scene".to_string(),
+                false => "派生通道不在场景中".to_string(),
+            },
+            Self::OperatorIntensity { name } => match english {
+                true => format!("the operator channel {name} declares a positive intensity span"),
+                false => format!("算子通道 {name} 需要正的强度范围"),
+            },
+            Self::OperatorKind { name } => match english {
+                true => format!("{name} is not the kind of operator this change edits"),
+                false => format!("{name} 不是此更改所编辑的算子类型"),
+            },
+            Self::DerivedMasksMerge => match english {
+                true => "a mask channel derives from the merged object set".to_string(),
+                false => "掩膜通道派生自被合并的对象集".to_string(),
+            },
+            Self::DeleteFrameMissing { time } => match english {
+                true => format!("the deleted objects name the frame {time} of no picture"),
+                false => format!("被删除对象指定的第 {time} 帧没有图像"),
+            },
+            Self::DeleteObjectMissing { time, object } => match english {
+                true => format!("the frame {time} holds no object {object} of the set"),
+                false => format!("第 {time} 帧没有对象集中的对象 {object}"),
+            },
+            Self::KeepCountMismatch {
+                time,
+                held,
+                named,
+            } => match english {
+                true => format!("the frame {time} holds {held} objects and {named} are named"),
+                false => format!("第 {time} 帧有 {held} 个对象，却指定了 {named} 个"),
+            },
+            Self::ObjectRetain { time, detail } => match english {
+                true => format!("the objects of frame {time} cannot be dropped: {detail}"),
+                false => format!("第 {time} 帧的对象无法移除：{detail}"),
+            },
+            Self::EditRetain { time, detail } => match english {
+                true => format!(
+                    "the edits of frame {time} cannot drop the objects they hide: {detail}"
+                ),
+                false => format!("第 {time} 帧的编辑无法移除其隐藏的对象：{detail}"),
+            },
+            Self::CellRescale => match english {
+                true => {
+                    "a cell frame is rescaled with the nucleus statistics of the set it grew from"
+                        .to_string()
+                }
+                false => "细胞帧需要用其生长对象集的核统计来重缩放".to_string(),
+            },
+            Self::FilterSourceLeft { name } => match english {
+                true => format!("{name} filters an object set that left the scene"),
+                false => format!("{name} 过滤的对象集已离开场景"),
+            },
+            Self::FilterNoTable { source, derived } => match english {
+                true => format!("{source} holds no objects to filter into {derived}"),
+                false => format!("{source} 没有可过滤进 {derived} 的对象"),
+            },
+            Self::FilterKeepsNone { derived, source } => match english {
+                true => format!("the filter of {derived} keeps no object of {source}"),
+                false => format!("{derived} 的过滤器没有保留 {source} 的任何对象"),
+            },
+            Self::RecalibrationBlocked { work } => match english {
+                true => format!(
+                    "the voxel size cannot change while the scene holds {work}; delete it first"
+                ),
+                false => format!("场景持有 {work} 时无法更改体素大小；请先删除"),
+            },
+            Self::RecalibrationScaling { blocked } => {
+                let detail = blocked
+                    .iter()
+                    .map(|fault| fault.text(language))
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                match english {
+                    true => format!(
+                        "a per-axis voxel size cannot carry {detail}; change the axes together, or discard the results"
+                    ),
+                    false => format!("逐轴不同的体素大小无法承载 {detail}；请同时更改各轴，或丢弃结果"),
+                }
+            }
+            Self::RescaleScalarLength => match english {
+                true => "a derived channel with a scalar smoothing or background length".to_string(),
+                false => "带有标量平滑或背景长度的派生通道".to_string(),
+            },
+            Self::RescaleMaskRadius => match english {
+                true => "an analysis mask with a positive radius".to_string(),
+                false => "半径为正的分析掩膜".to_string(),
+            },
+            Self::RescaleSurfaceRadius => match english {
+                true => "a surface object set with a positive opening or closing radius".to_string(),
+                false => "开运算或闭运算半径为正的表面对象集".to_string(),
+            },
+            Self::RescaleFilamentLength => match english {
+                true => "a filament object set whose length filter is a scalar length".to_string(),
+                false => "长度过滤为标量长度的纤维对象集".to_string(),
+            },
+            Self::RescaleLocalizationLength => match english {
+                true => "a localization object set with a scalar precision or cluster radius"
+                    .to_string(),
+                false => "精度或聚类半径为标量的定位对象集".to_string(),
+            },
+            Self::MaskRadiusAxis => match english {
+                true => {
+                    "the analysis mask radius is one length for every axis, and a per-axis voxel size cannot carry it; set the mask radius to 0 or change the axes together"
+                        .to_string()
+                }
+                false => "分析掩膜半径对各轴是同一长度，逐轴不同的体素大小无法承载；请将掩膜半径设为 0 或同时更改各轴".to_string(),
+            },
+            Self::RegionRotated => match english {
+                true => {
+                    "the region is rotated away from the voxel axes and the new voxel size cannot re-express it; align the region to the axes first"
+                        .to_string()
+                }
+                false => "区域相对体素轴有旋转，新的体素大小无法表达它；请先将区域对齐到坐标轴".to_string(),
+            },
+            Self::MaskRelationLeft { name } => match english {
+                true => format!(
+                    "the analysis mask relates {name} to an object set that left the scene"
+                ),
+                false => format!("分析掩膜将 {name} 关联到已离开场景的对象集"),
+            },
+            Self::MaskRelationMissing {
+                source,
+                target,
+                time,
+            } => match english {
+                true => format!(
+                    "the analysis mask needs the relation of {source} to {target} at frame {time}"
+                ),
+                false => format!("分析掩膜需要 {source} 与 {target} 在第 {time} 帧的关系"),
+            },
+            Self::MaskRelationMismatch {
+                source,
+                target,
+                time,
+            } => match english {
+                true => format!(
+                    "the relation of {source} to {target} measures other objects at frame {time} than the frame holds"
+                ),
+                false => format!(
+                    "{source} 与 {target} 的关系在第 {time} 帧量测的对象与该帧持有的不一致"
+                ),
+            },
+            Self::ClassifierFeatures => match english {
+                true => "a classifier trains on at least one measurement".to_string(),
+                false => "分类器至少需要一个量测来训练".to_string(),
+            },
+            Self::ClassifierFeatureSet => match english {
+                true => "a classifier trains on measurements of its object set".to_string(),
+                false => "分类器只能训练其对象集的量测".to_string(),
+            },
+            Self::ClassifierMeasurements => match english {
+                true => "the object set holds no measurements to train on".to_string(),
+                false => "对象集没有可训练的量测".to_string(),
+            },
+            Self::ClassifierMeasurement { key } => match english {
+                true => format!("the table holds no {key} measurement"),
+                false => format!("量测表没有 {key} 量测"),
+            },
+            Self::ClassifierRows => match english {
+                true => "a training row lies outside the measurement table".to_string(),
+                false => "训练行超出量测表范围".to_string(),
+            },
+            Self::ClassifierSamples {
+                minimum,
+                positives,
+                rows,
+            } => match english {
+                true => format!(
+                    "a classifier needs at least {minimum} kept and {minimum} excluded objects with finite measurements, and the gate keeps {positives} of {rows}"
+                ),
+                false => format!(
+                    "分类器需要至少 {minimum} 个保留与 {minimum} 个排除且量测有限的对象，而当前门控保留了 {rows} 个中的 {positives} 个"
+                ),
+            },
+            Self::ClassifierKeepFeatures => match english {
+                true => "a classifier keeps at least one measurement".to_string(),
+                false => "分类器至少保留一个量测".to_string(),
+            },
+            Self::ClassifierWeights => match english {
+                true => "a classifier keeps one weight per measurement".to_string(),
+                false => "分类器为每个量测保留一个权重".to_string(),
+            },
+            Self::ClassifierFinite => match english {
+                true => "a classifier keeps finite coefficients".to_string(),
+                false => "分类器的系数必须有限".to_string(),
+            },
+            Self::ClassifierPositiveScale => match english {
+                true => "a classifier scales its measurements by positive factors".to_string(),
+                false => "分类器以正因子缩放量测".to_string(),
+            },
+            Self::ClassifierAccuracy => match english {
+                true => "a classifier records a finite accuracy".to_string(),
+                false => "分类器记录的准确度必须有限".to_string(),
+            },
+            Self::PointSamplerChannels { measured, channels } => match english {
+                true => format!(
+                    "the point sampler measured {measured} channels where the dataset holds {channels}"
+                ),
+                false => format!("测量点采样器量测了 {measured} 个通道，而数据集有 {channels} 个"),
+            },
+            Self::FilterColumn { key } => match english {
+                true => format!("the derived object set filters the missing column {key}"),
+                false => format!("派生对象集过滤的是缺失的列 {key}"),
+            },
+            Self::LassoColumn { key } => match english {
+                true => format!("the derived object set gates the missing column {key}"),
+                false => format!("派生对象集套索的是缺失的列 {key}"),
+            },
+            Self::LassoDegenerate => match english {
+                true => "the derived object set gates a degenerate polygon".to_string(),
+                false => "派生对象集套索的是退化多边形".to_string(),
+            },
+            Self::BrushRadius => match english {
+                true => "a brush stroke carries a positive radius".to_string(),
+                false => "笔刷笔画需要正的半径".to_string(),
+            },
+            Self::BrushPoints => match english {
+                true => "a brush stroke paints at least one point".to_string(),
+                false => "笔刷笔画至少绘制一个点".to_string(),
+            },
+            Self::WandTolerance => match english {
+                true => "a wand stroke carries a unit tolerance".to_string(),
+                false => "魔棒笔画需要单位容差".to_string(),
+            },
+            Self::MaskStrokeLimit { limit, points } => match english {
+                true => format!("a mask stroke reaches {limit} points and names {points}"),
+                false => format!("掩膜笔画上限为 {limit} 个点，却指定了 {points} 个"),
+            },
+            Self::MaskStrokeFinite => match english {
+                true => "a mask stroke paints finite points".to_string(),
+                false => "掩膜笔画必须绘制有限点".to_string(),
+            },
+            Self::MergeAnchors { frame, anchors } => match english {
+                true => format!(
+                    "a merge of frame {frame} joins at least two objects and names {anchors}"
+                ),
+                false => format!("第 {frame} 帧的合并至少连接两个对象，却指定了 {anchors} 个"),
+            },
+            Self::SplitAnchors { frame, anchors } => match english {
+                true => format!(
+                    "a split of frame {frame} divides one object and names {anchors}"
+                ),
+                false => format!("第 {frame} 帧的拆分只能分割一个对象，却指定了 {anchors} 个"),
+            },
+            Self::TrackInterval => match english {
+                true => "the frame interval is a positive duration".to_string(),
+                false => "帧间隔必须是正时长".to_string(),
+            },
+            Self::TrackIdTwice => match english {
+                true => "a track id appears twice".to_string(),
+                false => "轨迹编号出现了两次".to_string(),
+            },
+            Self::TrackNoNodes => match english {
+                true => "a track holds at least one node".to_string(),
+                false => "轨迹至少持有一个节点".to_string(),
+            },
+            Self::TrackConsecutive => match english {
+                true => "track nodes follow consecutive frames".to_string(),
+                false => "轨迹节点必须处于连续帧".to_string(),
+            },
+            Self::DetectionOneTrack => match english {
+                true => "every detection belongs to one track".to_string(),
+                false => "每个检测必须属于一条轨迹".to_string(),
+            },
+            Self::TrackLinkTwice => match english {
+                true => "a track link appears twice".to_string(),
+                false => "轨迹链接出现了两次".to_string(),
+            },
+            Self::TrackLinkMissing => match english {
+                true => "a track link names a missing track".to_string(),
+                false => "轨迹链接指定了缺失的轨迹".to_string(),
+            },
+            Self::TrackChildOrder => match english {
+                true => "a child track starts after its parent ends".to_string(),
+                false => "子轨迹必须在父轨迹结束后开始".to_string(),
+            },
+            Self::TrackLinkDegree => match english {
+                true => "a track follows at most two tracks and leads to two".to_string(),
+                false => "一条轨迹最多连接两条轨迹并分出两条".to_string(),
+            },
+            Self::TrackDivideMerge => match english {
+                true => "a track divides into a merge".to_string(),
+                false => "轨迹不能分裂成合并".to_string(),
+            },
+            Self::TrackLinkKind => match english {
+                true => "a track link carries the wrong kind".to_string(),
+                false => "轨迹链接的类型不正确".to_string(),
+            },
+            Self::DetectionTwice => match english {
+                true => "a detection appears twice".to_string(),
+                false => "检测出现了两次".to_string(),
+            },
+            Self::LineageFanIn {
+                detection,
+                frame,
+                sources,
+            } => match english {
+                true => format!(
+                    "the detection {detection} of the frame {frame} follows {sources} detections"
+                ),
+                false => format!("第 {frame} 帧的检测 {detection} 跟随了 {sources} 个检测"),
+            },
+            Self::LineageFanOut {
+                detection,
+                frame,
+                targets,
+            } => match english {
+                true => format!(
+                    "the detection {detection} of the frame {frame} leads to {targets} detections"
+                ),
+                false => format!("第 {frame} 帧的检测 {detection} 分出了 {targets} 个检测"),
+            },
+            Self::LineageCycle => match english {
+                true => "the detections of a lineage form a cycle".to_string(),
+                false => "谱系的检测形成了循环".to_string(),
+            },
+            Self::LineageDivideMerge => match english {
+                true => "a detection divides into a merge".to_string(),
+                false => "检测不能分裂成合并".to_string(),
+            },
+            Self::LineageLinkKind => match english {
+                true => "a lineage link carries a kind its detections do not hold".to_string(),
+                false => "谱系链接的类型与其检测不符".to_string(),
+            },
+            Self::MaskVoxels { voxels, radius } => match english {
+                true => format!(
+                    "the analysis mask holds {voxels} voxels and cannot grow by {radius} µm"
+                ),
+                false => format!("分析掩膜有 {voxels} 个体素，无法膨胀 {radius} µm"),
+            },
+            Self::FilamentRescale => match english {
+                true => {
+                    "the filament set keeps no centreline to measure its lengths from, so a per-axis voxel size cannot carry it"
+                        .to_string()
+                }
+                false => "纤维集没有中心线来量测长度，逐轴不同的体素大小无法承载它".to_string(),
+            },
+            Self::ProfileChannels => match english {
+                true => "a profile samples at least one channel".to_string(),
+                false => "剖面至少采样一个通道".to_string(),
+            },
+            Self::ProfileVoxelSize => match english {
+                true => "the dataset declares a positive voxel size".to_string(),
+                false => "数据集的体素大小必须为正".to_string(),
+            },
+            Self::ProfileOutside => match english {
+                true => "a profile segment falls outside the dataset".to_string(),
+                false => "剖面线段超出数据集范围".to_string(),
+            },
+            Self::ProfileNoVoxel => match english {
+                true => "a profile segment covers no voxel".to_string(),
+                false => "剖面线段没有覆盖任何体素".to_string(),
+            },
+            Self::RecoveryStore => match english {
+                true => "the recovery store is not available".to_string(),
+                false => "恢复存储不可用".to_string(),
+            },
+            Self::RecoverySerialize { detail } => match english {
+                true => format!("the recovery does not serialize: {detail}"),
+                false => format!("恢复记录无法序列化：{detail}"),
+            },
+            Self::RecoveryDocument => match english {
+                true => "the analysis holds no recoverable document".to_string(),
+                false => "分析没有可恢复的文档".to_string(),
+            },
+            Self::FilterInputNeeded => match english {
+                true => "a statistics filter or lasso is needed".to_string(),
+                false => "需要统计过滤器或套索".to_string(),
+            },
+            Self::FilterTimepoint => match english {
+                true => "objects cannot be filtered by a timepoint table".to_string(),
+                false => "对象不能按时间点表过滤".to_string(),
+            },
+            Self::ObjectSetBusy => match english {
+                true => "the object set is busy with an analysis".to_string(),
+                false => "对象集正在分析中".to_string(),
+            },
+            Self::MeasurementTableMissing => match english {
+                true => "the object set holds no measurement table".to_string(),
+                false => "对象集没有量测表".to_string(),
+            },
+            Self::ObjectSetMissing => match english {
+                true => "the object set is missing from the scene".to_string(),
+                false => "对象集不在场景中".to_string(),
+            },
+            Self::DatasetNotOpen => match english {
+                true => "no dataset is open".to_string(),
+                false => "没有打开的数据集".to_string(),
+            },
+            Self::ObjectTracksMissing => match english {
+                true => "the object set carries no tracks".to_string(),
+                false => "对象集没有轨迹".to_string(),
+            },
+            Self::FilterKeepsNoObject => match english {
+                true => "the statistics filters keep no object".to_string(),
+                false => "统计过滤器没有保留任何对象".to_string(),
+            },
+            Self::ObjectSetNoFilter => match english {
+                true => "the object set holds no statistics filter".to_string(),
+                false => "对象集没有统计过滤器".to_string(),
+            },
+            Self::EditSceneLeft => match english {
+                true => "the scene left before its edit started".to_string(),
+                false => "场景在编辑开始前已离开".to_string(),
+            },
+            Self::ObjectSetEditsMissing => match english {
+                true => "the object set carries no edits".to_string(),
+                false => "对象集没有编辑".to_string(),
+            },
+            Self::SurfaceEditedSet => match english {
+                true => "the object set carries surface edits".to_string(),
+                false => "对象集带有表面编辑".to_string(),
+            },
+            Self::EditSurfaceTwice => match english {
+                true => "the surface edit names one surface twice".to_string(),
+                false => "表面编辑重复指定了同一表面".to_string(),
+            },
+            Self::MergeTwoSurfaces => match english {
+                true => "merging needs two distinct surfaces".to_string(),
+                false => "合并需要两个不同的表面".to_string(),
+            },
+            Self::EditNoSurface => match english {
+                true => "the object set holds no surface here".to_string(),
+                false => "对象集在此没有表面".to_string(),
+            },
+            Self::SurfaceEditKindOnly => match english {
+                true => "only surfaces can be merged or split".to_string(),
+                false => "只有表面可以合并或拆分".to_string(),
+            },
+            Self::SurfaceEditMissing { time, surfaces } => match english {
+                true => format!(
+                    "the frame {time} holds {surfaces} surfaces but not the one it edits"
+                ),
+                false => format!("第 {time} 帧有 {surfaces} 个表面，但没有被编辑的那个"),
+            },
+            Self::FilterObjectSet => match english {
+                true => "choose an object set before filtering objects".to_string(),
+                false => "过滤对象前请先选择一个对象集".to_string(),
+            },
+            Self::FilterColumnIndex => match english {
+                true => "the statistics filter names a missing column".to_string(),
+                false => "统计过滤器指定了缺失的列".to_string(),
+            },
+            Self::LassoPolygon => match english {
+                true => "the statistics lasso gates a degenerate polygon".to_string(),
+                false => "统计套索的是退化多边形".to_string(),
+            },
+            Self::EditSetLeft => match english {
+                true => "the edited object set left the scene".to_string(),
+                false => "被编辑的对象集已离开场景".to_string(),
+            },
+            Self::DatasetBeforePaint => match english {
+                true => "open a dataset before painting a mask".to_string(),
+                false => "绘制掩膜前请先打开数据集".to_string(),
+            },
+            Self::EditSurfacesFrame => match english {
+                true => "the edited surfaces share no frame".to_string(),
+                false => "被编辑的表面不在同一帧".to_string(),
+            },
+            Self::ExportAlreadyRunning => match english {
+                true => "an export is already running".to_string(),
+                false => "已有导出在运行".to_string(),
+            },
+            Self::LabelExportRunning => match english {
+                true => "a label export is already running".to_string(),
+                false => "标签导出已在运行".to_string(),
+            },
+            Self::LocalizationSpotExport => match english {
+                true => "only a spot object set exports localizations".to_string(),
+                false => "只有点对象集才能导出定位点".to_string(),
+            },
+            Self::LabelDetection => match english {
+                true => "the object set is being detected before it is labelled".to_string(),
+                false => "对象集正在检测中，之后才能标记".to_string(),
+            },
+            Self::LabelNoZarr => match english {
+                true => "the dataset has no OME-Zarr folder to label".to_string(),
+                false => "数据集没有可标记的 OME-Zarr 目录".to_string(),
+            },
+            Self::GeffObjectsEmpty { name } => match english {
+                true => format!("{name} holds no visible object to export"),
+                false => format!("{name} 没有可导出的可见对象"),
+            },
+            Self::GeffSurfaceMissing { object } => match english {
+                true => format!("the surface {object} left its frame"),
+                false => format!("表面 {object} 已离开其所在帧"),
+            },
+            Self::GeffCellMissing { object } => match english {
+                true => format!("the cell {object} left its frame"),
+                false => format!("细胞 {object} 已离开其所在帧"),
+            },
+            Self::GeffFilamentMissing { object } => match english {
+                true => format!("the filament {object} left its frame"),
+                false => format!("纤维丝 {object} 已离开其所在帧"),
+            },
+            Self::GeffMeshAbsent => match english {
+                true => "the object frame carries no mesh".to_string(),
+                false => "对象帧没有携带网格".to_string(),
+            },
+            Self::GeffObjectMesh { object } => match english {
+                true => format!("the object {object} carries no mesh"),
+                false => format!("对象 {object} 没有携带网格"),
+            },
+            Self::SampleNoTriangle => match english {
+                true => "the surface holds no triangle to sample".to_string(),
+                false => "表面没有可采样的三角形".to_string(),
+            },
+            Self::SampleNoEdge => match english {
+                true => "the filament holds no edge to sample".to_string(),
+                false => "纤维没有可采样的边".to_string(),
+            },
+            Self::SampleExtent => match english {
+                true => "the sampled region disagrees with its extent".to_string(),
+                false => "采样区域与其范围不一致".to_string(),
+            },
+            Self::SampleFiniteExtent => match english {
+                true => "the sampled object holds a finite extent".to_string(),
+                false => "被采样对象的范围必须有限".to_string(),
+            },
+            Self::SampleObjectOutside => match english {
+                true => "the sampled object lies outside the dataset".to_string(),
+                false => "被采样对象超出数据集范围".to_string(),
+            },
+            Self::SuperresTableAbsent => match english {
+                true => "the object set holds no super-resolution image".to_string(),
+                false => "对象集没有超分辨率图像".to_string(),
+            },
+            Self::SuperresSlice { slices, slice } => match english {
+                true => format!(
+                    "the super-resolution image holds {slices} slices and slice {slice} is past its deepest"
+                ),
+                false => {
+                    format!("超分辨率图像有 {slices} 层切片，第 {slice} 层超出其最深层")
+                }
+            },
+            Self::SuperresComposeTwo => match english {
+                true => {
+                    "render at least two localization channels before composing their image"
+                        .to_string()
+                }
+                false => "合成图像前请先渲染至少两个定位通道".to_string(),
+            },
+            Self::LocalizationTableRender => match english {
+                true => "the object set carries no localization table to render".to_string(),
+                false => "对象集没有可渲染的定位表".to_string(),
+            },
+            Self::LocalizationTableExport => match english {
+                true => "the object set carries no localization table to export".to_string(),
+                false => "对象集没有可导出的定位表".to_string(),
+            },
+            Self::LocalizationTableCluster => match english {
+                true => "the object set carries no localization table to cluster".to_string(),
+                false => "对象集没有可聚类的定位表".to_string(),
+            },
+            Self::SuperresSpotSet => match english {
+                true => "a super-resolution image renders a spot object set".to_string(),
+                false => "超分辨率图像只能渲染点状对象集".to_string(),
+            },
+            Self::LocalizationCamera => match english {
+                true => "the localization table carries no camera pixel".to_string(),
+                false => "定位表没有相机像素".to_string(),
+            },
+            Self::DatasetStillOpening => match english {
+                true => "the dataset is still opening".to_string(),
+                false => "数据集仍在打开中".to_string(),
+            },
+            Self::DatasetBeforeAnalysis => match english {
+                true => "open a dataset before analysing it".to_string(),
+                false => "分析前请先打开数据集".to_string(),
+            },
+            Self::MoleculeSpotSet => match english {
+                true => "molecules cluster a spot object set".to_string(),
+                false => "分子聚类需要点状对象集".to_string(),
+            },
+            Self::DatasetBeforeCapture => match english {
+                true => "open a dataset before capturing its protocol".to_string(),
+                false => "捕获协议前请先打开数据集".to_string(),
+            },
+            Self::DatasetBeforeProtocol => match english {
+                true => "open a dataset before applying a protocol".to_string(),
+                false => "应用协议前请先打开数据集".to_string(),
+            },
+            Self::ImarisChannels => match english {
+                true => "the Imaris statistics do not measure every channel".to_string(),
+                false => "Imaris 统计没有量测每个通道".to_string(),
+            },
+            Self::DatasetChannels { count, limit } => match english {
+                true => format!("the dataset has {count} channels, grana displays at most {limit}"),
+                false => format!("数据集有 {count} 个通道，grana 最多显示 {limit} 个"),
+            },
+            Self::DatasetFingerprint { detail } => match english {
+                true => format!("the dataset cannot be fingerprinted: {detail}"),
+                false => format!("数据集无法计算指纹：{detail}"),
+            },
+            Self::ImportsObjects { path, detail } => match english {
+                true => format!("the objects of {path} could not be read: {detail}"),
+                false => format!("无法读取 {path} 的对象：{detail}"),
+            },
+            Self::ProjectFormat { path, detail } => match english {
+                true => format!("the project `{path}` is invalid: {detail}"),
+                false => format!("项目 `{path}` 无效：{detail}"),
+            },
+            Self::StitchGrid {
+                columns,
+                rows,
+                tiles,
+            } => match english {
+                true => format!("the {columns} × {rows} grid does not cover {tiles} tiles"),
+                false => format!("{columns} × {rows} 网格不能覆盖 {tiles} 个拼块"),
+            },
+            Self::ImportFramesGeometry => match english {
+                true => "the object holds no frame with geometry".to_string(),
+                false => "对象没有任何带几何体的帧".to_string(),
+            },
+            Self::MeshVertexLimit => match english {
+                true => "the surface holds more vertices than a mesh addresses".to_string(),
+                false => "表面的顶点数超出网格可寻址范围".to_string(),
+            },
+            Self::SurfaceTriangleVertex => match english {
+                true => "a surface triangle names a vertex the file does not hold".to_string(),
+                false => "表面三角形引用了文件中不存在的顶点".to_string(),
+            },
+            Self::ProtocolChannelLimit {
+                derived,
+                base,
+                limit,
+            } => match english {
+                true => format!(
+                    "the protocol derives {derived} channels over the {base} stored channels of a dataset that displays at most {limit}"
+                ),
+                false => {
+                    format!("协议在数据集的 {base} 个存储通道上派生 {derived} 个通道，数据集最多显示 {limit} 个")
+                }
+            },
+            Self::ObjectMixedFrames => match english {
+                true => "the object holds mixed frames".to_string(),
+                false => "对象混合了不同的帧".to_string(),
+            },
+            Self::FilamentLength => match english {
+                true => "a filament holds no measurable length".to_string(),
+                false => "纤维没有可量测的长度".to_string(),
+            },
+            Self::SurfaceEmpty => match english {
+                true => "the surface is empty".to_string(),
+                false => "表面为空".to_string(),
+            },
+            Self::SurfaceEnclosesNoVolume => match english {
+                true => "the surface encloses no volume".to_string(),
+                false => "表面没有围出体积".to_string(),
+            },
+            Self::SurfaceExtentDegenerate => match english {
+                true => "the surface names a degenerate extent".to_string(),
+                false => "表面的范围退化".to_string(),
+            },
+            Self::ObjectHoldsNoMesh => match english {
+                true => "the object set holds no mesh at this frame".to_string(),
+                false => "对象集在此帧没有网格".to_string(),
+            },
+            Self::ObjectsHoldNoMesh { count } => match english {
+                true => format!("none of the {count} object sets holds a mesh at this frame"),
+                false => format!("{count} 个对象集在此帧都没有网格"),
+            },
+            Self::MeshExports { detail } => match english {
+                true => format!("could not write every mesh: {detail}"),
+                false => format!("无法写入每个网格：{detail}"),
+            },
+            Self::PackageExists { path } => match english {
+                true => format!("{path} already exists"),
+                false => format!("{path} 已存在"),
+            },
+            Self::ProtocolRemovedFrame { frame, frames } => match english {
+                true => format!("the protocol removes objects from the frame {frame} of {frames}"),
+                false => format!("协议从第 {frame} 帧移除对象，超出了 {frames} 帧范围"),
+            },
+            Self::ProtocolHiddenFrame { frame, frames } => match english {
+                true => format!("the protocol hides objects of the frame {frame} of {frames}"),
+                false => format!("协议隐藏第 {frame} 帧的对象，超出了 {frames} 帧范围"),
+            },
+            Self::TrackEditObject { frame, position } => match english {
+                true => format!(
+                    "the track edit names no object of the frame {frame} near {position:?}"
+                ),
+                false => format!("轨迹编辑在第 {frame} 帧的 {position:?} 附近没有对象"),
+            },
+            Self::MaskEditMode { mode } => match english {
+                true => format!("the mask edit carries the unknown mode {mode}"),
+                false => format!("掩膜编辑带有未知模式 {mode}"),
+            },
+            Self::DeformLatticeMissing { frame } => match english {
+                true => format!("the deformation of frame {frame} names no displacement lattice"),
+                false => format!("第 {frame} 帧的形变没有指定位移晶格"),
+            },
+            Self::DeformLatticeCount {
+                frame,
+                nodes,
+                lattice,
+            } => match english {
+                true => format!(
+                    "frame {frame} holds {nodes} displacement nodes and its lattice holds {lattice}"
+                ),
+                false => format!("第 {frame} 帧有 {nodes} 个位移节点，而其晶格需要 {lattice} 个"),
+            },
+            Self::RegistrationLatticeMissing { channel } => match english {
+                true => format!(
+                    "the deformation of channel {channel} names no displacement lattice"
+                ),
+                false => format!("通道 {channel} 的形变没有指定位移晶格"),
+            },
+            Self::RegistrationLatticeCount {
+                channel,
+                nodes,
+                lattice,
+            } => match english {
+                true => format!(
+                    "channel {channel} holds {nodes} displacement nodes and its lattice holds {lattice}"
+                ),
+                false => format!("通道 {channel} 有 {nodes} 个位移节点，而其晶格需要 {lattice} 个"),
+            },
             Self::External { detail } => detail.clone(),
         }
     }
@@ -1406,11 +2740,5 @@ impl From<&str> for Fault {
         Self::External {
             detail: detail.to_string(),
         }
-    }
-}
-
-impl From<Fault> for String {
-    fn from(fault: Fault) -> Self {
-        fault.to_string()
     }
 }

@@ -710,26 +710,26 @@ impl Derived {
 pub fn derived_infos(
     specs: &[DerivedSpec],
     base: &[ChannelInfo],
-) -> Result<Vec<ChannelInfo>, String> {
+) -> Result<Vec<ChannelInfo>, grana_i18n::Fault> {
     let mut channels = base.to_vec();
     let mut infos = Vec::with_capacity(specs.len());
     for spec in specs {
-        let source = channels.get(spec.source()).ok_or_else(|| {
-            format!(
-                "the derived channel {} reads a channel the dataset does not hold",
-                spec.name()
-            )
-        })?;
+        let source =
+            channels
+                .get(spec.source())
+                .ok_or_else(|| grana_i18n::Fault::DerivedReadsMissing {
+                    name: spec.name().to_string(),
+                })?;
         if let Some(operand) = spec
             .operation()
             .operands()
             .into_iter()
             .find(|operand| *operand >= channels.len())
         {
-            return Err(format!(
-                "the derived channel {} reads the channel {operand} the dataset does not hold",
-                spec.name()
-            ));
+            return Err(grana_i18n::Fault::DerivedOperandMissing {
+                name: spec.name().to_string(),
+                operand,
+            });
         }
         let info = spec.info(source);
         channels.push(info.clone());
@@ -831,7 +831,7 @@ impl MaskChannel {
         true
     }
 
-    pub fn mask(&self, time: u32, level: Level) -> Result<Arc<Mask>, String> {
+    pub fn mask(&self, time: u32, level: Level) -> Result<Arc<Mask>, grana_i18n::Fault> {
         let (gate, radius, stamp) = {
             let held = self.bound.lock().unwrap_or_else(|error| error.into_inner());
             (Arc::clone(&held.gate), held.radius, held.stamp)

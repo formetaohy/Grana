@@ -4,12 +4,15 @@ struct TemporalData {
     flags: vec4<f32>,
     depth: vec4<f32>,
     quantum: vec4<f32>,
+    settle: vec4<f32>,
+    stream: vec4<f32>,
 }
 
 @group(2) @binding(0) var<uniform> temporal: TemporalData;
 @group(2) @binding(1) var current: texture_2d<f32>;
-@group(2) @binding(2) var history_color: texture_2d<f32>;
+@group(2) @binding(2) var history_first: texture_2d<f32>;
 @group(2) @binding(3) var history_statistics: texture_2d<f32>;
+@group(2) @binding(4) var history_second: texture_2d<f32>;
 
 const UNREACHED: f32 = 1.0e19;
 
@@ -42,9 +45,10 @@ fn vs_main(@builtin(vertex_index) index: u32) -> VertexOutput {
 }
 
 struct TemporalOutput {
-    @location(0) retained: vec4<f32>,
-    @location(1) resolved: vec4<f32>,
-    @location(2) statistics: vec4<f32>,
+    @location(0) retained_first: vec4<f32>,
+    @location(1) retained_second: vec4<f32>,
+    @location(2) resolved: vec4<f32>,
+    @location(3) statistics: vec4<f32>,
 }
 
 struct Range {
@@ -168,12 +172,33 @@ fn reproject(world: vec3<f32>, extent: vec2<f32>) -> Reprojection {
     return Reprojection(uv, valid);
 }
 
+fn combine(first: vec4<f32>, count_first: f32, second: vec4<f32>, count_second: f32) -> vec4<f32> {
+    if (count_second < 0.5) {
+        return first;
+    }
+    if (count_first < 0.5) {
+        return second;
+    }
+    return (first * count_first + second * count_second) / (count_first + count_second);
+}
+
 fn fresh(color: vec4<f32>, world: Specimen) -> TemporalOutput {
+    let first = select(vec4<f32>(0.0), color, temporal.stream.x > 0.5);
+    let second = select(color, vec4<f32>(0.0), temporal.stream.x > 0.5);
+    let counts = select(vec2<f32>(0.0, 1.0), vec2<f32>(1.0, 0.0), temporal.stream.x > 0.5);
     return TemporalOutput(
+        first,
+        second,
         color,
-        color,
-        vec4<f32>(1.0, encode_reach(world), 0.0, 0.0),
+        vec4<f32>(counts.x, encode_reach(world), SETTLE_LIVE, counts.y),
     );
+}
+
+fn frozen_static(pixel: vec2<i32>, valid: bool) -> bool {
+    if (!valid) {
+        return false;
+    }
+    return textureLoad(history_statistics, pixel, 0).z >= SETTLE_FROZEN;
 }
 
 @fragment
@@ -186,8 +211,20 @@ fn fs_main(input: VertexOutput) -> TemporalOutput {
     let ndc = vec2<f32>(local.x * 2.0 - 1.0, 1.0 - local.y * 2.0);
     let colour = textureLoad(current, pixel, 0);
     let world = specimen(pixel, ndc);
+    let valid = temporal.settle.x > 0.5;
     if (temporal.flags.x <= 0.5) {
         return fresh(colour, world);
+    }
+    if (frozen_static(pixel, valid)) {
+        let held_first = textureLoad(history_first, pixel, 0);
+        let held_second = textureLoad(history_second, pixel, 0);
+        let stored = textureLoad(history_statistics, pixel, 0);
+        return TemporalOutput(
+            held_first,
+            held_second,
+            combine(held_first, stored.x, held_second, stored.w),
+            stored,
+        );
     }
     let projection = reproject(world.world, extent);
     if (!projection.valid) {
@@ -198,17 +235,40 @@ fn fs_main(input: VertexOutput) -> TemporalOutput {
         return fresh(colour, world);
     }
     let stored = matched.statistics;
-    var held = sample_history(history_color, projection.uv, extent);
+    var held_first = sample_history(history_first, projection.uv, extent);
+    var held_second = sample_history(history_second, projection.uv, extent);
     if (temporal.flags.y > 0.5) {
         let range = neighbourhood(pixel, origin, last);
-        held = clamp_history(held, range);
+        held_first = clamp_history(held_first, range);
+        held_second = clamp_history(held_second, range);
     }
-    let carried = clamp(stored.x, 1.0, max(temporal.flags.z - 1.0, 1.0));
-    let index = carried + 1.0;
-    let resolved = mix(held, colour, 1.0 / index);
+    let first_stream = temporal.stream.x > 0.5;
+    let limit = max(temporal.flags.z - 1.0, 1.0);
+    let count_first = clamp(stored.x, 0.0, limit) + select(0.0, 1.0, first_stream);
+    let count_second = clamp(stored.w, 0.0, limit) + select(0.0, 1.0, !first_stream);
+    let mean_first = mix(held_first, colour, select(0.0, 1.0 / count_first, first_stream));
+    let mean_second = mix(held_second, colour, select(0.0, 1.0 / count_second, !first_stream));
+    let resolved = combine(mean_first, count_first, mean_second, count_second);
+    var state = select(stored.z, SETTLE_LIVE, !valid);
+    if (valid && temporal.settle.y > 0.5) {
+        if (measurable(count_first, count_second)) {
+            let error = split_error(
+                mean_first,
+                mean_second,
+                temporal.settle.z,
+                temporal.settle.w,
+            );
+            if (error <= temporal.quantum.w) {
+                state = select(SETTLE_CANDIDATE, SETTLE_FROZEN, state >= SETTLE_CANDIDATE);
+            } else {
+                state = SETTLE_LIVE;
+            }
+        }
+    }
     return TemporalOutput(
+        mean_first,
+        mean_second,
         resolved,
-        resolved,
-        vec4<f32>(index, encode_reach(world), 0.0, 0.0),
+        vec4<f32>(count_first, encode_reach(world), state, count_second),
     );
 }

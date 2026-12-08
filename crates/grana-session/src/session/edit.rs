@@ -10,7 +10,7 @@ use grana_scene::{ObjectKind, ObjectSet, Provenance, SurfaceEdit, SurfaceEditKin
 use grana_i18n::notice::Notice;
 type Deletions = (ObjectSetId, Vec<(u32, Vec<ObjectId>)>);
 type Edited = Vec<grana_pipeline::run::EditedFrame>;
-type EditTask = Progress<Result<Edited, String>>;
+type EditTask = Progress<Result<Edited, Fault>>;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Refresh {
@@ -179,7 +179,7 @@ impl Session {
                 self.notices.say(Message::error(Notice::context(
                     What::Applying,
                     self.measure_name(),
-                    Notice::detail(detail),
+                    Notice::fault(detail),
                 )));
                 return false;
             }
@@ -194,7 +194,7 @@ impl Session {
                     self.notices.say(Message::error(Notice::context(
                         What::Applying,
                         self.object_name(set),
-                        Notice::detail(detail),
+                        Notice::fault(detail),
                     )));
                     return false;
                 }
@@ -214,36 +214,27 @@ impl Session {
     pub(super) fn filtered_keeps(
         &self,
         scope: bool,
-    ) -> Result<(ObjectSetId, Vec<Vec<bool>>), String> {
-        let scene = self.scene.as_ref().ok_or("no dataset is open")?;
-        let set = self
-            .measure
-            .set()
-            .ok_or("choose an object set before filtering objects")?;
+    ) -> Result<(ObjectSetId, Vec<Vec<bool>>), Fault> {
+        let scene = self.scene.as_ref().ok_or(Fault::DatasetNotOpen)?;
+        let set = self.measure.set().ok_or(Fault::FilterObjectSet)?;
         if self.measure.filters().is_empty() && self.measure.lasso().is_none() {
-            return Err("a statistics filter or lasso is needed".to_string());
+            return Err(Fault::FilterInputNeeded);
         }
         if self.measure.group() == Group::Timepoint {
-            return Err("objects cannot be filtered by a timepoint table".to_string());
+            return Err(Fault::FilterTimepoint);
         }
         if self.busy(set) {
-            return Err("the object set is busy with an analysis".to_string());
+            return Err(Fault::ObjectSetBusy);
         }
-        let table = self
-            .measure
-            .table()
-            .ok_or("the object set holds no measurement table")?;
-        let object = scene
-            .objects
-            .get(set)
-            .ok_or("the object set is missing from the scene")?;
+        let table = self.measure.table().ok_or(Fault::MeasurementTableMissing)?;
+        let object = scene.objects.get(set).ok_or(Fault::ObjectSetMissing)?;
         let mut keep = (0..scene.frame_count())
             .map(|time| vec![false; object.object_count(time)])
             .collect::<Vec<_>>();
         let rows = if scope {
             self.measure
                 .current_rows()
-                .ok_or("the object set holds no measurement table")?
+                .ok_or(Fault::MeasurementTableMissing)?
                 .rows()
                 .to_vec()
         } else {
@@ -263,7 +254,7 @@ impl Session {
             }
             Group::Track => {
                 let Some(tracks) = object.tracks().map(|layer| layer.set()) else {
-                    return Err("the object set carries no tracks".to_string());
+                    return Err(Fault::ObjectTracksMissing);
                 };
                 for row in rows {
                     let Some(track) = table.observation(row as usize).track() else {
@@ -300,14 +291,14 @@ impl Session {
             Group::Timepoint => unreachable!("the timepoint group is rejected above"),
         }
         if keep.iter().flatten().all(|kept| !kept) {
-            return Err("the statistics filters keep no object".to_string());
+            return Err(Fault::FilterKeepsNoObject);
         }
         Ok((set, keep))
     }
 
-    pub(super) fn filtered_deletions(&self) -> Result<Deletions, String> {
+    pub(super) fn filtered_deletions(&self) -> Result<Deletions, Fault> {
         let (set, keep) = self.filtered_keeps(true)?;
-        let scene = self.scene.as_ref().ok_or("no dataset is open")?;
+        let scene = self.scene.as_ref().ok_or(Fault::DatasetNotOpen)?;
         let current = self.measure.scope() == Scope::Current
             && !matches!(self.measure.group(), Group::Track | Group::Molecule);
         let mut deletions = Vec::new();
@@ -394,7 +385,7 @@ impl Session {
                 self.notices.say(Message::error(Notice::context(
                     What::Applying,
                     self.measure_name(),
-                    Notice::detail(detail),
+                    Notice::fault(detail),
                 )));
                 return false;
             }
@@ -405,7 +396,7 @@ impl Session {
                 self.notices.say(Message::error(Notice::context(
                     What::Applying,
                     self.measure_name(),
-                    Notice::detail(detail),
+                    Notice::fault(detail),
                 )));
                 return false;
             }
@@ -422,7 +413,7 @@ impl Session {
                 self.notices.say(Message::error(Notice::context(
                     What::Applying,
                     self.object_name(derived),
-                    Notice::detail(detail),
+                    Notice::fault(detail),
                 )));
                 return false;
             }
@@ -438,21 +429,18 @@ impl Session {
         true
     }
 
-    fn filtered_criteria(&self) -> Result<Criteria, String> {
-        let table = self
-            .measure
-            .table()
-            .ok_or("the object set holds no measurement table")?;
+    fn filtered_criteria(&self) -> Result<Criteria, Fault> {
+        let table = self.measure.table().ok_or(Fault::MeasurementTableMissing)?;
         let group = self.measure.group();
         if group == Group::Timepoint {
-            return Err("objects cannot be filtered by a timepoint table".to_string());
+            return Err(Fault::FilterTimepoint);
         }
         let key = |column: usize| {
             table
                 .columns()
                 .get(column)
                 .map(|column| column.key().to_string())
-                .ok_or_else(|| "the statistics filter names a missing column".to_string())
+                .ok_or(Fault::FilterColumnIndex)
         };
         let filters = self
             .measure
@@ -465,23 +453,23 @@ impl Session {
                     filter.maximum(),
                 ))
             })
-            .collect::<Result<Vec<_>, String>>()?;
+            .collect::<Result<Vec<_>, Fault>>()?;
         let lasso = match self.measure.lasso() {
             Some(lasso) => Some(
                 LassoPath::new(&key(lasso.x())?, &key(lasso.y())?, lasso.points().to_vec())
-                    .ok_or_else(|| "the statistics lasso gates a degenerate polygon".to_string())?,
+                    .ok_or(Fault::LassoPolygon)?,
             ),
             None => None,
         };
         Ok(Criteria::new(group, filters, lasso))
     }
 
-    pub(super) fn reload_filtered(&mut self, set: ObjectSetId) -> Result<(), String> {
+    pub(super) fn reload_filtered(&mut self, set: ObjectSetId) -> Result<(), Fault> {
         let Some(scene) = self.scene.as_mut() else {
-            return Err("no dataset is open".to_string());
+            return Err(Fault::DatasetNotOpen);
         };
         if !scene.refresh_filtered(set)? {
-            return Err("the object set holds no statistics filter".to_string());
+            return Err(Fault::ObjectSetNoFilter);
         }
         scene.clear_tracks(set);
         Ok(())
@@ -491,9 +479,9 @@ impl Session {
         &mut self,
         set: ObjectSetId,
         source: ObjectSetId,
-    ) -> Result<(), String> {
+    ) -> Result<(), Fault> {
         let Some(scene) = self.scene.as_mut() else {
-            return Err("no dataset is open".to_string());
+            return Err(Fault::DatasetNotOpen);
         };
         let frames = (0..scene.frame_count())
             .map(|time| {
@@ -513,9 +501,9 @@ impl Session {
         Ok(())
     }
 
-    pub(super) fn merge_sets(&mut self, set: ObjectSetId, part: ObjectSetId) -> Result<(), String> {
+    pub(super) fn merge_sets(&mut self, set: ObjectSetId, part: ObjectSetId) -> Result<(), Fault> {
         let Some(scene) = self.scene.as_mut() else {
-            return Err("no dataset is open".to_string());
+            return Err(Fault::DatasetNotOpen);
         };
         scene.merge_objects(part, set)?;
         if self.measure.set() == Some(part)
@@ -549,7 +537,7 @@ impl Session {
                             self.notices.say(Message::error(Notice::context(
                                 What::Applying,
                                 self.object_name(set),
-                                Notice::detail(detail),
+                                Notice::fault(detail),
                             )));
                             return;
                         }
@@ -603,7 +591,10 @@ impl Session {
                 let outcome = match running.task.poll() {
                     Poll::Event(outcome) => outcome,
                     Poll::Empty => break,
-                    Poll::Closed => Err("the edit worker stopped".to_string()),
+                    Poll::Closed => Err(Fault::InternalFault {
+                        subject: "the edit worker".to_string(),
+                        detail: "the worker stopped".to_string(),
+                    }),
                 };
                 let running = self
                     .edits
@@ -628,7 +619,7 @@ impl Session {
                     self.notices.say(Message::error(Notice::context(
                         What::Applying,
                         self.object_name(queued.set),
-                        Notice::detail(detail),
+                        Notice::fault(detail),
                     )));
                     repaint = true;
                 }
@@ -637,25 +628,23 @@ impl Session {
         repaint
     }
 
-    fn start_edit(&self, queued: &Queued) -> Result<EditTask, String> {
+    fn start_edit(&self, queued: &Queued) -> Result<EditTask, Fault> {
         let Some(scene) = self.scene.as_ref() else {
-            return Err("the scene left before its edit started".to_string());
+            return Err(Fault::EditSceneLeft);
         };
         let Some(object) = scene.objects.get(queued.set) else {
-            return Err("the object set left the scene".to_string());
+            return Err(Fault::SetLeft);
         };
         let provenance = object.provenance().clone();
         let voxel = object.voxel();
         let channel = object.channel();
-        let source = provenance
-            .source()
-            .ok_or_else(|| "the object set carries no edits".to_string())?;
+        let source = provenance.source().ok_or(Fault::ObjectSetEditsMissing)?;
         let ids = object.id_source();
         let objects = scene
             .objects
             .get(source)
             .map(|object| object.source())
-            .ok_or_else(|| "the edited object set left the scene".to_string())?;
+            .ok_or(Fault::EditSetLeft)?;
         let task = match provenance {
             Provenance::Edited { edits, .. } => {
                 let store = Some(self.store.clone());
@@ -671,9 +660,7 @@ impl Session {
                 })
             }
             Provenance::Masked { strokes, .. } => {
-                let channels = self
-                    .analysis_channels()
-                    .ok_or_else(|| "open a dataset before painting a mask".to_string())?;
+                let channels = self.analysis_channels().ok_or(Fault::DatasetBeforePaint)?;
                 let drifts = scene.drifts().clone();
                 Progress::spawn(grana_exec::Role::Compute, move |cancel, progress| {
                     if cancel.load(std::sync::atomic::Ordering::Relaxed) {
@@ -691,12 +678,12 @@ impl Session {
                     Ok(edited)
                 })
             }
-            _ => return Err("the object set carries no edits".to_string()),
+            _ => return Err(Fault::ObjectSetEditsMissing),
         };
         Ok(task)
     }
 
-    fn finish_edit(&mut self, queued: Queued, outcome: Result<Edited, String>) {
+    fn finish_edit(&mut self, queued: Queued, outcome: Result<Edited, Fault>) {
         let frames = match outcome {
             Ok(frames) => frames,
             Err(detail) => {
@@ -704,7 +691,7 @@ impl Session {
                 self.notices.say(Message::error(Notice::context(
                     What::Applying,
                     self.object_name(queued.set),
-                    Notice::detail(detail),
+                    Notice::fault(detail),
                 )));
                 if self.recipe_matches_edit(queued.set) {
                     self.abort_recipe();
@@ -831,7 +818,7 @@ impl Session {
                 self.notices.say(Message::error(Notice::context(
                     What::Applying,
                     self.object_name(request.set),
-                    Notice::detail(detail),
+                    Notice::fault(detail),
                 )));
                 return false;
             }
@@ -844,7 +831,7 @@ impl Session {
                 self.notices.say(Message::error(Notice::context(
                     What::Applying,
                     self.object_name(request.set),
-                    Notice::detail(detail),
+                    Notice::fault(detail),
                 )));
                 return false;
             }
@@ -897,21 +884,21 @@ impl Session {
         true
     }
 
-    fn target(&self, set: ObjectSetId) -> Result<Option<ObjectSetId>, String> {
+    fn target(&self, set: ObjectSetId) -> Result<Option<ObjectSetId>, Fault> {
         let Some(scene) = self.scene.as_ref() else {
             return Ok(None);
         };
         let Some(object) = scene.objects.get(set) else {
-            return Err("the object set left the scene".to_string());
+            return Err(Fault::SetLeft);
         };
         match object.provenance() {
             Provenance::Masked { .. } => Ok(Some(set)),
-            Provenance::Edited { .. } => Err("the object set carries surface edits".to_string()),
+            Provenance::Edited { .. } => Err(Fault::SurfaceEditedSet),
             _ => Ok(None),
         }
     }
 
-    fn stroke(&self, request: &MaskPaint) -> Result<MaskEdit, String> {
+    fn stroke(&self, request: &MaskPaint) -> Result<MaskEdit, Fault> {
         match request.tool {
             MaskTool::Brush => MaskEdit::brush(
                 request.frame,
@@ -977,7 +964,7 @@ impl Session {
                     self.notices.say(Message::error(Notice::context(
                         What::Applying,
                         self.object_name(set),
-                        Notice::detail(detail),
+                        Notice::fault(detail),
                     )));
                     return false;
                 }
@@ -1063,7 +1050,7 @@ impl Session {
                 self.notices.say(Message::error(Notice::context(
                     What::Applying,
                     self.object_name(source),
-                    Notice::detail(detail),
+                    Notice::fault(detail),
                 )));
                 false
             }
@@ -1107,7 +1094,7 @@ fn surface_plan(
     object: &ObjectSet,
     time: u32,
     request: SurfaceEditRequest,
-) -> Result<Vec<SurfaceEdit>, String> {
+) -> Result<Vec<SurfaceEdit>, Fault> {
     let (ids, kind) = match request {
         SurfaceEditRequest::Merge(ids) => (ids, SurfaceEditKind::Merge),
         SurfaceEditRequest::Split(id) => (vec![id], SurfaceEditKind::Split),
@@ -1116,25 +1103,25 @@ fn surface_plan(
     unique.sort_unstable();
     unique.dedup();
     if unique.len() != ids.len() {
-        return Err("the surface edit names one surface twice".to_string());
+        return Err(Fault::EditSurfaceTwice);
     }
     if kind == SurfaceEditKind::Merge && unique.len() < 2 {
-        return Err("merging needs two distinct surfaces".to_string());
+        return Err(Fault::MergeTwoSurfaces);
     }
     let Some(frame) = object.frame_shared(time) else {
-        return Err("the object set holds no surface here".to_string());
+        return Err(Fault::EditNoSurface);
     };
     if frame.kind() != ObjectKind::Surfaces {
-        return Err("only surfaces can be merged or split".to_string());
+        return Err(Fault::SurfaceEditKindOnly);
     }
     let anchors = frame.anchors();
     let mut recorded = Vec::with_capacity(unique.len());
     for id in &unique {
         let Some(anchor) = frame.index_of(*id).and_then(|index| anchors.get(index)) else {
-            return Err(format!(
-                "the frame {time} holds {} surfaces but not the one it edits",
-                anchors.len()
-            ));
+            return Err(Fault::SurfaceEditMissing {
+                time,
+                surfaces: anchors.len(),
+            });
         };
         recorded.push(*anchor);
     }
@@ -1161,7 +1148,7 @@ fn surface_plan(
         });
     }
     if plan.is_empty() {
-        return Err("the edited surfaces share no frame".to_string());
+        return Err(Fault::EditSurfacesFrame);
     }
     Ok(plan)
 }

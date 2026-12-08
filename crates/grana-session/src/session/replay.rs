@@ -26,7 +26,7 @@ impl Session {
     pub(super) fn capture_protocol(&mut self) {
         match self.protocol_of() {
             Ok(protocol) => self.set_protocol(protocol),
-            Err(detail) => self.batch_message = Some(Notice::detail(detail)),
+            Err(fault) => self.batch_message = Some(Notice::fault(fault)),
         }
     }
 
@@ -45,16 +45,16 @@ impl Session {
                 });
                 Some(protocol)
             }
-            Err(detail) => {
-                self.batch_message = Some(Notice::detail(detail));
+            Err(fault) => {
+                self.batch_message = Some(Notice::fault(fault));
                 None
             }
         }
     }
 
-    pub(super) fn protocol_of(&self) -> Result<Protocol, String> {
+    pub(super) fn protocol_of(&self) -> Result<Protocol, Fault> {
         let Some(scene) = self.scene.as_ref() else {
-            return Err("open a dataset before capturing its protocol".to_string());
+            return Err(Fault::DatasetBeforeCapture);
         };
         let time = scene.time();
         let view = self
@@ -67,7 +67,7 @@ impl Session {
             .map(|named| NamedViewSpec::of(named.name.clone(), ViewSpec::of(&named.view, time)))
             .collect();
         Protocol::capture(scene, &self.measure, view, views, self.fingerprint)
-            .map_err(|error| error.to_string())
+            .map_err(|error| Fault::external(error.to_string()))
     }
 
     pub(super) fn apply_protocol(&mut self) {
@@ -90,7 +90,7 @@ impl Session {
                 self.notices.say(Message::error(Notice::context(
                     What::Replaying,
                     self.protocol_name(),
-                    Notice::detail(detail),
+                    Notice::fault(detail),
                 )));
                 return;
             }
@@ -136,20 +136,20 @@ impl Session {
         self.install_channels();
     }
 
-    fn staged_protocol(&self, protocol: &Protocol) -> Result<(Scene, Staged), String> {
+    fn staged_protocol(&self, protocol: &Protocol) -> Result<(Scene, Staged), Fault> {
         let Some(live) = self.scene.as_ref() else {
-            return Err("open a dataset before applying a protocol".to_string());
+            return Err(Fault::DatasetBeforeProtocol);
         };
         let base = live.base_channels();
         let infos = protocol
             .derived_infos(&live.dataset.channels()[..base])
-            .map_err(|error| error.to_string())?;
+            .map_err(|error| Fault::external(error.to_string()))?;
         if base + infos.len() > grana_volume::CHANNEL_LIMIT {
-            return Err(format!(
-                "the protocol derives {} channels over the {base} stored channels of a dataset that displays at most {}",
-                infos.len(),
-                grana_volume::CHANNEL_LIMIT
-            ));
+            return Err(Fault::ProtocolChannelLimit {
+                derived: infos.len(),
+                base,
+                limit: grana_volume::CHANNEL_LIMIT,
+            });
         }
         let mut draft = Scene::new(live.stored_dataset());
         draft.channels = live.channels.clone();
@@ -162,10 +162,10 @@ impl Session {
         draft.set_derived_layout(infos)?;
         let staged = protocol
             .stage(&mut draft)
-            .map_err(|error| error.to_string())?;
+            .map_err(|error| Fault::external(error.to_string()))?;
         let derived = protocol
             .derived_specs(&draft, &staged)
-            .map_err(|error| error.to_string())?;
+            .map_err(|error| Fault::external(error.to_string()))?;
         draft.bind_derived(derived)?;
         Ok((draft, staged))
     }
@@ -246,7 +246,7 @@ impl Session {
                             self.notices.say(Message::error(Notice::context(
                                 What::Replaying,
                                 self.object_name(set),
-                                Notice::detail(detail),
+                                Notice::fault(detail),
                             )));
                         }
                         return;
@@ -297,7 +297,7 @@ impl Session {
                         self.notices.say(Message::error(Notice::context(
                             What::Replaying,
                             self.object_name(set),
-                            Notice::detail(detail),
+                            Notice::fault(detail),
                         )));
                     }
                     return;
@@ -313,7 +313,7 @@ impl Session {
                         self.notices.say(Message::error(Notice::context(
                             What::Replaying,
                             self.object_name(set),
-                            Notice::detail(detail),
+                            Notice::fault(detail),
                         )));
                         return;
                     }
@@ -329,7 +329,7 @@ impl Session {
                         self.notices.say(Message::error(Notice::context(
                             What::Replaying,
                             self.object_name(set),
-                            Notice::detail(detail),
+                            Notice::fault(detail),
                         )));
                         return;
                     }
@@ -355,7 +355,7 @@ impl Session {
                             self.notices.say(Message::error(Notice::context(
                                 What::Replaying,
                                 self.object_name(set),
-                                Notice::detail(detail),
+                                Notice::fault(detail),
                             )));
                             return;
                         }
@@ -505,7 +505,9 @@ impl Session {
     fn read_protocol(&mut self, path: PathBuf) {
         match Protocol::read(&path) {
             Ok(protocol) => self.set_protocol(protocol),
-            Err(error) => self.batch_message = Some(Notice::detail(error.to_string())),
+            Err(error) => {
+                self.batch_message = Some(Notice::fault(Fault::external(error.to_string())))
+            }
         }
     }
 
@@ -539,7 +541,9 @@ impl Session {
         };
         match protocol.write(&path) {
             Ok(()) => self.batch_message = None,
-            Err(error) => self.batch_message = Some(Notice::detail(error.to_string())),
+            Err(error) => {
+                self.batch_message = Some(Notice::fault(Fault::external(error.to_string())))
+            }
         }
     }
 }
