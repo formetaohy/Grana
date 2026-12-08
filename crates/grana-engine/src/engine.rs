@@ -441,6 +441,18 @@ impl Engine {
         self.info
     }
 
+    pub fn set_level_pin(&mut self, pin: Option<usize>) {
+        self.renderer.set_level_pin(pin);
+    }
+
+    pub fn cadence(&self) -> grana_render::Cadence {
+        self.renderer.cadence()
+    }
+
+    pub fn reset_cadence(&mut self) {
+        self.renderer.reset_cadence();
+    }
+
     pub fn failure(&self) -> Option<&str> {
         self.failure.as_ref().map(|failure| failure.detail.as_str())
     }

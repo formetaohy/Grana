@@ -178,6 +178,7 @@ impl Renderer {
             quantum as usize <= crate::table::SAMPLE_SLOTS,
             "a sample quantum fits the uniform ring"
         );
+        let encoding = std::time::Instant::now();
         let mut judged = false;
         for done in 1..=quantum {
             let last = done == quantum;
@@ -201,26 +202,20 @@ impl Renderer {
                 }
             }
         }
+        let encoded = encoding.elapsed().as_secs_f64();
         let counters = gpu.upload.flush(queue);
         self.transfer.add(counters);
         self.info.submissions += 1;
+        let submitting = std::time::Instant::now();
         let submitted = queue.submit([encoder.finish()]);
+        let submitted_in = submitting.elapsed().as_secs_f64();
         if judged {
             self.residual.submitted(submitted.clone());
             self.residual.register();
         }
-        if frame.delivery.reproducible() {
-            device
-                .poll(wgpu::PollType::Wait {
-                    submission_index: Some(submitted),
-                    timeout: None,
-                })
-                .map_err(|error| {
-                    format!(
-                        "the graphics device failed while a reproduction settled its quantum: {error}"
-                    )
-                })?;
-        }
+        self.cadence.quanta += 1;
+        self.cadence.encode += encoded;
+        self.cadence.submit += submitted_in;
         self.info.refinement = match frame.delivery.judges() {
             true => self.residual.refinement(frame.delivery.budget()),
             false => match target.accumulated >= frame.delivery.budget() {
@@ -295,6 +290,7 @@ impl Renderer {
             fade,
             exporting,
             export_level,
+            pin,
             info,
             residence,
             pipelines,
@@ -343,6 +339,7 @@ impl Renderer {
             versions: scene.versions,
             awaits: frame.delivery.awaits(),
             level: *export_level,
+            pin: *pin,
             first: resources.arena.first(),
             atlas: &resources.atlas,
         });
@@ -748,9 +745,13 @@ impl Renderer {
         if self.residual.outstanding().is_none() {
             return Ok(None);
         }
-        if !self.residual.poll(device, grana_gpu::Poll::Now)? {
+        let waiting = std::time::Instant::now();
+        let ready = self.residual.poll(device, grana_gpu::Poll::Now)?;
+        if !ready {
             self.residual.poll(device, grana_gpu::Poll::Await)?;
         }
+        self.cadence.conclude += 1;
+        self.cadence.waited += waiting.elapsed().as_secs_f64();
         let refinement = self.residual.refinement(budget);
         Ok(refinement.refined().then_some(refinement))
     }

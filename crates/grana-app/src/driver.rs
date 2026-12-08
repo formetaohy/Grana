@@ -44,6 +44,7 @@ struct Step {
     clip: Option<[f32; 4]>,
     width: Option<u32>,
     height: Option<u32>,
+    level: Option<usize>,
     audit: Option<bool>,
 }
 
@@ -67,8 +68,116 @@ struct Row {
     accumulated: u32,
     residual: Option<f32>,
     refinement: String,
-    audit_pixels: Option<u32>,
-    audit_delta: Option<u8>,
+    audit: Option<Audit>,
+    cadence: grana_render::Cadence,
+}
+
+const LUMINANCE_BUCKETS: usize = 16;
+
+struct Audit {
+    differing: u32,
+    delta: u8,
+    buckets: Vec<Bucket>,
+}
+
+struct Bucket {
+    deviations: Vec<u8>,
+}
+
+impl Bucket {
+    fn rank(&self, per_mille: usize) -> u8 {
+        assert!(
+            !self.deviations.is_empty(),
+            "an audited luminance bucket reports quantiles only with pixels in it"
+        );
+        let rank = (self.deviations.len() * per_mille / 1000).min(self.deviations.len() - 1);
+        let mut sorted = self.deviations.clone();
+        sorted.select_nth_unstable(rank);
+        sorted[rank]
+    }
+
+    fn mean(&self) -> f64 {
+        assert!(
+            !self.deviations.is_empty(),
+            "an audited luminance bucket reports its mean only with pixels in it"
+        );
+        self.deviations
+            .iter()
+            .map(|deviation| u64::from(*deviation))
+            .sum::<u64>() as f64
+            / self.deviations.len() as f64
+    }
+
+    fn write(&self, index: usize, text: &mut String) {
+        if self.deviations.is_empty() {
+            return;
+        }
+        text.push_str("[[step.luminance]]\n");
+        text.push_str(&format!("first = {}\n", index * (256 / LUMINANCE_BUCKETS)));
+        text.push_str(&format!("count = {}\n", self.deviations.len()));
+        text.push_str(&format!("mean = {:.4}\n", self.mean()));
+        text.push_str(&format!("p50 = {}\n", self.rank(500)));
+        text.push_str(&format!("p90 = {}\n", self.rank(900)));
+        text.push_str(&format!("p99 = {}\n", self.rank(990)));
+        text.push_str(&format!("p999 = {}\n", self.rank(999)));
+        text.push_str(&format!(
+            "max = {}\n",
+            self.deviations
+                .iter()
+                .copied()
+                .max()
+                .expect("an audited luminance bucket reports its maximum only with pixels in it")
+        ));
+    }
+}
+
+fn audit(lefts: &[u8], rights: &[u8]) -> (Audit, Vec<u8>) {
+    assert_eq!(
+        lefts.len(),
+        rights.len(),
+        "an audit compares equally sized images"
+    );
+    let mut buckets: Vec<Bucket> = (0..LUMINANCE_BUCKETS)
+        .map(|_| Bucket {
+            deviations: Vec::new(),
+        })
+        .collect();
+    let mut differing = 0u32;
+    let mut delta = 0u8;
+    let mut map = vec![0u8; lefts.len()];
+    let (captured, _) = lefts.as_chunks::<4>();
+    let (reference, _) = rights.as_chunks::<4>();
+    for (index, (left, right)) in captured.iter().zip(reference.iter()).enumerate() {
+        let gap = left
+            .iter()
+            .zip(right.iter())
+            .take(3)
+            .map(|(a, b)| a.abs_diff(*b))
+            .max()
+            .unwrap_or(0);
+        if gap > 0 {
+            differing += 1;
+            delta = delta.max(gap);
+        }
+        let luminance = 0.2126 * f32::from(right[0])
+            + 0.7152 * f32::from(right[1])
+            + 0.0722 * f32::from(right[2]);
+        let slot = (luminance as usize * LUMINANCE_BUCKETS / 256).min(LUMINANCE_BUCKETS - 1);
+        buckets[slot].deviations.push(gap);
+        let heat = (u32::from(gap) * 255 / 4).min(255) as u8;
+        map[index * 4] = heat;
+        map[index * 4 + 1] = heat / 4;
+        map[index * 4 + 2] = heat / 8;
+        map[index * 4 + 3] = 255;
+    }
+    (
+        Audit {
+            differing,
+            delta,
+            buckets,
+        },
+        map,
+    )
 }
 
 pub fn run(input: &Path, script: &Path) -> Result<PathBuf, String> {
@@ -291,6 +400,8 @@ impl Driver<'_> {
         if size[0] == 0 || size[1] == 0 {
             return Err("a session step sizes its viewport to at least one pixel".to_string());
         }
+        self.engine.reset_cadence();
+        self.engine.set_level_pin(step.level);
         apply(self.session, &mut self.camera, step, size)?;
         let started = Instant::now();
         let mut iterations = 0u32;
@@ -371,6 +482,7 @@ impl Driver<'_> {
             }
             std::thread::sleep(IDLE_POLL);
         }
+        let cadence = self.engine.cadence();
         let (pixels, image_size) = self
             .engine
             .read_image(&self.headless.device, &self.headless.queue)?;
@@ -378,7 +490,7 @@ impl Driver<'_> {
             .image
             .clone()
             .unwrap_or_else(|| format!("{:02}", index + 1));
-        let (audit_pixels, audit_delta) = match step.audit {
+        let audit = match step.audit {
             Some(true) => {
                 if self.samples.is_none() {
                     return Err(
@@ -386,27 +498,15 @@ impl Driver<'_> {
                             .to_string(),
                     );
                 }
-                let reference = self.audit(size)?;
-                let mut differing = 0u32;
-                let mut delta = 0u8;
-                let (lefts, _) = pixels.as_chunks::<4>();
-                let (rights, _) = reference.as_chunks::<4>();
-                for (left, right) in lefts.iter().zip(rights.iter()) {
-                    let gap = left
-                        .iter()
-                        .zip(right.iter())
-                        .take(3)
-                        .map(|(a, b)| a.abs_diff(*b))
-                        .max()
-                        .unwrap_or(0);
-                    if gap > 0 {
-                        differing += 1;
-                        delta = delta.max(gap);
-                    }
-                }
-                (Some(differing), Some(delta))
+                let reference = self.reference(size)?;
+                let (audit, map) = audit(&pixels, &reference);
+                let heatmap = grana_raster::Raster::new(image_size[0], image_size[1], map);
+                let path = self.output.join(format!("{stem}-deviation.png"));
+                grana_raster::write(&path, &heatmap)
+                    .map_err(|error| format!("failed to write {}: {error}", path.display()))?;
+                Some(audit)
             }
-            Some(false) | None => (None, None),
+            Some(false) | None => None,
         };
         let raster = grana_raster::Raster::new(image_size[0], image_size[1], pixels);
         let image = format!("{stem}.png");
@@ -443,12 +543,13 @@ impl Driver<'_> {
             accumulated: info.accumulated,
             residual,
             refinement,
-            audit_pixels,
-            audit_delta,
+            audit,
+            cadence,
         })
     }
 
-    fn audit(&mut self, size: [u32; 2]) -> Result<Vec<u8>, String> {
+    fn reference(&mut self, size: [u32; 2]) -> Result<Vec<u8>, String> {
+        self.engine.set_level_pin(Some(0));
         self.engine.restart_capture();
         let depth = self
             .samples
@@ -586,13 +687,21 @@ fn write_report(path: &Path, rows: &[Row]) -> Result<(), String> {
         if let Some(residual) = row.residual {
             text.push_str(&format!("residual = {residual:.4}\n"));
         }
-        if let Some(pixels) = row.audit_pixels {
-            text.push_str(&format!("audit_pixels = {pixels}\n"));
-        }
-        if let Some(delta) = row.audit_delta {
-            text.push_str(&format!("audit_delta = {delta}\n"));
+        if row.cadence.quanta > 0 {
+            text.push_str(&format!("cadence_quanta = {}\n", row.cadence.quanta));
+            text.push_str(&format!("cadence_encode = {:.4}\n", row.cadence.encode));
+            text.push_str(&format!("cadence_submit = {:.4}\n", row.cadence.submit));
+            text.push_str(&format!("cadence_conclude = {}\n", row.cadence.conclude));
+            text.push_str(&format!("cadence_waited = {:.4}\n", row.cadence.waited));
         }
         text.push_str(&format!("image = \"{}\"\n", row.image));
+        if let Some(audit) = row.audit.as_ref() {
+            text.push_str(&format!("audit_pixels = {}\n", audit.differing));
+            text.push_str(&format!("audit_delta = {}\n", audit.delta));
+            for (index, bucket) in audit.buckets.iter().enumerate() {
+                bucket.write(index, &mut text);
+            }
+        }
     }
     std::fs::write(path, text)
         .map_err(|error| format!("failed to write {}: {error}", path.display()))

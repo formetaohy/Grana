@@ -136,6 +136,15 @@ enum Reset<'a> {
     Residency(&'a Queue),
 }
 
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Cadence {
+    pub quanta: u64,
+    pub encode: f64,
+    pub submit: f64,
+    pub conclude: u64,
+    pub waited: f64,
+}
+
 #[derive(Clone, Copy)]
 pub(crate) struct SliceTargets<'a> {
     pub(crate) color: &'a TextureView,
@@ -300,6 +309,7 @@ pub struct Renderer {
     transparency: Option<(u64, bool)>,
     exporting: bool,
     export_level: Option<usize>,
+    pin: Option<usize>,
     streaming: bool,
     wanted: usize,
     deficit: usize,
@@ -330,6 +340,7 @@ pub struct Renderer {
     discarded: u64,
     profiler: Option<Profiler>,
     transfer: Transfer,
+    cadence: Cadence,
     claim: Claim,
     pipelines: Pipelines,
 }
@@ -402,6 +413,7 @@ impl Renderer {
             transparency: None,
             exporting: false,
             export_level: None,
+            pin: None,
             streaming: false,
             wanted: 0,
             deficit: 0,
@@ -432,12 +444,21 @@ impl Renderer {
             discarded: 0,
             profiler: Profiler::new(device, queue),
             transfer: Transfer::default(),
+            cadence: Cadence::default(),
             claim,
             pipelines: pipelines.clone(),
         }
     }
     pub fn format(&self) -> TextureFormat {
         self.present.format()
+    }
+
+    pub fn cadence(&self) -> Cadence {
+        self.cadence
+    }
+
+    pub fn reset_cadence(&mut self) {
+        self.cadence = Cadence::default();
     }
 
     pub fn budget(&self) -> u64 {
@@ -969,6 +990,13 @@ impl Renderer {
         self.export_level = Some(floor);
     }
 
+    pub fn set_level_pin(&mut self, pin: Option<usize>) {
+        if self.pin != pin {
+            self.fade = None;
+        }
+        self.pin = pin;
+    }
+
     pub fn set_dataset(
         &mut self,
         device: &Device,
@@ -1102,7 +1130,9 @@ impl Renderer {
         self.targets.put(target);
         assert!(
             self.targets.bytes() <= self.frames,
-            "the frame charge covers the frame target the renderer holds"
+            "the frame charge covers the frame target the renderer holds: {} > {}",
+            self.targets.bytes(),
+            self.frames
         );
         info
     }

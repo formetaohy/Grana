@@ -201,6 +201,7 @@ pub(crate) struct Adapt<'a> {
     pub(crate) versions: Versions,
     pub(crate) awaits: bool,
     pub(crate) level: Option<usize>,
+    pub(crate) pin: Option<usize>,
     pub(crate) first: usize,
     pub(crate) atlas: &'a Atlas,
 }
@@ -598,16 +599,21 @@ impl Residence {
             versions,
             awaits,
             level: pinned,
+            pin,
             first,
             atlas: _,
         } = adapt;
         let height = view.height as f32;
         let spanned = crate::planner::span(pyramid, camera, height, first);
-        let wanted = match pinned {
-            Some(floor) => spanned.0.max(floor),
-            None => spanned.0,
+        let wanted = match (pin, pinned) {
+            (Some(level), _) => level.min(spanned.1),
+            (None, Some(floor)) => spanned.0.max(floor),
+            (None, None) => spanned.0,
         };
-        let last = spanned.1.max(wanted);
+        let last = match pin {
+            Some(level) => level.min(spanned.1),
+            None => spanned.1.max(wanted),
+        };
         let shift = match self.shift {
             Some((level, frames)) if level == wanted => frames + 1,
             _ => 1,
