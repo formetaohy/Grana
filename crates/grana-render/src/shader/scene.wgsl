@@ -163,7 +163,7 @@ fn level_measure(voxel: vec3<f32>, direction: vec3<f32>) -> f32 {
         need[axis] = reach / max(extent, 1.0e-9);
     }
     let count = window_count();
-    var measure = 0.0;
+    var measure = f32(count - 1u);
     for (var rank = 0u; rank + 1u < count; rank += 1u) {
         let fine = level_violation(rank, need);
         let coarse = level_violation(rank + 1u, need);

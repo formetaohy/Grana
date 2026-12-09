@@ -152,24 +152,15 @@ impl Level {
             let scale = if halve[axis] { 2.0 } else { 1.0 };
             (scale * matrix.col(axis)).to_array()
         }));
+        let coarser = |axis: usize| {
+            if halve[axis] {
+                extent[axis] / 2
+            } else {
+                extent[axis]
+            }
+        };
         Self::placed(
-            Extent::new(
-                if halve[0] {
-                    extent[0].div_ceil(2)
-                } else {
-                    extent[0]
-                },
-                if halve[1] {
-                    extent[1].div_ceil(2)
-                } else {
-                    extent[1]
-                },
-                if halve[2] {
-                    extent[2].div_ceil(2)
-                } else {
-                    extent[2]
-                },
-            ),
+            Extent::new(coarser(0), coarser(1), coarser(2)),
             basis,
             self.origin,
         )

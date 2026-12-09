@@ -11,6 +11,10 @@ pub enum Family {
 }
 
 impl Family {
+    pub(crate) fn regional(self) -> bool {
+        matches!(self, Self::Imaris | Self::Olympus | Self::Slide)
+    }
+
     pub(crate) fn of(id: &str) -> Option<Self> {
         match id {
             openreadout_nd2::FORMAT_ID => Some(Self::Nikon),

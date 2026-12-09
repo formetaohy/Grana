@@ -68,7 +68,6 @@ impl Pacing {
 struct Visible {
     ranked: Vec<u32>,
     mask: Vec<u64>,
-    kept: usize,
 }
 
 fn descending(window: Window) -> impl Iterator<Item = usize> {
@@ -103,7 +102,6 @@ fn fail(masks: &mut [Vec<u64>], level: usize, index: usize, mark: bool) {
 impl Visible {
     fn begin(&mut self, count: usize) {
         self.ranked.clear();
-        self.kept = 0;
         let words = count.div_ceil(u64::BITS as usize);
         self.mask.clear();
         self.mask.resize(words, 0);
@@ -117,7 +115,6 @@ impl Visible {
         }
         self.mask[word] |= bit;
         self.ranked.push(index);
-        self.kept = self.ranked.len();
     }
 
     fn holds(&self, index: u32) -> bool {
@@ -140,36 +137,38 @@ struct Reach {
     last: usize,
 }
 
-fn fitted(pyramid: &Pyramid, camera: &Camera, reach: &Reach, budget: usize) -> usize {
+fn fitted(pyramid: &Pyramid, camera: &Camera, reach: &Reach, capacity: usize) -> usize {
     let radius = 0.5 * Vec3::from(pyramid.level(0).world_extent()).length();
     let planes = crate::frame::planes(camera.view_projection(reach.aspect, radius));
     let frustum = crate::culling::Frustum::new(planes, reach.region);
-    let visible = (reach.target..=reach.last)
-        .map(|level| {
-            frustum
-                .gather(pyramid.level(level))
-                .into_iter()
-                .filter(|index| {
-                    needed(
-                        pyramid,
-                        camera,
-                        reach.height,
-                        (reach.target, reach.last),
-                        level,
-                        *index as usize,
-                    )
-                })
-                .count()
-        })
-        .collect::<Vec<_>>();
-    let mut fitted = reach.target;
-    while fitted + 1 < pyramid.level_count() && fitted < reach.last {
-        if visible.iter().skip(fitted - reach.target).sum::<usize>() <= budget {
-            break;
+    let mut held = reach.target;
+    loop {
+        let demand = (held..=reach.last)
+            .map(|level| {
+                frustum
+                    .gather(pyramid.level(level))
+                    .into_iter()
+                    .filter(|index| {
+                        needed(
+                            pyramid,
+                            camera,
+                            reach.height,
+                            (held, reach.last),
+                            level,
+                            *index as usize,
+                        )
+                    })
+                    .count()
+            })
+            .sum::<usize>();
+        if demand <= capacity {
+            return held;
         }
-        fitted += 1;
+        if held >= reach.last {
+            return held;
+        }
+        held += 1;
     }
-    fitted
 }
 
 fn needed(
@@ -263,7 +262,6 @@ struct Replayed {
     inserted: Vec<BrickRequest>,
     absent: usize,
     unfetchable: usize,
-    lost: usize,
 }
 
 impl Replayed {
@@ -312,7 +310,6 @@ pub(crate) struct Residence {
     absent: usize,
     unfetchable: usize,
     visible_total: usize,
-    lost: usize,
     paced: Pacing,
     planned: bool,
     verified: bool,
@@ -342,7 +339,6 @@ impl Residence {
             absent: 0,
             unfetchable: 0,
             visible_total: 0,
-            lost: 0,
             paced: Pacing::default(),
             planned: false,
             verified: false,
@@ -459,7 +455,11 @@ impl Residence {
     }
 
     fn view(&self, window: Window) -> ViewInfo {
-        let demand = self.visible.iter().map(|held| held.kept).sum::<usize>();
+        let demand = self
+            .visible
+            .iter()
+            .map(|held| held.ranked.len())
+            .sum::<usize>();
         ViewInfo {
             level: window.target,
             visible: self.visible_total,
@@ -537,7 +537,6 @@ impl Residence {
         for held in &mut self.visible {
             held.begin(0);
         }
-        let mut room = window.capacity;
         let mut total = 0usize;
         for level in descending(window) {
             let grid = self.grids[level];
@@ -585,24 +584,19 @@ impl Residence {
                 .collect::<Vec<_>>();
             let hollow = |index: u32| atlas.is_hollow(time, level, index as usize);
             keyed.sort_unstable_by_key(|(distance, index)| (hollow(*index), *distance));
-            let total = keyed.len();
-            let occupied = keyed.iter().filter(|(_, index)| !hollow(*index)).count();
             let held = &mut self.visible[level];
             for (_, index) in keyed {
                 if !held.holds(index) {
                     held.push(index);
                 }
             }
-            let placed = occupied.min(room);
-            held.kept = placed + (total - occupied);
-            room -= placed;
         }
         self.verified = false;
         self.visible_total = total;
         self.plan.clear();
         for level in descending(window) {
             let grid = self.grids[level];
-            for index in &self.visible[level].ranked[..self.visible[level].kept] {
+            for index in &self.visible[level].ranked {
                 self.plan.push(BrickRequest::new(
                     self.time.unwrap_or(0),
                     level,
@@ -627,7 +621,7 @@ impl Residence {
             level: pinned,
             pin,
             first,
-            atlas: _,
+            atlas,
         } = adapt;
         let height = view.height as f32;
         let spanned = crate::planner::span(pyramid, camera, height, first);
@@ -663,6 +657,7 @@ impl Residence {
             },
         );
         let changed = self.key != Some(input) || self.time != Some(time);
+        let capacity = atlas.slots().min(budget);
         let window = match changed {
             true => {
                 let reach = Reach {
@@ -672,12 +667,12 @@ impl Residence {
                     target,
                     last,
                 };
-                let held = fitted(pyramid, camera, &reach, budget);
-                window_for(pyramid, held, last, budget)
+                let held = fitted(pyramid, camera, &reach, capacity);
+                window_for(pyramid, held, last, capacity)
             }
             false => self
                 .window
-                .unwrap_or_else(|| window_for(pyramid, target, last, budget)),
+                .unwrap_or_else(|| window_for(pyramid, target, last, capacity)),
         };
         let restored = self.window.is_some_and(|held| held.target != window.target);
         if !volume {
@@ -781,7 +776,6 @@ impl Residence {
         {
             self.absent = replayed.absent;
             self.unfetchable = replayed.unfetchable;
-            self.lost = replayed.lost;
             self.verified = true;
             for &slot in &replayed.pinned {
                 poll.atlas.pin_slot(slot);
@@ -813,21 +807,12 @@ impl Residence {
             inserted: Vec::new(),
             absent: 0,
             unfetchable: 0,
-            lost: 0,
         };
         for level in descending(window) {
             let grid = self.grids[level];
             let visible = &self.visible[level];
-            let (kept, cut) = visible.ranked.split_at(visible.kept);
-            for index in cut {
-                let index = *index as usize;
-                if atlas.standing(time, level, index) != Standing::Absent {
-                    continue;
-                }
-                replayed.lost += 1;
-            }
             let mut missing = Vec::new();
-            for index in kept {
+            for index in &visible.ranked {
                 let index = *index as usize;
                 match atlas.standing(time, level, index) {
                     Standing::Data(slot) => {
@@ -857,7 +842,6 @@ impl Residence {
         }
         self.absent = replayed.absent;
         self.unfetchable = replayed.unfetchable;
-        self.lost = replayed.lost;
         self.verified = true;
         for request in self.refreshes.iter().copied() {
             if !pending.contains(&request) {
@@ -953,12 +937,12 @@ impl Residence {
             let count = self.grids[level].count();
             let held = &counts[bases[level]..bases[level] + count];
             let visible = &self.visible[level];
-            let mut demanded = HashSet::with_capacity(visible.kept);
-            for index in &visible.ranked[..visible.kept.min(visible.ranked.len())] {
+            let mut demanded = HashSet::with_capacity(visible.ranked.len());
+            for index in &visible.ranked {
                 demanded.insert(*index as usize);
             }
             let mut level_stats = crate::SampledLevel {
-                demanded: demanded.len() as u32,
+                demanded: visible.ranked.len() as u32,
                 ..Default::default()
             };
             for (index, hits) in held.iter().enumerate() {

@@ -2,7 +2,7 @@ use std::sync::Arc;
 
 use rayon::prelude::*;
 
-use crate::occupancy::OCCUPANCY_REACH;
+use crate::occupancy::{OCCUPANCY_REACH, occupancy_unit};
 use crate::voxel::{Depth, Quantum, fill_unit};
 use crate::{
     BrickData, CELL_AXIS, CELL_COUNT, CELL_SIDE, CHANNEL_LIMIT, ChannelInfo, ChannelSet, NoData,
@@ -145,9 +145,9 @@ impl Pack {
 
 struct Staged<Q> {
     rows: Vec<Q>,
-    maximum: Q,
+    maximum: u16,
     empty: bool,
-    cells: [Q; CELL_COUNT],
+    cells: [u16; CELL_COUNT],
 }
 
 fn assemble<Q: Quantum>(
@@ -160,9 +160,9 @@ fn assemble<Q: Quantum>(
     Pack {
         components: components(pyramid.channel_count(), pack),
         depth: Q::DEPTH,
-        maximum: staged.maximum.fraction(),
+        maximum: occupancy_unit(staged.maximum),
         empty: staged.empty,
-        cells: staged.cells.map(Quantum::fraction),
+        cells: staged.cells.map(occupancy_unit),
         rows: rows(staged.rows),
     }
 }
@@ -183,6 +183,17 @@ fn staged<Q: Quantum>(pyramid: &Pyramid, data: &BrickData, pack: usize) -> Stage
             )
         })
         .collect::<Vec<_>>();
+    let occupancy_sources = infos
+        .iter()
+        .enumerate()
+        .map(|(component, info)| {
+            data.channels()[pack * PACK + component].units(
+                info.intensity(),
+                info.no_data(),
+                Depth::Word,
+            )
+        })
+        .collect::<Vec<_>>();
     let backgrounds = infos
         .iter()
         .map(|info| fill_unit(info.intensity(), info.no_data(), info.fill(), Q::DEPTH))
@@ -192,10 +203,12 @@ fn staged<Q: Quantum>(pyramid: &Pyramid, data: &BrickData, pack: usize) -> Stage
     let slice = PADDED * PADDED;
     let mut rows = vec![Q::ZERO; PADDED * PADDED * PADDED * stride];
     let mut lane = vec![Q::ZERO; slice * components];
+    let mut occupancy_lane = vec![0u16; slice * components];
     let mut along = vec![Q::ZERO; slice];
+    let mut occupancy_along = vec![0u16; slice];
     let mut empty = true;
-    let mut cells = [Q::ZERO; CELL_COUNT];
-    let mut across = [Q::ZERO; PADDED * CELL_AXIS];
+    let mut cells = [0u16; CELL_COUNT];
+    let mut across = [0u16; PADDED * CELL_AXIS];
     let reach = OCCUPANCY_REACH;
     for z in 0..PADDED {
         let first = z * slice;
@@ -203,6 +216,12 @@ fn staged<Q: Quantum>(pyramid: &Pyramid, data: &BrickData, pack: usize) -> Stage
             source.quantize(
                 first..first + slice,
                 &mut lane[component * slice..(component + 1) * slice],
+            );
+        }
+        for (component, source) in occupancy_sources.iter().enumerate() {
+            source.quantize(
+                first..first + slice,
+                &mut occupancy_lane[component * slice..(component + 1) * slice],
             );
         }
         let target = &mut rows[first * stride..(first + slice) * stride];
@@ -232,17 +251,22 @@ fn staged<Q: Quantum>(pyramid: &Pyramid, data: &BrickData, pack: usize) -> Stage
             ),
             _ => unreachable!("a channel pack holds one to four channels"),
         }
-        for (y, row) in along.as_chunks::<PADDED>().0.iter().enumerate() {
+        for index in 0..slice {
+            occupancy_along[index] = (0..components)
+                .map(|component| occupancy_lane[component * slice + index])
+                .fold(0u16, u16::max);
+        }
+        for (y, row) in occupancy_along.as_chunks::<PADDED>().0.iter().enumerate() {
             for cell in 0..CELL_AXIS {
                 let low = cell * CELL;
                 across[y * CELL_AXIS + cell] =
-                    row[low..low + reach].iter().copied().fold(Q::ZERO, Q::max);
+                    row[low..low + reach].iter().copied().fold(0u16, u16::max);
             }
         }
         let within = |at: usize| {
             at.saturating_sub(reach - 1).div_ceil(CELL)..=(at / CELL).min(CELL_AXIS - 1)
         };
-        let mut plane = [Q::ZERO; CELL_AXIS * CELL_AXIS];
+        let mut plane = [0u16; CELL_AXIS * CELL_AXIS];
         for y in 0..PADDED {
             for cell in within(y) {
                 for column in 0..CELL_AXIS {
@@ -260,7 +284,7 @@ fn staged<Q: Quantum>(pyramid: &Pyramid, data: &BrickData, pack: usize) -> Stage
             }
         }
     }
-    let maximum = cells.iter().copied().fold(Q::ZERO, Q::max);
+    let maximum = cells.iter().copied().fold(0u16, u16::max);
     Staged {
         rows,
         maximum,

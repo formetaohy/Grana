@@ -1,5 +1,5 @@
 use glam::Vec3;
-use grana_volume::{Pyramid, Region};
+use grana_volume::{Pyramid, Region, level_at, level_union};
 
 use grana_display::{Camera, CameraProjection};
 
@@ -26,50 +26,8 @@ pub(crate) fn width_at(camera: &Camera, height: f32, distance: f32) -> f32 {
     }
 }
 
-pub(crate) fn measure_axes(pyramid: &Pyramid, need: Vec3) -> f32 {
-    let finest = pyramid.level(0).voxel();
-    let count = pyramid.level_count();
-    let violation = |level: usize| -> f32 {
-        let voxel = pyramid.level(level).voxel();
-        let mut worst = 0.0f32;
-        for axis in 0..3 {
-            worst = worst.max(voxel[axis] / finest[axis].max(1.0e-9) / need[axis].max(1.0e-9));
-        }
-        worst.max(1.0e-9)
-    };
-    let mut measure = (count - 1) as f32;
-    for level in 0..count - 1 {
-        let fine = violation(level);
-        let coarse = violation(level + 1);
-        if coarse > 1.0 {
-            measure = level as f32
-                + if fine < 1.0 && coarse > fine {
-                    (1.0 / fine).ln() / (coarse / fine).ln()
-                } else {
-                    0.0
-                };
-            break;
-        }
-        measure = (level + 1) as f32;
-    }
-    measure.max(0.0)
-}
-
-fn axis_needs(pyramid: &Pyramid, direction: Vec3, width: f32) -> Vec3 {
-    let basis = pyramid.level(0).basis();
-    let mut need = Vec3::ZERO;
-    for axis in 0..3 {
-        let column = basis.matrix().col(axis);
-        let extent = column.length().max(1.0e-9);
-        let cosine = direction.dot(column) / extent;
-        let reach = width * (1.0 - cosine * cosine).max(0.0).sqrt();
-        need[axis] = reach / extent;
-    }
-    need
-}
-
 pub(crate) fn measure_at(pyramid: &Pyramid, direction: Vec3, width: f32) -> f32 {
-    measure_axes(pyramid, axis_needs(pyramid, direction, width))
+    level_at(pyramid, direction, width)
 }
 
 pub(crate) fn measure_range(
@@ -121,8 +79,10 @@ pub(crate) fn brick_needed(
     };
     let (measure_min, measure_max) = measure_range(pyramid, camera, height, direction, near, far);
     let level = level as f32;
-    let edge = measure_min + 1.0 > level || level >= window.1 as f32;
-    edge && measure_max + 1.0 > level && measure_min - 1.0 < window.1 as f32 + 1.0
+    let _ = window;
+    let (low_union, _) = level_union(measure_min);
+    let (_, high_union) = level_union(measure_max);
+    level >= low_union - 1.0 && level <= high_union + 1.0
 }
 
 pub(crate) fn span(

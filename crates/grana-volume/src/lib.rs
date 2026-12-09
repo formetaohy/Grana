@@ -12,6 +12,7 @@ mod fingerprint;
 mod histogram;
 mod intensity;
 mod level;
+mod lod;
 mod no_data;
 mod noise;
 mod occupancy;
@@ -51,11 +52,12 @@ pub use fingerprint::Fingerprint;
 pub use histogram::Histogram;
 pub use intensity::Intensity;
 pub use level::Level;
+pub use lod::{level_at, level_measure, level_need, level_union, level_violation};
 pub use no_data::NoData;
 pub use noise::Noise;
 pub use occupancy::{
-    OCCUPANCY_COLUMN, OCCUPANCY_LIMIT, OCCUPANCY_REACH, occupancy_code, occupancy_floor,
-    occupancy_shader, occupancy_unit,
+    OCCUPANCY_COLUMN, OCCUPANCY_LIMIT, OCCUPANCY_REACH, lod_shader, occupancy_code,
+    occupancy_floor, occupancy_proven_empty, occupancy_shader, occupancy_unit,
 };
 pub use pack::{
     PACK, PACK_LIMIT, Pack, PackedBrick, components, depth, depths, fill_is_background, pack_count,

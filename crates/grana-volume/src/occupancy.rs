@@ -1,5 +1,5 @@
 use crate::voxel::UNIT_MAXIMUM;
-use crate::{BRICK_APRON, BRICK_SIDE, CELL_AXIS, CELL_COUNT, CELL_SIDE, Depth};
+use crate::{BRICK_APRON, BRICK_SIDE, CELL_AXIS, CELL_COUNT, CELL_SIDE};
 
 pub const OCCUPANCY_LIMIT: f32 = UNIT_MAXIMUM;
 
@@ -25,18 +25,29 @@ pub fn occupancy_unit(code: u16) -> f32 {
     f32::from(code) / OCCUPANCY_LIMIT
 }
 
-pub fn occupancy_floor(depth: Depth, threshold: f32) -> f32 {
+pub fn occupancy_floor(threshold: f32) -> f32 {
     assert!(
         threshold.is_finite() && (0.0..=1.0).contains(&threshold),
         "an occupancy threshold is a unit fraction"
     );
-    let quantum = match depth {
-        Depth::Byte => 1.0 / f32::from(u8::MAX),
-        Depth::Word => 1.0 / UNIT_MAXIMUM,
-    };
+    let quantum = 1.0 / UNIT_MAXIMUM;
     let first = (threshold / quantum).ceil() * quantum;
     let code = occupancy_code(first.clamp(0.0, 1.0));
     (f32::from(code) - 1.0) / OCCUPANCY_LIMIT
+}
+
+pub fn occupancy_proven_empty(cells: &[f32], threshold: f32) -> bool {
+    assert!(
+        threshold.is_finite() && (0.0..=1.0).contains(&threshold),
+        "an occupancy threshold is a unit fraction"
+    );
+    cells.iter().all(|&cell| {
+        assert!(
+            cell.is_finite() && (0.0..=1.0).contains(&cell),
+            "an occupancy cell carries a unit fraction"
+        );
+        cell < threshold
+    })
 }
 
 pub fn occupancy_shader() -> String {
@@ -47,5 +58,13 @@ pub fn occupancy_shader() -> String {
         OCCUPANCY_COLUMN,
         1.0 / OCCUPANCY_LIMIT,
         crate::PACK_LIMIT,
+    )
+}
+
+pub fn lod_shader() -> String {
+    format!(
+        "const BRICK_SIDE: f32 = {};\nconst PADDED_TEXEL: u32 = {}u;",
+        BRICK_SIDE as f32,
+        crate::PADDED_SIDE,
     )
 }

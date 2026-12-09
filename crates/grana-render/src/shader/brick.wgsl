@@ -1,6 +1,4 @@
-const BRICK_SIDE: f32 = 32.0;
 const PADDED_SIDE: f32 = 34.0;
-const PADDED_TEXEL: u32 = 34u;
 const HOLLOW: u32 = 2u;
 const NO_SLOT: u32 = 0xffffffffu;
 

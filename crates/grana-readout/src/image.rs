@@ -170,8 +170,30 @@ impl Image {
         let threads = depth.min(self.readers.limit()).max(1);
         let read = |start: u32, block: &mut [T]| -> Result<(), Error> {
             for (index, target) in block.chunks_mut(slice).enumerate() {
-                let plane = self.plane(time, level, view, start + index as u32)?;
-                plane::rows(&plane, view.sample, x, y, target);
+                if self.family.regional() {
+                    let plane = self.region(
+                        time,
+                        level,
+                        view,
+                        start + index as u32,
+                        openreadout_core::region::Region::new(
+                            x.start,
+                            y.start,
+                            x.end - x.start,
+                            y.end - y.start,
+                        ),
+                    )?;
+                    plane::rows(
+                        &plane,
+                        view.sample,
+                        &(0..(x.end - x.start)),
+                        &(0..(y.end - y.start)),
+                        target,
+                    );
+                } else {
+                    let plane = self.plane(time, level, view, start + index as u32)?;
+                    plane::rows(&plane, view.sample, x, y, target);
+                }
             }
             Ok(())
         };
@@ -229,6 +251,46 @@ impl Image {
             ));
         }
         Ok(())
+    }
+
+    fn region(
+        &self,
+        time: u32,
+        level: usize,
+        view: View,
+        z: u32,
+        window: openreadout_core::region::Region,
+    ) -> Result<Plane, Error> {
+        let plane = self.readers.with(|dataset| {
+            dataset
+                .read_region(
+                    self.index,
+                    PlaneIndex {
+                        c: view.channel,
+                        z,
+                        t: time,
+                    },
+                    level as u32,
+                    window,
+                )
+                .map_err(|error| Error::read(&self.path, error.to_string()))
+        })?;
+        if plane.pixel_type != self.pixel || plane.samples_per_pixel != self.samples {
+            return Err(Error::read(
+                &self.path,
+                "a region disagrees with the declared sample type",
+            ));
+        }
+        if plane.width != window.width || plane.height != window.height {
+            return Err(Error::read(
+                &self.path,
+                "a region disagrees with the requested extent",
+            ));
+        }
+        if plane.data.len() != plane.expected_len() {
+            return Err(Error::read(&self.path, "a region holds an unexpected size"));
+        }
+        Ok(plane)
     }
 
     fn plane(&self, time: u32, level: usize, view: View, z: u32) -> Result<Arc<Plane>, Error> {

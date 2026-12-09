@@ -38,6 +38,9 @@ fn volume_record(index: u32) -> BrickRecord {
 fn spot_data(rank: u32, voxel: vec3<f32>) -> Spot {
     let field = level_field(rank);
     let position = level_position(field, voxel);
+    if (any(position < vec3<f32>(0.0)) || any(position >= field.dims.xyz)) {
+        return Spot(brick_tap(NO_SLOT, brick_origin(vec3<u32>(0u))), field.scale.xyz, field.shift.xyz, SPOT_NONE, field.grid.w);
+    }
     let cell = brick_of(field.grid.xyz, field.dims.xyz, position);
     let record_index = field.grid.w + brick_index(field.grid.xyz, cell);
     let record = volume_record(record_index);
