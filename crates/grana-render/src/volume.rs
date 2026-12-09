@@ -11,42 +11,32 @@ use wgpu::{
 use crate::layout::Layouts;
 use crate::target::{DEPTH_FORMAT, PICK_FORMAT, SCENE_FORMAT};
 
-const MARCH_CORE: &str = concat!(
-    include_str!("shader/screen.wgsl"),
-    "\n",
-    include_str!("shader/sobol.wgsl"),
-    "\n",
-    include_str!("shader/scene.wgsl"),
-    "\n",
-    include_str!("shader/color.wgsl"),
-    "\n",
-    include_str!("shader/settle_constants.wgsl"),
-    "\n",
-    include_str!("shader/settle.wgsl"),
-    "\n",
-    include_str!("shader/brdf.wgsl"),
-    "\n",
-    include_str!("shader/project.wgsl"),
-    "\n",
-    include_str!("shader/geometry.wgsl"),
-    "\n",
-    include_str!("shader/brick.wgsl"),
-    "\n",
-    include_str!("shader/volume_sample.wgsl"),
-    "\n",
-    include_str!("shader/occupancy.wgsl"),
-    "\n",
-    include_str!("shader/volume_walk.wgsl"),
-    "\n",
-    include_str!("shader/ray.wgsl"),
-    "\n",
-    include_str!("shader/march.wgsl")
-);
+fn march_core() -> String {
+    [
+        include_str!("shader/screen.wgsl"),
+        include_str!("shader/sobol.wgsl"),
+        include_str!("shader/scene.wgsl"),
+        include_str!("shader/color.wgsl"),
+        include_str!("shader/settle_constants.wgsl"),
+        include_str!("shader/settle.wgsl"),
+        include_str!("shader/brdf.wgsl"),
+        include_str!("shader/project.wgsl"),
+        include_str!("shader/geometry.wgsl"),
+        include_str!("shader/brick.wgsl"),
+        &grana_volume::occupancy_shader(),
+        include_str!("shader/volume_sample.wgsl"),
+        include_str!("shader/occupancy.wgsl"),
+        include_str!("shader/volume_walk.wgsl"),
+        include_str!("shader/ray.wgsl"),
+        include_str!("shader/march.wgsl"),
+    ]
+    .join("\n")
+}
 
 fn march_compute_shader() -> String {
     format!(
         "enable wgpu_binding_array;\n{}{}{}",
-        MARCH_CORE,
+        march_core(),
         include_str!("shader/wavefront_control.wgsl"),
         include_str!("shader/march_compute.wgsl")
     )
@@ -55,7 +45,7 @@ fn march_compute_shader() -> String {
 fn march_pick_shader() -> String {
     format!(
         "enable wgpu_binding_array;\n{}{}",
-        MARCH_CORE,
+        march_core(),
         include_str!("shader/march_pick.wgsl")
     )
 }
@@ -94,26 +84,22 @@ fn composite_shader() -> String {
     format!("{}{}", crate::oit::prelude(), COMPOSITE)
 }
 
-const SLICE: &str = concat!(
-    "enable wgpu_binding_array;\n",
-    include_str!("shader/screen.wgsl"),
-    "\n",
-    include_str!("shader/sobol.wgsl"),
-    "\n",
-    include_str!("shader/scene.wgsl"),
-    "\n",
-    include_str!("shader/color.wgsl"),
-    "\n",
-    include_str!("shader/brdf.wgsl"),
-    "\n",
-    include_str!("shader/brick.wgsl"),
-    "\n",
-    include_str!("shader/volume_sample.wgsl"),
-    "\n",
-    include_str!("shader/project.wgsl"),
-    "\n",
-    include_str!("shader/slice.wgsl")
-);
+fn slice_shader() -> String {
+    [
+        "enable wgpu_binding_array;\n",
+        include_str!("shader/screen.wgsl"),
+        include_str!("shader/sobol.wgsl"),
+        include_str!("shader/scene.wgsl"),
+        include_str!("shader/color.wgsl"),
+        include_str!("shader/brdf.wgsl"),
+        include_str!("shader/brick.wgsl"),
+        &grana_volume::occupancy_shader(),
+        include_str!("shader/volume_sample.wgsl"),
+        include_str!("shader/project.wgsl"),
+        include_str!("shader/slice.wgsl"),
+    ]
+    .join("\n")
+}
 
 pub(crate) const BLEND: BlendState = BlendState {
     color: BlendComponent {
@@ -225,7 +211,7 @@ impl VolumePass {
             Spec {
                 label: "grana.volume.slice",
                 fragment: "fs_main",
-                source: SLICE,
+                source: &slice_shader(),
                 targets: &[(SCENE_FORMAT, Some(BLEND))],
                 depth: None,
             },

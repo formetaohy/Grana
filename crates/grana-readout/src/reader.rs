@@ -8,7 +8,7 @@ use crate::error::Error;
 use crate::open;
 
 const LIMIT_FLOOR: usize = 2;
-const LIMIT_CEILING: usize = 8;
+const LIMIT_CEILING: usize = 24;
 
 pub(crate) fn limit() -> usize {
     thread::available_parallelism()

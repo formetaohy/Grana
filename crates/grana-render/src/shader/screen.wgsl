@@ -37,7 +37,14 @@ fn jitter_frame(ndc: vec2<f32>) -> vec2<f32> {
 
 fn sample_phase(pixel: vec2<i32>) -> f32 {
     let seed = sample_seed(pixel);
-    return sz_sample(sample_shuffled(seed), 2u, seed ^ 0x8f3b7c1du);
+    let shuffled = sample_shuffled(seed);
+    let base = sz_sample(shuffled, 2u, seed ^ 0x8f3b7c1du);
+    let roll = sz_sample(shuffled, 4u, seed ^ 0x27d4eb2fu);
+    let index = frame.tag.y;
+    let lattice = (f32(index) + 0.5) / (f32(index) + 1.0);
+    let offset = roll / (f32(index) + 1.0);
+    let folded = select(lattice + offset, lattice + offset - 1.0, lattice + offset >= 1.0);
+    return fract(base + folded);
 }
 
 fn jittered(pixel: vec2<i32>, ndc: vec2<f32>) -> vec2<f32> {

@@ -1,5 +1,7 @@
 use grana_gpu::Table;
-use grana_volume::{CHANNEL_LIMIT, ChannelInfo, Intensity, PACK, PACK_LIMIT, Pyramid};
+use grana_volume::{
+    CHANNEL_LIMIT, ChannelInfo, Depth, Intensity, PACK, PACK_LIMIT, Pyramid, occupancy_floor,
+};
 use wgpu::{
     BindGroup, BindGroupDescriptor, BindGroupEntry, Buffer, BufferUsages, Device, util::DeviceExt,
 };
@@ -390,7 +392,13 @@ fn channel_data(
             let opacity = if row.visible { row.opacity } else { 0.0 };
             if opacity > 0.0 {
                 channels |= 1 << index;
-                floor = floor.min(threshold);
+                floor = match threshold {
+                    value if value.is_finite() => {
+                        floor.min(occupancy_floor(Depth::of(info.format()), value))
+                    }
+                    value if value == f32::NEG_INFINITY => floor.min(f32::NEG_INFINITY),
+                    _ => floor,
+                };
             }
             let noise = info.statistics().noise();
             ChannelData {

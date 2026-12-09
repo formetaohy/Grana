@@ -4,7 +4,7 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock};
 
 use crate::cancel::Cancel;
 
-const READ_THREADS: usize = 4;
+const READ_THREADS: usize = 8;
 const WRITE_THREADS: usize = 2;
 const COMPUTE_CEILING: usize = 8;
 

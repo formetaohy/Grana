@@ -1,9 +1,12 @@
 use std::sync::Arc;
 
+use rayon::prelude::*;
+
+use crate::occupancy::OCCUPANCY_REACH;
 use crate::voxel::{Depth, Quantum, fill_unit};
 use crate::{
-    BRICK_APRON, BrickData, CELL_AXIS, CELL_COUNT, CELL_SIDE, CHANNEL_LIMIT, ChannelInfo,
-    ChannelSet, NoData, PADDED_SIDE, Pyramid,
+    BrickData, CELL_AXIS, CELL_COUNT, CELL_SIDE, CHANNEL_LIMIT, ChannelInfo, ChannelSet, NoData,
+    PADDED_SIDE, Pyramid,
 };
 
 pub const PACK: usize = 4;
@@ -11,8 +14,6 @@ pub const PACK: usize = 4;
 pub const PACK_LIMIT: usize = CHANNEL_LIMIT / PACK;
 
 const PADDED: usize = PADDED_SIDE as usize;
-
-const APRON: usize = BRICK_APRON as usize;
 
 const CELL: usize = CELL_SIDE as usize;
 
@@ -195,7 +196,7 @@ fn staged<Q: Quantum>(pyramid: &Pyramid, data: &BrickData, pack: usize) -> Stage
     let mut empty = true;
     let mut cells = [Q::ZERO; CELL_COUNT];
     let mut across = [Q::ZERO; PADDED * CELL_AXIS];
-    let reach = CELL + 2 * APRON;
+    let reach = OCCUPANCY_REACH;
     for z in 0..PADDED {
         let first = z * slice;
         for (component, source) in sources.iter().enumerate() {
@@ -325,6 +326,7 @@ impl PackedBrick {
             "a brick carries one value per dataset channel"
         );
         let packs = (0..pack_count(channels))
+            .into_par_iter()
             .map(|pack| covers(channels, scope, pack).then(|| Pack::of(pyramid, data, pack)))
             .collect::<Vec<_>>();
         Self { channels, packs }

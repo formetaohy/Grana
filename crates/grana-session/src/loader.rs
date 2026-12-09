@@ -13,7 +13,7 @@ use grana_volume::{
 
 const INBOX: usize = 1024;
 
-const BATCH: usize = 8;
+const BATCH: usize = 2;
 
 pub struct Opened {
     pub name: String,

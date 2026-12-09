@@ -3,8 +3,6 @@
 @group(2) @binding(0) var atlases: binding_array<texture_3d<f32>, 4>;
 @group(2) @binding(1) var atlas_sampler: sampler;
 
-const CELL_SIDE: f32 = 8.0;
-const CELL_GRID: u32 = 4u;
 const LEVEL_EXIT: f32 = 1.0e20;
 
 const SPOT_NONE: u32 = 0u;

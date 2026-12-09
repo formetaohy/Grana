@@ -1,14 +1,12 @@
 use bytemuck::cast_slice;
-use grana_volume::{CELL_COUNT, PACK_LIMIT};
+use grana_volume::{OCCUPANCY_COLUMN, PACK_LIMIT, occupancy_code};
 use wgpu::{Buffer, BufferDescriptor, BufferUsages, Device};
 
 use grana_gpu::Upload;
 
-pub(crate) const CELL_WORDS: usize = 1 + CELL_COUNT;
+pub(crate) const CELL_WORDS: usize = OCCUPANCY_COLUMN;
 
 pub(crate) const STRIDE_WORDS: usize = CELL_WORDS;
-
-const VALUE_LIMIT: f32 = 65535.0;
 
 const MASK_SHIFT: u32 = 16;
 
@@ -160,5 +158,5 @@ impl Occupancy {
 }
 
 fn quantize(value: f32) -> u16 {
-    (value * VALUE_LIMIT).round().clamp(0.0, VALUE_LIMIT) as u16
+    occupancy_code(value)
 }

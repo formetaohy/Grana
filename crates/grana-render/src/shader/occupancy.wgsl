@@ -1,9 +1,5 @@
 @group(4) @binding(0) var<storage, read> occupied: array<u32>;
 
-const OCCUPANCY_COLUMN: u32 = 1u + CELL_GRID * CELL_GRID * CELL_GRID;
-const OCCUPANCY_UNIT: f32 = 1.0 / 65535.0;
-const OCCUPANCY_MASK: u32 = (1u << PACK_LIMIT) - 1u;
-
 fn occupancy_word(slot: u32, word: u32) -> u32 {
     return occupied[slot * OCCUPANCY_COLUMN + word];
 }
