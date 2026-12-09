@@ -29,7 +29,7 @@ fn walk_open(ray: VoxelRay, pixel: vec2<i32>, direction: vec3<f32>, begin: f32, 
     let tie = WALK_TIE / max(length(ray.rate), 1.0e-9);
     let entry = voxel_at(ray, begin + tie);
     let measure = level_measure(entry, direction);
-    let coin = level_coin(sobol_seed(pixel), entry);
+    let coin = level_coin(sample_seed(pixel), entry);
     let rank = level_rank(measure, coin);
     let spot = volume_spot(entry, rank);
     let reach = walk_exit(ray, spot);

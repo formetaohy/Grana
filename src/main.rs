@@ -7,7 +7,7 @@ use std::process::ExitCode;
 #[global_allocator]
 static ALLOCATOR: grana_log::memory::Track = grana_log::memory::Track;
 
-const USAGE: &str = "usage: grana [<dataset>] | grana --view <project|dataset> | grana --capture <image.png> [<dataset>] [--samples <n>] [--projection <maximum|blend|shading>] | grana --capture <image.png> --view <project|dataset> [--samples <n>] [--projection <maximum|blend|shading>] | grana --render <project|dataset> <image.png|image.ome.tif|image.svg|image.pdf|movie.mp4|movie.mov|folder> [--width <n>] [--height <n>] [--time <n>] [--view <name>] [--lineage <set>] [--transparent] [--projection <maximum|blend|shading>] | grana --session <project|dataset> <script.toml> | grana --batch <protocol.toml> <datasets> <output> [--jobs <n>] [--project] [--channels] | grana --stitch <folder> <output.zarr> <rows>x<cols> [--channel <n>] [--series <n>] | grana --clear-cache | grana --apply-update <setup> --wait <pid> --launch <exe>";
+const USAGE: &str = "usage: grana [<dataset>] | grana --view <project|dataset> | grana --capture <image.png> [<dataset>] [--samples <n>] [--projection <maximum|blend|shading>] | grana --capture <image.png> --view <project|dataset> [--samples <n>] [--projection <maximum|blend|shading>] | grana --render <project|dataset> <image.png|image.ome.tif|image.svg|image.pdf|movie.mp4|movie.mov|folder> [--width <n>] [--height <n>] [--time <n>] [--view <name>] [--lineage <set>] [--transparent] [--projection <maximum|blend|shading>] | grana --session <project|dataset> <script.toml> | grana --batch <protocol.toml> <datasets> <output> [--jobs <n>] [--project] [--channels] | grana --stitch <folder> <output.zarr> <rows>x<cols> [--channel <n>] [--series <n>] | grana --synthesize <spec.toml> <output.zarr> | grana --clear-cache | grana --apply-update <setup> --wait <pid> --launch <exe>";
 
 fn main() -> ExitCode {
     console();
@@ -89,6 +89,7 @@ fn console() {}
 fn run(arguments: &[String]) -> Option<ExitCode> {
     match arguments.first().map(String::as_str) {
         None => Some(grana_app::gui(None, None)),
+        Some("--synthesize") => grana_app::synthesize_command(&arguments[1..]),
         Some("--capture") => capture(&arguments[1..]),
         Some("--view") => match arguments {
             [_, path] => Some(grana_app::viewer(None, Some(path.clone()))),

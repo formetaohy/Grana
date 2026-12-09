@@ -1,7 +1,7 @@
 fn slice_color(point: vec3<f32>, direction: vec3<f32>) -> vec4<f32> {
     let voxel = volume_local(point) * frame.dims.xyz;
     let measure = level_measure(voxel, direction);
-    let coin = level_coin(sobol_seed(vec2<i32>(0)), voxel);
+    let coin = level_coin(sample_seed(vec2<i32>(0)), voxel);
     let rank = u32(clamp(floor(measure + coin), 0.0, f32(window_count()) - 0.5));
     let spot = volume_spot(voxel, rank);
     if (spot.kind != SPOT_DATA) {

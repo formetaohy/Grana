@@ -191,8 +191,7 @@ fn level_coin(seed: u32, entry: vec3<f32>) -> f32 {
     let cell = vec3<u32>(floor(entry / 32.0));
     let key = cell.x * 73856093u ^ cell.y * 19349663u ^ cell.z * 83492791u;
     let spatial = hp_mix(seed ^ key);
-    let reversed_index = reversed_bit_owen(reverseBits(frame.tag.y), spatial ^ 0xf8ade99au);
-    return sobol_burley(reversed_index, 0u, spatial ^ 0x2c9277b5u);
+    return sz_sample(sample_shuffled(spatial), 3u, spatial ^ 0x2c9277b5u);
 }
 
 fn level_rank(measure: f32, coin: f32) -> u32 {

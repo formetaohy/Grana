@@ -8,44 +8,57 @@ fn reversed_bit_owen(input: u32, seed: u32) -> u32 {
     return value;
 }
 
-fn sobol_direction(index: u32) -> u32 {
-    let direction = array<u32, 32>(
-        0x00000001u, 0x00000003u, 0x00000005u, 0x0000000fu,
-        0x00000011u, 0x00000033u, 0x00000055u, 0x000000ffu,
-        0x00000101u, 0x00000303u, 0x00000505u, 0x00000f0fu,
-        0x00001111u, 0x00003333u, 0x00005555u, 0x0000ffffu,
-        0x00010001u, 0x00030003u, 0x00050005u, 0x000f000fu,
-        0x00110011u, 0x00330033u, 0x00550055u, 0x00ff00ffu,
-        0x01010101u, 0x03030303u, 0x05050505u, 0x0f0f0f0fu,
-        0x11111111u, 0x33333333u, 0x55555555u, 0xffffffffu,
+fn sz_shuffle(index: u32, seed: u32) -> u32 {
+    return reverseBits(reversed_bit_owen(reverseBits(index), seed));
+}
+
+fn sz_column(dimension: u32, column: u32) -> u32 {
+    let table = array<u32, 128>(
+        0x80000000u, 0x40000000u, 0x20000000u, 0x10000000u,
+        0x08000000u, 0x04000000u, 0x02000000u, 0x01000000u,
+        0x00800000u, 0x00400000u, 0x00200000u, 0x00100000u,
+        0x00080000u, 0x00040000u, 0x00020000u, 0x00010000u,
+        0x00008000u, 0x00004000u, 0x00002000u, 0x00001000u,
+        0x00000800u, 0x00000400u, 0x00000200u, 0x00000100u,
+        0x00000080u, 0x00000040u, 0x00000020u, 0x00000010u,
+        0x00000008u, 0x00000004u, 0x00000002u, 0x00000001u,
+        0x80000000u, 0xc0000000u, 0xa0000000u, 0xf0000000u,
+        0x88000000u, 0xcc000000u, 0xaa000000u, 0xff000000u,
+        0x80800000u, 0xc0c00000u, 0xa0a00000u, 0xf0f00000u,
+        0x88880000u, 0xcccc0000u, 0xaaaa0000u, 0xffff0000u,
+        0x80008000u, 0xc000c000u, 0xa000a000u, 0xf000f000u,
+        0x88008800u, 0xcc00cc00u, 0xaa00aa00u, 0xff00ff00u,
+        0x80808080u, 0xc0c0c0c0u, 0xa0a0a0a0u, 0xf0f0f0f0u,
+        0x88888888u, 0xccccccccu, 0xaaaaaaaau, 0xffffffffu,
+        0x80000000u, 0x40000000u, 0x60000000u, 0xd0000000u,
+        0xc8000000u, 0x84000000u, 0xb6000000u, 0x6d000000u,
+        0x40800000u, 0xc0400000u, 0xd0600000u, 0xb0d00000u,
+        0x84c80000u, 0x4c840000u, 0x6db60000u, 0xdb6d0000u,
+        0xc0008000u, 0x80004000u, 0xb0006000u, 0x6000d000u,
+        0x4c00c800u, 0xc8008400u, 0xdb00b600u, 0xb6006d00u,
+        0x80c04080u, 0x4080c040u, 0x60b0d060u, 0xd060b0d0u,
+        0xc84c84c8u, 0x84c84c84u, 0xb6db6db6u, 0x6db6db6du,
+        0x80000000u, 0xc0000000u, 0x60000000u, 0xb0000000u,
+        0xc8000000u, 0x4c000000u, 0xb6000000u, 0xdb000000u,
+        0x40800000u, 0x80c00000u, 0xd0600000u, 0x60b00000u,
+        0x84c80000u, 0xc84c0000u, 0x6db60000u, 0xb6db0000u,
+        0xc0008000u, 0x4000c000u, 0xb0006000u, 0xd000b000u,
+        0x4c00c800u, 0x84004c00u, 0xdb00b600u, 0x6d00db00u,
+        0x80c04080u, 0xc04080c0u, 0x60b0d060u, 0xb0d060b0u,
+        0xc84c84c8u, 0x4c84c84cu, 0xb6db6db6u, 0xdb6db6dbu,
     );
-    return direction[index];
+    return table[dimension * 32u + column];
 }
 
-fn sobol_dimension1(input: u32) -> u32 {
-    var result = 0u;
-    var remaining = input;
-    var index = 0u;
-    loop {
-        if (remaining == 0u) {
-            break;
-        }
-        let leading = countLeadingZeros(remaining);
-        result ^= sobol_direction(index + leading);
-        index += leading + 1u;
-        remaining <<= leading;
-        remaining <<= 1u;
-    }
-    return result;
+fn sample_shuffled(seed: u32) -> u32 {
+    return sz_shuffle(frame.tag.y, seed);
 }
 
-fn sobol_burley(reversed_index: u32, dimension: u32, seed: u32) -> f32 {
-    var result = 0u;
-    if (dimension == 0u) {
-        result = reverseBits(reversed_index);
-    } else {
-        result = sobol_dimension1(reversed_index);
+fn sz_sample(shuffled: u32, dimension: u32, seed: u32) -> f32 {
+    var bits = 0u;
+    for (var column = 0u; column < 32u; column += 1u) {
+        bits ^= sz_column(dimension, column) & (0u - ((shuffled >> column) & 1u));
     }
-    let scrambled = reverseBits(reversed_bit_owen(result, seed));
+    let scrambled = reverseBits(reversed_bit_owen(reverseBits(bits), seed));
     return f32(scrambled) * (1.0 / 4294967808.0);
 }

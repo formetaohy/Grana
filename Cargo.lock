@@ -3460,6 +3460,7 @@ dependencies = [
  "grana-session",
  "grana-stitch",
  "grana-store",
+ "grana-synth",
  "grana-ui",
  "grana-update",
  "grana-volume",
@@ -4110,6 +4111,18 @@ dependencies = [
  "rayon",
  "thiserror 2.0.21",
  "xxhash-rust",
+]
+
+[[package]]
+name = "grana-synth"
+version = "0.2.3"
+dependencies = [
+ "grana-archive",
+ "grana-volume",
+ "grana-zarr",
+ "serde",
+ "thiserror 2.0.21",
+ "toml",
 ]
 
 [[package]]

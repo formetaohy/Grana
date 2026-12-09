@@ -8,6 +8,7 @@ mod preference;
 pub mod render;
 mod stitch;
 mod surfaces;
+mod synthesize;
 mod window;
 
 pub use app::{App, Snapshot, Wake};
@@ -19,3 +20,4 @@ pub use cli::{
 };
 pub use stitch::command as stitch_command;
 pub use surfaces::Traced;
+pub use synthesize::command as synthesize_command;
