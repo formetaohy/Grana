@@ -12,7 +12,7 @@ pub(crate) const CAPTURE_BUDGET: u32 = 16384;
 
 pub(crate) const TARGET: f32 = 1.0;
 
-pub(crate) const HITS: f32 = 8.0;
+pub(crate) const HITS: f32 = 64.0;
 
 fn override_f32(name: &str, fallback: f32) -> f32 {
     static LOCK: std::sync::OnceLock<std::collections::HashMap<String, f32>> =

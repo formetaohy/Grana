@@ -235,12 +235,18 @@ pub fn run(input: &Path, script: &Path) -> Result<PathBuf, String> {
                     "a session script only counts samples under capture delivery".to_string(),
                 );
             }
-            None
+            Driving::Interactive
         }
-        Some("capture") => Some(script.samples.unwrap_or(0)),
+        Some("capture") => Driving::Captured(script.samples.unwrap_or(0)),
+        Some("exact") => Driving::Exact(
+            script
+                .samples
+                .filter(|samples| *samples > 0)
+                .ok_or("a session script counts exact samples")?,
+        ),
         Some(other) => {
             return Err(format!(
-                "a session script drives either `interactive` or `capture` delivery, not `{other}`"
+                "a session script drives `interactive`, `capture` or `exact` delivery, not `{other}`"
             ));
         }
     };
@@ -402,6 +408,19 @@ fn set_projection(session: &mut Session, projection: Projection) {
     }
 }
 
+#[derive(Clone, Copy, PartialEq)]
+enum Driving {
+    Interactive,
+    Captured(u32),
+    Exact(u32),
+}
+
+impl Driving {
+    fn interactive(self) -> bool {
+        matches!(self, Self::Interactive)
+    }
+}
+
 struct Driver<'a> {
     engine: &'a mut Engine,
     headless: &'a Headless,
@@ -409,7 +428,7 @@ struct Driver<'a> {
     camera: Camera,
     size: [u32; 2],
     budget: u64,
-    samples: Option<u32>,
+    samples: Driving,
     limit: Duration,
     output: &'a Path,
 }
@@ -453,12 +472,16 @@ impl Driver<'_> {
                 }
                 let overlays = grana_engine::overlays(scene);
                 let delivery = match self.samples {
-                    Some(0) => grana_render::Delivery::captured(None),
-                    Some(samples) => grana_render::Delivery::captured(Some(
+                    Driving::Captured(0) => grana_render::Delivery::captured(None),
+                    Driving::Captured(samples) => grana_render::Delivery::captured(Some(
                         NonZeroU32::new(samples)
                             .expect("a session script counts at least one sample per capture"),
                     )),
-                    None => grana_render::Delivery::IMMEDIATE,
+                    Driving::Exact(samples) => grana_render::Delivery::exact(
+                        NonZeroU32::new(samples)
+                            .expect("a session script counts at least one exact sample"),
+                    ),
+                    Driving::Interactive => grana_render::Delivery::IMMEDIATE,
                 };
                 self.engine.draw(
                     &self.headless.device,
@@ -477,7 +500,7 @@ impl Driver<'_> {
                 drawn = true;
             }
             if converged(self.session, self.engine, info, drawn) {
-                if self.samples.is_none() {
+                if self.samples.interactive() {
                     idle_iterations += 1;
                     idle_submissions += submitted;
                     if idle_iterations >= IDLE_PROOF {
@@ -518,7 +541,7 @@ impl Driver<'_> {
             .unwrap_or_else(|| format!("{:02}", index + 1));
         let audit = match step.audit {
             Some(true) => {
-                if self.samples.is_none() {
+                if self.samples.interactive() {
                     return Err(
                         "a session step audits a capture convergence, not interactive playback"
                             .to_string(),
@@ -714,8 +737,11 @@ impl Driver<'_> {
 
     fn reference_pass(&mut self, camera: &Camera, size: [u32; 2]) -> Result<Pass, String> {
         self.engine.restart_capture();
-        let depth = self
-            .samples
+        let counted = match self.samples {
+            Driving::Interactive => None,
+            Driving::Captured(samples) | Driving::Exact(samples) => Some(samples),
+        };
+        let depth = counted
             .and_then(NonZeroU32::new)
             .map_or(8192, |samples| samples.get().saturating_mul(2).max(8192));
         let reference = grana_render::Delivery::exact(

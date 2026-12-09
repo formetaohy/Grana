@@ -23,8 +23,10 @@ fn cs_main(
         let march = march_volume(pixel, resolution, sample_phase(pixel));
         store_lanes(pixel);
         textureStore(volume_write, pixel, vec4<f32>(march.depth, 0.0, 0.0, 0.0));
-        if (march.traversed) {
-            atomicOr(&settle_states[slot], SETTLE_TRAVERSED);
+        if (march.proven) {
+            atomicOr(&settle_states[slot], SETTLE_PROVEN);
+        } else {
+            atomicOr(&settle_states[slot], SETTLE_BLOCKED);
         }
     }
 }

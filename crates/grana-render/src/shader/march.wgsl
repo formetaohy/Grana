@@ -8,6 +8,7 @@ struct March {
     depth: f32,
     row: u32,
     traversed: bool,
+    proven: bool,
 }
 
 struct PickOutput {
@@ -419,10 +420,12 @@ fn march_volume(pixel: vec2<i32>, resolution: Resolution, phase: f32) -> March {
     march.depth = UNREACHED_DEPTH;
     march.row = NO_ROW;
     march.traversed = false;
+    march.proven = false;
     let begin = resolution.start;
     let finish = resolution.exit;
     if (finish <= begin) {
         march.traversed = true;
+        march.proven = true;
         return march;
     }
     let origin = resolution.origin;
@@ -435,6 +438,7 @@ fn march_volume(pixel: vec2<i32>, resolution: Resolution, phase: f32) -> March {
     var occupied = true;
     var samples = 0u;
     var cells = 0u;
+    var proven = true;
     loop {
         if (cursor >= finish || samples >= frame.bounds.w || cells >= frame.bounds.y) {
             break;
@@ -450,6 +454,9 @@ fn march_volume(pixel: vec2<i32>, resolution: Resolution, phase: f32) -> March {
         }
         cells += 1u;
         let stride = walk.stride;
+        if (walk.spot.kind == SPOT_NONE) {
+            proven = false;
+        }
         if (walk.spot.kind != SPOT_DATA) {
             cursor = walk.exit;
             continue;
@@ -467,12 +474,14 @@ fn march_volume(pixel: vec2<i32>, resolution: Resolution, phase: f32) -> March {
             occupied = occupied_cell(slot, cell);
         }
         if (!occupied) {
-            cursor = min(
-                cursor + max(cell_span(walk.spot, voxel, walk.ray.rate), stride),
-                walk.exit,
-            );
+            let span = cell_span(walk.spot, voxel, walk.ray.rate);
+            if (stride > span) {
+                proven = false;
+            }
+            cursor = min(cursor + max(span, stride), walk.exit);
             continue;
         }
+        proven = false;
         let advance = max(min(cursor + 0.5 * stride, finish) - edge, 1.0e-6);
         edge = edge + advance;
         let position = origin + direction * cursor;
@@ -548,6 +557,7 @@ fn march_volume(pixel: vec2<i32>, resolution: Resolution, phase: f32) -> March {
         samples += 1u;
     }
     march.traversed = samples < frame.bounds.w && cells < frame.bounds.y;
+    march.proven = proven && march.traversed;
     return march;
 }
 
