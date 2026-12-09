@@ -21,7 +21,6 @@ struct Tally {
 const QUANTUM: f32 = 256.0;
 
 const COUNT_LIMIT: u32 = 0xffffu;
-const RESIDUAL_HITS: f32 = 8.0;
 const LUMA: vec3<f32> = vec3<f32>(0.2126, 0.7152, 0.0722);
 
 fn stream_count(slot: u32, stream: u32) -> u32 {
@@ -67,7 +66,7 @@ fn gauge(@builtin(global_invocation_id) id: vec3<u32>) {
         let error = split_error(first, second, limit.scale.y, limit.scale.x);
         if (error <= limit.scale.z) {
             let mass = max(first.a, second.a);
-            if (mass <= 0.0 || stream_support(pixel, slot) >= RESIDUAL_HITS) {
+            if (mass <= 0.0 || stream_support(pixel, slot) >= limit.scale.w) {
                 return;
             }
         }

@@ -14,7 +14,6 @@ const TILE: u32 = 256u;
 @group(3) @binding(1) var settle_second: texture_2d<f32>;
 
 const SETTLE_ZERO: u32 = 128u;
-const SETTLE_HITS: f32 = 8.0;
 const COUNT_MASK: u32 = 0xffffu;
 const COUNT_HALF: u32 = 16u;
 const LUMA: vec3<f32> = vec3<f32>(0.2126, 0.7152, 0.0722);
@@ -69,7 +68,7 @@ fn settle_freeze(slot: u32, pixel: vec2<i32>) {
                 atomicStore(&settle_states[slot], SETTLE_LIVE);
                 return;
             }
-        } else if (settle_support(pixel, pair, slot) < SETTLE_HITS) {
+        } else if (settle_support(pixel, pair, slot) < frame.settle.w) {
             atomicStore(&settle_states[slot], SETTLE_LIVE);
             return;
         }

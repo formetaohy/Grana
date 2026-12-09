@@ -556,8 +556,8 @@ impl Renderer {
         data.settle = [
             crate::residual::code_values(self.present.format()),
             frame.exposure,
-            crate::residual::TARGET,
-            0.0,
+            crate::residual::target(),
+            crate::residual::hits(),
         ];
         resources.scene.write_frame(upload, slot as usize, data);
         info.rebuilt = prepared.rebuilt;

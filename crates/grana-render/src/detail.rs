@@ -21,7 +21,14 @@ pub struct LevelDemand {
     pub bricks: Vec<u32>,
 }
 
-fn needed(pyramid: &Pyramid, camera: &Camera, height: f32, level: usize, index: usize) -> bool {
+fn needed(
+    pyramid: &Pyramid,
+    camera: &Camera,
+    height: f32,
+    window: (usize, usize),
+    level: usize,
+    index: usize,
+) -> bool {
     let source = pyramid.level(level);
     let grid = BrickGrid::new(source.extent());
     let counts = grid.counts();
@@ -41,6 +48,7 @@ fn needed(pyramid: &Pyramid, camera: &Camera, height: f32, level: usize, index: 
         pyramid,
         camera,
         height,
+        window,
         level,
         glam::Vec3::from(low),
         glam::Vec3::from(high),
@@ -65,7 +73,16 @@ pub fn demanded(
             level,
             bricks: crate::planner::volume_bricks(pyramid, camera, region, aspect, level)
                 .into_iter()
-                .filter(|index| needed(pyramid, camera, size[1] as f32, level, *index as usize))
+                .filter(|index| {
+                    needed(
+                        pyramid,
+                        camera,
+                        size[1] as f32,
+                        (target, last),
+                        level,
+                        *index as usize,
+                    )
+                })
                 .collect(),
         })
         .filter(|demand| !demand.bricks.is_empty())

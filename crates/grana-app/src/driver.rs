@@ -46,6 +46,7 @@ struct Step {
     height: Option<u32>,
     level: Option<usize>,
     audit: Option<bool>,
+    reference: Option<String>,
 }
 
 struct Row {
@@ -511,7 +512,16 @@ impl Driver<'_> {
                     .read_streams(&self.headless.device, &self.headless.queue)?;
                 let exposure = self.session.scene().map_or(1.0, |scene| scene.exposure);
                 write_streams(self.output, &stem, &streams, exposure)?;
-                let reference = self.reference(size)?;
+                let pin = match step.reference.as_deref() {
+                    None | Some("truth") => Some(0),
+                    Some("natural") => None,
+                    Some(other) => {
+                        return Err(format!(
+                            "a session step references either `truth` or `natural`, not `{other}`"
+                        ));
+                    }
+                };
+                let reference = self.reference(size, pin)?;
                 let raster = grana_raster::Raster::new(
                     image_size[0],
                     image_size[1],
@@ -573,8 +583,8 @@ impl Driver<'_> {
         })
     }
 
-    fn reference(&mut self, size: [u32; 2]) -> Result<Reference, String> {
-        self.engine.set_level_pin(Some(0));
+    fn reference(&mut self, size: [u32; 2], pin: Option<usize>) -> Result<Reference, String> {
+        self.engine.set_level_pin(pin);
         let camera = self.camera.clone();
         match self.reference_pass(&camera, size)? {
             Pass::Complete {

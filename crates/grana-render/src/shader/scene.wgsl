@@ -152,14 +152,14 @@ fn pixel_world(distance: f32) -> f32 {
     return select(distance, 1.0, orthographic()) / max(frame.sampling.x, 1.0e-6);
 }
 
-fn level_measure(voxel: vec3<f32>, direction: vec3<f32>, stride: f32) -> f32 {
+fn level_measure(voxel: vec3<f32>, direction: vec3<f32>) -> f32 {
     let world = volume_world(voxel / frame.dims.xyz);
     let width = pixel_world(distance(frame.eye.xyz, world));
     var need = vec3<f32>(1.0e30);
     for (var axis = 0u; axis < 3u; axis += 1u) {
         let extent = length(frame.axes[axis].xyz);
         let cosine = abs(dot(direction, frame.axes[axis].xyz)) / max(extent, 1.0e-9);
-        let reach = width * sqrt(max(1.0 - cosine * cosine, 0.0)) + stride * cosine;
+        let reach = width * sqrt(max(1.0 - cosine * cosine, 0.0));
         need[axis] = reach / max(extent, 1.0e-9);
     }
     let count = window_count();
@@ -167,9 +167,9 @@ fn level_measure(voxel: vec3<f32>, direction: vec3<f32>, stride: f32) -> f32 {
     for (var rank = 0u; rank + 1u < count; rank += 1u) {
         let fine = level_violation(rank, need);
         let coarse = level_violation(rank + 1u, need);
-        if (coarse > 1.0) {
-            if (fine < 1.0 && coarse > fine) {
-                measure = f32(rank) + log(1.0 / fine) / log(coarse / fine);
+        if (coarse < 1.0) {
+            if (fine > 1.0 && coarse < fine) {
+                measure = f32(rank) + log(fine) / log(fine / coarse);
             } else {
                 measure = f32(rank);
             }
@@ -177,18 +177,25 @@ fn level_measure(voxel: vec3<f32>, direction: vec3<f32>, stride: f32) -> f32 {
         }
         measure = f32(rank + 1u);
     }
-    return measure;
+    return max(measure, 0.0);
 }
 
 fn level_violation(rank: u32, need: vec3<f32>) -> f32 {
-    let scale = level_field(rank).scale.xyz;
-    let margin = min(scale.x * need.x, min(scale.y * need.y, scale.z * need.z));
-    return 1.0 / max(margin, 1.0e-9);
+    let dims = level_field(rank).dims.xyz;
+    let ratio = dims / frame.dims.xyz;
+    let margin = max(need.x * ratio.x, max(need.y * ratio.y, need.z * ratio.z));
+    return max(margin, 1.0e-9);
 }
 
-fn level_pair(measure: f32) -> vec2<f32> {
-    let base = u32(floor(measure));
-    return vec2<f32>(f32(base), measure - f32(base));
+fn level_coin(seed: u32, entry: vec3<f32>) -> f32 {
+    let cell = vec3<u32>(floor(entry / 32.0));
+    let key = cell.x * 73856093u ^ cell.y * 19349663u ^ cell.z * 83492791u;
+    let hashed = hp_mix(hp_mix(seed ^ (frame.tag.y * 2654435761u)) ^ key);
+    return f32(hashed) * (1.0 / 4294967808.0);
+}
+
+fn level_rank(measure: f32, coin: f32) -> u32 {
+    return u32(clamp(floor(measure + coin), 0.0, f32(window_count()) - 0.5));
 }
 
 fn volume_origin() -> vec3<f32> {

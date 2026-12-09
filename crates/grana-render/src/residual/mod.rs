@@ -12,6 +12,34 @@ pub(crate) const CAPTURE_BUDGET: u32 = 16384;
 
 pub(crate) const TARGET: f32 = 1.0;
 
+pub(crate) const HITS: f32 = 8.0;
+
+fn override_f32(name: &str, fallback: f32) -> f32 {
+    static LOCK: std::sync::OnceLock<std::collections::HashMap<String, f32>> =
+        std::sync::OnceLock::new();
+    let overrides = LOCK.get_or_init(|| {
+        ["GRANA_SETTLE_TARGET", "GRANA_SETTLE_HITS"]
+            .into_iter()
+            .filter_map(|key| {
+                std::env::var(key)
+                    .ok()
+                    .and_then(|value| value.parse::<f32>().ok())
+                    .filter(|value| value.is_finite() && *value > 0.0)
+                    .map(|value| (key.to_string(), value))
+            })
+            .collect()
+    });
+    overrides.get(name).copied().unwrap_or(fallback)
+}
+
+pub(crate) fn target() -> f32 {
+    override_f32("GRANA_SETTLE_TARGET", TARGET)
+}
+
+pub(crate) fn hits() -> f32 {
+    override_f32("GRANA_SETTLE_HITS", HITS)
+}
+
 pub(crate) const QUANTUM: f32 = 256.0;
 
 pub(crate) const SETTLE_FLOOR: u32 = 32;

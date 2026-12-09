@@ -149,7 +149,16 @@ fn fitted(pyramid: &Pyramid, camera: &Camera, reach: &Reach, budget: usize) -> u
             frustum
                 .gather(pyramid.level(level))
                 .into_iter()
-                .filter(|index| needed(pyramid, camera, reach.height, level, *index as usize))
+                .filter(|index| {
+                    needed(
+                        pyramid,
+                        camera,
+                        reach.height,
+                        (reach.target, reach.last),
+                        level,
+                        *index as usize,
+                    )
+                })
                 .count()
         })
         .collect::<Vec<_>>();
@@ -163,7 +172,14 @@ fn fitted(pyramid: &Pyramid, camera: &Camera, reach: &Reach, budget: usize) -> u
     fitted
 }
 
-fn needed(pyramid: &Pyramid, camera: &Camera, height: f32, level: usize, index: usize) -> bool {
+fn needed(
+    pyramid: &Pyramid,
+    camera: &Camera,
+    height: f32,
+    window: (usize, usize),
+    level: usize,
+    index: usize,
+) -> bool {
     let source = pyramid.level(level);
     let grid = BrickGrid::new(source.extent());
     let counts = grid.counts();
@@ -183,6 +199,7 @@ fn needed(pyramid: &Pyramid, camera: &Camera, height: f32, level: usize, index: 
         pyramid,
         camera,
         height,
+        window,
         level,
         Vec3::from(low),
         Vec3::from(high),
@@ -531,7 +548,16 @@ impl Residence {
             let mut ranked = frustum
                 .gather(source)
                 .into_iter()
-                .filter(|index| needed(pyramid, camera, height, level, *index as usize))
+                .filter(|index| {
+                    needed(
+                        pyramid,
+                        camera,
+                        height,
+                        (window.target, window.last),
+                        level,
+                        *index as usize,
+                    )
+                })
                 .collect::<Vec<_>>();
             total += ranked.len();
             if ranked.is_empty() {

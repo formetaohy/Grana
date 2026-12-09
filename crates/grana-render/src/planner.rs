@@ -62,7 +62,7 @@ fn axis_needs(pyramid: &Pyramid, direction: Vec3, width: f32) -> Vec3 {
         let column = basis.matrix().col(axis);
         let extent = column.length().max(1.0e-9);
         let cosine = direction.dot(column) / extent;
-        let reach = width * ((1.0 - cosine * cosine).max(0.0).sqrt() + cosine.abs());
+        let reach = width * (1.0 - cosine * cosine).max(0.0).sqrt();
         need[axis] = reach / extent;
     }
     need
@@ -102,6 +102,7 @@ pub(crate) fn brick_needed(
     pyramid: &Pyramid,
     camera: &Camera,
     height: f32,
+    window: (usize, usize),
     level: usize,
     low: Vec3,
     high: Vec3,
@@ -120,7 +121,8 @@ pub(crate) fn brick_needed(
     };
     let (measure_min, measure_max) = measure_range(pyramid, camera, height, direction, near, far);
     let level = level as f32;
-    measure_min < level + 1.0 && measure_max + 1.0 > level
+    let edge = measure_min + 1.0 > level || level >= window.1 as f32;
+    edge && measure_max + 1.0 > level && measure_min - 1.0 < window.1 as f32 + 1.0
 }
 
 pub(crate) fn span(
