@@ -82,6 +82,7 @@ struct Audit {
     resident: usize,
     demand: usize,
     iterations: u32,
+    natural: Option<Box<Audit>>,
     buckets: Vec<Bucket>,
 }
 
@@ -136,7 +137,7 @@ impl Bucket {
     }
 }
 
-fn audit(lefts: &[u8], rights: &[u8]) -> (Audit, Vec<u8>) {
+fn deviations(lefts: &[u8], rights: &[u8]) -> (Audit, Vec<u8>) {
     assert_eq!(
         lefts.len(),
         rights.len(),
@@ -183,6 +184,7 @@ fn audit(lefts: &[u8], rights: &[u8]) -> (Audit, Vec<u8>) {
             resident: 0,
             demand: 0,
             iterations: 0,
+            natural: None,
             buckets,
         },
         map,
@@ -519,12 +521,13 @@ impl Driver<'_> {
                     .engine
                     .sampled(&self.headless.device, &self.headless.queue)?;
                 write_sampled(self.output, &stem, &sampled)?;
-                let pin = match step.reference.as_deref() {
-                    None | Some("truth") => Some(0),
-                    Some("natural") => None,
+                let (pin, dual) = match step.reference.as_deref() {
+                    None | Some("truth") => (Some(0), false),
+                    Some("natural") => (None, false),
+                    Some("both") => (Some(0), true),
                     Some(other) => {
                         return Err(format!(
-                            "a session step references either `truth` or `natural`, not `{other}`"
+                            "a session step references `truth`, `natural` or `both`, not `{other}`"
                         ));
                     }
                 };
@@ -537,7 +540,7 @@ impl Driver<'_> {
                 let path = self.output.join(format!("{stem}-reference.png"));
                 grana_raster::write(&path, &raster)
                     .map_err(|error| format!("failed to write {}: {error}", path.display()))?;
-                let (mut audit, map) = audit(&pixels, &reference.pixels);
+                let (mut audit, map) = deviations(&pixels, &reference.pixels);
                 audit.tiles = reference.tiles;
                 audit.resident = reference.resident;
                 audit.demand = reference.demand;
@@ -546,6 +549,27 @@ impl Driver<'_> {
                 let path = self.output.join(format!("{stem}-deviation.png"));
                 grana_raster::write(&path, &heatmap)
                     .map_err(|error| format!("failed to write {}: {error}", path.display()))?;
+                if dual {
+                    let natural = self.reference(size, None)?;
+                    let raster = grana_raster::Raster::new(
+                        image_size[0],
+                        image_size[1],
+                        natural.pixels.clone(),
+                    );
+                    let path = self.output.join(format!("{stem}-natural.png"));
+                    grana_raster::write(&path, &raster)
+                        .map_err(|error| format!("failed to write {}: {error}", path.display()))?;
+                    let (mut secondary, map) = deviations(&pixels, &natural.pixels);
+                    secondary.tiles = natural.tiles;
+                    secondary.resident = natural.resident;
+                    secondary.demand = natural.demand;
+                    secondary.iterations = natural.iterations;
+                    let heatmap = grana_raster::Raster::new(image_size[0], image_size[1], map);
+                    let path = self.output.join(format!("{stem}-natural-deviation.png"));
+                    grana_raster::write(&path, &heatmap)
+                        .map_err(|error| format!("failed to write {}: {error}", path.display()))?;
+                    audit.natural = Some(Box::new(secondary));
+                }
                 Some(audit)
             }
             Some(false) | None => None,
@@ -929,6 +953,11 @@ fn write_report(path: &Path, rows: &[Row]) -> Result<(), String> {
             text.push_str(&format!("audit_resident = {}\n", audit.resident));
             text.push_str(&format!("audit_demand = {}\n", audit.demand));
             text.push_str(&format!("audit_iterations = {}\n", audit.iterations));
+            if let Some(natural) = audit.natural.as_ref() {
+                text.push_str(&format!("natural_pixels = {}\n", natural.differing));
+                text.push_str(&format!("natural_delta = {}\n", natural.delta));
+                text.push_str(&format!("natural_iterations = {}\n", natural.iterations));
+            }
             for (index, bucket) in audit.buckets.iter().enumerate() {
                 bucket.write(index, &mut text);
             }

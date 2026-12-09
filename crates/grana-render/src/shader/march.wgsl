@@ -452,7 +452,6 @@ fn march_volume(pixel: vec2<i32>, resolution: Resolution, phase: f32) -> March {
             continue;
         }
         let stride = walk.stride;
-        let advance = max(stride, 1.0e-6);
         var cursor = t;
         while (cursor < limit && samples < frame.bounds.w && cells < frame.bounds.y) {
             cells += 1u;
@@ -468,6 +467,10 @@ fn march_volume(pixel: vec2<i32>, resolution: Resolution, phase: f32) -> March {
                 continue;
             }
             let position = origin + direction * cursor;
+            let advance = max(
+                min(limit, cursor + 0.5 * stride) - max(t, cursor - 0.5 * stride),
+                1.0e-6,
+            );
             var grew = false;
             var nearest = limit;
             for (var pack = 0u; pack < PACK_LIMIT; pack += 1u) {
