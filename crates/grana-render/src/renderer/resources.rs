@@ -92,10 +92,16 @@ impl Resources {
         let level_group = device.create_bind_group(&BindGroupDescriptor {
             label: Some("grana.level.group"),
             layout: &layouts.level,
-            entries: &[BindGroupEntry {
-                binding: 0,
-                resource: arena.buffer().as_entire_binding(),
-            }],
+            entries: &[
+                BindGroupEntry {
+                    binding: 0,
+                    resource: arena.buffer().as_entire_binding(),
+                },
+                BindGroupEntry {
+                    binding: 1,
+                    resource: arena.samples().as_entire_binding(),
+                },
+            ],
         });
         let occupancy_group = device.create_bind_group(&BindGroupDescriptor {
             label: Some("grana.occupancy.group"),

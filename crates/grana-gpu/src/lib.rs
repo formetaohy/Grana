@@ -22,11 +22,11 @@ pub const OPTIONAL_FEATURES: wgpu::Features = wgpu::Features::PIPELINE_CACHE
 
 pub use buffer::storage as storage_buffer;
 pub use command::{InstanceCommands, MultiDraw};
-pub use device::{Gpu, Graphics, HEADLESS_FORMAT, Headless, Lost, persist};
+pub use device::{Gpu, Graphics, HEADLESS_FORMAT, Headless, Lost, health, persist};
 pub use ledger::{Claim, Consumer, Ledger};
 pub use memory::{CAP, Memory, Pool, cap};
 pub use pipeline::Pipelines;
-pub use readback::{Poll, Readback};
+pub use readback::{Poll, Readback, drain};
 pub use scope::scoped;
 pub use system::physical_memory;
 pub use table::Table;

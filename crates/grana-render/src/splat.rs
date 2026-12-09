@@ -20,11 +20,15 @@ use crate::target::{PICK_FORMAT, SCENE_FORMAT};
 use crate::volume::depth_state;
 
 const CULL_SHADER: &str = concat!(
+    include_str!("shader/sobol.wgsl"),
+    "\n",
     include_str!("shader/scene.wgsl"),
     "\n",
     include_str!("shader/splat_cull.wgsl")
 );
 const SPLAT_SHADER: &str = concat!(
+    include_str!("shader/sobol.wgsl"),
+    "\n",
     include_str!("shader/scene.wgsl"),
     "\n",
     include_str!("shader/oit_key.wgsl"),

@@ -266,7 +266,7 @@ fn display(
         )
     })?;
     let held = budget
-        .saturating_sub(brick::size(records))
+        .saturating_sub(brick::charge(records))
         .saturating_sub(surface)
         .saturating_sub(floor(pyramid, labels));
     let affordable = (held / per_slot(slot_bytes)).max(1);
@@ -287,7 +287,7 @@ fn dataset(pyramid: &Pyramid, slots: Slots, record_limit: usize, labels: usize) 
         .expect("a planned arena holds the records of its levels");
     let mut charges = Charges::default();
     charges.set(Charge::Atlas, atlas::bytes(slots, pyramid.channels()));
-    charges.set(Charge::Records, brick::size(records));
+    charges.set(Charge::Records, brick::charge(records));
     charges.set(Charge::Occupancy, occupancy::bytes(capacity));
     charges.set(Charge::Shadow, shadow::bytes());
     charges.set(
@@ -324,9 +324,7 @@ pub(crate) fn slot_bytes(pyramid: &Pyramid) -> u64 {
 }
 
 pub(crate) fn least(pyramid: &Pyramid, slot_bytes: u64, labels: usize) -> u64 {
-    slot_bytes * MINIMUM_SLOTS
-        + coarsest_count(pyramid) as u64 * brick::RECORD_BYTES
-        + floor(pyramid, labels)
+    slot_bytes * MINIMUM_SLOTS + brick::charge(coarsest_count(pyramid)) + floor(pyramid, labels)
 }
 
 fn coarsest_count(pyramid: &Pyramid) -> usize {

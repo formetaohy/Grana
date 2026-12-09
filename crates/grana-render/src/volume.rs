@@ -14,6 +14,8 @@ use crate::target::{DEPTH_FORMAT, PICK_FORMAT, SCENE_FORMAT};
 const MARCH_CORE: &str = concat!(
     include_str!("shader/screen.wgsl"),
     "\n",
+    include_str!("shader/sobol.wgsl"),
+    "\n",
     include_str!("shader/scene.wgsl"),
     "\n",
     include_str!("shader/color.wgsl"),
@@ -59,6 +61,8 @@ fn march_pick_shader() -> String {
 }
 
 const WAVEFRONT: &str = concat!(
+    include_str!("shader/sobol.wgsl"),
+    "\n",
     include_str!("shader/scene.wgsl"),
     "\n",
     include_str!("shader/color.wgsl"),
@@ -74,6 +78,8 @@ const WAVEFRONT: &str = concat!(
 
 const COMPOSITE: &str = concat!(
     include_str!("shader/screen.wgsl"),
+    "\n",
+    include_str!("shader/sobol.wgsl"),
     "\n",
     include_str!("shader/scene.wgsl"),
     "\n",
@@ -91,6 +97,8 @@ fn composite_shader() -> String {
 const SLICE: &str = concat!(
     "enable wgpu_binding_array;\n",
     include_str!("shader/screen.wgsl"),
+    "\n",
+    include_str!("shader/sobol.wgsl"),
     "\n",
     include_str!("shader/scene.wgsl"),
     "\n",

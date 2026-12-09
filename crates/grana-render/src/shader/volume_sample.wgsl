@@ -1,4 +1,5 @@
 @group(1) @binding(0) var<storage, read> bricks: array<BrickRecord>;
+@group(1) @binding(1) var<storage, read_write> brick_samples: array<atomic<u32>>;
 @group(2) @binding(0) var atlases: binding_array<texture_3d<f32>, 4>;
 @group(2) @binding(1) var atlas_sampler: sampler;
 
@@ -15,6 +16,7 @@ struct Spot {
     scale: vec3<f32>,
     shift: vec3<f32>,
     kind: u32,
+    hit: u32,
 }
 
 struct VoxelRay {
@@ -39,16 +41,17 @@ fn spot_data(rank: u32, voxel: vec3<f32>) -> Spot {
     let field = level_field(rank);
     let position = level_position(field, voxel);
     let cell = brick_of(field.grid.xyz, field.dims.xyz, position);
-    let record = volume_record(field.grid.w + brick_index(field.grid.xyz, cell));
+    let record_index = field.grid.w + brick_index(field.grid.xyz, cell);
+    let record = volume_record(record_index);
     let slot = brick_slot(record);
     let base = brick_origin(cell);
     if (slot != 0u) {
-        return Spot(brick_tap(slot - 1u, base), field.scale.xyz, field.shift.xyz, SPOT_DATA);
+        return Spot(brick_tap(slot - 1u, base), field.scale.xyz, field.shift.xyz, SPOT_DATA, record_index);
     }
     if (brick_hollow(record)) {
-        return Spot(brick_tap(NO_SLOT, base), field.scale.xyz, field.shift.xyz, SPOT_EMPTY);
+        return Spot(brick_tap(NO_SLOT, base), field.scale.xyz, field.shift.xyz, SPOT_EMPTY, record_index);
     }
-    return Spot(brick_tap(NO_SLOT, base), field.scale.xyz, field.shift.xyz, SPOT_NONE);
+    return Spot(brick_tap(NO_SLOT, base), field.scale.xyz, field.shift.xyz, SPOT_NONE, record_index);
 }
 
 fn volume_spot(voxel: vec3<f32>, floor: u32) -> Spot {
@@ -57,16 +60,24 @@ fn volume_spot(voxel: vec3<f32>, floor: u32) -> Spot {
     for (var rank = ideal; rank < count; rank += 1u) {
         let spot = spot_data(rank, voxel);
         if (spot.kind != SPOT_NONE) {
+            sampled_count(spot.hit);
             return spot;
         }
     }
     for (var rank = ideal; rank > 0u; rank -= 1u) {
         let spot = spot_data(rank - 1u, voxel);
         if (spot.kind != SPOT_NONE) {
+            sampled_count(spot.hit);
             return spot;
         }
     }
     return spot_data(0u, voxel);
+}
+
+fn sampled_count(hit: u32) {
+    if (frame.window.z != 0u) {
+        atomicAdd(&brick_samples[hit], 1u);
+    }
 }
 
 fn spot_local(spot: Spot, voxel: vec3<f32>) -> vec3<f32> {

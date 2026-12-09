@@ -1,6 +1,6 @@
 use std::sync::mpsc;
 
-use wgpu::{Buffer, BufferDescriptor, BufferUsages, Device, MapMode, PollType, Queue};
+use wgpu::{Buffer, BufferDescriptor, BufferUsages, Device, MapMode, Queue, SubmissionIndex};
 
 pub struct Streams {
     pub first: Vec<f32>,
@@ -25,17 +25,18 @@ fn padded(width: u32) -> u64 {
         * wgpu::COPY_BYTES_PER_ROW_ALIGNMENT as u64
 }
 
-fn map<R>(device: &Device, buffer: &Buffer, read: impl FnOnce(&[u8]) -> R) -> Result<R, String> {
+fn map<R>(
+    device: &Device,
+    buffer: &Buffer,
+    submission: SubmissionIndex,
+    read: impl FnOnce(&[u8]) -> R,
+) -> Result<R, String> {
     let slice = buffer.slice(..);
     let (sender, receiver) = mpsc::channel();
     slice.map_async(MapMode::Read, move |result| {
         let _ = sender.send(result);
     });
-    if let Err(error) = device.poll(PollType::wait_indefinitely()) {
-        return Err(format!(
-            "the graphics device failed while reading back a stream: {error}"
-        ));
-    }
+    grana_gpu::drain(device, Some(submission))?;
     match receiver.recv() {
         Ok(Ok(())) => {}
         Ok(Err(error)) => {
@@ -104,8 +105,8 @@ pub(crate) fn read(
     encoder.copy_buffer_to_buffer(counts, 0, &staging, offset, counts.size());
     offset += counts.size();
     encoder.copy_buffer_to_buffer(squares, 0, &staging, offset, squares.size());
-    queue.submit([encoder.finish()]);
-    map(device, &staging, |mapped| {
+    let submitted = queue.submit([encoder.finish()]);
+    map(device, &staging, submitted, |mapped| {
         let row = size[0] as usize * MEAN_ROW_BYTES as usize;
         let pixels = row * size[1] as usize;
         let section = stride as usize * size[1] as usize;

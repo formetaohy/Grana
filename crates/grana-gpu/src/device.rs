@@ -66,7 +66,17 @@ impl Lost {
             if held.reason().is_some() {
                 return;
             }
-            panic!("the graphics device reported an uncaptured error: {error}");
+            match error {
+                wgpu::Error::OutOfMemory { .. } => held.record(format!(
+                    "the graphics device ran out of memory and cannot serve further work: {error}"
+                )),
+                wgpu::Error::Internal { .. } => held.record(format!(
+                    "the graphics device driver reported an internal failure: {error}"
+                )),
+                wgpu::Error::Validation { .. } => {
+                    panic!("the graphics device reported an uncaptured error: {error}")
+                }
+            }
         }));
         lost
     }
@@ -356,9 +366,17 @@ fn instance() -> &'static Instance {
     INSTANCE.get_or_init(|| {
         Instance::new(InstanceDescriptor {
             backends: BACKEND_ORDER[0],
+            memory_budget_thresholds: wgpu::MemoryBudgetThresholds {
+                for_resource_creation: Some(90),
+                for_device_loss: None,
+            },
             ..InstanceDescriptor::new_without_display_handle()
         })
     })
+}
+
+pub fn health() -> Option<String> {
+    held().as_ref().and_then(|graphics| graphics.lost())
 }
 
 fn request(

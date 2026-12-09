@@ -15,6 +15,7 @@ use residency::{FrameTarget, TargetCache};
 use resources::Resources;
 use signature::Signature;
 use std::collections::HashSet;
+use std::collections::VecDeque;
 use std::collections::hash_map::DefaultHasher;
 use std::hash::{Hash, Hasher};
 use std::num::NonZeroU32;
@@ -343,7 +344,10 @@ pub struct Renderer {
     cadence: Cadence,
     claim: Claim,
     pipelines: Pipelines,
+    pending: VecDeque<wgpu::SubmissionIndex>,
 }
+
+pub(crate) const RUNAHEAD: usize = 2;
 
 impl Renderer {
     pub fn new(
@@ -447,6 +451,7 @@ impl Renderer {
             cadence: Cadence::default(),
             claim,
             pipelines: pipelines.clone(),
+            pending: VecDeque::new(),
         }
     }
     pub fn format(&self) -> TextureFormat {
@@ -466,7 +471,8 @@ impl Renderer {
     }
 
     pub fn splat_budget(&self) -> u64 {
-        budget::splat_reservation(self.total, self.demand)
+        let live = crate::budget::texture_budget(self.claim.ledger().memory());
+        budget::splat_reservation(self.total.min(live), self.demand)
     }
 
     pub fn frames(&self) -> u64 {
@@ -719,13 +725,22 @@ impl Renderer {
                 Err(detail) => break Err(detail),
             };
             if !self.claim.resize(peak.saturating_add(plan.total())) {
-                let Some(resident) = held.take() else {
-                    break Err(unaffordable(plan.total()));
-                };
-                drop(resident);
-                peak = 0;
-                if !self.claim.resize(plan.total()) {
-                    break Err(unaffordable(plan.total()));
+                if let Some(resident) = held.take() {
+                    drop(resident);
+                    peak = 0;
+                }
+                if !self.claim.resize(peak.saturating_add(plan.total())) {
+                    let Some(next) = allocation.shrink(least) else {
+                        break Err(unaffordable(plan.total()));
+                    };
+                    grana_log::warn!(
+                        target: "grana::render",
+                        budget = plan.residency(),
+                        "the device allowance is under pressure, so the brick residency shrinks"
+                    );
+                    shrunk = true;
+                    allocation = next;
+                    continue;
                 }
             }
             match Resources::new(
@@ -857,9 +872,11 @@ impl Renderer {
             splats: self.demand.splats || demand.splats,
             ..demand
         };
+        let live = crate::budget::texture_budget(self.claim.ledger().memory());
+        let total = self.total.min(live);
         let split = budget::split(budget::Limits {
-            total: self.total,
-            ceiling: self.ceiling,
+            total,
+            ceiling: self.ceiling.min(total),
             size,
             demand: self.demand,
             surface,
@@ -1596,6 +1613,32 @@ impl Renderer {
             .as_ref()
             .ok_or_else(|| "an accumulated frame holds its stream history".to_string())?;
         crate::streams::read(device, queue, history, target.size)
+    }
+
+    pub fn sampled(&mut self, device: &Device, queue: &Queue) -> Result<crate::Sampled, String> {
+        let resources = self
+            .resources
+            .as_ref()
+            .ok_or_else(|| "the renderer holds no dataset resources".to_string())?;
+        let records = resources.arena.records();
+        let bytes = crate::brick::sample_size(records);
+        let padded = bytes.div_ceil(256) * 256;
+        let mut readback = Readback::new(device, "grana.brick.samples.readback", padded, 1);
+        let slot = readback
+            .reserve()
+            .ok_or_else(|| "the brick sample readback ring stalled".to_string())?;
+        let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+            label: Some("grana.brick.samples.copy"),
+        });
+        readback.stage(&mut encoder, slot, 0, resources.arena.samples(), bytes);
+        let submitted = queue.submit([encoder.finish()]);
+        readback.submitted(submitted);
+        readback.register();
+        let mapped = readback
+            .take_with(device, Poll::Await, |_, view| view.to_vec())?
+            .expect("an awaited readback resolves");
+        let counts = bytemuck::cast_slice::<u8, u32>(&mapped[..bytes as usize]).to_vec();
+        Ok(self.residence.sampled(resources.arena.first(), &counts))
     }
 
     pub fn picture<R>(

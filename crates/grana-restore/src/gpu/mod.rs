@@ -136,7 +136,7 @@ impl Gpu {
                 bytes,
             );
         }
-        self.queue.submit([encoder.finish()]);
+        let submitted = self.queue.submit([encoder.finish()]);
         let mut mapped = Vec::with_capacity(active.len());
         for (workspace, _) in &active {
             let slice = workspace.staging.slice(..workspace.bytes());
@@ -146,11 +146,7 @@ impl Gpu {
             });
             mapped.push((slice, receiver));
         }
-        if let Err(error) = self.device.poll(wgpu::PollType::wait_indefinitely()) {
-            return Err(format!(
-                "the graphics device failed while restoring: {error}"
-            ));
-        }
+        grana_gpu::drain(&self.device, Some(submitted))?;
         let mut results = Vec::with_capacity(active.len());
         for (index, (slice, receiver)) in mapped.into_iter().enumerate() {
             match receiver.recv() {

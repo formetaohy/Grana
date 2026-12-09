@@ -420,6 +420,9 @@ impl Driver<'_> {
         let mut idle_submissions = 0u64;
         const IDLE_PROOF: u32 = 12;
         loop {
+            if let Some(detail) = grana_gpu::health() {
+                return Err(detail);
+            }
             self.session.poll();
             exchange(self.engine, self.session);
             let mut submitted = 0u64;
@@ -512,6 +515,10 @@ impl Driver<'_> {
                     .read_streams(&self.headless.device, &self.headless.queue)?;
                 let exposure = self.session.scene().map_or(1.0, |scene| scene.exposure);
                 write_streams(self.output, &stem, &streams, exposure)?;
+                let sampled = self
+                    .engine
+                    .sampled(&self.headless.device, &self.headless.queue)?;
+                write_sampled(self.output, &stem, &sampled)?;
                 let pin = match step.reference.as_deref() {
                     None | Some("truth") => Some(0),
                     Some("natural") => None,
@@ -681,6 +688,9 @@ impl Driver<'_> {
         let mut iterations = 0u32;
         let started = Instant::now();
         loop {
+            if let Some(detail) = grana_gpu::health() {
+                return Err(detail);
+            }
             self.session.poll();
             exchange(self.engine, self.session);
             if let Some(scene) = self.session.scene() {
@@ -722,6 +732,26 @@ impl Driver<'_> {
             std::thread::sleep(IDLE_POLL);
         }
     }
+}
+
+fn write_sampled(output: &Path, stem: &str, sampled: &grana_render::Sampled) -> Result<(), String> {
+    let mut meta = String::new();
+    for (level, stats) in sampled.levels.iter().enumerate() {
+        meta.push_str(&format!(
+            "[[level]]\nrank = {level}\ndemanded = {}\ntouched = {}\noverlap = {}\nfallback = {}\n",
+            stats.demanded, stats.touched, stats.overlap, stats.fallback
+        ));
+    }
+    meta.push_str(&format!(
+        "[total]\ndemanded = {}\ntouched = {}\noverlap = {}\nfallback = {}\n",
+        sampled.total.demanded,
+        sampled.total.touched,
+        sampled.total.overlap,
+        sampled.total.fallback
+    ));
+    let path = output.join(format!("{stem}-sampled.toml"));
+    std::fs::write(&path, meta)
+        .map_err(|error| format!("failed to write {}: {error}", path.display()))
 }
 
 fn write_streams(

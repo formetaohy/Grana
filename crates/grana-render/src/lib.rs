@@ -61,4 +61,18 @@ pub use splat::{
 };
 pub use statistics::Statistics;
 pub use streams::Streams;
+
+#[derive(Clone, Copy, Debug, Default)]
+pub struct SampledLevel {
+    pub demanded: u32,
+    pub touched: u32,
+    pub overlap: u32,
+    pub fallback: u32,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct Sampled {
+    pub levels: Vec<SampledLevel>,
+    pub total: SampledLevel,
+}
 pub use table::Coverage as PaletteCoverage;

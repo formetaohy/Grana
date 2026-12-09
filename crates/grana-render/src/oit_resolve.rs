@@ -11,6 +11,8 @@ use crate::target::SCENE_FORMAT;
 use crate::volume::BLEND;
 
 const RESOLVE: &str = concat!(
+    include_str!("shader/sobol.wgsl"),
+    "\n",
     include_str!("shader/scene.wgsl"),
     "\n",
     include_str!("shader/oit_key.wgsl"),

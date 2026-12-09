@@ -572,14 +572,23 @@ impl Renderer {
                 depth_or_array_layers: 1,
             },
         );
-        self.queue.submit([encoder.finish()]);
-        buffer.slice(..).map_async(wgpu::MapMode::Read, |_| {});
-        if let Err(error) = self.device.poll(wgpu::PollType::wait_indefinitely()) {
-            return Err(format!(
-                "the graphics device failed while reading the interface: {error}"
-            ));
+        let submitted = self.queue.submit([encoder.finish()]);
+        let slice = buffer.slice(..);
+        let (sender, receiver) = std::sync::mpsc::channel();
+        slice.map_async(wgpu::MapMode::Read, move |result| {
+            let _ = sender.send(result);
+        });
+        grana_gpu::drain(&self.device, Some(submitted))?;
+        match receiver.recv() {
+            Ok(Ok(())) => {}
+            Ok(Err(error)) => {
+                return Err(format!(
+                    "the graphics device dropped the interface staging buffer: {error}"
+                ));
+            }
+            Err(_) => return Err("the interface mapping callback reported no result".to_string()),
         }
-        let Ok(data) = buffer.slice(..).get_mapped_range() else {
+        let Ok(data) = slice.get_mapped_range() else {
             return Err("the graphics device dropped the interface readback".to_string());
         };
         let mut pixels = Vec::with_capacity((width * height * 4) as usize);

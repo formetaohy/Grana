@@ -444,6 +444,14 @@ impl Engine {
         self.renderer.read_streams(device, queue)
     }
 
+    pub fn sampled(
+        &mut self,
+        device: &Device,
+        queue: &Queue,
+    ) -> Result<grana_render::Sampled, String> {
+        self.renderer.sampled(device, queue)
+    }
+
     pub fn image_revision(&self) -> u64 {
         self.image_revision
     }

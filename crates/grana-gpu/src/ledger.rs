@@ -41,7 +41,6 @@ impl Claims {
 }
 
 pub struct Ledger {
-    total: u64,
     memory: Option<Memory>,
     claims: Mutex<Claims>,
 }
@@ -53,26 +52,19 @@ pub struct Claim {
 }
 
 impl Ledger {
-    pub fn new(total: u64) -> Arc<Self> {
-        assert!(total > 0, "a ledger holds a positive device allowance");
-        Arc::new(Self {
-            total,
-            memory: None,
-            claims: Mutex::new(Claims::default()),
-        })
-    }
-
     pub fn of(memory: Option<&Memory>) -> Arc<Self> {
-        let total = allowance(memory);
         Arc::new(Self {
-            total,
             memory: memory.copied(),
             claims: Mutex::new(Claims::default()),
         })
     }
 
+    pub fn memory(&self) -> Option<&Memory> {
+        self.memory.as_ref()
+    }
+
     pub fn total(&self) -> u64 {
-        self.total
+        allowance(self.memory.as_ref())
     }
 
     pub fn measured(&self) -> Option<u64> {
@@ -86,12 +78,13 @@ impl Ledger {
     }
 
     pub fn spare(&self) -> u64 {
-        self.total.saturating_sub(self.claims().held())
+        self.total().saturating_sub(self.claims().held())
     }
 
     pub fn claim(self: &Arc<Self>, consumer: Consumer, bytes: u64) -> Option<Claim> {
+        let total = self.total();
         let mut claims = self.claims();
-        if claims.held().saturating_add(bytes) > self.total {
+        if claims.held().saturating_add(bytes) > total {
             return None;
         }
         match consumer {
@@ -118,13 +111,18 @@ impl Claim {
         self.bytes
     }
 
+    pub fn ledger(&self) -> &Arc<Ledger> {
+        &self.ledger
+    }
+
     pub fn resize(&mut self, bytes: u64) -> bool {
         if bytes == self.bytes {
             return true;
         }
+        let total = self.ledger.total();
         let mut claims = self.ledger.claims();
         let others = claims.held().saturating_sub(self.bytes);
-        if others.saturating_add(bytes) > self.ledger.total {
+        if others.saturating_add(bytes) > total {
             return false;
         }
         match self.consumer {

@@ -24,6 +24,8 @@ use grana_display::Shading;
 use grana_volume::srgb_to_linear;
 
 const CULL_SHADER: &str = concat!(
+    include_str!("shader/sobol.wgsl"),
+    "\n",
     include_str!("shader/scene.wgsl"),
     "\n",
     include_str!("shader/mesh_cull.wgsl")

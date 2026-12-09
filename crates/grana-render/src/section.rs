@@ -18,6 +18,8 @@ use crate::schema::{Digest, Layer, LayerKey, SceneFrame};
 use crate::target::{PICK_FORMAT, SCENE_FORMAT};
 
 const SHADER: &str = concat!(
+    include_str!("shader/sobol.wgsl"),
+    "\n",
     include_str!("shader/scene.wgsl"),
     "\n",
     include_str!("shader/section.wgsl")

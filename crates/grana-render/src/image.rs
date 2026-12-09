@@ -2,7 +2,7 @@ use std::sync::mpsc;
 
 use wgpu::{
     Buffer, BufferDescriptor, BufferUsages, CommandEncoder, Device, Extent3d, MapMode, Origin3d,
-    PollType, Queue, TexelCopyBufferInfo, TexelCopyBufferLayout, TexelCopyTextureInfo, Texture,
+    Queue, TexelCopyBufferInfo, TexelCopyBufferLayout, TexelCopyTextureInfo, Texture,
     TextureAspect, TextureDescriptor, TextureDimension, TextureFormat, TextureUsages,
 };
 
@@ -108,17 +108,13 @@ pub fn read<R>(
         label: Some("grana.image.copy"),
     });
     stage(&mut encoder, &buffer, texture, size, stride);
-    queue.submit([encoder.finish()]);
+    let submitted = queue.submit([encoder.finish()]);
     let slice = buffer.slice(..);
     let (sender, receiver) = mpsc::channel();
     slice.map_async(MapMode::Read, move |result| {
         let _ = sender.send(result);
     });
-    if let Err(error) = device.poll(PollType::wait_indefinitely()) {
-        return Err(format!(
-            "the graphics device failed while reading back an image: {error}"
-        ));
-    }
+    grana_gpu::drain(device, Some(submitted))?;
     match receiver.recv() {
         Ok(Ok(())) => {}
         Ok(Err(error)) => {

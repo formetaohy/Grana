@@ -190,8 +190,9 @@ fn level_violation(rank: u32, need: vec3<f32>) -> f32 {
 fn level_coin(seed: u32, entry: vec3<f32>) -> f32 {
     let cell = vec3<u32>(floor(entry / 32.0));
     let key = cell.x * 73856093u ^ cell.y * 19349663u ^ cell.z * 83492791u;
-    let hashed = hp_mix(hp_mix(seed ^ (frame.tag.y * 2654435761u)) ^ key);
-    return f32(hashed) * (1.0 / 4294967808.0);
+    let spatial = hp_mix(seed ^ key);
+    let reversed_index = reversed_bit_owen(reverseBits(frame.tag.y), spatial ^ 0xf8ade99au);
+    return sobol_burley(reversed_index, 0u, spatial ^ 0x2c9277b5u);
 }
 
 fn level_rank(measure: f32, coin: f32) -> u32 {

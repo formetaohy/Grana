@@ -1,5 +1,6 @@
 use std::collections::VecDeque;
 use std::sync::mpsc::{self, Receiver, TryRecvError};
+use std::time::Duration;
 
 use wgpu::{
     Buffer, BufferAsyncError, BufferDescriptor, BufferUsages, CommandEncoder, Device, MapMode,
@@ -8,6 +9,51 @@ use wgpu::{
 };
 
 const COPY_ALIGNMENT: u64 = 4;
+
+const SLICE: Duration = Duration::from_secs(5);
+
+const SLICES: u32 = 24;
+
+pub fn drain(device: &Device, submission: Option<SubmissionIndex>) -> Result<(), String> {
+    let mut stalled = 0u32;
+    loop {
+        if let Some(detail) = crate::health() {
+            return Err(detail);
+        }
+        let poll_type = match submission.clone() {
+            Some(index) => PollType::Wait {
+                submission_index: Some(index),
+                timeout: Some(SLICE),
+            },
+            None => PollType::Wait {
+                submission_index: None,
+                timeout: Some(SLICE),
+            },
+        };
+        match device.poll(poll_type) {
+            Ok(_) => {
+                return match crate::health() {
+                    Some(detail) => Err(detail),
+                    None => Ok(()),
+                };
+            }
+            Err(wgpu::PollError::Timeout) => {
+                stalled += 1;
+                if stalled >= SLICES {
+                    return Err(format!(
+                        "the graphics device made no progress for {} seconds while waiting for a submission; the device or its driver is wedged",
+                        SLICE.as_secs() * u64::from(SLICES)
+                    ));
+                }
+            }
+            Err(error) => {
+                return Err(format!(
+                    "the graphics device failed while waiting for a submission: {error}"
+                ));
+            }
+        }
+    }
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Poll {
@@ -233,22 +279,18 @@ impl Readback {
         if self.slots[slot].ready {
             return Ok(true);
         }
-        let poll_type = match poll {
-            Poll::Now => PollType::Poll,
-            Poll::Await => PollType::Wait {
-                submission_index: Some(
-                    self.slots[slot]
-                        .submission
-                        .clone()
-                        .expect("a pending readback holds the submission it waits for"),
-                ),
-                timeout: None,
-            },
-        };
-        if let Err(error) = device.poll(poll_type) {
-            return Err(format!(
-                "the graphics device failed while reading back a frame: {error}"
-            ));
+        match poll {
+            Poll::Now => {
+                if let Err(error) = device.poll(PollType::Poll) {
+                    return Err(format!(
+                        "the graphics device failed while reading back a frame: {error}"
+                    ));
+                }
+                if let Some(detail) = crate::health() {
+                    return Err(detail);
+                }
+            }
+            Poll::Await => drain(device, self.slots[slot].submission.clone())?,
         }
         let receiver = self.slots[slot]
             .mapping

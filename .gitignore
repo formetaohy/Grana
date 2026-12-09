@@ -6,3 +6,5 @@ __pycache__
 research_tmp
 # large downloaded samples stay out of the repository
 oversize
+
+tmp_research/

@@ -295,6 +295,12 @@ impl Offline {
                 export.discard();
                 return Outcome::Cancelled;
             }
+            if let Some(detail) = grana_gpu::health() {
+                export.discard();
+                return Outcome::Failed {
+                    detail: Fault::external(detail),
+                };
+            }
             let pose = export.pose();
             scene.set_time(pose.time);
             if shown != Some(pose.time) {

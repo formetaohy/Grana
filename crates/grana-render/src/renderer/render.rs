@@ -106,6 +106,9 @@ impl Renderer {
         shot: Shot,
         upload: &mut grana_gpu::Upload,
     ) -> Result<FrameInfo, String> {
+        if let Some(detail) = grana_gpu::health() {
+            return Err(detail);
+        }
         self.info.submissions = 0;
         if frame.delivery.judges()
             && let Some(refinement) = self.conclude(device, frame.delivery.budget())?
@@ -159,6 +162,12 @@ impl Renderer {
                 );
             }
             target.accumulated = 0;
+            if let Some(resources) = self.resources.as_mut()
+                && frame.delivery.holds()
+            {
+                let bytes = crate::brick::sample_size(resources.arena.records());
+                encoder.clear_buffer(resources.arena.samples(), 0, Some(bytes));
+            }
         }
         let quantum = match prepared.started.resets_accumulation() {
             true => 1,
@@ -212,6 +221,16 @@ impl Renderer {
         if judged {
             self.residual.submitted(submitted.clone());
             self.residual.register();
+        }
+        self.pending.push_back(submitted);
+        while self.pending.len() > crate::renderer::RUNAHEAD {
+            let oldest = self
+                .pending
+                .pop_front()
+                .expect("an overlong runahead holds an oldest frame");
+            let waiting = std::time::Instant::now();
+            grana_gpu::drain(device, Some(oldest))?;
+            self.cadence.waited += waiting.elapsed().as_secs_f64();
         }
         self.cadence.quanta += 1;
         self.cadence.encode += encoded;
@@ -545,6 +564,7 @@ impl Renderer {
             (phase % 2) as f32,
         ];
         data.tag[1] = phase / 2;
+        data.window[2] = u32::from(frame.delivery.holds());
         data.lane = [prepared.lanes, 0, 0, 0];
         data.lens = crate::frame::lens(
             frame.camera,

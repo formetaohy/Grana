@@ -17,6 +17,8 @@ const SHADER: &str = concat!(
     "\n",
     include_str!("../shader/settle.wgsl"),
     "\n",
+    include_str!("../shader/sobol.wgsl"),
+    "\n",
     include_str!("../shader/scene.wgsl"),
     "\n",
     include_str!("../shader/wavefront_control.wgsl"),

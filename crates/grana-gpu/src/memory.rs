@@ -1,6 +1,11 @@
+use std::sync::Mutex;
+use std::time::{Duration, Instant};
+
 use wgpu::{AdapterInfo, DeviceType};
 
 pub const CAP: &str = "GRANA_GPU_BUDGET";
+
+const REFRESH: Duration = Duration::from_millis(250);
 
 pub fn cap() -> Option<u64> {
     let text = std::env::var(CAP).ok()?;
@@ -123,7 +128,37 @@ fn inventory(vendor: u32, device: u32) -> Option<(u64, u64)> {
 }
 
 #[cfg(windows)]
+struct VideoReading {
+    key: (u32, u32),
+    at: Instant,
+    pools: Option<[Pool; 2]>,
+}
+
+#[cfg(windows)]
 fn video(vendor: u32, device: u32) -> Option<[Pool; 2]> {
+    static CACHE: Mutex<Option<VideoReading>> = Mutex::new(None);
+    let key = (vendor, device);
+    {
+        let cached = CACHE.lock().unwrap_or_else(|error| error.into_inner());
+        if let Some(reading) = cached.as_ref()
+            && reading.key == key
+            && reading.at.elapsed() < REFRESH
+        {
+            return reading.pools;
+        }
+    }
+    let pools = measure(vendor, device);
+    let mut cached = CACHE.lock().unwrap_or_else(|error| error.into_inner());
+    *cached = Some(VideoReading {
+        key,
+        at: Instant::now(),
+        pools,
+    });
+    pools
+}
+
+#[cfg(windows)]
+fn measure(vendor: u32, device: u32) -> Option<[Pool; 2]> {
     use windows::Win32::Graphics::Dxgi::{
         DXGI_MEMORY_SEGMENT_GROUP_LOCAL, DXGI_MEMORY_SEGMENT_GROUP_NON_LOCAL,
         DXGI_QUERY_VIDEO_MEMORY_INFO, IDXGIAdapter3,
