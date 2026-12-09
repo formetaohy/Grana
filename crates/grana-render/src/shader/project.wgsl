@@ -20,7 +20,7 @@ fn project_alpha(channel: u32, value: f32) -> f32 {
 
 fn project_step_alpha(channel: u32, value: f32, advance: f32) -> f32 {
     return clamp(
-        (1.0 - exp(-channel_tau(channel, value).a * advance)) * channel_opacity(channel),
+        1.0 - exp(-channel_tau(channel, value).a * channel_opacity(channel) * advance),
         0.0,
         1.0,
     );

@@ -1,9 +1,8 @@
 const TILE: u32 = 256u;
 
-@group(1) @binding(0) var<storage, read_write> blocks: array<u32>;
+@group(1) @binding(0) var<storage, read_write> live_count: array<atomic<u32>>;
 @group(1) @binding(1) var<storage, read_write> wavefront: array<u32>;
 @group(1) @binding(2) var<storage, read_write> control: Control;
-@group(1) @binding(3) var<storage, read_write> span: vec4<u32>;
 
 @group(2) @binding(0) var<storage, read_write> freeze_tiles: array<atomic<u32>>;
 @group(2) @binding(1) var<storage, read_write> settle_states: array<atomic<u32>>;
@@ -13,7 +12,6 @@ const TILE: u32 = 256u;
 @group(3) @binding(0) var settle_first: texture_2d<f32>;
 @group(3) @binding(1) var settle_second: texture_2d<f32>;
 
-const SETTLE_ZERO: u32 = 128u;
 const COUNT_MASK: u32 = 0xffffu;
 const COUNT_HALF: u32 = 16u;
 const LUMA: vec3<f32> = vec3<f32>(0.2126, 0.7152, 0.0722);
@@ -51,8 +49,23 @@ fn settle_mass(pixel: vec2<i32>) -> f32 {
     return max(first.a, second.a);
 }
 
+fn settle_state(slot: u32) -> u32 {
+    return atomicLoad(&settle_states[slot]) & SETTLE_STATE_MASK;
+}
+
+fn settle_mark(slot: u32, state: u32) {
+    let traversed = atomicLoad(&settle_states[slot]) & SETTLE_TRAVERSED;
+    atomicStore(&settle_states[slot], state | traversed);
+}
+
 fn settle_freeze(slot: u32, pixel: vec2<i32>) {
-    if (atomicLoad(&settle_states[slot]) >= SETTLE_FROZEN) {
+    let held = atomicLoad(&settle_states[slot]);
+    if ((held & SETTLE_STATE_MASK) >= SETTLE_FROZEN) {
+        return;
+    }
+    if (settle_mass(pixel) <= 0.0 && (held & SETTLE_TRAVERSED) != 0u) {
+        atomicStore(&settle_states[slot], SETTLE_FROZEN | SETTLE_TRAVERSED);
+        atomicAdd(&freeze_tiles[freeze_tile_index(slot)], 1u);
         return;
     }
     let pair = stream_pair(slot);
@@ -64,46 +77,36 @@ fn settle_freeze(slot: u32, pixel: vec2<i32>) {
     let tolerance = frame.settle.z;
     if (error <= tolerance) {
         if (settle_mass(pixel) <= 0.0) {
-            if (min(pair.x, pair.y) < SETTLE_ZERO) {
-                atomicStore(&settle_states[slot], SETTLE_LIVE);
-                return;
-            }
+            settle_mark(slot, SETTLE_LIVE);
+            return;
         } else if (settle_support(pixel, pair, slot) < frame.settle.w) {
-            atomicStore(&settle_states[slot], SETTLE_LIVE);
+            settle_mark(slot, SETTLE_LIVE);
             return;
         }
-        let was = atomicLoad(&settle_states[slot]);
+        let was = held & SETTLE_STATE_MASK;
         if (was < SETTLE_CANDIDATE) {
-            atomicStore(&settle_states[slot], SETTLE_CANDIDATE);
+            settle_mark(slot, SETTLE_CANDIDATE);
             return;
         }
-        atomicStore(&settle_states[slot], SETTLE_FROZEN);
+        settle_mark(slot, SETTLE_FROZEN);
         atomicAdd(&freeze_tiles[tiled], 1u);
         return;
     }
-    atomicStore(&settle_states[slot], SETTLE_LIVE);
+    settle_mark(slot, SETTLE_LIVE);
 }
 
 var<workgroup> scan: array<u32, TILE>;
-var<workgroup> counted: atomic<u32>;
-
-fn tile_scan(lane: u32) {
-    for (var shift = 1u; shift < TILE; shift = shift << 1u) {
-        var gathered = 0u;
-        if (lane >= shift) {
-            gathered = scan[lane - shift];
-        }
-        workgroupBarrier();
-        scan[lane] = scan[lane] + gathered;
-        workgroupBarrier();
-    }
-}
 
 fn write_control(count: u32) {
     control.x = clamp((count + MARCH_TILE - 1u) / MARCH_TILE, 1u, GROUP_LIMIT);
     control.y = 1u;
     control.z = 1u;
     control.count = count;
+}
+
+@compute @workgroup_size(1)
+fn wavefront_reset() {
+    atomicStore(&live_count[0], 0u);
 }
 
 @compute @workgroup_size(256)
@@ -121,41 +124,6 @@ fn wavefront_fill(
     }
 }
 
-fn tile_live(tile: u32) -> bool {
-    return atomicLoad(&freeze_tiles[tile]) < freeze_tile_capacity(tile);
-}
-
-fn tile_live_count(tile: u32) -> u32 {
-    return freeze_tile_capacity(tile) - atomicLoad(&freeze_tiles[tile]);
-}
-
-@compute @workgroup_size(256)
-fn wavefront_scan(@builtin(local_invocation_id) id: vec3<u32>) {
-    let lane = id.x;
-    let tiles = freeze_tile_count();
-    var running = 0u;
-    for (var chunk = 0u; chunk < tiles; chunk = chunk + TILE) {
-        var live = 0u;
-        let tile = chunk + lane;
-        if (tile < tiles && tile_live(tile)) {
-            live = tile_live_count(tile);
-        }
-        scan[lane] = live;
-        workgroupBarrier();
-        tile_scan(lane);
-        if (tile < tiles) {
-            blocks[tile] = running + scan[lane] - live;
-        }
-        workgroupBarrier();
-        running = running + scan[TILE - 1u];
-        workgroupBarrier();
-    }
-    if (lane == 0u) {
-        write_control(running);
-        span = vec4<u32>(min(freeze_tile_count(), GROUP_LIMIT), 1u, 1u, 0u);
-    }
-}
-
 fn tile_frozen(tile: u32) -> bool {
     return atomicLoad(&freeze_tiles[tile]) >= freeze_tile_capacity(tile);
 }
@@ -168,8 +136,24 @@ fn tile_pixel(tile_width: u32, origin: vec2<u32>, width: u32, index: u32) -> u32
     return (origin.y + index / tile_width) * width + origin.x + index % tile_width;
 }
 
+var<workgroup> flags: array<u32, 256>;
+var<workgroup> offsets: array<u32, 256>;
+var<workgroup> reserved: array<u32, 1>;
+
+fn tile_scan_small(lane: u32) {
+    for (var shift = 1u; shift < 64u; shift = shift << 1u) {
+        var gathered = 0u;
+        if (lane >= shift) {
+            gathered = scan[lane - shift];
+        }
+        workgroupBarrier();
+        scan[lane] = scan[lane] + gathered;
+        workgroupBarrier();
+    }
+}
+
 @compute @workgroup_size(64)
-fn wavefront_evaluate(
+fn wavefront_compact(
     @builtin(local_invocation_id) id: vec3<u32>,
     @builtin(workgroup_id) group: vec3<u32>,
     @builtin(num_workgroups) groups: vec3<u32>,
@@ -187,59 +171,62 @@ fn wavefront_evaluate(
             let source = tile_pixel(tile_width, origin, width, index);
             settle_freeze(source, wavefront_pixel(source));
         }
-    }
-}
-
-@compute @workgroup_size(64)
-fn wavefront_expand(
-    @builtin(local_invocation_id) id: vec3<u32>,
-    @builtin(workgroup_id) group: vec3<u32>,
-    @builtin(num_workgroups) groups: vec3<u32>,
-) {
-    let across = freeze_tile_count_x();
-    let width = wavefront_width();
-    for (var tile = group.x; tile < freeze_tile_count(); tile = tile + groups.x) {
-        let origin = vec2<u32>(tile % across, tile / across) * FREEZE_TILE;
-        let capacity = freeze_tile_capacity(tile);
         if (tile_frozen(tile)) {
             continue;
         }
-        let tile_width = min(FREEZE_TILE, width - origin.x);
-        let base = blocks[tile];
         if (tile_full_live(tile)) {
+            if (id.x == 0u) {
+                reserved[0] = atomicAdd(&live_count[0], capacity);
+            }
+            workgroupBarrier();
+            let base = reserved[0];
+            workgroupBarrier();
             for (var index = id.x; index < capacity; index = index + 64u) {
                 wavefront[base + index] = tile_pixel(tile_width, origin, width, index);
             }
+            workgroupBarrier();
             continue;
         }
         var running = 0u;
         for (var round = 0u; round * 64u < capacity; round = round + 1u) {
             let index = round * 64u + id.x;
             var flag = 0u;
-            var source = 0u;
             if (index < capacity) {
-                source = tile_pixel(tile_width, origin, width, index);
-                if (atomicLoad(&settle_states[source]) < SETTLE_FROZEN) {
+                let source = tile_pixel(tile_width, origin, width, index);
+                if ((atomicLoad(&settle_states[source]) & SETTLE_STATE_MASK) < SETTLE_FROZEN) {
                     flag = 1u;
                 }
+                flags[index] = flag;
             }
             scan[id.x] = flag;
             workgroupBarrier();
-            for (var shift = 1u; shift < 64u; shift = shift << 1u) {
-                var gathered = 0u;
-                if (id.x >= shift) {
-                    gathered = scan[id.x - shift];
-                }
-                workgroupBarrier();
-                scan[id.x] = scan[id.x] + gathered;
-                workgroupBarrier();
-            }
-            let slot = base + running + scan[id.x] - flag;
-            if (flag != 0u) {
-                wavefront[slot] = source;
+            tile_scan_small(id.x);
+            if (index < capacity) {
+                offsets[index] = running + scan[id.x];
             }
             running = running + scan[63u];
             workgroupBarrier();
         }
+        if (running == 0u) {
+            workgroupBarrier();
+            continue;
+        }
+        if (id.x == 0u) {
+            reserved[0] = atomicAdd(&live_count[0], running);
+        }
+        workgroupBarrier();
+        let base = reserved[0];
+        workgroupBarrier();
+        for (var round = 0u; round * 64u < capacity; round = round + 1u) {
+            let index = round * 64u + id.x;
+            if (index < capacity && flags[index] != 0u) {
+                let source = tile_pixel(tile_width, origin, width, index);
+                wavefront[base + offsets[index] - 1u] = source;
+            }
+        }
+        workgroupBarrier();
+    }
+    if (id.x == 0u) {
+        write_control(atomicLoad(&live_count[0]));
     }
 }

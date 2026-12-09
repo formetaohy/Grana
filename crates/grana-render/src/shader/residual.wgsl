@@ -56,7 +56,7 @@ fn gauge(@builtin(global_invocation_id) id: vec3<u32>) {
     let slot = local.y * limit.region.z + local.x;
     let pixel = vec2<i32>(at);
     let state = settle_states[slot];
-    if (state >= SETTLE_FROZEN) {
+    if ((state & SETTLE_STATE_MASK) >= SETTLE_FROZEN) {
         atomicAdd(&tally.frozen, 1u);
         return;
     }

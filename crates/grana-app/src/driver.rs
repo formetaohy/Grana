@@ -39,6 +39,7 @@ struct Step {
     zoom: Option<f32>,
     seek: Option<u32>,
     projection: Option<String>,
+    opacity: Option<f32>,
     keyframe: Option<f32>,
     film: Option<f32>,
     clip: Option<[f32; 4]>,
@@ -311,6 +312,17 @@ fn apply(
         })?;
         set_projection(session, projection);
     }
+    if let Some(opacity) = step.opacity {
+        if !opacity.is_finite() || !(0.0..=1.0).contains(&opacity) {
+            return Err(
+                "a session step scales channel opacity inside the unit interval".to_string(),
+            );
+        }
+        let channels = session.scene().map_or(0, |scene| scene.channels.len());
+        for channel in 0..channels {
+            session.execute(Command::SetChannelOpacity { channel, opacity });
+        }
+    }
     if let Some(time) = step.seek {
         let frames = session.scene().map_or(0, |scene| scene.frame_count());
         if time >= frames {
@@ -442,10 +454,10 @@ impl Driver<'_> {
                 let overlays = grana_engine::overlays(scene);
                 let delivery = match self.samples {
                     Some(0) => grana_render::Delivery::captured(None),
-                    Some(samples) => grana_render::Delivery::exact(
+                    Some(samples) => grana_render::Delivery::captured(Some(
                         NonZeroU32::new(samples)
                             .expect("a session script counts at least one sample per capture"),
-                    ),
+                    )),
                     None => grana_render::Delivery::IMMEDIATE,
                 };
                 self.engine.draw(

@@ -7,6 +7,7 @@ const LANE_EMPTY: f32 = -1.0e30;
 struct March {
     depth: f32,
     row: u32,
+    traversed: bool,
 }
 
 struct PickOutput {
@@ -411,139 +412,142 @@ fn surface_scalar(
     return hit;
 }
 
+
+
 fn march_volume(pixel: vec2<i32>, resolution: Resolution, phase: f32) -> March {
     var march: March;
     march.depth = UNREACHED_DEPTH;
     march.row = NO_ROW;
+    march.traversed = false;
     let begin = resolution.start;
     let finish = resolution.exit;
     if (finish <= begin) {
+        march.traversed = true;
         return march;
     }
     let origin = resolution.origin;
     let direction = resolution.direction;
     let ray = voxel_ray(origin, direction);
     var walk = walk_open(ray, pixel, direction, begin, finish);
-    var t = begin + clamp(phase, 0.0, 1.0) * walk.stride;
+    var cursor = begin + clamp(phase, 0.0, 1.0) * walk.stride;
+    var edge = begin;
     var held = 0xffffffffu;
     var occupied = true;
     var samples = 0u;
     var cells = 0u;
-    while (t < finish && samples < frame.bounds.w && cells < frame.bounds.y) {
-        if (!inside_volume(walk_voxel(walk, t))) {
+    loop {
+        if (cursor >= finish || samples >= frame.bounds.w || cells >= frame.bounds.y) {
             break;
         }
-        if (t >= walk.exit) {
-            walk = walk_open(ray, pixel, direction, t, finish);
+        if (!inside_volume(walk_voxel(walk, cursor))) {
+            break;
+        }
+        if (cursor >= walk.exit) {
+            walk = walk_open(ray, pixel, direction, cursor, finish);
             held = 0xffffffffu;
             occupied = true;
             continue;
         }
-        let limit = min(walk.exit, finish);
+        cells += 1u;
+        let stride = walk.stride;
         if (walk.spot.kind != SPOT_DATA) {
-            cells += 1u;
-            t = limit;
+            cursor = walk.exit;
             continue;
         }
         let slot = walk.spot.tap.slot;
         if (!occupied_brick(slot)) {
-            cells += 1u;
-            t = limit;
+            cursor = walk.exit;
             continue;
         }
-        let stride = walk.stride;
-        var cursor = t;
-        while (cursor < limit && samples < frame.bounds.w && cells < frame.bounds.y) {
-            cells += 1u;
-            let voxel = walk_voxel(walk, cursor);
-            let local = spot_local(walk.spot, voxel);
-            let cell = cell_index(cell_coord(local));
-            if (cell != held) {
-                held = cell;
-                occupied = occupied_cell(slot, cell);
-            }
-            if (!occupied) {
-                cursor = min(cursor + max(cell_span(walk.spot, voxel, walk.ray.rate), stride), limit);
+        let voxel = walk_voxel(walk, cursor);
+        let local = spot_local(walk.spot, voxel);
+        let cell = cell_index(cell_coord(local));
+        if (cell != held) {
+            held = cell;
+            occupied = occupied_cell(slot, cell);
+        }
+        if (!occupied) {
+            cursor = min(
+                cursor + max(cell_span(walk.spot, voxel, walk.ray.rate), stride),
+                walk.exit,
+            );
+            continue;
+        }
+        let advance = max(min(cursor + 0.5 * stride, finish) - edge, 1.0e-6);
+        edge = edge + advance;
+        let position = origin + direction * cursor;
+        var grew = false;
+        var nearest = walk.exit;
+        for (var pack = 0u; pack < PACK_LIMIT; pack += 1u) {
+            if (!pack_active(pack)) {
                 continue;
             }
-            let position = origin + direction * cursor;
-            let advance = max(
-                min(limit, cursor + 0.5 * stride) - max(t, cursor - 0.5 * stride),
-                1.0e-6,
-            );
-            var grew = false;
-            var nearest = limit;
-            for (var pack = 0u; pack < PACK_LIMIT; pack += 1u) {
-                if (!pack_active(pack)) {
+            let values = walk_blend(walk, pack, voxel);
+            let corners = spot_corners(pack, walk.spot, voxel);
+            for (var component = 0u; component < PACK; component += 1u) {
+                let channel = pack * PACK + component;
+                if (!channel_active(channel)) {
                     continue;
                 }
-                let values = walk_blend(walk, pack, voxel);
-                let corners = spot_corners(pack, walk.spot, voxel);
-                for (var component = 0u; component < PACK; component += 1u) {
-                    let channel = pack * PACK + component;
-                    if (!channel_active(channel)) {
-                        continue;
-                    }
-                    var grown = false;
-                    if (channel_projection(channel) == PROJECTION_SHADING) {
-                        var hit = -1.0;
-                        if (channel_categorical(channel)) {
-                            hit = surface_label(
-                                &march,
-                                channel,
-                                component,
-                                pack,
-                                walk,
-                                origin,
-                                direction,
-                                cursor,
-                                stride,
-                                t,
-                                corners_value(corners, channel, component, true),
-                            );
-                        } else {
-                            hit = surface_scalar(
-                                channel,
-                                component,
-                                pack,
-                                walk,
-                                origin,
-                                direction,
-                                cursor,
-                                stride,
-                                t,
-                                values[component],
-                            );
-                        }
-                        grown = hit >= 0.0;
-                        nearest = min(nearest, select(limit, hit, hit >= 0.0));
-                    } else if (channel_categorical(channel)) {
-                        grown = project_label(&march, channel, component, corners, position, advance);
-                    } else {
-                        grown = project_scalar(
+                var grown = false;
+                if (channel_projection(channel) == PROJECTION_SHADING) {
+                    var hit = -1.0;
+                    if (channel_categorical(channel)) {
+                        hit = surface_label(
                             &march,
                             channel,
                             component,
-                            corners,
+                            pack,
+                            walk,
+                            origin,
+                            direction,
+                            cursor,
+                            stride,
+                            begin,
+                            corners_value(corners, channel, component, true),
+                        );
+                    } else {
+                        hit = surface_scalar(
+                            channel,
+                            component,
+                            pack,
+                            walk,
+                            origin,
+                            direction,
+                            cursor,
+                            stride,
+                            begin,
                             values[component],
-                            position,
-                            advance,
                         );
                     }
-                    grew = grown || grew;
+                    grown = hit >= 0.0;
+                    nearest = min(nearest, select(walk.exit, hit, hit >= 0.0));
+                } else if (channel_categorical(channel)) {
+                    grown = project_label(&march, channel, component, corners, position, advance);
+                } else {
+                    grown = project_scalar(
+                        &march,
+                        channel,
+                        component,
+                        corners,
+                        values[component],
+                        position,
+                        advance,
+                    );
                 }
+                grew = grown || grew;
             }
-            if (grew && march.depth >= UNREACHED_DEPTH) {
-                march.depth = clip_depth(origin + direction * min(nearest, cursor));
-            }
-            if (lanes_shaded()) {
-                return march;
-            }
-            cursor += stride;
-            samples += 1u;
         }
-        t = min(max(cursor, t), limit);
+        if (grew && march.depth >= UNREACHED_DEPTH) {
+            march.depth = clip_depth(origin + direction * min(nearest, cursor));
+        }
+        if (lanes_shaded()) {
+            return march;
+        }
+        cursor = cursor + stride;
+        samples += 1u;
     }
+    march.traversed = samples < frame.bounds.w && cells < frame.bounds.y;
     return march;
 }
 

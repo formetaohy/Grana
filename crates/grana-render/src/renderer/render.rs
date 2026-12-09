@@ -723,7 +723,7 @@ impl Renderer {
             return;
         }
         let valid = !prepared.started.resets_accumulation();
-        let measure = frame.delivery.judges() && target.accumulated.is_power_of_two();
+        let measure = frame.delivery.judges() && target.accumulated >= crate::residual::SCAN_FLOOR;
         let stream = target.phase % 2 == 1;
         resolve::accumulate(resolve::Accumulate {
             device,

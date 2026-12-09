@@ -44,6 +44,8 @@ pub(crate) const QUANTUM: f32 = 256.0;
 
 pub(crate) const SETTLE_FLOOR: u32 = 32;
 
+pub(crate) const SCAN_FLOOR: u32 = 64;
+
 pub(crate) const CAPTURE_BATCH: u32 = 8;
 
 #[derive(Clone, Copy, Debug, PartialEq)]

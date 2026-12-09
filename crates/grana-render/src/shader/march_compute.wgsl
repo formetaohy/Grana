@@ -1,3 +1,4 @@
+@group(6) @binding(0) var<storage, read_write> settle_states: array<atomic<u32>>;
 @group(6) @binding(1) var<storage, read> wavefront_pixels: array<u32>;
 @group(6) @binding(2) var<storage, read> wavefront_control: Control;
 @group(6) @binding(3) var volume_write: texture_storage_2d<r32float, write>;
@@ -22,5 +23,8 @@ fn cs_main(
         let march = march_volume(pixel, resolution, sample_phase(pixel));
         store_lanes(pixel);
         textureStore(volume_write, pixel, vec4<f32>(march.depth, 0.0, 0.0, 0.0));
+        if (march.traversed) {
+            atomicOr(&settle_states[slot], SETTLE_TRAVERSED);
+        }
     }
 }

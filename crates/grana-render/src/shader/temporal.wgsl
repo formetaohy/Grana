@@ -100,7 +100,7 @@ fn cs_main(
         atomicStore(&stream_counts[slot], next_first | (next_second << COUNT_SHIFT));
         if (!valid) {
             let was = atomicLoad(&settle_states[slot]);
-            if (was >= SETTLE_FROZEN) {
+            if ((was & SETTLE_STATE_MASK) >= SETTLE_FROZEN) {
                 atomicSub(&freeze_tiles[tiled], 1u);
             }
             atomicStore(&settle_states[slot], SETTLE_LIVE);
