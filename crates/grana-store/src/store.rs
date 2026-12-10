@@ -302,28 +302,37 @@ impl SpillStore {
         inner.stamp += 1;
         let stamp = inner.stamp;
         enum Source {
+            Bytes(Vec<u8>),
+            Payload(Arc<dyn Payload>),
+        }
+        enum Held {
             Scratch(Encoded),
             Payload(Arc<dyn Payload>),
         }
-        let (source, resident) = {
+        let (held, resident) = {
             let slot = inner.entries.get_mut(&id)?;
             slot.touch(stamp);
             let resident = matches!(slot, Slot::Resident { .. });
-            let source = match slot {
+            let held = match slot {
                 Slot::Resident {
                     encoded: Some(encoded),
                     ..
-                } => Source::Scratch(*encoded),
-                Slot::Resident { payload, .. } => Source::Payload(Arc::clone(payload)),
-                Slot::Spilled { encoded, .. } => Source::Scratch(*encoded),
+                } => Held::Scratch(*encoded),
+                Slot::Resident { payload, .. } => Held::Payload(Arc::clone(payload)),
+                Slot::Spilled { encoded, .. } => Held::Scratch(*encoded),
             };
-            (source, resident)
+            (held, resident)
+        };
+        let source = match held {
+            Held::Scratch(encoded) => Source::Bytes(inner.bytes(encoded).ok()?.to_vec()),
+            Held::Payload(payload) => Source::Payload(payload),
         };
         if resident {
             inner.lru.push(Reverse((stamp, id)));
         }
+        drop(inner);
         match source {
-            Source::Scratch(encoded) => inner.bytes(encoded).ok().map(<[u8]>::to_vec),
+            Source::Bytes(bytes) => Some(bytes),
             Source::Payload(payload) => Some(payload.encode()),
         }
     }
@@ -357,7 +366,11 @@ impl SpillStore {
         };
         let encoded = *encoded;
         let digest = *digest;
-        let payload = Arc::new(T::decode(inner.bytes(encoded)?).ok_or_else(|| inner.format())?);
+        let bytes = inner.bytes(encoded)?.to_vec();
+        let path = inner.path();
+        drop(inner);
+        let payload = Arc::new(T::decode(&bytes).ok_or(Error::Format { path })?);
+        let mut inner = self.inner();
         if let Some(slot) = inner.entries.get_mut(&raw)
             && matches!(slot, Slot::Spilled { .. })
         {
@@ -396,24 +409,46 @@ impl SpillStore {
         let mut inner = self.inner();
         inner.stamp += 1;
         let stamp = inner.stamp;
-        let slot = inner.entries.get_mut(&id)?;
-        slot.touch(stamp);
-        let resident = matches!(slot, Slot::Resident { .. });
-        let digest = match slot {
-            Slot::Resident {
-                payload, digest, ..
-            } => {
-                if digest.is_none() {
-                    *digest = Some(Digest::of(&payload.encode()));
-                }
-                digest.expect("a digested slot carries its digest")
+        enum Outcome {
+            Digest(Digest),
+            Pending(Arc<dyn Payload>),
+        }
+        let (outcome, resident) = {
+            let slot = inner.entries.get_mut(&id)?;
+            slot.touch(stamp);
+            match slot {
+                Slot::Resident {
+                    payload, digest, ..
+                } => match digest {
+                    Some(digest) => (Outcome::Digest(*digest), true),
+                    None => (Outcome::Pending(Arc::clone(payload)), true),
+                },
+                Slot::Spilled { digest, .. } => (Outcome::Digest(*digest), false),
             }
-            Slot::Spilled { digest, .. } => *digest,
         };
         if resident {
             inner.lru.push(Reverse((stamp, id)));
         }
-        Some(digest)
+        let pending = match outcome {
+            Outcome::Digest(digest) => return Some(digest),
+            Outcome::Pending(payload) => payload,
+        };
+        drop(inner);
+        let digest = Digest::of(&pending.encode());
+        let mut inner = self.inner();
+        match inner.entries.get_mut(&id) {
+            Some(Slot::Resident {
+                payload,
+                digest: held,
+                ..
+            }) if Arc::ptr_eq(payload, &pending) => {
+                if held.is_none() {
+                    *held = Some(digest);
+                }
+                Some(digest)
+            }
+            _ => None,
+        }
     }
 
     pub fn release(&self, id: u32) {

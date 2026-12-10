@@ -125,8 +125,56 @@ pub(super) fn empty() -> Evidence {
     }
 }
 
-pub(super) fn digested(dataset: &Path, cancel: &Cancel) -> Result<Option<Evidence>, Fault> {
-    let held = grana_file::digested(dataset, cancel, &derived).map_err(|error| Fault::Read {
+pub(super) fn written_labels(folder: &Path, dataset: &Path) -> Vec<String> {
+    let text = std::fs::read_to_string(folder.join(RESULT)).ok();
+    let record = text
+        .as_deref()
+        .and_then(|text| toml::from_str::<Record>(text).ok());
+    let Some(record) = record else {
+        return Vec::new();
+    };
+    let mut written = Vec::new();
+    for label in &record.labels {
+        let Some(name) = relative(Path::new(&label.path), dataset) else {
+            continue;
+        };
+        if let Some(parent) = name.rsplit_once('/').map(|(parent, _)| parent) {
+            written.push(format!("{parent}/zarr.json"));
+        }
+        written.push(name);
+    }
+    written
+}
+
+fn relative(path: &Path, root: &Path) -> Option<String> {
+    if let Ok(stripped) = path.strip_prefix(root) {
+        return solid(stripped);
+    }
+    let path = std::fs::canonicalize(path).ok()?;
+    let root = std::fs::canonicalize(root).ok()?;
+    solid(path.strip_prefix(&root).ok()?)
+}
+
+fn solid(path: &Path) -> Option<String> {
+    let name = path.to_string_lossy().replace('\\', "/");
+    let name = name.trim_end_matches('/').to_string();
+    (!name.is_empty()).then_some(name)
+}
+
+pub(super) fn digested(
+    dataset: &Path,
+    excluded: &[String],
+    cancel: &Cancel,
+) -> Result<Option<Evidence>, Fault> {
+    let skip = |name: &str| {
+        excluded.iter().any(|prefix| {
+            name == prefix
+                || name
+                    .strip_prefix(prefix.as_str())
+                    .is_some_and(|rest| rest.starts_with('/'))
+        })
+    };
+    let held = grana_file::digested(dataset, cancel, &skip).map_err(|error| Fault::Read {
         path: dataset.display().to_string(),
         detail: error.to_string(),
     })?;
@@ -136,15 +184,20 @@ pub(super) fn digested(dataset: &Path, cancel: &Cancel) -> Result<Option<Evidenc
     Ok(Some(Evidence {
         content: held.content,
         bytes: held.bytes,
-        modified: modified_of(dataset),
+        modified: modified_of(dataset, excluded),
     }))
 }
 
-fn derived(name: &str) -> bool {
-    name.split('/').any(|part| part == "labels")
+fn excluded(name: &str, prefixes: &[String]) -> bool {
+    prefixes.iter().any(|prefix| {
+        name == prefix
+            || name
+                .strip_prefix(prefix.as_str())
+                .is_some_and(|rest| rest.starts_with('/'))
+    })
 }
 
-fn modified_of(dataset: &Path) -> Option<u64> {
+fn modified_of(dataset: &Path, prefixes: &[String]) -> Option<u64> {
     let metadata = std::fs::metadata(dataset).ok()?;
     if metadata.is_dir() {
         let mut latest = modified(&metadata);
@@ -162,7 +215,7 @@ fn modified_of(dataset: &Path) -> Option<u64> {
                         .unwrap_or(&path)
                         .to_string_lossy()
                         .replace('\\', "/");
-                    if !derived(&name) {
+                    if !excluded(&name, prefixes) {
                         latest = latest.max(modified(&metadata));
                     }
                 }

@@ -330,15 +330,16 @@ pub(super) fn march(camera: &Camera, table: &BrickTable, height: u32) -> March {
     };
     let pixel = 0.5 * STEP_SCALE * nearest / focal;
     let minimum = step.max(pixel);
-    let needed = (chord / minimum).ceil() as u32 + 2;
-    let samples = needed.min(SAMPLE_CEILING);
+    let needed = ((chord / minimum).ceil() as u32).saturating_add(2);
+    let budget = needed.clamp(1, SAMPLE_CEILING);
+    let segments = needed.div_ceil(SAMPLE_CEILING).max(1);
     March {
         step,
         bounds: [
-            samples,
-            samples.saturating_mul(4).saturating_add(8),
-            u32::from(needed > SAMPLE_CEILING),
-            samples.saturating_mul(2).saturating_add(64),
+            budget,
+            needed.saturating_mul(4).saturating_add(8),
+            segments,
+            needed.saturating_mul(2).saturating_add(64),
         ],
     }
 }

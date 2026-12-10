@@ -415,15 +415,60 @@ fn surface_scalar(
 
 
 
-fn march_volume(pixel: vec2<i32>, resolution: Resolution, phase: f32) -> March {
+
+struct MarchState {
+    cursor: f32,
+    edge: f32,
+    depth: f32,
+    row: u32,
+    samples: u32,
+    cells: u32,
+    proven: u32,
+    flags: u32,
+}
+
+const MARCH_STARTED: u32 = 1u;
+const MARCH_DONE: u32 = 2u;
+
+fn load_lanes(pixel: vec2<i32>) {
+    let stride = lane_stride();
+    let base = pixel_slot(pixel) * stride;
+    for (var channel = 0u; channel < stride; channel += 1u) {
+        if (channel_active(channel)) {
+            lane_state[channel] = lane_records[base + channel];
+        } else {
+            lane_state[channel] = empty_lane(channel);
+        }
+    }
+}
+
+fn store_raw_lanes(pixel: vec2<i32>) {
+    let stride = lane_stride();
+    let base = pixel_slot(pixel) * stride;
+    for (var channel = 0u; channel < stride; channel += 1u) {
+        if (channel_active(channel)) {
+            lane_records[base + channel] = lane_state[channel];
+        }
+    }
+}
+
+fn march_segment(pixel: vec2<i32>, resolution: Resolution, phase: f32, state: ptr<function, MarchState>) -> March {
     var march: March;
-    march.depth = UNREACHED_DEPTH;
-    march.row = NO_ROW;
+    if ((*state).flags & MARCH_STARTED) == 0u {
+        march.depth = UNREACHED_DEPTH;
+        march.row = NO_ROW;
+    } else {
+        march.depth = (*state).depth;
+        march.row = (*state).row;
+    }
     march.traversed = false;
     march.proven = false;
     let begin = resolution.start;
     let finish = resolution.exit;
     if (finish <= begin) {
+        (*state).depth = march.depth;
+        (*state).row = march.row;
+        (*state).flags = (*state).flags | MARCH_STARTED | MARCH_DONE;
         march.traversed = true;
         march.proven = true;
         return march;
@@ -431,16 +476,29 @@ fn march_volume(pixel: vec2<i32>, resolution: Resolution, phase: f32) -> March {
     let origin = resolution.origin;
     let direction = resolution.direction;
     let ray = voxel_ray(origin, direction);
-    var walk = walk_open(ray, pixel, direction, begin, finish);
-    var cursor = begin + clamp(phase, 0.0, 1.0) * walk.stride;
-    var edge = begin;
-    var held = 0xffffffffu;
-    var occupied = true;
+    var walk: Walk;
+    var cursor: f32;
+    var edge: f32;
     var samples = 0u;
     var cells = 0u;
     var proven = true;
+    if ((*state).flags & MARCH_STARTED) == 0u {
+        walk = walk_open(ray, pixel, direction, begin, finish);
+        cursor = begin + clamp(phase, 0.0, 1.0) * walk.stride;
+        edge = begin;
+    } else {
+        cursor = (*state).cursor;
+        edge = (*state).edge;
+        samples = (*state).samples;
+        cells = (*state).cells;
+        proven = (*state).proven != 0u;
+        walk = walk_open(ray, pixel, direction, cursor, finish);
+    }
+    var segment_samples = 0u;
+    var held = 0xffffffffu;
+    var occupied = true;
     loop {
-        if (cursor >= finish || samples >= frame.bounds.w || cells >= frame.bounds.y) {
+        if (cursor >= finish || segment_samples >= frame.bounds.x || samples >= frame.bounds.w || cells >= frame.bounds.y) {
             break;
         }
         if (!inside_volume(walk_voxel(walk, cursor))) {
@@ -551,13 +609,40 @@ fn march_volume(pixel: vec2<i32>, resolution: Resolution, phase: f32) -> March {
             march.depth = clip_depth(origin + direction * min(nearest, cursor));
         }
         if (lanes_shaded()) {
+            (*state).cursor = cursor;
+            (*state).edge = edge;
+            (*state).samples = samples;
+            (*state).cells = cells;
+            (*state).proven = select(0u, 1u, proven);
+            (*state).depth = march.depth;
+            (*state).row = march.row;
+            (*state).flags = (*state).flags | MARCH_STARTED | MARCH_DONE;
             return march;
         }
         cursor = cursor + stride;
         samples += 1u;
+        segment_samples += 1u;
     }
+    let exhausted = cursor >= finish || samples >= frame.bounds.w || cells >= frame.bounds.y
+        || !inside_volume(walk_voxel(walk, cursor));
+    (*state).cursor = cursor;
+    (*state).edge = edge;
+    (*state).samples = samples;
+    (*state).cells = cells;
+    (*state).proven = select(0u, 1u, proven);
+    (*state).depth = march.depth;
+    (*state).row = march.row;
+    (*state).flags = (*state).flags | MARCH_STARTED | select(0u, MARCH_DONE, exhausted);
     march.traversed = samples < frame.bounds.w && cells < frame.bounds.y;
     march.proven = proven && march.traversed;
     return march;
 }
 
+fn march_volume(pixel: vec2<i32>, resolution: Resolution, phase: f32) -> March {
+    var state = MarchState(0.0, 0.0, 0.0, 0u, 0u, 0u, 0u, 0u);
+    var march = march_segment(pixel, resolution, phase, &state);
+    for (var segment = 1u; segment < frame.bounds.z && (state.flags & MARCH_DONE) == 0u; segment += 1u) {
+        march = march_segment(pixel, resolution, phase, &state);
+    }
+    return march;
+}

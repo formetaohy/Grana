@@ -26,7 +26,7 @@ use crate::capture::Capture;
 use discover::dataset_workers;
 use gate::Gate;
 use pipeline::{analyse, artifacts};
-use resume::{Evidence, build, completed, digested};
+use resume::{Evidence, build, completed, digested, written_labels};
 
 pub use discover::{DatasetEntry, dataset_name, default_jobs, discover};
 pub use grana_report::{
@@ -920,7 +920,11 @@ fn evidence_of(
                     if faults[index].is_some() {
                         continue;
                     }
-                    match digested(plan.datasets[index].image_path(), cancel) {
+                    let excluded = written_labels(
+                        &plan.output.join(plan.datasets[index].folder()),
+                        plan.datasets[index].image_path(),
+                    );
+                    match digested(plan.datasets[index].image_path(), &excluded, cancel) {
                         Ok(Some(found)) => {
                             collected.lock().unwrap_or_else(|error| error.into_inner())[index] =
                                 Some(Ok(found));

@@ -57,7 +57,7 @@ pub(super) fn write(
         if !produced.contains(&file) || !path.exists() {
             continue;
         }
-        let digest = fingerprint(&path)?;
+        let digest = fingerprint(&path, &[])?;
         record.hashed_part(
             file,
             file,
@@ -77,7 +77,10 @@ pub(super) fn write(
                     coverage: coverage("the input"),
                 }
             }
-            _ => fingerprint(dataset.path())?,
+            _ => fingerprint(
+                dataset.path(),
+                &resume::written_labels(&plan.output.join(dataset.folder()), dataset.path()),
+            )?,
         };
         record.input(
             &input,
@@ -122,7 +125,7 @@ pub(super) fn write(
             if !path.exists() {
                 continue;
             }
-            let digest = fingerprint(&path)?;
+            let digest = fingerprint(&path, &[])?;
             let id = format!("{relative}/{file}");
             record.hashed_part(
                 &id,
@@ -156,8 +159,9 @@ fn coverage(subject: &str) -> String {
     format!("every byte of {subject}")
 }
 
-fn fingerprint(path: &Path) -> Result<Fingerprint, Fault> {
-    let evidence = resume::digested(path, &grana_exec::Cancel::new())?.ok_or(Fault::Cancelled)?;
+fn fingerprint(path: &Path, excluded: &[String]) -> Result<Fingerprint, Fault> {
+    let evidence =
+        resume::digested(path, excluded, &grana_exec::Cancel::new())?.ok_or(Fault::Cancelled)?;
     Ok(Fingerprint {
         sha256: evidence.content.hex(),
         size: evidence.bytes,

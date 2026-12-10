@@ -90,6 +90,7 @@ pub(crate) struct MarchFrame<'a> {
     pub lane: &'a BindGroup,
     pub wavefront: &'a crate::wavefront::Wavefront,
     pub march: &'a BindGroup,
+    pub segments: u32,
 }
 
 pub(crate) struct PickFrame<'a> {
@@ -284,19 +285,22 @@ impl VolumePass {
     }
 
     pub(crate) fn march(&self, encoder: &mut CommandEncoder, frame: MarchFrame<'_>) {
-        let mut pass = encoder.begin_compute_pass(&ComputePassDescriptor {
-            label: Some("grana.volume.march.pass"),
-            timestamp_writes: None,
-        });
-        pass.set_pipeline(&self.march);
-        pass.set_bind_group(0, frame.scene, &[]);
-        pass.set_bind_group(1, frame.level, &[]);
-        pass.set_bind_group(2, frame.atlas, &[]);
-        pass.set_bind_group(3, frame.object, &[]);
-        pass.set_bind_group(4, frame.occupancy, &[]);
-        pass.set_bind_group(5, frame.lane, &[]);
-        pass.set_bind_group(6, frame.march, &[]);
-        pass.dispatch_workgroups_indirect(frame.wavefront.indirect(), 0);
+        for _ in 0..frame.segments.max(1) {
+            let mut pass = encoder.begin_compute_pass(&ComputePassDescriptor {
+                label: Some("grana.volume.march.pass"),
+                timestamp_writes: None,
+            });
+            pass.set_pipeline(&self.march);
+            pass.set_bind_group(0, frame.scene, &[]);
+            pass.set_bind_group(1, frame.level, &[]);
+            pass.set_bind_group(2, frame.atlas, &[]);
+            pass.set_bind_group(3, frame.object, &[]);
+            pass.set_bind_group(4, frame.occupancy, &[]);
+            pass.set_bind_group(5, frame.lane, &[]);
+            pass.set_bind_group(6, frame.march, &[]);
+            pass.dispatch_workgroups_indirect(frame.wavefront.indirect(), 0);
+            drop(pass);
+        }
     }
 
     pub(crate) fn pick(&self, pass: &mut RenderPass<'_>, frame: PickFrame<'_>) {

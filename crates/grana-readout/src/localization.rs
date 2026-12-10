@@ -91,6 +91,7 @@ pub(super) struct Header {
     pub(super) height: u32,
     pub(super) volume: bool,
     pub(super) photons: bool,
+    pub(super) shift: Option<u32>,
 }
 
 #[derive(Clone, Copy)]
@@ -203,13 +204,7 @@ pub fn open(
         .map(|row| row.time)
         .max()
         .expect("a nonempty table");
-    let shift = shift_of(
-        path,
-        first,
-        last,
-        frames,
-        matches!(blocks, Blocks::Picasso(_)),
-    )?;
+    let shift = shift_of(path, first, last, frames, header.shift)?;
     let place = Place { level, shift };
     let mut rows: Vec<Localization> = raw
         .into_iter()
@@ -277,29 +272,30 @@ fn shift_of(
     first: u32,
     last: u32,
     frames: u32,
-    zero_based: bool,
+    declared: Option<u32>,
 ) -> Result<u32, Error> {
-    if zero_based {
-        if last < frames {
-            return Ok(0);
-        }
-        return Err(Error::table(
+    let range = || {
+        Error::table(
             path,
             format!(
                 "the table carries the frames {first} to {last} and the dataset holds {frames}"
             ),
-        ));
+        )
+    };
+    match declared {
+        Some(0) if last < frames => Ok(0),
+        Some(1) if first >= 1 && last - 1 < frames => Ok(1),
+        Some(_) => Err(range()),
+        None if first == 0 && last < frames => Ok(0),
+        None if first >= 1 && last == frames => Ok(1),
+        None if first >= 1 && last < frames => Err(Error::table(
+            path,
+            format!(
+                "the table carries the frames {first} to {last} and the dataset holds {frames}, which fits a frame numbering that starts at either zero or one"
+            ),
+        )),
+        None => Err(range()),
     }
-    if last < frames {
-        return Ok(0);
-    }
-    if first >= 1 && last - 1 < frames {
-        return Ok(1);
-    }
-    Err(Error::table(
-        path,
-        format!("the table carries the frames {first} to {last} and the dataset holds {frames}"),
-    ))
 }
 
 pub(super) fn normalize(name: &str) -> String {

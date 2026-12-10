@@ -1,5 +1,7 @@
 use std::ops::Range;
 
+use rayon::prelude::*;
+
 use grana_scene::{
     BooleanOperator, BooleanSpec, DerivedSpec, GAUSSIAN_REACH, LinearSpec, Operation,
 };
@@ -316,30 +318,39 @@ fn gaussian_axis(
     kernel: &[f32],
 ) -> (Vec<f32>, Vec<f32>) {
     let line = dims[axis];
+    if line == 0 || values.is_empty() {
+        return (Vec::new(), Vec::new());
+    }
     let stride = [1usize, dims[0], dims[0] * dims[1]][axis];
-    let outer = [dims[1] * dims[2], dims[0] * dims[2], dims[0] * dims[1]][axis];
     let radius = kernel.len() / 2;
+    let slab = (dims[0] * dims[1]).max(1);
     let mut sums = vec![0.0f32; values.len()];
     let mut weights = vec![0.0f32; values.len()];
-    for index in 0..outer {
-        let base = line_base(index, axis, dims[0], dims[1]);
-        for position in 0..line {
-            let mut sum = 0.0f32;
-            let mut weight = 0.0f32;
-            for (tap, kernel_weight) in kernel.iter().enumerate() {
-                let sample = (position as i64 + tap as i64 - radius as i64)
-                    .clamp(0, line as i64 - 1) as usize;
-                let at = base + sample * stride;
-                if mass[at] > 0.0 {
-                    sum += kernel_weight * values[at];
-                    weight += kernel_weight;
+    sums.par_chunks_mut(slab)
+        .zip(weights.par_chunks_mut(slab))
+        .enumerate()
+        .for_each(|(chunk, (out_sums, out_weights))| {
+            for (offset, (sum_out, weight_out)) in
+                out_sums.iter_mut().zip(out_weights.iter_mut()).enumerate()
+            {
+                let at = chunk * slab + offset;
+                let position = (at / stride) % line;
+                let base = at - position * stride;
+                let mut sum = 0.0f32;
+                let mut weight = 0.0f32;
+                for (tap, kernel_weight) in kernel.iter().enumerate() {
+                    let sample = (position as i64 + tap as i64 - radius as i64)
+                        .clamp(0, line as i64 - 1) as usize;
+                    let source = base + sample * stride;
+                    if mass[source] > 0.0 {
+                        sum += kernel_weight * values[source];
+                        weight += kernel_weight;
+                    }
                 }
+                *sum_out = if weight > 0.0 { sum / weight } else { f32::NAN };
+                *weight_out = weight;
             }
-            let at = base + position * stride;
-            sums[at] = if weight > 0.0 { sum / weight } else { f32::NAN };
-            weights[at] = weight;
-        }
-    }
+        });
     (sums, weights)
 }
 

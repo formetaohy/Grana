@@ -70,6 +70,7 @@ pub(super) fn open(path: &Path, level: Level, frames: u32) -> Result<(Blocks, He
         height,
         volume: columns.z.is_some(),
         photons: columns.photons.is_some(),
+        shift: Some(0),
     };
     let voxel = level.voxel();
     let blocks = Blocks {

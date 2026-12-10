@@ -320,6 +320,7 @@ impl Layouts {
                 storage(1, ShaderStages::COMPUTE, true),
                 storage(2, ShaderStages::COMPUTE, true),
                 storage_texture(3, ShaderStages::COMPUTE),
+                storage(4, ShaderStages::COMPUTE, false),
             ],
         });
         let volume_march = device.create_pipeline_layout(&PipelineLayoutDescriptor {

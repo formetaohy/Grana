@@ -58,6 +58,7 @@ struct Columns {
     psf_x: Option<usize>,
     psf_y: Option<usize>,
     group: Option<usize>,
+    shift: Option<u32>,
 }
 
 impl Columns {
@@ -130,6 +131,7 @@ pub(super) fn open(
         height: extent.y(),
         volume: columns.z.is_some(),
         photons: columns.quality.is_some(),
+        shift: columns.shift,
     };
     let blocks = Blocks {
         lines,
@@ -309,6 +311,14 @@ fn parse(path: &Path, text: &str) -> Result<Columns, Error> {
     let psf_x = find(&["sx", "sigmax", "sigma1"]);
     let psf_y = find(&["sy", "sigmay", "sigma2"]);
     let group = find(&["group", "groupid"]);
+    let named = |wanted: &str| cells.iter().any(|column| wanted == column.name);
+    let shift = if named("offset") && named("bkgstd") {
+        Some(1)
+    } else if named("lpx") || named("lpy") {
+        Some(0)
+    } else {
+        None
+    };
     Ok(Columns {
         cells,
         delimiter,
@@ -325,6 +335,7 @@ fn parse(path: &Path, text: &str) -> Result<Columns, Error> {
         psf_x,
         psf_y,
         group,
+        shift,
     })
 }
 

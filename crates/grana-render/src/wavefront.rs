@@ -1,7 +1,9 @@
 use wgpu::{
-    BindGroup, BindGroupDescriptor, BindGroupEntry, Buffer, BufferDescriptor, BufferUsages, Device,
-    TextureView,
+    BindGroup, BindGroupDescriptor, BindGroupEntry, Buffer, BufferDescriptor, BufferUsages,
+    CommandEncoder, Device, TextureView,
 };
+
+pub(crate) const MARCH_STATE_BYTES: u64 = 32;
 
 use crate::layout::Layouts;
 
@@ -13,13 +15,14 @@ pub(crate) fn bytes_of(size: [u32; 2]) -> u64 {
     let pixels = u64::from(size[0]) * u64::from(size[1]);
     let tiles = u64::from(size[0].div_ceil(crate::temporal::TILE_SIDE))
         * u64::from(size[1].div_ceil(crate::temporal::TILE_SIDE));
-    pixels * 4 + tiles * 4 + CONTROL_BYTES * 2
+    pixels * 4 + tiles * 4 + pixels * MARCH_STATE_BYTES + CONTROL_BYTES * 2
 }
 
 pub(crate) struct Wavefront {
     control: Buffer,
     indirect: Buffer,
     pixels: Buffer,
+    march_states: Buffer,
     build: BindGroup,
     read: BindGroup,
     groups: u32,
@@ -38,6 +41,13 @@ impl Wavefront {
             * size[1].div_ceil(crate::temporal::TILE_SIDE);
         let tile_bytes = u64::from(tile_count) * 4;
         let pixel_bytes = pixels * 4;
+        let state_bytes = pixels * MARCH_STATE_BYTES;
+        let march_states = device.create_buffer(&BufferDescriptor {
+            label: Some("grana.wavefront.march.states"),
+            size: state_bytes,
+            usage: BufferUsages::STORAGE | BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
         let live_count = device.create_buffer(&BufferDescriptor {
             label: Some("grana.wavefront.live.count"),
             size: 4,
@@ -98,11 +108,12 @@ impl Wavefront {
             control,
             indirect,
             pixels: pixels_buffer,
+            march_states,
             build,
             read,
             groups: pixels.div_ceil(256) as u32,
             tiles: tile_count,
-            bytes: tile_bytes + pixel_bytes + CONTROL_BYTES * 2,
+            bytes: tile_bytes + pixel_bytes + state_bytes + CONTROL_BYTES * 2,
         }
     }
 
@@ -161,7 +172,15 @@ impl Wavefront {
                     binding: 3,
                     resource: wgpu::BindingResource::TextureView(depth),
                 },
+                BindGroupEntry {
+                    binding: 4,
+                    resource: self.march_states.as_entire_binding(),
+                },
             ],
         })
+    }
+
+    pub(crate) fn clear_march_states(&self, encoder: &mut CommandEncoder) {
+        encoder.clear_buffer(&self.march_states, 0, None);
     }
 }
