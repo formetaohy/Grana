@@ -47,7 +47,7 @@ impl DeconvBlock {
         })
     }
 
-    pub(crate) fn split(&self, source: Source<'_>, stripe: Stripe) -> Parts {
+    pub(crate) fn split(&self, source: Source<'_>, stripe: Stripe) -> Result<Parts> {
         let tensors = stripe
             .spans()
             .into_iter()
@@ -55,21 +55,26 @@ impl DeconvBlock {
         split(stripe, tensors)
     }
 
-    pub(crate) fn span(&self, source: Source<'_>, span: Span, side: usize) -> Tensor<5> {
-        let activation = self.activation(source, span.context(0), side);
+    pub(crate) fn span(&self, source: Source<'_>, span: Span, side: usize) -> Result<Tensor<5>> {
+        let activation = self.activation(source, span.context(0), side)?;
         let mut sums = DepthSums::of(&activation);
         sums.add(&activation);
-        gate_of(&self.strip, &sums).apply(activation)
+        Ok(gate_of(&self.strip, &sums)?.apply(activation))
     }
 
-    fn activation(&self, source: Source<'_>, target: Range<usize>, side: usize) -> Tensor<5> {
+    fn activation(
+        &self,
+        source: Source<'_>,
+        target: Range<usize>,
+        side: usize,
+    ) -> Result<Tensor<5>> {
         let parents = parent(&target, side / 2);
-        let input = source(parents.clone());
-        let lifted = self.upsample.forward(input, [0, 0, 0]);
+        let input = source(parents.clone())?;
+        let lifted = self.upsample.forward(input, [0, 0, 0])?;
         let widened = upsample2x(lifted);
-        let convolved = self.conv.forward(widened, [0, 1, 1]);
+        let convolved = self.conv.forward(widened, [0, 1, 1])?;
         let activated = relu(convolved);
-        activated.narrow(4, raised(&target, &parents), target.len())
+        Ok(activated.narrow(4, raised(&target, &parents), target.len()))
     }
 }
 
@@ -96,14 +101,14 @@ impl Sampler {
         })
     }
 
-    pub(crate) fn forward(&self, input: Tensor<5>) -> Tensor<5> {
-        upsample2x(self.conv.forward(input, [0, 0, 0]))
+    pub(crate) fn forward(&self, input: Tensor<5>) -> Result<Tensor<5>> {
+        Ok(upsample2x(self.conv.forward(input, [0, 0, 0])?))
     }
 }
 
-pub(crate) fn gate_of(strip: &Strip, sums: &DepthSums) -> Gate {
+pub(crate) fn gate_of(strip: &Strip, sums: &DepthSums) -> Result<Gate> {
     if sums.depth() <= 1 {
-        return no_gate();
+        return Ok(no_gate());
     }
     strip.gate(sums.mean())
 }

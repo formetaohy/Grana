@@ -1,10 +1,9 @@
 use std::fs::{self, File};
-use std::io::{self, Read, Write};
+use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;
 
 use semver::Version;
-use sha2::{Digest, Sha256};
 use zip::ZipArchive;
 
 use crate::Error;
@@ -12,7 +11,6 @@ use crate::manifest::{Artifact, Offer};
 use crate::target::Target;
 
 const ENTRY: &str = "grana.exe";
-const BUFFER: usize = 1 << 20;
 
 pub struct Staged {
     pub version: Version,
@@ -135,19 +133,7 @@ fn fetch(
 }
 
 fn digest(path: &Path) -> Result<[u8; 32], Error> {
-    let mut file = File::open(path).map_err(|error| Error::storage(path, error))?;
-    let mut hasher = Sha256::new();
-    let mut buffer = vec![0u8; BUFFER];
-    loop {
-        let read = file
-            .read(&mut buffer)
-            .map_err(|error| Error::storage(path, error))?;
-        if read == 0 {
-            break;
-        }
-        hasher.update(&buffer[..read]);
-    }
-    Ok(hasher.finalize().into())
+    grana_file::sha256(path).map_err(|error| Error::storage(path, error))
 }
 
 fn extract(archive: &Path, executable: &Path) -> Result<(), Error> {

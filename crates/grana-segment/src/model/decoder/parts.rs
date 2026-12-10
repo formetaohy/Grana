@@ -1,5 +1,6 @@
 use burn::prelude::*;
 
+use crate::Result;
 use crate::model::decoder::span::Stripe;
 
 pub(crate) struct Parts {
@@ -12,12 +13,15 @@ impl Parts {
     }
 }
 
-pub(crate) fn split(stripe: Stripe, tensors: impl IntoIterator<Item = Tensor<5>>) -> Parts {
-    let tensors: Vec<Tensor<5>> = tensors.into_iter().collect();
+pub(crate) fn split(
+    stripe: Stripe,
+    tensors: impl IntoIterator<Item = Result<Tensor<5>>>,
+) -> Result<Parts> {
+    let tensors: Vec<Tensor<5>> = tensors.into_iter().collect::<Result<Vec<_>>>()?;
     assert_eq!(
         tensors.len(),
         stripe.spans().len(),
         "a decoded level holds one tensor per span"
     );
-    Parts { tensors }
+    Ok(Parts { tensors })
 }

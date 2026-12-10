@@ -3803,11 +3803,11 @@ name = "grana-package"
 version = "0.2.3"
 dependencies = [
  "grana-brand",
+ "grana-file",
  "grana-ui",
  "png",
  "serde",
  "serde_json",
- "sha2",
  "toml",
  "zip 9.4.1",
 ]
@@ -4175,12 +4175,12 @@ name = "grana-update"
 version = "0.2.3"
 dependencies = [
  "grana-dir",
+ "grana-file",
  "grana-log",
  "grana-net",
  "self-replace",
  "semver",
  "serde",
- "sha2",
  "thiserror 2.0.21",
  "toml",
  "windows-sys 0.61.2",

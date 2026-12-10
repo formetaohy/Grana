@@ -1,11 +1,8 @@
-use std::fs::{self, File};
-use std::io::{self, Read};
+use std::fs;
+use std::io;
 use std::path::{Path, PathBuf};
 
 use serde::Serialize;
-use sha2::{Digest, Sha256};
-
-const BUFFER: usize = 1 << 20;
 
 #[derive(Serialize)]
 struct Manifest {
@@ -60,17 +57,7 @@ fn entry(path: &Path, url: &str) -> io::Result<Entry> {
 }
 
 fn digest(path: &Path) -> io::Result<String> {
-    let mut file = File::open(path)?;
-    let mut hasher = Sha256::new();
-    let mut buffer = vec![0u8; BUFFER];
-    loop {
-        let read = file.read(&mut buffer)?;
-        if read == 0 {
-            break;
-        }
-        hasher.update(&buffer[..read]);
-    }
-    let digest = hasher.finalize();
+    let digest = grana_file::sha256(path)?;
     let mut text = String::with_capacity(digest.len() * 2);
     for byte in digest {
         text.push_str(&format!("{byte:02x}"));

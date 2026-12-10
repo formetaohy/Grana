@@ -228,25 +228,25 @@ impl Decoder {
         let source = narrow_source(&input);
         stream.levels[BASE].fill(
             self.base
-                .split(&source, stripe(side, splits))
+                .split(&source, stripe(side, splits))?
                 .into_tensors(),
         );
         stream.levels[Z9].fill(
             self.deconv[0]
-                .split(&source, stripe(side * 2, splits))
+                .split(&source, stripe(side * 2, splits))?
                 .into_tensors(),
         );
         drop(source);
         drop(input);
-        self.produce_deconv(stream, Z6, Z9, 1, side * 4, splits);
-        self.produce_block(stream, X0, [BASE, Z9], 0, side * 2, splits);
+        self.produce_deconv(stream, Z6, Z9, 1, side * 4, splits)?;
+        self.produce_block(stream, X0, [BASE, Z9], 0, side * 2, splits)?;
         stream.release(BASE);
         stream.release(Z9);
-        self.produce_block(stream, X1, [X0, Z6], 1, side * 4, splits);
+        self.produce_block(stream, X1, [X0, Z6], 1, side * 4, splits)?;
         stream.release(X0);
-        self.produce_deconv(stream, Z3, Z6, 2, side * 8, splits);
+        self.produce_deconv(stream, Z3, Z6, 2, side * 8, splits)?;
         stream.release(Z6);
-        self.produce_block(stream, X2, [X1, Z3], 2, side * 8, splits);
+        self.produce_block(stream, X2, [X1, Z3], 2, side * 8, splits)?;
         stream.release(X1);
         self.emit_pass(stream, splits, emit)?;
         stream.release(X2);
@@ -262,13 +262,14 @@ impl Decoder {
         index: usize,
         side: usize,
         splits: usize,
-    ) {
+    ) -> Result<()> {
         let source = stream.levels[upstream].clone();
-        let source = move |x: Range<usize>| source.gather(x);
+        let source = move |x: Range<usize>| Ok(source.gather(x));
         let parts = self.deconv[index]
-            .split(&source, stripe(side, splits))
+            .split(&source, stripe(side, splits))?
             .into_tensors();
         stream.levels[level].fill(parts);
+        Ok(())
     }
 
     fn produce_block(
@@ -279,20 +280,21 @@ impl Decoder {
         index: usize,
         side: usize,
         splits: usize,
-    ) {
+    ) -> Result<()> {
         let sampled = stream.levels[inputs[0]].clone();
         let decoded = stream.levels[inputs[1]].clone();
         let sampler = &self.samplers[index];
         let channels = FEATURES[index + 1];
         let source = move |x: Range<usize>| {
-            let raised_input = sample_gathered(sampler, &sampled, x.clone());
+            let raised_input = sample_gathered(sampler, &sampled, x.clone())?;
             let decoder_input = center_channels(decoded.gather(x.clone()), channels);
-            Tensor::cat(vec![raised_input, decoder_input], 1)
+            Ok(Tensor::cat(vec![raised_input, decoder_input], 1))
         };
         let parts = self.blocks[index]
-            .split(&source, stripe(side, splits))
+            .split(&source, stripe(side, splits))?
             .into_tensors();
         stream.levels[level].fill(parts);
+        Ok(())
     }
 
     fn emit_pass(
@@ -305,14 +307,14 @@ impl Decoder {
         let stripe = stripe(side, splits);
         let x2 = stream.levels[X2].clone();
         let z3 = stream.levels[Z3].clone();
-        let xout_of = move |x: Range<usize>| x2.gather(x);
-        let z0_of = move |x: Range<usize>| z3.gather(x);
+        let xout_of = move |x: Range<usize>| Ok(x2.gather(x));
+        let z0_of = move |x: Range<usize>| Ok(z3.gather(x));
 
         let mut left_stats: Option<ColumnSums> = None;
         let mut right_stats: Option<ColumnSums> = None;
         for span in stripe.spans() {
-            let xout = self.output.span(&xout_of, span, side);
-            let z0 = self.deconv[3].span(&z0_of, span, side);
+            let xout = self.output.span(&xout_of, span, side)?;
+            let z0 = self.deconv[3].span(&z0_of, span, side)?;
             accumulate(&mut left_stats, &xout, span.start());
             accumulate(&mut right_stats, &z0, span.start());
         }
@@ -322,9 +324,9 @@ impl Decoder {
         let mut sums: Option<ColumnSums> = None;
         for span in stripe.spans() {
             let wide = widened(span, side);
-            let left = self.output.span(&xout_of, wide, side);
-            let right = self.deconv[3].span(&z0_of, wide, side);
-            let part = self.head.combine(left, right, &left_stats, &right_stats);
+            let left = self.output.span(&xout_of, wide, side)?;
+            let right = self.deconv[3].span(&z0_of, wide, side)?;
+            let part = self.head.combine(left, right, &left_stats, &right_stats)?;
             accumulate(
                 &mut sums,
                 &span.crop(span.inner(part, REACH), 1),
@@ -336,11 +338,11 @@ impl Decoder {
         let mut activated: Vec<Tensor<5>> = Vec::new();
         for span in stripe.spans() {
             let wide = widened(span, side);
-            let left = self.output.span(&xout_of, wide, side);
-            let right = self.deconv[3].span(&z0_of, wide, side);
-            let part = self.head.combine(left, right, &left_stats, &right_stats);
+            let left = self.output.span(&xout_of, wide, side)?;
+            let right = self.deconv[3].span(&z0_of, wide, side)?;
+            let part = self.head.combine(left, right, &left_stats, &right_stats)?;
             let refined = span.crop(
-                self.head.refine(span.inner(part, REACH), &combined_stats),
+                self.head.refine(span.inner(part, REACH), &combined_stats)?,
                 1,
             );
             let mut depth_sums = DepthSums::of(&refined);
@@ -348,9 +350,9 @@ impl Decoder {
             let gate = if depth_sums.depth() <= 1 {
                 no_gate()
             } else {
-                self.head.gate(depth_sums.mean())
+                self.head.gate(depth_sums.mean())?
             };
-            let logits = self.readout.forward(gate.apply(refined), [0, 0, 0]);
+            let logits = self.readout.forward(gate.apply(refined), [0, 0, 0])?;
             activated.push(activate(logits));
         }
         emit(0, joined(activated))
@@ -362,18 +364,18 @@ fn widened(span: Span, side: usize) -> Span {
     Span::new(context.start, context.end - context.start, side)
 }
 
-fn sample_gathered(sampler: &Sampler, level: &Level, x: Range<usize>) -> Tensor<5> {
+fn sample_gathered(sampler: &Sampler, level: &Level, x: Range<usize>) -> Result<Tensor<5>> {
     let parents = parent(&x, level.side());
     let gathered = level.gather(parents.clone());
-    let sampled = sampler.forward(gathered);
-    sampled.narrow(4, raised(&x, &parents), x.end - x.start)
+    let sampled = sampler.forward(gathered)?;
+    Ok(sampled.narrow(4, raised(&x, &parents), x.end - x.start))
 }
 
-fn narrow_source(input: &Tensor<5>) -> impl Fn(Range<usize>) -> Tensor<5> + '_ {
+fn narrow_source(input: &Tensor<5>) -> impl Fn(Range<usize>) -> Result<Tensor<5>> + '_ {
     move |range: Range<usize>| {
-        input
+        Ok(input
             .clone()
-            .narrow(4, range.start, range.end - range.start)
+            .narrow(4, range.start, range.end - range.start))
     }
 }
 

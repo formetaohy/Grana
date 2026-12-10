@@ -4,9 +4,12 @@ use burn_cubecl::Cube;
 use burn_cubecl::cubecl::ir::{ElemType, FloatKind};
 use burn_cubecl::ops::numeric::empty_device_dtype;
 use burn_cubecl::tensor::CubeTensor;
+use cubek::convolution::components::ConvSetupError;
 use cubek::convolution::{
     AcceleratedTileKind, ConvAlgorithm, ConvolutionArgs, ConvolutionInputs, Strategy, launch_ref,
 };
+
+use crate::{Error, Result};
 use cubek::matmul::definition::{MatmulElems, MatmulGlobalElems};
 use cubek::std::InputBinding;
 
@@ -41,7 +44,7 @@ pub(crate) fn convolve(
     bias: Tensor<1>,
     kernel: [usize; 3],
     padding: [usize; 3],
-) -> Tensor<5> {
+) -> Result<Tensor<5>> {
     let [batch, _, depth, height, width] = input.dims();
     let output = weight.dims()[0];
     let shape = [
@@ -81,9 +84,16 @@ pub(crate) fn convolve(
         },
         dtypes,
     )
-    .unwrap_or_else(|error| panic!("the implicit GEMM convolution launches: {error:?}"));
+    .map_err(|error| match error {
+        ConvSetupError::Launch(launch) if launch.is_device_poisoned() => Error::device_lost(
+            format!("the implicit GEMM convolution launches: {launch:?}"),
+        ),
+        error => Error::inference(format!(
+            "the implicit GEMM convolution cannot launch: {error:?}"
+        )),
+    })?;
     let activated = tensor(out) + bias.reshape([1, 1, 1, 1, output]);
-    activated.permute(TO_CHANNELS_FIRST)
+    Ok(activated.permute(TO_CHANNELS_FIRST))
 }
 
 fn flex32_globals() -> MatmulElems {

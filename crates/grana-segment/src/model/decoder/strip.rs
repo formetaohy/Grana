@@ -40,9 +40,11 @@ impl Strip {
         })
     }
 
-    pub(crate) fn gate(&self, mean: Tensor<5>) -> Gate {
-        let pooled = self.first.forward(mean, [0, 0, 0]);
-        Gate(Some(sigmoid(self.second.forward(relu(pooled), [0, 0, 0]))))
+    pub(crate) fn gate(&self, mean: Tensor<5>) -> Result<Gate> {
+        let pooled = self.first.forward(mean, [0, 0, 0])?;
+        Ok(Gate(Some(sigmoid(
+            self.second.forward(relu(pooled), [0, 0, 0])?,
+        ))))
     }
 }
 

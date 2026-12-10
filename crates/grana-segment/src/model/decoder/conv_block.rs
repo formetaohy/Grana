@@ -49,23 +49,26 @@ impl ConvBlock {
         Ok(block)
     }
 
-    pub(crate) fn split(&self, source: Source<'_>, stripe: Stripe) -> Parts {
-        split(stripe, self.gated(source, stripe))
+    pub(crate) fn split(&self, source: Source<'_>, stripe: Stripe) -> Result<Parts> {
+        split(stripe, self.gated(source, stripe)?.into_iter().map(Ok))
     }
 
-    fn gated(&self, source: Source<'_>, stripe: Stripe) -> Vec<Tensor<5>> {
+    fn gated(&self, source: Source<'_>, stripe: Stripe) -> Result<Vec<Tensor<5>>> {
         let spans = stripe.spans();
         let mut inputs: Option<ColumnSums> = None;
         for &span in &spans {
-            accumulate(&mut inputs, &source(span.context(0)), span.start());
+            accumulate(&mut inputs, &source(span.context(0))?, span.start());
         }
         let first_stats = inputs.expect("a stripe holds one span").statistics();
 
         let mut raised_sums: Option<ColumnSums> = None;
         let mut raised_parts = Vec::with_capacity(spans.len());
         for &span in &spans {
-            let window = source(span.context(REACH));
-            let raised = relu(self.first.forward(first_stats.normalise(window), [1, 1, 1]));
+            let window = source(span.context(REACH))?;
+            let raised = relu(
+                self.first
+                    .forward(first_stats.normalise(window), [1, 1, 1])?,
+            );
             let held = span.inner(raised, REACH);
             accumulate(&mut raised_sums, &span.crop(held.clone(), 1), span.start());
             raised_parts.push((span, held));
@@ -76,12 +79,12 @@ impl ConvBlock {
         for (span, raised) in raised_parts {
             let widened = self
                 .second
-                .forward(second_stats.normalise(raised), [1, 1, 1]);
+                .forward(second_stats.normalise(raised), [1, 1, 1])?;
             let activation = relu(span.crop(widened, 1));
             let mut sums = DepthSums::of(&activation);
             sums.add(&activation);
-            parts.push(gate_of(&self.strip, &sums).apply(activation));
+            parts.push(gate_of(&self.strip, &sums)?.apply(activation));
         }
-        parts
+        Ok(parts)
     }
 }

@@ -9,7 +9,7 @@ use rayon::prelude::*;
 mod digest;
 mod lease;
 
-pub use digest::{Digested, digested};
+pub use digest::{Digested, digested, sha256};
 pub use lease::Lease;
 
 const ATTEMPTS: usize = 8;

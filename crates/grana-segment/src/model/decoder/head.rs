@@ -51,21 +51,23 @@ impl Head {
         right: Tensor<5>,
         left_stats: &Statistics,
         right_stats: &Statistics,
-    ) -> Tensor<5> {
+    ) -> Result<Tensor<5>> {
         let left = self
             .first_left
-            .forward(left_stats.normalise(left), [1, 1, 1]);
+            .forward(left_stats.normalise(left), [1, 1, 1])?;
         let right = self
             .first_right
-            .forward(right_stats.normalise(right), [1, 1, 1]);
-        relu(left + right)
+            .forward(right_stats.normalise(right), [1, 1, 1])?;
+        Ok(relu(left + right))
     }
 
-    pub(crate) fn refine(&self, combined: Tensor<5>, stats: &Statistics) -> Tensor<5> {
-        relu(self.second.forward(stats.normalise(combined), [1, 1, 1]))
+    pub(crate) fn refine(&self, combined: Tensor<5>, stats: &Statistics) -> Result<Tensor<5>> {
+        Ok(relu(
+            self.second.forward(stats.normalise(combined), [1, 1, 1])?,
+        ))
     }
 
-    pub(crate) fn gate(&self, mean: Tensor<5>) -> Gate {
+    pub(crate) fn gate(&self, mean: Tensor<5>) -> Result<Gate> {
         self.strip.gate(mean)
     }
 }

@@ -283,7 +283,7 @@ impl Conv3d {
         }
     }
 
-    pub(crate) fn forward(&self, input: Tensor<5>, padding: [usize; 3]) -> Tensor<5> {
+    pub(crate) fn forward(&self, input: Tensor<5>, padding: [usize; 3]) -> Result<Tensor<5>> {
         crate::model::conv::convolve(
             input,
             self.weight.clone(),

@@ -2,7 +2,9 @@ use std::ops::Range;
 
 use burn::prelude::*;
 
-pub(crate) type Source<'a> = &'a dyn Fn(Range<usize>) -> Tensor<5>;
+use crate::Result;
+
+pub(crate) type Source<'a> = &'a dyn Fn(Range<usize>) -> Result<Tensor<5>>;
 
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Span {
