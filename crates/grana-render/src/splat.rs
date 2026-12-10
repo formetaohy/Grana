@@ -309,7 +309,6 @@ impl SplatSlot {
         base: u32,
         capacity: usize,
         data: &SplatLevel,
-        scratch: &mut Vec<SplatGeometry>,
     ) -> Self {
         assert!(
             capacity >= data.len() && capacity > 0,
@@ -407,7 +406,7 @@ impl SplatSlot {
             cull,
             pick,
         };
-        slot.write(upload, data, scratch);
+        slot.write(upload, data);
         slot
     }
 
@@ -415,23 +414,13 @@ impl SplatSlot {
         splat_bytes(self.capacity as u64)
     }
 
-    fn write(
-        &mut self,
-        upload: &mut grana_gpu::Upload,
-        data: &SplatLevel,
-        scratch: &mut Vec<SplatGeometry>,
-    ) {
+    fn write(&mut self, upload: &mut grana_gpu::Upload, data: &SplatLevel) {
         assert!(
             data.len() <= self.capacity,
             "a splat level fits the resident slot it writes"
         );
         if self.geometry_stamp != data.geometry_stamp() {
-            scratch.clear();
-            scratch.extend_from_slice(data.geometry());
-            for cell in scratch.iter_mut() {
-                cell.center[3] = self.base as f32;
-            }
-            upload.buffer(&self.geometry, 0, cast_slice(scratch));
+            upload.buffer(&self.geometry, 0, cast_slice(data.geometry()));
             self.geometry_stamp = data.geometry_stamp();
         }
         if self.style_stamp != data.style_stamp() {
@@ -467,7 +456,6 @@ pub(crate) struct SplatPasses {
     count: u32,
     bytes: u64,
     instances: u64,
-    scratch: Vec<SplatGeometry>,
     epoch: u64,
     cull_key: Option<CullKey>,
     cull: Cull,
@@ -657,7 +645,6 @@ impl SplatPasses {
             count: 0,
             bytes: 0,
             instances: 0,
-            scratch: Vec::new(),
             epoch: 0,
             cull_key: None,
             cull,
@@ -715,7 +702,7 @@ impl SplatPasses {
                 let fits =
                     chunk.len() <= slot.capacity && chunk.len().saturating_mul(2) >= slot.capacity;
                 if fits {
-                    slot.write(upload, chunk.data(), &mut self.scratch);
+                    slot.write(upload, chunk.data());
                 }
                 fits
             });
@@ -729,15 +716,7 @@ impl SplatPasses {
                 let len =
                     u32::try_from(chunk.len()).expect("a splat chunk fits the instance space");
                 let base = place(&mut occupied, len);
-                let slot = SplatSlot::new(
-                    device,
-                    upload,
-                    layouts,
-                    base,
-                    chunk.len(),
-                    chunk.data(),
-                    &mut self.scratch,
-                );
+                let slot = SplatSlot::new(device, upload, layouts, base, chunk.len(), chunk.data());
                 self.slots.insert(entry, slot);
             }
             if chunk.active() {

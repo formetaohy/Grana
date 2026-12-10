@@ -578,6 +578,7 @@ impl Renderer {
             crate::residual::target(),
             crate::residual::hits(),
         ];
+        data.flags = [f32::from(u8::from(shot.transparent)), 0.0, 0.0, 0.0];
         resources.scene.write_frame(upload, slot as usize, data);
         info.rebuilt = prepared.rebuilt;
         if !prepared.ready {
@@ -793,6 +794,7 @@ impl Renderer {
         if !judged {
             return false;
         }
+        let transparent = self.transparency(frame);
         self.residual.stage(
             device,
             upload,
@@ -801,6 +803,7 @@ impl Renderer {
                 history,
                 region: frame.viewport,
                 exposure: frame.exposure,
+                transparent,
                 index,
             },
         );

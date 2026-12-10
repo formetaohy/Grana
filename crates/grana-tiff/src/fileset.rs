@@ -133,6 +133,7 @@ impl Fileset {
     ) -> Result<Self, Error> {
         let path = root.path.clone();
         let directory = path.parent().unwrap_or_else(|| Path::new("."));
+        let inside_root = std::fs::canonicalize(directory).ok();
         let mut names = HashMap::new();
         let mut signatures = HashMap::new();
         let mut members = Vec::new();
@@ -164,6 +165,18 @@ impl Fileset {
                         ));
                     }
                 } else {
+                    let contained = inside_root.as_ref().is_some_and(|held_root| {
+                        std::fs::canonicalize(&sibling)
+                            .is_ok_and(|held| held.starts_with(held_root))
+                    });
+                    if !contained {
+                        return Err(Error::metadata(
+                            &path,
+                            format!(
+                                "the OME-TIFF series names the file `{name}` outside its directory"
+                            ),
+                        ));
+                    }
                     let index = members.len();
                     let file = File::open_with(&sibling, Some(Arc::clone(&handles)))?;
                     let signature = identify(&file).map_err(|detail| {

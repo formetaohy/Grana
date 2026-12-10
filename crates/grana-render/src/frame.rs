@@ -69,6 +69,7 @@ pub(crate) struct FrameData {
     pub window: [u32; 4],
     pub lane: [u32; 4],
     pub settle: [f32; 4],
+    pub flags: [f32; 4],
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -93,7 +94,7 @@ impl CullKey {
 }
 
 const _: () = {
-    assert!(size_of::<FrameData>() == 1584);
+    assert!(size_of::<FrameData>() == 1600);
     assert!(std::mem::offset_of!(FrameData, region_axis) == 224);
     assert!(std::mem::offset_of!(FrameData, planes) == 352);
     assert!(std::mem::offset_of!(FrameData, light_view) == 448);
@@ -112,6 +113,7 @@ const _: () = {
     assert!(std::mem::offset_of!(FrameData, levels) == 896);
     assert!(std::mem::offset_of!(FrameData, window) == 1536);
     assert!(std::mem::offset_of!(FrameData, lane) == 1552);
+    assert!(std::mem::offset_of!(FrameData, flags) == 1584);
     assert!(size_of::<LevelField>() == 80);
 };
 
@@ -255,6 +257,7 @@ impl FrameData {
             window: [window.count() as u32, span, 0, 0],
             lane: [0; 4],
             settle: [0.0; 4],
+            flags: [0.0; 4],
             projection: [
                 f32::from(u8::from(orthographic)),
                 0.0,

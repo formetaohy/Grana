@@ -150,7 +150,7 @@ impl Level {
         }));
         let coarser = |axis: usize| {
             if halve[axis] {
-                extent[axis] / 2
+                extent[axis].div_ceil(2)
             } else {
                 extent[axis]
             }

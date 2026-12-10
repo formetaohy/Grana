@@ -46,6 +46,7 @@ struct FrameData {
     window: vec4<u32>,
     lane: vec4<u32>,
     settle: vec4<f32>,
+    flags: vec4<f32>,
 }
 
 struct ChannelData {

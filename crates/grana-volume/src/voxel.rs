@@ -804,6 +804,87 @@ impl VoxelUnits<'_> {
             VoxelData::F64(data) => quantize_range(&data[range], out, units),
         }
     }
+
+    pub(crate) fn quantize_pair(
+        &self,
+        other: &Self,
+        range: Range<usize>,
+        byte_out: &mut [u8],
+        word_out: &mut [u16],
+    ) {
+        let count = range.end - range.start;
+        assert!(
+            range.start < range.end && range.end <= self.data.voxel_count(),
+            "a quantized run covers voxels inside the data"
+        );
+        assert_eq!(
+            byte_out.len(),
+            count,
+            "a quantized run holds one slot per voxel it covers"
+        );
+        assert_eq!(
+            word_out.len(),
+            count,
+            "a quantized run holds one slot per voxel it covers"
+        );
+        assert!(
+            std::ptr::eq(self.data, other.data),
+            "a paired quantization reads one voxel run"
+        );
+        let (units, other_units) = (self.units, other.units);
+        match self.data {
+            VoxelData::U8(data) => {
+                quantize_pair_range(&data[range], units, other_units, byte_out, word_out)
+            }
+            VoxelData::U16(data) => {
+                quantize_pair_range(&data[range], units, other_units, byte_out, word_out)
+            }
+            VoxelData::U32(data) => {
+                quantize_pair_range(&data[range], units, other_units, byte_out, word_out)
+            }
+            VoxelData::U64(data) => {
+                quantize_pair_range(&data[range], units, other_units, byte_out, word_out)
+            }
+            VoxelData::I8(data) => {
+                quantize_pair_range(&data[range], units, other_units, byte_out, word_out)
+            }
+            VoxelData::I16(data) => {
+                quantize_pair_range(&data[range], units, other_units, byte_out, word_out)
+            }
+            VoxelData::I32(data) => {
+                quantize_pair_range(&data[range], units, other_units, byte_out, word_out)
+            }
+            VoxelData::I64(data) => {
+                quantize_pair_range(&data[range], units, other_units, byte_out, word_out)
+            }
+            VoxelData::F32(data) => {
+                quantize_pair_range(&data[range], units, other_units, byte_out, word_out)
+            }
+            VoxelData::F64(data) => {
+                quantize_pair_range(&data[range], units, other_units, byte_out, word_out)
+            }
+        }
+    }
+}
+
+fn quantize_pair_range<T: VoxelValue>(
+    data: &[T],
+    byte_units: Units,
+    word_units: Units,
+    byte_out: &mut [u8],
+    word_out: &mut [u16],
+) {
+    for ((byte, word), raw) in byte_out.iter_mut().zip(word_out.iter_mut()).zip(data) {
+        let value = raw.to_f32();
+        *byte = match byte_units.held(*raw) {
+            true => u8::ZERO,
+            false => u8::of(byte_units.unit(value)),
+        };
+        *word = match word_units.held(*raw) {
+            true => u16::ZERO,
+            false => u16::of(word_units.unit(value)),
+        };
+    }
 }
 
 fn quantize_range<T: VoxelValue, Q: Quantum>(data: &[T], out: &mut [Q], units: Units) {

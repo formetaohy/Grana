@@ -428,6 +428,9 @@ fn span(range: ByteRange, size: Option<u64>) -> Result<Span, StorageError> {
         ByteRange::Suffix(0) => Err(empty()),
         ByteRange::Suffix(length) => {
             let size = size.ok_or_else(required)?;
+            if size == 0 {
+                return Err(empty());
+            }
             Ok(Span::Between(size.saturating_sub(length), size - 1))
         }
     }

@@ -15,7 +15,8 @@ pub struct LodMeter {
 impl LodMeter {
     pub fn new(pyramid: &Pyramid) -> Self {
         let basis = pyramid.level(0).basis();
-        let finest = pyramid.level(0).voxel();
+        let finest = pyramid.level(0).extent();
+        let finest = [finest.x(), finest.y(), finest.z()];
         let mut columns = [Vec3::ZERO; 3];
         let mut extents = [0.0f32; 3];
         for axis in 0..3 {
@@ -24,11 +25,12 @@ impl LodMeter {
         }
         let ratios = (0..pyramid.level_count())
             .map(|level| {
-                let voxel = pyramid.level(level).voxel();
+                let dims = pyramid.level(level).extent();
+                let dims = [dims.x(), dims.y(), dims.z()];
                 [
-                    voxel[0] / finest[0].max(1.0e-9),
-                    voxel[1] / finest[1].max(1.0e-9),
-                    voxel[2] / finest[2].max(1.0e-9),
+                    dims[0] as f32 / finest[0].max(1) as f32,
+                    dims[1] as f32 / finest[1].max(1) as f32,
+                    dims[2] as f32 / finest[2].max(1) as f32,
                 ]
             })
             .collect();
@@ -54,25 +56,23 @@ impl LodMeter {
         need
     }
 
-    fn violation(&self, level: usize, need: Vec3) -> f32 {
+    fn margin(&self, level: usize, need: Vec3) -> f32 {
         let ratio = self.ratios[level];
-        let mut worst = 0.0f32;
-        for axis in 0..3 {
-            worst = worst.max(ratio[axis] / need[axis].max(1.0e-9));
-        }
-        worst.max(1.0e-9)
+        (need.x * ratio[0])
+            .min((need.y * ratio[1]).min(need.z * ratio[2]))
+            .max(1.0e-9)
     }
 
     fn measure(&self, need: Vec3) -> f32 {
         let count = self.ratios.len();
         let mut measure = (count - 1) as f32;
         for level in 0..count - 1 {
-            let fine = self.violation(level, need);
-            let coarse = self.violation(level + 1, need);
-            if coarse > 1.0 {
+            let fine = self.margin(level, need);
+            let coarse = self.margin(level + 1, need);
+            if coarse < 1.0 {
                 measure = level as f32
-                    + if fine < 1.0 && coarse > fine {
-                        (1.0 / fine).ln() / (coarse / fine).ln()
+                    + if fine > 1.0 && coarse < fine {
+                        fine.ln() / (fine / coarse).ln()
                     } else {
                         0.0
                     };

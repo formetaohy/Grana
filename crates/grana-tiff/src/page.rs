@@ -282,6 +282,16 @@ impl Page {
             "a decoded plane carries the page format"
         );
         let sample = if self.planar { plane.channel } else { 0 };
+        if self.planar && sample as usize >= self.layout.planes() {
+            return Err(Error::metadata(
+                plane.source.path,
+                format!(
+                    "the TIFF page holds {} planes while the series reads plane {}",
+                    self.layout.planes(),
+                    sample
+                ),
+            ));
+        }
         let region = [(plane.x.0, plane.x.1), (plane.y.0, plane.y.1)];
         let Scratch { raw, blocks, codec } = scratch;
         plane
@@ -445,10 +455,13 @@ impl Page {
             let mut data = decoded;
             data.resize(expected, 0);
             data
+        } else if decoded.len() > expected {
+            return Err(Error::read(
+                path,
+                "the decoded TIFF block is longer than its geometry declares",
+            ));
         } else {
-            let mut data = decoded;
-            data.truncate(expected);
-            data
+            decoded
         };
         if self.sample_type.packed() {
             return self.unpack(&data, block, samples, path);

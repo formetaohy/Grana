@@ -122,6 +122,7 @@ pub(crate) struct Stage<'a> {
     pub(crate) history: &'a History,
     pub(crate) region: [u32; 4],
     pub(crate) exposure: f32,
+    pub(crate) transparent: bool,
     pub(crate) index: u32,
 }
 
@@ -160,6 +161,7 @@ impl Residual {
             history,
             region,
             exposure,
+            transparent,
             index,
         } = stage;
         assert!(
@@ -174,6 +176,7 @@ impl Residual {
             gauge::Measure {
                 region,
                 exposure,
+                transparent,
                 generation: self.generation,
                 index,
             },

@@ -202,15 +202,11 @@ fn staged_byte(pyramid: &Pyramid, data: &BrickData, pack: usize) -> StagedByte {
     let mut cells = [0u16; CELL_COUNT];
     for z in 0..PADDED {
         let first = z * slice;
-        for (component, source) in sources[..components].iter().enumerate() {
-            source.quantize(
+        for component in 0..components {
+            sources[component].quantize_pair(
+                &occupancy_sources[component],
                 first..first + slice,
                 &mut lane[component * slice..(component + 1) * slice],
-            );
-        }
-        for (component, source) in occupancy_sources[..components].iter().enumerate() {
-            source.quantize(
-                first..first + slice,
                 &mut occupancy_lane[component * slice..(component + 1) * slice],
             );
         }

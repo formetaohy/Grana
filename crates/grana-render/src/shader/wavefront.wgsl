@@ -24,7 +24,7 @@ fn stream_pair(slot: u32) -> vec2<u32> {
 fn settle_error(pixel: vec2<i32>) -> f32 {
     let first = textureLoad(settle_first, pixel, 0);
     let second = textureLoad(settle_second, pixel, 0);
-    return split_error(first, second, frame.settle.y, frame.settle.x);
+    return split_error(first, second, frame.settle.y, frame.settle.x, frame.flags.x > 0.5);
 }
 
 fn settle_support(pixel: vec2<i32>, pair: vec2<u32>, slot: u32) -> f32 {

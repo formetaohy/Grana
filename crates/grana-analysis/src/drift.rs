@@ -164,31 +164,100 @@ pub fn window(data: &VoxelData, ranges: &[Range<u32>; 3], no_data: Option<NoData
     values
 }
 
+pub struct Anchor {
+    dims: [usize; 3],
+    reference: Vec<f32>,
+    validity: Option<Vec<bool>>,
+    spectrum: Cube,
+    idle: bool,
+}
+
+impl Anchor {
+    pub fn new(reference: &[f32], dims: [usize; 3]) -> Self {
+        assert_eq!(
+            reference.len(),
+            dims[0] * dims[1] * dims[2],
+            "a reference window matches its dimensions"
+        );
+        let validity = masked(reference);
+        let idle = idle(reference, validity.as_deref());
+        let spectrum = if idle {
+            Cube {
+                dims: padded(dims),
+                values: Vec::new(),
+            }
+        } else {
+            prepare(reference, dims, validity.as_deref())
+        };
+        Self {
+            dims,
+            reference: reference.to_vec(),
+            validity,
+            spectrum,
+            idle,
+        }
+    }
+
+    pub fn shift(&self, moving: &[f32]) -> [f32; 3] {
+        assert_eq!(
+            moving.len(),
+            self.reference.len(),
+            "a moving window matches the reference window"
+        );
+        if compatible(&self.validity, moving) {
+            if self.idle {
+                return [0.0; 3];
+            }
+            return finish(&self.spectrum, moving, self.dims, self.validity.as_deref());
+        }
+        let validity = joint(&self.reference, moving);
+        if idle(&self.reference, validity.as_deref()) {
+            return [0.0; 3];
+        }
+        let spectrum = prepare(&self.reference, self.dims, validity.as_deref());
+        finish(&spectrum, moving, self.dims, validity.as_deref())
+    }
+
+    pub fn correlation(&self, moving: &[f32]) -> f32 {
+        correlation(&self.reference, moving)
+    }
+}
+
 pub fn shift(reference: &[f32], moving: &[f32], dims: [usize; 3]) -> [f32; 3] {
-    assert_eq!(
-        reference.len(),
-        dims[0] * dims[1] * dims[2],
-        "a reference window matches its dimensions"
-    );
-    assert_eq!(
-        reference.len(),
-        moving.len(),
-        "a moving window matches the reference window"
-    );
-    let validity = {
-        let masked = reference
+    Anchor::new(reference, dims).shift(moving)
+}
+
+fn masked(values: &[f32]) -> Option<Vec<bool>> {
+    let masked = values.iter().any(|value| !value.is_finite());
+    masked.then(|| values.iter().map(|value| value.is_finite()).collect())
+}
+
+fn joint(reference: &[f32], moving: &[f32]) -> Option<Vec<bool>> {
+    let masked = reference
+        .iter()
+        .zip(moving)
+        .any(|(left, right)| !(left.is_finite() && right.is_finite()));
+    masked.then(|| {
+        reference
             .iter()
             .zip(moving)
-            .any(|(left, right)| !(left.is_finite() && right.is_finite()));
-        masked.then(|| {
-            reference
-                .iter()
-                .zip(moving)
-                .map(|(left, right)| left.is_finite() && right.is_finite())
-                .collect::<Vec<bool>>()
-        })
-    };
-    let kept = |index: usize| validity.as_ref().is_none_or(|valid| valid[index]);
+            .map(|(left, right)| left.is_finite() && right.is_finite())
+            .collect::<Vec<bool>>()
+    })
+}
+
+fn compatible(validity: &Option<Vec<bool>>, moving: &[f32]) -> bool {
+    match validity {
+        None => moving.iter().all(|value| value.is_finite()),
+        Some(mask) => moving
+            .iter()
+            .zip(mask)
+            .all(|(value, kept)| !kept || value.is_finite()),
+    }
+}
+
+fn idle(reference: &[f32], validity: Option<&[bool]>) -> bool {
+    let kept = |index: usize| validity.is_none_or(|valid| valid[index]);
     let mut first = None;
     let mut flat = true;
     for (index, value) in reference.iter().enumerate() {
@@ -204,23 +273,33 @@ pub fn shift(reference: &[f32], moving: &[f32], dims: [usize; 3]) -> [f32; 3] {
             Some(_) => {}
         }
     }
-    if first.is_none() || flat {
-        return [0.0; 3];
-    }
-    let sizes = dims.map(|value| (2 * value.max(2)).next_power_of_two());
-    let mut reference_spectrum = Cube::new(sizes);
-    let mut spectrum = Cube::new(sizes);
-    fill(
-        &mut reference_spectrum,
-        reference,
-        dims,
-        validity.as_deref(),
-    );
-    fill(&mut spectrum, moving, dims, validity.as_deref());
-    reference_spectrum.transform(false);
+    first.is_none() || flat
+}
+
+fn padded(dims: [usize; 3]) -> [usize; 3] {
+    dims.map(|value| (2 * value.max(2)).next_power_of_two())
+}
+
+fn prepare(reference: &[f32], dims: [usize; 3], validity: Option<&[bool]>) -> Cube {
+    let mut spectrum = Cube::new(padded(dims));
+    fill(&mut spectrum, reference, dims, validity);
     spectrum.transform(false);
-    let dc = reference_spectrum.index([0; 3]);
-    reference_spectrum.values[dc] = Complex::default();
+    let dc = spectrum.index([0; 3]);
+    spectrum.values[dc] = Complex::default();
+    spectrum
+}
+
+fn finish(
+    reference_spectrum: &Cube,
+    moving: &[f32],
+    dims: [usize; 3],
+    validity: Option<&[bool]>,
+) -> [f32; 3] {
+    let sizes = reference_spectrum.dims;
+    let mut spectrum = Cube::new(sizes);
+    fill(&mut spectrum, moving, dims, validity);
+    spectrum.transform(false);
+    let dc = spectrum.index([0; 3]);
     spectrum.values[dc] = Complex::default();
     for index in 0..spectrum.values.len() {
         let product = reference_spectrum.values[index].multiply(spectrum.values[index].conjugate());

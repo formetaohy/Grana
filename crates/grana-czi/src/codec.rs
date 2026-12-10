@@ -70,7 +70,15 @@ fn jpeg_xr(
 }
 
 fn zstd(input: &[u8], expected: usize) -> Result<Vec<u8>, String> {
-    let data = zstd::stream::decode_all(Cursor::new(input)).map_err(|error| error.to_string())?;
+    use std::io::Read;
+    let mut decoder =
+        zstd::stream::Decoder::new(Cursor::new(input)).map_err(|error| error.to_string())?;
+    let mut data = Vec::new();
+    decoder
+        .by_ref()
+        .take(expected.saturating_add(1) as u64)
+        .read_to_end(&mut data)
+        .map_err(|error| error.to_string())?;
     if data.is_empty() {
         return Err("the CZI zstd subblock decodes to nothing".to_string());
     }

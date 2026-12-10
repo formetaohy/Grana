@@ -31,7 +31,7 @@ pub use close::{HALO as CLOSE_HALO, slab as close_slab};
 pub use coloc::{ColocSampling, ColocScan, ColocScanConfig, coloc_sampling};
 pub use cube::{CUBE, CubeSet, PAD, offset};
 pub use drift::{
-    BLOCK, Blocks, Lattice, Sample, Smoothing, blocks as drift_blocks,
+    Anchor, BLOCK, Blocks, Lattice, Sample, Smoothing, blocks as drift_blocks,
     correlation as drift_correlation, deform as drift_deform, mean as drift_mean,
     shift as drift_shift, spans as drift_spans, spread as drift_spread, window as drift_window,
     working_level as drift_level,

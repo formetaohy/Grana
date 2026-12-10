@@ -1,6 +1,7 @@
+use std::collections::HashSet;
 use std::fs::File;
 use std::io::{self, Read};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use grana_volume::Fingerprint;
@@ -57,7 +58,8 @@ fn directory_digested(
     skip: &dyn Fn(&str) -> bool,
 ) -> io::Result<Option<Digested>> {
     let mut entries = Vec::new();
-    if !collect(root, root, &mut entries, cancelled, skip)? {
+    let mut seen = HashSet::new();
+    if !collect(root, root, &mut entries, cancelled, skip, &mut seen)? {
         return Ok(None);
     }
     entries.sort_by(|left, right| left.name.cmp(&right.name));
@@ -96,17 +98,24 @@ fn collect(
     entries: &mut Vec<Entry>,
     cancelled: &AtomicBool,
     skip: &dyn Fn(&str) -> bool,
+    seen: &mut HashSet<PathBuf>,
 ) -> io::Result<bool> {
     if cancelled.load(Ordering::Relaxed) {
         return Ok(false);
+    }
+    if !seen.insert(std::fs::canonicalize(folder)?) {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "the dataset directory contains a folder cycle",
+        ));
     }
     let listing = std::fs::read_dir(folder)?;
     for entry in listing {
         let entry = entry?;
         let path = entry.path();
-        let metadata = entry.metadata()?;
+        let metadata = std::fs::metadata(&path)?;
         if metadata.is_dir() {
-            if !collect(root, &path, entries, cancelled, skip)? {
+            if !collect(root, &path, entries, cancelled, skip, seen)? {
                 return Ok(false);
             }
             continue;

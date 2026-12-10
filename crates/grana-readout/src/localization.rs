@@ -174,7 +174,9 @@ pub fn open(
         return Err(Error::table(path, "the table holds no localization"));
     }
     let mut raw: Vec<Row> = Vec::with_capacity(
-        usize::try_from(header.rows).expect("a localization table fits the address space"),
+        usize::try_from(header.rows)
+            .expect("a localization table fits the address space")
+            .min(BLOCK),
     );
     let mut read = 0u64;
     loop {
@@ -201,7 +203,13 @@ pub fn open(
         .map(|row| row.time)
         .max()
         .expect("a nonempty table");
-    let shift = shift_of(path, first, last, frames)?;
+    let shift = shift_of(
+        path,
+        first,
+        last,
+        frames,
+        matches!(blocks, Blocks::Picasso(_)),
+    )?;
     let place = Place { level, shift };
     let mut rows: Vec<Localization> = raw
         .into_iter()
@@ -264,7 +272,24 @@ impl Reader {
     }
 }
 
-fn shift_of(path: &Path, first: u32, last: u32, frames: u32) -> Result<u32, Error> {
+fn shift_of(
+    path: &Path,
+    first: u32,
+    last: u32,
+    frames: u32,
+    zero_based: bool,
+) -> Result<u32, Error> {
+    if zero_based {
+        if last < frames {
+            return Ok(0);
+        }
+        return Err(Error::table(
+            path,
+            format!(
+                "the table carries the frames {first} to {last} and the dataset holds {frames}"
+            ),
+        ));
+    }
     if last < frames {
         return Ok(0);
     }

@@ -37,6 +37,9 @@ pub(crate) fn decode(datatype: &Datatype, bytes: &[u8]) -> Option<f64> {
             Some(f64::from(f32::from_le_bytes(buffer[..4].try_into().ok()?)))
         }
         Datatype::FixedPoint { size, layout, .. } => {
+            if !(1..=8).contains(size) {
+                return None;
+            }
             let value = u64::from_le_bytes(buffer);
             if layout.signed {
                 let shift = 64 - 8 * *size;

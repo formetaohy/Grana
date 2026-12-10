@@ -1,6 +1,7 @@
 struct Limit {
     region: vec4<u32>,
     scale: vec4<f32>,
+    flags: vec4<f32>,
 }
 
 struct Tally {
@@ -63,7 +64,7 @@ fn gauge(@builtin(global_invocation_id) id: vec3<u32>) {
     let first = textureLoad(mean_first, pixel, 0);
     let second = textureLoad(mean_second, pixel, 0);
     if (measurable(f32(stream_count(slot, 0u)), f32(stream_count(slot, 1u)))) {
-        let error = split_error(first, second, limit.scale.y, limit.scale.x);
+        let error = split_error(first, second, limit.scale.y, limit.scale.x, limit.flags.x > 0.5);
         if (error <= limit.scale.z) {
             let mass = max(first.a, second.a);
             if (mass <= 0.0 || stream_support(pixel, slot) >= limit.scale.w) {

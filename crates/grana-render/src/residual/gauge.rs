@@ -27,6 +27,7 @@ const SLOTS: usize = 1;
 pub(super) struct Measure {
     pub(super) region: [u32; 4],
     pub(super) exposure: f32,
+    pub(super) transparent: bool,
     pub(super) generation: u64,
     pub(super) index: u32,
 }
@@ -265,6 +266,7 @@ impl Gauge {
 struct Limit {
     region: [u32; 4],
     scale: [f32; 4],
+    flags: [f32; 4],
 }
 
 impl Limit {
@@ -277,6 +279,7 @@ impl Limit {
                 super::target(),
                 crate::residual::hits(),
             ],
+            flags: [f32::from(u8::from(measure.transparent)), 0.0, 0.0, 0.0],
         }
     }
 }

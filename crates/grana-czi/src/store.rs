@@ -46,14 +46,15 @@ impl Store {
     }
 
     pub(crate) fn read(&self, offset: u64, length: usize) -> Result<Vec<u8>, Error> {
+        self.range(offset, length as u64)?;
         let mut buffer = vec![0u8; length];
         self.read_into(&mut buffer, offset)?;
         Ok(buffer)
     }
 
-    pub(crate) fn read_into(&self, buffer: &mut [u8], offset: u64) -> Result<(), Error> {
+    fn range(&self, offset: u64, length: u64) -> Result<(), Error> {
         let inside = offset
-            .checked_add(buffer.len() as u64)
+            .checked_add(length)
             .is_some_and(|end| end <= self.length);
         if !inside {
             return Err(Error::read(
@@ -61,6 +62,11 @@ impl Store {
                 "the requested range lies outside the file",
             ));
         }
+        Ok(())
+    }
+
+    pub(crate) fn read_into(&self, buffer: &mut [u8], offset: u64) -> Result<(), Error> {
+        self.range(offset, buffer.len() as u64)?;
         let mut read = 0;
         while read < buffer.len() {
             let offset = offset + read as u64;

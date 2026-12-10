@@ -62,7 +62,7 @@ impl Compression {
     ) -> Result<Vec<u8>, String> {
         match self {
             Self::None => Ok(input.to_vec()),
-            Self::Lzw => lzw(input),
+            Self::Lzw => lzw(input, block.expected),
             Self::Fax { group } => fax(input, block, group),
             Self::Deflate => scratch.inflate(input, block.expected),
             Self::PackBits => packbits(input, block.expected),
@@ -86,14 +86,22 @@ impl Scratch {
         let state = self
             .inflate
             .get_or_insert_with(|| flate2::Decompress::new(true));
+        let overlong = "the TIFF deflate stream decodes past its declared block";
         match run(state, true, input, expected) {
             Ok(decoded) => Ok(decoded),
-            Err(header) if input.len() >= 2 => {
-                run(state, false, input, expected).map_err(|detail| {
-                    format!("the TIFF deflate stream is invalid: {header}, and as a raw stream: {detail}")
-                })
+            Err(RunError::Overlong) => Err(overlong.to_string()),
+            Err(RunError::Invalid(header)) if input.len() >= 2 => {
+                match run(state, false, input, expected) {
+                    Ok(decoded) => Ok(decoded),
+                    Err(RunError::Overlong) => Err(overlong.to_string()),
+                    Err(RunError::Invalid(detail)) => Err(format!(
+                        "the TIFF deflate stream is invalid: {header}, and as a raw stream: {detail}"
+                    )),
+                }
             }
-            Err(detail) => Err(format!("the TIFF deflate stream is invalid: {detail}")),
+            Err(RunError::Invalid(detail)) => {
+                Err(format!("the TIFF deflate stream is invalid: {detail}"))
+            }
         }
     }
 
@@ -111,37 +119,77 @@ impl Scratch {
     }
 }
 
+enum RunError {
+    Invalid(String),
+    Overlong,
+}
+
 fn run(
     state: &mut flate2::Decompress,
     zlib: bool,
     input: &[u8],
     expected: usize,
-) -> Result<Vec<u8>, String> {
+) -> Result<Vec<u8>, RunError> {
     use flate2::{FlushDecompress, Status};
     state.reset(zlib);
-    let mut decoded = Vec::with_capacity(expected + 1);
+    let mut decoded = Vec::new();
+    let mut chunk = [0u8; 8192];
     let mut read = 0usize;
     loop {
-        let before = state.total_in() as usize;
-        let produced = decoded.len();
+        let before_in = state.total_in() as usize;
+        let before_out = state.total_out() as usize;
         let status = state
-            .decompress_vec(&input[read..], &mut decoded, FlushDecompress::None)
-            .map_err(|error| error.to_string())?;
-        let consumed = state.total_in() as usize - before;
-        read += consumed;
-        let idle = consumed == 0 && decoded.len() == produced;
-        if status == Status::StreamEnd || read >= input.len() || decoded.len() > expected || idle {
+            .decompress(&input[read..], &mut chunk, FlushDecompress::None)
+            .map_err(|error| RunError::Invalid(error.to_string()))?;
+        read += state.total_in() as usize - before_in;
+        let produced = state.total_out() as usize - before_out;
+        decoded.extend_from_slice(&chunk[..produced]);
+        if decoded.len() > expected {
+            return Err(RunError::Overlong);
+        }
+        let idle = produced == 0 && read == before_in;
+        if status == Status::StreamEnd || read >= input.len() || idle {
             break;
         }
     }
-    decoded.truncate(expected);
+    if decoded.len() > expected {
+        return Err(RunError::Overlong);
+    }
     Ok(decoded)
 }
 
-fn lzw(input: &[u8]) -> Result<Vec<u8>, String> {
-    LzwDecoder::with_tiff_size_switch(BitOrder::Msb, 8)
-        .decode(input)
-        .map_err(|error| format!("the TIFF LZW stream is invalid: {error}"))
+fn lzw(input: &[u8], expected: usize) -> Result<Vec<u8>, String> {
+    use weezl::LzwStatus;
+    let mut decoder = LzwDecoder::with_tiff_size_switch(BitOrder::Msb, 8);
+    let mut decoded = Vec::new();
+    let mut chunk = [0u8; 8192];
+    let mut rest = input;
+    loop {
+        let result = decoder.decode_bytes(rest, &mut chunk);
+        let status = result
+            .status
+            .map_err(|error| format!("the TIFF LZW stream is invalid: {error}"))?;
+        decoded.extend_from_slice(&chunk[..result.consumed_out]);
+        if decoded.len() > expected {
+            return Err("the TIFF LZW stream decodes past its declared block".to_string());
+        }
+        rest = &rest[result.consumed_in..];
+        match status {
+            LzwStatus::Done => break,
+            LzwStatus::Ok => {
+                if result.consumed_in == 0 && result.consumed_out == 0 {
+                    break;
+                }
+            }
+            LzwStatus::NoProgress => {
+                if !rest.is_empty() {
+                    return Err("the TIFF LZW stream stalls mid-block".to_string());
+                }
+                break;
+            }
+        }
+    }
+    Ok(decoded)
 }
 
 fn packbits(input: &[u8], expected: usize) -> Result<Vec<u8>, String> {
@@ -155,14 +203,20 @@ fn packbits(input: &[u8], expected: usize) -> Result<Vec<u8>, String> {
             if index + count > input.len() {
                 return Err("the TIFF PackBits stream ends inside a literal run".to_string());
             }
+            if decoded.len() + count > expected {
+                return Err("the TIFF PackBits stream decodes past its declared block".to_string());
+            }
             decoded.extend_from_slice(&input[index..index + count]);
             index += count;
         } else if header != i8::MIN {
-            let count = 1 - i32::from(header);
+            let count = (1 - i32::from(header)) as usize;
             let Some(value) = input.get(index) else {
                 return Err("the TIFF PackBits stream ends inside a repeat run".to_string());
             };
-            decoded.extend(std::iter::repeat_n(*value, count as usize));
+            if decoded.len() + count > expected {
+                return Err("the TIFF PackBits stream decodes past its declared block".to_string());
+            }
+            decoded.extend(std::iter::repeat_n(*value, count));
             index += 1;
         }
     }
@@ -172,8 +226,8 @@ fn packbits(input: &[u8], expected: usize) -> Result<Vec<u8>, String> {
 fn jpeg(input: &[u8], block: &Block<'_>) -> Result<Vec<u8>, String> {
     let stream = jpeg_stream(input, block.tables);
     let mut decoder = zune_jpeg::JpegDecoder::new(std::io::Cursor::new(stream));
-    let mut pixels = decoder
-        .decode()
+    decoder
+        .decode_headers()
         .map_err(|error| format!("the TIFF JPEG stream is invalid: {error}"))?;
     let info = decoder
         .info()
@@ -184,19 +238,28 @@ fn jpeg(input: &[u8], block: &Block<'_>) -> Result<Vec<u8>, String> {
             info.width, block.width
         ));
     }
-    let decoded = block.width as usize * usize::from(info.height);
-    if decoded == 0 || !pixels.len().is_multiple_of(decoded) {
-        return Err("the TIFF JPEG block does not cover whole pixels".to_string());
-    }
-    if u32::from(info.height) < block.rows {
+    if u32::from(info.height) != block.rows {
         return Err(format!(
             "the TIFF JPEG block measures {} rows instead of its declared {}",
             info.height, block.rows
         ));
     }
-    let channels = pixels.len() / decoded;
-    let visible = block.width as usize * block.rows as usize * channels;
-    pixels.truncate(visible);
+    let needed = block.width as usize * block.rows as usize * usize::from(info.components.max(1));
+    let cap = input
+        .len()
+        .saturating_mul(64)
+        .saturating_add(16 * 1024 * 1024);
+    if needed > cap {
+        return Err(
+            "the TIFF JPEG block decodes past what its compressed size can hold".to_string(),
+        );
+    }
+    let pixels = decoder
+        .decode()
+        .map_err(|error| format!("the TIFF JPEG stream is invalid: {error}"))?;
+    if pixels.len() != needed {
+        return Err("the TIFF JPEG block does not cover its declared pixels".to_string());
+    }
     Ok(pixels)
 }
 

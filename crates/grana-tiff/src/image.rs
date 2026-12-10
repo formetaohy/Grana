@@ -1226,14 +1226,22 @@ fn window<'a>(
         }
         Ok(Some(value))
     };
-    let range = |low: Option<f32>, high: Option<f32>| match (low, high) {
-        (Some(low), Some(high)) if low < high => Some(Intensity::new(low, high)),
-        (Some(_), Some(_)) => None,
-        (None, None) => None,
-        _ => None,
+    let range = |low: Option<f32>, high: Option<f32>| -> Result<Option<Intensity>, Error> {
+        match (low, high) {
+            (Some(low), Some(high)) if low < high => Ok(Some(Intensity::new(low, high))),
+            (Some(_), Some(_)) => Err(Error::metadata(
+                path,
+                "the recorded channel range is inverted",
+            )),
+            (None, None) => Ok(None),
+            _ => Err(Error::metadata(
+                path,
+                "the recorded channel range is partial",
+            )),
+        }
     };
-    let data = range(read("data.min")?, read("data.max")?);
-    let window = range(read("window.min")?, read("window.max")?);
+    let data = range(read("data.min")?, read("data.max")?)?;
+    let window = range(read("window.min")?, read("window.max")?)?;
     Ok(match (data, window) {
         (Some(data), Some(window)) => Some(Window {
             data,

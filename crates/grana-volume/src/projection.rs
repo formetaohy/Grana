@@ -24,8 +24,4 @@ impl Projection {
     pub fn code(self) -> f32 {
         self.index() as f32
     }
-
-    pub fn from_code(code: f32) -> Option<Self> {
-        Self::ALL.get(code.round() as usize).copied()
-    }
 }

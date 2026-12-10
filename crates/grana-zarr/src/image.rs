@@ -306,7 +306,8 @@ impl GroupImage {
         };
         let origin = root.tag(group);
         let identity = dataset_digest(root.path(), &levels);
-        let dataset = crate::tile::dataset(&origin);
+        let tag = identity.map_or(origin.clone(), |held| format!("{origin}#{held:016x}"));
+        let dataset = crate::tile::dataset(&tag);
         let counters = Counters::new();
         let channels = channels(
             Store {

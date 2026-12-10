@@ -1593,7 +1593,7 @@ impl Statistics {
                     held.mean?,
                     held.minimum?,
                     held.maximum?,
-                    held.deviation.unwrap_or(0.0),
+                    held.deviation?,
                     held.sum?,
                 )
             })

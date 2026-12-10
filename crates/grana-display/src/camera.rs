@@ -244,7 +244,7 @@ impl Camera {
     }
 
     pub fn focused(&self) -> bool {
-        self.aperture > 0.0 && !self.projection.orthographic()
+        self.aperture > 0.0 && !self.effective_projection().orthographic()
     }
 
     pub fn eye(&self) -> Vec3 {
@@ -488,6 +488,7 @@ impl Camera {
             pivot.iter().all(|value| value.is_finite())
                 && yaw.is_finite()
                 && pitch.is_finite()
+                && (-PITCH_LIMIT..=PITCH_LIMIT).contains(&pitch)
                 && distance.is_finite()
                 && distance > 0.0
                 && fov_y > 1.0f32.to_radians()
@@ -501,7 +502,7 @@ impl Camera {
         );
         self.pivot = Vec3::from(pivot);
         self.yaw = yaw;
-        self.pitch = pitch.clamp(-PITCH_LIMIT, PITCH_LIMIT);
+        self.pitch = pitch;
         self.distance = distance;
         self.fov_y = fov_y;
         self.projection = projection;

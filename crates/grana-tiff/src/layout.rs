@@ -54,7 +54,18 @@ impl Layout {
                 width.div_ceil(tile_width) as usize * height.div_ceil(tile_length) as usize;
             let offsets = directory.integers(store, TAG_TILE_OFFSETS, path)?;
             let counts = directory.integers(store, TAG_TILE_BYTE_COUNTS, path)?;
-            check(path, "tile", per_plane, samples, planar, &offsets, &counts)?;
+            check(
+                path,
+                "tile",
+                per_plane,
+                samples,
+                planar,
+                Table {
+                    offsets: &offsets,
+                    counts: &counts,
+                    length: store.length(),
+                },
+            )?;
             return Ok(Self::Tiles {
                 width: tile_width,
                 height: tile_length,
@@ -71,7 +82,18 @@ impl Layout {
         let per_plane = height.div_ceil(rows) as usize;
         let offsets = directory.integers(store, TAG_STRIP_OFFSETS, path)?;
         let counts = directory.integers(store, TAG_STRIP_BYTE_COUNTS, path)?;
-        check(path, "strip", per_plane, samples, planar, &offsets, &counts)?;
+        check(
+            path,
+            "strip",
+            per_plane,
+            samples,
+            planar,
+            Table {
+                offsets: &offsets,
+                counts: &counts,
+                length: store.length(),
+            },
+        )?;
         Ok(Self::Strips {
             rows,
             per_plane,
@@ -83,6 +105,17 @@ impl Layout {
     pub(crate) fn per_plane(&self) -> usize {
         match self {
             Self::Strips { per_plane, .. } | Self::Tiles { per_plane, .. } => *per_plane,
+        }
+    }
+
+    pub(crate) fn planes(&self) -> usize {
+        match self {
+            Self::Strips {
+                offsets, per_plane, ..
+            }
+            | Self::Tiles {
+                offsets, per_plane, ..
+            } => offsets.len() / per_plane,
         }
     }
 
@@ -193,15 +226,25 @@ fn block_dimension(value: Option<u64>, path: &Path, tag: u16) -> Result<u32, Err
     .ok_or_else(|| Error::unsupported(path, format!("the TIFF tag {tag} is out of range")))
 }
 
+struct Table<'a> {
+    offsets: &'a [u64],
+    counts: &'a [u64],
+    length: u64,
+}
+
 fn check(
     path: &Path,
     noun: &str,
     per_plane: usize,
     samples: u32,
     planar: bool,
-    offsets: &[u64],
-    counts: &[u64],
+    table: Table<'_>,
 ) -> Result<(), Error> {
+    let Table {
+        offsets,
+        counts,
+        length,
+    } = table;
     let expected = if planar {
         per_plane * samples as usize
     } else {
@@ -222,6 +265,13 @@ fn check(
             return Err(Error::read(
                 path,
                 format!("the TIFF page leaves {noun} {index} without pixel data"),
+            ));
+        }
+        let inside = offset.checked_add(*count).is_some_and(|end| end <= length);
+        if !inside {
+            return Err(Error::read(
+                path,
+                format!("the TIFF {noun} {index} runs past the end of the file"),
             ));
         }
     }
