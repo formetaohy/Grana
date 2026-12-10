@@ -57,6 +57,7 @@ pub struct Ui<A = ()> {
     pub(crate) press_at: Vec2,
     pub(crate) focus: Option<NodeId>,
     pub(crate) focus_visible: bool,
+    pub(crate) dismiss: bool,
     pub(crate) focus_order: Vec<NodeId>,
     pub(crate) modal: Option<NodeId>,
     pub(crate) edit: Option<NodeId>,
@@ -115,6 +116,7 @@ impl<A: Clone> Ui<A> {
             press_at: Vec2::ZERO,
             focus: None,
             focus_visible: false,
+            dismiss: false,
             focus_order: Vec::new(),
             modal: None,
             edit: None,
@@ -198,6 +200,10 @@ impl<A: Clone> Ui<A> {
 
     pub fn focus_visible(&self) -> bool {
         self.focus_visible
+    }
+
+    pub fn take_dismiss(&mut self) -> bool {
+        std::mem::take(&mut self.dismiss)
     }
 
     pub fn cursor(&self) -> Cursor {

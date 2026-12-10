@@ -10,6 +10,8 @@ pub(crate) const STATES_BYTES: u64 = 4;
 
 pub(crate) const COUNT_BYTES: u64 = 4;
 
+pub(crate) const SQUARES_BYTES: u64 = COUNT_BYTES * 2;
+
 pub(crate) const RESOLVED_BYTES: u64 = 8;
 
 pub(crate) const TILE_SIDE: u32 = 16;
@@ -64,7 +66,7 @@ impl History {
         });
         let squares = device.create_buffer(&BufferDescriptor {
             label: Some("grana.temporal.squares"),
-            size: pixels * COUNT_BYTES * 2,
+            size: pixels * SQUARES_BYTES,
             usage: BufferUsages::STORAGE | BufferUsages::COPY_SRC,
             mapped_at_creation: false,
         });
@@ -96,7 +98,8 @@ impl History {
     pub(crate) fn size(size: [u32; 2]) -> u64 {
         let pixels = u64::from(size[0]) * u64::from(size[1]);
         let tiles = u64::from(size[0].div_ceil(TILE_SIDE) * size[1].div_ceil(TILE_SIDE));
-        pixels * (2 * STREAM_BYTES + STATES_BYTES + COUNT_BYTES + RESOLVED_BYTES) + tiles * 4
+        pixels * (4 * STREAM_BYTES + STATES_BYTES + COUNT_BYTES + SQUARES_BYTES + RESOLVED_BYTES)
+            + tiles * 4
     }
 
     pub(crate) fn read_first(&self) -> &TextureView {

@@ -54,7 +54,12 @@ impl Census {
         let mut totals = Totals::empty();
         let mut sampled: Vec<Vec<Sampled>> = Vec::with_capacity(self.samples as usize);
         for sample in 0..self.samples {
-            let time = sample * self.frames / self.samples;
+            let time = if self.samples == 1 || self.frames == 1 {
+                0
+            } else {
+                (u64::from(sample) * u64::from(self.frames - 1) / u64::from(self.samples - 1))
+                    as u32
+            };
             let bands = self
                 .bands
                 .par_iter()
@@ -189,13 +194,19 @@ impl Totals {
 }
 
 fn spread(extent: Extent, budget: u64) -> Vec<Band> {
-    let block = u64::from(BLOCK_SIDE).pow(3);
-    let per_axis = (budget / block).max(1) as f64;
-    let per_axis = per_axis.powf(1.0 / 3.0) as u32;
-    let per_axis = per_axis.max(1);
     let limit = [extent.x(), extent.y(), extent.z()];
     let chunks = limit.map(|value| value.div_ceil(BLOCK_SIDE).max(1));
-    let counts = [0, 1, 2].map(|axis| per_axis.min(chunks[axis]));
+    let total = chunks
+        .iter()
+        .map(|value| u64::from(*value))
+        .product::<u64>();
+    let fitting = budget / u64::from(BLOCK_SIDE).pow(3);
+    let counts = if fitting >= total {
+        chunks
+    } else {
+        let per_axis = (fitting.max(1) as f64).powf(1.0 / 3.0) as u32;
+        [0, 1, 2].map(|axis| per_axis.max(1).min(chunks[axis]))
+    };
     let windows = [0, 1, 2].map(|axis| sampled(chunks[axis], counts[axis]));
     let mut planes: BTreeMap<u32, Vec<[Range<u32>; 3]>> = BTreeMap::new();
     for chunk in &windows[2] {
@@ -219,7 +230,12 @@ fn sampled(chunks: u32, count: u32) -> Vec<u32> {
         count >= 1 && count <= chunks,
         "a sampled axis takes between one and all of its chunks"
     );
-    (0..count).map(|index| index * chunks / count).collect()
+    if count == 1 {
+        return vec![chunks / 2];
+    }
+    (0..count)
+        .map(|index| (u64::from(index) * u64::from(chunks - 1) / u64::from(count - 1)) as u32)
+        .collect()
 }
 
 fn extent_of(chunk: u32, chunks: u32, limit: u32) -> Range<u32> {

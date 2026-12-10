@@ -839,6 +839,8 @@ impl<A: Clone> Ui<A> {
                 self.close_popups();
                 self.focus = None;
                 self.focus_visible = false;
+            } else {
+                self.dismiss = true;
             }
             return;
         }

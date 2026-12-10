@@ -94,6 +94,14 @@ impl App {
             return;
         }
         if claimed {
+            let dismiss = matches!(event.logical_key, Key::Named(NamedKey::Escape))
+                && self
+                    .surface
+                    .as_mut()
+                    .is_some_and(|surface| surface.ui.take_dismiss());
+            if dismiss {
+                self.dispatch(grana_editor::Message::DismissModal);
+            }
             self.request_redraw();
             return;
         }

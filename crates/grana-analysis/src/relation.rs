@@ -250,14 +250,11 @@ impl Reference {
                 .max_by(|left, right| left.1.cmp(right.1).then(right.0.cmp(left.0)))
                 .map(|(object, _)| *object);
             let chosen = containing.or(nearest);
-            let centroid = if vertices == 0 {
-                Vec3::ZERO
-            } else {
-                sum / vertices as f32
+            let centroid = (vertices > 0).then(|| sum / vertices as f32);
+            let center = match (centroid, chosen) {
+                (Some(centroid), Some(target)) => centroid.distance(self.centers[target as usize]),
+                _ => f32::INFINITY,
             };
-            let center = chosen.map_or(f32::INFINITY, |target| {
-                centroid.distance(self.centers[target as usize])
-            });
             readings.push(RelationReading::new(
                 reach,
                 center,
@@ -273,7 +270,10 @@ impl Reference {
                     touch.contact,
                     touch.distance,
                     touch.inside as f32 / vertices.max(1) as f32,
-                    centroid.distance(self.centers[target as usize]),
+                    match centroid {
+                        Some(centroid) => centroid.distance(self.centers[target as usize]),
+                        None => f32::INFINITY,
+                    },
                 ));
             }
         }

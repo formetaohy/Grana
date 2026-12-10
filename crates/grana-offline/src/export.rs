@@ -43,7 +43,14 @@ impl Footprint {
             return Err(Fault::ReadbackEightBit);
         }
         let stride = grana_render::picture_stride(size[0]);
-        let slot = stride * u64::from(size[1]);
+        let slot = stride
+            .checked_mul(u64::from(size[1]))
+            .ok_or(Fault::ReadbackMemory {
+                width: size[0],
+                height: size[1],
+                mebibytes: 0,
+                limit: (device.limits().max_buffer_size >> 20) as u32,
+            })?;
         let buffers = device.limits().max_buffer_size;
         if slot > buffers {
             return Err(Fault::ReadbackMemory {

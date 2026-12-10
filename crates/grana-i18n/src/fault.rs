@@ -363,6 +363,10 @@ pub enum Fault {
         height: u32,
         gibibytes: u32,
     },
+    OutputSize {
+        width: u32,
+        height: u32,
+    },
     StillFormat {
         path: String,
     },
@@ -1622,6 +1626,14 @@ impl Fault {
             Self::ChartBackdrop => match english {
                 true => "a statistics chart paints its own backdrop".to_string(),
                 false => "统计图表绘制自己的背景".to_string(),
+            },
+            Self::OutputSize { width, height } => match english {
+                true => format!(
+                    "an export at {width} × {height} lies outside its supported size; keep both edges between 64 and 16384 pixels"
+                ),
+                false => format!(
+                    "{width} × {height} 的导出尺寸超出支持范围；两条边请保持在 64 到 16384 像素之间"
+                ),
             },
             Self::TextureMemory {
                 width,

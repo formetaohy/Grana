@@ -150,5 +150,6 @@ pub enum Message {
     ApplyCalibration,
     DismissCalibration,
     ResolvePrompt(crate::prompt::Choice),
+    DismissModal,
     Window(WindowAction),
 }

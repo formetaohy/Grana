@@ -299,26 +299,44 @@ pub fn render(arguments: &[String]) -> Option<ExitCode> {
     while index < arguments.len() {
         match arguments[index].as_str() {
             "--width" => {
+                if width.is_some() {
+                    return None;
+                }
                 width = Some(arguments.get(index + 1)?.parse().ok()?);
                 index += 2;
             }
             "--height" => {
+                if height.is_some() {
+                    return None;
+                }
                 height = Some(arguments.get(index + 1)?.parse().ok()?);
                 index += 2;
             }
             "--time" => {
+                if time.is_some() {
+                    return None;
+                }
                 time = Some(arguments.get(index + 1)?.parse().ok()?);
                 index += 2;
             }
             "--view" => {
+                if view.is_some() {
+                    return None;
+                }
                 view = Some(arguments.get(index + 1)?.clone());
                 index += 2;
             }
             "--lineage" => {
+                if lineage.is_some() {
+                    return None;
+                }
                 lineage = Some(arguments.get(index + 1)?.clone());
                 index += 2;
             }
             "--projection" => {
+                if projection.is_some() {
+                    return None;
+                }
                 projection = Some(self::projection(arguments.get(index + 1)?)?);
                 index += 2;
             }

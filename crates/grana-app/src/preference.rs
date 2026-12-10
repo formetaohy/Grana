@@ -31,7 +31,6 @@ impl From<StoredLanguage> for Language {
 }
 
 #[derive(Clone, Copy, Debug, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 struct Stored {
     #[serde(default)]
     language: Option<StoredLanguage>,
@@ -44,7 +43,6 @@ struct Stored {
 }
 
 #[derive(Clone, Copy, Debug, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 struct StoredUpdate {
     #[serde(default)]
     check: Option<bool>,
@@ -83,6 +81,11 @@ impl Preference {
         };
         let text = text.trim_start_matches('\u{feff}');
         let Ok(stored) = toml::from_str::<Stored>(text) else {
+            grana_log::error!(
+                target: "grana::preference",
+                path = %path.display(),
+                "the preferences file does not decode; defaults apply"
+            );
             return Self::default();
         };
         let update = stored.update.unwrap_or(StoredUpdate {

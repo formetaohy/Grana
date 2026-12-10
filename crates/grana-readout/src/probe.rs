@@ -15,30 +15,48 @@ pub(crate) fn measure(
     info: &ImageInfo,
     views: &[View],
     source: u64,
+    frames: u32,
 ) -> Result<Vec<Measured>, Error> {
     let extent = Extent::new(info.size_x.max(1), info.size_y.max(1), info.size_z.max(1));
     let mut ranges = Vec::with_capacity(views.len());
     for view in views {
-        let mut census = grana_volume::Census::of(extent, 1);
+        let mut census = grana_volume::Census::of(extent, frames.max(1));
         let depths = census
             .planes()
             .map(|blocks| blocks[0][2].start)
             .collect::<Vec<_>>();
+        let sampled_times = census_times(frames);
         let mut planes = BTreeMap::new();
-        for depth in depths {
-            if let std::collections::btree_map::Entry::Vacant(slot) = planes.entry(depth) {
-                slot.insert(plane_at(path, dataset, info, view, depth, source)?);
+        for time in &sampled_times {
+            for depth in &depths {
+                if let std::collections::btree_map::Entry::Vacant(slot) =
+                    planes.entry((*time, *depth))
+                {
+                    slot.insert(plane_at(path, dataset, info, view, *depth, source, *time)?);
+                }
             }
         }
-        let measured = census.measure(None, |_, block| {
+        let measured = census.measure(None, |time, block| {
             let plane = planes
-                .get(&block[2].start)
+                .get(&(time, block[2].start))
+                .cloned()
                 .ok_or_else(|| Error::read(path, "the census requests a plane it has not read"))?;
-            Ok(samples(plane, view.sample, &block))
+            Ok(samples(&plane, view.sample, &block))
         })?;
         ranges.push(measured);
     }
     Ok(ranges)
+}
+
+fn census_times(frames: u32) -> Vec<u32> {
+    let frames = frames.max(1);
+    let samples = frames.min(4);
+    if samples == 1 {
+        return vec![0];
+    }
+    (0..samples)
+        .map(|sample| (u64::from(sample) * u64::from(frames - 1) / u64::from(samples - 1)) as u32)
+        .collect()
 }
 
 fn plane_at(
@@ -48,11 +66,12 @@ fn plane_at(
     view: &View,
     depth: u32,
     source: u64,
+    time: u32,
 ) -> Result<Arc<Plane>, Error> {
     let key = Key {
         source,
         level: 0,
-        time: 0,
+        time,
         channel: view.channel,
         depth,
     };
@@ -63,7 +82,7 @@ fn plane_at(
                 PlaneIndex {
                     c: view.channel,
                     z: depth,
-                    t: 0,
+                    t: time,
                 },
             )
             .map_err(|error| Error::read(path, error.to_string()))?;

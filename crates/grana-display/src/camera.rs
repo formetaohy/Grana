@@ -334,7 +334,7 @@ impl Camera {
                     Mat4::orthographic_rh(-half * aspect, half * aspect, -half, half, 0.0, far)
                 }
             };
-            projection * Mat4::look_at_rh(self.eye(), self.pivot, IMAGE_UP)
+            projection * Mat4::look_at_rh(self.eye(), self.pivot, self.up())
         };
         match self.tile {
             Some(tile) => tile_clip(tile) * base,

@@ -10,6 +10,11 @@ impl OutputSize {
     pub const MIN: u32 = 64;
     pub const MAX: u32 = 16384;
 
+    pub fn try_of(width: u32, height: u32) -> Option<Self> {
+        ((Self::MIN..=Self::MAX).contains(&width) && (Self::MIN..=Self::MAX).contains(&height))
+            .then_some(Self { width, height })
+    }
+
     pub fn of(width: u32, height: u32) -> Self {
         assert!(
             width > 0 && height > 0,

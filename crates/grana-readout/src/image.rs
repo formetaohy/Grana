@@ -65,7 +65,7 @@ impl Image {
         let interval = interval(image);
         let mut dataset = document.dataset;
         let source = source_identity(path, image.index)?;
-        let probes = probe::measure(path, &mut *dataset, image, &views, source)?;
+        let probes = probe::measure(path, &mut *dataset, image, &views, source, frames)?;
         let channels = probes
             .into_iter()
             .zip(&views)
@@ -423,7 +423,6 @@ fn format_of(pixel: PixelType) -> Option<VoxelFormat> {
         PixelType::Int64 => Some(VoxelFormat::I64),
         PixelType::Float => Some(VoxelFormat::F32),
         PixelType::Double => Some(VoxelFormat::F64),
-        PixelType::ComplexFloat | PixelType::ComplexDouble => Some(VoxelFormat::F32),
         _ => None,
     }
 }

@@ -482,6 +482,24 @@ pub fn apply(
                     sheet.open = false;
                 }
             }
+            Message::DismissModal => {
+                if workspace.settings.open {
+                    workspace.settings.open = false;
+                } else if workspace
+                    .calibration
+                    .as_ref()
+                    .is_some_and(|sheet| sheet.open)
+                {
+                    if let Some(sheet) = workspace.calibration.as_mut() {
+                        sheet.open = false;
+                    }
+                } else if workspace.remote_open {
+                    workspace.remote_open = false;
+                } else if workspace.prompt.is_some() {
+                    workspace.prompt = None;
+                    frame.prompt = Some(crate::prompt::Choice::Cancel);
+                }
+            }
             Message::ResolvePrompt(choice) => {
                 workspace.prompt = None;
                 if let Some(spacing) = workspace.recalibration.take() {

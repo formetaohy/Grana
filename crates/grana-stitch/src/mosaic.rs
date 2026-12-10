@@ -142,12 +142,12 @@ fn search_bounds(width: usize, height: usize, side: Side, overlap: i64) -> Bound
     let (width, height) = (width as i64, height as i64);
     match side {
         Side::Right => Bounds {
-            x: (width / 2).max(1)..=width - overlap,
-            y: -(height / 2)..=height / 2,
+            x: 1..=width - overlap,
+            y: -(height - overlap)..=height - overlap,
         },
         Side::Below => Bounds {
-            x: -(width / 2)..=width / 2,
-            y: (height / 2).max(1)..=height - overlap,
+            x: -(width - overlap)..=width - overlap,
+            y: 1..=height - overlap,
         },
     }
 }

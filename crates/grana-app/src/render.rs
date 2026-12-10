@@ -97,6 +97,12 @@ pub fn run(request: &Request) -> Result<PathBuf, Fault> {
             .width
             .unwrap_or(grana_figure::lineage::DEFAULT_WIDTH);
         let size = grana_figure::lineage::page_size(tracks.set().len(), width)?;
+        if grana_display::OutputSize::try_of(size[0], size[1]).is_none() {
+            return Err(Fault::OutputSize {
+                width: size[0],
+                height: size[1],
+            });
+        }
         let time = request.time.unwrap_or_else(|| scene.time());
         if time >= scene.frame_count() {
             return Err(Fault::FrameOutside {
@@ -130,8 +136,21 @@ pub fn run(request: &Request) -> Result<PathBuf, Fault> {
         let width = request.width.unwrap_or_else(|| default_width(&view, kind));
         let even = kind == DestinationKind::Movie;
         let size = match request.height {
-            Some(height) => OutputSize::of(width, height),
-            None => OutputSize::of_width(width),
+            Some(height) => {
+                OutputSize::try_of(width, height).ok_or(Fault::OutputSize { width, height })?
+            }
+            None => {
+                if !(OutputSize::MIN..=OutputSize::MAX).contains(&width) {
+                    return Err(Fault::OutputSize {
+                        width,
+                        height: OutputSize::MIN,
+                    });
+                }
+                let height = ((u64::from(width) * u64::from(OutputSize::ASPECT[1])
+                    / u64::from(OutputSize::ASPECT[0])) as u32)
+                    .clamp(OutputSize::MIN, OutputSize::MAX);
+                OutputSize::of(width, height)
+            }
         };
         let size = if even { size.even() } else { size };
         if view.is_none() {

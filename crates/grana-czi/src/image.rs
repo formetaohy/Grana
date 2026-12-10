@@ -136,7 +136,15 @@ impl Image {
             let format = pixel.format();
             let display = metadata.display.get(index);
             let embedded = display.and_then(|display| window(display.low, display.high, format));
-            let sampled = probe(&document.store, path, identity, base, format, index as u32)?;
+            let sampled = probe(
+                &document.store,
+                path,
+                identity,
+                base,
+                format,
+                index as u32,
+                selected.frames,
+            )?;
             let source = metadata.channels.get(index);
             let name = display
                 .and_then(|display| display.name.clone())
@@ -419,9 +427,10 @@ fn probe(
     level: &LevelLayout,
     format: VoxelFormat,
     channel: u32,
+    frames: u32,
 ) -> Result<Measured, Error> {
     let extent = level.extent;
-    let mut census = Census::of(extent, 1);
+    let mut census = Census::of(extent, frames.max(1));
     let measured = census.measure(None, |time, ranges| {
         let request = Request {
             format,

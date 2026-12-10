@@ -102,7 +102,7 @@ fn collect(
     first: &mut Vec<f64>,
     second: &mut Vec<f64>,
 ) {
-    if width < 6 || height < 6 {
+    if width < 6 || height < 6 || depth < 6 {
         return;
     }
     let ceiling = match data {
@@ -126,12 +126,16 @@ fn collect(
                 if !center.is_finite() {
                     continue;
                 }
-                for axis in 0..2 {
-                    let step = if axis == 0 { 1 } else { width };
-                    let interior = if axis == 0 {
-                        (2..width - 2).contains(&x)
-                    } else {
-                        (2..height - 2).contains(&y)
+                for axis in 0..3 {
+                    let step = match axis {
+                        0 => 1,
+                        1 => width,
+                        _ => plane,
+                    };
+                    let interior = match axis {
+                        0 => (2..width - 2).contains(&x),
+                        1 => (2..height - 2).contains(&y),
+                        _ => (2..depth - 2).contains(&z),
                     };
                     if !interior {
                         continue;

@@ -795,8 +795,7 @@ impl Tracer {
     fn band<L: TraceVoxel>(&mut self, field: Field<'_, L>) {
         let cells = field.cells[2].clone();
         let planes = cells.end - cells.start;
-        let threads = rayon::current_num_threads().max(1) as u32;
-        let pieces = planes.div_ceil(PIECE_PLANES).clamp(1, threads);
+        let pieces = planes.div_ceil(PIECE_PLANES).max(1);
         let step = planes.div_ceil(pieces);
         let ranges = (0..pieces)
             .map(|index| {

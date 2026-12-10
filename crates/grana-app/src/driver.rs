@@ -192,6 +192,17 @@ fn deviations(lefts: &[u8], rights: &[u8]) -> (Audit, Vec<u8>) {
     )
 }
 
+fn plain_stem(stem: &str) -> Result<String, String> {
+    let plain = !stem.is_empty()
+        && stem
+            .chars()
+            .all(|character| character.is_ascii_alphanumeric() || matches!(character, '-' | '_'))
+        && stem != "..";
+    plain
+        .then(|| stem.to_string())
+        .ok_or_else(|| format!("a session step image name `{stem}` is a plain file name"))
+}
+
 pub fn run(input: &Path, script: &Path) -> Result<PathBuf, String> {
     let script = read(script)?;
     if script.width == 0 || script.height == 0 {
@@ -211,6 +222,15 @@ pub fn run(input: &Path, script: &Path) -> Result<PathBuf, String> {
     }
     let mut session = open(input)?;
     let headless = Headless::shared()?;
+    if script.budget.is_some_and(|budget| budget > (1u64 << 44)) {
+        return Err("a session script budgets at most 17592186044416 MiB".to_string());
+    }
+    if script
+        .timeout
+        .is_some_and(|timeout| timeout == 0 || timeout > 86400)
+    {
+        return Err("a session script times out between 1 and 86400 seconds".to_string());
+    }
     let budget = script
         .budget
         .map(|budget| budget << 20)
@@ -250,6 +270,18 @@ pub fn run(input: &Path, script: &Path) -> Result<PathBuf, String> {
             ));
         }
     };
+    for step in &script.steps {
+        if let Some(image) = &step.image {
+            plain_stem(image)?;
+        }
+        if step.width.is_some_and(|width| width == 0 || width > 16384)
+            || step
+                .height
+                .is_some_and(|height| height == 0 || height > 16384)
+        {
+            return Err("a session step sizes its viewport within 16384 pixels".to_string());
+        }
+    }
     let mut driver = Driver {
         engine: &mut engine,
         headless: &headless,
@@ -535,10 +567,10 @@ impl Driver<'_> {
         let (pixels, image_size) = self
             .engine
             .read_image(&self.headless.device, &self.headless.queue)?;
-        let stem = step
-            .image
-            .clone()
-            .unwrap_or_else(|| format!("{:02}", index + 1));
+        let stem = match &step.image {
+            Some(image) => plain_stem(image)?,
+            None => format!("{:02}", index + 1),
+        };
         let audit = match step.audit {
             Some(true) => {
                 if self.samples.interactive() {
@@ -954,7 +986,10 @@ fn write_report(path: &Path, rows: &[Row]) -> Result<(), String> {
     let mut text = String::new();
     for row in rows {
         text.push_str("[[step]]\n");
-        text.push_str(&format!("name = \"{}\"\n", row.name));
+        text.push_str(&format!(
+            "name = {}\n",
+            toml::Value::String(row.name.clone())
+        ));
         text.push_str(&format!("time = {}\n", row.time));
         text.push_str(&format!("iterations = {}\n", row.iterations));
         text.push_str(&format!("seconds = {:.3}\n", row.seconds));
@@ -970,7 +1005,10 @@ fn write_report(path: &Path, rows: &[Row]) -> Result<(), String> {
         text.push_str(&format!("idle_iterations = {}\n", row.idle_iterations));
         text.push_str(&format!("idle_submissions = {}\n", row.idle_submissions));
         text.push_str(&format!("accumulated = {}\n", row.accumulated));
-        text.push_str(&format!("refinement = \"{}\"\n", row.refinement));
+        text.push_str(&format!(
+            "refinement = {}\n",
+            toml::Value::String(row.refinement.clone())
+        ));
         if let Some(residual) = row.residual {
             text.push_str(&format!("residual = {residual:.4}\n"));
         }
@@ -981,7 +1019,10 @@ fn write_report(path: &Path, rows: &[Row]) -> Result<(), String> {
             text.push_str(&format!("cadence_conclude = {}\n", row.cadence.conclude));
             text.push_str(&format!("cadence_waited = {:.4}\n", row.cadence.waited));
         }
-        text.push_str(&format!("image = \"{}\"\n", row.image));
+        text.push_str(&format!(
+            "image = {}\n",
+            toml::Value::String(row.image.clone())
+        ));
         if let Some(audit) = row.audit.as_ref() {
             text.push_str(&format!("audit_pixels = {}\n", audit.differing));
             text.push_str(&format!("audit_delta = {}\n", audit.delta));

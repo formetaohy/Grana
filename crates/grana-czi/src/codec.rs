@@ -57,15 +57,16 @@ fn jpeg_xr(
         ));
     }
     let row = image.width as usize * pixel.bytes();
-    if image.data.len() < row * image.height as usize {
+    if image.data.len() != row * image.height as usize {
         return Err("the CZI JPEG XR subblock is truncated".to_string());
     }
-    Ok(place(
-        &image.data,
-        [image.width, image.height],
-        size,
-        pixel.bytes(),
-    ))
+    if image.width != size[0] || image.height != size[1] {
+        return Err(format!(
+            "the CZI JPEG XR subblock holds {}x{} pixels for a {}x{} plane",
+            image.width, image.height, size[0], size[1]
+        ));
+    }
+    Ok(image.data)
 }
 
 fn zstd(input: &[u8], expected: usize) -> Result<Vec<u8>, String> {
@@ -112,28 +113,12 @@ fn unpack_hi_lo(data: &[u8], expected: usize) -> Result<Vec<u8>, String> {
     Ok(samples)
 }
 
-fn fit(mut data: Vec<u8>, expected: usize, kind: &str) -> Result<Vec<u8>, String> {
-    if data.len() < expected {
+fn fit(data: Vec<u8>, expected: usize, kind: &str) -> Result<Vec<u8>, String> {
+    if data.len() != expected {
         return Err(format!(
             "the CZI {kind} subblock holds {} bytes and its geometry needs {expected}",
             data.len()
         ));
     }
-    data.truncate(expected);
     Ok(data)
-}
-
-fn place(source: &[u8], from: [u32; 2], to: [u32; 2], sample: usize) -> Vec<u8> {
-    let width = from[0].min(to[0]) as usize;
-    let height = from[1].min(to[1]) as usize;
-    let source_row = from[0] as usize * sample;
-    let target_row = to[0] as usize * sample;
-    let row = width * sample;
-    let mut out = vec![0u8; target_row * to[1] as usize];
-    for line in 0..height {
-        let source = &source[line * source_row..line * source_row + row];
-        let target = line * target_row;
-        out[target..target + row].copy_from_slice(source);
-    }
-    out
 }
