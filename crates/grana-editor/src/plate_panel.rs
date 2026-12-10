@@ -14,7 +14,7 @@ use crate::view;
 const GAP: f32 = 6.0;
 const PER_ROW: usize = 6;
 
-pub fn view<'a>(
+pub(crate) fn view<'a>(
     ctx: &mut BuildContext<'_, Message>,
     state: &'a View<'a>,
     width: f32,

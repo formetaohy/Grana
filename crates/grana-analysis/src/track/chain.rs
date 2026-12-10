@@ -9,27 +9,27 @@ pub(super) struct Chain {
 }
 
 impl Chain {
-    pub fn points(&self) -> &[usize] {
+    pub(crate) fn points(&self) -> &[usize] {
         &self.points
     }
 
-    pub fn start(&self) -> u32 {
+    pub(crate) fn start(&self) -> u32 {
         self.start
     }
 
-    pub fn end(&self) -> u32 {
+    pub(crate) fn end(&self) -> u32 {
         self.end
     }
 
-    pub fn velocity(&self) -> Vec3 {
+    pub(crate) fn velocity(&self) -> Vec3 {
         self.velocity
     }
 
-    pub fn outgoing(&self) -> u8 {
+    pub(crate) fn outgoing(&self) -> u8 {
         self.outgoing
     }
 
-    pub fn last(&self) -> usize {
+    pub(crate) fn last(&self) -> usize {
         *self.points.last().expect("a chain holds a point")
     }
 }
@@ -48,31 +48,31 @@ pub(super) struct Chains {
 }
 
 impl Chains {
-    pub fn new() -> Self {
+    pub(crate) fn new() -> Self {
         Self::default()
     }
 
-    pub fn len(&self) -> usize {
+    pub(crate) fn len(&self) -> usize {
         self.chains.len()
     }
 
-    pub fn chain(&self, index: usize) -> &Chain {
+    pub(crate) fn chain(&self, index: usize) -> &Chain {
         &self.chains[index]
     }
 
-    pub fn points(&self, index: usize) -> &[usize] {
+    pub(crate) fn points(&self, index: usize) -> &[usize] {
         self.chains[index].points()
     }
 
-    pub fn last(&self, index: usize) -> usize {
+    pub(crate) fn last(&self, index: usize) -> usize {
         self.chains[index].last()
     }
 
-    pub fn links(&self) -> &[ChainLink] {
+    pub(crate) fn links(&self) -> &[ChainLink] {
         &self.links
     }
 
-    pub fn push(&mut self, point: usize, frame: u32, velocity: Vec3) -> usize {
+    pub(crate) fn push(&mut self, point: usize, frame: u32, velocity: Vec3) -> usize {
         assert!(velocity.is_finite(), "a chain follows a finite velocity");
         self.chains.push(Chain {
             points: vec![point],
@@ -84,7 +84,7 @@ impl Chains {
         self.chains.len() - 1
     }
 
-    pub fn extend(&mut self, index: usize, point: usize, frame: u32, velocity: Vec3) {
+    pub(crate) fn extend(&mut self, index: usize, point: usize, frame: u32, velocity: Vec3) {
         let chain = &mut self.chains[index];
         assert_eq!(
             frame,
@@ -96,7 +96,7 @@ impl Chains {
         chain.velocity = velocity;
     }
 
-    pub fn attach(&mut self, parent: usize, child: usize, confidence: f64) {
+    pub(crate) fn attach(&mut self, parent: usize, child: usize, confidence: f64) {
         assert!(
             self.chains[parent].end < self.chains[child].start,
             "a link leaves a parent before its child starts"

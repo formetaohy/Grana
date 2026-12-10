@@ -8,7 +8,7 @@ use crate::transform::{self, Affine};
 const DEPENDENCE_TOLERANCE: f64 = 1.0e-9;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum AxisKind {
+pub(crate) enum AxisKind {
     Space,
     Time,
     Channel,
@@ -16,13 +16,13 @@ pub enum AxisKind {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub enum AxisUnit {
+pub(crate) enum AxisUnit {
     Space(f64),
     Time(f64),
 }
 
 #[derive(Clone, Debug)]
-pub struct Axis {
+pub(crate) struct Axis {
     name: String,
     kind: AxisKind,
     unit: Option<AxisUnit>,
@@ -30,22 +30,22 @@ pub struct Axis {
 }
 
 impl Axis {
-    pub fn name(&self) -> &str {
+    pub(crate) fn name(&self) -> &str {
         &self.name
     }
 
-    pub fn kind(&self) -> AxisKind {
+    pub(crate) fn kind(&self) -> AxisKind {
         self.kind
     }
 
-    pub fn factor(&self) -> f64 {
+    pub(crate) fn factor(&self) -> f64 {
         match self.unit {
             Some(AxisUnit::Space(factor)) | Some(AxisUnit::Time(factor)) => factor,
             None => 1.0,
         }
     }
 
-    pub fn json(&self) -> Value {
+    pub(crate) fn json(&self) -> Value {
         let kind = match self.kind {
             AxisKind::Space => "space",
             AxisKind::Time => "time",
@@ -68,7 +68,7 @@ impl Axis {
 }
 
 #[derive(Clone, Debug)]
-pub struct Metadata {
+pub(crate) struct Metadata {
     pub name: Option<String>,
     pub version: String,
     pub minor: u32,
@@ -82,13 +82,13 @@ pub struct Metadata {
 }
 
 #[derive(Clone, Debug)]
-pub struct Intrinsic {
+pub(crate) struct Intrinsic {
     pub name: Option<String>,
     pub datasets: Vec<Dataset>,
 }
 
 #[derive(Clone, Debug)]
-pub struct Dataset {
+pub(crate) struct Dataset {
     pub path: String,
     pub scale: Vec<f64>,
     pub translation: Vec<f64>,
@@ -98,7 +98,7 @@ pub struct Dataset {
 }
 
 #[derive(Clone, Debug)]
-pub struct ChannelMetadata {
+pub(crate) struct ChannelMetadata {
     pub label: Option<String>,
     pub tint: [f32; 3],
     pub data: Option<[f32; 2]>,
@@ -124,7 +124,7 @@ impl System {
     }
 }
 
-pub fn parse(path: &str, attributes: &Map<String, Value>) -> Result<Metadata, Error> {
+pub(crate) fn parse(path: &str, attributes: &Map<String, Value>) -> Result<Metadata, Error> {
     let (version, fields) = match attributes.get("ome") {
         Some(Value::Object(ome)) => {
             let version = ome
@@ -733,7 +733,12 @@ fn display(
     let source = systems
         .iter()
         .find(|system| system.name == intrinsic)
-        .expect("the intrinsic coordinate system is declared");
+        .ok_or_else(|| {
+            metadata_error(
+                path,
+                format!("the intrinsic coordinate system `{intrinsic}` is not declared"),
+            )
+        })?;
     for transform in transforms {
         let input = endpoint(path, transform.get("input"))?;
         let output = endpoint(path, transform.get("output"))?;

@@ -1,4 +1,4 @@
-pub const MAXIMUM_LAYERS: u32 = 1024;
+pub(crate) const MAXIMUM_LAYERS: u32 = 1024;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct LocalizationDepth {

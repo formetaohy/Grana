@@ -18,19 +18,19 @@ mod update;
 pub(crate) use stage::remote;
 pub use update::apply;
 
-pub const MARGIN: f32 = 12.0;
-pub const GAP: f32 = 8.0;
-pub const FORM_LABEL: f32 = 70.0;
+pub(crate) const MARGIN: f32 = 12.0;
+pub(crate) const GAP: f32 = 8.0;
+pub(crate) const FORM_LABEL: f32 = 70.0;
 
-pub const TOOLBAR_HEIGHT: f32 = 42.0;
-pub const SIDEBAR_WIDTH: f32 = 336.0;
-pub const SIDEBAR_PAD: f32 = 12.0;
-pub const TRANSPORT_HEIGHT: f32 = 44.0;
-pub const DOCK_HEADER: f32 = 36.0;
-pub const DOCK_DEFAULT: f32 = 332.0;
-pub const DOCK_MINIMUM: f32 = 210.0;
-pub const TOOLBAR_RIGHT: f32 = 296.0;
-pub const STAGE_INSET: f32 = 12.0;
+pub(crate) const TOOLBAR_HEIGHT: f32 = 42.0;
+pub(crate) const SIDEBAR_WIDTH: f32 = 336.0;
+pub(crate) const SIDEBAR_PAD: f32 = 12.0;
+pub(crate) const TRANSPORT_HEIGHT: f32 = 44.0;
+pub(crate) const DOCK_HEADER: f32 = 36.0;
+pub(crate) const DOCK_DEFAULT: f32 = 332.0;
+pub(crate) const DOCK_MINIMUM: f32 = 210.0;
+pub(crate) const TOOLBAR_RIGHT: f32 = 296.0;
+pub(crate) const STAGE_INSET: f32 = 12.0;
 
 pub(crate) fn dock_available(size: Vec2, transport: bool) -> f32 {
     let bottom = size.y
@@ -245,7 +245,7 @@ fn view_elements<'a>(
 }
 
 #[derive(Clone, Copy, Debug)]
-pub struct Layout {
+pub(crate) struct Layout {
     pub toolbar_left: Rect,
     pub toolbar_right: Rect,
     pub sidebar: Rect,

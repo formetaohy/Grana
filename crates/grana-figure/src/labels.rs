@@ -218,7 +218,7 @@ fn cell_span(rect: Rect) -> Vec<(i32, i32)> {
     cells
 }
 
-pub fn paint(painter: &mut Painter, pane: Rect, placed: &[Placed]) {
+pub(crate) fn paint(painter: &mut Painter, pane: Rect, placed: &[Placed]) {
     if placed.is_empty() {
         return;
     }

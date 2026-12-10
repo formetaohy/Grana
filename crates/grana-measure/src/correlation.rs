@@ -1,5 +1,5 @@
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
-pub struct Pearson {
+pub(crate) struct Pearson {
     count: u64,
     sum_a: f64,
     sum_b: f64,
@@ -9,7 +9,7 @@ pub struct Pearson {
 }
 
 impl Pearson {
-    pub fn from_sums(count: u64, sums: [f64; 5]) -> Self {
+    pub(crate) fn from_sums(count: u64, sums: [f64; 5]) -> Self {
         let [sum_a, sum_b, sum_aa, sum_bb, sum_ab] = sums;
         assert!(
             sums.iter().all(|value| value.is_finite()),
@@ -25,11 +25,11 @@ impl Pearson {
         }
     }
 
-    pub fn count(self) -> u64 {
+    pub(crate) fn count(self) -> u64 {
         self.count
     }
 
-    pub fn sums(self) -> [f64; 5] {
+    pub(crate) fn sums(self) -> [f64; 5] {
         [
             self.sum_a,
             self.sum_b,
@@ -39,7 +39,7 @@ impl Pearson {
         ]
     }
 
-    pub fn push(&mut self, a: f64, b: f64) {
+    pub(crate) fn push(&mut self, a: f64, b: f64) {
         self.count += 1;
         self.sum_a += a;
         self.sum_b += b;
@@ -48,7 +48,7 @@ impl Pearson {
         self.sum_ab += a * b;
     }
 
-    pub fn merge(&mut self, other: &Self) {
+    pub(crate) fn merge(&mut self, other: &Self) {
         self.count += other.count;
         self.sum_a += other.sum_a;
         self.sum_b += other.sum_b;
@@ -57,7 +57,7 @@ impl Pearson {
         self.sum_ab += other.sum_ab;
     }
 
-    pub fn value(self) -> Option<f64> {
+    pub(crate) fn value(self) -> Option<f64> {
         let count = self.count as f64;
         let left = count * self.sum_aa - self.sum_a * self.sum_a;
         let right = count * self.sum_bb - self.sum_b * self.sum_b;

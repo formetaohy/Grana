@@ -10,24 +10,24 @@ use crate::tree::Tree;
 const CULL_MARGIN: f32 = 32.0;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Loose {
+pub(crate) struct Loose {
     pub x: bool,
     pub y: bool,
 }
 
 impl Loose {
-    pub const TIGHT: Self = Self { x: false, y: false };
-    pub const LOOSE: Self = Self { x: true, y: true };
+    pub(crate) const TIGHT: Self = Self { x: false, y: false };
+    pub(crate) const LOOSE: Self = Self { x: true, y: true };
 }
 
-pub struct LayoutEngine<'a> {
+pub(crate) struct LayoutEngine<'a> {
     pub text: &'a mut Text,
     pub theme: &'a crate::theme::Theme,
     pub screen: Vec2,
 }
 
 impl LayoutEngine<'_> {
-    pub fn run<A>(&mut self, tree: &mut Tree<A>) {
+    pub(crate) fn run<A>(&mut self, tree: &mut Tree<A>) {
         let root = tree.root;
         let screen = Rect::from_min_size(Vec2::ZERO, self.screen);
         {
@@ -718,7 +718,7 @@ fn hide<A>(tree: &mut Tree<A>, id: NodeId) {
     }
 }
 
-pub fn measure_leaf(
+pub(crate) fn measure_leaf(
     content: &Content,
     layout: crate::element::Layout,
     available: Vec2,

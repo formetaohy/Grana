@@ -143,7 +143,10 @@ fn stamp(scene: &Scene, choice: Choice, metric: RelationMetric, filter: f32, wid
     hasher.finish()
 }
 
-pub fn view<'a>(ctx: &mut BuildContext<'_, Message>, state: &'a View<'a>) -> Element<'a, Message> {
+pub(crate) fn view<'a>(
+    ctx: &mut BuildContext<'_, Message>,
+    state: &'a View<'a>,
+) -> Element<'a, Message> {
     let language = ctx.language();
     let choices = choices(state.scene);
     if choices.is_empty() {

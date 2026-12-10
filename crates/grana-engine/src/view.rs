@@ -6,7 +6,7 @@ use grana_volume::srgb_to_linear;
 use grana_lod::{LodMesh, LodView};
 use grana_render::{
     ChannelRow, Digest, Label, Labels, Layer, LayerKey, SceneFrame, Splat, SplatChunk, SplatLevel,
-    Splats, Style, Versions,
+    Splats, Style, Versions, splat_bytes,
 };
 use grana_scene::{Item, ObjectFrame, ObjectSet, Scene, Selection};
 
@@ -335,20 +335,21 @@ pub fn frame(
         }
         let choice = targets.splats[ordinal];
         ordinal += 1;
-        let mut seeded = Vec::new();
-        let seed_sigma = seed_radius / grana_object::RADIUS_PER_SIGMA;
-        let seed_color = srgb_to_linear(SEED_COLOR);
-        for seed in scene.seeds(set.id()) {
-            seeded.push(Splat::gaussian(*seed, [seed_sigma; 3], seed_color, 1.0));
-        }
-        if !seeded.is_empty() {
+        let seeds = scene.seeds(set.id());
+        if !seeds.is_empty() {
+            spend(&mut available, splat_bytes(seeds.len() as u64), "seed")?;
+            let seed_sigma = seed_radius / grana_object::RADIUS_PER_SIGMA;
+            let seed_color = srgb_to_linear(SEED_COLOR);
+            let mut seeded = Vec::with_capacity(seeds.len());
+            for seed in seeds {
+                seeded.push(Splat::gaussian(*seed, [seed_sigma; 3], seed_color, 1.0));
+            }
             let key = splat_key(set.id().raw(), SEED_PART);
             let stamp = seed_stamp(scene, set);
             let count = seeded.len();
             splat_versions.mix(key);
             splat_versions.mix(stamp);
             let chunk = SplatChunk::single(key, stamp, seeded);
-            spend(&mut available, chunk.bytes(), "seed");
             splats.push(chunk);
             members.push(SplatMembers::standalone(key, set.id(), count));
         }
@@ -370,7 +371,7 @@ pub fn frame(
                 choice,
                 available,
             );
-            spend(&mut available, prepared.used, "detection");
+            spend(&mut available, prepared.used, "detection")?;
             for chunk in &prepared.chunks {
                 splat_versions.mix(chunk.key());
                 splat_versions.mix(u64::from(chunk.level()));
@@ -408,7 +409,7 @@ pub fn frame(
                         Arc::new(highlight.style),
                     ),
                 );
-                spend(&mut available, chunk.bytes(), "highlight");
+                spend(&mut available, chunk.bytes(), "highlight")?;
                 splats.push(chunk);
                 members.push(SplatMembers::new(key, set.id(), highlight.members));
             }
@@ -677,8 +678,9 @@ fn splat_key(set: u64, part: u64) -> u64 {
     key.finish()
 }
 
-fn spend(available: &mut u64, bytes: u64, part: &str) {
-    *available = available.checked_sub(bytes).unwrap_or_else(|| {
-        panic!("the {part} splats hold {bytes} bytes but the splat residency keeps {available}")
-    });
+fn spend(available: &mut u64, bytes: u64, part: &str) -> Result<(), String> {
+    *available = available.checked_sub(bytes).ok_or_else(|| {
+        format!("the {part} splats hold {bytes} bytes but the splat residency keeps {available}")
+    })?;
+    Ok(())
 }

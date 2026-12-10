@@ -142,7 +142,7 @@ impl PlotView<'_> {
     }
 }
 
-pub fn view<'a>(
+pub(crate) fn view<'a>(
     ctx: &mut BuildContext<'_, Message>,
     state: &'a View<'a>,
     rect: Rect,
@@ -786,7 +786,7 @@ fn push_vertex(vertices: &mut Vec<Vec2>, vertex: Vec2) {
     }
 }
 
-pub fn apply(
+pub(crate) fn apply(
     event: PlotEvent,
     measure: &Measure,
     workspace: &mut Workspace,
@@ -1217,7 +1217,7 @@ fn scatter_y(scatter: &Scatter, position: f32) -> f32 {
     scatter.y_low() + position.clamp(0.0, 1.0) * (scatter.y_high() - scatter.y_low())
 }
 
-pub fn locate(measure: &Measure, row: usize, commands: &mut Vec<Command>) {
+pub(crate) fn locate(measure: &Measure, row: usize, commands: &mut Vec<Command>) {
     let Some(table) = measure.table() else {
         return;
     };
@@ -1254,7 +1254,7 @@ fn locate_observation(set: ObjectSetId, observation: Observation, commands: &mut
     }
 }
 
-pub fn clear_gates(measure: &Measure, commands: &mut Vec<Command>) {
+pub(crate) fn clear_gates(measure: &Measure, commands: &mut Vec<Command>) {
     let axes = measure.axes();
     let view = measure.view();
     let gated = |column: usize| match view {

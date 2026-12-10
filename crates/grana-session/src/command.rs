@@ -15,7 +15,7 @@ use grana_scene::{
 };
 use grana_volume::{Clip, Intensity, Projection, Region, Spacing, TransferFunction};
 
-pub use grana_project::Export;
+pub(crate) use grana_project::Export;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum MeshScope {

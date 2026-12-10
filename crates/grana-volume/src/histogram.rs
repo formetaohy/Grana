@@ -1,6 +1,6 @@
 use crate::Intensity;
 
-pub const BINS: usize = 4096;
+pub(crate) const BINS: usize = 4096;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Histogram {

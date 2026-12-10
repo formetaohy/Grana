@@ -73,22 +73,47 @@ impl Segmenter {
             return Err(Error::device(report.detail));
         }
         let caught = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            let prediction = self.predict(planes, width, height, plan, progress);
-            self.model.device().memory_cleanup();
-            prediction
+            self.predict(planes, width, height, plan, progress)
         }));
+        let cleanup = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            self.model.device().memory_cleanup();
+        }));
+        if let Err(payload) = cleanup {
+            if crate::device::dead(self.model.device()) {
+                grana_gpu::report(
+                    grana_gpu::LostKind::Lost,
+                    format!(
+                        "the segmentation device was lost: {}",
+                        crate::device::describe(payload.as_ref())
+                    ),
+                );
+            } else {
+                std::panic::resume_unwind(payload);
+            }
+        }
         let prediction = match caught {
-            Ok(prediction) => prediction,
-            Err(payload) => {
-                if let Some(text) = loss_payload(payload.as_ref()) {
+            Ok(Ok(prediction)) => prediction,
+            Ok(Err(error)) => {
+                if matches!(error, Error::Device { .. }) {
+                    return Err(error);
+                }
+                if crate::device::dead(self.model.device()) {
                     return Err(Error::device_lost(format!(
-                        "the segmentation device was lost: {text}"
+                        "the segmentation device was lost: {error}"
+                    )));
+                }
+                return Err(error);
+            }
+            Err(payload) => {
+                if crate::device::dead(self.model.device()) {
+                    return Err(Error::device_lost(format!(
+                        "the segmentation device was lost: {}",
+                        crate::device::describe(payload.as_ref())
                     )));
                 }
                 std::panic::resume_unwind(payload);
             }
         };
-        let prediction = prediction?;
         let labels = postprocess::labels(
             &prediction,
             spacing,
@@ -375,25 +400,6 @@ impl Copy {
             }
         }
     }
-}
-
-fn loss_payload(payload: &(dyn std::any::Any + Send)) -> Option<String> {
-    let text = payload
-        .downcast_ref::<&str>()
-        .copied()
-        .or_else(|| payload.downcast_ref::<String>().map(String::as_str))?;
-    const TOKENS: [&str; 6] = [
-        "DevicePoisoned",
-        "device is poisoned",
-        "device was lost",
-        "device is lost",
-        "DeviceLost",
-        "device lost",
-    ];
-    TOKENS
-        .iter()
-        .any(|token| text.contains(token))
-        .then(|| text.to_string())
 }
 
 fn readback(values: std::result::Result<Vec<f32>, TensorReadError>) -> Result<Vec<f32>> {

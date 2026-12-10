@@ -122,7 +122,7 @@ pub(crate) fn bar(rect: Rect, axis: Axis, scroll: ScrollState) -> Bar {
 }
 
 #[derive(Clone, Copy, Debug)]
-pub struct ScrollState {
+pub(crate) struct ScrollState {
     pub offset: f32,
     pub target: f32,
     pub velocity: f32,
@@ -134,7 +134,7 @@ pub struct ScrollState {
 }
 
 impl ScrollState {
-    pub fn new() -> Self {
+    pub(crate) fn new() -> Self {
         Self {
             offset: 0.0,
             target: 0.0,
@@ -147,16 +147,16 @@ impl ScrollState {
         }
     }
 
-    pub fn limit(&self) -> f32 {
+    pub(crate) fn limit(&self) -> f32 {
         (self.content - self.viewport).max(0.0)
     }
 
-    pub fn scroll_by(&mut self, amount: f32) {
+    pub(crate) fn scroll_by(&mut self, amount: f32) {
         self.target = (self.target + amount).clamp(0.0, self.limit());
         self.moving = true;
     }
 
-    pub fn update(&mut self, elapsed: f32, motion: Motion) {
+    pub(crate) fn update(&mut self, elapsed: f32, motion: Motion) {
         self.target = self.target.clamp(0.0, self.limit());
         let mut spring = Animated::new(self.offset, motion.spring());
         spring.velocity = self.velocity;
@@ -185,7 +185,7 @@ impl ScrollState {
         self.bar = bar.value;
     }
 
-    pub fn settled(&self) -> bool {
+    pub(crate) fn settled(&self) -> bool {
         let goal = if self.moving || self.hover { 1.0 } else { 0.0 };
         !self.moving && (self.bar - goal).abs() < 0.01
     }

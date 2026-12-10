@@ -8,7 +8,7 @@ use zip::write::SimpleFileOptions;
 
 const CONTENT: [&str; 2] = ["grana.exe", "LICENSE"];
 
-pub fn write(root: &Path, binary: Option<&Path>) -> io::Result<PathBuf> {
+pub(crate) fn write(root: &Path, binary: Option<&Path>) -> io::Result<PathBuf> {
     let name = folder_name()?;
     let executable = match binary {
         Some(binary) => locate(root, binary)?,

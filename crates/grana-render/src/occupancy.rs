@@ -23,7 +23,7 @@ pub(crate) struct Occupancy {
 }
 
 impl Occupancy {
-    pub fn new(device: &Device, slots: usize) -> Self {
+    pub(crate) fn new(device: &Device, slots: usize) -> Self {
         assert!(
             slots > 0,
             "an occupancy table covers at least one brick slot"
@@ -43,15 +43,15 @@ impl Occupancy {
         }
     }
 
-    pub fn bytes(&self) -> u64 {
+    pub(crate) fn bytes(&self) -> u64 {
         bytes(self.slots)
     }
 
-    pub fn buffer(&self) -> &Buffer {
+    pub(crate) fn buffer(&self) -> &Buffer {
         &self.buffer
     }
 
-    pub fn reset(&mut self, slot: u32) {
+    pub(crate) fn reset(&mut self, slot: u32) {
         assert!(
             (slot as usize) < self.slots,
             "an occupancy slot lies inside the table"
@@ -60,7 +60,7 @@ impl Occupancy {
         self.columns[start..start + PACK_LIMIT * CELL_WORDS].fill(0);
     }
 
-    pub fn columns(&self, slot: u32) -> &[u16] {
+    pub(crate) fn columns(&self, slot: u32) -> &[u16] {
         assert!(
             (slot as usize) < self.slots,
             "an occupancy slot lies inside the table"
@@ -69,7 +69,7 @@ impl Occupancy {
         &self.columns[start..start + PACK_LIMIT * CELL_WORDS]
     }
 
-    pub fn adopt(&mut self, slot: u32, columns: &[u16]) {
+    pub(crate) fn adopt(&mut self, slot: u32, columns: &[u16]) {
         assert_eq!(
             columns.len(),
             PACK_LIMIT * CELL_WORDS,
@@ -83,7 +83,7 @@ impl Occupancy {
         self.columns[start..start + columns.len()].copy_from_slice(columns);
     }
 
-    pub fn stage(&mut self, slot: u32, pack: usize, values: &[f32]) {
+    pub(crate) fn stage(&mut self, slot: u32, pack: usize, values: &[f32]) {
         assert!(
             (slot as usize) < self.slots,
             "an occupancy slot lies inside the table"
@@ -105,7 +105,7 @@ impl Occupancy {
         }
     }
 
-    pub fn touch(&mut self, slot: u32) {
+    pub(crate) fn touch(&mut self, slot: u32) {
         assert!(
             (slot as usize) < self.slots,
             "an occupancy slot lies inside the table"
@@ -127,7 +127,7 @@ impl Occupancy {
         }
     }
 
-    pub fn publish(&mut self, upload: &mut Upload) {
+    pub(crate) fn publish(&mut self, upload: &mut Upload) {
         if self.dirty.is_empty() {
             return;
         }

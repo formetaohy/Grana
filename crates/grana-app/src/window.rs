@@ -12,21 +12,21 @@ const DOUBLE_CLICK_INTERVAL: Duration = Duration::from_millis(500);
 const DOUBLE_CLICK_SLOP: f32 = 4.0;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Press {
+pub(crate) enum Press {
     Drag,
     Maximize,
     Resize(ResizeDirection),
     Menu,
 }
 
-pub struct Chrome {
+pub(crate) struct Chrome {
     pointer: Vec2,
     edge: Option<ResizeDirection>,
     click: Option<(Instant, Vec2)>,
 }
 
 impl Chrome {
-    pub fn new() -> Self {
+    pub(crate) fn new() -> Self {
         Self {
             pointer: Vec2::ZERO,
             edge: None,
@@ -34,7 +34,7 @@ impl Chrome {
         }
     }
 
-    pub fn view(&self, window: &Window) -> ChromeView {
+    pub(crate) fn view(&self, window: &Window) -> ChromeView {
         ChromeView {
             maximized: window.is_maximized(),
             controls: true,
@@ -42,15 +42,15 @@ impl Chrome {
         }
     }
 
-    pub fn pointer(&self) -> Vec2 {
+    pub(crate) fn pointer(&self) -> Vec2 {
         self.pointer
     }
 
-    pub fn edge(&self) -> Option<ResizeDirection> {
+    pub(crate) fn edge(&self) -> Option<ResizeDirection> {
         self.edge
     }
 
-    pub fn track(&mut self, window: &Window, event: &WindowEvent) -> Option<CursorIcon> {
+    pub(crate) fn track(&mut self, window: &Window, event: &WindowEvent) -> Option<CursorIcon> {
         match event {
             WindowEvent::CursorMoved { position, .. } => {
                 let scale = window.scale_factor() as f32;
@@ -66,7 +66,7 @@ impl Chrome {
         }
     }
 
-    pub fn press(&mut self, window: &Window, over_widget: bool) -> Option<Press> {
+    pub(crate) fn press(&mut self, window: &Window, over_widget: bool) -> Option<Press> {
         if over_widget {
             self.click = None;
             return None;
@@ -92,11 +92,11 @@ impl Chrome {
         })
     }
 
-    pub fn menu(&self, window: &Window, over_widget: bool) -> bool {
+    pub(crate) fn menu(&self, window: &Window, over_widget: bool) -> bool {
         !over_widget && title_band(window).contains(self.pointer)
     }
 
-    pub fn refresh(&mut self, window: &Window) {
+    pub(crate) fn refresh(&mut self, window: &Window) {
         self.edge = resize_edge(window, self.pointer);
     }
 }
@@ -147,7 +147,7 @@ fn resize_edge(window: &Window, point: Vec2) -> Option<ResizeDirection> {
     Some(direction)
 }
 
-pub fn attributes(attributes: WindowAttributes) -> WindowAttributes {
+pub(crate) fn attributes(attributes: WindowAttributes) -> WindowAttributes {
     attributes
         .with_decorations(false)
         .with_undecorated_shadow(true)

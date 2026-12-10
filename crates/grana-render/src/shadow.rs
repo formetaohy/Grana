@@ -21,7 +21,7 @@ pub(crate) struct ShadowSpace {
 }
 
 impl ShadowSpace {
-    pub fn new(light: Vec3, low: Vec3, high: Vec3) -> Self {
+    pub(crate) fn new(light: Vec3, low: Vec3, high: Vec3) -> Self {
         assert!(
             light.is_finite() && light.length() > 1.0e-6,
             "a shadow space follows a finite light"
@@ -71,15 +71,15 @@ impl ShadowSpace {
         }
     }
 
-    pub fn view(&self) -> Mat4 {
+    pub(crate) fn view(&self) -> Mat4 {
         self.view
     }
 
-    pub fn inverse(&self) -> Mat4 {
+    pub(crate) fn inverse(&self) -> Mat4 {
         self.inverse
     }
 
-    pub fn reach(&self) -> [f32; 4] {
+    pub(crate) fn reach(&self) -> [f32; 4] {
         let texel = self.texel();
         [
             self.depth,
@@ -89,7 +89,7 @@ impl ShadowSpace {
         ]
     }
 
-    pub fn digest(&self) -> u64 {
+    pub(crate) fn digest(&self) -> u64 {
         let mut key = 0x51_7c_c1_b7_27_22_0a_95u64;
         for column in self.view.to_cols_array() {
             key = key.rotate_left(9) ^ (column.to_bits() as u64);
@@ -97,7 +97,7 @@ impl ShadowSpace {
         key
     }
 
-    pub fn texel(&self) -> f32 {
+    pub(crate) fn texel(&self) -> f32 {
         self.width.max(self.height) / OBJECT_SIDE as f32
     }
 }
@@ -113,7 +113,7 @@ pub(crate) struct Shadow {
 }
 
 impl Shadow {
-    pub fn new(device: &Device, layouts: &Layouts) -> Self {
+    pub(crate) fn new(device: &Device, layouts: &Layouts) -> Self {
         let objects = depth(device, "grana.shadow.objects", OBJECT_SIDE);
         let read = group(device, layouts, &objects);
         Self {
@@ -123,27 +123,27 @@ impl Shadow {
         }
     }
 
-    pub fn object_key(&self) -> Option<u64> {
+    pub(crate) fn object_key(&self) -> Option<u64> {
         self.object_key
     }
 
-    pub fn set_object_key(&mut self, key: u64) {
+    pub(crate) fn set_object_key(&mut self, key: u64) {
         self.object_key = Some(key);
     }
 
-    pub fn bytes(&self) -> u64 {
+    pub(crate) fn bytes(&self) -> u64 {
         bytes()
     }
 
-    pub fn group(&self) -> &BindGroup {
+    pub(crate) fn group(&self) -> &BindGroup {
         &self.read
     }
 
-    pub fn objects(&self) -> &TextureView {
+    pub(crate) fn objects(&self) -> &TextureView {
         &self.objects
     }
 
-    pub fn clear_objects(&self, encoder: &mut CommandEncoder) {
+    pub(crate) fn clear_objects(&self, encoder: &mut CommandEncoder) {
         let _ = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
             label: Some("grana.shadow.objects.clear"),
             color_attachments: &[],

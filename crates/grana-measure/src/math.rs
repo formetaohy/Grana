@@ -37,7 +37,7 @@ pub fn student_two_sided(t: f64, df: f64) -> f64 {
     regularized_beta(0.5 * df, 0.5, x)
 }
 
-pub fn student_quantile(probability: f64, df: f64) -> f64 {
+pub(crate) fn student_quantile(probability: f64, df: f64) -> f64 {
     assert!(
         probability.is_finite() && probability > 0.0 && probability < 1.0,
         "a Student quantile samples an interior probability"
@@ -68,7 +68,7 @@ pub fn student_quantile(probability: f64, df: f64) -> f64 {
     0.5 * (low + high)
 }
 
-pub fn normal_two_sided(z: f64) -> f64 {
+pub(crate) fn normal_two_sided(z: f64) -> f64 {
     assert!(!z.is_nan(), "a normal statistic is a number");
     if z == 0.0 {
         return 1.0;

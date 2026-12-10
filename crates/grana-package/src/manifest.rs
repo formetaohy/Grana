@@ -19,7 +19,7 @@ struct Entry {
     size: u64,
 }
 
-pub fn write(root: &Path) -> io::Result<PathBuf> {
+pub(crate) fn write(root: &Path) -> io::Result<PathBuf> {
     let version = env!("CARGO_PKG_VERSION");
     let repository = env!("CARGO_PKG_REPOSITORY").trim_end_matches('/');
     let download = format!("{repository}/releases/download/v{version}");

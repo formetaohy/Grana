@@ -142,7 +142,7 @@ pub struct MaskBrush {
     pub tolerance: f32,
 }
 
-pub use grana_chart::DistributionStyle;
+pub(crate) use grana_chart::DistributionStyle;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum RelationMetric {
@@ -152,7 +152,7 @@ pub enum RelationMetric {
     Center,
 }
 
-pub use grana_report::Axis as ComparisonAxis;
+pub(crate) use grana_report::Axis as ComparisonAxis;
 
 impl RelationMetric {
     pub const ALL: [Self; 4] = [Self::Contact, Self::Distance, Self::Overlap, Self::Center];
@@ -437,7 +437,7 @@ impl CalibrationSheet {
     }
 }
 
-pub fn voxel_text(value: f32) -> String {
+pub(crate) fn voxel_text(value: f32) -> String {
     let text = format!("{value:.6}");
     let trimmed = text.trim_end_matches('0').trim_end_matches('.');
     if trimmed.is_empty() {
@@ -447,14 +447,14 @@ pub fn voxel_text(value: f32) -> String {
     }
 }
 
-pub fn voxel_value(text: &str) -> Option<f32> {
+pub(crate) fn voxel_value(text: &str) -> Option<f32> {
     text.trim()
         .parse::<f32>()
         .ok()
         .filter(|value| Spacing::EDITABLE.contains(value))
 }
 
-pub fn voxel_spacing(fields: &[String; 3]) -> Option<Spacing> {
+pub(crate) fn voxel_spacing(fields: &[String; 3]) -> Option<Spacing> {
     let [x, y, z] = fields.clone().map(|text| voxel_value(&text));
     Some(Spacing::new(x?, y?, z?))
 }

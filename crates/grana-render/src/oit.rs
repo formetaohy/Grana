@@ -67,7 +67,7 @@ pub(crate) struct Oit {
 }
 
 impl Oit {
-    pub fn new(device: &Device, layouts: &Layouts, fragment: Fragment) -> Self {
+    pub(crate) fn new(device: &Device, layouts: &Layouts, fragment: Fragment) -> Self {
         let size = fragment.size();
         let keys = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("grana.oit.keys"),
@@ -141,35 +141,35 @@ impl Oit {
         }
     }
 
-    pub fn fits(&self, fragment: Fragment) -> bool {
+    pub(crate) fn fits(&self, fragment: Fragment) -> bool {
         self.fragment == fragment
     }
 
-    pub fn layers(&self) -> u32 {
+    pub(crate) fn layers(&self) -> u32 {
         self.fragment.layers()
     }
 
-    pub fn bytes(&self) -> u64 {
+    pub(crate) fn bytes(&self) -> u64 {
         self.fragment.bytes()
     }
 
-    pub fn write_group(&self) -> &BindGroup {
+    pub(crate) fn write_group(&self) -> &BindGroup {
         &self.write_group
     }
 
-    pub fn read_group(&self) -> &BindGroup {
+    pub(crate) fn read_group(&self) -> &BindGroup {
         &self.read_group
     }
 
-    pub fn residual_color(&self) -> &TextureView {
+    pub(crate) fn residual_color(&self) -> &TextureView {
         &self.residual_color
     }
 
-    pub fn residual_moment(&self) -> &TextureView {
+    pub(crate) fn residual_moment(&self) -> &TextureView {
         &self.residual_moment
     }
 
-    pub fn begin(&mut self, encoder: &mut CommandEncoder) {
+    pub(crate) fn begin(&mut self, encoder: &mut CommandEncoder) {
         encoder.clear_buffer(&self.keys, 0, None);
     }
 }

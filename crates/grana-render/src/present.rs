@@ -46,7 +46,7 @@ pub(crate) struct Present {
 }
 
 impl Present {
-    pub fn new(device: &Device, format: TextureFormat, pipelines: &Pipelines) -> Self {
+    pub(crate) fn new(device: &Device, format: TextureFormat, pipelines: &Pipelines) -> Self {
         let layout = device.create_bind_group_layout(&BindGroupLayoutDescriptor {
             label: Some("grana.present.layout"),
             entries: &[
@@ -121,15 +121,20 @@ impl Present {
         }
     }
 
-    pub fn format(&self) -> TextureFormat {
+    pub(crate) fn format(&self) -> TextureFormat {
         self.format
     }
 
-    pub fn bytes(&self) -> u64 {
+    pub(crate) fn bytes(&self) -> u64 {
         self.uniforms.size() + self.noise.bytes()
     }
 
-    pub fn bind(&self, device: &Device, source: &TextureView, previous: &TextureView) -> BindGroup {
+    pub(crate) fn bind(
+        &self,
+        device: &Device,
+        source: &TextureView,
+        previous: &TextureView,
+    ) -> BindGroup {
         device.create_bind_group(&BindGroupDescriptor {
             label: Some("grana.present.group"),
             layout: &self.layout,
@@ -155,7 +160,7 @@ impl Present {
         })
     }
 
-    pub fn write(
+    pub(crate) fn write(
         &self,
         upload: &mut grana_gpu::Upload,
         exposure: f32,
@@ -170,7 +175,12 @@ impl Present {
         self.write_with(upload, tone, exposure, transparent, fade, source);
     }
 
-    pub fn write_wide(&self, upload: &mut grana_gpu::Upload, exposure: f32, transparent: bool) {
+    pub(crate) fn write_wide(
+        &self,
+        upload: &mut grana_gpu::Upload,
+        exposure: f32,
+        transparent: bool,
+    ) {
         let tone = Tone {
             encode: true,
             grained: false,
@@ -209,7 +219,7 @@ impl Present {
         upload.buffer(&self.uniforms, 0, bytemuck::bytes_of(&uniforms));
     }
 
-    pub fn present(
+    pub(crate) fn present(
         &self,
         encoder: &mut CommandEncoder,
         target: &TextureView,
@@ -219,7 +229,7 @@ impl Present {
         self.draw(encoder, target, &self.present, group, region);
     }
 
-    pub fn quantize(
+    pub(crate) fn quantize(
         &self,
         encoder: &mut CommandEncoder,
         target: &TextureView,

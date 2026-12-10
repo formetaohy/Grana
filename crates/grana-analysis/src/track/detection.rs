@@ -20,7 +20,7 @@ pub(super) struct Detections {
 }
 
 impl Detections {
-    pub fn new(frames: &[&[TrackDetection]], spacing: Spacing) -> Self {
+    pub(crate) fn new(frames: &[&[TrackDetection]], spacing: Spacing) -> Self {
         let mut detections = Vec::new();
         let mut spans = Vec::with_capacity(frames.len());
         let mut largest = 0.0f32;
@@ -46,49 +46,49 @@ impl Detections {
         }
     }
 
-    pub fn is_empty(&self) -> bool {
+    pub(crate) fn is_empty(&self) -> bool {
         self.detections.is_empty()
     }
 
-    pub fn frame_count(&self) -> usize {
+    pub(crate) fn frame_count(&self) -> usize {
         self.spans.len()
     }
 
-    pub fn span(&self, frame: usize) -> Range<usize> {
+    pub(crate) fn span(&self, frame: usize) -> Range<usize> {
         self.spans[frame].clone()
     }
 
-    pub fn frame(&self, index: usize) -> u32 {
+    pub(crate) fn frame(&self, index: usize) -> u32 {
         self.detection(index).frame
     }
 
-    pub fn id(&self, index: usize) -> ObjectId {
+    pub(crate) fn id(&self, index: usize) -> ObjectId {
         self.detection(index).id
     }
 
-    pub fn centroid(&self, index: usize) -> Vec3 {
+    pub(crate) fn centroid(&self, index: usize) -> Vec3 {
         self.detection(index).centroid
     }
 
-    pub fn radii(&self, index: usize) -> [f32; 3] {
+    pub(crate) fn radii(&self, index: usize) -> [f32; 3] {
         self.detection(index).radii
     }
 
-    pub fn radius(&self, index: usize) -> f32 {
+    pub(crate) fn radius(&self, index: usize) -> f32 {
         let radii = self.detection(index).radii;
         (radii[0] * radii[1] * radii[2]).cbrt()
     }
 
-    pub fn voxels(&self, offset: Vec3) -> Vec3 {
+    pub(crate) fn voxels(&self, offset: Vec3) -> Vec3 {
         Vec3::from(self.spacing.voxels(offset.to_array()))
     }
 
-    pub fn gate(&self, index: usize, reach: u32, step: Reach) -> Vec3 {
+    pub(crate) fn gate(&self, index: usize, reach: u32, step: Reach) -> Vec3 {
         let radii = self.detection(index).radii;
         Vec3::from([0, 1, 2].map(|axis| reach as f32 * step.along(axis).max(radii[axis])))
     }
 
-    pub fn grid(&self, frame: usize, step: Reach) -> Grid<'_> {
+    pub(crate) fn grid(&self, frame: usize, step: Reach) -> Grid<'_> {
         let cell = (0..3).fold(self.largest, |held, axis| held.max(step.along(axis)));
         Grid::new(self, frame, cell)
     }
@@ -133,7 +133,7 @@ impl<'a> Grid<'a> {
         }
     }
 
-    pub fn near(&self, at: Vec3, gate: Vec3, mut visit: impl FnMut(usize, f32)) {
+    pub(crate) fn near(&self, at: Vec3, gate: Vec3, mut visit: impl FnMut(usize, f32)) {
         let gate = gate.to_array();
         let reach = [0, 1, 2].map(|axis| (gate[axis] / self.cell).ceil().max(0.0) as i64);
         let base = key(at, self.cell);

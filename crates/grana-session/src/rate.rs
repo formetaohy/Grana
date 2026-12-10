@@ -5,18 +5,18 @@ const STALE: Duration = Duration::from_secs(2);
 const SMOOTHING: f32 = 0.5;
 
 #[derive(Default)]
-pub struct Rate {
+pub(crate) struct Rate {
     bytes: u64,
     start: Option<Instant>,
     rate: Option<f32>,
 }
 
 impl Rate {
-    pub fn reset(&mut self) {
+    pub(crate) fn reset(&mut self) {
         *self = Self::default();
     }
 
-    pub fn record(&mut self, bytes: u64, now: Instant) {
+    pub(crate) fn record(&mut self, bytes: u64, now: Instant) {
         self.bytes = self.bytes.saturating_add(bytes);
         let Some(start) = self.start else {
             self.start = Some(now);
@@ -40,7 +40,7 @@ impl Rate {
         self.start = Some(now);
     }
 
-    pub fn rate(&self) -> Option<f32> {
+    pub(crate) fn rate(&self) -> Option<f32> {
         self.rate.filter(|rate| rate.is_finite() && *rate > 0.0)
     }
 }

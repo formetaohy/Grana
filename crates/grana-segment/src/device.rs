@@ -1,6 +1,8 @@
+use std::any::Any;
 use std::sync::OnceLock;
 
 use burn::tensor::Device;
+use burn::tensor::Tensor;
 use burn::tensor::wgpu::WgpuBackend;
 
 use crate::Result;
@@ -17,6 +19,23 @@ pub(crate) fn open() -> Result<Device> {
     }
     let device = acquire()?;
     Ok(DEVICE.get_or_init(|| device).clone())
+}
+
+pub(crate) fn dead(device: &Device) -> bool {
+    let probe = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        Tensor::<1>::ones([1], device).try_into_vec_as::<f32>()
+    }));
+    !matches!(probe, Ok(Ok(_)))
+}
+
+pub(crate) fn describe(payload: &(dyn Any + Send)) -> String {
+    if let Some(text) = payload.downcast_ref::<&str>() {
+        (*text).to_string()
+    } else if let Some(text) = payload.downcast_ref::<String>() {
+        text.clone()
+    } else {
+        "a panic carried no message".to_string()
+    }
 }
 
 fn acquire() -> Result<Device> {

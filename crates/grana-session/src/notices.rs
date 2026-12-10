@@ -11,7 +11,7 @@ struct Held {
     at: Instant,
 }
 
-pub struct Notices {
+pub(crate) struct Notices {
     held: VecDeque<Held>,
 }
 
@@ -22,15 +22,15 @@ impl Default for Notices {
 }
 
 impl Notices {
-    pub const CAPACITY: usize = 8;
+    pub(crate) const CAPACITY: usize = 8;
 
-    pub fn new() -> Self {
+    pub(crate) fn new() -> Self {
         Self {
             held: VecDeque::with_capacity(Self::CAPACITY),
         }
     }
 
-    pub fn say(&mut self, message: Message) {
+    pub(crate) fn say(&mut self, message: Message) {
         let subject = message.subject().map(str::to_owned);
         if let Some(subject) = subject.as_deref() {
             self.held
@@ -50,18 +50,18 @@ impl Notices {
         });
     }
 
-    pub fn offer(&mut self, message: Option<Message>) {
+    pub(crate) fn offer(&mut self, message: Option<Message>) {
         if let Some(message) = message {
             self.say(message);
         }
     }
 
-    pub fn settle(&mut self, subject: &str) {
+    pub(crate) fn settle(&mut self, subject: &str) {
         self.held
             .retain(|held| held.subject.as_deref() != Some(subject));
     }
 
-    pub fn dismiss(&mut self) -> bool {
+    pub(crate) fn dismiss(&mut self) -> bool {
         let Some(top) = self.top_index() else {
             return false;
         };
@@ -69,7 +69,7 @@ impl Notices {
         true
     }
 
-    pub fn poll(&mut self, now: Instant) -> bool {
+    pub(crate) fn poll(&mut self, now: Instant) -> bool {
         let before = self.held.len();
         self.held.retain(|held| {
             held.message.kind() == Kind::Error || now.saturating_duration_since(held.at) < DWELL
@@ -77,7 +77,7 @@ impl Notices {
         before != self.held.len()
     }
 
-    pub fn deadline(&self) -> Option<Instant> {
+    pub(crate) fn deadline(&self) -> Option<Instant> {
         self.held
             .iter()
             .filter(|held| held.message.kind() == Kind::Info)
@@ -85,7 +85,7 @@ impl Notices {
             .min()
     }
 
-    pub fn top(&self) -> Option<&Message> {
+    pub(crate) fn top(&self) -> Option<&Message> {
         self.top_index().map(|index| &self.held[index].message)
     }
 

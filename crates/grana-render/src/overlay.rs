@@ -82,7 +82,7 @@ pub(crate) struct Overlays {
 }
 
 impl Overlays {
-    pub fn new(device: &Device, pipelines: &Pipelines) -> Self {
+    pub(crate) fn new(device: &Device, pipelines: &Pipelines) -> Self {
         let layout = device.create_bind_group_layout(&BindGroupLayoutDescriptor {
             label: Some("grana.overlay.layout"),
             entries: &[
@@ -176,7 +176,7 @@ impl Overlays {
         }
     }
 
-    pub fn prepare(
+    pub(crate) fn prepare(
         &mut self,
         device: &Device,
         upload: &mut grana_gpu::Upload,
@@ -241,13 +241,18 @@ impl Overlays {
         upload.buffer(buffer, 0, bytes);
     }
 
-    pub fn bytes(&self) -> u64 {
+    pub(crate) fn bytes(&self) -> u64 {
         let sheets = self.sheets.values().map(|sheet| sheet.bytes).sum::<u64>();
         let vertices = self.buffer.as_ref().map_or(0, Buffer::size);
         self.camera.size() + vertices + sheets
     }
 
-    pub fn draw(&self, encoder: &mut CommandEncoder, target: &TextureView, viewport: [u32; 4]) {
+    pub(crate) fn draw(
+        &self,
+        encoder: &mut CommandEncoder,
+        target: &TextureView,
+        viewport: [u32; 4],
+    ) {
         let Some(buffer) = self.buffer.as_ref().filter(|_| !self.draws.is_empty()) else {
             return;
         };

@@ -119,7 +119,7 @@ where
     outcome
 }
 
-pub fn ordered_into<L, T>(
+pub(crate) fn ordered_into<L, T>(
     run: Run<'_>,
     window: usize,
     states: &mut Vec<L>,

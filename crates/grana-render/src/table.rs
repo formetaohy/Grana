@@ -138,7 +138,7 @@ pub(crate) struct SceneTable {
 }
 
 impl SceneTable {
-    pub fn new(
+    pub(crate) fn new(
         device: &Device,
         layouts: &Layouts,
         coverage: Coverage,
@@ -208,15 +208,15 @@ impl SceneTable {
         }
     }
 
-    pub fn group(&self, slot: usize) -> &BindGroup {
+    pub(crate) fn group(&self, slot: usize) -> &BindGroup {
         &self.groups[slot % SAMPLE_SLOTS]
     }
 
-    pub fn bytes(&self) -> u64 {
+    pub(crate) fn bytes(&self) -> u64 {
         bytes(self.labels_capacity, self.coverage.entries())
     }
 
-    pub fn publish(
+    pub(crate) fn publish(
         &mut self,
         device: &Device,
         upload: &mut Upload,
@@ -248,15 +248,20 @@ impl SceneTable {
         self.packs = data.packs;
     }
 
-    pub fn threshold_floor(&self) -> f32 {
+    pub(crate) fn threshold_floor(&self) -> f32 {
         self.floor
     }
 
-    pub fn packs(&self) -> [u32; 4] {
+    pub(crate) fn packs(&self) -> [u32; 4] {
         self.packs
     }
 
-    pub fn write_frame(&self, upload: &mut grana_gpu::Upload, slot: usize, frame: FrameData) {
+    pub(crate) fn write_frame(
+        &self,
+        upload: &mut grana_gpu::Upload,
+        slot: usize,
+        frame: FrameData,
+    ) {
         upload.buffer(
             &self.frame,
             (slot % SAMPLE_SLOTS) as u64 * self.stride,

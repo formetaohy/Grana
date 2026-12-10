@@ -119,7 +119,7 @@ pub(crate) struct SliceFrame<'a> {
 }
 
 impl VolumePass {
-    pub fn new(device: &Device, layouts: &Layouts, pipelines: &Pipelines) -> Self {
+    pub(crate) fn new(device: &Device, layouts: &Layouts, pipelines: &Pipelines) -> Self {
         let wavefront_module =
             crate::shader::module(device, "grana.volume.wavefront", WAVEFRONT_PARTS);
         let wavefront_pipeline = |entry: &'static str| {
@@ -216,7 +216,7 @@ impl VolumePass {
         }
     }
 
-    pub fn fill(
+    pub(crate) fn fill(
         &self,
         encoder: &mut CommandEncoder,
         scene: &BindGroup,
@@ -244,7 +244,7 @@ impl VolumePass {
         );
     }
 
-    pub fn scan(
+    pub(crate) fn scan(
         &self,
         encoder: &mut CommandEncoder,
         scene: &BindGroup,
@@ -283,7 +283,7 @@ impl VolumePass {
         );
     }
 
-    pub fn march(&self, encoder: &mut CommandEncoder, frame: MarchFrame<'_>) {
+    pub(crate) fn march(&self, encoder: &mut CommandEncoder, frame: MarchFrame<'_>) {
         let mut pass = encoder.begin_compute_pass(&ComputePassDescriptor {
             label: Some("grana.volume.march.pass"),
             timestamp_writes: None,
@@ -299,7 +299,7 @@ impl VolumePass {
         pass.dispatch_workgroups_indirect(frame.wavefront.indirect(), 0);
     }
 
-    pub fn pick(&self, pass: &mut RenderPass<'_>, frame: PickFrame<'_>) {
+    pub(crate) fn pick(&self, pass: &mut RenderPass<'_>, frame: PickFrame<'_>) {
         pass.set_pipeline(&self.pick);
         pass.set_bind_group(0, frame.scene, &[]);
         pass.set_bind_group(1, frame.level, &[]);
@@ -310,7 +310,7 @@ impl VolumePass {
         pass.draw(0..3, 0..1);
     }
 
-    pub fn composite(&self, encoder: &mut CommandEncoder, frame: CompositeFrame<'_>) {
+    pub(crate) fn composite(&self, encoder: &mut CommandEncoder, frame: CompositeFrame<'_>) {
         let mut pass = color_pass(
             encoder,
             "grana.volume.composite.pass",
@@ -325,7 +325,7 @@ impl VolumePass {
         pass.draw(0..3, 0..1);
     }
 
-    pub fn draw_slice(&self, encoder: &mut CommandEncoder, frame: SliceFrame<'_>) {
+    pub(crate) fn draw_slice(&self, encoder: &mut CommandEncoder, frame: SliceFrame<'_>) {
         let mut pass = color_pass(
             encoder,
             "grana.volume.slice.pass",

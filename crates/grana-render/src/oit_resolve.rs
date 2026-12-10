@@ -15,7 +15,7 @@ pub(crate) struct OitResolve {
 }
 
 impl OitResolve {
-    pub fn new(device: &Device, layouts: &Layouts, pipelines: &Pipelines) -> Self {
+    pub(crate) fn new(device: &Device, layouts: &Layouts, pipelines: &Pipelines) -> Self {
         let prelude = crate::oit::prelude();
         let shader = crate::shader::module(
             device,
@@ -57,7 +57,7 @@ impl OitResolve {
         Self { pipeline }
     }
 
-    pub fn draw(
+    pub(crate) fn draw(
         &self,
         encoder: &mut CommandEncoder,
         target: &TextureView,

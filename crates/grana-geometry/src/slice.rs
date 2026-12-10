@@ -158,7 +158,7 @@ impl SectionIndex {
     }
 }
 
-pub fn perpendicular(normal: [f32; 3]) -> Vec3 {
+pub(crate) fn perpendicular(normal: [f32; 3]) -> Vec3 {
     let normal = Vec3::from(normal).normalize();
     let guide = if normal.x.abs() < 0.9 {
         Vec3::X

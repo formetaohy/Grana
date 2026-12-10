@@ -18,7 +18,7 @@ pub(crate) struct SceneTarget {
 }
 
 impl SceneTarget {
-    pub fn new(device: &Device, depth_layout: &BindGroupLayout, size: [u32; 2]) -> Self {
+    pub(crate) fn new(device: &Device, depth_layout: &BindGroupLayout, size: [u32; 2]) -> Self {
         assert!(
             size[0] > 0 && size[1] > 0,
             "the scene target needs a non empty surface"
@@ -56,19 +56,19 @@ impl SceneTarget {
         }
     }
 
-    pub fn bytes(&self) -> u64 {
+    pub(crate) fn bytes(&self) -> u64 {
         self.bytes
     }
 
-    pub fn color(&self) -> &TextureView {
+    pub(crate) fn color(&self) -> &TextureView {
         &self.color
     }
 
-    pub fn depth(&self) -> &TextureView {
+    pub(crate) fn depth(&self) -> &TextureView {
         &self.depth
     }
 
-    pub fn depth_group(&self) -> &BindGroup {
+    pub(crate) fn depth_group(&self) -> &BindGroup {
         &self.depth_group
     }
 }
@@ -79,7 +79,7 @@ pub(crate) struct NormalTarget {
 }
 
 impl NormalTarget {
-    pub fn new(device: &Device, size: [u32; 2]) -> Self {
+    pub(crate) fn new(device: &Device, size: [u32; 2]) -> Self {
         assert!(
             size[0] > 0 && size[1] > 0,
             "a normal target covers a positive surface"
@@ -97,11 +97,11 @@ impl NormalTarget {
         }
     }
 
-    pub fn view(&self) -> &TextureView {
+    pub(crate) fn view(&self) -> &TextureView {
         &self.view
     }
 
-    pub fn bytes(&self) -> u64 {
+    pub(crate) fn bytes(&self) -> u64 {
         self.bytes
     }
 }
@@ -113,7 +113,7 @@ pub(crate) struct Volume {
 }
 
 impl Volume {
-    pub fn new(device: &Device, layout: &BindGroupLayout, size: [u32; 2]) -> Self {
+    pub(crate) fn new(device: &Device, layout: &BindGroupLayout, size: [u32; 2]) -> Self {
         assert!(
             size[0] > 0 && size[1] > 0,
             "a volume target covers a positive surface"
@@ -143,15 +143,15 @@ impl Volume {
         }
     }
 
-    pub fn bytes(&self) -> u64 {
+    pub(crate) fn bytes(&self) -> u64 {
         self.bytes
     }
 
-    pub fn depth(&self) -> &TextureView {
+    pub(crate) fn depth(&self) -> &TextureView {
         &self.view
     }
 
-    pub fn group(&self) -> &BindGroup {
+    pub(crate) fn group(&self) -> &BindGroup {
         &self.group
     }
 }

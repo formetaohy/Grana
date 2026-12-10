@@ -13,7 +13,7 @@ pub(crate) struct Affine {
 }
 
 impl Affine {
-    pub fn identity(dimensions: usize) -> Self {
+    pub(crate) fn identity(dimensions: usize) -> Self {
         let mut affine = Self::zero(dimensions, dimensions);
         for axis in 0..dimensions {
             affine.set(axis, axis, 1.0);
@@ -21,7 +21,7 @@ impl Affine {
         affine
     }
 
-    pub fn zero(rows: usize, columns: usize) -> Self {
+    pub(crate) fn zero(rows: usize, columns: usize) -> Self {
         Self {
             rows,
             columns,
@@ -30,7 +30,7 @@ impl Affine {
         }
     }
 
-    pub fn scale(values: &[f64]) -> Self {
+    pub(crate) fn scale(values: &[f64]) -> Self {
         let mut affine = Self::zero(values.len(), values.len());
         for (axis, value) in values.iter().enumerate() {
             affine.set(axis, axis, *value);
@@ -38,7 +38,7 @@ impl Affine {
         affine
     }
 
-    pub fn translation(values: &[f64]) -> Self {
+    pub(crate) fn translation(values: &[f64]) -> Self {
         let mut affine = Self::zero(values.len(), values.len());
         for (axis, value) in values.iter().enumerate() {
             affine.set(axis, axis, 1.0);
@@ -47,7 +47,7 @@ impl Affine {
         affine
     }
 
-    pub fn rotation(matrix: &[Vec<f64>]) -> Result<Self, String> {
+    pub(crate) fn rotation(matrix: &[Vec<f64>]) -> Result<Self, String> {
         let dimensions = matrix.len();
         if matrix.iter().any(|row| row.len() != dimensions) {
             return Err("a rotation matrix is square".to_string());
@@ -61,7 +61,7 @@ impl Affine {
         Ok(affine)
     }
 
-    pub fn map_axis(permutation: &[usize]) -> Result<Self, String> {
+    pub(crate) fn map_axis(permutation: &[usize]) -> Result<Self, String> {
         let dimensions = permutation.len();
         let mut seen = vec![false; dimensions];
         for axis in permutation {
@@ -77,7 +77,7 @@ impl Affine {
         Ok(affine)
     }
 
-    pub fn project(
+    pub(crate) fn project(
         input: usize,
         output: usize,
         dropped: &[usize],
@@ -116,27 +116,27 @@ impl Affine {
         Ok(affine)
     }
 
-    pub fn columns(&self) -> usize {
+    pub(crate) fn columns(&self) -> usize {
         self.columns
     }
 
-    pub fn linear(&self, row: usize, column: usize) -> f64 {
+    pub(crate) fn linear(&self, row: usize, column: usize) -> f64 {
         self.linear[row * self.columns + column]
     }
 
-    pub fn offset(&self, row: usize) -> f64 {
+    pub(crate) fn offset(&self, row: usize) -> f64 {
         self.offset[row]
     }
 
-    pub fn set(&mut self, row: usize, column: usize, value: f64) {
+    pub(crate) fn set(&mut self, row: usize, column: usize, value: f64) {
         self.linear[row * self.columns + column] = value;
     }
 
-    pub fn add_offset(&mut self, row: usize, value: f64) {
+    pub(crate) fn add_offset(&mut self, row: usize, value: f64) {
         self.offset[row] += value;
     }
 
-    pub fn composite(&self, inner: &Affine) -> Result<Affine, String> {
+    pub(crate) fn composite(&self, inner: &Affine) -> Result<Affine, String> {
         if self.columns != inner.rows {
             return Err(format!(
                 "a transform of {} columns meets a transform of {} rows",
@@ -161,7 +161,7 @@ impl Affine {
         Ok(result)
     }
 
-    pub fn inverse(&self) -> Result<Affine, String> {
+    pub(crate) fn inverse(&self) -> Result<Affine, String> {
         if self.rows != self.columns {
             return Err("only a square transform is invertible".to_string());
         }

@@ -8,7 +8,7 @@ use grana_store::SpillStore;
 
 use crate::task::{Poll, Progress};
 
-pub enum Outcome {
+pub(crate) enum Outcome {
     Saved,
     Opened(Box<Project>),
     Failed(grana_i18n::Fault),
@@ -16,7 +16,7 @@ pub enum Outcome {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Target {
+pub(crate) enum Target {
     Document,
     Field(usize),
 }
@@ -27,7 +27,7 @@ enum Direction {
     Open,
 }
 
-pub struct Document {
+pub(crate) struct Document {
     task: Progress<Outcome>,
     path: PathBuf,
     hash: Option<u64>,
@@ -36,11 +36,16 @@ pub struct Document {
 }
 
 impl Document {
-    pub fn save(project: Project, path: PathBuf, hash: Option<u64>) -> Self {
+    pub(crate) fn save(project: Project, path: PathBuf, hash: Option<u64>) -> Self {
         Self::save_as(project, path, hash, Target::Document)
     }
 
-    pub fn save_field(project: Project, path: PathBuf, hash: Option<u64>, series: usize) -> Self {
+    pub(crate) fn save_field(
+        project: Project,
+        path: PathBuf,
+        hash: Option<u64>,
+        series: usize,
+    ) -> Self {
         Self::save_as(project, path, hash, Target::Field(series))
     }
 
@@ -59,7 +64,7 @@ impl Document {
         }
     }
 
-    pub fn open(path: PathBuf, store: Arc<SpillStore>) -> Self {
+    pub(crate) fn open(path: PathBuf, store: Arc<SpillStore>) -> Self {
         let headline = label(Direction::Open, &path);
         let target = path.clone();
         let task = Progress::spawn(Role::Read, move |cancel, progress| {
@@ -74,31 +79,31 @@ impl Document {
         }
     }
 
-    pub fn path(&self) -> &Path {
+    pub(crate) fn path(&self) -> &Path {
         &self.path
     }
 
-    pub fn hash(&self) -> Option<u64> {
+    pub(crate) fn hash(&self) -> Option<u64> {
         self.hash
     }
 
-    pub fn target(&self) -> Target {
+    pub(crate) fn target(&self) -> Target {
         self.target
     }
 
-    pub fn label(&self) -> Label {
+    pub(crate) fn label(&self) -> Label {
         self.label.clone()
     }
 
-    pub fn progress(&self) -> (usize, usize) {
+    pub(crate) fn progress(&self) -> (usize, usize) {
         self.task.progress()
     }
 
-    pub fn stepped(&mut self) -> bool {
+    pub(crate) fn stepped(&mut self) -> bool {
         self.task.stepped()
     }
 
-    pub fn poll(&mut self) -> Poll<Outcome> {
+    pub(crate) fn poll(&mut self) -> Poll<Outcome> {
         self.task.poll()
     }
 }

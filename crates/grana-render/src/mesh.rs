@@ -192,7 +192,7 @@ pub(crate) struct MeshPasses {
     stride: u64,
 }
 
-pub struct Opaque<'a, 'b> {
+pub(crate) struct Opaque<'a, 'b> {
     pub slot: usize,
     pub encoder: &'a mut CommandEncoder,
     pub region: [u32; 4],
@@ -202,7 +202,7 @@ pub struct Opaque<'a, 'b> {
     pub ao: &'b BindGroup,
 }
 
-pub struct Translucent<'a, 'b> {
+pub(crate) struct Translucent<'a, 'b> {
     pub slot: usize,
     pub pass: &'b mut RenderPass<'a>,
     pub shadow: &'a BindGroup,
@@ -212,7 +212,12 @@ pub struct Translucent<'a, 'b> {
 }
 
 impl MeshPasses {
-    pub fn new(device: &Device, layouts: &Layouts, budget: u64, pipelines: &Pipelines) -> Self {
+    pub(crate) fn new(
+        device: &Device,
+        layouts: &Layouts,
+        budget: u64,
+        pipelines: &Pipelines,
+    ) -> Self {
         let uniform_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("grana.mesh.uniform.layout"),
             entries: &[wgpu::BindGroupLayoutEntry {
@@ -499,11 +504,11 @@ impl MeshPasses {
         }
     }
 
-    pub fn set_budget(&mut self, budget: u64) {
+    pub(crate) fn set_budget(&mut self, budget: u64) {
         self.budget = budget;
     }
 
-    pub fn clear(&mut self) {
+    pub(crate) fn clear(&mut self) {
         self.geometries.clear();
         self.rows.clear();
         self.active.clear();
@@ -513,11 +518,11 @@ impl MeshPasses {
         self.cull_key = None;
     }
 
-    pub fn surface(&self) -> SurfaceInfo {
+    pub(crate) fn surface(&self) -> SurfaceInfo {
         self.surface
     }
 
-    pub fn set(
+    pub(crate) fn set(
         &mut self,
         device: &Device,
         upload: &mut grana_gpu::Upload,
@@ -643,7 +648,7 @@ impl MeshPasses {
         }
     }
 
-    pub fn write_uniforms(
+    pub(crate) fn write_uniforms(
         &mut self,
         upload: &mut grana_gpu::Upload,
         slot: usize,
@@ -676,11 +681,11 @@ impl MeshPasses {
         );
     }
 
-    pub fn uniform_group(&self, slot: usize) -> &BindGroup {
+    pub(crate) fn uniform_group(&self, slot: usize) -> &BindGroup {
         &self.uniform_groups[slot % crate::table::SAMPLE_SLOTS]
     }
 
-    pub fn cull(
+    pub(crate) fn cull(
         &mut self,
         upload: &mut grana_gpu::Upload,
         encoder: &mut CommandEncoder,
@@ -732,7 +737,7 @@ impl MeshPasses {
         }
     }
 
-    pub fn draw_normal(
+    pub(crate) fn draw_normal(
         &self,
         slot: usize,
         encoder: &mut CommandEncoder,
@@ -756,7 +761,7 @@ impl MeshPasses {
         }
     }
 
-    pub fn draw_opaque(&self, opaque: Opaque<'_, '_>) {
+    pub(crate) fn draw_opaque(&self, opaque: Opaque<'_, '_>) {
         let Opaque {
             slot,
             encoder,
@@ -782,7 +787,12 @@ impl MeshPasses {
         }
     }
 
-    pub fn draw_shadow(&self, slot: usize, encoder: &mut CommandEncoder, target: &TextureView) {
+    pub(crate) fn draw_shadow(
+        &self,
+        slot: usize,
+        encoder: &mut CommandEncoder,
+        target: &TextureView,
+    ) {
         let mut pass = encoder.begin_render_pass(&RenderPassDescriptor {
             label: Some("grana.mesh.shadow.pass"),
             color_attachments: &[],
@@ -796,11 +806,11 @@ impl MeshPasses {
         }
     }
 
-    pub fn draw_oit<'a>(&'a self, translucent: Translucent<'a, '_>) {
+    pub(crate) fn draw_oit<'a>(&'a self, translucent: Translucent<'a, '_>) {
         self.oit_layer(&self.oit_pipeline, translucent);
     }
 
-    pub fn draw_oit_keys<'a>(&'a self, translucent: Translucent<'a, '_>) {
+    pub(crate) fn draw_oit_keys<'a>(&'a self, translucent: Translucent<'a, '_>) {
         self.oit_layer(&self.oit_key_pipeline, translucent);
     }
 
@@ -827,7 +837,7 @@ impl MeshPasses {
         }
     }
 
-    pub fn draw_pick<'a>(&'a self, slot: usize, pass: &mut RenderPass<'a>) {
+    pub(crate) fn draw_pick<'a>(&'a self, slot: usize, pass: &mut RenderPass<'a>) {
         if self.active.is_empty() {
             return;
         }

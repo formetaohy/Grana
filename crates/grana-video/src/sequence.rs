@@ -2,7 +2,7 @@ use std::path::{Path, PathBuf};
 
 use crate::error::Error;
 
-pub fn frame_name(stem: &str, index: u32, time: u32) -> String {
+pub(crate) fn frame_name(stem: &str, index: u32, time: u32) -> String {
     format!("{stem}-{index:04}-t{time:04}.png")
 }
 

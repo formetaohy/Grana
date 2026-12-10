@@ -10,7 +10,7 @@ const PADDING: u32 = 1;
 const SIZE: u32 = 4096;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub struct GlyphKey {
+pub(crate) struct GlyphKey {
     face: u16,
     id: u16,
     pixels: u16,

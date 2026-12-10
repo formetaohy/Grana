@@ -1,4 +1,4 @@
-pub use grana_object::ClusterSpec;
+pub(crate) use grana_object::ClusterSpec;
 
 use std::collections::HashMap;
 

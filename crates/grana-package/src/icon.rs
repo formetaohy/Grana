@@ -2,7 +2,7 @@ use std::fs;
 use std::io;
 use std::path::Path;
 
-pub fn write_ico(path: &Path, sizes: &[u32]) -> io::Result<()> {
+pub(crate) fn write_ico(path: &Path, sizes: &[u32]) -> io::Result<()> {
     let images = sizes
         .iter()
         .map(|size| (*size, bitmap_entry(&grana_brand::icon(*size), *size)))

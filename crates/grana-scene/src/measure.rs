@@ -1444,7 +1444,7 @@ impl PlotRequest {
     }
 }
 
-pub fn molecule_grouping(scene: &Scene, set: ObjectSetId) -> bool {
+pub(crate) fn molecule_grouping(scene: &Scene, set: ObjectSetId) -> bool {
     scene
         .objects
         .get(set)

@@ -379,7 +379,7 @@ pub(crate) enum Standing {
 }
 
 impl Atlas {
-    pub fn new(
+    pub(crate) fn new(
         device: &Device,
         binding: AtlasBinding<'_>,
         channels: &[ChannelInfo],
@@ -477,11 +477,11 @@ impl Atlas {
         }
     }
 
-    pub fn texel_bytes(&self, pack: usize) -> u32 {
+    pub(crate) fn texel_bytes(&self, pack: usize) -> u32 {
         self.texel_bytes[pack]
     }
 
-    pub fn pin(&mut self, level: usize) {
+    pub(crate) fn pin(&mut self, level: usize) {
         assert!(
             level < usize::MAX,
             "a residency pins the levels from a reachable one onwards"
@@ -489,27 +489,27 @@ impl Atlas {
         self.pin = level;
     }
 
-    pub fn bytes(&self) -> u64 {
+    pub(crate) fn bytes(&self) -> u64 {
         self.bytes
     }
 
-    pub fn group(&self) -> &BindGroup {
+    pub(crate) fn group(&self) -> &BindGroup {
         &self.group
     }
 
-    pub fn slot_grid(&self) -> [u32; 3] {
+    pub(crate) fn slot_grid(&self) -> [u32; 3] {
         self.slot_grid
     }
 
-    pub fn slots(&self) -> usize {
+    pub(crate) fn slots(&self) -> usize {
         self.slots.len()
     }
 
-    pub fn slot(&self, time: u32, level: usize, index: usize) -> Option<u32> {
+    pub(crate) fn slot(&self, time: u32, level: usize, index: usize) -> Option<u32> {
         self.identity.get(&(time, level, index)).copied()
     }
 
-    pub fn evictions(&self) -> u64 {
+    pub(crate) fn evictions(&self) -> u64 {
         self.evictions
     }
 
@@ -517,18 +517,18 @@ impl Atlas {
         self.epoch
     }
 
-    pub fn occupied(&self) -> usize {
+    pub(crate) fn occupied(&self) -> usize {
         self.space.free.abs_diff(self.slots.len())
     }
 
-    pub fn times(&self) -> usize {
+    pub(crate) fn times(&self) -> usize {
         let mut times = self.frames.keys().map(|frame| frame.0).collect::<Vec<_>>();
         times.sort_unstable();
         times.dedup();
         times.len()
     }
 
-    pub fn affect(
+    pub(crate) fn affect(
         &mut self,
         level: usize,
         index: usize,
@@ -558,7 +558,7 @@ impl Atlas {
         }
     }
 
-    pub fn evict(&mut self, keep: impl Fn(u32) -> bool) -> Vec<ResidentBrick> {
+    pub(crate) fn evict(&mut self, keep: impl Fn(u32) -> bool) -> Vec<ResidentBrick> {
         self.epoch = self.epoch.wrapping_add(1);
         let Self {
             slots,
@@ -593,22 +593,22 @@ impl Atlas {
         evicted
     }
 
-    pub fn is_hollow(&self, time: u32, level: usize, index: usize) -> bool {
+    pub(crate) fn is_hollow(&self, time: u32, level: usize, index: usize) -> bool {
         self.hollow.holds(time, level, index)
     }
 
-    pub fn assign_hollow(&mut self, time: u32, level: usize, index: usize) -> Vec<u32> {
+    pub(crate) fn assign_hollow(&mut self, time: u32, level: usize, index: usize) -> Vec<u32> {
         self.unavailable.clear(time, level, index);
         let forgotten = self.hollow.assign(time, level, index);
         self.epoch = self.epoch.wrapping_add(1);
         forgotten
     }
 
-    pub fn is_unavailable(&self, time: u32, level: usize, index: usize) -> bool {
+    pub(crate) fn is_unavailable(&self, time: u32, level: usize, index: usize) -> bool {
         self.unavailable.holds(time, level, index)
     }
 
-    pub fn assign_unavailable(&mut self, time: u32, level: usize, index: usize) {
+    pub(crate) fn assign_unavailable(&mut self, time: u32, level: usize, index: usize) {
         if self.hollow.holds(time, level, index) {
             return;
         }
@@ -616,24 +616,24 @@ impl Atlas {
         self.epoch = self.epoch.wrapping_add(1);
     }
 
-    pub fn retry(&mut self, time: u32, level: usize, index: usize) {
+    pub(crate) fn retry(&mut self, time: u32, level: usize, index: usize) {
         if self.unavailable.clear(time, level, index) {
             self.epoch = self.epoch.wrapping_add(1);
         }
     }
 
-    pub fn retry_time(&mut self, time: u32) {
+    pub(crate) fn retry_time(&mut self, time: u32) {
         self.epoch = self.epoch.wrapping_add(1);
         self.unavailable.clear_time(time);
     }
 
-    pub fn retire(&mut self, reel: Reel, level: usize) {
+    pub(crate) fn retire(&mut self, reel: Reel, level: usize) {
         self.unavailable.retain(|held, held_level| {
             reel.live(held) && (held != reel.current() || held_level == level)
         });
     }
 
-    pub fn remember(&mut self, time: u32) -> Vec<u32> {
+    pub(crate) fn remember(&mut self, time: u32) -> Vec<u32> {
         let forgotten = self.hollow.remember(time);
         if !forgotten.is_empty() {
             self.epoch = self.epoch.wrapping_add(1);
@@ -641,7 +641,7 @@ impl Atlas {
         forgotten
     }
 
-    pub fn reset(&mut self) {
+    pub(crate) fn reset(&mut self) {
         let capacity = self.slots.len();
         self.epoch = self.epoch.wrapping_add(1);
         self.space.restore(capacity);
@@ -655,15 +655,19 @@ impl Atlas {
         self.pin = usize::MAX;
     }
 
-    pub fn hollow_words(&self) -> Vec<(u32, usize, Vec<u64>)> {
+    pub(crate) fn hollow_words(&self) -> Vec<(u32, usize, Vec<u64>)> {
         self.hollow.contents()
     }
 
-    pub fn unavailable_words(&self) -> Vec<(u32, usize, Vec<u64>)> {
+    pub(crate) fn unavailable_words(&self) -> Vec<(u32, usize, Vec<u64>)> {
         self.unavailable.contents()
     }
 
-    pub fn survivors(&self, capacity: usize, first_level: usize) -> Vec<(ResidentBrick, u32)> {
+    pub(crate) fn survivors(
+        &self,
+        capacity: usize,
+        first_level: usize,
+    ) -> Vec<(ResidentBrick, u32)> {
         let mut carried = self
             .identity
             .iter()
@@ -683,7 +687,7 @@ impl Atlas {
         carried
     }
 
-    pub fn adopt(&mut self, carried: &[(ResidentBrick, u32)]) {
+    pub(crate) fn adopt(&mut self, carried: &[(ResidentBrick, u32)]) {
         for (brick, slot) in carried {
             assert!(
                 (*slot as usize) < self.slots.len(),
@@ -695,7 +699,7 @@ impl Atlas {
         }
     }
 
-    pub fn copy_slot(&self, encoder: &mut CommandEncoder, slot: u32, target: &Atlas) {
+    pub(crate) fn copy_slot(&self, encoder: &mut CommandEncoder, slot: u32, target: &Atlas) {
         assert_eq!(
             self.textures.len(),
             target.textures.len(),
@@ -727,7 +731,7 @@ impl Atlas {
         }
     }
 
-    pub fn restore_hollow(&mut self, words: Vec<(u32, usize, Vec<u64>)>) {
+    pub(crate) fn restore_hollow(&mut self, words: Vec<(u32, usize, Vec<u64>)>) {
         for (time, level, bits) in words {
             let frame = self.hollow.frames.frames.entry((time, level)).or_default();
             if frame.words.len() < bits.len() {
@@ -745,7 +749,7 @@ impl Atlas {
         }
     }
 
-    pub fn restore_unavailable(&mut self, words: Vec<(u32, usize, Vec<u64>)>) {
+    pub(crate) fn restore_unavailable(&mut self, words: Vec<(u32, usize, Vec<u64>)>) {
         for (time, level, bits) in words {
             let frame = self.unavailable.frames.entry((time, level)).or_default();
             if frame.words.len() < bits.len() {
@@ -762,7 +766,7 @@ impl Atlas {
         }
     }
 
-    pub fn residents(&self, time: u32, level: usize, out: &mut Vec<Resident>) {
+    pub(crate) fn residents(&self, time: u32, level: usize, out: &mut Vec<Resident>) {
         out.clear();
         let mut cursor = self
             .frames
@@ -814,7 +818,7 @@ impl Atlas {
         self.slots[slot as usize].holds & (1 << self.hold_generation) != 0
     }
 
-    pub fn advance_holds(&mut self) {
+    pub(crate) fn advance_holds(&mut self) {
         self.hold_generation ^= 1;
         let bit = !(1 << self.hold_generation);
         for slot in &mut self.slots {
@@ -822,7 +826,7 @@ impl Atlas {
         }
     }
 
-    pub fn reserve(
+    pub(crate) fn reserve(
         &mut self,
         now: u32,
         count: usize,
@@ -938,7 +942,7 @@ impl Atlas {
             > self.now
     }
 
-    pub fn assign(&mut self, slot: u32, brick: ResidentBrick, hold: bool) {
+    pub(crate) fn assign(&mut self, slot: u32, brick: ResidentBrick, hold: bool) {
         assert!(
             self.slots[slot as usize].brick.is_none(),
             "an allocated brick slot is vacant"
@@ -978,7 +982,7 @@ impl Atlas {
         }
     }
 
-    pub fn texture(&self, pack: usize) -> &Texture {
+    pub(crate) fn texture(&self, pack: usize) -> &Texture {
         assert!(
             pack < self.textures.len(),
             "a brick pack names one of the atlas textures"
@@ -986,7 +990,7 @@ impl Atlas {
         &self.textures[pack]
     }
 
-    pub fn origin(&self, slot: u32) -> wgpu::Origin3d {
+    pub(crate) fn origin(&self, slot: u32) -> wgpu::Origin3d {
         assert!(
             (slot as usize) < self.slots.len(),
             "a brick slot lies inside the atlas"

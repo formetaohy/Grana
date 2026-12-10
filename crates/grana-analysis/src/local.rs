@@ -509,7 +509,7 @@ impl LocalField {
         ))
     }
 
-    pub fn row(&self, key: RowKey) -> Row<'_> {
+    pub(crate) fn row(&self, key: RowKey) -> Row<'_> {
         self.0.row(key)
     }
 }

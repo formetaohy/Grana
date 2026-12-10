@@ -199,7 +199,7 @@ pub(crate) struct Sections {
 }
 
 impl Sections {
-    pub fn new(device: &Device, layouts: &Layouts, pipelines: &Pipelines) -> Self {
+    pub(crate) fn new(device: &Device, layouts: &Layouts, pipelines: &Pipelines) -> Self {
         let module = crate::shader::module(device, "grana.section", PARTS);
         let color = device.create_render_pipeline(&RenderPipelineDescriptor {
             label: Some("grana.section"),
@@ -287,7 +287,7 @@ impl Sections {
         }
     }
 
-    pub fn clear(&mut self) {
+    pub(crate) fn clear(&mut self) {
         self.geometry = None;
         self.visibility = None;
         self.styles = None;
@@ -299,7 +299,7 @@ impl Sections {
         self.quad_styles.clear();
     }
 
-    pub fn prepare(
+    pub(crate) fn prepare(
         &mut self,
         device: &Device,
         upload: &mut grana_gpu::Upload,
@@ -354,7 +354,7 @@ impl Sections {
         }
     }
 
-    pub fn bytes(&self) -> u64 {
+    pub(crate) fn bytes(&self) -> u64 {
         let chunks = self.chunks.iter().map(Chunk::bytes).sum::<u64>();
         self.index.size() + chunks + self.style.bytes()
     }
@@ -460,7 +460,7 @@ impl Sections {
         }
     }
 
-    pub fn draw<'a>(&'a self, pass: &mut RenderPass<'a>, scene: &'a BindGroup) {
+    pub(crate) fn draw<'a>(&'a self, pass: &mut RenderPass<'a>, scene: &'a BindGroup) {
         let Some(styles) = self.style.group() else {
             return;
         };
@@ -480,7 +480,7 @@ impl Sections {
         }
     }
 
-    pub fn draw_pick<'a>(&'a self, pass: &mut RenderPass<'a>, scene: &'a BindGroup) {
+    pub(crate) fn draw_pick<'a>(&'a self, pass: &mut RenderPass<'a>, scene: &'a BindGroup) {
         let Some(styles) = self.style.group() else {
             return;
         };

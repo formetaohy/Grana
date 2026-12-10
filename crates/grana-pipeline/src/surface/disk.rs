@@ -24,14 +24,14 @@ const STATISTICS_BYTES: usize = 110;
 const SAMPLE_BYTES: usize = 40;
 
 #[derive(Clone, Copy)]
-pub struct Key {
+pub(crate) struct Key {
     pub context: u64,
     pub channel: usize,
     pub time: u32,
     pub source: u64,
 }
 
-pub enum Record {
+pub(crate) enum Record {
     Empty,
     Surface {
         mesh: PackedMesh,
@@ -41,14 +41,14 @@ pub enum Record {
     },
 }
 
-pub struct Store {
+pub(crate) struct Store {
     disk: DiskCache,
     namespace: u64,
     geometry: u64,
 }
 
 impl Store {
-    pub fn open(root: &Path, namespace: u64, geometry: u64) -> Option<Self> {
+    pub(crate) fn open(root: &Path, namespace: u64, geometry: u64) -> Option<Self> {
         Some(Self {
             disk: DiskCache::open(root, DISK_BUDGET, DISK_RETAIN)?,
             namespace,
@@ -56,7 +56,7 @@ impl Store {
         })
     }
 
-    pub fn load_occupancy(&self, key: Key, depth: u32) -> Option<Vec<u8>> {
+    pub(crate) fn load_occupancy(&self, key: Key, depth: u32) -> Option<Vec<u8>> {
         let bytes = self.disk.load(&self.occupancy_entry(key))?;
         if bytes.len() < HEADER + TRAILER {
             return None;
@@ -89,7 +89,7 @@ impl Store {
         Some(payload.to_vec())
     }
 
-    pub fn save_occupancy(&self, key: Key, depth: u32, planes: &[u8]) {
+    pub(crate) fn save_occupancy(&self, key: Key, depth: u32, planes: &[u8]) {
         assert_eq!(
             planes.len(),
             depth as usize,
@@ -118,7 +118,7 @@ impl Store {
         self.disk.save(&self.occupancy_entry(key), &bytes);
     }
 
-    pub fn load(&self, key: Key) -> Option<Record> {
+    pub(crate) fn load(&self, key: Key) -> Option<Record> {
         let bytes = self.disk.load(&self.entry(key))?;
         if bytes.len() < HEADER + TRAILER {
             return None;
@@ -204,11 +204,11 @@ impl Store {
         })
     }
 
-    pub fn save_empty(&self, key: Key) {
+    pub(crate) fn save_empty(&self, key: Key) {
         self.save(key, EMPTY, &[], 0, 0, 0);
     }
 
-    pub fn save_surface(
+    pub(crate) fn save_surface(
         &self,
         key: Key,
         mesh: &PackedMesh,
@@ -429,7 +429,7 @@ fn write_statistics(payload: &mut Vec<u8>, statistics: SurfaceStatistics) {
     }
 }
 
-pub fn default_root() -> Option<PathBuf> {
+pub(crate) fn default_root() -> Option<PathBuf> {
     if let Some(value) = std::env::var_os(OVERRIDE) {
         let root = PathBuf::from(value);
         return (!root.as_os_str().is_empty()).then_some(root);
@@ -437,7 +437,7 @@ pub fn default_root() -> Option<PathBuf> {
     grana_dir::cache().map(|root| root.join("surface"))
 }
 
-pub fn clear(root: &Path) -> std::io::Result<u64> {
+pub(crate) fn clear(root: &Path) -> std::io::Result<u64> {
     DiskCache::clear(root)
 }
 

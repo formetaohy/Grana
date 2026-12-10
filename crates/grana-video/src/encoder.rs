@@ -29,7 +29,7 @@ pub(crate) struct Encoder {
 }
 
 impl Encoder {
-    pub fn new(size: [u32; 2], fps: u32) -> Result<Self, Error> {
+    pub(crate) fn new(size: [u32; 2], fps: u32) -> Result<Self, Error> {
         if size[0] == 0 || size[1] == 0 || !size[0].is_multiple_of(2) || !size[1].is_multiple_of(2)
         {
             return Err(Error::Size { size });
@@ -61,7 +61,7 @@ impl Encoder {
         })
     }
 
-    pub fn encode(&mut self, rgba: &[u8]) -> Result<Sample, Error> {
+    pub(crate) fn encode(&mut self, rgba: &[u8]) -> Result<Sample, Error> {
         yuv::from_rgba(
             rgba,
             self.size,
@@ -121,7 +121,7 @@ impl Encoder {
         Ok(Sample { bytes, key })
     }
 
-    pub fn parameter_sets(&self) -> Result<(&[u8], &[u8]), Error> {
+    pub(crate) fn parameter_sets(&self) -> Result<(&[u8], &[u8]), Error> {
         match (&self.sps, &self.pps) {
             (Some(sps), Some(pps)) => Ok((sps, pps)),
             _ => Err(Error::Encode(

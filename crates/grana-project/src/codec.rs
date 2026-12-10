@@ -27,7 +27,7 @@ pub(crate) struct Reader<'a> {
 }
 
 impl<'a> Reader<'a> {
-    pub fn new(
+    pub(crate) fn new(
         source: &'a mut dyn Read,
         length: usize,
         store: Arc<SpillStore>,
@@ -42,15 +42,15 @@ impl<'a> Reader<'a> {
         }
     }
 
-    pub fn store(&self) -> &Arc<SpillStore> {
+    pub(crate) fn store(&self) -> &Arc<SpillStore> {
         &self.store
     }
 
-    pub fn schema(&self) -> u32 {
+    pub(crate) fn schema(&self) -> u32 {
         self.schema
     }
 
-    pub fn since(&self, schema: u32) -> bool {
+    pub(crate) fn since(&self, schema: u32) -> bool {
         self.schema >= schema
     }
 }

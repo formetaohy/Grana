@@ -3,12 +3,12 @@ use grana_ui::{Band, BuildContext, Corners, Edges, Element, Icon, Key, Length, M
 
 use crate::message::Message;
 
-pub type View<'a> = Element<'a, Message>;
+pub(crate) type View<'a> = Element<'a, Message>;
 
 const CARD_PADDING: f32 = 12.0;
 const CARD_GAP: f32 = 8.0;
 
-pub fn card<'a>(
+pub(crate) fn card<'a>(
     ctx: &mut BuildContext<'_, Message>,
     gap: f32,
     children: Vec<View<'a>>,
@@ -16,7 +16,7 @@ pub fn card<'a>(
     ctx.card(Role::Card, Edges::all(12.0), gap, children)
 }
 
-pub fn group_card<'a>(
+pub(crate) fn group_card<'a>(
     ctx: &mut BuildContext<'_, Message>,
     index: usize,
     count: usize,
@@ -27,7 +27,7 @@ pub fn group_card<'a>(
     ctx.group_card((index, count), active, Edges::all(12.0), gap, children)
 }
 
-pub fn card_title<'a>(
+pub(crate) fn card_title<'a>(
     ctx: &mut BuildContext<'_, Message>,
     symbol: Icon,
     title: &str,
@@ -36,7 +36,7 @@ pub fn card_title<'a>(
     ctx.card_title(symbol, title, detail)
 }
 
-pub fn section_header<'a>(
+pub(crate) fn section_header<'a>(
     ctx: &mut BuildContext<'_, Message>,
     title: &str,
     detail: Option<&str>,
@@ -44,7 +44,7 @@ pub fn section_header<'a>(
     ctx.section_header(title, detail)
 }
 
-pub fn disclosure_group_card<'a>(
+pub(crate) fn disclosure_group_card<'a>(
     ctx: &mut BuildContext<'_, Message>,
     slot: (usize, usize),
     key: Key,
@@ -100,7 +100,7 @@ fn disclosure_header<'a>(
         .focus_ring(band.corners)
 }
 
-pub fn form_row<'a>(
+pub(crate) fn form_row<'a>(
     ctx: &mut BuildContext<'_, Message>,
     label: &str,
     content: View<'a>,
@@ -108,7 +108,7 @@ pub fn form_row<'a>(
     ctx.form_row(crate::panel::FORM_LABEL, label, content)
 }
 
-pub fn menu<'a>(
+pub(crate) fn menu<'a>(
     ctx: &mut BuildContext<'_, Message>,
     anchor: Key,
     width: f32,
@@ -118,7 +118,7 @@ pub fn menu<'a>(
     grana_ui::popover::popup(anchor, width, rows)
 }
 
-pub fn action_menu_message<'a>(
+pub(crate) fn action_menu_message<'a>(
     ctx: &mut BuildContext<'_, Message>,
     key: &str,
     symbol: Icon,
@@ -131,7 +131,7 @@ pub fn action_menu_message<'a>(
         .press(message)
 }
 
-pub fn menu_row<'a>(
+pub(crate) fn menu_row<'a>(
     ctx: &mut BuildContext<'_, Message>,
     key: &str,
     label: &str,
@@ -145,27 +145,31 @@ pub fn menu_row<'a>(
     }
 }
 
-pub fn labelled<'a>(ctx: &mut BuildContext<'_, Message>, label: &str, value: &str) -> View<'a> {
+pub(crate) fn labelled<'a>(
+    ctx: &mut BuildContext<'_, Message>,
+    label: &str,
+    value: &str,
+) -> View<'a> {
     ctx.labelled(label, value)
 }
 
-pub fn caption<'a>(ctx: &mut BuildContext<'_, Message>, text: &str) -> View<'a> {
+pub(crate) fn caption<'a>(ctx: &mut BuildContext<'_, Message>, text: &str) -> View<'a> {
     ctx.caption(text)
 }
 
-pub fn weak<'a>(ctx: &mut BuildContext<'_, Message>, text: &str) -> View<'a> {
+pub(crate) fn weak<'a>(ctx: &mut BuildContext<'_, Message>, text: &str) -> View<'a> {
     ctx.weak(text)
 }
 
-pub fn loading<'a>(ctx: &mut BuildContext<'_, Message>) -> View<'a> {
+pub(crate) fn loading<'a>(ctx: &mut BuildContext<'_, Message>) -> View<'a> {
     ctx.loading()
 }
 
-pub fn button<'a>(ctx: &mut BuildContext<'_, Message>, label: &str, role: Role) -> View<'a> {
+pub(crate) fn button<'a>(ctx: &mut BuildContext<'_, Message>, label: &str, role: Role) -> View<'a> {
     ctx.button(label, role)
 }
 
-pub fn button_with<'a>(
+pub(crate) fn button_with<'a>(
     ctx: &mut BuildContext<'_, Message>,
     label: &str,
     role: Role,
@@ -174,7 +178,7 @@ pub fn button_with<'a>(
     ctx.button_width(label, role, width)
 }
 
-pub fn button_shaped<'a>(
+pub(crate) fn button_shaped<'a>(
     ctx: &mut BuildContext<'_, Message>,
     label: &str,
     role: Role,
@@ -184,7 +188,7 @@ pub fn button_shaped<'a>(
     ctx.button_width(label, role, width).shaped(corners)
 }
 
-pub fn icon_button<'a>(
+pub(crate) fn icon_button<'a>(
     ctx: &mut BuildContext<'_, Message>,
     key: &str,
     symbol: Icon,
@@ -198,7 +202,7 @@ pub fn icon_button<'a>(
         .press(message)
 }
 
-pub fn split_button<'a>(
+pub(crate) fn split_button<'a>(
     ctx: &mut BuildContext<'_, Message>,
     symbol: Option<Icon>,
     label: &str,
@@ -220,7 +224,7 @@ pub fn split_button<'a>(
     ctx.split_button(spec)
 }
 
-pub fn slider_readout<'a>(
+pub(crate) fn slider_readout<'a>(
     ctx: &mut BuildContext<'_, Message>,
     key: &str,
     label: Option<&str>,
@@ -234,7 +238,7 @@ pub fn slider_readout<'a>(
         .on_slide(move |value| Message::Command(command(value)))
 }
 
-pub fn slider_event<'a>(
+pub(crate) fn slider_event<'a>(
     ctx: &mut BuildContext<'_, Message>,
     key: &str,
     label: Option<&str>,
@@ -248,7 +252,7 @@ pub fn slider_event<'a>(
         .on_slide(message)
 }
 
-pub fn toggle_row<'a>(
+pub(crate) fn toggle_row<'a>(
     ctx: &mut BuildContext<'_, Message>,
     key: &str,
     label: &str,
@@ -260,7 +264,7 @@ pub fn toggle_row<'a>(
         .on_toggle(move |value| Message::Command(command(value)))
 }
 
-pub fn segmented<'a>(
+pub(crate) fn segmented<'a>(
     ctx: &mut BuildContext<'_, Message>,
     key: &str,
     options: &[&str],
@@ -272,7 +276,7 @@ pub fn segmented<'a>(
         .on_segment(message)
 }
 
-pub fn segmented_fill<'a>(
+pub(crate) fn segmented_fill<'a>(
     ctx: &mut BuildContext<'_, Message>,
     key: &str,
     options: &[&str],
@@ -284,7 +288,7 @@ pub fn segmented_fill<'a>(
         .on_segment(message)
 }
 
-pub fn tabs<'a>(
+pub(crate) fn tabs<'a>(
     ctx: &mut BuildContext<'_, Message>,
     key: &str,
     options: &[&str],
@@ -294,11 +298,18 @@ pub fn tabs<'a>(
     ctx.tabs(options, selected).named(key).on_segment(message)
 }
 
-pub fn empty_state<'a>(ctx: &mut BuildContext<'_, Message>, symbol: Icon, title: &str) -> View<'a> {
+pub(crate) fn empty_state<'a>(
+    ctx: &mut BuildContext<'_, Message>,
+    symbol: Icon,
+    title: &str,
+) -> View<'a> {
     ctx.empty_state(symbol, title)
 }
 
-pub fn column_label(language: grana_i18n::Language, column: &grana_measure::Column) -> String {
+pub(crate) fn column_label(
+    language: grana_i18n::Language,
+    column: &grana_measure::Column,
+) -> String {
     let raw = crate::text::column(language, column.label());
     let mut chars = raw.chars();
     let label = match chars.next() {
@@ -313,7 +324,7 @@ pub fn column_label(language: grana_i18n::Language, column: &grana_measure::Colu
     }
 }
 
-pub fn progress(
+pub(crate) fn progress(
     analysis: &[grana_scene::Progress],
     job: grana_scene::Job,
 ) -> Option<grana_scene::Progress> {
@@ -323,7 +334,7 @@ pub fn progress(
         .find(|progress| progress.job == job)
 }
 
-pub fn progress_caption(
+pub(crate) fn progress_caption(
     language: grana_i18n::Language,
     kind: grana_scene::ObjectKind,
     job: grana_scene::Job,

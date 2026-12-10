@@ -13,7 +13,7 @@ pub(crate) struct Plate {
 }
 
 impl Plate {
-    pub fn of(recorded: &[&Recorded]) -> Self {
+    pub(crate) fn of(recorded: &[&Recorded]) -> Self {
         assert!(
             !recorded.is_empty(),
             "a plate lays out at least one captured panel"
@@ -76,7 +76,10 @@ impl Plate {
         }
     }
 
-    pub fn page(&self, recorded: &[&Recorded]) -> Result<grana_vector::Page, grana_i18n::Fault> {
+    pub(crate) fn page(
+        &self,
+        recorded: &[&Recorded],
+    ) -> Result<grana_vector::Page, grana_i18n::Fault> {
         let mut page = grana_vector::Page::new(self.size[0], self.size[1]);
         for (entry, panel) in recorded.iter().zip(&self.panels) {
             let raster = entry.raster()?;

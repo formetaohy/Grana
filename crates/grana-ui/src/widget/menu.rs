@@ -11,7 +11,7 @@ use crate::theme::{Level, Theme};
 
 use super::PaintInfo;
 
-pub const MENU_ROW: f32 = 32.0;
+pub(crate) const MENU_ROW: f32 = 32.0;
 
 pub fn menu_row<'a, A>(theme: &Theme, label: &str, checked: bool) -> Element<'a, A> {
     Element::new(Layout {

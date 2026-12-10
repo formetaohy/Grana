@@ -8,7 +8,7 @@ use grana_volume::Fingerprint;
 
 use crate::Error;
 
-pub const FILE: &str = "stitch.toml";
+pub(crate) const FILE: &str = "stitch.toml";
 
 const FORMAT: u32 = 2;
 
@@ -31,7 +31,7 @@ struct Tile {
     content: Fingerprint,
 }
 
-pub fn text(
+pub(crate) fn text(
     tiles: &[Source],
     rows: usize,
     columns: usize,

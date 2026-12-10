@@ -23,7 +23,7 @@ const TOOLBAR_HEIGHT: f32 = 32.0;
 const CLASSES: [u32; 7] = [2, 3, 4, 5, 6, 7, 8];
 const CLASSES_DEFAULT: u32 = 3;
 
-pub fn view<'a>(
+pub(crate) fn view<'a>(
     ctx: &mut BuildContext<'_, Message>,
     state: &'a View<'a>,
     rect: Rect,

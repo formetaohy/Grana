@@ -808,6 +808,9 @@ fn run_pass(
                     }
                     TileResult::Failed(detail) => Err(detail),
                     TileResult::Finished(output) => {
+                        if refused {
+                            return Ok(());
+                        }
                         assembler.push(index, *output)?;
                         assembled += 1;
                         if (assembled - 1).is_multiple_of(4) || assembled == total {

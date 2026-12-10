@@ -7,13 +7,13 @@ pub use grana_exec::Poll;
 
 const CAPACITY: usize = 32;
 
-pub struct Task<T> {
+pub(crate) struct Task<T> {
     events: Pipe<T>,
     job: Job,
 }
 
 impl<T: Send + 'static> Task<T> {
-    pub fn spawn(
+    pub(crate) fn spawn(
         role: Role,
         work: impl FnOnce(&AtomicBool, &mut dyn FnMut(T)) + Send + 'static,
     ) -> Self {
@@ -27,7 +27,7 @@ impl<T: Send + 'static> Task<T> {
         Self { events, job }
     }
 
-    pub fn poll(&self) -> Poll<T> {
+    pub(crate) fn poll(&self) -> Poll<T> {
         self.events.poll()
     }
 }
@@ -38,7 +38,7 @@ impl<T> Drop for Task<T> {
     }
 }
 
-pub struct Progress<T> {
+pub(crate) struct Progress<T> {
     task: Task<T>,
     done: Arc<AtomicUsize>,
     total: Arc<AtomicUsize>,
@@ -46,7 +46,7 @@ pub struct Progress<T> {
 }
 
 impl<T: Send + 'static> Progress<T> {
-    pub fn spawn(
+    pub(crate) fn spawn(
         role: Role,
         work: impl FnOnce(&AtomicBool, &mut dyn FnMut(usize, usize)) -> T + Send + 'static,
     ) -> Self {
@@ -71,15 +71,15 @@ impl<T: Send + 'static> Progress<T> {
         }
     }
 
-    pub fn poll(&mut self) -> Poll<T> {
+    pub(crate) fn poll(&mut self) -> Poll<T> {
         self.task.poll()
     }
 
-    pub fn stepped(&mut self) -> bool {
+    pub(crate) fn stepped(&mut self) -> bool {
         self.stepped.swap(false, Ordering::Relaxed)
     }
 
-    pub fn progress(&self) -> (usize, usize) {
+    pub(crate) fn progress(&self) -> (usize, usize) {
         (
             self.done.load(Ordering::Relaxed),
             self.total.load(Ordering::Relaxed),

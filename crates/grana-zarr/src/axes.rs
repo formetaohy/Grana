@@ -5,7 +5,7 @@ use grana_volume::Extent;
 use crate::metadata::{Axis, AxisKind, Dataset};
 
 #[derive(Clone, Debug)]
-pub struct Layout {
+pub(crate) struct Layout {
     shape: Vec<u64>,
     time: Option<usize>,
     channel: Option<usize>,
@@ -18,19 +18,19 @@ pub struct Layout {
 }
 
 impl Layout {
-    pub fn channel_count(&self) -> u64 {
+    pub(crate) fn channel_count(&self) -> u64 {
         self.channel.map_or(1, |axis| self.shape[axis])
     }
 
-    pub fn frame_count(&self) -> u32 {
+    pub(crate) fn frame_count(&self) -> u32 {
         self.frames
     }
 
-    pub fn frame_interval(&self) -> f32 {
+    pub(crate) fn frame_interval(&self) -> f32 {
         self.frame_interval
     }
 
-    pub fn voxel(&self) -> [f64; 3] {
+    pub(crate) fn voxel(&self) -> [f64; 3] {
         [0, 1, 2].map(|axis| {
             self.columns[axis]
                 .iter()
@@ -40,7 +40,7 @@ impl Layout {
         })
     }
 
-    pub fn ranges(
+    pub(crate) fn ranges(
         &self,
         time: u64,
         channel: u64,
@@ -83,7 +83,7 @@ impl Layout {
     }
 }
 
-pub fn layout(axes: &[Axis], shape: &[u64], dataset: &Dataset) -> Result<Layout, String> {
+pub(crate) fn layout(axes: &[Axis], shape: &[u64], dataset: &Dataset) -> Result<Layout, String> {
     if axes.len() != shape.len() {
         return Err(format!(
             "{} axes describe an array of {} dimensions",
@@ -161,7 +161,7 @@ pub fn layout(axes: &[Axis], shape: &[u64], dataset: &Dataset) -> Result<Layout,
     })
 }
 
-pub fn component(name: &str) -> Option<usize> {
+pub(crate) fn component(name: &str) -> Option<usize> {
     match name.to_ascii_lowercase().as_str() {
         "x" => Some(0),
         "y" => Some(1),

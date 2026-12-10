@@ -15,7 +15,10 @@ use crate::view;
 
 const PLOT_SIDE: f32 = 186.0;
 
-pub fn view<'a>(ctx: &mut BuildContext<'_, Message>, state: &'a View<'a>) -> Element<'a, Message> {
+pub(crate) fn view<'a>(
+    ctx: &mut BuildContext<'_, Message>,
+    state: &'a View<'a>,
+) -> Element<'a, Message> {
     let language = ctx.language();
     let Some(pair) = state.scene.coloc.pair() else {
         return view::empty_state(

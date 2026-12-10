@@ -1,4 +1,4 @@
-pub use grana_i18n::Fault;
+pub(crate) use grana_i18n::Fault;
 use grana_i18n::notice::Notice;
 mod analysis;
 mod batch;

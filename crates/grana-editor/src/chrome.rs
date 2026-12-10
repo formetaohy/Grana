@@ -4,8 +4,8 @@ use grana_ui::{Align, BuildContext, Edges, Element, Icon, Rect, Role, State};
 use crate::message::Message;
 use crate::panel::{MARGIN, TOOLBAR_HEIGHT};
 
-pub const CONTROLS_WIDTH: f32 = CONTROL * 3.0 + GAP * 2.0 + PADDING * 2.0;
-pub const TITLE_HEIGHT: f32 = MARGIN + TOOLBAR_HEIGHT;
+pub(crate) const CONTROLS_WIDTH: f32 = CONTROL * 3.0 + GAP * 2.0 + PADDING * 2.0;
+pub(crate) const TITLE_HEIGHT: f32 = MARGIN + TOOLBAR_HEIGHT;
 
 const CONTROL: f32 = 30.0;
 const PADDING: f32 = 6.0;
@@ -29,14 +29,14 @@ pub fn title_band(size: Vec2) -> Rect {
     Rect::from_min_size(Vec2::ZERO, Vec2::new(size.x, TITLE_HEIGHT))
 }
 
-pub fn controls_rect(full: Rect) -> Rect {
+pub(crate) fn controls_rect(full: Rect) -> Rect {
     Rect::from_min_size(
         Vec2::new(full.max.x - MARGIN - CONTROLS_WIDTH, full.min.y + MARGIN),
         Vec2::new(CONTROLS_WIDTH, TOOLBAR_HEIGHT),
     )
 }
 
-pub fn view<'a>(
+pub(crate) fn view<'a>(
     ctx: &mut BuildContext<'_, Message>,
     full: Rect,
     chrome: ChromeView,
@@ -56,7 +56,10 @@ pub fn view<'a>(
     elements
 }
 
-pub fn close_button<'a>(ctx: &mut BuildContext<'_, Message>, size: f32) -> Element<'a, Message> {
+pub(crate) fn close_button<'a>(
+    ctx: &mut BuildContext<'_, Message>,
+    size: f32,
+) -> Element<'a, Message> {
     grana_ui::widget::icon_button(
         Icon::Close,
         size,

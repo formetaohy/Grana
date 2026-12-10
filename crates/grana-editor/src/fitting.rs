@@ -2,7 +2,7 @@ use glam::Vec3;
 use grana_display::{Camera, Slice};
 use grana_scene::Scene;
 
-pub fn fit_camera(scene: &Scene, camera: &mut Camera, aspect: f32) {
+pub(crate) fn fit_camera(scene: &Scene, camera: &mut Camera, aspect: f32) {
     let Some((axis, index, _, _)) = slice_position(scene, camera) else {
         camera.fit(scene.dataset.world_size(), aspect);
         return;
@@ -17,7 +17,7 @@ pub fn fit_camera(scene: &Scene, camera: &mut Camera, aspect: f32) {
     );
 }
 
-pub fn enter_slice(scene: &Scene, camera: &mut Camera, axis: usize, aspect: f32) {
+pub(crate) fn enter_slice(scene: &Scene, camera: &mut Camera, axis: usize, aspect: f32) {
     let level = scene.dataset.pyramid().level(0);
     let frame = level.slice_frame(axis);
     let kept = camera.slice().filter(|slice| slice.axis() == axis);
@@ -38,7 +38,7 @@ pub fn enter_slice(scene: &Scene, camera: &mut Camera, axis: usize, aspect: f32)
     );
 }
 
-pub fn set_slice_depth(scene: &Scene, camera: &mut Camera, at: f32) {
+pub(crate) fn set_slice_depth(scene: &Scene, camera: &mut Camera, at: f32) {
     let Some(slice) = camera.slice() else {
         return;
     };
@@ -69,7 +69,7 @@ pub fn slice_step(scene: &Scene, camera: &mut Camera, steps: i32) {
     camera.place_slice(center + in_plane(camera.pivot(), center, slice));
 }
 
-pub fn slice_position(scene: &Scene, camera: &Camera) -> Option<(usize, u32, u32, f32)> {
+pub(crate) fn slice_position(scene: &Scene, camera: &Camera) -> Option<(usize, u32, u32, f32)> {
     let slice = camera.slice()?;
     let level = scene.dataset.pyramid().level(0);
     let frame = level.slice_frame(slice.axis());

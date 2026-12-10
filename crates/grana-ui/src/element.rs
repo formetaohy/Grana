@@ -140,14 +140,14 @@ impl Layout {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Scroll {
+pub(crate) struct Scroll {
     pub axis: Axis,
     pub length: Length,
     pub content: Option<f32>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Popup {
+pub(crate) struct Popup {
     pub anchor: Key,
     pub width: f32,
     pub persistent: bool,
@@ -185,7 +185,7 @@ pub struct CanvasInfo<'a> {
 pub type CanvasPaint<'a> = Box<dyn Fn(&mut Painter, CanvasInfo<'_>) + 'a>;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum CanvasKind {
+pub(crate) enum CanvasKind {
     #[default]
     None,
     Static,
@@ -231,7 +231,7 @@ pub(crate) struct Dirty {
 }
 
 impl Dirty {
-    pub const NONE: Self = Self {
+    pub(crate) const NONE: Self = Self {
         geometry: false,
         paint: false,
         focus: false,
@@ -242,31 +242,31 @@ impl Dirty {
         modal: false,
     };
 
-    pub const GEOMETRY: Self = Self {
+    pub(crate) const GEOMETRY: Self = Self {
         geometry: true,
         hits: true,
         ..Self::NONE
     };
 
-    pub const PAINT: Self = Self {
+    pub(crate) const PAINT: Self = Self {
         paint: true,
         ..Self::NONE
     };
 
-    pub const FOCUS: Self = Self {
+    pub(crate) const FOCUS: Self = Self {
         focus: true,
         hits: true,
         ..Self::NONE
     };
 
-    pub const INTERACTION: Self = Self {
+    pub(crate) const INTERACTION: Self = Self {
         paint: true,
         focus: true,
         hits: true,
         ..Self::NONE
     };
 
-    pub fn union(self, other: Self) -> Self {
+    pub(crate) fn union(self, other: Self) -> Self {
         Self {
             geometry: self.geometry | other.geometry,
             paint: self.paint | other.paint,
@@ -765,9 +765,9 @@ pub(crate) fn animates(content: &Content) -> bool {
     )
 }
 
-pub type TextAction<A> = Box<dyn Fn(&str) -> A>;
+pub(crate) type TextAction<A> = Box<dyn Fn(&str) -> A>;
 
-pub enum Interaction<A> {
+pub(crate) enum Interaction<A> {
     None,
     Press(A),
     Toggle {
@@ -887,7 +887,7 @@ pub fn stack<'a, A>(
     element
 }
 
-pub fn align_factor(align: Align) -> f32 {
+pub(crate) fn align_factor(align: Align) -> f32 {
     match align {
         Align::Start | Align::Baseline => 0.0,
         Align::Center => 0.5,

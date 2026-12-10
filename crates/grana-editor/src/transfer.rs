@@ -6,7 +6,7 @@ use crate::message::Message;
 
 const STOP_GAP: f32 = 0.002;
 
-pub fn edit<'a>(
+pub(crate) fn edit<'a>(
     ctx: &mut BuildContext<'_, Message>,
     salt: &str,
     channel: usize,

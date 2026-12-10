@@ -5,7 +5,7 @@ use std::path::Path;
 use grana_ui::Color;
 
 #[derive(Clone, Copy)]
-pub struct Area {
+pub(crate) struct Area {
     pub x: f32,
     pub y: f32,
     pub width: f32,
@@ -13,7 +13,7 @@ pub struct Area {
 }
 
 impl Area {
-    pub const fn new(x: f32, y: f32, width: f32, height: f32) -> Self {
+    pub(crate) const fn new(x: f32, y: f32, width: f32, height: f32) -> Self {
         Self {
             x,
             y,
@@ -22,7 +22,7 @@ impl Area {
         }
     }
 
-    pub const fn scaled(self, scale: f32) -> Self {
+    pub(crate) const fn scaled(self, scale: f32) -> Self {
         Self {
             x: self.x * scale,
             y: self.y * scale,
@@ -32,14 +32,14 @@ impl Area {
     }
 }
 
-pub struct Canvas {
+pub(crate) struct Canvas {
     width: u32,
     height: u32,
     pixels: Vec<u8>,
 }
 
 impl Canvas {
-    pub fn new(width: u32, height: u32) -> Self {
+    pub(crate) fn new(width: u32, height: u32) -> Self {
         Self {
             width,
             height,
@@ -47,21 +47,21 @@ impl Canvas {
         }
     }
 
-    pub fn fill(&mut self, color: Color) {
+    pub(crate) fn fill(&mut self, color: Color) {
         let bytes = bytes(color);
         for pixel in self.pixels.as_chunks_mut::<4>().0 {
             pixel.copy_from_slice(&bytes);
         }
     }
 
-    pub fn rounded(&mut self, area: Area, radius: f32, color: Color) {
+    pub(crate) fn rounded(&mut self, area: Area, radius: f32, color: Color) {
         self.shade(area, color, |x, y| {
             let distance = rounded_distance(area, radius, x, y);
             (0.5 - distance).clamp(0.0, 1.0)
         });
     }
 
-    pub fn ring(&mut self, area: Area, radius: f32, thickness: f32, color: Color) {
+    pub(crate) fn ring(&mut self, area: Area, radius: f32, thickness: f32, color: Color) {
         let inner = Area::new(
             area.x + thickness,
             area.y + thickness,
@@ -76,7 +76,7 @@ impl Canvas {
         });
     }
 
-    pub fn circle(&mut self, center: (f32, f32), radius: f32, color: Color) {
+    pub(crate) fn circle(&mut self, center: (f32, f32), radius: f32, color: Color) {
         let area = Area::new(
             center.0 - radius,
             center.1 - radius,
@@ -89,7 +89,7 @@ impl Canvas {
         });
     }
 
-    pub fn line(&mut self, from: (f32, f32), to: (f32, f32), thickness: f32, color: Color) {
+    pub(crate) fn line(&mut self, from: (f32, f32), to: (f32, f32), thickness: f32, color: Color) {
         let half = thickness * 0.5;
         let area = Area::new(
             from.0.min(to.0) - half,
@@ -112,7 +112,7 @@ impl Canvas {
         });
     }
 
-    pub fn glow(&mut self, center: (f32, f32), radius: f32, color: Color) {
+    pub(crate) fn glow(&mut self, center: (f32, f32), radius: f32, color: Color) {
         let area = Area::new(
             center.0 - radius,
             center.1 - radius,
@@ -133,7 +133,7 @@ impl Canvas {
         }
     }
 
-    pub fn blit(&mut self, image: &[u8], size: u32, at: (i32, i32)) {
+    pub(crate) fn blit(&mut self, image: &[u8], size: u32, at: (i32, i32)) {
         for y in 0..size {
             for x in 0..size {
                 let index = ((y * size + x) * 4) as usize;
@@ -156,12 +156,12 @@ impl Canvas {
         }
     }
 
-    pub fn set(&mut self, x: u32, y: u32, color: Color) {
+    pub(crate) fn set(&mut self, x: u32, y: u32, color: Color) {
         let index = ((y * self.width + x) * 4) as usize;
         self.pixels[index..index + 4].copy_from_slice(&bytes(color));
     }
 
-    pub fn write(&self, path: &Path) -> io::Result<()> {
+    pub(crate) fn write(&self, path: &Path) -> io::Result<()> {
         let file = File::create(path)?;
         let mut encoder = png::Encoder::new(BufWriter::new(file), self.width, self.height);
         encoder.set_color(png::ColorType::Rgba);
@@ -221,7 +221,7 @@ impl Canvas {
     }
 }
 
-pub fn bytes(color: Color) -> [u8; 4] {
+pub(crate) fn bytes(color: Color) -> [u8; 4] {
     [
         (color.red * 255.0).round().clamp(0.0, 255.0) as u8,
         (color.green * 255.0).round().clamp(0.0, 255.0) as u8,

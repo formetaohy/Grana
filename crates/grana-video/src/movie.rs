@@ -65,7 +65,12 @@ impl MediaBox {
 }
 
 impl Movie {
-    pub fn create(path: &Path, size: [u32; 2], fps: u32, format: Format) -> Result<Self, Error> {
+    pub(crate) fn create(
+        path: &Path,
+        size: [u32; 2],
+        fps: u32,
+        format: Format,
+    ) -> Result<Self, Error> {
         let atomic = grana_file::Atomic::file(path).map_err(|error| Error::Write {
             path: path.to_path_buf(),
             detail: error.to_string(),
@@ -91,11 +96,11 @@ impl Movie {
         })
     }
 
-    pub fn size(&self) -> [u32; 2] {
+    pub(crate) fn size(&self) -> [u32; 2] {
         self.size
     }
 
-    pub fn sample(&mut self, bytes: &[u8], key: bool) -> Result<(), Error> {
+    pub(crate) fn sample(&mut self, bytes: &[u8], key: bool) -> Result<(), Error> {
         let length = sample_length(bytes.len())?;
         if !self
             .media
@@ -116,7 +121,7 @@ impl Movie {
         Ok(())
     }
 
-    pub fn finish(mut self, codec: Codec) -> Result<(), Error> {
+    pub(crate) fn finish(mut self, codec: Codec) -> Result<(), Error> {
         assert_eq!(
             codec.format(),
             self.format,

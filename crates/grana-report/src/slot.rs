@@ -7,7 +7,7 @@ struct Slot<T> {
     value: Option<T>,
 }
 
-pub fn serialize<S, T>(values: &[Option<T>], serializer: S) -> Result<S::Ok, S::Error>
+pub(crate) fn serialize<S, T>(values: &[Option<T>], serializer: S) -> Result<S::Ok, S::Error>
 where
     S: Serializer,
     T: Clone + Serialize,
@@ -20,7 +20,7 @@ where
         .serialize(serializer)
 }
 
-pub fn deserialize<'de, D, T>(deserializer: D) -> Result<Vec<Option<T>>, D::Error>
+pub(crate) fn deserialize<'de, D, T>(deserializer: D) -> Result<Vec<Option<T>>, D::Error>
 where
     D: Deserializer<'de>,
     T: Deserialize<'de>,

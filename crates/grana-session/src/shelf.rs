@@ -110,7 +110,7 @@ pub struct ShelfReads {
     pub share: u64,
 }
 
-pub struct Shelf {
+pub(crate) struct Shelf {
     total: u64,
     time: u64,
     slots: Vec<Slot>,
@@ -133,7 +133,7 @@ impl Default for Shelf {
 }
 
 impl Shelf {
-    pub fn new() -> Self {
+    pub(crate) fn new() -> Self {
         Self::default()
     }
 
@@ -159,7 +159,7 @@ impl Shelf {
         }
     }
 
-    pub fn enter(&mut self, time: u32, carried: Option<u32>) {
+    pub(crate) fn enter(&mut self, time: u32, carried: Option<u32>) {
         if self.slots.first().map(|slot| slot.time) != Some(time) {
             self.prior = self.slots.first().map(|slot| slot.time);
             let slot = self.take(time).unwrap_or_else(|| Slot::new(time));
@@ -175,22 +175,22 @@ impl Shelf {
         self.prune();
     }
 
-    pub fn demand(&mut self, time: u32, bytes: u64) {
+    pub(crate) fn demand(&mut self, time: u32, bytes: u64) {
         self.demand.insert(time, bytes);
     }
 
-    pub fn hold(&mut self, request: BrickRequest, brick: PackedBrick) {
+    pub(crate) fn hold(&mut self, request: BrickRequest, brick: PackedBrick) {
         self.keep(request, brick, false);
     }
 
-    pub fn hold_prefetched(&mut self, request: BrickRequest, brick: PackedBrick) {
+    pub(crate) fn hold_prefetched(&mut self, request: BrickRequest, brick: PackedBrick) {
         if self.keep(request, brick, true) {
             self.prefetched_holds = self.prefetched_holds.saturating_add(1);
             self.prefetch.insert(request);
         }
     }
 
-    pub fn get(&mut self, request: &BrickRequest) -> Option<PackedBrick> {
+    pub(crate) fn get(&mut self, request: &BrickRequest) -> Option<PackedBrick> {
         let brick = self
             .slots
             .iter_mut()
@@ -204,34 +204,34 @@ impl Shelf {
         Some(brick)
     }
 
-    pub fn holds(&self, request: &BrickRequest) -> bool {
+    pub(crate) fn holds(&self, request: &BrickRequest) -> bool {
         self.held.contains(request)
     }
 
-    pub fn held(&self) -> &HashSet<BrickRequest> {
+    pub(crate) fn held(&self) -> &HashSet<BrickRequest> {
         &self.held
     }
 
-    pub fn hits(&self) -> u64 {
+    pub(crate) fn hits(&self) -> u64 {
         self.hits
     }
 
-    pub fn prefetched(&self) -> u64 {
+    pub(crate) fn prefetched(&self) -> u64 {
         self.prefetched_holds
     }
 
-    pub fn prefetch_hits(&self) -> u64 {
+    pub(crate) fn prefetch_hits(&self) -> u64 {
         self.prefetch_hits
     }
 
-    pub fn times(&self) -> usize {
+    pub(crate) fn times(&self) -> usize {
         self.slots
             .iter()
             .filter(|slot| !slot.held.is_empty())
             .count()
     }
 
-    pub fn summary(&self, time: Option<u32>) -> ShelfReads {
+    pub(crate) fn summary(&self, time: Option<u32>) -> ShelfReads {
         let demand = time.and_then(|time| self.demand.get(&time).copied());
         ShelfReads {
             bricks: self.held.len(),
@@ -244,7 +244,7 @@ impl Shelf {
         }
     }
 
-    pub fn clear(&mut self) {
+    pub(crate) fn clear(&mut self) {
         self.slots.clear();
         self.demand.clear();
         self.carried = None;

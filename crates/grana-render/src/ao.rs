@@ -102,7 +102,7 @@ pub(crate) struct AoPipeline {
 }
 
 impl AoPipeline {
-    pub fn new(device: &Device, layouts: &Layouts, pipelines: &Pipelines) -> Self {
+    pub(crate) fn new(device: &Device, layouts: &Layouts, pipelines: &Pipelines) -> Self {
         let gtao = pipeline(
             device,
             &layouts.ao_pipeline,
@@ -124,7 +124,12 @@ impl AoPipeline {
 }
 
 impl Ao {
-    pub fn new(device: &Device, layouts: &Layouts, pipeline: &AoPipeline, size: [u32; 2]) -> Self {
+    pub(crate) fn new(
+        device: &Device,
+        layouts: &Layouts,
+        pipeline: &AoPipeline,
+        size: [u32; 2],
+    ) -> Self {
         assert!(
             size[0] > 0 && size[1] > 0,
             "an ambient occlusion target covers a positive surface"
@@ -201,15 +206,15 @@ impl Ao {
         }
     }
 
-    pub fn bytes(&self) -> u64 {
+    pub(crate) fn bytes(&self) -> u64 {
         self.bytes
     }
 
-    pub fn group(&self) -> &BindGroup {
+    pub(crate) fn group(&self) -> &BindGroup {
         &self.read
     }
 
-    pub fn evaluate(&self, evaluate: Evaluate<'_>) {
+    pub(crate) fn evaluate(&self, evaluate: Evaluate<'_>) {
         let Evaluate {
             upload,
             slot,

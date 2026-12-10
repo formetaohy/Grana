@@ -2,7 +2,7 @@ use crate::Result;
 use crate::error::Error;
 use crate::model::decoder::{residency, workspace};
 
-pub const SIDE: usize = 1024;
+pub(crate) const SIDE: usize = 1024;
 
 const DEFAULT_SPLITS: usize = 16;
 const QUERIES: usize = 256;

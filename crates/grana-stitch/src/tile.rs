@@ -75,8 +75,13 @@ pub fn unfold(path: &Path) -> Result<Folder, Error> {
         let entries = std::fs::read_dir(path)
             .map_err(|error| Error::new(format!("failed to read {}: {error}", path.display())))?;
         let mut files = entries
-            .filter_map(|entry| entry.ok())
-            .map(|entry| entry.path())
+            .map(|entry| {
+                entry.map(|entry| entry.path()).map_err(|error| {
+                    Error::new(format!("failed to read {}: {error}", path.display()))
+                })
+            })
+            .collect::<Result<Vec<PathBuf>, Error>>()?
+            .into_iter()
             .filter(|path| grana_image::is_image(path))
             .collect::<Vec<PathBuf>>();
         files.sort_by(|left, right| natural(left, right));

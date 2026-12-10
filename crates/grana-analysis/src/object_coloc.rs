@@ -12,7 +12,7 @@ use crate::work;
 
 pub type LabelRead<'a> = dyn Fn(&[Range<u32>; 3]) -> Result<Vec<u32>, Fault> + Sync + 'a;
 
-pub const OBJECT_COLOC_FIELDS: usize = 6;
+pub(crate) const OBJECT_COLOC_FIELDS: usize = 6;
 
 const TILE: [u32; 3] = [128, 128, 16];
 

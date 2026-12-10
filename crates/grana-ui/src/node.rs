@@ -13,9 +13,9 @@ use crate::paint::Instances;
 use crate::style::Surface;
 use crate::widget::LoadingAnimator;
 
-pub type NodeId = DefaultKey;
+pub(crate) type NodeId = DefaultKey;
 
-pub const SPRING: Spring = Spring::new(0.16, 0.0);
+pub(crate) const SPRING: Spring = Spring::new(0.16, 0.0);
 
 pub(crate) struct Runtime {
     pub hover: Animated,
@@ -38,7 +38,7 @@ pub(crate) struct Runtime {
 }
 
 impl Runtime {
-    pub fn new(content: &Content) -> Self {
+    pub(crate) fn new(content: &Content) -> Self {
         let (value, extent) = match content {
             Content::Toggle(toggle) => (if toggle.value { 1.0 } else { 0.0 }, 0.0),
             Content::Checkbox(checkbox) => (if checkbox.value { 1.0 } else { 0.0 }, 0.0),
@@ -150,7 +150,7 @@ pub(crate) struct Node<A> {
 }
 
 impl<A> Node<A> {
-    pub fn new(
+    pub(crate) fn new(
         key: Key,
         kind: ContentKind,
         layout: Layout,
@@ -213,11 +213,11 @@ impl<A> Node<A> {
         }
     }
 
-    pub fn interactive(&self) -> bool {
+    pub(crate) fn interactive(&self) -> bool {
         self.interaction.is_interactive()
     }
 
-    pub fn scroll_axis(&self) -> Axis {
+    pub(crate) fn scroll_axis(&self) -> Axis {
         self.scroll_spec.map_or(Axis::Column, |scroll| scroll.axis)
     }
 }

@@ -11,7 +11,7 @@ const LABEL_WIDTH: f32 = 38.0;
 
 const LABEL_LIMIT: usize = 12;
 
-pub fn paint(
+pub(crate) fn paint(
     painter: &mut Painter,
     rect: Rect,
     enrichment: &Enrichment,

@@ -270,6 +270,6 @@ impl RegisterInput {
     }
 }
 
-pub fn drift_base(scene: &Scene, channel: usize) -> Drift {
+pub(crate) fn drift_base(scene: &Scene, channel: usize) -> Drift {
     scene.drift(channel).cloned().unwrap_or_default()
 }

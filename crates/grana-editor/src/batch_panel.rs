@@ -104,7 +104,10 @@ fn stamp(
     hasher.finish()
 }
 
-pub fn view<'a>(ctx: &mut BuildContext<'_, Message>, state: &'a View<'a>) -> Element<'a, Message> {
+pub(crate) fn view<'a>(
+    ctx: &mut BuildContext<'_, Message>,
+    state: &'a View<'a>,
+) -> Element<'a, Message> {
     let col_a = grana_ui::column()
         .width(Length::Fixed(400.0))
         .gap(8.0)

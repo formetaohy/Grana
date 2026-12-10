@@ -12,7 +12,7 @@ const ADJACENCY_FLOOR: u64 = 64;
 
 const NAMED_EVERY: u32 = 2;
 
-pub const LABEL_LIMIT: u32 = 65535;
+pub(crate) const LABEL_LIMIT: u32 = 65535;
 
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Evidence {

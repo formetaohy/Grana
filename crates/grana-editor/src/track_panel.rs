@@ -21,7 +21,7 @@ const SIDE: f32 = 10.0;
 const INSPECTOR_WIDTH: f32 = 316.0;
 const UNCERTAIN: f64 = 0.8;
 
-pub fn view<'a>(
+pub(crate) fn view<'a>(
     ctx: &mut BuildContext<'_, Message>,
     state: &'a View<'a>,
     rect: Rect,
@@ -106,7 +106,7 @@ fn select(state: &View<'_>, sets: &[ObjectSetId]) -> ObjectSetId {
         .unwrap_or(sets[0])
 }
 
-pub fn entry<'a>(
+pub(crate) fn entry<'a>(
     ctx: &mut BuildContext<'_, Message>,
     state: &'a View<'a>,
     set: ObjectSetId,

@@ -17,7 +17,7 @@ const CLOSE: f32 = 32.0;
 const TRACK_WIDTH: f32 = 624.0;
 const TRACK_HEIGHT: f32 = 10.0;
 
-pub fn write(dir: &Path) -> io::Result<()> {
+pub(crate) fn write(dir: &Path) -> io::Result<()> {
     let palette = Palette::dark();
     for scale in SCALES {
         let suffix = suffix(scale);

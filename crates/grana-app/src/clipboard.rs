@@ -1,11 +1,11 @@
 use grana_ui::Clipboard;
 
-pub struct SystemClipboard {
+pub(crate) struct SystemClipboard {
     clipboard: arboard::Clipboard,
 }
 
 impl SystemClipboard {
-    pub fn new() -> Option<Self> {
+    pub(crate) fn new() -> Option<Self> {
         match arboard::Clipboard::new() {
             Ok(clipboard) => Some(Self { clipboard }),
             Err(error) => {

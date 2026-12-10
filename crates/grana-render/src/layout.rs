@@ -57,7 +57,7 @@ pub(crate) struct Layouts {
 }
 
 impl Layouts {
-    pub fn new(device: &Device) -> Self {
+    pub(crate) fn new(device: &Device) -> Self {
         let scene = device.create_bind_group_layout(&BindGroupLayoutDescriptor {
             label: Some("grana.scene.layout"),
             entries: &[

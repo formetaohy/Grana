@@ -16,7 +16,7 @@ const STALE: Duration = Duration::from_secs(30 * 24 * 60 * 60);
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub struct Entry {
+pub(crate) struct Entry {
     name: String,
     target: String,
     project: Option<String>,
@@ -26,7 +26,7 @@ pub struct Entry {
 }
 
 impl Entry {
-    pub fn new(name: &str, target: &str, project: Option<&Path>, fingerprint: &str) -> Self {
+    pub(crate) fn new(name: &str, target: &str, project: Option<&Path>, fingerprint: &str) -> Self {
         assert!(
             !name.trim().is_empty(),
             "a recovery names the dataset it holds"
@@ -49,28 +49,28 @@ impl Entry {
         }
     }
 
-    pub fn name(&self) -> &str {
+    pub(crate) fn name(&self) -> &str {
         &self.name
     }
 
-    pub fn target(&self) -> &str {
+    pub(crate) fn target(&self) -> &str {
         &self.target
     }
 
-    pub fn project(&self) -> Option<&Path> {
+    pub(crate) fn project(&self) -> Option<&Path> {
         self.project.as_deref().map(Path::new)
     }
 
-    pub fn fingerprint(&self) -> &str {
+    pub(crate) fn fingerprint(&self) -> &str {
         &self.fingerprint
     }
 
-    pub fn age(&self) -> u64 {
+    pub(crate) fn age(&self) -> u64 {
         now().saturating_sub(self.saved)
     }
 }
 
-pub struct Recovery {
+pub(crate) struct Recovery {
     root: Option<PathBuf>,
     entry: Option<Entry>,
     refused: bool,
@@ -83,12 +83,12 @@ impl Default for Recovery {
 }
 
 impl Recovery {
-    pub fn persistent() -> Self {
+    pub(crate) fn persistent() -> Self {
         let root = grana_dir::cache().map(|root| root.join("recovery"));
         Self::at(root)
     }
 
-    pub fn at(root: Option<PathBuf>) -> Self {
+    pub(crate) fn at(root: Option<PathBuf>) -> Self {
         let mut store = Self::idle();
         let Some(root) = root else {
             return store;
@@ -132,26 +132,26 @@ impl Recovery {
         }
     }
 
-    pub fn entry(&self) -> Option<&Entry> {
+    pub(crate) fn entry(&self) -> Option<&Entry> {
         self.entry.as_ref()
     }
 
-    pub fn snapshot(&self) -> Option<PathBuf> {
+    pub(crate) fn snapshot(&self) -> Option<PathBuf> {
         let root = self.root.as_ref()?;
         let entry = self.entry.as_ref()?;
         let path = root.join(SNAPSHOT);
         holds(root, entry).then_some(path)
     }
 
-    pub fn refused(&self) -> bool {
+    pub(crate) fn refused(&self) -> bool {
         self.refused
     }
 
-    pub fn refuse(&mut self) {
+    pub(crate) fn refuse(&mut self) {
         self.refused = true;
     }
 
-    pub fn start(
+    pub(crate) fn start(
         &self,
         project: Project,
         entry: Entry,
@@ -163,7 +163,11 @@ impl Recovery {
         ))
     }
 
-    pub fn write(&mut self, project: Project, entry: Entry) -> Result<(), grana_i18n::Fault> {
+    pub(crate) fn write(
+        &mut self,
+        project: Project,
+        entry: Entry,
+    ) -> Result<(), grana_i18n::Fault> {
         let Some(root) = self.root.clone() else {
             return Err(grana_i18n::Fault::RecoveryStore);
         };
@@ -173,12 +177,12 @@ impl Recovery {
         Ok(())
     }
 
-    pub fn accept(&mut self, entry: Entry) {
+    pub(crate) fn accept(&mut self, entry: Entry) {
         self.refused = false;
         self.entry = Some(entry);
     }
 
-    pub fn discard(&mut self) {
+    pub(crate) fn discard(&mut self) {
         self.entry = None;
         if let Some(root) = self.root.as_ref() {
             discard(root);

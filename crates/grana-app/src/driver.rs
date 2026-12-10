@@ -17,7 +17,7 @@ const OPEN_LIMIT: Duration = Duration::from_secs(600);
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-pub struct Script {
+pub(crate) struct Script {
     output: PathBuf,
     width: u32,
     height: u32,
@@ -203,7 +203,7 @@ fn plain_stem(stem: &str) -> Result<String, String> {
         .ok_or_else(|| format!("a session step image name `{stem}` is a plain file name"))
 }
 
-pub fn run(input: &Path, script: &Path) -> Result<PathBuf, String> {
+pub(crate) fn run(input: &Path, script: &Path) -> Result<PathBuf, String> {
     let script = read(script)?;
     if script.width == 0 || script.height == 0 {
         return Err("a session script sizes its viewport to at least one pixel".to_string());

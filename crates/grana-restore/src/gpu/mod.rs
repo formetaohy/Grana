@@ -24,7 +24,7 @@ pub(crate) struct Dims {
     padded: [u32; 4],
 }
 
-pub struct Gpu {
+pub(crate) struct Gpu {
     device: wgpu::Device,
     queue: wgpu::Queue,
     pipelines: Pipelines,
@@ -33,7 +33,7 @@ pub struct Gpu {
 }
 
 impl Gpu {
-    pub fn new() -> Result<Self, String> {
+    pub(crate) fn new() -> Result<Self, String> {
         let headless = grana_gpu::Headless::shared()?;
         let pipelines = Pipelines::new(&headless.device);
         Ok(Self {
@@ -45,7 +45,7 @@ impl Gpu {
         })
     }
 
-    pub fn restore_batch(
+    pub(crate) fn restore_batch(
         &mut self,
         bank: &KernelBank,
         jobs: &[Job<'_>],

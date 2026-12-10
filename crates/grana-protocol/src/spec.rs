@@ -130,7 +130,7 @@ pub struct PairSpec {
     pub b: String,
 }
 
-pub const IDENTITY_KEY: &str = "identity";
+pub(crate) const IDENTITY_KEY: &str = "identity";
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]

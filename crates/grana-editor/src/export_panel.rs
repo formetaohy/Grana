@@ -32,7 +32,7 @@ const IMAGE_WIDTHS: [u32; 5] = [0, 1280, 1920, 2560, 3840];
 const MOVIE_WIDTHS: [u32; 4] = [1280, 1920, 2560, 3840];
 const MESH_FORMATS: [MeshFormat; 3] = [MeshFormat::Obj, MeshFormat::Stl, MeshFormat::Glb];
 
-pub fn view<'a>(
+pub(crate) fn view<'a>(
     ctx: &mut BuildContext<'_, Message>,
     full: Rect,
     state: &'a View<'a>,

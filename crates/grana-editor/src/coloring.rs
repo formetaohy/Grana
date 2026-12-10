@@ -5,7 +5,7 @@ use grana_ui::{Align, BuildContext, Color, Element, Length, Level, Role, TextSty
 
 use crate::message::Message;
 
-pub struct Input<'a> {
+pub(crate) struct Input<'a> {
     pub salt: &'a str,
     pub set: ObjectSetId,
     pub coloring: &'a Coloring<ObjectColor>,
@@ -15,7 +15,7 @@ pub struct Input<'a> {
     pub width: f32,
 }
 
-pub fn edit<'a>(
+pub(crate) fn edit<'a>(
     ctx: &mut BuildContext<'_, Message>,
     input: Input<'_>,
 ) -> Vec<Element<'a, Message>> {

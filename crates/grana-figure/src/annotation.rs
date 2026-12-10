@@ -136,7 +136,7 @@ fn segment_distance(point: Vec2, from: Vec2, to: Vec2) -> (f32, f32) {
     ((point - (from + axis * along)).length(), along)
 }
 
-pub fn paint(painter: &mut Painter, pane: Rect, placed: &[Placed]) {
+pub(crate) fn paint(painter: &mut Painter, pane: Rect, placed: &[Placed]) {
     if placed.is_empty() {
         return;
     }
@@ -228,7 +228,13 @@ fn chip(painter: &mut Painter, at: Vec2, text: &str, accent: Color, occupied: &m
     );
 }
 
-pub fn pending(painter: &mut Painter, pane: Rect, view_projection: Mat4, rect: Rect, at: [f32; 3]) {
+pub(crate) fn pending(
+    painter: &mut Painter,
+    pane: Rect,
+    view_projection: Mat4,
+    rect: Rect,
+    at: [f32; 3],
+) {
     let Some(center) = project(view_projection, Vec3::from(at), rect) else {
         return;
     };

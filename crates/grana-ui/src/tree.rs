@@ -7,12 +7,12 @@ use crate::element::{
 };
 use crate::node::{Node, NodeId};
 
-pub struct Reconciled<A> {
+pub(crate) struct Reconciled<A> {
     pub removed: Vec<NodeId>,
     pub committed: Vec<A>,
 }
 
-pub struct Tree<A> {
+pub(crate) struct Tree<A> {
     pub nodes: SlotMap<NodeId, Node<A>>,
     pub root: NodeId,
     pub anchors: HashMap<Key, NodeId>,
@@ -32,7 +32,7 @@ pub struct Tree<A> {
 }
 
 impl<A> Tree<A> {
-    pub fn new() -> Self {
+    pub(crate) fn new() -> Self {
         let mut nodes = SlotMap::with_key();
         let root = nodes.insert(Node::new(
             Key::new("root"),
@@ -61,7 +61,7 @@ impl<A> Tree<A> {
         }
     }
 
-    pub fn apply<'a>(
+    pub(crate) fn apply<'a>(
         &mut self,
         element: Element<'a, A>,
         canvases: &mut slotmap::SecondaryMap<NodeId, CanvasPaint<'a>>,
@@ -355,11 +355,11 @@ impl<A> Tree<A> {
         self.layout = true;
     }
 
-    pub fn invalidate_layout(&mut self, id: NodeId) {
+    pub(crate) fn invalidate_layout(&mut self, id: NodeId) {
         self.dirty_layout(id);
     }
 
-    pub fn invalidate_arrange(&mut self, id: NodeId) {
+    pub(crate) fn invalidate_arrange(&mut self, id: NodeId) {
         let mut current = Some(id);
         while let Some(node) = current {
             if self.nodes[node].arrange_dirty {
@@ -371,11 +371,11 @@ impl<A> Tree<A> {
         self.layout = true;
     }
 
-    pub fn node_at(&self, key: Key) -> Option<NodeId> {
+    pub(crate) fn node_at(&self, key: Key) -> Option<NodeId> {
         self.anchors.get(&key).copied()
     }
 
-    pub fn mark_dirty(&mut self) {
+    pub(crate) fn mark_dirty(&mut self) {
         for node in self.nodes.values_mut() {
             node.measure_dirty = true;
             node.measure_valid = false;

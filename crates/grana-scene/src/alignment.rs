@@ -68,7 +68,7 @@ impl Alignment {
     }
 }
 
-pub fn displaced(from: &Warp, to: &Warp, point: [f32; 3]) -> [f32; 3] {
+pub(crate) fn displaced(from: &Warp, to: &Warp, point: [f32; 3]) -> [f32; 3] {
     let offset = from.sample(point);
     let raw = [0, 1, 2].map(|axis| point[axis] + offset[axis]);
     let offset = to.sample(raw);

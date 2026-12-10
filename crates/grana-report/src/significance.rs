@@ -132,7 +132,7 @@ pub fn all(metrics: &[Metric], groups: &[Comparison]) -> Vec<Significance> {
     tests
 }
 
-pub fn tests(metrics: &[Metric], groups: &[Comparison]) -> Vec<Significance> {
+pub(crate) fn tests(metrics: &[Metric], groups: &[Comparison]) -> Vec<Significance> {
     let mut tested = Vec::new();
     for (first, second) in pairs(groups) {
         for (index, metric) in metrics.iter().enumerate() {

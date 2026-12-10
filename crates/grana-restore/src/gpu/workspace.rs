@@ -21,7 +21,7 @@ pub(crate) struct Workspace {
 }
 
 impl Workspace {
-    pub fn new(
+    pub(crate) fn new(
         device: &Device,
         queue: &Queue,
         pipelines: &Pipelines,
@@ -129,15 +129,15 @@ impl Workspace {
         }
     }
 
-    pub fn group(&self, current: usize) -> &BindGroup {
+    pub(crate) fn group(&self, current: usize) -> &BindGroup {
         &self.groups[current]
     }
 
-    pub fn bytes(&self) -> u64 {
+    pub(crate) fn bytes(&self) -> u64 {
         self.voxels * 4
     }
 
-    pub fn memory(&self) -> u64 {
+    pub(crate) fn memory(&self) -> u64 {
         self.measured.size()
             + self.estimate[0].size()
             + self.estimate[1].size()
@@ -149,17 +149,17 @@ impl Workspace {
             + self.uniforms.size()
     }
 
-    pub fn fits_taps(&self, bytes: u64) -> bool {
+    pub(crate) fn fits_taps(&self, bytes: u64) -> bool {
         self.taps.size() >= bytes.max(16)
     }
 
-    pub fn write_source(&self, queue: &Queue, values: &[f32]) {
+    pub(crate) fn write_source(&self, queue: &Queue, values: &[f32]) {
         let bytes = bytemuck::cast_slice(values);
         queue.write_buffer(&self.measured, 0, bytes);
         queue.write_buffer(&self.estimate[0], 0, bytes);
     }
 
-    pub fn write_uniforms(&self, queue: &Queue, uniform: &Dims) {
+    pub(crate) fn write_uniforms(&self, queue: &Queue, uniform: &Dims) {
         queue.write_buffer(&self.uniforms, 0, bytemuck::bytes_of(uniform));
     }
 }

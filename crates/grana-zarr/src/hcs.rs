@@ -427,7 +427,7 @@ pub fn group_path(path: &Path) -> String {
     }
 }
 
-pub fn join(group: &str, path: &str) -> String {
+pub(crate) fn join(group: &str, path: &str) -> String {
     let path = path.trim_start_matches('/');
     let group = group.trim_end_matches('/');
     if group.is_empty() {

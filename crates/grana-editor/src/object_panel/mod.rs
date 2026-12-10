@@ -40,7 +40,7 @@ fn width() -> f32 {
     crate::inspector::panel_width() - PAD * 2.0
 }
 
-pub fn view<'a>(
+pub(crate) fn view<'a>(
     ctx: &mut BuildContext<'_, Message>,
     state: &'a View<'a>,
 ) -> Vec<Element<'a, Message>> {

@@ -39,14 +39,14 @@ const _: () = {
 };
 
 impl BrickRecord {
-    pub const MISSING: Self = Self {
+    pub(crate) const MISSING: Self = Self {
         slot: 0,
         flags: 0,
         time: u32::MAX,
         content: 0,
     };
 
-    pub const fn hollow(time: u32, content: u32) -> Self {
+    pub(crate) const fn hollow(time: u32, content: u32) -> Self {
         Self {
             slot: 0,
             flags: HOLLOW_FLAG,
@@ -55,7 +55,7 @@ impl BrickRecord {
         }
     }
 
-    pub const fn new(slot: u32, time: u32, content: u32) -> Self {
+    pub(crate) const fn new(slot: u32, time: u32, content: u32) -> Self {
         Self {
             slot,
             flags: 0,
@@ -64,11 +64,11 @@ impl BrickRecord {
         }
     }
 
-    pub fn time(&self) -> u32 {
+    pub(crate) fn time(&self) -> u32 {
         self.time
     }
 
-    pub fn is_hollow(&self) -> bool {
+    pub(crate) fn is_hollow(&self) -> bool {
         self.flags & HOLLOW_FLAG != 0
     }
 }
@@ -96,7 +96,7 @@ impl BrickArena {
         (first < pyramid.level_count()).then_some((first, records))
     }
 
-    pub fn new(device: &Device, pyramid: &Pyramid, limit: usize) -> Option<Self> {
+    pub(crate) fn new(device: &Device, pyramid: &Pyramid, limit: usize) -> Option<Self> {
         let counts = (0..pyramid.level_count())
             .map(|level| BrickGrid::new(pyramid.level(level).extent()).count())
             .collect::<Vec<_>>();
@@ -129,27 +129,27 @@ impl BrickArena {
         })
     }
 
-    pub fn buffer(&self) -> &Buffer {
+    pub(crate) fn buffer(&self) -> &Buffer {
         &self.buffer
     }
 
-    pub fn samples(&self) -> &Buffer {
+    pub(crate) fn samples(&self) -> &Buffer {
         &self.samples
     }
 
-    pub fn first(&self) -> usize {
+    pub(crate) fn first(&self) -> usize {
         self.first
     }
 
-    pub fn records(&self) -> usize {
+    pub(crate) fn records(&self) -> usize {
         self.records
     }
 
-    pub fn bytes(&self) -> u64 {
+    pub(crate) fn bytes(&self) -> u64 {
         charge(self.records)
     }
 
-    pub fn base(&self, level: usize) -> u32 {
+    pub(crate) fn base(&self, level: usize) -> u32 {
         assert!(
             level >= self.first && level < self.bases.len(),
             "the arena holds the records of a reachable level"
@@ -179,7 +179,7 @@ pub(crate) struct BrickTable {
 }
 
 impl BrickTable {
-    pub fn new(level: usize, source: Level, atlas: [u32; 3], base: u32) -> Self {
+    pub(crate) fn new(level: usize, source: Level, atlas: [u32; 3], base: u32) -> Self {
         let grid = BrickGrid::new(source.extent());
         let (low, high) = source.bounds();
         let bounds = (Vec3::from(low), Vec3::from(high));
@@ -214,11 +214,11 @@ impl BrickTable {
         }
     }
 
-    pub fn record_base(&self) -> u32 {
+    pub(crate) fn record_base(&self) -> u32 {
         self.base
     }
 
-    pub fn relation(&self, target: &Self) -> (Vec3, Vec3) {
+    pub(crate) fn relation(&self, target: &Self) -> (Vec3, Vec3) {
         for (row, column) in [(0, 1), (0, 2), (1, 2)] {
             let cross = self.inverses[row].dot(target.axes[column]);
             assert!(
@@ -240,7 +240,7 @@ impl BrickTable {
         (scale, shift)
     }
 
-    pub fn rebase(
+    pub(crate) fn rebase(
         &mut self,
         upload: &mut Upload,
         time: u32,
@@ -271,7 +271,7 @@ impl BrickTable {
         self.content = content;
     }
 
-    pub fn content(&self) -> u32 {
+    pub(crate) fn content(&self) -> u32 {
         self.content
     }
 
@@ -279,7 +279,7 @@ impl BrickTable {
         self.dirty.push(index..index + 1);
     }
 
-    pub fn rewrite(&mut self, upload: &mut Upload, arena: &BrickArena) {
+    pub(crate) fn rewrite(&mut self, upload: &mut Upload, arena: &BrickArena) {
         assert!(
             self.base as usize + self.records.len() <= arena.records(),
             "a brick table lies inside the arena"
@@ -293,7 +293,7 @@ impl BrickTable {
         );
     }
 
-    pub fn flush(&mut self, upload: &mut Upload, arena: &BrickArena) {
+    pub(crate) fn flush(&mut self, upload: &mut Upload, arena: &BrickArena) {
         if self.dirty.is_empty() {
             return;
         }
@@ -320,7 +320,7 @@ impl BrickTable {
         }
     }
 
-    pub fn set_record(&mut self, arena: &BrickArena, index: usize, record: BrickRecord) {
+    pub(crate) fn set_record(&mut self, arena: &BrickArena, index: usize, record: BrickRecord) {
         assert!(
             self.base as usize + index < arena.records(),
             "a brick record lies inside the arena"
@@ -332,7 +332,7 @@ impl BrickTable {
         self.mark(index);
     }
 
-    pub fn drop_record(&mut self, arena: &BrickArena, index: usize, time: u32) -> bool {
+    pub(crate) fn drop_record(&mut self, arena: &BrickArena, index: usize, time: u32) -> bool {
         if self.records[index].time() != time {
             return false;
         }
@@ -340,7 +340,7 @@ impl BrickTable {
         true
     }
 
-    pub fn drop_hollows(&mut self, arena: &BrickArena, time: u32) -> bool {
+    pub(crate) fn drop_hollows(&mut self, arena: &BrickArena, time: u32) -> bool {
         let held = self
             .records
             .iter()
@@ -354,7 +354,7 @@ impl BrickTable {
         !held.is_empty()
     }
 
-    pub fn time(&self) -> Option<u32> {
+    pub(crate) fn time(&self) -> Option<u32> {
         self.time
     }
 }

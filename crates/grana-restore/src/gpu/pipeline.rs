@@ -13,7 +13,7 @@ pub(crate) struct Pipelines {
 }
 
 impl Pipelines {
-    pub fn new(device: &Device) -> Self {
+    pub(crate) fn new(device: &Device) -> Self {
         let module = device.create_shader_module(ShaderModuleDescriptor {
             label: Some("grana.restore"),
             source: ShaderSource::Wgsl(include_str!("../shader/restore.wgsl").into()),

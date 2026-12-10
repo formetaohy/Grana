@@ -31,7 +31,7 @@ pub(crate) fn card_width() -> f32 {
     panel_width() - 24.0
 }
 
-pub fn source<'a>(
+pub(crate) fn source<'a>(
     ctx: &mut BuildContext<'_, Message>,
     state: &'a View<'a>,
 ) -> Element<'a, Message> {
@@ -71,7 +71,7 @@ fn headline(
         .map_or_else(|| text.clone(), |percent| format!("{text} · {percent}%"))
 }
 
-pub fn view_body<'a>(
+pub(crate) fn view_body<'a>(
     ctx: &mut BuildContext<'_, Message>,
     state: &'a View<'a>,
 ) -> Vec<Element<'a, Message>> {
@@ -302,7 +302,7 @@ fn plate<'a>(ctx: &mut BuildContext<'_, Message>, state: &'a View<'a>) -> Elemen
     view::card(ctx, 6.0, vec![title, caption, browse])
 }
 
-pub fn objects_body<'a>(
+pub(crate) fn objects_body<'a>(
     ctx: &mut BuildContext<'_, Message>,
     state: &'a View<'a>,
 ) -> Vec<Element<'a, Message>> {

@@ -17,7 +17,7 @@ impl ObjectSetKey {
     }
 }
 
-pub fn valid(key: &str) -> bool {
+pub(crate) fn valid(key: &str) -> bool {
     !key.is_empty()
         && key.len() <= 96
         && key.bytes().all(|byte| {

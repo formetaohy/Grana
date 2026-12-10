@@ -131,6 +131,7 @@ grana-warp = { version = "0.2.3", path = "crates/grana-warp" }
 
 [workspace.lints.rust]
 unsafe_op_in_unsafe_fn = "deny"
+unreachable_pub = "deny"
 warnings = "deny"
 
 [workspace.lints.clippy]

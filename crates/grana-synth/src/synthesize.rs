@@ -20,7 +20,7 @@ pub enum Error {
 
 #[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
-pub enum Format {
+pub(crate) enum Format {
     U8,
     U16,
     F32,
@@ -55,7 +55,7 @@ impl Format {
 
 #[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
-pub enum Pyramid {
+pub(crate) enum Pyramid {
     Derived,
     Analytic,
 }

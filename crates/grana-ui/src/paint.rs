@@ -11,16 +11,16 @@ use crate::record::Mark;
 use crate::style::{Border, Fill, Surface};
 use crate::text::{Align, Text, TextLayout, TextStyle};
 
-pub const KIND_SURFACE: u32 = 0;
-pub const KIND_GLYPH: u32 = 2;
-pub const KIND_SCENE: u32 = 3;
-pub const KIND_SEGMENT: u32 = 4;
-pub const KIND_RING: u32 = 5;
-pub const KIND_TRIANGLE: u32 = 6;
-pub const KIND_IMAGE: u32 = 7;
+pub(crate) const KIND_SURFACE: u32 = 0;
+pub(crate) const KIND_GLYPH: u32 = 2;
+pub(crate) const KIND_SCENE: u32 = 3;
+pub(crate) const KIND_SEGMENT: u32 = 4;
+pub(crate) const KIND_RING: u32 = 5;
+pub(crate) const KIND_TRIANGLE: u32 = 6;
+pub(crate) const KIND_IMAGE: u32 = 7;
 
-pub const FLAG_GRADIENT: u32 = 1 << 0;
-pub const FLAG_BORDER: u32 = 1 << 1;
+pub(crate) const FLAG_GRADIENT: u32 = 1 << 0;
+pub(crate) const FLAG_BORDER: u32 = 1 << 1;
 
 #[repr(C)]
 #[derive(Clone, Copy, Debug, PartialEq, Pod, Zeroable)]
@@ -110,15 +110,15 @@ pub(crate) struct Instances {
 }
 
 impl Instances {
-    pub fn clear(&mut self) {
+    pub(crate) fn clear(&mut self) {
         self.material.clear();
     }
 
-    pub fn len(&self) -> usize {
+    pub(crate) fn len(&self) -> usize {
         self.material.len()
     }
 
-    pub fn is_empty(&self) -> bool {
+    pub(crate) fn is_empty(&self) -> bool {
         self.material.is_empty()
     }
 }
@@ -661,7 +661,7 @@ impl<'a> Painter<'a> {
     }
 }
 
-pub fn corners_array(corners: Corners) -> [f32; 4] {
+pub(crate) fn corners_array(corners: Corners) -> [f32; 4] {
     [
         corners.top_left,
         corners.top_right,
@@ -684,7 +684,7 @@ impl Regions {
         len: 0,
     };
 
-    pub fn iter(&self) -> impl Iterator<Item = Rect> + '_ {
+    pub(crate) fn iter(&self) -> impl Iterator<Item = Rect> + '_ {
         self.rects[..self.len].iter().copied()
     }
 
@@ -730,7 +730,7 @@ pub(crate) enum Damage {
 }
 
 impl Damage {
-    pub fn add(&mut self, rect: Rect) {
+    pub(crate) fn add(&mut self, rect: Rect) {
         if rect.is_empty() {
             return;
         }
@@ -745,7 +745,7 @@ impl Damage {
         }
     }
 
-    pub fn full(&mut self) {
+    pub(crate) fn full(&mut self) {
         *self = Self::Full;
     }
 }

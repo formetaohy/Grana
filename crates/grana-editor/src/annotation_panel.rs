@@ -18,7 +18,10 @@ const POINT_HEADER: f32 = 15.0;
 const POINT_ROW: f32 = 17.0;
 const POINT_COLUMN: f32 = 44.0;
 
-pub fn view<'a>(ctx: &mut BuildContext<'_, Message>, state: &'a View<'a>) -> Element<'a, Message> {
+pub(crate) fn view<'a>(
+    ctx: &mut BuildContext<'_, Message>,
+    state: &'a View<'a>,
+) -> Element<'a, Message> {
     if !state.access.author() {
         return list_card(ctx, state);
     }

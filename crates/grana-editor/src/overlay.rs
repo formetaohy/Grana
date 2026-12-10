@@ -6,7 +6,7 @@ use grana_i18n::Language;
 use grana_scene::{Item, Scene};
 
 #[derive(Default)]
-pub struct Overlay {
+pub(crate) struct Overlay {
     stamp: Option<u64>,
     labels: Vec<Label>,
     legends: Vec<Legend>,
@@ -14,7 +14,7 @@ pub struct Overlay {
 }
 
 impl Overlay {
-    pub fn refresh(&mut self, scene: &Scene, language: Language) {
+    pub(crate) fn refresh(&mut self, scene: &Scene, language: Language) {
         let stamp = stamp(scene);
         if self.stamp == Some(stamp) && self.language == Some(language) {
             return;
@@ -25,15 +25,15 @@ impl Overlay {
         self.legends = grana_figure::legends(scene, language);
     }
 
-    pub fn labels(&self) -> &[Label] {
+    pub(crate) fn labels(&self) -> &[Label] {
         &self.labels
     }
 
-    pub fn legends(&self) -> &[Legend] {
+    pub(crate) fn legends(&self) -> &[Legend] {
         &self.legends
     }
 
-    pub fn stamp(&self) -> u64 {
+    pub(crate) fn stamp(&self) -> u64 {
         self.stamp.unwrap_or(u64::MAX)
     }
 }

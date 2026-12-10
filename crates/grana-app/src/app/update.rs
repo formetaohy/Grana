@@ -41,7 +41,7 @@ pub(super) struct Update {
 }
 
 impl Update {
-    pub fn new(preference: &Preference, wake: EventLoopProxy<Wake>) -> Self {
+    pub(crate) fn new(preference: &Preference, wake: EventLoopProxy<Wake>) -> Self {
         Self {
             executor: Executor::new(Role::Read, 1),
             running: None,
@@ -57,38 +57,38 @@ impl Update {
         }
     }
 
-    pub fn phase(&self) -> UpdatePhase {
+    pub(crate) fn phase(&self) -> UpdatePhase {
         self.phase
     }
 
-    pub fn progress(&self) -> Option<(u64, u64)> {
+    pub(crate) fn progress(&self) -> Option<(u64, u64)> {
         self.progress
     }
 
-    pub fn automatic(&self) -> bool {
+    pub(crate) fn automatic(&self) -> bool {
         self.automatic
     }
 
-    pub fn last(&self) -> Option<u64> {
+    pub(crate) fn last(&self) -> Option<u64> {
         self.last
     }
 
-    pub fn size(&self) -> Option<u64> {
+    pub(crate) fn size(&self) -> Option<u64> {
         self.offer.as_ref().map(|offer| match self.target {
             Target::Portable => offer.portable.size,
             Target::Installed { .. } => offer.installer.size,
         })
     }
 
-    pub fn notes(&self) -> Option<&str> {
+    pub(crate) fn notes(&self) -> Option<&str> {
         self.offer.as_ref().map(|offer| offer.notes.as_str())
     }
 
-    pub fn version(&self) -> Option<String> {
+    pub(crate) fn version(&self) -> Option<String> {
         self.offer.as_ref().map(|offer| offer.version.to_string())
     }
 
-    pub fn due(&self) -> bool {
+    pub(crate) fn due(&self) -> bool {
         self.automatic
             && self.running.is_none()
             && self
@@ -96,7 +96,7 @@ impl Update {
                 .is_none_or(|last| now().saturating_sub(last) >= INTERVAL)
     }
 
-    pub fn check(&mut self) {
+    pub(crate) fn check(&mut self) {
         if self.running.is_some() {
             return;
         }
@@ -118,7 +118,7 @@ impl Update {
         self.progress = None;
     }
 
-    pub fn download(&mut self) {
+    pub(crate) fn download(&mut self) {
         if self.running.is_some() {
             return;
         }
@@ -161,20 +161,20 @@ impl Update {
         self.progress = Some((0, 0));
     }
 
-    pub fn cancel(&mut self) {
+    pub(crate) fn cancel(&mut self) {
         if let Some(running) = self.running.as_ref() {
             running.cancel.store(true, Ordering::Relaxed);
         }
     }
 
-    pub fn toggle(&mut self) {
+    pub(crate) fn toggle(&mut self) {
         self.automatic = !self.automatic;
         if self.automatic {
             self.check();
         }
     }
 
-    pub fn apply(&mut self) -> Option<Result<(), grana_update::Error>> {
+    pub(crate) fn apply(&mut self) -> Option<Result<(), grana_update::Error>> {
         let staged = self.staged.take()?;
         let outcome = match &staged.artifact {
             StagedArtifact::Portable(executable) => grana_update::relaunch(executable),
@@ -183,13 +183,13 @@ impl Update {
         Some(outcome)
     }
 
-    pub fn fail(&mut self, error: &grana_update::Error) {
+    pub(crate) fn fail(&mut self, error: &grana_update::Error) {
         grana_log::error!(target: "grana::update", %error, "the update did not apply");
         self.phase = phase_of(error.failure());
         self.progress = None;
     }
 
-    pub fn poll(&mut self) -> bool {
+    pub(crate) fn poll(&mut self) -> bool {
         let Some(running) = self.running.take() else {
             return false;
         };

@@ -51,7 +51,7 @@ struct StoredUpdate {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Preference {
+pub(crate) struct Preference {
     pub language: Language,
     pub autosave: bool,
     pub budget: Option<u64>,
@@ -72,7 +72,7 @@ impl Default for Preference {
 }
 
 impl Preference {
-    pub fn load() -> Self {
+    pub(crate) fn load() -> Self {
         let Some(path) = storage() else {
             return Self::default();
         };
@@ -101,7 +101,7 @@ impl Preference {
         }
     }
 
-    pub fn save(self) -> Result<(), String> {
+    pub(crate) fn save(self) -> Result<(), String> {
         let Some(path) = storage() else {
             return Ok(());
         };

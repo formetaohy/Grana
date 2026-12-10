@@ -145,7 +145,7 @@ pub(crate) struct Ray {
 }
 
 impl FrameData {
-    pub fn new(
+    pub(crate) fn new(
         view: VolumeView<'_>,
         ladder: Ladder<'_>,
         shading: Shading,

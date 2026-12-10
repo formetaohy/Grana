@@ -4,7 +4,7 @@ use crate::trace::TraceVoxel;
 
 pub const CUBE: u32 = 8;
 pub const PAD: u32 = CUBE + 1;
-pub const PAD_VOXELS: usize = (PAD * PAD * PAD) as usize;
+pub(crate) const PAD_VOXELS: usize = (PAD * PAD * PAD) as usize;
 
 pub fn offset(local: [u32; 3]) -> usize {
     assert!(

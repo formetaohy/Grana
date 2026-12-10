@@ -485,7 +485,7 @@ struct Cull {
 }
 
 impl SplatPasses {
-    pub fn new(device: &Device, layouts: &Layouts, pipelines: &Pipelines) -> Self {
+    pub(crate) fn new(device: &Device, layouts: &Layouts, pipelines: &Pipelines) -> Self {
         let cull_module = crate::shader::module(device, "grana.splat.cull", CULL_PARTS);
         let cull_pipeline = |label: &'static str, entry: &'static str| {
             device.create_compute_pipeline(&ComputePipelineDescriptor {
@@ -669,7 +669,7 @@ impl SplatPasses {
         }
     }
 
-    pub fn clear(&mut self) {
+    pub(crate) fn clear(&mut self) {
         self.slots.clear();
         self.active.clear();
         self.pickable.clear();
@@ -682,7 +682,7 @@ impl SplatPasses {
         self.cull_key = None;
     }
 
-    pub fn set(
+    pub(crate) fn set(
         &mut self,
         device: &Device,
         upload: &mut grana_gpu::Upload,
@@ -764,25 +764,25 @@ impl SplatPasses {
         self.epoch = self.epoch.wrapping_add(1);
     }
 
-    pub fn ranges(&self) -> Vec<Range> {
+    pub(crate) fn ranges(&self) -> Vec<Range> {
         self.ranges.clone()
     }
 
-    pub fn resolve(ranges: &[Range], index: u32) -> Option<(u64, u8, u32)> {
+    pub(crate) fn resolve(ranges: &[Range], index: u32) -> Option<(u64, u8, u32)> {
         let (start, _, key, level) = ranges
             .iter()
             .find(|(start, end, ..)| index >= *start && index < *end)?;
         Some((*key, *level, index - start))
     }
 
-    pub fn rewind(&self, upload: &mut grana_gpu::Upload) {
+    pub(crate) fn rewind(&self, upload: &mut grana_gpu::Upload) {
         for entry in &self.active {
             let slot = &self.slots[entry];
             slot.args.reset(upload, VERTEX_COUNT);
         }
     }
 
-    pub fn count(&self) -> u32 {
+    pub(crate) fn count(&self) -> u32 {
         self.count
     }
 
@@ -794,7 +794,7 @@ impl SplatPasses {
         self.instances
     }
 
-    pub fn cull_volume(
+    pub(crate) fn cull_volume(
         &mut self,
         upload: &mut grana_gpu::Upload,
         encoder: &mut CommandEncoder,
@@ -835,7 +835,7 @@ impl SplatPasses {
         }
     }
 
-    pub fn draw_slice(
+    pub(crate) fn draw_slice(
         &self,
         encoder: &mut CommandEncoder,
         targets: SliceTargets<'_>,
@@ -876,7 +876,7 @@ impl SplatPasses {
         }
     }
 
-    pub fn draw_oit_keys<'a>(
+    pub(crate) fn draw_oit_keys<'a>(
         &'a self,
         pass: &mut RenderPass<'a>,
         scene: &'a BindGroup,
@@ -886,7 +886,7 @@ impl SplatPasses {
         self.draw_oit(pass, &self.key, scene, oit, depth);
     }
 
-    pub fn draw_oit_color<'a>(
+    pub(crate) fn draw_oit_color<'a>(
         &'a self,
         pass: &mut RenderPass<'a>,
         scene: &'a BindGroup,
@@ -918,7 +918,7 @@ impl SplatPasses {
         }
     }
 
-    pub fn draw_pick<'a>(&'a self, pass: &mut RenderPass<'a>, scene: &'a BindGroup) {
+    pub(crate) fn draw_pick<'a>(&'a self, pass: &mut RenderPass<'a>, scene: &'a BindGroup) {
         if self.pickable.is_empty() {
             return;
         }
@@ -932,7 +932,7 @@ impl SplatPasses {
         }
     }
 
-    pub fn draw_pick_slice<'a>(&'a self, pass: &mut RenderPass<'a>, scene: &'a BindGroup) {
+    pub(crate) fn draw_pick_slice<'a>(&'a self, pass: &mut RenderPass<'a>, scene: &'a BindGroup) {
         if self.pickable.is_empty() {
             return;
         }

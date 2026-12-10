@@ -8,13 +8,17 @@ pub(crate) struct Domain {
 }
 
 impl Domain {
-    pub fn new(region: Region, level: Level) -> Self {
+    pub(crate) fn new(region: Region, level: Level) -> Self {
         let boxed = (region.enabled() && region.axes() != [Vec3::X, Vec3::Y, Vec3::Z])
             .then(|| Mask::boxed(region, level));
         Self { boxed, level }
     }
 
-    pub fn mask(&self, roi: Option<&Roi>, time: u32) -> Result<Option<Mask>, grana_i18n::Fault> {
+    pub(crate) fn mask(
+        &self,
+        roi: Option<&Roi>,
+        time: u32,
+    ) -> Result<Option<Mask>, grana_i18n::Fault> {
         let shaped = match roi {
             Some(roi) => Some(roi.mask(self.level, time)?),
             None => None,

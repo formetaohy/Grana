@@ -44,7 +44,7 @@ impl Default for Export {
 }
 
 impl Export {
-    pub fn new() -> Self {
+    pub(crate) fn new() -> Self {
         Self {
             worker: Worker::spawn(),
             active: None,
@@ -53,19 +53,19 @@ impl Export {
         }
     }
 
-    pub fn running(&self) -> bool {
+    pub(crate) fn running(&self) -> bool {
         self.active.is_some()
     }
 
-    pub fn take_finish(&mut self) -> Option<Finish> {
+    pub(crate) fn take_finish(&mut self) -> Option<Finish> {
         self.finish.take()
     }
 
-    pub fn progress(&self) -> Option<(u32, u32)> {
+    pub(crate) fn progress(&self) -> Option<(u32, u32)> {
         self.progress
     }
 
-    pub fn start(
+    pub(crate) fn start(
         &mut self,
         plan: Plan,
         image: Arc<Image>,
@@ -90,13 +90,13 @@ impl Export {
         Ok(())
     }
 
-    pub fn cancel(&mut self) {
+    pub(crate) fn cancel(&mut self) {
         if let Some(handle) = self.active.as_ref() {
             handle.cancel();
         }
     }
 
-    pub fn poll(&mut self) -> Vec<Report> {
+    pub(crate) fn poll(&mut self) -> Vec<Report> {
         let Some(handle) = self.active.as_ref() else {
             return Vec::new();
         };

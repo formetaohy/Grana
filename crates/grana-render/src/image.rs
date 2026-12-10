@@ -90,7 +90,7 @@ pub fn target(device: &Device, size: [u32; 2]) -> Texture {
     })
 }
 
-pub fn read<R>(
+pub(crate) fn read<R>(
     device: &Device,
     queue: &Queue,
     texture: &Texture,

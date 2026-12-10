@@ -34,7 +34,7 @@ pub(crate) struct Target {
 }
 
 impl Target {
-    pub fn new(device: &Device, layouts: &Layouts, size: [u32; 2]) -> Self {
+    pub(crate) fn new(device: &Device, layouts: &Layouts, size: [u32; 2]) -> Self {
         let extent = [size[0].div_ceil(2), size[1].div_ceil(2)];
         let texture = device.create_texture(&TextureDescriptor {
             label: Some("grana.scene.surface"),
@@ -67,11 +67,11 @@ impl Target {
         }
     }
 
-    pub fn read(&self) -> &BindGroup {
+    pub(crate) fn read(&self) -> &BindGroup {
         &self.read
     }
 
-    pub fn bytes(&self) -> u64 {
+    pub(crate) fn bytes(&self) -> u64 {
         self.bytes
     }
 }
@@ -81,7 +81,7 @@ pub(crate) struct Pipeline {
 }
 
 impl Pipeline {
-    pub fn new(device: &Device, layouts: &Layouts, pipelines: &Pipelines) -> Self {
+    pub(crate) fn new(device: &Device, layouts: &Layouts, pipelines: &Pipelines) -> Self {
         let objects = pipeline(
             device,
             &layouts.surface_objects,
@@ -92,7 +92,7 @@ impl Pipeline {
         Self { objects }
     }
 
-    pub fn resolve(
+    pub(crate) fn resolve(
         &self,
         encoder: &mut CommandEncoder,
         target: &Target,

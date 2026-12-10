@@ -8,6 +8,7 @@ use std::path::Path;
 use burn::prelude::*;
 
 use crate::Result;
+use crate::error::Error;
 
 pub(crate) struct Model {
     encoder: encoder::Encoder,
@@ -20,16 +21,35 @@ impl Model {
     pub(crate) fn open(path: &Path) -> Result<Self> {
         let device = crate::device::open()?;
         let path = path.to_path_buf();
-        let (encoder, decoder, weights) = device.memory_persistent_allocations(
-            (path, device.clone()),
-            |(path, device)| -> Result<_> {
-                let checkpoint = checkpoint::Checkpoint::open(&path)?;
-                let weights = checkpoint.bytes();
-                let encoder = encoder::Encoder::load(&checkpoint, &device)?;
-                let decoder = decoder::Decoder::load(&checkpoint, &device)?;
-                Ok((encoder, decoder, weights))
-            },
-        )?;
+        let caught = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            device.memory_persistent_allocations(
+                (path, device.clone()),
+                |(path, device)| -> Result<_> {
+                    let checkpoint = checkpoint::Checkpoint::open(&path)?;
+                    let weights = checkpoint.bytes();
+                    let encoder = encoder::Encoder::load(&checkpoint, &device)?;
+                    let decoder = decoder::Decoder::load(&checkpoint, &device)?;
+                    Ok((encoder, decoder, weights))
+                },
+            )
+        }));
+        let (encoder, decoder, weights) = match caught {
+            Ok(loaded) => loaded?,
+            Err(payload) => {
+                if crate::device::dead(&device) {
+                    return Err(Error::device_lost(format!(
+                        "the segmentation device was lost: {}",
+                        crate::device::describe(payload.as_ref())
+                    )));
+                }
+                std::panic::resume_unwind(payload);
+            }
+        };
+        if crate::device::dead(&device) {
+            return Err(Error::device_lost(
+                "the segmentation device was lost while the model was loading",
+            ));
+        }
         Ok(Self {
             encoder,
             decoder,

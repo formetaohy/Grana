@@ -11,7 +11,10 @@ use crate::view;
 
 const TRACK_HEIGHT: f32 = 58.0;
 
-pub fn view<'a>(ctx: &mut BuildContext<'_, Message>, state: &'a View<'a>) -> Element<'a, Message> {
+pub(crate) fn view<'a>(
+    ctx: &mut BuildContext<'_, Message>,
+    state: &'a View<'a>,
+) -> Element<'a, Message> {
     let timeline_card = grana_ui::column()
         .width(Length::Fill)
         .gap(8.0)

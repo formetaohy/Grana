@@ -3,7 +3,7 @@ pub trait Clipboard {
     fn write(&mut self, text: &str);
 }
 
-pub struct NullClipboard;
+pub(crate) struct NullClipboard;
 
 impl Clipboard for NullClipboard {
     fn read(&mut self) -> Option<String> {

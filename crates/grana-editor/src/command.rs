@@ -5,21 +5,21 @@ use crate::message::Message;
 use crate::panel::Panel;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Shortcut {
+pub(crate) struct Shortcut {
     key: char,
     shift: bool,
 }
 
 impl Shortcut {
-    pub const fn new(key: char, shift: bool) -> Self {
+    pub(crate) const fn new(key: char, shift: bool) -> Self {
         Self { key, shift }
     }
 
-    pub fn matches(self, key: char, shift: bool) -> bool {
+    pub(crate) fn matches(self, key: char, shift: bool) -> bool {
         self.key.eq_ignore_ascii_case(&key) && self.shift == shift
     }
 
-    pub fn label(self) -> String {
+    pub(crate) fn label(self) -> String {
         let key = self.key.to_ascii_uppercase();
         if self.shift {
             format!("Ctrl+Shift+{key}")
@@ -30,7 +30,7 @@ impl Shortcut {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Action {
+pub(crate) enum Action {
     OpenImage,
     OpenTiles,
     OpenFolder,
@@ -47,7 +47,7 @@ pub enum Action {
 }
 
 impl Action {
-    pub fn message(self) -> Message {
+    pub(crate) fn message(self) -> Message {
         match self {
             Self::OpenImage => Message::Command(Command::OpenImage),
             Self::OpenTiles => Message::Command(Command::OpenTiles),
@@ -66,14 +66,14 @@ impl Action {
     }
 }
 
-pub struct Spec {
+pub(crate) struct Spec {
     pub id: &'static str,
     pub symbol: Icon,
     pub shortcut: Option<Shortcut>,
     pub action: Action,
 }
 
-pub const SPECS: &[Spec] = &[
+pub(crate) const SPECS: &[Spec] = &[
     Spec {
         id: "open.image",
         symbol: Icon::Cube,
@@ -196,7 +196,7 @@ pub const SPECS: &[Spec] = &[
     },
 ];
 
-pub fn spec(id: &str) -> Option<&'static Spec> {
+pub(crate) fn spec(id: &str) -> Option<&'static Spec> {
     SPECS.iter().find(|spec| spec.id == id)
 }
 

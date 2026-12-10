@@ -180,7 +180,7 @@ pub(crate) enum Geometry<'a> {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub struct IconContent {
+pub(crate) struct IconContent {
     pub symbol: Icon,
     pub size: f32,
     pub color: Color,
@@ -188,13 +188,13 @@ pub struct IconContent {
 }
 
 #[derive(Clone, Debug, PartialEq)]
-pub struct TextContent {
+pub(crate) struct TextContent {
     pub text: String,
     pub style: TextStyle,
 }
 
 #[derive(Clone, Debug, PartialEq)]
-pub struct ButtonContent {
+pub(crate) struct ButtonContent {
     pub label: String,
     pub role: Role,
     pub font: TypeStyle,
@@ -206,7 +206,7 @@ pub struct ButtonContent {
 }
 
 #[derive(Clone, Debug, PartialEq)]
-pub struct IconButtonContent {
+pub(crate) struct IconButtonContent {
     pub symbol: Icon,
     pub size: f32,
     pub role: Role,
@@ -214,7 +214,7 @@ pub struct IconButtonContent {
 }
 
 #[derive(Clone, Debug, PartialEq)]
-pub struct ToggleContent {
+pub(crate) struct ToggleContent {
     pub value: bool,
     pub label: Option<String>,
     pub font: TypeStyle,
@@ -222,14 +222,14 @@ pub struct ToggleContent {
 }
 
 #[derive(Clone, Debug, PartialEq)]
-pub struct CheckboxContent {
+pub(crate) struct CheckboxContent {
     pub value: bool,
     pub label: String,
     pub font: TypeStyle,
 }
 
 #[derive(Clone, Debug, PartialEq)]
-pub struct SliderContent {
+pub(crate) struct SliderContent {
     pub value: f32,
     pub range: RangeInclusive<f32>,
     pub label: Option<String>,
@@ -259,7 +259,7 @@ impl HistogramProfile {
 }
 
 #[derive(Clone, Debug, PartialEq)]
-pub struct RangeSliderContent {
+pub(crate) struct RangeSliderContent {
     pub start: f32,
     pub end: f32,
     pub range: RangeInclusive<f32>,
@@ -269,7 +269,7 @@ pub struct RangeSliderContent {
 }
 
 #[derive(Clone, Debug, PartialEq)]
-pub struct SegmentContent {
+pub(crate) struct SegmentContent {
     pub options: Vec<String>,
     pub selected: usize,
     pub fill: bool,
@@ -278,14 +278,14 @@ pub struct SegmentContent {
 }
 
 #[derive(Clone, Debug, PartialEq)]
-pub struct TabsContent {
+pub(crate) struct TabsContent {
     pub options: Vec<String>,
     pub selected: usize,
     pub font: TypeStyle,
 }
 
 #[derive(Clone, Debug, PartialEq)]
-pub struct DragValueContent {
+pub(crate) struct DragValueContent {
     pub value: f32,
     pub decimals: usize,
     pub font: TypeStyle,
@@ -293,7 +293,7 @@ pub struct DragValueContent {
 }
 
 #[derive(Clone, Debug, PartialEq)]
-pub struct FieldContent {
+pub(crate) struct FieldContent {
     pub value: String,
     pub style: TextStyle,
     pub multiline: bool,
@@ -304,14 +304,14 @@ pub struct FieldContent {
 }
 
 #[derive(Clone, Debug, PartialEq)]
-pub struct MenuRowContent {
+pub(crate) struct MenuRowContent {
     pub label: String,
     pub checked: bool,
     pub font: TypeStyle,
 }
 
 #[derive(Clone, Debug, PartialEq)]
-pub struct ActionRowContent {
+pub(crate) struct ActionRowContent {
     pub symbol: Icon,
     pub label: String,
     pub shortcut: Option<String>,
@@ -323,39 +323,39 @@ pub struct ActionRowContent {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Trailing {
+pub(crate) struct Trailing {
     pub symbol: Icon,
     pub angle: f32,
     pub open: bool,
 }
 
 #[derive(Clone, Debug, PartialEq)]
-pub struct BadgeContent {
+pub(crate) struct BadgeContent {
     pub label: String,
     pub tint: Color,
     pub font: TypeStyle,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub struct LoadingContent {
+pub(crate) struct LoadingContent {
     pub size: f32,
 }
 
 #[derive(Clone, Debug, PartialEq)]
-pub struct ProgressContent {
+pub(crate) struct ProgressContent {
     pub fraction: f32,
     pub width: f32,
 }
 
 #[derive(Clone, Debug, PartialEq)]
-pub struct GradientBarContent {
+pub(crate) struct GradientBarContent {
     pub colors: Vec<Color>,
     pub height: f32,
     pub radius: Corners,
 }
 
 #[derive(Clone, Debug, PartialEq)]
-pub struct LabelledContent {
+pub(crate) struct LabelledContent {
     pub label: String,
     pub value: String,
     pub label_font: TypeStyle,
@@ -363,12 +363,12 @@ pub struct LabelledContent {
 }
 
 #[derive(Clone, Debug, PartialEq)]
-pub struct ColorSwatchContent {
+pub(crate) struct ColorSwatchContent {
     pub color: [f32; 3],
     pub size: f32,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub struct ColorPickerContent {
+pub(crate) struct ColorPickerContent {
     pub color: [f32; 3],
 }

@@ -1,6 +1,6 @@
 const ACCURACY: f64 = 8.0;
 
-pub fn j0(x: f64) -> f64 {
+pub(crate) fn j0(x: f64) -> f64 {
     let ax = x.abs();
     if ax < ACCURACY {
         let y = x * x;

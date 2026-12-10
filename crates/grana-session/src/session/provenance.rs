@@ -30,26 +30,26 @@ pub(super) struct Set {
 }
 
 impl Export {
-    pub fn start(request: Request) -> Self {
+    pub(crate) fn start(request: Request) -> Self {
         let task = Progress::spawn(grana_exec::Role::Write, move |cancel, progress| {
             write(request, cancel, progress)
         });
         Self { task }
     }
 
-    pub fn label(&self) -> Label {
+    pub(crate) fn label(&self) -> Label {
         Label::Provenance
     }
 
-    pub fn progress(&self) -> (usize, usize) {
+    pub(crate) fn progress(&self) -> (usize, usize) {
         self.task.progress()
     }
 
-    pub fn stepped(&mut self) -> bool {
+    pub(crate) fn stepped(&mut self) -> bool {
         self.task.stepped()
     }
 
-    pub fn poll(&mut self) -> Poll<Result<PathBuf, Fault>> {
+    pub(crate) fn poll(&mut self) -> Poll<Result<PathBuf, Fault>> {
         let outcome = self.task.poll();
         match &outcome {
             Poll::Event(Ok(path)) => {
