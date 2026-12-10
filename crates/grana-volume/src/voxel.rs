@@ -42,41 +42,25 @@ impl Depth {
     }
 }
 
-pub trait Quantum: Copy + Ord + bytemuck::NoUninit + 'static {
-    const DEPTH: Depth;
-
+pub(crate) trait Quantum: Copy + Ord + bytemuck::NoUninit + 'static {
     const ZERO: Self;
 
     fn of(unit: f32) -> Self;
-
-    fn fraction(self) -> f32;
 }
 
 impl Quantum for u8 {
-    const DEPTH: Depth = Depth::Byte;
-
     const ZERO: Self = 0;
 
     fn of(unit: f32) -> Self {
         unit.round() as u8
     }
-
-    fn fraction(self) -> f32 {
-        f32::from(self) / f32::from(u8::MAX)
-    }
 }
 
 impl Quantum for u16 {
-    const DEPTH: Depth = Depth::Word;
-
     const ZERO: Self = 0;
 
     fn of(unit: f32) -> Self {
         unit.round() as u16
-    }
-
-    fn fraction(self) -> f32 {
-        f32::from(self) / UNIT_MAXIMUM
     }
 }
 
@@ -109,7 +93,7 @@ pub enum VoxelData {
 }
 
 #[derive(Clone, Copy, Debug)]
-pub struct VoxelUnits<'a> {
+pub(crate) struct VoxelUnits<'a> {
     data: &'a VoxelData,
     units: Units,
 }
@@ -530,7 +514,7 @@ impl VoxelData {
         )
     }
 
-    pub fn units(
+    pub(crate) fn units(
         &self,
         intensity: Intensity,
         no_data: Option<NoData>,
@@ -794,7 +778,7 @@ impl VoxelData {
 }
 
 impl VoxelUnits<'_> {
-    pub fn quantize<Q: Quantum>(&self, range: Range<usize>, out: &mut [Q]) {
+    pub(crate) fn quantize<Q: Quantum>(&self, range: Range<usize>, out: &mut [Q]) {
         let count = range.end - range.start;
         assert!(
             range.start < range.end && range.end <= self.data.voxel_count(),

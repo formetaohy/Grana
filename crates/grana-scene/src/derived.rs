@@ -660,7 +660,7 @@ impl Derived {
         }
     }
 
-    pub fn masked(spec: DerivedSpec, gate: Arc<MaskGate>, radius: f32, stamp: u64) -> Self {
+    pub(crate) fn masked(spec: DerivedSpec, gate: Arc<MaskGate>, radius: f32, stamp: u64) -> Self {
         assert!(
             spec.mask().is_some(),
             "a bound mask channel masks an object set"
@@ -785,7 +785,7 @@ pub struct MaskChannel {
 }
 
 impl MaskChannel {
-    pub fn new(source: usize, gate: Arc<MaskGate>, radius: f32, stamp: u64) -> Self {
+    pub(crate) fn new(source: usize, gate: Arc<MaskGate>, radius: f32, stamp: u64) -> Self {
         Self {
             source,
             bound: Mutex::new(Bound {
@@ -801,7 +801,7 @@ impl MaskChannel {
         self.source
     }
 
-    pub fn gate(&self) -> Arc<MaskGate> {
+    pub(crate) fn gate(&self) -> Arc<MaskGate> {
         let bound = self.bound.lock().unwrap_or_else(|error| error.into_inner());
         Arc::clone(&bound.gate)
     }
@@ -820,7 +820,7 @@ impl MaskChannel {
             .stamp
     }
 
-    pub fn refresh(&self, gate: Arc<MaskGate>, radius: f32, stamp: u64) -> bool {
+    pub(crate) fn refresh(&self, gate: Arc<MaskGate>, radius: f32, stamp: u64) -> bool {
         let mut held = self.bound.lock().unwrap_or_else(|error| error.into_inner());
         if held.stamp == stamp {
             return false;

@@ -2,8 +2,6 @@ use serde_json::Value;
 
 use crate::Error;
 
-const INVERTIBLE: f64 = 1.0e-12;
-
 #[derive(Clone, Debug)]
 pub(crate) struct Affine {
     rows: usize,
@@ -167,9 +165,15 @@ impl Affine {
         }
         let dimensions = self.rows;
         let mut matrix = vec![0.0; dimensions * 2 * dimensions];
+        let mut column_scale = vec![0.0f64; dimensions];
         for row in 0..dimensions {
             for column in 0..dimensions {
-                matrix[row * 2 * dimensions + column] = self.linear(row, column);
+                let value = self.linear(row, column);
+                if !value.is_finite() {
+                    return Err("a coordinate transform is not invertible".to_string());
+                }
+                matrix[row * 2 * dimensions + column] = value;
+                column_scale[column] = column_scale[column].max(value.abs());
             }
             matrix[row * 2 * dimensions + dimensions + row] = 1.0;
         }
@@ -182,7 +186,9 @@ impl Affine {
                         .total_cmp(&matrix[*right * width + pivot].abs())
                 })
                 .expect("a pivot row exists");
-            if matrix[best * width + pivot].abs() <= INVERTIBLE {
+            if matrix[best * width + pivot].abs()
+                <= f64::EPSILON * dimensions as f64 * column_scale[pivot]
+            {
                 return Err("a coordinate transform is not invertible".to_string());
             }
             if best != pivot {

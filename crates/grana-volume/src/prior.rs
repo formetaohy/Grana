@@ -60,54 +60,46 @@ impl Illumination {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Evidence {
+pub(crate) enum Evidence {
     Metadata,
     Census(Ramp),
     Assumed,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Prior {
+pub(crate) struct Prior {
     illumination: Option<Illumination>,
     evidence: Evidence,
 }
 
 impl Prior {
-    pub fn metadata(illumination: Illumination) -> Self {
+    pub(crate) fn metadata(illumination: Illumination) -> Self {
         Self {
             illumination: Some(illumination),
             evidence: Evidence::Metadata,
         }
     }
 
-    pub fn census(ramp: Ramp) -> Self {
+    pub(crate) fn census(ramp: Ramp) -> Self {
         Self {
             illumination: None,
             evidence: Evidence::Census(ramp),
         }
     }
 
-    pub fn assumed() -> Self {
+    pub(crate) fn assumed() -> Self {
         Self {
             illumination: None,
             evidence: Evidence::Assumed,
         }
     }
 
-    pub fn ramp(self) -> Ramp {
+    pub(crate) fn ramp(self) -> Ramp {
         match (self.illumination, self.evidence) {
             (Some(Illumination::Fluorescence), _) => Ramp::Ascending,
             (Some(Illumination::Transmitted), _) => Ramp::Descending,
             (None, Evidence::Census(ramp)) => ramp,
             (None, _) => Ramp::Ascending,
         }
-    }
-
-    pub fn illumination(self) -> Option<Illumination> {
-        self.illumination
-    }
-
-    pub fn evidence(self) -> Evidence {
-        self.evidence
     }
 }

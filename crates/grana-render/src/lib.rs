@@ -44,7 +44,6 @@ mod window;
 
 pub use budget::{Demand, FrameBudget, splat_budget, texture_budget};
 pub use detail::{Detail, LevelDemand, Residency, count, demanded, fitted, residency};
-pub use fragment::{Fragment, fit as fragment_fit};
 pub use image::{
     Pixels, bytes as picture_bytes, stride as picture_stride, target as picture_target,
 };

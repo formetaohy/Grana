@@ -2,7 +2,7 @@ use std::sync::Arc;
 
 use grana_object::{SpotWeight, SpotWeightSampler};
 use grana_render::{Digest, SplatChunk, SplatGeometry, SplatLevel, SplatStyle};
-use grana_scene::{Item, ObjectSet, ObjectSetId, Scene};
+use grana_scene::{Item, ObjectSet, ObjectSetId, Scene, SelectionIndex};
 
 use crate::spot::{self, Choice, Frame, LEVEL_COUNT};
 
@@ -12,7 +12,7 @@ const COOLDOWN: u64 = 90;
 
 const KEEP_TIERS: usize = 2;
 
-pub struct SplatCache {
+pub(crate) struct SplatCache {
     sets: Vec<SetLevels>,
     tick: u64,
 }
@@ -24,14 +24,14 @@ impl Default for SplatCache {
 }
 
 impl SplatCache {
-    pub fn new() -> Self {
+    pub(crate) fn new() -> Self {
         Self {
             sets: Vec::new(),
             tick: 0,
         }
     }
 
-    pub fn clear(&mut self) {
+    pub(crate) fn clear(&mut self) {
         self.sets.clear();
     }
 
@@ -435,7 +435,7 @@ pub(crate) struct Prepared {
 }
 
 #[derive(Clone)]
-pub struct SplatMembers {
+pub(crate) struct SplatMembers {
     key: u64,
     set: ObjectSetId,
     levels: [Option<Arc<Vec<u32>>>; LEVEL_COUNT as usize],
@@ -452,11 +452,11 @@ impl SplatMembers {
         Self::new(key, set, vec![crate::spot::STANDALONE; count])
     }
 
-    pub fn key(&self) -> u64 {
+    pub(crate) fn key(&self) -> u64 {
         self.key
     }
 
-    pub fn resolve(&self, level: u8, index: u32) -> Option<(ObjectSetId, u32)> {
+    pub(crate) fn resolve(&self, level: u8, index: u32) -> Option<(ObjectSetId, u32)> {
         let members = self.levels.get(level as usize)?.as_ref()?;
         members
             .get(index as usize)
@@ -536,15 +536,13 @@ fn stamp_of(words: &[u64]) -> u64 {
     digest.finish()
 }
 
-pub(crate) fn selection_digest(scene: &Scene, set: &ObjectSet) -> u64 {
+pub(crate) fn selection_digest(index: &SelectionIndex, set: &ObjectSet) -> u64 {
     let mut digest = Digest::new();
-    for held in scene.selections() {
-        if held.set == set.id() {
-            digest.mix(match held.item {
-                Item::Object(id) => u64::from(id.raw()) * 2,
-                Item::Track(id) => u64::from(id.raw()) * 2 + 1,
-            });
-        }
+    for held in index.in_set(set.id()) {
+        digest.mix(match held.item {
+            Item::Object(id) => u64::from(id.raw()) * 2,
+            Item::Track(id) => u64::from(id.raw()) * 2 + 1,
+        });
     }
     digest.finish()
 }

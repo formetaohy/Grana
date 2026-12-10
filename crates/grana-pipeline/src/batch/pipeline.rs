@@ -25,7 +25,7 @@ use crate::event::Event as RunEvent;
 use crate::label::Labeling;
 use crate::mesh::{self, Export as MeshExport};
 use crate::run;
-use grana_protocol::{Protocol, ProtocolError, SnapshotSpec, SourceSpec, Step, ViewSpec};
+use grana_protocol::{Protocol, ProtocolError, SnapshotSpec, Step, ViewSpec};
 
 use super::channel;
 use super::profile;
@@ -198,7 +198,7 @@ fn write_dataset(task: &Task<'_>, dataset: &DatasetEntry, folder: &Path) -> Resu
         let table = scene
             .table(sets[index], spec.group(), spec.aggregate())?
             .ok_or_else(|| Fault::NoFrameDetected {
-                set: spec.name.clone(),
+                set: spec.name().to_string(),
             })?;
         let filters = spec
             .filters(&table)
@@ -207,9 +207,9 @@ fn write_dataset(task: &Task<'_>, dataset: &DatasetEntry, folder: &Path) -> Resu
             .measure()
             .and_then(|measure| measure.lasso())
             .and_then(|lasso| {
-                let x = table.column(&lasso.x)?;
-                let y = table.column(&lasso.y)?;
-                Lasso::new(x, y, lasso.points.clone())
+                let x = table.column(lasso.x())?;
+                let y = table.column(lasso.y())?;
+                Lasso::new(x, y, lasso.points().to_vec())
             });
         let mut rows = table.matching(&filters, lasso.as_ref(), None);
         if let Some(region) = scene.region_scope() {
@@ -220,15 +220,15 @@ fn write_dataset(task: &Task<'_>, dataset: &DatasetEntry, folder: &Path) -> Resu
             });
         }
         if let Some(measure) = spec.measure()
-            && let Some(sort) = &measure.sort
+            && let Some(sort) = measure.sort()
         {
             let column = table
-                .column(&sort.column)
+                .column(sort.column())
                 .ok_or_else(|| Fault::SortColumn {
-                    set: spec.name.clone(),
-                    column: sort.column.clone(),
+                    set: spec.name().to_string(),
+                    column: sort.column().to_string(),
                 })?;
-            table.sort(&mut rows, column, sort.descending);
+            table.sort(&mut rows, column, sort.descending());
         }
         let file = format!("{}-{}.csv", spec.key(), spec.group().key());
         stream(&folder.join(&file), &table, &rows)?;
@@ -241,7 +241,7 @@ fn write_dataset(task: &Task<'_>, dataset: &DatasetEntry, folder: &Path) -> Resu
         let removed = curation.removal_count();
         let pending = curation.pending();
         let dropped = curation.dropped();
-        let mut line = format!("{}={}", spec.name, rows.len());
+        let mut line = format!("{}={}", spec.name(), rows.len());
         if removed > 0 {
             line.push_str(&format!(" ({} removed by hand)", removed));
         }
@@ -265,7 +265,7 @@ fn write_dataset(task: &Task<'_>, dataset: &DatasetEntry, folder: &Path) -> Resu
                     dataset: &name,
                     group: dataset.group(),
                     key: spec.key(),
-                    name: spec.name.as_str(),
+                    name: spec.name(),
                     kind: object.kind().name(),
                     channel: object.channel(),
                 },
@@ -379,7 +379,7 @@ fn write_dataset(task: &Task<'_>, dataset: &DatasetEntry, folder: &Path) -> Resu
         .protocol
         .sets()
         .iter()
-        .any(|spec| !spec.meshes.is_empty())
+        .any(|spec| !spec.meshes().is_empty())
     {
         let _ = task.events.send(Event::Step {
             index: task.index,
@@ -388,7 +388,7 @@ fn write_dataset(task: &Task<'_>, dataset: &DatasetEntry, folder: &Path) -> Resu
         for (index, spec) in task.protocol.sets().iter().enumerate() {
             let stem = format!("{}-{}", slug(&name), spec.key());
             for time in 0..scene.frame_count() {
-                for format in &spec.meshes {
+                for format in spec.meshes() {
                     let file = match format {
                         MeshFormat::Stl => format!("{stem}-t{time:04}"),
                         format => format!("{stem}-t{time:04}.{}", format.extension()),
@@ -419,7 +419,10 @@ fn write_dataset(task: &Task<'_>, dataset: &DatasetEntry, folder: &Path) -> Resu
     if let Some(spec) = task.protocol.snapshot() {
         let capture = task.capture.ok_or(Fault::NoRenderer)?;
         let render = Channels::render(Arc::clone(&reader), &scene);
-        let time = task.protocol.view().map_or(scene.time(), |view| view.time);
+        let time = task
+            .protocol
+            .view()
+            .map_or(scene.time(), |view| view.time());
         scene.set_time(time.min(scene.frame_count() - 1));
         let stems = capture_stems(task.protocol);
         if spec.views().is_empty() {
@@ -443,7 +446,7 @@ fn write_dataset(task: &Task<'_>, dataset: &DatasetEntry, folder: &Path) -> Resu
                     .protocol
                     .named_view(name)
                     .expect("a checked protocol names its views");
-                let time = named.view().time.min(scene.frame_count() - 1);
+                let time = named.view().time().min(scene.frame_count() - 1);
                 scene.set_time(time);
                 let _ = task.events.send(Event::Step {
                     index: task.index,
@@ -510,7 +513,10 @@ fn write_dataset(task: &Task<'_>, dataset: &DatasetEntry, folder: &Path) -> Resu
                 .views()
                 .iter()
                 .map(|named| {
-                    NamedView::new(named.name.clone(), view_state(Some(named.view()), &scene))
+                    NamedView::new(
+                        named.name().to_string(),
+                        view_state(Some(named.view()), &scene),
+                    )
                 })
                 .collect(),
             fingerprint,
@@ -902,10 +908,10 @@ impl Run<'_, '_> {
         self.scene
             .set_localization_clusters(id, molecules.clusters());
         self.scene
-            .set_localization_group_colored(id, molecules.group_colored);
+            .set_localization_group_colored(id, molecules.group_colored());
         self.scene
-            .set_localization_projected(id, molecules.projected);
-        if molecules.clustered {
+            .set_localization_projected(id, molecules.projected());
+        if molecules.clustered() {
             self.cluster(id, molecules.clusters())?;
         }
         self.superres(id, molecules)
@@ -975,14 +981,14 @@ impl Run<'_, '_> {
         sets: &[ObjectSetId],
         composition: &grana_protocol::CompositionSpec,
     ) -> Result<(), Fault> {
-        let mut sources = Vec::with_capacity(composition.sets.len());
-        for key in &composition.sets {
+        let mut sources = Vec::with_capacity(composition.sets().len());
+        for key in composition.sets() {
             let index = self
                 .task
                 .protocol
                 .sets()
                 .iter()
-                .position(|spec| &spec.key == key)
+                .position(|spec| spec.key() == key.as_str())
                 .ok_or_else(|| Fault::CompositionMissing { key: key.clone() })?;
             let object = self.scene.objects.get(sets[index]).ok_or(Fault::SetLeft)?;
             let source = object
@@ -1412,7 +1418,7 @@ impl Run<'_, '_> {
             .protocol
             .coloc()
             .expect("a colocalization step names its spec");
-        let spec = &coloc.pairs[pair];
+        let spec = &coloc.pairs()[pair];
         let settings = coloc.settings();
         let pair = self.pairs[pair];
         self.scene.set_mask(mask);
@@ -1441,8 +1447,8 @@ impl Run<'_, '_> {
         let _ = task.events.send(Event::Step {
             index: task.index,
             label: Stage::Colocalizing {
-                first: spec.a.to_string(),
-                second: spec.b.to_string(),
+                first: spec.a().to_string(),
+                second: spec.b().to_string(),
             },
         });
         let progress = &self.progress;
@@ -1476,15 +1482,15 @@ impl Run<'_, '_> {
             return Err(Fault::Cancelled);
         }
         let series = series.ok_or_else(|| Fault::ColocNoResult {
-            first: spec.a.clone(),
-            second: spec.b.clone(),
+            first: spec.a().to_string(),
+            second: spec.b().to_string(),
         })?;
         self.scene.coloc.install(*series);
         self.scene
             .coloc
             .set_thresholds(grana_measure::ColocThresholds::new(
-                spec.thresholds[0],
-                spec.thresholds[1],
+                spec.thresholds()[0],
+                spec.thresholds()[1],
             ));
         Ok(())
     }
@@ -1612,7 +1618,7 @@ impl ViewCapture<'_> {
         let still = CaptureRequest {
             view: view.clone(),
             size: still_size,
-            transparent: self.spec.transparent,
+            transparent: self.spec.transparent(),
             kind: CaptureKind::Still {
                 time: self.scene.time(),
             },
@@ -1628,7 +1634,7 @@ impl ViewCapture<'_> {
             let film = CaptureRequest {
                 view: view.clone(),
                 size: film_size,
-                transparent: self.spec.transparent,
+                transparent: self.spec.transparent(),
                 kind: CaptureKind::Movie,
             };
             self.capture.capture(
@@ -1636,14 +1642,14 @@ impl ViewCapture<'_> {
                 self.scene,
                 &film,
                 self.cancel,
-                &self.folder.join(movie_name(stem, self.spec.transparent)),
+                &self.folder.join(movie_name(stem, self.spec.transparent())),
             )?;
         }
         if self.spec.sequences() {
             let frames = CaptureRequest {
                 view,
                 size: still_size,
-                transparent: self.spec.transparent,
+                transparent: self.spec.transparent(),
                 kind: CaptureKind::Sequence,
             };
             self.capture.capture(
@@ -1667,11 +1673,11 @@ fn capture_stems(protocol: &Protocol) -> Vec<String> {
     let Some(snapshot) = protocol.snapshot() else {
         return Vec::new();
     };
-    if snapshot.views.is_empty() {
+    if snapshot.views().is_empty() {
         return vec![String::new()];
     }
     snapshot
-        .views
+        .views()
         .iter()
         .enumerate()
         .map(|(index, name)| format!("-{:02}-{}", index + 1, slug(name)))
@@ -1704,7 +1710,7 @@ pub(super) fn artifacts(
         .flat_map(|set| vec![format!("{}-{}.csv", set.key(), set.group().key())])
         .collect::<Vec<_>>();
     for set in protocol.sets() {
-        if matches!(set.source, SourceSpec::Localizations { .. }) {
+        if set.source().molecules().is_some() {
             artifacts.push(format!("{}-superres.ome.tif", set.key()));
         }
     }
@@ -1724,7 +1730,7 @@ pub(super) fn artifacts(
     if let Some(snapshot) = protocol.snapshot() {
         artifacts.extend(capture_files(protocol, "snapshot", Some("png")));
         if snapshot.movies() {
-            let format = grana_video::Format::of(snapshot.transparent);
+            let format = grana_video::Format::of(snapshot.transparent());
             artifacts.extend(capture_files(protocol, "movie", Some(format.extension())));
         }
         if snapshot.sequences() {

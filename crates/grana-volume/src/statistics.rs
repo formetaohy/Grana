@@ -227,7 +227,10 @@ impl Statistics {
             };
         }
         let distinct = u32::try_from(values.len()).unwrap_or(u32::MAX).max(1);
-        let intensity = Intensity::new(minimum as f32, maximum as f32);
+        let intensity = Intensity::new(
+            minimum.clamp(-f64::from(f32::MAX), f64::from(f32::MAX)) as f32,
+            maximum.clamp(-f64::from(f32::MAX), f64::from(f32::MAX)) as f32,
+        );
         let mut histogram = Histogram::over(intensity);
         data.for_each_present_wide(no_data, |value| histogram.add(value));
         let statistics = Self::of(intensity, distinct).with_background(histogram.background());

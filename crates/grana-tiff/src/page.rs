@@ -15,7 +15,7 @@ use crate::tag::{
     TAG_BITS_PER_SAMPLE, TAG_COLOR_MAP, TAG_COMPRESSION, TAG_EXTRA_SAMPLES, TAG_FILL_ORDER,
     TAG_IMAGE_LENGTH, TAG_IMAGE_WIDTH, TAG_JPEG_TABLES, TAG_NEW_SUBFILE_TYPE, TAG_PHOTOMETRIC,
     TAG_PLANAR_CONFIGURATION, TAG_PREDICTOR, TAG_SAMPLE_FORMAT, TAG_SAMPLES_PER_PIXEL,
-    TAG_SUB_IFDS, TAG_YCBCR_COEFFICIENTS, TAG_YCBCR_SUBSAMPLING,
+    TAG_SUB_IFDS, TAG_WHITE_POINT, TAG_YCBCR_COEFFICIENTS, TAG_YCBCR_SUBSAMPLING,
 };
 
 const PREDICTOR_NONE: u64 = 1;
@@ -177,7 +177,9 @@ impl Page {
         let subsampling = directory.integers(store, TAG_YCBCR_SUBSAMPLING, path)?;
         let coefficients = directory.rationals(store, TAG_YCBCR_COEFFICIENTS, path)?;
         let extra = directory.integers(store, TAG_EXTRA_SAMPLES, path)?;
+        let white_point = directory.rationals(store, TAG_WHITE_POINT, path)?;
         let values = ColorValues {
+            white_point: (!white_point.is_empty()).then_some(white_point),
             color_map: (!color_map.is_empty()).then_some(color_map),
             subsampling: match subsampling.as_slice() {
                 [horizontal, vertical] => Some([

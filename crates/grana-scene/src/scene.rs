@@ -69,16 +69,32 @@ impl RetentionBlock {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub struct Selection {
     pub set: ObjectSetId,
     pub item: Item,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Item {
     Object(ObjectId),
     Track(TrackId),
+}
+
+pub struct SelectionIndex {
+    sorted: Vec<Selection>,
+}
+
+impl SelectionIndex {
+    pub fn contains(&self, selection: &Selection) -> bool {
+        self.sorted.binary_search(selection).is_ok()
+    }
+
+    pub fn in_set(&self, set: ObjectSetId) -> &[Selection] {
+        let start = self.sorted.partition_point(|held| held.set < set);
+        let end = self.sorted.partition_point(|held| held.set <= set);
+        &self.sorted[start..end]
+    }
 }
 
 pub struct Scene {
@@ -2383,6 +2399,12 @@ impl Scene {
 
     pub fn selections(&self) -> &[Selection] {
         &self.selections
+    }
+
+    pub fn selection_index(&self) -> SelectionIndex {
+        let mut sorted = self.selections.clone();
+        sorted.sort_unstable();
+        SelectionIndex { sorted }
     }
 
     pub fn select(&mut self, selection: Option<Selection>) {

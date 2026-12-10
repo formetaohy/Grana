@@ -9,6 +9,7 @@ use grana_mesh::Format as MeshFormat;
 use grana_object::{
     CellParams, FilamentParams, SpotParams, SurfaceFilter, SurfaceParams, TrackParams,
 };
+use grana_optics::PsfParams;
 use grana_project::{Export, ViewState};
 use grana_scene::{
     Annotation, ObjectColor, ObjectKind, ObjectParams, ObjectSet, Scene, SegmentParams,
@@ -23,18 +24,18 @@ use crate::ProtocolError;
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ChannelSpec {
-    pub name: String,
-    pub enabled: bool,
-    pub opacity: f32,
-    pub window: WindowSpec,
+    pub(crate) name: String,
+    pub(crate) enabled: bool,
+    pub(crate) opacity: f32,
+    pub(crate) window: WindowSpec,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub projection: Option<ProjectionSpec>,
+    pub(crate) projection: Option<ProjectionSpec>,
     #[serde(default = "one", skip_serializing_if = "is_one")]
-    pub gamma: f32,
+    pub(crate) gamma: f32,
     #[serde(default, skip_serializing_if = "is_false")]
-    pub equalized: bool,
+    pub(crate) equalized: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub transfer: Option<TransferSpec>,
+    pub(crate) transfer: Option<TransferSpec>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -66,57 +67,57 @@ impl ProjectionSpec {
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct WindowSpec {
-    pub low: f32,
-    pub high: f32,
+    pub(crate) low: f32,
+    pub(crate) high: f32,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct TransferSpec {
-    pub stops: Vec<StopSpec>,
+    pub(crate) stops: Vec<StopSpec>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct StopSpec {
-    pub position: f32,
-    pub color: [f32; 3],
-    pub opacity: f32,
+    pub(crate) position: f32,
+    pub(crate) color: [f32; 3],
+    pub(crate) opacity: f32,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct RenderSpec {
-    pub exposure: f32,
-    pub shading: ShadingSpec,
+    pub(crate) exposure: f32,
+    pub(crate) shading: ShadingSpec,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub clip: Option<ClipSpec>,
+    pub(crate) clip: Option<ClipSpec>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub struct ClipSpec {
-    pub normal: [f32; 3],
-    pub offset: f32,
+pub(crate) struct ClipSpec {
+    pub(crate) normal: [f32; 3],
+    pub(crate) offset: f32,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct MaterialSpec {
-    pub roughness: f32,
-    pub metallic: f32,
+    pub(crate) roughness: f32,
+    pub(crate) metallic: f32,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ShadingSpec {
-    pub ambient: f32,
-    pub diffuse: f32,
-    pub shadows: f32,
+    pub(crate) ambient: f32,
+    pub(crate) diffuse: f32,
+    pub(crate) shadows: f32,
     #[serde(default = "default_azimuth")]
-    pub azimuth: f32,
+    pub(crate) azimuth: f32,
     #[serde(default = "default_elevation")]
-    pub elevation: f32,
+    pub(crate) elevation: f32,
 }
 
 fn default_azimuth() -> f32 {
@@ -130,8 +131,8 @@ fn default_elevation() -> f32 {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct PairSpec {
-    pub a: String,
-    pub b: String,
+    pub(crate) a: String,
+    pub(crate) b: String,
 }
 
 pub(crate) const IDENTITY_KEY: &str = "identity";
@@ -140,129 +141,141 @@ pub(crate) const IDENTITY_KEY: &str = "identity";
 #[serde(deny_unknown_fields)]
 pub struct ColorSpec {
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub key: Option<String>,
+    pub(crate) key: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub target: Option<String>,
+    pub(crate) target: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub field: Option<String>,
+    pub(crate) field: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub aggregate: Option<String>,
+    pub(crate) aggregate: Option<String>,
     #[serde(default, skip_serializing_if = "is_false")]
-    pub child: bool,
+    pub(crate) child: bool,
     #[serde(default, skip_serializing_if = "is_zero")]
-    pub shift: i32,
+    pub(crate) shift: i32,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub pair: Option<PairSpec>,
-    pub palette: String,
+    pub(crate) pair: Option<PairSpec>,
+    pub(crate) palette: String,
     #[serde(default, skip_serializing_if = "is_false")]
-    pub reversed: bool,
+    pub(crate) reversed: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub range: Option<[f32; 2]>,
+    pub(crate) range: Option<[f32; 2]>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct NamedViewSpec {
-    pub name: String,
-    pub view: ViewSpec,
+    pub(crate) name: String,
+    pub(crate) view: ViewSpec,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ViewSpec {
-    pub camera: CameraSpec,
+    pub(crate) camera: CameraSpec,
     #[serde(default)]
-    pub time: u32,
+    pub(crate) time: u32,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub timeline: Option<TimelineSpec>,
+    pub(crate) timeline: Option<TimelineSpec>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub export: Option<ExportSpec>,
+    pub(crate) export: Option<ExportSpec>,
+}
+
+impl ViewSpec {
+    pub fn time(&self) -> u32 {
+        self.time
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ExportSpec {
-    pub image: u32,
-    pub movie: u32,
-    pub transparent: bool,
+    pub(crate) image: u32,
+    pub(crate) movie: u32,
+    pub(crate) transparent: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct SnapshotSpec {
-    pub width: u32,
-    pub height: u32,
+    pub(crate) width: u32,
+    pub(crate) height: u32,
     #[serde(default)]
-    pub transparent: bool,
+    pub(crate) transparent: bool,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub views: Vec<String>,
+    pub(crate) views: Vec<String>,
     #[serde(default, skip_serializing_if = "is_false")]
-    pub movies: bool,
+    pub(crate) movies: bool,
     #[serde(default, skip_serializing_if = "is_false")]
-    pub sequences: bool,
+    pub(crate) sequences: bool,
+}
+
+impl SnapshotSpec {
+    pub fn transparent(&self) -> bool {
+        self.transparent
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct TimelineSpec {
-    pub fps: u32,
-    pub duration: f32,
+    pub(crate) fps: u32,
+    pub(crate) duration: f32,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub keys: Vec<KeySpec>,
+    pub(crate) keys: Vec<KeySpec>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct KeySpec {
-    pub at: f32,
-    pub time: u32,
-    pub camera: CameraSpec,
+    pub(crate) at: f32,
+    pub(crate) time: u32,
+    pub(crate) camera: CameraSpec,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct CameraSpec {
-    pub pivot: [f32; 3],
-    pub yaw: f32,
-    pub pitch: f32,
-    pub distance: f32,
-    pub fov_y: f32,
-    pub projection: String,
-    pub aperture: f32,
-    pub focus: f32,
+    pub(crate) pivot: [f32; 3],
+    pub(crate) yaw: f32,
+    pub(crate) pitch: f32,
+    pub(crate) distance: f32,
+    pub(crate) fov_y: f32,
+    pub(crate) projection: String,
+    pub(crate) aperture: f32,
+    pub(crate) focus: f32,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub slice: Option<SliceSpec>,
+    pub(crate) slice: Option<SliceSpec>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct SliceSpec {
-    pub axis: u8,
-    pub right: [f32; 3],
-    pub up: [f32; 3],
-    pub step: f32,
+    pub(crate) axis: u8,
+    pub(crate) right: [f32; 3],
+    pub(crate) up: [f32; 3],
+    pub(crate) step: f32,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct RelationSpec {
-    pub source: String,
-    pub target: String,
-    pub key: String,
+    pub(crate) source: String,
+    pub(crate) target: String,
+    pub(crate) key: String,
     #[serde(default, skip_serializing_if = "is_zero")]
-    pub shift: i32,
+    pub(crate) shift: i32,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct MaskFilterSpec {
-    pub source: String,
-    pub target: String,
+    pub(crate) source: String,
+    pub(crate) target: String,
     #[serde(default, skip_serializing_if = "is_zero")]
-    pub shift: i32,
-    pub field: String,
-    pub minimum: f32,
-    pub maximum: f32,
+    pub(crate) shift: i32,
+    pub(crate) field: String,
+    pub(crate) minimum: f32,
+    pub(crate) maximum: f32,
 }
 
 impl MaskFilterSpec {
@@ -331,19 +344,19 @@ pub enum AnnotationSpec {
 #[serde(deny_unknown_fields)]
 pub struct ProfileSpec {
     #[serde(default)]
-    pub frame: u32,
+    pub(crate) frame: u32,
     #[serde(default)]
-    pub digest: u64,
-    pub spacing: f32,
-    pub channels: Vec<String>,
-    pub samples: Vec<ProfileSampleSpec>,
+    pub(crate) digest: u64,
+    pub(crate) spacing: f32,
+    pub(crate) channels: Vec<String>,
+    pub(crate) samples: Vec<ProfileSampleSpec>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ProfileSampleSpec {
-    pub offset: f32,
-    pub values: Vec<f32>,
+    pub(crate) offset: f32,
+    pub(crate) values: Vec<f32>,
 }
 
 impl ProfileSpec {
@@ -510,17 +523,31 @@ impl AnnotationSpec {
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct RegionSpec {
-    pub center: [f32; 3],
-    pub axes: [[f32; 3]; 3],
-    pub half: [f32; 3],
+    pub(crate) center: [f32; 3],
+    pub(crate) axes: [[f32; 3]; 3],
+    pub(crate) half: [f32; 3],
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct StitchSpec {
-    pub rows: usize,
-    pub columns: usize,
-    pub channel: String,
+    pub(crate) rows: usize,
+    pub(crate) columns: usize,
+    pub(crate) channel: String,
+}
+
+impl StitchSpec {
+    pub fn rows(&self) -> usize {
+        self.rows
+    }
+
+    pub fn columns(&self) -> usize {
+        self.columns
+    }
+
+    pub fn channel(&self) -> &str {
+        &self.channel
+    }
 }
 
 impl StitchSpec {
@@ -551,10 +578,10 @@ impl StitchSpec {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct MaskSpec {
-    pub set: String,
-    pub channel: String,
-    pub name: String,
-    pub tint: [f32; 3],
+    pub(crate) set: String,
+    pub(crate) channel: String,
+    pub(crate) name: String,
+    pub(crate) tint: [f32; 3],
 }
 
 impl MaskSpec {
@@ -654,26 +681,26 @@ impl DerivedSpec {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct RestoreSpec {
-    pub channel: String,
-    pub name: String,
-    pub tint: [f32; 3],
-    pub intensity: [f32; 2],
-    pub numerical_aperture: f32,
-    pub wavelength: f32,
-    pub immersion: f32,
-    pub sample: f32,
-    pub depth: f32,
+    pub(crate) channel: String,
+    pub(crate) name: String,
+    pub(crate) tint: [f32; 3],
+    pub(crate) intensity: [f32; 2],
+    pub(crate) numerical_aperture: f32,
+    pub(crate) wavelength: f32,
+    pub(crate) immersion: f32,
+    pub(crate) sample: f32,
+    pub(crate) depth: f32,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub measured: Option<MeasuredSpec>,
-    pub iterations: u32,
+    pub(crate) measured: Option<MeasuredSpec>,
+    pub(crate) iterations: u32,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct MeasuredSpec {
-    pub spacing: [f32; 3],
-    pub dims: [u32; 3],
-    pub values: Vec<f32>,
+    pub(crate) spacing: [f32; 3],
+    pub(crate) dims: [u32; 3],
+    pub(crate) values: Vec<f32>,
 }
 
 impl RestoreSpec {
@@ -699,16 +726,18 @@ impl RestoreSpec {
                 self.name
             )));
         }
-        let physical = [
-            self.numerical_aperture,
-            self.wavelength,
-            self.immersion,
-            self.sample,
-            self.depth,
-        ];
-        if self.measured.is_none() && physical.iter().any(|value| !value.is_finite()) {
+        if self.measured.is_none()
+            && PsfParams::checked(
+                self.numerical_aperture,
+                self.wavelength,
+                self.immersion,
+                self.sample,
+                self.depth,
+            )
+            .is_none()
+        {
             return Err(ProtocolError::Invalid(format!(
-                "the optics of the restored channel {} are not finite",
+                "the optics of the restored channel {} lie outside the physical range",
                 self.name
             )));
         }
@@ -755,11 +784,11 @@ impl RestoreSpec {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct SmoothSpec {
-    pub channel: String,
-    pub name: String,
-    pub tint: [f32; 3],
-    pub intensity: [f32; 2],
-    pub sigma: f32,
+    pub(crate) channel: String,
+    pub(crate) name: String,
+    pub(crate) tint: [f32; 3],
+    pub(crate) intensity: [f32; 2],
+    pub(crate) sigma: f32,
 }
 
 impl SmoothSpec {
@@ -784,11 +813,11 @@ impl SmoothSpec {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct BackgroundSpec {
-    pub channel: String,
-    pub name: String,
-    pub tint: [f32; 3],
-    pub intensity: [f32; 2],
-    pub radius: f32,
+    pub(crate) channel: String,
+    pub(crate) name: String,
+    pub(crate) tint: [f32; 3],
+    pub(crate) intensity: [f32; 2],
+    pub(crate) radius: f32,
 }
 
 impl BackgroundSpec {
@@ -813,11 +842,11 @@ impl BackgroundSpec {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct RatioSpec {
-    pub channel: String,
-    pub denominator: String,
-    pub name: String,
-    pub tint: [f32; 3],
-    pub intensity: [f32; 2],
+    pub(crate) channel: String,
+    pub(crate) denominator: String,
+    pub(crate) name: String,
+    pub(crate) tint: [f32; 3],
+    pub(crate) intensity: [f32; 2],
 }
 
 impl RatioSpec {
@@ -885,19 +914,19 @@ fn derived_named(
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct TermSpec {
-    pub channel: String,
-    pub coefficient: f32,
+    pub(crate) channel: String,
+    pub(crate) coefficient: f32,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct LinearSpec {
-    pub terms: Vec<TermSpec>,
+    pub(crate) terms: Vec<TermSpec>,
     #[serde(default, skip_serializing_if = "is_f32_zero")]
-    pub offset: f32,
-    pub name: String,
-    pub tint: [f32; 3],
-    pub intensity: [f32; 2],
+    pub(crate) offset: f32,
+    pub(crate) name: String,
+    pub(crate) tint: [f32; 3],
+    pub(crate) intensity: [f32; 2],
 }
 
 impl LinearSpec {
@@ -944,10 +973,10 @@ pub enum BooleanOperator {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct BooleanSpec {
-    pub operator: BooleanOperator,
-    pub channels: Vec<String>,
-    pub name: String,
-    pub tint: [f32; 3],
+    pub(crate) operator: BooleanOperator,
+    pub(crate) channels: Vec<String>,
+    pub(crate) name: String,
+    pub(crate) tint: [f32; 3],
 }
 
 impl BooleanSpec {
@@ -984,12 +1013,12 @@ impl BooleanSpec {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct DriftSpec {
-    pub channel: String,
+    pub(crate) channel: String,
     #[serde(default, skip_serializing_if = "is_u32_zero")]
-    pub reference: u32,
+    pub(crate) reference: u32,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub lattice: Option<LatticeSpec>,
-    pub warps: Vec<WarpSpec>,
+    pub(crate) lattice: Option<LatticeSpec>,
+    pub(crate) warps: Vec<WarpSpec>,
 }
 
 impl DriftSpec {
@@ -1115,10 +1144,10 @@ impl DriftSpec {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct RegistrationSpec {
-    pub reference: String,
+    pub(crate) reference: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub lattice: Option<LatticeSpec>,
-    pub warps: Vec<WarpSpec>,
+    pub(crate) lattice: Option<LatticeSpec>,
+    pub(crate) warps: Vec<WarpSpec>,
 }
 
 impl RegistrationSpec {
@@ -1218,9 +1247,9 @@ impl RegistrationSpec {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct LatticeSpec {
-    pub dims: [u32; 3],
-    pub origin: [f32; 3],
-    pub step: [f32; 3],
+    pub(crate) dims: [u32; 3],
+    pub(crate) origin: [f32; 3],
+    pub(crate) step: [f32; 3],
 }
 
 impl LatticeSpec {
@@ -1267,10 +1296,10 @@ pub enum WarpSpec {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct BleachSpec {
-    pub channel: String,
-    pub name: String,
-    pub tint: [f32; 3],
-    pub intensity: [f32; 2],
+    pub(crate) channel: String,
+    pub(crate) name: String,
+    pub(crate) tint: [f32; 3],
+    pub(crate) intensity: [f32; 2],
 }
 
 impl BleachSpec {
@@ -1289,79 +1318,107 @@ impl BleachSpec {
 #[serde(deny_unknown_fields)]
 pub struct MetricSpec {
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub key: Option<String>,
+    pub(crate) key: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub target: Option<String>,
+    pub(crate) target: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub field: Option<String>,
+    pub(crate) field: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub statistic: Option<String>,
+    pub(crate) statistic: Option<String>,
     #[serde(default, skip_serializing_if = "is_false")]
-    pub child: bool,
+    pub(crate) child: bool,
     #[serde(default, skip_serializing_if = "is_zero")]
-    pub shift: i32,
+    pub(crate) shift: i32,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct SetSpec {
-    pub key: String,
-    pub name: String,
-    pub color: [f32; 3],
+    pub(crate) key: String,
+    pub(crate) name: String,
+    pub(crate) color: [f32; 3],
     #[serde(default = "truth", skip_serializing_if = "is_true")]
-    pub visible: bool,
+    pub(crate) visible: bool,
     #[serde(default, skip_serializing_if = "is_false")]
-    pub labels: bool,
+    pub(crate) labels: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub label: Option<MetricSpec>,
+    pub(crate) label: Option<MetricSpec>,
     #[serde(default = "one", skip_serializing_if = "is_one")]
-    pub opacity: f32,
+    pub(crate) opacity: f32,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub material: Option<MaterialSpec>,
+    pub(crate) material: Option<MaterialSpec>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub color_by: Option<ColorSpec>,
+    pub(crate) color_by: Option<ColorSpec>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub track_by: Option<ColorSpec>,
+    pub(crate) track_by: Option<ColorSpec>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub classifier: Option<ClassifierSpec>,
+    pub(crate) classifier: Option<ClassifierSpec>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub grouping: Option<GroupSpec>,
+    pub(crate) grouping: Option<GroupSpec>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub object_coloc: Option<PairSpec>,
-    pub source: SourceSpec,
+    pub(crate) object_coloc: Option<PairSpec>,
+    pub(crate) source: SourceSpec,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub mask: Option<String>,
+    pub(crate) mask: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub track: Option<TrackSpec>,
+    pub(crate) track: Option<TrackSpec>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub curation: Option<CurationSpec>,
+    pub(crate) curation: Option<CurationSpec>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub measure: Option<MeasureSpec>,
+    pub(crate) measure: Option<MeasureSpec>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub meshes: Vec<MeshFormat>,
+    pub(crate) meshes: Vec<MeshFormat>,
+}
+
+impl SetSpec {
+    pub fn name(&self) -> &str {
+        &self.name
+    }
+
+    pub fn source(&self) -> &SourceSpec {
+        &self.source
+    }
+
+    pub fn meshes(&self) -> &[MeshFormat] {
+        &self.meshes
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct MoleculesSpec {
-    pub frames: [u32; 2],
-    pub pixel: f32,
-    pub blur: f32,
+    pub(crate) frames: [u32; 2],
+    pub(crate) pixel: f32,
+    pub(crate) blur: f32,
     #[serde(default, skip_serializing_if = "is_f32_zero")]
-    pub depth: f32,
+    pub(crate) depth: f32,
     #[serde(default, skip_serializing_if = "is_false")]
-    pub projected: bool,
+    pub(crate) projected: bool,
     #[serde(default, skip_serializing_if = "is_false")]
-    pub clustered: bool,
+    pub(crate) clustered: bool,
     #[serde(default, skip_serializing_if = "is_false")]
-    pub group_colored: bool,
+    pub(crate) group_colored: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub min_photons: Option<f32>,
+    pub(crate) min_photons: Option<f32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub max_precision: Option<f32>,
-    pub radius: f32,
-    pub dark: u32,
-    pub minimum: u32,
+    pub(crate) max_precision: Option<f32>,
+    pub(crate) radius: f32,
+    pub(crate) dark: u32,
+    pub(crate) minimum: u32,
+}
+
+impl MoleculesSpec {
+    pub fn clustered(&self) -> bool {
+        self.clustered
+    }
+
+    pub fn projected(&self) -> bool {
+        self.projected
+    }
+
+    pub fn group_colored(&self) -> bool {
+        self.group_colored
+    }
 }
 
 impl MoleculesSpec {
@@ -1448,7 +1505,13 @@ impl MoleculesSpec {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct CompositionSpec {
-    pub sets: Vec<String>,
+    pub(crate) sets: Vec<String>,
+}
+
+impl CompositionSpec {
+    pub fn sets(&self) -> &[String] {
+        &self.sets
+    }
 }
 
 impl CompositionSpec {
@@ -1569,26 +1632,26 @@ pub enum SourceSpec {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct PartSpec {
-    pub name: String,
-    pub source: SourceSpec,
+    pub(crate) name: String,
+    pub(crate) source: SourceSpec,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub curation: Option<CurationSpec>,
+    pub(crate) curation: Option<CurationSpec>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ClassifierSpec {
-    pub features: Vec<String>,
-    pub mean: Vec<f64>,
-    pub scale: Vec<f64>,
-    pub weights: Vec<f64>,
-    pub bias: f64,
+    pub(crate) features: Vec<String>,
+    pub(crate) mean: Vec<f64>,
+    pub(crate) scale: Vec<f64>,
+    pub(crate) weights: Vec<f64>,
+    pub(crate) bias: f64,
     #[serde(default, skip_serializing_if = "is_u32_zero")]
-    pub positives: u32,
+    pub(crate) positives: u32,
     #[serde(default, skip_serializing_if = "is_u32_zero")]
-    pub negatives: u32,
+    pub(crate) negatives: u32,
     #[serde(default, skip_serializing_if = "is_f32_zero")]
-    pub accuracy: f32,
+    pub(crate) accuracy: f32,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -1601,92 +1664,122 @@ pub enum GroupSpec {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct MeasureSpec {
-    pub group: String,
-    pub aggregate: String,
+    pub(crate) group: String,
+    pub(crate) aggregate: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub scope: Option<String>,
+    pub(crate) scope: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub target: Option<String>,
+    pub(crate) target: Option<String>,
     #[serde(default = "truth", skip_serializing_if = "is_true")]
-    pub visible: bool,
+    pub(crate) visible: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub view: Option<String>,
+    pub(crate) view: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub axes: Option<[String; 2]>,
+    pub(crate) axes: Option<[String; 2]>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub lasso: Option<LassoSpec>,
+    pub(crate) lasso: Option<LassoSpec>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub filters: Vec<FilterSpec>,
+    pub(crate) filters: Vec<FilterSpec>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub columns: Vec<String>,
+    pub(crate) columns: Vec<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub compare: Vec<String>,
+    pub(crate) compare: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub sort: Option<SortSpec>,
+    pub(crate) sort: Option<SortSpec>,
+}
+
+impl MeasureSpec {
+    pub fn sort(&self) -> Option<&SortSpec> {
+        self.sort.as_ref()
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct LassoSpec {
-    pub x: String,
-    pub y: String,
-    pub points: Vec<[f32; 2]>,
+    pub(crate) x: String,
+    pub(crate) y: String,
+    pub(crate) points: Vec<[f32; 2]>,
+}
+
+impl LassoSpec {
+    pub fn x(&self) -> &str {
+        &self.x
+    }
+
+    pub fn y(&self) -> &str {
+        &self.y
+    }
+
+    pub fn points(&self) -> &[[f32; 2]] {
+        &self.points
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct SortSpec {
-    pub column: String,
+    pub(crate) column: String,
     #[serde(default, skip_serializing_if = "is_false")]
-    pub descending: bool,
+    pub(crate) descending: bool,
+}
+
+impl SortSpec {
+    pub fn column(&self) -> &str {
+        &self.column
+    }
+
+    pub fn descending(&self) -> bool {
+        self.descending
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct FilterSpec {
-    pub column: String,
-    pub minimum: f32,
-    pub maximum: f32,
+    pub(crate) column: String,
+    pub(crate) minimum: f32,
+    pub(crate) maximum: f32,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct CurationSpec {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub removed: Vec<RemovalSpec>,
+    pub(crate) removed: Vec<RemovalSpec>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub hidden: Vec<HiddenSpec>,
+    pub(crate) hidden: Vec<HiddenSpec>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub edits: Vec<EditSpec>,
+    pub(crate) edits: Vec<EditSpec>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct RemovalSpec {
-    pub frame: u32,
-    pub anchors: Vec<AnchorSpec>,
+    pub(crate) frame: u32,
+    pub(crate) anchors: Vec<AnchorSpec>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct HiddenSpec {
-    pub frame: u32,
-    pub anchors: Vec<AnchorSpec>,
+    pub(crate) frame: u32,
+    pub(crate) anchors: Vec<AnchorSpec>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct AnchorSpec {
-    pub position: [f32; 3],
-    pub low: [f32; 3],
-    pub high: [f32; 3],
+    pub(crate) position: [f32; 3],
+    pub(crate) low: [f32; 3],
+    pub(crate) high: [f32; 3],
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct NodeSpec {
-    pub frame: u32,
-    pub position: [f32; 3],
+    pub(crate) frame: u32,
+    pub(crate) position: [f32; 3],
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
@@ -2064,29 +2157,29 @@ fn mask_mode_of(mode: &str) -> Result<grana_object::MaskMode, grana_i18n::Fault>
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct TrackSpec {
-    pub max_step: f32,
+    pub(crate) max_step: f32,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub max_step_y: Option<f32>,
+    pub(crate) max_step_y: Option<f32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub max_step_z: Option<f32>,
-    pub max_gap: u32,
-    pub division: bool,
-    pub division_range: f32,
+    pub(crate) max_step_z: Option<f32>,
+    pub(crate) max_gap: u32,
+    pub(crate) division: bool,
+    pub(crate) division_range: f32,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub division_range_y: Option<f32>,
+    pub(crate) division_range_y: Option<f32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub division_range_z: Option<f32>,
-    pub merge: bool,
-    pub merge_range: f32,
+    pub(crate) division_range_z: Option<f32>,
+    pub(crate) merge: bool,
+    pub(crate) merge_range: f32,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub merge_range_y: Option<f32>,
+    pub(crate) merge_range_y: Option<f32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub merge_range_z: Option<f32>,
+    pub(crate) merge_range_z: Option<f32>,
     #[serde(default, skip_serializing_if = "is_f32_zero")]
-    pub merge_overlap: f32,
-    pub thickness: f32,
+    pub(crate) merge_overlap: f32,
+    pub(crate) thickness: f32,
     #[serde(default = "truth", skip_serializing_if = "is_true")]
-    pub visible: bool,
+    pub(crate) visible: bool,
 }
 
 impl TrackSpec {
@@ -2112,19 +2205,25 @@ impl TrackSpec {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ColocSpec {
-    pub settings: ColocSettingsSpec,
-    pub pairs: Vec<ColocPairSpec>,
+    pub(crate) settings: ColocSettingsSpec,
+    pub(crate) pairs: Vec<ColocPairSpec>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub mask: Option<String>,
+    pub(crate) mask: Option<String>,
+}
+
+impl ColocSpec {
+    pub fn pairs(&self) -> &[ColocPairSpec] {
+        &self.pairs
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ColocSettingsSpec {
-    pub permutations: u32,
-    pub block: u32,
+    pub(crate) permutations: u32,
+    pub(crate) block: u32,
     #[serde(default = "default_coloc_precision")]
-    pub precision: String,
+    pub(crate) precision: String,
 }
 
 fn default_coloc_precision() -> String {
@@ -2134,9 +2233,23 @@ fn default_coloc_precision() -> String {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ColocPairSpec {
-    pub a: String,
-    pub b: String,
-    pub thresholds: [f32; 2],
+    pub(crate) a: String,
+    pub(crate) b: String,
+    pub(crate) thresholds: [f32; 2],
+}
+
+impl ColocPairSpec {
+    pub fn a(&self) -> &str {
+        &self.a
+    }
+
+    pub fn b(&self) -> &str {
+        &self.b
+    }
+
+    pub fn thresholds(&self) -> [f32; 2] {
+        self.thresholds
+    }
 }
 
 impl ColocSpec {
@@ -3084,12 +3197,12 @@ impl RenderSpec {
 }
 
 impl ClipSpec {
-    pub fn of(clip: Clip) -> Option<Self> {
+    pub(crate) fn of(clip: Clip) -> Option<Self> {
         let (normal, offset) = clip.parts();
         clip.enabled().then_some(Self { normal, offset })
     }
 
-    pub fn clip(self) -> Option<Clip> {
+    pub(crate) fn clip(self) -> Option<Clip> {
         Clip::restore(self.normal, self.offset)
     }
 }

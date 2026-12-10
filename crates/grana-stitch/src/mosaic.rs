@@ -203,7 +203,8 @@ fn agreement(first: &Plane, second: &Plane, offset: Offset, overlap: i64) -> Opt
     let variance = (left_square - left * left / count).max(0.0)
         * (right_square - right * right / count).max(0.0);
     let scale = variance.sqrt();
-    (scale > 1.0e-9).then(|| (covariance / scale) as f32)
+    (scale > 0.0 && scale.is_finite() && covariance.is_finite())
+        .then(|| (covariance / scale) as f32)
 }
 
 pub fn solve(count: usize, edges: &[Edge]) -> Result<Vec<Offset>, Error> {

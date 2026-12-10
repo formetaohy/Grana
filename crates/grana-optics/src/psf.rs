@@ -33,30 +33,42 @@ impl PsfParams {
         sample: f32,
         depth: f32,
     ) -> Self {
-        assert!(
-            numerical_aperture.is_finite() && numerical_aperture > 0.0 && numerical_aperture <= 1.6,
-            "a numerical aperture lies between zero and the widest dry objective"
-        );
-        assert!(
-            wavelength.is_finite() && (0.2..=2.0).contains(&wavelength),
-            "an emission wavelength is given in microns"
-        );
-        for (name, value) in [("immersion", immersion), ("sample", sample)] {
-            assert!(
-                value.is_finite() && (1.0..=2.0).contains(&value),
-                "the {name} refractive index lies above vacuum and below diamond"
-            );
-        }
-        assert!(
-            depth.is_finite() && (0.0..=1.0e4).contains(&depth),
-            "the emitter depth is given in microns"
-        );
-        Self {
-            numerical_aperture,
-            wavelength,
-            immersion,
-            sample,
-            depth,
+        Self::checked(numerical_aperture, wavelength, immersion, sample, depth).expect(
+            "the point spread parameters lie inside their physical ranges: a numerical aperture \
+             between zero and the widest dry objective, an emission wavelength in microns \
+             between 0.2 and 2.0, refractive indices above vacuum and below diamond, and an \
+             emitter depth in microns between zero and 1e4",
+        )
+    }
+
+    pub fn checked(
+        numerical_aperture: f32,
+        wavelength: f32,
+        immersion: f32,
+        sample: f32,
+        depth: f32,
+    ) -> Option<Self> {
+        if numerical_aperture.is_finite()
+            && numerical_aperture > 0.0
+            && numerical_aperture <= 1.6
+            && wavelength.is_finite()
+            && (0.2..=2.0).contains(&wavelength)
+            && immersion.is_finite()
+            && (1.0..=2.0).contains(&immersion)
+            && sample.is_finite()
+            && (1.0..=2.0).contains(&sample)
+            && depth.is_finite()
+            && (0.0..=1.0e4).contains(&depth)
+        {
+            Some(Self {
+                numerical_aperture,
+                wavelength,
+                immersion,
+                sample,
+                depth,
+            })
+        } else {
+            None
         }
     }
 

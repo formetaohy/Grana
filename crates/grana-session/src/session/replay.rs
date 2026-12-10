@@ -103,11 +103,11 @@ impl Session {
             Some(coloc) => staged
                 .pairs()
                 .iter()
-                .zip(&coloc.pairs)
+                .zip(coloc.pairs())
                 .map(|(pair, spec)| {
                     (
                         *pair,
-                        ColocThresholds::new(spec.thresholds[0], spec.thresholds[1]),
+                        ColocThresholds::new(spec.thresholds()[0], spec.thresholds()[1]),
                     )
                 })
                 .collect::<Vec<_>>(),
@@ -244,10 +244,10 @@ impl Session {
                     if let Some(scene) = self.scene.as_mut() {
                         scene.set_localization_spec(set, spec);
                         scene.set_localization_clusters(set, molecules.clusters());
-                        scene.set_localization_group_colored(set, molecules.group_colored);
-                        scene.set_localization_projected(set, molecules.projected);
+                        scene.set_localization_group_colored(set, molecules.group_colored());
+                        scene.set_localization_projected(set, molecules.projected());
                     }
-                    if molecules.clustered {
+                    if molecules.clustered() {
                         if let Err(detail) = self.start_clusters(set) {
                             self.abort_recipe();
                             self.notices.say(Message::error(Notice::context(
@@ -438,7 +438,7 @@ impl Session {
         };
         if let Some(view) = protocol.view() {
             if let Some(scene) = self.scene.as_mut() {
-                let time = view.time.min(scene.frame_count().saturating_sub(1));
+                let time = view.time().min(scene.frame_count().saturating_sub(1));
                 scene.set_time(time);
                 let reel = grana_volume::Reel::new(scene.frame_count(), time);
                 self.in_flight.retain(|request| reel.live(request.time));
@@ -466,7 +466,7 @@ impl Session {
                 .iter()
                 .map(|named| {
                     NamedView::new(
-                        named.name.clone(),
+                        named.name().to_string(),
                         ViewState {
                             camera: named.view().camera(),
                             timeline: named

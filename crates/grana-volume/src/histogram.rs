@@ -1,11 +1,20 @@
+use std::sync::OnceLock;
+
 use crate::Intensity;
 
 pub(crate) const BINS: usize = 4096;
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug)]
 pub struct Histogram {
     range: Intensity,
     counts: Vec<u32>,
+    cumulative: OnceLock<Vec<u64>>,
+}
+
+impl PartialEq for Histogram {
+    fn eq(&self, other: &Self) -> bool {
+        self.range == other.range && self.counts == other.counts
+    }
 }
 
 impl Histogram {
@@ -13,6 +22,7 @@ impl Histogram {
         Self {
             range,
             counts: vec![0; BINS],
+            cumulative: OnceLock::new(),
         }
     }
 
@@ -24,6 +34,7 @@ impl Histogram {
         let scaled = (value - f64::from(self.range.min())) / span * BINS as f64;
         let bin = (scaled.floor().clamp(0.0, (BINS - 1) as f64)) as usize;
         self.counts[bin] += 1;
+        self.cumulative = OnceLock::new();
     }
 
     pub(crate) fn merge(&mut self, other: &Self) {
@@ -34,6 +45,18 @@ impl Histogram {
         for (held, added) in self.counts.iter_mut().zip(&other.counts) {
             *held += *added;
         }
+        self.cumulative = OnceLock::new();
+    }
+
+    fn prefix(&self) -> &[u64] {
+        let counts = &self.counts;
+        self.cumulative.get_or_init(|| {
+            let mut prefix = vec![0u64; BINS + 1];
+            for (bin, count) in counts.iter().enumerate() {
+                prefix[bin + 1] = prefix[bin] + u64::from(*count);
+            }
+            prefix
+        })
     }
 
     pub(crate) fn background(&self) -> f32 {
@@ -54,15 +77,13 @@ impl Histogram {
             "a trimmed fraction lies in the unit interval"
         );
         let held = self.bin(value);
-        let (range, count) = if above {
-            (held + 1..BINS, BINS - held - 1)
+        let prefix = self.prefix();
+        let count = if above { BINS - held - 1 } else { held };
+        let mass = if above {
+            prefix[BINS] - prefix[held + 1]
         } else {
-            (0..held, held)
+            prefix[held]
         };
-        let mass = range
-            .clone()
-            .map(|bin| u64::from(self.counts[bin]))
-            .sum::<u64>();
         if mass == 0 {
             return if above {
                 self.range.max()
@@ -118,28 +139,19 @@ impl Histogram {
     }
 
     pub fn above(&self, value: f32) -> f32 {
-        let total = self
-            .counts
-            .iter()
-            .map(|count| u64::from(*count))
-            .sum::<u64>();
+        let prefix = self.prefix();
+        let total = prefix[BINS];
         if total == 0 {
             return 0.0;
         }
         let held = self.bin(value);
-        let above = self.counts[held + 1..]
-            .iter()
-            .map(|count| u64::from(*count))
-            .sum::<u64>();
+        let above = total - prefix[held + 1];
         above as f32 / total as f32
     }
 
     pub fn cdf(&self, value: f32) -> f64 {
-        let total = self
-            .counts
-            .iter()
-            .map(|count| u64::from(*count))
-            .sum::<u64>();
+        let prefix = self.prefix();
+        let total = prefix[BINS];
         if total == 0 || value <= self.range.min() {
             return 0.0;
         }
@@ -150,10 +162,7 @@ impl Histogram {
         let span = f64::from(self.range.span());
         let inner = ((f64::from(value - self.range.min()) / span) * BINS as f64 - bin as f64)
             .clamp(0.0, 1.0);
-        let below = self.counts[..bin]
-            .iter()
-            .map(|count| u64::from(*count))
-            .sum::<u64>();
+        let below = prefix[bin];
         (below as f64 + f64::from(self.counts[bin]) * inner) / total as f64
     }
 
@@ -162,30 +171,22 @@ impl Histogram {
             (0.0..=1.0).contains(&fraction),
             "a quantile fraction lies in the unit interval"
         );
-        let total = self
-            .counts
-            .iter()
-            .map(|count| u64::from(*count))
-            .sum::<u64>();
+        let prefix = self.prefix();
+        let total = prefix[BINS];
         if total == 0 || fraction <= 0.0 {
             return self.range.min();
         }
         let target = f64::from(fraction) * total as f64;
         let width = self.range.span() / BINS as f32;
-        let mut seen = 0u64;
-        for (bin, count) in self.counts.iter().enumerate() {
-            let count = u64::from(*count);
-            if count == 0 {
-                continue;
-            }
-            if seen as f64 + count as f64 >= target {
-                let inner = ((target - seen as f64) / count as f64).clamp(0.0, 1.0) as f32;
-                return (self.range.min() + (bin as f32 + inner) * width)
-                    .clamp(self.range.min(), self.range.max());
-            }
-            seen += count;
-        }
-        self.range.max()
+        let bin = prefix.partition_point(|held| (*held as f64) < target) - 1;
+        debug_assert!(
+            bin < BINS && self.counts[bin] > 0,
+            "a quantile target falls inside a held bin"
+        );
+        let count = u64::from(self.counts[bin]);
+        let seen = prefix[bin];
+        let inner = ((target - seen as f64) / count as f64).clamp(0.0, 1.0) as f32;
+        (self.range.min() + (bin as f32 + inner) * width).clamp(self.range.min(), self.range.max())
     }
 
     pub fn profiled(&self, range: Intensity, columns: usize) -> Vec<u32> {

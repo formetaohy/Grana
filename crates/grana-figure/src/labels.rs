@@ -1,7 +1,7 @@
 use std::collections::HashMap;
 
 use glam::{Mat4, Vec2, Vec3};
-use grana_scene::Scene;
+use grana_scene::{Item, Scene, Selection};
 use grana_ui::{Color, Corners, Fill, Painter, Rect};
 
 const CHIP_HEIGHT: f32 = 15.0;
@@ -60,6 +60,7 @@ impl Depth {
 
 pub fn labels(scene: &Scene, time: u32) -> Result<Vec<Label>, grana_i18n::Fault> {
     let clip = scene.clip;
+    let selection_index = scene.selection_index();
     let mut labels = Vec::new();
     for set in scene.objects.iter() {
         if !scene.shown(set) || !set.labels() {
@@ -92,7 +93,12 @@ pub fn labels(scene: &Scene, time: u32) -> Result<Vec<Label>, grana_i18n::Fault>
                     index,
                 ),
                 color: set.color(),
-                selected: scene.object_selected(set.id(), index),
+                selected: frame.id_of(index).is_some_and(|id| {
+                    selection_index.contains(&Selection {
+                        set: set.id(),
+                        item: Item::Object(id),
+                    })
+                }),
             });
         }
     }

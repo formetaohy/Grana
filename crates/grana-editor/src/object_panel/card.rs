@@ -432,24 +432,33 @@ pub(super) fn object_edit_rows<'a>(
         return rows;
     }
     let object = selected[0];
-    let centroids = surfaces
-        .objects()
-        .iter()
-        .map(|statistics| statistics.centroid())
-        .collect::<Vec<_>>();
     let Some(at) = surfaces.index_of(object) else {
         return rows;
     };
-    let Some(origin) = centroids.get(at) else {
+    let Some(origin) = surfaces
+        .objects()
+        .get(at)
+        .map(|statistics| statistics.centroid())
+    else {
         return rows;
     };
-    let mut neighbours = centroids
+    let mut neighbours = surfaces
+        .objects()
         .iter()
         .enumerate()
         .filter(|(index, _)| *index != at)
-        .map(|(index, centroid)| (index, squared(origin, centroid)))
+        .map(|(index, statistics)| (index, squared(&origin, &statistics.centroid())))
         .collect::<Vec<_>>();
-    neighbours.sort_by(|left, right| left.1.total_cmp(&right.1));
+    let keep = MERGE_CANDIDATES.min(neighbours.len());
+    if keep > 0 {
+        if keep < neighbours.len() {
+            neighbours.select_nth_unstable_by(keep - 1, |left, right| {
+                left.1.total_cmp(&right.1).then(left.0.cmp(&right.0))
+            });
+        }
+        neighbours.truncate(keep);
+        neighbours.sort_by(|left, right| left.1.total_cmp(&right.1).then(left.0.cmp(&right.0)));
+    }
     for (index, (candidate, _)) in neighbours.iter().take(MERGE_CANDIDATES).enumerate() {
         let Some(candidate) = surfaces.id(*candidate) else {
             continue;

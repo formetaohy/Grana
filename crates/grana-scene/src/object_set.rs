@@ -37,7 +37,7 @@ use grana_display::{ColorState, Coloring, Extent, Material};
 const MIN_THICKNESS: f32 = 0.25;
 const MAX_THICKNESS: f32 = 40.0;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct ObjectSetId(u64);
 
 impl ObjectSetId {

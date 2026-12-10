@@ -9,7 +9,7 @@ pub(crate) const LAYER_LIMIT: u64 = 8;
 pub(crate) const LAYER_MIN: u64 = 2;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Fragment {
+pub(crate) struct Fragment {
     size: [u32; 2],
     capacity: u64,
     layers: u64,
@@ -24,23 +24,23 @@ impl Fragment {
         }
     }
 
-    pub fn size(&self) -> [u32; 2] {
+    pub(crate) fn size(&self) -> [u32; 2] {
         self.size
     }
 
-    pub fn layers(&self) -> u32 {
+    pub(crate) fn layers(&self) -> u32 {
         self.layers as u32
     }
 
-    pub fn keys(&self) -> u64 {
+    pub(crate) fn keys(&self) -> u64 {
         self.capacity * self.layers * KEY_BYTES
     }
 
-    pub fn colors(&self) -> u64 {
+    pub(crate) fn colors(&self) -> u64 {
         self.capacity * self.layers * COLOR_BYTES
     }
 
-    pub fn bytes(&self) -> u64 {
+    pub(crate) fn bytes(&self) -> u64 {
         let pixels = u64::from(self.size[0]) * u64::from(self.size[1]);
         self.capacity * self.layers * SLOT_BYTES + pixels * RESIDUAL_BYTES
     }
@@ -72,7 +72,7 @@ pub(crate) fn affordable(size: [u32; 2], allowance: u64) -> u64 {
         .unwrap_or(LAYER_MIN)
 }
 
-pub fn fit(
+pub(crate) fn fit(
     size: [u32; 2],
     allowance: u64,
     limits: &Limits,

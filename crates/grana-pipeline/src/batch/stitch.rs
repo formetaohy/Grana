@@ -29,7 +29,7 @@ pub(super) fn place(
         });
     }
     let channel = folder
-        .channel(dataset.scene(), &spec.channel)
+        .channel(dataset.scene(), spec.channel())
         .map_err(|error| Fault::Read {
             path: dataset.path().display().to_string(),
             detail: error.to_string(),
@@ -39,16 +39,16 @@ pub(super) fn place(
     let path = folder.join(format!(
         "{}-{}x{}-c{}-s{}.ome.zarr",
         grana_scene::slug(&dataset.title()),
-        spec.rows,
-        spec.columns,
-        spec.channel,
+        spec.rows(),
+        spec.columns(),
+        spec.channel(),
         dataset.scene()
     ));
     if grana_stitch::current(
         &path,
         &tiles,
-        spec.rows,
-        spec.columns,
+        spec.rows(),
+        spec.columns(),
         channel,
         dataset.scene(),
         cancel,
@@ -70,8 +70,8 @@ pub(super) fn place(
     let request = Request {
         tiles,
         output: path.clone(),
-        rows: spec.rows,
-        columns: spec.columns,
+        rows: spec.rows(),
+        columns: spec.columns(),
         channel,
         series: dataset.scene(),
     };

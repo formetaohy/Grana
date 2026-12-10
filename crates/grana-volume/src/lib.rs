@@ -59,7 +59,8 @@ pub use pack::{
     PACK, PACK_LIMIT, Pack, PackedBrick, components, depth, depths, fill_is_background, pack_count,
     packed_bytes, texels,
 };
-pub use prior::{Evidence, Illumination, Prior};
+pub use prior::Illumination;
+pub(crate) use prior::Prior;
 pub use projection::Projection;
 pub use pyramid::Pyramid;
 pub use ramp::Ramp;
@@ -77,4 +78,4 @@ pub use transfer::{
     srgb_component_to_linear, srgb_to_linear,
 };
 pub use volume::{Channel, Volume};
-pub use voxel::{Depth, Placement, Quantum, VoxelData, VoxelFormat, VoxelUnits, VoxelValue};
+pub use voxel::{Depth, Placement, VoxelData, VoxelFormat, VoxelValue};

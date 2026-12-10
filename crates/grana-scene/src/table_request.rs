@@ -22,7 +22,7 @@ pub struct MeasureKey {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct BasisKey {
+pub(crate) struct BasisKey {
     set: ObjectSetId,
     revision: u64,
 }
@@ -37,7 +37,7 @@ impl MeasureKey {
         })
     }
 
-    pub fn basis(self) -> BasisKey {
+    pub(crate) fn basis(self) -> BasisKey {
         BasisKey {
             set: self.set,
             revision: self.revision,

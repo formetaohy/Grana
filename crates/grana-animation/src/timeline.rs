@@ -229,7 +229,9 @@ fn blended(from: Keyframe, to: Keyframe, at: f32) -> Sample {
     assert!(span > 0.0, "a blended segment spans a positive moment");
     let t = ((at - from.at) / span).clamp(0.0, 1.0);
     let eased = t * t * (3.0 - 2.0 * t);
-    let lerp = |start: f32, end: f32| start + (end - start) * eased;
+    let lerp = |start: f32, end: f32| -> f32 {
+        (f64::from(start) + (f64::from(end) - f64::from(start)) * f64::from(eased)) as f32
+    };
     let camera = CameraState {
         pivot: [
             lerp(from.camera.pivot[0], to.camera.pivot[0]),

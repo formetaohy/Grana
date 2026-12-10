@@ -182,13 +182,10 @@ fn psf(reader: &mut Reader<'_>) -> Result<Psf, &'static str> {
             let mut params = [0.0; 5];
             for value in &mut params {
                 *value = reader.f32()?;
-                if !value.is_finite() {
-                    return Err(FAULT_VALUE);
-                }
             }
-            Ok(Psf::theoretical(PsfParams::new(
-                params[0], params[1], params[2], params[3], params[4],
-            )))
+            let params = PsfParams::checked(params[0], params[1], params[2], params[3], params[4])
+                .ok_or(FAULT_VALUE)?;
+            Ok(Psf::theoretical(params))
         }
         1 => {
             let mut measured = [0.0; 3];
@@ -627,6 +624,9 @@ impl Decode for TransferFunction {
             }
             1 => {
                 let count = reader.count(2)?;
+                if count < 2 {
+                    return Err(FAULT_SHAPE);
+                }
                 let mut colors = Vec::with_capacity(count);
                 for _ in 0..count {
                     let mut color = [0.0; 3];

@@ -327,13 +327,20 @@ fn layout(
             strength: strength(value),
         })
         .collect::<Vec<_>>();
-    pairs.sort_by(|left, right| {
+    let by_rank = |left: &PairRow, right: &PairRow| {
         right
             .strength
             .total_cmp(&left.strength)
             .then(left.value.total_cmp(&right.value))
             .then((left.source, left.target).cmp(&(right.source, right.target)))
-    });
+    };
+    let shown = PAIR_LIMIT.min(pairs.len());
+    if shown > 0 {
+        if shown < pairs.len() {
+            pairs.select_nth_unstable_by(shown - 1, by_rank);
+        }
+        pairs[..shown].sort_by(by_rank);
+    }
     let usable = (width - 680.0 - GUTTER).max(MINIMUM_CELL * 4.0);
     let fit = ((usable / MINIMUM_CELL).floor() as usize).clamp(1, COLUMN_LIMIT);
     let mut rows = ranked(&pairs, |pair| pair.source);

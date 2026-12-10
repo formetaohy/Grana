@@ -14,6 +14,7 @@ pub(crate) const TAG_Y_RESOLUTION: u16 = 283;
 pub(crate) const TAG_PLANAR_CONFIGURATION: u16 = 284;
 pub(crate) const TAG_RESOLUTION_UNIT: u16 = 296;
 pub(crate) const TAG_PREDICTOR: u16 = 317;
+pub(crate) const TAG_WHITE_POINT: u16 = 318;
 pub(crate) const TAG_COLOR_MAP: u16 = 320;
 pub(crate) const TAG_TILE_WIDTH: u16 = 322;
 pub(crate) const TAG_TILE_LENGTH: u16 = 323;

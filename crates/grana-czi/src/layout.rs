@@ -157,7 +157,7 @@ fn group(
             ));
         }
         axes(&entry, path)?;
-        let Some(scale) = minification(&entry) else {
+        let Some(scale) = minification(&entry, path)? else {
             continue;
         };
         let scene = u32::try_from(entry.start(Dimension::Scene)).map_err(|_| {
@@ -208,7 +208,7 @@ fn assemble(
         .remove(&1)
         .ok_or_else(|| Error::metadata(path, "the CZI image holds no full resolution subblocks"))?;
     let mut low = [i32::MAX; 2];
-    let mut high = [i32::MIN; 2];
+    let mut high = [i64::MIN; 2];
     let mut channels = 0;
     let mut frames = 0;
     let mut depth = 0;
@@ -217,13 +217,30 @@ fn assemble(
         let sizes = [entry.size(Dimension::X), entry.size(Dimension::Y)];
         for axis in 0..2 {
             low[axis] = low[axis].min(starts[axis]);
-            high[axis] = high[axis].max((i64::from(starts[axis]) + i64::from(sizes[axis])) as i32);
+            high[axis] = high[axis].max(i64::from(starts[axis]) + i64::from(sizes[axis]));
         }
         channels = channels.max(entry.start(Dimension::C) as u32 + 1);
         frames = frames.max(entry.start(Dimension::T) as u32 + 1);
-        depth = depth.max(entry.start(Dimension::Z) as u32 + entry.stored(Dimension::Z));
+        let planes = entry
+            .start(Dimension::Z)
+            .cast_unsigned()
+            .checked_add(entry.stored(Dimension::Z))
+            .ok_or_else(|| Error::metadata(path, "a CZI subblock axis length is too large"))?;
+        depth = depth.max(planes);
     }
-    let extent = Extent::new((high[0] - low[0]) as u32, (high[1] - low[1]) as u32, depth);
+    if channels as usize > base.len() || frames as usize > base.len() {
+        return Err(Error::metadata(
+            path,
+            "the CZI subblocks claim more planes than they hold",
+        ));
+    }
+    let extent = Extent::new(
+        u32::try_from(high[0] - i64::from(low[0]))
+            .map_err(|_| Error::metadata(path, "the CZI subblock extent is too large"))?,
+        u32::try_from(high[1] - i64::from(low[1]))
+            .map_err(|_| Error::metadata(path, "the CZI subblock extent is too large"))?,
+        depth,
+    );
     if let Some(image) = image {
         if image.size_x.is_some_and(|size| size != extent.x())
             || image.size_y.is_some_and(|size| size != extent.y())
@@ -473,21 +490,35 @@ fn position(context: &Context<'_>, start: i32, low: i32, scale: u32) -> Result<u
         .map_err(|_| Error::metadata(context.path, "a resolution level is too large"))
 }
 
-fn minification(entry: &Entry) -> Option<u32> {
+fn minification(entry: &Entry, path: &Path) -> Result<Option<u32>, Error> {
     if entry.is_full_resolution() {
-        return Some(1);
+        return Ok(Some(1));
     }
-    let stored = [entry.stored(Dimension::X), entry.stored(Dimension::Y)];
     let size = [entry.size(Dimension::X), entry.size(Dimension::Y)];
-    let factor = if stored[0] > stored[1] {
-        f64::from(size[0]) / f64::from(stored[0])
-    } else {
-        f64::from(size[1]) / f64::from(stored[1])
-    };
-    if !(MINIFICATION_FLOOR..=MINIFICATION_CEILING).contains(&factor) {
-        return None;
+    let stored = [entry.stored(Dimension::X), entry.stored(Dimension::Y)];
+    let scales = [0, 1].map(|axis| (f64::from(size[axis]) / f64::from(stored[axis])).round());
+    if scales
+        .iter()
+        .any(|scale| !(MINIFICATION_FLOOR..=MINIFICATION_CEILING).contains(scale))
+    {
+        return Ok(None);
     }
-    u32::try_from(factor.round() as u64).ok()
+    if scales[0] != scales[1] {
+        return Err(Error::unsupported(
+            path,
+            "a CZI resolution level minifies its axes by different factors",
+        ));
+    }
+    let scale = scales[0] as u32;
+    for axis in 0..2 {
+        if stored[axis] != size[axis].div_ceil(scale) && stored[axis] != size[axis] / scale {
+            return Err(Error::unsupported(
+                path,
+                "a CZI resolution level does not shrink its subblocks by its factor",
+            ));
+        }
+    }
+    Ok(Some(scale))
 }
 
 fn axes(entry: &Entry, path: &Path) -> Result<(), Error> {

@@ -123,16 +123,10 @@ impl TransferFunction {
         if first.position() >= last.position() {
             return None;
         }
-        let (anchor, far) = if first.opacity() <= last.opacity() {
-            (first.position(), last.position())
-        } else {
-            (last.position(), first.position())
-        };
-        let target = if far > anchor { 0.0 } else { 1.0 };
-        let scale = (target - anchor) / (far - anchor);
+        let span = first.position() + last.position();
         let mut next = stops.to_vec();
         for stop in &mut next {
-            stop.set_position((anchor + (stop.position() - anchor) * scale).clamp(0.0, 1.0));
+            stop.set_position((span - stop.position()).clamp(0.0, 1.0));
         }
         Some(Self::new(next))
     }

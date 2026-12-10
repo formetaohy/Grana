@@ -5,7 +5,7 @@ use grana_measure::{Filter, Lasso, Mask, Table};
 use grana_volume::Region;
 
 #[derive(Clone, Debug, PartialEq)]
-pub struct RowSpec {
+pub(crate) struct RowSpec {
     generation: u64,
     frame: Option<u32>,
     region: Option<Region>,
@@ -105,7 +105,7 @@ pub struct Rows {
 }
 
 impl Rows {
-    pub fn build(table: &Table, spec: RowSpec, previous: Option<&Rows>) -> Self {
+    pub(crate) fn build(table: &Table, spec: RowSpec, previous: Option<&Rows>) -> Self {
         let count = table.rows();
         let mut masks = previous
             .filter(|rows| rows.spec.generation == spec.generation)
@@ -193,7 +193,7 @@ impl Rows {
         }
     }
 
-    pub fn spec(&self) -> &RowSpec {
+    pub(crate) fn spec(&self) -> &RowSpec {
         &self.spec
     }
 

@@ -1,7 +1,7 @@
 use std::sync::Arc;
 
 use grana_render::{Digest, Style};
-use grana_scene::{ObjectSet, ObjectSetId, Scene, Selection};
+use grana_scene::{ObjectSet, ObjectSetId, Scene, Selection, SelectionIndex};
 
 use crate::splat::selection_digest;
 use crate::view::TRACK_PART;
@@ -62,12 +62,13 @@ impl StyleCache {
     pub(crate) fn rows(
         &mut self,
         scene: &Scene,
+        index: &SelectionIndex,
         set: &ObjectSet,
         part: u32,
         count: usize,
         fill: impl FnOnce(&mut Vec<Style>, &mut Vec<Selection>),
     ) -> Rows {
-        let digest = digest(scene, set, part, count);
+        let digest = digest(scene, index, set, part, count);
         let index = match self
             .entries
             .iter()
@@ -120,7 +121,7 @@ fn classification(styles: &[Style]) -> u64 {
     digest.finish()
 }
 
-fn digest(scene: &Scene, set: &ObjectSet, part: u32, count: usize) -> u64 {
+fn digest(scene: &Scene, index: &SelectionIndex, set: &ObjectSet, part: u32, count: usize) -> u64 {
     let mut digest = Digest::new();
     let material = set.material();
     let time = scene.time();
@@ -145,7 +146,7 @@ fn digest(scene: &Scene, set: &ObjectSet, part: u32, count: usize) -> u64 {
         }
     }
     digest.mix(scene.table_revision(set.id()).unwrap_or(u64::MAX));
-    digest.mix(selection_digest(scene, set));
+    digest.mix(selection_digest(index, set));
     digest.mix(u64::from(set.opacity().to_bits()));
     digest.real(material.roughness());
     digest.real(material.metallic());

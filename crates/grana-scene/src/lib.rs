@@ -64,7 +64,7 @@ pub use job::{Job, Progress};
 pub use key::ObjectSetKey;
 pub use label_export::LabelExport;
 pub use localization::LocalizationSource;
-pub use mask::{MaskFilter, MaskGate};
+pub use mask::MaskFilter;
 pub use measure::{Installed, MaterializeRequest, Measure, MeasureState, PlotKey, PlotRequest};
 pub use object::{
     ObjectFrame, ObjectKind, ObjectParams, ParamAxis, ParamField, ParamScale, TrackStyle,
@@ -77,9 +77,10 @@ pub use provenance::{Criteria, FilterRange, IntensitySource, LassoPath, Provenan
 pub use registration::Registration;
 pub use relation::Relation;
 pub use revision::{GeometryId, Revision, Revisions};
-pub use row::{RowSpec, Rows, RowsRequest};
+pub use row::{Rows, RowsRequest};
 pub use scene::{
     Item, MaskExtent, POINT_REACH_VOXELS, Retention, RetentionBlock, Scene, Selection,
+    SelectionIndex,
 };
 pub use seed::Seeds;
 pub use segment::{SEGMENT_FIELDS, SegmentParams};

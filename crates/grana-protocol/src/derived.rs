@@ -220,13 +220,20 @@ fn restore_info(spec: &ProtocolRestoreSpec) -> ChannelInfo {
 
 fn psf(spec: &ProtocolRestoreSpec) -> Result<Psf, ProtocolError> {
     let Some(measured) = &spec.measured else {
-        return Ok(Psf::theoretical(PsfParams::new(
+        let params = PsfParams::checked(
             spec.numerical_aperture,
             spec.wavelength,
             spec.immersion,
             spec.sample,
             spec.depth,
-        )));
+        )
+        .ok_or_else(|| {
+            ProtocolError::Invalid(format!(
+                "the optics of the restored channel {} lie outside the physical range",
+                spec.name
+            ))
+        })?;
+        return Ok(Psf::theoretical(params));
     };
     let invalid = || {
         ProtocolError::Invalid(format!(

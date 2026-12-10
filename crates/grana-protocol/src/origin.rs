@@ -12,28 +12,28 @@ const TRACE_PREFIX: usize = 12;
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct OriginSpec {
-    pub software: String,
+    pub(crate) software: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub fingerprint: Option<String>,
-    pub algorithms: Vec<AlgorithmSpec>,
+    pub(crate) fingerprint: Option<String>,
+    pub(crate) algorithms: Vec<AlgorithmSpec>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub sets: Vec<ExpectedSpec>,
+    pub(crate) sets: Vec<ExpectedSpec>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct AlgorithmSpec {
-    pub name: String,
-    pub version: u32,
+    pub(crate) name: String,
+    pub(crate) version: u32,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ExpectedSpec {
-    pub set: String,
-    pub algorithm: String,
-    pub version: u32,
-    pub objects: usize,
+    pub(crate) set: String,
+    pub(crate) algorithm: String,
+    pub(crate) version: u32,
+    pub(crate) objects: usize,
 }
 
 impl OriginSpec {

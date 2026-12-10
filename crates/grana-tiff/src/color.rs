@@ -10,8 +10,22 @@ const PHOTOMETRIC_MASK: u16 = 4;
 const PHOTOMETRIC_CMYK: u16 = 5;
 const PHOTOMETRIC_YCBCR: u16 = 6;
 const PHOTOMETRIC_CIELAB: u16 = 8;
+const PHOTOMETRIC_ICCLAB: u16 = 9;
 
 const DEFAULT_COEFFICIENTS: [f64; 3] = [0.299, 0.587, 0.114];
+
+const D50_WHITE: [f64; 3] = [0.9642, 1.0, 0.8249];
+const D65_WHITE: [f64; 3] = [0.95047, 1.0, 1.08883];
+const BRADFORD: [[f64; 3]; 3] = [
+    [0.8951, 0.2664, -0.1614],
+    [-0.7502, 1.7135, 0.0367],
+    [0.0389, -0.0685, 1.0296],
+];
+const XYZ_TO_SRGB: [[f64; 3]; 3] = [
+    [3.2404542, -1.5371385, -0.4985314],
+    [-0.969266, 1.8760108, 0.041556],
+    [0.0556434, -0.2040259, 1.0572252],
+];
 
 pub(crate) enum ColorModel {
     Gray { inverted: bool },
@@ -20,41 +34,162 @@ pub(crate) enum ColorModel {
     Mask,
     Cmyk,
     YCbCr { coefficients: [f64; 3] },
-    Lab { encoding: LabEncoding },
+    Lab(Lab),
+}
+
+pub(crate) struct Lab {
+    encoding: LabEncoding,
+    lightness_only: bool,
+    white: [f64; 3],
+    matrix: [[f64; 3]; 3],
 }
 
 #[derive(Clone, Copy)]
 pub(crate) enum LabEncoding {
-    Eight,
-    Sixteen,
+    CieEight,
+    CieSixteen,
+    IccEight,
+    IccSixteen,
 }
 
 impl LabEncoding {
-    fn of(sample: SampleType) -> Result<Self, String> {
+    fn of(photometric: u16, sample: SampleType) -> Result<Self, String> {
         match (sample.format, sample.bits) {
-            (SampleFormat::Unsigned | SampleFormat::Signed, 8) => Ok(Self::Eight),
-            (SampleFormat::Unsigned | SampleFormat::Signed, 16) => Ok(Self::Sixteen),
             (SampleFormat::Float | SampleFormat::ComplexSigned | SampleFormat::ComplexFloat, _) => {
                 Err("the TIFF Lab page carries non-integer samples".to_string())
             }
+            (_, 8) if photometric == PHOTOMETRIC_CIELAB => Ok(Self::CieEight),
+            (_, 16) if photometric == PHOTOMETRIC_CIELAB => Ok(Self::CieSixteen),
+            (_, 8) if photometric == PHOTOMETRIC_ICCLAB => Ok(Self::IccEight),
+            (_, 16) if photometric == PHOTOMETRIC_ICCLAB => Ok(Self::IccSixteen),
             (_, bits) => Err(format!("the TIFF Lab page carries {bits} bits per sample")),
         }
     }
 
+    fn mask(self) -> i32 {
+        match self {
+            Self::CieEight | Self::IccEight => 0xff,
+            Self::CieSixteen | Self::IccSixteen => 0xffff,
+        }
+    }
+
     fn lightness(self, code: u32) -> f64 {
-        let maximum = match self {
-            Self::Eight => 255.0,
-            Self::Sixteen => 65535.0,
-        };
-        f64::from(code) / maximum * 100.0
+        match self {
+            Self::CieEight | Self::IccEight => f64::from(code) / 255.0 * 100.0,
+            Self::CieSixteen => f64::from(code) / 65535.0 * 100.0,
+            Self::IccSixteen => f64::from(code) / 65280.0 * 100.0,
+        }
     }
 
     fn chroma(self, code: u32) -> f64 {
         match self {
-            Self::Eight => f64::from(code) - 128.0,
-            Self::Sixteen => f64::from(code as u16 as i16) / 256.0,
+            Self::CieEight => f64::from(code as u8 as i8),
+            Self::CieSixteen => f64::from(code as u16 as i16) / 256.0,
+            Self::IccEight => f64::from(code) - 128.0,
+            Self::IccSixteen => f64::from(code) / 256.0 - 128.0,
         }
     }
+}
+
+impl Lab {
+    fn of(
+        photometric: u16,
+        sample: SampleType,
+        values: &ColorValues,
+        lightness_only: bool,
+    ) -> Result<Self, String> {
+        let white = match values.white_point.as_deref() {
+            None => D50_WHITE,
+            Some(&[x, y]) => {
+                if !x.is_finite() || !y.is_finite() || y <= 0.0 || x < 0.0 || x + y > 1.0 {
+                    return Err("the TIFF WhitePoint tag is not a chromaticity".to_string());
+                }
+                [x / y, 1.0, (1.0 - x - y) / y]
+            }
+            Some(_) => {
+                return Err("the TIFF WhitePoint tag holds one chromaticity".to_string());
+            }
+        };
+        Ok(Self {
+            encoding: LabEncoding::of(photometric, sample)?,
+            lightness_only,
+            white,
+            matrix: adapted_matrix(white),
+        })
+    }
+
+    fn to_srgb(&self, lab: [f64; 3]) -> [f32; 3] {
+        let fy = (lab[0] + 16.0) / 116.0;
+        let fx = fy + lab[1] / 500.0;
+        let fz = fy - lab[2] / 200.0;
+        let xyz = [
+            self.white[0] * inverse(fx),
+            inverse(fy),
+            self.white[2] * inverse(fz),
+        ];
+        multiply(self.matrix, xyz).map(|channel| {
+            let linear = channel.clamp(0.0, 1.0);
+            let srgb = if linear <= 0.003_130_8 {
+                12.92 * linear
+            } else {
+                1.055 * linear.powf(1.0 / 2.4) - 0.055
+            };
+            srgb.clamp(0.0, 1.0) as f32
+        })
+    }
+}
+
+fn adapted_matrix(white: [f64; 3]) -> [[f64; 3]; 3] {
+    let source = multiply(BRADFORD, white);
+    let dest = multiply(BRADFORD, D65_WHITE);
+    let scale = [
+        [dest[0] / source[0], 0.0, 0.0],
+        [0.0, dest[1] / source[1], 0.0],
+        [0.0, 0.0, dest[2] / source[2]],
+    ];
+    compose(
+        XYZ_TO_SRGB,
+        compose(invert(BRADFORD), compose(scale, BRADFORD)),
+    )
+}
+
+fn multiply(matrix: [[f64; 3]; 3], vector: [f64; 3]) -> [f64; 3] {
+    matrix.map(|row| row[0] * vector[0] + row[1] * vector[1] + row[2] * vector[2])
+}
+
+fn compose(left: [[f64; 3]; 3], right: [[f64; 3]; 3]) -> [[f64; 3]; 3] {
+    let mut product = [[0.0; 3]; 3];
+    for (row, target) in product.iter_mut().enumerate() {
+        for (column, cell) in target.iter_mut().enumerate() {
+            *cell = left[row][0] * right[0][column]
+                + left[row][1] * right[1][column]
+                + left[row][2] * right[2][column];
+        }
+    }
+    product
+}
+
+fn invert(matrix: [[f64; 3]; 3]) -> [[f64; 3]; 3] {
+    let [[a, b, c], [d, e, f], [g, h, i]] = matrix;
+    let determinant = a * (e * i - f * h) - b * (d * i - f * g) + c * (d * h - e * g);
+    assert!(determinant != 0.0, "the Bradford transform is invertible");
+    [
+        [
+            (e * i - f * h) / determinant,
+            (c * h - b * i) / determinant,
+            (b * f - c * e) / determinant,
+        ],
+        [
+            (f * g - d * i) / determinant,
+            (a * i - c * g) / determinant,
+            (c * d - a * f) / determinant,
+        ],
+        [
+            (d * h - e * g) / determinant,
+            (b * g - a * h) / determinant,
+            (a * e - b * d) / determinant,
+        ],
+    ]
 }
 
 impl ColorModel {
@@ -115,11 +250,19 @@ impl ColorModel {
                     .unwrap_or(DEFAULT_COEFFICIENTS);
                 Ok(Self::YCbCr { coefficients })
             }
-            PHOTOMETRIC_CIELAB => {
-                samples_with(samples, 3, &values.extra)?;
-                Ok(Self::Lab {
-                    encoding: LabEncoding::of(sample)?,
-                })
+            PHOTOMETRIC_CIELAB | PHOTOMETRIC_ICCLAB => {
+                let lightness_only = samples == 1;
+                if lightness_only {
+                    samples_with(samples, 1, &values.extra)?;
+                } else {
+                    samples_with(samples, 3, &values.extra)?;
+                }
+                Ok(Self::Lab(Lab::of(
+                    photometric,
+                    sample,
+                    values,
+                    lightness_only,
+                )?))
             }
             other => Err(format!(
                 "the TIFF photometric interpretation {other} is not supported"
@@ -130,7 +273,8 @@ impl ColorModel {
     pub(crate) fn channels(&self) -> u32 {
         match self {
             Self::Gray { .. } | Self::Palette { .. } | Self::Mask => 1,
-            Self::Rgb | Self::Cmyk | Self::YCbCr { .. } | Self::Lab { .. } => 3,
+            Self::Lab(lab) if lab.lightness_only => 1,
+            Self::Rgb | Self::Cmyk | Self::YCbCr { .. } | Self::Lab(_) => 3,
         }
     }
 
@@ -146,7 +290,7 @@ impl ColorModel {
     }
 
     pub(crate) fn converts(&self) -> bool {
-        matches!(self, Self::Cmyk | Self::YCbCr { .. } | Self::Lab { .. })
+        matches!(self, Self::Cmyk | Self::YCbCr { .. } | Self::Lab(_))
     }
 
     pub(crate) fn convert(
@@ -157,12 +301,16 @@ impl ColorModel {
         data: &VoxelData,
     ) -> VoxelData {
         let pixels = data.voxel_count() / samples;
-        let count = pixels * 3;
+        let channels = match self {
+            Self::Lab(lab) if lab.lightness_only => 1,
+            _ => 3,
+        };
+        let count = pixels * channels;
         let scale = f64::from(maximum);
         let mut index = 0;
         VoxelData::from_values(format, count, || {
-            let pixel = index / 3;
-            let channel = index % 3;
+            let pixel = index / channels;
+            let channel = index % channels;
             index += 1;
             let base = pixel * samples;
             let color = match self {
@@ -183,18 +331,19 @@ impl ColorModel {
                         y + 2.0 * (1.0 - kb) * cb,
                     ][channel]
                 }
-                Self::Lab { encoding } => {
-                    let mask = match encoding {
-                        LabEncoding::Eight => 0xff,
-                        LabEncoding::Sixteen => 0xffff,
-                    };
+                Self::Lab(lab) => {
+                    let mask = lab.encoding.mask();
                     let code = |slot: usize| (data.value(base + slot) as i32 & mask) as u32;
-                    let lab = [
-                        encoding.lightness(code(0)),
-                        encoding.chroma(code(1)),
-                        encoding.chroma(code(2)),
-                    ];
-                    let color = lab_to_srgb(lab);
+                    let values = if lab.lightness_only {
+                        [lab.encoding.lightness(code(0)), 0.0, 0.0]
+                    } else {
+                        [
+                            lab.encoding.lightness(code(0)),
+                            lab.encoding.chroma(code(1)),
+                            lab.encoding.chroma(code(2)),
+                        ]
+                    };
+                    let color = lab.to_srgb(values);
                     f64::from(color[channel])
                 }
                 _ => f64::from(data.value(base + channel)) / scale,
@@ -242,33 +391,11 @@ impl ColorMap {
 }
 
 pub(crate) struct ColorValues {
+    pub white_point: Option<Vec<f64>>,
     pub color_map: Option<Vec<u64>>,
     pub subsampling: Option<[u32; 2]>,
     pub coefficients: Option<Vec<f64>>,
     pub extra: Vec<u64>,
-}
-
-fn lab_to_srgb(lab: [f64; 3]) -> [f32; 3] {
-    let fy = (lab[0] + 16.0) / 116.0;
-    let fx = fy + lab[1] / 500.0;
-    let fz = fy - lab[2] / 200.0;
-    let x = 0.9642 * inverse(fx);
-    let y = inverse(fy);
-    let z = 0.8249 * inverse(fz);
-    [
-        3.133_856_1 * x - 1.616_866_7 * y - 0.490_614_6 * z,
-        -0.978_768_4 * x + 1.916_141_5 * y + 0.033_454 * z,
-        0.071_945_3 * x - 0.228_991_4 * y + 1.405_242_7 * z,
-    ]
-    .map(|channel| {
-        let linear = channel.clamp(0.0, 1.0);
-        let srgb = if linear <= 0.003_130_8 {
-            12.92 * linear
-        } else {
-            1.055 * linear.powf(1.0 / 2.4) - 0.055
-        };
-        srgb.clamp(0.0, 1.0) as f32
-    })
 }
 
 fn inverse(value: f64) -> f64 {

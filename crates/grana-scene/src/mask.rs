@@ -97,7 +97,7 @@ impl RelationGate {
     }
 }
 
-pub struct MaskGate {
+pub(crate) struct MaskGate {
     source: ObjectSource,
     filter: Option<MaskFilter>,
     relation: Option<RelationGate>,
@@ -121,11 +121,11 @@ impl MaskGate {
         })
     }
 
-    pub fn frames(&self) -> u32 {
+    pub(crate) fn frames(&self) -> u32 {
         self.source.frames()
     }
 
-    pub fn shape(&self, time: u32) -> Result<Option<Shape>, grana_i18n::Fault> {
+    pub(crate) fn shape(&self, time: u32) -> Result<Option<Shape>, grana_i18n::Fault> {
         let Some(frame) = self.source.frame(time)? else {
             return Ok(None);
         };
@@ -184,7 +184,7 @@ impl MaskGate {
             .map_err(|error| grana_i18n::Fault::external(error.to_string()))
     }
 
-    pub fn roi(self: &Arc<Self>) -> Roi {
+    pub(crate) fn roi(self: &Arc<Self>) -> Roi {
         let gate = Arc::clone(self);
         let frames = self.frames() as usize;
         Roi::paged(frames, move |time| gate.shape(time))

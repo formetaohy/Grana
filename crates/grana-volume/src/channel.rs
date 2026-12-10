@@ -298,7 +298,7 @@ impl ChannelInfo {
         self.appearance.as_ref()
     }
 
-    pub fn prior(&self) -> Prior {
+    pub(crate) fn prior(&self) -> Prior {
         if let Some(illumination) = self.illumination {
             return Prior::metadata(illumination);
         }

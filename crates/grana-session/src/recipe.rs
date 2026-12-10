@@ -82,7 +82,9 @@ impl Recipe {
             Step::Register { .. } => Some(Job::Register),
             Step::Detect { set, .. } => Some(Job::Detect(*set)),
             Step::Import { set } => Some(Job::Import(*set)),
-            Step::Localize { set, molecules } => molecules.clustered.then_some(Job::Clusters(*set)),
+            Step::Localize { set, molecules } => {
+                molecules.clustered().then_some(Job::Clusters(*set))
+            }
             Step::Relation {
                 source,
                 target,
