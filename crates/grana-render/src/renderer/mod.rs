@@ -1380,7 +1380,14 @@ impl Renderer {
                             store: StoreOp::Store,
                         },
                     })],
-                    depth_stencil_attachment: None,
+                    depth_stencil_attachment: Some(RenderPassDepthStencilAttachment {
+                        view: target.depth(),
+                        depth_ops: Some(Operations {
+                            load: LoadOp::Clear(1.0),
+                            store: StoreOp::Store,
+                        }),
+                        stencil_ops: None,
+                    }),
                     ..Default::default()
                 });
                 pass.set_viewport(
@@ -1409,7 +1416,7 @@ impl Renderer {
                     depth_stencil_attachment: Some(RenderPassDepthStencilAttachment {
                         view: target.depth(),
                         depth_ops: Some(Operations {
-                            load: LoadOp::Clear(1.0),
+                            load: LoadOp::Load,
                             store: StoreOp::Store,
                         }),
                         stencil_ops: None,

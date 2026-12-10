@@ -26,7 +26,7 @@ use crate::capture::Capture;
 use discover::dataset_workers;
 use gate::Gate;
 use pipeline::{analyse, artifacts};
-use resume::{Evidence, build, completed, evidence};
+use resume::{Evidence, build, completed, completed_quick, hashed, metadata_evidence};
 
 pub use discover::{DatasetEntry, dataset_name, default_jobs, discover};
 pub use grana_report::{
@@ -467,6 +467,24 @@ fn execute(plan: Plan, events: Sender<Event>, cancel: Cancel, gate: Arc<Gate>) {
         "dataset", "group", "well", "row", "column", "field", "status", "objects", "detail",
     ])];
     let rows = lock(&rows);
+    let all_resumed = !rows.is_empty()
+        && rows.iter().all(|row| {
+            row.as_ref()
+                .is_some_and(|row| row.status == Status::Resumed)
+        });
+    if all_resumed
+        && plan.output.join(artifact::REPORT_PDF).exists()
+        && plan.output.join(manifest::RUN).exists()
+    {
+        let _ = evidence;
+        if let Ok(Some(run)) = manifest::read(&plan.output) {
+            let _ = events.send(Event::Comparison(run.comparison()));
+        }
+        let _ = events.send(Event::Done {
+            cancelled: cancel.cancelled(),
+        });
+        return;
+    }
     for (index, row) in rows.iter().enumerate() {
         if let Some(row) = row {
             let dataset = &plan.datasets[index];
@@ -724,14 +742,23 @@ fn work(plan: &Plan, task: &Task<'_>, rows: &Mutex<Vec<Option<Row>>>) {
     let dataset = &plan.datasets[index];
     let folder = plan.output.join(dataset.folder());
     let artifacts = artifacts(task.protocol, &dataset.title(), task.project, task.channels);
-    if let Some(record) = completed(
-        &folder,
-        task.digest,
-        &build(),
-        task.evidence.content,
-        &artifacts,
-        task.evidence.modified,
-    ) {
+    let quick = completed_quick(&folder, task.digest, &build(), &task.evidence, &artifacts);
+    let record = match quick {
+        Some(record) => Some(record),
+        None => match hashed(dataset.image_path(), task.cancel) {
+            Ok(Some(full)) => completed(
+                &folder,
+                task.digest,
+                &build(),
+                full.content,
+                &artifacts,
+                full.modified,
+            ),
+            Ok(None) => None,
+            Err(_) => None,
+        },
+    };
+    if let Some(record) = record {
         let detail = marked(record.detail.clone(), task.corrected);
         let _ = task.events.send(Event::Dataset {
             index,
@@ -866,7 +893,7 @@ fn evidence_of(
                     if faults[index].is_some() {
                         continue;
                     }
-                    match evidence(plan.datasets[index].image_path(), cancel) {
+                    match metadata_evidence(plan.datasets[index].image_path(), cancel) {
                         Ok(Some(found)) => {
                             collected.lock().unwrap_or_else(|error| error.into_inner())[index] =
                                 Some(Ok(found));

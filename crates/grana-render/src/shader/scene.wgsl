@@ -183,15 +183,15 @@ fn level_measure(voxel: vec3<f32>, direction: vec3<f32>) -> f32 {
 fn level_violation(rank: u32, need: vec3<f32>) -> f32 {
     let dims = level_field(rank).dims.xyz;
     let ratio = dims / frame.dims.xyz;
-    let margin = max(need.x * ratio.x, max(need.y * ratio.y, need.z * ratio.z));
+    let margin = min(need.x * ratio.x, min(need.y * ratio.y, need.z * ratio.z));
     return max(margin, 1.0e-9);
 }
 
 fn level_coin(seed: u32, entry: vec3<f32>) -> f32 {
     let cell = vec3<u32>(floor(entry / 32.0));
     let key = cell.x * 73856093u ^ cell.y * 19349663u ^ cell.z * 83492791u;
-    let spatial = hp_mix(seed ^ key);
-    return sz_sample(sample_shuffled(spatial), 3u, spatial ^ 0x2c9277b5u);
+    let stable = seed ^ hp_mix(u32(frame.jitter.w + 0.5));
+    return sz_sample(sample_shuffled(stable), 3u, hp_mix(stable ^ key) ^ 0x2c9277b5u);
 }
 
 fn level_rank(measure: f32, coin: f32) -> u32 {

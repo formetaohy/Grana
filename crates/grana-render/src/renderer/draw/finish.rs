@@ -53,7 +53,14 @@ pub(super) fn encode(stage: Stage<'_>) {
             let mut pass = encoder.begin_render_pass(&RenderPassDescriptor {
                 label: Some("grana.section.pass"),
                 color_attachments: &[Some(load(targets.color))],
-                depth_stencil_attachment: None,
+                depth_stencil_attachment: Some(RenderPassDepthStencilAttachment {
+                    view: targets.depth,
+                    depth_ops: Some(Operations {
+                        load: LoadOp::Load,
+                        store: StoreOp::Store,
+                    }),
+                    stencil_ops: None,
+                }),
                 ..Default::default()
             });
             crate::target::viewport(&mut pass, region);

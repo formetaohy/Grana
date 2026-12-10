@@ -15,7 +15,7 @@ use wgpu::{
 
 use crate::layout::Layouts;
 use crate::schema::{Digest, Layer, LayerKey, SceneFrame};
-use crate::target::{PICK_FORMAT, SCENE_FORMAT};
+use crate::target::{DEPTH_FORMAT, PICK_FORMAT, SCENE_FORMAT};
 
 const SHADER: &str = concat!(
     include_str!("shader/sobol.wgsl"),
@@ -215,7 +215,13 @@ impl Sections {
                 buffers: &[],
             },
             primitive: PrimitiveState::default(),
-            depth_stencil: None,
+            depth_stencil: Some(wgpu::DepthStencilState {
+                format: DEPTH_FORMAT,
+                depth_write_enabled: Some(true),
+                depth_compare: Some(wgpu::CompareFunction::LessEqual),
+                stencil: wgpu::StencilState::default(),
+                bias: wgpu::DepthBiasState::default(),
+            }),
             multisample: MultisampleState::default(),
             fragment: Some(FragmentState {
                 module: &module,
@@ -240,7 +246,13 @@ impl Sections {
                 buffers: &[],
             },
             primitive: PrimitiveState::default(),
-            depth_stencil: None,
+            depth_stencil: Some(wgpu::DepthStencilState {
+                format: DEPTH_FORMAT,
+                depth_write_enabled: Some(true),
+                depth_compare: Some(wgpu::CompareFunction::LessEqual),
+                stencil: wgpu::StencilState::default(),
+                bias: wgpu::DepthBiasState::default(),
+            }),
             multisample: MultisampleState::default(),
             fragment: Some(FragmentState {
                 module: &module,

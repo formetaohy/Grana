@@ -49,18 +49,34 @@ fn painted(input: SectionOutput) -> bool {
     return inside(input.world) && input.visible >= 0.5 && input.color.a > 0.0;
 }
 
-@fragment
-fn fs_main(input: SectionOutput) -> @location(0) vec4<f32> {
-    if (!painted(input)) {
-        discard;
-    }
-    return vec4<f32>(input.color.rgb * input.color.a, input.color.a);
+struct SectionFragment {
+    @location(0) color: vec4<f32>,
+    @builtin(frag_depth) depth: f32,
+}
+
+struct SectionPick {
+    @location(0) id: vec2<u32>,
+    @builtin(frag_depth) depth: f32,
 }
 
 @fragment
-fn fs_pick(input: SectionOutput) -> @location(0) vec2<u32> {
+fn fs_main(input: SectionOutput) -> SectionFragment {
     if (!painted(input)) {
         discard;
     }
-    return vec2<u32>(1u, input.pick);
+    var output: SectionFragment;
+    output.color = vec4<f32>(input.color.rgb * input.color.a, input.color.a);
+    output.depth = input.clip_position.z / input.clip_position.w;
+    return output;
+}
+
+@fragment
+fn fs_pick(input: SectionOutput) -> SectionPick {
+    if (!painted(input)) {
+        discard;
+    }
+    var output: SectionPick;
+    output.id = vec2<u32>(1u, input.pick);
+    output.depth = input.clip_position.z / input.clip_position.w;
+    return output;
 }

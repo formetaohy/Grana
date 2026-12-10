@@ -93,6 +93,67 @@ pub(super) fn evidence(dataset: &Path, cancel: &Cancel) -> Result<Option<Evidenc
     }
 }
 
+pub(super) fn metadata_evidence(
+    dataset: &Path,
+    cancel: &Cancel,
+) -> Result<Option<Evidence>, Fault> {
+    match std::fs::metadata(dataset) {
+        Err(error) => Err(Fault::Read {
+            path: dataset.display().to_string(),
+            detail: error.to_string(),
+        }),
+        Ok(metadata) if metadata.is_dir() => directory_metadata(dataset, cancel),
+        Ok(metadata) => Ok(Some(Evidence {
+            content: Fingerprint::new([0; 32]),
+            bytes: metadata.len(),
+            modified: modified(&metadata),
+        })),
+    }
+}
+
+fn directory_metadata(root: &Path, cancel: &Cancel) -> Result<Option<Evidence>, Fault> {
+    let mut entries = Vec::new();
+    if !collect(root, root, &mut entries, cancel)? {
+        return Ok(None);
+    }
+    let mut bytes = 0u64;
+    let mut modified_at = None;
+    for entry in &entries {
+        bytes += entry.size;
+        modified_at = modified_at.max(entry.modified);
+    }
+    Ok(Some(Evidence {
+        content: Fingerprint::new([0; 32]),
+        bytes,
+        modified: modified_at,
+    }))
+}
+
+pub(super) fn completed_quick(
+    folder: &Path,
+    digest: u64,
+    build: &str,
+    staging: &Evidence,
+    artifacts: &[String],
+) -> Option<Record> {
+    let text = std::fs::read_to_string(folder.join(RESULT)).ok()?;
+    let record = toml::from_str::<Record>(&text).ok()?;
+    (record.protocol == digest
+        && record.build == build
+        && record.modified.is_some()
+        && record.modified == staging.modified
+        && artifacts.iter().all(|name| record.artifacts.contains(name))
+        && record
+            .artifacts
+            .iter()
+            .all(|name| folder.join(name).exists()))
+    .then_some(record)
+}
+
+pub(super) fn hashed(dataset: &Path, cancel: &Cancel) -> Result<Option<Evidence>, Fault> {
+    evidence(dataset, cancel)
+}
+
 fn directory_evidence(root: &Path, cancel: &Cancel) -> Result<Option<Evidence>, Fault> {
     let mut entries = Vec::new();
     if !collect(root, root, &mut entries, cancel)? {

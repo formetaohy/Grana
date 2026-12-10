@@ -331,15 +331,18 @@ pub fn persist() {
 fn open(surface: Option<&Surface<'static>>) -> Result<Arc<Graphics>, String> {
     let mut held = held();
     if let Some(graphics) = held.as_ref() {
-        if let Some(surface) = surface
-            && !graphics.adapter.is_surface_supported(surface)
-        {
-            return Err(
-                "the shared graphics adapter cannot present to this window; the process already holds a device without surface support"
-                    .to_string(),
-            );
+        if graphics.lost().is_none() {
+            if let Some(surface) = surface
+                && !graphics.adapter.is_surface_supported(surface)
+            {
+                return Err(
+                    "the shared graphics adapter cannot present to this window; the process already holds a device without surface support"
+                        .to_string(),
+                );
+            }
+            return Ok(Arc::clone(graphics));
         }
-        return Ok(Arc::clone(graphics));
+        *held = None;
     }
     let graphics = acquire(surface)?;
     let opened = Arc::new(graphics);
