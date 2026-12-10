@@ -76,6 +76,7 @@ pub struct ImageSpec<'a> {
     pub fill: Fill<'a>,
     pub cancel: &'a AtomicBool,
     pub progress: &'a mut dyn FnMut(usize, usize),
+    pub sidecar: Option<(&'a str, &'a str)>,
 }
 
 impl ImageSpec<'_> {
@@ -146,6 +147,13 @@ impl ImageSpec<'_> {
         assert!(
             self.placement.iter().all(|value| value.is_finite()),
             "an exported image is placed at a finite origin"
+        );
+        assert!(
+            self.sidecar.is_none_or(|(name, _)| !name.is_empty()
+                && name != "."
+                && name != ".."
+                && !name.contains(['/', '\\'])),
+            "an exported sidecar is a plain file name"
         );
     }
 }

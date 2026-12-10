@@ -70,10 +70,6 @@ impl Color {
         }
     }
 
-    pub fn amplify(self, factor: f32) -> Self {
-        self.with_alpha(self.alpha * factor)
-    }
-
     pub fn lerp(self, other: Self, t: f32) -> Self {
         let t = t.clamp(0.0, 1.0);
         Self {

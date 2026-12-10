@@ -122,13 +122,6 @@ impl RenderedScene {
             .sum()
     }
 
-    pub fn splat_members(&self, key: u64, level: u8) -> Option<&[u32]> {
-        self.members
-            .iter()
-            .find(|members| members.key() == key)?
-            .members(level)
-    }
-
     pub fn style(&self, index: u32) -> Option<Selection> {
         self.picks.iter().find_map(|rows| rows.resolve(index))
     }

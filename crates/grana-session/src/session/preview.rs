@@ -100,6 +100,5 @@ fn field_source(base: &Source, series: usize, group: &str) -> Source {
     match base {
         Source::File { path, .. } => Source::file_group(path.clone(), series, group),
         Source::Remote { url, .. } => Source::remote_group(url.clone(), series, group),
-        Source::Memory(_) => unreachable!("a plate is read from a file or a remote store"),
     }
 }

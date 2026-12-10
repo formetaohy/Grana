@@ -11,10 +11,13 @@ use crate::task::{Poll, Task};
 use crate::view::StitchView;
 
 use grana_i18n::notice::Notice;
+
+type Scanned = Result<(Arc<Folder>, bool), grana_i18n::Fault>;
+
 pub struct Stitch {
     folder: PathBuf,
     scan: Option<Arc<Folder>>,
-    scanning: Option<Task<Result<Arc<Folder>, grana_i18n::Fault>>>,
+    scanning: Option<Task<Scanned>>,
     channel: usize,
     series: usize,
     rows: usize,
@@ -82,11 +85,24 @@ impl Session {
         let parent = folder.parent().unwrap_or(&folder).to_path_buf();
         let output = parent.join(format!("{name}-stitched.ome.zarr"));
         let scanning = folder.clone();
-        let task = Task::spawn(Role::Read, move |_, sink| {
-            sink(
-                grana_stitch::folder(&scanning)
-                    .map_err(|error| grana_i18n::Fault::external(error.to_string())),
-            );
+        let existing = output.clone();
+        let task = Task::spawn(Role::Read, move |cancel, sink| {
+            let scanned = grana_stitch::folder(&scanning)
+                .map_err(|error| grana_i18n::Fault::external(error.to_string()));
+            let outcome = scanned.map(|folder| {
+                let fresh = grana_image::is_image(&existing)
+                    && grana_stitch::current(
+                        &existing,
+                        folder.tiles(),
+                        folder.rows(),
+                        folder.columns(),
+                        0,
+                        0,
+                        cancel,
+                    );
+                (folder, fresh)
+            });
+            sink(outcome);
         });
         self.stitch = Some(Stitch {
             folder,
@@ -277,7 +293,7 @@ impl Session {
             return false;
         };
         match task.poll() {
-            Poll::Event(Ok(folder)) => {
+            Poll::Event(Ok((folder, fresh))) => {
                 stitch.scanning = None;
                 if folder.count() < 2 {
                     self.notices
@@ -285,7 +301,13 @@ impl Session {
                     self.stitch = None;
                     return true;
                 }
-                if grana_image::is_image(&stitch.output) && fresh(&stitch.output, folder.tiles()) {
+                stitch.rows = folder.rows();
+                stitch.columns = folder.columns();
+                stitch.channel = stitch
+                    .channel
+                    .min(folder.channels(stitch.series).len().saturating_sub(1));
+                stitch.series = stitch.series.min(folder.series().saturating_sub(1));
+                if fresh && stitch.channel == 0 && stitch.series == 0 {
                     let output = stitch.output.clone();
                     self.stitch = None;
                     if self.dirty() {
@@ -296,12 +318,6 @@ impl Session {
                     }
                     return true;
                 }
-                stitch.rows = folder.rows();
-                stitch.columns = folder.columns();
-                stitch.channel = stitch
-                    .channel
-                    .min(folder.channels(stitch.series).len().saturating_sub(1));
-                stitch.series = stitch.series.min(folder.series().saturating_sub(1));
                 stitch.scan = Some(folder);
                 true
             }
@@ -325,16 +341,4 @@ impl Session {
             }
         }
     }
-}
-
-fn fresh(output: &std::path::Path, tiles: &[grana_image::Source]) -> bool {
-    let Ok(stitched) = std::fs::metadata(output).and_then(|metadata| metadata.modified()) else {
-        return false;
-    };
-    tiles.iter().all(|tile| {
-        tile.path()
-            .and_then(|path| std::fs::metadata(path).ok())
-            .and_then(|metadata| metadata.modified().ok())
-            .is_some_and(|modified| modified <= stitched)
-    })
 }

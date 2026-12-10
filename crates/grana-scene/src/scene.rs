@@ -26,9 +26,7 @@ use crate::track_layer::TrackLayer;
 use glam::Vec3;
 use grana_display::{Coloring, Extent, Material, Shading, identity};
 use grana_geometry::ray_hit;
-use grana_measure::{
-    Aggregate, Classifier, Group, Grouping, Measurement, ObjectColoc, RelationRow, Table,
-};
+use grana_measure::{Aggregate, Classifier, Group, Grouping, Measurement, ObjectColoc, Table};
 use grana_object::{
     MaskEdit, ObjectId, ObjectIds, RelationFrame, SurfaceEdit, TrackId, TrackParams, TrackSet,
 };
@@ -1499,10 +1497,6 @@ impl Scene {
         self.drifts.get(channel)
     }
 
-    pub fn drift_warp(&self, channel: usize, time: u32) -> &grana_warp::Warp {
-        self.drifts.warp(channel, time)
-    }
-
     pub fn drift_warps(&self, time: u32) -> grana_warp::Warps {
         self.drifts.warps(time, self.base_channels)
     }
@@ -1796,27 +1790,6 @@ impl Scene {
         self.objects.clear_relations(id);
         self.prune_mask_filter();
         self.sync_coloc_mask();
-    }
-
-    pub fn relation_rows(&self, id: ObjectSetId, time: u32) -> Vec<RelationRow<'_>> {
-        let Some(set) = self.objects.get(id) else {
-            return Vec::new();
-        };
-        set.relations()
-            .iter()
-            .map(|relation| {
-                let target = self
-                    .objects
-                    .get(relation.target())
-                    .map_or("target", ObjectSet::name);
-                RelationRow::new(
-                    relation.key(),
-                    target,
-                    relation.shift(),
-                    relation.frame(time),
-                )
-            })
-            .collect()
     }
 
     pub fn table(&self, id: ObjectSetId, group: Group, aggregate: Aggregate) -> Option<Table> {

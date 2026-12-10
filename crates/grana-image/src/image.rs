@@ -35,10 +35,6 @@ impl Image {
 
     pub fn open_with_cache(source: &Source, cache: Option<PathBuf>) -> Result<Self, Error> {
         let (reader, series) = match source {
-            Source::Memory(volume) => (
-                Reader::Memory(Arc::clone(volume)),
-                vec![Series::of(volume.pyramid())],
-            ),
             Source::File {
                 path,
                 series,
@@ -51,11 +47,9 @@ impl Image {
         let pyramid = extended(reader.pyramid());
         let identity = identity(source, &geometry(&pyramid), reader.digest());
         let namespace = identity.unwrap_or_else(anonymous);
-        let store = match (source, identity) {
-            (Source::Memory(_), _) | (_, None) => None,
-            (Source::File { .. } | Source::Remote { .. }, Some(_)) => {
-                cache.as_deref().and_then(Store::open)
-            }
+        let store = match identity {
+            None => None,
+            Some(_) => cache.as_deref().and_then(Store::open),
         };
         Ok(Self {
             pyramid,
@@ -321,7 +315,6 @@ fn geometry(pyramid: &Pyramid) -> Vec<u8> {
 fn identity(source: &Source, geometry: &[u8], dataset: Option<u64>) -> Option<u64> {
     let mut hash = mix(FNV_BASE, geometry);
     match source {
-        Source::Memory(_) => None,
         Source::File {
             path,
             series,

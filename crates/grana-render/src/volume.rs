@@ -51,38 +51,36 @@ fn march_pick_shader() -> String {
     )
 }
 
-const WAVEFRONT: &str = concat!(
-    include_str!("shader/sobol.wgsl"),
-    "\n",
-    include_str!("shader/scene.wgsl"),
-    "\n",
-    include_str!("shader/color.wgsl"),
-    "\n",
-    include_str!("shader/settle_constants.wgsl"),
-    "\n",
-    include_str!("shader/settle.wgsl"),
-    "\n",
-    include_str!("shader/wavefront_control.wgsl"),
-    "\n",
-    include_str!("shader/wavefront.wgsl")
-);
-
-const COMPOSITE: &str = concat!(
-    include_str!("shader/screen.wgsl"),
-    "\n",
-    include_str!("shader/sobol.wgsl"),
-    "\n",
-    include_str!("shader/scene.wgsl"),
-    "\n",
-    include_str!("shader/oit_key.wgsl"),
-    "\n",
-    include_str!("shader/oit_layers.wgsl"),
-    "\n",
-    include_str!("shader/volume.wgsl")
-);
+fn wavefront_shader() -> String {
+    [
+        include_str!("shader/sobol.wgsl"),
+        include_str!("shader/scene.wgsl"),
+        include_str!("shader/color.wgsl"),
+        include_str!("shader/settle_constants.wgsl"),
+        include_str!("shader/settle.wgsl"),
+        include_str!("shader/wavefront_control.wgsl"),
+        &grana_volume::lod_shader(),
+        include_str!("shader/wavefront.wgsl"),
+    ]
+    .join("\n")
+}
 
 fn composite_shader() -> String {
-    format!("{}{}", crate::oit::prelude(), COMPOSITE)
+    format!(
+        "{}{}",
+        crate::oit::prelude(),
+        [
+            include_str!("shader/screen.wgsl"),
+            include_str!("shader/sobol.wgsl"),
+            include_str!("shader/scene.wgsl"),
+            include_str!("shader/color.wgsl"),
+            include_str!("shader/oit_key.wgsl"),
+            include_str!("shader/oit_layers.wgsl"),
+            &grana_volume::lod_shader(),
+            include_str!("shader/volume.wgsl"),
+        ]
+        .join("\n")
+    )
 }
 
 fn slice_shader() -> String {
@@ -167,7 +165,7 @@ impl VolumePass {
     pub fn new(device: &Device, layouts: &Layouts, pipelines: &Pipelines) -> Self {
         let wavefront_module = device.create_shader_module(ShaderModuleDescriptor {
             label: Some("grana.volume.wavefront"),
-            source: ShaderSource::Wgsl(WAVEFRONT.into()),
+            source: ShaderSource::Wgsl(wavefront_shader().into()),
         });
         let wavefront_pipeline = |entry: &'static str| {
             device.create_compute_pipeline(&ComputePipelineDescriptor {

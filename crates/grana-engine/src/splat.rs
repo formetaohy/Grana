@@ -422,13 +422,6 @@ impl SplatMembers {
         self.key
     }
 
-    pub fn members(&self, level: u8) -> Option<&[u32]> {
-        self.levels
-            .get(level as usize)?
-            .as_ref()
-            .map(|members| members.as_slice())
-    }
-
     pub fn resolve(&self, level: u8, index: u32) -> Option<(ObjectSetId, u32)> {
         let members = self.levels.get(level as usize)?.as_ref()?;
         members

@@ -366,14 +366,6 @@ impl Provenance {
         }
     }
 
-    pub fn is_detection(&self) -> bool {
-        matches!(self, Self::Detection | Self::Segmented { .. })
-    }
-
-    pub fn is_segmented(&self) -> bool {
-        matches!(self, Self::Segmented { .. })
-    }
-
     pub fn segment(&self) -> Option<&SegmentParams> {
         match self {
             Self::Segmented { params } => Some(params),
@@ -383,10 +375,6 @@ impl Provenance {
 
     pub fn is_imported(&self) -> bool {
         matches!(self, Self::Imported { .. })
-    }
-
-    pub fn is_interop(&self) -> bool {
-        matches!(self, Self::Interop { .. })
     }
 
     pub fn is_attached(&self) -> bool {

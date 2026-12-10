@@ -22,7 +22,7 @@ pub struct Graphics {
     adapter: Adapter,
     device: Device,
     queue: Queue,
-    memory: Option<Memory>,
+    memory: Memory,
     ledger: Arc<Ledger>,
     lost: Lost,
     pipelines: Pipelines,
@@ -164,8 +164,8 @@ impl Graphics {
         &self.queue
     }
 
-    pub fn memory(&self) -> Option<&Memory> {
-        self.memory.as_ref()
+    pub fn memory(&self) -> &Memory {
+        &self.memory
     }
 
     pub fn ledger(&self) -> &Arc<Ledger> {
@@ -208,7 +208,7 @@ impl Headless {
         HEADLESS_FORMAT
     }
 
-    pub fn memory(&self) -> Option<&Memory> {
+    pub fn memory(&self) -> &Memory {
         self.graphics.memory()
     }
 
@@ -291,7 +291,7 @@ impl Gpu {
         self.config.format
     }
 
-    pub fn memory(&self) -> Option<&Memory> {
+    pub fn memory(&self) -> &Memory {
         self.graphics.memory()
     }
 
@@ -384,26 +384,8 @@ fn open(surface: Option<&Surface<'static>>) -> Result<Arc<Graphics>, String> {
 }
 
 fn acquire(surface: Option<&Surface<'static>>) -> Result<Graphics, String> {
-    let mut failures = Vec::new();
-    for fallback in [false, true] {
-        match request(instance(), surface, fallback) {
-            Ok(graphics) => {
-                if !failures.is_empty() {
-                    grana_log::warn!(
-                        target: "grana::gpu",
-                        failures = %failures.join("; "),
-                        "the high-performance adapter was unavailable and a fallback adapter is in use"
-                    );
-                }
-                return Ok(graphics);
-            }
-            Err(detail) => failures.push(detail),
-        }
-    }
-    Err(format!(
-        "no graphics adapter is available ({})",
-        failures.join("; ")
-    ))
+    request(instance(), surface)
+        .map_err(|detail| format!("no graphics adapter is available ({detail})"))
 }
 
 fn instance() -> &'static Instance {
@@ -424,14 +406,10 @@ pub fn health() -> Option<LostReport> {
     shared().reason()
 }
 
-fn request(
-    instance: &Instance,
-    surface: Option<&Surface<'static>>,
-    fallback: bool,
-) -> Result<Graphics, String> {
+fn request(instance: &Instance, surface: Option<&Surface<'static>>) -> Result<Graphics, String> {
     let options = RequestAdapterOptions {
         power_preference: PowerPreference::HighPerformance,
-        force_fallback_adapter: fallback,
+        force_fallback_adapter: false,
         compatible_surface: surface,
         apply_limit_buckets: false,
     };
@@ -452,7 +430,9 @@ fn request(
     }))
     .map_err(|error| format!("failed to create a graphics device: {error}"))?;
     let info = adapter.get_info();
-    let memory = Memory::of(&info);
+    let memory = Memory::of(&info).ok_or_else(|| {
+        "the graphics adapter reports no graphics memory inventory; grana cannot size its texture budget".to_string()
+    })?;
     grana_log::info!(
         target: "grana::gpu",
         adapter = %info.name,
@@ -461,7 +441,7 @@ fn request(
         "graphics device ready"
     );
     let lost = Lost::watch(&device);
-    let ledger = Ledger::of(memory.as_ref());
+    let ledger = Ledger::of(&memory);
     let pipelines = Pipelines::new(&device);
     Ok(Graphics {
         instance: instance.clone(),

@@ -5,54 +5,6 @@ use std::time::Instant;
 
 use grana_i18n::notice::Notice;
 impl Session {
-    pub fn open_series(&mut self, name: &str, series: grana_volume::VolumeSeries) -> Transfer {
-        if let Some(held) = self.admit() {
-            return held;
-        }
-        grana_log::info!(target: "grana::session", dataset = name, "an in-memory series opened");
-        self.read_only = false;
-        let (source, opened) = Loader::memory(series);
-        self.series = opened.series;
-        self.series_index = opened.selected;
-        self.source = Some(source);
-        self.scene = Some(Scene::new(Dataset::synthetic(name, opened.pyramid)));
-        self.fingerprint = Some(opened.fingerprint);
-        self.timeline = Timeline::new(30, self.frame_duration());
-        self.loading = None;
-        self.pending = None;
-        self.replace();
-        self.project = None;
-        self.baseline = None;
-        self.history.clear();
-        self.analysis.clear();
-        self.progress.clear();
-        self.recipe = None;
-        self.resume.clear();
-        self.recut = None;
-        self.view = None;
-        self.views.clear();
-        self.current_view = None;
-        self.coloc_thresholds = None;
-        self.export = Export::NATIVE;
-        self.discard_streamed();
-        self.measure.reset();
-        self.label_images.clear();
-        self.mask_stamps.clear();
-        self.mask_extents.clear();
-        self.plate = None;
-        self.field = 0;
-        self.fields.clear();
-        self.clear_plate();
-        self.set_time(0);
-        self.install_channels();
-        if let Some(scene) = self.scene.as_ref() {
-            self.mask_stamps = scene.mask_stamps();
-            self.mask_extents = scene.mask_extents(scene.time());
-        }
-        self.baseline = self.document_hash();
-        Transfer::Started
-    }
-
     pub fn set_capture_factory(&mut self, factory: CaptureFactory) {
         self.capturer = Some(factory);
     }
@@ -186,7 +138,6 @@ impl Session {
             return Transfer::Refused;
         };
         let next = match &source {
-            Source::Memory(_) => return Transfer::Refused,
             Source::File { path, .. } => Loader::file_series(path.clone(), index),
             Source::Remote { url, .. } => Loader::remote_series(url.clone(), index),
         };
@@ -226,7 +177,6 @@ impl Session {
             return Transfer::Refused;
         };
         let next = match &source {
-            Source::Memory(_) => return Transfer::Refused,
             Source::File { path, .. } => Loader::file_series(path.clone(), index),
             Source::Remote { url, .. } => Loader::remote_series(url.clone(), index),
         };
@@ -457,12 +407,12 @@ impl Session {
             Origin::Zarr | Origin::Tiff | Origin::Czi | Origin::Readout => {
                 match self.source.as_ref()?.source() {
                     Source::File { path, .. } => Some(ProjectSource::File { name, path, series }),
-                    Source::Memory(_) | Source::Remote { .. } => None,
+                    Source::Remote { .. } => None,
                 }
             }
             Origin::Remote => match self.source.as_ref()?.source() {
                 Source::Remote { url, .. } => Some(ProjectSource::Remote { name, url, series }),
-                Source::Memory(_) | Source::File { .. } => None,
+                Source::File { .. } => None,
             },
         }
     }
@@ -617,10 +567,6 @@ impl Session {
         }
         self.accept_open(restored);
         imports
-    }
-
-    pub(super) fn frame_duration(&self) -> f32 {
-        self.scene.as_ref().map_or(1.0, frame_duration)
     }
 
     pub(super) fn poll_source(&mut self) -> bool {
@@ -815,7 +761,7 @@ impl Session {
         let entry = match source {
             Some(Source::File { path, .. }) => RecentEntry::image(path, name, series),
             Some(Source::Remote { url, .. }) => RecentEntry::remote(url, name, series),
-            Some(Source::Memory(_)) | None => return,
+            None => return,
         };
         self.record_recent(entry);
     }

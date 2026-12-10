@@ -74,10 +74,6 @@ impl Level {
         [self.basis.step(0), self.basis.step(1), self.basis.step(2)]
     }
 
-    pub fn voxel_volume(self) -> f64 {
-        f64::from(self.basis.determinant().abs())
-    }
-
     pub fn corner(self, index: [f32; 3]) -> [f32; 3] {
         (Vec3::from(self.origin) + self.basis.matrix() * Vec3::from(index)).to_array()
     }

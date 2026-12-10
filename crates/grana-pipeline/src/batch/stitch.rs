@@ -3,7 +3,6 @@ use std::path::Path;
 use grana_exec::Cancel;
 use grana_i18n::Fault;
 use grana_i18n::stage::Stage;
-use grana_image::Source;
 use grana_protocol::StitchSpec;
 use grana_stitch::Request;
 
@@ -45,7 +44,15 @@ pub(super) fn place(
         spec.channel,
         dataset.scene()
     ));
-    if current(&path, &tiles) {
+    if grana_stitch::current(
+        &path,
+        &tiles,
+        spec.rows,
+        spec.columns,
+        channel,
+        dataset.scene(),
+        cancel,
+    ) {
         dataset.set_stitched(path);
         return Ok(());
     }
@@ -75,16 +82,4 @@ pub(super) fn place(
     }
     dataset.set_stitched(path);
     Ok(())
-}
-
-fn current(path: &Path, tiles: &[Source]) -> bool {
-    let Ok(stitched) = std::fs::metadata(path).and_then(|metadata| metadata.modified()) else {
-        return false;
-    };
-    tiles.iter().all(|tile| {
-        tile.path()
-            .and_then(|path| std::fs::metadata(path).ok())
-            .and_then(|metadata| metadata.modified().ok())
-            .is_some_and(|modified| modified <= stitched)
-    })
 }

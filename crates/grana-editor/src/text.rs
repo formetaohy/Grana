@@ -57,7 +57,6 @@ pub(crate) fn action(language: Language, action: Action) -> &'static str {
         Action::Calibration => ("calibration", "标定"),
         Action::Clip => ("clipping plane", "裁剪平面"),
         Action::Exposure => ("exposure", "曝光"),
-        Action::StepScale => ("sampling", "采样"),
         Action::Shading => ("lighting", "光照"),
         Action::ResetRendering => ("rendering reset", "重置渲染"),
         Action::Classifier => ("object classifier", "对象分类器"),

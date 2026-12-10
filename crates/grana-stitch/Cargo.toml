@@ -7,7 +7,10 @@ license.workspace = true
 repository.workspace = true
 
 [dependencies]
+serde = { workspace = true }
+toml = { workspace = true }
 grana-archive = { workspace = true }
+grana-file = { workspace = true }
 grana-exec = { workspace = true }
 grana-warp = { workspace = true }
 grana-image = { workspace = true }

@@ -195,7 +195,7 @@ fn level_coin(seed: u32, entry: vec3<f32>) -> f32 {
 }
 
 fn level_rank(measure: f32, coin: f32) -> u32 {
-    return u32(clamp(floor(measure + coin), 0.0, f32(window_count()) - 0.5));
+    return u32(clamp(floor(measure + coin * LEVEL_UNION_WIDTH), 0.0, f32(window_count()) - 0.5));
 }
 
 fn volume_origin() -> vec3<f32> {

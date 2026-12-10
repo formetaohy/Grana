@@ -8,8 +8,6 @@ pub struct Stretch {
 }
 
 impl Stretch {
-    pub const UNITY: Self = Self { factor: Vec3::ONE };
-
     pub fn new(x: f32, y: f32, z: f32) -> Self {
         Self::of([x, y, z])
     }

@@ -48,10 +48,6 @@ impl Channel {
         &self.transfer
     }
 
-    pub fn transfer_mut(&mut self) -> &mut TransferFunction {
-        &mut self.transfer
-    }
-
     pub fn set_transfer(&mut self, transfer: TransferFunction) {
         self.transfer = transfer;
     }

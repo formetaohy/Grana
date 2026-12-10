@@ -7,9 +7,7 @@ use grana_exec::{Cancel, Executor, Pipe, Poll, Priority, Role, Sender};
 use grana_image::{Format, Image, Plate, Series, Source};
 use grana_pipeline::Channels;
 use grana_scene::Drifts;
-use grana_volume::{
-    BrickRequest, CHANNEL_LIMIT, Fingerprint, PackedBrick, Pyramid, Reel, VolumeSeries,
-};
+use grana_volume::{BrickRequest, CHANNEL_LIMIT, Fingerprint, PackedBrick, Pyramid, Reel};
 
 const INBOX: usize = 1024;
 
@@ -122,52 +120,6 @@ fn superseded(shared: &Shared, generation: u64, time: u32, cancel: &Cancel) -> b
 }
 
 impl Loader {
-    pub fn memory(series: VolumeSeries) -> (Self, Opened) {
-        let source = Source::memory(series);
-        let image = Image::open(&source).expect("an in-memory volume opens");
-        let opened = Opened {
-            name: image.name().to_string(),
-            pyramid: image.pyramid().clone(),
-            format: None,
-            series: image.series().to_vec(),
-            selected: image.selected(),
-            fingerprint: image
-                .fingerprint()
-                .expect("an in-memory volume fingerprints"),
-            remote: false,
-            labels: Vec::new(),
-            labels_error: None,
-            plate: None,
-            field: 0,
-            imports: grana_readout::Imported::default(),
-            imports_error: None,
-            transfer: None,
-        };
-        let channels = Arc::new(Channels::stored(Arc::new(image)));
-        let frames = channels.pyramid().frame_count();
-        let (sender, events) = Pipe::new(INBOX);
-        (
-            Self {
-                events,
-                sender,
-                reader: Executor::lane(Role::Read),
-                shared: Arc::new(Shared {
-                    time: AtomicU32::new(0),
-                    frames: AtomicU32::new(frames),
-                    drifts: RwLock::new(Drifts::new()),
-                    channels: RwLock::new(Some(channels)),
-                    generation: AtomicU64::new(0),
-                    wanted: RwLock::new(HashSet::new()),
-                    planned: Mutex::new(Vec::new()),
-                    shed: Mutex::new(Vec::new()),
-                    closed: AtomicBool::new(false),
-                }),
-                source,
-            },
-            opened,
-        )
-    }
-
     pub fn file(path: PathBuf) -> Self {
         Self::file_series(path, 0)
     }

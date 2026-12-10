@@ -1,6 +1,10 @@
 use glam::Vec3;
 
-use crate::Pyramid;
+use crate::{BRICK_SIDE, PADDED_SIDE, Pyramid};
+
+pub const LEVEL_UNION_WIDTH: f32 = 1.0;
+
+pub const LEVEL_MARGIN: f32 = 1.0;
 
 pub fn level_need(pyramid: &Pyramid, direction: Vec3, width: f32) -> Vec3 {
     let basis = pyramid.level(0).basis();
@@ -51,5 +55,12 @@ pub fn level_at(pyramid: &Pyramid, direction: Vec3, width: f32) -> f32 {
 
 pub fn level_union(measure: f32) -> (f32, f32) {
     let low = measure.floor();
-    (low, low + 1.0)
+    (low, low + LEVEL_UNION_WIDTH)
+}
+
+pub fn lod_shader() -> String {
+    format!(
+        "const BRICK_SIDE: f32 = {};\nconst PADDED_TEXEL: u32 = {}u;\nconst LEVEL_UNION_WIDTH: f32 = {};\nconst LEVEL_MARGIN: f32 = {};",
+        BRICK_SIDE as f32, PADDED_SIDE, LEVEL_UNION_WIDTH, LEVEL_MARGIN,
+    )
 }

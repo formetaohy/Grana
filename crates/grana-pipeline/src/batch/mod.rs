@@ -87,7 +87,7 @@ const CAPACITY: usize = 64;
 
 pub const MAX_JOBS: usize = 16;
 
-const ANALYSIS_REVISION: u32 = 21;
+const ANALYSIS_REVISION: u32 = 22;
 
 pub struct Plan {
     pub protocol: Protocol,
@@ -352,7 +352,7 @@ fn execute(plan: Plan, events: Sender<Event>, cancel: Cancel, gate: Arc<Gate>) {
             None => evidence.push(resume::empty()),
         }
     }
-    if let Err(detail) = manifest::write(&plan, &evidence, &[], &corrections, &[]) {
+    if let Err(detail) = manifest::write(&plan, &evidence, &[], &corrections, &[], &cancel) {
         let _ = events.send(Event::Failed(detail));
         let _ = events.send(Event::Done { cancelled: false });
         return;
@@ -401,6 +401,41 @@ fn execute(plan: Plan, events: Sender<Event>, cancel: Cancel, gate: Arc<Gate>) {
             let corrections = &corrections;
             scope.spawn(move || {
                 while gate.hold(&cancel) {
+                    if let Some(report) = grana_gpu::health() {
+                        let fault = Fault::external(report.detail);
+                        loop {
+                            let index = next.fetch_add(1, Ordering::Relaxed);
+                            if index >= plan.datasets.len() {
+                                break;
+                            }
+                            if lock(rows)[index].is_some() {
+                                continue;
+                            }
+                            let _ = events.send(Event::Started {
+                                index,
+                                name: plan.datasets[index].label(),
+                            });
+                            let _ = events.send(Event::Dataset {
+                                index,
+                                outcome: Outcome::Failed {
+                                    detail: fault.clone(),
+                                },
+                            });
+                            store(
+                                rows,
+                                index,
+                                Row {
+                                    status: Status::Failed,
+                                    objects: 0,
+                                    detail: fault.to_string(),
+                                    quality: Vec::new(),
+                                    voxel: None,
+                                    calibration: None,
+                                },
+                            );
+                        }
+                        break;
+                    }
                     let index = next.fetch_add(1, Ordering::Relaxed);
                     if index >= plan.datasets.len() {
                         break;
@@ -473,13 +508,11 @@ fn execute(plan: Plan, events: Sender<Event>, cancel: Cancel, gate: Arc<Gate>) {
                 .is_some_and(|row| row.status == Status::Resumed)
         });
     if all_resumed
-        && plan.output.join(artifact::REPORT_PDF).exists()
-        && plan.output.join(manifest::RUN).exists()
+        && let Ok(Some(run)) = manifest::read(&plan.output)
+        && manifest::verified(&plan.output, &run, &cancel)
     {
         let _ = evidence;
-        if let Ok(Some(run)) = manifest::read(&plan.output) {
-            let _ = events.send(Event::Comparison(run.comparison()));
-        }
+        let _ = events.send(Event::Comparison(run.comparison()));
         let _ = events.send(Event::Done {
             cancelled: cancel.cancelled(),
         });
@@ -652,7 +685,9 @@ fn execute(plan: Plan, events: Sender<Event>, cancel: Cancel, gate: Arc<Gate>) {
             .iter()
             .map(|file| (*file).to_string())
             .collect::<Vec<_>>();
-        if let Err(detail) = manifest::write(&plan, &evidence, &rows, &corrections, &artifacts) {
+        if let Err(detail) =
+            manifest::write(&plan, &evidence, &rows, &corrections, &artifacts, &cancel)
+        {
             let _ = events.send(Event::Failed(detail));
         }
         if let Err(detail) = artifact::sweep(&plan.output, &produced) {
@@ -742,7 +777,14 @@ fn work(plan: &Plan, task: &Task<'_>, rows: &Mutex<Vec<Option<Row>>>) {
     let dataset = &plan.datasets[index];
     let folder = plan.output.join(dataset.folder());
     let artifacts = artifacts(task.protocol, &dataset.title(), task.project, task.channels);
-    let record = completed(&folder, task.digest, &build(), &task.evidence, &artifacts);
+    let record = completed(
+        &folder,
+        task.digest,
+        &build(),
+        &task.evidence,
+        &artifacts,
+        task.cancel,
+    );
     if let Some(record) = record {
         let detail = marked(record.detail.clone(), task.corrected);
         let _ = task.events.send(Event::Dataset {

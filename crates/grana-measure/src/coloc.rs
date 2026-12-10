@@ -477,14 +477,6 @@ impl ColocJoint {
             })
             .collect()
     }
-
-    pub fn count(&self, a: usize, b: usize) -> u64 {
-        assert!(
-            a < self.bins && b < self.bins,
-            "the scatter cell lies on the grid"
-        );
-        self.total[a + self.bins * b]
-    }
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -712,10 +704,6 @@ impl ColocSeries {
 
     pub fn joint(&self) -> &ColocJoint {
         &self.joint
-    }
-
-    pub fn joint_at(&self, a: usize, b: usize) -> u64 {
-        self.joint.count(a, b)
     }
 
     pub fn total(&self) -> &ColocFrame {

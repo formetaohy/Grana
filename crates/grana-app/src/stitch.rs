@@ -5,7 +5,6 @@ use grana_i18n::console;
 use grana_stitch::Request;
 
 pub fn command(arguments: &[String]) -> Option<ExitCode> {
-    crate::cli::configure_budget();
     let mut paths = Vec::new();
     let mut channel = 0usize;
     let mut series = 0usize;
@@ -31,6 +30,11 @@ pub fn command(arguments: &[String]) -> Option<ExitCode> {
         return None;
     };
     let (rows, columns) = grid_size(grid)?;
+    if let Err(detail) = crate::cli::configure_budget() {
+        grana_log::error!(target: "grana::stitch", "{detail}");
+        grana_log::alert!("{detail}");
+        return Some(ExitCode::FAILURE);
+    }
     let language = crate::cli::language();
     let folder = match grana_stitch::folder(std::path::Path::new(folder)) {
         Ok(folder) => folder,

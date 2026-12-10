@@ -42,11 +42,6 @@ impl Plan {
         })
     }
 
-    #[doc(hidden)]
-    pub fn forced(splits: usize, peak: u64) -> Self {
-        Self { splits, peak }
-    }
-
     pub(crate) fn estimate(weights: u64, depth: usize, splits: usize) -> u64 {
         weights + residency(depth) + workspace(depth, splits) + DRIVER_OVERHEAD
     }

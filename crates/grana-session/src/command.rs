@@ -366,7 +366,6 @@ pub enum Command {
         retention: Retention,
     },
     SetExposure(f32),
-    SetStepScale(f32),
     SetShading(Shading),
     ResetRendering,
     SetMeasureSet(Option<ObjectSetId>),
@@ -580,7 +579,6 @@ pub enum Action {
     Calibration,
     Clip,
     Exposure,
-    StepScale,
     Shading,
     ResetRendering,
     Classifier,
@@ -633,7 +631,6 @@ impl Action {
                 | Self::Localization
                 | Self::Region
                 | Self::Exposure
-                | Self::StepScale
                 | Self::Shading
                 | Self::Annotation
                 | Self::MeasureFilter
@@ -924,7 +921,6 @@ impl Command {
             Self::SetVoxelSize { .. } => Nature::Edit(Edit::new(Action::Calibration)),
             Self::SetClip(_) => Nature::View(Some(Edit::new(Action::Clip))),
             Self::SetExposure(_) => Nature::View(Some(Edit::new(Action::Exposure))),
-            Self::SetStepScale(_) => Nature::View(Some(Edit::new(Action::StepScale))),
             Self::SetShading(_) => Nature::View(Some(Edit::new(Action::Shading))),
             Self::ResetRendering => Nature::View(Some(Edit::new(Action::ResetRendering))),
             Self::SetMeasureSet(_) => Nature::View(None),

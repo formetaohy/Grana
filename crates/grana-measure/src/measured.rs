@@ -31,10 +31,6 @@ impl Measured {
         }
     }
 
-    pub fn is_present(self) -> bool {
-        matches!(self, Self::Value { .. })
-    }
-
     pub fn is_present_and(self, test: impl FnOnce(f64) -> bool) -> bool {
         match self {
             Self::Value { value, .. } => test(value),

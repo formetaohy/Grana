@@ -2,6 +2,7 @@ use std::path::Path;
 
 use serde::{Deserialize, Serialize};
 
+use grana_exec::Cancel;
 use grana_i18n::Fault;
 use grana_protocol::Protocol;
 use grana_report::{ComparisonReport, Quality, comparison_of};
@@ -29,6 +30,8 @@ pub struct Run {
     channels: bool,
     #[serde(default)]
     artifacts: Vec<String>,
+    #[serde(default)]
+    artifact_digests: Vec<resume::Artifact>,
     datasets: Vec<RunDataset>,
 }
 
@@ -49,7 +52,6 @@ pub struct RunDataset {
     status: String,
     objects: usize,
     detail: String,
-    #[serde(with = "super::hash::fingerprint")]
     content: Fingerprint,
     bytes: u64,
     modified: Option<u64>,
@@ -253,7 +255,20 @@ pub(super) fn write(
     rows: &[Option<Row>],
     corrections: &[Option<Protocol>],
     artifacts: &[String],
+    cancel: &Cancel,
 ) -> Result<(), Fault> {
+    let artifact_digests = if artifacts.is_empty() {
+        read(&plan.output)
+            .ok()
+            .flatten()
+            .map_or_else(Vec::new, |run| run.artifact_digests)
+    } else {
+        artifacts
+            .iter()
+            .filter(|name| name.as_str() != RUN)
+            .map(|name| resume::artifact_of(&plan.output, name, cancel))
+            .collect::<Result<Vec<_>, Fault>>()?
+    };
     let run = Run {
         format: FORMAT,
         build: resume::build(),
@@ -262,6 +277,7 @@ pub(super) fn write(
         project: plan.project,
         channels: plan.channels,
         artifacts: artifacts.to_vec(),
+        artifact_digests,
         datasets: plan
             .datasets
             .iter()
@@ -338,4 +354,17 @@ pub fn read(output: &Path) -> Result<Option<Run>, Fault> {
         });
     }
     Ok(Some(run))
+}
+
+pub(super) fn verified(output: &Path, run: &Run, cancel: &Cancel) -> bool {
+    !run.artifact_digests.is_empty()
+        && run
+            .artifacts
+            .iter()
+            .filter(|name| name.as_str() != RUN)
+            .all(|name| run.artifact_digests.iter().any(|entry| &entry.name == name))
+        && run
+            .artifact_digests
+            .iter()
+            .all(|entry| resume::verified(output, entry, cancel))
 }

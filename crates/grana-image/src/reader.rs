@@ -4,7 +4,7 @@ use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use grana_volume::{Extent, Pyramid, VolumeSeries, VoxelData};
+use grana_volume::{Extent, Pyramid, VoxelData};
 use grana_zarr::{Labels, Plate};
 
 use crate::{Error, Series, Source};
@@ -18,7 +18,6 @@ pub enum Format {
 }
 
 pub(crate) enum Reader {
-    Memory(Arc<VolumeSeries>),
     Zarr(grana_zarr::Image),
     Tiff(grana_tiff::Image),
     Czi(grana_czi::Image),
@@ -102,7 +101,6 @@ impl Reader {
 
     pub(crate) fn pyramid(&self) -> &Pyramid {
         match self {
-            Self::Memory(series) => series.pyramid(),
             Self::Zarr(image) => image.pyramid(),
             Self::Tiff(image) => image.pyramid(),
             Self::Czi(image) => image.pyramid(),
@@ -112,7 +110,6 @@ impl Reader {
 
     pub(crate) fn name(&self) -> &str {
         match self {
-            Self::Memory(_) => "synthetic",
             Self::Zarr(image) => image.name(),
             Self::Tiff(image) => image.name(),
             Self::Czi(image) => image.name(),
@@ -122,7 +119,6 @@ impl Reader {
 
     pub(crate) fn format(&self) -> Option<Format> {
         match self {
-            Self::Memory(_) => None,
             Self::Zarr(_) => Some(Format::Zarr),
             Self::Tiff(_) => Some(Format::Tiff),
             Self::Czi(_) => Some(Format::Czi),
@@ -133,30 +129,28 @@ impl Reader {
     pub(crate) fn family(&self) -> Option<grana_readout::Family> {
         match self {
             Self::Readout(image) => Some(image.family()),
-            Self::Memory(_) | Self::Zarr(_) | Self::Tiff(_) | Self::Czi(_) => None,
+            Self::Zarr(_) | Self::Tiff(_) | Self::Czi(_) => None,
         }
     }
 
     pub(crate) fn transfer(&self) -> Option<Arc<grana_zarr::Transfer>> {
         match self {
             Self::Zarr(image) => image.transfer(),
-            Self::Memory(_) | Self::Tiff(_) | Self::Czi(_) | Self::Readout(_) => None,
+            Self::Tiff(_) | Self::Czi(_) | Self::Readout(_) => None,
         }
     }
 
     pub(crate) fn labels(&self) -> Result<Labels, Error> {
         match self {
             Self::Zarr(image) => Ok(image.labels()?),
-            Self::Memory(_) | Self::Tiff(_) | Self::Czi(_) | Self::Readout(_) => {
-                Ok(Labels::empty())
-            }
+            Self::Tiff(_) | Self::Czi(_) | Self::Readout(_) => Ok(Labels::empty()),
         }
     }
 
     pub(crate) fn decode(&self) -> Option<grana_zarr::Decode> {
         match self {
             Self::Zarr(image) => Some(image.decode()),
-            Self::Memory(_) | Self::Tiff(_) | Self::Czi(_) | Self::Readout(_) => None,
+            Self::Tiff(_) | Self::Czi(_) | Self::Readout(_) => None,
         }
     }
 
@@ -164,7 +158,7 @@ impl Reader {
         match self {
             Self::Zarr(image) => image.identity(),
             Self::Tiff(image) => Some(image.stamp()),
-            Self::Memory(_) | Self::Czi(_) | Self::Readout(_) => None,
+            Self::Czi(_) | Self::Readout(_) => None,
         }
     }
 
@@ -177,7 +171,7 @@ impl Reader {
         match self {
             Self::Zarr(image) => Ok(image.empty(time, level, coord)?),
             Self::Tiff(image) => Ok(image.empty(time, level, coord)?),
-            Self::Memory(_) | Self::Czi(_) | Self::Readout(_) => Ok(None),
+            Self::Czi(_) | Self::Readout(_) => Ok(None),
         }
     }
 
@@ -193,7 +187,6 @@ impl Reader {
         let y = ranges[1].start..ranges[1].end.min(extent.y());
         let z = ranges[2].start..ranges[2].end.min(extent.z());
         match self {
-            Self::Memory(series) => Ok(series.region(time, channel, x, y, z)),
             Self::Zarr(image) => Ok(image.read_region(time, level, channel, x, y, z)?),
             Self::Tiff(image) => Ok(image.read_region(time, level, channel, x, y, z)?),
             Self::Czi(image) => Ok(image.read_region(time, level, channel, x, y, z)?),
@@ -225,7 +218,6 @@ impl Reader {
         z: Range<u32>,
     ) -> Result<Option<u64>, Error> {
         match self {
-            Self::Memory(_) => Ok(None),
             Self::Zarr(image) => {
                 let extent = self.stored_extent(level);
                 Ok(image.stamps(level, time, channel, 0..extent.x(), 0..extent.y(), z)?)
@@ -524,7 +516,6 @@ fn series_group_at(root: &grana_zarr::Root, series: usize) -> Result<Option<Stri
 
 pub fn plate(source: &Source) -> Result<Option<Plate>, Error> {
     match source {
-        Source::Memory(_) => Ok(None),
         Source::File { path, .. } => {
             if !path.is_dir() {
                 return Ok(None);
@@ -548,7 +539,6 @@ pub fn is_remote(location: &str) -> bool {
 
 pub fn resolve_series(source: &Source) -> Result<Source, Error> {
     match source {
-        Source::Memory(_) => Ok(source.clone()),
         Source::File {
             path,
             series,

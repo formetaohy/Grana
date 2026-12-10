@@ -295,10 +295,26 @@ pub fn run(input: &Path, script: &Path) -> Result<PathBuf, String> {
     };
     let mut rows = Vec::with_capacity(script.steps.len());
     for (index, step) in script.steps.iter().enumerate() {
-        rows.push(driver.drive(step, index)?);
+        match driver.drive(step, index) {
+            Ok(row) => rows.push(row),
+            Err(detail) => {
+                if let Err(error) = write_report(
+                    &script.output.join("report.toml"),
+                    &rows,
+                    Some((index, detail.as_str())),
+                ) {
+                    grana_log::warn!(
+                        target: "grana::session",
+                        %error,
+                        "the partial session report could not be written"
+                    );
+                }
+                return Err(detail);
+            }
+        }
     }
     let path = script.output.join("report.toml");
-    write_report(&path, &rows)?;
+    write_report(&path, &rows, None)?;
     Ok(path)
 }
 
@@ -982,8 +998,15 @@ fn exchange(engine: &mut Engine, session: &mut Session) {
     }
 }
 
-fn write_report(path: &Path, rows: &[Row]) -> Result<(), String> {
+fn write_report(path: &Path, rows: &[Row], failure: Option<(usize, &str)>) -> Result<(), String> {
     let mut text = String::new();
+    if let Some((index, detail)) = failure {
+        text.push_str(&format!("failed_step = {index}\n"));
+        text.push_str(&format!(
+            "failure = {}\n",
+            toml::Value::String(detail.to_string())
+        ));
+    }
     for row in rows {
         text.push_str("[[step]]\n");
         text.push_str(&format!(

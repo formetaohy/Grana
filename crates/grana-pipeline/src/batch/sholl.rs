@@ -9,7 +9,12 @@ use grana_scene::{ObjectKind, ObjectSet, Scene};
 
 use crate::sholl::Sweep;
 
-pub(super) fn write(scene: &Scene, folder: &Path, language: Language) -> Result<Vec<Page>, Fault> {
+pub(super) fn write(
+    scene: &Scene,
+    folder: &Path,
+    language: Language,
+    files: &mut Vec<String>,
+) -> Result<Vec<Page>, Fault> {
     let mut pages = Vec::new();
     for set in scene
         .objects
@@ -26,6 +31,7 @@ pub(super) fn write(scene: &Scene, folder: &Path, language: Language) -> Result<
                 detail: error.to_string(),
             }
         })?;
+        files.push(file);
         if sweep.objects() == 0 {
             continue;
         }

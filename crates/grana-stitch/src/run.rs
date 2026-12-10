@@ -79,6 +79,14 @@ pub fn stitch(request: &Request, cancel: &Cancel) -> Result<Summary, Error> {
     if cancel.cancelled() {
         return Err(Error::new(CANCELLED));
     }
+    let manifest = crate::manifest::text(
+        &request.tiles,
+        request.rows,
+        request.columns,
+        request.channel,
+        request.series,
+        cancel,
+    )?;
     let mosaic = Mosaic::new(request, cancel)?;
     let name = request.output.file_stem().map_or_else(
         || "stitched".to_string(),
@@ -114,6 +122,7 @@ pub fn stitch(request: &Request, cancel: &Cancel) -> Result<Summary, Error> {
         fill: Fill::FinestLevel(&fill),
         cancel,
         progress: &mut progress,
+        sidecar: Some((crate::manifest::FILE, &manifest)),
     };
     let written = grana_zarr::write_image(&request.output, &mut image)
         .map_err(|error| Error::new(error.to_string()))?;

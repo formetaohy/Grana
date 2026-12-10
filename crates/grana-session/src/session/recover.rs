@@ -51,10 +51,6 @@ impl Session {
         self.recovery = Recovery::persistent();
     }
 
-    pub fn attach_recovery_at(&mut self, root: PathBuf) {
-        self.recovery = Recovery::at(Some(root));
-    }
-
     pub fn recovery(&self) -> Option<RecoveryView<'_>> {
         let entry = self.recovery.entry()?;
         self.recovery.snapshot()?;

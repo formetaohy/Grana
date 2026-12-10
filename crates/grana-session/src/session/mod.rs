@@ -485,14 +485,6 @@ impl Session {
             .is_some_and(|scene| scene.dataset.origin() == Origin::Remote)
     }
 
-    pub fn throughput(&self) -> Option<f32> {
-        if self.remote() {
-            self.transfer.rate()
-        } else {
-            None
-        }
-    }
-
     pub(crate) fn touch(&mut self) -> Revision {
         self.sync_localizations();
         self.revision = self.stamps.mint();

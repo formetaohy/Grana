@@ -1,5 +1,3 @@
-use std::collections::HashMap;
-
 use glam::Vec3;
 
 use crate::PackedMesh;
@@ -363,33 +361,4 @@ impl Default for SectionCutter {
     fn default() -> Self {
         Self::new()
     }
-}
-
-pub fn is_closed(mesh: &PackedMesh, object: usize) -> bool {
-    let group = &mesh.groups()[object];
-    let first = group.first_vertex() as usize;
-    let base = group.first_index() as usize;
-    let wide = group.wide();
-    let mut tally: HashMap<(u64, u64), u32> = HashMap::with_capacity(group.index_count() as usize);
-    for triangle in 0..group.index_count() as usize / 3 {
-        let corners = [0, 1, 2].map(|corner| {
-            let index = if wide {
-                mesh.wide()[base + triangle * 3 + corner]
-            } else {
-                u32::from(mesh.narrow()[base + triangle * 3 + corner])
-            };
-            let position = mesh.vertices()[first + index as usize].position();
-            u64::from(position[0]) | u64::from(position[1]) << 16 | u64::from(position[2]) << 32
-        });
-        for corner in 0..3 {
-            let from = corners[corner];
-            let to = corners[(corner + 1) % 3];
-            if from == to {
-                continue;
-            }
-            let key = if from < to { (from, to) } else { (to, from) };
-            *tally.entry(key).or_insert(0u32) += 1;
-        }
-    }
-    tally.values().all(|count| count.is_multiple_of(2))
 }

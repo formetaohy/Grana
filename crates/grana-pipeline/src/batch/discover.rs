@@ -159,11 +159,6 @@ impl DatasetEntry {
         }
     }
 
-    pub fn with_stitched(mut self, path: PathBuf) -> Self {
-        self.stitched = Some(path);
-        self
-    }
-
     pub fn set_stitched(&mut self, path: PathBuf) {
         self.stitched = Some(path);
     }

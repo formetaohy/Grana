@@ -12,6 +12,7 @@ use burn::prelude::*;
 use burn::tensor::activation::{sigmoid, tanh};
 
 use crate::Result;
+use crate::error::Error;
 use crate::model::checkpoint::{Checkpoint, Conv3d};
 use crate::model::decoder::conv_block::ConvBlock;
 use crate::model::decoder::deconv::{DeconvBlock, Sampler, joined};
@@ -204,7 +205,7 @@ impl Decoder {
         emit: &mut dyn FnMut(usize, Tensor<5>) -> Result<()>,
     ) -> Result<()> {
         let device = self.readout.device();
-        prime_pool(&device, workspace(depth, splits));
+        prime_pool(&device, workspace(depth, splits))?;
         let mut stream = Stream::open(splits);
         self.pass(features, depth, splits, &mut stream, emit)
     }
@@ -376,14 +377,25 @@ fn narrow_source(input: &Tensor<5>) -> impl Fn(Range<usize>) -> Tensor<5> + '_ {
     }
 }
 
-fn prime_pool(device: &Device, bytes: u64) {
+fn prime_pool(device: &Device, bytes: u64) -> Result<()> {
     let elements = bytes.div_ceil(size_of::<f32>() as u64) as usize;
     if elements == 0 {
-        return;
+        return Ok(());
     }
-    let _ = Tensor::<1>::zeros([elements], device)
+    match Tensor::<1>::zeros([elements], device)
         .narrow(0, 0, 1)
-        .into_data();
+        .try_into_data()
+    {
+        Ok(_) => Ok(()),
+        Err(error) if error.is_device_poisoned() => {
+            let detail = format!("the segmentation device was lost: {error}");
+            grana_gpu::report(grana_gpu::LostKind::Lost, detail.clone());
+            Err(Error::device(detail))
+        }
+        Err(error) => Err(Error::inference(format!(
+            "the device pool cannot be primed: {error}"
+        ))),
+    }
 }
 
 fn plane(channels: usize, side: usize, depth: usize) -> u64 {

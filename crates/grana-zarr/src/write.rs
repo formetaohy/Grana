@@ -53,6 +53,10 @@ pub(crate) fn build(path: &Path, spec: &mut ImageSpec<'_>) -> Result<(), String>
     group
         .store_metadata()
         .map_err(|error| format!("failed to write the root metadata: {error}"))?;
+    if let Some((name, text)) = spec.sidecar {
+        std::fs::write(path.join(name), text)
+            .map_err(|error| format!("failed to write the {name} sidecar: {error}"))?;
+    }
     let sample = spec.sample;
     let frames = spec.frames;
     let channels = spec.channels.len();

@@ -8,8 +8,6 @@ const INTEGRATED_SHARE: u64 = 2;
 
 const FLOOR: u64 = 256 << 20;
 
-const UNKNOWN: u64 = 1 << 30;
-
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Consumer {
     Render,
@@ -41,7 +39,7 @@ impl Claims {
 }
 
 pub struct Ledger {
-    memory: Option<Memory>,
+    memory: Memory,
     claims: Mutex<Claims>,
 }
 
@@ -52,25 +50,23 @@ pub struct Claim {
 }
 
 impl Ledger {
-    pub fn of(memory: Option<&Memory>) -> Arc<Self> {
+    pub fn of(memory: &Memory) -> Arc<Self> {
         Arc::new(Self {
-            memory: memory.copied(),
+            memory: *memory,
             claims: Mutex::new(Claims::default()),
         })
     }
 
-    pub fn memory(&self) -> Option<&Memory> {
-        self.memory.as_ref()
+    pub fn memory(&self) -> &Memory {
+        &self.memory
     }
 
     pub fn total(&self) -> u64 {
-        allowance(self.memory.as_ref())
+        allowance(&self.memory)
     }
 
     pub fn measured(&self) -> Option<u64> {
-        self.memory
-            .and_then(Memory::usage)
-            .map(|usage| usage.local())
+        self.memory.usage().map(|usage| usage.local())
     }
 
     pub fn claimed(&self, consumer: Consumer) -> u64 {
@@ -152,10 +148,7 @@ impl Drop for Claim {
     }
 }
 
-fn allowance(memory: Option<&Memory>) -> u64 {
-    let Some(memory) = memory else {
-        return UNKNOWN;
-    };
+fn allowance(memory: &Memory) -> u64 {
     let pool = memory.pool();
     let (pool, share) = if memory.integrated() {
         (

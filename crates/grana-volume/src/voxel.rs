@@ -724,21 +724,6 @@ impl VoxelData {
         present!(U8, U16, U32, U64, I8, I16, I32, I64, F32, F64)
     }
 
-    pub fn for_each_present_value(&self, no_data: Option<NoData>, mut visit: impl FnMut(f32)) {
-        macro_rules! present {
-            ($($variant:ident),*) => {
-                match self {
-                    $(Self::$variant(data) => data.iter().for_each(|value| {
-                        if !no_data.is_some_and(|no_data| value.is_no_data(no_data)) {
-                            visit(value.to_f32());
-                        }
-                    }),)*
-                }
-            };
-        }
-        present!(U8, U16, U32, U64, I8, I16, I32, I64, F32, F64)
-    }
-
     pub fn sample(
         &self,
         dims: [usize; 3],

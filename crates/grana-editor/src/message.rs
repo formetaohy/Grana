@@ -127,7 +127,6 @@ pub enum Message {
     ToggleSlice(bool),
     SetSliceAxis(usize),
     SetSliceDepth(f32),
-    StepSlice(i32),
     SetAperture(f32),
     SetFocus(f32),
     FocusCamera,

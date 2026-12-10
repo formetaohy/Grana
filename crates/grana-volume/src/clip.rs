@@ -65,16 +65,6 @@ impl Clip {
         (self.normal.to_array(), self.offset)
     }
 
-    pub fn flipped(self) -> Self {
-        if !self.enabled() {
-            return self;
-        }
-        Self {
-            normal: -self.normal,
-            offset: -self.offset,
-        }
-    }
-
     pub fn scaled(self, stretch: Stretch) -> Self {
         if !self.enabled() {
             return self;

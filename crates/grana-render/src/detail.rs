@@ -3,6 +3,8 @@ use grana_volume::{BRICK_SIDE, BrickGrid, Pyramid, Region};
 
 use crate::planner::span;
 
+const SPARE_SLOT: usize = 1;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Detail {
     pub level: usize,
@@ -107,7 +109,7 @@ pub fn residency(pyramid: &Pyramid, camera: &Camera, size: [u32; 2], region: Reg
     let detail = detail(&demanded(pyramid, camera, size, region, 0), 0);
     Residency {
         detail,
-        slots: (detail.bricks + 1).max(1),
+        slots: (detail.bricks + SPARE_SLOT).max(1),
     }
 }
 

@@ -41,7 +41,7 @@ mod volume;
 mod wavefront;
 mod window;
 
-pub use budget::{Demand, FrameBudget, splat_budget, target_bytes, texture_budget};
+pub use budget::{Demand, FrameBudget, splat_budget, texture_budget};
 pub use detail::{Detail, LevelDemand, Residency, count, demanded, fitted, residency};
 pub use fragment::{Fragment, fit as fragment_fit};
 pub use image::{

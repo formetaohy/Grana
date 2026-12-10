@@ -706,11 +706,6 @@ impl Session {
                     scene.exposure = exposure;
                 }
             }
-            Command::SetStepScale(step) => {
-                if let Some(scene) = self.scene.as_mut() {
-                    scene.step_scale = step;
-                }
-            }
             Command::SetShading(shading) => {
                 if let Some(scene) = self.scene.as_mut() {
                     scene.shading = shading;

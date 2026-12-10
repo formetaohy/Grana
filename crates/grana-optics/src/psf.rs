@@ -523,13 +523,6 @@ impl Psf {
         }
     }
 
-    pub fn measured_span(&self) -> Option<(usize, [u32; 3])> {
-        match self {
-            Self::Theoretical(_) => None,
-            Self::Measured(psf) => Some((psf.kernels().len(), psf.dims())),
-        }
-    }
-
     pub fn bank(&self, spacing: Spacing, planes: u32) -> KernelBank {
         match self {
             Self::Theoretical(params) => KernelBank::new(*params, spacing, planes),

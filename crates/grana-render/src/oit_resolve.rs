@@ -10,20 +10,20 @@ use crate::layout::Layouts;
 use crate::target::SCENE_FORMAT;
 use crate::volume::BLEND;
 
-const RESOLVE: &str = concat!(
-    include_str!("shader/sobol.wgsl"),
-    "\n",
-    include_str!("shader/scene.wgsl"),
-    "\n",
-    include_str!("shader/oit_key.wgsl"),
-    "\n",
-    include_str!("shader/oit_layers.wgsl"),
-    "\n",
-    include_str!("shader/oit_resolve.wgsl")
-);
+fn resolve_core() -> String {
+    [
+        include_str!("shader/sobol.wgsl"),
+        include_str!("shader/scene.wgsl"),
+        &grana_volume::lod_shader(),
+        include_str!("shader/oit_key.wgsl"),
+        include_str!("shader/oit_layers.wgsl"),
+        include_str!("shader/oit_resolve.wgsl"),
+    ]
+    .join("\n")
+}
 
 fn resolve_shader() -> String {
-    format!("{}{}", crate::oit::prelude(), RESOLVE)
+    format!("{}{}", crate::oit::prelude(), resolve_core())
 }
 
 pub(crate) struct OitResolve {

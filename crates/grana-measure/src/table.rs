@@ -1543,13 +1543,6 @@ impl Table {
         Some([axis("x")? as f32, axis("y")? as f32, axis("z")? as f32])
     }
 
-    pub fn frame_bases(&self) -> Option<&[u32]> {
-        match &self.lookup {
-            Lookup::Frames { bases, .. } => Some(bases),
-            Lookup::Times(_) | Lookup::Tracks(_) | Lookup::Molecules(_) => None,
-        }
-    }
-
     pub fn molecule_rows(&self) -> Option<&HashMap<u32, u32>> {
         match &self.lookup {
             Lookup::Molecules(rows) => Some(rows),

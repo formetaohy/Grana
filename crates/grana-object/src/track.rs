@@ -305,10 +305,6 @@ impl TrackSet {
         }
     }
 
-    pub fn try_new(frame_interval: f32, tracks: Vec<Track>) -> Result<Self, Fault> {
-        Self::try_with_links(frame_interval, tracks, Vec::new())
-    }
-
     pub fn try_with_links(
         frame_interval: f32,
         tracks: Vec<Track>,

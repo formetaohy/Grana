@@ -112,6 +112,7 @@ impl Sink {
                         fill: Fill::EveryLevel(&fill),
                         cancel: &cancel,
                         progress: &mut progress,
+                        sidecar: None,
                     },
                 )
                 .map(|_| ())

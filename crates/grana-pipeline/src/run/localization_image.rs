@@ -266,6 +266,7 @@ fn write_stack(
             fill: Fill::EveryLevel(&fill),
             cancel,
             progress: &mut progress,
+            sidecar: None,
         },
     )
     .map_err(|error| Fault::Write {

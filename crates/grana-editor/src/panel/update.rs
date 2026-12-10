@@ -383,11 +383,6 @@ pub fn apply(
                     crate::fitting::set_slice_depth(scene, camera, at);
                 }
             }
-            Message::StepSlice(steps) => {
-                if let Some(scene) = view.scene {
-                    crate::fitting::slice_step(scene, camera, steps);
-                }
-            }
             Message::SetAperture(value) => {
                 camera.set_aperture(value.clamp(0.0, grana_display::APERTURE_LIMIT));
             }

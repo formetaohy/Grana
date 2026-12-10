@@ -51,10 +51,6 @@ impl Fonts {
         self.names.first().map_or("unknown font", String::as_str)
     }
 
-    pub fn face_count(&self) -> usize {
-        self.faces.len()
-    }
-
     pub fn face_for(&mut self, character: char) -> usize {
         if self.faces[PRIMARY_FLEX].covers(character) {
             return PRIMARY_FLEX;

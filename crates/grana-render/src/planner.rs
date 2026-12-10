@@ -1,5 +1,5 @@
 use glam::Vec3;
-use grana_volume::{Pyramid, Region, level_at, level_union};
+use grana_volume::{LEVEL_MARGIN, Pyramid, Region, level_at, level_union};
 
 use grana_display::{Camera, CameraProjection};
 
@@ -80,8 +80,8 @@ pub(crate) fn brick_needed(
     let (measure_min, measure_max) = measure_range(pyramid, camera, height, direction, near, far);
     let (low_union, _) = level_union(measure_min);
     let (_, high_union) = level_union(measure_max);
-    let low = (low_union - 1.0).clamp(window.0 as f32, window.1 as f32);
-    let high = (high_union + 1.0).clamp(window.0 as f32, window.1 as f32);
+    let low = (low_union - LEVEL_MARGIN).clamp(window.0 as f32, window.1 as f32);
+    let high = (high_union + LEVEL_MARGIN).clamp(window.0 as f32, window.1 as f32);
     let level = level as f32;
     level >= low && level <= high
 }

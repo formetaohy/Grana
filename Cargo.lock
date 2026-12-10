@@ -3606,7 +3606,9 @@ name = "grana-file"
 version = "0.2.3"
 dependencies = [
  "fs4",
+ "grana-volume",
  "rayon",
+ "sha2",
 ]
 
 [[package]]
@@ -4095,11 +4097,14 @@ version = "0.2.3"
 dependencies = [
  "grana-archive",
  "grana-exec",
+ "grana-file",
  "grana-image",
  "grana-volume",
  "grana-warp",
  "grana-zarr",
+ "serde",
  "thiserror 2.0.21",
+ "toml",
 ]
 
 [[package]]
@@ -4210,6 +4215,7 @@ dependencies = [
  "bytemuck",
  "glam",
  "rayon",
+ "serde",
 ]
 
 [[package]]

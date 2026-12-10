@@ -26,7 +26,6 @@ mod reel;
 mod region;
 mod resample;
 mod semantics;
-mod series;
 mod slice;
 mod spacing;
 mod statistics;
@@ -52,12 +51,15 @@ pub use fingerprint::Fingerprint;
 pub use histogram::Histogram;
 pub use intensity::Intensity;
 pub use level::Level;
-pub use lod::{level_at, level_measure, level_need, level_union, level_violation};
+pub use lod::{
+    LEVEL_MARGIN, LEVEL_UNION_WIDTH, level_at, level_measure, level_need, level_union,
+    level_violation, lod_shader,
+};
 pub use no_data::NoData;
 pub use noise::Noise;
 pub use occupancy::{
-    OCCUPANCY_COLUMN, OCCUPANCY_LIMIT, OCCUPANCY_REACH, lod_shader, occupancy_code,
-    occupancy_floor, occupancy_proven_empty, occupancy_shader, occupancy_unit,
+    OCCUPANCY_COLUMN, OCCUPANCY_LIMIT, OCCUPANCY_REACH, occupancy_code, occupancy_floor,
+    occupancy_proven_empty, occupancy_shader, occupancy_unit,
 };
 pub use pack::{
     PACK, PACK_LIMIT, Pack, PackedBrick, components, depth, depths, fill_is_background, pack_count,
@@ -72,7 +74,6 @@ pub use reel::Reel;
 pub use region::Region;
 pub use resample::{Filter, nearest_index, resample};
 pub use semantics::{Reduction, VoxelSemantics};
-pub use series::VolumeSeries;
 pub use slice::SliceFrame;
 pub use spacing::Spacing;
 pub use statistics::{Measured, Statistics};

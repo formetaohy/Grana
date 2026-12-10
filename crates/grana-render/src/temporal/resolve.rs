@@ -10,21 +10,19 @@ use wgpu::{
 use super::History;
 use crate::layout::Layouts;
 
-const SHADER: &str = concat!(
-    include_str!("../shader/color.wgsl"),
-    "\n",
-    include_str!("../shader/settle_constants.wgsl"),
-    "\n",
-    include_str!("../shader/settle.wgsl"),
-    "\n",
-    include_str!("../shader/sobol.wgsl"),
-    "\n",
-    include_str!("../shader/scene.wgsl"),
-    "\n",
-    include_str!("../shader/wavefront_control.wgsl"),
-    "\n",
-    include_str!("../shader/temporal.wgsl")
-);
+fn shader() -> String {
+    [
+        include_str!("../shader/color.wgsl"),
+        include_str!("../shader/settle_constants.wgsl"),
+        include_str!("../shader/settle.wgsl"),
+        include_str!("../shader/sobol.wgsl"),
+        include_str!("../shader/scene.wgsl"),
+        &grana_volume::lod_shader(),
+        include_str!("../shader/wavefront_control.wgsl"),
+        include_str!("../shader/temporal.wgsl"),
+    ]
+    .join("\n")
+}
 
 #[derive(Clone, Copy)]
 pub(crate) struct State {
@@ -74,7 +72,7 @@ impl Resolve {
         });
         let module = device.create_shader_module(ShaderModuleDescriptor {
             label: Some("grana.temporal"),
-            source: ShaderSource::Wgsl(SHADER.into()),
+            source: ShaderSource::Wgsl(shader().into()),
         });
         let pipeline = device.create_compute_pipeline(&ComputePipelineDescriptor {
             label: Some("grana.temporal.resolve"),

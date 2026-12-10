@@ -2160,12 +2160,6 @@ impl ColorSpec {
             .find(|metric| metric.name() == key)
     }
 
-    pub fn child_field(&self, set: &ObjectSet, keys: &[String]) -> Option<ChildField> {
-        let key = self.key.as_deref()?;
-        ChildField::parse(key, self.aggregate.as_deref(), keys)
-            .filter(|field| set.child_fields().contains(field))
-    }
-
     pub(super) fn checked(&self, what: &str) -> Result<(), ProtocolError> {
         let invalid = |detail: String| {
             Err(ProtocolError::Invalid(format!(
@@ -3171,10 +3165,6 @@ impl SetSpec {
 
     pub fn key(&self) -> &str {
         &self.key
-    }
-
-    pub fn track_params(&self) -> Option<TrackParams> {
-        self.track.map(|track| track.params())
     }
 
     pub fn thickness(&self) -> Option<f32> {

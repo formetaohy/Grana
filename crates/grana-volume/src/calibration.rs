@@ -25,10 +25,6 @@ impl Calibration {
         )
     }
 
-    pub fn asserted(self) -> bool {
-        self == Self::Declared
-    }
-
     pub fn space(self) -> Space {
         match self.measured() {
             true => Space::Physical,

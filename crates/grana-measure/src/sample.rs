@@ -94,10 +94,6 @@ impl Sample {
             .expect("a sample carries one absolute deviation")
     }
 
-    pub fn scaled_mad(&self) -> f64 {
-        self.mad() * 1.482_602_218_505_602
-    }
-
     pub fn mean_interval(&self, level: f64) -> Option<(f64, f64)> {
         assert!(
             level.is_finite() && level > 0.0 && level < 1.0,
@@ -110,10 +106,6 @@ impl Sample {
         let t = student_quantile(0.5 + 0.5 * level, (self.values.len() - 1) as f64);
         let mean = self.mean();
         Some((mean - t * error, mean + t * error))
-    }
-
-    pub fn median_interval(&self, level: f64) -> Option<(f64, f64)> {
-        self.quantile_interval(50.0, level)
     }
 
     pub fn quantile_interval(&self, percent: f64, level: f64) -> Option<(f64, f64)> {

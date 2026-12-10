@@ -146,7 +146,6 @@ struct Key {
 impl Key {
     fn of(source: &Source, size: u32) -> Self {
         let (location, stamp) = match source {
-            Source::Memory(_) => ("synthetic".to_string(), None),
             Source::File { path, .. } => (
                 path.display().to_string(),
                 std::fs::metadata(path)

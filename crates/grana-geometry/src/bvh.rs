@@ -148,11 +148,6 @@ impl Bvh {
             .map(|(distance, object, _)| (distance, object))
     }
 
-    pub fn nearest_other(&self, point: Vec3, skipped: u32) -> Option<(f32, u32)> {
-        self.nearest_skipping(point, Some(skipped))
-            .map(|(distance, object, _)| (distance, object))
-    }
-
     pub fn nearest_at(&self, point: Vec3) -> Option<(f32, u32, Vec3)> {
         self.nearest_skipping(point, None)
     }

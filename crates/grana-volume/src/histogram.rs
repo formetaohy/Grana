@@ -105,13 +105,6 @@ impl Histogram {
         center.clamp(f64::from(self.range.min()), f64::from(self.range.max())) as f32
     }
 
-    pub(crate) fn rebased(&self, range: Intensity) -> Self {
-        Self {
-            counts: self.profiled(range, BINS),
-            range,
-        }
-    }
-
     pub fn range(&self) -> Intensity {
         self.range
     }

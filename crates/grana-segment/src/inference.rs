@@ -6,6 +6,7 @@ use std::sync::Arc;
 
 use burn::prelude::*;
 use burn::tensor::TensorData;
+use burn::tensor::TensorReadError;
 use burn::tensor::module::interpolate;
 use burn::tensor::ops::{InterpolateMode, InterpolateOptions};
 
@@ -59,14 +60,6 @@ impl Segmenter {
         Plan::of(self.model.weights(), depth as usize, spare)
     }
 
-    #[doc(hidden)]
-    pub fn forced_plan(&self, depth: u32, splits: usize) -> Plan {
-        Plan::forced(
-            splits,
-            Plan::estimate(self.model.weights(), depth as usize, splits),
-        )
-    }
-
     pub fn segment(
         &self,
         planes: &[Vec<f32>],
@@ -95,15 +88,7 @@ impl Segmenter {
                 std::panic::resume_unwind(payload);
             }
         };
-        let prediction = match prediction {
-            Ok(prediction) => prediction,
-            Err(error) if loss_text(&error.to_string()) => {
-                let detail = format!("the segmentation device was lost: {error}");
-                grana_gpu::report(grana_gpu::LostKind::Lost, detail.clone());
-                return Err(Error::device(detail));
-            }
-            Err(error) => return Err(error),
-        };
+        let prediction = prediction?;
         let labels = postprocess::labels(
             &prediction,
             spacing,
@@ -312,9 +297,7 @@ impl Segmenter {
                         .with_align_corners(false)
                         .with_output_size([tile_height as usize, tile_width as usize]),
                 );
-                let values = resized.into_data().try_to_vec::<f32>().map_err(|error| {
-                    Error::inference(format!("the model output cannot be read: {error}"))
-                })?;
+                let values = readback(resized.try_into_vec_as::<f32>())?;
                 let plane = CHANNELS * tile_height as usize * tile_width as usize;
                 for index in 0..count {
                     copy.planes(
@@ -403,6 +386,20 @@ fn loss_text(text: &str) -> bool {
     ]
     .iter()
     .any(|token| text.contains(token))
+}
+
+fn readback(values: std::result::Result<Vec<f32>, TensorReadError>) -> Result<Vec<f32>> {
+    match values {
+        Ok(values) => Ok(values),
+        Err(TensorReadError::Execution(error)) if error.is_device_poisoned() => {
+            let detail = format!("the segmentation device was lost: {error}");
+            grana_gpu::report(grana_gpu::LostKind::Lost, detail.clone());
+            Err(Error::device(detail))
+        }
+        Err(error) => Err(Error::inference(format!(
+            "the model output cannot be read: {error}"
+        ))),
+    }
 }
 
 fn loss_payload(payload: &(dyn std::any::Any + Send)) -> Option<String> {

@@ -341,6 +341,7 @@ pub fn write_dataset(
         fill: Fill::EveryLevel(&fill),
         cancel,
         progress: &mut image_progress,
+        sidecar: None,
     };
     let mut written = 0usize;
     match format {

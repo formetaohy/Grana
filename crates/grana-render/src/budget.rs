@@ -1,7 +1,5 @@
 use grana_gpu::Memory;
 
-const FALLBACK: u64 = 512 << 20;
-
 const FLOOR: u64 = 256 << 20;
 
 const CEILING: u64 = 4 << 30;
@@ -24,32 +22,17 @@ const VOLUME_BYTES: u64 = 4;
 
 const SPLAT_SHARE: u64 = 8;
 
-pub fn texture_budget(memory: Option<&Memory>) -> u64 {
-    let held = match memory {
-        Some(memory) => {
-            let pool = memory.pool();
-            let (pool, share) = if memory.integrated() {
-                (
-                    pool.local().saturating_add(pool.non_local()),
-                    INTEGRATED_SHARE,
-                )
-            } else {
-                (pool.local(), DISCRETE_SHARE)
-            };
-            (pool / share).clamp(FLOOR, CEILING)
-        }
-        None => {
-            static WARNED: std::sync::Once = std::sync::Once::new();
-            WARNED.call_once(|| {
-                grana_log::warn!(
-                    target: "grana::render",
-                    budget = FALLBACK,
-                    "no graphics memory inventory is available; the texture budget is an assumed value"
-                );
-            });
-            FALLBACK
-        }
+pub fn texture_budget(memory: &Memory) -> u64 {
+    let pool = memory.pool();
+    let (pool, share) = if memory.integrated() {
+        (
+            pool.local().saturating_add(pool.non_local()),
+            INTEGRATED_SHARE,
+        )
+    } else {
+        (pool.local(), DISCRETE_SHARE)
     };
+    let held = (pool / share).clamp(FLOOR, CEILING);
     match grana_gpu::cap() {
         Some(cap) => held.min((cap / 2).max(FLOOR)),
         None => held,
@@ -145,10 +128,6 @@ fn textures(size: [u32; 2], demand: Demand) -> u64 {
         textures += pixels * (NORMAL_BYTES + AO_BYTES) + half * (AO_BYTES + SURFACE_BYTES);
     }
     textures
-}
-
-pub fn target_bytes(size: [u32; 2], demand: Demand) -> u64 {
-    Frames::of(size, demand, crate::fragment::LAYER_MIN).bytes()
 }
 
 pub(crate) struct Limits {

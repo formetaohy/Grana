@@ -29,7 +29,7 @@ use grana_protocol::{Protocol, ProtocolError, SnapshotSpec, SourceSpec, Step, Vi
 
 use super::channel;
 use super::profile;
-use super::resume::{Record, build};
+use super::resume::{Record, artifact_of, build};
 use super::sholl;
 use super::{DatasetEntry, Event, Progress, RESULT, Task};
 
@@ -297,6 +297,7 @@ fn write_dataset(task: &Task<'_>, dataset: &DatasetEntry, folder: &Path) -> Resu
                 export.push(time, frame);
             }
             write(&folder.join(&file), &export.text())?;
+            artifacts.push(file);
         }
     }
     let mut pages = Vec::new();
@@ -312,6 +313,7 @@ fn write_dataset(task: &Task<'_>, dataset: &DatasetEntry, folder: &Path) -> Resu
         let table = crate::points::table(&scene, &channels)?;
         let rows = (0..table.rows() as u32).collect::<Vec<_>>();
         stream(&folder.join("points-objects.csv"), &table, &rows)?;
+        artifacts.push("points-objects.csv".to_string());
     }
     if scene
         .annotations
@@ -333,7 +335,7 @@ fn write_dataset(task: &Task<'_>, dataset: &DatasetEntry, folder: &Path) -> Resu
             index: task.index,
             label: Stage::Sholl(reader.name().to_string()),
         });
-        pages.extend(sholl::write(&scene, folder, language())?);
+        pages.extend(sholl::write(&scene, folder, language(), &mut artifacts)?);
     }
     if task.protocol.coloc().is_some() {
         let channels = scene
@@ -359,6 +361,7 @@ fn write_dataset(task: &Task<'_>, dataset: &DatasetEntry, folder: &Path) -> Resu
                 &folder.join(format!("{stem}.csv")),
                 &result.series().csv(result.thresholds()),
             )?;
+            artifacts.push(format!("{stem}.csv"));
             let page = colocalization(
                 result,
                 &channels[pair.a()],
@@ -368,6 +371,7 @@ fn write_dataset(task: &Task<'_>, dataset: &DatasetEntry, folder: &Path) -> Resu
                 language(),
             );
             grana_page::write_page(&page, &folder.join(format!("{stem}.svg")))?;
+            artifacts.push(format!("{stem}.svg"));
             pages.push(page);
         }
     }
@@ -526,12 +530,17 @@ fn write_dataset(task: &Task<'_>, dataset: &DatasetEntry, folder: &Path) -> Resu
                 detail: error.to_string(),
             })?;
     }
+    let mut entries = Vec::with_capacity(artifacts.len() + 1);
+    for name in &artifacts {
+        entries.push(artifact_of(folder, name, task.cancel)?);
+    }
+    entries.push(artifact_of(folder, super::PAGES, task.cancel)?);
     let record = toml::to_string(&Record {
         protocol: task.digest,
         build: build(),
         content: task.evidence.content,
         bytes: task.evidence.bytes,
-        artifacts,
+        artifacts: entries,
         labels: report.labels.clone(),
         objects: report.objects,
         detail: report.detail.clone(),
@@ -1640,19 +1649,6 @@ fn movie_name(stem: &str, transparent: bool) -> String {
     format!("movie{stem}.{}", format.extension())
 }
 
-fn filament(protocol: &Protocol, key: &str) -> bool {
-    let Some(set) = protocol.sets().iter().find(|set| set.key == key) else {
-        return false;
-    };
-    match &set.source {
-        SourceSpec::Filaments { .. } => true,
-        SourceSpec::Copy { source } | SourceSpec::Filtered { source, .. } => {
-            filament(protocol, source)
-        }
-        _ => false,
-    }
-}
-
 fn capture_stems(protocol: &Protocol) -> Vec<String> {
     let Some(snapshot) = protocol.snapshot() else {
         return Vec::new();
@@ -1691,13 +1687,7 @@ pub(super) fn artifacts(
     let mut artifacts = protocol
         .sets()
         .iter()
-        .flat_map(|set| {
-            let mut files = vec![format!("{}-{}.csv", set.key(), set.group().key())];
-            if filament(protocol, &set.key) {
-                files.push(format!("{}-sholl.csv", set.key()));
-            }
-            files
-        })
+        .flat_map(|set| vec![format!("{}-{}.csv", set.key(), set.group().key())])
         .collect::<Vec<_>>();
     for set in protocol.sets() {
         if matches!(set.source, SourceSpec::Localizations { .. }) {
@@ -1707,30 +1697,9 @@ pub(super) fn artifacts(
     if protocol.composition().is_some() {
         artifacts.push(grana_protocol::CompositionSpec::FILE.to_string());
     }
-    for relation in protocol.relations() {
-        artifacts.push(grana_measure::PairExport::file_name(
-            &relation.source,
-            &relation.target,
-            relation.shift,
-        ));
-    }
     for (index, annotation) in protocol.annotations().iter().enumerate() {
         if annotation.profile().is_some() {
             let stem = format!("profile-{index:02}-{}", slug(annotation.name()));
-            artifacts.push(format!("{stem}.csv"));
-            artifacts.push(format!("{stem}.svg"));
-        }
-    }
-    if protocol
-        .annotations()
-        .iter()
-        .any(|annotation| annotation.kind().as_point().is_some())
-    {
-        artifacts.push("points-objects.csv".to_string());
-    }
-    if let Some(coloc) = protocol.coloc() {
-        for pair in &coloc.pairs {
-            let stem = format!("coloc-{}-{}", slug(&pair.a), slug(&pair.b));
             artifacts.push(format!("{stem}.csv"));
             artifacts.push(format!("{stem}.svg"));
         }

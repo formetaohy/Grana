@@ -420,13 +420,25 @@ fn scales(path: &Path, columns: &Columns, level: Level) -> Result<Scales, Error>
             None => step,
         };
     }
-    let sigma = [0, 1, 2].map(|axis| {
+    let mut sigma = [0.0; 3];
+    for (axis, space_axis) in Space::ALL.into_iter().enumerate() {
         let step = f64::from(voxel[axis]);
-        match columns.unit(columns.sigma(Space::ALL[axis])) {
-            Some(unit) => step_of(unit, step),
+        sigma[axis] = match columns.sigma(space_axis) {
+            Some(column) => {
+                let unit = columns.unit(Some(column)).ok_or_else(|| {
+                    Error::table(
+                        path,
+                        format!(
+                            "the {} column declares no unit; name it with a unit such as [nm], [um] or [px]",
+                            columns.cells[column].name
+                        ),
+                    )
+                })?;
+                step_of(unit, step)
+            }
             None => space[axis],
-        }
-    });
+        };
+    }
     Ok(Scales {
         space,
         sigma,

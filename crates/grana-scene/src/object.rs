@@ -484,10 +484,6 @@ pub enum ObjectFrame {
 }
 
 impl ObjectFrame {
-    pub fn from_spots(set: SpotSet) -> Self {
-        Self::Spots(Arc::new(set))
-    }
-
     pub fn scaled(&self, stretch: Stretch) -> Result<Self, grana_i18n::Fault> {
         Ok(match self {
             Self::Spots(set) => Self::Spots(Arc::new(set.scaled(stretch))),

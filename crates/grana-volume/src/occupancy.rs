@@ -60,11 +60,3 @@ pub fn occupancy_shader() -> String {
         crate::PACK_LIMIT,
     )
 }
-
-pub fn lod_shader() -> String {
-    format!(
-        "const BRICK_SIDE: f32 = {};\nconst PADDED_TEXEL: u32 = {}u;",
-        BRICK_SIDE as f32,
-        crate::PADDED_SIDE,
-    )
-}

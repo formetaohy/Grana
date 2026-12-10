@@ -31,10 +31,6 @@ impl Bitmap {
         }
     }
 
-    pub fn from_raster(raster: &Raster) -> Self {
-        Self::new(raster.size(), Arc::from(raster.pixels()))
-    }
-
     pub fn size(&self) -> [u32; 2] {
         self.size
     }

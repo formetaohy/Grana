@@ -49,11 +49,6 @@ impl NoData {
         (self != Self::zero(self.format())).then_some(self)
     }
 
-    pub fn matches_sample(self, value: f64) -> bool {
-        let held = self.value();
-        held == value || (held.is_nan() && value.is_nan())
-    }
-
     pub fn same(self, other: Self) -> bool {
         match other {
             Self::U8(value) => value.is_no_data(self),

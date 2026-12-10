@@ -5,12 +5,6 @@ const MINIMUM_VOLUME_LIMIT: f32 = 1_000.0;
 const ROUNDING_TOLERANCE: f64 = 1.0e-6;
 const MAXIMUM_CELLS: f64 = usize::MAX as f64;
 const DENSITY_LIMIT: f32 = 10_000.0;
-const FOREGROUND_2D: f32 = 0.5;
-const FOREGROUND_3D: f32 = 0.5;
-const DENSITY_2D: f32 = 30.0;
-const DENSITY_3D: f32 = 80.0;
-const VOLUME_2D: f32 = 0.0011;
-const VOLUME_3D: f32 = 0.01;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Settings {
@@ -45,22 +39,6 @@ impl Settings {
             density_threshold,
             minimum_volume,
         })
-    }
-
-    pub fn for_depth(depth: u32) -> Self {
-        if depth > 1 {
-            Self {
-                foreground_threshold: FOREGROUND_3D,
-                density_threshold: DENSITY_3D,
-                minimum_volume: VOLUME_3D,
-            }
-        } else {
-            Self {
-                foreground_threshold: FOREGROUND_2D,
-                density_threshold: DENSITY_2D,
-                minimum_volume: VOLUME_2D,
-            }
-        }
     }
 
     pub fn foreground_threshold(self) -> f32 {

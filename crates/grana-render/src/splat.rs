@@ -19,29 +19,31 @@ use crate::renderer::SliceTargets;
 use crate::target::{PICK_FORMAT, SCENE_FORMAT};
 use crate::volume::depth_state;
 
-const CULL_SHADER: &str = concat!(
-    include_str!("shader/sobol.wgsl"),
-    "\n",
-    include_str!("shader/scene.wgsl"),
-    "\n",
-    include_str!("shader/splat_cull.wgsl")
-);
-const SPLAT_SHADER: &str = concat!(
-    include_str!("shader/sobol.wgsl"),
-    "\n",
-    include_str!("shader/scene.wgsl"),
-    "\n",
-    include_str!("shader/oit_key.wgsl"),
-    "\n",
-    include_str!("shader/oit.wgsl"),
-    "\n",
-    include_str!("shader/opaque.wgsl"),
-    "\n",
-    include_str!("shader/splat.wgsl")
-);
+fn cull_shader() -> String {
+    [
+        include_str!("shader/sobol.wgsl"),
+        include_str!("shader/scene.wgsl"),
+        &grana_volume::lod_shader(),
+        include_str!("shader/splat_cull.wgsl"),
+    ]
+    .join("\n")
+}
+
+fn splat_core() -> String {
+    [
+        include_str!("shader/sobol.wgsl"),
+        include_str!("shader/scene.wgsl"),
+        &grana_volume::lod_shader(),
+        include_str!("shader/oit_key.wgsl"),
+        include_str!("shader/oit.wgsl"),
+        include_str!("shader/opaque.wgsl"),
+        include_str!("shader/splat.wgsl"),
+    ]
+    .join("\n")
+}
 
 fn splat_shader() -> String {
-    format!("{}{}", crate::oit::prelude(), SPLAT_SHADER)
+    format!("{}{}", crate::oit::prelude(), splat_core())
 }
 
 const CULL_TILE: u64 = 256;
@@ -507,7 +509,7 @@ impl SplatPasses {
     pub fn new(device: &Device, layouts: &Layouts, pipelines: &Pipelines) -> Self {
         let cull_module = device.create_shader_module(ShaderModuleDescriptor {
             label: Some("grana.splat.cull"),
-            source: ShaderSource::Wgsl(CULL_SHADER.into()),
+            source: ShaderSource::Wgsl(cull_shader().into()),
         });
         let cull_pipeline = |label: &'static str, entry: &'static str| {
             device.create_compute_pipeline(&ComputePipelineDescriptor {

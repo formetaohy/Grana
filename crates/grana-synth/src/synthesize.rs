@@ -186,6 +186,7 @@ pub fn synthesize(spec: &Spec, output: &Path) -> Result<(), Error> {
         fill,
         cancel: &cancel,
         progress: &mut progress,
+        sidecar: None,
     };
     grana_zarr::write_image(output, &mut image).map_err(|error| Error::Write(error.to_string()))?;
     Ok(())

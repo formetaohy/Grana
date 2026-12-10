@@ -1,7 +1,5 @@
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
-const DEFAULT_TOTAL: u64 = 16 << 30;
-
 const PARTS: u64 = 256;
 
 pub struct Budget {
@@ -10,7 +8,7 @@ pub struct Budget {
 }
 
 static LEDGER: Budget = Budget {
-    total: AtomicU64::new(DEFAULT_TOTAL),
+    total: AtomicU64::new(0),
     configured: AtomicBool::new(false),
 };
 
@@ -31,7 +29,12 @@ impl Budget {
     }
 
     pub fn total(&self) -> u64 {
-        self.total.load(Ordering::Relaxed)
+        let bytes = self.total.load(Ordering::Relaxed);
+        assert!(
+            bytes > 0,
+            "the cache ledger total is set from the physical memory inventory"
+        );
+        bytes
     }
 }
 

@@ -23,13 +23,15 @@ use crate::volume::depth_state;
 use grana_display::Shading;
 use grana_volume::srgb_to_linear;
 
-const CULL_SHADER: &str = concat!(
-    include_str!("shader/sobol.wgsl"),
-    "\n",
-    include_str!("shader/scene.wgsl"),
-    "\n",
-    include_str!("shader/mesh_cull.wgsl")
-);
+fn cull_shader() -> String {
+    [
+        include_str!("shader/sobol.wgsl"),
+        include_str!("shader/scene.wgsl"),
+        &grana_volume::lod_shader(),
+        include_str!("shader/mesh_cull.wgsl"),
+    ]
+    .join("\n")
+}
 const NORMAL_SHADER: &str = concat!(
     include_str!("shader/mesh_binding.wgsl"),
     "\n",
@@ -320,7 +322,7 @@ impl MeshPasses {
         });
         let cull_module = device.create_shader_module(ShaderModuleDescriptor {
             label: Some("grana.mesh.cull"),
-            source: ShaderSource::Wgsl(CULL_SHADER.into()),
+            source: ShaderSource::Wgsl(cull_shader().into()),
         });
         let cull = device.create_compute_pipeline(&ComputePipelineDescriptor {
             label: Some("grana.mesh.cull"),
