@@ -134,10 +134,12 @@ pub fn build(source: Arc<PointsSource>, frame_interval: f32) -> Result<Table, Fa
         Group::Object,
         Aggregate::MEAN,
         None,
-    )
-    .ok_or(Fault::NoMeasurementPoint)?;
+    );
     if let Some(fault) = source.fault() {
         return Err(fault.clone());
+    }
+    if table.rows() == 0 {
+        return Err(Fault::NoMeasurementPoint);
     }
     let columns = (0..table.columns().len()).collect::<Vec<_>>();
     table.retain(columns.iter().copied());

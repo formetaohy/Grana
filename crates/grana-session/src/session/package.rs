@@ -11,7 +11,7 @@ use grana_pipeline::{Capture, CaptureKind, CaptureRequest, Channels};
 use grana_project::{Project, Source as ProjectSource, ViewState};
 use grana_protocol::Protocol;
 use grana_report::share;
-use grana_scene::{Scene, TableRequest, Trace};
+use grana_scene::{Scene, TableRequest, TableRequestOutcome, Trace};
 
 use super::*;
 
@@ -218,9 +218,7 @@ fn assemble(
             tracks,
             table,
         } = set;
-        let Some(table) = table.build() else {
-            continue;
-        };
+        let table = table.build();
         let file = format!("{MEASUREMENT_FOLDER}/{key}-objects.csv");
         let path = root.join(&file);
         if let Some(folder) = path.parent() {
@@ -702,9 +700,9 @@ impl Session {
             if set.provenance().is_attached() {
                 continue;
             }
-            let table = match TableRequest::new(scene, set.id(), Group::Object, Aggregate::MEAN) {
-                Ok(Some(table)) => table,
-                Ok(None) => continue,
+            let table = match TableRequest::of(scene, set.id(), Group::Object, Aggregate::MEAN) {
+                Ok(TableRequestOutcome::Ready(table)) => *table,
+                Ok(TableRequestOutcome::Missing | TableRequestOutcome::Ungrouped) => continue,
                 Err(fault) => {
                     self.notices.say(Message::error(Notice::fault(fault)));
                     return false;

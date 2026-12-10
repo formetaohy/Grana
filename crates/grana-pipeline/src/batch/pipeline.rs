@@ -195,11 +195,7 @@ fn write_dataset(task: &Task<'_>, dataset: &DatasetEntry, folder: &Path) -> Resu
             .collect::<Vec<_>>(),
     );
     for (index, spec) in task.protocol.sets().iter().enumerate() {
-        let table = scene
-            .table(sets[index], spec.group(), spec.aggregate())?
-            .ok_or_else(|| Fault::NoFrameDetected {
-                set: spec.name().to_string(),
-            })?;
+        let table = scene.table(sets[index], spec.group(), spec.aggregate())?;
         let resolved = spec
             .measure()
             .map(|measure| measure.resolve(&table))

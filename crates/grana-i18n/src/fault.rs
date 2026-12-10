@@ -278,9 +278,6 @@ pub enum Fault {
     },
     RegionOutside,
     BleachStored,
-    NoFrameDetected {
-        set: String,
-    },
     MaskedEmpty {
         set: String,
         mask: String,
@@ -341,6 +338,9 @@ pub enum Fault {
         name: String,
     },
     SetLeft,
+    TableUngrouped {
+        set: String,
+    },
     PoseMissing,
     ExportResidency {
         width: u32,
@@ -564,10 +564,6 @@ pub enum Fault {
     CellRescale,
     FilterSourceLeft {
         name: String,
-    },
-    FilterNoTable {
-        source: String,
-        derived: String,
     },
     FilterKeepsNone {
         derived: String,
@@ -1487,10 +1483,6 @@ impl Fault {
                 true => "a bleach correction normalizes a stored channel".to_string(),
                 false => "漂白校正只能归一化已存储的通道".to_string(),
             },
-            Self::NoFrameDetected { set } => match english {
-                true => format!("the set {set} detected no frame"),
-                false => format!("对象集 {set} 没有检测到任何帧"),
-            },
             Self::MaskedEmpty { set, mask } => match english {
                 true => format!("the set {set} is masked by {mask}, which detected no objects"),
                 false => format!("对象集 {set} 被 {mask} 掩膜，而 {mask} 没有检测到对象"),
@@ -1581,6 +1573,10 @@ impl Fault {
             Self::SetLeft => match english {
                 true => "the object set left the scene".to_string(),
                 false => "对象集离开了场景".to_string(),
+            },
+            Self::TableUngrouped { set } => match english {
+                true => format!("the object set {set} cannot be grouped that way"),
+                false => format!("对象集 {set} 无法按该方式分组"),
             },
             Self::PoseMissing => match english {
                 true => "an export holds at least one pose".to_string(),
@@ -2133,10 +2129,6 @@ impl Fault {
             Self::FilterSourceLeft { name } => match english {
                 true => format!("{name} filters an object set that left the scene"),
                 false => format!("{name} 过滤的对象集已离开场景"),
-            },
-            Self::FilterNoTable { source, derived } => match english {
-                true => format!("{source} holds no objects to filter into {derived}"),
-                false => format!("{source} 没有可过滤进 {derived} 的对象"),
             },
             Self::FilterKeepsNone { derived, source } => match english {
                 true => format!("the filter of {derived} keeps no object of {source}"),

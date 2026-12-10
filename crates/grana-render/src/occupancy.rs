@@ -8,8 +8,6 @@ pub(crate) const CELL_WORDS: usize = OCCUPANCY_COLUMN;
 
 pub(crate) const STRIDE_WORDS: usize = CELL_WORDS;
 
-const MASK_SHIFT: u32 = 16;
-
 pub(crate) fn bytes(slots: usize) -> u64 {
     (slots * STRIDE_WORDS * size_of::<u32>()) as u64
 }
@@ -115,15 +113,11 @@ impl Occupancy {
         self.dirty.push(slot);
         for word in 0..STRIDE_WORDS {
             let mut value = 0u16;
-            let mut packs = 0u32;
             for pack in 0..PACK_LIMIT {
                 let column = self.columns[base + pack * CELL_WORDS + word];
                 value = value.max(column);
-                if column != 0 {
-                    packs |= 1 << pack;
-                }
             }
-            self.words[target + word] = u32::from(value) | (packs << MASK_SHIFT);
+            self.words[target + word] = u32::from(value);
         }
     }
 

@@ -114,6 +114,7 @@ impl Session {
         self.batch_channels = read.channels;
         self.batch_review = None;
         self.batch_review_pending = None;
+        self.batch_sweep.clear();
         self.protocol_text = Some(read.protocol.summary());
         self.captured = Some(replay::CapturedProtocol {
             revision: self.revision,
@@ -259,6 +260,89 @@ impl Session {
         self.batch_jobs = jobs.clamp(1, grana_pipeline::MAX_JOBS as u32) as usize;
     }
 
+    pub(super) fn sweep_batch_dataset(
+        &mut self,
+        index: usize,
+        set: &str,
+        parameter: &str,
+        value: f64,
+    ) {
+        if self.batch_running {
+            return;
+        }
+        let Some(dataset) = self.batch_datasets.get(index) else {
+            return;
+        };
+        let identity = dataset.identity();
+        let Some(protocol) = self.protocol.clone() else {
+            self.batch_message = Some(Notice::BatchNeedProtocol);
+            return;
+        };
+        match protocol.variant(set, parameter, value) {
+            Ok(variant) => {
+                let name = protocol.name_of(set).unwrap_or(set).to_string();
+                let detail = format!("{name} · {parameter} = {value}");
+                self.batch_sweep.insert(identity, (variant, detail));
+                self.batch_message = None;
+            }
+            Err(error) => {
+                self.batch_message = Some(Notice::fault(Fault::external(error.to_string())));
+            }
+        }
+    }
+
+    pub(super) fn clear_batch_sweep(&mut self, index: usize) {
+        if self.batch_running {
+            return;
+        }
+        let Some(dataset) = self.batch_datasets.get(index) else {
+            return;
+        };
+        self.batch_sweep.remove(&dataset.identity());
+    }
+
+    fn baked_protocol(&self, mut protocol: Protocol) -> Result<Protocol, Notice> {
+        let fault = |detail: String| Notice::fault(Fault::external(detail));
+        let mut assigned = 0;
+        for dataset in &self.batch_datasets {
+            let Some((variant, _)) = self.batch_sweep.get(&dataset.identity()) else {
+                continue;
+            };
+            assigned += 1;
+            let entry = dataset.override_for(variant.clone());
+            let hits = self
+                .batch_datasets
+                .iter()
+                .filter(|candidate| candidate.matches_override(&entry))
+                .count();
+            if hits != 1 {
+                return Err(fault(format!(
+                    "the sweep for {} would replace {hits} datasets",
+                    dataset.label()
+                )));
+            }
+            if protocol
+                .overrides()
+                .iter()
+                .any(|entry| dataset.matches_override(entry))
+            {
+                return Err(fault(format!(
+                    "the sweep for {} collides with a protocol override",
+                    dataset.label()
+                )));
+            }
+            protocol = protocol
+                .with_override(entry)
+                .map_err(|error| fault(error.to_string()))?;
+        }
+        if assigned != self.batch_sweep.len() {
+            return Err(fault(
+                "a sweep assignment names a dataset outside the batch".to_string(),
+            ));
+        }
+        Ok(protocol)
+    }
+
     pub(super) fn run_batch(&mut self) {
         if self.batch_running {
             return;
@@ -274,6 +358,13 @@ impl Session {
         let Some(output) = self.batch_output.clone() else {
             self.batch_message = Some(Notice::BatchNeedOutput);
             return;
+        };
+        let protocol = match self.baked_protocol(protocol) {
+            Ok(protocol) => protocol,
+            Err(message) => {
+                self.batch_message = Some(message);
+                return;
+            }
         };
         self.reset_batch_rows();
         self.batch_metrics.clear();

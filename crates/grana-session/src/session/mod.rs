@@ -75,7 +75,7 @@ use crate::task::Poll;
 use crate::view::{
     BatchComparison, BatchDataset, BatchInteraction, BatchMetric, BatchSignificance, BatchView,
     Held, HistoryView, ImportNote, IoView, MeshView, Message, PlateView, SeriesView, StoreView,
-    Transfer,
+    SweepSetView, Transfer,
 };
 use crate::{Action, Analysis, Command, Inquiry, Series, Source, Stream};
 use edit::{Edits, Follow, Rollback};
@@ -278,6 +278,7 @@ pub struct Session {
     batch_project: bool,
     batch_channels: bool,
     batch_message: Option<Notice>,
+    batch_sweep: std::collections::HashMap<(PathBuf, String, usize), (Protocol, String)>,
     stamps: Revisions,
     revision: Revision,
     replaced: Revision,
@@ -385,6 +386,7 @@ impl Session {
             batch_project: false,
             batch_channels: false,
             batch_message: None,
+            batch_sweep: std::collections::HashMap::new(),
             stamps: Revisions::new(),
             revision: Revision::ZERO,
             replaced: Revision::ZERO,
@@ -652,6 +654,36 @@ impl Session {
         }
     }
     pub fn batch(&self) -> Option<BatchView<'_>> {
+        let sweep_protocol = self
+            .batch_review
+            .as_ref()
+            .and_then(|(index, _, _, _)| self.batch_datasets.get(*index))
+            .and_then(|dataset| self.batch_sweep.get(&dataset.identity()))
+            .map(|assignment| &assignment.0)
+            .or(self.protocol.as_ref());
+        let sweep_sets = sweep_protocol
+            .map(|protocol| {
+                protocol
+                    .sets()
+                    .iter()
+                    .filter(|set| !set.sweep_parameters().is_empty())
+                    .map(|set| SweepSetView {
+                        key: set.key().to_string(),
+                        name: set.name().to_string(),
+                        parameters: set.sweep_parameters(),
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
+        let sweep = self
+            .batch_datasets
+            .iter()
+            .map(|dataset| {
+                self.batch_sweep
+                    .get(&dataset.identity())
+                    .map(|assignment| assignment.1.clone())
+            })
+            .collect();
         Some(BatchView {
             protocol: self.protocol_text.as_deref(),
             datasets: &self.batch_rows,
@@ -671,6 +703,8 @@ impl Session {
             review: self.batch_review.as_ref().map(|(index, _, _, _)| *index),
             review_ready: self.review_ready(),
             message: self.batch_message.clone(),
+            sweep_sets,
+            sweep,
         })
     }
     pub fn series(&self) -> SeriesView<'_> {
@@ -945,7 +979,7 @@ impl Session {
         match slot.poll() {
             Poll::Event(table) => {
                 self.tasks.measure = None;
-                self.finish_measure(key, table);
+                self.finish_measure(key, Some(table));
                 true
             }
             Poll::Empty => false,

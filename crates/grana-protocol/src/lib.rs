@@ -195,6 +195,26 @@ impl Protocol {
         self
     }
 
+    pub fn variant(&self, set: &str, parameter: &str, value: f64) -> Result<Self, ProtocolError> {
+        let mut variant = self.clone().without_overrides();
+        let Some(found) = variant
+            .sets
+            .iter_mut()
+            .find(|candidate| candidate.key == set)
+        else {
+            return Err(ProtocolError::Invalid(format!(
+                "the protocol has no set named {set}"
+            )));
+        };
+        found.source.set_sweep_parameter(parameter, value)?;
+        variant.checked()
+    }
+
+    pub fn with_override(mut self, entry: OverrideSpec) -> Result<Self, ProtocolError> {
+        self.overrides.push(entry);
+        self.checked()
+    }
+
     pub fn to_toml(&self) -> Result<String, ProtocolError> {
         self.clone().checked()?;
         toml::to_string_pretty(self).map_err(|error| ProtocolError::Toml(error.to_string()))

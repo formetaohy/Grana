@@ -589,8 +589,10 @@ impl Measure {
         let moved = self.time != time;
         self.time = time;
         if !busy && !self.settled(scene) {
-            let request = match TableRequest::new(scene, id, self.group, self.aggregate) {
-                Ok(request) => MeasureKey::of(scene, id, self.group, self.aggregate).zip(request),
+            let request = match TableRequest::of(scene, id, self.group, self.aggregate) {
+                Ok(crate::table_request::TableRequestOutcome::Ready(request)) => Some(*request),
+                Ok(crate::table_request::TableRequestOutcome::Missing)
+                | Ok(crate::table_request::TableRequestOutcome::Ungrouped) => None,
                 Err(fault) => {
                     self.fault = Some(fault);
                     None
@@ -604,7 +606,7 @@ impl Measure {
                 }
                 return None;
             };
-            let (key, request) = request;
+            let key = request.key();
             if self.group == Group::Object
                 && let Some((held, table)) = self.basis.as_ref()
                 && *held == key.basis()
@@ -639,9 +641,10 @@ impl Measure {
         if self.target_key == Some(key) {
             return None;
         }
-        let request = match TableRequest::new(scene, target, Group::Object, Aggregate::MEAN) {
-            Ok(Some(request)) => request,
-            Ok(None) => {
+        let request = match TableRequest::of(scene, target, Group::Object, Aggregate::MEAN) {
+            Ok(crate::table_request::TableRequestOutcome::Ready(request)) => *request,
+            Ok(crate::table_request::TableRequestOutcome::Missing)
+            | Ok(crate::table_request::TableRequestOutcome::Ungrouped) => {
                 self.set_target(None, scene);
                 return None;
             }
@@ -856,9 +859,10 @@ impl Measure {
             self.pending_state = None;
             return;
         };
-        let request = match TableRequest::new(scene, id, self.group, self.aggregate) {
-            Ok(Some(request)) => request,
-            Ok(None) => {
+        let request = match TableRequest::of(scene, id, self.group, self.aggregate) {
+            Ok(crate::table_request::TableRequestOutcome::Ready(request)) => *request,
+            Ok(crate::table_request::TableRequestOutcome::Missing)
+            | Ok(crate::table_request::TableRequestOutcome::Ungrouped) => {
                 self.drop_table();
                 self.pending_state = None;
                 return;
@@ -873,10 +877,9 @@ impl Measure {
         let request = self.laid(scene, id, request);
         let key = request.key();
         self.pending = Some(key);
-        let table = request
-            .with_retained(self.retained_keys())
-            .build()
-            .map(Arc::new);
+        let table = Some(Arc::new(
+            request.with_retained(self.retained_keys()).build(),
+        ));
         self.install(key, table);
     }
 

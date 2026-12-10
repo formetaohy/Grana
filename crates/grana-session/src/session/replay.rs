@@ -15,6 +15,7 @@ impl Session {
             protocol: protocol.clone(),
         });
         self.protocol = Some(protocol);
+        self.batch_sweep.clear();
         self.reset_batch_rows();
         self.batch_message = None;
     }

@@ -57,20 +57,91 @@ pub struct SceneState {
 
 #[derive(Debug, PartialEq)]
 pub struct ChannelState {
-    pub enabled: bool,
-    pub opacity: f32,
-    pub window: Intensity,
-    pub projection: Projection,
-    pub gamma: f32,
-    pub equalized: bool,
-    pub tint: Option<[f32; 3]>,
-    pub transfer: Option<TransferFunction>,
+    enabled: bool,
+    opacity: f32,
+    window: Intensity,
+    projection: Projection,
+    gamma: f32,
+    equalized: bool,
+    tint: Option<[f32; 3]>,
+    transfer: Option<TransferFunction>,
+}
+
+impl ChannelState {
+    #[allow(clippy::too_many_arguments)]
+    pub fn new(
+        enabled: bool,
+        opacity: f32,
+        window: Intensity,
+        projection: Projection,
+        gamma: f32,
+        equalized: bool,
+        tint: Option<[f32; 3]>,
+        transfer: Option<TransferFunction>,
+    ) -> Self {
+        Self {
+            enabled,
+            opacity,
+            window,
+            projection,
+            gamma,
+            equalized,
+            tint,
+            transfer,
+        }
+    }
+
+    pub fn enabled(&self) -> bool {
+        self.enabled
+    }
+
+    pub fn opacity(&self) -> f32 {
+        self.opacity
+    }
+
+    pub fn window(&self) -> Intensity {
+        self.window
+    }
+
+    pub fn projection(&self) -> Projection {
+        self.projection
+    }
+
+    pub fn gamma(&self) -> f32 {
+        self.gamma
+    }
+
+    pub fn equalized(&self) -> bool {
+        self.equalized
+    }
+
+    pub fn tint(&self) -> Option<[f32; 3]> {
+        self.tint
+    }
+
+    pub fn transfer(&self) -> Option<&TransferFunction> {
+        self.transfer.as_ref()
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct SelectionState {
-    pub set: u64,
-    pub item: ItemState,
+    set: u64,
+    item: ItemState,
+}
+
+impl SelectionState {
+    pub fn new(set: u64, item: ItemState) -> Self {
+        Self { set, item }
+    }
+
+    pub fn set(&self) -> u64 {
+        self.set
+    }
+
+    pub fn item(&self) -> ItemState {
+        self.item
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -81,10 +152,46 @@ pub enum ItemState {
 
 #[derive(Debug, PartialEq)]
 pub struct RelationState {
-    pub target: u64,
-    pub shift: i32,
-    pub key: String,
-    pub frames: Vec<Option<Arc<RelationFrame>>>,
+    target: u64,
+    shift: i32,
+    key: String,
+    frames: Vec<Option<Arc<RelationFrame>>>,
+}
+
+impl RelationState {
+    pub fn new(
+        target: u64,
+        shift: i32,
+        key: String,
+        frames: Vec<Option<Arc<RelationFrame>>>,
+    ) -> Self {
+        Self {
+            target,
+            shift,
+            key,
+            frames,
+        }
+    }
+
+    pub fn target(&self) -> u64 {
+        self.target
+    }
+
+    pub fn shift(&self) -> i32 {
+        self.shift
+    }
+
+    pub fn key(&self) -> &str {
+        &self.key
+    }
+
+    pub fn frames(&self) -> &[Option<Arc<RelationFrame>>] {
+        &self.frames
+    }
+
+    pub fn into_parts(self) -> (u64, i32, String, Vec<Option<Arc<RelationFrame>>>) {
+        (self.target, self.shift, self.key, self.frames)
+    }
 }
 
 #[derive(Debug, PartialEq)]
@@ -129,18 +236,20 @@ impl Scene {
                 .channels
                 .iter()
                 .enumerate()
-                .map(|(index, channel)| ChannelState {
-                    enabled: channel.enabled,
-                    opacity: channel.opacity,
-                    window: channel.window,
-                    projection: channel.projection(),
-                    gamma: channel.gamma,
-                    equalized: channel.equalized,
-                    tint: Some(channel.tint()),
-                    transfer: match self.dataset.channels()[index].indexed() {
-                        true => None,
-                        false => Some(channel.transfer().clone()),
-                    },
+                .map(|(index, channel)| {
+                    ChannelState::new(
+                        channel.enabled,
+                        channel.opacity,
+                        channel.window,
+                        channel.projection(),
+                        channel.gamma,
+                        channel.equalized,
+                        Some(channel.tint()),
+                        match self.dataset.channels()[index].indexed() {
+                            true => None,
+                            false => Some(channel.transfer().clone()),
+                        },
+                    )
                 })
                 .collect(),
             derived: self.derived_shared(),
@@ -159,12 +268,14 @@ impl Scene {
             selections: self
                 .selections()
                 .iter()
-                .map(|selection| SelectionState {
-                    set: selection.set.raw(),
-                    item: match selection.item {
-                        Item::Object(index) => ItemState::Object(index),
-                        Item::Track(track) => ItemState::Track(track),
-                    },
+                .map(|selection| {
+                    SelectionState::new(
+                        selection.set.raw(),
+                        match selection.item {
+                            Item::Object(index) => ItemState::Object(index),
+                            Item::Track(track) => ItemState::Track(track),
+                        },
+                    )
                 })
                 .collect(),
             sets: self.objects.iter().map(|set| set.state()).collect(),
@@ -217,17 +328,17 @@ impl Scene {
             .enumerate()
             .map(|(index, channel)| {
                 channel
-                    .tint
+                    .tint()
                     .unwrap_or_else(|| self.dataset.channels()[index].tint())
             })
             .collect::<Vec<_>>();
         for (index, (channel, source)) in self.channels.iter_mut().zip(state.channels).enumerate() {
             let info = &self.dataset.channels()[index];
-            channel.enabled = source.enabled;
-            channel.opacity = source.opacity;
-            channel.set_projection(source.projection);
-            channel.set_tint(source.tint.unwrap_or_else(|| info.tint()));
-            match (info.indexed(), source.transfer) {
+            channel.enabled = source.enabled();
+            channel.opacity = source.opacity();
+            channel.set_projection(source.projection());
+            channel.set_tint(source.tint().unwrap_or_else(|| info.tint()));
+            match (info.indexed(), source.transfer()) {
                 (true, _) => {
                     channel.set_gamma(1.0);
                     channel.equalized = false;
@@ -235,10 +346,10 @@ impl Scene {
                     channel.set_transfer(crate::scene::initial_transfer(info));
                 }
                 (false, Some(transfer)) => {
-                    channel.set_gamma(source.gamma);
-                    channel.equalized = source.equalized && info.histogram().is_some();
-                    channel.window = source.window;
-                    channel.set_transfer(transfer);
+                    channel.set_gamma(source.gamma());
+                    channel.equalized = source.equalized() && info.histogram().is_some();
+                    channel.window = source.window();
+                    channel.set_transfer(transfer.clone());
                 }
                 (false, None) => {
                     panic!("a scene state carries the transfer of every plain channel")
@@ -297,8 +408,8 @@ impl Scene {
                 .selections
                 .into_iter()
                 .map(|selection| Selection {
-                    set: ObjectSetId::new(selection.set),
-                    item: match selection.item {
+                    set: ObjectSetId::new(selection.set()),
+                    item: match selection.item() {
                         ItemState::Object(index) => Item::Object(index),
                         ItemState::Track(track) => Item::Track(track),
                     },

@@ -112,9 +112,7 @@ fn write(
             trace,
             table,
         } = set;
-        let Some(table) = table.build() else {
-            continue;
-        };
+        let table = table.build();
         let file = format!("measurements/{key}-objects.csv");
         let path = root.join(&file);
         if let Some(folder) = path.parent() {

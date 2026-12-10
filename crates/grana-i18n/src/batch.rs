@@ -105,6 +105,9 @@ labels! {
     no_samples => "No samples" / "无样本";
     correction_recorded => "correction recorded" / "已记录修正";
     correction_cleared => "the correction was cleared" / "修正已清除";
+    sweep => "Parameter Sweep" / "参数扫掠";
+    sweep_hint => "Review a dataset to assign its variant" / "复核一个数据集以为其指派变体";
+    clear_sweep => "Clear Sweep" / "清除扫掠";
 }
 
 messages! {

@@ -676,7 +676,7 @@ impl Table {
         group: Group,
         aggregate: Aggregate,
         basis: Option<Arc<Table>>,
-    ) -> Option<Self> {
+    ) -> Self {
         assert!(
             !source.channels().is_empty(),
             "a table names at least one channel"
@@ -688,15 +688,15 @@ impl Table {
         let space = source.space();
         match group {
             Group::Object => {
-                let mut table = object_table(Arc::clone(&source), tracks, frame_interval, space)?;
+                let mut table = object_table(Arc::clone(&source), tracks, frame_interval, space);
                 table.attach_neighbours();
-                Some(table)
+                table
             }
             Group::Track => {
                 let basis = match basis {
                     Some(basis) => basis,
                     None => {
-                        object_basis(Arc::clone(&source), tracks.clone(), frame_interval, space)?
+                        object_basis(Arc::clone(&source), tracks.clone(), frame_interval, space)
                     }
                 };
                 let mut table = track_table(
@@ -707,13 +707,13 @@ impl Table {
                     space,
                 );
                 table.attach(basis);
-                Some(table)
+                table
             }
             Group::Timepoint => {
                 let basis = match basis {
                     Some(basis) => basis,
                     None => {
-                        object_basis(Arc::clone(&source), tracks.clone(), frame_interval, space)?
+                        object_basis(Arc::clone(&source), tracks.clone(), frame_interval, space)
                     }
                 };
                 let mut table = timepoint_table(
@@ -722,9 +722,9 @@ impl Table {
                     frame_interval,
                     aggregate,
                     space,
-                )?;
+                );
                 table.attach(basis);
-                Some(table)
+                table
             }
             Group::Molecule => {
                 let mut table = molecule_table(
@@ -733,9 +733,9 @@ impl Table {
                     frame_interval,
                     aggregate,
                     space,
-                )?;
+                );
                 table.attach_neighbours();
-                Some(table)
+                table
             }
         }
     }
@@ -1889,7 +1889,7 @@ fn object_table(
     tracks: Option<Arc<TrackSet>>,
     frame_interval: f32,
     space: Space,
-) -> Option<Table> {
+) -> Table {
     let channels = source.channels();
     let keys = channel_keys(channels);
     let relations = source.relations();
@@ -1938,26 +1938,21 @@ fn object_table(
             observations.push(Observation::new(Some(frame.time()), Some(id), track, None));
         }
     });
-    if observations.is_empty() {
-        return None;
-    }
     let plan = cells.iter().copied().map(Plan::Object).collect::<Vec<_>>();
     let sources = vec![None; plan.len()];
-    Some(
-        Draft {
-            columns,
-            identity: 4,
-            observations,
-            group: Group::Object,
-            aggregate: Aggregate::MEAN,
-            plan,
-            sources,
-            molecules: None,
-            basis: None,
-            space,
-        }
-        .sealed(source, tracks, frame_interval),
-    )
+    Draft {
+        columns,
+        identity: 4,
+        observations,
+        group: Group::Object,
+        aggregate: Aggregate::MEAN,
+        plan,
+        sources,
+        molecules: None,
+        basis: None,
+        space,
+    }
+    .sealed(source, tracks, frame_interval)
 }
 
 fn object_basis(
@@ -1965,10 +1960,10 @@ fn object_basis(
     tracks: Option<Arc<TrackSet>>,
     frame_interval: f32,
     space: Space,
-) -> Option<Arc<Table>> {
-    let mut table = object_table(source, tracks, frame_interval, space)?;
+) -> Arc<Table> {
+    let mut table = object_table(source, tracks, frame_interval, space);
     table.attach_neighbours();
-    Some(Arc::new(table))
+    Arc::new(table)
 }
 
 fn track_table(
@@ -2036,7 +2031,7 @@ fn timepoint_table(
     frame_interval: f32,
     aggregate: Aggregate,
     space: Space,
-) -> Option<Table> {
+) -> Table {
     let channels = source.channels();
     let keys = channel_keys(channels);
     let relations = source.relations();
@@ -2071,25 +2066,20 @@ fn timepoint_table(
     source.visit_all(&mut |frame: Frame<'_>| {
         observations.push(Observation::new(Some(frame.time()), None, None, None));
     });
-    if observations.is_empty() {
-        return None;
-    }
     let sources = vec![None; plan.len()];
-    Some(
-        Draft {
-            columns,
-            identity: TimeField::ALL.len(),
-            observations,
-            group: Group::Timepoint,
-            aggregate,
-            plan,
-            sources,
-            molecules: None,
-            basis: None,
-            space,
-        }
-        .sealed(source, tracks, frame_interval),
-    )
+    Draft {
+        columns,
+        identity: TimeField::ALL.len(),
+        observations,
+        group: Group::Timepoint,
+        aggregate,
+        plan,
+        sources,
+        molecules: None,
+        basis: None,
+        space,
+    }
+    .sealed(source, tracks, frame_interval)
 }
 
 fn molecule_table(
@@ -2098,7 +2088,7 @@ fn molecule_table(
     frame_interval: f32,
     aggregate: Aggregate,
     space: Space,
-) -> Option<Table> {
+) -> Table {
     assert!(
         source.kind() == Kind::Spots,
         "a molecule table groups the localizations of a spot object set"
@@ -2139,9 +2129,6 @@ fn molecule_table(
             molecules[row].push(frame.time(), spot.center());
         }
     });
-    if molecules.is_empty() {
-        return None;
-    }
     let mut plan = MoleculeField::ALL
         .iter()
         .map(|field| Plan::MoleculeField(*field))
@@ -2162,21 +2149,19 @@ fn molecule_table(
         .map(|molecule| Observation::new(Some(molecule.first), None, None, Some(molecule.group)))
         .collect::<Vec<_>>();
     let sources = vec![None; plan.len()];
-    Some(
-        Draft {
-            columns,
-            identity: MoleculeField::ALL.len() + 6,
-            observations,
-            group: Group::Molecule,
-            aggregate,
-            plan,
-            sources,
-            molecules: Some(Arc::new(molecules)),
-            basis: None,
-            space,
-        }
-        .sealed(source, tracks, frame_interval),
-    )
+    Draft {
+        columns,
+        identity: MoleculeField::ALL.len() + 6,
+        observations,
+        group: Group::Molecule,
+        aggregate,
+        plan,
+        sources,
+        molecules: Some(Arc::new(molecules)),
+        basis: None,
+        space,
+    }
+    .sealed(source, tracks, frame_interval)
 }
 
 const AXES: [&str; 3] = ["x", "y", "z"];

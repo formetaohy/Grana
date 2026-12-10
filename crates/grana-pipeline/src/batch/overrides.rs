@@ -1,7 +1,7 @@
 use std::sync::Arc;
 
 use grana_i18n::Fault;
-use grana_protocol::{OverrideSpec, Protocol};
+use grana_protocol::Protocol;
 
 use super::DatasetEntry;
 
@@ -25,7 +25,7 @@ pub(super) fn resolve(
         .overrides()
         .iter()
         .zip(prepared)
-        .filter(|(entry, _)| matches(entry, dataset));
+        .filter(|(entry, _)| dataset.matches_override(entry));
     let Some((_, effective)) = matched.next() else {
         return Ok(None);
     };
@@ -49,24 +49,4 @@ fn invalid(dataset: &DatasetEntry, detail: &str) -> Fault {
         path: dataset.path().display().to_string(),
         detail: detail.to_string(),
     }
-}
-
-fn matches(entry: &OverrideSpec, dataset: &DatasetEntry) -> bool {
-    entry.group().is_none_or(|group| group == dataset.group())
-        && entry
-            .scene_name()
-            .is_none_or(|name| dataset.scene_name().as_deref() == Some(name))
-        && entry.scene().is_none_or(|scene| scene == dataset.scene())
-        && entry
-            .well_row()
-            .is_none_or(|row| dataset.well_row() == Some(row))
-        && entry
-            .well_column()
-            .is_none_or(|column| dataset.well_column() == Some(column))
-        && entry
-            .well_field()
-            .is_none_or(|field| dataset.well_field() == Some(field))
-        && entry
-            .plate()
-            .is_none_or(|plate| dataset.plate_label() == Some(plate))
 }

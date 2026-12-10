@@ -111,7 +111,11 @@ pub(crate) fn view<'a>(
     let col_a = grana_ui::column()
         .width(Length::Fixed(400.0))
         .gap(8.0)
-        .children([protocol(ctx, state), datasets(ctx, state)]);
+        .children([
+            protocol(ctx, state),
+            datasets(ctx, state),
+            sweep(ctx, state),
+        ]);
     let col_b = grana_ui::column()
         .width(Length::Fixed(328.0))
         .gap(8.0)
@@ -350,6 +354,86 @@ fn datasets<'a>(ctx: &mut BuildContext<'_, Message>, state: &'a View<'a>) -> Ele
                 .align(Align::Center)
                 .children(buttons),
         );
+    }
+    view::card(ctx, 6.0, children)
+}
+
+fn sweep<'a>(ctx: &mut BuildContext<'_, Message>, state: &'a View<'a>) -> Element<'a, Message> {
+    let language = ctx.language();
+    let running = state.batch_running();
+    let mut children = vec![view::card_title(
+        ctx,
+        Icon::Sliders,
+        grana_i18n::batch::sweep(language),
+        None,
+    )];
+    match state.batch_review() {
+        None => children.push(view::caption(ctx, grana_i18n::batch::sweep_hint(language))),
+        Some(index) => {
+            let assigned = state
+                .batch_sweep()
+                .get(index)
+                .and_then(|detail| detail.clone());
+            if let Some(detail) = &assigned {
+                children.push(view::caption(ctx, detail));
+            }
+            if !state.batch_sweep_sets().is_empty() {
+                let theme = *ctx.theme();
+                let mut rows = Vec::new();
+                for set in state.batch_sweep_sets() {
+                    for (parameter, value) in &set.parameters {
+                        let value = *value;
+                        let key = set.key.clone();
+                        let name = set.name.clone();
+                        let parameter = *parameter;
+                        let decimals = if value.fract() == 0.0 { 0 } else { 3 };
+                        let speed = (value.abs() as f32 * 0.05).max(0.01);
+                        let field = grana_ui::widget::drag_value(&theme, value as f32, decimals)
+                            .named("batch.sweep")
+                            .on_drag_value(speed, move |next| {
+                                if running {
+                                    Message::Noop
+                                } else {
+                                    Message::Command(Command::SweepBatchDataset {
+                                        dataset: index,
+                                        set: key.clone(),
+                                        parameter: parameter.to_string(),
+                                        value: f64::from(next),
+                                    })
+                                }
+                            });
+                        rows.push(grana_ui::row().gap(8.0).align(Align::Center).children([
+                            view::caption(ctx, &format!("{name} · {parameter}")),
+                            field,
+                        ]));
+                    }
+                }
+                children.push(
+                    Element::new(grana_ui::Layout::column())
+                        .scroll(Axis::Column, Length::Fixed(160.0), None)
+                        .clipped()
+                        .children(rows),
+                );
+            }
+            if assigned.is_some() && !running {
+                let theme = *ctx.theme();
+                let clear = grana_ui::widget::button_enabled(
+                    &theme,
+                    grana_i18n::batch::clear_sweep(language),
+                    Role::SurfaceHigh,
+                    Length::Fill,
+                    true,
+                )
+                .named("batch.sweep.clear")
+                .press(Message::Command(Command::ClearBatchSweep(index)));
+                children.push(
+                    grana_ui::row()
+                        .gap(8.0)
+                        .align(Align::Center)
+                        .children([clear]),
+                );
+            }
+        }
     }
     view::card(ctx, 6.0, children)
 }

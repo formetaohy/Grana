@@ -65,7 +65,7 @@ impl SceneState {
             .channels
             .iter()
             .enumerate()
-            .any(|(index, channel)| channel.transfer.is_none() && !shape.is_indexed(index))
+            .any(|(index, channel)| channel.transfer().is_none() && !shape.is_indexed(index))
         {
             return Err(fault(
                 "the scene state drops the transfer of a plain channel",
@@ -92,7 +92,7 @@ impl SceneState {
                 || set
                     .relations
                     .iter()
-                    .any(|relation| relation.frames.len() != frames)
+                    .any(|relation| relation.frames().len() != frames)
         }) {
             return Err(fault(
                 "the scene state carries another frame count than its dataset",
@@ -196,9 +196,9 @@ impl SceneState {
             return Err(fault("the analysis mask grows by a finite radius"));
         }
         if self.channels.iter().any(|channel| {
-            !(channel.gamma.is_finite()
+            !(channel.gamma().is_finite()
                 && (grana_volume::GAMMA_MINIMUM..=grana_volume::GAMMA_MAXIMUM)
-                    .contains(&channel.gamma))
+                    .contains(&channel.gamma()))
         }) {
             return Err(fault("a channel gamma sits in the display gamma domain"));
         }
@@ -271,8 +271,8 @@ impl SceneState {
                 ));
             }
             if set.relations.iter().any(|relation| {
-                !ids.contains(&relation.target)
-                    || (relation.target == set.id && relation.shift == 0)
+                !ids.contains(&relation.target())
+                    || (relation.target() == set.id && relation.shift() == 0)
             }) {
                 return Err(fault(
                     "a relation names an object set the scene does not hold",
@@ -359,15 +359,15 @@ impl SceneState {
         let mut pairs = HashSet::with_capacity(set.relations.len());
         let mut keys = HashSet::with_capacity(set.relations.len());
         for relation in &set.relations {
-            if !pairs.insert((relation.target, relation.shift))
-                || !keys.insert(relation.key.as_str())
-                || relation.frames.len() != frames
-                || relation.shift.unsigned_abs() as usize >= frames
+            if !pairs.insert((relation.target(), relation.shift()))
+                || !keys.insert(relation.key())
+                || relation.frames().len() != frames
+                || relation.shift().unsigned_abs() as usize >= frames
             {
                 return Err(fault("the scene state carries an impossible relation"));
             }
             if relation
-                .frames
+                .frames()
                 .iter()
                 .zip(&set.frames)
                 .any(|(frame, objects)| {
@@ -604,7 +604,7 @@ impl SceneState {
         };
         if !self.sets.iter().any(|set| set.id == filter.target().raw())
             || !mask.relations.iter().any(|relation| {
-                relation.target == filter.target().raw() && relation.shift == filter.shift()
+                relation.target() == filter.target().raw() && relation.shift() == filter.shift()
             })
         {
             return Err(fault(
@@ -616,12 +616,12 @@ impl SceneState {
 
     fn selections(&self) -> Result<(), SceneFault> {
         for selection in &self.selections {
-            let Some(set) = self.sets.iter().find(|set| set.id == selection.set) else {
+            let Some(set) = self.sets.iter().find(|set| set.id == selection.set()) else {
                 return Err(fault(
                     "the scene state selects an object set it does not hold",
                 ));
             };
-            let valid = match selection.item {
+            let valid = match selection.item() {
                 ItemState::Object(id) => set.frames.iter().any(|frame| {
                     frame
                         .as_ref()
@@ -702,7 +702,7 @@ fn color_applies(sets: &[SetState], set: &SetState, channels: usize, metric: Obj
                 && set
                     .relations
                     .iter()
-                    .any(|relation| relation.target == target.raw() && relation.shift == shift)
+                    .any(|relation| relation.target() == target.raw() && relation.shift() == shift)
         }
         ObjectColor::Score => set.classifier.is_some(),
         ObjectColor::Coloc { pair, .. } => pair.a() < channels && pair.b() < channels,
@@ -720,7 +720,7 @@ fn color_applies(sets: &[SetState], set: &SetState, channels: usize, metric: Obj
                 && child
                     .relations
                     .iter()
-                    .any(|relation| relation.target == set.id && relation.shift == 0)
+                    .any(|relation| relation.target() == set.id && relation.shift() == 0)
                 && ChildField::fields(&metrics).contains(&field)
         }
     }
@@ -739,7 +739,7 @@ fn track_color_applies(set: &SetState, metric: TrackColor) -> bool {
                 && set
                     .relations
                     .iter()
-                    .any(|relation| relation.target == target.raw() && relation.shift == shift)
+                    .any(|relation| relation.target() == target.raw() && relation.shift() == shift)
         }
     }
 }

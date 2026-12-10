@@ -102,7 +102,7 @@ fn solve(
         steps: 0,
         exhausted: false,
     };
-    search.branch(0, 0.0);
+    search.run(0, 0.0);
     if search.exhausted {
         let greedy = greedy(entries, members, node_count);
         if greedy.1 > search.best_score {
@@ -156,69 +156,130 @@ struct Search<'a> {
     exhausted: bool,
 }
 
-impl Search<'_> {
-    fn branch(&mut self, cursor: usize, score: f64) {
-        if self.exhausted {
-            return;
-        }
-        self.steps += 1;
-        if self.steps > SEARCH_LIMIT {
-            self.exhausted = true;
-            return;
-        }
-        if score > self.best_score {
-            self.best_score = score;
-            self.best = self.taken.clone();
-        }
-        let mut position = cursor;
-        while position < self.nodes.len() && self.used[self.nodes[position]] {
-            position += 1;
-        }
-        if position == self.nodes.len() {
-            return;
-        }
-        let node = self.nodes[position];
-        let incident = self.incidents[node].clone();
-        let mut marked = Vec::new();
-        for index in &incident {
-            let index = *index as usize;
-            if !self.blocked[index] {
-                self.blocked[index] = true;
-                marked.push(index);
-            }
-        }
-        self.branch(position + 1, score);
-        for index in marked {
-            self.blocked[index] = false;
-        }
-        for index in incident {
-            self.take(index as usize, position, score);
-            if self.exhausted {
-                return;
-            }
+struct Frame {
+    cursor: usize,
+    score: f64,
+    entered: bool,
+    unmarked: bool,
+    position: usize,
+    incident: Vec<u32>,
+    marked: Vec<usize>,
+    next: usize,
+    held: Option<usize>,
+}
+
+impl Frame {
+    fn enter(cursor: usize, score: f64) -> Self {
+        Self {
+            cursor,
+            score,
+            entered: false,
+            unmarked: false,
+            position: 0,
+            incident: Vec::new(),
+            marked: Vec::new(),
+            next: 0,
+            held: None,
         }
     }
+}
 
-    fn take(&mut self, index: usize, position: usize, score: f64) {
-        if self.blocked[index] {
-            return;
-        }
-        let entry = self.entries[index];
-        let count = entry.count as usize;
-        if entry.nodes[..count]
-            .iter()
-            .any(|node| self.used[*node as usize])
-        {
-            return;
-        }
-        for slot in 0..count {
-            self.used[entry.nodes[slot] as usize] = true;
-        }
-        self.taken.push(index);
-        self.branch(position + 1, score + entry.weight);
-        self.taken.pop();
-        for slot in 0..count {
-            self.used[entry.nodes[slot] as usize] = false;
+enum Act {
+    Push(Frame),
+    Pop,
+    Halt,
+    Stay,
+}
+
+impl Search<'_> {
+    fn run(&mut self, cursor: usize, score: f64) {
+        let mut stack = vec![Frame::enter(cursor, score)];
+        while !stack.is_empty() {
+            let act = {
+                let frame = stack.last_mut().expect("a search stack holds a frame");
+                if !frame.entered {
+                    frame.entered = true;
+                    if self.exhausted {
+                        Act::Halt
+                    } else {
+                        self.steps += 1;
+                        if self.steps > SEARCH_LIMIT {
+                            self.exhausted = true;
+                            Act::Halt
+                        } else {
+                            if frame.score > self.best_score {
+                                self.best_score = frame.score;
+                                self.best = self.taken.clone();
+                            }
+                            let mut position = frame.cursor;
+                            while position < self.nodes.len() && self.used[self.nodes[position]] {
+                                position += 1;
+                            }
+                            if position == self.nodes.len() {
+                                Act::Pop
+                            } else {
+                                frame.position = position;
+                                frame.incident = self.incidents[self.nodes[position]].clone();
+                                let incident = frame.incident.clone();
+                                for index in &incident {
+                                    let index = *index as usize;
+                                    if !self.blocked[index] {
+                                        self.blocked[index] = true;
+                                        frame.marked.push(index);
+                                    }
+                                }
+                                Act::Push(Frame::enter(position + 1, frame.score))
+                            }
+                        }
+                    }
+                } else if let Some(index) = frame.held.take() {
+                    self.taken.pop();
+                    let entry = self.entries[index];
+                    for slot in 0..entry.count as usize {
+                        self.used[entry.nodes[slot] as usize] = false;
+                    }
+                    Act::Stay
+                } else if !frame.unmarked {
+                    frame.unmarked = true;
+                    let marked = std::mem::take(&mut frame.marked);
+                    for index in marked {
+                        self.blocked[index] = false;
+                    }
+                    Act::Stay
+                } else if frame.next < frame.incident.len() {
+                    let index = frame.incident[frame.next] as usize;
+                    frame.next += 1;
+                    if self.blocked[index] {
+                        Act::Stay
+                    } else {
+                        let entry = self.entries[index];
+                        let count = entry.count as usize;
+                        if entry.nodes[..count]
+                            .iter()
+                            .any(|node| self.used[*node as usize])
+                        {
+                            Act::Stay
+                        } else {
+                            for slot in 0..count {
+                                self.used[entry.nodes[slot] as usize] = true;
+                            }
+                            self.taken.push(index);
+                            frame.held = Some(index);
+                            Act::Push(Frame::enter(frame.position + 1, frame.score + entry.weight))
+                        }
+                    }
+                } else {
+                    Act::Pop
+                }
+            };
+            match act {
+                Act::Push(child) => stack.push(child),
+                Act::Pop => {
+                    stack.pop();
+                }
+                Act::Halt => return,
+                Act::Stay => {}
+            }
         }
     }
 }

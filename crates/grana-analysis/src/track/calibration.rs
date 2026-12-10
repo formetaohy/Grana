@@ -76,7 +76,7 @@ pub(super) fn marginals(
         steps: 0,
         exhausted: false,
     };
-    enumeration.branch(0, 1.0);
+    enumeration.run(0, 1.0);
     let mut probability = vec![0.0; hypotheses.len()];
     if enumeration.exhausted || !enumeration.total.is_finite() || enumeration.total <= 0.0 {
         return Marginals {
@@ -109,58 +109,110 @@ struct Enumeration<'a> {
     exhausted: bool,
 }
 
-impl Enumeration<'_> {
-    fn branch(&mut self, cursor: usize, weight: f64) {
-        if self.exhausted {
-            return;
-        }
-        self.steps += 1;
-        if self.steps > ENUMERATION_LIMIT {
-            self.exhausted = true;
-            return;
-        }
-        let mut position = cursor;
-        while position < self.nodes.len() && self.used[self.nodes[position]] {
-            position += 1;
-        }
-        if position == self.nodes.len() {
-            self.total += weight;
-            for &held in &self.taken {
-                self.mass[held] += weight;
-            }
-            return;
-        }
-        let node = self.nodes[position];
-        self.branch(position + 1, weight);
-        if self.exhausted {
-            return;
-        }
-        for &incident in &self.incidents[node] {
-            self.take(incident as usize, position, weight);
-            if self.exhausted {
-                return;
-            }
+struct Frame {
+    cursor: usize,
+    weight: f64,
+    entered: bool,
+    position: usize,
+    next: usize,
+    held: Option<usize>,
+}
+
+impl Frame {
+    fn enter(cursor: usize, weight: f64) -> Self {
+        Self {
+            cursor,
+            weight,
+            entered: false,
+            position: 0,
+            next: 0,
+            held: None,
         }
     }
+}
 
-    fn take(&mut self, position: usize, cursor: usize, weight: f64) {
-        let hypothesis = self.hypotheses[self.members[position]];
-        if hypothesis
-            .members()
-            .iter()
-            .any(|node| self.used[*node as usize])
-        {
-            return;
-        }
-        for &node in hypothesis.members() {
-            self.used[node as usize] = true;
-        }
-        self.taken.push(position);
-        let weight = weight * log_odds(&hypothesis).exp();
-        self.branch(cursor + 1, weight);
-        self.taken.pop();
-        for &node in hypothesis.members() {
-            self.used[node as usize] = false;
+enum Act {
+    Push(Frame),
+    Pop,
+    Halt,
+    Stay,
+}
+
+impl Enumeration<'_> {
+    fn run(&mut self, cursor: usize, weight: f64) {
+        let mut stack = vec![Frame::enter(cursor, weight)];
+        while !stack.is_empty() {
+            let act = {
+                let frame = stack
+                    .last_mut()
+                    .expect("an enumeration stack holds a frame");
+                if !frame.entered {
+                    frame.entered = true;
+                    if self.exhausted {
+                        Act::Halt
+                    } else {
+                        self.steps += 1;
+                        if self.steps > ENUMERATION_LIMIT {
+                            self.exhausted = true;
+                            Act::Halt
+                        } else {
+                            let mut position = frame.cursor;
+                            while position < self.nodes.len() && self.used[self.nodes[position]] {
+                                position += 1;
+                            }
+                            if position == self.nodes.len() {
+                                self.total += frame.weight;
+                                for &held in &self.taken {
+                                    self.mass[held] += frame.weight;
+                                }
+                                Act::Pop
+                            } else {
+                                frame.position = position;
+                                Act::Push(Frame::enter(position + 1, frame.weight))
+                            }
+                        }
+                    }
+                } else if let Some(position) = frame.held.take() {
+                    self.taken.pop();
+                    let hypothesis = self.hypotheses[self.members[position]];
+                    for &node in hypothesis.members() {
+                        self.used[node as usize] = false;
+                    }
+                    Act::Stay
+                } else {
+                    let node = self.nodes[frame.position];
+                    if frame.next < self.incidents[node].len() {
+                        let position = self.incidents[node][frame.next] as usize;
+                        frame.next += 1;
+                        let hypothesis = self.hypotheses[self.members[position]];
+                        if hypothesis
+                            .members()
+                            .iter()
+                            .any(|node| self.used[*node as usize])
+                        {
+                            Act::Stay
+                        } else {
+                            for &node in hypothesis.members() {
+                                self.used[node as usize] = true;
+                            }
+                            self.taken.push(position);
+                            frame.held = Some(position);
+                            let weight = frame.weight * log_odds(&hypothesis).exp();
+                            Act::Push(Frame::enter(frame.position + 1, weight))
+                        }
+                    } else {
+                        Act::Pop
+                    }
+                }
+            };
+            match act {
+                Act::Push(child) => stack.push(child),
+                Act::Pop => {
+                    stack.pop();
+                }
+                Act::Halt => return,
+                Act::Stay => {}
+            }
         }
     }
 }

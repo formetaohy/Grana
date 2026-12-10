@@ -178,35 +178,42 @@ pub struct TableRequest {
     retained: Vec<String>,
 }
 
+pub enum TableRequestOutcome {
+    Ready(Box<TableRequest>),
+    Missing,
+    Ungrouped,
+}
+
 impl TableRequest {
     pub fn available(scene: &Scene, id: ObjectSetId, group: Group) -> bool {
         let Some(set) = scene.objects.get(id) else {
             return false;
         };
-        if group == Group::Molecule && !crate::measure::molecule_grouping(scene, id) {
-            return false;
+        match group {
+            Group::Track => set.track_style().is_some(),
+            Group::Molecule => crate::measure::molecule_grouping(scene, id),
+            Group::Object | Group::Timepoint => true,
         }
-        if group == Group::Track && set.tracks().is_none() {
-            return false;
-        }
-        if set.detected() == 0 {
-            return false;
-        }
-        scene.table_revision(id).is_some()
     }
 
-    pub fn new(
+    pub fn of(
         scene: &Scene,
         id: ObjectSetId,
         group: Group,
         aggregate: Aggregate,
-    ) -> Result<Option<Self>, grana_i18n::Fault> {
-        if !Self::available(scene, id, group) {
-            return Ok(None);
-        }
+    ) -> Result<TableRequestOutcome, grana_i18n::Fault> {
         let Some(set) = scene.objects.get(id) else {
-            return Ok(None);
+            return Ok(TableRequestOutcome::Missing);
         };
+        match group {
+            Group::Track if set.track_style().is_none() => {
+                return Ok(TableRequestOutcome::Ungrouped);
+            }
+            Group::Molecule if !crate::measure::molecule_grouping(scene, id) => {
+                return Ok(TableRequestOutcome::Ungrouped);
+            }
+            _ => {}
+        }
         let relations = set
             .relations()
             .iter()
@@ -236,15 +243,14 @@ impl TableRequest {
             .iter()
             .map(|channel| channel.name().to_string())
             .collect::<Vec<_>>();
-        let Some(key) = MeasureKey::of(scene, id, group, aggregate) else {
-            return Ok(None);
-        };
+        let key = MeasureKey::of(scene, id, group, aggregate)
+            .expect("a present object set carries a table revision");
         let plain = set.plain_source();
         let mut owned = Vec::with_capacity(plain.frames() as usize);
         for time in 0..plain.frames() {
             owned.push(plain.frame(time)?);
         }
-        Ok(Some(Self {
+        Ok(TableRequestOutcome::Ready(Box::new(Self {
             key,
             source: TableSource {
                 kind: kind_of(set.kind()),
@@ -262,7 +268,7 @@ impl TableRequest {
             coloc: set.shared_object_coloc(),
             basis: None,
             retained: Vec::new(),
-        }))
+        })))
     }
 
     pub(crate) fn with_basis(mut self, basis: Arc<Table>) -> Self {
@@ -279,7 +285,7 @@ impl TableRequest {
         self.key
     }
 
-    pub fn build(self) -> Option<Table> {
+    pub fn build(self) -> Table {
         let Self {
             key,
             source,
@@ -303,7 +309,7 @@ impl TableRequest {
             group,
             aggregate,
             basis,
-        )?;
+        );
         if let Some(classifier) = &classifier {
             match group {
                 Group::Object => {
@@ -370,7 +376,7 @@ impl TableRequest {
         };
         table.retain(resident.iter().copied());
         table.materialize_many(&resident);
-        Some(table)
+        table
     }
 }
 

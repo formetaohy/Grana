@@ -600,16 +600,9 @@ impl Decode for ChannelState {
         } else {
             (gamma(reader.f32()?)?, reader.bool()?)
         };
-        Ok(Self {
-            enabled,
-            opacity,
-            window,
-            projection,
-            gamma,
-            equalized,
-            tint,
-            transfer,
-        })
+        Ok(Self::new(
+            enabled, opacity, window, projection, gamma, equalized, tint, transfer,
+        ))
     }
 }
 
@@ -716,10 +709,7 @@ impl Decode for SelectionState {
         if set == 0 {
             return Err(FAULT_VALUE);
         }
-        Ok(Self {
-            set,
-            item: ItemState::decode(reader)?,
-        })
+        Ok(Self::new(set, ItemState::decode(reader)?))
     }
 }
 
@@ -1322,12 +1312,12 @@ impl Decode for RelationState {
         if key.trim().is_empty() {
             return Err(FAULT_VALUE);
         }
-        Ok(Self {
+        Ok(Self::new(
             target,
             shift,
             key,
-            frames: Vec::<Option<Arc<RelationFrame>>>::decode(reader)?,
-        })
+            Vec::<Option<Arc<RelationFrame>>>::decode(reader)?,
+        ))
     }
 }
 

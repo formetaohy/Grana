@@ -5,7 +5,7 @@ use std::sync::atomic::AtomicBool;
 
 use grana_measure::{Aggregate, Group, Table};
 use grana_mesh::Format as MeshFormat;
-use grana_scene::{MeasureKey, ObjectKind, TableRequest, Trace};
+use grana_scene::{MeasureKey, ObjectKind, TableRequest, TableRequestOutcome, Trace};
 
 use super::*;
 
@@ -135,9 +135,9 @@ impl Session {
             if set.provenance().is_attached() {
                 continue;
             }
-            let table = match TableRequest::new(scene, set.id(), Group::Object, Aggregate::MEAN) {
-                Ok(Some(table)) => table,
-                Ok(None) => continue,
+            let table = match TableRequest::of(scene, set.id(), Group::Object, Aggregate::MEAN) {
+                Ok(TableRequestOutcome::Ready(table)) => *table,
+                Ok(TableRequestOutcome::Missing | TableRequestOutcome::Ungrouped) => continue,
                 Err(fault) => {
                     self.notices.say(Message::error(Notice::fault(fault)));
                     return;
@@ -291,9 +291,9 @@ impl Session {
             return;
         }
         let request =
-            match TableRequest::new(scene, set, self.measure.group(), self.measure.aggregate()) {
-                Ok(Some(request)) => request,
-                Ok(None) => {
+            match TableRequest::of(scene, set, self.measure.group(), self.measure.aggregate()) {
+                Ok(TableRequestOutcome::Ready(request)) => *request,
+                Ok(TableRequestOutcome::Missing | TableRequestOutcome::Ungrouped) => {
                     self.notices
                         .say(Message::error(Notice::StatisticsChosenObjectSetHold));
                     return;

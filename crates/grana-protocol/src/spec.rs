@@ -3335,6 +3335,10 @@ impl SetSpec {
             .as_ref()
             .map_or(Aggregate::MEAN, MeasureSpec::aggregate)
     }
+
+    pub fn sweep_parameters(&self) -> Vec<(&'static str, f64)> {
+        self.source.sweep_parameters()
+    }
 }
 
 pub struct ResolvedMeasure {
@@ -3681,6 +3685,277 @@ impl SourceSpec {
                 }),
             _ => Ok(None),
         }
+    }
+
+    pub fn sweep_parameters(&self) -> Vec<(&'static str, f64)> {
+        fn optional(
+            parameters: &mut Vec<(&'static str, f64)>,
+            name: &'static str,
+            value: Option<f32>,
+        ) {
+            if let Some(value) = value {
+                parameters.push((name, f64::from(value)));
+            }
+        }
+        let mut parameters = Vec::new();
+        match self {
+            Self::Spots {
+                diameter,
+                diameter_y,
+                diameter_z,
+                contrast,
+                ..
+            } => {
+                parameters.push(("diameter", f64::from(*diameter)));
+                optional(&mut parameters, "diameter_y", *diameter_y);
+                optional(&mut parameters, "diameter_z", *diameter_z);
+                parameters.push(("contrast", f64::from(*contrast)));
+            }
+            Self::Surfaces {
+                threshold,
+                grain,
+                grain_y,
+                grain_z,
+                split,
+                min_volume,
+                opening,
+                closing,
+                min_sphericity,
+                min_mean_intensity,
+                ..
+            } => {
+                parameters.push(("threshold", f64::from(*threshold)));
+                parameters.push(("grain", f64::from(*grain)));
+                optional(&mut parameters, "grain_y", *grain_y);
+                optional(&mut parameters, "grain_z", *grain_z);
+                parameters.push(("split", f64::from(*split)));
+                parameters.push(("min_volume", f64::from(*min_volume)));
+                parameters.push(("opening", f64::from(*opening)));
+                parameters.push(("closing", f64::from(*closing)));
+                parameters.push(("min_sphericity", f64::from(*min_sphericity)));
+                parameters.push(("min_mean_intensity", f64::from(*min_mean_intensity)));
+            }
+            Self::Filaments {
+                threshold,
+                min_length,
+                min_diameter,
+                max_diameter,
+                ..
+            } => {
+                parameters.push(("threshold", f64::from(*threshold)));
+                parameters.push(("min_length", f64::from(*min_length)));
+                parameters.push(("min_diameter", f64::from(*min_diameter)));
+                optional(&mut parameters, "max_diameter", *max_diameter);
+            }
+            Self::Cells {
+                reach,
+                grain,
+                grain_y,
+                grain_z,
+                ..
+            } => {
+                parameters.push(("reach", f64::from(*reach)));
+                parameters.push(("grain", f64::from(*grain)));
+                optional(&mut parameters, "grain_y", *grain_y);
+                optional(&mut parameters, "grain_z", *grain_z);
+            }
+            Self::Segments {
+                foreground,
+                density,
+                min_volume,
+                ..
+            } => {
+                parameters.push(("foreground", f64::from(*foreground)));
+                parameters.push(("density", f64::from(*density)));
+                parameters.push(("min_volume", f64::from(*min_volume)));
+            }
+            Self::Localizations { molecules, .. } => {
+                parameters.push(("pixel", f64::from(molecules.pixel)));
+                parameters.push(("blur", f64::from(molecules.blur)));
+                parameters.push(("depth", f64::from(molecules.depth)));
+                optional(&mut parameters, "min_photons", molecules.min_photons);
+                optional(&mut parameters, "max_precision", molecules.max_precision);
+                parameters.push(("radius", f64::from(molecules.radius)));
+                parameters.push(("dark", f64::from(molecules.dark)));
+                parameters.push(("minimum", f64::from(molecules.minimum)));
+            }
+            Self::Labels { .. }
+            | Self::External { .. }
+            | Self::Filtered { .. }
+            | Self::Copy { .. }
+            | Self::Edited { .. }
+            | Self::Masked { .. }
+            | Self::Merged { .. } => {}
+        }
+        parameters
+    }
+
+    pub(crate) fn set_sweep_parameter(
+        &mut self,
+        parameter: &str,
+        value: f64,
+    ) -> Result<(), ProtocolError> {
+        fn float(value: f64, parameter: &str) -> Result<f32, ProtocolError> {
+            if value.is_finite() {
+                Ok(value as f32)
+            } else {
+                Err(ProtocolError::Invalid(format!(
+                    "the sweep parameter {parameter} needs a finite value"
+                )))
+            }
+        }
+        fn count(value: f64, parameter: &str) -> Result<u32, ProtocolError> {
+            if value.is_finite()
+                && value.fract() == 0.0
+                && (0.0..=f64::from(u32::MAX)).contains(&value)
+            {
+                Ok(value as u32)
+            } else {
+                Err(ProtocolError::Invalid(format!(
+                    "the sweep parameter {parameter} needs a whole count"
+                )))
+            }
+        }
+        fn optional(
+            slot: &mut Option<f32>,
+            parameter: &str,
+            name: &str,
+            value: f64,
+        ) -> Result<bool, ProtocolError> {
+            if slot.is_some() && name == parameter {
+                *slot = Some(float(value, parameter)?);
+                Ok(true)
+            } else {
+                Ok(false)
+            }
+        }
+        let invalid =
+            || ProtocolError::Invalid(format!("the source names no sweep parameter {parameter}"));
+        match self {
+            Self::Spots {
+                diameter,
+                diameter_y,
+                diameter_z,
+                contrast,
+                ..
+            } => {
+                if optional(diameter_y, parameter, "diameter_y", value)?
+                    || optional(diameter_z, parameter, "diameter_z", value)?
+                {
+                    return Ok(());
+                }
+                match parameter {
+                    "diameter" => *diameter = float(value, parameter)?,
+                    "contrast" => *contrast = float(value, parameter)?,
+                    _ => return Err(invalid()),
+                }
+            }
+            Self::Surfaces {
+                threshold,
+                grain,
+                grain_y,
+                grain_z,
+                split,
+                min_volume,
+                opening,
+                closing,
+                min_sphericity,
+                min_mean_intensity,
+                ..
+            } => {
+                if optional(grain_y, parameter, "grain_y", value)?
+                    || optional(grain_z, parameter, "grain_z", value)?
+                {
+                    return Ok(());
+                }
+                match parameter {
+                    "threshold" => *threshold = float(value, parameter)?,
+                    "grain" => *grain = float(value, parameter)?,
+                    "split" => *split = float(value, parameter)?,
+                    "min_volume" => *min_volume = float(value, parameter)?,
+                    "opening" => *opening = float(value, parameter)?,
+                    "closing" => *closing = float(value, parameter)?,
+                    "min_sphericity" => *min_sphericity = float(value, parameter)?,
+                    "min_mean_intensity" => *min_mean_intensity = float(value, parameter)?,
+                    _ => return Err(invalid()),
+                }
+            }
+            Self::Filaments {
+                threshold,
+                min_length,
+                min_diameter,
+                max_diameter,
+                ..
+            } => {
+                if optional(max_diameter, parameter, "max_diameter", value)? {
+                    return Ok(());
+                }
+                match parameter {
+                    "threshold" => *threshold = float(value, parameter)?,
+                    "min_length" => *min_length = float(value, parameter)?,
+                    "min_diameter" => *min_diameter = float(value, parameter)?,
+                    _ => return Err(invalid()),
+                }
+            }
+            Self::Cells {
+                reach,
+                grain,
+                grain_y,
+                grain_z,
+                ..
+            } => {
+                if optional(grain_y, parameter, "grain_y", value)?
+                    || optional(grain_z, parameter, "grain_z", value)?
+                {
+                    return Ok(());
+                }
+                match parameter {
+                    "reach" => *reach = float(value, parameter)?,
+                    "grain" => *grain = float(value, parameter)?,
+                    _ => return Err(invalid()),
+                }
+            }
+            Self::Segments {
+                foreground,
+                density,
+                min_volume,
+                ..
+            } => match parameter {
+                "foreground" => *foreground = float(value, parameter)?,
+                "density" => *density = float(value, parameter)?,
+                "min_volume" => *min_volume = float(value, parameter)?,
+                _ => return Err(invalid()),
+            },
+            Self::Localizations { molecules, .. } => {
+                if optional(&mut molecules.min_photons, parameter, "min_photons", value)?
+                    || optional(
+                        &mut molecules.max_precision,
+                        parameter,
+                        "max_precision",
+                        value,
+                    )?
+                {
+                    return Ok(());
+                }
+                match parameter {
+                    "pixel" => molecules.pixel = float(value, parameter)?,
+                    "blur" => molecules.blur = float(value, parameter)?,
+                    "depth" => molecules.depth = float(value, parameter)?,
+                    "radius" => molecules.radius = float(value, parameter)?,
+                    "dark" => molecules.dark = count(value, parameter)?,
+                    "minimum" => molecules.minimum = count(value, parameter)?,
+                    _ => return Err(invalid()),
+                }
+            }
+            Self::Labels { .. }
+            | Self::External { .. }
+            | Self::Filtered { .. }
+            | Self::Copy { .. }
+            | Self::Edited { .. }
+            | Self::Masked { .. }
+            | Self::Merged { .. } => return Err(invalid()),
+        }
+        Ok(())
     }
 
     pub fn seeds(&self) -> &[Vec<[f32; 3]>] {
@@ -4365,6 +4640,29 @@ pub struct OverrideSpec {
 }
 
 impl OverrideSpec {
+    #[allow(clippy::too_many_arguments)]
+    pub fn new(
+        group: Option<String>,
+        scene_name: Option<String>,
+        scene: Option<usize>,
+        well_row: Option<usize>,
+        well_column: Option<usize>,
+        well_field: Option<usize>,
+        plate: Option<String>,
+        protocol: Protocol,
+    ) -> Self {
+        Self {
+            group,
+            scene_name,
+            scene,
+            well_row,
+            well_column,
+            well_field,
+            plate,
+            protocol: Box::new(protocol),
+        }
+    }
+
     pub fn group(&self) -> Option<&str> {
         self.group.as_deref()
     }

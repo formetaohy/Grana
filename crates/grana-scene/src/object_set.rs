@@ -1413,11 +1413,13 @@ impl ObjectSet {
             relations: self
                 .relations
                 .iter()
-                .map(|relation| RelationState {
-                    target: relation.target().raw(),
-                    shift: relation.shift(),
-                    key: relation.key().to_string(),
-                    frames: relation.shared_frames().to_vec(),
+                .map(|relation| {
+                    RelationState::new(
+                        relation.target().raw(),
+                        relation.shift(),
+                        relation.key().to_string(),
+                        relation.shared_frames().to_vec(),
+                    )
                 })
                 .collect(),
             visibility: self.visibility.clone(),
@@ -1612,22 +1614,19 @@ impl ObjectSet {
             set.channels = channels;
         }
         for relation in relations {
-            let target = ObjectSetId::new(relation.target);
+            let (raw, shift, key, frames) = relation.into_parts();
+            let target = ObjectSetId::new(raw);
             assert_eq!(
-                relation.frames.len(),
+                frames.len(),
                 frame_count,
                 "a restored relation covers every frame of its set"
             );
             assert!(
-                set.relation(target, relation.shift).is_none(),
+                set.relation(target, shift).is_none(),
                 "a restored relation measures one offset of its target"
             );
-            set.relations.push(Relation::new(
-                target,
-                relation.shift,
-                relation.key,
-                relation.frames,
-            ));
+            set.relations
+                .push(Relation::new(target, shift, key, frames));
         }
         if let Some(tracks) = tracks {
             let thickness = set

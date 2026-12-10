@@ -88,7 +88,7 @@ pub use slug::slug;
 pub use snapshot::Snapshot;
 pub use source::ObjectSource;
 pub use state::{ChannelState, ItemState, RelationState, SceneState, SelectionState, SetState};
-pub use table_request::{MeasureKey, TableRequest};
+pub use table_request::{MeasureKey, TableRequest, TableRequestOutcome};
 pub use trace::Trace;
 pub use track_color::TrackColor;
 pub use track_layer::TrackLayer;

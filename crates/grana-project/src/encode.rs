@@ -403,11 +403,11 @@ impl Encode for Warp {
 
 impl Encode for ChannelState {
     fn encode(&self, writer: &mut Encoder<'_>) {
-        writer.bool(self.enabled);
-        writer.f32(self.opacity);
-        writer.u8(self.projection.index() as u8);
-        self.window.encode(writer);
-        match self.tint {
+        writer.bool(self.enabled());
+        writer.f32(self.opacity());
+        writer.u8(self.projection().index() as u8);
+        self.window().encode(writer);
+        match self.tint() {
             Some(tint) => {
                 writer.bool(true);
                 for value in tint {
@@ -416,15 +416,15 @@ impl Encode for ChannelState {
             }
             None => writer.bool(false),
         }
-        match &self.transfer {
+        match self.transfer() {
             Some(transfer) => {
                 writer.bool(true);
                 transfer.encode(writer);
             }
             None => writer.bool(false),
         }
-        writer.f32(self.gamma);
-        writer.bool(self.equalized);
+        writer.f32(self.gamma());
+        writer.bool(self.equalized());
     }
 }
 
@@ -504,8 +504,8 @@ impl Encode for Clip {
 
 impl Encode for SelectionState {
     fn encode(&self, writer: &mut Encoder<'_>) {
-        writer.u64(self.set);
-        self.item.encode(writer);
+        writer.u64(self.set());
+        self.item().encode(writer);
     }
 }
 
@@ -866,10 +866,10 @@ impl Encode for Seeds {
 
 impl Encode for RelationState {
     fn encode(&self, writer: &mut Encoder<'_>) {
-        writer.u64(self.target);
-        writer.i32(self.shift);
-        writer.string(&self.key);
-        self.frames.encode(writer);
+        writer.u64(self.target());
+        writer.i32(self.shift());
+        writer.string(self.key());
+        self.frames().encode(writer);
     }
 }
 

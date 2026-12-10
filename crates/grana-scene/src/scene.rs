@@ -1078,12 +1078,7 @@ impl Scene {
                 });
             }
         }
-        let table = self
-            .table(source, criteria.group(), Aggregate::MEAN)?
-            .ok_or_else(|| grana_i18n::Fault::FilterNoTable {
-                source: filtered.name().to_string(),
-                derived: set.name().to_string(),
-            })?;
+        let table = self.table(source, criteria.group(), Aggregate::MEAN)?;
         let keep = criteria.keep(&table, tracks, &groups, &ids)?;
         if keep.iter().flatten().all(|kept| !kept) {
             return Err(grana_i18n::Fault::FilterKeepsNone {
@@ -1914,10 +1909,19 @@ impl Scene {
         id: ObjectSetId,
         group: Group,
         aggregate: Aggregate,
-    ) -> Result<Option<Table>, grana_i18n::Fault> {
-        match TableRequest::new(self, id, group, aggregate)? {
-            Some(request) => Ok(request.build()),
-            None => Ok(None),
+    ) -> Result<Table, grana_i18n::Fault> {
+        match TableRequest::of(self, id, group, aggregate)? {
+            crate::table_request::TableRequestOutcome::Ready(request) => Ok(request.build()),
+            crate::table_request::TableRequestOutcome::Missing => Err(grana_i18n::Fault::SetLeft),
+            crate::table_request::TableRequestOutcome::Ungrouped => {
+                let set = self
+                    .objects
+                    .get(id)
+                    .expect("an ungrouped table names its present object set")
+                    .name()
+                    .to_string();
+                Err(grana_i18n::Fault::TableUngrouped { set })
+            }
         }
     }
 
@@ -1935,9 +1939,7 @@ impl Scene {
         if !features.iter().all(|feature| colorable.contains(feature)) {
             return Err(grana_i18n::Fault::ClassifierFeatureSet);
         }
-        let table = self
-            .table(id, Group::Object, Aggregate::MEAN)?
-            .ok_or(grana_i18n::Fault::ClassifierMeasurements)?;
+        let table = self.table(id, Group::Object, Aggregate::MEAN)?;
         let keys = grana_measure::channel_keys(
             &self
                 .dataset

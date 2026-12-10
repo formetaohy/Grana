@@ -38,11 +38,10 @@ pub fn occupancy_floor(threshold: f32) -> f32 {
 
 pub fn occupancy_shader() -> String {
     format!(
-        "const CELL_SIDE: f32 = {};\nconst CELL_GRID: u32 = {}u;\nconst OCCUPANCY_COLUMN: u32 = {}u;\nconst OCCUPANCY_UNIT: f32 = {};\nconst OCCUPANCY_MASK: u32 = (1u << {}) - 1u;",
+        "const CELL_SIDE: f32 = {};\nconst CELL_GRID: u32 = {}u;\nconst OCCUPANCY_COLUMN: u32 = {}u;\nconst OCCUPANCY_UNIT: f32 = {};",
         CELL_SIDE as f32,
         CELL_AXIS,
         OCCUPANCY_COLUMN,
         1.0 / OCCUPANCY_LIMIT,
-        crate::PACK_LIMIT,
     )
 }

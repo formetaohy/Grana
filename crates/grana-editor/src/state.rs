@@ -743,4 +743,12 @@ impl<'a> View<'a> {
     pub(crate) fn batch_review_ready(&self) -> bool {
         self.batch.is_some_and(|batch| batch.review_ready)
     }
+
+    pub fn batch_sweep_sets(&self) -> &[grana_session::SweepSetView] {
+        self.batch.map_or(&[], |batch| &batch.sweep_sets)
+    }
+
+    pub fn batch_sweep(&self) -> &[Option<String>] {
+        self.batch.map_or(&[], |batch| &batch.sweep)
+    }
 }

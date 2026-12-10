@@ -138,6 +138,39 @@ impl DatasetEntry {
         (self.path.clone(), self.group.clone(), self.scene)
     }
 
+    pub fn override_for(&self, protocol: grana_protocol::Protocol) -> grana_protocol::OverrideSpec {
+        grana_protocol::OverrideSpec::new(
+            (!self.group.is_empty()).then(|| self.group.clone()),
+            self.scene_name.clone(),
+            Some(self.scene),
+            self.well.map(|well| well.row()),
+            self.well.map(|well| well.column()),
+            self.well.map(|well| well.field()),
+            self.plate_label.clone(),
+            protocol,
+        )
+    }
+
+    pub fn matches_override(&self, entry: &grana_protocol::OverrideSpec) -> bool {
+        entry.group().is_none_or(|group| group == self.group())
+            && entry
+                .scene_name()
+                .is_none_or(|name| self.scene_name.as_deref() == Some(name))
+            && entry.scene().is_none_or(|scene| scene == self.scene)
+            && entry
+                .well_row()
+                .is_none_or(|row| self.well.map(|well| well.row()) == Some(row))
+            && entry
+                .well_column()
+                .is_none_or(|column| self.well.map(|well| well.column()) == Some(column))
+            && entry
+                .well_field()
+                .is_none_or(|field| self.well.map(|well| well.field()) == Some(field))
+            && entry
+                .plate()
+                .is_none_or(|plate| self.plate_label.as_deref() == Some(plate))
+    }
+
     pub(crate) fn at_stitched(mut self, path: Option<PathBuf>) -> Self {
         self.stitched = path;
         self

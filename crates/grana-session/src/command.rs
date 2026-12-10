@@ -502,6 +502,13 @@ pub enum Command {
     SetBatchJobs(u32),
     SetBatchProject(bool),
     SetBatchChannels(bool),
+    SweepBatchDataset {
+        dataset: usize,
+        set: String,
+        parameter: String,
+        value: f64,
+    },
+    ClearBatchSweep(usize),
     SetStitchGrid {
         rows: usize,
         columns: usize,
@@ -1054,6 +1061,8 @@ impl Command {
             Self::SetBatchJobs(..) => Nature::Authored,
             Self::SetBatchProject(..) => Nature::Authored,
             Self::SetBatchChannels(..) => Nature::Authored,
+            Self::SweepBatchDataset { .. } => Nature::Authored,
+            Self::ClearBatchSweep(..) => Nature::Authored,
             Self::SetStitchGrid { .. } => Nature::Authored,
             Self::SetStitchChannel(..) => Nature::Authored,
             Self::SetStitchSeries(..) => Nature::Authored,

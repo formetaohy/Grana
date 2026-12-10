@@ -982,6 +982,7 @@ impl Session {
                 self.batch_rows.clear();
                 self.batch_review = None;
                 self.batch_review_pending = None;
+                self.batch_sweep.clear();
             }
             Command::ChooseBatchOutput => self.choose_batch_output(),
             Command::OpenBatchRun => self.open_batch_run(),
@@ -989,6 +990,13 @@ impl Session {
             Command::RecordBatchCorrection => self.record_batch_correction(),
             Command::ClearBatchCorrection => self.clear_batch_correction(),
             Command::SetBatchJobs(jobs) => self.set_batch_jobs(jobs),
+            Command::SweepBatchDataset {
+                dataset,
+                set,
+                parameter,
+                value,
+            } => self.sweep_batch_dataset(dataset, &set, &parameter, value),
+            Command::ClearBatchSweep(dataset) => self.clear_batch_sweep(dataset),
             Command::SetBatchProject(project) => {
                 self.batch_project = project;
                 self.reset_batch_rows();

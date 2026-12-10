@@ -79,7 +79,7 @@ pub(super) enum Completion {
 
 pub(super) struct Measure {
     key: MeasureKey,
-    task: Progress<Option<Table>>,
+    task: Progress<Table>,
 }
 
 impl Measure {
@@ -89,7 +89,7 @@ impl Measure {
         Self { key, task }
     }
 
-    pub(super) fn poll(&mut self) -> Poll<Option<Table>> {
+    pub(super) fn poll(&mut self) -> Poll<Table> {
         self.task.poll()
     }
 
@@ -199,7 +199,10 @@ impl Tasks {
             match slot.poll() {
                 Poll::Event(table) => {
                     self.measure = None;
-                    completions.push(Completion::Measure { key, table });
+                    completions.push(Completion::Measure {
+                        key,
+                        table: Some(table),
+                    });
                 }
                 Poll::Empty => {}
                 Poll::Closed => {

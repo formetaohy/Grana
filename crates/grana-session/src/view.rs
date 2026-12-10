@@ -104,6 +104,12 @@ pub fn significance_test(language: Language, group: &str, test: &BatchSignifican
     format!("{experiment} · {rank}")
 }
 
+pub struct SweepSetView {
+    pub key: String,
+    pub name: String,
+    pub parameters: Vec<(&'static str, f64)>,
+}
+
 pub struct BatchView<'a> {
     pub protocol: Option<&'a str>,
     pub datasets: &'a [BatchDataset],
@@ -120,6 +126,8 @@ pub struct BatchView<'a> {
     pub review: Option<usize>,
     pub review_ready: bool,
     pub message: Option<Notice>,
+    pub sweep_sets: Vec<SweepSetView>,
+    pub sweep: Vec<Option<String>>,
 }
 
 #[derive(Clone, Copy, Debug, Default)]
