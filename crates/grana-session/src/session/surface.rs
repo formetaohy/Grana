@@ -3,13 +3,12 @@ use std::sync::Arc;
 
 use grana_exec::Role;
 use grana_i18n::notice::Notice;
+use grana_i18n::task::Label;
 use grana_pipeline::surface::{self, Cache, Outcome};
 use grana_scene::{ObjectFrame, Scene};
 
 use super::Session;
 use crate::task::Progress;
-
-const SURFACE: &str = "Tracing surfaces";
 
 const TRIES: u32 = 3;
 
@@ -36,10 +35,10 @@ impl Surfaces {
         self.tracing.is_some()
     }
 
-    pub(super) fn progress(&self) -> Option<(&str, usize, usize)> {
+    pub(super) fn progress(&self) -> Option<(Label, usize, usize)> {
         let tracing = self.tracing.as_ref()?;
         let (done, total) = tracing.task.progress();
-        Some((SURFACE, done, total))
+        Some((Label::Surfaces, done, total))
     }
 
     pub(super) fn clear(&mut self) {
@@ -186,7 +185,7 @@ impl Session {
         }
     }
 
-    pub fn surface_progress(&self) -> Option<(&str, usize, usize)> {
+    pub fn surface_progress(&self) -> Option<(Label, usize, usize)> {
         self.traced.progress()
     }
 

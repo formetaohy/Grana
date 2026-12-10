@@ -112,6 +112,7 @@ struct Stored {
 pub struct Recent {
     entries: Vec<Entry>,
     root: Option<PathBuf>,
+    blocked: bool,
 }
 
 impl Recent {
@@ -119,11 +120,30 @@ impl Recent {
         let Some(root) = storage() else {
             return Self::default();
         };
+        let mut blocked = false;
         let mut entries = Vec::new();
-        let stored = std::fs::read_to_string(&root)
-            .ok()
-            .and_then(|text| toml::from_str::<Stored>(&text).ok())
-            .unwrap_or_default();
+        let stored = match std::fs::read_to_string(&root) {
+            Ok(text) => match toml::from_str::<Stored>(&text) {
+                Ok(stored) => stored,
+                Err(error) => {
+                    blocked = true;
+                    grana_log::alert!(
+                        "the recent list at {} cannot be parsed and will not be overwritten: {error}",
+                        root.display()
+                    );
+                    Stored::default()
+                }
+            },
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Stored::default(),
+            Err(error) => {
+                blocked = true;
+                grana_log::alert!(
+                    "the recent list at {} cannot be read and will not be overwritten: {error}",
+                    root.display()
+                );
+                Stored::default()
+            }
+        };
         for entry in stored.entry.into_iter().map(Entry::located) {
             if !entry.present()
                 || entries.iter().any(|held: &Entry| {
@@ -142,6 +162,7 @@ impl Recent {
         Self {
             entries,
             root: Some(root),
+            blocked,
         }
     }
 
@@ -168,8 +189,15 @@ impl Recent {
     }
 
     fn store(&self) -> std::io::Result<()> {
+        if self.blocked {
+            return Err(std::io::Error::other(
+                "refusing to overwrite the recent list that could not be read",
+            ));
+        }
         let Some(root) = self.root.as_ref() else {
-            return Ok(());
+            return Err(std::io::Error::other(
+                "the system assigns no storage for the recent list",
+            ));
         };
         if let Some(parent) = root.parent() {
             std::fs::create_dir_all(parent)?;

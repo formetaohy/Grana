@@ -793,10 +793,12 @@ impl Builder<'_> {
         named: bool,
         track: Option<crate::TrackSpec>,
     ) -> Result<ObjectSetId, ProtocolError> {
-        let kind = match grana_interop::geff::kind(Path::new(file)) {
-            Ok(grana_interop::Kind::Points) | Err(_) => ObjectKind::Spots,
-            Ok(grana_interop::Kind::Surfaces) => ObjectKind::Surfaces,
-            Ok(grana_interop::Kind::Filaments) => ObjectKind::Filaments,
+        let kind = match grana_interop::geff::kind(Path::new(file))
+            .map_err(|error| ProtocolError::Invalid(error.to_string()))?
+        {
+            grana_interop::Kind::Points => ObjectKind::Spots,
+            grana_interop::Kind::Surfaces => ObjectKind::Surfaces,
+            grana_interop::Kind::Filaments => ObjectKind::Filaments,
         };
         let id = self.scene.import_graph(file, kind);
         self.rename(id, name, named)?;

@@ -200,7 +200,7 @@ impl App {
             Ok(()) => Some(Duration::MAX),
             Err(detail) => {
                 match self.surface.as_ref().and_then(|surface| surface.lost()) {
-                    Some(detail) => self.fail(detail),
+                    Some(report) => self.fail_device(report),
                     None => self
                         .set_output_message(&format!("the viewport could not be drawn: {detail}")),
                 }

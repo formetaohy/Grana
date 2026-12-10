@@ -106,8 +106,8 @@ impl Renderer {
         shot: Shot,
         upload: &mut grana_gpu::Upload,
     ) -> Result<FrameInfo, String> {
-        if let Some(detail) = grana_gpu::health() {
-            return Err(detail);
+        if let Some(report) = grana_gpu::health() {
+            return Err(report.detail);
         }
         self.info.submissions = 0;
         if frame.delivery.judges()

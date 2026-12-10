@@ -19,6 +19,7 @@ pub enum Label {
     Localizations,
     SuperResolutionCompose,
     SuperResolutionRender,
+    Surfaces,
 }
 
 impl Label {
@@ -84,6 +85,10 @@ impl Label {
             Self::SuperResolutionRender => match english {
                 true => "Rendering the super-resolution image".to_string(),
                 false => "正在渲染超分辨率图像".to_string(),
+            },
+            Self::Surfaces => match english {
+                true => "Tracing surfaces".to_string(),
+                false => "正在追踪表面".to_string(),
             },
         }
     }

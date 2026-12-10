@@ -34,6 +34,12 @@ impl Restore {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RecoveryWrite {
+    Saved,
+    Nothing,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Restored {
     Fresh,
     Field,
@@ -94,16 +100,16 @@ impl Session {
         true
     }
 
-    pub fn autosave_now(&mut self, view: ViewState) -> Result<(), Fault> {
+    pub fn autosave_now(&mut self, view: ViewState) -> Result<RecoveryWrite, Fault> {
         if self.access().viewer() || !self.dirty() {
-            return Ok(());
+            return Ok(RecoveryWrite::Nothing);
         }
         let Some((project, entry)) = self.recovery_document(view) else {
             return Err(Fault::RecoveryDocument);
         };
         self.tasks.cancel_autosave();
         match self.recovery.write(project, entry) {
-            Ok(()) => Ok(()),
+            Ok(()) => Ok(RecoveryWrite::Saved),
             Err(detail) => {
                 grana_log::error!(target: "grana::session", %detail, "the recovery snapshot could not be written");
                 Err(detail)

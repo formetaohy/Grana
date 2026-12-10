@@ -1,4 +1,3 @@
-mod cpu;
 mod gpu;
 
 use std::sync::Mutex;
@@ -14,12 +13,7 @@ pub struct Job<'a> {
 }
 
 pub struct Restorer {
-    core: Core,
-}
-
-enum Core {
-    Graphics(Mutex<gpu::Gpu>),
-    Processor,
+    graphics: Mutex<gpu::Gpu>,
 }
 
 impl Restorer {
@@ -33,14 +27,8 @@ impl Restorer {
 
     pub fn graphics() -> Result<Self, String> {
         Ok(Self {
-            core: Core::Graphics(Mutex::new(gpu::Gpu::new()?)),
+            graphics: Mutex::new(gpu::Gpu::new()?),
         })
-    }
-
-    pub fn processor() -> Self {
-        Self {
-            core: Core::Processor,
-        }
     }
 
     pub fn restore(
@@ -86,17 +74,9 @@ impl Restorer {
         if jobs.is_empty() {
             return Ok(Vec::new());
         }
-        match &self.core {
-            Core::Graphics(graphics) => graphics
-                .lock()
-                .unwrap_or_else(|error| error.into_inner())
-                .restore_batch(bank, jobs),
-            Core::Processor => Ok(jobs
-                .iter()
-                .map(|job| {
-                    cpu::restore(job.dims, job.source, bank, job.first_plane, job.iterations)
-                })
-                .collect()),
-        }
+        self.graphics
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .restore_batch(bank, jobs)
     }
 }

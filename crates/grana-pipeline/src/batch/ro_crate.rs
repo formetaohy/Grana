@@ -1,27 +1,13 @@
-use std::io::{Read, Seek, SeekFrom};
 use std::path::Path;
 
 use grana_i18n::Fault;
 use grana_interop::Crate;
 use grana_interop::utc_now;
-use sha2::{Digest as _, Sha256};
 
 use super::Plan;
 use super::Row;
 use super::pipeline::artifacts;
-use super::resume::Evidence;
-
-const FULL: u64 = 8 << 20;
-
-const SAMPLE: u64 = 1 << 20;
-
-const LISTING_LIMIT: usize = 100_000;
-
-const CONTENT_SAMPLES: usize = 256;
-
-const CONTENT_SAMPLE: u64 = 64 << 10;
-
-const CONTENT_TAIL: u64 = 4 << 10;
+use super::resume::{self, Evidence};
 
 const ROOT_PARTS: [(&str, &str); 14] = [
     (
@@ -84,11 +70,16 @@ pub(super) fn write(
     for (index, dataset) in plan.datasets.iter().enumerate() {
         let input = format!("#input-{}", index + 1);
         let source = match evidence.get(index) {
-            Some(evidence) if dataset.image_path() == dataset.path() => Fingerprint {
-                sha256: evidence.content.hex(),
-                size: evidence.bytes,
-                coverage: "every byte of the input".to_string(),
-            },
+            Some(evidence)
+                if dataset.image_path() == dataset.path()
+                    && (evidence.complete || evidence.bytes > 0) =>
+            {
+                Fingerprint {
+                    sha256: evidence.content.hex(),
+                    size: evidence.bytes,
+                    coverage: coverage(evidence.complete, "the input"),
+                }
+            }
             _ => fingerprint(dataset.path())?,
         };
         record.input(
@@ -164,171 +155,21 @@ pub(super) fn write(
         .map_err(|error| Fault::external(error.to_string()))
 }
 
-fn fingerprint(path: &Path) -> Result<Fingerprint, Fault> {
-    let metadata = std::fs::metadata(path).map_err(|error| Fault::Read {
-        path: path.display().to_string(),
-        detail: error.to_string(),
-    })?;
-    if metadata.is_file() {
-        file_digest(path, metadata.len())
+fn coverage(complete: bool, subject: &str) -> String {
+    if complete {
+        format!("every byte of {subject}")
     } else {
-        directory_digest(path)
+        format!("sampled head, middle and tail windows of {subject}")
     }
 }
 
-fn file_digest(path: &Path, size: u64) -> Result<Fingerprint, Fault> {
-    let mut file = std::fs::File::open(path).map_err(|error| Fault::Read {
-        path: path.display().to_string(),
-        detail: error.to_string(),
-    })?;
-    let mut hasher = Sha256::new();
-    if size <= FULL {
-        let mut buffer = [0u8; 64 * 1024];
-        loop {
-            let count = file.read(&mut buffer).map_err(|error| Fault::Read {
-                path: path.display().to_string(),
-                detail: error.to_string(),
-            })?;
-            if count == 0 {
-                break;
-            }
-            hasher.update(&buffer[..count]);
-        }
-        return Ok(Fingerprint {
-            sha256: hex(&hasher.finalize()),
-            size,
-            coverage: "complete file".to_string(),
-        });
-    }
-    let mut buffer = vec![0u8; SAMPLE as usize];
-    for offset in [0, size / 2 - SAMPLE / 2, size - SAMPLE] {
-        file.seek(SeekFrom::Start(offset))
-            .map_err(|error| Fault::Seek {
-                path: path.display().to_string(),
-                detail: error.to_string(),
-            })?;
-        let count = file.read(&mut buffer).map_err(|error| Fault::Read {
-            path: path.display().to_string(),
-            detail: error.to_string(),
-        })?;
-        hasher.update(offset.to_le_bytes());
-        hasher.update(&buffer[..count]);
-    }
+fn fingerprint(path: &Path) -> Result<Fingerprint, Fault> {
+    let evidence = resume::sampled(path, &grana_exec::Cancel::new())?.ok_or(Fault::Cancelled)?;
     Ok(Fingerprint {
-        sha256: hex(&hasher.finalize()),
-        size,
-        coverage: "three sampled megabytes".to_string(),
+        sha256: evidence.content.hex(),
+        size: evidence.bytes,
+        coverage: coverage(evidence.complete, "the file"),
     })
-}
-
-fn directory_digest(path: &Path) -> Result<Fingerprint, Fault> {
-    let mut listing = Listing::default();
-    collect(path, path, &mut listing)?;
-    listing.entries.sort();
-    let mut hasher = Sha256::new();
-    let mut size = 0u64;
-    for (name, length) in &listing.entries {
-        hasher.update(name.as_bytes());
-        hasher.update(length.to_le_bytes());
-        size += length;
-    }
-    let mut sampled = 0usize;
-    let step = listing.entries.len().div_ceil(CONTENT_SAMPLES).max(1);
-    for (name, length) in listing.entries.iter().step_by(step) {
-        if let Some(sample) = content(&path.join(name), *length)? {
-            hasher.update(name.as_bytes());
-            hasher.update(sample);
-            sampled += 1;
-        }
-    }
-    let mut coverage = format!(
-        "{} directory entries with the contents of {sampled} sampled files",
-        listing.entries.len()
-    );
-    if listing.truncated {
-        coverage.push_str(&format!(
-            ", truncated at {LISTING_LIMIT} entries of a larger tree"
-        ));
-    }
-    Ok(Fingerprint {
-        sha256: hex(&hasher.finalize()),
-        size,
-        coverage,
-    })
-}
-
-#[derive(Default)]
-struct Listing {
-    entries: Vec<(String, u64)>,
-    truncated: bool,
-}
-
-fn content(path: &Path, length: u64) -> Result<Option<Vec<u8>>, Fault> {
-    let mut file = std::fs::File::open(path).map_err(|error| Fault::Read {
-        path: path.display().to_string(),
-        detail: error.to_string(),
-    })?;
-    let mut sample = Vec::with_capacity((CONTENT_SAMPLE + CONTENT_TAIL) as usize);
-    let mut head = vec![0u8; CONTENT_SAMPLE.min(length) as usize];
-    let count = file.read(&mut head).map_err(|error| Fault::Read {
-        path: path.display().to_string(),
-        detail: error.to_string(),
-    })?;
-    sample.extend_from_slice(&head[..count]);
-    if length > 2 * CONTENT_SAMPLE {
-        file.seek(SeekFrom::Start(length - CONTENT_TAIL))
-            .map_err(|error| Fault::Seek {
-                path: path.display().to_string(),
-                detail: error.to_string(),
-            })?;
-        let mut tail = vec![0u8; CONTENT_TAIL as usize];
-        let count = file.read(&mut tail).map_err(|error| Fault::Read {
-            path: path.display().to_string(),
-            detail: error.to_string(),
-        })?;
-        sample.extend_from_slice(&tail[..count]);
-    }
-    Ok((!sample.is_empty()).then_some(sample))
-}
-
-fn collect(root: &Path, folder: &Path, listing: &mut Listing) -> Result<(), Fault> {
-    let mut names = std::fs::read_dir(folder)
-        .map_err(|error| Fault::Read {
-            path: folder.display().to_string(),
-            detail: error.to_string(),
-        })?
-        .map(|entry| {
-            entry
-                .map(|entry| entry.file_name())
-                .map_err(|error| Fault::Read {
-                    path: folder.display().to_string(),
-                    detail: error.to_string(),
-                })
-        })
-        .collect::<Result<Vec<_>, Fault>>()?;
-    names.sort();
-    for name in names {
-        if listing.entries.len() >= LISTING_LIMIT {
-            listing.truncated = true;
-            return Ok(());
-        }
-        let path = folder.join(&name);
-        let metadata = std::fs::symlink_metadata(&path).map_err(|error| Fault::Read {
-            path: path.display().to_string(),
-            detail: error.to_string(),
-        })?;
-        if metadata.is_dir() {
-            collect(root, &path, listing)?;
-            continue;
-        }
-        let relative = path
-            .strip_prefix(root)
-            .unwrap_or(&path)
-            .to_string_lossy()
-            .replace('\\', "/");
-        listing.entries.push((relative, metadata.len()));
-    }
-    Ok(())
 }
 
 fn media_of(file: &str) -> &'static str {
@@ -344,12 +185,4 @@ fn media_of(file: &str) -> &'static str {
         Some("zarr") | Some("grana") => "application/octet-stream",
         _ => "application/octet-stream",
     }
-}
-
-fn hex(bytes: &[u8]) -> String {
-    let mut text = String::with_capacity(bytes.len() * 2);
-    for byte in bytes {
-        text.push_str(&format!("{byte:02x}"));
-    }
-    text
 }

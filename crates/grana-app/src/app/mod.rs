@@ -110,7 +110,7 @@ pub struct App {
     dialog: Option<Service>,
     awaiting: VecDeque<Awaiting>,
     engine: Option<Engine>,
-    pending_engine: Option<Receiver<Engine>>,
+    pending_engine: Option<Receiver<Result<Engine, grana_i18n::Fault>>>,
     start: Instant,
     capture: Option<Snapshot>,
     fallback: Option<Snapshot>,
@@ -289,7 +289,13 @@ impl App {
                 grana_log::error!(target: "grana::app", "the startup target could not be opened");
             }
         }
-        let gpu = Gpu::new(window.clone(), [size.width, size.height]);
+        let gpu = match Gpu::new(window.clone(), [size.width, size.height]) {
+            Ok(gpu) => gpu,
+            Err(detail) => {
+                self.fail(detail);
+                return;
+            }
+        };
         let wake = self.wake.clone();
         gpu.lost_handle().wake_with(move || {
             let _ = wake.send_event(Wake::Redraw);
@@ -309,7 +315,9 @@ impl App {
         ));
         let mut ui: Ui<grana_editor::Message> =
             Ui::new(&gpu.device, &gpu.queue, gpu.format(), gpu.pipelines());
-        ui.set_clipboard(Box::new(SystemClipboard::new()));
+        if let Some(clipboard) = SystemClipboard::new() {
+            ui.set_clipboard(Box::new(clipboard));
+        }
         self.replaced = self.session.replaced();
         self.content = self.session.content();
         self.surface = Some(Surface::new(window, gpu, ui));
@@ -327,12 +335,19 @@ impl App {
             return;
         };
         let engine = match pending.try_recv() {
-            Ok(engine) => engine,
+            Ok(Ok(engine)) => engine,
+            Ok(Err(fault)) => {
+                self.fail(fault.to_string());
+                return;
+            }
             Err(TryRecvError::Empty) => {
                 self.pending_engine = Some(pending);
                 return;
             }
-            Err(TryRecvError::Disconnected) => panic!("the renderer failed to initialize"),
+            Err(TryRecvError::Disconnected) => {
+                self.fail("the renderer failed to initialize".to_string());
+                return;
+            }
         };
         self.engine = Some(engine);
         self.trace_engine();
@@ -914,12 +929,14 @@ fn spawn_engine(
     ledger: std::sync::Arc<grana_gpu::Ledger>,
     budget: u64,
     pipelines: grana_gpu::Pipelines,
-) -> Receiver<Engine> {
+) -> Receiver<Result<Engine, grana_i18n::Fault>> {
     let (sender, receiver) = mpsc::channel();
     std::thread::spawn(move || {
-        let _ = sender.send(Engine::new(
-            &device, &queue, format, &ledger, budget, &pipelines,
-        ));
+        let outcome = grana_exec::contain(|| {
+            Engine::new(&device, &queue, format, &ledger, budget, &pipelines)
+        })
+        .map_err(|fault| fault.describe("the renderer"));
+        let _ = sender.send(outcome);
     });
     receiver
 }

@@ -323,10 +323,8 @@ impl Scene {
                             name: spec.name().to_string(),
                         });
                     };
-                    let (gate, stamp) = match self.mask_gate(object) {
-                        Ok(gate) => (gate, self.gate_stamp(object)),
-                        Err(_) => (MaskGate::new(object.plain_source(), None, None), 0),
-                    };
+                    let gate = self.mask_gate(object)?;
+                    let stamp = self.gate_stamp(object);
                     Derived::masked(spec, gate, self.mask_radius, stamp)
                 }
                 None => Derived::plain(spec),

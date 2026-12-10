@@ -38,7 +38,17 @@ pub fn texture_budget(memory: Option<&Memory>) -> u64 {
             };
             (pool / share).clamp(FLOOR, CEILING)
         }
-        None => FALLBACK,
+        None => {
+            static WARNED: std::sync::Once = std::sync::Once::new();
+            WARNED.call_once(|| {
+                grana_log::warn!(
+                    target: "grana::render",
+                    budget = FALLBACK,
+                    "no graphics memory inventory is available; the texture budget is an assumed value"
+                );
+            });
+            FALLBACK
+        }
     };
     match grana_gpu::cap() {
         Some(cap) => held.min((cap / 2).max(FLOOR)),

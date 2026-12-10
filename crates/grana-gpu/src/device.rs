@@ -43,23 +43,52 @@ pub struct Headless {
     graphics: Arc<Graphics>,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LostKind {
+    Lost,
+    Destroyed,
+    OutOfMemory,
+    Internal,
+}
+
+#[derive(Clone, Debug)]
+pub struct LostReport {
+    pub kind: LostKind,
+    pub detail: String,
+}
+
 #[derive(Clone, Default)]
 pub struct Lost(Arc<Mutex<LostState>>);
 
 #[derive(Default)]
 struct LostState {
-    reason: Option<String>,
+    report: Option<LostReport>,
     wake: Option<Arc<dyn Fn() + Send + Sync>>,
+}
+
+fn shared() -> Lost {
+    static SHARED: OnceLock<Lost> = OnceLock::new();
+    SHARED.get_or_init(Lost::default).clone()
+}
+
+pub fn report(kind: LostKind, detail: String) {
+    shared().record(kind, detail);
 }
 
 impl Lost {
     fn watch(device: &Device) -> Self {
-        let lost = Self::default();
+        let lost = shared();
         let held = lost.clone();
         device.set_device_lost_callback(move |reason, message| {
-            held.record(format!(
-                "the graphics device was lost ({reason:?}) and cannot be recreated: {message}"
-            ));
+            held.record(
+                match reason {
+                    wgpu::DeviceLostReason::Destroyed => LostKind::Destroyed,
+                    wgpu::DeviceLostReason::Unknown => LostKind::Lost,
+                },
+                format!(
+                    "the graphics device was lost ({reason:?}) and cannot be recreated: {message}"
+                ),
+            );
         });
         let held = lost.clone();
         device.on_uncaptured_error(Arc::new(move |error: wgpu::Error| {
@@ -67,12 +96,16 @@ impl Lost {
                 return;
             }
             match error {
-                wgpu::Error::OutOfMemory { .. } => held.record(format!(
-                    "the graphics device ran out of memory and cannot serve further work: {error}"
-                )),
-                wgpu::Error::Internal { .. } => held.record(format!(
-                    "the graphics device driver reported an internal failure: {error}"
-                )),
+                wgpu::Error::OutOfMemory { .. } => held.record(
+                    LostKind::OutOfMemory,
+                    format!(
+                        "the graphics device ran out of memory and cannot serve further work: {error}"
+                    ),
+                ),
+                wgpu::Error::Internal { .. } => held.record(
+                    LostKind::Internal,
+                    format!("the graphics device driver reported an internal failure: {error}"),
+                ),
                 wgpu::Error::Validation { .. } => {
                     panic!("the graphics device reported an uncaptured error: {error}")
                 }
@@ -86,14 +119,14 @@ impl Lost {
         state.wake = Some(Arc::new(wake));
     }
 
-    fn record(&self, detail: String) {
+    fn record(&self, kind: LostKind, detail: String) {
         let wake = {
             let mut state = self.0.lock().unwrap_or_else(|error| error.into_inner());
-            if state.reason.is_some() {
+            if state.report.is_some() {
                 return;
             }
-            grana_log::error!(target: "grana::gpu", %detail, "the graphics device was lost");
-            state.reason = Some(detail);
+            grana_log::error!(target: "grana::gpu", kind = ?kind, %detail, "the graphics device was lost");
+            state.report = Some(LostReport { kind, detail });
             state.wake.clone()
         };
         if let Some(wake) = wake {
@@ -101,11 +134,11 @@ impl Lost {
         }
     }
 
-    pub fn reason(&self) -> Option<String> {
+    pub fn reason(&self) -> Option<LostReport> {
         self.0
             .lock()
             .unwrap_or_else(|error| error.into_inner())
-            .reason
+            .report
             .clone()
     }
 }
@@ -139,7 +172,7 @@ impl Graphics {
         &self.ledger
     }
 
-    pub fn lost(&self) -> Option<String> {
+    pub fn lost(&self) -> Option<LostReport> {
         self.lost.reason()
     }
 
@@ -183,7 +216,7 @@ impl Headless {
         self.graphics.ledger()
     }
 
-    pub fn lost(&self) -> Option<String> {
+    pub fn lost(&self) -> Option<LostReport> {
         self.graphics.lost()
     }
 
@@ -197,20 +230,23 @@ impl Headless {
 }
 
 impl Gpu {
-    pub fn new<W>(window: W, size: [u32; 2]) -> Self
+    pub fn new<W>(window: W, size: [u32; 2]) -> Result<Self, String>
     where
         W: Into<SurfaceTarget<'static>> + Clone,
     {
-        let surface = instance()
-            .create_surface(window)
-            .expect("failed to create a window surface");
-        let graphics = open(Some(&surface)).unwrap_or_else(|detail| {
-            panic!("no graphics adapter can render grana ({detail})");
-        });
+        let surface = instance().create_surface(window).map_err(|error| {
+            format!("no graphics adapter can render grana (the window surface cannot be created: {error})")
+        })?;
+        let graphics = open(Some(&surface))
+            .map_err(|detail| format!("no graphics adapter can render grana ({detail})"))?;
         Self::configure(graphics, surface, size)
     }
 
-    fn configure(graphics: Arc<Graphics>, surface: Surface<'static>, size: [u32; 2]) -> Self {
+    fn configure(
+        graphics: Arc<Graphics>,
+        surface: Surface<'static>,
+        size: [u32; 2],
+    ) -> Result<Self, String> {
         let description = graphics.description();
         grana_log::out!("grana: using {description}");
         let capabilities = surface.get_capabilities(graphics.adapter());
@@ -220,10 +256,10 @@ impl Gpu {
             .copied()
             .find(|format| !format.is_srgb())
         else {
-            panic!(
+            return Err(format!(
                 "the window surface offers no linear colour format for display space bytes ({:?})",
                 capabilities.formats
-            );
+            ));
         };
         let config = SurfaceConfiguration {
             usage: TextureUsages::RENDER_ATTACHMENT,
@@ -237,14 +273,14 @@ impl Gpu {
             view_formats: vec![],
         };
         surface.configure(&graphics.device, &config);
-        Self {
+        Ok(Self {
             surface,
             device: graphics.device.clone(),
             queue: graphics.queue.clone(),
             config,
             adapter: description,
             graphics,
-        }
+        })
     }
 
     pub fn graphics(&self) -> &Graphics {
@@ -263,7 +299,7 @@ impl Gpu {
         self.graphics.ledger()
     }
 
-    pub fn lost(&self) -> Option<String> {
+    pub fn lost(&self) -> Option<LostReport> {
         self.graphics.lost()
     }
 
@@ -351,7 +387,16 @@ fn acquire(surface: Option<&Surface<'static>>) -> Result<Graphics, String> {
     let mut failures = Vec::new();
     for fallback in [false, true] {
         match request(instance(), surface, fallback) {
-            Ok(graphics) => return Ok(graphics),
+            Ok(graphics) => {
+                if !failures.is_empty() {
+                    grana_log::warn!(
+                        target: "grana::gpu",
+                        failures = %failures.join("; "),
+                        "the high-performance adapter was unavailable and a fallback adapter is in use"
+                    );
+                }
+                return Ok(graphics);
+            }
             Err(detail) => failures.push(detail),
         }
     }
@@ -375,8 +420,8 @@ fn instance() -> &'static Instance {
     })
 }
 
-pub fn health() -> Option<String> {
-    held().as_ref().and_then(|graphics| graphics.lost())
+pub fn health() -> Option<LostReport> {
+    shared().reason()
 }
 
 fn request(

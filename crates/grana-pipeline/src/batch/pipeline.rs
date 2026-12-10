@@ -530,6 +530,7 @@ fn write_dataset(task: &Task<'_>, dataset: &DatasetEntry, folder: &Path) -> Resu
         protocol: task.digest,
         build: build(),
         content: task.evidence.content,
+        bytes: task.evidence.bytes,
         artifacts,
         labels: report.labels.clone(),
         objects: report.objects,
@@ -537,7 +538,6 @@ fn write_dataset(task: &Task<'_>, dataset: &DatasetEntry, folder: &Path) -> Resu
         quality: report.quality.clone(),
         voxel: report.voxel,
         calibration: grana_archive::calibration_name(report.calibration).to_string(),
-        modified: task.evidence.modified,
     })
     .map_err(|error| Fault::Serialize {
         detail: error.to_string(),

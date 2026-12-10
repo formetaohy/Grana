@@ -40,20 +40,23 @@ impl Drop for Log {
 #[must_use]
 pub fn start() -> Log {
     let directory = directory();
-    fs::create_dir_all(&directory).unwrap_or_else(|error| {
-        panic!(
-            "failed to create the log directory {}: {error}",
-            directory.display()
-        )
-    });
     let offset = UtcOffset::current_local_offset().unwrap_or(UtcOffset::UTC);
     let path = directory.join(file_name(offset));
-    let file = open(&path);
-    prune(&directory, &path);
+    let file = open(&directory, &path);
+    if file.is_some() {
+        prune(&directory, &path);
+    }
+    let stream: Box<dyn std::io::Write + Send + 'static> = match file {
+        Some(file) => Box::new(file),
+        None => {
+            eprintln!("grana: logging to stderr because the log file cannot be opened");
+            Box::new(std::io::stderr())
+        }
+    };
     let (writer, guard) = NonBlockingBuilder::default()
         .thread_name("grana-log")
         .lossy(false)
-        .finish(file);
+        .finish(stream);
     let format = fmt::layer()
         .with_writer(writer)
         .with_timer(OffsetTime::new(offset, Rfc3339))
@@ -63,11 +66,9 @@ pub fn start() -> Log {
     let filter = Targets::new()
         .with_default(Level::WARN)
         .with_target("grana", Level::INFO);
-    registry()
-        .with(format)
-        .with(filter)
-        .try_init()
-        .expect("the log subscriber installs once per process");
+    if let Err(error) = registry().with(format).with(filter).try_init() {
+        eprintln!("grana: the log subscriber was already installed ({error})");
+    }
     install_panic_hook();
     crate::info!(
         target: "grana::log",
@@ -82,7 +83,7 @@ pub fn start() -> Log {
 
 fn directory() -> PathBuf {
     grana_dir::data()
-        .expect("the system assigns no data directory for the application logs")
+        .unwrap_or_else(|| std::env::temp_dir().join("grana"))
         .join(DIRECTORY)
 }
 
@@ -100,12 +101,24 @@ fn file_name(offset: UtcOffset) -> String {
     )
 }
 
-fn open(path: &Path) -> File {
-    OpenOptions::new()
-        .append(true)
-        .create(true)
-        .open(path)
-        .unwrap_or_else(|error| panic!("failed to open the log file {}: {error}", path.display()))
+fn open(directory: &Path, path: &Path) -> Option<File> {
+    if let Err(error) = fs::create_dir_all(directory) {
+        eprintln!(
+            "grana: failed to create the log directory {}: {error}",
+            directory.display()
+        );
+        return None;
+    }
+    match OpenOptions::new().append(true).create(true).open(path) {
+        Ok(file) => Some(file),
+        Err(error) => {
+            eprintln!(
+                "grana: failed to open the log file {}: {error}",
+                path.display()
+            );
+            None
+        }
+    }
 }
 
 fn prune(directory: &Path, current: &Path) {
@@ -127,10 +140,12 @@ fn prune(directory: &Path, current: &Path) {
             match fs::remove_file(&path) {
                 Ok(()) => excess -= 1,
                 Err(error) if error.kind() == std::io::ErrorKind::NotFound => excess -= 1,
-                Err(error) => panic!(
-                    "failed to remove the old log file {}: {error}",
-                    path.display()
-                ),
+                Err(error) => {
+                    eprintln!(
+                        "grana: failed to remove the old log file {}: {error}",
+                        path.display()
+                    );
+                }
             }
         }
         if excess > 0 {
@@ -140,26 +155,24 @@ fn prune(directory: &Path, current: &Path) {
 }
 
 fn log_names(directory: &Path) -> Vec<String> {
-    let entries = fs::read_dir(directory).unwrap_or_else(|error| {
-        panic!(
-            "failed to read the log directory {}: {error}",
-            directory.display()
-        )
-    });
+    let entries = match fs::read_dir(directory) {
+        Ok(entries) => entries,
+        Err(error) => {
+            eprintln!(
+                "grana: failed to read the log directory {}: {error}",
+                directory.display()
+            );
+            return Vec::new();
+        }
+    };
     let mut names = Vec::new();
     for entry in entries {
-        let entry = entry.unwrap_or_else(|error| {
-            panic!(
-                "failed to inspect the log directory {}: {error}",
-                directory.display()
-            )
-        });
-        let file = entry.file_type().unwrap_or_else(|error| {
-            panic!(
-                "failed to inspect the log file {}: {error}",
-                entry.path().display()
-            )
-        });
+        let Ok(entry) = entry else {
+            continue;
+        };
+        let Ok(file) = entry.file_type() else {
+            continue;
+        };
         if !file.is_file() {
             continue;
         }

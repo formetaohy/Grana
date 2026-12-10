@@ -17,8 +17,8 @@ const SLICES: u32 = 24;
 pub fn drain(device: &Device, submission: Option<SubmissionIndex>) -> Result<(), String> {
     let mut stalled = 0u32;
     loop {
-        if let Some(detail) = crate::health() {
-            return Err(detail);
+        if let Some(report) = crate::health() {
+            return Err(report.detail);
         }
         let poll_type = match submission.clone() {
             Some(index) => PollType::Wait {
@@ -33,7 +33,7 @@ pub fn drain(device: &Device, submission: Option<SubmissionIndex>) -> Result<(),
         match device.poll(poll_type) {
             Ok(_) => {
                 return match crate::health() {
-                    Some(detail) => Err(detail),
+                    Some(report) => Err(report.detail),
                     None => Ok(()),
                 };
             }
@@ -286,8 +286,8 @@ impl Readback {
                         "the graphics device failed while reading back a frame: {error}"
                     ));
                 }
-                if let Some(detail) = crate::health() {
-                    return Err(detail);
+                if let Some(report) = crate::health() {
+                    return Err(report.detail);
                 }
             }
             Poll::Await => drain(device, self.slots[slot].submission.clone())?,

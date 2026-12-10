@@ -2,7 +2,7 @@ use std::sync::Arc;
 
 use grana_display::SurfaceSize;
 use grana_editor::Message;
-use grana_gpu::Gpu;
+use grana_gpu::{Gpu, LostReport};
 use grana_ui::Ui;
 use winit::window::Window;
 
@@ -60,7 +60,7 @@ impl Surface {
         &self.gpu.queue
     }
 
-    pub(super) fn lost(&self) -> Option<String> {
+    pub(super) fn lost(&self) -> Option<LostReport> {
         self.gpu.lost()
     }
 

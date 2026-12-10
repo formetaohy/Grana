@@ -485,8 +485,8 @@ impl Driver<'_> {
         let mut idle_submissions = 0u64;
         const IDLE_PROOF: u32 = 12;
         loop {
-            if let Some(detail) = grana_gpu::health() {
-                return Err(detail);
+            if let Some(report) = grana_gpu::health() {
+                return Err(report.detail);
             }
             self.session.poll();
             exchange(self.engine, self.session);
@@ -782,8 +782,8 @@ impl Driver<'_> {
         let mut iterations = 0u32;
         let started = Instant::now();
         loop {
-            if let Some(detail) = grana_gpu::health() {
-                return Err(detail);
+            if let Some(report) = grana_gpu::health() {
+                return Err(report.detail);
             }
             self.session.poll();
             exchange(self.engine, self.session);

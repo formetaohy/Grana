@@ -119,7 +119,7 @@ pub(super) fn open(
     let Some(survey) = survey(path, &mut lines, &columns, report)? else {
         return Ok(None);
     };
-    let scales = scales(&columns, level, survey.peaks);
+    let scales = scales(path, &columns, level)?;
     let mut lines = Lines::open(path)?;
     let columns = lines.header()?;
     let extent = level.extent();
@@ -227,7 +227,6 @@ impl Blocks {
 }
 
 struct Survey {
-    peaks: [f64; 3],
     first: u32,
     last: u32,
     rows: u64,
@@ -240,7 +239,6 @@ fn survey(
     report: &mut dyn FnMut(u64, u64) -> bool,
 ) -> Result<Option<Survey>, Error> {
     let mut survey = Survey {
-        peaks: [0.0; 3],
         first: 0,
         last: 0,
         rows: 0,
@@ -251,9 +249,7 @@ fn survey(
             let Some(column) = columns.space(space) else {
                 continue;
             };
-            let value = number(path, &fields, column, line)?;
-            let axis = space.index();
-            survey.peaks[axis] = survey.peaks[axis].max(value.abs());
+            number(path, &fields, column, line)?;
         }
         if let Some(column) = columns.frame {
             let value = frame(path, number(path, &fields, column, line)?, survey.rows)?;
@@ -402,17 +398,28 @@ struct Scales {
     fallback: [f32; 3],
 }
 
-fn scales(columns: &Columns, level: Level, peaks: [f64; 3]) -> Scales {
-    let extent = level.world_extent();
+fn scales(path: &Path, columns: &Columns, level: Level) -> Result<Scales, Error> {
     let voxel = level.voxel();
     let fallback = [0, 1, 2].map(|axis| 0.5 * voxel[axis].max(f32::MIN_POSITIVE));
-    let space = [0, 1, 2].map(|axis| {
+    let mut space = [0.0; 3];
+    for (axis, space_axis) in Space::ALL.into_iter().enumerate() {
         let step = f64::from(voxel[axis]);
-        match columns.unit(columns.space(Space::ALL[axis])) {
-            Some(unit) => step_of(unit, step),
-            None => infer(step, f64::from(extent[axis]), peaks[axis]),
-        }
-    });
+        space[axis] = match columns.space(space_axis) {
+            Some(column) => {
+                let unit = columns.unit(Some(column)).ok_or_else(|| {
+                    Error::table(
+                        path,
+                        format!(
+                            "the {} coordinate column declares no unit; name it with a unit such as [nm], [um] or [px]",
+                            columns.cells[column].name
+                        ),
+                    )
+                })?;
+                step_of(unit, step)
+            }
+            None => step,
+        };
+    }
     let sigma = [0, 1, 2].map(|axis| {
         let step = f64::from(voxel[axis]);
         match columns.unit(columns.sigma(Space::ALL[axis])) {
@@ -420,11 +427,11 @@ fn scales(columns: &Columns, level: Level, peaks: [f64; 3]) -> Scales {
             None => space[axis],
         }
     });
-    Scales {
+    Ok(Scales {
         space,
         sigma,
         fallback,
-    }
+    })
 }
 
 fn step_of(unit: Unit, step: f64) -> f64 {
@@ -433,19 +440,6 @@ fn step_of(unit: Unit, step: f64) -> f64 {
         Unit::Micrometer => UNIT_MICROMETER,
         Unit::Pixel => step,
     }
-}
-
-fn infer(step: f64, extent: f64, peak: f64) -> f64 {
-    if peak <= 0.0 || extent <= 0.0 {
-        return UNIT_MICROMETER;
-    }
-    [UNIT_MICROMETER, UNIT_NANOMETER, step]
-        .into_iter()
-        .min_by(|left, right| {
-            let distance = |factor: f64| (factor * peak / extent).ln().abs();
-            distance(*left).total_cmp(&distance(*right))
-        })
-        .expect("a unit scale holds a candidate")
 }
 
 fn row(

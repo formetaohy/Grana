@@ -1,3 +1,4 @@
+use std::io::{Read, Seek, SeekFrom};
 use std::path::Path;
 
 use serde::{Deserialize, Serialize};
@@ -10,7 +11,11 @@ use grana_volume::Fingerprint;
 
 use super::{ANALYSIS_REVISION, RESULT};
 
-const CHUNK: usize = 1 << 20;
+const FULL: u64 = 8 << 20;
+
+const SAMPLE: u64 = 1 << 20;
+
+const BUFFER: usize = 256 << 10;
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -20,6 +25,7 @@ pub(super) struct Record {
     pub(super) build: String,
     #[serde(with = "super::hash::fingerprint")]
     pub(super) content: Fingerprint,
+    pub(super) bytes: u64,
     pub(super) artifacts: Vec<String>,
     pub(super) labels: Vec<String>,
     pub(super) objects: usize,
@@ -27,24 +33,21 @@ pub(super) struct Record {
     pub(super) quality: Vec<Quality>,
     pub(super) voxel: [f32; 3],
     pub(super) calibration: String,
-    #[serde(default)]
-    pub(super) modified: Option<u64>,
 }
 
 pub(super) fn completed(
     folder: &Path,
     digest: u64,
     build: &str,
-    content: Fingerprint,
+    evidence: &Evidence,
     artifacts: &[String],
-    modified: Option<u64>,
 ) -> Option<Record> {
     let text = std::fs::read_to_string(folder.join(RESULT)).ok()?;
     let record = toml::from_str::<Record>(&text).ok()?;
     (record.protocol == digest
         && record.build == build
-        && record.content == content
-        && record.modified.is_none_or(|held| modified == Some(held))
+        && record.content == evidence.content
+        && record.bytes == evidence.bytes
         && artifacts.iter().all(|name| record.artifacts.contains(name))
         && record
             .artifacts
@@ -62,6 +65,7 @@ pub(super) struct Evidence {
     pub(super) content: Fingerprint,
     pub(super) bytes: u64,
     pub(super) modified: Option<u64>,
+    pub(super) complete: bool,
 }
 
 pub(super) fn empty() -> Evidence {
@@ -69,92 +73,34 @@ pub(super) fn empty() -> Evidence {
         content: Fingerprint::new([0; 32]),
         bytes: 0,
         modified: None,
+        complete: false,
     }
 }
 
-pub(super) fn evidence(dataset: &Path, cancel: &Cancel) -> Result<Option<Evidence>, Fault> {
+pub(super) fn sampled(dataset: &Path, cancel: &Cancel) -> Result<Option<Evidence>, Fault> {
     match std::fs::metadata(dataset) {
         Err(error) => Err(Fault::Read {
             path: dataset.display().to_string(),
             detail: error.to_string(),
         }),
-        Ok(metadata) if metadata.is_dir() => directory_evidence(dataset, cancel),
+        Ok(metadata) if metadata.is_dir() => directory_sampled(dataset, cancel),
         Ok(metadata) => {
             let mut hasher = Sha256::new();
-            if !digest_file(&mut hasher, dataset, cancel)? {
+            let complete = digest_file(&mut hasher, dataset, metadata.len(), cancel)?;
+            if cancel.cancelled() {
                 return Ok(None);
             }
             Ok(Some(Evidence {
                 content: Fingerprint::new(hasher.finalize().into()),
                 bytes: metadata.len(),
                 modified: modified(&metadata),
+                complete,
             }))
         }
     }
 }
 
-pub(super) fn metadata_evidence(
-    dataset: &Path,
-    cancel: &Cancel,
-) -> Result<Option<Evidence>, Fault> {
-    match std::fs::metadata(dataset) {
-        Err(error) => Err(Fault::Read {
-            path: dataset.display().to_string(),
-            detail: error.to_string(),
-        }),
-        Ok(metadata) if metadata.is_dir() => directory_metadata(dataset, cancel),
-        Ok(metadata) => Ok(Some(Evidence {
-            content: Fingerprint::new([0; 32]),
-            bytes: metadata.len(),
-            modified: modified(&metadata),
-        })),
-    }
-}
-
-fn directory_metadata(root: &Path, cancel: &Cancel) -> Result<Option<Evidence>, Fault> {
-    let mut entries = Vec::new();
-    if !collect(root, root, &mut entries, cancel)? {
-        return Ok(None);
-    }
-    let mut bytes = 0u64;
-    let mut modified_at = None;
-    for entry in &entries {
-        bytes += entry.size;
-        modified_at = modified_at.max(entry.modified);
-    }
-    Ok(Some(Evidence {
-        content: Fingerprint::new([0; 32]),
-        bytes,
-        modified: modified_at,
-    }))
-}
-
-pub(super) fn completed_quick(
-    folder: &Path,
-    digest: u64,
-    build: &str,
-    staging: &Evidence,
-    artifacts: &[String],
-) -> Option<Record> {
-    let text = std::fs::read_to_string(folder.join(RESULT)).ok()?;
-    let record = toml::from_str::<Record>(&text).ok()?;
-    (record.protocol == digest
-        && record.build == build
-        && record.modified.is_some()
-        && record.modified == staging.modified
-        && artifacts.iter().all(|name| record.artifacts.contains(name))
-        && record
-            .artifacts
-            .iter()
-            .all(|name| folder.join(name).exists()))
-    .then_some(record)
-}
-
-pub(super) fn hashed(dataset: &Path, cancel: &Cancel) -> Result<Option<Evidence>, Fault> {
-    evidence(dataset, cancel)
-}
-
-fn directory_evidence(root: &Path, cancel: &Cancel) -> Result<Option<Evidence>, Fault> {
+fn directory_sampled(root: &Path, cancel: &Cancel) -> Result<Option<Evidence>, Fault> {
     let mut entries = Vec::new();
     if !collect(root, root, &mut entries, cancel)? {
         return Ok(None);
@@ -164,20 +110,26 @@ fn directory_evidence(root: &Path, cancel: &Cancel) -> Result<Option<Evidence>, 
     hasher.update((entries.len() as u64).to_le_bytes());
     let mut bytes = 0;
     let mut modified_at = None;
+    let mut complete = true;
     for entry in &entries {
+        if cancel.cancelled() {
+            return Ok(None);
+        }
         hasher.update(entry.size.to_le_bytes());
         hasher.update((entry.name.len() as u64).to_le_bytes());
         hasher.update(entry.name.as_bytes());
-        if !digest_file(&mut hasher, &root.join(&entry.name), cancel)? {
-            return Ok(None);
-        }
+        complete &= digest_file(&mut hasher, &root.join(&entry.name), entry.size, cancel)?;
         bytes += entry.size;
         modified_at = modified_at.max(entry.modified);
+    }
+    if cancel.cancelled() {
+        return Ok(None);
     }
     Ok(Some(Evidence {
         content: Fingerprint::new(hasher.finalize().into()),
         bytes,
         modified: modified_at,
+        complete,
     }))
 }
 
@@ -246,24 +198,63 @@ fn modified(metadata: &std::fs::Metadata) -> Option<u64> {
         .map(|elapsed| elapsed.as_secs())
 }
 
-fn digest_file(hasher: &mut Sha256, path: &Path, cancel: &Cancel) -> Result<bool, Fault> {
-    use std::io::Read;
+fn digest_file(
+    hasher: &mut Sha256,
+    path: &Path,
+    size: u64,
+    cancel: &Cancel,
+) -> Result<bool, Fault> {
     let mut file = std::fs::File::open(path).map_err(|error| Fault::Read {
         path: path.display().to_string(),
         detail: error.to_string(),
     })?;
-    let mut buffer = vec![0u8; CHUNK];
-    loop {
+    hasher.update(size.to_le_bytes());
+    if size <= FULL {
+        let mut buffer = vec![0u8; BUFFER];
+        loop {
+            if cancel.cancelled() {
+                return Ok(false);
+            }
+            let count = file.read(&mut buffer).map_err(|error| Fault::Read {
+                path: path.display().to_string(),
+                detail: error.to_string(),
+            })?;
+            if count == 0 {
+                break;
+            }
+            hasher.update(&buffer[..count]);
+        }
         if cancel.cancelled() {
             return Ok(false);
         }
-        let count = file.read(&mut buffer).map_err(|error| Fault::Read {
-            path: path.display().to_string(),
-            detail: error.to_string(),
-        })?;
-        if count == 0 {
-            return Ok(true);
-        }
-        hasher.update(&buffer[..count]);
+        return Ok(true);
     }
+    let mut buffer = vec![0u8; SAMPLE as usize];
+    for offset in [0, size / 2 - SAMPLE / 2, size - SAMPLE] {
+        if cancel.cancelled() {
+            return Ok(false);
+        }
+        file.seek(SeekFrom::Start(offset))
+            .map_err(|error| Fault::Seek {
+                path: path.display().to_string(),
+                detail: error.to_string(),
+            })?;
+        let mut filled = 0usize;
+        while filled < buffer.len() {
+            let count = file
+                .read(&mut buffer[filled..])
+                .map_err(|error| Fault::Read {
+                    path: path.display().to_string(),
+                    detail: error.to_string(),
+                })?;
+            if count == 0 {
+                break;
+            }
+            filled += count;
+        }
+        hasher.update(offset.to_le_bytes());
+        hasher.update((filled as u64).to_le_bytes());
+        hasher.update(&buffer[..filled]);
+    }
+    Ok(false)
 }

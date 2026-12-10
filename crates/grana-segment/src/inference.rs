@@ -67,13 +67,6 @@ impl Segmenter {
         )
     }
 
-    pub fn graphics_memory(&self) -> Option<u64> {
-        self.model
-            .device()
-            .memory_pool_usage()
-            .map(|usage| usage.bytes_reserved)
-    }
-
     pub fn segment(
         &self,
         planes: &[Vec<f32>],
@@ -83,9 +76,34 @@ impl Segmenter {
         plan: Plan,
         progress: &mut dyn FnMut(usize),
     ) -> Result<Volume> {
-        let prediction = self.predict(planes, width, height, plan, progress);
-        self.model.device().memory_cleanup();
-        let prediction = prediction?;
+        if let Some(report) = grana_gpu::health() {
+            return Err(Error::device(report.detail));
+        }
+        let caught = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let prediction = self.predict(planes, width, height, plan, progress);
+            self.model.device().memory_cleanup();
+            prediction
+        }));
+        let prediction = match caught {
+            Ok(prediction) => prediction,
+            Err(payload) => {
+                if let Some(text) = loss_payload(payload.as_ref()) {
+                    let detail = format!("the segmentation device was lost: {text}");
+                    grana_gpu::report(grana_gpu::LostKind::Lost, detail.clone());
+                    return Err(Error::device(detail));
+                }
+                std::panic::resume_unwind(payload);
+            }
+        };
+        let prediction = match prediction {
+            Ok(prediction) => prediction,
+            Err(error) if loss_text(&error.to_string()) => {
+                let detail = format!("the segmentation device was lost: {error}");
+                grana_gpu::report(grana_gpu::LostKind::Lost, detail.clone());
+                return Err(Error::device(detail));
+            }
+            Err(error) => return Err(error),
+        };
         let labels = postprocess::labels(
             &prediction,
             spacing,
@@ -374,6 +392,25 @@ impl Copy {
             }
         }
     }
+}
+
+fn loss_text(text: &str) -> bool {
+    [
+        "DevicePoisoned",
+        "device was lost",
+        "device is lost",
+        "DeviceLost",
+    ]
+    .iter()
+    .any(|token| text.contains(token))
+}
+
+fn loss_payload(payload: &(dyn std::any::Any + Send)) -> Option<String> {
+    let text = payload
+        .downcast_ref::<&str>()
+        .copied()
+        .or_else(|| payload.downcast_ref::<String>().map(String::as_str))?;
+    loss_text(text).then(|| text.to_string())
 }
 
 #[derive(Clone, Copy)]

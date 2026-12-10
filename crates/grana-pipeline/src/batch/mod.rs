@@ -26,7 +26,7 @@ use crate::capture::Capture;
 use discover::dataset_workers;
 use gate::Gate;
 use pipeline::{analyse, artifacts};
-use resume::{Evidence, build, completed, completed_quick, hashed, metadata_evidence};
+use resume::{Evidence, build, completed, sampled};
 
 pub use discover::{DatasetEntry, dataset_name, default_jobs, discover};
 pub use grana_report::{
@@ -87,7 +87,7 @@ const CAPACITY: usize = 64;
 
 pub const MAX_JOBS: usize = 16;
 
-const ANALYSIS_REVISION: u32 = 20;
+const ANALYSIS_REVISION: u32 = 21;
 
 pub struct Plan {
     pub protocol: Protocol,
@@ -742,22 +742,7 @@ fn work(plan: &Plan, task: &Task<'_>, rows: &Mutex<Vec<Option<Row>>>) {
     let dataset = &plan.datasets[index];
     let folder = plan.output.join(dataset.folder());
     let artifacts = artifacts(task.protocol, &dataset.title(), task.project, task.channels);
-    let quick = completed_quick(&folder, task.digest, &build(), &task.evidence, &artifacts);
-    let record = match quick {
-        Some(record) => Some(record),
-        None => match hashed(dataset.image_path(), task.cancel) {
-            Ok(Some(full)) => completed(
-                &folder,
-                task.digest,
-                &build(),
-                full.content,
-                &artifacts,
-                full.modified,
-            ),
-            Ok(None) => None,
-            Err(_) => None,
-        },
-    };
+    let record = completed(&folder, task.digest, &build(), &task.evidence, &artifacts);
     if let Some(record) = record {
         let detail = marked(record.detail.clone(), task.corrected);
         let _ = task.events.send(Event::Dataset {
@@ -893,7 +878,7 @@ fn evidence_of(
                     if faults[index].is_some() {
                         continue;
                     }
-                    match metadata_evidence(plan.datasets[index].image_path(), cancel) {
+                    match sampled(plan.datasets[index].image_path(), cancel) {
                         Ok(Some(found)) => {
                             collected.lock().unwrap_or_else(|error| error.into_inner())[index] =
                                 Some(Ok(found));

@@ -5,9 +5,13 @@ pub struct SystemClipboard {
 }
 
 impl SystemClipboard {
-    pub fn new() -> Self {
-        Self {
-            clipboard: arboard::Clipboard::new().expect("the system clipboard is available"),
+    pub fn new() -> Option<Self> {
+        match arboard::Clipboard::new() {
+            Ok(clipboard) => Some(Self { clipboard }),
+            Err(error) => {
+                grana_log::alert!("grana: the system clipboard is unavailable: {error}");
+                None
+            }
         }
     }
 }

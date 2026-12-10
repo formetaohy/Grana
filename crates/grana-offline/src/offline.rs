@@ -295,10 +295,10 @@ impl Offline {
                 export.discard();
                 return Outcome::Cancelled;
             }
-            if let Some(detail) = grana_gpu::health() {
+            if let Some(report) = grana_gpu::health() {
                 export.discard();
                 return Outcome::Failed {
-                    detail: Fault::external(detail),
+                    detail: Fault::external(report.detail),
                 };
             }
             let pose = export.pose();

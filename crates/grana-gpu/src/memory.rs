@@ -1,4 +1,4 @@
-use std::sync::Mutex;
+use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 use wgpu::{AdapterInfo, DeviceType};
@@ -8,9 +8,19 @@ pub const CAP: &str = "GRANA_GPU_BUDGET";
 const REFRESH: Duration = Duration::from_millis(250);
 
 pub fn cap() -> Option<u64> {
-    let text = std::env::var(CAP).ok()?;
-    let megabytes = text.trim().parse::<u64>().ok()?;
-    Some(megabytes.max(64) << 20)
+    static STATE: OnceLock<Option<u64>> = OnceLock::new();
+    *STATE.get_or_init(|| {
+        let text = std::env::var(CAP).ok()?;
+        match text.trim().parse::<u64>() {
+            Ok(megabytes) => Some(megabytes.max(64) << 20),
+            Err(error) => {
+                grana_log::alert!(
+                    "grana: {CAP}={text:?} is not a number of megabytes and is ignored: {error}"
+                );
+                None
+            }
+        }
+    })
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

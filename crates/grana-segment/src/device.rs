@@ -9,6 +9,9 @@ use crate::error::Error;
 static DEVICE: OnceLock<Device> = OnceLock::new();
 
 pub(crate) fn open() -> Result<Device> {
+    if let Some(report) = grana_gpu::health() {
+        return Err(Error::device(report.detail));
+    }
     if let Some(device) = DEVICE.get() {
         return Ok(device.clone());
     }

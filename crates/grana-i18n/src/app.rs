@@ -5,7 +5,13 @@ labels! {
     unsaved_detail => "The analysis has unsaved changes. Save them before continuing?" / "分析中有未保存的更改。是否在继续前保存？";
     recalibrate => "Change the voxel size?" / "更改体素尺寸？";
     device_lost => "Graphics device lost" / "图形设备丢失";
-    device_lost_detail => "The graphics device was lost, so grana stopped. The analysis was written to the recovery store; reopen grana to restore it." / "图形设备已丢失，Grana 已停止。分析已写入恢复存储，重新打开 Grana 即可恢复。";
+    stopped => "Grana stopped" / "Grana 已停止";
+    lost_unknown => "Unknown device failure" / "未知设备故障";
+    lost_destroyed => "The device was destroyed from inside the process" / "设备被进程内部销毁";
+    lost_out_of_memory => "Graphics memory exhausted" / "显存耗尽";
+    lost_internal => "The graphics driver reported an internal failure" / "驱动报告内部故障";
+    recovery_saved => "The analysis was written to the recovery store; reopen grana to restore it." / "分析已写入恢复存储，重新打开 Grana 即可恢复。";
+    recovery_nothing => "There was no unsaved analysis to store." / "没有尚未保存的分析需要写入。";
     open_anything => "Open a dataset, project or image" / "打开数据集、项目或图像";
     open_folder => "Open a folder" / "打开文件夹";
     supported_files => "Datasets, projects and images" / "数据集、项目与图像";
@@ -39,6 +45,7 @@ labels! {
 use crate::messages;
 
 messages! {
+    recovery_failed(detail: &str) => "The recovery snapshot could not be written ({detail}); the unsaved analysis will be lost." / "恢复快照无法写入（{detail}）；未保存的分析将丢失。";
     saved(path: &str) => "saved {path}" / "已保存 {path}";
     recalibrate_convert(held: &str) => "The scene still holds {held}. Converting keeps the same voxels and rescales their lengths, areas and volumes; discarding drops them. Undo restores either." / "场景中仍有 {held}。换算保留同一批体素，按新标定重算长度、面积与体积；放弃则丢弃它们。两者都可撤销。";
     unsaved_field(name: &str) => "The analysis of {name} has unsaved changes. Save it in a project before continuing?" / "{name} 的分析有未保存的更改。是否在继续前保存为项目？";

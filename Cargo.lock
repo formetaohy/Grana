@@ -4041,6 +4041,7 @@ dependencies = [
  "burn",
  "burn-cubecl",
  "cubek",
+ "grana-gpu",
  "half",
  "rayon",
  "thiserror 2.0.21",

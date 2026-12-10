@@ -8,6 +8,7 @@ repository.workspace = true
 
 [dependencies]
 burn = { workspace = true }
+grana-gpu = { workspace = true }
 burn-cubecl = { workspace = true }
 cubek = { workspace = true }
 half = { workspace = true }

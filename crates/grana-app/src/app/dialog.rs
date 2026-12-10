@@ -41,7 +41,16 @@ impl Service {
             .name("grana-dialog".to_string())
             .spawn(move || {
                 while let Ok(inquiry) = queue.recv() {
-                    let reply = ask(&inquiry, &window);
+                    let reply = match grana_exec::contain(|| ask(&inquiry, &window)) {
+                        Ok(reply) => reply,
+                        Err(fault) => {
+                            grana_log::alert!(
+                                "the dialog worker failed: {}",
+                                fault.describe("the file dialog").to_string()
+                            );
+                            Reply::Cancelled
+                        }
+                    };
                     if sender.send(reply).is_err() {
                         return;
                     }
@@ -53,16 +62,19 @@ impl Service {
     }
 
     fn ask(&self, inquiry: Inquiry) {
-        self.requests
-            .send(inquiry)
-            .expect("the dialog worker answers until the window closes");
+        if self.requests.send(inquiry).is_err() {
+            grana_log::alert!("the dialog worker is not accepting inquiries");
+        }
     }
 
     fn poll(&self) -> Option<Reply> {
         match self.results.try_recv() {
             Ok(reply) => Some(reply),
             Err(TryRecvError::Empty) => None,
-            Err(TryRecvError::Disconnected) => panic!("the dialog worker stopped"),
+            Err(TryRecvError::Disconnected) => {
+                grana_log::alert!("the dialog worker stopped");
+                Some(Reply::Cancelled)
+            }
         }
     }
 }

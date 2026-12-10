@@ -29,14 +29,21 @@ pub fn projection(value: &str) -> Option<Projection> {
 
 pub(crate) fn configure_budget() {
     static ONCE: Once = Once::new();
-    ONCE.call_once(|| {
-        let bytes = grana_gpu::physical_memory().expect("the system reports its physical memory");
-        grana_store::Budget::shared().set_total(bytes);
-        grana_log::info!(
-            target: "grana::cache",
-            total = bytes,
-            "the cache ledger reports its total"
-        );
+    ONCE.call_once(|| match grana_gpu::physical_memory() {
+        Some(bytes) => {
+            grana_store::Budget::shared().set_total(bytes);
+            grana_log::info!(
+                target: "grana::cache",
+                total = bytes,
+                "the cache ledger reports its total"
+            );
+        }
+        None => {
+            grana_log::warn!(
+                target: "grana::cache",
+                "the system reports no physical memory; the cache ledger keeps its default total"
+            );
+        }
     });
 }
 

@@ -87,6 +87,7 @@ use grana_pipeline::{
 use grana_protocol::{NamedViewSpec, Protocol, Staged, Step, ViewSpec};
 pub use localization::Localizations;
 use mesh::{Meshes, Outcome as MeshOutcome};
+pub use recover::RecoveryWrite;
 use recover::{Restore, Restored};
 use stitch::Stitch;
 use surface::Surfaces;
@@ -1026,7 +1027,7 @@ impl Session {
         self.tasks.deriving()
     }
     pub fn write_progress(&self) -> Option<(Label, usize, usize)> {
-        self.tasks.progress()
+        self.tasks.progress().or_else(|| self.surface_progress())
     }
     pub fn request(&mut self, stream: Stream<'_>) {
         self.drain_shed();

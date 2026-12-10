@@ -85,6 +85,6 @@ fn current(path: &Path, tiles: &[Source]) -> bool {
         tile.path()
             .and_then(|path| std::fs::metadata(path).ok())
             .and_then(|metadata| metadata.modified().ok())
-            .is_none_or(|modified| modified <= stitched)
+            .is_some_and(|modified| modified <= stitched)
     })
 }
