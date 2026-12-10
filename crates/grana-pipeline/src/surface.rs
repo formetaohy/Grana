@@ -141,17 +141,21 @@ struct Held {
 }
 
 impl Cache {
-    pub fn new(channels: Arc<Channels>, scene: &Scene) -> Self {
+    pub fn new(channels: Arc<Channels>, scene: &Scene) -> Result<Self, Fault> {
         Self::with_disk_cache(channels, scene, disk::default_root())
     }
 
-    pub fn with_disk_cache(channels: Arc<Channels>, scene: &Scene, root: Option<PathBuf>) -> Self {
+    pub fn with_disk_cache(
+        channels: Arc<Channels>,
+        scene: &Scene,
+        root: Option<PathBuf>,
+    ) -> Result<Self, Fault> {
         let stamp = stamp(scene);
         let disk = channels.identity().and_then(|namespace| {
             root.as_deref()
                 .and_then(|root| disk::Store::open(root, namespace, stamp))
         });
-        Self {
+        Ok(Self {
             channels,
             drifts: scene.drifts().clone(),
             stamp,
@@ -163,9 +167,9 @@ impl Cache {
             held: RwLock::new(Held::default()),
             tracing: Mutex::new(()),
             store: SpillStore::temporary(SPILL_BUDGET)
-                .expect("a traced surface cache opens its spill store"),
+                .map_err(|error| Fault::external(error.to_string()))?,
             disk,
-        }
+        })
     }
 
     pub fn stamp(&self) -> u64 {

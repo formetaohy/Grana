@@ -99,7 +99,7 @@ impl Capture for OfflineCapture {
             }
         };
         let surfaces = Arc::new(crate::surfaces::Traced::new(Arc::new(
-            grana_pipeline::surface::Cache::new(Arc::clone(&rendered), scene),
+            grana_pipeline::surface::Cache::new(Arc::clone(&rendered), scene)?,
         )));
         let task = Task {
             plan: Plan {

@@ -158,9 +158,9 @@ impl Session {
             return false;
         };
         let index = set
-            .frame_shared(time)
+            .frame_handle(time)
             .and_then(|frame| frame.index_of(object));
-        if index.is_none_or(|index| !set.visible_object(time, index)) {
+        if index.is_none_or(|index| !set.visible_object(time, index).unwrap_or(false)) {
             return false;
         }
         self.execute(Command::SetObjectHidden {
@@ -277,7 +277,8 @@ impl Session {
                     .into_iter()
                     .filter_map(|row| table.observation(row as usize).molecule())
                     .collect::<BTreeSet<_>>();
-                for (time, frame) in object.frames() {
+                for item in object.frames() {
+                    let (time, frame) = item?;
                     let Some(spots) = frame.spots() else {
                         continue;
                     };
@@ -405,9 +406,20 @@ impl Session {
             let Some(scene) = self.scene.as_mut() else {
                 return false;
             };
-            let Some(derived) = scene.filter_object(source, "filtered", criteria) else {
-                self.notices.say(Message::error(Notice::ObjectSetBeDerived));
-                return false;
+            let derived = match scene.filter_object(source, "filtered", criteria) {
+                Ok(Some(derived)) => derived,
+                Ok(None) => {
+                    self.notices.say(Message::error(Notice::ObjectSetBeDerived));
+                    return false;
+                }
+                Err(detail) => {
+                    self.notices.say(Message::error(Notice::context(
+                        What::Applying,
+                        self.measure_name(),
+                        Notice::fault(detail),
+                    )));
+                    return false;
+                }
             };
             if let Err(detail) = scene.refresh_filtered(derived) {
                 self.notices.say(Message::error(Notice::context(
@@ -483,17 +495,16 @@ impl Session {
         let Some(scene) = self.scene.as_mut() else {
             return Err(Fault::DatasetNotOpen);
         };
-        let frames = (0..scene.frame_count())
-            .map(|time| {
-                scene
-                    .objects
-                    .get(source)
-                    .and_then(|object| object.frame_shared(time))
-            })
-            .collect::<Vec<_>>();
+        let mut frames = Vec::new();
+        for time in 0..scene.frame_count() {
+            frames.push(match scene.objects.get(source) {
+                Some(object) => object.frame_shared(time)?,
+                None => None,
+            });
+        }
         for (time, frame) in frames.into_iter().enumerate() {
             if let Some(frame) = frame {
-                scene.install_shared(set, time as u32, frame);
+                scene.install_shared(set, time as u32, frame)?;
             }
         }
         scene.apply_curation(set)?;
@@ -699,20 +710,36 @@ impl Session {
                 return;
             }
         };
+        let mut install_failure = None;
         let installed = self.scene.as_mut().is_some_and(|scene| {
             if scene.objects.get(queued.set).is_none() {
                 return false;
             }
             for (time, frame) in frames {
-                match frame {
+                let outcome = match frame {
                     Some(frame) => scene.install_shared(queued.set, time, frame),
                     None => scene.install_optional(queued.set, time, None),
                 };
+                if let Err(detail) = outcome {
+                    install_failure = Some(detail);
+                    return false;
+                }
             }
             scene.clear_tracks(queued.set);
             true
         });
         if !installed {
+            if let Some(detail) = install_failure {
+                self.rollback_edit(&queued);
+                self.notices.say(Message::error(Notice::context(
+                    What::Applying,
+                    self.object_name(queued.set),
+                    Notice::fault(detail),
+                )));
+                if self.recipe_matches_edit(queued.set) {
+                    self.abort_recipe();
+                }
+            }
             return;
         }
         match queued.follow {
@@ -839,12 +866,21 @@ impl Session {
         let target = match target {
             Some(target) => target,
             None => {
-                let Some(target) = self.scene.as_mut().and_then(|scene| {
-                    scene.masked_object(request.set, "masked", vec![stroke.clone()])
-                }) else {
-                    self.notices
-                        .say(Message::error(Notice::ObjectSetDerivesMask));
-                    return false;
+                let outcome = match self.scene.as_mut() {
+                    Some(scene) => scene.masked_object(request.set, "masked", vec![stroke.clone()]),
+                    None => Ok(None),
+                };
+                let target = match outcome {
+                    Ok(Some(target)) => target,
+                    Ok(None) => {
+                        self.notices
+                            .say(Message::error(Notice::ObjectSetDerivesMask));
+                        return false;
+                    }
+                    Err(detail) => {
+                        self.notices.say(Message::error(Notice::fault(detail)));
+                        return false;
+                    }
                 };
                 created = true;
                 target
@@ -998,14 +1034,21 @@ impl Session {
                 (source, set)
             }
             None => {
-                let Some(edited) = self
-                    .scene
-                    .as_mut()
-                    .and_then(|scene| scene.edited_object(set, "edited", plan))
-                else {
-                    self.notices
-                        .say(Message::error(Notice::SurfaceEditsDeriveObjectSet));
-                    return false;
+                let outcome = match self.scene.as_mut() {
+                    Some(scene) => scene.edited_object(set, "edited", plan),
+                    None => Ok(None),
+                };
+                let edited = match outcome {
+                    Ok(Some(edited)) => edited,
+                    Ok(None) => {
+                        self.notices
+                            .say(Message::error(Notice::SurfaceEditsDeriveObjectSet));
+                        return false;
+                    }
+                    Err(detail) => {
+                        self.notices.say(Message::error(Notice::fault(detail)));
+                        return false;
+                    }
                 };
                 created = true;
                 (set, edited)
@@ -1108,7 +1151,7 @@ fn surface_plan(
     if kind == SurfaceEditKind::Merge && unique.len() < 2 {
         return Err(Fault::MergeTwoSurfaces);
     }
-    let Some(frame) = object.frame_shared(time) else {
+    let Some(frame) = object.frame_shared(time)? else {
         return Err(Fault::EditNoSurface);
     };
     if frame.kind() != ObjectKind::Surfaces {
@@ -1159,7 +1202,7 @@ fn counterparts(
     recorded_time: u32,
     ids: &[ObjectId],
 ) -> Option<Vec<ObjectAnchor>> {
-    let frame = object.frame_shared(current)?;
+    let frame = object.frame_shared(current).ok()??;
     if frame.kind() != ObjectKind::Surfaces {
         return None;
     }

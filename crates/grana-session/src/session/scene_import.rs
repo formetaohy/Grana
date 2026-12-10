@@ -159,6 +159,7 @@ impl Session {
                 };
                 let mut nodes = Vec::new();
                 let mut frames_ids = Vec::new();
+                let mut install_failure = None;
                 let built = {
                     let objects = &mut scene.objects;
                     let mut install = |time: u32, frame: ObjectFrame| {
@@ -168,7 +169,11 @@ impl Session {
                             |(index, centroid)| held.get(index).map(|id| (time, id, centroid)),
                         ));
                         frames_ids.push((time, held));
-                        objects.install(set, time, frame);
+                        if let Err(fault) = objects.install(set, time, frame)
+                            && install_failure.is_none()
+                        {
+                            install_failure = Some(fault);
+                        }
                     };
                     match object.kind() {
                         ImportedKind::Surfaces => {
@@ -181,6 +186,10 @@ impl Session {
                             filaments(object, &geometry, &store, &mut sampling, &mut install, &ids)
                         }
                     }
+                };
+                let built = match install_failure {
+                    Some(fault) => Err(fault),
+                    None => built,
                 };
                 match built {
                     Ok(installed) if installed > 0 => {}
@@ -217,7 +226,9 @@ impl Session {
                         &links,
                     ) {
                         Ok(Some(tracks)) => {
-                            scene.objects.install_tracks(set, tracks);
+                            if let Err(fault) = scene.objects.install_tracks(set, tracks) {
+                                failed.push(ImportNote::new(object.name(), &fault.to_string()));
+                            }
                         }
                         Ok(None) => {}
                         Err(fault) => {

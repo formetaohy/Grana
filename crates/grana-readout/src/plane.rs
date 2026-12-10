@@ -1,7 +1,7 @@
 use std::ops::Range;
 use std::sync::OnceLock;
 
-use grana_store::{LruCache, Pool};
+use grana_store::{Pages, Pool};
 use grana_volume::VoxelFormat;
 use openreadout_core::{PixelType, Plane};
 
@@ -21,9 +21,9 @@ pub(crate) struct View {
     pub(crate) format: VoxelFormat,
 }
 
-pub(crate) fn planes() -> &'static LruCache<Key, Plane> {
-    static PLANES: OnceLock<LruCache<Key, Plane>> = OnceLock::new();
-    PLANES.get_or_init(|| LruCache::pooled(Pool::Readout, |plane: &Plane| plane.data.len() as u64))
+pub(crate) fn planes() -> &'static Pages<Key, Plane, crate::error::Error> {
+    static PLANES: OnceLock<Pages<Key, Plane, crate::error::Error>> = OnceLock::new();
+    PLANES.get_or_init(|| Pages::pooled(Pool::Readout, |plane: &Plane| plane.data.len() as u64))
 }
 
 pub(crate) trait Sample: Send {

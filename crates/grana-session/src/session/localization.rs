@@ -227,7 +227,7 @@ impl Session {
             .localization()
             .ok_or(Fault::LocalizationTableRender)?;
         let spec = source.spec().fitted(scene.frame_count());
-        let window = LocalizationWindow::of(object, spec.frames());
+        let window = LocalizationWindow::of(object, spec.frames())?;
         if window.is_empty() {
             return Err(Fault::LocalizationNoFrames);
         }
@@ -281,7 +281,7 @@ impl Session {
         let source = object
             .localization()
             .ok_or(Fault::LocalizationTableCluster)?;
-        let window = LocalizationWindow::of(object, [0, scene.frame_count() - 1]);
+        let window = LocalizationWindow::of(object, [0, scene.frame_count() - 1])?;
         if window.is_empty() {
             return Err(Fault::LocalizationNoFrames);
         }
@@ -399,7 +399,7 @@ impl Session {
             };
             let spec = source.spec().fitted(scene.frame_count());
             sources.push(CompositionSource::new(
-                LocalizationWindow::of(object, spec.frames()),
+                LocalizationWindow::of(object, spec.frames())?,
                 spec,
                 object.color(),
             ));
@@ -440,7 +440,7 @@ impl Session {
                 .ok_or(Fault::LocalizationTableExport)?;
             let spec = source.spec().fitted(scene.frame_count());
             (
-                LocalizationWindow::of(object, spec.frames()),
+                LocalizationWindow::of(object, spec.frames())?,
                 spec,
                 source.pixel() * 0.001,
                 scene.dataset.pyramid().calibration(),

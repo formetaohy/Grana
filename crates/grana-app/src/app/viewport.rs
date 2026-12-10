@@ -304,7 +304,7 @@ impl App {
             .and_then(|object| object.provenance().source())
             .unwrap_or(set);
         let object = scene.objects.get(source)?;
-        let frame = object.frame_shared(scene.time())?;
+        let frame = object.frame_shared(scene.time()).ok()??;
         let ObjectFrame::Surfaces(surfaces) = frame.as_ref() else {
             return None;
         };

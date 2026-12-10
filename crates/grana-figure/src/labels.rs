@@ -58,21 +58,21 @@ impl Depth {
     }
 }
 
-pub fn labels(scene: &Scene, time: u32) -> Vec<Label> {
+pub fn labels(scene: &Scene, time: u32) -> Result<Vec<Label>, grana_i18n::Fault> {
     let clip = scene.clip;
     let mut labels = Vec::new();
     for set in scene.objects.iter() {
         if !scene.shown(set) || !set.labels() {
             continue;
         }
-        let Some(frame) = set.frame_shared(time) else {
+        let Some(frame) = set.frame_shared(time)? else {
             continue;
         };
         let metric = set.label_metric();
         let values = scene.label_values(set);
         let anchors = frame.anchors();
         for (index, anchor) in anchors.into_iter().enumerate() {
-            if !set.visible_object(time, index) {
+            if !set.visible_object(time, index)? {
                 continue;
             }
             let position = anchor.position();
@@ -96,7 +96,7 @@ pub fn labels(scene: &Scene, time: u32) -> Vec<Label> {
             });
         }
     }
-    labels
+    Ok(labels)
 }
 
 fn text(metric: Option<grana_scene::ObjectColor>, value: Option<f32>, index: usize) -> String {

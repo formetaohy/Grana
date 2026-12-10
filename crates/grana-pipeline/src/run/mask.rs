@@ -32,7 +32,7 @@ pub fn mask(
         if frame >= source.frames() {
             return Err(Fault::EditFrame { frame });
         }
-        let Some(current) = source.frame(frame) else {
+        let Some(current) = source.frame(frame)? else {
             return Err(Fault::EditNoObjects { frame });
         };
         let ObjectFrame::Surfaces(set) = current.as_ref() else {

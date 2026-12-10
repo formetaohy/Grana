@@ -1,7 +1,7 @@
 use std::path::Path;
 use std::sync::{Arc, OnceLock};
 
-use grana_store::{LruCache, Pool};
+use grana_store::{Pages, Pool};
 use grana_volume::{NoData, Placement, VoxelData, VoxelFormat};
 
 use crate::codec::{Block as CodecBlock, Compression, reverse_predictor, swap};
@@ -22,7 +22,7 @@ const PREDICTOR_NONE: u64 = 1;
 const PREDICTOR_HORIZONTAL: u64 = 2;
 const PREDICTOR_FLOATING: u64 = 3;
 
-type Cache = LruCache<(u64, usize, usize, u32, usize), VoxelData>;
+type Cache = Pages<(u64, usize, usize, u32, usize), VoxelData, Error>;
 
 #[derive(Default)]
 pub(crate) struct Scratch {

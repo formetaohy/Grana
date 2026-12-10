@@ -92,7 +92,7 @@ impl SplatCache {
         key: u64,
         choice: Choice,
         available: u64,
-    ) -> Prepared {
+    ) -> Result<Prepared, String> {
         let range = range(set, scene.time(), scene.frame_count());
         let projected = range[0] != range[1];
         let present = (range[0]..=range[1]).any(|time| set.frame_stamp(time).is_some());
@@ -102,7 +102,7 @@ impl SplatCache {
         let entry = &mut self.sets[index];
         if !present {
             entry.levels = std::array::from_fn(|_| Level::default());
-            return Prepared {
+            return Ok(Prepared {
                 chunks: Vec::new(),
                 members: SplatMembers {
                     key,
@@ -110,7 +110,7 @@ impl SplatCache {
                     levels: std::array::from_fn(|_| None),
                 },
                 used: 0,
-            };
+            });
         }
         let stamp = set.revision().raw();
         if entry.weight.as_ref().is_none_or(|held| {
@@ -130,6 +130,14 @@ impl SplatCache {
             choice
         };
         let object_frames = frames(scene, set);
+        let mut visible_flags = Vec::with_capacity(object_frames.len());
+        for frame in &object_frames {
+            let flags = (0..frame.spots.len())
+                .map(|index| set.visible_object(frame.time, index))
+                .collect::<Result<Vec<_>, _>>()
+                .map_err(|error| error.to_string())?;
+            visible_flags.push((frame.time, flags));
+        }
         let group_colored = set
             .localization()
             .is_some_and(grana_scene::LocalizationSource::group_colored);
@@ -148,7 +156,14 @@ impl SplatCache {
                 set.color()
             }
         };
-        let visible = |time: u32, index: usize| set.visible_object(time, index);
+        let visible = |time: u32, index: usize| {
+            visible_flags
+                .iter()
+                .find(|(held, _)| *held == time)
+                .and_then(|(_, flags)| flags.get(index))
+                .copied()
+                .unwrap_or(false)
+        };
         let look = spot::Look {
             color: &color,
             visible: &visible,
@@ -259,7 +274,7 @@ impl SplatCache {
         }
         let Some((tier, used)) = chosen else {
             entry.evict(tick, None);
-            return Prepared {
+            return Ok(Prepared {
                 chunks: Vec::new(),
                 members: SplatMembers {
                     key,
@@ -267,7 +282,7 @@ impl SplatCache {
                     levels: std::array::from_fn(|_| None),
                 },
                 used: 0,
-            };
+            });
         };
         let level = &entry.levels[tier as usize];
         let held = level
@@ -293,7 +308,7 @@ impl SplatCache {
         )
         .pickable(held.members.is_some());
         entry.evict(tick, Some(tier));
-        Prepared {
+        Ok(Prepared {
             chunks: vec![chunk],
             members: SplatMembers {
                 key,
@@ -301,7 +316,7 @@ impl SplatCache {
                 levels: members,
             },
             used,
-        }
+        })
     }
 }
 
@@ -355,7 +370,12 @@ pub(crate) fn range(set: &ObjectSet, time: u32, frames: u32) -> [u32; 2] {
 pub(crate) fn frames(scene: &Scene, set: &ObjectSet) -> Vec<Frame> {
     let [start, end] = range(set, scene.time(), scene.frame_count());
     (start..=end)
-        .filter_map(|time| Some(Frame::new(time, set.spot_frame(time)?)))
+        .filter_map(|time| {
+            set.spot_frame(time)
+                .ok()
+                .flatten()
+                .map(|spots| Frame::new(time, spots))
+        })
         .collect()
 }
 
@@ -368,7 +388,7 @@ fn measure_weight(set: &ObjectSet, range: [u32; 2], projected: bool) -> Option<S
     };
     let mut picked = Vec::with_capacity(sampled.len());
     for time in sampled {
-        if let Some(spots) = set.spot_frame(time) {
+        if let Some(spots) = set.spot_frame(time).ok().flatten() {
             picked.push(spots);
         }
     }

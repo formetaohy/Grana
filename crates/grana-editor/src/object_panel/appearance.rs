@@ -24,9 +24,9 @@ pub(super) fn appearance_fields<'a>(
             Item::Object(object)
                 if selection.set == id
                     && set
-                        .frame_shared(time)
+                        .frame_handle(time)
                         .and_then(|frame| frame.index_of(object))
-                        .is_some_and(|index| set.visible_object(time, index)) =>
+                        .is_some_and(|index| set.visible_object(time, index).unwrap_or(false)) =>
             {
                 Some(object)
             }

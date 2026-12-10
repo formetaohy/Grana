@@ -34,15 +34,25 @@ impl LocalizationFrames for LocalizationCloud {
     }
 
     fn points(&self, time: u32) -> Vec<LocalizationPoint> {
-        let Some(spots) = self.0.spot_frame(time) else {
+        let spots = match self.0.spot_frame(time) {
+            Ok(Some(spots)) => spots,
+            Ok(None) | Err(_) => return Vec::new(),
+        };
+        let flags = spots
+            .spots()
+            .iter()
+            .enumerate()
+            .map(|(index, spot)| self.0.visible_spot(time, index, spot))
+            .collect::<Result<Vec<_>, _>>();
+        let Ok(flags) = flags else {
             return Vec::new();
         };
         spots
             .spots()
             .iter()
-            .enumerate()
-            .filter(|(index, spot)| self.0.visible_spot(time, *index, spot))
-            .map(|(_, spot)| LocalizationPoint::new(spot.center(), spot.sigma()))
+            .zip(flags)
+            .filter(|(_, visible)| *visible)
+            .map(|(spot, _)| LocalizationPoint::new(spot.center(), spot.sigma()))
             .collect()
     }
 }

@@ -432,8 +432,11 @@ impl Session {
                             Job::Recut(_) => !self.recut_current(index, set),
                             _ => false,
                         };
-                        if !stale && let Some(scene) = self.scene.as_mut() {
-                            scene.install(set, time, frame);
+                        if !stale
+                            && let Some(scene) = self.scene.as_mut()
+                            && let Err(detail) = scene.install(set, time, frame)
+                        {
+                            self.notices.say(Message::error(Notice::fault(detail)));
                         }
                         if matches!(job, Job::Recut(_)) {
                             let input = if stale { None } else { self.recut_input(set) };
@@ -483,8 +486,10 @@ impl Session {
                     {
                         continue;
                     }
-                    if let Some(scene) = self.scene.as_mut() {
-                        scene.install_tracks(set, tracks);
+                    if let Some(scene) = self.scene.as_mut()
+                        && let Err(detail) = scene.install_tracks(set, tracks)
+                    {
+                        self.notices.say(Message::error(Notice::fault(detail)));
                     }
                 }
                 Update::Relation(time, frame) => {
@@ -809,7 +814,7 @@ impl Session {
             }
             if let Some(scene) = self.scene.as_mut() {
                 let applied = if recut {
-                    Ok(scene.reapply_hidden(set))
+                    scene.reapply_hidden(set)
                 } else {
                     scene.apply_curation(set)
                 };
@@ -1344,8 +1349,10 @@ impl Session {
             scene.clear_tracks(set);
         }
         self.record_progress(Job::Detect(set), 0, 0, 0);
-        if let Some(scene) = self.scene.as_mut() {
-            scene.begin_replace(set);
+        if let Some(scene) = self.scene.as_mut()
+            && let Err(detail) = scene.begin_replace(set)
+        {
+            self.notices.say(Message::error(Notice::fault(detail)));
         }
         let Some(input) = self.detect_input(set) else {
             return;
@@ -1593,8 +1600,10 @@ impl Session {
         object.detected() > 0
             && (0..scene.frame_count()).all(|time| {
                 object
-                    .frame_shared(time)
-                    .is_none_or(|frame| match frame.as_ref() {
+                    .frame_handle(time)
+                    .as_ref()
+                    .and_then(|frame| frame.resident_frame())
+                    .is_none_or(|frame| match frame {
                         ObjectFrame::Surfaces(surface) => surface.cuttable(),
                         _ => false,
                     })
@@ -1658,7 +1667,10 @@ impl Session {
             return;
         }
         let mut detections = vec![Vec::new(); scene.frame_count() as usize];
-        for (time, frame) in object.frames() {
+        for item in object.frames() {
+            let Ok((time, frame)) = item else {
+                continue;
+            };
             detections[time as usize] = frame.detections();
         }
         let params = object
@@ -1967,8 +1979,12 @@ impl Session {
         if drift.is_empty() || reference >= drift.frames() || reference == drift.reference() {
             return;
         }
-        if scene.set_drift(drift.referenced_at(reference)) {
-            self.realign();
+        match scene.set_drift(drift.referenced_at(reference)) {
+            Ok(true) => self.realign(),
+            Ok(false) => {}
+            Err(detail) => {
+                self.notices.say(Message::error(Notice::fault(detail)));
+            }
         }
     }
 
@@ -1987,8 +2003,12 @@ impl Session {
         }
         let offset =
             offset.map(|value| value.clamp(-grana_scene::Drift::LIMIT, grana_scene::Drift::LIMIT));
-        if scene.set_drift(drift.placed(time, offset)) {
-            self.realign();
+        match scene.set_drift(drift.placed(time, offset)) {
+            Ok(true) => self.realign(),
+            Ok(false) => {}
+            Err(detail) => {
+                self.notices.say(Message::error(Notice::fault(detail)));
+            }
         }
     }
 
@@ -1996,8 +2016,12 @@ impl Session {
         let Some(scene) = self.scene.as_mut() else {
             return;
         };
-        if scene.clear_drift(scene.selected) {
-            self.realign();
+        match scene.clear_drift(scene.selected) {
+            Ok(true) => self.realign(),
+            Ok(false) => {}
+            Err(detail) => {
+                self.notices.say(Message::error(Notice::fault(detail)));
+            }
         }
     }
 
@@ -2141,8 +2165,12 @@ impl Session {
         let Some(scene) = self.scene.as_mut() else {
             return;
         };
-        if scene.set_registration(grana_scene::Registration::default()) {
-            self.realign();
+        match scene.set_registration(grana_scene::Registration::default()) {
+            Ok(true) => self.realign(),
+            Ok(false) => {}
+            Err(detail) => {
+                self.notices.say(Message::error(Notice::fault(detail)));
+            }
         }
     }
 
@@ -2152,8 +2180,10 @@ impl Session {
                 .say(Message::info(Notice::DriftCorrectionFinishedWhileDocument));
             return;
         };
-        if let Some(scene) = self.scene.as_mut() {
-            scene.set_drift(drift);
+        if let Some(scene) = self.scene.as_mut()
+            && let Err(detail) = scene.set_drift(drift)
+        {
+            self.notices.say(Message::error(Notice::fault(detail)));
         }
         self.realign();
         self.commit_edit(recording);
@@ -2166,8 +2196,10 @@ impl Session {
             ));
             return;
         };
-        if let Some(scene) = self.scene.as_mut() {
-            scene.set_registration(registration);
+        if let Some(scene) = self.scene.as_mut()
+            && let Err(detail) = scene.set_registration(registration)
+        {
+            self.notices.say(Message::error(Notice::fault(detail)));
         }
         self.realign();
         self.commit_edit(recording);
@@ -2197,11 +2229,12 @@ fn fiducial_points(scene: &Scene, set: ObjectSetId) -> Vec<[f32; 3]> {
     if !grouped {
         let mut points = Vec::new();
         for time in 0..object.frame_count() {
-            let Some(frame) = object.frame_shared(time) else {
-                continue;
+            let frame = match object.frame_shared(time) {
+                Ok(Some(frame)) => frame,
+                Ok(None) | Err(_) => continue,
             };
             for (index, spot) in frame.spots_of().iter().enumerate() {
-                if object.visible_object(time, index) {
+                if object.visible_object(time, index).unwrap_or(false) {
                     points.push(spot.center());
                 }
             }
@@ -2210,14 +2243,15 @@ fn fiducial_points(scene: &Scene, set: ObjectSetId) -> Vec<[f32; 3]> {
     }
     let mut groups = std::collections::BTreeMap::<u32, (u32, [f64; 3])>::new();
     for time in 0..object.frame_count() {
-        let Some(frame) = object.frame_shared(time) else {
-            continue;
+        let frame = match object.frame_shared(time) {
+            Ok(Some(frame)) => frame,
+            Ok(None) | Err(_) => continue,
         };
         for (index, spot) in frame.spots_of().iter().enumerate() {
             let Some(group) = spot.group() else {
                 continue;
             };
-            if !object.visible_object(time, index) {
+            if !object.visible_object(time, index).unwrap_or(false) {
                 continue;
             }
             let entry = groups.entry(group).or_insert((0, [0.0; 3]));

@@ -130,12 +130,15 @@ impl FrameSlot {
         self.frame.as_ref().map_or(0, Frame::objects)
     }
 
-    fn shared(&self) -> Option<Arc<ObjectFrame>> {
-        self.frame.as_ref().map(Frame::shared)
+    fn shared(&self) -> Result<Option<Arc<ObjectFrame>>, grana_i18n::Fault> {
+        self.frame.as_ref().map(Frame::shared).transpose()
     }
 
-    fn spot_frame(&self) -> Option<Arc<SpotSet>> {
-        self.frame.as_ref()?.spot_frame()
+    fn spot_frame(&self) -> Result<Option<Arc<SpotSet>>, grana_i18n::Fault> {
+        match self.frame.as_ref() {
+            Some(frame) => frame.spot_frame(),
+            None => Ok(None),
+        }
     }
 }
 
@@ -145,6 +148,8 @@ struct TrackBounds {
     metric: TrackColor,
     extent: Option<Extent>,
 }
+
+type Adoption = (Option<Arc<ObjectFrame>>, Readoption, Vec<ObjectId>);
 
 pub struct ObjectSet {
     id: ObjectSetId,
@@ -255,20 +260,20 @@ impl ObjectSet {
         self.source.clone()
     }
 
-    pub(crate) fn begin_replace(&mut self) -> bool {
+    pub(crate) fn begin_replace(&mut self) -> Result<bool, grana_i18n::Fault> {
         if self.replaced.is_some() {
-            return false;
+            return Ok(false);
         }
         let frames = self
             .frames
             .iter()
             .map(FrameSlot::shared)
-            .collect::<Vec<_>>();
+            .collect::<Result<Vec<_>, grana_i18n::Fault>>()?;
         if frames.iter().all(Option::is_none) {
-            return false;
+            return Ok(false);
         }
         self.replaced = Some(Arc::new(frames));
-        true
+        Ok(true)
     }
 
     pub(crate) fn end_replace(&mut self) -> bool {
@@ -843,7 +848,9 @@ impl ObjectSet {
         let Some(hidden) = self.hidden.get(time as usize) else {
             return false;
         };
-        self.frame_shared(time)
+        self.frames
+            .get(time as usize)
+            .and_then(|slot| slot.frame.as_ref())
             .and_then(|frame| frame.id_of(object))
             .is_some_and(|id| hidden.contains(id))
     }
@@ -858,19 +865,19 @@ impl ObjectSet {
         ids: &[ObjectId],
         hidden: bool,
         stamp: Revision,
-    ) -> bool {
+    ) -> Result<bool, grana_i18n::Fault> {
         let changed = self.hide(time, ids, hidden, stamp);
         if changed {
-            self.record_hidden(time);
+            self.record_hidden(time)?;
         }
-        changed
+        Ok(changed)
     }
 
     fn hide(&mut self, time: u32, ids: &[ObjectId], hidden: bool, stamp: Revision) -> bool {
         let Some(frame) = self
             .frames
             .get(time as usize)
-            .and_then(|slot| slot.shared())
+            .and_then(|slot| slot.frame.as_ref())
         else {
             return false;
         };
@@ -916,9 +923,9 @@ impl ObjectSet {
         true
     }
 
-    fn record_hidden(&mut self, time: u32) {
-        let Some(frame) = self.frame_shared(time) else {
-            return;
+    fn record_hidden(&mut self, time: u32) -> Result<(), grana_i18n::Fault> {
+        let Some(frame) = self.frame_shared(time)? else {
+            return Ok(());
         };
         let ids = self
             .hidden
@@ -945,6 +952,7 @@ impl ObjectSet {
         let curation = Arc::make_mut(&mut self.curation);
         curation.seed(counts.len());
         curation.record_hidden(time, records);
+        Ok(())
     }
 
     pub(crate) fn clear_hidden(&mut self, stamp: Revision) -> bool {
@@ -976,13 +984,13 @@ impl ObjectSet {
             "the hidden objects cover every frame of the set"
         );
         for (ids, slot) in hidden.iter().zip(&self.frames) {
-            let frame = slot.shared();
-            let live = ids.as_slice().iter().all(|id| {
-                frame.as_ref().map_or_else(
-                    || self.provenance.is_traced(),
-                    |frame| frame.index_of(*id).is_some(),
-                )
-            });
+            let live = match slot.frame.as_ref() {
+                Some(frame) => ids
+                    .as_slice()
+                    .iter()
+                    .all(|id| frame.index_of(*id).is_some()),
+                None => self.provenance.is_traced(),
+            };
             assert!(live, "a hidden object lives in the frame that hides it");
         }
         self.hidden = hidden;
@@ -1047,16 +1055,22 @@ impl ObjectSet {
         self.frames.get(time as usize).map_or(0, FrameSlot::objects)
     }
 
-    pub fn frame_shared(&self, time: u32) -> Option<Arc<ObjectFrame>> {
-        self.frames.get(time as usize)?.shared()
+    pub fn frame_shared(&self, time: u32) -> Result<Option<Arc<ObjectFrame>>, grana_i18n::Fault> {
+        match self.frames.get(time as usize) {
+            Some(slot) => slot.shared(),
+            None => Ok(None),
+        }
     }
 
     pub fn frame_handle(&self, time: u32) -> Option<Frame> {
         self.frames.get(time as usize)?.frame.clone()
     }
 
-    pub fn spot_frame(&self, time: u32) -> Option<Arc<SpotSet>> {
-        self.frames.get(time as usize)?.frame.as_ref()?.spot_frame()
+    pub fn spot_frame(&self, time: u32) -> Result<Option<Arc<SpotSet>>, grana_i18n::Fault> {
+        match self.frames.get(time as usize) {
+            Some(slot) => slot.spot_frame(),
+            None => Ok(None),
+        }
     }
 
     pub fn source(&self) -> ObjectSource {
@@ -1100,11 +1114,13 @@ impl ObjectSet {
             .map(|slot| slot.appearance)
     }
 
-    pub fn frames(&self) -> impl Iterator<Item = (u32, Arc<ObjectFrame>)> + '_ {
+    pub fn frames(
+        &self,
+    ) -> impl Iterator<Item = Result<(u32, Arc<ObjectFrame>), grana_i18n::Fault>> + '_ {
         self.frames.iter().enumerate().filter_map(|(time, slot)| {
             slot.frame
                 .as_ref()
-                .map(|frame| (time as u32, frame.shared()))
+                .map(|frame| frame.shared().map(|shared| (time as u32, shared)))
         })
     }
 
@@ -1313,8 +1329,13 @@ impl ObjectSet {
     }
 
     pub fn nucleus_frame(&self, time: u32) -> Option<(ObjectIds, Vec<SurfaceStatistics>)> {
-        let frame = self.frame_shared(time)?;
-        let ObjectFrame::Surfaces(set) = frame.as_ref() else {
+        let frame = self
+            .frames
+            .get(time as usize)?
+            .frame
+            .as_ref()?
+            .resident_frame()?;
+        let ObjectFrame::Surfaces(set) = frame else {
             return None;
         };
         Some((set.ids().clone(), set.objects().to_vec()))
@@ -1549,7 +1570,7 @@ impl ObjectSet {
                 set.source.observe(&frame.ids());
             }
         }
-        set.settle_pages();
+        let _ = set.settle_pages();
         let curation = Arc::make_mut(&mut set.curation);
         for (time, frame) in set.frames.iter().enumerate() {
             curation.set_applied(time as u32, frame.stamp);
@@ -1693,50 +1714,57 @@ impl ObjectSet {
             })
     }
 
-    pub fn filtered_object(&self, time: u32, object: usize) -> bool {
+    pub fn filtered_object(&self, time: u32, object: usize) -> Result<bool, grana_i18n::Fault> {
         match &self.visibility {
-            Visibility::All => true,
-            Visibility::Objects(ids) => self
-                .frame_shared(time)
-                .and_then(|frame| frame.id_of(object))
-                .is_some_and(|id| ids.contains(id)),
-            Visibility::Tracks(ids) => self
-                .frame_shared(time)
-                .and_then(|frame| frame.id_of(object))
-                .and_then(|id| self.track_at(time, id))
-                .is_some_and(|track| ids.contains(track)),
-            Visibility::Molecules { mask, rows } => self
+            Visibility::All => Ok(true),
+            Visibility::Objects(ids) => Ok(self
                 .frames
                 .get(time as usize)
-                .and_then(FrameSlot::spot_frame)
-                .and_then(|spots| spots.spots().get(object).and_then(|spot| spot.group()))
-                .and_then(|group| rows.get(&group).copied())
-                .is_some_and(|row| mask.contains(row as usize)),
+                .and_then(|slot| slot.frame.as_ref())
+                .and_then(|frame| frame.id_of(object))
+                .is_some_and(|id| ids.contains(id))),
+            Visibility::Tracks(ids) => Ok(self
+                .frames
+                .get(time as usize)
+                .and_then(|slot| slot.frame.as_ref())
+                .and_then(|frame| frame.id_of(object))
+                .and_then(|id| self.track_at(time, id))
+                .is_some_and(|track| ids.contains(track))),
+            Visibility::Molecules { mask, rows } => {
+                let spots = match self.frames.get(time as usize) {
+                    Some(slot) => slot.spot_frame()?,
+                    None => None,
+                };
+                Ok(spots
+                    .and_then(|spots| spots.spots().get(object).and_then(|spot| spot.group()))
+                    .and_then(|group| rows.get(&group).copied())
+                    .is_some_and(|row| mask.contains(row as usize)))
+            }
         }
     }
 
-    pub fn visible_object(&self, time: u32, object: usize) -> bool {
-        self.filtered_object(time, object)
+    pub fn visible_object(&self, time: u32, object: usize) -> Result<bool, grana_i18n::Fault> {
+        Ok(self.filtered_object(time, object)?
             && !self.hidden_object(time, object)
-            && self.localized_object(time, object)
+            && self.localized_object(time, object)?)
     }
 
-    fn localized_object(&self, time: u32, object: usize) -> bool {
+    fn localized_object(&self, time: u32, object: usize) -> Result<bool, grana_i18n::Fault> {
         let filter = self.localization_filter();
         if !filter.active() {
-            return true;
+            return Ok(true);
         }
-        match self
-            .frames
-            .get(time as usize)
-            .and_then(|slot| slot.spot_frame())
-        {
+        let spots = match self.frames.get(time as usize) {
+            Some(slot) => slot.spot_frame()?,
+            None => None,
+        };
+        Ok(match spots {
             Some(set) => set
                 .spots()
                 .get(object)
                 .is_none_or(|spot| filter.keeps(spot.quality(), spot.sigma())),
             None => true,
-        }
+        })
     }
 
     pub fn visible_track(&self, track: TrackId) -> bool {
@@ -1846,11 +1874,11 @@ impl ObjectSet {
     ) -> Result<usize, grana_i18n::Fault> {
         let mut pruned = Vec::with_capacity(plan.len());
         for (time, keep) in plan {
-            let Some(frame) = self
-                .frames
-                .get(*time as usize)
-                .and_then(|slot| slot.shared())
-            else {
+            let held = match self.frames.get(*time as usize) {
+                Some(slot) => slot.shared()?,
+                None => None,
+            };
+            let Some(frame) = held else {
                 return Err(grana_i18n::Fault::DeleteFrameMissing { time: *time });
             };
             if keep.len() != frame.object_count() {
@@ -1885,10 +1913,21 @@ impl ObjectSet {
             }
         }
         let mut removed = 0usize;
+        let mut installs = Vec::with_capacity(pruned.len());
         for (time, retained, keep, frame) in pruned {
             let ids = removed_ids(&frame, keep);
             removed += ids.len();
-            self.install_retained(time, retained, &ids, stamp);
+            let kept = retained
+                .as_ref()
+                .map_or_else(ObjectIds::empty, |retained| retained.ids().clone());
+            let placed = match retained {
+                Some(retained) if !retained.is_empty() => Some(self.manage(Arc::new(retained))?),
+                _ => None,
+            };
+            installs.push((time, placed, kept, ids));
+        }
+        for (time, placed, kept, ids) in installs {
+            self.install_retained(time, placed, &kept, &ids, stamp);
         }
         Ok(removed)
     }
@@ -1914,7 +1953,10 @@ impl ObjectSet {
             if self.curation.applied(time as u32) == slot.stamp {
                 continue;
             }
-            let anchors = slot.shared().map_or_else(Vec::new, |frame| frame.anchors());
+            let anchors = match slot.shared()? {
+                Some(frame) => frame.anchors(),
+                None => Vec::new(),
+            };
             if let Some(kept) = self.curation.keep(time as u32, &anchors, self.voxel) {
                 pending += kept.pending;
                 if kept.keep.iter().any(|kept| !kept) {
@@ -1924,7 +1966,7 @@ impl ObjectSet {
         }
         let mut pruned = Vec::with_capacity(keeps.len());
         for (time, keep) in keeps {
-            let Some(frame) = self.frames[time as usize].shared() else {
+            let Some(frame) = self.frames[time as usize].shared()? else {
                 continue;
             };
             let retained = frame
@@ -1937,23 +1979,34 @@ impl ObjectSet {
             pruned.push((time, ids, retained));
         }
         let mut applied = 0usize;
+        let mut installs = Vec::with_capacity(pruned.len());
         for (time, ids, retained) in pruned {
             applied += ids.len();
-            self.install_retained(time, retained, &ids, stamp);
+            let kept = retained
+                .as_ref()
+                .map_or_else(ObjectIds::empty, |retained| retained.ids().clone());
+            let placed = match retained {
+                Some(retained) if !retained.is_empty() => Some(self.manage(Arc::new(retained))?),
+                _ => None,
+            };
+            installs.push((time, placed, kept, ids));
+        }
+        for (time, placed, kept, ids) in installs {
+            self.install_retained(time, placed, &kept, &ids, stamp);
         }
         let curation = Arc::make_mut(&mut self.curation);
         for (time, frame) in self.frames.iter().enumerate() {
             curation.set_applied(time as u32, frame.stamp);
         }
-        self.reapply_hidden(stamp);
+        self.reapply_hidden(stamp)?;
         Arc::make_mut(&mut self.curation).set_pending(pending);
         Ok(applied)
     }
 
-    pub(crate) fn reapply_hidden(&mut self, stamp: Revision) -> usize {
+    pub(crate) fn reapply_hidden(&mut self, stamp: Revision) -> Result<usize, grana_i18n::Fault> {
         let mut hidden = 0;
         for time in 0..self.frames.len() {
-            let Some(frame) = self.frame_shared(time as u32) else {
+            let Some(frame) = self.frame_shared(time as u32)? else {
                 continue;
             };
             let targets = self
@@ -1969,26 +2022,26 @@ impl ObjectSet {
             hidden += ids.len();
             self.hide(time as u32, &ids, true, stamp);
         }
-        hidden
+        Ok(hidden)
     }
 
-    pub(crate) fn apply_edits(&mut self, stamp: Revision) -> usize {
+    pub(crate) fn apply_edits(&mut self, stamp: Revision) -> Result<usize, grana_i18n::Fault> {
         if self.curation.edits().is_empty() {
-            return 0;
+            return Ok(0);
         }
         if self.tracks.is_none() {
             let dropped = Arc::make_mut(&mut self.curation).forget_edits();
             self.document = Revision::mint();
-            return dropped;
+            return Ok(dropped);
         }
         let Some(thickness) = self.track_thickness() else {
-            return 0;
+            return Ok(0);
         };
         let edits = self.curation.edits().to_vec();
         let mut applied = 0usize;
         let mut dropped = Vec::new();
         for (index, edit) in edits.into_iter().enumerate() {
-            let Some(edit) = self.resolve_edit(edit) else {
+            let Some(edit) = self.resolve_edit(edit)? else {
                 dropped.push(index);
                 continue;
             };
@@ -2051,52 +2104,87 @@ impl ObjectSet {
             self.shape = stamp;
             self.document = Revision::mint();
         }
-        applied
+        Ok(applied)
     }
 
-    fn resolve_edit(&self, edit: TrackEdit) -> Option<TrackEdit> {
-        let resolve = |node: TrackAnchor| -> Option<TrackAnchor> {
-            let frame = self.frames.get(node.time() as usize)?.shared()?;
+    fn resolve_edit(&self, edit: TrackEdit) -> Result<Option<TrackEdit>, grana_i18n::Fault> {
+        let resolve = |node: TrackAnchor| -> Result<Option<TrackAnchor>, grana_i18n::Fault> {
+            let frame = match self.frames.get(node.time() as usize) {
+                Some(slot) => slot.shared()?,
+                None => None,
+            };
+            let Some(frame) = frame else {
+                return Ok(None);
+            };
             let id = match frame.index_of(node.id()) {
                 Some(_) => node.id(),
                 None => {
-                    frame.id_of(match_anchor(&frame.anchors(), node.position(), self.voxel)?)?
+                    let Some(at) = match_anchor(&frame.anchors(), node.position(), self.voxel)
+                    else {
+                        return Ok(None);
+                    };
+                    let Some(id) = frame.id_of(at) else {
+                        return Ok(None);
+                    };
+                    id
                 }
             };
-            Some(TrackAnchor::new(node.time(), id, node.position()))
+            Ok(Some(TrackAnchor::new(node.time(), id, node.position())))
         };
-        match edit {
-            TrackEdit::Cut(node) => Some(TrackEdit::Cut(resolve(node)?)),
-            TrackEdit::Join { source, target } => Some(TrackEdit::Join {
-                source: resolve(source)?,
-                target: resolve(target)?,
-            }),
+        Ok(match edit {
+            TrackEdit::Cut(node) => resolve(node)?.map(TrackEdit::Cut),
+            TrackEdit::Join { source, target } => {
+                let source = resolve(source)?;
+                let target = resolve(target)?;
+                match (source, target) {
+                    (Some(source), Some(target)) => Some(TrackEdit::Join { source, target }),
+                    _ => None,
+                }
+            }
             TrackEdit::Divide {
                 parent,
                 first,
                 second,
-            } => Some(TrackEdit::Divide {
-                parent: resolve(parent)?,
-                first: resolve(first)?,
-                second: resolve(second)?,
-            }),
+            } => {
+                let parent = resolve(parent)?;
+                let first = resolve(first)?;
+                let second = resolve(second)?;
+                match (parent, first, second) {
+                    (Some(parent), Some(first), Some(second)) => Some(TrackEdit::Divide {
+                        parent,
+                        first,
+                        second,
+                    }),
+                    _ => None,
+                }
+            }
             TrackEdit::Merge {
                 first,
                 second,
                 child,
-            } => Some(TrackEdit::Merge {
-                first: resolve(first)?,
-                second: resolve(second)?,
-                child: resolve(child)?,
-            }),
-            TrackEdit::Reparent { child, parent } => Some(TrackEdit::Reparent {
-                child: resolve(child)?,
-                parent: resolve(parent)?,
-            }),
-            TrackEdit::Detach { child } => Some(TrackEdit::Detach {
-                child: resolve(child)?,
-            }),
-        }
+            } => {
+                let first = resolve(first)?;
+                let second = resolve(second)?;
+                let child = resolve(child)?;
+                match (first, second, child) {
+                    (Some(first), Some(second), Some(child)) => Some(TrackEdit::Merge {
+                        first,
+                        second,
+                        child,
+                    }),
+                    _ => None,
+                }
+            }
+            TrackEdit::Reparent { child, parent } => {
+                let child = resolve(child)?;
+                let parent = resolve(parent)?;
+                match (child, parent) {
+                    (Some(child), Some(parent)) => Some(TrackEdit::Reparent { child, parent }),
+                    _ => None,
+                }
+            }
+            TrackEdit::Detach { child } => resolve(child)?.map(|child| TrackEdit::Detach { child }),
+        })
     }
 
     pub(crate) fn edit_track(&mut self, edit: TrackEdit, stamp: Revision) -> bool {
@@ -2162,24 +2250,16 @@ impl ObjectSet {
     fn install_retained(
         &mut self,
         time: u32,
-        pruned: Option<ObjectFrame>,
+        placed: Option<Frame>,
+        kept: &ObjectIds,
         removed: &[ObjectId],
         stamp: Revision,
     ) {
         self.discard_object_coloc();
-        let empty = pruned.as_ref().is_none_or(ObjectFrame::is_empty);
         let pruned_tracks = self
             .tracks
             .as_ref()
             .map(|layer| layer.set().without_objects(time, removed));
-        let kept = pruned
-            .as_ref()
-            .map_or_else(ObjectIds::empty, |frame| frame.ids().clone());
-        let placed = if empty {
-            None
-        } else {
-            pruned.map(|frame| self.manage(Arc::new(frame)))
-        };
         let slot = self
             .frames
             .get_mut(time as usize)
@@ -2188,7 +2268,7 @@ impl ObjectSet {
         slot.geometry = GeometryId::mint();
         slot.appearance = Revision::mint();
         slot.frame = placed;
-        self.hide_retained(time, &kept);
+        self.hide_retained(time, kept);
         if let Some((thickness, pruned)) = self.track_thickness().zip(pruned_tracks.flatten()) {
             self.tracks = (!pruned.is_empty()).then(|| TrackLayer::new(pruned, thickness, stamp));
         }
@@ -2230,7 +2310,7 @@ impl ObjectSet {
         name: String,
         color: [f32; 3],
         provenance: Provenance,
-    ) -> Self {
+    ) -> Result<Self, grana_i18n::Fault> {
         let relations = self
             .relations
             .iter()
@@ -2303,16 +2383,16 @@ impl ObjectSet {
             replaced: None,
         };
         for slot in &duplicate.frames {
-            if let Some(frame) = slot.shared() {
-                duplicate.source.observe(frame.ids());
+            if let Some(frame) = slot.frame.as_ref() {
+                duplicate.source.observe(&frame.ids());
             }
         }
         if duplicate.hidden.iter().any(|hidden| !hidden.is_empty()) {
             for time in 0..duplicate.frames.len() {
-                duplicate.record_hidden(time as u32);
+                duplicate.record_hidden(time as u32)?;
             }
         }
-        duplicate
+        Ok(duplicate)
     }
 
     pub(crate) fn merged(&self, other: &Self, stamp: Revision) -> Result<Self, grana_i18n::Fault> {
@@ -2334,7 +2414,7 @@ impl ObjectSet {
         let mut renumber = HashMap::new();
         let mut absorbed_frames = Vec::with_capacity(other.frames.len());
         for slot in &other.frames {
-            let Some(frame) = slot.frame.as_ref().map(Frame::shared) else {
+            let Some(frame) = slot.frame.as_ref().map(Frame::shared).transpose()? else {
                 absorbed_frames.push(None);
                 continue;
             };
@@ -2347,7 +2427,8 @@ impl ObjectSet {
         let mut frames = Vec::with_capacity(self.frames.len());
         for ((left, right), absorbed) in self.frames.iter().zip(&other.frames).zip(absorbed_frames)
         {
-            let frame = match (left.frame.as_ref().map(Frame::shared), absorbed) {
+            let shared = left.frame.as_ref().map(Frame::shared).transpose()?;
+            let frame = match (shared, absorbed) {
                 (Some(carried), Some(absorbed)) => {
                     if carried.level() != absorbed.level() {
                         return Err(grana_i18n::Fault::SetResolutionMismatch {
@@ -2583,17 +2664,17 @@ impl ObjectSet {
         groups: &[Vec<Option<u32>>],
         times: &[u32],
         stamps: &mut Revisions,
-    ) -> bool {
+    ) -> Result<bool, grana_i18n::Fault> {
         if self.kind != ObjectKind::Spots || groups.len() != times.len() {
-            return false;
+            return Ok(false);
         }
         let store = self.store.clone();
-        let mut changed = false;
+        let mut planned = Vec::new();
         for (held, time) in groups.iter().zip(times.iter()) {
-            let Some(slot) = self.frames.get_mut(*time as usize) else {
-                return false;
+            let Some(slot) = self.frames.get(*time as usize) else {
+                return Ok(false);
             };
-            let Some(spots) = slot.spot_frame() else {
+            let Some(spots) = slot.spot_frame()? else {
                 continue;
             };
             if held.len() != spots.len() {
@@ -2607,11 +2688,17 @@ impl ObjectSet {
             {
                 continue;
             }
-            let stamp = stamps.mint();
-            slot.frame = Some(place(
+            let placed = place(
                 store.as_ref(),
                 Arc::new(ObjectFrame::Spots(Arc::new(spots.regrouped(held)))),
-            ));
+            )?;
+            planned.push((*time, placed));
+        }
+        let mut changed = false;
+        for (time, placed) in planned {
+            let stamp = stamps.mint();
+            let slot = &mut self.frames[time as usize];
+            slot.frame = Some(placed);
             slot.stamp = stamp;
             slot.geometry = GeometryId::mint();
             slot.appearance = Revision::mint();
@@ -2620,17 +2707,21 @@ impl ObjectSet {
             self.document = Revision::mint();
             changed = true;
         }
-        changed
+        Ok(changed)
     }
 
-    pub(crate) fn realign(&mut self, next: &Alignment, stamps: &mut Revisions) -> bool {
+    pub(crate) fn realign(
+        &mut self,
+        next: &Alignment,
+        stamps: &mut Revisions,
+    ) -> Result<bool, grana_i18n::Fault> {
         assert_eq!(
             next.channel(),
             self.channel,
             "an object set realigns inside the channel it was measured in"
         );
         if &self.alignment == next {
-            return false;
+            return Ok(false);
         }
         let previous = (0..self.frames.len())
             .map(|time| self.alignment.warp(time as u32))
@@ -2639,8 +2730,23 @@ impl ObjectSet {
             .map(|time| next.warp(time as u32))
             .collect::<Vec<_>>();
         let store = self.store.clone();
+        let held_frames = self
+            .frames
+            .iter()
+            .map(|slot| slot.shared())
+            .collect::<Result<Vec<_>, grana_i18n::Fault>>()?;
+        let mut track_frames = held_frames
+            .iter()
+            .map(|frame| {
+                frame
+                    .as_ref()
+                    .map(|frame| (frame.ids().clone(), frame.centroids()))
+            })
+            .collect::<Vec<_>>();
+        let mut planned: Vec<(usize, Frame)> = Vec::new();
+        let mut rebased_seed = Vec::new();
         let mut changed = false;
-        for (time, slot) in self.frames.iter_mut().enumerate() {
+        for (time, frame) in held_frames.iter().enumerate() {
             let from = &previous[time];
             let to = &moved[time];
             if from == to {
@@ -2654,15 +2760,8 @@ impl ObjectSet {
                 ),
                 _ => Reframe::Warp(&rebase),
             };
-            self.curation = Arc::new(self.curation.rebased(&reframe, time as u32));
-            if let Seeds::Points(frames) = &mut self.seeds
-                && let Some(points) = frames.get_mut(time)
-            {
-                for point in points.iter_mut() {
-                    *point = rebase(*point);
-                }
-            }
-            let Some(frame) = slot.shared() else {
+            rebased_seed.push((time, from.clone(), to.clone()));
+            let Some(frame) = frame else {
                 continue;
             };
             let rebased = match frame.as_ref() {
@@ -2688,8 +2787,32 @@ impl ObjectSet {
                         .expect("a realigned cell set rebases its geometry"),
                 ),
             };
+            track_frames[time] = Some((rebased.ids().clone(), rebased.centroids()));
+            planned.push((time, place(store.as_ref(), Arc::new(rebased))?));
+        }
+        for (time, from, to) in &rebased_seed {
+            let rebase = |point: [f32; 3]| displaced(from, to, point);
+            let reframe = match (from.field_grid(), to.field_grid()) {
+                (None, None) => Reframe::Shift(
+                    [0, 1, 2].map(|axis| from.translation()[axis] - to.translation()[axis]),
+                ),
+                _ => Reframe::Warp(&rebase),
+            };
+            self.curation = Arc::new(self.curation.rebased(&reframe, *time as u32));
+        }
+        if let Seeds::Points(frames) = &mut self.seeds {
+            for (time, from, to) in &rebased_seed {
+                if let Some(points) = frames.get_mut(*time) {
+                    for point in points.iter_mut() {
+                        *point = displaced(from, to, *point);
+                    }
+                }
+            }
+        }
+        for (time, placed) in planned {
             let stamp = stamps.mint();
-            slot.frame = Some(place(store.as_ref(), Arc::new(rebased)));
+            let slot = &mut self.frames[time];
+            slot.frame = Some(placed);
             slot.stamp = stamp;
             slot.geometry = GeometryId::mint();
             slot.appearance = Revision::mint();
@@ -2700,27 +2823,23 @@ impl ObjectSet {
         self.alignment = next.clone();
         self.document = Revision::mint();
         if !changed {
-            return false;
+            return Ok(false);
         }
-        self.move_tracks(stamps);
-        true
+        self.move_tracks(track_frames, stamps);
+        Ok(true)
     }
 
-    fn move_tracks(&mut self, stamps: &mut Revisions) {
+    fn move_tracks(
+        &mut self,
+        held: Vec<Option<(ObjectIds, Vec<[f32; 3]>)>>,
+        stamps: &mut Revisions,
+    ) {
         let Some(thickness) = self.track_thickness() else {
             return;
         };
         let Some(layer) = self.tracks.take() else {
             return;
         };
-        let held = self
-            .frames
-            .iter()
-            .map(|slot| {
-                slot.shared()
-                    .map(|frame| (frame.ids().clone(), frame.centroids()))
-            })
-            .collect::<Vec<_>>();
         let remapped = layer.set().remapped(|time, id, centroid| {
             let Some((ids, centroids)) = held.get(time as usize).and_then(Option::as_ref) else {
                 return centroid;
@@ -2741,30 +2860,14 @@ impl ObjectSet {
         time: u32,
         frame: Arc<ObjectFrame>,
         stamp: Revision,
-    ) -> Readoption {
+    ) -> Result<Readoption, grana_i18n::Fault> {
         assert_eq!(
             frame.kind(),
             self.kind,
             "an object frame matches its object set"
         );
         self.channels = frame.intensities().channels();
-        let (frame, report) = self.adopt(time, Some(frame));
-        let placed = frame.map(|frame| self.manage(frame));
-        self.revision = stamp;
-        self.shape = stamp;
-        if !self.provenance.is_traced() {
-            self.document = Revision::mint();
-        }
-        self.reset_object_visibility();
-        self.refresh_appearance();
-        let slot = self
-            .frames
-            .get_mut(time as usize)
-            .expect("the object frame lies inside the time series");
-        slot.stamp = stamp;
-        slot.geometry = GeometryId::mint();
-        slot.frame = placed;
-        report
+        self.install_adopted(time, Some(frame), stamp)
     }
 
     pub(crate) fn install_optional(
@@ -2772,7 +2875,7 @@ impl ObjectSet {
         time: u32,
         frame: Option<Arc<ObjectFrame>>,
         stamp: Revision,
-    ) -> Readoption {
+    ) -> Result<Readoption, grana_i18n::Fault> {
         if let Some(frame) = frame.as_ref() {
             assert_eq!(
                 frame.kind(),
@@ -2781,8 +2884,21 @@ impl ObjectSet {
             );
             self.channels = frame.intensities().channels();
         }
-        let (frame, report) = self.adopt(time, frame);
-        let placed = frame.map(|frame| self.manage(frame));
+        self.install_adopted(time, frame, stamp)
+    }
+
+    fn install_adopted(
+        &mut self,
+        time: u32,
+        frame: Option<Arc<ObjectFrame>>,
+        stamp: Revision,
+    ) -> Result<Readoption, grana_i18n::Fault> {
+        let (next, mut report, gone) = self.adopt(time, frame)?;
+        let placed = next.map(|frame| self.manage(frame)).transpose()?;
+        if let Some(placed) = placed.as_ref() {
+            self.source.observe(&placed.ids());
+        }
+        report.purged = self.purge(time, &gone);
         self.revision = stamp;
         self.shape = stamp;
         if !self.provenance.is_traced() {
@@ -2797,19 +2913,25 @@ impl ObjectSet {
         slot.stamp = stamp;
         slot.geometry = GeometryId::mint();
         slot.frame = placed;
-        report
+        Ok(report)
     }
 
     fn adopt(
-        &mut self,
+        &self,
         time: u32,
         next: Option<Arc<ObjectFrame>>,
-    ) -> (Option<Arc<ObjectFrame>>, Readoption) {
-        let held = self
+    ) -> Result<Adoption, grana_i18n::Fault> {
+        let held = match self
             .replaced
             .as_ref()
             .and_then(|frames| frames.get(time as usize).cloned().flatten())
-            .or_else(|| self.frames.get(time as usize).and_then(FrameSlot::shared));
+        {
+            Some(held) => Some(held),
+            None => match self.frames.get(time as usize) {
+                Some(slot) => slot.shared()?,
+                None => None,
+            },
+        };
         let held_ids = held
             .as_ref()
             .map_or_else(ObjectIds::empty, |held| held.ids().clone());
@@ -2840,7 +2962,6 @@ impl ObjectSet {
                 }
                 let ids =
                     ObjectIds::checked(ids).expect("a readopted frame names every object once");
-                self.source.observe(&ids);
                 (Some(Arc::new(next.reidentified(ids))), carried)
             }
             None => (None, 0),
@@ -2855,16 +2976,16 @@ impl ObjectSet {
             .filter(|id| !next_ids.contains(*id))
             .collect::<Vec<_>>();
         gone.sort_unstable();
-        let purged = self.purge(time, &gone);
-        (
+        Ok((
             next,
             Readoption {
                 carried,
                 fresh: next_ids.len() - carried,
                 vanished: gone.len(),
-                purged,
+                purged: 0,
             },
-        )
+            gone,
+        ))
     }
 
     fn purge(&mut self, time: u32, gone: &[ObjectId]) -> usize {
@@ -2894,68 +3015,68 @@ impl ObjectSet {
         }
         purged
     }
-    fn manage(&mut self, frame: Arc<ObjectFrame>) -> Frame {
+    fn manage(&mut self, frame: Arc<ObjectFrame>) -> Result<Frame, grana_i18n::Fault> {
         let spots = match frame.as_ref() {
             ObjectFrame::Spots(spots) => spots.len(),
             ObjectFrame::Surfaces(_) | ObjectFrame::Filaments(_) | ObjectFrame::Cells(_) => 0,
         };
         self.installed_spots += spots;
         if self.store.is_none() && self.installed_spots <= SPOT_PAGE_THRESHOLD {
-            return Frame::resident(frame);
+            return Ok(Frame::resident(frame));
         }
         let store = match &self.store {
             Some(store) => Arc::clone(store),
             None => {
-                let store = open_store();
+                let store = open_store()?;
                 self.store = Some(Arc::clone(&store));
-                self.spill(&store);
+                self.spill(&store)?;
                 store
             }
         };
         place(Some(&store), frame)
     }
 
-    fn settle_pages(&mut self) {
+    fn settle_pages(&mut self) -> Result<(), grana_i18n::Fault> {
         if self.kind != ObjectKind::Spots || self.store.is_some() {
-            return;
+            return Ok(());
         }
         let total = self.frames.iter().map(FrameSlot::objects).sum::<usize>();
         self.installed_spots = total;
         if total <= SPOT_PAGE_THRESHOLD {
-            return;
+            return Ok(());
         }
-        let store = self
+        let store = match self
             .frames
             .iter()
             .find_map(|slot| slot.frame.as_ref().and_then(Frame::store))
-            .unwrap_or_else(open_store);
+        {
+            Some(store) => store,
+            None => open_store()?,
+        };
         self.store = Some(Arc::clone(&store));
-        self.spill(&store);
+        self.spill(&store)
     }
 
-    pub(crate) fn scaled(&mut self, stretch: Stretch, dataset: &Dataset) {
-        let frames = self
-            .frames
-            .iter()
-            .map(|slot| {
-                slot.frame.as_ref().map(|frame| {
-                    frame
-                        .scaled(stretch)
-                        .expect("a scaled frame reloads its geometry")
-                })
-            })
-            .collect::<Vec<_>>();
-        self.rescaled(frames, stretch, dataset);
-    }
-
-    pub(crate) fn scaled_cells(
-        &mut self,
+    pub(crate) fn scaled_frames(
+        &self,
         stretch: Stretch,
-        dataset: &Dataset,
+    ) -> Result<Vec<Option<Frame>>, grana_i18n::Fault> {
+        let mut frames = Vec::with_capacity(self.frames.len());
+        for slot in &self.frames {
+            frames.push(match slot.frame.as_ref() {
+                Some(frame) => Some(frame.scaled(stretch)?),
+                None => None,
+            });
+        }
+        Ok(frames)
+    }
+
+    pub(crate) fn scaled_cells_frames(
+        &self,
+        stretch: Stretch,
         nuclei: &[Option<(ObjectIds, Vec<SurfaceStatistics>)>],
-    ) {
-        let frames = self
-            .frames
+    ) -> Vec<Option<Frame>> {
+        self.frames
             .iter()
             .enumerate()
             .map(|(time, slot)| {
@@ -2978,11 +3099,15 @@ impl ObjectSet {
                     .expect("a cell keeps the nuclei it grew from");
                 Some(Frame::resident(Arc::new(ObjectFrame::Cells(rebuilt))))
             })
-            .collect::<Vec<_>>();
-        self.rescaled(frames, stretch, dataset);
+            .collect::<Vec<_>>()
     }
 
-    fn rescaled(&mut self, frames: Vec<Option<Frame>>, stretch: Stretch, dataset: &Dataset) {
+    pub(crate) fn rescaled(
+        &mut self,
+        frames: Vec<Option<Frame>>,
+        stretch: Stretch,
+        dataset: &Dataset,
+    ) {
         for (time, frame) in frames.into_iter().enumerate() {
             if let Some(frame) = frame {
                 self.install_frame(time as u32, frame, Revision::mint());
@@ -3014,7 +3139,10 @@ impl ObjectSet {
         }
         self.alignment = self.alignment.scaled(stretch);
         self.curation = Arc::new(self.curation.scaled(stretch));
-        self.provenance = self.provenance.scaled(stretch);
+        self.provenance = self
+            .provenance
+            .scaled(stretch)
+            .expect("a validated stretch keeps segment parameters in range");
         self.voxel = dataset.spacing();
         *self.lock_track_bounds() = None;
         self.shape = Revision::mint();
@@ -3035,12 +3163,13 @@ impl ObjectSet {
         self.document = Revision::mint();
     }
 
-    fn spill(&mut self, store: &Arc<SpillStore>) {
+    fn spill(&mut self, store: &Arc<SpillStore>) -> Result<(), grana_i18n::Fault> {
         for slot in &mut self.frames {
             if let Some(Frame::Resident(frame)) = &slot.frame {
-                slot.frame = Some(place(Some(store), Arc::clone(frame)));
+                slot.frame = Some(place(Some(store), Arc::clone(frame))?);
             }
         }
+        Ok(())
     }
 
     pub(crate) fn clear(&mut self, stamp: Revision) {
@@ -3112,7 +3241,11 @@ impl ObjectSet {
         true
     }
 
-    pub(crate) fn install_tracks(&mut self, set: TrackSet, stamp: Revision) {
+    pub(crate) fn install_tracks(
+        &mut self,
+        set: TrackSet,
+        stamp: Revision,
+    ) -> Result<(), grana_i18n::Fault> {
         let thickness = self
             .track_thickness()
             .expect("only trackable objects install tracks");
@@ -3127,8 +3260,9 @@ impl ObjectSet {
         self.revision = stamp;
         self.shape = stamp;
         self.document = Revision::mint();
-        self.apply_edits(stamp);
+        self.apply_edits(stamp)?;
         self.retain_track_visibility();
+        Ok(())
     }
 
     fn retain_track_visibility(&mut self) {
@@ -3170,11 +3304,16 @@ impl ObjectSet {
         self.tracks = None;
     }
 
-    pub(crate) fn cut_track(&mut self, time: u32, id: ObjectId, stamp: Revision) -> bool {
-        let Some(position) = self.anchor_at(time, id) else {
-            return false;
+    pub(crate) fn cut_track(
+        &mut self,
+        time: u32,
+        id: ObjectId,
+        stamp: Revision,
+    ) -> Result<bool, grana_i18n::Fault> {
+        let Some(position) = self.anchor_at(time, id)? else {
+            return Ok(false);
         };
-        self.edit_track(TrackEdit::Cut(TrackAnchor::new(time, id, position)), stamp)
+        Ok(self.edit_track(TrackEdit::Cut(TrackAnchor::new(time, id, position)), stamp))
     }
 
     pub(crate) fn join_tracks(
@@ -3182,20 +3321,20 @@ impl ObjectSet {
         source: (u32, ObjectId),
         target: (u32, ObjectId),
         stamp: Revision,
-    ) -> bool {
+    ) -> Result<bool, grana_i18n::Fault> {
         let (Some(source_position), Some(target_position)) = (
-            self.anchor_at(source.0, source.1),
-            self.anchor_at(target.0, target.1),
+            self.anchor_at(source.0, source.1)?,
+            self.anchor_at(target.0, target.1)?,
         ) else {
-            return false;
+            return Ok(false);
         };
-        self.edit_track(
+        Ok(self.edit_track(
             TrackEdit::Join {
                 source: TrackAnchor::new(source.0, source.1, source_position),
                 target: TrackAnchor::new(target.0, target.1, target_position),
             },
             stamp,
-        )
+        ))
     }
 
     pub(crate) fn divide_tracks(
@@ -3204,22 +3343,22 @@ impl ObjectSet {
         first: (u32, ObjectId),
         second: (u32, ObjectId),
         stamp: Revision,
-    ) -> bool {
+    ) -> Result<bool, grana_i18n::Fault> {
         let (Some(parent_position), Some(first_position), Some(second_position)) = (
-            self.anchor_at(parent.0, parent.1),
-            self.anchor_at(first.0, first.1),
-            self.anchor_at(second.0, second.1),
+            self.anchor_at(parent.0, parent.1)?,
+            self.anchor_at(first.0, first.1)?,
+            self.anchor_at(second.0, second.1)?,
         ) else {
-            return false;
+            return Ok(false);
         };
-        self.edit_track(
+        Ok(self.edit_track(
             TrackEdit::Divide {
                 parent: TrackAnchor::new(parent.0, parent.1, parent_position),
                 first: TrackAnchor::new(first.0, first.1, first_position),
                 second: TrackAnchor::new(second.0, second.1, second_position),
             },
             stamp,
-        )
+        ))
     }
 
     pub(crate) fn merge_tracks(
@@ -3228,22 +3367,22 @@ impl ObjectSet {
         second: (u32, ObjectId),
         child: (u32, ObjectId),
         stamp: Revision,
-    ) -> bool {
+    ) -> Result<bool, grana_i18n::Fault> {
         let (Some(first_position), Some(second_position), Some(child_position)) = (
-            self.anchor_at(first.0, first.1),
-            self.anchor_at(second.0, second.1),
-            self.anchor_at(child.0, child.1),
+            self.anchor_at(first.0, first.1)?,
+            self.anchor_at(second.0, second.1)?,
+            self.anchor_at(child.0, child.1)?,
         ) else {
-            return false;
+            return Ok(false);
         };
-        self.edit_track(
+        Ok(self.edit_track(
             TrackEdit::Merge {
                 first: TrackAnchor::new(first.0, first.1, first_position),
                 second: TrackAnchor::new(second.0, second.1, second_position),
                 child: TrackAnchor::new(child.0, child.1, child_position),
             },
             stamp,
-        )
+        ))
     }
 
     pub(crate) fn reparent_track(
@@ -3251,38 +3390,50 @@ impl ObjectSet {
         child: (u32, ObjectId),
         parent: (u32, ObjectId),
         stamp: Revision,
-    ) -> bool {
+    ) -> Result<bool, grana_i18n::Fault> {
         let (Some(child_position), Some(parent_position)) = (
-            self.anchor_at(child.0, child.1),
-            self.anchor_at(parent.0, parent.1),
+            self.anchor_at(child.0, child.1)?,
+            self.anchor_at(parent.0, parent.1)?,
         ) else {
-            return false;
+            return Ok(false);
         };
-        self.edit_track(
+        Ok(self.edit_track(
             TrackEdit::Reparent {
                 child: TrackAnchor::new(child.0, child.1, child_position),
                 parent: TrackAnchor::new(parent.0, parent.1, parent_position),
             },
             stamp,
-        )
+        ))
     }
 
-    pub(crate) fn detach_track(&mut self, child: (u32, ObjectId), stamp: Revision) -> bool {
-        let Some(child_position) = self.anchor_at(child.0, child.1) else {
-            return false;
+    pub(crate) fn detach_track(
+        &mut self,
+        child: (u32, ObjectId),
+        stamp: Revision,
+    ) -> Result<bool, grana_i18n::Fault> {
+        let Some(child_position) = self.anchor_at(child.0, child.1)? else {
+            return Ok(false);
         };
-        self.edit_track(
+        Ok(self.edit_track(
             TrackEdit::Detach {
                 child: TrackAnchor::new(child.0, child.1, child_position),
             },
             stamp,
-        )
+        ))
     }
 
-    fn anchor_at(&self, time: u32, id: ObjectId) -> Option<[f32; 3]> {
-        let frame = self.frames.get(time as usize)?.shared()?;
-        let object = frame.index_of(id)?;
-        Some(frame.anchors().get(object)?.position())
+    fn anchor_at(&self, time: u32, id: ObjectId) -> Result<Option<[f32; 3]>, grana_i18n::Fault> {
+        let frame = match self.frames.get(time as usize) {
+            Some(slot) => slot.shared()?,
+            None => None,
+        };
+        let Some(frame) = frame else {
+            return Ok(None);
+        };
+        let Some(object) = frame.index_of(id) else {
+            return Ok(None);
+        };
+        Ok(frame.anchors().get(object).map(|anchor| anchor.position()))
     }
 
     fn cached_track_bounds(&self) -> Option<TrackBounds> {

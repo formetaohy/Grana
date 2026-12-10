@@ -293,7 +293,6 @@ impl Upload {
         self.gather_seconds = 0.0;
         let counters = self.counters();
         self.copies.clear();
-        self.bytes.clear();
         self.filled = 0;
         self.commanded = 0;
         self.textures = 0;
@@ -307,7 +306,6 @@ impl Upload {
 
     pub fn discard(&mut self) {
         self.copies.clear();
-        self.bytes.clear();
         self.filled = 0;
         self.commanded = 0;
         self.textures = 0;

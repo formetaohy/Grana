@@ -5,7 +5,7 @@ use std::sync::{Arc, Mutex, OnceLock};
 use std::time::UNIX_EPOCH;
 
 use grana_ome::{Image as OmeImage, TiffData};
-use grana_store::{LruCache, Pool};
+use grana_store::{Pages, Pool};
 
 use crate::directory::{self, Directory, Header};
 use crate::error::Error;
@@ -19,7 +19,7 @@ const EXTENSIONS: [&str; 5] = ["tif", "tiff", "tf2", "tf8", "btf"];
 
 const FNV_BASE: u64 = 0xcbf2_9ce4_8422_2325;
 
-type PageCache = LruCache<(u64, usize, usize), Page>;
+type PageCache = Pages<(u64, usize, usize), Page, Error>;
 type MemoKey = (PathBuf, u64, u128);
 
 static PROBED: OnceLock<Mutex<HashMap<MemoKey, Option<String>>>> = OnceLock::new();

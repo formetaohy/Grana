@@ -69,10 +69,15 @@ impl Job {
             target,
             ..
         } = &self;
-        let frame = object.frame(*time).ok_or(Fault::MeshFrame {
-            name: name.clone(),
-            time: *time,
-        })?;
+        let frame = match object.frame(*time)? {
+            Some(frame) => frame,
+            None => {
+                return Err(Fault::MeshFrame {
+                    name: name.clone(),
+                    time: *time,
+                });
+            }
+        };
         let geometry = match frame
             .geometry()
             .map_err(|error| Fault::external(error.to_string()))?

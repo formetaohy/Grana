@@ -21,7 +21,7 @@ impl Overlay {
         }
         self.stamp = Some(stamp);
         self.language = Some(language);
-        self.labels = grana_figure::labels(scene, scene.time());
+        self.labels = grana_figure::labels(scene, scene.time()).unwrap_or_default();
         self.legends = grana_figure::legends(scene, language);
     }
 

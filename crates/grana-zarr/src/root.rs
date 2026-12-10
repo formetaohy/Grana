@@ -4,7 +4,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, Weak};
 
 use grana_net::{Client, Presence, Span, Target, Transfer};
-use grana_store::{LruCache, Pool};
+use grana_store::{Pages, Pool};
 use zarrs::filesystem::FilesystemStore;
 use zarrs::storage::byte_range::{ByteRange, ByteRangeIterator};
 use zarrs::storage::{
@@ -218,7 +218,7 @@ pub(crate) struct RemoteStore {
     target: Target,
     client: Arc<Client>,
     probes: Mutex<HashMap<String, Presence>>,
-    blocks: LruCache<String, Vec<u8>>,
+    blocks: Pages<String, Vec<u8>, String>,
     transfer: Arc<Transfer>,
 }
 
@@ -244,7 +244,7 @@ fn shared(target: &Target) -> Arc<RemoteStore> {
         target: target.clone(),
         client: Client::shared(),
         probes: Mutex::new(HashMap::new()),
-        blocks: LruCache::scoped(Pool::Remote, &LIVE, |bytes: &Vec<u8>| bytes.len() as u64),
+        blocks: Pages::scoped(Pool::Remote, &LIVE, |bytes: &Vec<u8>| bytes.len() as u64),
         transfer: Arc::new(Transfer::default()),
     });
     LIVE.fetch_add(1, Ordering::Relaxed);
@@ -315,18 +315,19 @@ impl RemoteStore {
                 let target = self.url(key.as_str());
                 let client = Arc::clone(&self.client);
                 let transfer = Arc::clone(&self.transfer);
-                let block = self.blocks.load(name, move || {
-                    let fetched = client
-                        .get(&target, None)
-                        .map_err(|error| StorageError::Other(error.to_string()))?
-                        .ok_or_else(|| {
-                            StorageError::Other(format!(
-                                "`{target}` vanished between its probe and its read"
-                            ))
-                        })?;
-                    transfer.record(fetched.bytes.len() as u64, fetched.resumed);
-                    Ok::<Vec<u8>, StorageError>(fetched.bytes)
-                })?;
+                let block = self
+                    .blocks
+                    .load(name, move || {
+                        let fetched = client
+                            .get(&target, None)
+                            .map_err(|error| error.to_string())?
+                            .ok_or_else(|| {
+                                format!("`{target}` vanished between its probe and its read")
+                            })?;
+                        transfer.record(fetched.bytes.len() as u64, fetched.resumed);
+                        Ok::<Vec<u8>, String>(fetched.bytes)
+                    })
+                    .map_err(StorageError::Other)?;
                 Ok(Some(Block::Ready(block)))
             }
         }

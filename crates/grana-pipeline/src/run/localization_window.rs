@@ -36,7 +36,7 @@ impl LocalizationWindow {
         }
     }
 
-    pub fn of(set: &ObjectSet, frames: [u32; 2]) -> Self {
+    pub fn of(set: &ObjectSet, frames: [u32; 2]) -> Result<Self, grana_i18n::Fault> {
         assert!(
             frames[0] <= frames[1] && frames[1] < set.frame_count(),
             "a localization window ranges over the frames of its object set"
@@ -55,15 +55,18 @@ impl LocalizationWindow {
                 Some(Arc::new(
                     (0..set.object_count(time))
                         .map(|index| {
-                            set.filtered_object(time, index) && !set.hidden_object(time, index)
+                            Ok(
+                                set.filtered_object(time, index)?
+                                    && !set.hidden_object(time, index),
+                            )
                         })
-                        .collect::<Vec<_>>(),
+                        .collect::<Result<Vec<_>, grana_i18n::Fault>>()?,
                 ))
             } else {
                 None
             });
         }
-        Self::new(times, held, visible)
+        Ok(Self::new(times, held, visible))
     }
 
     pub fn is_empty(&self) -> bool {
@@ -81,11 +84,11 @@ impl LocalizationSource for LocalizationWindow {
     }
 
     fn frame(&self, index: usize, filter: LocalizationFilter) -> LocalizationFrame {
-        let spots = self
-            .frames
-            .get(index)
-            .and_then(Frame::spot_frame)
-            .map_or_else(|| Arc::clone(&self.empty), |set| set.shared_spots());
+        let spots = match self.frames.get(index) {
+            Some(frame) => frame.spot_frame().ok().flatten(),
+            None => None,
+        }
+        .map_or_else(|| Arc::clone(&self.empty), |set| set.shared_spots());
         LocalizationFrame::new(
             spots,
             self.visible.get(index).and_then(Option::clone),

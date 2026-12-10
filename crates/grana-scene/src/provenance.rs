@@ -532,10 +532,10 @@ impl Provenance {
         }
     }
 
-    pub(crate) fn scaled(&self, stretch: Stretch) -> Self {
-        match self {
+    pub(crate) fn scaled(&self, stretch: Stretch) -> Result<Self, grana_i18n::Fault> {
+        Ok(match self {
             Self::Segmented { params } => Self::Segmented {
-                params: params.scaled(stretch),
+                params: params.scaled(stretch)?,
             },
             Self::Filtered { source, criteria } => match criteria.migrate(stretch) {
                 Some(criteria) => Self::Filtered {
@@ -545,7 +545,10 @@ impl Provenance {
                 None => Self::Copied { source: *source },
             },
             Self::Merged { parts } => Self::Merged {
-                parts: parts.iter().map(|part| part.scaled(stretch)).collect(),
+                parts: parts
+                    .iter()
+                    .map(|part| part.scaled(stretch))
+                    .collect::<Result<Vec<_>, grana_i18n::Fault>>()?,
             },
             Self::Detection
             | Self::Traced { .. }
@@ -555,7 +558,7 @@ impl Provenance {
             | Self::Copied { .. }
             | Self::Edited { .. }
             | Self::Masked { .. } => self.clone(),
-        }
+        })
     }
 
     pub fn references(&self, set: ObjectSetId) -> bool {
@@ -720,15 +723,15 @@ impl Recipe {
         &self.provenance
     }
 
-    pub(crate) fn scaled(&self, stretch: Stretch) -> Self {
-        Self {
+    pub(crate) fn scaled(&self, stretch: Stretch) -> Result<Self, grana_i18n::Fault> {
+        Ok(Self {
             name: self.name.clone(),
             channel: self.channel,
             params: self.params.scaled(stretch),
             seeds: self.seeds.scaled(stretch),
             curation: self.curation.scaled(stretch),
-            provenance: self.provenance.scaled(stretch),
-        }
+            provenance: self.provenance.scaled(stretch)?,
+        })
     }
 
     pub(crate) fn forget_copied(&mut self, removed: &[ObjectSetId]) {

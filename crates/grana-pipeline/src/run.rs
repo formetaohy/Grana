@@ -213,8 +213,8 @@ pub fn relation(
     });
     let frames = match relate_frames(
         total,
-        |time| object_shape(source.frame(time as u32)),
-        |time| object_shape(target.frame(time as u32)),
+        |time| object_shape(source.frame(time as u32).ok().flatten()),
+        |time| object_shape(target.frame(time as u32).ok().flatten()),
         RelationRun {
             shift: request.shift,
             gate: request.gate,
@@ -450,6 +450,8 @@ pub fn object_coloc(
     let level_index = grana_analysis::object_coloc_level(pyramid, totals, region, &|time| {
         source
             .frame(time)
+            .ok()
+            .flatten()
             .map_or_else(Vec::new, |frame| frame.anchors())
     });
     let info = pyramid.level(level_index);
@@ -465,7 +467,7 @@ pub fn object_coloc(
         cancel,
         || (),
         |(), time, report| {
-            let Some(frame) = source.frame(time) else {
+            let Some(frame) = source.frame(time)? else {
                 return Ok(None);
             };
             let objects = frame.object_count();

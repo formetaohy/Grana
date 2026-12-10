@@ -120,9 +120,19 @@ impl LabelLayer {
                 limit: LABEL_LIMIT as u32,
             });
         }
-        if !(0..set.frame_count())
-            .any(|time| (0..set.object_count(time)).any(|index| set.visible_object(time, index)))
-        {
+        let mut any_visible = false;
+        for time in 0..set.frame_count() {
+            for index in 0..set.object_count(time) {
+                if set.visible_object(time, index)? {
+                    any_visible = true;
+                    break;
+                }
+            }
+            if any_visible {
+                break;
+            }
+        }
+        if !any_visible {
             return Ok(None);
         }
         Ok(Some(Self {

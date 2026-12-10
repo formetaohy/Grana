@@ -32,7 +32,7 @@ impl ObjectSource {
                         .get(time)
                         .and_then(Option::as_ref)
                         .map_or(0, Frame::objects);
-                    let frame = frames.get(time).and_then(Option::as_ref).map(Frame::shared);
+                    let frame = frames.get(time).and_then(Option::as_ref);
                     let mut mask = vec![false; count];
                     if let Some(frame) = frame {
                         for id in ids.as_slice() {
@@ -86,12 +86,18 @@ impl ObjectSource {
             .map_or(0, Frame::objects)
     }
 
-    pub fn frame(&self, time: u32) -> Option<Arc<ObjectFrame>> {
-        self.frames.get(time as usize)?.as_ref().map(Frame::shared)
+    pub fn frame(&self, time: u32) -> Result<Option<Arc<ObjectFrame>>, grana_i18n::Fault> {
+        match self.frames.get(time as usize).and_then(Option::as_ref) {
+            Some(frame) => frame.shared().map(Some),
+            None => Ok(None),
+        }
     }
 
-    pub fn spot_frame(&self, time: u32) -> Option<Arc<SpotSet>> {
-        self.frames.get(time as usize)?.as_ref()?.spot_frame()
+    pub fn spot_frame(&self, time: u32) -> Result<Option<Arc<SpotSet>>, grana_i18n::Fault> {
+        match self.frames.get(time as usize).and_then(Option::as_ref) {
+            Some(frame) => frame.spot_frame(),
+            None => Ok(None),
+        }
     }
 
     pub fn filtered(&self) -> bool {
@@ -102,55 +108,62 @@ impl ObjectSource {
         self.restricted
     }
 
-    pub fn filtered_object(&self, time: u32, object: usize) -> bool {
+    pub fn filtered_object(&self, time: u32, object: usize) -> Result<bool, grana_i18n::Fault> {
         match &self.visibility {
-            Visibility::All => true,
-            Visibility::Objects(ids) => self.id_of(time, object).is_some_and(|id| ids.contains(id)),
+            Visibility::All => Ok(true),
+            Visibility::Objects(ids) => {
+                Ok(self.id_of(time, object).is_some_and(|id| ids.contains(id)))
+            }
             Visibility::Tracks(ids) => {
                 let Some(id) = self.id_of(time, object) else {
-                    return false;
+                    return Ok(false);
                 };
-                self.tracks
+                Ok(self
+                    .tracks
                     .as_deref()
                     .and_then(|set| set.track_at(time, id))
-                    .is_some_and(|track| ids.contains(track))
+                    .is_some_and(|track| ids.contains(track)))
             }
-            Visibility::Molecules { mask, rows } => self
-                .spot_frame(time)
+            Visibility::Molecules { mask, rows } => Ok(self
+                .spot_frame(time)?
                 .and_then(|spots| spots.spots().get(object).and_then(|spot| spot.group()))
                 .and_then(|group| rows.get(&group).copied())
-                .is_some_and(|row| mask.contains(row as usize)),
+                .is_some_and(|row| mask.contains(row as usize))),
         }
     }
 
-    pub fn visible_object(&self, time: u32, object: usize) -> bool {
-        if !self.admits(time, object) {
-            return false;
+    pub fn visible_object(&self, time: u32, object: usize) -> Result<bool, grana_i18n::Fault> {
+        if !self.admits(time, object)? {
+            return Ok(false);
         }
         if !self.localization.active() {
-            return true;
+            return Ok(true);
         }
-        match self.spot_frame(time) {
+        Ok(match self.spot_frame(time)? {
             Some(set) => set
                 .spots()
                 .get(object)
                 .is_none_or(|spot| self.localization.keeps(spot.quality(), spot.sigma())),
             None => true,
-        }
+        })
     }
 
-    pub fn visible_spot(&self, time: u32, object: usize, spot: &Spot) -> bool {
-        self.admits_spot(time, object, spot)
+    pub fn visible_spot(
+        &self,
+        time: u32,
+        object: usize,
+        spot: &Spot,
+    ) -> Result<bool, grana_i18n::Fault> {
+        Ok(self.admits_spot(time, object, spot)?
             && (!self.localization.active()
-                || self.localization.keeps(spot.quality(), spot.sigma()))
+                || self.localization.keeps(spot.quality(), spot.sigma())))
     }
 
     fn id_of(&self, time: u32, object: usize) -> Option<grana_object::ObjectId> {
         self.frames
             .get(time as usize)
             .and_then(Option::as_ref)
-            .map(Frame::shared)?
-            .id_of(object)
+            .and_then(|frame| frame.id_of(object))
     }
 
     fn hidden_object(&self, time: u32, object: usize) -> bool {
@@ -162,20 +175,25 @@ impl ObjectSource {
             .unwrap_or(false)
     }
 
-    fn admits(&self, time: u32, object: usize) -> bool {
-        self.filtered_object(time, object) && !self.hidden_object(time, object)
+    fn admits(&self, time: u32, object: usize) -> Result<bool, grana_i18n::Fault> {
+        Ok(self.filtered_object(time, object)? && !self.hidden_object(time, object))
     }
 
-    fn admits_spot(&self, time: u32, object: usize, spot: &Spot) -> bool {
+    fn admits_spot(
+        &self,
+        time: u32,
+        object: usize,
+        spot: &Spot,
+    ) -> Result<bool, grana_i18n::Fault> {
         let admitted = match &self.visibility {
             Visibility::Molecules { mask, rows } => spot
                 .group()
                 .and_then(|group| rows.get(&group).copied())
                 .is_some_and(|row| mask.contains(row as usize)),
             Visibility::All | Visibility::Objects(_) | Visibility::Tracks(_) => {
-                self.filtered_object(time, object)
+                self.filtered_object(time, object)?
             }
         };
-        admitted && !self.hidden_object(time, object)
+        Ok(admitted && !self.hidden_object(time, object))
     }
 }

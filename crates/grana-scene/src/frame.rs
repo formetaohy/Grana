@@ -19,7 +19,12 @@ pub enum Frame {
         objects: usize,
         ids: ObjectIds,
         channels: usize,
+        level: usize,
     },
+}
+
+fn fault(error: grana_store::Error) -> grana_i18n::Fault {
+    grana_i18n::Fault::external(error.to_string())
 }
 
 impl Frame {
@@ -27,25 +32,24 @@ impl Frame {
         Self::Resident(frame)
     }
 
-    pub(crate) fn paged(store: &Arc<SpillStore>, spots: Arc<SpotSet>) -> Self {
-        let objects = spots.len();
-        let ids = spots.ids().clone();
-        let channels = spots.intensities().channels();
-        let page = Page::stored(store, SpotPage::new(spots))
-            .unwrap_or_else(|error| panic!("a localization frame needs a page: {error}"));
-        Self::Paged {
-            page,
-            objects,
-            ids,
-            channels,
-        }
+    pub(crate) fn paged(
+        store: &Arc<SpillStore>,
+        spots: Arc<SpotSet>,
+    ) -> Result<Self, grana_i18n::Fault> {
+        Ok(Self::Paged {
+            page: Page::stored(store, SpotPage::new(Arc::clone(&spots))).map_err(fault)?,
+            objects: spots.len(),
+            ids: spots.ids().clone(),
+            channels: spots.intensities().channels(),
+            level: spots.level(),
+        })
     }
 
     pub fn paged_bytes(
         store: &Arc<SpillStore>,
         bytes: Vec<u8>,
     ) -> Result<Self, grana_store::Error> {
-        let (_, channels, ids) = SpotPage::probe(&bytes).ok_or(grana_store::Error::Corrupt)?;
+        let (level, channels, ids) = SpotPage::probe(&bytes).ok_or(grana_store::Error::Corrupt)?;
         let objects = ids.len();
         let page = Page::<SpotPage>::encoded(store, bytes)?;
         Ok(Self::Paged {
@@ -53,6 +57,7 @@ impl Frame {
             objects,
             ids,
             channels,
+            level,
         })
     }
 
@@ -67,8 +72,8 @@ impl Frame {
         match self {
             Self::Resident(frame) => Ok(Self::Resident(Arc::new(frame.scaled(stretch)?))),
             Self::Paged { page, .. } => {
-                let spots = self.load(page).spots().scaled(stretch);
-                Ok(Self::paged(&page.store(), Arc::new(spots)))
+                let spots = self.load(page)?.spots().scaled(stretch);
+                Self::paged(&page.store(), Arc::new(spots))
             }
         }
     }
@@ -87,6 +92,13 @@ impl Frame {
         }
     }
 
+    pub fn level(&self) -> usize {
+        match self {
+            Self::Resident(frame) => frame.level(),
+            Self::Paged { level, .. } => *level,
+        }
+    }
+
     pub fn ids(&self) -> grana_object::ObjectIds {
         match self {
             Self::Resident(frame) => frame.ids().clone(),
@@ -95,11 +107,24 @@ impl Frame {
     }
 
     pub fn id_of(&self, object: usize) -> Option<grana_object::ObjectId> {
-        self.ids().get(object)
+        match self {
+            Self::Resident(frame) => frame.id_of(object),
+            Self::Paged { ids, .. } => ids.get(object),
+        }
     }
 
     pub fn index_of(&self, id: grana_object::ObjectId) -> Option<usize> {
-        self.ids().index_of(id)
+        match self {
+            Self::Resident(frame) => frame.index_of(id),
+            Self::Paged { ids, .. } => ids.index_of(id),
+        }
+    }
+
+    pub fn resident_frame(&self) -> Option<&ObjectFrame> {
+        match self {
+            Self::Resident(frame) => Some(frame),
+            Self::Paged { .. } => None,
+        }
     }
 
     pub fn write_steps(&self) -> usize {
@@ -121,50 +146,51 @@ impl Frame {
         }
     }
 
-    pub fn shared(&self) -> Arc<ObjectFrame> {
+    pub fn shared(&self) -> Result<Arc<ObjectFrame>, grana_i18n::Fault> {
         match self {
-            Self::Resident(frame) => Arc::clone(frame),
+            Self::Resident(frame) => Ok(Arc::clone(frame)),
             Self::Paged { page, .. } => {
-                let page = self.load(page);
-                Arc::new(ObjectFrame::Spots(page.spots()))
+                let page = self.load(page)?;
+                Ok(Arc::new(ObjectFrame::Spots(page.spots())))
             }
         }
     }
 
-    pub fn spot_frame(&self) -> Option<Arc<SpotSet>> {
+    pub fn spot_frame(&self) -> Result<Option<Arc<SpotSet>>, grana_i18n::Fault> {
         match self {
             Self::Resident(frame) => match frame.as_ref() {
-                ObjectFrame::Spots(spots) => Some(Arc::clone(spots)),
+                ObjectFrame::Spots(spots) => Ok(Some(Arc::clone(spots))),
                 ObjectFrame::Surfaces(_) | ObjectFrame::Filaments(_) | ObjectFrame::Cells(_) => {
-                    None
+                    Ok(None)
                 }
             },
-            Self::Paged { page, .. } => Some(self.load(page).spots()),
+            Self::Paged { page, .. } => Ok(Some(self.load(page)?.spots())),
         }
     }
 
-    fn load(&self, page: &Page<SpotPage>) -> Arc<SpotPage> {
-        page.load()
-            .unwrap_or_else(|error| panic!("a paged localization frame cannot load: {error}"))
+    fn load(&self, page: &Page<SpotPage>) -> Result<Arc<SpotPage>, grana_i18n::Fault> {
+        page.load().map_err(fault)
     }
 }
 
-pub fn spot_store() -> Arc<SpillStore> {
-    SpillStore::temporary(SPOT_BUDGET)
-        .unwrap_or_else(|error| panic!("a localization set needs a spill store: {error}"))
+pub fn spot_store() -> Result<Arc<SpillStore>, grana_i18n::Fault> {
+    SpillStore::temporary(SPOT_BUDGET).map_err(fault)
 }
 
-pub(crate) fn open_store() -> Arc<SpillStore> {
+pub(crate) fn open_store() -> Result<Arc<SpillStore>, grana_i18n::Fault> {
     spot_store()
 }
 
-pub(crate) fn place(store: Option<&Arc<SpillStore>>, frame: Arc<ObjectFrame>) -> Frame {
+pub(crate) fn place(
+    store: Option<&Arc<SpillStore>>,
+    frame: Arc<ObjectFrame>,
+) -> Result<Frame, grana_i18n::Fault> {
     match (frame.as_ref(), store) {
         (ObjectFrame::Spots(spots), Some(store)) => Frame::paged(store, Arc::clone(spots)),
-        (ObjectFrame::Spots(_), None) => Frame::resident(frame),
-        (ObjectFrame::Surfaces(_), _) => Frame::resident(frame),
-        (ObjectFrame::Filaments(_), _) => Frame::resident(frame),
-        (ObjectFrame::Cells(_), _) => Frame::resident(frame),
+        (ObjectFrame::Spots(_), None) => Ok(Frame::resident(frame)),
+        (ObjectFrame::Surfaces(_), _) => Ok(Frame::resident(frame)),
+        (ObjectFrame::Filaments(_), _) => Ok(Frame::resident(frame)),
+        (ObjectFrame::Cells(_), _) => Ok(Frame::resident(frame)),
     }
 }
 

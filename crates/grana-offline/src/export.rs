@@ -437,7 +437,7 @@ impl Export {
         };
         let legends = grana_figure::legends(drawn.scene, self.language);
         let caption = grana_figure::caption(drawn.scene, drawn.pose.time, self.language);
-        let labels = grana_figure::labels(drawn.scene, drawn.pose.time);
+        let labels = grana_figure::labels(drawn.scene, drawn.pose.time)?;
         let annotations = grana_figure::annotations(drawn.scene, drawn.pose.time);
         let camera = camera(&drawn.pose.camera);
         let figure = Figure {
@@ -515,7 +515,7 @@ impl Export {
     ) -> Result<PathBuf, Fault> {
         let legends = grana_figure::legends(drawn.scene, self.language);
         let caption = grana_figure::caption(drawn.scene, drawn.pose.time, self.language);
-        let labels = grana_figure::labels(drawn.scene, drawn.pose.time);
+        let labels = grana_figure::labels(drawn.scene, drawn.pose.time)?;
         let annotations = grana_figure::annotations(drawn.scene, drawn.pose.time);
         let camera = camera(&drawn.pose.camera);
         let figure = Figure {

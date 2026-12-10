@@ -80,6 +80,27 @@ impl SegmentParams {
         params
     }
 
+    pub fn allows(field: usize, value: f32) -> bool {
+        let Some(field) = SEGMENT_FIELDS.get(field) else {
+            return false;
+        };
+        let (ParamScale::Absolute(minimum), ParamScale::Absolute(maximum)) =
+            (field.minimum, field.maximum)
+        else {
+            return false;
+        };
+        value.is_finite() && (minimum..=maximum).contains(&value)
+    }
+
+    pub fn checked(foreground: f32, density: f32, minimum_volume: f32) -> Option<Self> {
+        (Self::allows(0, foreground) && Self::allows(1, density) && Self::allows(2, minimum_volume))
+            .then_some(Self {
+                foreground_threshold: foreground,
+                density_threshold: density,
+                minimum_volume,
+            })
+    }
+
     pub fn foreground_threshold(&self) -> f32 {
         self.foreground_threshold
     }
@@ -134,12 +155,15 @@ impl SegmentParams {
         self.minimum_volume = volume;
     }
 
-    pub fn scaled(&self, stretch: Stretch) -> Self {
-        let mut scaled = self.clone();
+    pub fn scaled(&self, stretch: Stretch) -> Result<Self, grana_i18n::Fault> {
+        let mut raw = [0.0; 3];
         for (index, field) in SEGMENT_FIELDS.iter().enumerate() {
             let factor = field.unit.migrate(stretch).unwrap_or(1.0);
-            scaled.set_field(index, self.field(index) * factor as f32);
+            raw[index] = self.field(index) * factor as f32;
         }
-        scaled
+        Self::checked(raw[0], raw[1], raw[2]).ok_or_else(|| grana_i18n::Fault::InternalFault {
+            subject: "segment parameters".to_string(),
+            detail: "a rescaled segmentation keeps its parameters in range".to_string(),
+        })
     }
 }

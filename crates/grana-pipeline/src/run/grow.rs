@@ -84,7 +84,7 @@ pub fn grow(
     }
     let mut radius = 0.0f32;
     for time in 0..request.sources.frames() {
-        let Some(frame) = request.sources.frame(time) else {
+        let Some(frame) = request.sources.frame(time)? else {
             continue;
         };
         if !matches!(frame.as_ref(), ObjectFrame::Surfaces(_)) {
@@ -128,7 +128,7 @@ pub fn grow(
         if cancel.load(Ordering::Relaxed) {
             return Ok(());
         }
-        let Some(frame) = request.sources.frame(time) else {
+        let Some(frame) = request.sources.frame(time)? else {
             continue;
         };
         let ObjectFrame::Surfaces(nuclei) = frame.as_ref() else {

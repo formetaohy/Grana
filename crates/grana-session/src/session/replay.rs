@@ -186,19 +186,27 @@ impl Session {
                     reference,
                     warps,
                 } => {
-                    if let Some(scene) = self.scene.as_mut() {
-                        scene.set_drift(grana_scene::Drift::new(channel, reference, warps.clone()));
+                    if let Some(scene) = self.scene.as_mut()
+                        && let Err(detail) = scene.set_drift(grana_scene::Drift::new(
+                            channel,
+                            reference,
+                            warps.clone(),
+                        ))
+                    {
+                        self.notices.say(Message::error(Notice::fault(detail)));
                     }
                     self.realign();
                     self.advance_step();
                     continue;
                 }
                 Step::Register { reference, warps } => {
-                    if let Some(scene) = self.scene.as_mut() {
-                        scene.set_registration(grana_scene::Registration::new(
+                    if let Some(scene) = self.scene.as_mut()
+                        && let Err(detail) = scene.set_registration(grana_scene::Registration::new(
                             reference,
                             warps.clone(),
-                        ));
+                        ))
+                    {
+                        self.notices.say(Message::error(Notice::fault(detail)));
                     }
                     self.install_channels();
                     self.realign();

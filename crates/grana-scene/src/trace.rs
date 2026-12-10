@@ -14,9 +14,8 @@ pub struct Trace {
 impl Trace {
     pub fn of(set: &ObjectSet, input: Option<Fingerprint>) -> Self {
         let algorithm = set.provenance().algorithm();
-        let objects = set
-            .frames()
-            .map(|(_, frame)| frame.object_count())
+        let objects = (0..set.frame_count())
+            .map(|time| set.object_count(time))
             .sum::<usize>();
         Self {
             algorithm,

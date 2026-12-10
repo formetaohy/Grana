@@ -2,7 +2,7 @@ use std::path::PathBuf;
 
 use thiserror::Error;
 
-#[derive(Debug, Error)]
+#[derive(Clone, Debug, Error)]
 pub enum Error {
     #[error("failed to open the OME-TIFF image `{path}`: {detail}")]
     Open { path: PathBuf, detail: String },

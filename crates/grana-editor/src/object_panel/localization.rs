@@ -128,9 +128,8 @@ pub(super) fn card<'a>(
             &view::progress_caption(language, ObjectKind::Spots, job, progress, frames),
         ));
     } else {
-        let count = set
-            .frames()
-            .map(|(_, frame)| frame.object_count() as u64)
+        let count = (0..set.frame_count())
+            .map(|time| set.object_count(time) as u64)
             .sum();
         children.push(view::weak(
             ctx,

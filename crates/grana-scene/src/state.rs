@@ -243,8 +243,12 @@ impl Scene {
         self.exposure = state.exposure;
         self.region = state.region;
         self.clip = state.clip;
-        self.set_drifts(state.drifts);
-        self.set_registration(state.registration);
+        self.set_drifts(state.drifts).map_err(|_| {
+            crate::validate::fault("a restored scene cannot realign its object sets")
+        })?;
+        self.set_registration(state.registration).map_err(|_| {
+            crate::validate::fault("a restored scene cannot realign its object sets")
+        })?;
         self.objects.restore(state.sets, &self.dataset);
         self.ensure_traced_objects();
         if derived {

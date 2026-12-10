@@ -76,15 +76,20 @@ impl Surfaces {
                     triangles = held.surface_set().triangles(),
                     "the channel surface is ready"
                 );
-                if let Some(set) = scene.traced_object(channel) {
-                    scene.install(set, time, ObjectFrame::Surfaces(held.surface_set().clone()));
+                if let Some(set) = scene.traced_object(channel)
+                    && let Err(fault) =
+                        scene.install(set, time, ObjectFrame::Surfaces(held.surface_set().clone()))
+                {
+                    return (true, self.attempt(channel, time, fault));
                 }
                 (true, None)
             }
             crate::task::Poll::Event(Ok(Outcome::Empty)) => {
                 self.tracing = None;
-                if let Some(set) = scene.traced_object(channel) {
-                    scene.install_optional(set, time, None);
+                if let Some(set) = scene.traced_object(channel)
+                    && let Err(fault) = scene.install_optional(set, time, None)
+                {
+                    return (true, self.attempt(channel, time, fault));
                 }
                 grana_log::info!(
                     target: "grana::session",
@@ -218,8 +223,13 @@ impl Session {
             .as_ref()
             .is_none_or(|cache| cache.stamp() != surface::stamp(scene) || !cache.holds(channels))
         {
-            *traced_cache = Some(Arc::new(Cache::new(Arc::clone(channels), scene)));
-            traced.clear();
+            match Cache::new(Arc::clone(channels), scene) {
+                Ok(cache) => {
+                    *traced_cache = Some(Arc::new(cache));
+                    traced.clear();
+                }
+                Err(_) => return,
+            }
         }
         let cache = Arc::clone(traced_cache.as_ref().expect("the surface cache is ready"));
         traced.ensure(scene, cache);

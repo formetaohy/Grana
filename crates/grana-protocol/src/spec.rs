@@ -1781,9 +1781,15 @@ impl CurationSpec {
         let mut edits = Vec::with_capacity(self.edits.len());
         for edit in &self.edits {
             edits.push(edit.edit(|time, position| {
-                let frame = set.frame_shared(time)?;
-                let object = grana_object::match_anchor(&frame.anchors(), position, set.voxel())?;
-                frame.id_of(object)
+                let Some(frame) = set.frame_shared(time)? else {
+                    return Ok(None);
+                };
+                let Some(object) =
+                    grana_object::match_anchor(&frame.anchors(), position, set.voxel())
+                else {
+                    return Ok(None);
+                };
+                Ok(frame.id_of(object))
             })?);
         }
         grana_scene::Curation::restored(frames, &removed, &hidden, &edits)
@@ -1852,11 +1858,14 @@ impl EditSpec {
 
     pub fn edit(
         self,
-        mut resolve: impl FnMut(u32, [f32; 3]) -> Option<grana_object::ObjectId>,
+        mut resolve: impl FnMut(
+            u32,
+            [f32; 3],
+        ) -> Result<Option<grana_object::ObjectId>, grana_i18n::Fault>,
     ) -> Result<grana_scene::TrackEdit, grana_i18n::Fault> {
         let mut node = |spec: NodeSpec| -> Result<grana_scene::TrackAnchor, grana_i18n::Fault> {
             let id =
-                resolve(spec.frame, spec.position).ok_or(grana_i18n::Fault::TrackEditObject {
+                resolve(spec.frame, spec.position)?.ok_or(grana_i18n::Fault::TrackEditObject {
                     frame: spec.frame,
                     position: spec.position,
                 })?;
@@ -3478,11 +3487,10 @@ impl SourceSpec {
                 density,
                 min_volume,
                 ..
-            } => Some(SegmentParams::with_settings(
-                *foreground,
-                *density,
-                *min_volume,
-            )),
+            } => Some(
+                SegmentParams::checked(*foreground, *density, *min_volume)
+                    .expect("a checked segments specification carries valid parameters"),
+            ),
             _ => None,
         }
     }
@@ -3659,13 +3667,13 @@ impl SourceSpec {
                 seed_source,
             } => {
                 validate(channel, &format!("the channel of {set}"))?;
-                if !(foreground.is_finite() && (0.0..=1.0).contains(foreground)) {
+                if !SegmentParams::allows(0, *foreground) {
                     return invalid("needs a unit foreground threshold".to_string());
                 }
-                if !(density.is_finite() && (0.0..=10_000.0).contains(density)) {
+                if !SegmentParams::allows(1, *density) {
                     return invalid("needs a bounded density threshold".to_string());
                 }
-                if !(min_volume.is_finite() && (0.0..=1_000.0).contains(min_volume)) {
+                if !SegmentParams::allows(2, *min_volume) {
                     return invalid("needs a bounded minimum volume".to_string());
                 }
                 if seeds

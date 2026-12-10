@@ -318,32 +318,57 @@ impl Objects {
         self.get_mut(id).is_some_and(|set| set.set_key(key))
     }
 
-    pub fn scaled(&mut self, stretch: Stretch, dataset: &Dataset) {
+    pub fn scaled(&mut self, stretch: Stretch, dataset: &Dataset) -> Result<(), grana_i18n::Fault> {
         let cells = self
             .sets
             .iter()
             .filter(|set| set.kind() == ObjectKind::Cells && set.detected() > 0)
             .filter_map(|set| set.seed_source().map(|source| (set.id(), source)))
             .collect::<Vec<_>>();
-        for set in &mut self.sets {
+        for set in &self.sets {
+            set.provenance().scaled(stretch)?;
+        }
+        let mut planned = Vec::new();
+        for set in &self.sets {
             if set.kind() == ObjectKind::Cells {
                 continue;
             }
-            set.scaled(stretch, dataset);
+            planned.push((set.id(), set.scaled_frames(stretch)?));
         }
-        for (set, source) in cells {
-            let nuclei = self
-                .sets
+        let mut cell_planned = Vec::new();
+        for (set, source) in &cells {
+            let nuclei = planned
                 .iter()
-                .find(|candidate| candidate.id() == source)
-                .map(|source| {
-                    (0..source.frame_count())
-                        .map(|time| source.nucleus_frame(time))
+                .find(|(candidate, _)| candidate == source)
+                .map(|(_, frames)| {
+                    frames
+                        .iter()
+                        .map(|frame| {
+                            frame
+                                .as_ref()
+                                .and_then(|frame| frame.resident_frame())
+                                .and_then(|frame| match frame {
+                                    ObjectFrame::Surfaces(surfaces) => {
+                                        Some((surfaces.ids().clone(), surfaces.objects().to_vec()))
+                                    }
+                                    _ => None,
+                                })
+                        })
                         .collect::<Vec<_>>()
                 })
                 .unwrap_or_default();
-            if let Some(cells) = self.get_mut(set) {
-                cells.scaled_cells(stretch, dataset, &nuclei);
+            if let Some(cells) = self.sets.iter().find(|candidate| candidate.id() == *set) {
+                cell_planned.push((*set, cells.scaled_cells_frames(stretch, &nuclei)));
+            }
+        }
+        for (id, frames) in planned {
+            if let Some(set) = self.get_mut(id) {
+                set.rescaled(frames, stretch, dataset);
+            }
+        }
+        for (id, frames) in cell_planned {
+            if let Some(set) = self.get_mut(id) {
+                set.rescaled(frames, stretch, dataset);
             }
         }
         self.extents
@@ -354,6 +379,7 @@ impl Objects {
             .lock()
             .unwrap_or_else(|error| error.into_inner())
             .clear();
+        Ok(())
     }
 
     pub fn remove(&mut self, id: ObjectSetId) {
@@ -448,7 +474,7 @@ impl Objects {
         Ok(removed)
     }
 
-    pub fn copy(&mut self, id: ObjectSetId) -> Option<ObjectSetId> {
+    pub fn copy(&mut self, id: ObjectSetId) -> Result<Option<ObjectSetId>, grana_i18n::Fault> {
         self.derive(id, "copy", || Provenance::Copied { source: id })
     }
 
@@ -457,7 +483,7 @@ impl Objects {
         id: ObjectSetId,
         suffix: &str,
         criteria: Criteria,
-    ) -> Option<ObjectSetId> {
+    ) -> Result<Option<ObjectSetId>, grana_i18n::Fault> {
         self.derive(id, suffix, || Provenance::Filtered {
             source: id,
             criteria,
@@ -469,8 +495,10 @@ impl Objects {
         id: ObjectSetId,
         suffix: &str,
         provenance: impl FnOnce() -> Provenance,
-    ) -> Option<ObjectSetId> {
-        let source = self.get(id)?;
+    ) -> Result<Option<ObjectSetId>, grana_i18n::Fault> {
+        let Some(source) = self.get(id) else {
+            return Ok(None);
+        };
         let derived = ObjectSetId::new(self.next_id);
         let base = format!("{} {suffix}", source.name());
         let mut name = base.clone();
@@ -481,7 +509,7 @@ impl Objects {
         }
         let color = source.color();
         let key = self.key_for(&name, None);
-        let copy = source.duplicate(derived, key, name, color, provenance());
+        let copy = source.duplicate(derived, key, name, color, provenance())?;
         let position = self
             .sets
             .iter()
@@ -490,7 +518,7 @@ impl Objects {
         self.next_id += 1;
         self.sets.insert(position + 1, copy);
         self.prune_children();
-        Some(derived)
+        Ok(Some(derived))
     }
 
     pub fn edited(
@@ -498,9 +526,9 @@ impl Objects {
         id: ObjectSetId,
         suffix: &str,
         edits: Vec<SurfaceEdit>,
-    ) -> Option<ObjectSetId> {
+    ) -> Result<Option<ObjectSetId>, grana_i18n::Fault> {
         if edits.is_empty() {
-            return None;
+            return Ok(None);
         }
         self.derive(id, suffix, || Provenance::Edited { source: id, edits })
     }
@@ -527,18 +555,21 @@ impl Objects {
         id: ObjectSetId,
         suffix: &str,
         strokes: Vec<MaskEdit>,
-    ) -> Option<ObjectSetId> {
+    ) -> Result<Option<ObjectSetId>, grana_i18n::Fault> {
         if strokes.is_empty() {
-            return None;
+            return Ok(None);
         }
-        let masked = self.derive(id, suffix, || Provenance::Masked {
+        let Some(masked) = self.derive(id, suffix, || Provenance::Masked {
             source: id,
             strokes,
-        })?;
+        })?
+        else {
+            return Ok(None);
+        };
         if let Some(set) = self.get_mut(masked) {
             set.color_by_label();
         }
-        Some(masked)
+        Ok(Some(masked))
     }
 
     pub fn replan_masked(&mut self, id: ObjectSetId, strokes: Vec<MaskEdit>) -> bool {
@@ -655,7 +686,11 @@ impl Objects {
                     name: set.name().to_string(),
                 });
             };
-            for (time, frame) in set.frames() {
+            for time in 0..set.frame_count() {
+                let frame = match set.frame_handle(time) {
+                    Some(crate::frame::Frame::Resident(frame)) => frame,
+                    _ => continue,
+                };
                 let ObjectFrame::Cells(cells) = frame.as_ref() else {
                     continue;
                 };
@@ -798,7 +833,7 @@ impl Objects {
         id: ObjectSetId,
         time: u32,
         frame: ObjectFrame,
-    ) -> Option<Readoption> {
+    ) -> Result<Option<Readoption>, grana_i18n::Fault> {
         self.install_shared(id, time, Arc::new(frame))
     }
 
@@ -807,12 +842,14 @@ impl Objects {
         id: ObjectSetId,
         time: u32,
         frame: Arc<ObjectFrame>,
-    ) -> Option<Readoption> {
+    ) -> Result<Option<Readoption>, grana_i18n::Fault> {
         let stamp = self.revisions.mint();
-        let set = self.get_mut(id)?;
-        let report = set.install_shared(time, frame, stamp);
+        let Some(set) = self.get_mut(id) else {
+            return Ok(None);
+        };
+        let report = set.install_shared(time, frame, stamp)?;
         self.invalidate_relations(id, time);
-        Some(report)
+        Ok(Some(report))
     }
 
     pub fn install_optional(
@@ -820,12 +857,14 @@ impl Objects {
         id: ObjectSetId,
         time: u32,
         frame: Option<Arc<ObjectFrame>>,
-    ) -> Option<Readoption> {
+    ) -> Result<Option<Readoption>, grana_i18n::Fault> {
         let stamp = self.revisions.mint();
-        let set = self.get_mut(id)?;
-        let report = set.install_optional(time, frame, stamp);
+        let Some(set) = self.get_mut(id) else {
+            return Ok(None);
+        };
+        let report = set.install_optional(time, frame, stamp)?;
         self.invalidate_relations(id, time);
-        Some(report)
+        Ok(Some(report))
     }
 
     fn settle_relation_change(&mut self) {
@@ -851,13 +890,17 @@ impl Objects {
         }
     }
 
-    pub fn install_tracks(&mut self, id: ObjectSetId, tracks: TrackSet) -> bool {
+    pub fn install_tracks(
+        &mut self,
+        id: ObjectSetId,
+        tracks: TrackSet,
+    ) -> Result<bool, grana_i18n::Fault> {
         let stamp = self.revisions.mint();
         let Some(set) = self.get_mut(id) else {
-            return false;
+            return Ok(false);
         };
-        set.install_tracks(tracks, stamp);
-        true
+        set.install_tracks(tracks, stamp)?;
+        Ok(true)
     }
 
     pub fn set_localization(&mut self, id: ObjectSetId, source: LocalizationSource) -> bool {
@@ -908,10 +951,12 @@ impl Objects {
         time: u32,
         ids: &[ObjectId],
         hidden: bool,
-    ) -> bool {
+    ) -> Result<bool, grana_i18n::Fault> {
         let stamp = self.revisions.mint();
-        self.get_mut(id)
-            .is_some_and(|set| set.set_hidden(time, ids, hidden, stamp))
+        match self.get_mut(id) {
+            Some(set) => set.set_hidden(time, ids, hidden, stamp),
+            None => Ok(false),
+        }
     }
 
     pub fn clear_hidden(&mut self, id: ObjectSetId) -> bool {
@@ -933,25 +978,34 @@ impl Objects {
         })
     }
 
-    pub fn regroup(&mut self, id: ObjectSetId, groups: &[Vec<Option<u32>>], times: &[u32]) -> bool {
+    pub fn regroup(
+        &mut self,
+        id: ObjectSetId,
+        groups: &[Vec<Option<u32>>],
+        times: &[u32],
+    ) -> Result<bool, grana_i18n::Fault> {
         let mut frames = 0;
         if let Some(set) = self.sets.iter_mut().find(|set| set.id() == id) {
             let count = set.frame_count();
-            if set.regroup(groups, times, &mut self.revisions) {
+            if set.regroup(groups, times, &mut self.revisions)? {
                 frames = count;
             }
         }
         for time in 0..frames {
             self.invalidate_relations(id, time);
         }
-        frames > 0
+        Ok(frames > 0)
     }
 
     pub fn align(&mut self, id: ObjectSetId, next: Alignment) -> bool {
         self.get_mut(id).is_some_and(|set| set.align(next))
     }
 
-    pub fn realign_all(&mut self, drifts: &Drifts, registration: &Registration) {
+    pub fn realign_all(
+        &mut self,
+        drifts: &Drifts,
+        registration: &Registration,
+    ) -> Result<(), grana_i18n::Fault> {
         let mut aligned = Vec::new();
         for set in &mut self.sets {
             let channel = set.channel();
@@ -960,7 +1014,7 @@ impl Objects {
                 drifts.get(channel).cloned().unwrap_or_default(),
                 registration.clone(),
             );
-            if set.realign(&next, &mut self.revisions) {
+            if set.realign(&next, &mut self.revisions)? {
                 aligned.push((set.id(), set.frame_count()));
             }
         }
@@ -969,6 +1023,7 @@ impl Objects {
                 self.invalidate_relations(id, time);
             }
         }
+        Ok(())
     }
 
     pub fn clear_tracks(&mut self, id: ObjectSetId) {
@@ -984,9 +1039,10 @@ impl Objects {
             .map_or(Ok(0), |set| set.apply_curation(stamp))
     }
 
-    pub fn reapply_hidden(&mut self, id: ObjectSetId) -> usize {
+    pub fn reapply_hidden(&mut self, id: ObjectSetId) -> Result<usize, grana_i18n::Fault> {
         let stamp = self.revisions.mint();
-        self.get_mut(id).map_or(0, |set| set.reapply_hidden(stamp))
+        self.get_mut(id)
+            .map_or(Ok(0), |set| set.reapply_hidden(stamp))
     }
 
     pub fn set_curation(&mut self, id: ObjectSetId, curation: Curation) -> bool {
@@ -994,10 +1050,17 @@ impl Objects {
             .is_some_and(|set| set.set_curation(curation))
     }
 
-    pub fn cut_track(&mut self, id: ObjectSetId, time: u32, object: ObjectId) -> bool {
+    pub fn cut_track(
+        &mut self,
+        id: ObjectSetId,
+        time: u32,
+        object: ObjectId,
+    ) -> Result<bool, grana_i18n::Fault> {
         let stamp = self.revisions.mint();
-        self.get_mut(id)
-            .is_some_and(|set| set.cut_track(time, object, stamp))
+        match self.get_mut(id) {
+            Some(set) => set.cut_track(time, object, stamp),
+            None => Ok(false),
+        }
     }
 
     pub fn add_seed(&mut self, id: ObjectSetId, time: u32, position: [f32; 3]) -> bool {
@@ -1039,10 +1102,12 @@ impl Objects {
         id: ObjectSetId,
         source: (u32, ObjectId),
         target: (u32, ObjectId),
-    ) -> bool {
+    ) -> Result<bool, grana_i18n::Fault> {
         let stamp = self.revisions.mint();
-        self.get_mut(id)
-            .is_some_and(|set| set.join_tracks(source, target, stamp))
+        match self.get_mut(id) {
+            Some(set) => set.join_tracks(source, target, stamp),
+            None => Ok(false),
+        }
     }
 
     pub fn divide_tracks(
@@ -1051,10 +1116,12 @@ impl Objects {
         parent: (u32, ObjectId),
         first: (u32, ObjectId),
         second: (u32, ObjectId),
-    ) -> bool {
+    ) -> Result<bool, grana_i18n::Fault> {
         let stamp = self.revisions.mint();
-        self.get_mut(id)
-            .is_some_and(|set| set.divide_tracks(parent, first, second, stamp))
+        match self.get_mut(id) {
+            Some(set) => set.divide_tracks(parent, first, second, stamp),
+            None => Ok(false),
+        }
     }
 
     pub fn merge_tracks(
@@ -1063,10 +1130,12 @@ impl Objects {
         first: (u32, ObjectId),
         second: (u32, ObjectId),
         child: (u32, ObjectId),
-    ) -> bool {
+    ) -> Result<bool, grana_i18n::Fault> {
         let stamp = self.revisions.mint();
-        self.get_mut(id)
-            .is_some_and(|set| set.merge_tracks(first, second, child, stamp))
+        match self.get_mut(id) {
+            Some(set) => set.merge_tracks(first, second, child, stamp),
+            None => Ok(false),
+        }
     }
 
     pub fn reparent_track(
@@ -1074,16 +1143,24 @@ impl Objects {
         id: ObjectSetId,
         child: (u32, ObjectId),
         parent: (u32, ObjectId),
-    ) -> bool {
+    ) -> Result<bool, grana_i18n::Fault> {
         let stamp = self.revisions.mint();
-        self.get_mut(id)
-            .is_some_and(|set| set.reparent_track(child, parent, stamp))
+        match self.get_mut(id) {
+            Some(set) => set.reparent_track(child, parent, stamp),
+            None => Ok(false),
+        }
     }
 
-    pub fn detach_track(&mut self, id: ObjectSetId, child: (u32, ObjectId)) -> bool {
+    pub fn detach_track(
+        &mut self,
+        id: ObjectSetId,
+        child: (u32, ObjectId),
+    ) -> Result<bool, grana_i18n::Fault> {
         let stamp = self.revisions.mint();
-        self.get_mut(id)
-            .is_some_and(|set| set.detach_track(child, stamp))
+        match self.get_mut(id) {
+            Some(set) => set.detach_track(child, stamp),
+            None => Ok(false),
+        }
     }
 
     pub fn set_track_thickness(&mut self, id: ObjectSetId, thickness: f32) {
@@ -1263,7 +1340,7 @@ impl Objects {
 
     fn compute_values(&self, id: ObjectSetId, metric: ObjectColor, time: u32) -> Option<Vec<f32>> {
         let set = self.get(id)?;
-        let frame = set.frame_shared(time)?;
+        let frame = set.frame_shared(time).ok()??;
         let step = set.sholl_step();
         match metric {
             ObjectColor::Identity => Some(
@@ -1298,7 +1375,7 @@ impl Objects {
                 )
             }
             ObjectColor::Child { target, field } => {
-                let child_frame = self.get(target)?.frame_shared(time)?;
+                let child_frame = self.get(target)?.frame_shared(time).ok()??;
                 let child = self.child(id, target, time, &child_frame)?;
                 Some(
                     child
@@ -1515,8 +1592,8 @@ impl Objects {
         let set = self.get(id)?;
         match metric {
             ObjectColor::Child { target, field } => {
-                let parents = set.frame_shared(time)?;
-                let child_frame = self.get(target)?.frame_shared(time)?;
+                let parents = set.frame_shared(time).ok()??;
+                let child_frame = self.get(target)?.frame_shared(time).ok()??;
                 let values = self
                     .child(id, target, time, &child_frame)?
                     .values(&parents.objects(), field);
@@ -1530,7 +1607,7 @@ impl Objects {
                     .collect::<Vec<_>>(),
             ),
             _ => {
-                let frame = set.frame_shared(time)?;
+                let frame = set.frame_shared(time).ok()??;
                 let relation = metric
                     .relation()
                     .and_then(|(target, shift)| set.relation(target, shift))

@@ -726,6 +726,6 @@ fn track_color_applies(set: &SetState, metric: TrackColor) -> bool {
     }
 }
 
-fn fault(detail: &'static str) -> SceneFault {
+pub(crate) fn fault(detail: &'static str) -> SceneFault {
     SceneFault(detail)
 }

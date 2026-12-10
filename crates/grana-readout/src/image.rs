@@ -167,58 +167,31 @@ impl Image {
             slice * depth,
             "a plane block covers exactly the requested region"
         );
-        let threads = depth.min(self.readers.limit()).max(1);
-        let read = |start: u32, block: &mut [T]| -> Result<(), Error> {
-            for (index, target) in block.chunks_mut(slice).enumerate() {
-                if self.family.regional() {
-                    let plane = self.region(
-                        time,
-                        level,
-                        view,
-                        start + index as u32,
-                        openreadout_core::region::Region::new(
-                            x.start,
-                            y.start,
-                            x.end - x.start,
-                            y.end - y.start,
-                        ),
-                    )?;
-                    plane::rows(
-                        &plane,
-                        view.sample,
-                        &(0..(x.end - x.start)),
-                        &(0..(y.end - y.start)),
-                        target,
-                    );
-                } else {
-                    let plane = self.plane(time, level, view, start + index as u32)?;
-                    plane::rows(&plane, view.sample, x, y, target);
-                }
+        for (index, target) in values.chunks_mut(slice).enumerate() {
+            if self.family.regional() {
+                let plane = self.region(
+                    time,
+                    level,
+                    view,
+                    z.start + index as u32,
+                    openreadout_core::region::Region::new(
+                        x.start,
+                        y.start,
+                        x.end - x.start,
+                        y.end - y.start,
+                    ),
+                )?;
+                plane::rows(
+                    &plane,
+                    view.sample,
+                    &(0..(x.end - x.start)),
+                    &(0..(y.end - y.start)),
+                    target,
+                );
+            } else {
+                let plane = self.plane(time, level, view, z.start + index as u32)?;
+                plane::rows(&plane, view.sample, x, y, target);
             }
-            Ok(())
-        };
-        if threads == 1 {
-            return read(z.start, values);
-        }
-        let stride = depth.div_ceil(threads) * slice;
-        let outcomes: Vec<Result<(), Error>> = std::thread::scope(|scope| {
-            let mut handles = Vec::with_capacity(threads);
-            let mut start = z.start;
-            for block in values.chunks_mut(stride) {
-                let planes = block.len() / slice;
-                handles.push(scope.spawn(move || read(start, block)));
-                start += planes as u32;
-            }
-            handles
-                .into_iter()
-                .map(|handle| match handle.join() {
-                    Ok(outcome) => outcome,
-                    Err(panic) => std::panic::resume_unwind(panic),
-                })
-                .collect()
-        });
-        for outcome in outcomes {
-            outcome?;
         }
         Ok(())
     }

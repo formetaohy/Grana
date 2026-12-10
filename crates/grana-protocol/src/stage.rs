@@ -365,10 +365,14 @@ impl Protocol {
             steps: Vec::new(),
             mask_radius: self.mask_radius,
         };
-        builder.scene.set_drifts(grana_scene::Drifts::new());
         builder
             .scene
-            .set_registration(grana_scene::Registration::default());
+            .set_drifts(grana_scene::Drifts::new())
+            .map_err(|fault| ProtocolError::Invalid(fault.to_string()))?;
+        builder
+            .scene
+            .set_registration(grana_scene::Registration::default())
+            .map_err(|fault| ProtocolError::Invalid(fault.to_string()))?;
         if let Some(registration) = &self.registration {
             let warps = registration
                 .built()
@@ -624,6 +628,7 @@ impl Builder<'_> {
                 let id = self
                     .scene
                     .filter_object(source, "filtered", criteria.clone())
+                    .map_err(|fault| ProtocolError::Invalid(fault.to_string()))?
                     .ok_or_else(|| {
                         ProtocolError::Invalid(format!(
                             "{name} filters an object set that left the scene"
@@ -640,11 +645,15 @@ impl Builder<'_> {
             }
             SourceSpec::Copy { source: reference } => {
                 let source = self.reference(reference)?;
-                let id = self.scene.copy_object(source).ok_or_else(|| {
-                    ProtocolError::Invalid(format!(
-                        "{name} copies an object set that left the scene"
-                    ))
-                })?;
+                let id = self
+                    .scene
+                    .copy_object(source)
+                    .map_err(|fault| ProtocolError::Invalid(fault.to_string()))?
+                    .ok_or_else(|| {
+                        ProtocolError::Invalid(format!(
+                            "{name} copies an object set that left the scene"
+                        ))
+                    })?;
                 self.rename(id, name, named)?;
                 self.apply_track(id, track);
                 self.steps.push(Step::Copy { set: id, source });
@@ -663,6 +672,7 @@ impl Builder<'_> {
                 let id = self
                     .scene
                     .edited_object(source, "edited", plan)
+                    .map_err(|fault| ProtocolError::Invalid(fault.to_string()))?
                     .ok_or_else(|| {
                         ProtocolError::Invalid(format!(
                             "{name} edits an object set that left the scene"
@@ -686,6 +696,7 @@ impl Builder<'_> {
                 let id = self
                     .scene
                     .masked_object(source, "masked", strokes)
+                    .map_err(|fault| ProtocolError::Invalid(fault.to_string()))?
                     .ok_or_else(|| {
                         ProtocolError::Invalid(format!(
                             "{name} paints an object set that left the scene"

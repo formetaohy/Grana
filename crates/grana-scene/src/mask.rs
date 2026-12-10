@@ -126,7 +126,7 @@ impl MaskGate {
     }
 
     pub fn shape(&self, time: u32) -> Result<Option<Shape>, grana_i18n::Fault> {
-        let Some(frame) = self.source.frame(time) else {
+        let Some(frame) = self.source.frame(time)? else {
             return Ok(None);
         };
         if !self.source.filtered() && self.filter.is_none() {
@@ -139,7 +139,7 @@ impl MaskGate {
         let ids = frame.ids();
         let mut keep = (0..objects)
             .map(|object| self.source.visible_object(time, object))
-            .collect::<Vec<_>>();
+            .collect::<Result<Vec<_>, grana_i18n::Fault>>()?;
         if let Some(filter) = self.filter
             && keep.iter().any(|kept| *kept)
         {

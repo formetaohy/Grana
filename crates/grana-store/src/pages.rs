@@ -1,5 +1,6 @@
 use std::collections::HashMap;
 use std::hash::BuildHasher;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 
 use foldhash::fast::RandomState;
@@ -33,6 +34,7 @@ pub struct Pages<K, V, E> {
     hash: RandomState,
     size: fn(&V) -> u64,
     pool: Pool,
+    scopes: Option<&'static AtomicUsize>,
 }
 
 impl<E> Board<E> {
@@ -80,6 +82,14 @@ where
             hash: RandomState::default(),
             size,
             pool,
+            scopes: None,
+        }
+    }
+
+    pub fn scoped(pool: Pool, scopes: &'static AtomicUsize, size: fn(&V) -> u64) -> Self {
+        Self {
+            scopes: Some(scopes),
+            ..Self::pooled(pool, size)
         }
     }
 
@@ -92,7 +102,14 @@ where
     }
 
     pub fn share(&self) -> u64 {
-        self.pool.share().max(1)
+        let share = self.pool.share();
+        match self.scopes {
+            Some(scopes) => {
+                let live = scopes.load(Ordering::Relaxed).max(1) as u64;
+                (share / live).max(1)
+            }
+            None => share.max(1),
+        }
     }
 
     pub fn capacity(&self) -> u64 {

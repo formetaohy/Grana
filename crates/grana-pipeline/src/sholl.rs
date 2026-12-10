@@ -95,7 +95,7 @@ pub fn sweep(scene: &Scene, set: ObjectSetId) -> Option<Sweep> {
     let step = object.sholl_step();
     let mut samples = Vec::new();
     for time in 0..object.frame_count() {
-        let Some(frame) = object.frame_shared(time) else {
+        let Some(frame) = object.frame_shared(time).ok()? else {
             continue;
         };
         let ObjectFrame::Filaments(filaments) = frame.as_ref() else {

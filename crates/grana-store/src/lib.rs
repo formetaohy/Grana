@@ -14,7 +14,6 @@ pub use crc::Crc32;
 pub use digest::Digest;
 pub use disk::{DiskCache, DiskEntry};
 pub use error::Error;
-pub use lru::LruCache;
 pub use page::{Decode, Page, Payload, StoreId, Stored};
 pub use pages::Pages;
 pub use scratch::Scratch;

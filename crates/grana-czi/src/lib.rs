@@ -17,7 +17,7 @@ use grana_store::Pool;
 pub use error::Error;
 pub use image::{Image, Scene, dataset_name, scene_count, scenes};
 
-pub(crate) type Cache = grana_store::LruCache<(u64, u64), Vec<u8>>;
+pub(crate) type Cache = grana_store::Pages<(u64, u64), Vec<u8>, Error>;
 
 pub(crate) fn cache() -> &'static Cache {
     static CACHE: OnceLock<Cache> = OnceLock::new();

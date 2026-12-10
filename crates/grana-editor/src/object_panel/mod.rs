@@ -341,9 +341,13 @@ fn object<'a>(
     let time = state.scene.time();
     let detected = set.detected();
     let current = set
-        .frame_shared(time)
-        .map(|frame| (frame.object_count(), frame.level()));
-    let mean = set.spot_frame(time).and_then(|spots| spots.mean_quality());
+        .frame_handle(time)
+        .map(|frame| (frame.objects(), frame.level()));
+    let mean = set
+        .spot_frame(time)
+        .ok()
+        .flatten()
+        .and_then(|spots| spots.mean_quality());
     let expanded = state.workspace.expanded(id);
     let mut children = Vec::new();
     children.push(header_row(ctx, state, id, position, sets));

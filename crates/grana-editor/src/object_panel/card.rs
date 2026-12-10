@@ -33,8 +33,8 @@ pub(super) fn header_row<'a>(
     let frames = state.scene.frame_count();
     let time = state.scene.time();
     let current = set
-        .frame_shared(time)
-        .map(|frame| (frame.object_count(), frame.level()));
+        .frame_handle(time)
+        .map(|frame| (frame.objects(), frame.level()));
     let expanded = state.workspace.expanded(id);
     let width = width();
     let language = ctx.language();
@@ -403,10 +403,11 @@ pub(super) fn object_edit_rows<'a>(
         return Vec::new();
     }
     let time = state.scene.time();
-    let Some(frame) = set.frame_shared(time) else {
+    let handle = set.frame_handle(time);
+    let Some(frame) = handle.as_ref().and_then(|frame| frame.resident_frame()) else {
         return Vec::new();
     };
-    let ObjectFrame::Surfaces(surfaces) = frame.as_ref() else {
+    let ObjectFrame::Surfaces(surfaces) = frame else {
         return Vec::new();
     };
     if !surfaces.cuttable() {

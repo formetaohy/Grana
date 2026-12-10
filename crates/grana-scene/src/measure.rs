@@ -506,7 +506,7 @@ impl Measure {
             crate::Item::Object(id) => scene
                 .objects
                 .get(selection.set)
-                .and_then(|set| set.frame_shared(scene.time()))
+                .and_then(|set| set.frame_handle(scene.time()))
                 .and_then(|frame| frame.index_of(id)),
             crate::Item::Track(_) => None,
         };

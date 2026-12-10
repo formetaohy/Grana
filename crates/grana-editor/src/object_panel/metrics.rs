@@ -170,8 +170,9 @@ pub(super) fn measure<'a>(
         return Vec::new();
     };
     let step = set.sholl_step();
-    let Some(frame) = set.frame_shared(time) else {
-        return Vec::new();
+    let frame = match set.frame_shared(time) {
+        Ok(Some(frame)) => frame,
+        Ok(None) | Err(_) => return Vec::new(),
     };
     let frame = frame.clone();
     let Some(index) = frame.index_of(object_id) else {

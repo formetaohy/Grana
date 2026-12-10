@@ -3,7 +3,7 @@ use std::sync::Arc;
 use rayon::prelude::*;
 
 use crate::occupancy::{OCCUPANCY_REACH, occupancy_unit};
-use crate::voxel::{Depth, Quantum, fill_unit};
+use crate::voxel::{Depth, Quantum, VoxelUnits, fill_unit};
 use crate::{
     BrickData, CELL_AXIS, CELL_COUNT, CELL_SIDE, CHANNEL_LIMIT, ChannelInfo, ChannelSet, NoData,
     PADDED_SIDE, Pyramid,
@@ -133,8 +133,32 @@ impl Pack {
 
     fn of(pyramid: &Pyramid, data: &BrickData, pack: usize) -> Self {
         match depth(pyramid.channels(), pack) {
-            Depth::Byte => assemble::<u8>(pyramid, data, pack, |rows| Rows::Byte(Arc::new(rows))),
-            Depth::Word => assemble::<u16>(pyramid, data, pack, |rows| Rows::Word(Arc::new(rows))),
+            Depth::Byte => Self::assemble_byte(pyramid, data, pack),
+            Depth::Word => Self::assemble_word(pyramid, data, pack),
+        }
+    }
+
+    fn assemble_byte(pyramid: &Pyramid, data: &BrickData, pack: usize) -> Self {
+        let staged = staged_byte(pyramid, data, pack);
+        Self {
+            components: components(pyramid.channel_count(), pack),
+            depth: Depth::Byte,
+            maximum: occupancy_unit(staged.maximum),
+            empty: staged.empty,
+            cells: staged.cells.map(occupancy_unit),
+            rows: Rows::Byte(Arc::new(staged.rows)),
+        }
+    }
+
+    fn assemble_word(pyramid: &Pyramid, data: &BrickData, pack: usize) -> Self {
+        let staged = staged_word(pyramid, data, pack);
+        Self {
+            components: components(pyramid.channel_count(), pack),
+            depth: Depth::Word,
+            maximum: occupancy_unit(staged.maximum),
+            empty: staged.empty,
+            cells: staged.cells.map(occupancy_unit),
+            rows: Rows::Word(Arc::new(staged.rows)),
         }
     }
 
@@ -143,82 +167,50 @@ impl Pack {
     }
 }
 
-struct Staged<Q> {
-    rows: Vec<Q>,
+struct StagedByte {
+    rows: Vec<u8>,
     maximum: u16,
     empty: bool,
     cells: [u16; CELL_COUNT],
 }
 
-fn assemble<Q: Quantum>(
-    pyramid: &Pyramid,
-    data: &BrickData,
-    pack: usize,
-    rows: impl FnOnce(Vec<Q>) -> Rows,
-) -> Pack {
-    let staged = staged::<Q>(pyramid, data, pack);
-    Pack {
-        components: components(pyramid.channel_count(), pack),
-        depth: Q::DEPTH,
-        maximum: occupancy_unit(staged.maximum),
-        empty: staged.empty,
-        cells: staged.cells.map(occupancy_unit),
-        rows: rows(staged.rows),
-    }
+struct StagedWord {
+    rows: Vec<u16>,
+    maximum: u16,
+    empty: bool,
+    cells: [u16; CELL_COUNT],
 }
 
-fn staged<Q: Quantum>(pyramid: &Pyramid, data: &BrickData, pack: usize) -> Staged<Q> {
+fn staged_byte(pyramid: &Pyramid, data: &BrickData, pack: usize) -> StagedByte {
     let components = components(pyramid.channel_count(), pack);
-    let infos = (0..components)
-        .map(|component| &pyramid.channels()[pack * PACK + component])
-        .collect::<Vec<_>>();
-    let sources = infos
-        .iter()
-        .enumerate()
-        .map(|(component, info)| {
-            data.channels()[pack * PACK + component].units(
-                info.intensity(),
-                info.no_data(),
-                Q::DEPTH,
-            )
-        })
-        .collect::<Vec<_>>();
-    let occupancy_sources = infos
-        .iter()
-        .enumerate()
-        .map(|(component, info)| {
-            data.channels()[pack * PACK + component].units(
-                info.intensity(),
-                info.no_data(),
-                Depth::Word,
-            )
-        })
-        .collect::<Vec<_>>();
-    let backgrounds = infos
-        .iter()
-        .map(|info| fill_unit(info.intensity(), info.no_data(), info.fill(), Q::DEPTH))
-        .map(Q::of)
-        .collect::<Vec<_>>();
+    let sources = pack_units(pyramid, data, pack, components, Depth::Byte);
+    let occupancy_sources = pack_units(pyramid, data, pack, components, Depth::Word);
+    let backgrounds: [u8; PACK] = std::array::from_fn(|component| {
+        let info = &pyramid.channels()[pack * PACK + component.min(components - 1)];
+        u8::of(fill_unit(
+            info.intensity(),
+            info.no_data(),
+            info.fill(),
+            Depth::Byte,
+        ))
+    });
     let stride = texels(components);
     let slice = PADDED * PADDED;
-    let mut rows = vec![Q::ZERO; PADDED * PADDED * PADDED * stride];
-    let mut lane = vec![Q::ZERO; slice * components];
+    let mut rows = vec![0u8; PADDED * PADDED * PADDED * stride];
+    let mut lane = vec![0u8; slice * components];
     let mut occupancy_lane = vec![0u16; slice * components];
-    let mut along = vec![Q::ZERO; slice];
-    let mut occupancy_along = vec![0u16; slice];
+    let mut along = vec![0u8; slice];
     let mut empty = true;
     let mut cells = [0u16; CELL_COUNT];
-    let mut across = [0u16; PADDED * CELL_AXIS];
-    let reach = OCCUPANCY_REACH;
     for z in 0..PADDED {
         let first = z * slice;
-        for (component, source) in sources.iter().enumerate() {
+        for (component, source) in sources[..components].iter().enumerate() {
             source.quantize(
                 first..first + slice,
                 &mut lane[component * slice..(component + 1) * slice],
             );
         }
-        for (component, source) in occupancy_sources.iter().enumerate() {
+        for (component, source) in occupancy_sources[..components].iter().enumerate() {
             source.quantize(
                 first..first + slice,
                 &mut occupancy_lane[component * slice..(component + 1) * slice],
@@ -227,69 +219,176 @@ fn staged<Q: Quantum>(pyramid: &Pyramid, data: &BrickData, pack: usize) -> Stage
         let target = &mut rows[first * stride..(first + slice) * stride];
         let plane = |component: usize| &lane[component * slice..(component + 1) * slice];
         match components {
-            1 => weave::<Q, 1>([plane(0)], &backgrounds, target, &mut along, &mut empty),
-            2 => weave::<Q, 2>(
+            1 => weave::<u8, 1>(
+                [plane(0)],
+                &backgrounds[..components],
+                target,
+                &mut along,
+                &mut empty,
+            ),
+            2 => weave::<u8, 2>(
                 [plane(0), plane(1)],
-                &backgrounds,
+                &backgrounds[..components],
                 target,
                 &mut along,
                 &mut empty,
             ),
-            3 => weave::<Q, 3>(
+            3 => weave::<u8, 3>(
                 [plane(0), plane(1), plane(2)],
-                &backgrounds,
+                &backgrounds[..components],
                 target,
                 &mut along,
                 &mut empty,
             ),
-            4 => weave::<Q, 4>(
+            4 => weave::<u8, 4>(
                 [plane(0), plane(1), plane(2), plane(3)],
-                &backgrounds,
+                &backgrounds[..components],
                 target,
                 &mut along,
                 &mut empty,
             ),
             _ => unreachable!("a channel pack holds one to four channels"),
         }
-        for index in 0..slice {
-            occupancy_along[index] = (0..components)
-                .map(|component| occupancy_lane[component * slice + index])
-                .fold(0u16, u16::max);
-        }
-        for (y, row) in occupancy_along.as_chunks::<PADDED>().0.iter().enumerate() {
-            for cell in 0..CELL_AXIS {
-                let low = cell * CELL;
-                across[y * CELL_AXIS + cell] =
-                    row[low..low + reach].iter().copied().fold(0u16, u16::max);
-            }
-        }
-        let within = |at: usize| {
-            at.saturating_sub(reach - 1).div_ceil(CELL)..=(at / CELL).min(CELL_AXIS - 1)
-        };
-        let mut plane = [0u16; CELL_AXIS * CELL_AXIS];
-        for y in 0..PADDED {
-            for cell in within(y) {
-                for column in 0..CELL_AXIS {
-                    let slot = &mut plane[column * CELL_AXIS + cell];
-                    *slot = (*slot).max(across[y * CELL_AXIS + column]);
-                }
-            }
-        }
-        for layer in within(z) {
-            for cell in 0..CELL_AXIS {
-                for column in 0..CELL_AXIS {
-                    let slot = &mut cells[cell + CELL_AXIS * (column + CELL_AXIS * layer)];
-                    *slot = (*slot).max(plane[cell * CELL_AXIS + column]);
-                }
-            }
-        }
+        fold_occupancy(&occupancy_lane, components, z, &mut cells);
     }
     let maximum = cells.iter().copied().fold(0u16, u16::max);
-    Staged {
+    StagedByte {
         rows,
         maximum,
         empty,
         cells,
+    }
+}
+
+fn staged_word(pyramid: &Pyramid, data: &BrickData, pack: usize) -> StagedWord {
+    let components = components(pyramid.channel_count(), pack);
+    let sources = pack_units(pyramid, data, pack, components, Depth::Word);
+    let backgrounds: [u16; PACK] = std::array::from_fn(|component| {
+        let info = &pyramid.channels()[pack * PACK + component.min(components - 1)];
+        u16::of(fill_unit(
+            info.intensity(),
+            info.no_data(),
+            info.fill(),
+            Depth::Word,
+        ))
+    });
+    let stride = texels(components);
+    let slice = PADDED * PADDED;
+    let mut rows = vec![0u16; PADDED * PADDED * PADDED * stride];
+    let mut lane = vec![0u16; slice * components];
+    let mut along = vec![0u16; slice];
+    let mut empty = true;
+    let mut cells = [0u16; CELL_COUNT];
+    for z in 0..PADDED {
+        let first = z * slice;
+        for (component, source) in sources[..components].iter().enumerate() {
+            source.quantize(
+                first..first + slice,
+                &mut lane[component * slice..(component + 1) * slice],
+            );
+        }
+        let target = &mut rows[first * stride..(first + slice) * stride];
+        let plane = |component: usize| &lane[component * slice..(component + 1) * slice];
+        match components {
+            1 => weave::<u16, 1>(
+                [plane(0)],
+                &backgrounds[..components],
+                target,
+                &mut along,
+                &mut empty,
+            ),
+            2 => weave::<u16, 2>(
+                [plane(0), plane(1)],
+                &backgrounds[..components],
+                target,
+                &mut along,
+                &mut empty,
+            ),
+            3 => weave::<u16, 3>(
+                [plane(0), plane(1), plane(2)],
+                &backgrounds[..components],
+                target,
+                &mut along,
+                &mut empty,
+            ),
+            4 => weave::<u16, 4>(
+                [plane(0), plane(1), plane(2), plane(3)],
+                &backgrounds[..components],
+                target,
+                &mut along,
+                &mut empty,
+            ),
+            _ => unreachable!("a channel pack holds one to four channels"),
+        }
+        fold_occupancy(&lane, components, z, &mut cells);
+    }
+    let maximum = cells.iter().copied().fold(0u16, u16::max);
+    StagedWord {
+        rows,
+        maximum,
+        empty,
+        cells,
+    }
+}
+
+fn pack_units<'a>(
+    pyramid: &Pyramid,
+    data: &'a BrickData,
+    pack: usize,
+    components: usize,
+    depth: Depth,
+) -> [VoxelUnits<'a>; PACK] {
+    std::array::from_fn(|component| {
+        let channel = pack * PACK + component.min(components - 1);
+        let info = &pyramid.channels()[channel];
+        data.channels()[channel].units(info.intensity(), info.no_data(), depth)
+    })
+}
+
+fn fold_occupancy(lane: &[u16], components: usize, z: usize, cells: &mut [u16; CELL_COUNT]) {
+    assert_eq!(
+        lane.len(),
+        PADDED * PADDED * components,
+        "an occupancy lane holds one value per component and texel"
+    );
+    assert!(
+        z < PADDED,
+        "an occupancy slice lies inside the padded brick"
+    );
+    let slice = PADDED * PADDED;
+    let reach = OCCUPANCY_REACH;
+    let mut along = [0u16; PADDED * PADDED];
+    for index in 0..slice {
+        along[index] = (0..components)
+            .map(|component| lane[component * slice + index])
+            .fold(0u16, u16::max);
+    }
+    let mut across = [0u16; PADDED * CELL_AXIS];
+    for (y, row) in along.as_chunks::<PADDED>().0.iter().enumerate() {
+        for cell in 0..CELL_AXIS {
+            let low = cell * CELL;
+            across[y * CELL_AXIS + cell] =
+                row[low..low + reach].iter().copied().fold(0u16, u16::max);
+        }
+    }
+    let within =
+        |at: usize| at.saturating_sub(reach - 1).div_ceil(CELL)..=(at / CELL).min(CELL_AXIS - 1);
+    let mut plane = [0u16; CELL_AXIS * CELL_AXIS];
+    for y in 0..PADDED {
+        for cell in within(y) {
+            for column in 0..CELL_AXIS {
+                let slot = &mut plane[column * CELL_AXIS + cell];
+                *slot = (*slot).max(across[y * CELL_AXIS + column]);
+            }
+        }
+    }
+    for layer in within(z) {
+        for cell in 0..CELL_AXIS {
+            for column in 0..CELL_AXIS {
+                let slot = &mut cells[cell + CELL_AXIS * (column + CELL_AXIS * layer)];
+                *slot = (*slot).max(plane[cell * CELL_AXIS + column]);
+            }
+        }
     }
 }
 

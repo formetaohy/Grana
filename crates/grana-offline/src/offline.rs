@@ -307,23 +307,38 @@ impl Offline {
                 match surfaces.frame(&scene, pose.time, cancel) {
                     Ok(held) => {
                         let mut installed = vec![false; scene.channels.len()];
+                        let mut failure = None;
                         for (channel, frame) in held {
                             if let Some(set) = scene.traced_object(channel) {
-                                scene.install(set, pose.time, frame);
-                                installed[channel] = true;
+                                match scene.install(set, pose.time, frame) {
+                                    Ok(_) => installed[channel] = true,
+                                    Err(fault) => {
+                                        failure = Some(fault);
+                                        break;
+                                    }
+                                }
                             }
                         }
-                        for (channel, hit) in installed.iter().enumerate() {
-                            let wanted = scene
-                                .traced_object(channel)
-                                .and_then(|set| scene.objects.get(set))
-                                .is_some_and(|set| scene.shown(set));
-                            if *hit || !wanted {
-                                continue;
+                        if failure.is_none() {
+                            for (channel, hit) in installed.iter().enumerate() {
+                                let wanted = scene
+                                    .traced_object(channel)
+                                    .and_then(|set| scene.objects.get(set))
+                                    .is_some_and(|set| scene.shown(set));
+                                if *hit || !wanted {
+                                    continue;
+                                }
+                                if let Some(set) = scene.traced_object(channel)
+                                    && let Err(fault) = scene.install_optional(set, pose.time, None)
+                                {
+                                    failure = Some(fault);
+                                    break;
+                                }
                             }
-                            if let Some(set) = scene.traced_object(channel) {
-                                scene.install_optional(set, pose.time, None);
-                            }
+                        }
+                        if let Some(fault) = failure {
+                            export.discard();
+                            return Outcome::Failed { detail: fault };
                         }
                         shown = Some(pose.time);
                     }

@@ -1,5 +1,5 @@
 use std::path::PathBuf;
-use std::sync::{Condvar, Mutex, MutexGuard};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock};
 use std::thread;
 
 use openreadout_core::Dataset;
@@ -14,6 +14,53 @@ pub(crate) fn limit() -> usize {
     thread::available_parallelism()
         .map_or(LIMIT_FLOOR, |available| available.get())
         .clamp(LIMIT_FLOOR, LIMIT_CEILING)
+}
+
+struct Budget {
+    state: Mutex<usize>,
+    ready: Condvar,
+    cap: usize,
+}
+
+static BUDGET: OnceLock<Arc<Budget>> = OnceLock::new();
+
+fn budget() -> Arc<Budget> {
+    BUDGET
+        .get_or_init(|| {
+            Arc::new(Budget {
+                state: Mutex::new(0),
+                ready: Condvar::new(),
+                cap: limit(),
+            })
+        })
+        .clone()
+}
+
+impl Budget {
+    fn acquire(&self) {
+        let mut state = self.lock();
+        while *state >= self.cap {
+            state = self.wait(state);
+        }
+        *state += 1;
+    }
+
+    fn release(&self) {
+        let mut state = self.lock();
+        *state -= 1;
+        drop(state);
+        self.ready.notify_all();
+    }
+
+    fn lock(&self) -> MutexGuard<'_, usize> {
+        self.state.lock().unwrap_or_else(|error| error.into_inner())
+    }
+
+    fn wait<'a>(&self, state: MutexGuard<'a, usize>) -> MutexGuard<'a, usize> {
+        self.ready
+            .wait(state)
+            .unwrap_or_else(|error| error.into_inner())
+    }
 }
 
 pub(crate) struct Readers {
@@ -42,10 +89,6 @@ impl Readers {
         }
     }
 
-    pub(crate) fn limit(&self) -> usize {
-        self.limit
-    }
-
     pub(crate) fn with<T>(
         &self,
         read: impl FnOnce(&mut dyn Dataset) -> Result<T, Error>,
@@ -55,11 +98,16 @@ impl Readers {
     }
 
     fn acquire(&self) -> Result<Lease<'_>, Error> {
+        let slot = Slot::take();
+        Ok(Lease::new(self, self.handle()?, slot))
+    }
+
+    fn handle(&self) -> Result<Box<dyn Dataset>, Error> {
         loop {
             let mut pool = self.lock();
             if let Some(handle) = pool.idle.pop() {
                 drop(pool);
-                return Ok(Lease::new(self, handle));
+                return Ok(handle);
             }
             if pool.opened < self.limit {
                 pool.opened += 1;
@@ -70,9 +118,9 @@ impl Readers {
         }
     }
 
-    fn reopen(&self) -> Result<Lease<'_>, Error> {
+    fn reopen(&self) -> Result<Box<dyn Dataset>, Error> {
         match open::open(&self.path) {
-            Ok(document) => Ok(Lease::new(self, document.dataset)),
+            Ok(document) => Ok(document.dataset),
             Err(error) => {
                 let mut pool = self.lock();
                 pool.opened -= 1;
@@ -101,16 +149,36 @@ impl Readers {
     }
 }
 
+struct Slot {
+    budget: Arc<Budget>,
+}
+
+impl Slot {
+    fn take() -> Self {
+        let budget = budget();
+        budget.acquire();
+        Self { budget }
+    }
+}
+
+impl Drop for Slot {
+    fn drop(&mut self) {
+        self.budget.release();
+    }
+}
+
 struct Lease<'a> {
     readers: &'a Readers,
     handle: Option<Box<dyn Dataset>>,
+    slot: Option<Slot>,
 }
 
 impl<'a> Lease<'a> {
-    fn new(readers: &'a Readers, handle: Box<dyn Dataset>) -> Self {
+    fn new(readers: &'a Readers, handle: Box<dyn Dataset>, slot: Slot) -> Self {
         Self {
             readers,
             handle: Some(handle),
+            slot: Some(slot),
         }
     }
 
@@ -127,6 +195,11 @@ impl Drop for Lease<'_> {
             self.handle
                 .take()
                 .expect("a lease holds its dataset until it is dropped"),
+        );
+        drop(
+            self.slot
+                .take()
+                .expect("a lease holds its budget slot until it is dropped"),
         );
     }
 }

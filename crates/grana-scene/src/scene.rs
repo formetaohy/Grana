@@ -623,7 +623,7 @@ impl Scene {
             .iter()
             .map(|entry| {
                 let set = entry.spec().mask()?;
-                let frame = self.objects.get(set)?.frame_shared(time)?;
+                let frame = self.objects.get(set)?.frame_shared(time).ok()??;
                 frame.shape().ok()?.bounds()
             })
             .collect()
@@ -884,11 +884,11 @@ impl Scene {
             if objects.is_empty() {
                 continue;
             }
-            let frame = self
-                .objects
-                .get(id)
-                .and_then(|set| set.frame_shared(*time))
-                .ok_or(grana_i18n::Fault::DeleteFrameMissing { time: *time })?;
+            let held = match self.objects.get(id) {
+                Some(set) => set.frame_shared(*time)?,
+                None => None,
+            };
+            let frame = held.ok_or(grana_i18n::Fault::DeleteFrameMissing { time: *time })?;
             let mut keep = vec![true; frame.object_count()];
             for object in objects {
                 let index =
@@ -911,12 +911,15 @@ impl Scene {
         Ok(true)
     }
 
-    pub fn copy_object(&mut self, id: ObjectSetId) -> Option<ObjectSetId> {
-        let copied = self.objects.copy(id);
+    pub fn copy_object(
+        &mut self,
+        id: ObjectSetId,
+    ) -> Result<Option<ObjectSetId>, grana_i18n::Fault> {
+        let copied = self.objects.copy(id)?;
         if copied.is_some() {
             self.sync_masks();
         }
-        copied
+        Ok(copied)
     }
 
     pub fn filter_object(
@@ -924,7 +927,7 @@ impl Scene {
         id: ObjectSetId,
         suffix: &str,
         criteria: Criteria,
-    ) -> Option<ObjectSetId> {
+    ) -> Result<Option<ObjectSetId>, grana_i18n::Fault> {
         self.objects.filter(id, suffix, criteria)
     }
 
@@ -961,12 +964,14 @@ impl Scene {
         source: ObjectSetId,
         suffix: &str,
         strokes: Vec<MaskEdit>,
-    ) -> Option<ObjectSetId> {
-        let masked = self.objects.masked(source, suffix, strokes)?;
+    ) -> Result<Option<ObjectSetId>, grana_i18n::Fault> {
+        let Some(masked) = self.objects.masked(source, suffix, strokes)? else {
+            return Ok(None);
+        };
         self.selections.clear();
         self.sync_coloc_mask();
         self.sync_masks();
-        Some(masked)
+        Ok(Some(masked))
     }
 
     pub fn replan_masked(&mut self, id: ObjectSetId, strokes: Vec<MaskEdit>) -> bool {
@@ -989,7 +994,7 @@ impl Scene {
         let params = filtered.params();
         if ids.iter().all(ObjectIds::is_empty) {
             for time in 0..self.frame_count() {
-                self.install_optional(id, time, None);
+                self.install_optional(id, time, None)?;
             }
             if let Some(set) = self.objects.get_mut(id) {
                 set.set_params(params);
@@ -997,17 +1002,16 @@ impl Scene {
             return Ok(true);
         }
         let tracks = filtered.tracks().map(|layer| layer.set());
-        let groups = if criteria.group() == Group::Molecule {
-            (0..self.frame_count())
-                .map(|time| {
-                    filtered.frame_shared(time).map_or_else(Vec::new, |frame| {
-                        frame.spots_of().iter().map(|spot| spot.group()).collect()
-                    })
-                })
-                .collect()
-        } else {
-            Vec::new()
-        };
+        let mut groups = Vec::new();
+        if criteria.group() == Group::Molecule {
+            for time in 0..self.frame_count() {
+                let frame = filtered.frame_shared(time)?;
+                groups.push(match frame {
+                    Some(frame) => frame.spots_of().iter().map(|spot| spot.group()).collect(),
+                    None => Vec::new(),
+                });
+            }
+        }
         let table = self
             .table(source, criteria.group(), Aggregate::MEAN)
             .ok_or_else(|| grana_i18n::Fault::FilterNoTable {
@@ -1022,17 +1026,17 @@ impl Scene {
             });
         }
         for time in 0..self.frame_count() {
-            let frame = self
-                .objects
-                .get(source)
-                .and_then(|set| set.frame_shared(time));
+            let frame = match self.objects.get(source) {
+                Some(set) => set.frame_shared(time)?,
+                None => None,
+            };
             let pruned = match frame {
                 Some(frame) => frame
                     .retain(&keep[time as usize])
                     .map_err(|error| grana_i18n::Fault::external(error.to_string()))?,
                 None => None,
             };
-            self.install_optional(id, time, pruned);
+            self.install_optional(id, time, pruned)?;
         }
         if let Some(set) = self.objects.get_mut(id) {
             set.set_params(params);
@@ -1069,19 +1073,24 @@ impl Scene {
         source: ObjectSetId,
         suffix: &str,
         edits: Vec<SurfaceEdit>,
-    ) -> Option<ObjectSetId> {
-        let edited = self.objects.edited(source, suffix, edits)?;
+    ) -> Result<Option<ObjectSetId>, grana_i18n::Fault> {
+        let Some(edited) = self.objects.edited(source, suffix, edits)? else {
+            return Ok(None);
+        };
         self.selections.clear();
         self.sync_coloc_mask();
         self.sync_masks();
-        Some(edited)
+        Ok(Some(edited))
     }
 
     pub fn replan_object(&mut self, id: ObjectSetId, edits: Vec<SurfaceEdit>) -> bool {
         self.objects.replan(id, edits)
     }
 
-    pub fn duplicate_object(&mut self, id: ObjectSetId) -> Option<ObjectSetId> {
+    pub fn duplicate_object(
+        &mut self,
+        id: ObjectSetId,
+    ) -> Result<Option<ObjectSetId>, grana_i18n::Fault> {
         self.copy_object(id)
     }
 
@@ -1160,7 +1169,7 @@ impl Scene {
         time: u32,
         ids: &[ObjectId],
         hidden: bool,
-    ) -> bool {
+    ) -> Result<bool, grana_i18n::Fault> {
         self.objects.set_hidden(id, time, ids, hidden)
     }
 
@@ -1204,7 +1213,7 @@ impl Scene {
             if let Some(table) = info.color_table() {
                 let colors = table.colors();
                 let fallback = colors.last().copied().unwrap_or(info.tint());
-                let frame = set.frame_shared(self.time)?;
+                let frame = set.frame_handle(self.time)?;
                 return Some(
                     frame
                         .ids()
@@ -1217,7 +1226,7 @@ impl Scene {
         }
         let metric = set.object_coloring().metric()?;
         if metric == ObjectColor::Identity {
-            let frame = set.frame_shared(self.time)?;
+            let frame = set.frame_handle(self.time)?;
             return Some(
                 frame
                     .ids()
@@ -1262,8 +1271,8 @@ impl Scene {
     }
 
     pub fn child_count(&self, parent: ObjectSetId, child: ObjectSetId) -> Option<usize> {
-        let frame = self.objects.get(child)?.frame_shared(self.time)?;
-        let parents = self.objects.get(parent)?.frame_shared(self.time)?;
+        let frame = self.objects.get(child)?.frame_shared(self.time).ok()??;
+        let parents = self.objects.get(parent)?.frame_shared(self.time).ok()??;
         let query = self.objects.child(parent, child, self.time, &frame)?;
         let values = query.values(&parents.objects(), grana_measure::ChildField::Count);
         if values.iter().any(|value| !value.is_finite()) {
@@ -1364,7 +1373,7 @@ impl Scene {
         };
 
         match retention {
-            Retention::Scale => self.scale_results(stretch),
+            Retention::Scale => self.scale_results(stretch)?,
             Retention::Results | Retention::None => self.derive_objects(),
         }
         self.calibration_origin = CalibrationOrigin::User;
@@ -1373,7 +1382,7 @@ impl Scene {
         Ok(true)
     }
 
-    fn scale_results(&mut self, stretch: Stretch) {
+    fn scale_results(&mut self, stretch: Stretch) -> Result<(), grana_i18n::Fault> {
         self.annotations = self.annotations.scaled(stretch);
         self.drifts = self.drifts.scaled(stretch);
         self.registration = self.registration.scaled(stretch);
@@ -1385,8 +1394,9 @@ impl Scene {
             .collect();
 
         self.mask_filter = self.mask_filter.map(|filter| filter.scaled(stretch));
-        self.objects.scaled(stretch, &self.dataset);
+        self.objects.scaled(stretch, &self.dataset)?;
         self.sync_masks();
+        Ok(())
     }
 
     fn rescaling_block(&self, stretch: Stretch) -> Option<grana_i18n::Fault> {
@@ -1499,41 +1509,42 @@ impl Scene {
         self.drifts.warps(time, self.base_channels)
     }
 
-    pub fn set_drift(&mut self, drift: Drift) -> bool {
+    pub fn set_drift(&mut self, drift: Drift) -> Result<bool, grana_i18n::Fault> {
         assert!(
             drift.channel() < self.base_channels,
             "a drift correction aligns a stored channel"
         );
         if self.drifts.get(drift.channel()) == Some(&drift) {
-            return false;
+            return Ok(false);
         }
         self.drifts = self.drifts.placed(drift);
-        self.realigned();
-        true
+        self.realigned()?;
+        Ok(true)
     }
 
-    pub fn clear_drift(&mut self, channel: usize) -> bool {
+    pub fn clear_drift(&mut self, channel: usize) -> Result<bool, grana_i18n::Fault> {
         if self.drifts.get(channel).is_none() {
-            return false;
+            return Ok(false);
         }
         self.drifts = self.drifts.without(channel);
-        self.realigned();
-        true
+        self.realigned()?;
+        Ok(true)
     }
 
-    pub fn set_drifts(&mut self, drifts: Drifts) -> bool {
+    pub fn set_drifts(&mut self, drifts: Drifts) -> Result<bool, grana_i18n::Fault> {
         if self.drifts == drifts {
-            return false;
+            return Ok(false);
         }
         self.drifts = drifts.fitted(self.base_channels);
-        self.realigned();
-        true
+        self.realigned()?;
+        Ok(true)
     }
 
-    fn realigned(&mut self) {
-        self.objects.realign_all(&self.drifts, &self.registration);
+    fn realigned(&mut self) -> Result<(), grana_i18n::Fault> {
+        self.objects.realign_all(&self.drifts, &self.registration)?;
         self.coloc.clear();
         self.clear_object_coloc_all();
+        Ok(())
     }
 
     pub fn alignment(&self, channel: usize) -> Alignment {
@@ -1589,7 +1600,12 @@ impl Scene {
         self.objects.set_localization_clusters(id, clusters)
     }
 
-    pub fn regroup(&mut self, id: ObjectSetId, groups: &[Vec<Option<u32>>], times: &[u32]) -> bool {
+    pub fn regroup(
+        &mut self,
+        id: ObjectSetId,
+        groups: &[Vec<Option<u32>>],
+        times: &[u32],
+    ) -> Result<bool, grana_i18n::Fault> {
         self.objects.regroup(id, groups, times)
     }
 
@@ -1600,7 +1616,7 @@ impl Scene {
         times: &[u32],
     ) -> Result<bool, grana_i18n::Fault> {
         self.objects.set_localization_clustered(id, true);
-        if !self.regroup(id, groups, times) {
+        if !self.regroup(id, groups, times)? {
             return Ok(false);
         }
         self.rebuild_molecule_tracks(id)
@@ -1611,7 +1627,8 @@ impl Scene {
             return Ok(false);
         };
         let mut grouped = Vec::new();
-        for (time, frame) in object.frames() {
+        for item in object.frames() {
+            let (time, frame) = item?;
             let Some(spots) = frame.spots() else {
                 continue;
             };
@@ -1619,7 +1636,7 @@ impl Scene {
                 let Some(group) = spot.group() else {
                     continue;
                 };
-                if object.visible_object(time, index)
+                if object.visible_object(time, index)?
                     && let Some(id) = spots.id(index)
                 {
                     grouped.push((group, time, id, spot.center()));
@@ -1630,7 +1647,7 @@ impl Scene {
             return Ok(false);
         }
         let tracks = grana_object::grouped_tracks(self.dataset.frame_interval(), grouped)?;
-        self.install_tracks(id, tracks);
+        self.install_tracks(id, tracks)?;
         Ok(true)
     }
 
@@ -1638,13 +1655,16 @@ impl Scene {
         &self.registration
     }
 
-    pub fn set_registration(&mut self, registration: Registration) -> bool {
+    pub fn set_registration(
+        &mut self,
+        registration: Registration,
+    ) -> Result<bool, grana_i18n::Fault> {
         if self.registration == registration {
-            return false;
+            return Ok(false);
         }
         self.registration = registration;
-        self.realigned();
-        true
+        self.realigned()?;
+        Ok(true)
     }
 
     pub fn mask_frames(&self) -> Result<Option<grana_object::Roi>, grana_i18n::Fault> {
@@ -1689,7 +1709,7 @@ impl Scene {
     pub fn relation_gate(&self, source: ObjectSetId, target: ObjectSetId) -> Reach {
         let spacing = |set: ObjectSetId| {
             let set = self.objects.get(set)?;
-            let (_, frame) = set.frames().next()?;
+            let frame = (0..set.frame_count()).find_map(|time| set.frame_handle(time))?;
             Some(self.dataset.pyramid().level(frame.level()).spacing())
         };
         let mut gate = self.dataset.spacing().axes();
@@ -1854,10 +1874,11 @@ impl Scene {
         self.objects.set_object_coloc(id, None)
     }
 
-    pub fn begin_replace(&mut self, id: ObjectSetId) -> bool {
-        self.objects
-            .get_mut(id)
-            .is_some_and(ObjectSet::begin_replace)
+    pub fn begin_replace(&mut self, id: ObjectSetId) -> Result<bool, grana_i18n::Fault> {
+        match self.objects.get_mut(id) {
+            Some(set) => set.begin_replace(),
+            None => Ok(false),
+        }
     }
 
     pub fn end_replace(&mut self, id: ObjectSetId) {
@@ -1872,12 +1893,15 @@ impl Scene {
         id: ObjectSetId,
         time: u32,
         frame: ObjectFrame,
-    ) -> Option<Readoption> {
+    ) -> Result<Option<Readoption>, grana_i18n::Fault> {
         let report = self.objects.install(id, time, frame)?;
+        let Some(report) = report else {
+            return Ok(None);
+        };
         if !self.replacing(id) {
             self.settle_install(id);
         }
-        Some(report)
+        Ok(Some(report))
     }
 
     fn replacing(&self, id: ObjectSetId) -> bool {
@@ -1889,12 +1913,15 @@ impl Scene {
         id: ObjectSetId,
         time: u32,
         frame: Arc<ObjectFrame>,
-    ) -> Option<Readoption> {
+    ) -> Result<Option<Readoption>, grana_i18n::Fault> {
         let report = self.objects.install_shared(id, time, frame)?;
+        let Some(report) = report else {
+            return Ok(None);
+        };
         if !self.replacing(id) {
             self.settle_install(id);
         }
-        Some(report)
+        Ok(Some(report))
     }
 
     pub fn install_optional(
@@ -1902,21 +1929,24 @@ impl Scene {
         id: ObjectSetId,
         time: u32,
         frame: Option<ObjectFrame>,
-    ) -> Option<Readoption> {
+    ) -> Result<Option<Readoption>, grana_i18n::Fault> {
         let report = self
             .objects
             .install_optional(id, time, frame.map(Arc::new))?;
+        let Some(report) = report else {
+            return Ok(None);
+        };
         if !self.replacing(id) {
             self.settle_install(id);
         }
-        Some(report)
+        Ok(Some(report))
     }
 
     fn settle_install(&mut self, id: ObjectSetId) {
         let held = self
             .objects
             .get(id)
-            .map(|set| (0..set.frame_count()).map(|time| set.frame_shared(time)))
+            .map(|set| (0..set.frame_count()).map(|time| set.frame_handle(time)))
             .into_iter()
             .flatten()
             .collect::<Vec<_>>();
@@ -1946,10 +1976,15 @@ impl Scene {
         self.sync_coloc_mask();
     }
 
-    pub fn install_tracks(&mut self, id: ObjectSetId, set: TrackSet) {
-        if self.objects.install_tracks(id, set) {
+    pub fn install_tracks(
+        &mut self,
+        id: ObjectSetId,
+        set: TrackSet,
+    ) -> Result<(), grana_i18n::Fault> {
+        if self.objects.install_tracks(id, set)? {
             self.retain_track_selection(id);
         }
+        Ok(())
     }
 
     pub fn apply_curation(&mut self, id: ObjectSetId) -> Result<usize, grana_i18n::Fault> {
@@ -1959,10 +1994,10 @@ impl Scene {
         Ok(applied)
     }
 
-    pub fn reapply_hidden(&mut self, id: ObjectSetId) -> usize {
-        let applied = self.objects.reapply_hidden(id);
+    pub fn reapply_hidden(&mut self, id: ObjectSetId) -> Result<usize, grana_i18n::Fault> {
+        let applied = self.objects.reapply_hidden(id)?;
         self.sync_masks();
-        applied
+        Ok(applied)
     }
 
     pub fn set_curation(&mut self, id: ObjectSetId, curation: Curation) -> bool {
@@ -2005,12 +2040,17 @@ impl Scene {
         self.retain_track_selection(id);
     }
 
-    pub fn cut_track(&mut self, id: ObjectSetId, time: u32, object: ObjectId) -> bool {
-        if !self.objects.cut_track(id, time, object) {
-            return false;
+    pub fn cut_track(
+        &mut self,
+        id: ObjectSetId,
+        time: u32,
+        object: ObjectId,
+    ) -> Result<bool, grana_i18n::Fault> {
+        if !self.objects.cut_track(id, time, object)? {
+            return Ok(false);
         }
         self.retain_track_selection(id);
-        true
+        Ok(true)
     }
 
     pub fn join_tracks(
@@ -2018,12 +2058,12 @@ impl Scene {
         id: ObjectSetId,
         source: (u32, ObjectId),
         target: (u32, ObjectId),
-    ) -> bool {
-        if !self.objects.join_tracks(id, source, target) {
-            return false;
+    ) -> Result<bool, grana_i18n::Fault> {
+        if !self.objects.join_tracks(id, source, target)? {
+            return Ok(false);
         }
         self.retain_track_selection(id);
-        true
+        Ok(true)
     }
 
     pub fn divide_tracks(
@@ -2032,12 +2072,12 @@ impl Scene {
         parent: (u32, ObjectId),
         first: (u32, ObjectId),
         second: (u32, ObjectId),
-    ) -> bool {
-        if !self.objects.divide_tracks(id, parent, first, second) {
-            return false;
+    ) -> Result<bool, grana_i18n::Fault> {
+        if !self.objects.divide_tracks(id, parent, first, second)? {
+            return Ok(false);
         }
         self.retain_track_selection(id);
-        true
+        Ok(true)
     }
 
     pub fn merge_tracks(
@@ -2046,12 +2086,12 @@ impl Scene {
         first: (u32, ObjectId),
         second: (u32, ObjectId),
         child: (u32, ObjectId),
-    ) -> bool {
-        if !self.objects.merge_tracks(id, first, second, child) {
-            return false;
+    ) -> Result<bool, grana_i18n::Fault> {
+        if !self.objects.merge_tracks(id, first, second, child)? {
+            return Ok(false);
         }
         self.retain_track_selection(id);
-        true
+        Ok(true)
     }
 
     pub fn reparent_track(
@@ -2059,20 +2099,24 @@ impl Scene {
         id: ObjectSetId,
         child: (u32, ObjectId),
         parent: (u32, ObjectId),
-    ) -> bool {
-        if !self.objects.reparent_track(id, child, parent) {
-            return false;
+    ) -> Result<bool, grana_i18n::Fault> {
+        if !self.objects.reparent_track(id, child, parent)? {
+            return Ok(false);
         }
         self.retain_track_selection(id);
-        true
+        Ok(true)
     }
 
-    pub fn detach_track(&mut self, id: ObjectSetId, child: (u32, ObjectId)) -> bool {
-        if !self.objects.detach_track(id, child) {
-            return false;
+    pub fn detach_track(
+        &mut self,
+        id: ObjectSetId,
+        child: (u32, ObjectId),
+    ) -> Result<bool, grana_i18n::Fault> {
+        if !self.objects.detach_track(id, child)? {
+            return Ok(false);
         }
         self.retain_track_selection(id);
-        true
+        Ok(true)
     }
 
     pub fn set_track_thickness(&mut self, id: ObjectSetId, thickness: f32) {
@@ -2101,8 +2145,7 @@ impl Scene {
             Some(source) => self
                 .objects
                 .get(source)
-                .and_then(|set| set.frame_shared(self.time))
-                .map_or(0, |frame| frame.object_count()),
+                .map_or(0, |set| set.object_count(self.time)),
             None => self.seeds(id).len(),
         }
     }
@@ -2172,6 +2215,8 @@ impl Scene {
             .map(|time| {
                 source
                     .frame_shared(time)
+                    .ok()
+                    .flatten()
                     .map_or_else(Vec::new, |frame| frame.centroids())
             })
             .collect()
@@ -2187,11 +2232,11 @@ impl Scene {
         origin: Vec3,
         direction: Vec3,
     ) -> Result<Option<Vec3>, grana_i18n::Fault> {
-        let Some(frame) = self
-            .objects
-            .get(id)
-            .and_then(|set| set.frame_shared(self.time))
-        else {
+        let frame = match self.objects.get(id) {
+            Some(set) => set.frame_shared(self.time)?,
+            None => None,
+        };
+        let Some(frame) = frame else {
             return Ok(None);
         };
         let mesh = frame
@@ -2207,7 +2252,7 @@ impl Scene {
     ) -> Result<Option<Vec3>, grana_i18n::Fault> {
         let mut nearest: Option<Vec3> = None;
         for set in self.pickable() {
-            let Some(frame) = set.frame_shared(self.time) else {
+            let Some(frame) = set.frame_shared(self.time)? else {
                 continue;
             };
             let mesh = frame
@@ -2300,7 +2345,7 @@ impl Scene {
             .iter()
             .map(|set| {
                 set.frames()
-                    .map(|(_, frame)| frame.geometry_bytes())
+                    .map(|frame| frame.map(|(_, frame)| frame.geometry_bytes()).unwrap_or(0))
                     .sum::<u64>()
             })
             .sum()
@@ -2321,7 +2366,7 @@ impl Scene {
         let Some(id) = self
             .objects
             .get(set)
-            .and_then(|set| set.frame_shared(self.time))
+            .and_then(|set| set.frame_handle(self.time))
             .and_then(|frame| frame.id_of(index))
         else {
             return false;

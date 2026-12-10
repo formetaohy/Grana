@@ -114,7 +114,7 @@ pub fn recut(
             if cancel.load(Ordering::Relaxed) {
                 return Ok(());
             }
-            let Some(frame) = source.frame(time as u32) else {
+            let Some(frame) = source.frame(time as u32)? else {
                 continue;
             };
             let ObjectFrame::Surfaces(set) = frame.as_ref() else {

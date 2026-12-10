@@ -115,8 +115,9 @@ impl FrameSource for TableSource {
     }
 
     fn visit(&self, time: u32, visit: &mut dyn FnMut(Frame<'_>)) {
-        let Some(objects) = self.objects.frame(time) else {
-            return;
+        let objects = match self.objects.frame(time) {
+            Ok(Some(objects)) => objects,
+            Ok(None) | Err(_) => return,
         };
         let relation_frames = self
             .relations
@@ -139,7 +140,7 @@ impl FrameSource for TableSource {
         let child_frames = self
             .children
             .iter()
-            .map(|child| child.objects.frame(time))
+            .map(|child| child.objects.frame(time).ok().flatten())
             .collect::<Vec<Option<Arc<ObjectFrame>>>>();
         let children = self
             .children

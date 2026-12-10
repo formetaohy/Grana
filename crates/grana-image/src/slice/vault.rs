@@ -2,7 +2,7 @@ use std::ops::Range;
 use std::sync::Arc;
 use std::sync::OnceLock;
 
-use grana_store::{LruCache, Pool};
+use grana_store::{Pages, Pool};
 use grana_volume::{Extent, Pyramid, VoxelData};
 use rayon::prelude::*;
 
@@ -173,9 +173,9 @@ impl Vault {
     }
 }
 
-fn planes() -> &'static LruCache<Key, Plane> {
-    static PLANES: OnceLock<LruCache<Key, Plane>> = OnceLock::new();
-    PLANES.get_or_init(|| LruCache::pooled(Pool::Plane, Plane::bytes))
+fn planes() -> &'static Pages<Key, Plane, Error> {
+    static PLANES: OnceLock<Pages<Key, Plane, Error>> = OnceLock::new();
+    PLANES.get_or_init(|| Pages::pooled(Pool::Plane, Plane::bytes))
 }
 
 fn key(namespace: u64, time: u32, level: usize, channel: usize, z: u32) -> Key {

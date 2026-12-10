@@ -1,4 +1,5 @@
 use std::collections::{BTreeMap, HashMap};
+use std::ops::Range;
 use std::path::Path;
 
 use grana_volume::{Calibration, Extent, Spacing};
@@ -15,11 +16,31 @@ pub(crate) type PlaneKey = (u32, u32, u32);
 
 pub(crate) struct Plan {
     tiles: Vec<Tile>,
+    by_y: Vec<u32>,
+    top: Vec<u32>,
 }
 
 impl Plan {
-    pub(crate) fn tiles(&self) -> &[Tile] {
-        &self.tiles
+    pub(crate) fn tile(&self, index: usize) -> &Tile {
+        &self.tiles[index]
+    }
+
+    pub(crate) fn overlapping(&self, y: Range<u32>) -> Vec<usize> {
+        let end = self
+            .by_y
+            .partition_point(|&index| self.tiles[index as usize].y < y.end);
+        let mut found = Vec::new();
+        for (slot, &index) in self.by_y[..end].iter().enumerate().rev() {
+            if self.top[slot] <= y.start {
+                break;
+            }
+            let tile = &self.tiles[index as usize];
+            if tile.y < y.end && tile.y.saturating_add(tile.height) > y.start {
+                found.push(index as usize);
+            }
+        }
+        found.sort_unstable();
+        found
     }
 }
 
@@ -324,7 +345,11 @@ fn assemble_level(
         for held in plane..limit {
             plans
                 .entry((time, channel, held))
-                .or_insert(Plan { tiles: Vec::new() })
+                .or_insert(Plan {
+                    tiles: Vec::new(),
+                    by_y: Vec::new(),
+                    top: Vec::new(),
+                })
                 .tiles
                 .push(tile);
         }
@@ -338,6 +363,22 @@ fn assemble_level(
     for plan in plans.values_mut() {
         plan.tiles
             .sort_by_key(|tile| (tile.mosaic, tile.plane, tile.position));
+        let count = u32::try_from(plan.tiles.len())
+            .map_err(|_| Error::metadata(context.path, "a resolution level is too large"))?;
+        let mut by_y: Vec<u32> = (0..count).collect();
+        by_y.sort_by_key(|&index| {
+            let tile = &plan.tiles[index as usize];
+            (tile.y, tile.x, index)
+        });
+        let mut top = Vec::with_capacity(by_y.len());
+        let mut highest = 0;
+        for &index in &by_y {
+            let tile = &plan.tiles[index as usize];
+            highest = highest.max(tile.y.saturating_add(tile.height));
+            top.push(highest);
+        }
+        plan.by_y = by_y;
+        plan.top = top;
     }
     for time in 0..context.frames {
         for channel in 0..context.channels {

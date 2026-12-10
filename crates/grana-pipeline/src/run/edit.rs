@@ -17,7 +17,7 @@ pub fn edit(
         if frame >= source.frames() {
             return Err(grana_i18n::Fault::EditFrame { frame });
         }
-        let Some(current) = source.frame(frame) else {
+        let Some(current) = source.frame(frame)? else {
             return Err(grana_i18n::Fault::EditNoObjects { frame });
         };
         let ObjectFrame::Surfaces(set) = current.as_ref() else {

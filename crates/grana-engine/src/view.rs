@@ -193,13 +193,14 @@ pub fn key(scene: &Scene) -> Key {
             set.frame_stamp(scene.time())
                 .map_or(u64::MAX, |stamp| stamp.raw()),
         );
-        if scene.shown(set)
-            && let Some(frame) = set.frame_shared(scene.time())
-        {
-            match frame.as_ref() {
-                ObjectFrame::Surfaces(surfaces) => topology.mix(surfaces.lod_revision()),
-                ObjectFrame::Cells(cells) => topology.mix(cells.lod_revision()),
-                ObjectFrame::Spots(_) | ObjectFrame::Filaments(_) => {}
+        if scene.shown(set) {
+            let handle = set.frame_handle(scene.time());
+            if let Some(frame) = handle.as_ref().and_then(|frame| frame.resident_frame()) {
+                match frame {
+                    ObjectFrame::Surfaces(surfaces) => topology.mix(surfaces.lod_revision()),
+                    ObjectFrame::Cells(cells) => topology.mix(cells.lod_revision()),
+                    ObjectFrame::Spots(_) | ObjectFrame::Filaments(_) => {}
+                }
             }
         }
         if let Some(source) = set.localization()
@@ -353,8 +354,10 @@ pub fn frame(
             splats.push(chunk);
             members.push(SplatMembers::standalone(key, set.id(), count));
         }
-        let Some(frame) = set.frame_shared(time) else {
-            continue;
+        let frame = match set.frame_shared(time) {
+            Ok(Some(frame)) => frame,
+            Ok(None) => continue,
+            Err(error) => return Err(error.to_string()),
         };
         let colors = scene.object_colors(set);
         let color = |index: usize| {
@@ -370,7 +373,7 @@ pub fn frame(
                 splat_key(set.id().raw(), DETECTION_PART),
                 choice,
                 available,
-            );
+            )?;
             spend(&mut available, prepared.used, "detection")?;
             for chunk in &prepared.chunks {
                 splat_versions.mix(chunk.key());
@@ -391,7 +394,11 @@ pub fn frame(
                     Item::Track(_) => None,
                 })
                 .collect::<Vec<_>>();
-            let visible = |index: usize| set.visible_object(time, index);
+            let visible_flags = (0..spots.len())
+                .map(|index| set.visible_object(time, index))
+                .collect::<Result<Vec<_>, _>>()
+                .map_err(|error| error.to_string())?;
+            let visible = |index: usize| visible_flags.get(index).copied().unwrap_or(false);
             let highlight = spot::highlights(spots, &selected, set.opacity(), visible);
             if !highlight.geometry.is_empty() {
                 let key = splat_key(set.id().raw(), HIGHLIGHT_PART);
@@ -440,11 +447,14 @@ pub fn frame(
             let lod_key = mesh.key();
             let mesh = Arc::clone(mesh.mesh());
             let count = frame.object_count();
+            let visible_flags = (0..count)
+                .map(|index| set.visible_object(time, index))
+                .collect::<Result<Vec<_>, _>>()
+                .map_err(|error| error.to_string())?;
             let rows = cache
                 .styles
                 .rows(scene, set, OBJECT_PART, count, |styles, ids| {
-                    for index in 0..count {
-                        let visible = set.visible_object(time, index);
+                    for (index, visible) in visible_flags.iter().copied().enumerate() {
                         let selected = scene.object_selected(set.id(), index);
                         styles.push(
                             Style::new(color(index), visible, selected, set.opacity())
@@ -544,7 +554,7 @@ pub fn frame(
     let present = scene.objects.iter().map(|set| set.id()).collect::<Vec<_>>();
     cache.splats.retain(&present);
     cache.styles.retain(&present);
-    let (tables, label_picks) = label_tables(scene);
+    let (tables, label_picks) = label_tables(scene)?;
     Ok(RenderedScene {
         versions: Versions::new(
             topology.finish(),
@@ -578,7 +588,7 @@ fn channel_rows(scene: &Scene, labels: Vec<Option<Labels>>) -> Vec<ChannelRow> {
         .collect()
 }
 
-fn label_tables(scene: &Scene) -> (Vec<Option<Labels>>, Vec<LabelRows>) {
+fn label_tables(scene: &Scene) -> Result<(Vec<Option<Labels>>, Vec<LabelRows>), String> {
     let mut tables = (0..scene.channels.len()).map(|_| None).collect::<Vec<_>>();
     let mut rows = Vec::new();
     let mut base = 0u32;
@@ -589,15 +599,15 @@ fn label_tables(scene: &Scene) -> (Vec<Option<Labels>>, Vec<LabelRows>) {
         else {
             continue;
         };
-        let (labels, picks) = label_table(scene, set, base);
+        let (labels, picks) = label_table(scene, set, base)?;
         base += labels.span();
         *table = Some(labels);
         rows.push(picks);
     }
-    (tables, rows)
+    Ok((tables, rows))
 }
 
-fn label_table(scene: &Scene, set: &ObjectSet, base: u32) -> (Labels, LabelRows) {
+fn label_table(scene: &Scene, set: &ObjectSet, base: u32) -> Result<(Labels, LabelRows), String> {
     let span = label_span(scene.channel(set.channel()));
     let width = span as usize;
     let mut rows = vec![Label::new(1.0, false); width];
@@ -606,17 +616,22 @@ fn label_table(scene: &Scene, set: &ObjectSet, base: u32) -> (Labels, LabelRows)
     if scene.channels[set.channel()].enabled {
         let time = scene.time();
         let opacity = set.opacity();
-        let frame = set.frame_shared(time);
-        for (object, id) in frame
+        let frame = set.frame_handle(time);
+        let ids_of = frame.as_ref().map(|frame| frame.ids());
+        for (object, id) in ids_of
+            .as_ref()
+            .map(|ids| ids.as_slice())
+            .unwrap_or_default()
             .iter()
-            .flat_map(|frame| frame.ids().as_slice())
             .enumerate()
         {
             let label = id.raw() as usize;
             if label == 0 || label + 1 >= width {
                 continue;
             }
-            let visible = set.visible_object(time, object);
+            let visible = set
+                .visible_object(time, object)
+                .map_err(|error| error.to_string())?;
             rows[label] = Label::new(
                 match visible {
                     true => opacity,
@@ -632,13 +647,13 @@ fn label_table(scene: &Scene, set: &ObjectSet, base: u32) -> (Labels, LabelRows)
     } else {
         rows.fill(Label::hidden());
     }
-    (
+    Ok((
         Labels::new(span, rows.into()),
         LabelRows {
             base,
             ids: ids.into(),
         },
-    )
+    ))
 }
 
 fn label_span(channel: &grana_volume::ChannelInfo) -> u32 {

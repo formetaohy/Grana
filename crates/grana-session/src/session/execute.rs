@@ -199,17 +199,20 @@ impl Session {
                 self.extract_filtered();
             }
             Command::DuplicateObject(set) => {
-                let copied = self
-                    .scene
-                    .as_mut()
-                    .and_then(|scene| scene.duplicate_object(set));
+                let copied = match self.scene.as_mut() {
+                    Some(scene) => scene.duplicate_object(set),
+                    None => Ok(None),
+                };
                 match copied {
-                    Some(copied) => {
+                    Ok(Some(copied)) => {
                         self.defer_relations(copied);
                         self.resume_relations(copied);
                     }
-                    None => {
+                    Ok(None) => {
                         self.notices.say(Message::error(Notice::ObjectSetBeCopied));
+                    }
+                    Err(detail) => {
+                        self.notices.say(Message::error(Notice::fault(detail)));
                     }
                 }
             }
@@ -418,8 +421,10 @@ impl Session {
                 objects,
                 hidden,
             } => {
-                if let Some(scene) = self.scene.as_mut() {
-                    scene.set_object_hidden(set, time, &objects, hidden);
+                if let Some(scene) = self.scene.as_mut()
+                    && let Err(detail) = scene.set_object_hidden(set, time, &objects, hidden)
+                {
+                    self.notices.say(Message::error(Notice::fault(detail)));
                 }
             }
             Command::ClearHidden(set) => {
@@ -581,24 +586,40 @@ impl Session {
                 }
             }
             Command::CutTrack { set, time, object } => {
-                let cut = self
-                    .scene
-                    .as_mut()
-                    .is_some_and(|scene| scene.cut_track(set, time, object));
-                self.notices
-                    .offer((!cut).then(|| Message::error(Notice::TrackEndsAtFrameBe)));
+                let cut = match self.scene.as_mut() {
+                    Some(scene) => scene.cut_track(set, time, object),
+                    None => Ok(false),
+                };
+                match cut {
+                    Ok(true) => {}
+                    Ok(false) => {
+                        self.notices
+                            .offer(Some(Message::error(Notice::TrackEndsAtFrameBe)));
+                    }
+                    Err(detail) => {
+                        self.notices.say(Message::error(Notice::fault(detail)));
+                    }
+                }
             }
             Command::JoinTracks {
                 set,
                 source,
                 target,
             } => {
-                let joined = self
-                    .scene
-                    .as_mut()
-                    .is_some_and(|scene| scene.join_tracks(set, source, target));
-                self.notices
-                    .offer((!joined).then(|| Message::error(Notice::TrackJoinsLaterTrackThat)));
+                let joined = match self.scene.as_mut() {
+                    Some(scene) => scene.join_tracks(set, source, target),
+                    None => Ok(false),
+                };
+                match joined {
+                    Ok(true) => {}
+                    Ok(false) => {
+                        self.notices
+                            .offer(Some(Message::error(Notice::TrackJoinsLaterTrackThat)));
+                    }
+                    Err(detail) => {
+                        self.notices.say(Message::error(Notice::fault(detail)));
+                    }
+                }
             }
             Command::DivideTracks {
                 set,
@@ -606,12 +627,20 @@ impl Session {
                 first,
                 second,
             } => {
-                let divided = self
-                    .scene
-                    .as_mut()
-                    .is_some_and(|scene| scene.divide_tracks(set, parent, first, second));
-                self.notices
-                    .offer((!divided).then(|| Message::error(Notice::DivisionLinksTrackEndTwo)));
+                let divided = match self.scene.as_mut() {
+                    Some(scene) => scene.divide_tracks(set, parent, first, second),
+                    None => Ok(false),
+                };
+                match divided {
+                    Ok(true) => {}
+                    Ok(false) => {
+                        self.notices
+                            .offer(Some(Message::error(Notice::DivisionLinksTrackEndTwo)));
+                    }
+                    Err(detail) => {
+                        self.notices.say(Message::error(Notice::fault(detail)));
+                    }
+                }
             }
             Command::MergeTracks {
                 set,
@@ -619,29 +648,52 @@ impl Session {
                 second,
                 child,
             } => {
-                let merged = self
-                    .scene
-                    .as_mut()
-                    .is_some_and(|scene| scene.merge_tracks(set, first, second, child));
-                self.notices
-                    .offer((!merged).then(|| Message::error(Notice::MergeJoinsTwoEarlierTrack)));
+                let merged = match self.scene.as_mut() {
+                    Some(scene) => scene.merge_tracks(set, first, second, child),
+                    None => Ok(false),
+                };
+                match merged {
+                    Ok(true) => {}
+                    Ok(false) => {
+                        self.notices
+                            .offer(Some(Message::error(Notice::MergeJoinsTwoEarlierTrack)));
+                    }
+                    Err(detail) => {
+                        self.notices.say(Message::error(Notice::fault(detail)));
+                    }
+                }
             }
             Command::ReparentTrack { set, child, parent } => {
-                let adopted = self
-                    .scene
-                    .as_mut()
-                    .is_some_and(|scene| scene.reparent_track(set, child, parent));
-                self.notices.offer(
-                    (!adopted).then(|| Message::error(Notice::ParentTrackEndsDaughterStarts)),
-                );
+                let adopted = match self.scene.as_mut() {
+                    Some(scene) => scene.reparent_track(set, child, parent),
+                    None => Ok(false),
+                };
+                match adopted {
+                    Ok(true) => {}
+                    Ok(false) => {
+                        self.notices
+                            .offer(Some(Message::error(Notice::ParentTrackEndsDaughterStarts)));
+                    }
+                    Err(detail) => {
+                        self.notices.say(Message::error(Notice::fault(detail)));
+                    }
+                }
             }
             Command::DetachTrack { set, child } => {
-                let detached = self
-                    .scene
-                    .as_mut()
-                    .is_some_and(|scene| scene.detach_track(set, child));
-                self.notices
-                    .offer((!detached).then(|| Message::error(Notice::TrackStartsLineageParent)));
+                let detached = match self.scene.as_mut() {
+                    Some(scene) => scene.detach_track(set, child),
+                    None => Ok(false),
+                };
+                match detached {
+                    Ok(true) => {}
+                    Ok(false) => {
+                        self.notices
+                            .offer(Some(Message::error(Notice::TrackStartsLineageParent)));
+                    }
+                    Err(detail) => {
+                        self.notices.say(Message::error(Notice::fault(detail)));
+                    }
+                }
             }
             Command::SetRegion(region) => {
                 if let Some(scene) = self.scene.as_mut() {

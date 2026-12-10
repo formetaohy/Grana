@@ -84,13 +84,13 @@ impl Labeling {
         if let Some((_, held)) = frames.iter().find(|(frame, _)| *frame == time) {
             return Ok(Arc::clone(held));
         }
-        let frame = self
-            .source
-            .frame(time)
-            .ok_or(Fault::LabelFrameEmpty { time })?;
+        let held_frame = self.source.frame(time)?;
+        let Some(frame) = held_frame else {
+            return Err(Fault::LabelFrameEmpty { time });
+        };
         let visible = (0..frame.object_count())
             .map(|index| self.source.visible_object(time, index))
-            .collect::<Vec<_>>();
+            .collect::<Result<Vec<_>, grana_i18n::Fault>>()?;
         let held = Arc::new(FrameShape {
             shape: frame
                 .shape()

@@ -235,9 +235,18 @@ impl super::Session {
                 limit: LABEL_LIMIT as u32,
             });
         }
-        let visible = (0..scene.frame_count()).any(|time| {
-            (0..object.object_count(time)).any(|index| object.visible_object(time, index))
-        });
+        let mut visible = false;
+        for time in 0..scene.frame_count() {
+            for index in 0..object.object_count(time) {
+                if object.visible_object(time, index)? {
+                    visible = true;
+                    break;
+                }
+            }
+            if visible {
+                break;
+            }
+        }
         if !visible {
             return Err(Fault::LabelHidden {
                 name: object.name().to_string(),

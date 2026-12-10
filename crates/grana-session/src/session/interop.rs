@@ -260,12 +260,18 @@ fn visible_frames(set: &grana_scene::ObjectSet, range: std::ops::Range<u32>) -> 
     let masked = set.filtered() || set.hidden_count() > 0;
     range
         .filter_map(|time| {
-            let frame = set.frame_shared(time)?;
-            let visible = masked.then(|| {
-                (0..frame.object_count())
+            let frame = set.frame_shared(time).ok()??;
+            let visible = if masked {
+                match (0..frame.object_count())
                     .map(|index| set.visible_object(time, index))
-                    .collect()
-            });
+                    .collect::<Result<Vec<_>, _>>()
+                {
+                    Ok(visible) => Some(visible),
+                    Err(_) => return None,
+                }
+            } else {
+                None
+            };
             Some(FrameRow {
                 time,
                 frame,

@@ -580,7 +580,7 @@ impl Run<'_, '_> {
             label: Stage::Aligning(self.channels.name().to_string()),
         });
         self.scene
-            .set_drift(grana_scene::Drift::new(channel, reference, warps.to_vec()));
+            .set_drift(grana_scene::Drift::new(channel, reference, warps.to_vec()))?;
         Ok(())
     }
 
@@ -591,7 +591,7 @@ impl Run<'_, '_> {
             label: Stage::Registering(self.scene.dataset.channels()[reference].name().to_string()),
         });
         self.scene
-            .set_registration(grana_scene::Registration::new(reference, warps.to_vec()));
+            .set_registration(grana_scene::Registration::new(reference, warps.to_vec()))?;
         let reader = self.channels.image_shared();
         self.channels = Channels::analysis(reader, &self.scene);
         Ok(())
@@ -927,7 +927,7 @@ impl Run<'_, '_> {
         };
         let name = object.name().to_string();
         let key = object.key().as_str().to_string();
-        let window = run::LocalizationWindow::of(object, spec.frames());
+        let window = run::LocalizationWindow::of(object, spec.frames())?;
         if window.is_empty() {
             return Err(Fault::LocalizationNoFrames);
         }
@@ -990,7 +990,7 @@ impl Run<'_, '_> {
                 .ok_or_else(|| Fault::CompositionTable { key: key.clone() })?;
             let spec = source.spec().fitted(self.scene.frame_count());
             sources.push(run::CompositionSource::new(
-                run::LocalizationWindow::of(object, spec.frames()),
+                run::LocalizationWindow::of(object, spec.frames())?,
                 spec,
                 object.color(),
             ));
@@ -1038,7 +1038,7 @@ impl Run<'_, '_> {
                 source.spec().filter()
             });
         let revision = object.revision();
-        let window = run::LocalizationWindow::of(object, [0, self.scene.frame_count() - 1]);
+        let window = run::LocalizationWindow::of(object, [0, self.scene.frame_count() - 1])?;
         if window.is_empty() {
             return Err(Fault::LocalizationNoFrames);
         }
@@ -1097,17 +1097,16 @@ impl Run<'_, '_> {
     }
 
     fn copy(&mut self, id: ObjectSetId, source: ObjectSetId) -> Result<(), Fault> {
-        let frames = (0..self.scene.frame_count())
-            .map(|time| {
-                self.scene
-                    .objects
-                    .get(source)
-                    .and_then(|set| set.frame_shared(time))
-            })
-            .collect::<Vec<_>>();
+        let mut frames = Vec::new();
+        for time in 0..self.scene.frame_count() {
+            frames.push(match self.scene.objects.get(source) {
+                Some(set) => set.frame_shared(time)?,
+                None => None,
+            });
+        }
         for (time, frame) in frames.into_iter().enumerate() {
             if let Some(frame) = frame {
-                self.scene.install_shared(id, time as u32, frame);
+                self.scene.install_shared(id, time as u32, frame)?;
             }
         }
         self.scene.apply_curation(id)?;
@@ -1179,9 +1178,13 @@ impl Run<'_, '_> {
         };
         for (time, frame) in edited {
             match frame {
-                Some(frame) => self.scene.install_shared(id, time, frame),
-                None => self.scene.install_optional(id, time, None),
-            };
+                Some(frame) => {
+                    self.scene.install_shared(id, time, frame)?;
+                }
+                None => {
+                    self.scene.install_optional(id, time, None)?;
+                }
+            }
         }
         self.scene.clear_tracks(id);
         self.track(id)
@@ -1207,7 +1210,8 @@ impl Run<'_, '_> {
             .expect("a trackable object carries track parameters")
             .params();
         let mut detections = vec![Vec::new(); self.scene.frame_count() as usize];
-        for (time, frame) in object.frames() {
+        for item in object.frames() {
+            let (time, frame) = item?;
             detections[time as usize] = frame.detections();
         }
         let frame_interval = self.scene.dataset.frame_interval();
@@ -1235,7 +1239,7 @@ impl Run<'_, '_> {
             return Err(Fault::Cancelled);
         }
         if let Some(tracks) = tracks {
-            self.scene.install_tracks(id, tracks);
+            self.scene.install_tracks(id, tracks)?;
         }
         Ok(())
     }
@@ -1567,7 +1571,11 @@ fn arrive(
     let outcome = {
         let mut sink = |event: RunEvent| match event {
             RunEvent::Frame { time, frame } => {
-                scene.install_shared(id, time, Arc::new(frame));
+                if failure.is_none()
+                    && let Err(fault) = scene.install_shared(id, time, Arc::new(frame))
+                {
+                    failure = Some(fault);
+                }
             }
             RunEvent::Progress { done, total, .. } if progress.hold() => {
                 let _ = progress.events.send(Event::Progress {

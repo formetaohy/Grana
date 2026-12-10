@@ -1,15 +1,7 @@
 use std::collections::HashMap;
-use std::hash::BuildHasher;
-use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard};
-
-use foldhash::fast::RandomState;
-
-use crate::budget::{Meter, Pool};
+use std::sync::Arc;
 
 const NONE: u32 = u32::MAX;
-
-const SHARDS: usize = 16;
 
 struct Node<K, V> {
     key: K,
@@ -143,96 +135,5 @@ impl<K: Clone + Eq + std::hash::Hash, V> Rows<K, V> {
             evicted += self.detach(slot);
         }
         evicted
-    }
-}
-
-struct Shard<K, V>(Mutex<Rows<K, V>>);
-
-impl<K: Clone + Eq + std::hash::Hash, V> Shard<K, V> {
-    fn new() -> Self {
-        Self(Mutex::new(Rows::new()))
-    }
-
-    fn lock(&self) -> MutexGuard<'_, Rows<K, V>> {
-        self.0.lock().unwrap_or_else(|error| error.into_inner())
-    }
-}
-
-pub struct LruCache<K, V> {
-    shards: Box<[Shard<K, V>]>,
-    hash: RandomState,
-    size: fn(&V) -> u64,
-    pool: Pool,
-    scopes: Option<&'static AtomicUsize>,
-}
-
-impl<K: Clone + Eq + std::hash::Hash, V> LruCache<K, V> {
-    pub fn pooled(pool: Pool, size: fn(&V) -> u64) -> Self {
-        Self {
-            shards: (0..SHARDS).map(|_| Shard::new()).collect(),
-            hash: RandomState::default(),
-            size,
-            pool,
-            scopes: None,
-        }
-    }
-
-    pub fn scoped(pool: Pool, scopes: &'static AtomicUsize, size: fn(&V) -> u64) -> Self {
-        Self {
-            scopes: Some(scopes),
-            ..Self::pooled(pool, size)
-        }
-    }
-
-    pub fn pool(&self) -> Pool {
-        self.pool
-    }
-
-    pub fn meter(&self) -> &'static Meter {
-        self.pool.meter()
-    }
-
-    pub fn share(&self) -> u64 {
-        let share = self.pool.share();
-        match self.scopes {
-            Some(scopes) => {
-                let live = scopes.load(Ordering::Relaxed).max(1) as u64;
-                (share / live).max(1)
-            }
-            None => share,
-        }
-    }
-
-    pub fn capacity(&self) -> u64 {
-        (self.share() / SHARDS as u64).max(1)
-    }
-
-    pub fn fetch(&self, key: &K) -> Option<Arc<V>> {
-        let held = self.lock(key).held(key);
-        match &held {
-            Some(_) => self.meter().hit(),
-            None => self.meter().miss(),
-        }
-        held
-    }
-
-    pub fn load<E>(&self, key: K, load: impl FnOnce() -> Result<V, E>) -> Result<Arc<V>, E> {
-        if let Some(held) = self.fetch(&key) {
-            return Ok(held);
-        }
-        let value = load()?;
-        let bytes = (self.size)(&value);
-        let value = Arc::new(value);
-        let budget = self.capacity();
-        let evicted = self
-            .lock(&key)
-            .insert(key, Arc::clone(&value), bytes, budget);
-        self.meter().evict(evicted);
-        Ok(value)
-    }
-
-    fn lock(&self, key: &K) -> MutexGuard<'_, Rows<K, V>> {
-        let index = (self.hash.hash_one(key) as usize) % self.shards.len();
-        self.shards[index].lock()
     }
 }
