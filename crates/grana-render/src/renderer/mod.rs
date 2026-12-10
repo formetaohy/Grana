@@ -111,7 +111,6 @@ impl FrameInfo {
             && self.settled
             && !self.fading
             && !self.awaiting
-            && !self.truncated
             && !self.starved
             && self.view.resident >= self.view.demand
             && self.surfaces.complete()

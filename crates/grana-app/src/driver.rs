@@ -896,7 +896,6 @@ fn converged_presentable(
         && !engine.requests_pending()
         && !engine.prefetch_pending()
         && info.composed
-        && !info.truncated
 }
 
 fn converged(
@@ -913,7 +912,6 @@ fn converged(
         && !engine.requests_pending()
         && !engine.prefetch_pending()
         && info.presentable()
-        && !info.truncated
 }
 
 fn exchange(engine: &mut Engine, session: &mut Session) {

@@ -78,11 +78,12 @@ pub(crate) fn brick_needed(
         camera.forward()
     };
     let (measure_min, measure_max) = measure_range(pyramid, camera, height, direction, near, far);
-    let level = level as f32;
-    let _ = window;
     let (low_union, _) = level_union(measure_min);
     let (_, high_union) = level_union(measure_max);
-    level >= low_union - 1.0 && level <= high_union + 1.0
+    let low = (low_union - 1.0).clamp(window.0 as f32, window.1 as f32);
+    let high = (high_union + 1.0).clamp(window.0 as f32, window.1 as f32);
+    let level = level as f32;
+    level >= low && level <= high
 }
 
 pub(crate) fn span(
