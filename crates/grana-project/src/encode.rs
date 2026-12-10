@@ -423,6 +423,8 @@ impl Encode for ChannelState {
             }
             None => writer.bool(false),
         }
+        writer.f32(self.gamma);
+        writer.bool(self.equalized);
     }
 }
 

@@ -13,8 +13,8 @@ impl std::hash::Hash for ComparisonSample {
 impl std::hash::Hash for ComparisonFrame {
     fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
         self.mean.to_bits().hash(state);
-        self.lower.to_bits().hash(state);
-        self.upper.to_bits().hash(state);
+        self.lower.map(f64::to_bits).hash(state);
+        self.upper.map(f64::to_bits).hash(state);
         self.images.hash(state);
     }
 }
@@ -60,8 +60,8 @@ pub struct ComparisonSample {
 #[derive(Clone, Copy, Debug)]
 pub struct ComparisonFrame {
     pub mean: f64,
-    pub lower: f64,
-    pub upper: f64,
+    pub lower: Option<f64>,
+    pub upper: Option<f64>,
     pub images: usize,
 }
 
@@ -345,13 +345,11 @@ fn frames_of(samples: &[ComparisonSample], metrics: usize) -> Vec<Vec<Option<Com
                 continue;
             }
             let mean = pooled.iter().sum::<f64>() / pooled.len() as f64;
-            let (lower, upper) = Sample::of(&pooled)
-                .and_then(|sample| sample.mean_interval(0.95))
-                .unwrap_or((mean, mean));
+            let interval = Sample::of(&pooled).and_then(|sample| sample.mean_interval(0.95));
             *slot = Some(ComparisonFrame {
                 mean,
-                lower,
-                upper,
+                lower: interval.map(|interval| interval.0),
+                upper: interval.map(|interval| interval.1),
                 images: pooled.len(),
             });
         }
@@ -371,10 +369,15 @@ pub fn comparison_frames(metrics: &[Metric], comparison: &[Comparison]) -> Strin
                 let Some(frame) = frame.get(index).copied().flatten() else {
                     continue;
                 };
+                let bound = |value: Option<f64>| {
+                    value.map_or_else(String::new, |held| {
+                        format!("{held:.decimals$}", decimals = metric.decimals())
+                    })
+                };
                 let values = [
                     format!("{:.decimals$}", frame.mean, decimals = metric.decimals()),
-                    format!("{:.decimals$}", frame.lower, decimals = metric.decimals()),
-                    format!("{:.decimals$}", frame.upper, decimals = metric.decimals()),
+                    bound(frame.lower),
+                    bound(frame.upper),
                 ];
                 lines.push(grana_measure::csv::line(&[
                     row.group.as_str(),

@@ -16,14 +16,20 @@ use windows_sys::Win32::Security::WinTrust::{
 
 use crate::Error;
 
+pub(crate) fn require_signed(current: &Path) -> Result<(), Error> {
+    required_publisher(current).map(|_| ())
+}
+
+fn required_publisher(current: &Path) -> Result<String, Error> {
+    publisher(current).ok_or_else(|| Error::Signature {
+        path: current.display().to_string(),
+        detail: "the running application has no verifiable publisher signature; the authenticity of an update cannot be established"
+            .to_string(),
+    })
+}
+
 pub(crate) fn admits(current: &Path, offered: &Path) -> Result<(), Error> {
-    let Some(required) = publisher(current) else {
-        return Err(Error::Signature {
-            path: current.display().to_string(),
-            detail: "this build carries no publisher signature, so no update can be verified"
-                .to_string(),
-        });
-    };
+    let required = required_publisher(current)?;
     let path = offered.display().to_string();
     match publisher(offered) {
         Some(actual) if actual.eq_ignore_ascii_case(&required) => Ok(()),

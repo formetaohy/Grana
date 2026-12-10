@@ -51,7 +51,7 @@ pub use fingerprint::Fingerprint;
 pub use histogram::Histogram;
 pub use intensity::Intensity;
 pub use level::Level;
-pub use lod::{LEVEL_MARGIN, level_at, level_union, lod_shader};
+pub use lod::{LEVEL_MARGIN, LodMeter, level_union, lod_shader};
 pub use no_data::NoData;
 pub use noise::Noise;
 pub use occupancy::{OCCUPANCY_COLUMN, occupancy_code, occupancy_floor, occupancy_shader};
@@ -73,7 +73,8 @@ pub use spacing::Spacing;
 pub use statistics::{Measured, Statistics};
 pub use stretch::Stretch;
 pub use transfer::{
-    Stop, TransferFunction, linear_to_srgb, srgb_component_to_linear, srgb_to_linear,
+    DisplayCurve, GAMMA_MAXIMUM, GAMMA_MINIMUM, Stop, TransferFunction, linear_to_srgb,
+    srgb_component_to_linear, srgb_to_linear,
 };
 pub use volume::{Channel, Volume};
 pub use voxel::{Depth, Placement, Quantum, VoxelData, VoxelFormat, VoxelUnits, VoxelValue};

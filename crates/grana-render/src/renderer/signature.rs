@@ -141,6 +141,19 @@ pub(super) fn channel_style(channels: &[crate::ChannelRow]) -> u64 {
         row = row.rotate_left(17) ^ channel.projection.index() as u64;
         row = row.rotate_left(17) ^ (channel.intensity.min().to_bits() as u64);
         row = row.rotate_left(17) ^ (channel.intensity.max().to_bits() as u64);
+        row = row.rotate_left(17) ^ (channel.gamma.to_bits() as u64);
+        row = row.rotate_left(17) ^ u64::from(channel.equalized);
+        match &channel.histogram {
+            Some(histogram) => {
+                row = row.rotate_left(17) ^ 1;
+                row = row.rotate_left(17) ^ (histogram.range().min().to_bits() as u64);
+                row = row.rotate_left(17) ^ (histogram.range().max().to_bits() as u64);
+                for count in histogram.bins() {
+                    row = row.rotate_left(11) ^ u64::from(*count);
+                }
+            }
+            None => row = row.rotate_left(17),
+        }
         row = row.rotate_left(17) ^ u64::from(channel.transfer.stops().is_some());
         for stop in channel.transfer.stops().unwrap_or_default() {
             row = row.rotate_left(11) ^ (stop.position().to_bits() as u64);

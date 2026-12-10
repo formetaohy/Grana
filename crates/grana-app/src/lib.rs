@@ -11,9 +11,7 @@ mod surfaces;
 mod synthesize;
 mod window;
 
-pub use app::{App, Snapshot, Wake};
-pub use bricks::ImageBricks;
-pub use capture::OfflineCapture;
+pub use app::Snapshot;
 pub use cli::{
     batch, clear_cache, gui, projection, render as render_command, session_command, update_assist,
     viewer,

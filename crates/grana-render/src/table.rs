@@ -1,6 +1,9 @@
+use std::sync::Arc;
+
 use grana_gpu::Table;
 use grana_volume::{
-    CHANNEL_LIMIT, ChannelInfo, Intensity, PACK, PACK_LIMIT, Pyramid, occupancy_floor,
+    CHANNEL_LIMIT, ChannelInfo, DisplayCurve, Histogram, Intensity, PACK, PACK_LIMIT, Pyramid,
+    occupancy_floor,
 };
 use wgpu::{
     BindGroup, BindGroupDescriptor, BindGroupEntry, Buffer, BufferUsages, Device, util::DeviceExt,
@@ -54,14 +57,14 @@ const _: () = {
 };
 
 #[derive(Clone, Copy, Debug)]
-pub struct Coverage {
+pub(crate) struct Coverage {
     channels: usize,
     bases: [usize; CHANNEL_LIMIT],
     widths: [usize; CHANNEL_LIMIT],
 }
 
 impl Coverage {
-    pub fn of(pyramid: &Pyramid) -> Self {
+    pub(crate) fn of(pyramid: &Pyramid) -> Self {
         let channels = pyramid.channel_count();
         assert!(
             (1..=CHANNEL_LIMIT).contains(&channels),
@@ -83,19 +86,19 @@ impl Coverage {
         }
     }
 
-    pub fn channels(self) -> usize {
+    pub(crate) fn channels(self) -> usize {
         self.channels
     }
 
-    pub fn entries(self) -> usize {
+    pub(crate) fn entries(self) -> usize {
         self.bases[self.channels - 1] + self.widths[self.channels - 1]
     }
 
-    pub fn base(self, channel: usize) -> usize {
+    pub(crate) fn base(self, channel: usize) -> usize {
         self.bases[channel]
     }
 
-    pub fn width(self, channel: usize) -> usize {
+    pub(crate) fn width(self, channel: usize) -> usize {
         self.widths[channel]
     }
 }
@@ -127,7 +130,7 @@ pub(crate) struct SceneTable {
     channels: Table<ChannelData>,
     palette: Table<[f32; 4]>,
     labels: Table<[f32; 2]>,
-    transforms: Vec<Option<TransferFunction>>,
+    palettes: Vec<Option<PaletteCache>>,
     thresholds: Vec<Option<f32>>,
     coverage: Coverage,
     floor: f32,
@@ -135,6 +138,15 @@ pub(crate) struct SceneTable {
     groups: Vec<BindGroup>,
     stride: u64,
     labels_capacity: usize,
+}
+
+struct PaletteCache {
+    transfer: TransferFunction,
+    gamma: f32,
+    equalized: bool,
+    window: Intensity,
+    histogram: Option<Arc<Histogram>>,
+    entries: Vec<[f32; 4]>,
 }
 
 impl SceneTable {
@@ -197,7 +209,7 @@ impl SceneTable {
             channels: table,
             palette: palette_table,
             labels: labels_table,
-            transforms: vec![None; channels],
+            palettes: (0..channels).map(|_| None).collect(),
             thresholds: vec![None; channels],
             coverage,
             floor: 0.0,
@@ -229,14 +241,11 @@ impl SceneTable {
             "the scene carries one row per channel"
         );
         for (index, row) in rows.iter().enumerate() {
-            if self.transforms[index].as_ref() != Some(&row.transfer) {
-                self.write_transfer(index, &row.transfer);
-                self.transforms[index] = Some(row.transfer.clone());
-            }
+            self.build_palette(index, row);
         }
         let data = channel_data(rows, &self.thresholds, pyramid, self.coverage);
         self.channels.write(device, upload, &data.rows);
-        let palette = palette_data(rows, self.coverage);
+        let palette = self.palette_data(rows);
         self.palette.write(device, upload, &palette);
         let labels = label_data(rows);
         assert!(
@@ -269,17 +278,67 @@ impl SceneTable {
         );
     }
 
-    fn write_transfer(&mut self, row: usize, transfer: &TransferFunction) {
-        let width = self.coverage.width(row);
+    fn build_palette(&mut self, index: usize, row: &ChannelRow) {
+        let width = self.coverage.width(index);
+        let stale = match &self.palettes[index] {
+            Some(cache) => {
+                cache.transfer != row.transfer
+                    || cache.gamma != row.gamma
+                    || cache.equalized != row.equalized
+                    || cache.window != row.intensity
+                    || !same_histogram(&cache.histogram, &row.histogram)
+            }
+            None => true,
+        };
+        if !stale {
+            return;
+        }
         assert!(
-            transfer.table_len().is_none_or(|len| len <= width),
+            row.transfer.table_len().is_none_or(|len| len <= width),
             "an indexed transfer function of a channel holds at most {width} colours, the width of its palette row"
         );
-        let lut = transfer.lut(width);
-        self.thresholds[row] = lut
+        let plain = row.labels.is_none();
+        let curve = DisplayCurve::new(
+            row.intensity,
+            if plain { row.gamma } else { 1.0 },
+            plain && row.equalized,
+            row.histogram.as_deref(),
+        );
+        let lut = row.transfer.lut_mapped(width, &curve);
+        self.thresholds[index] = lut
             .iter()
             .position(|stop| stop[3] > MINIMUM_ALPHA)
-            .map(|index| index as f32 / width as f32);
+            .map(|position| position as f32 / width as f32);
+        self.palettes[index] = Some(PaletteCache {
+            transfer: row.transfer.clone(),
+            gamma: row.gamma,
+            equalized: row.equalized,
+            window: row.intensity,
+            histogram: row.histogram.clone(),
+            entries: palette_entries(&lut),
+        });
+    }
+
+    fn palette_data(&self, rows: &[ChannelRow]) -> Vec<[f32; 4]> {
+        let mut table = vec![[0.0f32; 4]; self.coverage.entries()];
+        for (index, _row) in rows.iter().enumerate() {
+            let cache = self.palettes[index]
+                .as_ref()
+                .expect("a published row holds a built palette");
+            let base = self.coverage.base(index);
+            for (offset, entry) in cache.entries.iter().copied().enumerate() {
+                table[base + offset] = entry;
+            }
+        }
+        table
+    }
+}
+
+fn same_histogram(left: &Option<Arc<Histogram>>, right: &Option<Arc<Histogram>>) -> bool {
+    match (left, right) {
+        (None, None) => true,
+        (Some(left), Some(right)) => Arc::ptr_eq(left, right),
+        _ => false,
     }
 }
 
@@ -340,20 +399,6 @@ fn palette_entries(lut: &[[f32; 4]]) -> Vec<[f32; 4]> {
             [*red, *green, *blue, -(1.0 - opacity).ln()]
         })
         .collect()
-}
-
-fn palette_data(rows: &[ChannelRow], coverage: Coverage) -> Vec<[f32; 4]> {
-    let mut table = vec![[0.0f32; 4]; coverage.entries()];
-    for (index, row) in rows.iter().enumerate() {
-        let base = coverage.base(index);
-        for (offset, entry) in palette_entries(&row.transfer.lut(coverage.width(index)))
-            .into_iter()
-            .enumerate()
-        {
-            table[base + offset] = entry;
-        }
-    }
-    table
 }
 
 struct ChannelTable {

@@ -379,6 +379,40 @@ impl Session {
                     scene.set_channel_projection(channel, projection);
                 }
             }
+            Command::SetChannelGamma { channel, gamma } => {
+                if !gamma.is_finite() {
+                    grana_log::alert!(
+                        "grana: the gamma {gamma} of channel {channel} is not a finite number and is ignored"
+                    );
+                } else if let Some(scene) = self.scene.as_mut()
+                    && channel < scene.channels.len()
+                {
+                    scene.set_channel_gamma(
+                        channel,
+                        gamma.clamp(grana_volume::GAMMA_MINIMUM, grana_volume::GAMMA_MAXIMUM),
+                    );
+                }
+            }
+            Command::SetChannelEqualized { channel, equalized } => {
+                if let Some(scene) = self.scene.as_mut()
+                    && channel < scene.channels.len()
+                    && !scene.set_channel_equalized(channel, equalized)
+                {
+                    grana_log::alert!(
+                        "grana: channel {channel} cannot be equalized and the request is ignored"
+                    );
+                }
+            }
+            Command::PercentileWindow(channel) => {
+                if let Some(scene) = self.scene.as_mut()
+                    && channel < scene.channels.len()
+                    && !scene.percentile_window(channel)
+                {
+                    grana_log::alert!(
+                        "grana: channel {channel} holds no histogram for a percentile window and the request is ignored"
+                    );
+                }
+            }
             Command::SetWindow { channel, window } => {
                 if let Some(scene) = self.scene.as_mut() {
                     scene.set_window(channel, window.min(), window.max());

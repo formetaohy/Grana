@@ -62,7 +62,7 @@ impl Compression {
     ) -> Result<Vec<u8>, String> {
         match self {
             Self::None => Ok(input.to_vec()),
-            Self::Lzw => lzw(input, block.expected),
+            Self::Lzw => lzw(input),
             Self::Fax { group } => fax(input, block, group),
             Self::Deflate => scratch.inflate(input, block.expected),
             Self::PackBits => packbits(input, block.expected),
@@ -78,6 +78,7 @@ impl Compression {
 #[derive(Default)]
 pub(crate) struct Scratch {
     inflate: Option<flate2::Decompress>,
+    zstd: Option<zstd::bulk::Decompressor<'static>>,
 }
 
 impl Scratch {
@@ -97,17 +98,16 @@ impl Scratch {
     }
 
     fn expand(&mut self, input: &[u8], expected: usize) -> Result<Vec<u8>, String> {
-        use std::io::Read as _;
-
-        let mut decoder = zstd::stream::Decoder::new(std::io::Cursor::new(input))
-            .map_err(|error| format!("the ZSTD decoder does not start: {error}"))?;
-        let mut decoded = Vec::new();
-        decoder
-            .by_ref()
-            .take(expected.saturating_add(1) as u64)
-            .read_to_end(&mut decoded)
-            .map_err(|error| format!("the TIFF ZSTD stream is invalid: {error}"))?;
-        Ok(decoded)
+        let state = match &mut self.zstd {
+            Some(state) => state,
+            None => self.zstd.insert(
+                zstd::bulk::Decompressor::new()
+                    .map_err(|error| format!("the ZSTD decoder does not start: {error}"))?,
+            ),
+        };
+        state
+            .decompress(input, expected + 1)
+            .map_err(|error| format!("the TIFF ZSTD stream is invalid: {error}"))
     }
 }
 
@@ -119,8 +119,7 @@ fn run(
 ) -> Result<Vec<u8>, String> {
     use flate2::{FlushDecompress, Status};
     state.reset(zlib);
-    let reserve = (expected + 1).min(input.len().saturating_mul(1024).saturating_add(1 << 16));
-    let mut decoded = Vec::with_capacity(reserve);
+    let mut decoded = Vec::with_capacity(expected + 1);
     let mut read = 0usize;
     loop {
         let before = state.total_in() as usize;
@@ -139,39 +138,14 @@ fn run(
     Ok(decoded)
 }
 
-fn lzw(input: &[u8], expected: usize) -> Result<Vec<u8>, String> {
-    struct Bounded<'a> {
-        held: &'a mut Vec<u8>,
-        limit: usize,
-    }
-
-    impl std::io::Write for Bounded<'_> {
-        fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
-            let room = self.limit.saturating_sub(self.held.len());
-            self.held.extend_from_slice(&buf[..room.min(buf.len())]);
-            Ok(buf.len())
-        }
-
-        fn flush(&mut self) -> std::io::Result<()> {
-            Ok(())
-        }
-    }
-
-    let mut decoded = Vec::new();
-    let mut decoder = LzwDecoder::with_tiff_size_switch(BitOrder::Msb, 8);
-    let stream = decoder.into_stream(Bounded {
-        held: &mut decoded,
-        limit: expected.saturating_add(1),
-    });
-    stream
-        .decode_all(input)
-        .status
-        .map_err(|error| format!("the TIFF LZW stream is invalid: {error}"))?;
-    Ok(decoded)
+fn lzw(input: &[u8]) -> Result<Vec<u8>, String> {
+    LzwDecoder::with_tiff_size_switch(BitOrder::Msb, 8)
+        .decode(input)
+        .map_err(|error| format!("the TIFF LZW stream is invalid: {error}"))
 }
 
 fn packbits(input: &[u8], expected: usize) -> Result<Vec<u8>, String> {
-    let mut decoded = Vec::new();
+    let mut decoded = Vec::with_capacity(expected);
     let mut index = 0;
     while index < input.len() && decoded.len() < expected {
         let header = input[index] as i8;
@@ -317,14 +291,9 @@ pub(crate) fn reverse_predictor(
     samples: usize,
     floating: bool,
 ) -> Result<(), String> {
-    let Some(slots) = width.checked_mul(samples) else {
-        return Err("the TIFF predictor meets a block shorter than its geometry".to_string());
-    };
+    let slots = width * samples;
     let size = format.bytes();
-    let needed = slots
-        .checked_mul(rows)
-        .and_then(|total| total.checked_mul(size));
-    if needed.is_none_or(|needed| data.len() < needed) {
+    if data.len() < slots * rows * size {
         return Err("the TIFF predictor meets a block shorter than its geometry".to_string());
     }
     if floating {
@@ -473,13 +442,7 @@ fn fax(input: &[u8], block: &Block<'_>, group: u32) -> Result<Vec<u8>, String> {
     let width = block.width as usize;
     let rows = block.rows as usize;
     let row_bytes = width.div_ceil(8);
-    let length = row_bytes
-        .checked_mul(rows)
-        .ok_or_else(|| "the TIFF fax block geometry exceeds the addressable size".to_string())?;
-    if length != block.expected {
-        return Err("the TIFF fax stream does not cover its geometry".to_string());
-    }
-    let mut packed = vec![0u8; length];
+    let mut packed = vec![0u8; row_bytes * rows];
     let source: Vec<u8> = if block.lsb_first {
         input.iter().map(|byte| byte.reverse_bits()).collect()
     } else {

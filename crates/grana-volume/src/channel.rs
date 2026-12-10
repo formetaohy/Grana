@@ -210,6 +210,10 @@ impl ChannelInfo {
         self.histogram.as_deref()
     }
 
+    pub fn histogram_shared(&self) -> Option<Arc<Histogram>> {
+        self.histogram.clone()
+    }
+
     pub fn with_window(mut self, window: Intensity) -> Self {
         assert!(
             window.span() > 0.0,

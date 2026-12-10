@@ -41,6 +41,10 @@ pub type MaskExtent = ([f32; 3], [f32; 3]);
 
 pub const POINT_REACH_VOXELS: f32 = 1.0;
 
+const PERCENTILE_LOW: f32 = 0.005;
+
+const PERCENTILE_HIGH: f32 = 0.995;
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Retention {
     #[default]
@@ -758,6 +762,42 @@ impl Scene {
     pub fn reset_window(&mut self, index: usize) {
         let window = self.channel(index).display();
         self.channels[index].window = window;
+    }
+
+    pub fn percentile_window(&mut self, index: usize) -> bool {
+        let Some(histogram) = self.channel(index).histogram() else {
+            return false;
+        };
+        let low = histogram.quantile(PERCENTILE_LOW);
+        let high = histogram.quantile(PERCENTILE_HIGH);
+        if high <= low {
+            return false;
+        }
+        self.set_window(index, low, high);
+        true
+    }
+
+    pub fn set_channel_gamma(&mut self, index: usize, gamma: f32) -> bool {
+        if self.channel(index).indexed() {
+            return false;
+        }
+        self.channels[index].set_gamma(gamma);
+        true
+    }
+
+    pub fn set_channel_equalized(&mut self, index: usize, equalized: bool) -> bool {
+        if self.channel(index).indexed() {
+            if equalized {
+                return false;
+            }
+            self.channels[index].equalized = false;
+            return true;
+        }
+        if equalized && self.channel(index).histogram().is_none() {
+            return false;
+        }
+        self.channels[index].equalized = equalized;
+        true
     }
 
     pub fn set_transfer(&mut self, index: usize, transfer: TransferFunction) {

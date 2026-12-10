@@ -214,6 +214,8 @@ impl Protocol {
                     high: channel.window.max(),
                 },
                 projection: Some(ProjectionSpec::of(channel.projection())),
+                gamma: channel.gamma,
+                equalized: channel.equalized,
                 transfer: TransferSpec::of(channel.transfer()),
             })
             .collect::<Vec<_>>();

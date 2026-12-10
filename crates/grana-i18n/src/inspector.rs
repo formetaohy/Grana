@@ -40,6 +40,9 @@ labels! {
     depth => "Depth" / "深度";
     theoretical_model => "Theoretical Model" / "理论模型";
     opacity => "Opacity" / "不透明度";
+    gamma => "Gamma" / "伽马";
+    equalize => "Equalize" / "直方图均衡";
+    percentile => "Percentile" / "百分位";
     projection => "Projection" / "投影";
     maximum_projection => "MIP" / "最大投影";
     blend => "Blend" / "混合";

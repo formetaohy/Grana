@@ -153,6 +153,9 @@ pub struct ChannelRow {
     pub opacity: f32,
     pub projection: Projection,
     pub intensity: grana_volume::Intensity,
+    pub gamma: f32,
+    pub equalized: bool,
+    pub histogram: Option<std::sync::Arc<grana_volume::Histogram>>,
     pub transfer: TransferFunction,
     pub labels: Option<Labels>,
 }

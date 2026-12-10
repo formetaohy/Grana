@@ -102,7 +102,8 @@ fn collect(
     first: &mut Vec<f64>,
     second: &mut Vec<f64>,
 ) {
-    if width < 6 || height < 6 || depth < 6 {
+    let usable = [width >= 6, height >= 6, depth >= 6];
+    if !usable.contains(&true) {
         return;
     }
     let ceiling = match data {
@@ -126,7 +127,10 @@ fn collect(
                 if !center.is_finite() {
                     continue;
                 }
-                for axis in 0..3 {
+                for (axis, held) in usable.iter().enumerate() {
+                    if !held {
+                        continue;
+                    }
                     let step = match axis {
                         0 => 1,
                         1 => width,

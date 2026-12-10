@@ -44,7 +44,7 @@ fn same(left: &Path, right: &Path) -> bool {
     }
 }
 
-fn install_root() -> Option<PathBuf> {
+pub(crate) fn install_root() -> Option<PathBuf> {
     let key = wide(KEY);
     let mut handle: HKEY = std::ptr::null_mut();
     let opened = unsafe {

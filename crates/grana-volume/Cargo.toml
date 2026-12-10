@@ -7,6 +7,7 @@ license.workspace = true
 repository.workspace = true
 
 [dependencies]
+foldhash = { workspace = true }
 serde = { workspace = true }
 glam = { workspace = true }
 rayon = { workspace = true }

@@ -4,7 +4,8 @@ use std::sync::{Arc, Mutex, OnceLock};
 use grana_exec::{Executor, Job, Priority, Role};
 use grana_geometry::PackedMesh;
 
-use crate::{ClusterLod, LodSelection, LodView};
+use crate::mesh::LodSelection;
+use crate::{ClusterLod, LodView};
 
 const TARGET_PIXELS: f32 = 1.0;
 

@@ -1,4 +1,4 @@
-use crate::Ramp;
+use crate::{Histogram, Intensity, Ramp};
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Stop {
@@ -245,6 +245,94 @@ impl TransferFunction {
         match self {
             Self::Ramp { .. } => None,
             Self::Table { colors } => Some(colors.len()),
+        }
+    }
+
+    pub fn lut_mapped(&self, size: usize, curve: &DisplayCurve) -> Vec<[f32; 4]> {
+        assert!(size > 0, "a mapped lookup table holds at least one entry");
+        let lut = self.lut(size);
+        if curve.identity() || matches!(self, Self::Table { .. }) {
+            return lut;
+        }
+        let last = (size - 1) as f32;
+        (0..size)
+            .map(|index| {
+                let position = curve.forward((index as f32 + 0.5) / size as f32) * last;
+                let lower = position.floor().clamp(0.0, last) as usize;
+                let upper = (lower + 1).min(size - 1);
+                let fraction = (position - lower as f32).clamp(0.0, 1.0);
+                [
+                    lerp(lut[lower][0], lut[upper][0], fraction),
+                    lerp(lut[lower][1], lut[upper][1], fraction),
+                    lerp(lut[lower][2], lut[upper][2], fraction),
+                    lerp(lut[lower][3], lut[upper][3], fraction),
+                ]
+            })
+            .collect()
+    }
+}
+
+pub const GAMMA_MINIMUM: f32 = 0.1;
+
+pub const GAMMA_MAXIMUM: f32 = 4.0;
+
+pub struct DisplayCurve<'a> {
+    window: Intensity,
+    gamma: f32,
+    cdf_low: f64,
+    cdf_high: f64,
+    equalized: bool,
+    histogram: Option<&'a Histogram>,
+}
+
+impl<'a> DisplayCurve<'a> {
+    pub fn new(
+        window: Intensity,
+        gamma: f32,
+        equalized: bool,
+        histogram: Option<&'a Histogram>,
+    ) -> Self {
+        assert!(
+            gamma.is_finite() && gamma > 0.0,
+            "a display gamma is a positive finite value"
+        );
+        let (cdf_low, cdf_high, equalized) = match (equalized, histogram) {
+            (true, Some(held)) if window.span() > 0.0 => {
+                let low = held.cdf(window.min());
+                let high = held.cdf(window.max());
+                (low, high, high > low)
+            }
+            _ => (0.0, 1.0, false),
+        };
+        Self {
+            window,
+            gamma,
+            cdf_low,
+            cdf_high,
+            equalized,
+            histogram,
+        }
+    }
+
+    pub fn identity(&self) -> bool {
+        self.gamma == 1.0 && !self.equalized
+    }
+
+    pub fn forward(&self, position: f32) -> f32 {
+        let position = position.clamp(0.0, 1.0);
+        let equalized = if self.equalized {
+            let held = self
+                .histogram
+                .expect("an equalizing curve holds a histogram")
+                .cdf(self.window.min() + position * self.window.span());
+            ((held - self.cdf_low) / (self.cdf_high - self.cdf_low)).clamp(0.0, 1.0) as f32
+        } else {
+            position
+        };
+        if self.gamma == 1.0 {
+            equalized
+        } else {
+            equalized.powf(self.gamma)
         }
     }
 }

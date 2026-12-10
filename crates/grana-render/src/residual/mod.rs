@@ -18,16 +18,33 @@ fn override_f32(name: &str, fallback: f32) -> f32 {
     static LOCK: std::sync::OnceLock<std::collections::HashMap<String, f32>> =
         std::sync::OnceLock::new();
     let overrides = LOCK.get_or_init(|| {
-        ["GRANA_SETTLE_TARGET", "GRANA_SETTLE_HITS"]
-            .into_iter()
-            .filter_map(|key| {
-                std::env::var(key)
-                    .ok()
-                    .and_then(|value| value.parse::<f32>().ok())
-                    .filter(|value| value.is_finite() && *value > 0.0)
-                    .map(|value| (key.to_string(), value))
-            })
-            .collect()
+        let mut overrides = std::collections::HashMap::new();
+        for key in ["GRANA_SETTLE_TARGET", "GRANA_SETTLE_HITS"] {
+            match std::env::var(key) {
+                Ok(text) => match text.trim().parse::<f32>() {
+                    Ok(value) if value.is_finite() && value > 0.0 => {
+                        overrides.insert(key.to_string(), value);
+                    }
+                    Ok(value) => {
+                        grana_log::alert!(
+                            "grana: {key}={text:?} is not a positive finite number ({value}) and is ignored"
+                        );
+                    }
+                    Err(error) => {
+                        grana_log::alert!(
+                            "grana: {key}={text:?} is not a number and is ignored: {error}"
+                        );
+                    }
+                },
+                Err(std::env::VarError::NotPresent) => {}
+                Err(std::env::VarError::NotUnicode(text)) => {
+                    grana_log::alert!(
+                        "grana: {key}={text:?} is not unicode text and is ignored"
+                    );
+                }
+            }
+        }
+        overrides
     });
     overrides.get(name).copied().unwrap_or(fallback)
 }

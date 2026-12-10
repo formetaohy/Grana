@@ -903,13 +903,11 @@ fn channels(
                 Some(appearance) => info.with_appearance(appearance),
                 None => info,
             };
-            let info = match data_range {
-                Some(_) => info,
-                None => info.with_measured(sampled),
-            };
-            Ok(match omero_window {
-                Some(window) => info.with_window(window),
-                None => info,
+            let info = info.with_measured(sampled);
+            Ok(match (omero_window, data_range) {
+                (Some(window), _) => info.with_window(window),
+                (None, Some(range)) => info.with_window(range),
+                (None, None) => info,
             })
         })
         .collect()

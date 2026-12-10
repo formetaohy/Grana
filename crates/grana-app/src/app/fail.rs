@@ -4,7 +4,7 @@ use grana_session::RecoveryWrite;
 use super::App;
 
 impl App {
-    pub fn failed(&self) -> Option<&str> {
+    pub(crate) fn failed(&self) -> Option<&str> {
         self.fatal.as_deref()
     }
 

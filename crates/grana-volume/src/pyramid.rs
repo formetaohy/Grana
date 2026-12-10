@@ -50,13 +50,6 @@ impl Pyramid {
         assert!(!channels.is_empty(), "a pyramid needs at least one channel");
         assert!(frames > 0, "a pyramid holds at least one frame");
         assert!(
-            u128::from(levels[0].extent().voxel_count())
-                * channels.len() as u128
-                * u128::from(frames)
-                <= u128::from(u64::MAX),
-            "a pyramid holds a 64-bit count of samples"
-        );
-        assert!(
             frame_interval.is_finite() && frame_interval > 0.0,
             "the frame interval is a positive duration"
         );

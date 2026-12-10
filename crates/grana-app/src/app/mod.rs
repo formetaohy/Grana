@@ -94,7 +94,7 @@ impl Resume {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Wake {
+pub(crate) enum Wake {
     Redraw,
 }
 
@@ -103,7 +103,7 @@ pub(super) enum Source<'a> {
     Picture(&'a wgpu::TextureView),
 }
 
-pub struct App {
+pub(crate) struct App {
     surface: Option<Surface>,
     session: Session,
     wake: EventLoopProxy<Wake>,
@@ -162,7 +162,7 @@ pub struct App {
 }
 
 impl App {
-    pub fn new(
+    pub(crate) fn new(
         capture: Option<Snapshot>,
         startup: Option<String>,
         access: Access,

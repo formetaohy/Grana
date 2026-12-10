@@ -100,9 +100,13 @@ fn digest(text: &str) -> Result<[u8; HASH_BYTES], Error> {
             detail: format!("`{text}` is not a sha256 digest"),
         });
     }
+    let bytes = text.as_bytes();
     let mut digest = [0u8; HASH_BYTES];
     for (index, byte) in digest.iter_mut().enumerate() {
-        let pair = &text[index * 2..index * 2 + 2];
+        let pair =
+            std::str::from_utf8(&bytes[index * 2..index * 2 + 2]).map_err(|_| Error::Offer {
+                detail: format!("`{text}` is not a sha256 digest"),
+            })?;
         *byte = u8::from_str_radix(pair, 16).map_err(|_| Error::Offer {
             detail: format!("`{text}` is not a sha256 digest"),
         })?;

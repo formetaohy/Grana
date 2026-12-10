@@ -25,13 +25,11 @@ pub(crate) fn shard(extent: [u32; 3]) -> [u32; 3] {
 
 pub(crate) fn count(extent: [u32; 3]) -> u64 {
     let shard = shard(extent);
-    (0..3).fold(1u64, |total, axis| {
-        total.saturating_mul(u64::from(extent[axis].div_ceil(shard[axis])))
-    })
+    (0..3)
+        .map(|axis| u64::from(extent[axis].div_ceil(shard[axis])))
+        .product()
 }
 
 pub(crate) fn voxels(extent: [u32; 3]) -> u64 {
-    extent
-        .iter()
-        .fold(1u64, |total, axis| total.saturating_mul(u64::from(*axis)))
+    extent.iter().map(|axis| u64::from(*axis)).product()
 }

@@ -14,13 +14,8 @@ pub(crate) fn decompress(
     size: [u32; 2],
     depth: u32,
 ) -> Result<Vec<u8>, String> {
-    let planes = (size[0] as usize)
-        .checked_mul(size[1] as usize)
-        .and_then(|area| area.checked_mul(pixel.bytes()))
-        .ok_or_else(|| "the CZI subblock geometry exceeds the addressable size".to_string())?;
-    let expected = planes
-        .checked_mul(depth as usize)
-        .ok_or_else(|| "the CZI subblock geometry exceeds the addressable size".to_string())?;
+    let planes = size[0] as usize * size[1] as usize * pixel.bytes();
+    let expected = planes * depth as usize;
     match compression {
         Compression::None => fit(input.to_vec(), expected, "raw"),
         Compression::JpegXr => {
@@ -75,16 +70,7 @@ fn jpeg_xr(
 }
 
 fn zstd(input: &[u8], expected: usize) -> Result<Vec<u8>, String> {
-    use std::io::Read as _;
-
-    let mut decoder =
-        zstd::stream::Decoder::new(Cursor::new(input)).map_err(|error| error.to_string())?;
-    let mut data = Vec::new();
-    decoder
-        .by_ref()
-        .take(expected.saturating_add(1) as u64)
-        .read_to_end(&mut data)
-        .map_err(|error| error.to_string())?;
+    let data = zstd::stream::decode_all(Cursor::new(input)).map_err(|error| error.to_string())?;
     if data.is_empty() {
         return Err("the CZI zstd subblock decodes to nothing".to_string());
     }

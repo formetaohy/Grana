@@ -34,20 +34,6 @@ impl DiskEntry {
     }
 }
 
-fn held_parts(held: &[u8], parts: &[&[u8]]) -> bool {
-    let mut at = 0usize;
-    for part in parts {
-        let Some(slice) = held.get(at..at + part.len()) else {
-            return false;
-        };
-        if slice != *part {
-            return false;
-        }
-        at += part.len();
-    }
-    at == held.len()
-}
-
 fn segment(value: &str) -> bool {
     !value.is_empty()
         && value != "."
@@ -93,76 +79,52 @@ impl DiskCache {
         Some(bytes)
     }
 
-    pub fn save(&self, entry: &DiskEntry, parts: &[&[u8]]) -> Result<(), Error> {
+    pub fn save(&self, entry: &DiskEntry, payload: &[u8]) {
         let path = self.path(entry);
         let Some(parent) = path.parent() else {
-            return Err(Error::Spill {
-                path: path.clone(),
-                detail: "the cache entry has no parent directory".to_string(),
-            });
+            return;
         };
-        std::fs::create_dir_all(parent).map_err(|error| Error::Create {
-            path: parent.to_path_buf(),
-            detail: error.to_string(),
-        })?;
-        std::fs::create_dir_all(&self.staging).map_err(|error| Error::Create {
-            path: self.staging.clone(),
-            detail: error.to_string(),
-        })?;
-        let total: usize = parts.iter().map(|part| part.len()).sum();
-        let mut existed = false;
-        let replaced = match std::fs::metadata(&path) {
-            Ok(metadata) if metadata.is_file() && metadata.len() == total as u64 => {
-                if std::fs::read(&path).is_ok_and(|held| held_parts(&held, parts)) {
-                    self.touch(&path);
-                    return Ok(());
-                }
-                existed = true;
-                metadata.len()
-            }
-            Ok(metadata) if metadata.is_file() => {
-                existed = true;
-                metadata.len()
-            }
-            _ => 0,
-        };
+        if std::fs::create_dir_all(parent).is_err()
+            || std::fs::create_dir_all(&self.staging).is_err()
+        {
+            return;
+        }
         let nonce = NONCE.fetch_add(1, Ordering::Relaxed);
         let staging = self
             .staging
             .join(format!("{:08x}-{nonce:016x}.part", std::process::id()));
         let written = (|| {
             let mut file = File::create(&staging)?;
-            for part in parts {
-                file.write_all(part)?;
-            }
-            Ok::<(), std::io::Error>(())
+            file.write_all(payload)
         })();
-        if let Err(error) = written {
+        if written.is_err() {
             let _ = std::fs::remove_file(&staging);
-            return Err(Error::Spill {
-                path: staging,
-                detail: error.to_string(),
-            });
+            return;
         }
-        if existed {
-            std::fs::remove_file(&path).map_err(|error| {
-                let _ = std::fs::remove_file(&staging);
-                Error::Spill {
-                    path: path.clone(),
-                    detail: error.to_string(),
+        let replaced = match std::fs::metadata(&path) {
+            Ok(metadata) if metadata.is_file() => {
+                let length = metadata.len();
+                if length == payload.len() as u64
+                    && std::fs::read(&path).is_ok_and(|held| held == payload)
+                {
+                    let _ = std::fs::remove_file(&staging);
+                    self.touch(&path);
+                    return;
                 }
-            })?;
-        }
-        std::fs::rename(&staging, &path).map_err(|error| {
-            let _ = std::fs::remove_file(&staging);
-            Error::Spill {
-                path: path.clone(),
-                detail: error.to_string(),
+                if std::fs::remove_file(&path).is_err() {
+                    let _ = std::fs::remove_file(&staging);
+                    return;
+                }
+                length
             }
-        })?;
+            _ => 0,
+        };
+        if std::fs::rename(&staging, &path).is_err() {
+            let _ = std::fs::remove_file(&staging);
+            return;
+        }
         self.touch(&path);
-        self.grow(total as u64, replaced);
-        Ok(())
+        self.grow(payload.len() as u64, replaced);
     }
 
     pub fn clear(root: &Path) -> std::io::Result<u64> {

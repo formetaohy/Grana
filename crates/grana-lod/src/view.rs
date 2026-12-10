@@ -1,6 +1,6 @@
 use glam::Vec3;
 
-use crate::ClodBounds;
+use crate::clod::ClodBounds;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct LodView {
@@ -45,7 +45,7 @@ impl LodView {
         )
     }
 
-    pub fn error(self, bounds: ClodBounds) -> f32 {
+    pub(crate) fn error(self, bounds: ClodBounds) -> f32 {
         if self.orthographic {
             return bounds.error * self.scale;
         }

@@ -586,6 +586,18 @@ impl Protocol {
             if let Some(projection) = spec.projection {
                 scene.set_channel_projection(index, projection.projection());
             }
+            if !scene.set_channel_gamma(index, spec.gamma) && spec.gamma != 1.0 {
+                return Err(ProtocolError::Invalid(format!(
+                    "the channel {} is indexed and cannot carry a gamma",
+                    spec.name
+                )));
+            }
+            if !scene.set_channel_equalized(index, spec.equalized) {
+                return Err(ProtocolError::Invalid(format!(
+                    "the channel {} cannot be equalized",
+                    spec.name
+                )));
+            }
             scene.set_window(index, spec.window.low, spec.window.high);
             if let Some(transfer) = &spec.transfer {
                 scene.set_transfer(index, transfer.transfer());

@@ -221,6 +221,15 @@ pub enum Command {
         channel: usize,
         projection: Projection,
     },
+    SetChannelGamma {
+        channel: usize,
+        gamma: f32,
+    },
+    SetChannelEqualized {
+        channel: usize,
+        equalized: bool,
+    },
+    PercentileWindow(usize),
     SetWindow {
         channel: usize,
         window: Intensity,
@@ -554,6 +563,8 @@ pub enum Action {
     ChannelEnabled,
     ChannelOpacity,
     ChannelProjection,
+    ChannelGamma,
+    ChannelEqualized,
     ChannelTint,
     Window,
     ResetWindow,
@@ -617,6 +628,7 @@ impl Action {
         matches!(
             self,
             Self::ChannelOpacity
+                | Self::ChannelGamma
                 | Self::Window
                 | Self::Transfer
                 | Self::ObjectColor
@@ -877,6 +889,16 @@ impl Command {
                 Action::ChannelProjection,
                 *channel as u64,
             ))),
+            Self::SetChannelGamma { channel, .. } => {
+                Nature::View(Some(Edit::targeted(Action::ChannelGamma, *channel as u64)))
+            }
+            Self::SetChannelEqualized { channel, .. } => Nature::View(Some(Edit::targeted(
+                Action::ChannelEqualized,
+                *channel as u64,
+            ))),
+            Self::PercentileWindow(channel) => {
+                Nature::View(Some(Edit::targeted(Action::Window, *channel as u64)))
+            }
             Self::SetWindow { channel, .. } => {
                 Nature::View(Some(Edit::targeted(Action::Window, *channel as u64)))
             }

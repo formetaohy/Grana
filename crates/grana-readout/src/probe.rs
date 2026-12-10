@@ -19,13 +19,7 @@ pub(crate) fn measure(
     frames: u32,
     regional: bool,
 ) -> Result<Vec<Measured>, Error> {
-    let extent = Extent::try_new(info.size_x.max(1), info.size_y.max(1), info.size_z.max(1))
-        .ok_or_else(|| {
-            Error::unsupported(
-                path,
-                "the image extent holds more voxels than a 64-bit count can name",
-            )
-        })?;
+    let extent = Extent::new(info.size_x.max(1), info.size_y.max(1), info.size_z.max(1));
     let mut ranges = Vec::with_capacity(views.len());
     for view in views {
         let mut census = grana_volume::Census::of(extent, frames.max(1));

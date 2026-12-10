@@ -17,19 +17,83 @@ const LAUNCH: &str = "--launch";
 const VERB: &str = "runas";
 const PARAMETERS: &str = "-quiet -norestart";
 
+const RESTART_REQUIRED: u32 = 3010;
+
+const RESTART_INITIATED: u32 = 1641;
+
 pub fn assist(arguments: &[String]) -> Result<(), Error> {
     let (setup, pid, launch) = parse(arguments)?;
     wait_for(pid);
-    match elevate(&setup) {
-        Ok(code) => grana_log::info!(target: "grana::update", code, "the installer finished"),
-        Err(error) => {
-            grana_log::error!(target: "grana::update", %error, "the installer did not finish");
-        }
+    let setup = verify_setup(&setup)?;
+    let code = elevate(&setup)?;
+    if code != 0 && code != RESTART_REQUIRED && code != RESTART_INITIATED {
+        grana_log::error!(target: "grana::update", code, "the installer failed");
+        return Err(Error::Installer {
+            detail: format!("the installer exited with code {code}"),
+        });
     }
+    grana_log::info!(target: "grana::update", code, "the installer finished");
+    let launch = verify_launch(&launch)?;
     Command::new(&launch)
         .spawn()
         .map_err(|error| Error::storage(&launch, error))?;
     Ok(())
+}
+
+fn held(path: &Path) -> Result<PathBuf, Error> {
+    std::fs::canonicalize(path).map_err(|error| Error::storage(path, error))
+}
+
+fn refused(detail: String) -> Error {
+    Error::Installer { detail }
+}
+
+fn verify_setup(setup: &Path) -> Result<PathBuf, Error> {
+    let staging = crate::stage::Staging::system()?;
+    let root = staging.root();
+    let setup = held(setup)?;
+    let root = held(root)?;
+    let version = setup
+        .parent()
+        .and_then(|parent| parent.file_name())
+        .and_then(|name| name.to_str())
+        .filter(|name| semver::Version::parse(name).is_ok())
+        .ok_or_else(|| {
+            refused(format!(
+                "`{}` does not sit in a staged update directory",
+                setup.display()
+            ))
+        })?;
+    if setup.file_name().and_then(|name| name.to_str())
+        != Some(format!("Grana-{version}-windows-x64-setup.exe").as_str())
+        || setup.parent().and_then(|parent| parent.parent()) != Some(root.as_path())
+    {
+        return Err(refused(format!(
+            "`{}` is not the staged installer of version {version}",
+            setup.display()
+        )));
+    }
+    let current = std::env::current_exe().map_err(|error| Error::storage("grana", error))?;
+    crate::signature::admits(&current, &setup)?;
+    Ok(setup)
+}
+
+fn verify_launch(launch: &Path) -> Result<PathBuf, Error> {
+    let root = crate::target::install_root().ok_or_else(|| {
+        refused("the installed application directory is not recorded".to_string())
+    })?;
+    let root = held(&root)?;
+    let expected = root.join(crate::stage::ENTRY);
+    let launch = held(launch)?;
+    if launch != expected {
+        return Err(refused(format!(
+            "`{}` is not the installed application",
+            launch.display()
+        )));
+    }
+    let current = std::env::current_exe().map_err(|error| Error::storage("grana", error))?;
+    crate::signature::admits(&current, &launch)?;
+    Ok(launch)
 }
 
 fn parse(arguments: &[String]) -> Result<(PathBuf, u32, PathBuf), Error> {

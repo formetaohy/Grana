@@ -4,12 +4,12 @@ use grana_offline::Bricks;
 use grana_pipeline::Channels;
 use grana_volume::{BrickData, BrickRequest, NoData};
 
-pub struct ImageBricks {
+pub(crate) struct ImageBricks {
     channels: Arc<Channels>,
 }
 
 impl ImageBricks {
-    pub fn new(channels: Arc<Channels>) -> Self {
+    pub(crate) fn new(channels: Arc<Channels>) -> Self {
         Self { channels }
     }
 }

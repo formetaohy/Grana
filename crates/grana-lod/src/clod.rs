@@ -8,7 +8,7 @@ use meshoptimizer::{
 };
 
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
-pub struct ClodConfig {
+pub(crate) struct ClodConfig {
     pub max_vertices: usize,
     pub min_triangles: usize,
     pub max_triangles: usize,
@@ -51,7 +51,7 @@ pub struct ClodConfig {
 }
 
 #[derive(Debug, Clone, Copy, Default)]
-pub struct ClodMesh<'a> {
+pub(crate) struct ClodMesh<'a> {
     pub indices: &'a [u32],
     pub index_count: usize,
 
@@ -72,7 +72,7 @@ pub struct ClodMesh<'a> {
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
-pub struct ClodBounds {
+pub(crate) struct ClodBounds {
     pub center: [f32; 3],
     pub radius: f32,
 
@@ -80,38 +80,22 @@ pub struct ClodBounds {
 }
 
 #[derive(Debug, Clone, Copy)]
-pub struct ClodCluster<'a> {
+pub(crate) struct ClodCluster<'a> {
     pub refined: i32,
-
-    pub bounds: ClodBounds,
 
     pub indices: &'a [u32],
     pub index_count: usize,
-
-    pub vertex_count: usize,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
-pub struct ClodGroup {
+pub(crate) struct ClodGroup {
     pub depth: i32,
 
     pub simplified: ClodBounds,
 }
 
-#[derive(Debug, Clone, Copy, Default, PartialEq)]
-pub struct ClodNode {
-    pub bounds: ClodBounds,
-
-    pub group: i32,
-
-    pub child_offset: u32,
-    pub child_count: u32,
-}
-
 #[derive(Clone, Copy)]
 struct Cluster {
-    vertices: usize,
-
     index_offset: usize,
     index_count: usize,
 
@@ -273,7 +257,6 @@ fn clusterize(
         }
 
         clusters.push(Cluster {
-            vertices: vertex_count,
             index_offset,
             index_count: triangle_count * 3,
             refined,
@@ -573,8 +556,6 @@ fn output_group<F>(
 where
     F: FnMut(ClodGroup, &[ClodCluster<'_>], &[f32]) -> i32,
 {
-    let config = input.config;
-    let mesh = input.mesh;
     let positions = input.positions;
     let mut group_clusters = Vec::with_capacity(group.len());
 
@@ -584,14 +565,8 @@ where
 
         group_clusters.push(ClodCluster {
             refined: cluster.refined,
-            bounds: if config.optimize_bounds && cluster.refined != -1 {
-                bounds_compute(mesh, positions, indices, cluster.bounds.error)?
-            } else {
-                cluster.bounds
-            },
             indices,
             index_count: cluster.index_count,
-            vertex_count: cluster.vertices,
         });
     }
 

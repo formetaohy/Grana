@@ -322,6 +322,21 @@ pub(super) fn frame(path: &Path, value: f64, at: u64) -> Result<u32, Error> {
     Ok(value.round() as u32)
 }
 
+pub(super) fn group(path: &Path, value: f64, at: u64) -> Result<Option<u32>, Error> {
+    if value == -1.0 {
+        return Ok(None);
+    }
+    if !(0.0..=f64::from(u32::MAX)).contains(&value)
+        || (value - value.round()).abs() > FRAME_TOLERANCE
+    {
+        return Err(Error::table(
+            path,
+            format!("the row {at} carries the group {value}"),
+        ));
+    }
+    Ok(Some(value.round() as u32))
+}
+
 pub(super) fn narrow(path: &Path, value: f64, at: u64) -> Result<f32, Error> {
     let narrowed = value as f32;
     if !narrowed.is_finite() {

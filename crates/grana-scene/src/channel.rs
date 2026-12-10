@@ -6,6 +6,8 @@ pub struct Channel {
     pub opacity: f32,
     pub window: Intensity,
     pub projection: Projection,
+    pub gamma: f32,
+    pub equalized: bool,
     tint: [f32; 3],
     transfer: TransferFunction,
 }
@@ -21,6 +23,8 @@ impl Channel {
             opacity: 1.0,
             window,
             projection: Projection::default(),
+            gamma: 1.0,
+            equalized: false,
             tint,
             transfer,
         }
@@ -58,6 +62,14 @@ impl Channel {
 
     pub fn set_projection(&mut self, projection: Projection) {
         self.projection = projection;
+    }
+
+    pub fn set_gamma(&mut self, gamma: f32) {
+        assert!(
+            gamma.is_finite() && gamma > 0.0,
+            "a channel gamma is a positive finite value"
+        );
+        self.gamma = gamma;
     }
 
     pub fn appearance(&self) -> Appearance {

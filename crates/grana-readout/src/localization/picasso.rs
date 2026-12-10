@@ -3,7 +3,7 @@ use std::path::{Path, PathBuf};
 use grana_volume::Level;
 use hdf5_pure::{Dataset, Datatype, File};
 
-use super::{BLOCK, Header, Localization, Place, Row, frame, narrow, normalize};
+use super::{BLOCK, Header, Localization, Place, Row, frame, group, narrow, normalize};
 use crate::error::Error;
 use crate::number;
 
@@ -220,19 +220,6 @@ fn positive(decoder: &Decoder, columns: [Option<usize>; 2], raw: &[u8], row: usi
         .flatten()
         .filter_map(|column| decoder.value(raw, row, column))
         .find(|value| *value > 0.0)
-}
-
-fn group(path: &Path, value: f64, row: u64) -> Result<Option<u32>, Error> {
-    if !value.is_finite() || value < 0.0 {
-        return Ok(None);
-    }
-    if (value - value.round()).abs() > super::FRAME_TOLERANCE {
-        return Err(Error::table(
-            path,
-            format!("the row {row} carries the group {value}"),
-        ));
-    }
-    Ok(u32::try_from(value.round() as u64).ok())
 }
 
 struct Columns {

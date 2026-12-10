@@ -285,8 +285,8 @@ pub fn imported(path: &Path) -> Result<Imported, Error> {
             center,
         ) {
             Ok(Some(import)) => {
-                if let Some(detail) = import.links_failure {
-                    diagnostics.push(Diagnostic::new(&label, &detail));
+                for detail in &import.failures {
+                    diagnostics.push(Diagnostic::new(&label, detail));
                 }
                 objects.push(import.object);
             }
@@ -307,7 +307,39 @@ pub fn imported(path: &Path) -> Result<Imported, Error> {
 
 struct Import {
     object: Object,
-    links_failure: Option<String>,
+    failures: Vec<String>,
+}
+
+#[derive(Default)]
+struct Loss {
+    rows: usize,
+    edges: usize,
+    repaired: usize,
+}
+
+impl Loss {
+    fn notes(&self, kind: &str) -> Vec<String> {
+        let mut notes = Vec::new();
+        if self.rows > 0 {
+            notes.push(format!(
+                "{kind} holds {} unreadable rows that are not imported",
+                self.rows
+            ));
+        }
+        if self.edges > 0 {
+            notes.push(format!(
+                "{kind} holds {} edges that name no held vertex pair and are not imported",
+                self.edges
+            ));
+        }
+        if self.repaired > 0 {
+            notes.push(format!(
+                "{kind} holds {} invalid radii; a median radius is substituted",
+                self.repaired
+            ));
+        }
+        notes
+    }
 }
 
 fn read(
@@ -322,31 +354,53 @@ fn read(
     };
     let kind = source.kind();
     let ids = identifiers(file, candidate, kind);
-    let frames = match &source {
+    let (frames, loss, label) = match &source {
         Source::Surfaces(dir) => {
             let normals = candidate
                 .paths
                 .iter()
                 .find_map(|group| normals(file, path, group));
-            surfaces(file, path, dir, normals, center).map_err(|error| error.to_string())
+            let (frames, loss) =
+                surfaces(file, path, dir, normals, center).map_err(|error| error.to_string())?;
+            (frames, loss, "the surface object")
         }
-        Source::Graphs(dir) => graphs(file, path, dir, center),
-        Source::Filaments(dir) => filaments(file, dir, center),
-        Source::Spots(dir) => spots(file, path, dir, center).map_err(|error| error.to_string()),
-        Source::Points(dir) => points(file, dir, center),
-    }?;
+        Source::Graphs(dir) => {
+            let (frames, loss) = graphs(file, path, dir, center)?;
+            (frames, loss, "the graph object")
+        }
+        Source::Filaments(dir) => {
+            let (frames, loss) = filaments(file, dir, center)?;
+            (frames, loss, "the filament object")
+        }
+        Source::Spots(dir) => {
+            let (frames, loss) =
+                spots(file, path, dir, center).map_err(|error| error.to_string())?;
+            (frames, loss, "the spot table")
+        }
+        Source::Points(dir) => {
+            let (frames, loss) = points(file, dir, center)?;
+            (frames, loss, "the point table")
+        }
+    };
     let frames = attach(frames, statistics, ids.as_deref());
+    let mut failures = loss.notes(label);
     if frames.is_empty() {
-        return Err("the object holds no frame with geometry".to_string());
+        return Err(match failures.is_empty() {
+            true => "the object holds no frame with geometry".to_string(),
+            false => format!(
+                "the object holds no frame with geometry: {}",
+                failures.join("; ")
+            ),
+        });
     }
-    let (links, links_failure) = match links(file, path, candidate, &frames) {
-        Ok(links) => (links, None),
-        Err(detail) => (
-            Vec::new(),
-            Some(format!(
+    let links = match links(file, path, candidate, &frames) {
+        Ok(links) => links,
+        Err(detail) => {
+            failures.push(format!(
                 "the object is imported without its tracks: {detail}"
-            )),
-        ),
+            ));
+            Vec::new()
+        }
     };
     Ok(Some(Import {
         object: Object {
@@ -355,7 +409,7 @@ fn read(
             frames,
             links,
         },
-        links_failure,
+        failures,
     }))
 }
 
@@ -744,7 +798,7 @@ fn surfaces(
     geometry: &str,
     normals: Option<Table>,
     center: [f32; 3],
-) -> Result<Vec<(u32, Frame)>, Error> {
+) -> Result<(Vec<(u32, Frame)>, Loss), Error> {
     let counts = read_table(
         file,
         path,
@@ -754,14 +808,37 @@ fn surfaces(
     let vertices = read_table(file, path, &format!("{geometry}/Vertices"), 3)?;
     let triangles = read_table(file, path, &format!("{geometry}/Triangles"), 3)?;
     let mut frames: BTreeMap<u32, Vec<Surface>> = BTreeMap::new();
+    let mut loss = Loss::default();
     let mut vertex_start = 0usize;
     let mut triangle_start = 0usize;
     for row in 0..counts.rows {
         let values = counts.row(row);
         let held_vertices = values[1].max(0.0) as usize;
         let held_triangles = values[2].max(0.0) as usize;
-        let vertex_end = (vertex_start + held_vertices).min(vertices.rows);
-        let triangle_end = (triangle_start + held_triangles).min(triangles.rows);
+        let Some(vertex_end) = vertex_start.checked_add(held_vertices) else {
+            return Err(Error::table(
+                path,
+                "the surface counts name more vertices than the vertex table holds",
+            ));
+        };
+        let Some(triangle_end) = triangle_start.checked_add(held_triangles) else {
+            return Err(Error::table(
+                path,
+                "the surface counts name more triangles than the triangle table holds",
+            ));
+        };
+        if vertex_end > vertices.rows {
+            return Err(Error::table(
+                path,
+                "the surface counts name more vertices than the vertex table holds",
+            ));
+        }
+        if triangle_end > triangles.rows {
+            return Err(Error::table(
+                path,
+                "the surface counts name more triangles than the triangle table holds",
+            ));
+        }
         let positions = vertices.slab(vertex_start, vertex_end);
         let faces = triangles.slab(triangle_start, triangle_end);
         let surface = Surface {
@@ -801,14 +878,19 @@ fn surfaces(
                 .all(|value| value.is_finite())
         {
             frames.entry(time_of(values[0])).or_default().push(surface);
+        } else {
+            loss.rows += 1;
         }
-        vertex_start += held_vertices;
-        triangle_start += held_triangles;
+        vertex_start = vertex_end;
+        triangle_start = triangle_end;
     }
-    Ok(frames
-        .into_iter()
-        .map(|(time, surfaces)| (time, Frame::Surfaces(surfaces)))
-        .collect())
+    Ok((
+        frames
+            .into_iter()
+            .map(|(time, surfaces)| (time, Frame::Surfaces(surfaces)))
+            .collect(),
+        loss,
+    ))
 }
 
 fn normals(file: &File, path: &Path, group: &str) -> Option<Table> {
@@ -888,7 +970,7 @@ fn spots(
     path: &Path,
     geometry: &str,
     center: [f32; 3],
-) -> Result<Vec<(u32, Frame)>, Error> {
+) -> Result<(Vec<(u32, Frame)>, Loss), Error> {
     let coords = read_table(file, path, &format!("{geometry}/CoordsXYZR"), 4)?;
     let times = read_table(file, path, &format!("{geometry}/Time"), 1)?;
     if times.rows != coords.rows {
@@ -908,6 +990,7 @@ fn spots(
         ));
     }
     let mut frames: BTreeMap<u32, Vec<Spot>> = BTreeMap::new();
+    let mut loss = Loss::default();
     for row in 0..coords.rows {
         let values = coords.row(row);
         let radius = match radii.as_ref() {
@@ -918,6 +1001,7 @@ fn spots(
             || !radius.is_finite()
             || radius <= 0.0
         {
+            loss.rows += 1;
             continue;
         }
         frames
@@ -934,10 +1018,13 @@ fn spots(
                 intensities: None,
             });
     }
-    Ok(frames
-        .into_iter()
-        .map(|(time, spots)| (time, Frame::Spots(spots)))
-        .collect())
+    Ok((
+        frames
+            .into_iter()
+            .map(|(time, spots)| (time, Frame::Spots(spots)))
+            .collect(),
+        loss,
+    ))
 }
 
 fn graphs(
@@ -945,7 +1032,7 @@ fn graphs(
     path: &Path,
     directory: &str,
     center: [f32; 3],
-) -> Result<Vec<(u32, Frame)>, String> {
+) -> Result<(Vec<(u32, Frame)>, Loss), String> {
     let counts = table(
         file,
         path,
@@ -957,30 +1044,57 @@ fn graphs(
     let mut order = (0..counts.rows).collect::<Vec<_>>();
     order.sort_by(|left, right| counts.row(*left)[0].total_cmp(&counts.row(*right)[0]));
     let mut frames: BTreeMap<u32, Vec<Filament>> = BTreeMap::new();
+    let mut loss = Loss::default();
     let mut vertex_start = 0usize;
     let mut edge_start = 0usize;
     for row in order {
         let values = counts.row(row);
         let held_vertices = values[1].max(0.0) as usize;
         let held_edges = values[2].max(0.0) as usize;
-        let vertex_end = (vertex_start + held_vertices).min(vertices.rows);
-        let edge_end = (edge_start + held_edges).min(segments.rows);
-        if let Some(filament) = graph(
+        let Some(vertex_end) = vertex_start.checked_add(held_vertices) else {
+            return Err(
+                "the graph counts name more vertices than the vertex table holds".to_string(),
+            );
+        };
+        let Some(edge_end) = edge_start.checked_add(held_edges) else {
+            return Err(
+                "the graph counts name more edges than the segment table holds".to_string(),
+            );
+        };
+        if vertex_end > vertices.rows {
+            return Err(
+                "the graph counts name more vertices than the vertex table holds".to_string(),
+            );
+        }
+        if edge_end > segments.rows {
+            return Err(
+                "the graph counts name more edges than the segment table holds".to_string(),
+            );
+        }
+        let (filament, graph_loss) = graph(
             &vertices,
             vertex_start..vertex_end,
             &segments,
             edge_start..edge_end,
             center,
-        ) {
+        );
+        loss.edges += graph_loss.edges;
+        loss.repaired += graph_loss.repaired;
+        if let Some(filament) = filament {
             frames.entry(time_of(values[0])).or_default().push(filament);
+        } else {
+            loss.rows += 1;
         }
-        vertex_start += held_vertices;
-        edge_start += held_edges;
+        vertex_start = vertex_end;
+        edge_start = edge_end;
     }
-    Ok(frames
-        .into_iter()
-        .map(|(time, filaments)| (time, Frame::Filaments(filaments)))
-        .collect())
+    Ok((
+        frames
+            .into_iter()
+            .map(|(time, filaments)| (time, Frame::Filaments(filaments)))
+            .collect(),
+        loss,
+    ))
 }
 
 fn graph(
@@ -989,9 +1103,11 @@ fn graph(
     segments: &Table,
     edges: std::ops::Range<usize>,
     center: [f32; 3],
-) -> Option<Filament> {
+) -> (Option<Filament>, Loss) {
+    let mut loss = Loss::default();
     if nodes.len() < 2 || edges.is_empty() {
-        return None;
+        loss.edges += edges.len();
+        return (None, loss);
     }
     let positions = nodes
         .clone()
@@ -1013,18 +1129,30 @@ fn graph(
         let value = segments.row(index);
         let (a, b) = (value[0].max(0.0) as usize, value[1].max(0.0) as usize);
         if !(nodes.contains(&a) && nodes.contains(&b)) || a == b {
+            loss.edges += 1;
             continue;
         }
         held.push([(a - nodes.start) as u32, (b - nodes.start) as u32]);
     }
     if held.is_empty() {
-        return None;
+        return (None, loss);
     }
-    let radii = positive(radii, &positions)?;
-    build(positions, radii, held)
+    let (radii, repaired) = positive(radii, &positions);
+    let Some(radii) = radii else {
+        return (None, loss);
+    };
+    let built = build(positions, radii, held);
+    if built.is_some() {
+        loss.repaired += repaired;
+    }
+    (built, loss)
 }
 
-fn filaments(file: &File, group: &str, center: [f32; 3]) -> Result<Vec<(u32, Frame)>, String> {
+fn filaments(
+    file: &File,
+    group: &str,
+    center: [f32; 3],
+) -> Result<(Vec<(u32, Frame)>, Loss), String> {
     let vertices = records(file, &format!("{group}/Vertex"))
         .ok_or_else(|| "the filament object holds no vertex records".to_string())?;
     let edges = records(file, &format!("{group}/Edge"))
@@ -1050,13 +1178,16 @@ fn filaments(file: &File, group: &str, center: [f32; 3]) -> Result<Vec<(u32, Fra
     let edge_end = column(&filaments, "IndexEdgeEnd")
         .ok_or_else(|| "the filaments hold no edge range".to_string())?;
     let mut frames: BTreeMap<u32, Vec<Filament>> = BTreeMap::new();
+    let mut loss = Loss::default();
     for row in 0..filaments.rows.len() {
         let nodes = range(node_begin[row], node_end[row], positions.len());
         let held = range(edge_begin[row], edge_end[row], first.len());
         let (Some(nodes), Some(held)) = (nodes, held) else {
+            loss.rows += 1;
             continue;
         };
         if nodes.is_empty() || held.is_empty() {
+            loss.rows += 1;
             continue;
         }
         let slice = positions[nodes.clone()].to_vec();
@@ -1071,30 +1202,40 @@ fn filaments(file: &File, group: &str, center: [f32; 3]) -> Result<Vec<(u32, Fra
                 second[edge].max(0.0) as usize,
             );
             if !(nodes.contains(&a) && nodes.contains(&b)) || a == b {
+                loss.edges += 1;
                 continue;
             }
             links.push([(a - nodes.start) as u32, (b - nodes.start) as u32]);
         }
         if links.is_empty() {
+            loss.rows += 1;
             continue;
         }
-        let Some(radii) = positive(slice_radii, &slice) else {
+        let (radii, repaired) = positive(slice_radii, &slice);
+        let Some(radii) = radii else {
+            loss.rows += 1;
             continue;
         };
         if let Some(filament) = build(slice, radii, links) {
+            loss.repaired += repaired;
             frames
                 .entry(time_of(times[row]))
                 .or_default()
                 .push(filament);
+        } else {
+            loss.rows += 1;
         }
     }
-    Ok(frames
-        .into_iter()
-        .map(|(time, filaments)| (time, Frame::Filaments(filaments)))
-        .collect())
+    Ok((
+        frames
+            .into_iter()
+            .map(|(time, filaments)| (time, Frame::Filaments(filaments)))
+            .collect(),
+        loss,
+    ))
 }
 
-fn points(file: &File, group: &str, center: [f32; 3]) -> Result<Vec<(u32, Frame)>, String> {
+fn points(file: &File, group: &str, center: [f32; 3]) -> Result<(Vec<(u32, Frame)>, Loss), String> {
     let vertices = records(file, &format!("{group}/Vertex"))
         .ok_or_else(|| "the spot object holds no vertex records".to_string())?;
     let points = records(file, &format!("{group}/Points/Point"))
@@ -1109,15 +1250,18 @@ fn points(file: &File, group: &str, center: [f32; 3]) -> Result<Vec<(u32, Frame)
     let times = column(&points, "ID_Time")
         .ok_or_else(|| "the spot points hold no frame index".to_string())?;
     let mut frames: BTreeMap<u32, Vec<Spot>> = BTreeMap::new();
+    let mut loss = Loss::default();
     for row in 0..points.rows.len() {
         let node = nodes[row];
         let radius = radii.get(node.max(0.0) as usize).copied();
         let center = positions.get(node.max(0.0) as usize).copied();
         let (Some(center), Some(radius)) = (center, radius) else {
+            loss.rows += 1;
             continue;
         };
         let radius = radius.abs();
         if !center.iter().all(|value| value.is_finite()) || !radius.is_finite() || radius <= 0.0 {
+            loss.rows += 1;
             continue;
         }
         frames.entry(time_of(times[row])).or_default().push(Spot {
@@ -1127,10 +1271,13 @@ fn points(file: &File, group: &str, center: [f32; 3]) -> Result<Vec<(u32, Frame)
             intensities: None,
         });
     }
-    Ok(frames
-        .into_iter()
-        .map(|(time, spots)| (time, Frame::Spots(spots)))
-        .collect())
+    Ok((
+        frames
+            .into_iter()
+            .map(|(time, spots)| (time, Frame::Spots(spots)))
+            .collect(),
+        loss,
+    ))
 }
 
 fn coordinates(records: &Records, center: [f32; 3]) -> Option<Vec<[f32; 3]>> {
@@ -1178,8 +1325,9 @@ fn build(positions: Vec<[f32; 3]>, radii: Vec<f32>, edges: Vec<[u32; 2]>) -> Opt
     })
 }
 
-fn positive(radii: Vec<f32>, positions: &[[f32; 3]]) -> Option<Vec<f32>> {
+fn positive(radii: Vec<f32>, positions: &[[f32; 3]]) -> (Option<Vec<f32>>, usize) {
     let valid = |radius: &f32| radius.is_finite() && *radius > 0.0;
+    let invalid = radii.iter().filter(|radius| !valid(radius)).count();
     let fallback = if radii.iter().all(valid) {
         0.0
     } else {
@@ -1189,18 +1337,24 @@ fn positive(radii: Vec<f32>, positions: &[[f32; 3]]) -> Option<Vec<f32>> {
             .filter(|radius| valid(radius))
             .collect::<Vec<_>>();
         sorted.sort_by(f32::total_cmp);
-        sorted
+        let Some(fallback) = sorted
             .get(sorted.len() / 2)
             .copied()
-            .or_else(|| nearest(positions))?
+            .or_else(|| nearest(positions))
+        else {
+            return (None, 0);
+        };
+        fallback
     };
-    radii
+    let held = radii
         .iter()
         .map(|radius| {
             let value = if valid(radius) { *radius } else { fallback };
             (value > 0.0).then_some(value)
         })
-        .collect()
+        .collect::<Option<Vec<f32>>>();
+    let repaired = if held.is_some() { invalid } else { 0 };
+    (held, repaired)
 }
 
 fn nearest(positions: &[[f32; 3]]) -> Option<f32> {

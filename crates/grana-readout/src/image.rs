@@ -324,12 +324,7 @@ impl Image {
 }
 
 fn levels(path: &Path, image: &ImageInfo, unit: Spacing) -> Result<Vec<Level>, Error> {
-    let base = Extent::try_new(image.size_x, image.size_y, image.size_z).ok_or_else(|| {
-        Error::unsupported(
-            path,
-            "the image extent holds more voxels than a 64-bit count can name",
-        )
-    })?;
+    let base = Extent::new(image.size_x, image.size_y, image.size_z);
     region::levels_of(image)
         .iter()
         .map(|level| {
@@ -355,12 +350,7 @@ fn level_extent(path: &Path, level: &ResolutionLevel, base: Extent) -> Result<Ex
             format!("resolution level {} declares an empty extent", level.level),
         ));
     }
-    Extent::try_new(size[0], size[1], size[2]).ok_or_else(|| {
-        Error::unsupported(
-            path,
-            "the image extent holds more voxels than a 64-bit count can name",
-        )
-    })
+    Ok(Extent::new(size[0], size[1], size[2]))
 }
 
 fn views(image: &ImageInfo, format: VoxelFormat) -> Vec<View> {
@@ -474,13 +464,19 @@ fn mix(hash: u64, bytes: &[u8]) -> u64 {
 
 fn color(value: &str) -> Option<[f32; 3]> {
     let hex = value.strip_prefix('#')?;
-    if hex.len() != 6 {
+    let bytes = hex.as_bytes();
+    if bytes.len() != 6 {
         return None;
     }
-    let component = |range: Range<usize>| {
-        u8::from_str_radix(&hex[range], 16)
+    let component = |pair: &[u8]| {
+        let text = std::str::from_utf8(pair).ok()?;
+        u8::from_str_radix(text, 16)
             .ok()
             .map(|value| f32::from(value) / 255.0)
     };
-    Some([component(0..2)?, component(2..4)?, component(4..6)?])
+    Some([
+        component(&bytes[0..2])?,
+        component(&bytes[2..4])?,
+        component(&bytes[4..6])?,
+    ])
 }

@@ -6,51 +6,82 @@ pub(crate) const LEVEL_UNION_WIDTH: f32 = 1.0;
 
 pub const LEVEL_MARGIN: f32 = 1.0;
 
-pub(crate) fn level_need(pyramid: &Pyramid, direction: Vec3, width: f32) -> Vec3 {
-    let basis = pyramid.level(0).basis();
-    let mut need = Vec3::ZERO;
-    for axis in 0..3 {
-        let column = basis.matrix().col(axis);
-        let extent = column.length().max(1.0e-9);
-        let cosine = direction.dot(column) / extent;
-        let reach = width * (1.0 - cosine * cosine).max(0.0).sqrt();
-        need[axis] = reach / extent;
-    }
-    need
+pub struct LodMeter {
+    columns: [Vec3; 3],
+    extents: [f32; 3],
+    ratios: Vec<[f32; 3]>,
 }
 
-pub(crate) fn level_violation(pyramid: &Pyramid, level: usize, need: Vec3) -> f32 {
-    let finest = pyramid.level(0).voxel();
-    let voxel = pyramid.level(level).voxel();
-    let mut worst = 0.0f32;
-    for axis in 0..3 {
-        worst = worst.max(voxel[axis] / finest[axis].max(1.0e-9) / need[axis].max(1.0e-9));
-    }
-    worst.max(1.0e-9)
-}
-
-pub(crate) fn level_measure(pyramid: &Pyramid, need: Vec3) -> f32 {
-    let count = pyramid.level_count();
-    let mut measure = (count - 1) as f32;
-    for level in 0..count - 1 {
-        let fine = level_violation(pyramid, level, need);
-        let coarse = level_violation(pyramid, level + 1, need);
-        if coarse > 1.0 {
-            measure = level as f32
-                + if fine < 1.0 && coarse > fine {
-                    (1.0 / fine).ln() / (coarse / fine).ln()
-                } else {
-                    0.0
-                };
-            break;
+impl LodMeter {
+    pub fn new(pyramid: &Pyramid) -> Self {
+        let basis = pyramid.level(0).basis();
+        let finest = pyramid.level(0).voxel();
+        let mut columns = [Vec3::ZERO; 3];
+        let mut extents = [0.0f32; 3];
+        for axis in 0..3 {
+            columns[axis] = basis.matrix().col(axis);
+            extents[axis] = columns[axis].length().max(1.0e-9);
         }
-        measure = (level + 1) as f32;
+        let ratios = (0..pyramid.level_count())
+            .map(|level| {
+                let voxel = pyramid.level(level).voxel();
+                [
+                    voxel[0] / finest[0].max(1.0e-9),
+                    voxel[1] / finest[1].max(1.0e-9),
+                    voxel[2] / finest[2].max(1.0e-9),
+                ]
+            })
+            .collect();
+        Self {
+            columns,
+            extents,
+            ratios,
+        }
     }
-    measure.max(0.0)
-}
 
-pub fn level_at(pyramid: &Pyramid, direction: Vec3, width: f32) -> f32 {
-    level_measure(pyramid, level_need(pyramid, direction, width))
+    pub fn at(&self, direction: Vec3, width: f32) -> f32 {
+        self.measure(self.need(direction, width))
+    }
+
+    fn need(&self, direction: Vec3, width: f32) -> Vec3 {
+        let mut need = Vec3::ZERO;
+        for axis in 0..3 {
+            let extent = self.extents[axis];
+            let cosine = direction.dot(self.columns[axis]) / extent;
+            let reach = width * (1.0 - cosine * cosine).max(0.0).sqrt();
+            need[axis] = reach / extent;
+        }
+        need
+    }
+
+    fn violation(&self, level: usize, need: Vec3) -> f32 {
+        let ratio = self.ratios[level];
+        let mut worst = 0.0f32;
+        for axis in 0..3 {
+            worst = worst.max(ratio[axis] / need[axis].max(1.0e-9));
+        }
+        worst.max(1.0e-9)
+    }
+
+    fn measure(&self, need: Vec3) -> f32 {
+        let count = self.ratios.len();
+        let mut measure = (count - 1) as f32;
+        for level in 0..count - 1 {
+            let fine = self.violation(level, need);
+            let coarse = self.violation(level + 1, need);
+            if coarse > 1.0 {
+                measure = level as f32
+                    + if fine < 1.0 && coarse > fine {
+                        (1.0 / fine).ln() / (coarse / fine).ln()
+                    } else {
+                        0.0
+                    };
+                break;
+            }
+            measure = (level + 1) as f32;
+        }
+        measure.max(0.0)
+    }
 }
 
 pub fn level_union(measure: f32) -> (f32, f32) {

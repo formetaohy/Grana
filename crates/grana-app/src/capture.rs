@@ -9,7 +9,7 @@ use grana_scene::Scene;
 
 use crate::bricks::ImageBricks;
 
-pub struct OfflineCapture {
+pub(crate) struct OfflineCapture {
     state: Mutex<Option<Offline>>,
 }
 
@@ -20,7 +20,7 @@ impl Default for OfflineCapture {
 }
 
 impl OfflineCapture {
-    pub fn new() -> Self {
+    pub(crate) fn new() -> Self {
         Self {
             state: Mutex::new(None),
         }

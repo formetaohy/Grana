@@ -1,5 +1,5 @@
 use std::collections::BTreeMap;
-use std::collections::BTreeSet;
+use std::collections::HashSet;
 use std::ops::Range;
 
 use rayon::prelude::*;
@@ -135,7 +135,7 @@ impl Census {
 struct Totals {
     minimum: f64,
     maximum: f64,
-    distinct: BTreeSet<u64>,
+    distinct: HashSet<u64, foldhash::fast::RandomState>,
     evidence: Evidence,
 }
 
@@ -144,7 +144,7 @@ impl Totals {
         Self {
             minimum: f64::INFINITY,
             maximum: f64::NEG_INFINITY,
-            distinct: BTreeSet::new(),
+            distinct: HashSet::default(),
             evidence: Evidence::empty(),
         }
     }

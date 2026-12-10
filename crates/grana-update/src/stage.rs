@@ -1,5 +1,5 @@
 use std::fs::{self, File};
-use std::io::{self, Read as _, Write};
+use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;
 
@@ -10,7 +10,7 @@ use crate::Error;
 use crate::manifest::{Artifact, Offer};
 use crate::target::Target;
 
-const ENTRY: &str = "grana.exe";
+pub(crate) const ENTRY: &str = "grana.exe";
 
 pub struct Staged {
     pub version: Version,
@@ -49,6 +49,10 @@ impl Staging {
         Self { root }
     }
 
+    pub(crate) fn root(&self) -> &Path {
+        &self.root
+    }
+
     pub fn stage(
         &self,
         target: &Target,
@@ -56,6 +60,8 @@ impl Staging {
         cancel: &AtomicBool,
         progress: &mut dyn FnMut(u64, u64),
     ) -> Result<Staged, Error> {
+        let current = std::env::current_exe().map_err(|error| Error::storage("grana", error))?;
+        crate::signature::require_signed(&current)?;
         let directory = self.directory(&offer.version)?;
         self.prune(&offer.version);
         let artifact = match target {
@@ -76,8 +82,6 @@ impl Staging {
                 StagedArtifact::Installer(setup)
             }
         };
-        let current =
-            std::env::current_exe().map_err(|error| Error::storage("this build", error))?;
         crate::signature::admits(&current, artifact.path())?;
         Ok(Staged {
             version: offer.version.clone(),
@@ -145,20 +149,7 @@ fn extract(archive: &Path, executable: &Path) -> Result<(), Error> {
         path: format!("`{}`: {error}", archive.display()),
     })?;
     let mut out = File::create(executable).map_err(|error| Error::storage(executable, error))?;
-    let expected = entry.size();
-    let written = io::copy(
-        &mut entry.by_ref().take(expected.saturating_add(1)),
-        &mut out,
-    )
-    .map_err(|error| Error::storage(executable, error))?;
-    if written != expected {
-        return Err(Error::Corrupt {
-            path: format!(
-                "`{}`: the executable does not match its declared size",
-                archive.display()
-            ),
-        });
-    }
+    io::copy(&mut entry, &mut out).map_err(|error| Error::storage(executable, error))?;
     out.flush()
         .map_err(|error| Error::storage(executable, error))?;
     Ok(())

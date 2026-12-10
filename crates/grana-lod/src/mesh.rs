@@ -1,8 +1,7 @@
 use grana_geometry::{Digest, PackedMesh};
 use meshoptimizer::Error;
 
-use crate::clod::{clod_build, clod_default_config};
-use crate::{ClodBounds, ClodGroup, ClodMesh};
+use crate::clod::{ClodBounds, ClodGroup, ClodMesh, clod_build, clod_default_config};
 
 const CLUSTER_TRIANGLES: usize = 128;
 const CLUSTERED_TRIANGLES: usize = 512;
@@ -14,17 +13,13 @@ pub struct ClusterLod {
     objects: Vec<ObjectLod>,
 }
 
-pub struct LodSelection {
+pub(crate) struct LodSelection {
     mesh: PackedMesh,
     key: u64,
 }
 
 impl LodSelection {
-    pub fn mesh(&self) -> &PackedMesh {
-        &self.mesh
-    }
-
-    pub fn key(&self) -> u64 {
+    pub(crate) fn key(&self) -> u64 {
         self.key
     }
 
@@ -88,7 +83,7 @@ impl ClusterLod {
             .sum()
     }
 
-    pub fn select(
+    pub(crate) fn select(
         &self,
         source: &PackedMesh,
         target_pixels: f32,

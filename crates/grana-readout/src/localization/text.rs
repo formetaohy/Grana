@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 
 use grana_volume::Level;
 
-use super::{BLOCK, FRAME_TOLERANCE, Header, Localization, Place, Row, frame, narrow, normalize};
+use super::{BLOCK, Header, Localization, Place, Row, frame, group, narrow, normalize};
 use crate::error::Error;
 
 const UNIT_NANOMETER: f64 = 0.001;
@@ -501,19 +501,6 @@ fn row(
         quality,
         group,
     })
-}
-
-fn group(path: &Path, value: f64, row: u64) -> Result<Option<u32>, Error> {
-    if value < 0.0 {
-        return Ok(None);
-    }
-    if (value - value.round()).abs() > FRAME_TOLERANCE {
-        return Err(Error::table(
-            path,
-            format!("the row {row} carries the group {value}"),
-        ));
-    }
-    Ok(u32::try_from(value.round() as u64).ok())
 }
 
 fn number(path: &Path, fields: &[&str], column: usize, line: usize) -> Result<f64, Error> {

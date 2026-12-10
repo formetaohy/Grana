@@ -255,6 +255,42 @@ pub(super) fn display<'a>(
             opacity: value.clamp(0.0, 1.0),
         },
     ));
+    let measurable = !indexed && scene.channel(index).histogram().is_some();
+    if !indexed {
+        let gamma = scene.channels[index].gamma;
+        children.push(view::slider_readout(
+            ctx,
+            "display.gamma",
+            Some(grana_i18n::inspector::gamma(language)),
+            gamma,
+            (
+                grana_volume::GAMMA_MINIMUM..=grana_volume::GAMMA_MAXIMUM,
+                false,
+            ),
+            &format!("{gamma:.2}"),
+            move |value| Command::SetChannelGamma {
+                channel: index,
+                gamma: value.clamp(grana_volume::GAMMA_MINIMUM, grana_volume::GAMMA_MAXIMUM),
+            },
+        ));
+        if measurable {
+            let equalized = scene.channels[index].equalized;
+            children.push(
+                grana_ui::widget::checkbox(
+                    ctx.theme(),
+                    grana_i18n::inspector::equalize(language),
+                    equalized,
+                )
+                .key(Key::new("display.equalize"))
+                .on_toggle(move |value| {
+                    Message::Command(Command::SetChannelEqualized {
+                        channel: index,
+                        equalized: value,
+                    })
+                }),
+            );
+        }
+    }
     let projection = scene.channels[index].projection();
     let modes = Projection::ALL.map(|mode| projection_label(language, mode));
     children.push(view::segmented_fill(
@@ -287,42 +323,53 @@ pub(super) fn display<'a>(
                 .align(Align::Center)
                 .children([swatch, grana_ui::popover::popup(anchor, 192.0, [picker])]),
         ));
-        let preset = (width - group_gap * 2.0) / 3.0;
-        let auto = view::button_shaped(
-            ctx,
+        let count = if measurable { 4 } else { 3 };
+        let preset = (width - group_gap * (count - 1) as f32) / count as f32;
+        let mut shaped = |position, label: &'static str, command| {
+            view::button_shaped(
+                ctx,
+                label,
+                Role::SurfaceHigh,
+                Length::Fixed(preset),
+                Corners::group_horizontal(position, count, Corners::CAPSULE, inner_sm, false),
+            )
+            .press(Message::Command(command))
+        };
+        let mut buttons = vec![shaped(
+            0,
             grana_i18n::inspector::auto(language),
-            Role::SurfaceHigh,
-            Length::Fixed(preset),
-            Corners::group_horizontal(0, 3, Corners::CAPSULE, inner_sm, false),
-        )
-        .press(Message::Command(Command::ResetWindow(index)));
-        let tinted = view::button_shaped(
-            ctx,
+            Command::ResetWindow(index),
+        )];
+        let mut position = 1;
+        if measurable {
+            buttons.push(shaped(
+                position,
+                grana_i18n::inspector::percentile(language),
+                Command::PercentileWindow(index),
+            ));
+            position += 1;
+        }
+        buttons.push(shaped(
+            position,
             grana_i18n::inspector::tinted(language),
-            Role::SurfaceHigh,
-            Length::Fixed(preset),
-            Corners::group_horizontal(1, 3, Corners::CAPSULE, inner_sm, false),
-        )
-        .press(Message::Command(Command::SetTransfer {
-            channel: index,
-            transfer: TransferFunction::tinted(tint),
-        }));
-        let gray = view::button_shaped(
-            ctx,
+            Command::SetTransfer {
+                channel: index,
+                transfer: TransferFunction::tinted(tint),
+            },
+        ));
+        buttons.push(shaped(
+            position + 1,
             grana_i18n::inspector::gray(language),
-            Role::SurfaceHigh,
-            Length::Fixed(preset),
-            Corners::group_horizontal(2, 3, Corners::CAPSULE, inner_sm, false),
-        )
-        .press(Message::Command(Command::SetTransfer {
-            channel: index,
-            transfer: TransferFunction::grayscale(),
-        }));
+            Command::SetTransfer {
+                channel: index,
+                transfer: TransferFunction::grayscale(),
+            },
+        ));
         children.push(
             grana_ui::row()
                 .gap(group_gap)
                 .align(Align::Center)
-                .children([auto, tinted, gray]),
+                .children(buttons),
         );
     }
     let derived = (index >= scene.base_channels())

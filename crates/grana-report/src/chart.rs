@@ -130,8 +130,8 @@ pub fn chart(request: Request<'_>) -> Option<Charted> {
                                 Some(CurvePoint {
                                     x: time as f32 + 1.0,
                                     value: frame.mean as f32,
-                                    lower: frame.lower as f32,
-                                    upper: frame.upper as f32,
+                                    lower: frame.lower.unwrap_or(frame.mean) as f32,
+                                    upper: frame.upper.unwrap_or(frame.mean) as f32,
                                 })
                             })
                             .collect(),

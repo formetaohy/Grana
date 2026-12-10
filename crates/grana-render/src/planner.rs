@@ -1,5 +1,7 @@
 use glam::Vec3;
-use grana_volume::{LEVEL_MARGIN, Pyramid, Region, level_at, level_union};
+use grana_volume::{
+    BRICK_SIDE, BrickGrid, LEVEL_MARGIN, Level, LodMeter, Pyramid, Region, level_union,
+};
 
 use grana_display::{Camera, CameraProjection};
 
@@ -26,12 +28,8 @@ pub(crate) fn width_at(camera: &Camera, height: f32, distance: f32) -> f32 {
     }
 }
 
-pub(crate) fn measure_at(pyramid: &Pyramid, direction: Vec3, width: f32) -> f32 {
-    level_at(pyramid, direction, width)
-}
-
 pub(crate) fn measure_range(
-    pyramid: &Pyramid,
+    meter: &LodMeter,
     camera: &Camera,
     height: f32,
     direction: Vec3,
@@ -39,12 +37,41 @@ pub(crate) fn measure_range(
     far: f32,
 ) -> (f32, f32) {
     if camera.projection() == CameraProjection::Orthographic {
-        let measure = measure_at(pyramid, direction, width_at(camera, height, 1.0));
+        let measure = meter.at(direction, width_at(camera, height, 1.0));
         return (measure, measure);
     }
-    let near_measure = measure_at(pyramid, direction, width_at(camera, height, near));
-    let far_measure = measure_at(pyramid, direction, width_at(camera, height, far));
+    let near_measure = meter.at(direction, width_at(camera, height, near));
+    let far_measure = meter.at(direction, width_at(camera, height, far));
     (near_measure.min(far_measure), near_measure.max(far_measure))
+}
+
+pub(crate) fn brick_bounds(source: &Level, grid: BrickGrid, index: usize) -> (Vec3, Vec3) {
+    let counts = grid.counts();
+    let cell = grid.coord(index);
+    let origin = [
+        cell.x() * BRICK_SIDE,
+        cell.y() * BRICK_SIDE,
+        cell.z() * BRICK_SIDE,
+    ];
+    let far = [
+        (origin[0] + BRICK_SIDE).min(counts[0] * BRICK_SIDE),
+        (origin[1] + BRICK_SIDE).min(counts[1] * BRICK_SIDE),
+        (origin[2] + BRICK_SIDE).min(counts[2] * BRICK_SIDE),
+    ];
+    let (low, high) = source.cell_bounds(origin, far);
+    (Vec3::from(low), Vec3::from(high))
+}
+
+pub(crate) fn level_needed(
+    union_low: f32,
+    union_high: f32,
+    window: (usize, usize),
+    level: usize,
+) -> bool {
+    let level = level as f32;
+    let low = (union_low - LEVEL_MARGIN).clamp(window.0 as f32, window.1 as f32);
+    let high = (union_high + LEVEL_MARGIN).clamp(window.0 as f32, window.1 as f32);
+    level >= low && level <= high
 }
 
 pub(crate) fn brick_distances(eye: Vec3, low: Vec3, high: Vec3) -> (f32, f32) {
@@ -56,15 +83,13 @@ pub(crate) fn brick_distances(eye: Vec3, low: Vec3, high: Vec3) -> (f32, f32) {
     (near, far)
 }
 
-pub(crate) fn brick_needed(
-    pyramid: &Pyramid,
+pub(crate) fn brick_measure(
+    meter: &LodMeter,
     camera: &Camera,
     height: f32,
-    window: (usize, usize),
-    level: usize,
     low: Vec3,
     high: Vec3,
-) -> bool {
+) -> (f32, f32, Vec3) {
     let (near, far) = brick_distances(camera.eye(), low, high);
     let middle = 0.5 * (low + high);
     let direction = if camera.projection() == CameraProjection::Perspective {
@@ -77,17 +102,15 @@ pub(crate) fn brick_needed(
     } else {
         camera.forward()
     };
-    let (measure_min, measure_max) = measure_range(pyramid, camera, height, direction, near, far);
+    let (measure_min, measure_max) = measure_range(meter, camera, height, direction, near, far);
     let (low_union, _) = level_union(measure_min);
     let (_, high_union) = level_union(measure_max);
-    let low = (low_union - LEVEL_MARGIN).clamp(window.0 as f32, window.1 as f32);
-    let high = (high_union + LEVEL_MARGIN).clamp(window.0 as f32, window.1 as f32);
-    let level = level as f32;
-    level >= low && level <= high
+    (low_union, high_union, middle)
 }
 
 pub(crate) fn span(
     pyramid: &Pyramid,
+    meter: &LodMeter,
     camera: &Camera,
     height: f32,
     first: usize,
@@ -101,7 +124,7 @@ pub(crate) fn span(
     } else {
         camera.forward()
     };
-    let (measure_min, measure_max) = measure_range(pyramid, camera, height, direction, near, far);
+    let (measure_min, measure_max) = measure_range(meter, camera, height, direction, near, far);
     let target =
         ((measure_min.floor().max(0.0).min((count - 1) as f32)) as usize).max(first.min(count - 1));
     let last = (measure_max.ceil().max(0.0).min((count - 1) as f32) as usize)

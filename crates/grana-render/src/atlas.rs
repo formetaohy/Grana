@@ -58,7 +58,7 @@ pub(crate) struct Resident {
 #[derive(Clone, Copy)]
 struct Slot {
     brick: Option<ResidentBrick>,
-    holds: u8,
+    hold_epoch: u32,
     referenced: bool,
     previous: u32,
     next: u32,
@@ -67,7 +67,7 @@ struct Slot {
 impl Slot {
     const EMPTY: Self = Self {
         brick: None,
-        holds: 0,
+        hold_epoch: 0,
         referenced: false,
         previous: ABSENT,
         next: ABSENT,
@@ -361,7 +361,7 @@ pub(crate) struct Atlas {
     hollow: Hollows,
     unavailable: Frames,
     hand: usize,
-    hold_generation: u8,
+    hold_epoch: u32,
     evictions: u64,
     epoch: u64,
     now: u32,
@@ -462,7 +462,7 @@ impl Atlas {
             hollow: Hollows::new(),
             unavailable: Frames::default(),
             hand: 0,
-            hold_generation: 0,
+            hold_epoch: 1,
             evictions: 0,
             epoch: 0,
             now: 0,
@@ -650,7 +650,7 @@ impl Atlas {
         self.hollow.clear();
         self.unavailable.reset();
         self.hand = 0;
-        self.hold_generation = 0;
+        self.hold_epoch = 1;
         self.identity.clear();
         self.pin = usize::MAX;
     }
@@ -811,18 +811,20 @@ impl Atlas {
     }
 
     fn hold(&mut self, slot: u32) {
-        self.slots[slot as usize].holds |= 1 << self.hold_generation;
+        self.slots[slot as usize].hold_epoch = self.hold_epoch;
     }
 
     fn held(&self, slot: u32) -> bool {
-        self.slots[slot as usize].holds & (1 << self.hold_generation) != 0
+        self.slots[slot as usize].hold_epoch == self.hold_epoch
     }
 
     pub(crate) fn advance_holds(&mut self) {
-        self.hold_generation ^= 1;
-        let bit = !(1 << self.hold_generation);
-        for slot in &mut self.slots {
-            slot.holds &= bit;
+        self.hold_epoch = self.hold_epoch.wrapping_add(1);
+        if self.hold_epoch == 0 {
+            self.hold_epoch = 1;
+            for slot in &mut self.slots {
+                slot.hold_epoch = 0;
+            }
         }
     }
 
@@ -958,7 +960,7 @@ impl Atlas {
             slots,
             frames,
             identity,
-            hold_generation,
+            hold_epoch,
             ..
         } = self;
         identity.insert((brick.time, brick.level, brick.index), slot);
@@ -977,9 +979,7 @@ impl Atlas {
             slots[tail as usize].next = slot;
         }
         frame.tail = slot;
-        if hold {
-            slots[slot as usize].holds |= 1 << *hold_generation;
-        }
+        slots[slot as usize].hold_epoch = if hold { *hold_epoch } else { 0 };
     }
 
     pub(crate) fn texture(&self, pack: usize) -> &Texture {

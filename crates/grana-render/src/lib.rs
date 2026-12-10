@@ -76,4 +76,3 @@ pub struct Sampled {
     pub levels: Vec<SampledLevel>,
     pub total: SampledLevel,
 }
-pub use table::Coverage as PaletteCoverage;

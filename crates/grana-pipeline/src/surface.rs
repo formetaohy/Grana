@@ -215,30 +215,21 @@ impl Cache {
             occupancy.map(Arc::from),
         );
         let mut traced = None;
-        let mut occupancy_error: Option<String> = None;
         trace(&self.channels, request, cancel, &mut |event| match event {
             SurfaceEvent::Progress { done, total } => progress(done, total),
             SurfaceEvent::Occupancy { planes } => {
-                if let (Some(store), Some(key)) = (&self.disk, key)
-                    && let Err(error) = store.save_occupancy(key, depth, &planes)
-                    && occupancy_error.is_none()
-                {
-                    occupancy_error = Some(error.to_string());
+                if let (Some(store), Some(key)) = (&self.disk, key) {
+                    store.save_occupancy(key, depth, &planes);
                 }
             }
             SurfaceEvent::Surface { set } => traced = Some(set),
         })?;
-        if let Some(detail) = occupancy_error {
-            return Err(Fault::external(detail));
-        }
         if cancel.load(Ordering::Relaxed) {
             return Ok(Outcome::Cancelled);
         }
         let Some(set) = traced else {
             if let (Some(store), Some(key)) = (&self.disk, key) {
-                store
-                    .save_empty(key)
-                    .map_err(|error| Fault::external(error.to_string()))?;
+                store.save_empty(key);
             }
             self.held
                 .write()
@@ -256,9 +247,7 @@ impl Cache {
                 .iter()
                 .map(|id| id.raw())
                 .collect::<Vec<_>>();
-            store
-                .save_surface(key, &mesh, &labels, set.objects(), set.intensities())
-                .map_err(|error| Fault::external(error.to_string()))?;
+            store.save_surface(key, &mesh, &labels, set.objects(), set.intensities());
         }
         let surface = Surface::of(channel, time, set);
         let mut held = self.held.write().unwrap_or_else(|error| error.into_inner());

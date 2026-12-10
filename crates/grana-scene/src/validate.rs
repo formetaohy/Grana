@@ -195,6 +195,13 @@ impl SceneState {
         if !(self.mask_radius.is_finite() && self.mask_radius >= 0.0) {
             return Err(fault("the analysis mask grows by a finite radius"));
         }
+        if self.channels.iter().any(|channel| {
+            !(channel.gamma.is_finite()
+                && (grana_volume::GAMMA_MINIMUM..=grana_volume::GAMMA_MAXIMUM)
+                    .contains(&channel.gamma))
+        }) {
+            return Err(fault("a channel gamma sits in the display gamma domain"));
+        }
         Ok(())
     }
 

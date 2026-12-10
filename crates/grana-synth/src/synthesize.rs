@@ -154,12 +154,6 @@ pub fn synthesize_file(spec: &Path, output: &Path) -> Result<(), Error> {
 }
 
 pub fn synthesize(spec: &Spec, output: &Path) -> Result<(), Error> {
-    Extent::try_new(spec.extent[0], spec.extent[1], spec.extent[2]).ok_or_else(|| {
-        Error::Parse(
-            output.display().to_string(),
-            "the extent holds more voxels than a 64-bit count can name".to_string(),
-        )
-    })?;
     let levels = spec.levels();
     let pyramid = spec.pyramid.unwrap_or(Pyramid::Derived);
     let filler = |block: Block| spec.fill(block);

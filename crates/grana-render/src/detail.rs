@@ -1,5 +1,5 @@
 use grana_display::Camera;
-use grana_volume::{BRICK_SIDE, BrickGrid, Pyramid, Region};
+use grana_volume::{BrickGrid, LodMeter, Pyramid, Region};
 
 use crate::planner::span;
 
@@ -25,6 +25,7 @@ pub struct LevelDemand {
 
 fn needed(
     pyramid: &Pyramid,
+    meter: &LodMeter,
     camera: &Camera,
     height: f32,
     window: (usize, usize),
@@ -33,28 +34,10 @@ fn needed(
 ) -> bool {
     let source = pyramid.level(level);
     let grid = BrickGrid::new(source.extent());
-    let counts = grid.counts();
-    let cell = grid.coord(index);
-    let origin = [
-        cell.x() * BRICK_SIDE,
-        cell.y() * BRICK_SIDE,
-        cell.z() * BRICK_SIDE,
-    ];
-    let far = [
-        (origin[0] + BRICK_SIDE).min(counts[0] * BRICK_SIDE),
-        (origin[1] + BRICK_SIDE).min(counts[1] * BRICK_SIDE),
-        (origin[2] + BRICK_SIDE).min(counts[2] * BRICK_SIDE),
-    ];
-    let (low, high) = source.cell_bounds(origin, far);
-    crate::planner::brick_needed(
-        pyramid,
-        camera,
-        height,
-        window,
-        level,
-        glam::Vec3::from(low),
-        glam::Vec3::from(high),
-    )
+    let (low, high) = crate::planner::brick_bounds(&source, grid, index);
+    let (union_low, union_high, _) =
+        crate::planner::brick_measure(meter, camera, height, low, high);
+    crate::planner::level_needed(union_low, union_high, window, level)
 }
 
 pub fn demanded(
@@ -69,7 +52,8 @@ pub fn demanded(
         "an export covers a positive surface"
     );
     let aspect = size[0] as f32 / size[1] as f32;
-    let (target, last) = span(pyramid, camera, size[1] as f32, floor);
+    let meter = LodMeter::new(pyramid);
+    let (target, last) = span(pyramid, &meter, camera, size[1] as f32, floor);
     (target..=last)
         .map(|level| LevelDemand {
             level,
@@ -78,6 +62,7 @@ pub fn demanded(
                 .filter(|index| {
                     needed(
                         pyramid,
+                        &meter,
                         camera,
                         size[1] as f32,
                         (target, last),

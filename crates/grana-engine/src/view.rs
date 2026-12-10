@@ -583,11 +583,15 @@ fn channel_rows(scene: &Scene, labels: Vec<Option<Labels>>) -> Vec<ChannelRow> {
     scene
         .channels
         .iter()
-        .map(|channel| ChannelRow {
+        .enumerate()
+        .map(|(index, channel)| ChannelRow {
             visible: channel.enabled,
             opacity: channel.opacity,
             projection: channel.projection(),
             intensity: channel.window,
+            gamma: channel.gamma,
+            equalized: channel.equalized,
+            histogram: scene.dataset.channels()[index].histogram_shared(),
             transfer: channel.transfer().clone(),
             labels: labels.next().flatten(),
         })

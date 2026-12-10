@@ -29,6 +29,10 @@ pub struct ChannelSpec {
     pub window: WindowSpec,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub projection: Option<ProjectionSpec>,
+    #[serde(default = "one", skip_serializing_if = "is_one")]
+    pub gamma: f32,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub equalized: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub transfer: Option<TransferSpec>,
 }
@@ -2939,6 +2943,12 @@ impl ChannelSpec {
         if !(0.0..=1.0).contains(&self.opacity) {
             return Err(ProtocolError::Invalid(format!(
                 "the channel {} carries a unit opacity",
+                self.name
+            )));
+        }
+        if !(grana_volume::GAMMA_MINIMUM..=grana_volume::GAMMA_MAXIMUM).contains(&self.gamma) {
+            return Err(ProtocolError::Invalid(format!(
+                "the gamma of {} sits in the display gamma domain",
                 self.name
             )));
         }

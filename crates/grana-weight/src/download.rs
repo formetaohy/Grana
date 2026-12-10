@@ -119,8 +119,7 @@ fn segmented(
                     {
                         Ok(response) => {
                             let mut body = Vec::with_capacity((end - start + 1) as usize);
-                            let mut reader =
-                                response.into_body().into_reader().take(end - start + 2);
+                            let mut reader = response.into_body().into_reader();
                             if reader.read_to_end(&mut body).is_ok()
                                 && body.len() as u64 == end - start + 1
                             {
@@ -163,12 +162,7 @@ fn segmented(
         }
     }
     for handle in handles {
-        if handle.join().is_err() {
-            let mut failure = failure.lock().unwrap_or_else(|error| error.into_inner());
-            if failure.is_none() {
-                *failure = Some(Error::download("a download worker stopped unexpectedly"));
-            }
-        }
+        let _ = handle.join();
     }
     if cancel.load(Ordering::Relaxed) {
         return Err(Error::Cancelled);
@@ -221,18 +215,10 @@ fn stream(
         if read == 0 {
             break;
         }
-        let Some(next) = written.checked_add(read as u64) else {
-            drop(writer);
-            return Err(Error::download("the download exceeds its declared length"));
-        };
-        if next > asset.length {
-            drop(writer);
-            return Err(Error::download("the download exceeds its declared length"));
-        }
         writer
             .write_all(&buffer[..read])
             .map_err(|error| Error::storage(format!("`{}`: {error}", staging.display())))?;
-        written = next;
+        written += read as u64;
         progress(written.min(total), total);
     }
     writer

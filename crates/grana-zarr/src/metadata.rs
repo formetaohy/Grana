@@ -227,12 +227,20 @@ fn calibration(path: &str, attributes: &Map<String, Value>) -> Result<Option<Cal
     let Some(entry) = attributes.get(grana_archive::ANNOTATION) else {
         return Ok(None);
     };
-    let Some(name) = entry
-        .as_object()
-        .and_then(|entry| entry.get("calibration"))
-        .and_then(Value::as_str)
-    else {
+    let Some(entry) = entry.as_object() else {
+        return Err(metadata_error(
+            path,
+            "the grana annotation is not an object".to_string(),
+        ));
+    };
+    let Some(held) = entry.get("calibration") else {
         return Ok(None);
+    };
+    let Some(name) = held.as_str() else {
+        return Err(metadata_error(
+            path,
+            "the grana calibration is not a string".to_string(),
+        ));
     };
     grana_archive::calibration_of(name)
         .map(Some)

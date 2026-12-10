@@ -61,6 +61,8 @@ pub struct ChannelState {
     pub opacity: f32,
     pub window: Intensity,
     pub projection: Projection,
+    pub gamma: f32,
+    pub equalized: bool,
     pub tint: Option<[f32; 3]>,
     pub transfer: Option<TransferFunction>,
 }
@@ -132,6 +134,8 @@ impl Scene {
                     opacity: channel.opacity,
                     window: channel.window,
                     projection: channel.projection(),
+                    gamma: channel.gamma,
+                    equalized: channel.equalized,
                     tint: Some(channel.tint()),
                     transfer: match self.dataset.channels()[index].indexed() {
                         true => None,
@@ -225,10 +229,14 @@ impl Scene {
             channel.set_tint(source.tint.unwrap_or_else(|| info.tint()));
             match (info.indexed(), source.transfer) {
                 (true, _) => {
+                    channel.set_gamma(1.0);
+                    channel.equalized = false;
                     channel.window = info.display();
                     channel.set_transfer(crate::scene::initial_transfer(info));
                 }
                 (false, Some(transfer)) => {
+                    channel.set_gamma(source.gamma);
+                    channel.equalized = source.equalized && info.histogram().is_some();
                     channel.window = source.window;
                     channel.set_transfer(transfer);
                 }
@@ -359,6 +367,9 @@ impl Scene {
             hash = mix(hash, u64::from(channel.opacity.to_bits()));
             hash = mix(hash, u64::from(channel.window.min().to_bits()));
             hash = mix(hash, u64::from(channel.window.max().to_bits()));
+            hash = mix(hash, channel.projection().index() as u64);
+            hash = mix(hash, u64::from(channel.gamma.to_bits()));
+            hash = mix(hash, u64::from(u8::from(channel.equalized)));
             hash = mix(hash, u64::from(channel.transfer().stops().is_some()));
             for stop in channel.transfer().stops().unwrap_or_default() {
                 hash = mix(hash, u64::from(stop.position().to_bits()));

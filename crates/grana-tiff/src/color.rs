@@ -1,6 +1,6 @@
 use grana_volume::{ColorTable, VoxelData, VoxelFormat};
 
-use crate::sample::SampleType;
+use crate::sample::{SampleFormat, SampleType};
 
 const PHOTOMETRIC_WHITE_IS_ZERO: u16 = 0;
 const PHOTOMETRIC_BLACK_IS_ZERO: u16 = 1;
@@ -10,8 +10,6 @@ const PHOTOMETRIC_MASK: u16 = 4;
 const PHOTOMETRIC_CMYK: u16 = 5;
 const PHOTOMETRIC_YCBCR: u16 = 6;
 const PHOTOMETRIC_CIELAB: u16 = 8;
-const PHOTOMETRIC_ICCLAB: u16 = 9;
-const PHOTOMETRIC_ITULAB: u16 = 10;
 
 const DEFAULT_COEFFICIENTS: [f64; 3] = [0.299, 0.587, 0.114];
 
@@ -22,14 +20,41 @@ pub(crate) enum ColorModel {
     Mask,
     Cmyk,
     YCbCr { coefficients: [f64; 3] },
-    Lab { space: LabSpace },
+    Lab { encoding: LabEncoding },
 }
 
 #[derive(Clone, Copy)]
-pub(crate) enum LabSpace {
-    Cie,
-    Icc,
-    Itu,
+pub(crate) enum LabEncoding {
+    Eight,
+    Sixteen,
+}
+
+impl LabEncoding {
+    fn of(sample: SampleType) -> Result<Self, String> {
+        match (sample.format, sample.bits) {
+            (SampleFormat::Unsigned | SampleFormat::Signed, 8) => Ok(Self::Eight),
+            (SampleFormat::Unsigned | SampleFormat::Signed, 16) => Ok(Self::Sixteen),
+            (SampleFormat::Float | SampleFormat::ComplexSigned | SampleFormat::ComplexFloat, _) => {
+                Err("the TIFF Lab page carries non-integer samples".to_string())
+            }
+            (_, bits) => Err(format!("the TIFF Lab page carries {bits} bits per sample")),
+        }
+    }
+
+    fn lightness(self, code: u32) -> f64 {
+        let maximum = match self {
+            Self::Eight => 255.0,
+            Self::Sixteen => 65535.0,
+        };
+        f64::from(code) / maximum * 100.0
+    }
+
+    fn chroma(self, code: u32) -> f64 {
+        match self {
+            Self::Eight => f64::from(code) - 128.0,
+            Self::Sixteen => f64::from(code as u16 as i16) / 256.0,
+        }
+    }
 }
 
 impl ColorModel {
@@ -93,19 +118,7 @@ impl ColorModel {
             PHOTOMETRIC_CIELAB => {
                 samples_with(samples, 3, &values.extra)?;
                 Ok(Self::Lab {
-                    space: LabSpace::Cie,
-                })
-            }
-            PHOTOMETRIC_ICCLAB => {
-                samples_with(samples, 3, &values.extra)?;
-                Ok(Self::Lab {
-                    space: LabSpace::Icc,
-                })
-            }
-            PHOTOMETRIC_ITULAB => {
-                samples_with(samples, 3, &values.extra)?;
-                Ok(Self::Lab {
-                    space: LabSpace::Itu,
+                    encoding: LabEncoding::of(sample)?,
                 })
             }
             other => Err(format!(
@@ -170,10 +183,18 @@ impl ColorModel {
                         y + 2.0 * (1.0 - kb) * cb,
                     ][channel]
                 }
-                Self::Lab { space } => {
-                    let [lightness, a, b] =
-                        [0, 1, 2].map(|slot| f64::from(data.value(base + slot)));
-                    let color = lab_to_srgb(*space, [lightness, a, b], scale, maximum);
+                Self::Lab { encoding } => {
+                    let mask = match encoding {
+                        LabEncoding::Eight => 0xff,
+                        LabEncoding::Sixteen => 0xffff,
+                    };
+                    let code = |slot: usize| (data.value(base + slot) as i32 & mask) as u32;
+                    let lab = [
+                        encoding.lightness(code(0)),
+                        encoding.chroma(code(1)),
+                        encoding.chroma(code(2)),
+                    ];
+                    let color = lab_to_srgb(lab);
                     f64::from(color[channel])
                 }
                 _ => f64::from(data.value(base + channel)) / scale,
@@ -227,19 +248,13 @@ pub(crate) struct ColorValues {
     pub extra: Vec<u64>,
 }
 
-fn lab_to_srgb(space: LabSpace, lab: [f64; 3], scale: f64, maximum: f32) -> [f32; 3] {
-    let _ = space;
-    let maximum = f64::from(maximum);
-    let lightness = lab[0] / maximum * 100.0;
-    let a = lab[1] / maximum * 255.0 - 128.0;
-    let b = lab[2] / maximum * 255.0 - 128.0;
-    let fy = (lightness + 16.0) / 116.0;
-    let fx = fy + a / 500.0;
-    let fz = fy - b / 200.0;
+fn lab_to_srgb(lab: [f64; 3]) -> [f32; 3] {
+    let fy = (lab[0] + 16.0) / 116.0;
+    let fx = fy + lab[1] / 500.0;
+    let fz = fy - lab[2] / 200.0;
     let x = 0.9642 * inverse(fx);
     let y = inverse(fy);
     let z = 0.8249 * inverse(fz);
-    let _ = scale;
     [
         3.133_856_1 * x - 1.616_866_7 * y - 0.490_614_6 * z,
         -0.978_768_4 * x + 1.916_141_5 * y + 0.033_454 * z,

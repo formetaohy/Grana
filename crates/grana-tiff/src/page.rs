@@ -382,35 +382,18 @@ impl Page {
         } else {
             self.samples as usize
         } * self.components as usize;
-        let geometry = |detail: &'static str| Error::read(path, detail);
         if block.count == 0 {
-            let slots = if self.compression.stores_rgb_samples() {
-                self.channels() as usize
-            } else {
-                samples
-            };
-            if pixels.checked_mul(slots).is_none() {
-                return Err(geometry(
-                    "the TIFF block geometry exceeds the addressable size",
-                ));
-            }
             return Ok(self.missing(pixels, samples));
         }
-        let expected = if self.sample_type.packed() {
-            (block.width as usize)
-                .checked_mul(samples)
-                .and_then(|slots| slots.checked_mul(self.sample_type.bits as usize))
-                .map(|bits| bits.div_ceil(8))
-                .and_then(|row| row.checked_mul(block.rows as usize))
-        } else {
-            pixels
-                .checked_mul(samples)
-                .and_then(|count| count.checked_mul(self.format.bytes()))
-        }
-        .ok_or_else(|| geometry("the TIFF block geometry exceeds the addressable size"))?;
         raw.clear();
         raw.resize(block.count as usize, 0);
         source.store.read_into(raw, block.offset)?;
+        let expected = if self.sample_type.packed() {
+            (block.width as usize * samples * self.sample_type.bits as usize).div_ceil(8)
+                * block.rows as usize
+        } else {
+            pixels * samples * self.format.bytes()
+        };
         let decoded = self
             .compression
             .decode(

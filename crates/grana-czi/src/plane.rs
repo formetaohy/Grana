@@ -57,30 +57,12 @@ pub(crate) fn samples(store: &Store, path: &Path, tile: &Tile) -> Result<Vec<u8>
         ));
     }
     let entry = AXIS_HEADER + u64::from(axes as u32) * AXIS_LENGTH;
-    let payload = tile
-        .position
-        .checked_add(ENTRY as u64)
-        .and_then(|at| at.checked_add(ENTRY_MINIMUM.max(entry)))
-        .and_then(|at| at.checked_add(u64::from(metadata)))
-        .ok_or_else(|| {
-            Error::read(
-                path,
-                "the subblock at the declared offset overruns its segment",
-            )
-        })?;
+    let payload = tile.position + ENTRY as u64 + ENTRY_MINIMUM.max(entry) + u64::from(metadata);
     let body = u64_at(&header, 24)
         .filter(|size| *size > 0)
         .or_else(|| u64_at(&header, 16))
         .ok_or_else(|| Error::read(path, "the subblock segment has no body"))?;
-    let segment_end = tile
-        .position
-        .checked_add(ENTRY as u64)
-        .and_then(|at| at.checked_add(body));
-    let overruns = match segment_end {
-        Some(end) => payload.checked_add(data_size).is_none_or(|next| next > end),
-        None => true,
-    };
-    if overruns {
+    if payload + data_size > tile.position + ENTRY as u64 + body {
         return Err(Error::read(
             path,
             format!("the subblock at {} overruns its segment", tile.position),

@@ -7,7 +7,7 @@ use super::super::*;
 use crate::atlas::Standing;
 use crate::schema::Versions;
 use crate::window::Window;
-use grana_volume::{BRICK_SIDE, BrickGrid, Reel};
+use grana_volume::{BrickGrid, Reel};
 
 const STARVE_FRAMES: u32 = 240;
 
@@ -137,72 +137,54 @@ struct Reach {
     last: usize,
 }
 
-fn fitted(pyramid: &Pyramid, camera: &Camera, reach: &Reach, capacity: usize) -> usize {
+fn fitted(
+    pyramid: &Pyramid,
+    camera: &Camera,
+    reach: &Reach,
+    meter: &grana_volume::LodMeter,
+    capacity: usize,
+) -> usize {
     let radius = 0.5 * Vec3::from(pyramid.level(0).world_extent()).length();
     let planes = crate::frame::planes(camera.view_projection(reach.aspect, radius));
     let frustum = crate::culling::Frustum::new(planes, reach.region);
+    let measured = (reach.target..=reach.last)
+        .map(|level| {
+            let source = pyramid.level(level);
+            let grid = BrickGrid::new(source.extent());
+            frustum
+                .gather(source)
+                .into_iter()
+                .map(|index| {
+                    let (low, high) = crate::planner::brick_bounds(&source, grid, index as usize);
+                    let (union_low, union_high, _) =
+                        crate::planner::brick_measure(meter, camera, reach.height, low, high);
+                    (union_low, union_high)
+                })
+                .collect::<Vec<_>>()
+        })
+        .collect::<Vec<_>>();
     let mut held = reach.target;
     loop {
         let demand = (held..=reach.last)
             .map(|level| {
-                frustum
-                    .gather(pyramid.level(level))
-                    .into_iter()
-                    .filter(|index| {
-                        needed(
-                            pyramid,
-                            camera,
-                            reach.height,
+                measured[level - reach.target]
+                    .iter()
+                    .filter(|(union_low, union_high)| {
+                        crate::planner::level_needed(
+                            *union_low,
+                            *union_high,
                             (held, reach.last),
                             level,
-                            *index as usize,
                         )
                     })
                     .count()
             })
             .sum::<usize>();
-        if demand <= capacity {
-            return held;
-        }
-        if held >= reach.last {
+        if demand <= capacity || held >= reach.last {
             return held;
         }
         held += 1;
     }
-}
-
-fn needed(
-    pyramid: &Pyramid,
-    camera: &Camera,
-    height: f32,
-    window: (usize, usize),
-    level: usize,
-    index: usize,
-) -> bool {
-    let source = pyramid.level(level);
-    let grid = BrickGrid::new(source.extent());
-    let counts = grid.counts();
-    let cell = grid.coord(index);
-    let origin = [
-        cell.x() * BRICK_SIDE,
-        cell.y() * BRICK_SIDE,
-        cell.z() * BRICK_SIDE,
-    ];
-    let far = [
-        (origin[0] + BRICK_SIDE).min(counts[0] * BRICK_SIDE),
-        (origin[1] + BRICK_SIDE).min(counts[1] * BRICK_SIDE),
-        (origin[2] + BRICK_SIDE).min(counts[2] * BRICK_SIDE),
-    ];
-    let (low, high) = source.cell_bounds(origin, far);
-    crate::planner::brick_needed(
-        pyramid,
-        camera,
-        height,
-        window,
-        level,
-        Vec3::from(low),
-        Vec3::from(high),
-    )
 }
 
 pub(crate) struct Adapt<'a> {
@@ -279,13 +261,12 @@ impl Replayed {
 }
 
 fn mix(set: &HashSet<BrickRequest>) -> u64 {
-    use std::hash::BuildHasher as _;
-
-    let build = foldhash::fast::RandomState::default();
     let mut xor = 0u64;
     let mut sum = 0u64;
     for request in set {
-        let value = build.hash_one(request);
+        let mut hasher = DefaultHasher::new();
+        request.hash(&mut hasher);
+        let value = hasher.finish();
         xor ^= value;
         sum = sum.wrapping_add(value);
     }
@@ -539,54 +520,39 @@ impl Residence {
             held.begin(0);
         }
         let mut total = 0usize;
+        let meter = grana_volume::LodMeter::new(pyramid);
         for level in descending(window) {
             let grid = self.grids[level];
-            let counts = grid.counts();
             let count = grid.count();
             self.visible[level].begin(count);
             let source = pyramid.level(level);
-            let mut ranked = frustum
-                .gather(source)
-                .into_iter()
-                .filter(|index| {
-                    needed(
-                        pyramid,
-                        camera,
-                        height,
-                        (window.target, window.last),
-                        level,
-                        *index as usize,
-                    )
-                })
-                .collect::<Vec<_>>();
-            total += ranked.len();
-            if ranked.is_empty() {
+            let mut keyed = Vec::new();
+            for index in frustum.gather(source) {
+                let (low, high) = crate::planner::brick_bounds(&source, grid, index as usize);
+                let (union_low, union_high, middle) =
+                    crate::planner::brick_measure(&meter, camera, height, low, high);
+                if !crate::planner::level_needed(
+                    union_low,
+                    union_high,
+                    (window.target, window.last),
+                    level,
+                ) {
+                    continue;
+                }
+                let distance = (middle - eye).length();
+                keyed.push((
+                    atlas.is_hollow(time, level, index as usize),
+                    distance.to_bits(),
+                    index,
+                ));
+            }
+            total += keyed.len();
+            if keyed.is_empty() {
                 continue;
             }
-            let mut keyed = ranked
-                .drain(..)
-                .map(|index| {
-                    let cell = grid.coord(index as usize);
-                    let origin = [
-                        cell.x() * BRICK_SIDE,
-                        cell.y() * BRICK_SIDE,
-                        cell.z() * BRICK_SIDE,
-                    ];
-                    let far = [
-                        (origin[0] + BRICK_SIDE).min(counts[0] * BRICK_SIDE),
-                        (origin[1] + BRICK_SIDE).min(counts[1] * BRICK_SIDE),
-                        (origin[2] + BRICK_SIDE).min(counts[2] * BRICK_SIDE),
-                    ];
-                    let (low, high) = source.cell_bounds(origin, far);
-                    let middle = 0.5 * (Vec3::from(low) + Vec3::from(high));
-                    let distance = (middle - eye).length();
-                    (distance.to_bits(), index)
-                })
-                .collect::<Vec<_>>();
-            let hollow = |index: u32| atlas.is_hollow(time, level, index as usize);
-            keyed.sort_unstable_by_key(|(distance, index)| (hollow(*index), *distance));
+            keyed.sort_unstable_by_key(|(hollow, distance, _)| (*hollow, *distance));
             let held = &mut self.visible[level];
-            for (_, index) in keyed {
+            for (_, _, index) in keyed {
                 if !held.holds(index) {
                     held.push(index);
                 }
@@ -625,7 +591,8 @@ impl Residence {
             atlas,
         } = adapt;
         let height = view.height as f32;
-        let spanned = crate::planner::span(pyramid, camera, height, first);
+        let meter = grana_volume::LodMeter::new(pyramid);
+        let spanned = crate::planner::span(pyramid, &meter, camera, height, first);
         let wanted = match (pin, pinned) {
             (Some(level), _) => level.min(spanned.1),
             (None, Some(floor)) => spanned.0.max(floor),
@@ -668,7 +635,7 @@ impl Residence {
                     target,
                     last,
                 };
-                let held = fitted(pyramid, camera, &reach, capacity);
+                let held = fitted(pyramid, camera, &reach, &meter, capacity);
                 window_for(pyramid, held, last, capacity)
             }
             false => self
@@ -744,7 +711,6 @@ impl Residence {
             return None;
         }
         let window = self.window?;
-        poll.atlas.advance_holds();
         poll.atlas.advance_holds();
         self.refreshes.retain(|request| {
             if request.time != time {

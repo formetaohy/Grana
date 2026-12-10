@@ -151,7 +151,7 @@ impl Vault {
             channel.fill(),
         );
         if let (Some(store), Some(stamp)) = (self.store.as_ref(), stamp) {
-            store.save(key, shape, stamp, held.data())?;
+            store.save(key, shape, stamp, held.data());
         }
         Ok(held)
     }

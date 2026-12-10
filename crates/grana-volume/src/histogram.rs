@@ -134,6 +134,29 @@ impl Histogram {
         above as f32 / total as f32
     }
 
+    pub fn cdf(&self, value: f32) -> f64 {
+        let total = self
+            .counts
+            .iter()
+            .map(|count| u64::from(*count))
+            .sum::<u64>();
+        if total == 0 || value <= self.range.min() {
+            return 0.0;
+        }
+        if value >= self.range.max() {
+            return 1.0;
+        }
+        let bin = self.bin(value);
+        let span = f64::from(self.range.span());
+        let inner = ((f64::from(value - self.range.min()) / span) * BINS as f64 - bin as f64)
+            .clamp(0.0, 1.0);
+        let below = self.counts[..bin]
+            .iter()
+            .map(|count| u64::from(*count))
+            .sum::<u64>();
+        (below as f64 + f64::from(self.counts[bin]) * inner) / total as f64
+    }
+
     pub fn quantile(&self, fraction: f32) -> f32 {
         assert!(
             (0.0..=1.0).contains(&fraction),

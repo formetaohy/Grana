@@ -83,11 +83,7 @@ pub(super) fn grid(
         extent[axis] = reach[axis] as u32;
     }
     let placed = apply(basis, origin, shift);
-    let extent =
-        Extent::try_new(extent[0], extent[1], extent[2]).ok_or_else(|| Error::Unsupported {
-            path: path.to_string(),
-            detail: "the scene extent holds more voxels than a 64-bit count can name".to_string(),
-        })?;
+    let extent = Extent::new(extent[0], extent[1], extent[2]);
     let mut placement = placed;
     for (axis, reach) in [extent.x(), extent.y(), extent.z()].into_iter().enumerate() {
         let weight = 0.5 * f64::from(reach - 1);

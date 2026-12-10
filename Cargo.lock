@@ -3981,7 +3981,6 @@ name = "grana-render"
 version = "0.2.3"
 dependencies = [
  "bytemuck",
- "foldhash 0.2.0",
  "glam",
  "grana-display",
  "grana-geometry",
@@ -4112,6 +4111,7 @@ dependencies = [
 name = "grana-store"
 version = "0.2.3"
 dependencies = [
+ "crc32fast",
  "foldhash 0.2.0",
  "fs4",
  "memmap2",
@@ -4214,6 +4214,7 @@ name = "grana-volume"
 version = "0.2.3"
 dependencies = [
  "bytemuck",
+ "foldhash 0.2.0",
  "glam",
  "rayon",
  "serde",

@@ -597,11 +597,18 @@ impl Decode for ChannelState {
             reader.u8()?;
             reader.f32()?;
         }
+        let (gamma, equalized) = if reader.schema() <= 110 {
+            (1.0, false)
+        } else {
+            (gamma(reader.f32()?)?, reader.bool()?)
+        };
         Ok(Self {
             enabled,
             opacity,
             window,
             projection,
+            gamma,
+            equalized,
             tint,
             transfer,
         })
@@ -2592,6 +2599,13 @@ fn reach(reader: &mut Reader<'_>) -> Result<grana_volume::Reach, &'static str> {
         non_negative(reader.f32()?)?,
         non_negative(reader.f32()?)?,
     ]))
+}
+fn gamma(value: f32) -> Result<f32, &'static str> {
+    if (grana_volume::GAMMA_MINIMUM..=grana_volume::GAMMA_MAXIMUM).contains(&value) {
+        Ok(value)
+    } else {
+        Err(FAULT_VALUE)
+    }
 }
 fn positive(value: f32) -> Result<f32, &'static str> {
     if value.is_finite() && value > 0.0 {

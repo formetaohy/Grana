@@ -236,27 +236,20 @@ impl Segmenter {
             encoded: VecDeque::new(),
             frontier: 0,
         });
-        let columns: Vec<usize> = (0..tile_width)
-            .map(|local_x| {
-                reflect(
-                    x.start as isize + local_x as isize - x.halo as isize,
-                    width as usize,
-                )
-            })
-            .collect();
-        let rows: Vec<usize> = (0..tile_height)
-            .map(|local_y| {
-                reflect(
-                    y.start as isize + local_y as isize - y.halo as isize,
-                    height as usize,
-                ) * width as usize
-            })
-            .collect();
         let encode = |slice: usize| -> Result<Tensor<4>> {
             let plane = &planes[slice];
             let mut values = Vec::with_capacity(tile_area);
-            for row in &rows {
-                for source_x in &columns {
+            for local_y in 0..tile_height {
+                let source_y = reflect(
+                    y.start as isize + local_y as isize - y.halo as isize,
+                    height as usize,
+                );
+                let row = source_y * width as usize;
+                for local_x in 0..tile_width {
+                    let source_x = reflect(
+                        x.start as isize + local_x as isize - x.halo as isize,
+                        width as usize,
+                    );
                     values.push(plane[row + source_x]);
                 }
             }

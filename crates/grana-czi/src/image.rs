@@ -80,7 +80,7 @@ impl Document {
         let header = header::read(&store, path)?;
         let metadata = xml(&store, &header, path)?;
         let entries = directory::read(&store, header.directory, path)?;
-        let layout = Layout::of(entries, &metadata, path, store.length())?;
+        let layout = Layout::of(entries, &metadata, path)?;
         Ok(Self {
             store,
             metadata,
@@ -171,6 +171,8 @@ impl Image {
                         Statistics::declared(embedded, VoxelSemantics::Scalar).with_noise(noise),
                         format,
                     )
+                    .with_window(embedded)
+                    .with_measured(sampled)
                 }
                 None => ChannelInfo::measured(name, tint, sampled, format),
             };

@@ -339,18 +339,29 @@ pub fn prior_of(value: Option<&Value>) -> Result<Vec<(usize, ChannelPrior)>, Str
                 "the archive names the prior of channel {channel} twice"
             ));
         }
-        let illumination = match entry.get(ILLUMINATION).and_then(Value::as_str) {
-            Some(label) => Some(Illumination::of(label).ok_or_else(|| {
+        let illumination = match entry.get(ILLUMINATION) {
+            Some(Value::String(label)) => Some(Illumination::of(label).ok_or_else(|| {
                 format!("the illumination method `{label}` of channel {channel} is not known")
             })?),
-            None => None,
-        };
-        let background = match entry.get(BACKGROUND).and_then(Value::as_f64) {
-            Some(value) if value.is_finite() => Some(value as f32),
             Some(_) => {
                 return Err(format!(
-                    "the background of channel {channel} is not a finite number"
+                    "the illumination method of channel {channel} is not a label"
                 ));
+            }
+            None => None,
+        };
+        let background = match entry.get(BACKGROUND) {
+            Some(held) => {
+                let value = held.as_f64().ok_or_else(|| {
+                    format!("the background of channel {channel} is not a number")
+                })?;
+                let value = value as f32;
+                if !value.is_finite() {
+                    return Err(format!(
+                        "the background of channel {channel} is not a finite number"
+                    ));
+                }
+                Some(value)
             }
             None => None,
         };
@@ -478,20 +489,18 @@ pub fn levels_from<'a>(
     let mut levels = Vec::with_capacity(count);
     for (index, held) in resolved.iter().enumerate() {
         let extent = counts(&lookup, &format!("level.{index}.extent"))?;
-        let extent = match Extent::try_new(extent[0], extent[1], extent[2]) {
-            Some(extent) if extent == *held => extent,
-            _ => {
-                return Err(format!(
-                    "the archive level {index} holds {}x{}x{} and its pages hold {}x{}x{}",
-                    extent[0],
-                    extent[1],
-                    extent[2],
-                    held.x(),
-                    held.y(),
-                    held.z()
-                ));
-            }
-        };
+        let extent = Extent::new(extent[0], extent[1], extent[2]);
+        if extent != *held {
+            return Err(format!(
+                "the archive level {index} holds {}x{}x{} and its pages hold {}x{}x{}",
+                extent.x(),
+                extent.y(),
+                extent.z(),
+                held.x(),
+                held.y(),
+                held.z()
+            ));
+        }
         let basis = values(&lookup, &format!("level.{index}.basis"), BASIS_LENGTH)?;
         let origin = values(&lookup, &format!("level.{index}.origin"), 3)?;
         let columns = [
@@ -519,19 +528,17 @@ pub fn spacings_from<'a>(
     let mut spacings = Vec::with_capacity(count);
     for (index, held) in resolved.iter().enumerate() {
         let extent = counts(&lookup, &format!("level.{index}.extent"))?;
-        match Extent::try_new(extent[0], extent[1], extent[2]) {
-            Some(parsed) if parsed == *held => {}
-            _ => {
-                return Err(format!(
-                    "the archive level {index} holds {}x{}x{} and its pages hold {}x{}x{}",
-                    extent[0],
-                    extent[1],
-                    extent[2],
-                    held.x(),
-                    held.y(),
-                    held.z()
-                ));
-            }
+        let extent = Extent::new(extent[0], extent[1], extent[2]);
+        if extent != *held {
+            return Err(format!(
+                "the archive level {index} holds {}x{}x{} and its pages hold {}x{}x{}",
+                extent.x(),
+                extent.y(),
+                extent.z(),
+                held.x(),
+                held.y(),
+                held.z()
+            ));
         }
         let spacing = values(&lookup, &format!("level.{index}.spacing"), 3)?;
         if !spacing.iter().all(|value| *value > 0.0) {
