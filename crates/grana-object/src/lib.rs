@@ -32,8 +32,8 @@ pub use localization::{ClusterSpec, LocalizationFilter, LocalizationSpec};
 pub use mask::{Mask, Roi, rasterize};
 pub use mask_edit::{MaskEdit, MaskMode, MaskTool};
 pub use params::{
-    CellParams, FilamentParams, SpotParams, SurfaceCut, SurfaceFilter, SurfaceParams, TrackEvents,
-    TrackParams,
+    CellParams, FilamentParams, SpotParams, SurfaceCut, SurfaceFilter, SurfaceParams, Threshold,
+    TrackEvents, TrackParams,
 };
 pub use relation::{RelationFrame, RelationPair, RelationReading};
 pub use shape::Shape;

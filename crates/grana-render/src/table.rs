@@ -2,8 +2,8 @@ use std::sync::Arc;
 
 use grana_gpu::Table;
 use grana_volume::{
-    CHANNEL_LIMIT, ChannelInfo, DisplayCurve, Histogram, Intensity, PACK, PACK_LIMIT, Pyramid,
-    occupancy_floor,
+    CHANNEL_LIMIT, ChannelInfo, DisplayCurve, Histogram, Intensity, PACK_LIMIT, PackLayout,
+    Pyramid, occupancy_floor,
 };
 use wgpu::{
     BindGroup, BindGroupDescriptor, BindGroupEntry, Buffer, BufferUsages, Device, util::DeviceExt,
@@ -22,7 +22,7 @@ const TRANSPARENT_ALPHA: f32 = 0.999;
 
 const MINIMUM_ALPHA: f32 = 1.0e-4;
 
-const NEUTRAL_WORDS: usize = 108;
+const NEUTRAL_WORDS: usize = size_of::<FrameData>() / size_of::<u32>();
 
 #[repr(C)]
 #[derive(Clone, Copy, Debug, bytemuck::Pod, bytemuck::Zeroable)]
@@ -53,7 +53,7 @@ struct NeutralData {
 
 const _: () = {
     assert!(size_of::<ChannelData>() == 64);
-    assert!(size_of::<NeutralData>() == 432);
+    assert!(size_of::<NeutralData>() == size_of::<FrameData>());
 };
 
 #[derive(Clone, Copy, Debug)]
@@ -138,6 +138,7 @@ pub(crate) struct SceneTable {
     coverage: Coverage,
     floor: f32,
     packs: [u32; 4],
+    pack_channels: [[u32; 4]; PACK_LIMIT],
     groups: Vec<BindGroup>,
     stride: u64,
     labels_capacity: usize,
@@ -220,6 +221,7 @@ impl SceneTable {
             coverage,
             floor: 0.0,
             packs: [0; 4],
+            pack_channels: [[u32::MAX; 4]; PACK_LIMIT],
             groups,
             stride,
             labels_capacity: labels,
@@ -305,6 +307,7 @@ impl SceneTable {
         }
         self.floor = data.floor;
         self.packs = data.packs;
+        self.pack_channels = data.pack_channels;
     }
 
     pub(crate) fn threshold_floor(&self) -> f32 {
@@ -313,6 +316,10 @@ impl SceneTable {
 
     pub(crate) fn packs(&self) -> [u32; 4] {
         self.packs
+    }
+
+    pub(crate) fn pack_channels(&self) -> [[u32; 4]; PACK_LIMIT] {
+        self.pack_channels
     }
 
     pub(crate) fn write_frame(
@@ -429,6 +436,7 @@ struct ChannelTable {
     rows: Vec<ChannelData>,
     floor: f32,
     packs: [u32; 4],
+    pack_channels: [[u32; 4]; PACK_LIMIT],
 }
 
 fn channel_data(
@@ -493,16 +501,26 @@ fn channel_data(
             }
         })
         .collect();
-    let packs = (0..PACK_LIMIT).fold(0u32, |mask, pack| {
-        let members = (0..PACK).fold(0u32, |bits, component| {
-            bits | ((channels >> (pack * PACK + component)) & 1)
-        });
-        mask | (u32::from(members != 0) << pack)
-    });
+    let layout = PackLayout::of(pyramid.channels());
+    let mut packs = 0u32;
+    let mut pack_channels = [[u32::MAX; 4]; PACK_LIMIT];
+    for (pack, spec) in layout.packs().iter().enumerate() {
+        if spec
+            .channels()
+            .iter()
+            .any(|channel| (channels >> channel) & 1 == 1)
+        {
+            packs |= 1 << pack;
+        }
+        for (component, channel) in spec.channels().iter().enumerate() {
+            pack_channels[pack][component] = *channel as u32;
+        }
+    }
     ChannelTable {
         rows,
         floor,
         packs: [channels, packs, 0, 0],
+        pack_channels,
     }
 }
 

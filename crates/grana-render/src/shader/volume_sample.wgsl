@@ -1,6 +1,6 @@
 @group(1) @binding(0) var<storage, read> bricks: array<BrickRecord>;
 @group(1) @binding(1) var<storage, read_write> brick_samples: array<atomic<u32>>;
-@group(2) @binding(0) var atlases: binding_array<texture_3d<f32>, 4>;
+@group(2) @binding(0) var atlases: binding_array<texture_3d<f32>, PACK_LIMIT>;
 @group(2) @binding(1) var atlas_sampler: sampler;
 
 const LEVEL_EXIT: f32 = 1.0e20;

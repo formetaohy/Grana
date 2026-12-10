@@ -47,14 +47,14 @@ pub struct PaintInfo<'a> {
     pub engaged: f32,
     pub time: f32,
     pub enabled: bool,
-    pub preedit: Option<&'a str>,
+    pub(crate) preedit: Option<&'a str>,
 }
 
 pub(crate) struct FrameAnimation {
     pub hovered: bool,
-    pub within_hover: bool,
+    pub(crate) within_hover: bool,
     pub pressed: bool,
-    pub dragging: bool,
+    pub(crate) dragging: bool,
     pub pointer: Vec2,
     pub elapsed: f32,
 }

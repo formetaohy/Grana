@@ -106,7 +106,7 @@ pub enum Axis {
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Layout {
-    pub flow: Flow,
+    pub(crate) flow: Flow,
     pub size: Size,
     pub padding: Edges,
     pub gap: f32,
@@ -150,7 +150,7 @@ pub(crate) struct Scroll {
 pub(crate) struct Popup {
     pub anchor: Key,
     pub width: f32,
-    pub persistent: bool,
+    pub(crate) persistent: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -224,7 +224,7 @@ pub(crate) struct Dirty {
     pub paint: bool,
     pub focus: bool,
     pub fields: bool,
-    pub popup: bool,
+    pub(crate) popup: bool,
     pub hits: bool,
     pub animate: bool,
     pub modal: bool,

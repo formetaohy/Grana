@@ -9,22 +9,13 @@ use crate::{BrickData, CHANNEL_LIMIT, ChannelInfo, ChannelSet, NoData, PADDED_SI
 
 pub const PACK: usize = 4;
 
-pub const PACK_LIMIT: usize = CHANNEL_LIMIT / PACK;
+pub const PACK_LIMIT: usize = CHANNEL_LIMIT;
 
 const PADDED: usize = PADDED_SIDE as usize;
 
 const CELL: usize = CELL_SIDE as usize;
 
-pub fn pack_count(channels: usize) -> usize {
-    channels.div_ceil(PACK)
-}
-
-pub fn components(channels: usize, pack: usize) -> usize {
-    assert!(pack * PACK < channels, "a pack holds at least one channel");
-    (channels - pack * PACK).min(PACK)
-}
-
-pub fn texels(components: usize) -> usize {
+fn texels(components: usize) -> usize {
     match components {
         1 => 1,
         2 => 2,
@@ -33,45 +24,185 @@ pub fn texels(components: usize) -> usize {
     }
 }
 
-pub fn depth(channels: &[ChannelInfo], pack: usize) -> Depth {
-    (pack * PACK..(pack + 1) * PACK)
-        .filter_map(|channel| channels.get(channel))
-        .map(|info| Depth::of(info.format()))
-        .fold(Depth::Byte, Depth::wider)
+#[derive(Clone, Debug)]
+pub struct PackSpec {
+    depth: Depth,
+    channels: Vec<usize>,
 }
 
-pub fn depths(channels: &[ChannelInfo]) -> [Depth; PACK_LIMIT] {
-    std::array::from_fn(|pack| depth(channels, pack))
+impl PackSpec {
+    pub fn depth(&self) -> Depth {
+        self.depth
+    }
+
+    pub fn channels(&self) -> &[usize] {
+        &self.channels
+    }
+
+    pub fn texel_bytes(&self) -> usize {
+        texels(self.channels.len()) * self.depth.bytes()
+    }
+
+    pub fn covers(&self, scope: ChannelSet) -> bool {
+        self.channels.iter().all(|channel| scope.contains(*channel))
+    }
 }
 
-fn covers(channels: usize, scope: ChannelSet, pack: usize) -> bool {
-    (pack * PACK..(pack + 1) * PACK).all(|channel| channel >= channels || scope.contains(channel))
+#[derive(Clone, Debug)]
+pub struct PackLayout {
+    packs: Vec<PackSpec>,
+}
+
+impl PackLayout {
+    pub fn of(channels: &[ChannelInfo]) -> Self {
+        assert!(
+            channels.len() <= CHANNEL_LIMIT,
+            "a layout packs at most {CHANNEL_LIMIT} channels"
+        );
+        let mut byte = Vec::new();
+        let mut word = Vec::new();
+        for (channel, info) in channels.iter().enumerate() {
+            match Depth::of(info.format()) {
+                Depth::Byte => byte.push(channel),
+                Depth::Word => word.push(channel),
+            }
+        }
+        let mut packs = Vec::new();
+        let rest_byte = full(&byte, Depth::Byte, &mut packs);
+        let rest_word = full(&word, Depth::Word, &mut packs);
+        remainders(rest_byte, rest_word, &mut packs);
+        assert!(
+            packs.len() <= PACK_LIMIT,
+            "a layout holds at most {PACK_LIMIT} packs"
+        );
+        Self { packs }
+    }
+
+    pub fn packs(&self) -> &[PackSpec] {
+        &self.packs
+    }
+
+    pub fn pack_count(&self) -> usize {
+        self.packs.len()
+    }
+}
+
+fn spec(depth: Depth, channels: &[usize]) -> PackSpec {
+    PackSpec {
+        depth,
+        channels: channels.to_vec(),
+    }
+}
+
+fn full<'a>(queue: &'a [usize], depth: Depth, packs: &mut Vec<PackSpec>) -> &'a [usize] {
+    let mut rest = queue;
+    while rest.len() >= PACK {
+        packs.push(spec(depth, &rest[..PACK]));
+        rest = &rest[PACK..];
+    }
+    rest
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+struct Plan {
+    bytes: usize,
+    packs: u32,
+    mixed: u32,
+}
+
+fn remainders(byte: &[usize], word: &[usize], packs: &mut Vec<PackSpec>) {
+    if byte.is_empty() && word.is_empty() {
+        return;
+    }
+    if word.is_empty() {
+        packs.push(spec(Depth::Byte, byte));
+        return;
+    }
+    if byte.is_empty() {
+        packs.push(spec(Depth::Word, word));
+        return;
+    }
+    let mut best = Plan {
+        bytes: texels(byte.len()) + texels(word.len()) * Depth::Word.bytes(),
+        packs: 2,
+        mixed: 0,
+    };
+    let mut mixed = (0, 0);
+    for taken_byte in 0..=byte.len() {
+        for taken_word in 0..=word.len() {
+            if taken_byte == 0
+                || taken_word == 0
+                || taken_byte + taken_word > PACK
+                || (taken_byte < byte.len() && taken_word < word.len())
+            {
+                continue;
+            }
+            let rest_byte = byte.len() - taken_byte;
+            let rest_word = word.len() - taken_word;
+            let candidate = Plan {
+                bytes: texels(taken_byte + taken_word) * Depth::Word.bytes()
+                    + if rest_byte > 0 { texels(rest_byte) } else { 0 }
+                    + if rest_word > 0 {
+                        texels(rest_word) * Depth::Word.bytes()
+                    } else {
+                        0
+                    },
+                packs: 1 + u32::from(rest_byte > 0) + u32::from(rest_word > 0),
+                mixed: u32::from(taken_byte > 0 && taken_word > 0),
+            };
+            if candidate < best {
+                best = candidate;
+                mixed = (taken_byte, taken_word);
+            }
+        }
+    }
+    let (taken_byte, taken_word) = mixed;
+    let rest_byte = &byte[..byte.len() - taken_byte];
+    let rest_word = &word[..word.len() - taken_word];
+    if !rest_byte.is_empty() {
+        packs.push(spec(Depth::Byte, rest_byte));
+    }
+    if !rest_word.is_empty() {
+        packs.push(spec(Depth::Word, rest_word));
+    }
+    if taken_byte > 0 || taken_word > 0 {
+        let mut members = byte[byte.len() - taken_byte..].to_vec();
+        members.extend(word[word.len() - taken_word..].iter().copied());
+        members.sort_unstable();
+        packs.push(PackSpec {
+            depth: Depth::Word,
+            channels: members,
+        });
+    }
 }
 
 pub fn packed_bytes(channels: &[ChannelInfo], scope: ChannelSet) -> u64 {
     let side = PADDED_SIDE as u64;
-    let depths = depths(channels);
-    (0..pack_count(channels.len()))
-        .filter(|pack| covers(channels.len(), scope, *pack))
-        .map(|pack| {
-            side.pow(3) * (texels(components(channels.len(), pack)) * depths[pack].bytes()) as u64
-                + CELL_COUNT as u64 * size_of::<f32>() as u64
+    PackLayout::of(channels)
+        .packs()
+        .iter()
+        .filter(|spec| spec.covers(scope))
+        .map(|spec| {
+            side.pow(3) * spec.texel_bytes() as u64 + CELL_COUNT as u64 * size_of::<f32>() as u64
         })
         .sum()
 }
 
 pub fn fill_is_background(pyramid: &Pyramid, fill: NoData, scope: ChannelSet) -> bool {
-    let channels = pyramid.channel_count();
-    let depths = depths(pyramid.channels());
-    (0..pack_count(channels))
-        .filter(|pack| covers(channels, scope, *pack))
-        .flat_map(|pack| {
-            (0..components(channels, pack)).map(move |held| (pack, pack * PACK + held))
+    let layout = PackLayout::of(pyramid.channels());
+    layout
+        .packs()
+        .iter()
+        .filter(|spec| spec.covers(scope))
+        .flat_map(|spec| {
+            spec.channels()
+                .iter()
+                .map(move |channel| (spec.depth(), *channel))
         })
-        .all(|(pack, channel)| {
+        .all(|(depth, channel)| {
             let info = &pyramid.channels()[channel];
-            let background = fill_unit(info.intensity(), info.no_data(), info.fill(), depths[pack]);
-            fill_unit(info.intensity(), info.no_data(), fill, depths[pack]) == background
+            let background = fill_unit(info.intensity(), info.no_data(), info.fill(), depth);
+            fill_unit(info.intensity(), info.no_data(), fill, depth) == background
         })
 }
 
@@ -129,17 +260,17 @@ impl Pack {
         self.depth
     }
 
-    fn of(pyramid: &Pyramid, data: &BrickData, pack: usize) -> Self {
-        match depth(pyramid.channels(), pack) {
-            Depth::Byte => Self::assemble_byte(pyramid, data, pack),
-            Depth::Word => Self::assemble_word(pyramid, data, pack),
+    fn of(pyramid: &Pyramid, data: &BrickData, spec: &PackSpec) -> Self {
+        match spec.depth() {
+            Depth::Byte => Self::assemble_byte(pyramid, data, spec),
+            Depth::Word => Self::assemble_word(pyramid, data, spec),
         }
     }
 
-    fn assemble_byte(pyramid: &Pyramid, data: &BrickData, pack: usize) -> Self {
-        let staged = staged_byte(pyramid, data, pack);
+    fn assemble_byte(pyramid: &Pyramid, data: &BrickData, spec: &PackSpec) -> Self {
+        let staged = staged_byte(pyramid, data, spec);
         Self {
-            components: components(pyramid.channel_count(), pack),
+            components: spec.channels().len(),
             depth: Depth::Byte,
             maximum: occupancy_unit(staged.maximum),
             empty: staged.empty,
@@ -148,10 +279,10 @@ impl Pack {
         }
     }
 
-    fn assemble_word(pyramid: &Pyramid, data: &BrickData, pack: usize) -> Self {
-        let staged = staged_word(pyramid, data, pack);
+    fn assemble_word(pyramid: &Pyramid, data: &BrickData, spec: &PackSpec) -> Self {
+        let staged = staged_word(pyramid, data, spec);
         Self {
-            components: components(pyramid.channel_count(), pack),
+            components: spec.channels().len(),
             depth: Depth::Word,
             maximum: occupancy_unit(staged.maximum),
             empty: staged.empty,
@@ -179,12 +310,12 @@ struct StagedWord {
     cells: [u16; CELL_COUNT],
 }
 
-fn staged_byte(pyramid: &Pyramid, data: &BrickData, pack: usize) -> StagedByte {
-    let components = components(pyramid.channel_count(), pack);
-    let sources = pack_units(pyramid, data, pack, components, Depth::Byte);
-    let occupancy_sources = pack_units(pyramid, data, pack, components, Depth::Word);
+fn staged_byte(pyramid: &Pyramid, data: &BrickData, spec: &PackSpec) -> StagedByte {
+    let components = spec.channels().len();
+    let sources = pack_units(pyramid, data, spec, Depth::Byte);
+    let occupancy_sources = pack_units(pyramid, data, spec, Depth::Word);
     let backgrounds: [u8; PACK] = std::array::from_fn(|component| {
-        let info = &pyramid.channels()[pack * PACK + component.min(components - 1)];
+        let info = &pyramid.channels()[spec.channels()[component.min(components - 1)]];
         u8::of(fill_unit(
             info.intensity(),
             info.no_data(),
@@ -254,11 +385,11 @@ fn staged_byte(pyramid: &Pyramid, data: &BrickData, pack: usize) -> StagedByte {
     }
 }
 
-fn staged_word(pyramid: &Pyramid, data: &BrickData, pack: usize) -> StagedWord {
-    let components = components(pyramid.channel_count(), pack);
-    let sources = pack_units(pyramid, data, pack, components, Depth::Word);
+fn staged_word(pyramid: &Pyramid, data: &BrickData, spec: &PackSpec) -> StagedWord {
+    let components = spec.channels().len();
+    let sources = pack_units(pyramid, data, spec, Depth::Word);
     let backgrounds: [u16; PACK] = std::array::from_fn(|component| {
-        let info = &pyramid.channels()[pack * PACK + component.min(components - 1)];
+        let info = &pyramid.channels()[spec.channels()[component.min(components - 1)]];
         u16::of(fill_unit(
             info.intensity(),
             info.no_data(),
@@ -328,12 +459,12 @@ fn staged_word(pyramid: &Pyramid, data: &BrickData, pack: usize) -> StagedWord {
 fn pack_units<'a>(
     pyramid: &Pyramid,
     data: &'a BrickData,
-    pack: usize,
-    components: usize,
+    spec: &PackSpec,
     depth: Depth,
 ) -> [VoxelUnits<'a>; PACK] {
+    let components = spec.channels().len();
     std::array::from_fn(|component| {
-        let channel = pack * PACK + component.min(components - 1);
+        let channel = spec.channels()[component.min(components - 1)];
         let info = &pyramid.channels()[channel];
         data.channels()[channel].units(info.intensity(), info.no_data(), depth)
     })
@@ -442,9 +573,11 @@ impl PackedBrick {
             channels,
             "a brick carries one value per dataset channel"
         );
-        let packs = (0..pack_count(channels))
-            .into_par_iter()
-            .map(|pack| covers(channels, scope, pack).then(|| Pack::of(pyramid, data, pack)))
+        let layout = PackLayout::of(pyramid.channels());
+        let packs = layout
+            .packs()
+            .par_iter()
+            .map(|spec| spec.covers(scope).then(|| Pack::of(pyramid, data, spec)))
             .collect::<Vec<_>>();
         Self { channels, packs }
     }

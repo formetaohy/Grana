@@ -196,9 +196,11 @@ pub struct SurfaceBuilder {
     extent: [u32; 3],
     placement: Level,
     span: f32,
+    minimum: f32,
     intensity: Intensity,
     params: SurfaceParams,
     threshold: f32,
+    absolute: bool,
     region: [Range<u32>; 3],
     anchor: [i64; 3],
     tile: [u32; 3],
@@ -259,9 +261,11 @@ impl SurfaceBuilder {
             extent,
             placement: level,
             span: intensity.span(),
+            minimum: intensity.min(),
             intensity,
             params,
-            threshold: params.threshold(),
+            threshold: params.threshold().value(),
+            absolute: params.threshold().is_absolute(),
             region,
             anchor,
             tile: [0; 3],
@@ -275,6 +279,10 @@ impl SurfaceBuilder {
             seeds: Vec::new(),
             seed_policy: SeedPolicy::Unseeded,
         }
+    }
+
+    pub(super) fn score(&self, contrast: f32, value: f32) -> f32 {
+        if self.absolute { value } else { contrast }
     }
 
     fn plan_tiles(&mut self, budget: Budget) {

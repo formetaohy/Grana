@@ -113,6 +113,7 @@ pub(super) fn data(frame: Frame<'_>) -> FrameData {
     data.tag[3] = content;
     data.occupancy[0] = channels.threshold_floor();
     data.packs = channels.packs();
+    data.pack_channels = channels.pack_channels();
     if let Some(oit) = oit.filter(|_| translucent) {
         data.oit[1] = oit.layers();
     }

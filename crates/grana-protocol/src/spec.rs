@@ -7,7 +7,8 @@ use grana_measure::{
 };
 use grana_mesh::Format as MeshFormat;
 use grana_object::{
-    CellParams, FilamentParams, SpotParams, SurfaceFilter, SurfaceParams, TrackParams,
+    CellParams, FilamentParams, SpotParams, SurfaceFilter, SurfaceParams,
+    Threshold as ObjectThreshold, TrackParams,
 };
 use grana_optics::PsfParams;
 use grana_project::{Export, ViewState};
@@ -1552,6 +1553,8 @@ pub enum SourceSpec {
     Surfaces {
         channel: String,
         threshold: f32,
+        #[serde(default, skip_serializing_if = "is_false")]
+        threshold_absolute: bool,
         grain: f32,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         grain_y: Option<f32>,
@@ -1571,7 +1574,13 @@ pub enum SourceSpec {
     Filaments {
         channel: String,
         threshold: f32,
+        #[serde(default, skip_serializing_if = "is_false")]
+        threshold_absolute: bool,
         min_length: f32,
+        #[serde(default, skip_serializing_if = "is_f32_zero")]
+        min_diameter: f32,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        max_diameter: Option<f32>,
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         seeds: Vec<Vec<[f32; 3]>>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -3564,6 +3573,7 @@ impl SourceSpec {
             )),
             Self::Surfaces {
                 threshold,
+                threshold_absolute,
                 grain,
                 grain_y,
                 grain_z,
@@ -3575,7 +3585,7 @@ impl SourceSpec {
                 min_mean_intensity,
                 ..
             } => ObjectParams::Surfaces(SurfaceParams::new(
-                threshold,
+                threshold_of(threshold, threshold_absolute),
                 reach_of(grain, grain_y, grain_z),
                 split,
                 min_volume,
@@ -3583,9 +3593,17 @@ impl SourceSpec {
             )),
             Self::Filaments {
                 threshold,
+                threshold_absolute,
                 min_length,
+                min_diameter,
+                max_diameter,
                 ..
-            } => ObjectParams::Filaments(FilamentParams::new(threshold, min_length)),
+            } => ObjectParams::Filaments(FilamentParams::new(
+                threshold_of(threshold, threshold_absolute),
+                min_length,
+                min_diameter,
+                max_diameter.unwrap_or(f32::INFINITY),
+            )),
             Self::Cells {
                 reach,
                 grain,
@@ -3694,6 +3712,7 @@ impl SourceSpec {
             Self::Surfaces {
                 channel,
                 threshold,
+                threshold_absolute,
                 grain,
                 grain_y,
                 grain_z,
@@ -3707,7 +3726,11 @@ impl SourceSpec {
                 seed_source,
             } => {
                 validate(channel, &format!("the channel of {set}"))?;
-                if !(0.0..=1.0).contains(threshold) {
+                if *threshold_absolute {
+                    if !threshold.is_finite() {
+                        return invalid("needs a finite absolute surface threshold".to_string());
+                    }
+                } else if !(0.0..=1.0).contains(threshold) {
                     return invalid("needs a unit surface threshold".to_string());
                 }
                 if !(grain.is_finite() && *grain >= 0.0) {
@@ -3757,16 +3780,31 @@ impl SourceSpec {
             Self::Filaments {
                 channel,
                 threshold,
+                threshold_absolute,
                 min_length,
+                min_diameter,
+                max_diameter,
                 seeds,
                 seed_source,
             } => {
                 validate(channel, &format!("the channel of {set}"))?;
-                if !(0.0..=1.0).contains(threshold) {
+                if *threshold_absolute {
+                    if !threshold.is_finite() {
+                        return invalid("needs a finite absolute filament threshold".to_string());
+                    }
+                } else if !(0.0..=1.0).contains(threshold) {
                     return invalid("needs a unit filament threshold".to_string());
                 }
                 if !(min_length.is_finite() && *min_length > 0.0) {
                     return invalid("needs a positive minimum length".to_string());
+                }
+                if !(min_diameter.is_finite() && *min_diameter >= 0.0) {
+                    return invalid("needs a non-negative minimum diameter".to_string());
+                }
+                if !max_diameter
+                    .is_none_or(|value| value.is_finite() && value >= 0.0 && value >= *min_diameter)
+                {
+                    return invalid("needs a maximum diameter above the minimum".to_string());
                 }
                 if seeds
                     .iter()
@@ -4249,6 +4287,14 @@ pub(super) fn palette(name: &str) -> Option<Palette> {
 
 fn is_false(value: &bool) -> bool {
     !*value
+}
+
+fn threshold_of(value: f32, absolute: bool) -> ObjectThreshold {
+    if absolute {
+        ObjectThreshold::absolute(value)
+    } else {
+        ObjectThreshold::local(value)
+    }
 }
 
 pub(crate) fn is_f32_zero(value: &f32) -> bool {

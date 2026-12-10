@@ -1,5 +1,11 @@
 const LEVEL_LIMIT: u32 = 8u;
 
+const PACK: u32 = 4u;
+
+const CHANNEL_LIMIT: u32 = 16u;
+
+const PACK_LIMIT: u32 = CHANNEL_LIMIT;
+
 struct LevelField {
     scale: vec4<f32>,
     shift: vec4<f32>,
@@ -47,6 +53,7 @@ struct FrameData {
     lane: vec4<u32>,
     settle: vec4<f32>,
     flags: vec4<f32>,
+    pack_channels: array<vec4<u32>, PACK_LIMIT>,
 }
 
 struct ChannelData {
@@ -298,11 +305,11 @@ fn channel_tau(index: u32, unit: f32) -> vec4<f32> {
     return mix(palette[low], palette[high], fraction);
 }
 
-const PACK: u32 = 4u;
+const CHANNEL_NONE: u32 = 0xffffffffu;
 
-const CHANNEL_LIMIT: u32 = 16u;
-
-const PACK_LIMIT: u32 = CHANNEL_LIMIT / PACK;
+fn pack_channel(pack: u32, component: u32) -> u32 {
+    return frame.pack_channels[pack][component];
+}
 
 fn channel_active(channel: u32) -> bool {
     return (frame.packs.x & (1u << channel)) != 0u;

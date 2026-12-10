@@ -59,6 +59,8 @@ labels! {
     origin => "Origin" / "来源";
     curated => "Curated" / "已整理";
     detect => "Detect" / "检测";
+    threshold_local => "Local" / "局部";
+    threshold_absolute => "Absolute" / "绝对值";
     manual_seeds => "Manual Seeds" / "手动种子点";
     seeds => "Seeds" / "种子点";
     active_seeds => "Active seeds" / "生效的种子点";
@@ -192,6 +194,8 @@ pub fn parameter(language: Language, english: &str) -> String {
         "min sphericity" => "最小球形度",
         "min mean intensity" => "最小平均强度",
         "min length" => "最小长度",
+        "min diameter" => "最小直径",
+        "max diameter" => "最大直径",
         "reach" => "延伸范围",
         "foreground" => "前景",
         "density" => "密度",

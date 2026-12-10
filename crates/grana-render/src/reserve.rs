@@ -313,12 +313,10 @@ fn palette_entries(pyramid: &Pyramid) -> usize {
 }
 
 pub(crate) fn slot_bytes(pyramid: &Pyramid) -> u64 {
-    let channels = pyramid.channel_count();
-    let depths = grana_volume::depths(pyramid.channels());
-    (0..grana_volume::pack_count(channels))
-        .map(|pack| {
-            grana_volume::texels(grana_volume::components(channels, pack)) * depths[pack].bytes()
-        })
+    grana_volume::PackLayout::of(pyramid.channels())
+        .packs()
+        .iter()
+        .map(|spec| spec.texel_bytes())
         .sum::<usize>() as u64
         * (grana_volume::PADDED_SIDE as u64).pow(3)
 }

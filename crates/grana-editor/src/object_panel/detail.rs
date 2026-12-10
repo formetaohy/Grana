@@ -153,6 +153,39 @@ pub(super) fn params<'a>(
         }
         return children;
     }
+    let range = state.scene.dataset.channels()[set.channel()].intensity();
+    if matches!(kind, ObjectKind::Surfaces | ObjectKind::Filaments)
+        && let Some(threshold) = params.threshold()
+    {
+        let options = [
+            grana_i18n::object::threshold_local(language),
+            grana_i18n::object::threshold_absolute(language),
+        ];
+        let held = threshold;
+        children.push(crate::view::segmented(
+            ctx,
+            &format!("object.{}.threshold-mode", id.raw()),
+            &[options[0], options[1]],
+            usize::from(held.is_absolute()),
+            move |mode: usize| {
+                let mut next = params;
+                next.set_threshold(match (mode, held) {
+                    (1, grana_object::Threshold::Absolute(value)) => {
+                        grana_object::Threshold::Absolute(value)
+                    }
+                    (0, grana_object::Threshold::Local(value)) => {
+                        grana_object::Threshold::Local(value)
+                    }
+                    (1, _) => grana_object::Threshold::absolute(range.value(held.value())),
+                    _ => grana_object::Threshold::local(range.unit(held.value())),
+                });
+                Message::Command(Command::SetObjectParams {
+                    set: id,
+                    params: next,
+                })
+            },
+        ));
+    }
     let fields = kind.fields();
     let mut index = 0;
     while index < fields.len() {
@@ -228,7 +261,15 @@ pub(super) fn params<'a>(
             index += 2;
         } else {
             let field = fields[index];
-            let (minimum, maximum) = bounds(&field, spacing, world);
+            let (minimum, maximum) = if index == 0
+                && params
+                    .threshold()
+                    .is_some_and(|threshold| threshold.is_absolute())
+            {
+                (range.min(), range.max())
+            } else {
+                bounds(&field, spacing, world)
+            };
             let Some(requested) = params.value(index) else {
                 continue;
             };

@@ -11,7 +11,7 @@ use wgpu::{
 
 use grana_volume::CHANNEL_LIMIT;
 
-use grana_volume::{ChannelInfo, Depth, PACK_LIMIT, components, depths};
+use grana_volume::{ChannelInfo, Depth, PACK_LIMIT, PackLayout};
 
 const HOLLOW_BYTES: u64 = 8 << 20;
 
@@ -33,13 +33,10 @@ pub(crate) fn bytes(slots: crate::slots::Slots, channels: &[ChannelInfo]) -> u64
     let texels = slots.grid().iter().fold(1u64, |held, count| {
         held * u64::from(*count) * u64::from(PADDED_SIDE)
     });
-    let depths = depths(channels);
-    (0..grana_volume::pack_count(channels.len()))
-        .map(|pack| {
-            texels
-                * (grana_volume::texels(components(channels.len(), pack)) * depths[pack].bytes())
-                    as u64
-        })
+    PackLayout::of(channels)
+        .packs()
+        .iter()
+        .map(|spec| texels * spec.texel_bytes() as u64)
         .sum()
 }
 
@@ -400,10 +397,12 @@ impl Atlas {
         let slot_grid = slots.grid();
         let capacity = slots.capacity();
         let dims = slot_grid.map(|count| count * slot_side);
-        let packs = grana_volume::pack_count(channel_count);
-        let depths = depths(channels);
-        let widths = (0..packs)
-            .map(|pack| (components(channel_count, pack), depths[pack]))
+        let packing = PackLayout::of(channels);
+        let packs = packing.pack_count();
+        let widths = packing
+            .packs()
+            .iter()
+            .map(|spec| (spec.channels().len(), spec.depth()))
             .collect::<Vec<_>>();
         let textures = widths
             .iter()
@@ -470,9 +469,8 @@ impl Atlas {
             pin: usize::MAX,
             bytes: bytes(slots, channels),
             texel_bytes: std::array::from_fn(|pack| {
-                let pack = pack.min(packs - 1);
-                (grana_volume::texels(components(channel_count, pack)) * depths[pack].bytes())
-                    as u32
+                let spec = &packing.packs()[pack.min(packs - 1)];
+                spec.texel_bytes() as u32
             }),
         }
     }

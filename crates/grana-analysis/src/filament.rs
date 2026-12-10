@@ -14,9 +14,10 @@ use grana_volume::{Intensity, Level, Pyramid, Region, VoxelData};
 
 use crate::budget::Budget;
 use crate::channel::ChannelSet;
-use crate::local::LocalField;
+use crate::local::{LocalField, Scorer};
 use grana_object::FilamentParams;
 use grana_object::Mask;
+use grana_object::Threshold;
 
 const MAX_STEP: u32 = 32;
 const SEED_SNAP: i64 = 2;
@@ -103,7 +104,7 @@ pub struct FilamentScan {
     extent: [u32; 3],
     params: FilamentParams,
     intensity: Intensity,
-    threshold: f32,
+    threshold: Threshold,
     channels: ChannelSet,
     grid: Grid,
     region: Region,
@@ -210,22 +211,29 @@ impl FilamentScan {
             "the detection frame covers the requested level"
         );
         let missing = self.channels.no_data(self.channels.detection());
-        let field = LocalField::new(
-            [0, 1, 2].map(|axis| self.extent[axis] as usize),
-            [0, 0, 0],
-            [0, 0, 0],
-            self.intensity,
-            self.budget,
-            |index| match missing.is_some_and(|no_data| no_data.holds(detection, index)) {
-                true => f32::NAN,
-                false => detection.value(index),
-            },
-        );
+        let local = match self.threshold {
+            Threshold::Local(_) => Some(LocalField::new(
+                [0, 1, 2].map(|axis| self.extent[axis] as usize),
+                [0, 0, 0],
+                [0, 0, 0],
+                self.intensity,
+                self.budget,
+                |index| match missing.is_some_and(|no_data| no_data.holds(detection, index)) {
+                    true => f32::NAN,
+                    false => detection.value(index),
+                },
+            )),
+            Threshold::Absolute(_) => None,
+        };
+        let field = match &local {
+            Some(field) => Scorer::Local(field),
+            None => Scorer::Raw,
+        };
         volume::mask(
             detection,
             &self.grid,
             &field,
-            self.threshold,
+            self.threshold.value(),
             volume::Gate {
                 region: self.region,
                 roi,
@@ -253,6 +261,8 @@ impl FilamentScan {
             &self.distance,
             &self.grid,
             self.params.min_length(),
+            self.params.min_diameter(),
+            self.params.max_diameter(),
         );
         self.label(&traced);
         let mut accumulators = vec![SampleAccumulator::new(); traced.len() * self.channels.count()];

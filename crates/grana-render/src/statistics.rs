@@ -1,11 +1,11 @@
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Statistics {
     pub plans: u64,
-    pub waits: u64,
+    pub(crate) waits: u64,
     pub uploads: u64,
     pub superseded: u64,
     pub discarded: u64,
-    pub evictions: u64,
+    pub(crate) evictions: u64,
     pub copies: u64,
     pub textures: u64,
     pub columns: u64,
@@ -17,14 +17,14 @@ pub struct Statistics {
     pub prefetch_hits: u64,
     pub frames: u64,
     pub splats: u64,
-    pub splat_instances: u64,
-    pub residency: u64,
+    pub(crate) splat_instances: u64,
+    pub(crate) residency: u64,
     pub atlas: u64,
     pub resident: u64,
     pub times: usize,
-    pub records: u64,
+    pub(crate) records: u64,
     pub surfaces: u64,
-    pub unavailable: u64,
+    pub(crate) unavailable: u64,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]

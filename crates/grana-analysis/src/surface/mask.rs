@@ -237,7 +237,7 @@ impl MaskRow<'_> {
                         continue;
                     };
                     let contrast = field_row.contrast(voxel_x, *value);
-                    if contrast >= threshold {
+                    if plan.score(contrast, *value) >= threshold {
                         solid[x / 64] |= 1 << (x % 64);
                         let block = [
                             origin[0] + x / SIDE,

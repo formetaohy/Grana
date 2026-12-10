@@ -74,7 +74,7 @@ pub struct ViewInfo {
     pub visible: usize,
     pub demand: usize,
     pub resident: usize,
-    pub unavailable: usize,
+    pub(crate) unavailable: usize,
     pub capacity: usize,
 }
 
@@ -84,7 +84,7 @@ pub struct FrameInfo {
     pub surfaces: SurfaceInfo,
     pub drawn: bool,
     pub samples: u32,
-    pub presented: Option<u32>,
+    pub(crate) presented: Option<u32>,
     pub accumulated: u32,
     pub history: bool,
     pub rebuilt: bool,
@@ -125,7 +125,7 @@ pub struct Requests {
     pub volume: Vec<BrickRequest>,
     pub prefetch: Vec<BrickRequest>,
     pub wanted: Vec<BrickRequest>,
-    pub unavailable: Vec<BrickRequest>,
+    pub(crate) unavailable: Vec<BrickRequest>,
 }
 
 #[derive(Clone, Copy)]

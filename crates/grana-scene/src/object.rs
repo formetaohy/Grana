@@ -5,7 +5,7 @@ use grana_measure::{Dimension, Measurement, Objects};
 use grana_object::{
     CellParams, CellSet, FilamentParams, FilamentSet, IntensityTable, ObjectAnchor, ObjectId,
     ObjectIdSource, ObjectIds, Shape, Spot, SpotParams, SpotSet, SurfaceFilter, SurfaceParams,
-    SurfaceSet, TrackDetection, TrackEvents, TrackParams,
+    SurfaceSet, Threshold, TrackDetection, TrackEvents, TrackParams,
 };
 use grana_volume::{Reach, Spacing, Stretch};
 
@@ -184,7 +184,7 @@ const SURFACE_FIELDS: [ParamField; SurfaceParams::FIELD_COUNT] = [
     },
 ];
 
-const FILAMENT_FIELDS: [ParamField; 2] = [
+const FILAMENT_FIELDS: [ParamField; FilamentParams::FIELD_COUNT] = [
     ParamField {
         label: "threshold",
         unit: Dimension::Count,
@@ -200,6 +200,22 @@ const FILAMENT_FIELDS: [ParamField; 2] = [
         maximum: ParamScale::World(0.25),
         axis: ParamAxis::Scalar,
         logarithmic: true,
+    },
+    ParamField {
+        label: "min diameter",
+        unit: Dimension::Length,
+        minimum: ParamScale::Absolute(0.0),
+        maximum: ParamScale::World(0.25),
+        axis: ParamAxis::Scalar,
+        logarithmic: false,
+    },
+    ParamField {
+        label: "max diameter",
+        unit: Dimension::Length,
+        minimum: ParamScale::Absolute(0.0),
+        maximum: ParamScale::World(0.25),
+        axis: ParamAxis::Scalar,
+        logarithmic: false,
     },
 ];
 
@@ -315,7 +331,7 @@ impl ObjectKind {
                 SPOT_CONTRAST,
             )),
             Self::Surfaces => ObjectParams::Surfaces(SurfaceParams::new(
-                SURFACE_THRESHOLD,
+                Threshold::local(SURFACE_THRESHOLD),
                 Reach::voxels(spacing, SURFACE_GRAIN),
                 SURFACE_SPLIT,
                 SURFACE_MIN_VOLUME,
@@ -327,8 +343,10 @@ impl ObjectKind {
                 ),
             )),
             Self::Filaments => ObjectParams::Filaments(FilamentParams::new(
-                FILAMENT_THRESHOLD,
+                Threshold::local(FILAMENT_THRESHOLD),
                 FILAMENT_MIN_LENGTH,
+                0.0,
+                f32::INFINITY,
             )),
             Self::Cells => ObjectParams::Cells(CellParams::new(
                 CELL_REACH,
@@ -450,6 +468,22 @@ impl ObjectParams {
             Self::Surfaces(params) => params.set_field(index, value),
             Self::Filaments(params) => params.set_field(index, value),
             Self::Cells(params) => params.set_field(index, value),
+        }
+    }
+
+    pub fn threshold(&self) -> Option<Threshold> {
+        match self {
+            Self::Spots(_) | Self::Cells(_) => None,
+            Self::Surfaces(params) => Some(params.threshold()),
+            Self::Filaments(params) => Some(params.threshold()),
+        }
+    }
+
+    pub fn set_threshold(&mut self, threshold: Threshold) -> bool {
+        match self {
+            Self::Spots(_) | Self::Cells(_) => false,
+            Self::Surfaces(params) => params.set_threshold(threshold),
+            Self::Filaments(params) => params.set_threshold(threshold),
         }
     }
 

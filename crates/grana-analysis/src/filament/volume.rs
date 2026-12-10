@@ -3,7 +3,7 @@ use grana_volume::{Region, VoxelData};
 
 use super::Grid;
 use super::neighbour;
-use crate::local::{LocalField, RowKey};
+use crate::local::{RowKey, Scorer};
 use grana_object::Mask;
 
 const SCALE: f32 = 16.0;
@@ -29,7 +29,7 @@ impl Gate<'_> {
 pub(super) fn mask(
     data: &VoxelData,
     grid: &Grid,
-    field: &LocalField,
+    field: &Scorer<'_>,
     threshold: f32,
     gate: Gate<'_>,
     mask: &mut [u8],
@@ -135,7 +135,7 @@ fn sweep_owner(
 fn fill<T: Sample>(
     values: &[T],
     grid: &Grid,
-    field: &LocalField,
+    field: &Scorer<'_>,
     threshold: f32,
     gate: Gate<'_>,
     mask: &mut [u8],
@@ -170,8 +170,7 @@ fn fill<T: Sample>(
                         for (index, value) in
                             values[offset + low_x..offset + high_x].iter().enumerate()
                         {
-                            best =
-                                best.max(field_row.contrast((low_x + index) as i64, value.value()));
+                            best = best.max(field_row.score((low_x + index) as i64, value.value()));
                         }
                     }
                 }

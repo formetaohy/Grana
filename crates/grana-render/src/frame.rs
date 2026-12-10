@@ -1,6 +1,6 @@
 use bytemuck::{Pod, Zeroable};
 use glam::{Mat4, Vec3};
-use grana_volume::{Clip, Region};
+use grana_volume::{Clip, PACK_LIMIT, Region};
 
 use crate::brick::BrickTable;
 use crate::shadow::ShadowSpace;
@@ -70,6 +70,7 @@ pub(crate) struct FrameData {
     pub lane: [u32; 4],
     pub settle: [f32; 4],
     pub flags: [f32; 4],
+    pub pack_channels: [[u32; 4]; PACK_LIMIT],
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -94,7 +95,7 @@ impl CullKey {
 }
 
 const _: () = {
-    assert!(size_of::<FrameData>() == 1600);
+    assert!(size_of::<FrameData>() == 1856);
     assert!(std::mem::offset_of!(FrameData, region_axis) == 224);
     assert!(std::mem::offset_of!(FrameData, planes) == 352);
     assert!(std::mem::offset_of!(FrameData, light_view) == 448);
@@ -271,6 +272,7 @@ impl FrameData {
             occupancy: [1.0, 0.0, 0.0, 0.0],
             bounds: ray.bounds,
             packs: [0; 4],
+            pack_channels: [[u32::MAX; 4]; PACK_LIMIT],
         }
     }
 }

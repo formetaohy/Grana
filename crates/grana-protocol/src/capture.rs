@@ -632,7 +632,8 @@ fn detection(
             let seed = seed_spec(scene, seeds)?;
             Ok(SourceSpec::Surfaces {
                 channel: channel.to_string(),
-                threshold: params.threshold(),
+                threshold: params.threshold().value(),
+                threshold_absolute: params.threshold().is_absolute(),
                 grain: lateral(params.grain()),
                 grain_y: width(params.grain()),
                 grain_z: depth(params.grain()),
@@ -650,8 +651,14 @@ fn detection(
             let seed = seed_spec(scene, seeds)?;
             Ok(SourceSpec::Filaments {
                 channel: channel.to_string(),
-                threshold: params.threshold(),
+                threshold: params.threshold().value(),
+                threshold_absolute: params.threshold().is_absolute(),
                 min_length: params.min_length(),
+                min_diameter: params.min_diameter(),
+                max_diameter: params
+                    .max_diameter()
+                    .is_finite()
+                    .then_some(params.max_diameter()),
                 seeds: seed.points,
                 seed_source: seed.source,
             })

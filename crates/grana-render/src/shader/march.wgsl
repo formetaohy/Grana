@@ -552,8 +552,8 @@ fn march_segment(pixel: vec2<i32>, resolution: Resolution, phase: f32, state: pt
             let values = walk_blend(walk, pack, voxel);
             let corners = spot_corners(pack, walk.spot, voxel);
             for (var component = 0u; component < PACK; component += 1u) {
-                let channel = pack * PACK + component;
-                if (!channel_active(channel)) {
+                let channel = pack_channel(pack, component);
+                if (channel == CHANNEL_NONE || !channel_active(channel)) {
                     continue;
                 }
                 var grown = false;

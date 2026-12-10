@@ -911,7 +911,7 @@ impl Encode for ObjectParams {
                 writer.f32(params.threshold());
             }
             Self::Surfaces(params) => {
-                writer.f32(params.threshold());
+                writer.f32(params.threshold().value());
                 for value in params.grain().axes() {
                     writer.f32(value);
                 }
@@ -921,10 +921,14 @@ impl Encode for ObjectParams {
                 writer.f32(params.closing());
                 writer.f32(params.min_sphericity());
                 writer.f32(params.min_mean_intensity());
+                writer.bool(params.threshold().is_absolute());
             }
             Self::Filaments(params) => {
-                writer.f32(params.threshold());
+                writer.f32(params.threshold().value());
                 writer.f32(params.min_length());
+                writer.bool(params.threshold().is_absolute());
+                writer.f32(params.min_diameter());
+                writer.f32(params.max_diameter());
             }
             Self::Cells(params) => {
                 writer.f32(params.reach());

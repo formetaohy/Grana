@@ -3,7 +3,7 @@ use std::f32::consts::TAU;
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Spring {
     pub duration: f32,
-    pub bounce: f32,
+    pub(crate) bounce: f32,
 }
 
 impl Spring {

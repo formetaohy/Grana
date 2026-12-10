@@ -231,7 +231,7 @@ impl<'a> Assembler<'a> {
             plan.channels.detection(),
             plan.placement(),
         )
-        .with_sampling(plan.span, self.seed_count);
+        .with_sampling(plan.span, plan.minimum, self.seed_count);
         SurfaceTopology::new(info, basins, accumulators, seams, patches)
     }
 

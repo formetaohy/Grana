@@ -40,9 +40,9 @@ pub struct TypeStyle {
     pub weight: f32,
     pub width: f32,
     pub grade: f32,
-    pub tracking: f32,
+    pub(crate) tracking: f32,
     pub leading: f32,
-    pub monospace: bool,
+    pub(crate) monospace: bool,
 }
 
 impl TypeStyle {
@@ -100,7 +100,7 @@ impl std::hash::Hash for TypeStyle {
 pub struct Palette {
     pub surface_dim: Color,
     pub surface: Color,
-    pub surface_bright: Color,
+    pub(crate) surface_bright: Color,
     pub surface_container_lowest: Color,
     pub surface_container_low: Color,
     pub surface_container: Color,
@@ -114,16 +114,16 @@ pub struct Palette {
     pub on_primary: Color,
     pub primary_container: Color,
     pub on_primary_container: Color,
-    pub secondary: Color,
-    pub on_secondary: Color,
+    pub(crate) secondary: Color,
+    pub(crate) on_secondary: Color,
     pub secondary_container: Color,
     pub on_secondary_container: Color,
     pub tertiary: Color,
-    pub on_tertiary: Color,
+    pub(crate) on_tertiary: Color,
     pub tertiary_container: Color,
     pub on_tertiary_container: Color,
     pub error: Color,
-    pub on_error: Color,
+    pub(crate) on_error: Color,
     pub error_container: Color,
     pub on_error_container: Color,
     pub warning: Color,
@@ -183,7 +183,7 @@ impl Palette {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Metrics {
     pub control_height: f32,
-    pub row_height: f32,
+    pub(crate) row_height: f32,
     pub gap: f32,
     pub group_gap: f32,
     pub corner_xs: f32,
@@ -191,14 +191,14 @@ pub struct Metrics {
     pub corner_md: f32,
     pub corner_lg: f32,
     pub corner_xl: f32,
-    pub corner_xxl: f32,
+    pub(crate) corner_xxl: f32,
     pub slider_track: f32,
     pub slider_gap: f32,
-    pub slider_handle_width: f32,
-    pub slider_handle_height: f32,
+    pub(crate) slider_handle_width: f32,
+    pub(crate) slider_handle_height: f32,
     pub switch_width: f32,
-    pub switch_height: f32,
-    pub spinner: f32,
+    pub(crate) switch_height: f32,
+    pub(crate) spinner: f32,
 }
 
 impl Metrics {
@@ -228,13 +228,13 @@ impl Metrics {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Typography {
     pub display: TypeStyle,
-    pub headline: TypeStyle,
+    pub(crate) headline: TypeStyle,
     pub title: TypeStyle,
     pub body: TypeStyle,
     pub label: TypeStyle,
     pub caption: TypeStyle,
-    pub overline: TypeStyle,
-    pub monospace: TypeStyle,
+    pub(crate) overline: TypeStyle,
+    pub(crate) monospace: TypeStyle,
 }
 
 impl Typography {

@@ -28,10 +28,10 @@ pub struct Instance {
     pub rect: [f32; 4],
     pub corners: [f32; 4],
     pub color: [f32; 4],
-    pub color2: [f32; 4],
-    pub uv: [f32; 4],
+    pub(crate) color2: [f32; 4],
+    pub(crate) uv: [f32; 4],
     pub clip: [f32; 4],
-    pub clip_corners: [f32; 4],
+    pub(crate) clip_corners: [f32; 4],
     pub meta: [u32; 4],
     pub extra: [f32; 4],
 }

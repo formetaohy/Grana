@@ -366,7 +366,10 @@ fn object<'a>(
             children.extend(importing(ctx, state, id, kind));
         } else if !merged && !imported_root && state.access.author() {
             children.extend(params(ctx, state, id));
-            if matches!(kind, ObjectKind::Surfaces | ObjectKind::Cells) {
+            if matches!(
+                kind,
+                ObjectKind::Surfaces | ObjectKind::Filaments | ObjectKind::Cells
+            ) {
                 children.extend(seeds(ctx, state, id));
             }
             children.push(detect(ctx, state, id, kind, frames));

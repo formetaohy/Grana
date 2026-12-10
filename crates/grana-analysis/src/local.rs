@@ -514,6 +514,34 @@ impl LocalField {
     }
 }
 
+pub(crate) enum Scorer<'a> {
+    Local(&'a LocalField),
+    Raw,
+}
+
+impl<'a> Scorer<'a> {
+    pub(crate) fn row(&self, key: RowKey) -> ScoreRow<'_> {
+        match self {
+            Self::Local(field) => ScoreRow::Local(field.row(key)),
+            Self::Raw => ScoreRow::Raw,
+        }
+    }
+}
+
+pub(crate) enum ScoreRow<'a> {
+    Local(Row<'a>),
+    Raw,
+}
+
+impl ScoreRow<'_> {
+    pub(crate) fn score(&mut self, x: i64, value: f32) -> f32 {
+        match self {
+            Self::Local(row) => row.contrast(x, value),
+            Self::Raw => value,
+        }
+    }
+}
+
 fn finish(
     anchor: [i64; 3],
     origin: [i64; 3],

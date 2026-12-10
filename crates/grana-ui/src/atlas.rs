@@ -63,7 +63,7 @@ pub struct GlyphRequest {
 
 #[derive(Clone, Copy, Debug)]
 pub struct GlyphSlot {
-    pub uv: [f32; 4],
+    pub(crate) uv: [f32; 4],
     pub left: i32,
     pub top: i32,
     pub width: u32,

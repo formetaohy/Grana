@@ -214,8 +214,49 @@ impl SurfaceFilter {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Threshold {
+    Local(f32),
+    Absolute(f32),
+}
+
+impl Threshold {
+    pub fn local(value: f32) -> Self {
+        assert!(
+            (0.0..=1.0).contains(&value),
+            "a local threshold is a fraction of the local intensity range"
+        );
+        Self::Local(value)
+    }
+
+    pub fn absolute(value: f32) -> Self {
+        assert!(
+            value.is_finite(),
+            "an absolute threshold is a raw intensity"
+        );
+        Self::Absolute(value)
+    }
+
+    pub fn value(self) -> f32 {
+        match self {
+            Self::Local(value) | Self::Absolute(value) => value,
+        }
+    }
+
+    pub fn is_absolute(self) -> bool {
+        matches!(self, Self::Absolute(_))
+    }
+
+    fn valid(self) -> bool {
+        match self {
+            Self::Local(value) => (0.0..=1.0).contains(&value),
+            Self::Absolute(value) => value.is_finite(),
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct SurfaceParams {
-    threshold: f32,
+    threshold: Threshold,
     grain: Reach,
     split: f32,
     min_volume: f32,
@@ -225,16 +266,13 @@ pub struct SurfaceParams {
 impl SurfaceParams {
     pub const FIELD_COUNT: usize = 10;
     pub fn new(
-        threshold: f32,
+        threshold: Threshold,
         grain: Reach,
         split: f32,
         min_volume: f32,
         filter: SurfaceFilter,
     ) -> Self {
-        assert!(
-            (0.0..=1.0).contains(&threshold),
-            "a surface threshold is a fraction of the local intensity range"
-        );
+        assert!(threshold.valid(), "a surface threshold is well formed");
         assert!(
             (0.0..=1.0).contains(&split),
             "a surface split is a fraction of the peak reach"
@@ -252,7 +290,7 @@ impl SurfaceParams {
         }
     }
 
-    pub fn threshold(self) -> f32 {
+    pub fn threshold(self) -> Threshold {
         self.threshold
     }
 
@@ -299,7 +337,7 @@ impl SurfaceParams {
 
     pub fn field(&self, index: usize) -> Option<f32> {
         match index {
-            0 => Some(self.threshold),
+            0 => Some(self.threshold.value()),
             1..=3 => self.grain.along(index - 1),
             4 => Some(self.split),
             5 => Some(self.min_volume),
@@ -313,7 +351,10 @@ impl SurfaceParams {
 
     pub fn set_field(&mut self, index: usize, value: f32) -> bool {
         match index {
-            0 => self.set_threshold(value),
+            0 => self.set_threshold(match self.threshold {
+                Threshold::Local(_) => Threshold::Local(value),
+                Threshold::Absolute(_) => Threshold::Absolute(value),
+            }),
             1..=3 => match self.grain.with_axis(index - 1, value) {
                 Some(grain) => {
                     self.grain = grain;
@@ -331,8 +372,8 @@ impl SurfaceParams {
         }
     }
 
-    pub(crate) fn set_threshold(&mut self, threshold: f32) -> bool {
-        if !(0.0..=1.0).contains(&threshold) {
+    pub fn set_threshold(&mut self, threshold: Threshold) -> bool {
+        if !threshold.valid() {
             return false;
         }
         self.threshold = threshold;
@@ -361,29 +402,39 @@ impl SurfaceParams {
 }
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct FilamentParams {
-    threshold: f32,
+    threshold: Threshold,
     min_length: f32,
+    min_diameter: f32,
+    max_diameter: f32,
 }
 
 impl FilamentParams {
-    pub const FIELD_COUNT: usize = 2;
+    pub const FIELD_COUNT: usize = 4;
 
-    pub fn new(threshold: f32, min_length: f32) -> Self {
-        assert!(
-            (0.0..=1.0).contains(&threshold),
-            "a filament threshold is a fraction of the local intensity range"
-        );
+    pub fn new(
+        threshold: Threshold,
+        min_length: f32,
+        min_diameter: f32,
+        max_diameter: f32,
+    ) -> Self {
+        assert!(threshold.valid(), "a filament threshold is well formed");
         assert!(
             min_length.is_finite() && min_length > 0.0,
             "a filament length filter must be a positive length"
         );
+        assert!(
+            min_diameter.is_finite() && min_diameter >= 0.0 && max_diameter >= min_diameter,
+            "a filament diameter filter spans a non negative length range"
+        );
         Self {
             threshold,
             min_length,
+            min_diameter,
+            max_diameter,
         }
     }
 
-    pub fn threshold(self) -> f32 {
+    pub fn threshold(self) -> Threshold {
         self.threshold
     }
 
@@ -391,24 +442,39 @@ impl FilamentParams {
         self.min_length
     }
 
+    pub fn min_diameter(self) -> f32 {
+        self.min_diameter
+    }
+
+    pub fn max_diameter(self) -> f32 {
+        self.max_diameter
+    }
+
     pub fn field(&self, index: usize) -> Option<f32> {
         match index {
-            0 => Some(self.threshold),
+            0 => Some(self.threshold.value()),
             1 => Some(self.min_length),
+            2 => Some(self.min_diameter),
+            3 => Some(self.max_diameter),
             _ => None,
         }
     }
 
     pub fn set_field(&mut self, index: usize, value: f32) -> bool {
         match index {
-            0 => self.set_threshold(value),
+            0 => self.set_threshold(match self.threshold {
+                Threshold::Local(_) => Threshold::Local(value),
+                Threshold::Absolute(_) => Threshold::Absolute(value),
+            }),
             1 => self.set_min_length(value),
+            2 => self.set_min_diameter(value),
+            3 => self.set_max_diameter(value),
             _ => false,
         }
     }
 
-    pub(crate) fn set_threshold(&mut self, threshold: f32) -> bool {
-        if !(0.0..=1.0).contains(&threshold) {
+    pub fn set_threshold(&mut self, threshold: Threshold) -> bool {
+        if !threshold.valid() {
             return false;
         }
         self.threshold = threshold;
@@ -419,7 +485,12 @@ impl FilamentParams {
         let length = stretch
             .scalar()
             .expect("a non-uniform voxel size cannot carry a filament length");
-        Self::new(self.threshold, self.min_length * length)
+        Self::new(
+            self.threshold,
+            self.min_length * length,
+            self.min_diameter * length,
+            self.max_diameter * length,
+        )
     }
 
     pub(crate) fn set_min_length(&mut self, min_length: f32) -> bool {
@@ -427,6 +498,22 @@ impl FilamentParams {
             return false;
         }
         self.min_length = min_length;
+        true
+    }
+
+    pub(crate) fn set_min_diameter(&mut self, min_diameter: f32) -> bool {
+        if !min_diameter.is_finite() || min_diameter < 0.0 || min_diameter > self.max_diameter {
+            return false;
+        }
+        self.min_diameter = min_diameter;
+        true
+    }
+
+    pub(crate) fn set_max_diameter(&mut self, max_diameter: f32) -> bool {
+        if !max_diameter.is_finite() || max_diameter < 0.0 || max_diameter < self.min_diameter {
+            return false;
+        }
+        self.max_diameter = max_diameter;
         true
     }
 }

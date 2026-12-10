@@ -19,7 +19,14 @@ pub(super) struct Filament {
     pub statistics: FilamentStatistics,
 }
 
-pub(super) fn trace(mask: &[u8], distance: &[u16], grid: &Grid, min_length: f32) -> Vec<Filament> {
+pub(super) fn trace(
+    mask: &[u8],
+    distance: &[u16],
+    grid: &Grid,
+    min_length: f32,
+    min_diameter: f32,
+    max_diameter: f32,
+) -> Vec<Filament> {
     let mut spanning = Spanning::new(mask, grid);
     if spanning.len() < 2 {
         return Vec::new();
@@ -31,7 +38,7 @@ pub(super) fn trace(mask: &[u8], distance: &[u16], grid: &Grid, min_length: f32)
         .iter()
         .filter_map(|component| {
             let mut graph = Graph::new(&component.members, &component.edges, grid);
-            graph.filament(grid, &radius, min_length)
+            graph.filament(grid, &radius, min_length, min_diameter, max_diameter)
         })
         .collect::<Vec<_>>();
     filaments.sort_by(|left, right| {
@@ -351,6 +358,8 @@ impl Graph {
         grid: &Grid,
         radius: &impl Fn(usize) -> f32,
         min_length: f32,
+        min_diameter: f32,
+        max_diameter: f32,
     ) -> Option<Filament> {
         self.merge_junctions();
         self.prune(min_length);
@@ -374,6 +383,9 @@ impl Graph {
         let skeleton = centreline(&shaped);
         let measures = skeleton.measures();
         let (length, diameter) = (measures.length(), measures.diameter());
+        if diameter < f64::from(min_diameter) || diameter > f64::from(max_diameter) {
+            return None;
+        }
         let mut alive = Vec::new();
         let mut low = [f32::INFINITY; 3];
         let mut high = [f32::NEG_INFINITY; 3];

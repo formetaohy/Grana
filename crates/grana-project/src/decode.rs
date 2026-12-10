@@ -1423,7 +1423,7 @@ impl Decode for ObjectParams {
                 )))
             }
             ObjectKind::Surfaces => {
-                let threshold = unit(reader.f32()?)?;
+                let raw = reader.f32()?;
                 let grain = reach(reader)?;
                 let split = unit(reader.f32()?)?;
                 let min_volume = non_negative(reader.f32()?)?;
@@ -1431,6 +1431,14 @@ impl Decode for ObjectParams {
                 let closing = non_negative(reader.f32()?)?;
                 let min_sphericity = unit(reader.f32()?)?;
                 let min_mean_intensity = unit(reader.f32()?)?;
+                let threshold = if reader.since(113) && reader.bool()? {
+                    if !raw.is_finite() {
+                        return Err(FAULT_VALUE);
+                    }
+                    grana_object::Threshold::absolute(raw)
+                } else {
+                    grana_object::Threshold::local(unit(raw)?)
+                };
                 Ok(Self::Surfaces(grana_object::SurfaceParams::new(
                     threshold,
                     grain,
@@ -1445,10 +1453,36 @@ impl Decode for ObjectParams {
                 )))
             }
             ObjectKind::Filaments => {
-                let threshold = unit(reader.f32()?)?;
+                let raw = reader.f32()?;
                 let min_length = positive(reader.f32()?)?;
+                let (threshold, min_diameter, max_diameter) = if reader.since(113) {
+                    let absolute = reader.bool()?;
+                    let min_diameter = non_negative(reader.f32()?)?;
+                    let max_diameter = reader.f32()?;
+                    if max_diameter.is_nan() || max_diameter < min_diameter {
+                        return Err(FAULT_VALUE);
+                    }
+                    let threshold = if absolute {
+                        if !raw.is_finite() {
+                            return Err(FAULT_VALUE);
+                        }
+                        grana_object::Threshold::absolute(raw)
+                    } else {
+                        grana_object::Threshold::local(unit(raw)?)
+                    };
+                    (threshold, min_diameter, max_diameter)
+                } else {
+                    (
+                        grana_object::Threshold::local(unit(raw)?),
+                        0.0,
+                        f32::INFINITY,
+                    )
+                };
                 Ok(Self::Filaments(grana_object::FilamentParams::new(
-                    threshold, min_length,
+                    threshold,
+                    min_length,
+                    min_diameter,
+                    max_diameter,
                 )))
             }
             ObjectKind::Cells => {

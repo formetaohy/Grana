@@ -144,6 +144,7 @@ pub struct TopologyInfo {
     detection: usize,
     placement: Level,
     span: f32,
+    minimum: f32,
     seeds: usize,
 }
 
@@ -160,16 +161,22 @@ impl TopologyInfo {
             detection,
             placement,
             span: 0.0,
+            minimum: 0.0,
             seeds: 0,
         }
     }
 
-    pub fn with_sampling(mut self, span: f32, seeds: usize) -> Self {
+    pub fn with_sampling(mut self, span: f32, minimum: f32, seeds: usize) -> Self {
         assert!(
             span.is_finite() && span >= 0.0,
             "a surface intensity span is a non negative range"
         );
+        assert!(
+            minimum.is_finite(),
+            "a surface intensity minimum is a raw intensity"
+        );
         self.span = span;
+        self.minimum = minimum;
         self.seeds = seeds;
         self
     }
@@ -194,6 +201,10 @@ impl TopologyInfo {
         self.span
     }
 
+    pub fn minimum(self) -> f32 {
+        self.minimum
+    }
+
     pub fn seeds(self) -> usize {
         self.seeds
     }
@@ -204,6 +215,7 @@ impl TopologyInfo {
             && self.detection == other.detection
             && self.placement == other.placement
             && self.span == other.span
+            && self.minimum == other.minimum
     }
 
     pub fn rebased(self, shift: [f32; 3]) -> Self {
@@ -220,7 +232,7 @@ impl TopologyInfo {
             self.detection,
             self.placement.rescaled(stretch),
         )
-        .with_sampling(self.span, self.seeds)
+        .with_sampling(self.span, self.minimum, self.seeds)
     }
 }
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -483,9 +495,11 @@ impl SurfaceTopology {
                 seam.saddle(),
             )
         }));
-        let info = self
-            .info
-            .with_sampling(self.info.span(), self.info.seeds() + other.info.seeds());
+        let info = self.info.with_sampling(
+            self.info.span(),
+            self.info.minimum(),
+            self.info.seeds() + other.info.seeds(),
+        );
         Some(Self::new(
             info,
             basins,
@@ -570,6 +584,7 @@ impl SurfaceTopology {
         for basin in patches.basins() {
             writer.u32(*basin);
         }
+        writer.f32(info.minimum());
         drop(writer);
         assert_eq!(
             bytes.len(),
@@ -702,6 +717,15 @@ impl SurfaceTopology {
             if reader.u32().ok()? as usize >= basin_count {
                 return None;
             }
+        }
+        match reader.remaining() {
+            0 => {}
+            4 => {
+                if !reader.f32().ok()?.is_finite() {
+                    return None;
+                }
+            }
+            _ => return None,
         }
         reader.done().ok()?;
         Some(basin_count)
@@ -845,6 +869,11 @@ impl SurfaceTopology {
             }
             tagged_basins.push(basin);
         }
+        let (minimum, sampled) = match reader.remaining() {
+            0 => (0.0, false),
+            4 => (finite(reader.f32()?)?, true),
+            _ => return Err(FAULT_VALUE),
+        };
         reader.done()?;
         let patches = SurfacePatches::new(
             decoded_positions,
@@ -853,8 +882,11 @@ impl SurfaceTopology {
             tagged_basins,
         );
         Ok(Self::new(
-            TopologyInfo::new(resolution, channels, detection, placement)
-                .with_sampling(span, seeds),
+            TopologyInfo::new(resolution, channels, detection, placement).with_sampling(
+                if sampled { span } else { 0.0 },
+                minimum,
+                seeds,
+            ),
             basins,
             accumulators,
             seams,
@@ -874,6 +906,7 @@ impl SurfaceTopology {
             + size_of_val(patches.normals())
             + size_of_val(patches.triangles())
             + size_of_val(patches.basins())
+            + size_of::<f32>()
     }
 }
 

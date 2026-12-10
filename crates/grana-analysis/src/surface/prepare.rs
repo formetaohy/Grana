@@ -128,6 +128,7 @@ impl Tile<'_> {
                 .expect("a surface tile holds its band"),
         );
         let threshold = pass.plan.threshold;
+        let removed = REMOVED * threshold.abs().max(1.0);
         let first = origin[0] + SHIFT;
         let last = first + field_dims[0];
         let head = first / WORD;
@@ -168,12 +169,13 @@ impl Tile<'_> {
                             continue;
                         }
                         let contrast = field_row.contrast(voxel[0], value);
+                        let score = pass.plan.score(contrast, value);
                         let inside = solid.get(voxel, anchor);
-                        field[slot] = match (inside, contrast >= threshold) {
-                            (true, true) => contrast,
+                        field[slot] = match (inside, score >= threshold) {
+                            (true, true) => score,
                             (true, false) => threshold,
-                            (false, true) => threshold - REMOVED,
-                            (false, false) => contrast,
+                            (false, true) => threshold - removed,
+                            (false, false) => score,
                         };
                     }
                 }
