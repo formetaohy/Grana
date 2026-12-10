@@ -29,10 +29,11 @@ impl Sampler {
         }
         let mut near = [f32::INFINITY; 3];
         let mut far = [f32::NEG_INFINITY; 3];
+        let span = reach.axes();
         for corner in 0..8 {
             let probe = [0, 1, 2].map(|axis| match corner & (1 << axis) {
-                0 => point[axis] - reach.along(axis),
-                _ => point[axis] + reach.along(axis),
+                0 => point[axis] - span[axis],
+                _ => point[axis] + span[axis],
             });
             let voxel = level.voxel_of(probe);
             for axis in 0..3 {

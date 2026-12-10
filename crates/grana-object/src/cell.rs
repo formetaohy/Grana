@@ -139,10 +139,6 @@ impl CellSet {
         })
     }
 
-    pub fn lod_ready(&self) -> bool {
-        self.bodies.lod_ready()
-    }
-
     pub fn rebased(&self, reframe: &Reframe<'_>) -> Result<Self, grana_geometry::Error> {
         Ok(Self {
             bodies: self.bodies.rebased(reframe)?,

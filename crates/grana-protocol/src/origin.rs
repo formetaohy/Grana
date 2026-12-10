@@ -75,10 +75,6 @@ impl OriginSpec {
         self.fingerprint.as_deref()
     }
 
-    pub fn algorithms(&self) -> &[AlgorithmSpec] {
-        &self.algorithms
-    }
-
     pub fn sets(&self) -> &[ExpectedSpec] {
         &self.sets
     }

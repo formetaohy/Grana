@@ -45,7 +45,7 @@ pub use surface::{
     SurfacePatches, SurfaceSet, SurfaceStatistics, SurfaceTopology, TopologyInfo, Truncation,
 };
 pub use track::{
-    Link, LinkConfidence, NodeRef, SolvedConfidence, Track, TrackDetection, TrackLink, TrackNode,
-    TrackSet, TrackStatistics, grouped_tracks,
+    Link, LinkConfidence, SolvedConfidence, Track, TrackDetection, TrackLink, TrackNode, TrackSet,
+    TrackStatistics, grouped_tracks,
 };
 pub use weight::{SpotWeight, SpotWeightSampler};

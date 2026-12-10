@@ -265,12 +265,12 @@ impl TableRequest {
         }))
     }
 
-    pub fn with_basis(mut self, basis: Arc<Table>) -> Self {
+    pub(crate) fn with_basis(mut self, basis: Arc<Table>) -> Self {
         self.basis = Some(basis);
         self
     }
 
-    pub fn with_retained(mut self, retained: Vec<String>) -> Self {
+    pub(crate) fn with_retained(mut self, retained: Vec<String>) -> Self {
         self.retained = retained;
         self
     }

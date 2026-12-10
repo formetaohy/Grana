@@ -286,7 +286,7 @@ impl Camera {
         self.pixels_per_world_at(height.max(1) as f32)
     }
 
-    pub fn pixels_per_world_at(&self, height: f32) -> f32 {
+    pub(crate) fn pixels_per_world_at(&self, height: f32) -> f32 {
         let height = match self.tile {
             Some(tile) => height / tile.size[1] as f32 * tile.frame[1] as f32,
             None => height,

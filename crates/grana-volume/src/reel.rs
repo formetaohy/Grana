@@ -5,7 +5,7 @@ pub struct Reel {
 }
 
 impl Reel {
-    pub const HORIZON: u32 = 1;
+    pub(crate) const HORIZON: u32 = 1;
 
     pub fn new(frames: u32, current: u32) -> Self {
         assert!(frames > 0, "a reel carries at least one frame");

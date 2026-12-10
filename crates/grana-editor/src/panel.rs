@@ -105,7 +105,7 @@ impl Panel {
         Panel::Animation,
     ];
 
-    pub const VIEWED: [Panel; 7] = [
+    pub(crate) const VIEWED: [Panel; 7] = [
         Panel::Statistics,
         Panel::Tracks,
         Panel::Colocalization,

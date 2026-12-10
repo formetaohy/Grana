@@ -153,7 +153,7 @@ pub fn conflicts(qualities: &[&Quality]) -> Vec<Conflict> {
     found
 }
 
-pub fn blocked_keys(qualities: &[&Quality]) -> std::collections::HashSet<String> {
+pub(crate) fn blocked_keys(qualities: &[&Quality]) -> std::collections::HashSet<String> {
     let mut blocked = std::collections::HashSet::new();
     for first in qualities {
         for second in qualities {

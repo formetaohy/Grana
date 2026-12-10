@@ -325,14 +325,14 @@ impl Coloc {
         self.revision
     }
 
-    pub fn grow_channel(&mut self, channels: usize) {
+    pub(crate) fn grow_channel(&mut self, channels: usize) {
         if self.pair.is_none() && channels >= 2 {
             self.pair = Some(ColocPair::new(0, 1));
             self.revision = Revision::mint();
         }
     }
 
-    pub fn rebuild_channels(&mut self, channels: usize) {
+    pub(crate) fn rebuild_channels(&mut self, channels: usize) {
         let pair = self
             .pair
             .filter(|pair| pair.a() < channels && pair.b() < channels);

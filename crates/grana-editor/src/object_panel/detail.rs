@@ -127,7 +127,10 @@ pub(super) fn params<'a>(
     if let Some(segment) = set.provenance().segment() {
         for (index, field) in SEGMENT_FIELDS.iter().enumerate() {
             let (minimum, maximum) = bounds(field, spacing, world);
-            let value = segment.field(index).clamp(minimum, maximum);
+            let Some(value) = segment.field(index) else {
+                continue;
+            };
+            let value = value.clamp(minimum, maximum);
             let readout = format!("{value:.3}{}", field.unit.suffix(space));
             let label = capitalized(&grana_i18n::object::parameter(language, field.label));
             let segment = segment.clone();
@@ -154,8 +157,13 @@ pub(super) fn params<'a>(
     let mut index = 0;
     while index < fields.len() {
         if lateral_pair(fields, index) {
-            let x = params.value(index);
-            let y = params.value(index + 1);
+            let (x, y) = match (params.value(index), params.value(index + 1)) {
+                (Some(x), Some(y)) => (x, y),
+                _ => {
+                    index += 2;
+                    continue;
+                }
+            };
             if spacing.x() == spacing.y() && x == y {
                 let field = fields[index];
                 let (minimum, maximum) = pair_bounds(&field, spacing, world);
@@ -187,7 +195,9 @@ pub(super) fn params<'a>(
                     let field = *field;
                     let axis = axis_index(field.axis);
                     let (minimum, maximum) = bounds(&field, spacing, world);
-                    let requested = params.value(slot);
+                    let Some(requested) = params.value(slot) else {
+                        continue;
+                    };
                     let value = requested.clamp(minimum, maximum);
                     let applied = limited(kind, params, spacing, slot, axis);
                     let readout =
@@ -219,7 +229,9 @@ pub(super) fn params<'a>(
         } else {
             let field = fields[index];
             let (minimum, maximum) = bounds(&field, spacing, world);
-            let requested = params.value(index);
+            let Some(requested) = params.value(index) else {
+                continue;
+            };
             let value = requested.clamp(minimum, maximum);
             let applied = limited(kind, params, spacing, index, axis_index(field.axis));
             let readout = readout_text(language, requested, value, applied, field.unit, space);
@@ -282,11 +294,11 @@ fn limited(
     let (value, limit) = match (kind, params) {
         (ObjectKind::Spots, ObjectParams::Spots(params)) if index <= 2 => {
             let applied = grana_analysis::applied::spot(spacing, params.diameter());
-            (applied.value(axis), applied.limit(axis))
+            axis_applied(applied.applied(), applied.limits(), axis)?
         }
         (ObjectKind::Surfaces, ObjectParams::Surfaces(params)) if (1..=3).contains(&index) => {
             let applied = grana_analysis::applied::grain(spacing, params.grain());
-            (applied.value(axis), applied.limit(axis))
+            axis_applied(applied.applied(), applied.limits(), axis)?
         }
         (ObjectKind::Surfaces, ObjectParams::Surfaces(params)) if index == 6 || index == 7 => {
             let requested = if index == 6 {
@@ -299,11 +311,22 @@ fn limited(
         }
         (ObjectKind::Cells, ObjectParams::Cells(params)) if (1..=3).contains(&index) => {
             let applied = grana_analysis::applied::nucleus(spacing, params.grain());
-            (applied.value(axis), applied.limit(axis))
+            axis_applied(applied.applied(), applied.limits(), axis)?
         }
         _ => return None,
     };
     limit.map(|limit| (value, limit))
+}
+
+fn axis_applied(
+    values: [f32; 3],
+    limits: [Option<Limit>; 3],
+    axis: usize,
+) -> Option<(f32, Option<Limit>)> {
+    Some((
+        values.get(axis).copied()?,
+        limits.get(axis).copied().flatten(),
+    ))
 }
 
 fn readout_text(

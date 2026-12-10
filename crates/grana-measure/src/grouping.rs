@@ -5,12 +5,12 @@ use crate::metric::Measurement;
 use crate::sample::Sample;
 use crate::table::Table;
 
-pub const CLASS_KEY: &str = "class";
-pub const CLASS_LABEL: &str = "class";
+pub(crate) const CLASS_KEY: &str = "class";
+pub(crate) const CLASS_LABEL: &str = "class";
 pub const CLASS_MINIMUM: u32 = 2;
 pub const CLASS_MAXIMUM: u32 = 64;
 
-pub fn class_column() -> Column {
+pub(crate) fn class_column() -> Column {
     Column::new(CLASS_LABEL, CLASS_KEY, Unit::Count, 0).possibly_absent()
 }
 

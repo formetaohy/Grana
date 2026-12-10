@@ -31,7 +31,7 @@ impl Measured {
         }
     }
 
-    pub fn is_present_and(self, test: impl FnOnce(f64) -> bool) -> bool {
+    pub(crate) fn is_present_and(self, test: impl FnOnce(f64) -> bool) -> bool {
         match self {
             Self::Value { value, .. } => test(value),
             Self::Absent => false,

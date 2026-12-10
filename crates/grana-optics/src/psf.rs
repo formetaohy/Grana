@@ -80,7 +80,7 @@ impl PsfParams {
         self.depth
     }
 
-    pub fn with_depth(self, depth: f32) -> Self {
+    pub(crate) fn with_depth(self, depth: f32) -> Self {
         Self::new(
             self.numerical_aperture,
             self.wavelength,
@@ -382,7 +382,7 @@ impl KernelBank {
         }
     }
 
-    pub fn from_kernels(kernels: &[Kernel], planes: u32) -> Self {
+    pub(crate) fn from_kernels(kernels: &[Kernel], planes: u32) -> Self {
         assert!(
             !kernels.is_empty() && kernels.len() <= LAYER_LIMIT as usize,
             "a kernel bank holds one to {LAYER_LIMIT} point spread functions"

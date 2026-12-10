@@ -40,9 +40,10 @@ impl Bounds {
     }
 
     pub fn scaled(self, stretch: Stretch) -> Self {
+        let factor = stretch.axes();
         Self::new(
-            [0, 1, 2].map(|axis| self.min[axis] * stretch.along(axis)),
-            [0, 1, 2].map(|axis| self.max[axis] * stretch.along(axis)),
+            [0, 1, 2].map(|axis| self.min[axis] * factor[axis]),
+            [0, 1, 2].map(|axis| self.max[axis] * factor[axis]),
         )
     }
 }

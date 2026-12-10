@@ -80,7 +80,7 @@ impl Rect {
             && other.min.y < self.max.y
     }
 
-    pub fn contains_rect(self, other: Self) -> bool {
+    pub(crate) fn contains_rect(self, other: Self) -> bool {
         other.min.x >= self.min.x
             && other.min.y >= self.min.y
             && other.max.x <= self.max.x
@@ -112,7 +112,7 @@ impl Rect {
         self.shrink2(Vec2::splat(amount))
     }
 
-    pub fn expand2(self, amount: Vec2) -> Self {
+    pub(crate) fn expand2(self, amount: Vec2) -> Self {
         Rect {
             min: self.min - amount,
             max: self.max + amount,

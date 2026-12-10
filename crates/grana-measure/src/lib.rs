@@ -29,31 +29,26 @@ pub use child::{Child, ChildField, ChildMetric};
 pub use classifier::{Classifier, ClassifierState, SCORE_KEY, SCORE_LABEL};
 pub use cluster::{ClusterSample, ClusteredWelch};
 pub use coloc::{
-    COLOC_BINS_MAX, COLOC_BINS_MIN, COLOC_BLOCK_DEFAULT, COLOC_BLOCK_MAX,
-    COLOC_PERMUTATIONS_DEFAULT, COLOC_PERMUTATIONS_MAX, ColocCell, ColocCost, ColocFrame,
-    ColocJoint, ColocMetric, ColocMoments, ColocPair, ColocPrecision, ColocSample, ColocSeries,
-    ColocSeriesInfo, ColocSettings, ColocSignificance, ColocStatistics, ColocThresholdRange,
-    ColocThresholds, ObjectColoc, ObjectColocValue,
+    COLOC_BINS_MAX, COLOC_BINS_MIN, COLOC_BLOCK_MAX, COLOC_PERMUTATIONS_MAX, ColocCell, ColocCost,
+    ColocFrame, ColocJoint, ColocMetric, ColocMoments, ColocPair, ColocPrecision, ColocSample,
+    ColocSeries, ColocSeriesInfo, ColocSettings, ColocSignificance, ColocStatistics,
+    ColocThresholdRange, ColocThresholds, ObjectColoc, ObjectColocValue,
 };
 pub use column::{
     Column, Dimension, Unit, area_key, dimension_of, header_of, length_key, speed_key, volume_key,
 };
 pub use filter::Filter;
 pub use frame::{Frame, FrameSource, Kind};
-pub use grouping::{
-    CLASS_KEY, CLASS_LABEL, CLASS_MAXIMUM, CLASS_MINIMUM, Grouping, Quantile, Threshold,
-    class_column,
-};
+pub use grouping::{CLASS_MAXIMUM, CLASS_MINIMUM, Grouping, Quantile, Threshold};
 pub use lasso::Lasso;
 pub use mask::Mask;
-pub use math::student_two_sided;
 pub use measured::Measured;
 pub use metric::{Measurement, Statistic, TrackMeasurement};
 pub use nearest::Nearest;
 pub use pair::PairExport;
 pub use plot::{
-    DENSITY_POINTS, Distribution, DistributionGroup, DistributionSeries, Histogram, MeasureView,
-    Plot, PlotAxis, Population, Scatter, Summary, Trend, TrendPoint,
+    Distribution, DistributionGroup, DistributionSeries, Histogram, MeasureView, Plot, PlotAxis,
+    Population, Scatter, Summary, Trend, TrendPoint,
 };
 pub use points::Points;
 pub use random::SplitMix64;
@@ -65,9 +60,6 @@ pub use significance::{
 };
 pub use spatial::{
     Census, Enrichment, EnrichmentClass, EnrichmentPair, NearestNeighbour, NearestNeighbourPoint,
-    Ripley, RipleyPoint, RipleyTest, Window, neighbour_distances,
+    Ripley, RipleyPoint, RipleyTest, Window,
 };
-pub use table::{
-    Aggregate, ColumnValues, Group, NEIGHBOUR_LABEL, Objects, Observation, Table, channel_keys,
-    neighbour_key,
-};
+pub use table::{Aggregate, ColumnValues, Group, Objects, Observation, Table, channel_keys};

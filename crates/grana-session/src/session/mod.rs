@@ -937,7 +937,7 @@ impl Session {
             self.tasks.start_materialize(request);
         }
     }
-    pub fn settle_measure(&mut self) -> bool {
+    pub(crate) fn settle_measure(&mut self) -> bool {
         let Some(slot) = self.tasks.measure.as_mut() else {
             return false;
         };
@@ -1013,16 +1013,10 @@ impl Session {
     pub fn listing(&self) -> bool {
         self.tasks.listing()
     }
-    pub fn materializing(&self) -> bool {
-        self.tasks.materializing()
-    }
-    pub fn plotting(&self) -> bool {
-        self.tasks.plotting()
-    }
     pub fn deriving(&self) -> bool {
         self.tasks.deriving()
     }
-    pub fn write_progress(&self) -> Option<(Label, usize, usize)> {
+    pub(crate) fn write_progress(&self) -> Option<(Label, usize, usize)> {
         self.tasks.progress().or_else(|| self.surface_progress())
     }
     pub fn request(&mut self, stream: Stream<'_>) {

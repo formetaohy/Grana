@@ -157,7 +157,7 @@ impl Text {
         saturated
     }
 
-    pub fn set_pixels_per_point(&mut self, pixels_per_point: f32) {
+    pub(crate) fn set_pixels_per_point(&mut self, pixels_per_point: f32) {
         self.pixels_per_point = pixels_per_point;
     }
 
@@ -421,7 +421,7 @@ impl Text {
         );
     }
 
-    pub fn icon_contours(
+    pub(crate) fn icon_contours(
         &mut self,
         character: char,
         style: GlyphStyle,

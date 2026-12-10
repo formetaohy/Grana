@@ -49,7 +49,7 @@ impl ObjectAnchor {
             .min(other.clearance_of(self.position, voxel))
     }
 
-    pub fn clearance_of(self, point: [f32; 3], voxel: Spacing) -> f32 {
+    pub(crate) fn clearance_of(self, point: [f32; 3], voxel: Spacing) -> f32 {
         let low = self.bounds.min();
         let high = self.bounds.max();
         let gap = [0, 1, 2].map(|axis| {

@@ -28,7 +28,7 @@ pub use budget::Budget;
 pub use cell::{Band, CellField, CellSeed, GrowField, Growth, cell_band, cell_level};
 pub use channel::ChannelSet;
 pub use close::{HALO as CLOSE_HALO, slab as close_slab};
-pub use coloc::{ColocRead, ColocSampling, ColocScan, ColocScanConfig, coloc_sampling};
+pub use coloc::{ColocSampling, ColocScan, ColocScanConfig, coloc_sampling};
 pub use cube::{CUBE, CubeSet, PAD, offset};
 pub use drift::{
     BLOCK, Blocks, Lattice, Sample, Smoothing, blocks as drift_blocks,
@@ -42,9 +42,9 @@ pub use label::{LabelBuilder, LabelSlab, truncated_objects};
 pub use localization_drift::{
     LocalizationDrift, LocalizationFrames, LocalizationPoint, localization_drift,
 };
-pub use object_coloc::{LabelRead, ObjectColocScan, object_coloc_level};
+pub use object_coloc::{ObjectColocScan, object_coloc_level};
 pub use relation::{ObjectShape, Reference, RelationRun, relate_frames};
-pub use scan::{ChannelRead, SpotScanner, SpotSetup, spot_level};
+pub use scan::{SpotScanner, SpotSetup, spot_level};
 pub use schedule::{Delivery, Run, ordered, parallel, workers};
 pub use surface::{
     SeedPolicy, Sources, SurfaceBuilder, SurfaceScan, SurfaceWorker, apply, merge, recut, split,

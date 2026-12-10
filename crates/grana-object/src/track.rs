@@ -8,7 +8,7 @@ use crate::TrackLayout;
 use crate::identity::{ObjectId, TrackId, TrackIdSource, TrackIds};
 use crate::lineage::Lineage;
 
-pub type NodeRef = (u32, ObjectId);
+pub(crate) type NodeRef = (u32, ObjectId);
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct TrackDetection {
@@ -298,7 +298,11 @@ impl TrackSet {
         Self::with_links(frame_interval, tracks, Vec::new())
     }
 
-    pub fn with_links(frame_interval: f32, tracks: Vec<Track>, links: Vec<TrackLink>) -> Self {
+    pub(crate) fn with_links(
+        frame_interval: f32,
+        tracks: Vec<Track>,
+        links: Vec<TrackLink>,
+    ) -> Self {
         match Self::try_with_links(frame_interval, tracks, links) {
             Ok(set) => set,
             Err(fault) => panic!("{fault}"),
@@ -629,7 +633,7 @@ impl TrackSet {
         self.parents(id).next().map(TrackLink::parent)
     }
 
-    pub fn child_links(&self, id: TrackId) -> impl Iterator<Item = TrackLink> + '_ {
+    pub(crate) fn child_links(&self, id: TrackId) -> impl Iterator<Item = TrackLink> + '_ {
         let parent = id.raw();
         let range = self
             .links
@@ -734,23 +738,6 @@ impl TrackSet {
         })
     }
 
-    pub fn can_merge(
-        &self,
-        first: (u32, ObjectId),
-        second: (u32, ObjectId),
-        child: (u32, ObjectId),
-    ) -> bool {
-        let lineage = Lineage::of(self);
-        let (Some(first), Some(second), Some(child)) = (
-            lineage.node_at(first.0, first.1),
-            lineage.node_at(second.0, second.1),
-            lineage.node_at(child.0, child.1),
-        ) else {
-            return false;
-        };
-        lineage.can_merge(first, second, child)
-    }
-
     pub fn merge(
         &self,
         first: (u32, ObjectId),
@@ -790,12 +777,6 @@ impl TrackSet {
             lineage.can_reparent(child, parent).then_some(())?;
             lineage.reparent(child, parent);
             Some(())
-        })
-    }
-
-    pub fn can_detach(&self, child: (u32, ObjectId)) -> bool {
-        self.track_at(child.0, child.1).is_some_and(|track| {
-            self.begins_track(track, child) && self.parents(track).next().is_some()
         })
     }
 

@@ -2,8 +2,8 @@ use grana_i18n::Fault;
 
 use std::collections::HashMap;
 
-use crate::NodeRef;
 use crate::identity::{ObjectId, TrackId, TrackIdSource, TrackIds};
+use crate::track::NodeRef;
 use crate::{Link, LinkConfidence, Track, TrackLink, TrackNode, TrackSet};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

@@ -471,7 +471,7 @@ impl Smoothing {
         anchor: ANCHOR,
     };
 
-    pub const EXACT: Self = Self {
+    pub(crate) const EXACT: Self = Self {
         neighbour: 0.0,
         anchor: 0.0,
     };

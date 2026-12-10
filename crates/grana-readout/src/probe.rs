@@ -1,9 +1,10 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::ops::Range;
 use std::path::Path;
 use std::sync::Arc;
 
 use grana_volume::{Extent, Measured, VoxelData};
+use openreadout_core::region::Region;
 use openreadout_core::{Dataset, ImageInfo, PixelType, Plane, PlaneIndex};
 
 use crate::error::Error;
@@ -16,34 +17,68 @@ pub(crate) fn measure(
     views: &[View],
     source: u64,
     frames: u32,
+    regional: bool,
 ) -> Result<Vec<Measured>, Error> {
     let extent = Extent::new(info.size_x.max(1), info.size_y.max(1), info.size_z.max(1));
     let mut ranges = Vec::with_capacity(views.len());
     for view in views {
         let mut census = grana_volume::Census::of(extent, frames.max(1));
-        let depths = census
-            .planes()
-            .map(|blocks| blocks[0][2].start)
-            .collect::<Vec<_>>();
         let sampled_times = census_times(frames);
-        let mut planes = BTreeMap::new();
-        for time in &sampled_times {
-            for depth in &depths {
-                if let std::collections::btree_map::Entry::Vacant(slot) =
-                    planes.entry((*time, *depth))
-                {
-                    slot.insert(plane_at(path, dataset, info, view, *depth, source, *time)?);
+        if regional {
+            let mut blocks = Vec::new();
+            for band in census.planes() {
+                blocks.extend_from_slice(band);
+            }
+            let mut planes = HashMap::new();
+            for time in &sampled_times {
+                for block in &blocks {
+                    let key = (*time, block[2].start, block[0].start, block[1].start);
+                    if let std::collections::hash_map::Entry::Vacant(slot) = planes.entry(key) {
+                        slot.insert(region_at(path, dataset, info, view, block, source, *time)?);
+                    }
                 }
             }
+            let measured = census.measure(None, |time, block| {
+                let plane = planes
+                    .get(&(time, block[2].start, block[0].start, block[1].start))
+                    .cloned()
+                    .ok_or_else(|| {
+                        Error::read(path, "the census requests a region it has not read")
+                    })?;
+                let shifted = [
+                    0..block[0].end - block[0].start,
+                    0..block[1].end - block[1].start,
+                    block[2].clone(),
+                ];
+                Ok(samples(&plane, view.sample, &shifted))
+            })?;
+            ranges.push(measured);
+        } else {
+            let depths = census
+                .planes()
+                .map(|blocks| blocks[0][2].start)
+                .collect::<Vec<_>>();
+            let mut planes = BTreeMap::new();
+            for time in &sampled_times {
+                for depth in &depths {
+                    if let std::collections::btree_map::Entry::Vacant(slot) =
+                        planes.entry((*time, *depth))
+                    {
+                        slot.insert(plane_at(path, dataset, info, view, *depth, source, *time)?);
+                    }
+                }
+            }
+            let measured = census.measure(None, |time, block| {
+                let plane = planes
+                    .get(&(time, block[2].start))
+                    .cloned()
+                    .ok_or_else(|| {
+                        Error::read(path, "the census requests a plane it has not read")
+                    })?;
+                Ok(samples(&plane, view.sample, &block))
+            })?;
+            ranges.push(measured);
         }
-        let measured = census.measure(None, |time, block| {
-            let plane = planes
-                .get(&(time, block[2].start))
-                .cloned()
-                .ok_or_else(|| Error::read(path, "the census requests a plane it has not read"))?;
-            Ok(samples(&plane, view.sample, &block))
-        })?;
-        ranges.push(measured);
     }
     Ok(ranges)
 }
@@ -68,13 +103,15 @@ fn plane_at(
     source: u64,
     time: u32,
 ) -> Result<Arc<Plane>, Error> {
-    let key = Key {
+    let key = Key::plane(
         source,
-        level: 0,
+        0,
         time,
-        channel: view.channel,
+        view.channel,
         depth,
-    };
+        info.size_x,
+        info.size_y,
+    );
     plane::planes().load(key, || {
         let plane = dataset
             .read_plane(
@@ -96,6 +133,60 @@ fn plane_at(
             return Err(Error::read(
                 path,
                 "a censused plane lacks the declared samples",
+            ));
+        }
+        Ok(plane)
+    })
+}
+
+fn region_at(
+    path: &Path,
+    dataset: &mut dyn Dataset,
+    info: &ImageInfo,
+    view: &View,
+    block: &[Range<u32>; 3],
+    source: u64,
+    time: u32,
+) -> Result<Arc<Plane>, Error> {
+    let width = block[0].end - block[0].start;
+    let height = block[1].end - block[1].start;
+    let key = Key::window(
+        source,
+        0,
+        time,
+        view.channel,
+        block[2].start,
+        plane::Window::new(block[0].start, block[1].start, width, height),
+    );
+    plane::planes().load(key, || {
+        let plane = dataset
+            .read_region(
+                info.index,
+                PlaneIndex {
+                    c: view.channel,
+                    z: block[2].start,
+                    t: time,
+                },
+                0,
+                Region::new(block[0].start, block[1].start, width, height),
+            )
+            .map_err(|error| Error::read(path, error.to_string()))?;
+        if plane.width != width || plane.height != height {
+            return Err(Error::read(
+                path,
+                "a censused region disagrees with the requested extent",
+            ));
+        }
+        if plane.data.len() != plane.expected_len() {
+            return Err(Error::read(
+                path,
+                "a censused region holds an unexpected size",
+            ));
+        }
+        if usize::try_from(plane.samples_per_pixel).map_or(true, |samples| view.sample >= samples) {
+            return Err(Error::read(
+                path,
+                "a censused region lacks the declared samples",
             ));
         }
         Ok(plane)

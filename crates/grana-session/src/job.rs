@@ -31,7 +31,7 @@ impl Analysis {
         self.input.as_ref()
     }
 
-    pub fn update_input(&mut self, input: Option<Input>) {
+    pub(crate) fn update_input(&mut self, input: Option<Input>) {
         self.input = input;
     }
 
@@ -42,11 +42,11 @@ impl Analysis {
         }
     }
 
-    pub fn with_fallback(self, fallback: Option<grana_scene::SetState>) -> Self {
+    pub(crate) fn with_fallback(self, fallback: Option<grana_scene::SetState>) -> Self {
         Self { fallback, ..self }
     }
 
-    pub fn take_fallback(&mut self) -> Option<grana_scene::SetState> {
+    pub(crate) fn take_fallback(&mut self) -> Option<grana_scene::SetState> {
         self.fallback.take()
     }
 

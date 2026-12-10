@@ -96,7 +96,7 @@ impl Spot {
         )
     }
 
-    pub fn with_group(self, group: Option<u32>) -> Self {
+    pub(crate) fn with_group(self, group: Option<u32>) -> Self {
         Self { group, ..self }
     }
 }

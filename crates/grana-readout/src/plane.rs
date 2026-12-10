@@ -12,6 +12,71 @@ pub(crate) struct Key {
     pub(crate) time: u32,
     pub(crate) channel: u32,
     pub(crate) depth: u32,
+    pub(crate) x: u32,
+    pub(crate) y: u32,
+    pub(crate) width: u32,
+    pub(crate) height: u32,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(crate) struct Window {
+    pub(crate) x: u32,
+    pub(crate) y: u32,
+    pub(crate) width: u32,
+    pub(crate) height: u32,
+}
+
+impl Window {
+    pub(crate) fn new(x: u32, y: u32, width: u32, height: u32) -> Self {
+        Self {
+            x,
+            y,
+            width,
+            height,
+        }
+    }
+}
+
+impl Key {
+    pub(crate) fn window(
+        source: u64,
+        level: u32,
+        time: u32,
+        channel: u32,
+        depth: u32,
+        window: Window,
+    ) -> Self {
+        Self {
+            source,
+            level,
+            time,
+            channel,
+            depth,
+            x: window.x,
+            y: window.y,
+            width: window.width,
+            height: window.height,
+        }
+    }
+
+    pub(crate) fn plane(
+        source: u64,
+        level: u32,
+        time: u32,
+        channel: u32,
+        depth: u32,
+        width: u32,
+        height: u32,
+    ) -> Self {
+        Self::window(
+            source,
+            level,
+            time,
+            channel,
+            depth,
+            Window::new(0, 0, width, height),
+        )
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

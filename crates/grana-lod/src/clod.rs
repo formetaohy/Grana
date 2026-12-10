@@ -787,16 +787,7 @@ fn dilate_borders(
     }
 }
 
-fn merge_nodes(nodes: &[ClodNode], offset: usize, count: usize) -> Result<ClodNode> {
-    Ok(ClodNode {
-        bounds: bounds_merge(nodes[offset..offset + count].iter().map(|n| &n.bounds))?,
-        group: -1,
-        child_offset: offset as u32,
-        child_count: count as u32,
-    })
-}
-
-pub fn clod_default_config(max_triangles: usize) -> Result<ClodConfig> {
+pub(crate) fn clod_default_config(max_triangles: usize) -> Result<ClodConfig> {
     if !(4..=256).contains(&max_triangles) {
         return Err(Error::InvalidArgument("max_triangles must be in 4..=256"));
     }
@@ -826,19 +817,6 @@ pub fn clod_default_config(max_triangles: usize) -> Result<ClodConfig> {
 
         ..ClodConfig::default()
     })
-}
-
-pub fn clod_default_config_rt(max_triangles: usize) -> Result<ClodConfig> {
-    let mut config = clod_default_config(max_triangles)?;
-
-    config.min_triangles = max_triangles / 4;
-
-    config.max_vertices = 256.min(max_triangles * 2);
-
-    config.cluster_spatial = true;
-    config.cluster_fill_weight = 0.5;
-
-    Ok(config)
 }
 
 fn validate_mesh(mesh: &ClodMesh) -> Result<()> {
@@ -902,7 +880,7 @@ fn validate_mesh(mesh: &ClodMesh) -> Result<()> {
     Ok(())
 }
 
-pub fn clod_build<F>(config: ClodConfig, mesh: ClodMesh, mut output: F) -> Result<()>
+pub(crate) fn clod_build<F>(config: ClodConfig, mesh: ClodMesh, mut output: F) -> Result<()>
 where
     F: FnMut(ClodGroup, &[ClodCluster<'_>], &[f32]) -> i32,
 {
@@ -1120,100 +1098,4 @@ where
     }
 
     Ok(())
-}
-
-pub fn clod_local_indices(
-    vertices: &mut [u32],
-    triangles: &mut [u8],
-    indices: &[u32],
-    index_count: usize,
-) -> Result<usize> {
-    meshoptimizer::extract_meshlet_indices(vertices, triangles, indices, index_count)
-}
-
-pub fn clod_build_hierarchy_bound(
-    group_count: usize,
-    node_width: usize,
-    level_count: usize,
-) -> Result<usize> {
-    if node_width < 2 {
-        return Err(Error::InvalidArgument("node_width must be >= 2"));
-    }
-
-    let mut total = level_count;
-    let mut frontier = group_count;
-    while frontier > 1 {
-        total += frontier + level_count;
-        frontier = frontier.div_ceil(node_width);
-    }
-
-    Ok(total)
-}
-
-pub fn clod_build_hierarchy(
-    nodes: &mut [ClodNode],
-    groups: &[ClodGroup],
-    group_count: usize,
-    node_width: usize,
-    level_count: usize,
-) -> Result<usize> {
-    let bound = clod_build_hierarchy_bound(group_count, node_width, level_count)?;
-    let groups = groups
-        .get(..group_count)
-        .ok_or(Error::BufferTooSmall("groups"))?;
-    let nodes = nodes
-        .get_mut(..bound)
-        .ok_or(Error::BufferTooSmall("nodes"))?;
-
-    if !(0..level_count).all(|level| groups.iter().any(|g| g.depth as i64 == level as i64)) {
-        return Err(Error::InvalidArgument(
-            "every level must have at least one group",
-        ));
-    }
-
-    let mut offset = level_count;
-
-    let mut row: Vec<ClodNode> = Vec::with_capacity(group_count);
-    let mut order = vec![0u32; group_count];
-    let mut centers = Vec::with_capacity(group_count * 3);
-
-    for level in 0..level_count {
-        row.clear();
-        for (i, group) in groups.iter().enumerate() {
-            if group.depth as i64 == level as i64 {
-                row.push(ClodNode {
-                    bounds: group.simplified,
-                    group: i as i32,
-                    child_offset: 0,
-                    child_count: 0,
-                });
-            }
-        }
-
-        while row.len() > 1 {
-            let count = row.len();
-
-            centers.clear();
-            for node in &row {
-                centers.extend_from_slice(&node.bounds.center);
-            }
-            meshoptimizer::spatial_cluster_points(&mut order, &centers, count, 12, node_width)?;
-
-            for i in 0..count {
-                nodes[offset + i] = row[order[i] as usize];
-            }
-
-            row.clear();
-            for i in (0..count).step_by(node_width) {
-                let children = node_width.min(count - i);
-                row.push(merge_nodes(nodes, offset + i, children)?);
-            }
-
-            offset += count;
-        }
-
-        nodes[level] = row[0];
-    }
-
-    Ok(offset)
 }

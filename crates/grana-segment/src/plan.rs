@@ -19,7 +19,7 @@ impl Plan {
         self.peak
     }
 
-    pub fn splits(self) -> usize {
+    pub(crate) fn splits(self) -> usize {
         self.splits
     }
 

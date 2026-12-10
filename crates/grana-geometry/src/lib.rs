@@ -30,9 +30,9 @@ pub use packed::{GeometryGroup, MeshProbe, PackedMesh, PackedVertex};
 pub use ray::ray_hit;
 pub use reframe::{Reframe, normal_probe};
 pub use shape::SurfaceShape;
-pub use slice::{SECTION_QUADS, SectionCutter, SectionIndex, SectionPlane};
-pub use tube::{TUBE_SIDES, push_sphere, push_tube};
+pub use slice::{SectionCutter, SectionIndex, SectionPlane};
+pub use tube::{push_sphere, push_tube};
 pub use union::{Ball, Union};
-pub use volume::{enclosed_volume, signed_volume, surface_area};
+pub use volume::{enclosed_volume, surface_area};
 
 pub use grana_store::{Decode, Error, Payload};

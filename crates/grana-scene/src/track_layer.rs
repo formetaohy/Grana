@@ -41,7 +41,7 @@ impl TrackLayer {
         self.revision
     }
 
-    pub fn set_thickness(&mut self, thickness: f32, revision: Revision) {
+    pub(crate) fn set_thickness(&mut self, thickness: f32, revision: Revision) {
         self.mesh = Arc::new(PackedMesh::new(self.set.mesh(thickness)));
         self.revision = revision;
     }

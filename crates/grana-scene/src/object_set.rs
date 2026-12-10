@@ -76,10 +76,6 @@ impl Readoption {
         self.vanished
     }
 
-    pub fn purged(self) -> usize {
-        self.purged
-    }
-
     pub fn inherited(self) -> bool {
         self.carried > 0
     }
@@ -280,7 +276,7 @@ impl ObjectSet {
         self.replaced.take().is_some()
     }
 
-    pub fn replacing(&self) -> bool {
+    pub(crate) fn replacing(&self) -> bool {
         self.replaced.is_some()
     }
 
@@ -462,7 +458,7 @@ impl ObjectSet {
         self.object_coloc.as_deref()
     }
 
-    pub fn shared_object_coloc(&self) -> Option<Arc<ObjectColoc>> {
+    pub(crate) fn shared_object_coloc(&self) -> Option<Arc<ObjectColoc>> {
         self.object_coloc.clone()
     }
 
@@ -1328,7 +1324,7 @@ impl ObjectSet {
             .count()
     }
 
-    pub fn nucleus_frame(&self, time: u32) -> Option<(ObjectIds, Vec<SurfaceStatistics>)> {
+    pub(crate) fn nucleus_frame(&self, time: u32) -> Option<(ObjectIds, Vec<SurfaceStatistics>)> {
         let frame = self
             .frames
             .get(time as usize)?
@@ -1352,7 +1348,7 @@ impl ObjectSet {
             .map_or_else(ObjectIds::empty, Frame::ids)
     }
 
-    pub fn id_frames(&self) -> Vec<ObjectIds> {
+    pub(crate) fn id_frames(&self) -> Vec<ObjectIds> {
         (0..self.frames.len())
             .map(|time| self.ids(time as u32))
             .collect()
@@ -1710,7 +1706,7 @@ impl ObjectSet {
         !matches!(self.visibility, Visibility::All) || self.hidden_count() > 0
     }
 
-    pub fn localization_filter(&self) -> grana_object::LocalizationFilter {
+    pub(crate) fn localization_filter(&self) -> grana_object::LocalizationFilter {
         self.localization
             .as_ref()
             .map_or(grana_object::LocalizationFilter::NONE, |source| {

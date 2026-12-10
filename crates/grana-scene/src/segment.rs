@@ -101,12 +101,12 @@ impl SegmentParams {
         self.minimum_volume
     }
 
-    pub fn field(&self, index: usize) -> f32 {
+    pub fn field(&self, index: usize) -> Option<f32> {
         match index {
-            0 => self.foreground_threshold,
-            1 => self.density_threshold,
-            2 => self.minimum_volume,
-            _ => panic!("a segmentation carries three parameters"),
+            0 => Some(self.foreground_threshold),
+            1 => Some(self.density_threshold),
+            2 => Some(self.minimum_volume),
+            _ => None,
         }
     }
 
@@ -119,7 +119,7 @@ impl SegmentParams {
         }
     }
 
-    pub fn set_foreground_threshold(&mut self, threshold: f32) -> bool {
+    pub(crate) fn set_foreground_threshold(&mut self, threshold: f32) -> bool {
         if !Self::allows(0, threshold) {
             return false;
         }
@@ -127,7 +127,7 @@ impl SegmentParams {
         true
     }
 
-    pub fn set_density_threshold(&mut self, threshold: f32) -> bool {
+    pub(crate) fn set_density_threshold(&mut self, threshold: f32) -> bool {
         if !Self::allows(1, threshold) {
             return false;
         }
@@ -135,7 +135,7 @@ impl SegmentParams {
         true
     }
 
-    pub fn set_minimum_volume(&mut self, volume: f32) -> bool {
+    pub(crate) fn set_minimum_volume(&mut self, volume: f32) -> bool {
         if !Self::allows(2, volume) {
             return false;
         }
@@ -144,10 +144,15 @@ impl SegmentParams {
     }
 
     pub fn scaled(&self, stretch: Stretch) -> Result<Self, grana_i18n::Fault> {
+        let values = [
+            self.foreground_threshold,
+            self.density_threshold,
+            self.minimum_volume,
+        ];
         let mut raw = [0.0; 3];
-        for (index, field) in SEGMENT_FIELDS.iter().enumerate() {
+        for (index, (field, value)) in SEGMENT_FIELDS.iter().zip(values).enumerate() {
             let factor = field.unit.migrate(stretch).unwrap_or(1.0);
-            raw[index] = self.field(index) * factor as f32;
+            raw[index] = value * factor as f32;
         }
         Self::checked(raw[0], raw[1], raw[2]).ok_or_else(|| grana_i18n::Fault::InternalFault {
             subject: "segment parameters".to_string(),

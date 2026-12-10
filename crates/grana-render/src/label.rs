@@ -11,7 +11,7 @@ pub fn label_span(channel: &ChannelInfo) -> u32 {
         .min(LABEL_LIMIT as u64) as u32
 }
 
-pub fn label_capacity(pyramid: &Pyramid) -> usize {
+pub(crate) fn label_capacity(pyramid: &Pyramid) -> usize {
     let spans = pyramid
         .channels()
         .iter()

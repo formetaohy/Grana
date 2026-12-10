@@ -38,10 +38,6 @@ impl EnrichmentClass {
     pub fn code(&self) -> u32 {
         self.code
     }
-
-    pub fn index_cells(&self) -> u64 {
-        self.index_cells
-    }
 }
 
 #[derive(Clone, Debug, PartialEq)]

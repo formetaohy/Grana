@@ -46,7 +46,7 @@ impl Ellipsoid {
         (self.radii[0] * self.radii[1] * self.radii[2]).cbrt()
     }
 
-    pub fn eccentricity(self) -> f32 {
+    pub(crate) fn eccentricity(self) -> f32 {
         let low = self.radii[0].min(self.radii[1]).min(self.radii[2]);
         let high = self.radii[0].max(self.radii[1]).max(self.radii[2]);
         high / low

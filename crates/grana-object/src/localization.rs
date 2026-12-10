@@ -70,8 +70,8 @@ impl LocalizationSpec {
     pub const PIXEL_MAXIMUM: f32 = 200.0;
     pub const BLUR_MAXIMUM: f32 = 200.0;
     pub const DEPTH_MAXIMUM: f32 = 10_000.0;
-    pub const DEFAULT_PIXEL: f32 = 10.0;
-    pub const DEFAULT_BLUR: f32 = 20.0;
+    pub(crate) const DEFAULT_PIXEL: f32 = 10.0;
+    pub(crate) const DEFAULT_BLUR: f32 = 20.0;
 
     pub fn new(frames: [u32; 2], pixel: f32, blur: f32) -> Self {
         assert!(
@@ -172,7 +172,7 @@ impl ClusterSpec {
     pub const RADIUS_MAXIMUM: f32 = 10.0;
     pub const DARK_MAXIMUM: u32 = 10_000;
     pub const MINIMUM_MAXIMUM: u32 = 100_000;
-    pub const DEFAULT_RADIUS: f32 = 0.05;
+    pub(crate) const DEFAULT_RADIUS: f32 = 0.05;
     pub const DEFAULT_DARK: u32 = 3;
     pub const DEFAULT_MINIMUM: u32 = 2;
 

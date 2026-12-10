@@ -18,7 +18,7 @@ const EPSILON: f64 = 3.0e-16;
 
 const TINY: f64 = 1.0e-300;
 
-pub fn student_two_sided(t: f64, df: f64) -> f64 {
+pub(crate) fn student_two_sided(t: f64, df: f64) -> f64 {
     assert!(!t.is_nan(), "a Student statistic is a number");
     assert!(
         df > 0.0,

@@ -73,10 +73,6 @@ impl Scatter {
         self.x_summary
     }
 
-    pub fn y_summary(&self) -> Summary {
-        self.y_summary
-    }
-
     pub fn correlation(&self) -> Option<f64> {
         self.correlation
     }

@@ -416,7 +416,14 @@ impl<'a> Painter<'a> {
         self.segment_gradient(from, to, width, color, color);
     }
 
-    pub fn segment_gradient(&mut self, from: Vec2, to: Vec2, width: f32, start: Color, end: Color) {
+    pub(crate) fn segment_gradient(
+        &mut self,
+        from: Vec2,
+        to: Vec2,
+        width: f32,
+        start: Color,
+        end: Color,
+    ) {
         if width <= 0.0 || (start.alpha <= 0.0 && end.alpha <= 0.0) {
             return;
         }

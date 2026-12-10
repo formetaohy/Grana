@@ -502,7 +502,7 @@ impl Measure {
         }
     }
 
-    pub fn current_row(&self, scene: &Scene) -> Option<u32> {
+    pub(crate) fn current_row(&self, scene: &Scene) -> Option<u32> {
         let selection = scene.selection()?;
         if Some(selection.set) != self.set {
             return None;
@@ -530,10 +530,6 @@ impl Measure {
     pub fn selected_row(&self, scene: &Scene) -> Option<u32> {
         let row = self.current_row(scene)?;
         self.fresh_rows()?.admits(row).then_some(row)
-    }
-
-    pub fn rows_pending(&self) -> bool {
-        self.rows_pending.is_some()
     }
 
     pub fn visible(&self) -> &[bool] {
@@ -1618,7 +1614,7 @@ fn highlighted(column: &grana_measure::Column) -> bool {
         || key.ends_with("_count")
 }
 
-pub fn default_retained(table: &Table) -> Vec<usize> {
+pub(crate) fn default_retained(table: &Table) -> Vec<usize> {
     default_visibility(table)
         .iter()
         .enumerate()

@@ -8,7 +8,7 @@ pub(super) struct CapturedProtocol {
 }
 
 impl Session {
-    pub fn set_protocol(&mut self, protocol: Protocol) {
+    pub(crate) fn set_protocol(&mut self, protocol: Protocol) {
         self.protocol_text = Some(protocol.summary());
         self.captured = Some(CapturedProtocol {
             revision: self.revision,

@@ -386,11 +386,15 @@ impl App {
                 match scene.surface_ray(set, origin, direction) {
                     Ok(Some(hit)) => hit.to_array(),
                     Ok(None) => match self.session.seed_peak(channel, origin, direction) {
-                        Some(peak) => peak,
-                        None => match self.annotation_point(point) {
+                        Ok(Some(peak)) => peak,
+                        Ok(None) => match self.annotation_point(point) {
                             Some(position) => position,
                             None => return,
                         },
+                        Err(fault) => {
+                            self.output = Some(fault.text(self.workspace.language));
+                            return;
+                        }
                     },
                     Err(fault) => {
                         self.output = Some(fault.text(self.workspace.language));

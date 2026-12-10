@@ -2,7 +2,7 @@ use std::ops::Range;
 
 use crate::{Extent, Intensity, NoData};
 
-pub const UNIT_MAXIMUM: f32 = 65535.0;
+pub(crate) const UNIT_MAXIMUM: f32 = 65535.0;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Depth {

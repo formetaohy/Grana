@@ -1,6 +1,6 @@
 use grana_volume::{Reach, Spacing};
 
-pub const FWHM_PER_SIGMA: f32 = 2.354_82;
+pub(crate) const FWHM_PER_SIGMA: f32 = 2.354_82;
 
 const GRAIN_LIMIT: f32 = 3.0;
 const NUCLEUS_LIMIT: f32 = 4.0;
@@ -50,20 +50,20 @@ impl Applied {
         }
     }
 
-    pub fn value(self, axis: usize) -> f32 {
-        self.applied[axis]
+    pub fn applied(self) -> [f32; 3] {
+        self.applied
     }
 
-    pub fn sigma(self, axis: usize) -> f32 {
-        self.sigma[axis]
+    pub fn sigma(self) -> [f32; 3] {
+        self.sigma
     }
 
-    pub fn voxels(self, axis: usize) -> f32 {
-        self.voxels[axis]
+    pub fn voxels(self) -> [f32; 3] {
+        self.voxels
     }
 
-    pub fn limit(self, axis: usize) -> Option<Limit> {
-        self.limits[axis]
+    pub fn limits(self) -> [Option<Limit>; 3] {
+        self.limits
     }
 
     pub fn limited(self) -> bool {
@@ -87,14 +87,13 @@ impl Applied {
 
 pub fn grain(spacing: Spacing, grain: Reach) -> Applied {
     let mut applied = Applied::empty(grain.axes());
-    for axis in 0..3 {
-        let requested = grain.along(axis);
-        let raw = requested / spacing.along(axis);
+    for (axis, (requested, step)) in grain.axes().iter().zip(spacing.axes()).enumerate() {
+        let raw = requested / step;
         let voxels = raw.min(GRAIN_LIMIT);
-        let world = voxels * spacing.along(axis);
+        let world = voxels * step;
         applied.voxels[axis] = voxels;
         applied.sigma[axis] = world;
-        applied.applied[axis] = if voxels == raw { requested } else { world };
+        applied.applied[axis] = if voxels == raw { *requested } else { world };
         applied.limits[axis] = (voxels < raw).then_some(Limit::Grain);
     }
     applied
@@ -102,9 +101,9 @@ pub fn grain(spacing: Spacing, grain: Reach) -> Applied {
 
 pub fn nucleus(spacing: Spacing, grain: Reach) -> Applied {
     let mut applied = Applied::empty(grain.axes());
-    for axis in 0..3 {
-        let requested = grain.along(axis);
-        let raw = requested / spacing.along(axis);
+    for (axis, (requested, step)) in grain.axes().iter().zip(spacing.axes()).enumerate() {
+        let requested = *requested;
+        let raw = requested / step;
         let limit = if raw < NUCLEUS_FLOOR && raw > 0.0 {
             Some(Limit::Floor)
         } else if raw > NUCLEUS_LIMIT {
@@ -117,7 +116,7 @@ pub fn nucleus(spacing: Spacing, grain: Reach) -> Applied {
         } else {
             raw.min(NUCLEUS_LIMIT)
         };
-        let world = voxels * spacing.along(axis);
+        let world = voxels * step;
         applied.voxels[axis] = voxels;
         applied.sigma[axis] = world;
         applied.applied[axis] = if limit.is_none() { requested } else { world };
@@ -128,12 +127,12 @@ pub fn nucleus(spacing: Spacing, grain: Reach) -> Applied {
 
 pub fn spot(spacing: Spacing, diameter: Reach) -> Applied {
     let mut applied = Applied::empty(diameter.axes());
-    for axis in 0..3 {
-        let requested = diameter.along(axis);
+    for (axis, (requested, step)) in diameter.axes().iter().zip(spacing.axes()).enumerate() {
+        let requested = *requested;
         let sigma = requested / FWHM_PER_SIGMA;
-        let floor = SPOT_FLOOR * spacing.along(axis);
+        let floor = SPOT_FLOOR * step;
         let world = sigma.max(floor);
-        let voxels = (sigma / spacing.along(axis)).max(SPOT_FLOOR);
+        let voxels = (sigma / step).max(SPOT_FLOOR);
         let limited = sigma < floor;
         applied.sigma[axis] = world;
         applied.voxels[axis] = voxels;
@@ -159,7 +158,7 @@ pub fn radius(spacing: Spacing, radius: f32) -> Option<AppliedRadius> {
         requested: radius,
         applied: clamped,
         quantum,
-        reach: [0, 1, 2].map(|axis| (clamped / spacing.along(axis)).ceil() as u32),
+        reach: spacing.axes().map(|step| (clamped / step).ceil() as u32),
         limit: (clamped < radius).then_some(Limit::Radius),
     })
 }

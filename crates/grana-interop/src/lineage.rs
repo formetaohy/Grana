@@ -260,11 +260,11 @@ impl Lineage {
         })
     }
 
-    pub fn tracklets(&self) -> Vec<u64> {
+    pub(crate) fn tracklets(&self) -> Vec<u64> {
         self.partition(true)
     }
 
-    pub fn lineages(&self) -> Vec<u64> {
+    pub(crate) fn lineages(&self) -> Vec<u64> {
         self.partition(false)
     }
 

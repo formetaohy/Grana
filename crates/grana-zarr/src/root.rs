@@ -88,7 +88,7 @@ impl Root {
         self.name_at("/")
     }
 
-    pub fn name_at(&self, group: &str) -> String {
+    pub(crate) fn name_at(&self, group: &str) -> String {
         let name = match &self.origin {
             Origin::Local(path) => path
                 .join(group.trim_start_matches('/'))

@@ -11,7 +11,7 @@ use crate::mask::Mask;
 use crate::spatial::{Enrichment, NearestNeighbour, Ripley, Window};
 use crate::table::Table;
 
-pub use distribution::{DENSITY_POINTS, Distribution, DistributionGroup, DistributionSeries};
+pub use distribution::{Distribution, DistributionGroup, DistributionSeries};
 pub use histogram::Histogram;
 pub use scatter::Scatter;
 pub use summary::Summary;

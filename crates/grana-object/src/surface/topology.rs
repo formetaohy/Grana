@@ -198,7 +198,7 @@ impl TopologyInfo {
         self.seeds
     }
 
-    pub fn shares_detection(self, other: Self) -> bool {
+    pub(crate) fn shares_detection(self, other: Self) -> bool {
         self.resolution == other.resolution
             && self.channels == other.channels
             && self.detection == other.detection

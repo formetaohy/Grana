@@ -6,7 +6,7 @@ mod tile;
 pub use manifest::current;
 pub use mosaic::{Edge, Offset, Plane, Side, estimate, solve};
 pub use run::{Request, Summary, stitch};
-pub use tile::{Folder, default_grid, folder, unfold};
+pub use tile::{Folder, folder};
 
 #[derive(Debug, thiserror::Error)]
 #[error("{detail}")]

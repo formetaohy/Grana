@@ -50,7 +50,7 @@ pub struct Disclosures {
 }
 
 impl Disclosures {
-    pub fn is_open(&self, key: Key) -> bool {
+    pub(crate) fn is_open(&self, key: Key) -> bool {
         self.open.contains(&key)
     }
 
@@ -349,7 +349,7 @@ pub enum UpdatePhase {
 }
 
 impl UpdatePhase {
-    pub fn noticed(self) -> bool {
+    pub(crate) fn noticed(self) -> bool {
         matches!(
             self,
             Self::Available | Self::Downloading | Self::Ready | Self::Failed(_)
@@ -606,7 +606,7 @@ impl Workspace {
         }
     }
 
-    pub fn default_height() -> f32 {
+    pub(crate) fn default_height() -> f32 {
         340.0
     }
 
@@ -614,7 +614,7 @@ impl Workspace {
         self.expanded.contains(&set)
     }
 
-    pub fn cancel_lineage(&mut self) {
+    pub(crate) fn cancel_lineage(&mut self) {
         self.join = None;
         self.divide = None;
         self.divide_daughters.clear();
@@ -647,7 +647,7 @@ impl Workspace {
         self.overlay = Overlay::default();
     }
 
-    pub fn classifier_features(&self, set: &ObjectSet) -> Vec<Measurement> {
+    pub(crate) fn classifier_features(&self, set: &ObjectSet) -> Vec<Measurement> {
         self.classifier
             .get(&set.id())
             .cloned()
@@ -684,7 +684,7 @@ impl<'a> View<'a> {
         self.camera
     }
 
-    pub fn batch_protocol(&self) -> Option<&str> {
+    pub(crate) fn batch_protocol(&self) -> Option<&str> {
         self.batch.and_then(|batch| batch.protocol)
     }
 
@@ -740,7 +740,7 @@ impl<'a> View<'a> {
         self.batch.and_then(|batch| batch.review)
     }
 
-    pub fn batch_review_ready(&self) -> bool {
+    pub(crate) fn batch_review_ready(&self) -> bool {
         self.batch.is_some_and(|batch| batch.review_ready)
     }
 }

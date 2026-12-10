@@ -13,7 +13,7 @@ impl Session {
         self.begin_load_series(path, 0)
     }
 
-    pub fn begin_load_series(&mut self, path: PathBuf, series: usize) -> Transfer {
+    pub(crate) fn begin_load_series(&mut self, path: PathBuf, series: usize) -> Transfer {
         grana_log::info!(target: "grana::session", path = %path.display(), series, "opening an image");
         self.batch_review_pending = None;
         self.stitch = None;
@@ -41,7 +41,7 @@ impl Session {
         self.begin_remote_series(url, 0)
     }
 
-    pub fn begin_remote_series(&mut self, url: String, series: usize) -> Transfer {
+    pub(crate) fn begin_remote_series(&mut self, url: String, series: usize) -> Transfer {
         if self.reject_transfer() {
             return Transfer::Refused;
         }
@@ -69,7 +69,7 @@ impl Session {
         Transfer::Started
     }
 
-    pub fn open_recent(&mut self, index: usize) -> Transfer {
+    pub(crate) fn open_recent(&mut self, index: usize) -> Transfer {
         let Some(entry) = self.recent.entry(index).cloned() else {
             return Transfer::Refused;
         };
@@ -123,7 +123,7 @@ impl Session {
         self.begin_project(project)
     }
 
-    pub fn select_series(&mut self, index: usize) -> Transfer {
+    pub(crate) fn select_series(&mut self, index: usize) -> Transfer {
         if index == self.series_index {
             return Transfer::Refused;
         }
@@ -161,7 +161,7 @@ impl Session {
         Transfer::Started
     }
 
-    pub fn select_field(&mut self, index: usize) -> Transfer {
+    pub(crate) fn select_field(&mut self, index: usize) -> Transfer {
         let Some(plate) = self.plate.as_ref() else {
             return Transfer::Refused;
         };

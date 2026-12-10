@@ -55,7 +55,7 @@ impl Session {
         );
     }
 
-    pub fn export_plate_montage(&mut self, path: PathBuf) -> bool {
+    pub(crate) fn export_plate_montage(&mut self, path: PathBuf) -> bool {
         let Some(plate) = self.plate.as_ref() else {
             self.notices.say(Message::error(Notice::NoPlate));
             return false;

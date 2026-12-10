@@ -236,7 +236,7 @@ impl SurfaceBuilder {
                 (ANISOTROPY_LIMIT * METRIC_SCALE) as f32,
             ) as u32
         });
-        let kernels = [0, 1, 2].map(|axis| gaussian(grain.voxels(axis)));
+        let kernels = grain.voxels().map(gaussian);
         let opening = crate::applied::radius(level.spacing(), params.opening())
             .map(|radius| Element::new(level, radius));
         let closing = crate::applied::radius(level.spacing(), params.closing())

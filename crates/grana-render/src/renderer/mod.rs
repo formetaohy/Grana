@@ -215,10 +215,6 @@ impl Delivery {
         }
     }
 
-    pub fn reproducible(self) -> bool {
-        self.reproducible
-    }
-
     pub fn quantum(self) -> u32 {
         match self.reproducible {
             true => crate::residual::CAPTURE_BATCH,
@@ -230,11 +226,11 @@ impl Delivery {
         self.awaits
     }
 
-    pub fn assures(self) -> bool {
+    pub(crate) fn assures(self) -> bool {
         !self.prefetch
     }
 
-    pub fn prefetches(self) -> bool {
+    pub(crate) fn prefetches(self) -> bool {
         self.prefetch
     }
 
@@ -242,7 +238,7 @@ impl Delivery {
         self.holds
     }
 
-    pub fn judges(self) -> bool {
+    pub(crate) fn judges(self) -> bool {
         self.judge
     }
 
@@ -476,10 +472,6 @@ impl Renderer {
 
     pub fn frames(&self) -> u64 {
         self.frames
-    }
-
-    pub fn slot_bytes(&self) -> u64 {
-        self.resources.as_ref().map_or(0, |held| held.slot_bytes)
     }
 
     pub fn generation(&self) -> u64 {

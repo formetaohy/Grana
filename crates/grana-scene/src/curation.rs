@@ -308,7 +308,7 @@ impl Curation {
         &self.hidden
     }
 
-    pub fn hidden_targets(
+    pub(crate) fn hidden_targets(
         &self,
         time: u32,
         anchors: &[ObjectAnchor],

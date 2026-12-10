@@ -29,7 +29,7 @@ impl Noise {
         Self { value, gradient }
     }
 
-    pub fn silence() -> Self {
+    pub(crate) fn silence() -> Self {
         Self::of(0.0, 0.0)
     }
 
@@ -45,7 +45,7 @@ impl Noise {
         self.value <= 0.0 && self.gradient <= 0.0
     }
 
-    pub fn loudness(self) -> f32 {
+    pub(crate) fn loudness(self) -> f32 {
         self.value.max(self.gradient)
     }
 

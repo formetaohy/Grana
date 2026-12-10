@@ -308,7 +308,7 @@ impl ObjectKind {
         }
     }
 
-    pub fn default_params(self, spacing: Spacing) -> ObjectParams {
+    pub(crate) fn default_params(self, spacing: Spacing) -> ObjectParams {
         match self {
             Self::Spots => ObjectParams::Spots(SpotParams::new(
                 Reach::voxels(spacing, SPOT_DIAMETER),
@@ -435,7 +435,7 @@ impl ObjectParams {
         }
     }
 
-    pub fn value(&self, index: usize) -> f32 {
+    pub fn value(&self, index: usize) -> Option<f32> {
         match self {
             Self::Spots(params) => params.field(index),
             Self::Surfaces(params) => params.field(index),

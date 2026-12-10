@@ -55,7 +55,7 @@ pub use derived::{
 };
 pub use drift::Drift;
 pub use drifts::Drifts;
-pub use frame::{Frame, spot_store};
+pub use frame::Frame;
 pub use grana_display::{ColorState, Coloring, Extent};
 pub use grana_measure::RelationField;
 pub use grana_object::{ObjectAnchor, SurfaceEdit, SurfaceEditKind};
@@ -65,9 +65,7 @@ pub use key::ObjectSetKey;
 pub use label_export::LabelExport;
 pub use localization::LocalizationSource;
 pub use mask::{MaskFilter, MaskGate};
-pub use measure::{
-    Installed, MaterializeRequest, Measure, MeasureState, PlotKey, PlotRequest, default_retained,
-};
+pub use measure::{Installed, MaterializeRequest, Measure, MeasureState, PlotKey, PlotRequest};
 pub use object::{
     ObjectFrame, ObjectKind, ObjectParams, ParamAxis, ParamField, ParamScale, TrackStyle,
 };

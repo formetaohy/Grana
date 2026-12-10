@@ -27,7 +27,7 @@ impl Reach {
             count.is_finite() && count >= 0.0,
             "a reach spans a non-negative number of voxels"
         );
-        Self::of([0, 1, 2].map(|axis| count * spacing.along(axis)))
+        Self::of(spacing.axes().map(|axis| count * axis))
     }
 
     pub fn x(self) -> f32 {
@@ -46,8 +46,8 @@ impl Reach {
         self.axes
     }
 
-    pub fn along(self, axis: usize) -> f32 {
-        self.axes[axis]
+    pub fn along(self, axis: usize) -> Option<f32> {
+        self.axes.get(axis).copied()
     }
 
     pub fn positive(self) -> bool {
@@ -64,7 +64,8 @@ impl Reach {
     }
 
     pub fn scaled(self, stretch: Stretch) -> Self {
-        Self::of([0, 1, 2].map(|axis| self.axes[axis] * stretch.along(axis)))
+        let factor = stretch.axes();
+        Self::of([0, 1, 2].map(|axis| self.axes[axis] * factor[axis]))
     }
 
     pub fn is_uniform(self) -> bool {

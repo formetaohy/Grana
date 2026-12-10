@@ -173,7 +173,7 @@ impl Session {
         }
     }
 
-    pub fn discard_recovery(&mut self) {
+    pub(crate) fn discard_recovery(&mut self) {
         self.restore = None;
         self.tasks.cancel_autosave();
         self.recovery.discard();

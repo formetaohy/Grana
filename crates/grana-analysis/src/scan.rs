@@ -28,7 +28,8 @@ const RESPONSE_REACH: u32 = 2;
 const FIT_WINDOW_RULE: &str = "8 voxels of the widest sigma";
 const FIT_RATIO_RULE: &str = "a factor of two around the requested sigma";
 
-pub type ChannelRead<'a> = dyn Fn(usize, &[Range<u32>; 3]) -> Result<VoxelData, Fault> + Sync + 'a;
+pub(crate) type ChannelRead<'a> =
+    dyn Fn(usize, &[Range<u32>; 3]) -> Result<VoxelData, Fault> + Sync + 'a;
 
 type Region = [[usize; 2]; 3];
 
@@ -327,8 +328,8 @@ impl SpotScan {
         let spacing = level.spacing();
         let spacing = [spacing.x(), spacing.y(), spacing.z()];
         let applied = crate::applied::spot(level.spacing(), params.diameter());
-        let sigma = [0, 1, 2].map(|axis| applied.sigma(axis));
-        let sigma_index = [0, 1, 2].map(|axis| applied.voxels(axis));
+        let sigma = applied.sigma();
+        let sigma_index = applied.voxels();
         let truncate = sigma_index.map(|value| (3.0 * value).ceil() as usize);
         let halo = truncate.map(|value| value as u32 + RESPONSE_REACH);
         let maximum = sigma_index.iter().copied().fold(0.0f32, f32::max);

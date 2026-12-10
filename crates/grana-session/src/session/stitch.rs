@@ -74,7 +74,7 @@ impl Session {
         }
     }
 
-    pub fn begin_stitch(&mut self, folder: PathBuf) -> bool {
+    pub(crate) fn begin_stitch(&mut self, folder: PathBuf) -> bool {
         if self.scene.is_some() {
             return false;
         }

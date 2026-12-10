@@ -180,7 +180,7 @@ pub fn header_of(key: &str, unit: Unit) -> String {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Completeness {
+pub(crate) enum Completeness {
     Always,
     Possibly,
 }
@@ -219,10 +219,6 @@ impl Column {
     pub(crate) fn with_unit(mut self, space: Space) -> Self {
         self.unit = self.unit.in_space(space);
         self
-    }
-
-    pub fn completeness(&self) -> Completeness {
-        self.completeness
     }
 
     pub fn complete(&self) -> bool {

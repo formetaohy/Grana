@@ -380,7 +380,7 @@ impl Session {
         );
     }
 
-    pub fn export_localization_composite_to(&mut self, path: &Path) -> Result<(), Fault> {
+    pub(crate) fn export_localization_composite_to(&mut self, path: &Path) -> Result<(), Fault> {
         if self.tasks.writing() {
             return Err(Fault::ExportAlreadyRunning);
         }
@@ -421,7 +421,7 @@ impl Session {
         Ok(())
     }
 
-    pub fn export_localization_image_to(
+    pub(crate) fn export_localization_image_to(
         &mut self,
         set: ObjectSetId,
         path: &Path,

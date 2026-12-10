@@ -484,7 +484,7 @@ pub fn series_group(path: &Path, series: usize) -> Result<Option<String>, Error>
     series_group_at(&grana_zarr::Root::local(path)?, series)
 }
 
-pub fn remote_series_group(url: &str, series: usize) -> Result<Option<String>, Error> {
+pub(crate) fn remote_series_group(url: &str, series: usize) -> Result<Option<String>, Error> {
     series_group_at(&grana_zarr::Root::remote(url)?, series)
 }
 

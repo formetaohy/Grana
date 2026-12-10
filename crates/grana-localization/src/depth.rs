@@ -57,7 +57,7 @@ impl LocalizationDepth {
         self.layers
     }
 
-    pub fn layer_of(&self, height: f32) -> u32 {
+    pub(crate) fn layer_of(&self, height: f32) -> u32 {
         if self.layers == 1 {
             return 0;
         }

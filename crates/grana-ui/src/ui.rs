@@ -192,10 +192,6 @@ impl<A: Clone> Ui<A> {
         self.edit_caret
     }
 
-    pub fn focus_visible(&self) -> bool {
-        self.focus_visible
-    }
-
     pub fn take_dismiss(&mut self) -> bool {
         std::mem::take(&mut self.dismiss)
     }
@@ -260,13 +256,13 @@ impl<A: Clone> Ui<A> {
         self.press.is_some() || self.scrollbar.is_some()
     }
 
-    pub fn popup_open_any(&self) -> bool {
+    pub(crate) fn popup_open_any(&self) -> bool {
         self.popup_anchors
             .values()
             .any(|id| self.tree.nodes[*id].runtime.open)
     }
 
-    pub fn modal_open(&self) -> bool {
+    pub(crate) fn modal_open(&self) -> bool {
         self.modal.is_some()
     }
 

@@ -149,7 +149,7 @@ impl Related {
         }
     }
 
-    pub fn object_type(&self) -> &str {
+    pub(crate) fn object_type(&self) -> &str {
         &self.object_type
     }
 
@@ -157,7 +157,7 @@ impl Related {
         &self.path
     }
 
-    pub fn node_prop(&self) -> Option<&str> {
+    pub(crate) fn node_prop(&self) -> Option<&str> {
         self.node_prop.as_deref()
     }
 }

@@ -507,7 +507,7 @@ impl DerivedSpec {
         &self.operation
     }
 
-    pub fn replacing(&self, operation: Operation, intensity: Intensity) -> Self {
+    pub(crate) fn replacing(&self, operation: Operation, intensity: Intensity) -> Self {
         let source = match &operation {
             Operation::Linear(spec) => spec
                 .terms()
@@ -588,7 +588,7 @@ impl DerivedSpec {
         }
     }
 
-    pub fn ratio_denominator(&self) -> Option<usize> {
+    pub(crate) fn ratio_denominator(&self) -> Option<usize> {
         self.operation.ratio()
     }
 

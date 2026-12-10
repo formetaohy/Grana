@@ -148,7 +148,7 @@ impl Graphics {
         &self.instance
     }
 
-    pub fn adapter(&self) -> &Adapter {
+    pub(crate) fn adapter(&self) -> &Adapter {
         &self.adapter
     }
 

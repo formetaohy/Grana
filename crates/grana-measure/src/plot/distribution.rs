@@ -4,7 +4,7 @@ use crate::mask::Mask;
 use crate::sample::Sample;
 use crate::table::{Group, Table};
 
-pub const DENSITY_POINTS: usize = 64;
+pub(crate) const DENSITY_POINTS: usize = 64;
 
 const DENSITY_SAMPLES: usize = 4096;
 const OUTLIER_LIMIT: usize = 96;

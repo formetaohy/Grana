@@ -121,7 +121,7 @@ impl Pyramid {
         self.calibration
     }
 
-    pub fn voxel_is_unit(&self) -> bool {
+    pub(crate) fn voxel_is_unit(&self) -> bool {
         let basis = self.levels[0].basis();
         [basis.step(0), basis.step(1), basis.step(2)]
             .iter()

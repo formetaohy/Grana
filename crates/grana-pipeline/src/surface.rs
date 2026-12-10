@@ -3,7 +3,7 @@ pub(crate) mod occupancy;
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, RwLock};
 
 use grana_geometry::{Digest, MeshGeometry, PackedMesh};
@@ -88,46 +88,10 @@ pub enum Outcome {
     Cancelled,
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct CacheStats {
-    memory_hits: u64,
-    disk_hits: u64,
-    traced: u64,
-    occupancy_hits: u64,
-    skipped_planes: u64,
-}
-
-impl CacheStats {
-    pub fn memory_hits(self) -> u64 {
-        self.memory_hits
-    }
-
-    pub fn disk_hits(self) -> u64 {
-        self.disk_hits
-    }
-
-    pub fn traced(self) -> u64 {
-        self.traced
-    }
-
-    pub fn occupancy_hits(self) -> u64 {
-        self.occupancy_hits
-    }
-
-    pub fn skipped_planes(self) -> u64 {
-        self.skipped_planes
-    }
-}
-
 pub struct Cache {
     channels: Arc<Channels>,
     drifts: Drifts,
     stamp: u64,
-    memory_hits: AtomicU64,
-    disk_hits: AtomicU64,
-    traced: AtomicU64,
-    occupancy_hits: AtomicU64,
-    skipped_planes: AtomicU64,
     held: RwLock<Held>,
     tracing: Mutex<()>,
     store: Arc<SpillStore>,
@@ -145,7 +109,7 @@ impl Cache {
         Self::with_disk_cache(channels, scene, disk::default_root())
     }
 
-    pub fn with_disk_cache(
+    pub(crate) fn with_disk_cache(
         channels: Arc<Channels>,
         scene: &Scene,
         root: Option<PathBuf>,
@@ -159,11 +123,6 @@ impl Cache {
             channels,
             drifts: scene.drifts().clone(),
             stamp,
-            memory_hits: AtomicU64::new(0),
-            disk_hits: AtomicU64::new(0),
-            traced: AtomicU64::new(0),
-            occupancy_hits: AtomicU64::new(0),
-            skipped_planes: AtomicU64::new(0),
             held: RwLock::new(Held::default()),
             tracing: Mutex::new(()),
             store: SpillStore::temporary(SPILL_BUDGET)
@@ -178,16 +137,6 @@ impl Cache {
 
     pub fn holds(&self, channels: &Arc<Channels>) -> bool {
         Arc::ptr_eq(&self.channels, channels)
-    }
-
-    pub fn statistics(&self) -> CacheStats {
-        CacheStats {
-            memory_hits: self.memory_hits.load(Ordering::Relaxed),
-            disk_hits: self.disk_hits.load(Ordering::Relaxed),
-            traced: self.traced.load(Ordering::Relaxed),
-            occupancy_hits: self.occupancy_hits.load(Ordering::Relaxed),
-            skipped_planes: self.skipped_planes.load(Ordering::Relaxed),
-        }
     }
 
     pub fn peek(&self, channel: usize, time: u32) -> Option<Surface> {
@@ -206,11 +155,9 @@ impl Cache {
             .lock()
             .unwrap_or_else(|error| error.into_inner());
         if let Some(held) = self.peek(channel, time) {
-            self.memory_hits.fetch_add(1, Ordering::Relaxed);
             return Ok(Outcome::Traced(Box::new(held)));
         }
         if self.read().empty(channel, time) {
-            self.memory_hits.fetch_add(1, Ordering::Relaxed);
             return Ok(Outcome::Empty);
         }
         if cancel.load(Ordering::Relaxed) {
@@ -248,29 +195,17 @@ impl Cache {
                     let surface = Surface::of(channel, time, set);
                     let mut held = self.held.write().unwrap_or_else(|error| error.into_inner());
                     held.insert(surface.clone(), time);
-                    self.disk_hits.fetch_add(1, Ordering::Relaxed);
                     return Ok(Outcome::Traced(Box::new(surface)));
                 }
                 Some(disk::Record::Empty) => {
                     let mut held = self.held.write().unwrap_or_else(|error| error.into_inner());
                     held.insert_empty(channel, time);
-                    self.disk_hits.fetch_add(1, Ordering::Relaxed);
                     return Ok(Outcome::Empty);
                 }
                 None => {}
             }
         }
         let occupancy = key.and_then(|key| self.disk.as_ref()?.load_occupancy(key, depth));
-        if let Some(planes) = occupancy.as_ref() {
-            self.occupancy_hits.fetch_add(1, Ordering::Relaxed);
-            self.skipped_planes.fetch_add(
-                planes
-                    .iter()
-                    .filter(|plane| occupancy::empty(**plane))
-                    .count() as u64,
-                Ordering::Relaxed,
-            );
-        }
         let request = TraceRequest::new(
             channel,
             time,
@@ -292,7 +227,6 @@ impl Cache {
         if cancel.load(Ordering::Relaxed) {
             return Ok(Outcome::Cancelled);
         }
-        self.traced.fetch_add(1, Ordering::Relaxed);
         let Some(set) = traced else {
             if let (Some(store), Some(key)) = (&self.disk, key) {
                 store.save_empty(key);

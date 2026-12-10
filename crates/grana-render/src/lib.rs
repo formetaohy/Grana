@@ -48,7 +48,7 @@ pub use fragment::{Fragment, fit as fragment_fit};
 pub use image::{
     Pixels, bytes as picture_bytes, stride as picture_stride, target as picture_target,
 };
-pub use label::{LABEL_LIMIT, Label, Labels, label_capacity, label_span};
+pub use label::{LABEL_LIMIT, Label, Labels, label_span};
 pub use mesh::SurfaceInfo;
 pub use pick::PickId;
 pub use profile::{Phase, Profile};

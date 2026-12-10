@@ -231,7 +231,7 @@ impl LocalizationGeometry {
         u64::from(self.size[0]) * u64::from(self.size[1])
     }
 
-    pub fn renderable(&self) -> bool {
+    pub(crate) fn renderable(&self) -> bool {
         self.size[0] <= Self::MAXIMUM && self.size[1] <= Self::MAXIMUM && self.rows() > 0
     }
 }

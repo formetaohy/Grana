@@ -66,7 +66,7 @@ impl DatasetEntry {
         }
     }
 
-    pub fn scene_of(
+    pub(crate) fn scene_of(
         path: PathBuf,
         group: String,
         scene: usize,
@@ -138,7 +138,7 @@ impl DatasetEntry {
         (self.path.clone(), self.group.clone(), self.scene)
     }
 
-    pub fn at_stitched(mut self, path: Option<PathBuf>) -> Self {
+    pub(crate) fn at_stitched(mut self, path: Option<PathBuf>) -> Self {
         self.stitched = path;
         self
     }
@@ -147,11 +147,11 @@ impl DatasetEntry {
         self.stitched.as_deref()
     }
 
-    pub fn image_path(&self) -> &Path {
+    pub(crate) fn image_path(&self) -> &Path {
         self.stitched.as_deref().unwrap_or(&self.path)
     }
 
-    pub fn image_scene(&self) -> usize {
+    pub(crate) fn image_scene(&self) -> usize {
         if self.stitched.is_some() {
             0
         } else {
@@ -159,7 +159,7 @@ impl DatasetEntry {
         }
     }
 
-    pub fn set_stitched(&mut self, path: PathBuf) {
+    pub(crate) fn set_stitched(&mut self, path: PathBuf) {
         self.stitched = Some(path);
     }
 
@@ -167,7 +167,7 @@ impl DatasetEntry {
         self.scenes
     }
 
-    pub fn scene_name(&self) -> Option<String> {
+    pub(crate) fn scene_name(&self) -> Option<String> {
         self.scene_name.clone()
     }
 
@@ -183,7 +183,7 @@ impl DatasetEntry {
         self.scene
     }
 
-    pub fn scene_label(&self) -> String {
+    pub(crate) fn scene_label(&self) -> String {
         match self.scenes {
             1 => String::new(),
             _ => self
@@ -193,23 +193,23 @@ impl DatasetEntry {
         }
     }
 
-    pub fn well_key(&self) -> Option<WellKey> {
+    pub(crate) fn well_key(&self) -> Option<WellKey> {
         self.well
     }
 
-    pub fn well_row(&self) -> Option<usize> {
+    pub(crate) fn well_row(&self) -> Option<usize> {
         self.well.map(|well| well.row())
     }
 
-    pub fn well_column(&self) -> Option<usize> {
+    pub(crate) fn well_column(&self) -> Option<usize> {
         self.well.map(|well| well.column())
     }
 
-    pub fn well_field(&self) -> Option<usize> {
+    pub(crate) fn well_field(&self) -> Option<usize> {
         self.well.map(|well| well.field())
     }
 
-    pub fn plate_label(&self) -> Option<&str> {
+    pub(crate) fn plate_label(&self) -> Option<&str> {
         self.plate_label.as_deref()
     }
 

@@ -68,7 +68,7 @@ pub fn folder(path: &Path) -> Result<Arc<Folder>, Error> {
     Ok(scanned)
 }
 
-pub fn unfold(path: &Path) -> Result<Folder, Error> {
+pub(crate) fn unfold(path: &Path) -> Result<Folder, Error> {
     let files = if grana_image::is_image(path) {
         vec![path.to_path_buf()]
     } else {
@@ -115,7 +115,7 @@ fn channels_of(path: &Path, series: usize) -> Result<Vec<String>, Error> {
         .collect())
 }
 
-pub fn default_grid(count: usize) -> (usize, usize) {
+pub(crate) fn default_grid(count: usize) -> (usize, usize) {
     assert!(count > 0, "a tile grid holds at least one tile");
     let mut rows = (count as f64).sqrt().round().max(1.0) as usize;
     while !count.is_multiple_of(rows) && rows > 1 {

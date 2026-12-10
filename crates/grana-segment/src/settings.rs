@@ -53,7 +53,7 @@ impl Settings {
         self.minimum_volume
     }
 
-    pub fn minimum_voxel_count(self, cell_measure: f64) -> usize {
+    pub(crate) fn minimum_voxel_count(self, cell_measure: f64) -> usize {
         assert!(
             cell_measure.is_finite() && cell_measure > 0.0,
             "a segmented cell spans a positive physical volume"

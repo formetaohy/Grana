@@ -1469,7 +1469,11 @@ impl Decode for TrackStyle {
         if !step.positive() || !division_range.positive() || !merge_range.positive() {
             return Err(FAULT_VALUE);
         }
-        let reached = (0..3).all(|axis| division_range.along(axis) >= step.along(axis));
+        let reached = division_range
+            .axes()
+            .iter()
+            .zip(step.axes())
+            .all(|(range, step)| *range >= step);
         if (division && !reached) || !(0.0..=1.0).contains(&merge_overlap) {
             return Err(FAULT_VALUE);
         }

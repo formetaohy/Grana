@@ -8,7 +8,7 @@ const BIN_FLOOR: usize = 16;
 const BIN_CEIL: usize = 256;
 const BIN_TRIANGLES: usize = 16;
 const BAND_LIMIT: usize = 1 << 12;
-pub const SECTION_QUADS: usize = 1 << 19;
+pub(crate) const SECTION_QUADS: usize = 1 << 19;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct SectionPlane {

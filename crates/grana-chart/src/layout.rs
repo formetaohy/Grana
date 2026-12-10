@@ -31,7 +31,7 @@ pub fn slot(frame: Rect, count: usize) -> f32 {
     frame.width() / count.max(1) as f32
 }
 
-pub fn group_centre(frame: Rect, index: usize, count: usize) -> f32 {
+pub(crate) fn group_centre(frame: Rect, index: usize, count: usize) -> f32 {
     frame.min.x + slot(frame, count) * (index as f32 + 0.5)
 }
 
@@ -43,7 +43,13 @@ pub fn group_at(frame: Rect, count: usize, pointer: Vec2) -> Option<usize> {
     Some(index.min(count - 1))
 }
 
-pub fn cell_centre(frame: Rect, column: usize, row: usize, columns: usize, rows: usize) -> Vec2 {
+pub(crate) fn cell_centre(
+    frame: Rect,
+    column: usize,
+    row: usize,
+    columns: usize,
+    rows: usize,
+) -> Vec2 {
     let width = frame.width() / columns.max(1) as f32;
     let height = frame.height() / rows.max(1) as f32;
     Vec2::new(
@@ -52,7 +58,7 @@ pub fn cell_centre(frame: Rect, column: usize, row: usize, columns: usize, rows:
     )
 }
 
-pub fn cell_size(frame: Rect, columns: usize, rows: usize) -> Vec2 {
+pub(crate) fn cell_size(frame: Rect, columns: usize, rows: usize) -> Vec2 {
     Vec2::new(
         frame.width() / columns.max(1) as f32,
         frame.height() / rows.max(1) as f32,

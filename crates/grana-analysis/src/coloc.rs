@@ -11,7 +11,7 @@ use grana_volume::{Intensity, VoxelData};
 pub use sampling::{ColocSampling, coloc_sampling};
 pub use scan::{ColocScan, ColocScanConfig};
 
-pub type ColocRead<'a> =
+pub(crate) type ColocRead<'a> =
     dyn Fn(u32, usize, &[Range<u32>; 3]) -> Result<VoxelData, Fault> + Sync + 'a;
 
 pub(crate) fn unit(scale: [f32; 2], value: f64) -> f32 {

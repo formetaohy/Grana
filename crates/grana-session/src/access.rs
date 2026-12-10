@@ -15,7 +15,7 @@ impl Access {
         matches!(self, Self::Viewer)
     }
 
-    pub fn permits(self, command: &Command) -> bool {
+    pub(crate) fn permits(self, command: &Command) -> bool {
         self.author() || !command.authors()
     }
 }

@@ -173,7 +173,7 @@ impl Frame {
     }
 }
 
-pub fn spot_store() -> Result<Arc<SpillStore>, grana_i18n::Fault> {
+pub(crate) fn spot_store() -> Result<Arc<SpillStore>, grana_i18n::Fault> {
     SpillStore::temporary(SPOT_BUDGET).map_err(fault)
 }
 

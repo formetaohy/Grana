@@ -29,7 +29,7 @@ const PANE_TAIL: f32 = 8.0;
 const SECTION_GAP: f32 = 24.0;
 const SHEET_RADIUS: f32 = 28.0;
 
-pub const WINDOW_SIZE: Vec2 = Vec2::new(WIDTH + 2.0 * GUTTER, HEIGHT + 2.0 * GUTTER);
+pub(crate) const WINDOW_SIZE: Vec2 = Vec2::new(WIDTH + 2.0 * GUTTER, HEIGHT + 2.0 * GUTTER);
 
 pub fn view<'a>(
     ctx: &mut BuildContext<'_, Message>,

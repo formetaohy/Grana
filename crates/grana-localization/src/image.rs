@@ -90,7 +90,7 @@ impl<'a> LocalizationRenderer<'a> {
         Ok(self.density())
     }
 
-    pub fn at_density(&mut self, density: f32) {
+    pub(crate) fn at_density(&mut self, density: f32) {
         self.tone = Some(Tone::new(density, self.geometry.pixel()));
     }
 

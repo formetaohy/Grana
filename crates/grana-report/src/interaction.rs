@@ -62,11 +62,11 @@ impl Interaction {
         (self.test.n_a(), self.test.n_b())
     }
 
-    pub fn slope_a(&self) -> f64 {
+    pub(crate) fn slope_a(&self) -> f64 {
         self.test.mean_a()
     }
 
-    pub fn slope_b(&self) -> f64 {
+    pub(crate) fn slope_b(&self) -> f64 {
         self.test.mean_b()
     }
 

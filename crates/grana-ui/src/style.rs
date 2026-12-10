@@ -14,7 +14,7 @@ impl Fill {
         Self::Solid(color)
     }
 
-    pub fn is_visible(self) -> bool {
+    pub(crate) fn is_visible(self) -> bool {
         match self {
             Self::None => false,
             Self::Solid(color) | Self::Gradient(color, _) => color.alpha > 0.0,

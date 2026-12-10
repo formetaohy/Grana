@@ -195,7 +195,7 @@ impl Loader {
         self.shared.set_plan(wanted);
     }
 
-    pub fn take_shed(&self) -> Vec<BrickRequest> {
+    pub(crate) fn take_shed(&self) -> Vec<BrickRequest> {
         std::mem::take(
             &mut *self
                 .shared
@@ -267,7 +267,7 @@ impl Loader {
         self.source.clone()
     }
 
-    pub fn set_channels(&self, channels: Channels) {
+    pub(crate) fn set_channels(&self, channels: Channels) {
         let frames = channels.pyramid().frame_count();
         *self
             .shared

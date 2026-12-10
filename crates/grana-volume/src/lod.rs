@@ -2,11 +2,11 @@ use glam::Vec3;
 
 use crate::{BRICK_SIDE, PADDED_SIDE, Pyramid};
 
-pub const LEVEL_UNION_WIDTH: f32 = 1.0;
+pub(crate) const LEVEL_UNION_WIDTH: f32 = 1.0;
 
 pub const LEVEL_MARGIN: f32 = 1.0;
 
-pub fn level_need(pyramid: &Pyramid, direction: Vec3, width: f32) -> Vec3 {
+pub(crate) fn level_need(pyramid: &Pyramid, direction: Vec3, width: f32) -> Vec3 {
     let basis = pyramid.level(0).basis();
     let mut need = Vec3::ZERO;
     for axis in 0..3 {
@@ -19,7 +19,7 @@ pub fn level_need(pyramid: &Pyramid, direction: Vec3, width: f32) -> Vec3 {
     need
 }
 
-pub fn level_violation(pyramid: &Pyramid, level: usize, need: Vec3) -> f32 {
+pub(crate) fn level_violation(pyramid: &Pyramid, level: usize, need: Vec3) -> f32 {
     let finest = pyramid.level(0).voxel();
     let voxel = pyramid.level(level).voxel();
     let mut worst = 0.0f32;
@@ -29,7 +29,7 @@ pub fn level_violation(pyramid: &Pyramid, level: usize, need: Vec3) -> f32 {
     worst.max(1.0e-9)
 }
 
-pub fn level_measure(pyramid: &Pyramid, need: Vec3) -> f32 {
+pub(crate) fn level_measure(pyramid: &Pyramid, need: Vec3) -> f32 {
     let count = pyramid.level_count();
     let mut measure = (count - 1) as f32;
     for level in 0..count - 1 {

@@ -103,7 +103,7 @@ impl Settings {
         self.bands
     }
 
-    pub fn bead_limit(&self) -> usize {
+    pub(crate) fn bead_limit(&self) -> usize {
         BEAD_LIMIT
     }
 

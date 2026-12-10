@@ -171,7 +171,7 @@ impl ChannelInfo {
         self
     }
 
-    pub fn with_label_domain(mut self, labels: u32) -> Self {
+    pub(crate) fn with_label_domain(mut self, labels: u32) -> Self {
         assert!(
             self.color_table.is_none() && self.window.is_none(),
             "a label domain shows the palette of its indices"
@@ -193,7 +193,7 @@ impl ChannelInfo {
         self.labels().is_some()
     }
 
-    pub fn with_histogram(mut self, histogram: Histogram) -> Self {
+    pub(crate) fn with_histogram(mut self, histogram: Histogram) -> Self {
         assert!(
             histogram.range().span() >= 0.0,
             "a channel histogram spans a non empty intensity"

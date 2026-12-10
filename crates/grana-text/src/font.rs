@@ -255,10 +255,6 @@ impl Fonts {
         }
         Some(outline)
     }
-
-    pub fn has_glyph(&self, index: usize, character: char) -> bool {
-        self.faces[index].covers(character)
-    }
 }
 
 fn variations(style: GlyphStyle) -> [Setting<f32>; 5] {

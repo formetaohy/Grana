@@ -538,7 +538,7 @@ impl Renderer {
         image.texture
     }
 
-    pub fn read_color(
+    pub(crate) fn read_color(
         &self,
         mut encoder: CommandEncoder,
         texture: &Texture,

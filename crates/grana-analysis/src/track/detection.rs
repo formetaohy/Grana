@@ -85,11 +85,14 @@ impl Detections {
 
     pub(crate) fn gate(&self, index: usize, reach: u32, step: Reach) -> Vec3 {
         let radii = self.detection(index).radii;
-        Vec3::from([0, 1, 2].map(|axis| reach as f32 * step.along(axis).max(radii[axis])))
+        Vec3::from([0, 1, 2].map(|axis| reach as f32 * step.axes()[axis].max(radii[axis])))
     }
 
     pub(crate) fn grid(&self, frame: usize, step: Reach) -> Grid<'_> {
-        let cell = (0..3).fold(self.largest, |held, axis| held.max(step.along(axis)));
+        let cell = step
+            .axes()
+            .iter()
+            .fold(self.largest, |held, axis| held.max(*axis));
         Grid::new(self, frame, cell)
     }
 

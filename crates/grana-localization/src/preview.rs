@@ -33,7 +33,7 @@ impl LocalizationPreview {
         )
     }
 
-    pub fn of_raster(
+    pub(crate) fn of_raster(
         origin: [f32; 2],
         pixel: f32,
         size: [u32; 2],
@@ -89,7 +89,7 @@ impl LocalizationPreview {
         }
     }
 
-    pub fn of_bitmap(
+    pub(crate) fn of_bitmap(
         origin: [f32; 2],
         extent: [f32; 2],
         size: [u32; 2],

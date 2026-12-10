@@ -69,7 +69,7 @@ impl Edit {
         }
     }
 
-    pub fn multiline(key: u64, text: &str, time: f32) -> Self {
+    pub(crate) fn multiline(key: u64, text: &str, time: f32) -> Self {
         Self {
             multiline: true,
             ..Self::new(key, text, time)
@@ -101,7 +101,7 @@ impl Edit {
             .then(|| (self.caret.min(self.anchor), self.caret.max(self.anchor)))
     }
 
-    pub fn caret_visible(&self, time: f32) -> bool {
+    pub(crate) fn caret_visible(&self, time: f32) -> bool {
         (time - self.active_at).rem_euclid(BLINK_PERIOD) < BLINK_DUTY
     }
 

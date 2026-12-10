@@ -48,8 +48,12 @@ impl Stretch {
         self.factor.z
     }
 
-    pub fn along(self, axis: usize) -> f32 {
-        self.factor[axis]
+    pub fn axes(self) -> [f32; 3] {
+        self.factor.to_array()
+    }
+
+    pub fn along(self, axis: usize) -> Option<f32> {
+        self.factor.to_array().get(axis).copied()
     }
 
     pub fn matrix(self) -> Mat3 {

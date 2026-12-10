@@ -1054,7 +1054,7 @@ impl Command {
         self.replaces_document() && !matches!(self, Self::ApplyProtocol)
     }
 
-    pub fn authors(&self) -> bool {
+    pub(crate) fn authors(&self) -> bool {
         matches!(
             self.nature(),
             Nature::DocumentAuthored | Nature::Authored | Nature::Edit(_)

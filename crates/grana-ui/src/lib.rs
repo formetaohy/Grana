@@ -36,8 +36,8 @@ pub use color::Color;
 pub use content::HistogramProfile;
 pub use edit::{Edit, Outcome as EditOutcome};
 pub use element::{
-    Axis, CanvasInfo, CanvasPaint, Element, Flow, Key, Layer, Layout, Length, Phase, Pointer, Size,
-    canvas, column, place, row, spacer, stack, text,
+    Axis, CanvasInfo, Element, Flow, Key, Layer, Layout, Length, Phase, Pointer, Size, canvas,
+    column, place, row, spacer, stack, text,
 };
 pub use geometry::{Band, Corners, Edges, Rect};
 pub use glam::Vec2;

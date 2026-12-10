@@ -58,7 +58,7 @@ impl TypeStyle {
         }
     }
 
-    pub const fn with_tracking(mut self, tracking: f32) -> Self {
+    pub(crate) const fn with_tracking(mut self, tracking: f32) -> Self {
         self.tracking = tracking;
         self
     }
@@ -202,7 +202,7 @@ pub struct Metrics {
 }
 
 impl Metrics {
-    pub const fn expressive() -> Self {
+    pub(crate) const fn expressive() -> Self {
         Self {
             control_height: 30.0,
             row_height: 32.0,
@@ -238,7 +238,7 @@ pub struct Typography {
 }
 
 impl Typography {
-    pub const fn expressive() -> Self {
+    pub(crate) const fn expressive() -> Self {
         Self {
             display: TypeStyle {
                 size: 22.0,

@@ -4,7 +4,7 @@ use glam::Vec3;
 
 use crate::MeshVertex;
 
-pub const TUBE_SIDES: usize = 8;
+pub(crate) const TUBE_SIDES: usize = 8;
 
 const SPHERE_RINGS: usize = 4;
 const EPSILON: f32 = 1.0e-12;

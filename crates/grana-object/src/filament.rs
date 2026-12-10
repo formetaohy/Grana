@@ -176,10 +176,12 @@ impl Skeleton {
 }
 
 fn transverse(stretch: Stretch, delta: [f32; 3], reach: f64) -> f64 {
-    let across = (0..3)
-        .map(|axis| {
-            let value = f64::from(delta[axis]) / f64::from(stretch.along(axis));
-            value * value
+    let across = delta
+        .iter()
+        .zip(stretch.axes())
+        .map(|(value, factor)| {
+            let normalized = f64::from(*value) / f64::from(factor);
+            normalized * normalized
         })
         .sum::<f64>()
         .sqrt()

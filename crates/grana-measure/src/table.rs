@@ -22,11 +22,11 @@ use crate::sample::Sample;
 use crate::spatial;
 use grana_volume::Space;
 
-pub fn neighbour_key() -> String {
+pub(crate) fn neighbour_key() -> String {
     length_key("nearest_distance")
 }
 
-pub const NEIGHBOUR_LABEL: &str = "nearest neighbour";
+pub(crate) const NEIGHBOUR_LABEL: &str = "nearest neighbour";
 
 pub type ColumnValues = Vec<(usize, Arc<Vec<Measured>>)>;
 
@@ -120,7 +120,7 @@ impl Aggregate {
         percent: 0,
     };
 
-    pub const QUANTILES: [u8; 7] = [5, 10, 25, 50, 75, 90, 95];
+    pub(crate) const QUANTILES: [u8; 7] = [5, 10, 25, 50, 75, 90, 95];
 
     pub const ALL: [Self; 13] = [
         Self::MEAN,
@@ -201,7 +201,7 @@ impl Aggregate {
         }
     }
 
-    pub fn fractional(self) -> bool {
+    pub(crate) fn fractional(self) -> bool {
         !matches!(
             self.kind,
             AggregateKind::Sum | AggregateKind::Minimum | AggregateKind::Maximum
@@ -1550,7 +1550,7 @@ impl Table {
         }
     }
 
-    pub fn row_of_time(&self, time: u32) -> Option<u32> {
+    pub(crate) fn row_of_time(&self, time: u32) -> Option<u32> {
         let row = match &self.lookup {
             Lookup::Times(rows) => rows.get(time as usize).copied(),
             Lookup::Frames { bases, .. } => bases.get(time as usize).copied(),
@@ -1578,7 +1578,7 @@ impl Table {
         rows.get(&track).copied()
     }
 
-    pub fn row_of_molecule(&self, molecule: u32) -> Option<u32> {
+    pub(crate) fn row_of_molecule(&self, molecule: u32) -> Option<u32> {
         let Lookup::Molecules(rows) = &self.lookup else {
             return None;
         };

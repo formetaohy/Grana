@@ -1339,15 +1339,16 @@ impl ReachRow {
                 },
             ));
         } else {
-            for (axis, (label, bounds)) in [
+            for (axis, ((label, bounds), span)) in [
                 (labels.x, x_bounds),
                 (labels.y, y_bounds),
                 (labels.z, z_bounds),
             ]
             .into_iter()
+            .zip(reach.axes())
             .enumerate()
             {
-                let value = reach.along(axis).clamp(*bounds.start(), *bounds.end());
+                let value = span.clamp(*bounds.start(), *bounds.end());
                 let written = bounds.clone();
                 let name = ["x", "y", "depth"][axis];
                 rows.push(view::slider_readout(

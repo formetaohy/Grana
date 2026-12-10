@@ -2,12 +2,10 @@ use std::sync::Arc;
 
 use rayon::prelude::*;
 
+use crate::brick::{CELL_AXIS, CELL_COUNT, CELL_SIDE};
 use crate::occupancy::{OCCUPANCY_REACH, occupancy_unit};
 use crate::voxel::{Depth, Quantum, VoxelUnits, fill_unit};
-use crate::{
-    BrickData, CELL_AXIS, CELL_COUNT, CELL_SIDE, CHANNEL_LIMIT, ChannelInfo, ChannelSet, NoData,
-    PADDED_SIDE, Pyramid,
-};
+use crate::{BrickData, CHANNEL_LIMIT, ChannelInfo, ChannelSet, NoData, PADDED_SIDE, Pyramid};
 
 pub const PACK: usize = 4;
 

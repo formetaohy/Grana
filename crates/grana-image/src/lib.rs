@@ -16,8 +16,8 @@ pub use grana_zarr::{Decode, Field, Label, Labels, Plate, Transfer, Well};
 pub use image::Image;
 pub use metric::Metric;
 pub use reader::{
-    Format, dataset_name, is_image, is_remote, plate, plate_at, remote_series_group,
-    resolve_series, series_count, series_group, series_names,
+    Format, dataset_name, is_image, is_remote, plate, plate_at, resolve_series, series_count,
+    series_group, series_names,
 };
 pub use series::Series;
 pub use source::Source;

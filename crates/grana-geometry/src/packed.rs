@@ -621,6 +621,7 @@ impl PackedMesh {
     }
 
     pub fn scaled(&self, stretch: Stretch) -> Self {
+        let factor = stretch.axes();
         let gradient = stretch.gradient();
         Self {
             groups: self
@@ -628,8 +629,8 @@ impl PackedMesh {
                 .iter()
                 .map(|group| {
                     GeometryGroup::new(
-                        [0, 1, 2].map(|axis| group.min[axis] * stretch.along(axis)),
-                        [0, 1, 2].map(|axis| group.scale[axis] * stretch.along(axis)),
+                        [0, 1, 2].map(|axis| group.min[axis] * factor[axis]),
+                        [0, 1, 2].map(|axis| group.scale[axis] * factor[axis]),
                         group.first_vertex,
                         group.vertex_count,
                         group.first_index,

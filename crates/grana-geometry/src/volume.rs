@@ -1,6 +1,6 @@
 use glam::DVec3;
 
-pub fn signed_volume(positions: &[[f32; 3]], triangles: &[[u32; 3]]) -> f64 {
+pub(crate) fn signed_volume(positions: &[[f32; 3]], triangles: &[[u32; 3]]) -> f64 {
     let base = match positions.first() {
         Some(point) => DVec3::from(point.map(f64::from)),
         None => return 0.0,

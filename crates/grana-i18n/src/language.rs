@@ -7,7 +7,7 @@ pub enum Language {
 
 impl Language {
     pub const ALL: [Self; 2] = [Self::English, Self::Chinese];
-    pub const ENVIRONMENT: &str = "GRANA_LANGUAGE";
+    pub(crate) const ENVIRONMENT: &str = "GRANA_LANGUAGE";
 
     pub fn label(self) -> &'static str {
         match self {
@@ -23,7 +23,7 @@ impl Language {
         }
     }
 
-    pub fn from_tag(tag: &str) -> Option<Self> {
+    pub(crate) fn from_tag(tag: &str) -> Option<Self> {
         let primary = tag.trim().to_ascii_lowercase();
         let primary = primary.split(['-', '_']).next().unwrap_or_default();
         match primary {

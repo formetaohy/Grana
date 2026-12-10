@@ -101,7 +101,7 @@ pub struct SeriesChart {
 }
 
 impl SeriesChart {
-    pub fn of_trend(trend: &Trend) -> Self {
+    pub(crate) fn of_trend(trend: &Trend) -> Self {
         let frames = trend.frames().max(2) as f32;
         Self {
             x: Axis::frames(1.0, frames, 5),
@@ -125,7 +125,7 @@ impl SeriesChart {
         }
     }
 
-    pub fn of_ripley(ripley: &Ripley, language: Language) -> Self {
+    pub(crate) fn of_ripley(ripley: &Ripley, language: Language) -> Self {
         let curve = Curve::new(
             grana_i18n::measure::ripley_curve(language),
             ripley
@@ -176,7 +176,7 @@ impl SeriesChart {
         }
     }
 
-    pub fn of_nearest_neighbour(nearest: &NearestNeighbour, language: Language) -> Self {
+    pub(crate) fn of_nearest_neighbour(nearest: &NearestNeighbour, language: Language) -> Self {
         let curve = Curve::new(
             grana_i18n::measure::nearest_curve(language),
             nearest

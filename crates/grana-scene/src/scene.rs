@@ -138,7 +138,7 @@ impl Scene {
         scene
     }
 
-    pub fn ensure_traced_objects(&mut self) {
+    pub(crate) fn ensure_traced_objects(&mut self) {
         for channel in 0..self.dataset.channels().len() {
             if !self.dataset.channels()[channel].indexed()
                 || self
@@ -168,7 +168,7 @@ impl Scene {
         self.base_channels
     }
 
-    pub fn channel_layout(&self) -> u64 {
+    pub(crate) fn channel_layout(&self) -> u64 {
         let mut hash = HASH_OFFSET;
         for channel in &self.dataset.channels()[..self.base_channels] {
             hash = mix_name(hash, channel.name());
@@ -1148,7 +1148,7 @@ impl Scene {
         true
     }
 
-    pub fn mask_filter_held(&self) -> Option<MaskFilter> {
+    pub(crate) fn mask_filter_held(&self) -> Option<MaskFilter> {
         let filter = self.mask_filter?;
         let set = self.objects.get(self.mask?)?;
         (self.objects.get(filter.target()).is_some()
@@ -1634,10 +1634,6 @@ impl Scene {
         self.objects.set_localization_projected(id, projected)
     }
 
-    pub fn set_localization_clustered(&mut self, id: ObjectSetId, clustered: bool) -> bool {
-        self.objects.set_localization_clustered(id, clustered)
-    }
-
     pub fn set_localization_clusters(
         &mut self,
         id: ObjectSetId,
@@ -1646,7 +1642,7 @@ impl Scene {
         self.objects.set_localization_clusters(id, clusters)
     }
 
-    pub fn regroup(
+    pub(crate) fn regroup(
         &mut self,
         id: ObjectSetId,
         groups: &[Vec<Option<u32>>],
@@ -1760,7 +1756,7 @@ impl Scene {
         };
         let mut gate = self.dataset.spacing().axes();
         for spacing in [source, target].into_iter().filter_map(spacing) {
-            gate = [0, 1, 2].map(|axis| gate[axis].max(spacing.along(axis)));
+            gate = [0, 1, 2].map(|axis| gate[axis].max(spacing.axes()[axis]));
         }
         Reach::of(gate)
     }
@@ -2354,7 +2350,7 @@ impl Scene {
         self.selections.extend(selection);
     }
 
-    pub fn select_many(&mut self, selections: Vec<Selection>) {
+    pub(crate) fn select_many(&mut self, selections: Vec<Selection>) {
         self.selections = selections;
     }
 

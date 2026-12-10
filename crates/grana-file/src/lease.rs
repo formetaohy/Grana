@@ -28,7 +28,7 @@ impl Lease {
         ))
     }
 
-    pub fn try_acquire(target: &Path) -> io::Result<Option<Self>> {
+    pub(crate) fn try_acquire(target: &Path) -> io::Result<Option<Self>> {
         let path = path(target)?;
         if let Some(parent) = path.parent() {
             fs::create_dir_all(parent)?;

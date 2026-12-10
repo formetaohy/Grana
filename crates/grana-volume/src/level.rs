@@ -171,12 +171,13 @@ impl Level {
     }
 
     pub fn rescaled(self, stretch: Stretch) -> Self {
+        let factor = stretch.axes();
         let columns = std::array::from_fn(|axis| {
             let column = self.basis.column(axis);
             [
-                column[0] * stretch.along(axis),
-                column[1] * stretch.along(axis),
-                column[2] * stretch.along(axis),
+                column[0] * factor[axis],
+                column[1] * factor[axis],
+                column[2] * factor[axis],
             ]
         });
         let basis = Basis::new(columns);

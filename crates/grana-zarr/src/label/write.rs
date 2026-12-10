@@ -18,7 +18,7 @@ use crate::shape;
 const LABEL_LIMIT: usize = u32::MAX as usize;
 const CANCELLED: &str = "the write was cancelled";
 
-pub type ChunkFill<'a> =
+pub(crate) type ChunkFill<'a> =
     dyn Fn(usize, u32, [u32; 3], [u32; 3], &mut [u32]) -> Result<(), String> + Send + Sync + 'a;
 
 #[derive(Clone, Copy, PartialEq, Eq)]

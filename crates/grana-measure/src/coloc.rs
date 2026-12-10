@@ -5,9 +5,9 @@ mod threshold;
 
 pub const COLOC_BINS_MIN: usize = 32;
 pub const COLOC_BINS_MAX: usize = 512;
-pub const COLOC_PERMUTATIONS_DEFAULT: u32 = 200;
+pub(crate) const COLOC_PERMUTATIONS_DEFAULT: u32 = 200;
 pub const COLOC_PERMUTATIONS_MAX: u32 = 2000;
-pub const COLOC_BLOCK_DEFAULT: u32 = 3;
+pub(crate) const COLOC_BLOCK_DEFAULT: u32 = 3;
 pub const COLOC_BLOCK_MAX: u32 = 32;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]

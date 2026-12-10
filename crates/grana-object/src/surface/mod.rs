@@ -443,10 +443,6 @@ impl SurfaceSet {
         self.triangles
     }
 
-    pub fn lod_ready(&self) -> bool {
-        self.lod.ready()
-    }
-
     pub fn lod_revision(&self) -> u64 {
         self.lod.revision()
     }

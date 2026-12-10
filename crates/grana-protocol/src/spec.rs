@@ -2161,7 +2161,7 @@ impl ColorSpec {
         Aggregate::parse(aggregate)
     }
 
-    pub fn coloc_metric(&self) -> Option<ColocMetric> {
+    pub(crate) fn coloc_metric(&self) -> Option<ColocMetric> {
         let key = self.key.as_deref()?;
         ColocMetric::ALL
             .into_iter()
@@ -3834,7 +3834,7 @@ impl Protocol {
         self.channel_of_key(key, 0)
     }
 
-    pub fn kind_of_source(&self, source: &SourceSpec) -> Option<ObjectKind> {
+    pub(crate) fn kind_of_source(&self, source: &SourceSpec) -> Option<ObjectKind> {
         self.kind_of_source_at(source, 0)
     }
 
@@ -3936,7 +3936,13 @@ impl TrackSpec {
         if !division.positive() {
             return invalid("needs a positive division range on every axis".to_string());
         }
-        if self.division && (0..3).any(|axis| division.along(axis) < step.along(axis)) {
+        if self.division
+            && division
+                .axes()
+                .iter()
+                .zip(step.axes())
+                .any(|(range, step)| *range < step)
+        {
             return invalid(
                 "needs a division range that covers the step on every axis".to_string(),
             );

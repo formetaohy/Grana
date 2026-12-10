@@ -111,7 +111,7 @@ impl RelationReading {
         }
     }
 
-    pub fn unreached() -> Self {
+    pub(crate) fn unreached() -> Self {
         Self {
             distance: f32::INFINITY,
             center: f32::INFINITY,

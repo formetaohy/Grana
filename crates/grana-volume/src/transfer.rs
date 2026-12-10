@@ -194,7 +194,7 @@ impl TransferFunction {
         }
     }
 
-    pub fn ramp_mut(&mut self) -> &mut Vec<Stop> {
+    pub(crate) fn ramp_mut(&mut self) -> &mut Vec<Stop> {
         match self {
             Self::Ramp { stops } => stops,
             Self::Table { .. } => {

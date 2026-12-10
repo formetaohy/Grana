@@ -121,7 +121,7 @@ impl Atlas {
         SIZE
     }
 
-    pub fn saturated(&self) -> bool {
+    pub(crate) fn saturated(&self) -> bool {
         self.used * 8 >= u64::from(SIZE) * u64::from(SIZE) * 7
     }
 

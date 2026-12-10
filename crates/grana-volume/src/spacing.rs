@@ -32,12 +32,8 @@ impl Spacing {
         self.z
     }
 
-    pub fn along(self, axis: usize) -> f32 {
-        match axis {
-            0 => self.x,
-            1 => self.y,
-            _ => self.z,
-        }
+    pub fn along(self, axis: usize) -> Option<f32> {
+        self.axes().get(axis).copied()
     }
 
     pub fn axes(self) -> [f32; 3] {

@@ -65,7 +65,8 @@ impl Image {
         let interval = interval(image);
         let mut dataset = document.dataset;
         let source = source_identity(path, image.index)?;
-        let probes = probe::measure(path, &mut *dataset, image, &views, source, frames)?;
+        let regional = document.family.regional();
+        let probes = probe::measure(path, &mut *dataset, image, &views, source, frames, regional)?;
         let channels = probes
             .into_iter()
             .zip(&views)
@@ -174,12 +175,7 @@ impl Image {
                     level,
                     view,
                     z.start + index as u32,
-                    openreadout_core::region::Region::new(
-                        x.start,
-                        y.start,
-                        x.end - x.start,
-                        y.end - y.start,
-                    ),
+                    plane::Window::new(x.start, y.start, x.end - x.start, y.end - y.start),
                 )?;
                 plane::rows(
                     &plane,
@@ -232,18 +228,31 @@ impl Image {
         level: usize,
         view: View,
         z: u32,
-        window: openreadout_core::region::Region,
-    ) -> Result<Plane, Error> {
+        window: plane::Window,
+    ) -> Result<Arc<Plane>, Error> {
+        let key = plane::Key::window(
+            self.source,
+            u32::try_from(level).expect("a pyramid holds fewer than 4G levels"),
+            time,
+            view.channel,
+            z,
+            window,
+        );
+        plane::planes().load(key, || self.load_region(key, view))
+    }
+
+    fn load_region(&self, key: plane::Key, view: View) -> Result<Plane, Error> {
+        let window = openreadout_core::region::Region::new(key.x, key.y, key.width, key.height);
         let plane = self.readers.with(|dataset| {
             dataset
                 .read_region(
                     self.index,
                     PlaneIndex {
                         c: view.channel,
-                        z,
-                        t: time,
+                        z: key.depth,
+                        t: key.time,
                     },
-                    level as u32,
+                    key.level,
                     window,
                 )
                 .map_err(|error| Error::read(&self.path, error.to_string()))
@@ -267,13 +276,16 @@ impl Image {
     }
 
     fn plane(&self, time: u32, level: usize, view: View, z: u32) -> Result<Arc<Plane>, Error> {
-        let key = plane::Key {
-            source: self.source,
-            level: u32::try_from(level).expect("a pyramid holds fewer than 4G levels"),
+        let extent = self.extent(level)?;
+        let key = plane::Key::plane(
+            self.source,
+            u32::try_from(level).expect("a pyramid holds fewer than 4G levels"),
             time,
-            channel: view.channel,
-            depth: z,
-        };
+            view.channel,
+            z,
+            extent.x(),
+            extent.y(),
+        );
         plane::planes().load(key, || self.load_plane(key, view))
     }
 

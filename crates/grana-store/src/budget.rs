@@ -120,7 +120,7 @@ impl Meter {
         self.hits.fetch_add(1, Ordering::Relaxed);
     }
 
-    pub fn miss(&self) {
+    pub(crate) fn miss(&self) {
         self.misses.fetch_add(1, Ordering::Relaxed);
     }
 

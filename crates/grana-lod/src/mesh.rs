@@ -1,7 +1,8 @@
 use grana_geometry::{Digest, PackedMesh};
 use meshoptimizer::Error;
 
-use crate::{ClodBounds, ClodGroup, ClodMesh, clod_build, clod_default_config};
+use crate::clod::{clod_build, clod_default_config};
+use crate::{ClodBounds, ClodGroup, ClodMesh};
 
 const CLUSTER_TRIANGLES: usize = 128;
 const CLUSTERED_TRIANGLES: usize = 512;
@@ -27,7 +28,7 @@ impl LodSelection {
         self.key
     }
 
-    pub fn into_mesh(self) -> PackedMesh {
+    pub(crate) fn into_mesh(self) -> PackedMesh {
         self.mesh
     }
 }

@@ -226,11 +226,11 @@ impl Input {
         self.buttons[button.index()]
     }
 
-    pub fn press_position(&self, button: Button) -> Option<Vec2> {
+    pub(crate) fn press_position(&self, button: Button) -> Option<Vec2> {
         self.press[button.index()]
     }
 
-    pub fn release_position(&self, button: Button) -> Option<Vec2> {
+    pub(crate) fn release_position(&self, button: Button) -> Option<Vec2> {
         self.release[button.index()]
     }
 
@@ -242,11 +242,11 @@ impl Input {
         &self.keys
     }
 
-    pub fn texts(&self) -> &[String] {
+    pub(crate) fn texts(&self) -> &[String] {
         &self.texts
     }
 
-    pub fn preedit(&self) -> Option<&str> {
+    pub(crate) fn preedit(&self) -> Option<&str> {
         self.preedit.as_deref()
     }
 

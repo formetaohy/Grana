@@ -212,7 +212,7 @@ impl SplatChunk {
         self
     }
 
-    pub fn is_pickable(&self) -> bool {
+    pub(crate) fn is_pickable(&self) -> bool {
         self.pickable
     }
 

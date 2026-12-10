@@ -1,5 +1,6 @@
 use std::collections::HashMap;
 use std::sync::Arc;
+use std::time::Instant;
 
 use grana_exec::Role;
 use grana_i18n::notice::Notice;
@@ -7,7 +8,7 @@ use grana_i18n::task::Label;
 use grana_pipeline::surface::{self, Cache, Outcome};
 use grana_scene::{ObjectFrame, Scene};
 
-use super::Session;
+use super::{Backoff, Session};
 use crate::task::Progress;
 
 const TRIES: u32 = 3;
@@ -23,11 +24,17 @@ enum Lift {
     Failed,
 }
 
+struct CacheFailure {
+    stamp: u64,
+    backoff: Backoff,
+}
+
 #[derive(Default)]
 pub(super) struct Surfaces {
     tracing: Option<Trace>,
     lifted: HashMap<(usize, u32), Lift>,
     tried: HashMap<(usize, u32), (u32, grana_i18n::Fault)>,
+    cache_failure: Option<CacheFailure>,
 }
 
 impl Surfaces {
@@ -45,6 +52,31 @@ impl Surfaces {
         self.tracing = None;
         self.lifted.clear();
         self.tried.clear();
+        self.cache_failure = None;
+    }
+
+    fn cache_waiting(&self, stamp: u64, now: Instant) -> bool {
+        match &self.cache_failure {
+            Some(failure) if failure.stamp == stamp => !failure.backoff.due(now),
+            _ => false,
+        }
+    }
+
+    fn fail_cache(&mut self, stamp: u64, fault: grana_i18n::Fault, now: Instant) -> bool {
+        let previous = match &self.cache_failure {
+            Some(failure) if failure.stamp == stamp => Some(failure.backoff),
+            _ => None,
+        };
+        let report = previous.is_none();
+        let backoff = Backoff::failed(previous, now, true);
+        grana_log::warn!(
+            target: "grana::session",
+            stamp,
+            %fault,
+            "the channel surface cache could not be built"
+        );
+        self.cache_failure = Some(CacheFailure { stamp, backoff });
+        report
     }
 
     fn settled(&self, scene: &Scene, cache: &Cache) -> bool {
@@ -190,7 +222,7 @@ impl Session {
         }
     }
 
-    pub fn surface_progress(&self) -> Option<(Label, usize, usize)> {
+    pub(crate) fn surface_progress(&self) -> Option<(Label, usize, usize)> {
         self.traced.progress()
     }
 
@@ -220,17 +252,25 @@ impl Session {
         let (Some(scene), Some(channels)) = (scene.as_ref(), channels.as_ref()) else {
             return;
         };
+        let stamp = surface::stamp(scene);
         if traced_cache
             .as_ref()
-            .is_none_or(|cache| cache.stamp() != surface::stamp(scene) || !cache.holds(channels))
+            .is_none_or(|cache| cache.stamp() != stamp || !cache.holds(channels))
         {
+            let now = Instant::now();
+            if traced.cache_waiting(stamp, now) {
+                return;
+            }
             match Cache::new(Arc::clone(channels), scene) {
                 Ok(cache) => {
                     *traced_cache = Some(Arc::new(cache));
                     traced.clear();
                 }
                 Err(fault) => {
-                    notices.say(crate::Message::error(Notice::fault(fault)));
+                    let report = traced.fail_cache(stamp, fault.clone(), now);
+                    if report {
+                        notices.say(crate::Message::error(Notice::fault(fault)));
+                    }
                     return;
                 }
             }

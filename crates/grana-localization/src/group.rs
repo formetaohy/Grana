@@ -50,7 +50,7 @@ impl Groups {
         &self.stats
     }
 
-    pub fn chromatic(&self) -> bool {
+    pub(crate) fn chromatic(&self) -> bool {
         self.chromatic
     }
 

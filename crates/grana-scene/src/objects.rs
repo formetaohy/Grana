@@ -310,7 +310,7 @@ impl Objects {
         self.get_mut(id).is_some_and(|set| set.set_key(key))
     }
 
-    pub fn rekey(&mut self, id: ObjectSetId) -> bool {
+    pub(crate) fn rekey(&mut self, id: ObjectSetId) -> bool {
         if self.get(id).is_none() {
             return false;
         }
@@ -435,7 +435,7 @@ impl Objects {
             .any(|set| Some(set.id()) != except && slug(set.name()).to_ascii_lowercase() == key)
     }
 
-    pub fn retain_objects(
+    pub(crate) fn retain_objects(
         &mut self,
         id: ObjectSetId,
         plan: &[(u32, Vec<bool>)],
@@ -533,7 +533,7 @@ impl Objects {
         self.derive(id, suffix, || Provenance::Edited { source: id, edits })
     }
 
-    pub fn replan(&mut self, id: ObjectSetId, edits: Vec<SurfaceEdit>) -> bool {
+    pub(crate) fn replan(&mut self, id: ObjectSetId, edits: Vec<SurfaceEdit>) -> bool {
         if edits.is_empty() {
             return false;
         }
@@ -676,7 +676,7 @@ impl Objects {
         Ok(())
     }
 
-    pub fn nucleus_fault(&self) -> Option<grana_i18n::Fault> {
+    pub(crate) fn nucleus_fault(&self) -> Option<grana_i18n::Fault> {
         for set in &self.sets {
             if set.kind() != ObjectKind::Cells || set.detected() == 0 {
                 continue;
@@ -929,7 +929,7 @@ impl Objects {
             .is_some_and(|set| set.set_localization_projected(projected))
     }
 
-    pub fn set_localization_clustered(&mut self, id: ObjectSetId, clustered: bool) -> bool {
+    pub(crate) fn set_localization_clustered(&mut self, id: ObjectSetId, clustered: bool) -> bool {
         let stamp = self.revisions.mint();
         self.get_mut(id)
             .is_some_and(|set| set.set_localization_clustered(clustered, stamp))
@@ -945,7 +945,7 @@ impl Objects {
             .is_some_and(|set| set.set_localization_clusters(clusters, stamp))
     }
 
-    pub fn set_hidden(
+    pub(crate) fn set_hidden(
         &mut self,
         id: ObjectSetId,
         time: u32,
@@ -978,7 +978,7 @@ impl Objects {
         })
     }
 
-    pub fn regroup(
+    pub(crate) fn regroup(
         &mut self,
         id: ObjectSetId,
         groups: &[Vec<Option<u32>>],
@@ -1001,7 +1001,7 @@ impl Objects {
         self.get_mut(id).is_some_and(|set| set.align(next))
     }
 
-    pub fn realign_all(
+    pub(crate) fn realign_all(
         &mut self,
         drifts: &Drifts,
         registration: &Registration,
@@ -1323,7 +1323,7 @@ impl Objects {
         Some(revision)
     }
 
-    pub fn metric_values(
+    pub(crate) fn metric_values(
         &self,
         id: ObjectSetId,
         metric: ObjectColor,

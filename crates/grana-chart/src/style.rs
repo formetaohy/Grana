@@ -93,14 +93,14 @@ impl Metrics {
         )
     }
 
-    pub fn label_band(self, rect: Rect) -> Rect {
+    pub(crate) fn label_band(self, rect: Rect) -> Rect {
         Rect::from_min_max(
             Vec2::new(rect.min.x + self.pad, rect.min.y + self.title_height),
             Vec2::new(rect.max.x - self.pad, rect.min.y + self.insets.top),
         )
     }
 
-    pub fn tick_band(self, rect: Rect) -> Rect {
+    pub(crate) fn tick_band(self, rect: Rect) -> Rect {
         let frame = self.frame(rect);
         Rect::from_min_max(
             Vec2::new(frame.min.x, frame.max.y),
@@ -108,7 +108,7 @@ impl Metrics {
         )
     }
 
-    pub fn summary_band(self, rect: Rect) -> Rect {
+    pub(crate) fn summary_band(self, rect: Rect) -> Rect {
         Rect::from_min_max(
             Vec2::new(rect.min.x + self.pad, rect.max.y - self.summary_height),
             Vec2::new(rect.max.x - self.pad, rect.max.y),

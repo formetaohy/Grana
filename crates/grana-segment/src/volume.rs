@@ -64,7 +64,7 @@ impl Volume {
         self.renumber();
     }
 
-    pub fn retain_above(&mut self, cells: usize) {
+    pub(crate) fn retain_above(&mut self, cells: usize) {
         if cells == 0 {
             return;
         }

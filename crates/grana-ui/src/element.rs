@@ -32,7 +32,7 @@ impl Key {
         Self(mix(self.0, value))
     }
 
-    pub fn structural(index: usize) -> Self {
+    pub(crate) fn structural(index: usize) -> Self {
         Self(mix(0x9e37_79b9_7f4a_7c15, index as u64))
     }
 
@@ -85,7 +85,7 @@ pub struct Size {
 }
 
 impl Size {
-    pub const AUTO: Self = Self::new(Length::Auto, Length::Auto);
+    pub(crate) const AUTO: Self = Self::new(Length::Auto, Length::Auto);
 
     pub const fn new(width: Length, height: Length) -> Self {
         Self { width, height }
@@ -182,7 +182,7 @@ pub struct CanvasInfo<'a> {
     pub inside: bool,
 }
 
-pub type CanvasPaint<'a> = Box<dyn Fn(&mut Painter, CanvasInfo<'_>) + 'a>;
+pub(crate) type CanvasPaint<'a> = Box<dyn Fn(&mut Painter, CanvasInfo<'_>) + 'a>;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) enum CanvasKind {

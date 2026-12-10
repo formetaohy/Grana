@@ -57,7 +57,7 @@ impl Sample {
         Some(variance.max(0.0).sqrt())
     }
 
-    pub fn standard_error(&self) -> Option<f64> {
+    pub(crate) fn standard_error(&self) -> Option<f64> {
         self.deviation()
             .map(|deviation| deviation / (self.values.len() as f64).sqrt())
     }
@@ -108,7 +108,7 @@ impl Sample {
         Some((mean - t * error, mean + t * error))
     }
 
-    pub fn quantile_interval(&self, percent: f64, level: f64) -> Option<(f64, f64)> {
+    pub(crate) fn quantile_interval(&self, percent: f64, level: f64) -> Option<(f64, f64)> {
         assert!(
             percent.is_finite() && percent > 0.0 && percent < 100.0,
             "a quantile samples the interior of the unit interval"

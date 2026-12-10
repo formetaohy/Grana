@@ -336,7 +336,7 @@ impl Provenance {
         matches!(self, Self::Traced { .. })
     }
 
-    pub fn traced_channel(&self) -> Option<usize> {
+    pub(crate) fn traced_channel(&self) -> Option<usize> {
         match self {
             Self::Traced { channel } => Some(*channel),
             _ => None,

@@ -161,7 +161,7 @@ impl Readback {
         self.stage_level(encoder, slot, texture, 0, row);
     }
 
-    pub fn stage_level(
+    pub(crate) fn stage_level(
         &mut self,
         encoder: &mut CommandEncoder,
         slot: usize,

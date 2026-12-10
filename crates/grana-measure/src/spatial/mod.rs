@@ -116,7 +116,7 @@ impl Census {
     }
 }
 
-pub fn neighbour_distances(points: &[[f32; 3]]) -> Vec<f32> {
+pub(crate) fn neighbour_distances(points: &[[f32; 3]]) -> Vec<f32> {
     let count = points.len();
     if count < 2 {
         return vec![f32::NAN; count];

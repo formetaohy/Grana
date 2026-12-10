@@ -549,7 +549,7 @@ fn finish(
 pub struct BlockField(Grid);
 
 impl BlockField {
-    pub fn from_blocks(
+    pub(crate) fn from_blocks(
         anchor: [i64; 3],
         blocks: [usize; 3],
         intensity: Intensity,

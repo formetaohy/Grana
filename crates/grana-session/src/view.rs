@@ -61,8 +61,6 @@ pub struct BatchDataset {
 
 pub type BatchComparison = grana_pipeline::Comparison;
 
-pub type BatchSample = grana_pipeline::ComparisonSample;
-
 pub type BatchMetric = grana_pipeline::Metric;
 
 pub type BatchSignificance = grana_pipeline::Significance;

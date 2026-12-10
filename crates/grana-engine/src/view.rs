@@ -77,13 +77,13 @@ impl PickRows {
 }
 
 #[derive(Clone)]
-pub struct LabelRows {
+pub(crate) struct LabelRows {
     base: u32,
     ids: Arc<[Option<Selection>]>,
 }
 
 impl LabelRows {
-    pub fn resolve(&self, index: u32) -> Option<Selection> {
+    pub(crate) fn resolve(&self, index: u32) -> Option<Selection> {
         let offset = index.checked_sub(self.base)?;
         self.ids.get(offset as usize).copied().flatten()
     }
@@ -124,7 +124,7 @@ impl RenderedScene {
         self.picks.iter().find_map(|rows| rows.resolve(index))
     }
 
-    pub fn picks(&self) -> &[PickRows] {
+    pub(crate) fn picks(&self) -> &[PickRows] {
         &self.picks
     }
 
@@ -132,7 +132,7 @@ impl RenderedScene {
         self.labels.iter().find_map(|rows| rows.resolve(index))
     }
 
-    pub fn label_rows(&self) -> &[LabelRows] {
+    pub(crate) fn label_rows(&self) -> &[LabelRows] {
         &self.labels
     }
 }

@@ -10,7 +10,7 @@ use crate::coloc::ColocRead;
 use crate::schedule;
 use crate::work;
 
-pub type LabelRead<'a> = dyn Fn(&[Range<u32>; 3]) -> Result<Vec<u32>, Fault> + Sync + 'a;
+pub(crate) type LabelRead<'a> = dyn Fn(&[Range<u32>; 3]) -> Result<Vec<u32>, Fault> + Sync + 'a;
 
 pub(crate) const OBJECT_COLOC_FIELDS: usize = 6;
 

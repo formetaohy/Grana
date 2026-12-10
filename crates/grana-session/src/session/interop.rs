@@ -73,7 +73,7 @@ impl Session {
         true
     }
 
-    pub fn export_geff(&mut self, set: ObjectSetId, path: &Path) -> Result<(), Fault> {
+    pub(crate) fn export_geff(&mut self, set: ObjectSetId, path: &Path) -> Result<(), Fault> {
         if self.tasks.writing() {
             return Err(Fault::ExportAlreadyRunning);
         }
@@ -106,7 +106,11 @@ impl Session {
         Ok(())
     }
 
-    pub fn export_localizations(&mut self, set: ObjectSetId, path: &Path) -> Result<(), Fault> {
+    pub(crate) fn export_localizations(
+        &mut self,
+        set: ObjectSetId,
+        path: &Path,
+    ) -> Result<(), Fault> {
         if self.tasks.writing() {
             return Err(Fault::ExportAlreadyRunning);
         }

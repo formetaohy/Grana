@@ -208,7 +208,12 @@ impl Volume {
         BrickData::new(channels)
     }
 
-    pub fn channel_brick(&self, grid: &BrickGrid, coord: BrickCoord, channel: usize) -> VoxelData {
+    pub(crate) fn channel_brick(
+        &self,
+        grid: &BrickGrid,
+        coord: BrickCoord,
+        channel: usize,
+    ) -> VoxelData {
         assert_eq!(
             grid.extent(),
             self.extent,

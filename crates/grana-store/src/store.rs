@@ -268,7 +268,7 @@ impl SpillStore {
         Ok(StoreId::new(id))
     }
 
-    pub fn insert_encoded<T: Decode>(&self, bytes: Vec<u8>) -> Result<StoreId<T>, Error> {
+    pub(crate) fn insert_encoded<T: Decode>(&self, bytes: Vec<u8>) -> Result<StoreId<T>, Error> {
         if !T::validate(&bytes) {
             return Err(Error::Corrupt);
         }

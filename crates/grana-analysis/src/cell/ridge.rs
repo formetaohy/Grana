@@ -32,8 +32,7 @@ impl Smoothing {
             };
         }
         let scaled = crate::applied::nucleus(level.spacing(), grain);
-        let kernels = [0, 1, 2].map(|axis| {
-            let sigma = scaled.voxels(axis);
+        let kernels = scaled.voxels().map(|sigma| {
             if sigma == 0.0 {
                 return vec![1.0];
             }
@@ -51,7 +50,7 @@ impl Smoothing {
             kernel
         });
         let radii = kernels.each_ref().map(|kernel| (kernel.len() - 1) / 2);
-        let weights = [0, 1, 2].map(|axis| scaled.voxels(axis) * scaled.voxels(axis));
+        let weights = scaled.voxels().map(|value| value * value);
         Self {
             kernels,
             radii,

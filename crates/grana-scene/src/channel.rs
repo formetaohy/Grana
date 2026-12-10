@@ -30,7 +30,7 @@ impl Channel {
         self.tint
     }
 
-    pub fn set_tint(&mut self, tint: [f32; 3]) {
+    pub(crate) fn set_tint(&mut self, tint: [f32; 3]) {
         assert!(
             tint.iter().all(|component| (0.0..=1.0).contains(component)),
             "a channel tint is an srgb triple"
@@ -38,7 +38,7 @@ impl Channel {
         self.tint = tint;
     }
 
-    pub fn retint(&mut self, tint: [f32; 3]) {
+    pub(crate) fn retint(&mut self, tint: [f32; 3]) {
         let transfer = self.transfer.retinted(self.tint, tint);
         self.set_tint(tint);
         self.transfer = transfer;

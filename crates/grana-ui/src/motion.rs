@@ -70,7 +70,7 @@ impl Animated {
         }
     }
 
-    pub fn animate_to(&mut self, target: f32, spring: Spring) {
+    pub(crate) fn animate_to(&mut self, target: f32, spring: Spring) {
         self.target = target;
         self.spring = spring;
     }
@@ -111,7 +111,7 @@ impl Animated {
         true
     }
 
-    pub fn is_at_rest(&self) -> bool {
+    pub(crate) fn is_at_rest(&self) -> bool {
         let offset = self.value - self.target;
         if offset.abs() < REST_EPSILON && self.velocity.abs() < REST_EPSILON {
             return true;
@@ -139,7 +139,7 @@ pub struct Motion {
 }
 
 impl Motion {
-    pub const INSTANT: Self = Self {
+    pub(crate) const INSTANT: Self = Self {
         duration: 0.0,
         bounce: 0.0,
     };
@@ -176,7 +176,7 @@ impl Motion {
         Self::spatial_default()
     }
 
-    pub const fn quick() -> Self {
+    pub(crate) const fn quick() -> Self {
         Self::effect_fast()
     }
 
@@ -184,7 +184,7 @@ impl Motion {
         Spring::new(self.duration, self.bounce)
     }
 
-    pub const fn is_instant(self) -> bool {
+    pub(crate) const fn is_instant(self) -> bool {
         self.duration <= 0.0
     }
 }

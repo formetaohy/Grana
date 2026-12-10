@@ -95,7 +95,7 @@ impl LocalizationSource {
         }
     }
 
-    pub fn with_spec(&self, spec: LocalizationSpec) -> Self {
+    pub(crate) fn with_spec(&self, spec: LocalizationSpec) -> Self {
         Self {
             spec,
             ..self.clone()
