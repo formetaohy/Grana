@@ -6,17 +6,17 @@ use wgpu::{
     BufferDescriptor, BufferUsages, ColorTargetState, ColorWrites, CommandEncoder, Device,
     FilterMode, FragmentState, LoadOp, Operations, PipelineLayoutDescriptor, PrimitiveState,
     RenderPassColorAttachment, RenderPassDescriptor, RenderPipeline, RenderPipelineDescriptor,
-    Sampler, SamplerDescriptor, ShaderModuleDescriptor, ShaderSource, ShaderStages, StoreOp,
-    TextureFormat, TextureSampleType, TextureView, TextureViewDimension, VertexState,
+    Sampler, SamplerDescriptor, ShaderStages, StoreOp, TextureFormat, TextureSampleType,
+    TextureView, TextureViewDimension, VertexState,
 };
 
-fn shader() -> String {
-    crate::noise::compose(&[
-        include_str!("shader/color.wgsl"),
-        grana_noise::WGSL,
-        include_str!("shader/present.wgsl"),
-    ])
-}
+use crate::shader::Part;
+
+const SHADER_PARTS: &[Part] = &[
+    Part::Fragment(crate::shader::COLOR),
+    Part::Fragment(grana_noise::WGSL),
+    Part::Fragment(crate::shader::PRESENT),
+];
 
 const WHOLE: [f32; 4] = [0.0, 0.0, 1.0, 1.0];
 
@@ -76,10 +76,7 @@ impl Present {
             bind_group_layouts: &[Some(&layout)],
             immediate_size: 0,
         });
-        let module = device.create_shader_module(ShaderModuleDescriptor {
-            label: Some("grana.present"),
-            source: ShaderSource::Wgsl(shader().into()),
-        });
+        let module = crate::shader::module(device, "grana.present", SHADER_PARTS);
         let present = pipeline(
             device,
             "grana.present",

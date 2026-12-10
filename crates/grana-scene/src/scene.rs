@@ -82,7 +82,6 @@ pub struct Scene {
     pub channels: Vec<Channel>,
     pub selected: usize,
     pub shading: Shading,
-    pub step_scale: f32,
     pub exposure: f32,
     pub region: Region,
     pub clip: Clip,
@@ -117,7 +116,6 @@ impl Scene {
             channels,
             selected: 0,
             shading: Shading::default(),
-            step_scale: 0.5,
             exposure: 1.0,
             region,
             clip: Clip::none(),
@@ -1591,17 +1589,18 @@ impl Scene {
         self.objects.set_localization_clusters(id, clusters)
     }
 
-    pub fn regroup(&mut self, id: ObjectSetId, groups: &[Vec<Option<u32>>]) -> bool {
-        self.objects.regroup(id, groups)
+    pub fn regroup(&mut self, id: ObjectSetId, groups: &[Vec<Option<u32>>], times: &[u32]) -> bool {
+        self.objects.regroup(id, groups, times)
     }
 
     pub fn install_molecules(
         &mut self,
         id: ObjectSetId,
         groups: &[Vec<Option<u32>>],
+        times: &[u32],
     ) -> Result<bool, grana_i18n::Fault> {
         self.objects.set_localization_clustered(id, true);
-        if !self.regroup(id, groups) {
+        if !self.regroup(id, groups, times) {
             return Ok(false);
         }
         self.rebuild_molecule_tracks(id)

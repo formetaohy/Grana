@@ -84,7 +84,6 @@ pub struct StopSpec {
 #[serde(deny_unknown_fields)]
 pub struct RenderSpec {
     pub exposure: f32,
-    pub step_scale: f32,
     pub shading: ShadingSpec,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub clip: Option<ClipSpec>,
@@ -3003,10 +3002,9 @@ impl TransferSpec {
 }
 
 impl RenderSpec {
-    pub fn of(shading: Shading, exposure: f32, step_scale: f32, clip: Clip) -> Self {
+    pub fn of(shading: Shading, exposure: f32, clip: Clip) -> Self {
         Self {
             exposure,
-            step_scale,
             shading: ShadingSpec {
                 ambient: shading.ambient,
                 diffuse: shading.diffuse,
@@ -3039,9 +3037,6 @@ impl RenderSpec {
             |detail: String| Err(ProtocolError::Invalid(format!("the rendering {detail}")));
         if !self.exposure.is_finite() || self.exposure <= 0.0 {
             return invalid("scales radiance by a positive exposure".to_string());
-        }
-        if !self.step_scale.is_finite() || self.step_scale <= 0.0 {
-            return invalid("samples the volume at a positive step".to_string());
         }
         let shading = self.shading;
         for value in [shading.ambient, shading.diffuse] {

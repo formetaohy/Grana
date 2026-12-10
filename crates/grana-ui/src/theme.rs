@@ -82,13 +82,6 @@ impl TypeStyle {
             ..self
         }
     }
-
-    pub const fn bold(self) -> Self {
-        Self {
-            weight: 700.0,
-            ..self
-        }
-    }
 }
 
 impl std::hash::Hash for TypeStyle {

@@ -28,6 +28,7 @@ mod reserve;
 mod residual;
 mod schema;
 mod section;
+mod shader;
 mod shadow;
 mod slots;
 mod splat;

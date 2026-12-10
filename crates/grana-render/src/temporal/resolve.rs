@@ -3,26 +3,22 @@ use grana_gpu::Pipelines;
 use wgpu::{
     BindGroup, BindGroupDescriptor, BindGroupEntry, BindGroupLayout, BindingResource, Buffer,
     BufferDescriptor, BufferUsages, CommandEncoder, ComputePassDescriptor, ComputePipeline,
-    ComputePipelineDescriptor, Device, PipelineLayoutDescriptor, ShaderModuleDescriptor,
-    ShaderSource, ShaderStages,
+    ComputePipelineDescriptor, Device, PipelineLayoutDescriptor, ShaderStages,
 };
 
 use super::History;
 use crate::layout::Layouts;
+use crate::shader::Part;
 
-fn shader() -> String {
-    [
-        include_str!("../shader/color.wgsl"),
-        include_str!("../shader/settle_constants.wgsl"),
-        include_str!("../shader/settle.wgsl"),
-        include_str!("../shader/sobol.wgsl"),
-        include_str!("../shader/scene.wgsl"),
-        &grana_volume::lod_shader(),
-        include_str!("../shader/wavefront_control.wgsl"),
-        include_str!("../shader/temporal.wgsl"),
-    ]
-    .join("\n")
-}
+const PARTS: &[Part] = &[
+    Part::Fragment(crate::shader::COLOR),
+    Part::Fragment(crate::shader::SETTLE_CONSTANTS),
+    Part::Fragment(crate::shader::SETTLE),
+    Part::Fragment(crate::shader::SOBOL),
+    Part::Scene,
+    Part::Fragment(crate::shader::WAVEFRONT_CONTROL),
+    Part::Fragment(crate::shader::TEMPORAL),
+];
 
 #[derive(Clone, Copy)]
 pub(crate) struct State {
@@ -70,10 +66,7 @@ impl Resolve {
             ],
             immediate_size: 0,
         });
-        let module = device.create_shader_module(ShaderModuleDescriptor {
-            label: Some("grana.temporal"),
-            source: ShaderSource::Wgsl(shader().into()),
-        });
+        let module = crate::shader::module(device, "grana.temporal", PARTS);
         let pipeline = device.create_compute_pipeline(&ComputePipelineDescriptor {
             label: Some("grana.temporal.resolve"),
             layout: Some(&pipeline_layout),

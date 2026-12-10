@@ -715,7 +715,6 @@ impl Session {
                 if let Some(scene) = self.scene.as_mut() {
                     scene.shading = Shading::default();
                     scene.exposure = 1.0;
-                    scene.step_scale = 0.5;
                 }
             }
             Command::SetMeasureSet(set) => match (set, self.scene.as_mut()) {

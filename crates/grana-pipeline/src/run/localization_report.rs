@@ -1,6 +1,5 @@
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use grana_analysis::localization::LocalizationSource;
 use grana_analysis::localization::LocalizationSpec;
 use grana_scene::{ObjectSetId, Revision};
 use grana_volume::Region;

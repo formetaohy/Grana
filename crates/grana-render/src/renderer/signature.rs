@@ -6,7 +6,6 @@ pub(super) struct Signature<'a> {
     pub(super) data: &'a FrameData,
     pub(super) versions: Versions,
     pub(super) channels: u64,
-    pub(super) step: f32,
     pub(super) content: u64,
 }
 
@@ -24,13 +23,11 @@ impl Signature<'_> {
             data,
             versions,
             channels,
-            step,
             ..
         } = self;
         let mut hasher = DefaultHasher::new();
         versions.appearance().hash(&mut hasher);
         channels.hash(&mut hasher);
-        step.to_bits().hash(&mut hasher);
         data.light.map(f32::to_bits).hash(&mut hasher);
         data.light_reach.map(f32::to_bits).hash(&mut hasher);
         data.shading.map(f32::to_bits).hash(&mut hasher);

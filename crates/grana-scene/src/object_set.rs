@@ -2578,17 +2578,22 @@ impl ObjectSet {
         true
     }
 
-    pub(crate) fn regroup(&mut self, groups: &[Vec<Option<u32>>], stamps: &mut Revisions) -> bool {
-        if self.kind != ObjectKind::Spots || groups.len() != self.frames.len() {
+    pub(crate) fn regroup(
+        &mut self,
+        groups: &[Vec<Option<u32>>],
+        times: &[u32],
+        stamps: &mut Revisions,
+    ) -> bool {
+        if self.kind != ObjectKind::Spots || groups.len() != times.len() {
             return false;
         }
         let store = self.store.clone();
         let mut changed = false;
-        for (time, slot) in self.frames.iter_mut().enumerate() {
-            let Some(spots) = slot.spot_frame() else {
-                continue;
+        for (held, time) in groups.iter().zip(times.iter()) {
+            let Some(slot) = self.frames.get_mut(*time as usize) else {
+                return false;
             };
-            let Some(held) = groups.get(time) else {
+            let Some(spots) = slot.spot_frame() else {
                 continue;
             };
             if held.len() != spots.len() {

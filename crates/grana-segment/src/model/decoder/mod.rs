@@ -387,11 +387,9 @@ fn prime_pool(device: &Device, bytes: u64) -> Result<()> {
         .try_into_data()
     {
         Ok(_) => Ok(()),
-        Err(error) if error.is_device_poisoned() => {
-            let detail = format!("the segmentation device was lost: {error}");
-            grana_gpu::report(grana_gpu::LostKind::Lost, detail.clone());
-            Err(Error::device(detail))
-        }
+        Err(error) if error.is_device_poisoned() => Err(Error::device_lost(format!(
+            "the segmentation device was lost: {error}"
+        ))),
         Err(error) => Err(Error::inference(format!(
             "the device pool cannot be primed: {error}"
         ))),

@@ -2,29 +2,13 @@ use grana_gpu::Pipelines;
 use wgpu::{
     BindGroup, ColorTargetState, ColorWrites, CommandEncoder, Device, FragmentState, LoadOp,
     MultisampleState, Operations, PrimitiveState, RenderPassColorAttachment, RenderPassDescriptor,
-    RenderPipeline, RenderPipelineDescriptor, ShaderModuleDescriptor, ShaderSource, StoreOp,
-    TextureView, VertexState,
+    RenderPipeline, RenderPipelineDescriptor, StoreOp, TextureView, VertexState,
 };
 
 use crate::layout::Layouts;
+use crate::shader::Part;
 use crate::target::SCENE_FORMAT;
 use crate::volume::BLEND;
-
-fn resolve_core() -> String {
-    [
-        include_str!("shader/sobol.wgsl"),
-        include_str!("shader/scene.wgsl"),
-        &grana_volume::lod_shader(),
-        include_str!("shader/oit_key.wgsl"),
-        include_str!("shader/oit_layers.wgsl"),
-        include_str!("shader/oit_resolve.wgsl"),
-    ]
-    .join("\n")
-}
-
-fn resolve_shader() -> String {
-    format!("{}{}", crate::oit::prelude(), resolve_core())
-}
 
 pub(crate) struct OitResolve {
     pipeline: RenderPipeline,
@@ -32,10 +16,19 @@ pub(crate) struct OitResolve {
 
 impl OitResolve {
     pub fn new(device: &Device, layouts: &Layouts, pipelines: &Pipelines) -> Self {
-        let shader = device.create_shader_module(ShaderModuleDescriptor {
-            label: Some("grana.oit.resolve"),
-            source: ShaderSource::Wgsl(resolve_shader().into()),
-        });
+        let prelude = crate::oit::prelude();
+        let shader = crate::shader::module(
+            device,
+            "grana.oit.resolve",
+            &[
+                Part::Raw(&prelude),
+                Part::Fragment(crate::shader::SOBOL),
+                Part::Scene,
+                Part::Fragment(crate::shader::OIT_KEY),
+                Part::Fragment(crate::shader::OIT_LAYERS),
+                Part::Fragment(crate::shader::OIT_RESOLVE),
+            ],
+        );
         let pipeline = device.create_render_pipeline(&RenderPipelineDescriptor {
             label: Some("grana.oit.resolve"),
             layout: Some(&layouts.oit_resolve),

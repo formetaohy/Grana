@@ -744,6 +744,7 @@ pub enum Fault {
         slice: usize,
     },
     SuperresComposeTwo,
+    LocalizationNoFrames,
     LocalizationTableRender,
     LocalizationTableExport,
     LocalizationTableCluster,
@@ -2630,6 +2631,10 @@ impl Fault {
                         .to_string()
                 }
                 false => "合成图像前请先渲染至少两个定位通道".to_string(),
+            },
+            Self::LocalizationNoFrames => match english {
+                true => "the localization range holds no frame with localizations".to_string(),
+                false => "定位范围内的帧没有定位点".to_string(),
             },
             Self::LocalizationTableRender => match english {
                 true => "the object set carries no localization table to render".to_string(),

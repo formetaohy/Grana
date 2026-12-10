@@ -403,7 +403,7 @@ impl Renderer {
             );
         }
         let table = plan::table(&resources.bricks, outlook.window);
-        let march = plan::ray(frame.camera, table, scene.step_scale, view.height);
+        let march = plan::ray(frame.camera, table, view.height);
         let lanes = resources.channels;
         let layers = shot.transparent.then_some(*layer_limit);
         if let Err(detail) = allocate::targets(
@@ -458,7 +458,6 @@ impl Renderer {
             data: &data,
             versions: scene.versions,
             channels: channel,
-            step: scene.step_scale,
             content,
         };
         let started = timing::begin(Begin {
@@ -555,7 +554,7 @@ impl Renderer {
         let phase = target.phase;
         let offset = crate::sobol::offset(phase / 2, phase % 2);
         let mut data = prepared.data;
-        data.march[3] = frame.scene.step_scale.max(1.0e-3);
+        data.march[3] = crate::frame::STEP_SCALE;
         let continuing = !prepared.started.resets_accumulation();
         data.jitter = [
             offset.x,

@@ -933,11 +933,11 @@ impl Objects {
         })
     }
 
-    pub fn regroup(&mut self, id: ObjectSetId, groups: &[Vec<Option<u32>>]) -> bool {
+    pub fn regroup(&mut self, id: ObjectSetId, groups: &[Vec<Option<u32>>], times: &[u32]) -> bool {
         let mut frames = 0;
         if let Some(set) = self.sets.iter_mut().find(|set| set.id() == id) {
             let count = set.frame_count();
-            if set.regroup(groups, &mut self.revisions) {
+            if set.regroup(groups, times, &mut self.revisions) {
                 frames = count;
             }
         }

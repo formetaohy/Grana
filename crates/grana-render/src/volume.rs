@@ -4,102 +4,59 @@ use wgpu::{
     ColorWrites, CommandEncoder, CompareFunction, ComputePassDescriptor, ComputePipeline,
     ComputePipelineDescriptor, DepthStencilState, Device, FragmentState, LoadOp, MultisampleState,
     Operations, PipelineLayout, PrimitiveState, RenderPass, RenderPassColorAttachment,
-    RenderPassDescriptor, RenderPipeline, RenderPipelineDescriptor, ShaderModuleDescriptor,
-    ShaderSource, StencilState, StoreOp, TextureView, VertexState,
+    RenderPassDescriptor, RenderPipeline, RenderPipelineDescriptor, StencilState, StoreOp,
+    TextureView, VertexState,
 };
 
 use crate::layout::Layouts;
+use crate::shader::Part;
 use crate::target::{DEPTH_FORMAT, PICK_FORMAT, SCENE_FORMAT};
 
-fn march_core() -> String {
-    [
-        include_str!("shader/screen.wgsl"),
-        include_str!("shader/sobol.wgsl"),
-        include_str!("shader/scene.wgsl"),
-        include_str!("shader/color.wgsl"),
-        include_str!("shader/settle_constants.wgsl"),
-        include_str!("shader/settle.wgsl"),
-        include_str!("shader/brdf.wgsl"),
-        include_str!("shader/project.wgsl"),
-        include_str!("shader/geometry.wgsl"),
-        &grana_volume::lod_shader(),
-        include_str!("shader/brick.wgsl"),
-        &grana_volume::occupancy_shader(),
-        include_str!("shader/volume_sample.wgsl"),
-        include_str!("shader/occupancy.wgsl"),
-        include_str!("shader/volume_walk.wgsl"),
-        include_str!("shader/ray.wgsl"),
-        include_str!("shader/march.wgsl"),
-    ]
-    .join("\n")
-}
+const MARCH_CORE: &[Part] = &[
+    Part::Fragment(crate::shader::SCREEN),
+    Part::Fragment(crate::shader::SOBOL),
+    Part::Fragment(crate::shader::SCENE),
+    Part::Fragment(crate::shader::COLOR),
+    Part::Fragment(crate::shader::SETTLE_CONSTANTS),
+    Part::Fragment(crate::shader::SETTLE),
+    Part::Fragment(crate::shader::BRDF),
+    Part::Fragment(crate::shader::PROJECT),
+    Part::Fragment(crate::shader::GEOMETRY),
+    Part::Lod,
+    Part::Fragment(crate::shader::BRICK),
+    Part::Occupancy,
+    Part::Fragment(crate::shader::VOLUME_SAMPLE),
+    Part::Fragment(crate::shader::OCCUPANCY),
+    Part::Fragment(crate::shader::VOLUME_WALK),
+    Part::Fragment(crate::shader::RAY),
+    Part::Fragment(crate::shader::MARCH),
+];
 
-fn march_compute_shader() -> String {
-    format!(
-        "enable wgpu_binding_array;\n{}{}{}",
-        march_core(),
-        include_str!("shader/wavefront_control.wgsl"),
-        include_str!("shader/march_compute.wgsl")
-    )
-}
+const WAVEFRONT_PARTS: &[Part] = &[
+    Part::Fragment(crate::shader::SOBOL),
+    Part::Fragment(crate::shader::SCENE),
+    Part::Fragment(crate::shader::COLOR),
+    Part::Fragment(crate::shader::SETTLE_CONSTANTS),
+    Part::Fragment(crate::shader::SETTLE),
+    Part::Fragment(crate::shader::WAVEFRONT_CONTROL),
+    Part::Lod,
+    Part::Fragment(crate::shader::WAVEFRONT),
+];
 
-fn march_pick_shader() -> String {
-    format!(
-        "enable wgpu_binding_array;\n{}{}",
-        march_core(),
-        include_str!("shader/march_pick.wgsl")
-    )
-}
-
-fn wavefront_shader() -> String {
-    [
-        include_str!("shader/sobol.wgsl"),
-        include_str!("shader/scene.wgsl"),
-        include_str!("shader/color.wgsl"),
-        include_str!("shader/settle_constants.wgsl"),
-        include_str!("shader/settle.wgsl"),
-        include_str!("shader/wavefront_control.wgsl"),
-        &grana_volume::lod_shader(),
-        include_str!("shader/wavefront.wgsl"),
-    ]
-    .join("\n")
-}
-
-fn composite_shader() -> String {
-    format!(
-        "{}{}",
-        crate::oit::prelude(),
-        [
-            include_str!("shader/screen.wgsl"),
-            include_str!("shader/sobol.wgsl"),
-            include_str!("shader/scene.wgsl"),
-            include_str!("shader/color.wgsl"),
-            include_str!("shader/oit_key.wgsl"),
-            include_str!("shader/oit_layers.wgsl"),
-            &grana_volume::lod_shader(),
-            include_str!("shader/volume.wgsl"),
-        ]
-        .join("\n")
-    )
-}
-
-fn slice_shader() -> String {
-    [
-        "enable wgpu_binding_array;\n",
-        include_str!("shader/screen.wgsl"),
-        include_str!("shader/sobol.wgsl"),
-        include_str!("shader/scene.wgsl"),
-        include_str!("shader/color.wgsl"),
-        include_str!("shader/brdf.wgsl"),
-        &grana_volume::lod_shader(),
-        include_str!("shader/brick.wgsl"),
-        &grana_volume::occupancy_shader(),
-        include_str!("shader/volume_sample.wgsl"),
-        include_str!("shader/project.wgsl"),
-        include_str!("shader/slice.wgsl"),
-    ]
-    .join("\n")
-}
+const SLICE_PARTS: &[Part] = &[
+    Part::Fragment("enable wgpu_binding_array;\n"),
+    Part::Fragment(crate::shader::SCREEN),
+    Part::Fragment(crate::shader::SOBOL),
+    Part::Fragment(crate::shader::SCENE),
+    Part::Fragment(crate::shader::COLOR),
+    Part::Fragment(crate::shader::BRDF),
+    Part::Lod,
+    Part::Fragment(crate::shader::BRICK),
+    Part::Occupancy,
+    Part::Fragment(crate::shader::VOLUME_SAMPLE),
+    Part::Fragment(crate::shader::PROJECT),
+    Part::Fragment(crate::shader::SLICE),
+];
 
 pub(crate) const BLEND: BlendState = BlendState {
     color: BlendComponent {
@@ -163,10 +120,8 @@ pub(crate) struct SliceFrame<'a> {
 
 impl VolumePass {
     pub fn new(device: &Device, layouts: &Layouts, pipelines: &Pipelines) -> Self {
-        let wavefront_module = device.create_shader_module(ShaderModuleDescriptor {
-            label: Some("grana.volume.wavefront"),
-            source: ShaderSource::Wgsl(wavefront_shader().into()),
-        });
+        let wavefront_module =
+            crate::shader::module(device, "grana.volume.wavefront", WAVEFRONT_PARTS);
         let wavefront_pipeline = |entry: &'static str| {
             device.create_compute_pipeline(&ComputePipelineDescriptor {
                 label: Some(entry),
@@ -180,10 +135,17 @@ impl VolumePass {
         let fill = wavefront_pipeline("wavefront_fill");
         let reset = wavefront_pipeline("wavefront_reset");
         let compact = wavefront_pipeline("wavefront_compact");
-        let march_module = device.create_shader_module(ShaderModuleDescriptor {
-            label: Some("grana.volume.march"),
-            source: ShaderSource::Wgsl(march_compute_shader().into()),
-        });
+        let march_core = crate::shader::assemble(MARCH_CORE);
+        let march_module = crate::shader::module(
+            device,
+            "grana.volume.march",
+            &[
+                Part::Raw("enable wgpu_binding_array;\n"),
+                Part::Raw(&march_core),
+                Part::Raw(crate::shader::WAVEFRONT_CONTROL),
+                Part::Raw(crate::shader::MARCH_COMPUTE),
+            ],
+        );
         let march = device.create_compute_pipeline(&ComputePipelineDescriptor {
             label: Some("grana.volume.march"),
             layout: Some(&layouts.volume_march),
@@ -192,6 +154,7 @@ impl VolumePass {
             compilation_options: Default::default(),
             cache: pipelines.cache(),
         });
+        let prelude = crate::oit::prelude();
         let composite = pipeline(
             device,
             &layouts.volume_composite,
@@ -199,7 +162,17 @@ impl VolumePass {
             Spec {
                 label: "grana.volume.composite",
                 fragment: "fs_main",
-                source: &composite_shader(),
+                parts: &[
+                    Part::Raw(&prelude),
+                    Part::Fragment(crate::shader::SCREEN),
+                    Part::Fragment(crate::shader::SOBOL),
+                    Part::Fragment(crate::shader::SCENE),
+                    Part::Fragment(crate::shader::COLOR),
+                    Part::Fragment(crate::shader::OIT_KEY),
+                    Part::Fragment(crate::shader::OIT_LAYERS),
+                    Part::Lod,
+                    Part::Fragment(crate::shader::VOLUME),
+                ],
                 targets: &[(SCENE_FORMAT, Some(BLEND))],
                 depth: None,
             },
@@ -211,7 +184,7 @@ impl VolumePass {
             Spec {
                 label: "grana.volume.slice",
                 fragment: "fs_main",
-                source: &slice_shader(),
+                parts: SLICE_PARTS,
                 targets: &[(SCENE_FORMAT, Some(BLEND))],
                 depth: None,
             },
@@ -223,7 +196,11 @@ impl VolumePass {
             Spec {
                 label: "grana.volume.pick",
                 fragment: "fs_pick",
-                source: &march_pick_shader(),
+                parts: &[
+                    Part::Raw("enable wgpu_binding_array;\n"),
+                    Part::Raw(&march_core),
+                    Part::Raw(crate::shader::MARCH_PICK),
+                ],
                 targets: &[(PICK_FORMAT, None)],
                 depth: Some(depth_state(true, CompareFunction::LessEqual)),
             },
@@ -394,7 +371,7 @@ fn load(view: &TextureView) -> RenderPassColorAttachment<'_> {
 struct Spec<'a> {
     label: &'a str,
     fragment: &'a str,
-    source: &'a str,
+    parts: &'a [Part<'a>],
     targets: &'a [(wgpu::TextureFormat, Option<BlendState>)],
     depth: Option<DepthStencilState>,
 }
@@ -408,14 +385,11 @@ fn pipeline(
     let Spec {
         label,
         fragment,
-        source,
+        parts,
         targets,
         depth,
     } = spec;
-    let shader = device.create_shader_module(ShaderModuleDescriptor {
-        label: Some(label),
-        source: ShaderSource::Wgsl(source.into()),
-    });
+    let shader = crate::shader::module(device, label, parts);
     let states = targets
         .iter()
         .map(|(format, blend)| {

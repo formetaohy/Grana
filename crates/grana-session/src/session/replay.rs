@@ -155,7 +155,6 @@ impl Session {
         draft.channels = live.channels.clone();
         draft.selected = live.selected;
         draft.shading = live.shading;
-        draft.step_scale = live.step_scale;
         draft.exposure = live.exposure;
         draft.region = live.region;
         draft.clip = live.clip;

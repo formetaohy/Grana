@@ -164,10 +164,6 @@ impl Motion {
         Self::response(0.30, 0.12)
     }
 
-    pub const fn spatial_slow() -> Self {
-        Self::response(0.42, 0.10)
-    }
-
     pub const fn effect_fast() -> Self {
         Self::response(0.12, 0.0)
     }
@@ -176,20 +172,8 @@ impl Motion {
         Self::response(0.20, 0.0)
     }
 
-    pub const fn effect_slow() -> Self {
-        Self::response(0.32, 0.0)
-    }
-
-    pub const fn snappy() -> Self {
-        Self::spatial_fast()
-    }
-
     pub const fn smooth() -> Self {
         Self::spatial_default()
-    }
-
-    pub const fn bouncy() -> Self {
-        Self::response(0.26, 0.18)
     }
 
     pub const fn quick() -> Self {

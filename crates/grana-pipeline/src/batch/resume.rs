@@ -18,7 +18,7 @@ pub(super) struct Record {
     pub(super) content: Fingerprint,
     pub(super) bytes: u64,
     pub(super) artifacts: Vec<Artifact>,
-    pub(super) labels: Vec<String>,
+    pub(super) labels: Vec<LabelArtifact>,
     pub(super) objects: usize,
     pub(super) detail: String,
     pub(super) quality: Vec<Quality>,
@@ -32,7 +32,14 @@ pub(super) struct Artifact {
     pub(super) name: String,
     pub(super) bytes: u64,
     pub(super) content: Fingerprint,
-    pub(super) complete: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct LabelArtifact {
+    pub(super) path: String,
+    pub(super) bytes: u64,
+    pub(super) content: Fingerprint,
 }
 
 pub(super) fn completed(
@@ -55,35 +62,48 @@ pub(super) fn completed(
         && record
             .artifacts
             .iter()
-            .all(|entry| verified(folder, entry, cancel)))
+            .all(|entry| verified(folder, entry, cancel))
+        && record
+            .labels
+            .iter()
+            .all(|entry| label_verified(entry, cancel)))
     .then_some(record)
 }
 
 pub(super) fn artifact_of(folder: &Path, name: &str, cancel: &Cancel) -> Result<Artifact, Fault> {
     let path = folder.join(name);
-    let sampled = grana_file::sampled(&path, cancel, &|_| false)
+    let held = digested_at(&path, cancel)?;
+    Ok(Artifact {
+        name: name.to_string(),
+        bytes: held.bytes,
+        content: held.content,
+    })
+}
+
+pub(super) fn label_of(path: &Path, cancel: &Cancel) -> Result<LabelArtifact, Fault> {
+    let held = digested_at(path, cancel)?;
+    Ok(LabelArtifact {
+        path: path.display().to_string(),
+        bytes: held.bytes,
+        content: held.content,
+    })
+}
+
+fn digested_at(path: &Path, cancel: &Cancel) -> Result<grana_file::Digested, Fault> {
+    grana_file::digested(path, cancel, &|_| false)
         .map_err(|error| Fault::Read {
             path: path.display().to_string(),
             detail: error.to_string(),
         })?
-        .ok_or(Fault::Cancelled)?;
-    Ok(Artifact {
-        name: name.to_string(),
-        bytes: sampled.bytes,
-        content: sampled.content,
-        complete: sampled.complete,
-    })
+        .ok_or(Fault::Cancelled)
 }
 
 pub(super) fn verified(folder: &Path, entry: &Artifact, cancel: &Cancel) -> bool {
-    match grana_file::sampled(&folder.join(&entry.name), cancel, &|_| false) {
-        Ok(Some(sampled)) => {
-            sampled.bytes == entry.bytes
-                && sampled.content == entry.content
-                && sampled.complete == entry.complete
-        }
-        _ => false,
-    }
+    matches!(digested_at(&folder.join(&entry.name), cancel), Ok(held) if held.bytes == entry.bytes && held.content == entry.content)
+}
+
+pub(super) fn label_verified(entry: &LabelArtifact, cancel: &Cancel) -> bool {
+    matches!(digested_at(Path::new(&entry.path), cancel), Ok(held) if held.bytes == entry.bytes && held.content == entry.content)
 }
 
 pub(super) fn build() -> String {
@@ -95,7 +115,6 @@ pub(super) struct Evidence {
     pub(super) content: Fingerprint,
     pub(super) bytes: u64,
     pub(super) modified: Option<u64>,
-    pub(super) complete: bool,
 }
 
 pub(super) fn empty() -> Evidence {
@@ -103,23 +122,21 @@ pub(super) fn empty() -> Evidence {
         content: Fingerprint::new([0; 32]),
         bytes: 0,
         modified: None,
-        complete: false,
     }
 }
 
-pub(super) fn sampled(dataset: &Path, cancel: &Cancel) -> Result<Option<Evidence>, Fault> {
-    let sampled = grana_file::sampled(dataset, cancel, &derived).map_err(|error| Fault::Read {
+pub(super) fn digested(dataset: &Path, cancel: &Cancel) -> Result<Option<Evidence>, Fault> {
+    let held = grana_file::digested(dataset, cancel, &derived).map_err(|error| Fault::Read {
         path: dataset.display().to_string(),
         detail: error.to_string(),
     })?;
-    let Some(sampled) = sampled else {
+    let Some(held) = held else {
         return Ok(None);
     };
     Ok(Some(Evidence {
-        content: sampled.content,
-        bytes: sampled.bytes,
+        content: held.content,
+        bytes: held.bytes,
         modified: modified_of(dataset),
-        complete: sampled.complete,
     }))
 }
 

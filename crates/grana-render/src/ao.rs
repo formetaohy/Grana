@@ -4,39 +4,34 @@ use wgpu::{
     BindGroup, BindGroupDescriptor, BindGroupEntry, BindingResource, Buffer, BufferDescriptor,
     BufferUsages, ColorTargetState, ColorWrites, CommandEncoder, Device, Extent3d, FragmentState,
     LoadOp, MultisampleState, Operations, PrimitiveState, Queue, RenderPassColorAttachment,
-    RenderPassDescriptor, RenderPipeline, RenderPipelineDescriptor, ShaderModuleDescriptor,
-    ShaderSource, StoreOp, Texture, TextureDescriptor, TextureDimension, TextureFormat,
-    TextureUsages, TextureView, TextureViewDescriptor, VertexState,
+    RenderPassDescriptor, RenderPipeline, RenderPipelineDescriptor, StoreOp, Texture,
+    TextureDescriptor, TextureDimension, TextureFormat, TextureUsages, TextureView,
+    TextureViewDescriptor, VertexState,
 };
 
 use crate::frame::FrameData;
 use crate::layout::Layouts;
+use crate::shader::Part;
 
 const SIDE: u32 = 3;
 const OUTPUT_FORMAT: TextureFormat = TextureFormat::Rg8Unorm;
 
-fn shader() -> String {
-    crate::noise::compose(&[
-        include_str!("shader/ao_common.wgsl"),
-        include_str!("shader/octahedral.wgsl"),
-        include_str!("shader/geometry.wgsl"),
-        include_str!("shader/surface.wgsl"),
-        grana_noise::WGSL,
-        include_str!("shader/gtao.wgsl"),
-    ])
-}
+const SHADER_PARTS: &[Part] = &[
+    Part::Fragment(crate::shader::AO_COMMON),
+    Part::Fragment(crate::shader::OCTAHEDRAL),
+    Part::Fragment(crate::shader::GEOMETRY),
+    Part::Fragment(crate::shader::SURFACE),
+    Part::Fragment(grana_noise::WGSL),
+    Part::Fragment(crate::shader::GTAO),
+];
 
-const FILTER: &str = concat!(
-    include_str!("shader/ao_common.wgsl"),
-    "\n",
-    include_str!("shader/octahedral.wgsl"),
-    "\n",
-    include_str!("shader/geometry.wgsl"),
-    "\n",
-    include_str!("shader/surface.wgsl"),
-    "\n",
-    include_str!("shader/ao_filter.wgsl")
-);
+const FILTER_PARTS: &[Part] = &[
+    Part::Fragment(crate::shader::AO_COMMON),
+    Part::Fragment(crate::shader::OCTAHEDRAL),
+    Part::Fragment(crate::shader::GEOMETRY),
+    Part::Fragment(crate::shader::SURFACE),
+    Part::Fragment(crate::shader::AO_FILTER),
+];
 
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Pod, Zeroable)]
@@ -113,7 +108,7 @@ impl AoPipeline {
             &layouts.ao_pipeline,
             "grana.ao",
             "gtao_main",
-            &shader(),
+            SHADER_PARTS,
             pipelines,
         );
         let filter = pipeline(
@@ -121,7 +116,7 @@ impl AoPipeline {
             &layouts.ao_filter_pipeline,
             "grana.ao.filter",
             "fs_filter",
-            FILTER,
+            FILTER_PARTS,
             pipelines,
         );
         Self { gtao, filter }
@@ -354,13 +349,10 @@ fn pipeline(
     layout: &wgpu::PipelineLayout,
     label: &str,
     fragment: &str,
-    source: &str,
+    parts: &[Part],
     pipelines: &Pipelines,
 ) -> RenderPipeline {
-    let module = device.create_shader_module(ShaderModuleDescriptor {
-        label: Some(label),
-        source: ShaderSource::Wgsl(source.into()),
-    });
+    let module = crate::shader::module(device, label, parts);
     device.create_render_pipeline(&RenderPipelineDescriptor {
         label: Some(label),
         layout: Some(layout),

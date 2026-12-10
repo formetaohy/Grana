@@ -58,13 +58,8 @@ pub(super) fn table(bricks: &[Option<BrickTable>], window: Window) -> &BrickTabl
         .expect("the target level carries a brick table")
 }
 
-pub(super) fn ray(
-    camera: &Camera,
-    table: &BrickTable,
-    scale: f32,
-    height: u32,
-) -> crate::frame::March {
-    crate::frame::march(camera, table, scale, height)
+pub(super) fn ray(camera: &Camera, table: &BrickTable, height: u32) -> crate::frame::March {
+    crate::frame::march(camera, table, height)
 }
 
 pub(super) struct Frame<'a> {

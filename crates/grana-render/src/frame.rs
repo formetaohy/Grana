@@ -7,6 +7,8 @@ use crate::shadow::ShadowSpace;
 use crate::window::{LEVEL_LIMIT, Window};
 use grana_display::{Camera, Shading};
 
+pub(crate) const STEP_SCALE: f32 = 0.5;
+
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Pod, Zeroable)]
 pub(crate) struct LevelField {
@@ -309,9 +311,9 @@ fn voxel_length(camera: &Camera, table: &BrickTable) -> f32 {
     }
 }
 
-pub(super) fn march(camera: &Camera, table: &BrickTable, step_scale: f32, height: u32) -> March {
+pub(super) fn march(camera: &Camera, table: &BrickTable, height: u32) -> March {
     let voxel = voxel_length(camera, table);
-    let step = (voxel * step_scale.max(1.0e-3)).max(1.0e-7);
+    let step = (voxel * STEP_SCALE).max(1.0e-7);
     let chord = table.world.length();
     let focal = camera.pixels_per_world(height).max(1.0e-6);
     let nearest = if camera.projection().orthographic() {
@@ -323,7 +325,7 @@ pub(super) fn march(camera: &Camera, table: &BrickTable, step_scale: f32, height
             .max(Vec3::ZERO)
             .length()
     };
-    let pixel = 0.5 * step_scale.max(1.0e-3) * nearest / focal;
+    let pixel = 0.5 * STEP_SCALE * nearest / focal;
     let minimum = step.max(pixel);
     let needed = (chord / minimum).ceil() as u32 + 2;
     let samples = needed.min(SAMPLE_CEILING);

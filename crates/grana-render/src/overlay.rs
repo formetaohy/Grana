@@ -10,15 +10,16 @@ use wgpu::{
     BufferUsages, ColorTargetState, ColorWrites, CommandEncoder, Device, Extent3d, FilterMode,
     FragmentState, LoadOp, MultisampleState, Operations, PipelineLayoutDescriptor, PrimitiveState,
     RenderPassColorAttachment, RenderPassDescriptor, RenderPipeline, RenderPipelineDescriptor,
-    Sampler, SamplerDescriptor, ShaderModuleDescriptor, ShaderSource, ShaderStages, StoreOp,
-    TextureDescriptor, TextureDimension, TextureFormat, TextureUsages, TextureView,
-    TextureViewDescriptor, VertexBufferLayout, VertexState, VertexStepMode,
+    Sampler, SamplerDescriptor, ShaderStages, StoreOp, TextureDescriptor, TextureDimension,
+    TextureFormat, TextureUsages, TextureView, TextureViewDescriptor, VertexBufferLayout,
+    VertexState, VertexStepMode,
 };
 
 use crate::schema::{Digest, Overlay};
+use crate::shader::Part;
 use crate::target::SCENE_FORMAT;
 
-const SHADER: &str = include_str!("shader/overlay.wgsl");
+const PARTS: &[Part] = &[Part::Fragment(crate::shader::OVERLAY)];
 
 const SHEET_FORMAT: TextureFormat = TextureFormat::Rgba8UnormSrgb;
 
@@ -121,10 +122,7 @@ impl Overlays {
                 resource: camera.as_entire_binding(),
             }],
         });
-        let module = device.create_shader_module(ShaderModuleDescriptor {
-            label: Some("grana.overlay"),
-            source: ShaderSource::Wgsl(SHADER.into()),
-        });
+        let module = crate::shader::module(device, "grana.overlay", PARTS);
         let pipeline = device.create_render_pipeline(&RenderPipelineDescriptor {
             label: Some("grana.overlay"),
             layout: Some(&pipeline_layout),

@@ -304,7 +304,6 @@ pub struct SceneFrame<'a> {
     pub versions: Versions,
     pub channels: &'a [ChannelRow],
     pub shading: Shading,
-    pub step_scale: f32,
     pub layers: &'a [Layer],
     pub splats: Splats<'a>,
     pub overlays: &'a [Overlay<'a>],

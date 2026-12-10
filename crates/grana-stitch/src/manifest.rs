@@ -10,7 +10,7 @@ use crate::Error;
 
 pub const FILE: &str = "stitch.toml";
 
-const FORMAT: u32 = 1;
+const FORMAT: u32 = 2;
 
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -29,7 +29,6 @@ struct Tile {
     name: String,
     bytes: u64,
     content: Fingerprint,
-    complete: bool,
 }
 
 pub fn text(
@@ -45,14 +44,13 @@ pub fn text(
         let path = tile
             .path()
             .ok_or_else(|| Error::new("every tile of a stitched mosaic is read from a file"))?;
-        let sampled = grana_file::sampled(path, cancel, &|_| false)
+        let held = grana_file::digested(path, cancel, &|_| false)
             .map_err(|error| Error::new(format!("failed to read {}: {error}", path.display())))?
             .ok_or_else(|| Error::new("the stitch was cancelled"))?;
         entries.push(Tile {
             name: tile.label(),
-            bytes: sampled.bytes,
-            content: sampled.content,
-            complete: sampled.complete,
+            bytes: held.bytes,
+            content: held.content,
         });
     }
     toml::to_string(&Manifest {
@@ -94,11 +92,9 @@ pub fn current(
         entry.name == tile.label()
             && tile.path().is_some_and(|path| {
                 matches!(
-                    grana_file::sampled(path, cancel, &|_| false),
-                    Ok(Some(sampled))
-                        if sampled.bytes == entry.bytes
-                            && sampled.content == entry.content
-                            && sampled.complete == entry.complete
+                    grana_file::digested(path, cancel, &|_| false),
+                    Ok(Some(held))
+                        if held.bytes == entry.bytes && held.content == entry.content
                 )
             })
     })

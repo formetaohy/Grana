@@ -9,42 +9,21 @@ use wgpu::{
     BufferUsages, ColorTargetState, ColorWrites, CommandEncoder, CompareFunction, ComputePipeline,
     ComputePipelineDescriptor, Device, FragmentState, LoadOp, MultisampleState, Operations,
     PrimitiveState, RenderPass, RenderPassColorAttachment, RenderPassDepthStencilAttachment,
-    RenderPassDescriptor, RenderPipeline, RenderPipelineDescriptor, ShaderModuleDescriptor,
-    ShaderSource, StoreOp, VertexState,
+    RenderPassDescriptor, RenderPipeline, RenderPipelineDescriptor, StoreOp, VertexState,
 };
 
 use crate::frame::{CullKey, FrameData};
 use crate::layout::Layouts;
 use crate::renderer::SliceTargets;
+use crate::shader::Part;
 use crate::target::{PICK_FORMAT, SCENE_FORMAT};
 use crate::volume::depth_state;
 
-fn cull_shader() -> String {
-    [
-        include_str!("shader/sobol.wgsl"),
-        include_str!("shader/scene.wgsl"),
-        &grana_volume::lod_shader(),
-        include_str!("shader/splat_cull.wgsl"),
-    ]
-    .join("\n")
-}
-
-fn splat_core() -> String {
-    [
-        include_str!("shader/sobol.wgsl"),
-        include_str!("shader/scene.wgsl"),
-        &grana_volume::lod_shader(),
-        include_str!("shader/oit_key.wgsl"),
-        include_str!("shader/oit.wgsl"),
-        include_str!("shader/opaque.wgsl"),
-        include_str!("shader/splat.wgsl"),
-    ]
-    .join("\n")
-}
-
-fn splat_shader() -> String {
-    format!("{}{}", crate::oit::prelude(), splat_core())
-}
+const CULL_PARTS: &[Part] = &[
+    Part::Fragment(crate::shader::SOBOL),
+    Part::Scene,
+    Part::Fragment(crate::shader::SPLAT_CULL),
+];
 
 const CULL_TILE: u64 = 256;
 const VERTEX_COUNT: u32 = 6;
@@ -507,10 +486,7 @@ struct Cull {
 
 impl SplatPasses {
     pub fn new(device: &Device, layouts: &Layouts, pipelines: &Pipelines) -> Self {
-        let cull_module = device.create_shader_module(ShaderModuleDescriptor {
-            label: Some("grana.splat.cull"),
-            source: ShaderSource::Wgsl(cull_shader().into()),
-        });
+        let cull_module = crate::shader::module(device, "grana.splat.cull", CULL_PARTS);
         let cull_pipeline = |label: &'static str, entry: &'static str| {
             device.create_compute_pipeline(&ComputePipelineDescriptor {
                 label: Some(label),
@@ -526,10 +502,20 @@ impl SplatPasses {
             scan: cull_pipeline("grana.splat.scan", "splat_scan"),
             compact: cull_pipeline("grana.splat.compact", "splat_compact"),
         };
-        let module = device.create_shader_module(ShaderModuleDescriptor {
-            label: Some("grana.splat"),
-            source: ShaderSource::Wgsl(splat_shader().into()),
-        });
+        let prelude = crate::oit::prelude();
+        let module = crate::shader::module(
+            device,
+            "grana.splat",
+            &[
+                Part::Raw(&prelude),
+                Part::Fragment(crate::shader::SOBOL),
+                Part::Scene,
+                Part::Fragment(crate::shader::OIT_KEY),
+                Part::Fragment(crate::shader::OIT),
+                Part::Fragment(crate::shader::OPAQUE),
+                Part::Fragment(crate::shader::SPLAT),
+            ],
+        );
         let slice = device.create_render_pipeline(&RenderPipelineDescriptor {
             label: Some("grana.splat.slice"),
             layout: Some(&layouts.splat_slice),

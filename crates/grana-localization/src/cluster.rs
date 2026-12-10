@@ -26,6 +26,7 @@ const STRETCH_LIMIT: f32 = 12.0;
 #[derive(Clone, Debug, PartialEq)]
 pub struct Clusters {
     groups: Vec<Vec<Option<u32>>>,
+    times: Vec<u32>,
     molecules: u32,
     localizations: u64,
 }
@@ -33,6 +34,10 @@ pub struct Clusters {
 impl Clusters {
     pub fn groups(&self) -> &[Vec<Option<u32>>] {
         &self.groups
+    }
+
+    pub fn times(&self) -> &[u32] {
+        &self.times
     }
 
     pub fn molecules(&self) -> u32 {
@@ -58,6 +63,9 @@ pub fn cluster(
     let reach = Precision::measured(source, filter).reach(spec.radius());
     let mut points = Vec::new();
     let mut groups = Vec::with_capacity(total);
+    let times = (0..total)
+        .map(|index| source.time(index))
+        .collect::<Vec<_>>();
     for time in 0..total {
         let frame = source.frame(time, filter);
         for (index, spot) in frame.spots().iter().enumerate() {
@@ -66,7 +74,8 @@ pub fn cluster(
             }
             points.push(Point {
                 center: spot.center(),
-                time: time as u32,
+                time: source.time(time),
+                index: time,
                 slot: index as u32,
                 group: spot.group().unwrap_or(UNGROUPED),
             });
@@ -79,6 +88,7 @@ pub fn cluster(
     if points.is_empty() {
         return Ok(Some(Clusters {
             groups,
+            times,
             molecules: 0,
             localizations: 0,
         }));
@@ -142,7 +152,7 @@ pub fn cluster(
         }
         let next = assigned.len() as u32 + 1;
         let group = *assigned.entry(root).or_insert(next);
-        groups[point.time as usize][point.slot as usize] = Some(group);
+        groups[point.index][point.slot as usize] = Some(group);
         localizations += 1;
     }
     if !report(total + 1, total + 1) {
@@ -150,6 +160,7 @@ pub fn cluster(
     }
     Ok(Some(Clusters {
         groups,
+        times,
         molecules: assigned.len() as u32,
         localizations,
     }))
@@ -191,7 +202,7 @@ fn dark_frames(
                         let center = spot.center();
                         [center[0], center[1]]
                     },
-                    time: time as u32,
+                    time: source.time(time),
                 },
             );
             seen += 1;
@@ -267,6 +278,7 @@ fn dark_frames(
 struct Point {
     center: [f32; 3],
     time: u32,
+    index: usize,
     slot: u32,
     group: u32,
 }

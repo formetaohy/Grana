@@ -349,7 +349,6 @@ impl Protocol {
         self.stage_annotations(scene);
         if let Some(render) = self.render {
             scene.exposure = render.exposure;
-            scene.step_scale = render.step_scale;
             scene.shading = render.shading();
             scene.set_clip(render.clip());
         }

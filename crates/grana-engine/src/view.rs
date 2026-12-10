@@ -96,7 +96,6 @@ pub struct RenderedScene {
     pub splats: Vec<SplatChunk>,
     pub members: Vec<SplatMembers>,
     shading: Shading,
-    step_scale: f32,
     picks: Vec<PickRows>,
     labels: Vec<LabelRows>,
 }
@@ -107,7 +106,6 @@ impl RenderedScene {
             versions: self.versions,
             channels: &self.channels,
             shading: self.shading,
-            step_scale: self.step_scale,
             layers: &self.layers,
             splats: Splats::new(&self.splats),
             overlays,
@@ -256,7 +254,6 @@ pub fn key(scene: &Scene) -> Key {
     display.real(scene.shading.shadows);
     display.real(scene.shading.azimuth);
     display.real(scene.shading.elevation);
-    display.real(scene.step_scale);
     Key {
         topology: topology.finish(),
         classification: classification.finish(),
@@ -559,7 +556,6 @@ pub fn frame(
         splats,
         members,
         shading: scene.shading,
-        step_scale: scene.step_scale,
         picks,
         labels: label_picks,
     })

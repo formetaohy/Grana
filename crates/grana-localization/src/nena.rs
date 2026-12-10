@@ -17,18 +17,16 @@ pub(super) fn measure(
     sigma: f32,
     grouped: bool,
     report: &mut dyn FnMut(usize, usize) -> bool,
-) -> Result<Option<NeNa>, String> {
+) -> Result<Option<Option<NeNa>>, String> {
     if source.len() < 2 {
-        return Err("the localizations span one frame to estimate a precision".to_string());
+        return Ok(Some(None));
     }
     let Some(counts) = histogram(source, filter, reach, grouped, report)? else {
         return Ok(None);
     };
     let total: f64 = counts.iter().sum();
     if total < MINIMUM_PAIRS {
-        return Err(format!(
-            "the localizations hold {total} next-frame neighbours, too few to estimate a precision"
-        ));
+        return Ok(Some(None));
     }
     let width = f64::from(reach) * 1000.0 / BINS as f64;
     let bins = (0..BINS)
@@ -77,7 +75,12 @@ pub(super) fn measure(
         .map(|value| model(f64::from(*value), &parameters) as f32)
         .collect();
     let counted = counts.iter().map(|value| *value as f32).collect();
-    Ok(Some(NeNa::new(bins, counted, fitted, precision as f32)))
+    Ok(Some(Some(NeNa::new(
+        bins,
+        counted,
+        fitted,
+        precision as f32,
+    ))))
 }
 
 fn histogram(
@@ -100,8 +103,10 @@ fn histogram(
         if !report(pair, pairs) {
             return Ok(None);
         }
-        let lattice = Lattice::new(&following, reach);
-        accumulate(&current, &lattice, reach, &mut counts);
+        if source.time(pair + 1) == source.time(pair) + 1 {
+            let lattice = Lattice::new(&following, reach);
+            accumulate(&current, &lattice, reach, &mut counts);
+        }
         current = std::mem::take(&mut following);
         if pair + 2 < frames {
             following = source.frame(pair + 2, filter).points(grouped);

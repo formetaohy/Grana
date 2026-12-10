@@ -26,7 +26,7 @@ use crate::capture::Capture;
 use discover::dataset_workers;
 use gate::Gate;
 use pipeline::{analyse, artifacts};
-use resume::{Evidence, build, completed, sampled};
+use resume::{Evidence, build, completed, digested};
 
 pub use discover::{DatasetEntry, dataset_name, default_jobs, discover};
 pub use grana_report::{
@@ -87,7 +87,7 @@ const CAPACITY: usize = 64;
 
 pub const MAX_JOBS: usize = 16;
 
-const ANALYSIS_REVISION: u32 = 22;
+const ANALYSIS_REVISION: u32 = 23;
 
 pub struct Plan {
     pub protocol: Protocol,
@@ -920,7 +920,7 @@ fn evidence_of(
                     if faults[index].is_some() {
                         continue;
                     }
-                    match sampled(plan.datasets[index].image_path(), cancel) {
+                    match digested(plan.datasets[index].image_path(), cancel) {
                         Ok(Some(found)) => {
                             collected.lock().unwrap_or_else(|error| error.into_inner())[index] =
                                 Some(Ok(found));

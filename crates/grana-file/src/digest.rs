@@ -1,52 +1,47 @@
 use std::fs::File;
-use std::io::{self, Read, Seek, SeekFrom};
+use std::io::{self, Read};
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use grana_volume::Fingerprint;
 use sha2::{Digest, Sha256};
 
-const FULL: u64 = 8 << 20;
-
-const SAMPLE: u64 = 1 << 20;
-
 const BUFFER: usize = 256 << 10;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Sampled {
+pub struct Digested {
     pub content: Fingerprint,
     pub bytes: u64,
-    pub complete: bool,
 }
 
-pub fn sampled(
+pub fn digested(
     path: &Path,
     cancelled: &AtomicBool,
     skip: &dyn Fn(&str) -> bool,
-) -> io::Result<Option<Sampled>> {
+) -> io::Result<Option<Digested>> {
     match std::fs::metadata(path) {
         Err(error) => Err(error),
-        Ok(metadata) if metadata.is_dir() => directory_sampled(path, cancelled, skip),
+        Ok(metadata) if metadata.is_dir() => directory_digested(path, cancelled, skip),
         Ok(metadata) => {
             let mut hasher = Sha256::new();
-            let complete = digest_file(&mut hasher, path, metadata.len(), cancelled)?;
-            if cancelled.load(Ordering::Relaxed) {
+            if !digest_file(&mut hasher, path, metadata.len(), cancelled)?
+                || cancelled.load(Ordering::Relaxed)
+            {
                 return Ok(None);
             }
-            Ok(Some(Sampled {
+            Ok(Some(Digested {
                 content: Fingerprint::new(hasher.finalize().into()),
                 bytes: metadata.len(),
-                complete,
             }))
         }
     }
 }
 
-fn directory_sampled(
+fn directory_digested(
     root: &Path,
     cancelled: &AtomicBool,
     skip: &dyn Fn(&str) -> bool,
-) -> io::Result<Option<Sampled>> {
+) -> io::Result<Option<Digested>> {
     let mut entries = Vec::new();
     if !collect(root, root, &mut entries, cancelled, skip)? {
         return Ok(None);
@@ -55,7 +50,6 @@ fn directory_sampled(
     let mut hasher = Sha256::new();
     hasher.update((entries.len() as u64).to_le_bytes());
     let mut bytes = 0;
-    let mut complete = true;
     for entry in &entries {
         if cancelled.load(Ordering::Relaxed) {
             return Ok(None);
@@ -63,16 +57,17 @@ fn directory_sampled(
         hasher.update(entry.size.to_le_bytes());
         hasher.update((entry.name.len() as u64).to_le_bytes());
         hasher.update(entry.name.as_bytes());
-        complete &= digest_file(&mut hasher, &root.join(&entry.name), entry.size, cancelled)?;
+        if !digest_file(&mut hasher, &root.join(&entry.name), entry.size, cancelled)? {
+            return Ok(None);
+        }
         bytes += entry.size;
     }
     if cancelled.load(Ordering::Relaxed) {
         return Ok(None);
     }
-    Ok(Some(Sampled {
+    Ok(Some(Digested {
         content: Fingerprint::new(hasher.finalize().into()),
         bytes,
-        complete,
     }))
 }
 
@@ -126,40 +121,16 @@ fn digest_file(
 ) -> io::Result<bool> {
     let mut file = File::open(path)?;
     hasher.update(size.to_le_bytes());
-    if size <= FULL {
-        let mut buffer = vec![0u8; BUFFER];
-        loop {
-            if cancelled.load(Ordering::Relaxed) {
-                return Ok(false);
-            }
-            let count = file.read(&mut buffer)?;
-            if count == 0 {
-                break;
-            }
-            hasher.update(&buffer[..count]);
-        }
+    let mut buffer = vec![0u8; BUFFER];
+    loop {
         if cancelled.load(Ordering::Relaxed) {
             return Ok(false);
         }
-        return Ok(true);
-    }
-    let mut buffer = vec![0u8; SAMPLE as usize];
-    for offset in [0, size / 2 - SAMPLE / 2, size - SAMPLE] {
-        if cancelled.load(Ordering::Relaxed) {
-            return Ok(false);
+        let count = file.read(&mut buffer)?;
+        if count == 0 {
+            break;
         }
-        file.seek(SeekFrom::Start(offset))?;
-        let mut filled = 0usize;
-        while filled < buffer.len() {
-            let count = file.read(&mut buffer[filled..])?;
-            if count == 0 {
-                break;
-            }
-            filled += count;
-        }
-        hasher.update(offset.to_le_bytes());
-        hasher.update((filled as u64).to_le_bytes());
-        hasher.update(&buffer[..filled]);
+        hasher.update(&buffer[..count]);
     }
-    Ok(false)
+    Ok(true)
 }

@@ -10,72 +10,32 @@ use wgpu::{
     ComputePipelineDescriptor, Device, FragmentState, IndexFormat, LoadOp, MultisampleState,
     Operations, PipelineLayoutDescriptor, PrimitiveState, RenderPass, RenderPassColorAttachment,
     RenderPassDepthStencilAttachment, RenderPassDescriptor, RenderPipeline,
-    RenderPipelineDescriptor, ShaderModuleDescriptor, ShaderSource, StoreOp, TextureView,
-    VertexAttribute, VertexBufferLayout, VertexFormat, VertexState, VertexStepMode,
-    util::DeviceExt,
+    RenderPipelineDescriptor, StoreOp, TextureView, VertexAttribute, VertexBufferLayout,
+    VertexFormat, VertexState, VertexStepMode, util::DeviceExt,
 };
 
 use crate::frame::CullKey;
 use crate::layout::Layouts;
 use crate::schema::{Layer, LayerKey, SceneFrame, Style};
+use crate::shader::Part;
 use crate::target::{NORMAL_FORMAT, PICK_FORMAT, SCENE_FORMAT};
 use crate::volume::depth_state;
 use grana_display::Shading;
 use grana_volume::srgb_to_linear;
 
-fn cull_shader() -> String {
-    [
-        include_str!("shader/sobol.wgsl"),
-        include_str!("shader/scene.wgsl"),
-        &grana_volume::lod_shader(),
-        include_str!("shader/mesh_cull.wgsl"),
-    ]
-    .join("\n")
-}
-const NORMAL_SHADER: &str = concat!(
-    include_str!("shader/mesh_binding.wgsl"),
-    "\n",
-    include_str!("shader/mesh_binding_objects.wgsl"),
-    "\n",
-    include_str!("shader/octahedral.wgsl"),
-    "\n",
-    include_str!("shader/mesh_common.wgsl"),
-    "\n",
-    include_str!("shader/mesh_vertex.wgsl"),
-    "\n",
-    include_str!("shader/mesh_normal.wgsl")
-);
-const FORWARD_SHADER: &str = concat!(
-    include_str!("shader/mesh_binding.wgsl"),
-    "\n",
-    include_str!("shader/mesh_binding_objects.wgsl"),
-    "\n",
-    include_str!("shader/octahedral.wgsl"),
-    "\n",
-    include_str!("shader/brdf.wgsl"),
-    "\n",
-    include_str!("shader/mesh_shadow_sample.wgsl"),
-    "\n",
-    include_str!("shader/oit_key.wgsl"),
-    "\n",
-    include_str!("shader/oit.wgsl"),
-    "\n",
-    include_str!("shader/opaque.wgsl"),
-    "\n",
-    include_str!("shader/mesh_common.wgsl"),
-    "\n",
-    include_str!("shader/mesh_shade.wgsl"),
-    "\n",
-    include_str!("shader/mesh_vertex.wgsl"),
-    "\n",
-    include_str!("shader/mesh_shadow.wgsl"),
-    "\n",
-    include_str!("shader/mesh_forward.wgsl")
-);
-
-fn forward_shader() -> String {
-    format!("{}{}", crate::oit::prelude(), FORWARD_SHADER)
-}
+const CULL_PARTS: &[Part] = &[
+    Part::Fragment(crate::shader::SOBOL),
+    Part::Scene,
+    Part::Fragment(crate::shader::MESH_CULL),
+];
+const NORMAL_PARTS: &[Part] = &[
+    Part::Fragment(crate::shader::MESH_BINDING),
+    Part::Fragment(crate::shader::MESH_BINDING_OBJECTS),
+    Part::Fragment(crate::shader::OCTAHEDRAL),
+    Part::Fragment(crate::shader::MESH_COMMON),
+    Part::Fragment(crate::shader::MESH_VERTEX),
+    Part::Fragment(crate::shader::MESH_NORMAL),
+];
 const OPAQUE: usize = 0;
 const LAYER: usize = 1;
 const PICK: usize = 2;
@@ -320,10 +280,7 @@ impl MeshPasses {
             ],
             immediate_size: 0,
         });
-        let cull_module = device.create_shader_module(ShaderModuleDescriptor {
-            label: Some("grana.mesh.cull"),
-            source: ShaderSource::Wgsl(cull_shader().into()),
-        });
+        let cull_module = crate::shader::module(device, "grana.mesh.cull", CULL_PARTS);
         let cull = device.create_compute_pipeline(&ComputePipelineDescriptor {
             label: Some("grana.mesh.cull"),
             layout: Some(&layouts.mesh_cull_pipeline),
@@ -340,14 +297,28 @@ impl MeshPasses {
             compilation_options: Default::default(),
             cache: pipelines.cache(),
         });
-        let normal_module = device.create_shader_module(ShaderModuleDescriptor {
-            label: Some("grana.mesh.normal"),
-            source: ShaderSource::Wgsl(NORMAL_SHADER.into()),
-        });
-        let forward_module = device.create_shader_module(ShaderModuleDescriptor {
-            label: Some("grana.mesh.forward"),
-            source: ShaderSource::Wgsl(forward_shader().into()),
-        });
+        let normal_module = crate::shader::module(device, "grana.mesh.normal", NORMAL_PARTS);
+        let prelude = crate::oit::prelude();
+        let forward_module = crate::shader::module(
+            device,
+            "grana.mesh.forward",
+            &[
+                Part::Raw(&prelude),
+                Part::Fragment(crate::shader::MESH_BINDING),
+                Part::Fragment(crate::shader::MESH_BINDING_OBJECTS),
+                Part::Fragment(crate::shader::OCTAHEDRAL),
+                Part::Fragment(crate::shader::BRDF),
+                Part::Fragment(crate::shader::MESH_SHADOW_SAMPLE),
+                Part::Fragment(crate::shader::OIT_KEY),
+                Part::Fragment(crate::shader::OIT),
+                Part::Fragment(crate::shader::OPAQUE),
+                Part::Fragment(crate::shader::MESH_COMMON),
+                Part::Fragment(crate::shader::MESH_SHADE),
+                Part::Fragment(crate::shader::MESH_VERTEX),
+                Part::Fragment(crate::shader::MESH_SHADOW),
+                Part::Fragment(crate::shader::MESH_FORWARD),
+            ],
+        );
         let normal_pipeline = device.create_render_pipeline(&RenderPipelineDescriptor {
             label: Some("grana.mesh.normal"),
             layout: Some(&normal_layout),

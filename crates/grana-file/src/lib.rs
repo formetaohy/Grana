@@ -6,11 +6,11 @@ use std::time::Duration;
 
 use rayon::prelude::*;
 
+mod digest;
 mod lease;
-mod sample;
 
+pub use digest::{Digested, digested};
 pub use lease::Lease;
-pub use sample::{Sampled, sampled};
 
 const ATTEMPTS: usize = 8;
 const BACKOFF: Duration = Duration::from_millis(25);

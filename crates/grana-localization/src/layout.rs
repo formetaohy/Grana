@@ -25,6 +25,9 @@ impl LocalizationLayout {
             camera_pixel.is_finite() && camera_pixel > 0.0,
             "a localization layout knows its camera pixel"
         );
+        if source.is_empty() {
+            return Ok(None);
+        }
         let Some(survey) = LocalizationSurvey::scan(source, spec.filter(), progress) else {
             return Ok(None);
         };

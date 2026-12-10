@@ -33,7 +33,3 @@ impl Noise {
         self.buffer.size()
     }
 }
-
-pub(crate) fn compose(parts: &[&str]) -> String {
-    parts.join("\n")
-}

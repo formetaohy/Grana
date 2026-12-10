@@ -3,22 +3,19 @@ use grana_gpu::{Pipelines, Poll, Readback};
 use wgpu::{
     BindGroupDescriptor, BindGroupEntry, BindGroupLayout, BindGroupLayoutDescriptor,
     BindingResource, Buffer, BufferDescriptor, BufferUsages, CommandEncoder, ComputePassDescriptor,
-    ComputePipeline, Device, PipelineLayoutDescriptor, ShaderModuleDescriptor, ShaderSource,
-    ShaderStages, util::DeviceExt,
+    ComputePipeline, Device, PipelineLayoutDescriptor, ShaderStages, util::DeviceExt,
 };
 
 use super::QUANTUM;
+use crate::shader::Part;
 use crate::temporal::History;
 
-const SHADER: &str = concat!(
-    include_str!("../shader/color.wgsl"),
-    "\n",
-    include_str!("../shader/settle_constants.wgsl"),
-    "\n",
-    include_str!("../shader/settle.wgsl"),
-    "\n",
-    include_str!("../shader/residual.wgsl")
-);
+const PARTS: &[Part] = &[
+    Part::Fragment(crate::shader::COLOR),
+    Part::Fragment(crate::shader::SETTLE_CONSTANTS),
+    Part::Fragment(crate::shader::SETTLE),
+    Part::Fragment(crate::shader::RESIDUAL),
+];
 
 const WORKGROUP: u32 = 8;
 
@@ -115,10 +112,7 @@ impl Gauge {
             bind_group_layouts: &[Some(&layout)],
             immediate_size: 0,
         });
-        let module = device.create_shader_module(ShaderModuleDescriptor {
-            label: Some("grana.residual"),
-            source: ShaderSource::Wgsl(SHADER.into()),
-        });
+        let module = crate::shader::module(device, "grana.residual", PARTS);
         let pipeline = device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
             label: Some("grana.residual"),
             layout: Some(&pipeline_layout),

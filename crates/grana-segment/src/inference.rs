@@ -81,9 +81,9 @@ impl Segmenter {
             Ok(prediction) => prediction,
             Err(payload) => {
                 if let Some(text) = loss_payload(payload.as_ref()) {
-                    let detail = format!("the segmentation device was lost: {text}");
-                    grana_gpu::report(grana_gpu::LostKind::Lost, detail.clone());
-                    return Err(Error::device(detail));
+                    return Err(Error::device_lost(format!(
+                        "the segmentation device was lost: {text}"
+                    )));
                 }
                 std::panic::resume_unwind(payload);
             }
@@ -377,37 +377,35 @@ impl Copy {
     }
 }
 
-fn loss_text(text: &str) -> bool {
-    [
-        "DevicePoisoned",
-        "device was lost",
-        "device is lost",
-        "DeviceLost",
-    ]
-    .iter()
-    .any(|token| text.contains(token))
-}
-
-fn readback(values: std::result::Result<Vec<f32>, TensorReadError>) -> Result<Vec<f32>> {
-    match values {
-        Ok(values) => Ok(values),
-        Err(TensorReadError::Execution(error)) if error.is_device_poisoned() => {
-            let detail = format!("the segmentation device was lost: {error}");
-            grana_gpu::report(grana_gpu::LostKind::Lost, detail.clone());
-            Err(Error::device(detail))
-        }
-        Err(error) => Err(Error::inference(format!(
-            "the model output cannot be read: {error}"
-        ))),
-    }
-}
-
 fn loss_payload(payload: &(dyn std::any::Any + Send)) -> Option<String> {
     let text = payload
         .downcast_ref::<&str>()
         .copied()
         .or_else(|| payload.downcast_ref::<String>().map(String::as_str))?;
-    loss_text(text).then(|| text.to_string())
+    const TOKENS: [&str; 6] = [
+        "DevicePoisoned",
+        "device is poisoned",
+        "device was lost",
+        "device is lost",
+        "DeviceLost",
+        "device lost",
+    ];
+    TOKENS
+        .iter()
+        .any(|token| text.contains(token))
+        .then(|| text.to_string())
+}
+
+fn readback(values: std::result::Result<Vec<f32>, TensorReadError>) -> Result<Vec<f32>> {
+    match values {
+        Ok(values) => Ok(values),
+        Err(TensorReadError::Execution(error)) if error.is_device_poisoned() => Err(
+            Error::device_lost(format!("the segmentation device was lost: {error}")),
+        ),
+        Err(error) => Err(Error::inference(format!(
+            "the model output cannot be read: {error}"
+        ))),
+    }
 }
 
 #[derive(Clone, Copy)]

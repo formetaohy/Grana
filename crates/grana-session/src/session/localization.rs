@@ -228,6 +228,9 @@ impl Session {
             .ok_or(Fault::LocalizationTableRender)?;
         let spec = source.spec().fitted(scene.frame_count());
         let window = LocalizationWindow::of(object, spec.frames());
+        if window.is_empty() {
+            return Err(Fault::LocalizationNoFrames);
+        }
         let pixel = source.pixel() * 0.001;
         if !(pixel.is_finite() && pixel > 0.0) {
             return Err(Fault::LocalizationCamera);
@@ -279,6 +282,9 @@ impl Session {
             .localization()
             .ok_or(Fault::LocalizationTableCluster)?;
         let window = LocalizationWindow::of(object, [0, scene.frame_count() - 1]);
+        if window.is_empty() {
+            return Err(Fault::LocalizationNoFrames);
+        }
         Ok((
             object.revision(),
             source.clusters(),
@@ -292,7 +298,7 @@ impl Session {
         let Some(scene) = self.scene.as_mut() else {
             return;
         };
-        match scene.install_molecules(set, clusters.groups()) {
+        match scene.install_molecules(set, clusters.groups(), clusters.times()) {
             Ok(_) => {
                 self.notices
                     .say(Message::info(Notice::ClusteredLocalizations(
@@ -439,9 +445,16 @@ impl Session {
                 source.pixel() * 0.001,
                 scene.dataset.pyramid().calibration(),
                 object.name().to_string(),
-                self.localization.layer(set),
+                self.localization.current(scene, set).map_or(0, |report| {
+                    self.localization
+                        .layer(set)
+                        .min(report.stack().count().saturating_sub(1))
+                }),
             )
         };
+        if window.is_empty() {
+            return Err(Fault::LocalizationNoFrames);
+        }
         let request =
             LocalizationImageRequest::new(window, spec, pixel, calibration, &name, selected, path)?;
         self.tasks.superres = Some(Writer::start(

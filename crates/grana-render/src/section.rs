@@ -10,22 +10,19 @@ use wgpu::{
     BindGroup, BindGroupDescriptor, BindGroupEntry, BlendComponent, BlendFactor, BlendOperation,
     BlendState, Buffer, BufferUsages, ColorTargetState, ColorWrites, Device, FragmentState,
     IndexFormat, MultisampleState, PrimitiveState, RenderPass, RenderPipeline,
-    RenderPipelineDescriptor, ShaderModuleDescriptor, ShaderSource, VertexState, util::DeviceExt,
+    RenderPipelineDescriptor, VertexState, util::DeviceExt,
 };
 
 use crate::layout::Layouts;
 use crate::schema::{Digest, Layer, LayerKey, SceneFrame};
+use crate::shader::Part;
 use crate::target::{DEPTH_FORMAT, PICK_FORMAT, SCENE_FORMAT};
 
-fn shader() -> String {
-    [
-        include_str!("shader/sobol.wgsl"),
-        include_str!("shader/scene.wgsl"),
-        &grana_volume::lod_shader(),
-        include_str!("shader/section.wgsl"),
-    ]
-    .join("\n")
-}
+const PARTS: &[Part] = &[
+    Part::Fragment(crate::shader::SOBOL),
+    Part::Scene,
+    Part::Fragment(crate::shader::SECTION),
+];
 
 const CHUNK_QUADS: usize = 1 << 16;
 const INDICES: [usize; 6] = [0, 1, 2, 0, 2, 3];
@@ -203,10 +200,7 @@ pub(crate) struct Sections {
 
 impl Sections {
     pub fn new(device: &Device, layouts: &Layouts, pipelines: &Pipelines) -> Self {
-        let module = device.create_shader_module(ShaderModuleDescriptor {
-            label: Some("grana.section"),
-            source: ShaderSource::Wgsl(shader().into()),
-        });
+        let module = crate::shader::module(device, "grana.section", PARTS);
         let color = device.create_render_pipeline(&RenderPipelineDescriptor {
             label: Some("grana.section"),
             layout: Some(&layouts.section_pipeline),

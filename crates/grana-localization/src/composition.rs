@@ -132,6 +132,9 @@ impl<'a> LocalizationComposition<'a> {
         let mut top = f32::NEG_INFINITY;
         let mut surveys = Vec::with_capacity(entries.len());
         for entry in entries {
+            if entry.source().is_empty() {
+                return Err("a composed channel holds no frame".to_string());
+            }
             let survey = LocalizationSurvey::measure(entry.source(), entry.filter());
             let (frame_low, frame_high) = survey
                 .bounds()

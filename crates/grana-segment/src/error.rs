@@ -36,4 +36,10 @@ impl Error {
             detail: detail.into(),
         }
     }
+
+    pub(crate) fn device_lost(detail: impl Into<String>) -> Self {
+        let detail = detail.into();
+        grana_gpu::report(grana_gpu::LostKind::Lost, detail.clone());
+        Self::device(detail)
+    }
 }

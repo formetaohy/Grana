@@ -29,7 +29,7 @@ use grana_protocol::{Protocol, ProtocolError, SnapshotSpec, SourceSpec, Step, Vi
 
 use super::channel;
 use super::profile;
-use super::resume::{Record, artifact_of, build};
+use super::resume::{LabelArtifact, Record, artifact_of, build, label_of};
 use super::sholl;
 use super::{DatasetEntry, Event, Progress, RESULT, Task};
 
@@ -37,7 +37,7 @@ pub(super) struct Report {
     pub(super) objects: usize,
     pub(super) detail: String,
     pub(super) quality: Vec<grana_report::Quality>,
-    pub(super) labels: Vec<String>,
+    pub(super) labels: Vec<LabelArtifact>,
     pub(super) voxel: [f32; 3],
     pub(super) calibration: grana_volume::Calibration,
 }
@@ -402,12 +402,12 @@ fn write_dataset(task: &Task<'_>, dataset: &DatasetEntry, folder: &Path) -> Resu
             }
         }
     }
-    let labels = scene
-        .objects
-        .iter()
-        .filter_map(|set| set.label_export())
-        .map(|export| export.path().to_string())
-        .collect::<Vec<_>>();
+    let mut labels = Vec::new();
+    for set in scene.objects.iter() {
+        if let Some(export) = set.label_export() {
+            labels.push(label_of(Path::new(export.path()), task.cancel)?);
+        }
+    }
     let report = Report {
         objects,
         detail: detail.join("; "),
@@ -928,6 +928,9 @@ impl Run<'_, '_> {
         let name = object.name().to_string();
         let key = object.key().as_str().to_string();
         let window = run::LocalizationWindow::of(object, spec.frames());
+        if window.is_empty() {
+            return Err(Fault::LocalizationNoFrames);
+        }
         let pixel = source.pixel() * 0.001;
         let tint = object.color();
         let opacity = object.opacity();
@@ -1036,6 +1039,9 @@ impl Run<'_, '_> {
             });
         let revision = object.revision();
         let window = run::LocalizationWindow::of(object, [0, self.scene.frame_count() - 1]);
+        if window.is_empty() {
+            return Err(Fault::LocalizationNoFrames);
+        }
         let _ = task.events.send(Event::Step {
             index: task.index,
             label: Stage::Clustering(name.to_string()),
@@ -1072,7 +1078,7 @@ impl Run<'_, '_> {
             name: name.to_string(),
         })?;
         self.scene
-            .install_molecules(id, clusters.groups())
+            .install_molecules(id, clusters.groups(), clusters.times())
             .map_err(|error| Fault::external(error.to_string()))
             .map(|_| ())
     }

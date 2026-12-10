@@ -6,23 +6,30 @@ use grana_scene::{Frame, ObjectSet};
 
 #[derive(Clone)]
 pub struct LocalizationWindow {
-    frames: Vec<Option<Frame>>,
+    times: Vec<u32>,
+    frames: Vec<Frame>,
     visible: Vec<Option<Arc<Vec<bool>>>>,
     empty: Arc<[Spot]>,
 }
 
 impl LocalizationWindow {
-    pub fn new(frames: Vec<Option<Frame>>, visible: Vec<Option<Arc<Vec<bool>>>>) -> Self {
-        assert!(
-            !frames.is_empty(),
-            "a localization window names the frames of its range"
+    pub fn new(times: Vec<u32>, frames: Vec<Frame>, visible: Vec<Option<Arc<Vec<bool>>>>) -> Self {
+        assert_eq!(
+            times.len(),
+            frames.len(),
+            "a localization window holds a frame for every time it names"
         );
         assert_eq!(
-            frames.len(),
+            times.len(),
             visible.len(),
             "a localization window marks every frame it ranges over"
         );
+        assert!(
+            times.windows(2).all(|pair| pair[0] < pair[1]),
+            "a localization window names its frames in increasing order"
+        );
         Self {
+            times,
             frames,
             visible,
             empty: Vec::new().into(),
@@ -34,15 +41,17 @@ impl LocalizationWindow {
             frames[0] <= frames[1] && frames[1] < set.frame_count(),
             "a localization window ranges over the frames of its object set"
         );
-        let held = (frames[0]..=frames[1])
-            .map(|time| set.frame_handle(time))
-            .collect::<Vec<_>>();
         let masked = set.restricted();
-        let visible = (frames[0]..=frames[1])
-            .map(|time| {
-                if !masked {
-                    return None;
-                }
+        let mut times = Vec::new();
+        let mut held = Vec::new();
+        let mut visible = Vec::new();
+        for time in frames[0]..=frames[1] {
+            let Some(frame) = set.frame_handle(time) else {
+                continue;
+            };
+            times.push(time);
+            held.push(frame);
+            visible.push(if masked {
                 Some(Arc::new(
                     (0..set.object_count(time))
                         .map(|index| {
@@ -50,9 +59,15 @@ impl LocalizationWindow {
                         })
                         .collect::<Vec<_>>(),
                 ))
-            })
-            .collect::<Vec<_>>();
-        Self::new(held, visible)
+            } else {
+                None
+            });
+        }
+        Self::new(times, held, visible)
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.frames.is_empty()
     }
 }
 
@@ -61,11 +76,14 @@ impl LocalizationSource for LocalizationWindow {
         self.frames.len()
     }
 
+    fn time(&self, index: usize) -> u32 {
+        self.times.get(index).copied().unwrap_or(0)
+    }
+
     fn frame(&self, index: usize, filter: LocalizationFilter) -> LocalizationFrame {
         let spots = self
             .frames
             .get(index)
-            .and_then(Option::as_ref)
             .and_then(Frame::spot_frame)
             .map_or_else(|| Arc::clone(&self.empty), |set| set.shared_spots());
         LocalizationFrame::new(

@@ -247,7 +247,6 @@ impl Encode for SceneState {
         self.derived.encode(writer);
         writer.count(self.selected);
         self.shading.encode(writer);
-        writer.f32(self.step_scale);
         writer.f32(self.exposure);
         self.region.encode(writer);
         self.clip.encode(writer);

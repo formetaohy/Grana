@@ -394,13 +394,20 @@ impl Decode for CameraState {
 
 impl Decode for SceneState {
     fn decode(reader: &mut Reader<'_>) -> Result<Self, &'static str> {
+        let channels = Vec::<ChannelState>::decode(reader)?;
+        let derived = Vec::<Arc<DerivedSpec>>::decode(reader)?;
+        let selected = reader.count(1)?;
+        let shading = Shading::decode(reader)?;
+        if reader.schema() <= 109 {
+            positive(reader.f32()?)?;
+        }
+        let exposure = positive(reader.f32()?)?;
         let state = Self {
-            channels: Vec::<ChannelState>::decode(reader)?,
-            derived: Vec::<Arc<DerivedSpec>>::decode(reader)?,
-            selected: reader.count(1)?,
-            shading: Shading::decode(reader)?,
-            step_scale: positive(reader.f32()?)?,
-            exposure: positive(reader.f32()?)?,
+            channels,
+            derived,
+            selected,
+            shading,
+            exposure,
             region: Region::decode(reader)?,
             clip: Clip::decode(reader)?,
             mask: match reader.u64()? {

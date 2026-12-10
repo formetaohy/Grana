@@ -142,7 +142,7 @@ pub fn localization_image(
     };
     let preview = match raster {
         Raster::Png => {
-            renderer.begin(layer.min(depth.layers().saturating_sub(1) as usize) as u32)?;
+            renderer.begin(layer as u32)?;
             grana_raster::write_stream(&path, geometry.size(), &mut |_, row| renderer.row(row))
                 .map_err(|error| Fault::Write {
                     path: path.display().to_string(),
@@ -210,9 +210,9 @@ fn write_stack(
     let size = geometry.size();
     let layers = depth.layers();
     let rendered = render_stack(layered, size, layers, cancel)?;
-    let pixels = rendered.bytes().ok_or(Fault::RenderedMapped)?;
-    let layer = layers / 2;
     let plane = size[0] as usize * 3 * size[1] as usize;
+    let pixels = &rendered.bytes().ok_or(Fault::RenderedMapped)?[..plane * layers as usize];
+    let layer = layers / 2;
     let preview = LocalizationPreview::of_layer(
         geometry,
         depth,
@@ -422,11 +422,13 @@ fn render_stack(
     let held = pixels
         .bytes_mut()
         .map_err(|error| Fault::external(error.to_string()))?;
-    for (layer, rows) in held.chunks_mut(plane).enumerate() {
+    for layer in 0..layers {
         if cancel.load(Ordering::Relaxed) {
             return Err(Fault::Cancelled);
         }
-        layered.begin_layer(layer as u32)?;
+        let start = layer as usize * plane;
+        let rows = &mut held[start..start + plane];
+        layered.begin_layer(layer)?;
         for row in rows.chunks_mut(stride) {
             layered.compose_row(row)?;
         }

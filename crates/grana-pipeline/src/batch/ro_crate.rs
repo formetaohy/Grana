@@ -70,14 +70,11 @@ pub(super) fn write(
     for (index, dataset) in plan.datasets.iter().enumerate() {
         let input = format!("#input-{}", index + 1);
         let source = match evidence.get(index) {
-            Some(evidence)
-                if dataset.image_path() == dataset.path()
-                    && (evidence.complete || evidence.bytes > 0) =>
-            {
+            Some(evidence) if dataset.image_path() == dataset.path() && evidence.bytes > 0 => {
                 Fingerprint {
                     sha256: evidence.content.hex(),
                     size: evidence.bytes,
-                    coverage: coverage(evidence.complete, "the input"),
+                    coverage: coverage("the input"),
                 }
             }
             _ => fingerprint(dataset.path())?,
@@ -155,20 +152,16 @@ pub(super) fn write(
         .map_err(|error| Fault::external(error.to_string()))
 }
 
-fn coverage(complete: bool, subject: &str) -> String {
-    if complete {
-        format!("every byte of {subject}")
-    } else {
-        format!("sampled head, middle and tail windows of {subject}")
-    }
+fn coverage(subject: &str) -> String {
+    format!("every byte of {subject}")
 }
 
 fn fingerprint(path: &Path) -> Result<Fingerprint, Fault> {
-    let evidence = resume::sampled(path, &grana_exec::Cancel::new())?.ok_or(Fault::Cancelled)?;
+    let evidence = resume::digested(path, &grana_exec::Cancel::new())?.ok_or(Fault::Cancelled)?;
     Ok(Fingerprint {
         sha256: evidence.content.hex(),
         size: evidence.bytes,
-        coverage: coverage(evidence.complete, "the file"),
+        coverage: coverage("the file"),
     })
 }
 

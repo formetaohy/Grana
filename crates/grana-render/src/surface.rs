@@ -3,24 +3,20 @@ use wgpu::{
     BindGroup, BindGroupDescriptor, BindGroupEntry, BindingResource, ColorTargetState, ColorWrites,
     CommandEncoder, Device, Extent3d, FragmentState, LoadOp, MultisampleState, Operations,
     PrimitiveState, RenderPassColorAttachment, RenderPassDescriptor, RenderPipeline,
-    RenderPipelineDescriptor, ShaderModuleDescriptor, ShaderSource, StoreOp, Texture,
-    TextureDescriptor, TextureDimension, TextureFormat, TextureUsages, TextureView,
-    TextureViewDescriptor, VertexState,
+    RenderPipelineDescriptor, StoreOp, Texture, TextureDescriptor, TextureDimension, TextureFormat,
+    TextureUsages, TextureView, TextureViewDescriptor, VertexState,
 };
 
 use crate::layout::Layouts;
+use crate::shader::Part;
 
-const OBJECTS: &str = concat!(
-    include_str!("shader/octahedral.wgsl"),
-    "\n",
-    include_str!("shader/geometry.wgsl"),
-    "\n",
-    include_str!("shader/object_surface.wgsl"),
-    "\n",
-    include_str!("shader/surface_common.wgsl"),
-    "\n",
-    include_str!("shader/surface_objects.wgsl")
-);
+const OBJECTS_PARTS: &[Part] = &[
+    Part::Fragment(crate::shader::OCTAHEDRAL),
+    Part::Fragment(crate::shader::GEOMETRY),
+    Part::Fragment(crate::shader::OBJECT_SURFACE),
+    Part::Fragment(crate::shader::SURFACE_COMMON),
+    Part::Fragment(crate::shader::SURFACE_OBJECTS),
+];
 
 pub(crate) const FORMAT: TextureFormat = TextureFormat::Rgba32Float;
 
@@ -90,7 +86,7 @@ impl Pipeline {
             device,
             &layouts.surface_objects,
             "grana.scene.surface.objects",
-            OBJECTS,
+            OBJECTS_PARTS,
             pipelines,
         );
         Self { objects }
@@ -137,13 +133,10 @@ fn pipeline(
     device: &Device,
     layout: &wgpu::PipelineLayout,
     label: &str,
-    source: &str,
+    parts: &[Part],
     pipelines: &Pipelines,
 ) -> RenderPipeline {
-    let module = device.create_shader_module(ShaderModuleDescriptor {
-        label: Some(label),
-        source: ShaderSource::Wgsl(source.into()),
-    });
+    let module = crate::shader::module(device, label, parts);
     device.create_render_pipeline(&RenderPipelineDescriptor {
         label: Some(label),
         layout: Some(layout),

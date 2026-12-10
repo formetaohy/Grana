@@ -107,7 +107,7 @@ pub fn localization_report(
             grouped,
             &mut progress,
         )? {
-            Some(nena) => Some(nena),
+            Some(nena) => nena,
             None => return Ok(None),
         }
     } else {

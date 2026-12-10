@@ -392,12 +392,7 @@ impl Protocol {
             origin: Some(OriginSpec::of(scene, fingerprint)),
             stitch: None,
             region: RegionSpec::of(scene.region, scene.dataset.world_size()),
-            render: Some(RenderSpec::of(
-                scene.shading,
-                scene.exposure,
-                scene.step_scale,
-                scene.clip,
-            )),
+            render: Some(RenderSpec::of(scene.shading, scene.exposure, scene.clip)),
             channels: specs,
             derived,
             drifts,

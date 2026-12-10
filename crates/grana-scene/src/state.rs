@@ -39,7 +39,6 @@ pub struct SceneState {
     pub derived: Vec<Arc<DerivedSpec>>,
     pub selected: usize,
     pub shading: Shading,
-    pub step_scale: f32,
     pub exposure: f32,
     pub region: Region,
     pub clip: Clip,
@@ -143,7 +142,6 @@ impl Scene {
             derived: self.derived_shared(),
             selected: self.selected,
             shading: self.shading,
-            step_scale: self.step_scale,
             exposure: self.exposure,
             region: self.region,
             clip: self.clip,
@@ -242,7 +240,6 @@ impl Scene {
         self.retint_dataset(tints);
         self.selected = state.selected;
         self.shading = state.shading;
-        self.step_scale = state.step_scale;
         self.exposure = state.exposure;
         self.region = state.region;
         self.clip = state.clip;
@@ -368,7 +365,6 @@ impl Scene {
                 }
             }
         }
-        hash = mix(hash, u64::from(self.step_scale.to_bits()));
         hash = mix(hash, u64::from(self.exposure.to_bits()));
         for value in [
             self.shading.ambient,
