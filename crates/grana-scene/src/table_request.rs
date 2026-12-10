@@ -12,7 +12,6 @@ use crate::object::{ObjectFrame, ObjectKind};
 use crate::object_set::ObjectSetId;
 use crate::objects::members_of;
 use crate::scene::Scene;
-use crate::source::ObjectSource;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct MeasureKey {
@@ -65,7 +64,7 @@ struct ChildSource {
     key: String,
     name: String,
     fields: Vec<ChildField>,
-    objects: ObjectSource,
+    frames: Vec<Option<Arc<ObjectFrame>>>,
     members: Vec<Option<Arc<RelationFrame>>>,
 }
 
@@ -76,12 +75,12 @@ struct TableSource {
     step: f32,
     relations: Vec<RelationSource>,
     children: Vec<ChildSource>,
-    objects: ObjectSource,
+    frames: Vec<Option<Arc<ObjectFrame>>>,
 }
 
 impl FrameSource for TableSource {
     fn frames(&self) -> u32 {
-        self.objects.frames()
+        self.frames.len() as u32
     }
 
     fn kind(&self) -> Kind {
@@ -115,9 +114,8 @@ impl FrameSource for TableSource {
     }
 
     fn visit(&self, time: u32, visit: &mut dyn FnMut(Frame<'_>)) {
-        let objects = match self.objects.frame(time) {
-            Ok(Some(objects)) => objects,
-            Ok(None) | Err(_) => return,
+        let Some(objects) = self.frames.get(time as usize).cloned().flatten() else {
+            return;
         };
         let relation_frames = self
             .relations
@@ -140,7 +138,7 @@ impl FrameSource for TableSource {
         let child_frames = self
             .children
             .iter()
-            .map(|child| child.objects.frame(time).ok().flatten())
+            .map(|child| child.frames.get(time as usize).cloned().flatten())
             .collect::<Vec<Option<Arc<ObjectFrame>>>>();
         let children = self
             .children
@@ -197,11 +195,18 @@ impl TableRequest {
         scene.table_revision(id).is_some()
     }
 
-    pub fn new(scene: &Scene, id: ObjectSetId, group: Group, aggregate: Aggregate) -> Option<Self> {
+    pub fn new(
+        scene: &Scene,
+        id: ObjectSetId,
+        group: Group,
+        aggregate: Aggregate,
+    ) -> Result<Option<Self>, grana_i18n::Fault> {
         if !Self::available(scene, id, group) {
-            return None;
+            return Ok(None);
         }
-        let set = scene.objects.get(id)?;
+        let Some(set) = scene.objects.get(id) else {
+            return Ok(None);
+        };
         let relations = set
             .relations()
             .iter()
@@ -216,20 +221,31 @@ impl TableRequest {
             })
             .collect();
         let children = match group {
-            Group::Object => scene
-                .objects
-                .child_sets(id)
-                .into_iter()
-                .filter_map(|child| child_source(&scene.objects, id, child))
-                .collect(),
+            Group::Object => {
+                let mut held = Vec::new();
+                for child in scene.objects.child_sets(id) {
+                    if let Some(source) = child_source(&scene.objects, id, child)? {
+                        held.push(source);
+                    }
+                }
+                held
+            }
             Group::Track | Group::Timepoint | Group::Molecule => Vec::new(),
         };
         let channels = scene.dataset.channels()[..set.measured_channels()]
             .iter()
             .map(|channel| channel.name().to_string())
             .collect::<Vec<_>>();
-        Some(Self {
-            key: MeasureKey::of(scene, id, group, aggregate)?,
+        let Some(key) = MeasureKey::of(scene, id, group, aggregate) else {
+            return Ok(None);
+        };
+        let plain = set.plain_source();
+        let mut owned = Vec::with_capacity(plain.frames() as usize);
+        for time in 0..plain.frames() {
+            owned.push(plain.frame(time)?);
+        }
+        Ok(Some(Self {
+            key,
             source: TableSource {
                 kind: kind_of(set.kind()),
                 channels,
@@ -237,7 +253,7 @@ impl TableRequest {
                 step: set.sholl_step(),
                 relations,
                 children,
-                objects: set.plain_source(),
+                frames: owned,
             },
             tracks: set.tracks().map(|layer| layer.set().clone()),
             frame_interval: scene.dataset.frame_interval(),
@@ -246,7 +262,7 @@ impl TableRequest {
             coloc: set.shared_object_coloc(),
             basis: None,
             retained: Vec::new(),
-        })
+        }))
     }
 
     pub fn with_basis(mut self, basis: Arc<Table>) -> Self {
@@ -519,14 +535,23 @@ fn child_source(
     objects: &crate::objects::Objects,
     parent: ObjectSetId,
     child: ObjectSetId,
-) -> Option<ChildSource> {
-    let set = objects.get(child)?;
-    let relation = set.relation(parent, 0)?;
-    Some(ChildSource {
+) -> Result<Option<ChildSource>, grana_i18n::Fault> {
+    let Some(set) = objects.get(child) else {
+        return Ok(None);
+    };
+    let Some(relation) = set.relation(parent, 0) else {
+        return Ok(None);
+    };
+    let plain = set.plain_source();
+    let mut frames = Vec::with_capacity(plain.frames() as usize);
+    for time in 0..plain.frames() {
+        frames.push(plain.frame(time)?);
+    }
+    Ok(Some(ChildSource {
         key: set.key().as_str().to_string(),
         name: set.name().to_string(),
         fields: set.child_fields(),
-        objects: set.plain_source(),
+        frames,
         members: relation.shared_frames().to_vec(),
-    })
+    }))
 }

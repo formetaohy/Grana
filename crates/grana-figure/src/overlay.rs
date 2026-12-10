@@ -171,6 +171,7 @@ pub struct Viewport<'a> {
     pub labels: &'a [Label],
     pub annotations: &'a [AnnotationItem],
     pub pending: Option<[f32; 3]>,
+    pub fault: Option<&'a str>,
     pub space: Space,
 }
 
@@ -204,6 +205,26 @@ pub fn paint(painter: &mut Painter, overlay: &Viewport<'_>) {
         None,
         true,
     );
+    if let Some(fault) = overlay.fault {
+        let text = truncated(fault);
+        let style = caption_style();
+        let size = painter.measure(&text, style);
+        let origin = overlay.safe.min + Vec2::splat(CAPTION_MARGIN);
+        let card = Rect::from_min_size(
+            Vec2::new(origin.x - 8.0, origin.y - 6.0),
+            Vec2::new(size.x + 16.0, size.y + 12.0),
+        );
+        painter.outlined(
+            card,
+            Corners::all(6.0),
+            Fill::Solid(Color::black_alpha(0.55)),
+            grana_ui::Border {
+                width: 0.5,
+                color: Color::white_alpha(0.15),
+            },
+        );
+        painter.text_at(origin, &text, style);
+    }
     orientation(painter, overlay.safe, overlay.camera);
     if !overlay.labels.is_empty() {
         let placed = labels::volume_labels(
@@ -357,7 +378,7 @@ fn term(language: Language, english: &str) -> String {
     grana_i18n::measure::term(language, english).unwrap_or_else(|| english.to_string())
 }
 
-pub fn legends(scene: &Scene, language: Language) -> Vec<Legend> {
+pub fn legends(scene: &Scene, language: Language) -> Result<Vec<Legend>, grana_i18n::Fault> {
     let names = scene
         .dataset
         .channels()
@@ -371,12 +392,12 @@ pub fn legends(scene: &Scene, language: Language) -> Vec<Legend> {
         }
         if set.detected() > 0
             && let Some(metric) = set.object_coloring().metric()
-            && let Some(extent) = scene.object_extent(set)
+            && let Some(extent) = scene.object_extent(set)?
         {
             let domain = match metric {
                 ObjectColor::Identity => LegendDomain::Categorical {
                     colors: scene
-                        .object_colors(set)
+                        .object_colors(set)?
                         .unwrap_or_default()
                         .into_iter()
                         .take(CATEGORICAL.len())
@@ -419,7 +440,7 @@ pub fn legends(scene: &Scene, language: Language) -> Vec<Legend> {
             });
         }
     }
-    legends
+    Ok(legends)
 }
 
 fn metric_label(

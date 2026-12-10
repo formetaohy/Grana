@@ -444,7 +444,7 @@ impl ObjectParams {
         }
     }
 
-    pub fn set_value(&mut self, index: usize, value: f32) {
+    pub fn set_value(&mut self, index: usize, value: f32) -> bool {
         match self {
             Self::Spots(params) => params.set_field(index, value),
             Self::Surfaces(params) => params.set_field(index, value),
@@ -624,15 +624,6 @@ impl ObjectFrame {
             Self::Filaments(set) => Shape::mesh(set.geometry()?),
             Self::Cells(set) => Shape::mesh(set.geometry()?),
         })
-    }
-
-    pub fn geometry_bytes(&self) -> u64 {
-        match self {
-            Self::Spots(_) => 0,
-            Self::Surfaces(set) => set.bytes(),
-            Self::Filaments(set) => set.bytes(),
-            Self::Cells(set) => set.bytes(),
-        }
     }
 
     pub fn intensities(&self) -> &IntensityTable {

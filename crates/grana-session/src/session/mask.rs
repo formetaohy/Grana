@@ -625,7 +625,10 @@ impl Session {
         let stamps = scene.mask_stamps();
         if stamps.len() != self.mask_stamps.len() {
             self.mask_stamps = stamps;
-            self.mask_extents = scene.mask_extents(scene.time());
+            match scene.mask_extents(scene.time()) {
+                Ok(extents) => self.mask_extents = extents,
+                Err(fault) => self.notices.say(Message::error(Notice::fault(fault))),
+            }
             return false;
         }
         let mut changed = ChannelSet::NONE;
@@ -639,7 +642,13 @@ impl Session {
         }
         self.mask_stamps = stamps;
         let time = scene.time();
-        let extents = scene.mask_extents(time);
+        let extents = match scene.mask_extents(time) {
+            Ok(extents) => extents,
+            Err(fault) => {
+                self.notices.say(Message::error(Notice::fault(fault)));
+                return false;
+            }
+        };
         let channels = scene.damaged_channels(changed);
         let damage = scene
             .mask_damage(channels, &extents, &self.mask_extents)

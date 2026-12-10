@@ -297,7 +297,7 @@ impl Engine {
                 height: size[1],
             }),
             &mut self.cache,
-        );
+        )?;
         let detail = match &self.plan {
             Some(plan) if plan.holds(keys, &targets) => Arc::clone(&plan.targets),
             _ => {

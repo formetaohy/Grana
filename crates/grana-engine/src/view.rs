@@ -263,11 +263,15 @@ pub fn key(scene: &Scene) -> Key {
     }
 }
 
-pub fn plan(scene: &Scene, lens: Option<Lens<'_>>) -> Targets {
+pub fn plan(scene: &Scene, lens: Option<Lens<'_>>) -> Result<Targets, String> {
     plan_with(scene, lens, &mut Cache::new())
 }
 
-pub fn plan_with(scene: &Scene, lens: Option<Lens<'_>>, cache: &mut Cache) -> Targets {
+pub fn plan_with(
+    scene: &Scene,
+    lens: Option<Lens<'_>>,
+    cache: &mut Cache,
+) -> Result<Targets, String> {
     let mut choices = Vec::new();
     for set in scene.objects.iter() {
         if !scene.shown(set) {
@@ -278,7 +282,7 @@ pub fn plan_with(scene: &Scene, lens: Option<Lens<'_>>, cache: &mut Cache) -> Ta
                 let pixels = lens
                     .camera
                     .world_per_point(lens.height as f32, lens.camera.distance());
-                cache.splats.choose(scene, set, pixels)
+                cache.splats.choose(scene, set, pixels)?
             }
             None => Choice::Full,
         });
@@ -291,10 +295,10 @@ pub fn plan_with(scene: &Scene, lens: Option<Lens<'_>>, cache: &mut Cache) -> Ta
             lens.camera.distance(),
         )
     });
-    Targets {
+    Ok(Targets {
         splats: choices,
         lod,
-    }
+    })
 }
 
 pub fn frame(
@@ -359,7 +363,9 @@ pub fn frame(
             Ok(None) => continue,
             Err(error) => return Err(error.to_string()),
         };
-        let colors = scene.object_colors(set);
+        let colors = scene
+            .object_colors(set)
+            .map_err(|error| error.to_string())?;
         let color = |index: usize| {
             colors
                 .as_ref()

@@ -3480,18 +3480,26 @@ impl SourceSpec {
         })
     }
 
-    pub fn segment(&self) -> Option<SegmentParams> {
+    pub fn segment(&self) -> Result<Option<SegmentParams>, ProtocolError> {
         match self {
             Self::Segments {
                 foreground,
                 density,
                 min_volume,
                 ..
-            } => Some(
-                SegmentParams::checked(*foreground, *density, *min_volume)
-                    .expect("a checked segments specification carries valid parameters"),
-            ),
-            _ => None,
+            } => SegmentParams::checked(*foreground, *density, *min_volume)
+                .map(Some)
+                .ok_or_else(|| {
+                    let detail = if !SegmentParams::allows(0, *foreground) {
+                        "needs a unit foreground threshold"
+                    } else if !SegmentParams::allows(1, *density) {
+                        "needs a bounded density threshold"
+                    } else {
+                        "needs a bounded minimum volume"
+                    };
+                    ProtocolError::Invalid(format!("a segments source {detail}"))
+                }),
+            _ => Ok(None),
         }
     }
 

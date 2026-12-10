@@ -21,7 +21,7 @@ pub(super) fn write(
         .iter()
         .filter(|set| set.kind() == ObjectKind::Filaments && set.detected() > 0)
     {
-        let Some(sweep) = crate::sholl::sweep(scene, set.id()) else {
+        let Some(sweep) = crate::sholl::sweep(scene, set.id())? else {
             continue;
         };
         let file = format!("{}-sholl.csv", set.key().as_str());

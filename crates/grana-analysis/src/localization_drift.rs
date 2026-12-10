@@ -53,9 +53,9 @@ impl LocalizationPoint {
 pub trait LocalizationFrames: Send + Sync {
     fn frames(&self) -> usize;
 
-    fn total(&self) -> usize;
+    fn total(&self) -> Result<usize, Fault>;
 
-    fn points(&self, time: u32) -> Vec<LocalizationPoint>;
+    fn points(&self, time: u32) -> Result<Vec<LocalizationPoint>, Fault>;
 }
 
 impl LocalizationFrames for Vec<Vec<LocalizationPoint>> {
@@ -63,12 +63,12 @@ impl LocalizationFrames for Vec<Vec<LocalizationPoint>> {
         self.len()
     }
 
-    fn total(&self) -> usize {
-        self.iter().map(Vec::len).sum()
+    fn total(&self) -> Result<usize, Fault> {
+        Ok(self.iter().map(Vec::len).sum())
     }
 
-    fn points(&self, time: u32) -> Vec<LocalizationPoint> {
-        self.get(time as usize).cloned().unwrap_or_default()
+    fn points(&self, time: u32) -> Result<Vec<LocalizationPoint>, Fault> {
+        Ok(self.get(time as usize).cloned().unwrap_or_default())
     }
 }
 
@@ -107,13 +107,13 @@ pub fn localization_drift(
             reference,
         });
     }
-    let total = frames.total();
+    let total = frames.total()?;
     if total < MINIMUM_POINTS {
         return Err(Fault::DriftPoints { points: total });
     }
-    let reach = Reach::measure(frames, total);
+    let reach = Reach::measure(frames, total)?;
     let segmentation = Segmentation::new(count, reference);
-    let Some(reference_cloud) = segmentation.centers(frames, segmentation.reference) else {
+    let Some(reference_cloud) = segmentation.centers(frames, segmentation.reference)? else {
         return Err(Fault::DriftReferenceEmpty);
     };
     let cloud = Cloud::new(&reference_cloud, reach);
@@ -124,7 +124,7 @@ pub fn localization_drift(
     let mut done = 0usize;
     for distance in 1..segments {
         for segment in segmentation.ring(distance) {
-            let Some(points) = segmentation.centers(frames, segment) else {
+            let Some(points) = segmentation.centers(frames, segment)? else {
                 done += 1;
                 continue;
             };
@@ -143,9 +143,9 @@ pub fn localization_drift(
         }
     }
     let first = offsets(&drift, &segmentation, count);
-    let (resampled, sampled) = segmentation
-        .resampled(frames, &first, total)
-        .expect("the drift correction resamples the localizations it counted");
+    let Some((resampled, sampled)) = segmentation.resampled(frames, &first, total)? else {
+        return Err(Fault::DriftPoints { points: total });
+    };
     let cloud = Cloud::resampled(&resampled, sampled, reach);
     done += 1;
     if !report(done, total_steps) {
@@ -153,7 +153,7 @@ pub fn localization_drift(
     }
     let mut fallback = 0usize;
     for segment in 0..segments {
-        let Some(points) = segmentation.centers(frames, segment) else {
+        let Some(points) = segmentation.centers(frames, segment)? else {
             done += 1;
             continue;
         };
@@ -235,7 +235,7 @@ struct Reach {
 }
 
 impl Reach {
-    fn measure(frames: &dyn LocalizationFrames, total: usize) -> Self {
+    fn measure(frames: &dyn LocalizationFrames, total: usize) -> Result<Self, Fault> {
         let stride = (total / SAMPLE).max(1);
         let mut lateral = Vec::with_capacity(total.div_ceil(stride).min(SAMPLE) + 1);
         let mut axial = Vec::with_capacity(total.div_ceil(stride).min(SAMPLE) + 1);
@@ -243,7 +243,7 @@ impl Reach {
         let mut high = f32::NEG_INFINITY;
         let mut seen = 0usize;
         for time in 0..frames.frames() {
-            let points = frames.points(time as u32);
+            let points = frames.points(time as u32)?;
             for point in &points {
                 if seen.is_multiple_of(stride) {
                     let precision = point.precision();
@@ -258,11 +258,11 @@ impl Reach {
         lateral.sort_by(f32::total_cmp);
         axial.sort_by(f32::total_cmp);
         let median = |values: &[f32]| values.get(values.len() / 2).copied().unwrap_or(0.0);
-        Self {
+        Ok(Self {
             lateral: (SEARCH_REACH * median(&lateral)).clamp(LATERAL_MINIMUM, LATERAL_MAXIMUM),
             axial: (SEARCH_REACH * median(&axial)).clamp(AXIAL_MINIMUM, AXIAL_MAXIMUM),
             axial_measured: high - low >= MINIMUM_SPAN,
-        }
+        })
     }
 
     fn scaled(&self, widen: u32) -> Self {
@@ -278,6 +278,8 @@ impl Reach {
         [self.lateral, self.lateral, self.axial]
     }
 }
+
+type ResampledPoints = (Vec<[f32; 3]>, Vec<u32>);
 
 struct Segmentation {
     frames: usize,
@@ -328,18 +330,22 @@ impl Segmentation {
         below.into_iter().chain(above)
     }
 
-    fn centers(&self, frames: &dyn LocalizationFrames, segment: usize) -> Option<Vec<[f32; 3]>> {
+    fn centers(
+        &self,
+        frames: &dyn LocalizationFrames,
+        segment: usize,
+    ) -> Result<Option<Vec<[f32; 3]>>, Fault> {
         let [start, end] = self.bounds(segment);
         let mut points = Vec::new();
         for time in start..end {
             points.extend(
                 frames
-                    .points(time as u32)
+                    .points(time as u32)?
                     .iter()
                     .map(LocalizationPoint::center),
             );
         }
-        (!points.is_empty()).then_some(points)
+        Ok((!points.is_empty()).then_some(points))
     }
 
     fn resampled(
@@ -347,13 +353,13 @@ impl Segmentation {
         frames: &dyn LocalizationFrames,
         offsets: &[[f32; 3]],
         total: usize,
-    ) -> Option<(Vec<[f32; 3]>, Vec<u32>)> {
+    ) -> Result<Option<ResampledPoints>, Fault> {
         let stride = total.div_ceil(RESAMPLE).max(1);
         let mut points = Vec::with_capacity(total.div_ceil(stride).min(RESAMPLE) + 1);
         let mut sampled = Vec::with_capacity(total.div_ceil(stride).min(RESAMPLE) + 1);
         let mut seen = 0usize;
         for (time, offset) in offsets.iter().enumerate() {
-            let frame = frames.points(time as u32);
+            let frame = frames.points(time as u32)?;
             for point in &frame {
                 if seen.is_multiple_of(stride) {
                     let center = point.center();
@@ -363,7 +369,7 @@ impl Segmentation {
                 seen += 1;
             }
         }
-        (!points.is_empty()).then_some((points, sampled))
+        Ok((!points.is_empty()).then_some((points, sampled)))
     }
 }
 

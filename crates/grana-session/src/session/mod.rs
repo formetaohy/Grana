@@ -910,7 +910,11 @@ impl Session {
         if self.tasks.measuring() {
             return;
         }
-        if let Some(request) = self.measure.request(scene, busy) {
+        let request = self.measure.request(scene, busy);
+        if let Some(fault) = self.measure.take_fault() {
+            self.notices.say(Message::error(Notice::fault(fault)));
+        }
+        if let Some(request) = request {
             self.tasks.start_measure(request);
             return;
         }
@@ -1146,7 +1150,10 @@ impl Session {
             return;
         }
         scene.set_time(time);
-        self.mask_extents = scene.mask_extents(time);
+        match scene.mask_extents(time) {
+            Ok(extents) => self.mask_extents = extents,
+            Err(fault) => self.notices.say(Message::error(Notice::fault(fault))),
+        }
         let reel = Reel::new(scene.frame_count(), time);
         self.shelf.enter(time, reel.carried());
         self.in_flight.retain(|request| reel.live(request.time));

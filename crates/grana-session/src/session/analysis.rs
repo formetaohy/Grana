@@ -984,15 +984,20 @@ impl Session {
         let Some(set) = ObjectSetId::from_raw(state.id) else {
             return false;
         };
-        if !self
-            .scene
-            .as_mut()
-            .is_some_and(|scene| scene.restore_object(state))
-        {
-            return false;
+        match self.scene.as_mut() {
+            Some(scene) => match scene.restore_object(state) {
+                Ok(true) => {
+                    self.resume_relations(set);
+                    true
+                }
+                Ok(false) => false,
+                Err(fault) => {
+                    self.notices.say(Message::error(Notice::fault(fault)));
+                    false
+                }
+            },
+            None => false,
         }
-        self.resume_relations(set);
-        true
     }
 
     pub(super) fn defer_relations(&mut self, set: ObjectSetId) {
@@ -1330,8 +1335,9 @@ impl Session {
         };
         if let Some(state) = self.halt(Job::Recut(set))
             && let Some(scene) = self.scene.as_mut()
+            && let Err(fault) = scene.restore_object(state)
         {
-            scene.restore_object(state);
+            self.notices.say(Message::error(Notice::fault(fault)));
         }
         if self.recut.is_some_and(|(pending, _)| pending == set) {
             self.recut = None;
@@ -1386,7 +1392,13 @@ impl Session {
         let region = scene.region;
         let drifts = scene.drifts().clone();
         let seed_source = scene.seed_source(set);
-        let seeds = scene.seed_frames(set);
+        let seeds = match scene.seed_frames(set) {
+            Ok(seeds) => seeds,
+            Err(fault) => {
+                self.notices.say(Message::error(Notice::fault(fault)));
+                return None;
+            }
+        };
         if let Some(source) = seed_source
             && !matches!(params, ObjectParams::Cells(_))
             && seeds.iter().all(|frame| frame.is_empty())
@@ -2098,15 +2110,28 @@ impl Session {
         let Some(input) = self.fiducial_input(reference, &fiducial_sets) else {
             return;
         };
-        let reference =
-            grana_pipeline::run::FiducialChannel::new(reference, fiducial_points(scene, source));
-        let moving = moving
-            .into_iter()
-            .zip(channels)
-            .map(|(set, channel)| {
-                grana_pipeline::run::FiducialChannel::new(channel, fiducial_points(scene, set))
-            })
-            .collect::<Vec<_>>();
+        let reference_points = match fiducial_points(scene, source) {
+            Ok(points) => points,
+            Err(fault) => {
+                self.notices.say(Message::error(Notice::fault(fault)));
+                return;
+            }
+        };
+        let reference = grana_pipeline::run::FiducialChannel::new(reference, reference_points);
+        let mut moving_channels = Vec::new();
+        for (set, channel) in moving.into_iter().zip(channels) {
+            match fiducial_points(scene, set) {
+                Ok(points) => {
+                    moving_channels
+                        .push(grana_pipeline::run::FiducialChannel::new(channel, points));
+                }
+                Err(fault) => {
+                    self.notices.say(Message::error(Notice::fault(fault)));
+                    return;
+                }
+            }
+        }
+        let moving = moving_channels;
         let total = moving.len();
         let channels = scene.base_channels();
         self.record_progress(Job::Register, 0, 0, total);
@@ -2219,9 +2244,9 @@ impl Session {
     }
 }
 
-fn fiducial_points(scene: &Scene, set: ObjectSetId) -> Vec<[f32; 3]> {
+fn fiducial_points(scene: &Scene, set: ObjectSetId) -> Result<Vec<[f32; 3]>, grana_i18n::Fault> {
     let Some(object) = scene.objects.get(set) else {
-        return Vec::new();
+        return Ok(Vec::new());
     };
     let grouped = object
         .localization()
@@ -2229,29 +2254,27 @@ fn fiducial_points(scene: &Scene, set: ObjectSetId) -> Vec<[f32; 3]> {
     if !grouped {
         let mut points = Vec::new();
         for time in 0..object.frame_count() {
-            let frame = match object.frame_shared(time) {
-                Ok(Some(frame)) => frame,
-                Ok(None) | Err(_) => continue,
+            let Some(frame) = object.frame_shared(time)? else {
+                continue;
             };
             for (index, spot) in frame.spots_of().iter().enumerate() {
-                if object.visible_object(time, index).unwrap_or(false) {
+                if object.visible_object(time, index)? {
                     points.push(spot.center());
                 }
             }
         }
-        return points;
+        return Ok(points);
     }
     let mut groups = std::collections::BTreeMap::<u32, (u32, [f64; 3])>::new();
     for time in 0..object.frame_count() {
-        let frame = match object.frame_shared(time) {
-            Ok(Some(frame)) => frame,
-            Ok(None) | Err(_) => continue,
+        let Some(frame) = object.frame_shared(time)? else {
+            continue;
         };
         for (index, spot) in frame.spots_of().iter().enumerate() {
             let Some(group) = spot.group() else {
                 continue;
             };
-            if !object.visible_object(time, index).unwrap_or(false) {
+            if !object.visible_object(time, index)? {
                 continue;
             }
             let entry = groups.entry(group).or_insert((0, [0.0; 3]));
@@ -2261,8 +2284,8 @@ fn fiducial_points(scene: &Scene, set: ObjectSetId) -> Vec<[f32; 3]> {
             }
         }
     }
-    groups
+    Ok(groups
         .values()
         .map(|(count, sum)| [0, 1, 2].map(|axis| (sum[axis] / f64::from(*count)) as f32))
-        .collect()
+        .collect())
 }

@@ -12,6 +12,8 @@ pub enum Error {
     Czi(#[from] grana_czi::Error),
     #[error(transparent)]
     Readout(#[from] grana_readout::Error),
+    #[error(transparent)]
+    Store(#[from] grana_store::Error),
     #[error("failed to open the image `{path}`: {detail}")]
     Open { path: PathBuf, detail: String },
     #[error("the image `{path}` is not supported: {detail}")]
@@ -30,9 +32,12 @@ impl Error {
     pub fn retryable(&self) -> bool {
         match self {
             Self::Unsupported { .. } | Self::Resolved { .. } => false,
-            Self::Open { .. } | Self::Zarr(_) | Self::Tiff(_) | Self::Czi(_) | Self::Readout(_) => {
-                true
-            }
+            Self::Open { .. }
+            | Self::Zarr(_)
+            | Self::Tiff(_)
+            | Self::Czi(_)
+            | Self::Readout(_)
+            | Self::Store(_) => true,
         }
     }
 }

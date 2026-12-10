@@ -349,7 +349,7 @@ fn blit(
     let sample = request.format.bytes();
     let width = (request.x.end - request.x.start) as usize;
     let row = width * sample;
-    for index in plan.overlapping(request.y.clone()) {
+    for index in plan.overlapping(request.x.clone(), request.y.clone()) {
         let tile = plan.tile(index);
         let left = request.x.start.max(tile.x);
         let right = request.x.end.min(tile.x + tile.width);

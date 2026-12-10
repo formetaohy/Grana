@@ -743,7 +743,10 @@ impl Session {
                 self.replace();
                 if let Some(scene) = self.scene.as_ref() {
                     self.mask_stamps = scene.mask_stamps();
-                    self.mask_extents = scene.mask_extents(scene.time());
+                    match scene.mask_extents(scene.time()) {
+                        Ok(extents) => self.mask_extents = extents,
+                        Err(fault) => self.notices.say(Message::error(Notice::fault(fault))),
+                    }
                 }
                 let remeasured = self.remeasure_relations();
                 self.notices.say(Message::info(match remeasured {
@@ -1214,7 +1217,10 @@ impl Session {
             self.reload_streamed();
             if let Some(scene) = self.scene.as_ref() {
                 self.mask_stamps = scene.mask_stamps();
-                self.mask_extents = scene.mask_extents(scene.time());
+                match scene.mask_extents(scene.time()) {
+                    Ok(extents) => self.mask_extents = extents,
+                    Err(fault) => self.notices.say(Message::error(Notice::fault(fault))),
+                }
             }
         }
         if derived {

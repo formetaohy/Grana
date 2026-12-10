@@ -90,16 +90,18 @@ impl Sweep {
     }
 }
 
-pub fn sweep(scene: &Scene, set: ObjectSetId) -> Option<Sweep> {
-    let object = scene.objects.get(set)?;
+pub fn sweep(scene: &Scene, set: ObjectSetId) -> Result<Option<Sweep>, grana_i18n::Fault> {
+    let Some(object) = scene.objects.get(set) else {
+        return Ok(None);
+    };
     let step = object.sholl_step();
     let mut samples = Vec::new();
     for time in 0..object.frame_count() {
-        let Some(frame) = object.frame_shared(time).ok()? else {
+        let Some(frame) = object.frame_shared(time)? else {
             continue;
         };
         let ObjectFrame::Filaments(filaments) = frame.as_ref() else {
-            return None;
+            return Ok(None);
         };
         for (index, skeleton) in filaments.skeletons().iter().enumerate() {
             let Some(sholl) = skeleton.sholl(step) else {
@@ -115,9 +117,9 @@ pub fn sweep(scene: &Scene, set: ObjectSetId) -> Option<Sweep> {
             });
         }
     }
-    Some(Sweep {
+    Ok(Some(Sweep {
         step,
         space: scene.space(),
         samples,
-    })
+    }))
 }

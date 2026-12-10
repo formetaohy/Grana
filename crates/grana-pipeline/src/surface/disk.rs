@@ -48,9 +48,14 @@ pub(crate) struct Store {
 }
 
 impl Store {
-    pub(crate) fn open(root: &Path, namespace: u64, geometry: u64) -> Option<Self> {
-        Some(Self {
-            disk: DiskCache::open(root, DISK_BUDGET, DISK_RETAIN)?,
+    pub(crate) fn open(
+        root: &Path,
+        namespace: u64,
+        geometry: u64,
+    ) -> Result<Self, grana_i18n::Fault> {
+        Ok(Self {
+            disk: DiskCache::open(root, DISK_BUDGET, DISK_RETAIN)
+                .map_err(|error| grana_i18n::Fault::external(error.to_string()))?,
             namespace,
             geometry,
         })

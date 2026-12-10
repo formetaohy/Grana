@@ -702,9 +702,13 @@ impl Session {
             if set.provenance().is_attached() {
                 continue;
             }
-            let Some(table) = TableRequest::new(scene, set.id(), Group::Object, Aggregate::MEAN)
-            else {
-                continue;
+            let table = match TableRequest::new(scene, set.id(), Group::Object, Aggregate::MEAN) {
+                Ok(Some(table)) => table,
+                Ok(None) => continue,
+                Err(fault) => {
+                    self.notices.say(Message::error(Notice::fault(fault)));
+                    return false;
+                }
             };
             sets.push(Set {
                 key: crate::slug(set.key().as_str()),

@@ -1429,7 +1429,11 @@ impl ObjectSet {
         }
     }
 
-    pub(crate) fn restore(state: SetState, dataset: &Dataset, stamps: &mut Revisions) -> Self {
+    pub(crate) fn restore(
+        state: SetState,
+        dataset: &Dataset,
+        stamps: &mut Revisions,
+    ) -> Result<Self, grana_i18n::Fault> {
         let SetState {
             id,
             key,
@@ -1570,7 +1574,7 @@ impl ObjectSet {
                 set.source.observe(&frame.ids());
             }
         }
-        let _ = set.settle_pages();
+        set.settle_pages()?;
         let curation = Arc::make_mut(&mut set.curation);
         for (time, frame) in set.frames.iter().enumerate() {
             curation.set_applied(time as u32, frame.stamp);
@@ -1631,7 +1635,7 @@ impl ObjectSet {
         set.set_visibility(visibility, stamps.mint());
         set.restore_coloring(object_color, track_color);
         set.document = document;
-        set
+        Ok(set)
     }
 
     fn restore_coloring(&mut self, object: ColorState<ObjectColor>, track: ColorState<TrackColor>) {

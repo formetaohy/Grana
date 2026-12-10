@@ -618,13 +618,23 @@ impl Scene {
         channels
     }
 
-    pub fn mask_extents(&self, time: u32) -> Vec<Option<MaskExtent>> {
+    pub fn mask_extents(&self, time: u32) -> Result<Vec<Option<MaskExtent>>, grana_i18n::Fault> {
         self.derived
             .iter()
             .map(|entry| {
-                let set = entry.spec().mask()?;
-                let frame = self.objects.get(set)?.frame_shared(time).ok()??;
-                frame.shape().ok()?.bounds()
+                let Some(set) = entry.spec().mask() else {
+                    return Ok(None);
+                };
+                let Some(set) = self.objects.get(set) else {
+                    return Ok(None);
+                };
+                let Some(frame) = set.frame_shared(time)? else {
+                    return Ok(None);
+                };
+                let shape = frame
+                    .shape()
+                    .map_err(|error| grana_i18n::Fault::external(error.to_string()))?;
+                Ok(shape.bounds())
             })
             .collect()
     }
@@ -800,15 +810,15 @@ impl Scene {
         self.objects.set_state(id)
     }
 
-    pub fn restore_object(&mut self, state: SetState) -> bool {
-        if !self.objects.restore_set(state, &self.dataset) {
-            return false;
+    pub fn restore_object(&mut self, state: SetState) -> Result<bool, grana_i18n::Fault> {
+        if !self.objects.restore_set(state, &self.dataset)? {
+            return Ok(false);
         }
         self.prune_mask_filter();
         self.sync_masks();
         self.sync_coloc_mask();
         self.validate_selections();
-        true
+        Ok(true)
     }
 
     pub fn remove_object(&mut self, id: ObjectSetId) {
@@ -1013,7 +1023,7 @@ impl Scene {
             }
         }
         let table = self
-            .table(source, criteria.group(), Aggregate::MEAN)
+            .table(source, criteria.group(), Aggregate::MEAN)?
             .ok_or_else(|| grana_i18n::Fault::FilterNoTable {
                 source: filtered.name().to_string(),
                 derived: set.name().to_string(),
@@ -1207,39 +1217,54 @@ impl Scene {
             .is_some_and(|set| set.set_label_export(export))
     }
 
-    pub fn object_colors(&self, set: &ObjectSet) -> Option<Vec<[f32; 3]>> {
+    pub fn object_colors(
+        &self,
+        set: &ObjectSet,
+    ) -> Result<Option<Vec<[f32; 3]>>, grana_i18n::Fault> {
         if let Some(channel) = set.provenance().traced_channel() {
-            let info = self.dataset.channels().get(channel)?;
+            let Some(info) = self.dataset.channels().get(channel) else {
+                return Ok(None);
+            };
             if let Some(table) = info.color_table() {
                 let colors = table.colors();
                 let fallback = colors.last().copied().unwrap_or(info.tint());
-                let frame = set.frame_handle(self.time)?;
-                return Some(
+                let Some(frame) = set.frame_handle(self.time) else {
+                    return Ok(None);
+                };
+                return Ok(Some(
                     frame
                         .ids()
                         .as_slice()
                         .iter()
                         .map(|id| colors.get(id.raw() as usize).copied().unwrap_or(fallback))
                         .collect(),
-                );
+                ));
             }
         }
-        let metric = set.object_coloring().metric()?;
+        let Some(metric) = set.object_coloring().metric() else {
+            return Ok(None);
+        };
         if metric == ObjectColor::Identity {
-            let frame = set.frame_handle(self.time)?;
-            return Some(
+            let Some(frame) = set.frame_handle(self.time) else {
+                return Ok(None);
+            };
+            return Ok(Some(
                 frame
                     .ids()
                     .as_slice()
                     .iter()
                     .map(|id| identity(id.raw()))
                     .collect(),
-            );
+            ));
         }
-        let extent = self.objects.object_extent(set.id())?;
-        let values = self.objects.metric_values(set.id(), metric, self.time)?;
+        let Some(extent) = self.objects.object_extent(set.id())? else {
+            return Ok(None);
+        };
+        let Some(values) = self.objects.metric_values(set.id(), metric, self.time)? else {
+            return Ok(None);
+        };
         let coloring = set.object_coloring();
-        Some(
+        Ok(Some(
             values
                 .iter()
                 .map(|value| {
@@ -1250,15 +1275,20 @@ impl Scene {
                     }
                 })
                 .collect(),
-        )
+        ))
     }
 
-    pub fn object_extent(&self, set: &ObjectSet) -> Option<Extent> {
+    pub fn object_extent(&self, set: &ObjectSet) -> Result<Option<Extent>, grana_i18n::Fault> {
         self.objects.object_extent(set.id())
     }
 
-    pub fn label_values(&self, set: &ObjectSet) -> Option<Arc<Vec<f32>>> {
-        let metric = set.label_metric()?;
+    pub fn label_values(
+        &self,
+        set: &ObjectSet,
+    ) -> Result<Option<Arc<Vec<f32>>>, grana_i18n::Fault> {
+        let Some(metric) = set.label_metric() else {
+            return Ok(None);
+        };
         self.objects.metric_values(set.id(), metric, self.time)
     }
 
@@ -1270,15 +1300,31 @@ impl Scene {
         self.objects.table_revision(id)
     }
 
-    pub fn child_count(&self, parent: ObjectSetId, child: ObjectSetId) -> Option<usize> {
-        let frame = self.objects.get(child)?.frame_shared(self.time).ok()??;
-        let parents = self.objects.get(parent)?.frame_shared(self.time).ok()??;
-        let query = self.objects.child(parent, child, self.time, &frame)?;
+    pub fn child_count(
+        &self,
+        parent: ObjectSetId,
+        child: ObjectSetId,
+    ) -> Result<Option<usize>, grana_i18n::Fault> {
+        let Some(child_set) = self.objects.get(child) else {
+            return Ok(None);
+        };
+        let Some(frame) = child_set.frame_shared(self.time)? else {
+            return Ok(None);
+        };
+        let Some(parent_set) = self.objects.get(parent) else {
+            return Ok(None);
+        };
+        let Some(parents) = parent_set.frame_shared(self.time)? else {
+            return Ok(None);
+        };
+        let Some(query) = self.objects.child(parent, child, self.time, &frame) else {
+            return Ok(None);
+        };
         let values = query.values(&parents.objects(), grana_measure::ChildField::Count);
         if values.iter().any(|value| !value.is_finite()) {
-            return None;
+            return Ok(None);
         }
-        Some(values.iter().sum::<f64>() as usize)
+        Ok(Some(values.iter().sum::<f64>() as usize))
     }
 
     pub fn set_region(&mut self, region: Region) {
@@ -1811,8 +1857,16 @@ impl Scene {
         self.sync_coloc_mask();
     }
 
-    pub fn table(&self, id: ObjectSetId, group: Group, aggregate: Aggregate) -> Option<Table> {
-        TableRequest::new(self, id, group, aggregate)?.build()
+    pub fn table(
+        &self,
+        id: ObjectSetId,
+        group: Group,
+        aggregate: Aggregate,
+    ) -> Result<Option<Table>, grana_i18n::Fault> {
+        match TableRequest::new(self, id, group, aggregate)? {
+            Some(request) => Ok(request.build()),
+            None => Ok(None),
+        }
     }
 
     pub fn train_classifier(
@@ -1830,7 +1884,7 @@ impl Scene {
             return Err(grana_i18n::Fault::ClassifierFeatureSet);
         }
         let table = self
-            .table(id, Group::Object, Aggregate::MEAN)
+            .table(id, Group::Object, Aggregate::MEAN)?
             .ok_or(grana_i18n::Fault::ClassifierMeasurements)?;
         let keys = grana_measure::channel_keys(
             &self
@@ -2198,26 +2252,23 @@ impl Scene {
         false
     }
 
-    pub fn seed_frames(&self, id: ObjectSetId) -> Vec<Vec<[f32; 3]>> {
+    pub fn seed_frames(&self, id: ObjectSetId) -> Result<Vec<Vec<[f32; 3]>>, grana_i18n::Fault> {
         let Some(set) = self.objects.get(id) else {
-            return Vec::new();
+            return Ok(Vec::new());
         };
         if let Some(frames) = set.manual_seed_frames() {
-            return frames.to_vec();
+            return Ok(frames.to_vec());
         }
         let Some(source) = set.seed_source() else {
-            return Vec::new();
+            return Ok(Vec::new());
         };
         let Some(source) = self.objects.get(source) else {
-            return vec![Vec::new(); self.frame_count() as usize];
+            return Ok(vec![Vec::new(); self.frame_count() as usize]);
         };
         (0..self.frame_count())
-            .map(|time| {
-                source
-                    .frame_shared(time)
-                    .ok()
-                    .flatten()
-                    .map_or_else(Vec::new, |frame| frame.centroids())
+            .map(|time| match source.frame_shared(time)? {
+                Some(frame) => Ok(frame.centroids()),
+                None => Ok(Vec::new()),
             })
             .collect()
     }
@@ -2338,17 +2389,6 @@ impl Scene {
             }) if set == id => Some(track),
             _ => None,
         }
-    }
-
-    pub fn geometry_bytes(&self) -> u64 {
-        self.objects
-            .iter()
-            .map(|set| {
-                set.frames()
-                    .map(|frame| frame.map(|(_, frame)| frame.geometry_bytes()).unwrap_or(0))
-                    .sum::<u64>()
-            })
-            .sum()
     }
 
     pub fn pickable(&self) -> impl Iterator<Item = &ObjectSet> + '_ {

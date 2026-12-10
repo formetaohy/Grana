@@ -1311,7 +1311,12 @@ impl ReachRow {
                     let value = value.clamp(*written.start(), *written.end());
                     Command::SetTrackParams {
                         set: id,
-                        params: apply(reach.with_axis(0, value).with_axis(1, value)),
+                        params: apply(
+                            reach
+                                .with_axis(0, value)
+                                .and_then(|next| next.with_axis(1, value))
+                                .unwrap_or(reach),
+                        ),
                     }
                 },
             ));
@@ -1326,7 +1331,11 @@ impl ReachRow {
                 &format!("{value:.3} {length}"),
                 move |value| Command::SetTrackParams {
                     set: id,
-                    params: apply(reach.with_axis(2, value.clamp(*write.start(), *write.end()))),
+                    params: apply(
+                        reach
+                            .with_axis(2, value.clamp(*write.start(), *write.end()))
+                            .unwrap_or(reach),
+                    ),
                 },
             ));
         } else {
@@ -1351,7 +1360,9 @@ impl ReachRow {
                     move |value| Command::SetTrackParams {
                         set: id,
                         params: apply(
-                            reach.with_axis(axis, value.clamp(*written.start(), *written.end())),
+                            reach
+                                .with_axis(axis, value.clamp(*written.start(), *written.end()))
+                                .unwrap_or(reach),
                         ),
                     },
                 ));

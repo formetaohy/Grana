@@ -1,19 +1,23 @@
 use std::sync::Arc;
 
 use grana_analysis::localization::{LocalizationFrame, LocalizationSource};
-use grana_object::{LocalizationFilter, Spot};
-use grana_scene::{Frame, ObjectSet};
+use grana_object::{LocalizationFilter, Spot, SpotSet};
+use grana_scene::ObjectSet;
 
 #[derive(Clone)]
 pub struct LocalizationWindow {
     times: Vec<u32>,
-    frames: Vec<Frame>,
+    frames: Vec<Option<Arc<SpotSet>>>,
     visible: Vec<Option<Arc<Vec<bool>>>>,
     empty: Arc<[Spot]>,
 }
 
 impl LocalizationWindow {
-    pub fn new(times: Vec<u32>, frames: Vec<Frame>, visible: Vec<Option<Arc<Vec<bool>>>>) -> Self {
+    pub fn new(
+        times: Vec<u32>,
+        frames: Vec<Option<Arc<SpotSet>>>,
+        visible: Vec<Option<Arc<Vec<bool>>>>,
+    ) -> Self {
         assert_eq!(
             times.len(),
             frames.len(),
@@ -50,7 +54,7 @@ impl LocalizationWindow {
                 continue;
             };
             times.push(time);
-            held.push(frame);
+            held.push(frame.spot_frame()?);
             visible.push(if masked {
                 Some(Arc::new(
                     (0..set.object_count(time))
@@ -85,10 +89,9 @@ impl LocalizationSource for LocalizationWindow {
 
     fn frame(&self, index: usize, filter: LocalizationFilter) -> LocalizationFrame {
         let spots = match self.frames.get(index) {
-            Some(frame) => frame.spot_frame().ok().flatten(),
-            None => None,
-        }
-        .map_or_else(|| Arc::clone(&self.empty), |set| set.shared_spots());
+            Some(Some(set)) => set.shared_spots(),
+            _ => Arc::clone(&self.empty),
+        };
         LocalizationFrame::new(
             spots,
             self.visible.get(index).and_then(Option::clone),

@@ -164,7 +164,7 @@ fn write_dataset(task: &Task<'_>, dataset: &DatasetEntry, folder: &Path) -> Resu
             Step::Labels { set } => run.label(*set)?,
             Step::Present => {
                 task.protocol
-                    .present_measure(&run.sets, &mut measure, &run.scene);
+                    .present_measure(&run.sets, &mut measure, &run.scene)?;
                 measure.apply(&mut run.scene);
             }
         }
@@ -196,7 +196,7 @@ fn write_dataset(task: &Task<'_>, dataset: &DatasetEntry, folder: &Path) -> Resu
     );
     for (index, spec) in task.protocol.sets().iter().enumerate() {
         let table = scene
-            .table(sets[index], spec.group(), spec.aggregate())
+            .table(sets[index], spec.group(), spec.aggregate())?
             .ok_or_else(|| Fault::NoFrameDetected {
                 set: spec.name.clone(),
             })?;
@@ -642,7 +642,7 @@ impl Run<'_, '_> {
         let channel = object.channel();
         let params = object.params();
         let segmented = object.provenance().segment().cloned();
-        let seeds = self.scene.seed_frames(id);
+        let seeds = self.scene.seed_frames(id)?;
         let seed_source = self.scene.seed_source(id);
         let sources = seed_source.map(|source| {
             self.scene

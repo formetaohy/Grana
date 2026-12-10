@@ -27,8 +27,8 @@ pub(crate) struct Store {
 }
 
 impl Store {
-    pub(crate) fn open(root: &Path) -> Option<Self> {
-        Some(Self {
+    pub(crate) fn open(root: &Path) -> Result<Self, grana_store::Error> {
+        Ok(Self {
             disk: DiskCache::open(root, DISK_BUDGET, DISK_RETAIN)?,
         })
     }

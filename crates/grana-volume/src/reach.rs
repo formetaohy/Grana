@@ -54,10 +54,13 @@ impl Reach {
         self.axes.iter().all(|value| *value > 0.0)
     }
 
-    pub fn with_axis(self, axis: usize, value: f32) -> Self {
+    pub fn with_axis(self, axis: usize, value: f32) -> Option<Self> {
+        if axis >= self.axes.len() || !value.is_finite() || value < 0.0 {
+            return None;
+        }
         let mut axes = self.axes;
         axes[axis] = value;
-        Self::of(axes)
+        Some(Self { axes })
     }
 
     pub fn scaled(self, stretch: Stretch) -> Self {

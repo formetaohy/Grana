@@ -10,6 +10,7 @@ pub(crate) struct Overlay {
     stamp: Option<u64>,
     labels: Vec<Label>,
     legends: Vec<Legend>,
+    fault: Option<String>,
     language: Option<Language>,
 }
 
@@ -21,8 +22,21 @@ impl Overlay {
         }
         self.stamp = Some(stamp);
         self.language = Some(language);
-        self.labels = grana_figure::labels(scene, scene.time()).unwrap_or_default();
-        self.legends = grana_figure::legends(scene, language);
+        self.fault = None;
+        self.labels = match grana_figure::labels(scene, scene.time()) {
+            Ok(labels) => labels,
+            Err(fault) => {
+                self.fault = Some(fault.to_string());
+                Vec::new()
+            }
+        };
+        self.legends = match grana_figure::legends(scene, language) {
+            Ok(legends) => legends,
+            Err(fault) => {
+                self.fault = Some(fault.to_string());
+                Vec::new()
+            }
+        };
     }
 
     pub(crate) fn labels(&self) -> &[Label] {
@@ -31,6 +45,10 @@ impl Overlay {
 
     pub(crate) fn legends(&self) -> &[Legend] {
         &self.legends
+    }
+
+    pub(crate) fn fault(&self) -> Option<&str> {
+        self.fault.as_deref()
     }
 
     pub(crate) fn stamp(&self) -> u64 {

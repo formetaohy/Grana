@@ -563,7 +563,10 @@ impl Session {
         self.install_channels();
         if let Some(scene) = self.scene.as_ref() {
             self.mask_stamps = scene.mask_stamps();
-            self.mask_extents = scene.mask_extents(scene.time());
+            match scene.mask_extents(scene.time()) {
+                Ok(extents) => self.mask_extents = extents,
+                Err(fault) => self.notices.say(Message::error(Notice::fault(fault))),
+            }
         }
         self.accept_open(restored);
         imports

@@ -91,20 +91,26 @@ impl SpotParams {
         }
     }
 
-    pub fn set_field(&mut self, index: usize, value: f32) {
+    pub fn set_field(&mut self, index: usize, value: f32) -> bool {
         match index {
-            0..=2 => self.diameter = self.diameter.with_axis(index, value),
+            0..=2 => match self.diameter.with_axis(index, value) {
+                Some(diameter) => {
+                    self.diameter = diameter;
+                    true
+                }
+                None => false,
+            },
             3 => self.set_threshold(value),
-            _ => panic!("a spot carries four parameters"),
+            _ => false,
         }
     }
 
-    pub fn set_threshold(&mut self, threshold: f32) {
-        assert!(
-            threshold.is_finite() && threshold >= 0.0,
-            "a spot threshold must be a non-negative contrast"
-        );
+    pub fn set_threshold(&mut self, threshold: f32) -> bool {
+        if !threshold.is_finite() || threshold < 0.0 {
+            return false;
+        }
         self.threshold = threshold;
+        true
     }
 }
 
@@ -158,28 +164,28 @@ impl SurfaceFilter {
         self.min_mean_intensity
     }
 
-    pub fn set_opening(&mut self, opening: f32) {
-        assert!(
-            opening.is_finite() && opening >= 0.0,
-            "a surface opening radius is a non-negative length"
-        );
+    pub fn set_opening(&mut self, opening: f32) -> bool {
+        if !opening.is_finite() || opening < 0.0 {
+            return false;
+        }
         self.opening = opening;
+        true
     }
 
-    pub fn set_closing(&mut self, closing: f32) {
-        assert!(
-            closing.is_finite() && closing >= 0.0,
-            "a surface closing radius is a non-negative length"
-        );
+    pub fn set_closing(&mut self, closing: f32) -> bool {
+        if !closing.is_finite() || closing < 0.0 {
+            return false;
+        }
         self.closing = closing;
+        true
     }
 
-    pub fn set_min_sphericity(&mut self, min_sphericity: f32) {
-        assert!(
-            (0.0..=1.0).contains(&min_sphericity),
-            "a surface sphericity filter is a unit fraction"
-        );
+    pub fn set_min_sphericity(&mut self, min_sphericity: f32) -> bool {
+        if !(0.0..=1.0).contains(&min_sphericity) {
+            return false;
+        }
         self.min_sphericity = min_sphericity;
+        true
     }
 
     pub fn scaled(self, stretch: Stretch) -> Self {
@@ -198,12 +204,12 @@ impl SurfaceFilter {
         )
     }
 
-    pub fn set_min_mean_intensity(&mut self, min_mean_intensity: f32) {
-        assert!(
-            (0.0..=1.0).contains(&min_mean_intensity),
-            "a surface intensity filter is a unit fraction"
-        );
+    pub fn set_min_mean_intensity(&mut self, min_mean_intensity: f32) -> bool {
+        if !(0.0..=1.0).contains(&min_mean_intensity) {
+            return false;
+        }
         self.min_mean_intensity = min_mean_intensity;
+        true
     }
 }
 
@@ -305,42 +311,48 @@ impl SurfaceParams {
         }
     }
 
-    pub fn set_field(&mut self, index: usize, value: f32) {
+    pub fn set_field(&mut self, index: usize, value: f32) -> bool {
         match index {
             0 => self.set_threshold(value),
-            1..=3 => self.grain = self.grain.with_axis(index - 1, value),
+            1..=3 => match self.grain.with_axis(index - 1, value) {
+                Some(grain) => {
+                    self.grain = grain;
+                    true
+                }
+                None => false,
+            },
             4 => self.set_split(value),
             5 => self.set_min_volume(value),
             6 => self.filter.set_opening(value),
             7 => self.filter.set_closing(value),
             8 => self.filter.set_min_sphericity(value),
             9 => self.filter.set_min_mean_intensity(value),
-            _ => panic!("a surface carries ten parameters"),
+            _ => false,
         }
     }
 
-    pub fn set_threshold(&mut self, threshold: f32) {
-        assert!(
-            (0.0..=1.0).contains(&threshold),
-            "a surface threshold is a fraction of the local intensity range"
-        );
+    pub fn set_threshold(&mut self, threshold: f32) -> bool {
+        if !(0.0..=1.0).contains(&threshold) {
+            return false;
+        }
         self.threshold = threshold;
+        true
     }
 
-    pub fn set_split(&mut self, split: f32) {
-        assert!(
-            (0.0..=1.0).contains(&split),
-            "a surface split is a fraction of the peak reach"
-        );
+    pub fn set_split(&mut self, split: f32) -> bool {
+        if !(0.0..=1.0).contains(&split) {
+            return false;
+        }
         self.split = split;
+        true
     }
 
-    pub fn set_min_volume(&mut self, min_volume: f32) {
-        assert!(
-            min_volume.is_finite() && min_volume >= 0.0,
-            "a surface volume filter must be a non-negative volume"
-        );
+    pub fn set_min_volume(&mut self, min_volume: f32) -> bool {
+        if !min_volume.is_finite() || min_volume < 0.0 {
+            return false;
+        }
         self.min_volume = min_volume;
+        true
     }
 
     pub fn set_filter(&mut self, filter: SurfaceFilter) {
@@ -387,20 +399,20 @@ impl FilamentParams {
         }
     }
 
-    pub fn set_field(&mut self, index: usize, value: f32) {
+    pub fn set_field(&mut self, index: usize, value: f32) -> bool {
         match index {
             0 => self.set_threshold(value),
             1 => self.set_min_length(value),
-            _ => panic!("a filament carries two parameters"),
+            _ => false,
         }
     }
 
-    pub fn set_threshold(&mut self, threshold: f32) {
-        assert!(
-            (0.0..=1.0).contains(&threshold),
-            "a filament threshold is a fraction of the local intensity range"
-        );
+    pub fn set_threshold(&mut self, threshold: f32) -> bool {
+        if !(0.0..=1.0).contains(&threshold) {
+            return false;
+        }
         self.threshold = threshold;
+        true
     }
 
     pub fn scaled(self, stretch: Stretch) -> Self {
@@ -410,12 +422,12 @@ impl FilamentParams {
         Self::new(self.threshold, self.min_length * length)
     }
 
-    pub fn set_min_length(&mut self, min_length: f32) {
-        assert!(
-            min_length.is_finite() && min_length > 0.0,
-            "a filament length filter must be a positive length"
-        );
+    pub fn set_min_length(&mut self, min_length: f32) -> bool {
+        if !min_length.is_finite() || min_length <= 0.0 {
+            return false;
+        }
         self.min_length = min_length;
+        true
     }
 }
 
@@ -452,20 +464,26 @@ impl CellParams {
         }
     }
 
-    pub fn set_field(&mut self, index: usize, value: f32) {
+    pub fn set_field(&mut self, index: usize, value: f32) -> bool {
         match index {
             0 => self.set_reach(value),
-            1..=3 => self.grain = self.grain.with_axis(index - 1, value),
-            _ => panic!("a cell carries four parameters"),
+            1..=3 => match self.grain.with_axis(index - 1, value) {
+                Some(grain) => {
+                    self.grain = grain;
+                    true
+                }
+                None => false,
+            },
+            _ => false,
         }
     }
 
-    pub fn set_reach(&mut self, reach: f32) {
-        assert!(
-            reach.is_finite() && reach > 0.0,
-            "a cell reach must be a positive length"
-        );
+    pub fn set_reach(&mut self, reach: f32) -> bool {
+        if !reach.is_finite() || reach <= 0.0 {
+            return false;
+        }
         self.reach = reach;
+        true
     }
 }
 

@@ -7,6 +7,8 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::UNIX_EPOCH;
 
+use crate::Error;
+
 const STAGING: &str = "staging";
 
 static NONCE: AtomicU64 = AtomicU64::new(0);
@@ -52,11 +54,14 @@ pub struct DiskCache {
 }
 
 impl DiskCache {
-    pub fn open(root: &Path, budget: u64, retain: u64) -> Option<Self> {
+    pub fn open(root: &Path, budget: u64, retain: u64) -> Result<Self, Error> {
         assert!(budget >= retain, "a disk cache retains within its budget");
         let staging = root.join(STAGING);
-        std::fs::create_dir_all(&staging).ok()?;
-        Some(Self {
+        std::fs::create_dir_all(&staging).map_err(|error| Error::Create {
+            path: staging.clone(),
+            detail: error.to_string(),
+        })?;
+        Ok(Self {
             root: root.to_path_buf(),
             staging,
             bytes: accounting(root),

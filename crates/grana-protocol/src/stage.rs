@@ -741,7 +741,7 @@ impl Builder<'_> {
             source.channel().expect("a detection names its channel"),
         )?;
         let kind = source.kind().expect("a detection names its object kind");
-        let id = match source.segment() {
+        let id = match source.segment()? {
             Some(params) => self.scene.add_segment(channel, params),
             None => {
                 let params = source.params().expect("a detection carries its parameters");

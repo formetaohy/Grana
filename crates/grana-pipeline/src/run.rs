@@ -213,8 +213,8 @@ pub fn relation(
     });
     let frames = match relate_frames(
         total,
-        |time| object_shape(source.frame(time as u32).ok().flatten()),
-        |time| object_shape(target.frame(time as u32).ok().flatten()),
+        |time| source.frame(time as u32).and_then(object_shape),
+        |time| target.frame(time as u32).and_then(object_shape),
         RelationRun {
             shift: request.shift,
             gate: request.gate,

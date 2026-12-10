@@ -249,7 +249,11 @@ impl Scene {
         self.set_registration(state.registration).map_err(|_| {
             crate::validate::fault("a restored scene cannot realign its object sets")
         })?;
-        self.objects.restore(state.sets, &self.dataset);
+        self.objects
+            .restore(state.sets, &self.dataset)
+            .map_err(|_| {
+                crate::validate::fault("a restored scene cannot spill its localized frames")
+            })?;
         self.ensure_traced_objects();
         if derived {
             let specs = state

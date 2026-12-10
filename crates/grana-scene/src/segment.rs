@@ -68,18 +68,6 @@ impl SegmentParams {
         }
     }
 
-    pub fn with_settings(
-        foreground_threshold: f32,
-        density_threshold: f32,
-        minimum_volume: f32,
-    ) -> Self {
-        let mut params = Self::new(1);
-        params.set_foreground_threshold(foreground_threshold);
-        params.set_density_threshold(density_threshold);
-        params.set_minimum_volume(minimum_volume);
-        params
-    }
-
     pub fn allows(field: usize, value: f32) -> bool {
         let Some(field) = SEGMENT_FIELDS.get(field) else {
             return false;
@@ -122,37 +110,37 @@ impl SegmentParams {
         }
     }
 
-    pub fn set_field(&mut self, index: usize, value: f32) {
+    pub fn set_field(&mut self, index: usize, value: f32) -> bool {
         match index {
             0 => self.set_foreground_threshold(value),
             1 => self.set_density_threshold(value),
             2 => self.set_minimum_volume(value),
-            _ => panic!("a segmentation carries three parameters"),
+            _ => false,
         }
     }
 
-    pub fn set_foreground_threshold(&mut self, threshold: f32) {
-        assert!(
-            threshold.is_finite() && (FOREGROUND_MINIMUM..=FOREGROUND_MAXIMUM).contains(&threshold),
-            "a foreground threshold is a unit fraction"
-        );
+    pub fn set_foreground_threshold(&mut self, threshold: f32) -> bool {
+        if !Self::allows(0, threshold) {
+            return false;
+        }
         self.foreground_threshold = threshold;
+        true
     }
 
-    pub fn set_density_threshold(&mut self, threshold: f32) {
-        assert!(
-            threshold.is_finite() && (DENSITY_MINIMUM..=DENSITY_MAXIMUM).contains(&threshold),
-            "a density threshold is a non-negative particle count"
-        );
+    pub fn set_density_threshold(&mut self, threshold: f32) -> bool {
+        if !Self::allows(1, threshold) {
+            return false;
+        }
         self.density_threshold = threshold;
+        true
     }
 
-    pub fn set_minimum_volume(&mut self, volume: f32) {
-        assert!(
-            volume.is_finite() && (VOLUME_MINIMUM..=VOLUME_MAXIMUM).contains(&volume),
-            "a segmented object covers a positive physical volume"
-        );
+    pub fn set_minimum_volume(&mut self, volume: f32) -> bool {
+        if !Self::allows(2, volume) {
+            return false;
+        }
         self.minimum_volume = volume;
+        true
     }
 
     pub fn scaled(&self, stretch: Stretch) -> Result<Self, grana_i18n::Fault> {

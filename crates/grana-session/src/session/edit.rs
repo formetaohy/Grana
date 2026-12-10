@@ -160,8 +160,16 @@ impl Session {
         let index = set
             .frame_handle(time)
             .and_then(|frame| frame.index_of(object));
-        if index.is_none_or(|index| !set.visible_object(time, index).unwrap_or(false)) {
-            return false;
+        match index {
+            Some(index) => match set.visible_object(time, index) {
+                Ok(true) => {}
+                Ok(false) => return false,
+                Err(fault) => {
+                    self.notices.say(Message::error(Notice::fault(fault)));
+                    return false;
+                }
+            },
+            None => return false,
         }
         self.execute(Command::SetObjectHidden {
             set: selection.set,
@@ -1173,7 +1181,7 @@ fn surface_plan(
         let resolved = if current == time {
             Some(recorded.clone())
         } else {
-            counterparts(object, current, time, &unique)
+            counterparts(object, current, time, &unique)?
         };
         let Some(resolved) = resolved else {
             continue;
@@ -1201,25 +1209,35 @@ fn counterparts(
     current: u32,
     recorded_time: u32,
     ids: &[ObjectId],
-) -> Option<Vec<ObjectAnchor>> {
-    let frame = object.frame_shared(current).ok()??;
+) -> Result<Option<Vec<ObjectAnchor>>, Fault> {
+    let Some(frame) = object.frame_shared(current)? else {
+        return Ok(None);
+    };
     if frame.kind() != ObjectKind::Surfaces {
-        return None;
+        return Ok(None);
     }
     let anchors = frame.anchors();
-    let tracks = object.tracks()?.set();
+    let Some(tracks) = object.tracks().map(|layer| layer.set()) else {
+        return Ok(None);
+    };
     let mut indices = Vec::with_capacity(ids.len());
     for id in ids {
-        let track = tracks.track_at(recorded_time, *id)?;
-        let node = tracks
-            .track(track)?
-            .nodes()
-            .iter()
-            .find(|node| node.time() == current)?;
-        indices.push(frame.index_of(node.id())?);
+        let Some(track) = tracks.track_at(recorded_time, *id) else {
+            return Ok(None);
+        };
+        let Some(node) = tracks
+            .track(track)
+            .and_then(|track| track.nodes().iter().find(|node| node.time() == current))
+        else {
+            return Ok(None);
+        };
+        let Some(index) = frame.index_of(node.id()) else {
+            return Ok(None);
+        };
+        indices.push(index);
     }
-    indices
+    Ok(indices
         .into_iter()
         .map(|index| anchors.get(index).copied())
-        .collect()
+        .collect())
 }

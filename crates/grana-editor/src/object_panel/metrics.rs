@@ -131,8 +131,9 @@ pub(super) fn children_section<'a>(
                 continue;
             };
             let text = match state.scene.child_count(id, child) {
-                Some(count) => grana_i18n::object::child_inside(language, set.name(), count),
-                None => set.name().to_string(),
+                Ok(Some(count)) => grana_i18n::object::child_inside(language, set.name(), count),
+                Ok(None) => set.name().to_string(),
+                Err(fault) => fault.to_string(),
             };
             elements.push(view::labelled(
                 ctx,
@@ -172,7 +173,14 @@ pub(super) fn measure<'a>(
     let step = set.sholl_step();
     let frame = match set.frame_shared(time) {
         Ok(Some(frame)) => frame,
-        Ok(None) | Err(_) => return Vec::new(),
+        Ok(None) => return Vec::new(),
+        Err(fault) => {
+            return vec![view::labelled(
+                ctx,
+                &grana_i18n::object::property(ctx.language(), "Object"),
+                &fault.to_string(),
+            )];
+        }
     };
     let frame = frame.clone();
     let Some(index) = frame.index_of(object_id) else {

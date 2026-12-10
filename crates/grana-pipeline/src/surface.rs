@@ -151,10 +151,10 @@ impl Cache {
         root: Option<PathBuf>,
     ) -> Result<Self, Fault> {
         let stamp = stamp(scene);
-        let disk = channels.identity().and_then(|namespace| {
-            root.as_deref()
-                .and_then(|root| disk::Store::open(root, namespace, stamp))
-        });
+        let disk = match (channels.identity(), root.as_deref()) {
+            (Some(namespace), Some(root)) => Some(disk::Store::open(root, namespace, stamp)?),
+            _ => None,
+        };
         Ok(Self {
             channels,
             drifts: scene.drifts().clone(),

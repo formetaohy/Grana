@@ -69,7 +69,7 @@ pub fn labels(scene: &Scene, time: u32) -> Result<Vec<Label>, grana_i18n::Fault>
             continue;
         };
         let metric = set.label_metric();
-        let values = scene.label_values(set);
+        let values = scene.label_values(set)?;
         let anchors = frame.anchors();
         for (index, anchor) in anchors.into_iter().enumerate() {
             if !set.visible_object(time, index)? {

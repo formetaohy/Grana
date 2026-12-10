@@ -1,4 +1,3 @@
-use std::cell::OnceCell;
 use std::sync::Arc;
 
 use grana_object::{SpotWeight, SpotWeightSampler};
@@ -45,7 +44,7 @@ impl SplatCache {
         scene: &Scene,
         set: &ObjectSet,
         world_per_pixel: f32,
-    ) -> Choice {
+    ) -> Result<Choice, String> {
         let range = range(set, scene.time(), scene.frame_count());
         let projected = range[0] != range[1];
         let aggregated = set.object_count(scene.time()) >= spot::AGGREGATE_FLOOR;
@@ -57,7 +56,8 @@ impl SplatCache {
             .as_ref()
             .is_none_or(|held| held.stamp != stamp || held.range != range)
         {
-            let ladder = spot::Ladder::over(&frames(scene, set));
+            let sampled = frames(scene, set)?;
+            let ladder = spot::Ladder::over(&sampled);
             entry.ladder = Some(LadderSample {
                 stamp,
                 range,
@@ -65,7 +65,7 @@ impl SplatCache {
             });
         }
         let ladder = entry.ladder.as_ref().and_then(|held| held.ladder);
-        spot::choose(projected, aggregated, ladder, world_per_pixel)
+        Ok(spot::choose(projected, aggregated, ladder, world_per_pixel))
     }
 
     fn entry(&mut self, set: &ObjectSet) -> usize {
@@ -120,7 +120,7 @@ impl SplatCache {
                 stamp,
                 range,
                 projected,
-                weight: measure_weight(set, range, projected),
+                weight: measure_weight(set, range, projected)?,
             });
         }
         let weight = entry.weight.as_ref().and_then(|held| held.weight);
@@ -129,7 +129,7 @@ impl SplatCache {
         } else {
             choice
         };
-        let object_frames = frames(scene, set);
+        let object_frames = frames(scene, set)?;
         let mut visible_flags = Vec::with_capacity(object_frames.len());
         for frame in &object_frames {
             let flags = (0..frame.spots.len())
@@ -142,13 +142,18 @@ impl SplatCache {
             .localization()
             .is_some_and(grana_scene::LocalizationSource::group_colored);
         let per_object = object_frames.len() == 1 && !group_colored;
-        let colors = OnceCell::new();
+        let colors = if per_object {
+            scene
+                .object_colors(set)
+                .map_err(|error| error.to_string())?
+        } else {
+            None
+        };
         let color = |index: usize, spot: &grana_object::Spot| -> [f32; 3] {
             if group_colored {
                 grana_display::group_tint(spot.group())
             } else if per_object {
                 colors
-                    .get_or_init(|| scene.object_colors(set))
                     .as_ref()
                     .and_then(|colors| colors.get(index).copied())
                     .unwrap_or_else(|| set.color())
@@ -367,20 +372,27 @@ pub(crate) fn range(set: &ObjectSet, time: u32, frames: u32) -> [u32; 2] {
         .map_or([time, time], |source| source.projected_frames(time, frames))
 }
 
-pub(crate) fn frames(scene: &Scene, set: &ObjectSet) -> Vec<Frame> {
+pub(crate) fn frames(scene: &Scene, set: &ObjectSet) -> Result<Vec<Frame>, String> {
     let [start, end] = range(set, scene.time(), scene.frame_count());
-    (start..=end)
-        .filter_map(|time| {
-            set.spot_frame(time)
-                .ok()
-                .flatten()
-                .map(|spots| Frame::new(time, spots))
-        })
-        .collect()
+    let mut held = Vec::new();
+    for time in start..=end {
+        match set.spot_frame(time) {
+            Ok(Some(spots)) => held.push(Frame::new(time, spots)),
+            Ok(None) => {}
+            Err(error) => return Err(error.to_string()),
+        }
+    }
+    Ok(held)
 }
 
-fn measure_weight(set: &ObjectSet, range: [u32; 2], projected: bool) -> Option<SpotWeight> {
-    set.localization()?;
+fn measure_weight(
+    set: &ObjectSet,
+    range: [u32; 2],
+    projected: bool,
+) -> Result<Option<SpotWeight>, String> {
+    if set.localization().is_none() {
+        return Ok(None);
+    }
     let sampled = if projected {
         sample_frames(range[0], range[1])
     } else {
@@ -388,19 +400,21 @@ fn measure_weight(set: &ObjectSet, range: [u32; 2], projected: bool) -> Option<S
     };
     let mut picked = Vec::with_capacity(sampled.len());
     for time in sampled {
-        if let Some(spots) = set.spot_frame(time).ok().flatten() {
-            picked.push(spots);
+        match set.spot_frame(time) {
+            Ok(Some(spots)) => picked.push(spots),
+            Ok(None) => {}
+            Err(error) => return Err(error.to_string()),
         }
     }
     let total = picked.iter().map(|spots| spots.len()).sum::<usize>();
     if total == 0 {
-        return None;
+        return Ok(None);
     }
     let mut sampler = SpotWeightSampler::new(total);
     for spots in &picked {
         sampler.push(spots.spots());
     }
-    Some(sampler.finish())
+    Ok(Some(sampler.finish()))
 }
 
 fn sample_frames(start: u32, end: u32) -> Vec<u32> {

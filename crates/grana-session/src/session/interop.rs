@@ -83,7 +83,7 @@ impl Session {
             .and_then(|loader| loader.source().path().map(PathBuf::from));
         let scene = self.scene.as_ref().ok_or(Fault::DatasetNotOpen)?;
         let object = scene.objects.get(set).ok_or(Fault::SetLeft)?;
-        let frames = visible_frames(object, 0..scene.frame_count());
+        let frames = visible_frames(object, 0..scene.frame_count())?;
         let tracks = object.tracks().map(|layer| layer.shared_set());
         let spacing = scene.dataset.spacing();
         let axes = geff::Axes::new(
@@ -130,7 +130,7 @@ impl Session {
             level.origin(),
         );
         let request = TableRequest {
-            frames: visible_frames(object, 0..scene.frame_count()),
+            frames: visible_frames(object, 0..scene.frame_count())?,
             metadata,
             path: path.to_path_buf(),
         };
@@ -256,29 +256,32 @@ impl FrameRow {
     }
 }
 
-fn visible_frames(set: &grana_scene::ObjectSet, range: std::ops::Range<u32>) -> Vec<FrameRow> {
+fn visible_frames(
+    set: &grana_scene::ObjectSet,
+    range: std::ops::Range<u32>,
+) -> Result<Vec<FrameRow>, Fault> {
     let masked = set.filtered() || set.hidden_count() > 0;
-    range
-        .filter_map(|time| {
-            let frame = set.frame_shared(time).ok()??;
-            let visible = if masked {
-                match (0..frame.object_count())
+    let mut rows = Vec::new();
+    for time in range {
+        let Some(frame) = set.frame_shared(time)? else {
+            continue;
+        };
+        let visible = if masked {
+            Some(
+                (0..frame.object_count())
                     .map(|index| set.visible_object(time, index))
-                    .collect::<Result<Vec<_>, _>>()
-                {
-                    Ok(visible) => Some(visible),
-                    Err(_) => return None,
-                }
-            } else {
-                None
-            };
-            Some(FrameRow {
-                time,
-                frame,
-                visible,
-            })
-        })
-        .collect()
+                    .collect::<Result<Vec<_>, _>>()?,
+            )
+        } else {
+            None
+        };
+        rows.push(FrameRow {
+            time,
+            frame,
+            visible,
+        });
+    }
+    Ok(rows)
 }
 
 struct GraphRequest {

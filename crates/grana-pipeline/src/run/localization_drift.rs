@@ -21,39 +21,37 @@ impl LocalizationFrames for LocalizationCloud {
         self.0.frames() as usize
     }
 
-    fn total(&self) -> usize {
+    fn total(&self) -> Result<usize, Fault> {
         if self.0.filtered() {
-            (0..self.0.frames())
-                .map(|time| self.points(time).len())
-                .sum()
+            let mut total = 0usize;
+            for time in 0..self.0.frames() {
+                total += self.points(time)?.len();
+            }
+            Ok(total)
         } else {
-            (0..self.0.frames())
+            Ok((0..self.0.frames())
                 .map(|time| self.0.object_count(time))
-                .sum()
+                .sum())
         }
     }
 
-    fn points(&self, time: u32) -> Vec<LocalizationPoint> {
-        let spots = match self.0.spot_frame(time) {
-            Ok(Some(spots)) => spots,
-            Ok(None) | Err(_) => return Vec::new(),
+    fn points(&self, time: u32) -> Result<Vec<LocalizationPoint>, Fault> {
+        let Some(spots) = self.0.spot_frame(time)? else {
+            return Ok(Vec::new());
         };
         let flags = spots
             .spots()
             .iter()
             .enumerate()
             .map(|(index, spot)| self.0.visible_spot(time, index, spot))
-            .collect::<Result<Vec<_>, _>>();
-        let Ok(flags) = flags else {
-            return Vec::new();
-        };
-        spots
+            .collect::<Result<Vec<_>, _>>()?;
+        Ok(spots
             .spots()
             .iter()
             .zip(flags)
             .filter(|(_, visible)| *visible)
             .map(|(spot, _)| LocalizationPoint::new(spot.center(), spot.sigma()))
-            .collect()
+            .collect())
     }
 }
 

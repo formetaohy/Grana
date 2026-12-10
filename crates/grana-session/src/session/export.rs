@@ -135,9 +135,13 @@ impl Session {
             if set.provenance().is_attached() {
                 continue;
             }
-            let Some(table) = TableRequest::new(scene, set.id(), Group::Object, Aggregate::MEAN)
-            else {
-                continue;
+            let table = match TableRequest::new(scene, set.id(), Group::Object, Aggregate::MEAN) {
+                Ok(Some(table)) => table,
+                Ok(None) => continue,
+                Err(fault) => {
+                    self.notices.say(Message::error(Notice::fault(fault)));
+                    return;
+                }
             };
             sets.push(provenance::Set {
                 key: crate::slug(set.key().as_str()),
@@ -286,13 +290,19 @@ impl Session {
             self.start_csv_export(path, name);
             return;
         }
-        let Some(request) =
-            TableRequest::new(scene, set, self.measure.group(), self.measure.aggregate())
-        else {
-            self.notices
-                .say(Message::error(Notice::StatisticsChosenObjectSetHold));
-            return;
-        };
+        let request =
+            match TableRequest::new(scene, set, self.measure.group(), self.measure.aggregate()) {
+                Ok(Some(request)) => request,
+                Ok(None) => {
+                    self.notices
+                        .say(Message::error(Notice::StatisticsChosenObjectSetHold));
+                    return;
+                }
+                Err(fault) => {
+                    self.notices.say(Message::error(Notice::fault(fault)));
+                    return;
+                }
+            };
         self.tasks.defer_csv(path, request.key(), name);
     }
 
@@ -395,10 +405,17 @@ impl Session {
             return;
         };
         let name = object.name().to_string();
-        let Some(sweep) = grana_pipeline::sholl::sweep(scene, set) else {
-            self.notices
-                .say(Message::error(Notice::NoFilamentForSholl(name)));
-            return;
+        let sweep = match grana_pipeline::sholl::sweep(scene, set) {
+            Ok(Some(sweep)) => sweep,
+            Ok(None) => {
+                self.notices
+                    .say(Message::error(Notice::NoFilamentForSholl(name)));
+                return;
+            }
+            Err(fault) => {
+                self.notices.say(Message::error(Notice::fault(fault)));
+                return;
+            }
         };
         let text = sweep.text();
         let label = Label::Sholl(name.clone());

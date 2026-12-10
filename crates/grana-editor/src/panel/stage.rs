@@ -611,6 +611,7 @@ fn viewport<'a>(
         labels,
         annotations,
         pending: state.workspace.annotation_pending,
+        fault: state.workspace.overlay.fault(),
         space: state.scene.space(),
     }
 }

@@ -47,9 +47,9 @@ impl Image {
         let pyramid = extended(reader.pyramid());
         let identity = identity(source, &geometry(&pyramid), reader.digest());
         let namespace = identity.unwrap_or_else(anonymous);
-        let store = match identity {
-            None => None,
-            Some(_) => cache.as_deref().and_then(Store::open),
+        let store = match (identity, cache.as_deref()) {
+            (Some(_), Some(root)) => Some(Store::open(root)?),
+            _ => None,
         };
         Ok(Self {
             pyramid,

@@ -214,6 +214,7 @@ impl Session {
             traced,
             traced_cache,
             channels,
+            notices,
             ..
         } = self;
         let (Some(scene), Some(channels)) = (scene.as_ref(), channels.as_ref()) else {
@@ -228,7 +229,10 @@ impl Session {
                     *traced_cache = Some(Arc::new(cache));
                     traced.clear();
                 }
-                Err(_) => return,
+                Err(fault) => {
+                    notices.say(crate::Message::error(Notice::fault(fault)));
+                    return;
+                }
             }
         }
         let cache = Arc::clone(traced_cache.as_ref().expect("the surface cache is ready"));

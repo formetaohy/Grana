@@ -435,7 +435,7 @@ impl Export {
                 None => return Err(Fault::ReadbackStalled),
             },
         };
-        let legends = grana_figure::legends(drawn.scene, self.language);
+        let legends = grana_figure::legends(drawn.scene, self.language)?;
         let caption = grana_figure::caption(drawn.scene, drawn.pose.time, self.language);
         let labels = grana_figure::labels(drawn.scene, drawn.pose.time)?;
         let annotations = grana_figure::annotations(drawn.scene, drawn.pose.time);
@@ -513,7 +513,7 @@ impl Export {
         drawn: &mut Drawn<'_>,
         format: Format,
     ) -> Result<PathBuf, Fault> {
-        let legends = grana_figure::legends(drawn.scene, self.language);
+        let legends = grana_figure::legends(drawn.scene, self.language)?;
         let caption = grana_figure::caption(drawn.scene, drawn.pose.time, self.language);
         let labels = grana_figure::labels(drawn.scene, drawn.pose.time)?;
         let annotations = grana_figure::annotations(drawn.scene, drawn.pose.time);

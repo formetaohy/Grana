@@ -269,9 +269,16 @@ impl App {
         if points.is_empty() {
             return;
         }
-        let Some(anchor) = self.mask_anchor(brush.set, points[0]) else {
-            self.set_output_message("paint inside an object of the object set");
-            return;
+        let anchor = match self.mask_anchor(brush.set, points[0]) {
+            Ok(Some(anchor)) => anchor,
+            Ok(None) => {
+                self.set_output_message("paint inside an object of the object set");
+                return;
+            }
+            Err(fault) => {
+                self.set_output_message(&fault.to_string());
+                return;
+            }
         };
         let (tool, mode) = match brush.tool {
             grana_editor::MaskBrushTool::Brush => (MaskTool::Brush, MaskMode::Add),
@@ -296,17 +303,27 @@ impl App {
         self.retarget_mask();
     }
 
-    pub(super) fn mask_anchor(&self, set: ObjectSetId, point: [f32; 3]) -> Option<ObjectAnchor> {
-        let scene = self.session.scene()?;
+    pub(super) fn mask_anchor(
+        &self,
+        set: ObjectSetId,
+        point: [f32; 3],
+    ) -> Result<Option<ObjectAnchor>, grana_i18n::Fault> {
+        let Some(scene) = self.session.scene() else {
+            return Ok(None);
+        };
         let source = scene
             .objects
             .get(set)
             .and_then(|object| object.provenance().source())
             .unwrap_or(set);
-        let object = scene.objects.get(source)?;
-        let frame = object.frame_shared(scene.time()).ok()??;
+        let Some(object) = scene.objects.get(source) else {
+            return Ok(None);
+        };
+        let Some(frame) = object.frame_shared(scene.time())? else {
+            return Ok(None);
+        };
         let ObjectFrame::Surfaces(surfaces) = frame.as_ref() else {
-            return None;
+            return Ok(None);
         };
         let anchors = surfaces
             .objects()
@@ -314,7 +331,7 @@ impl App {
             .map(|statistics| ObjectAnchor::new(statistics.centroid(), statistics.bounds()))
             .collect::<Vec<_>>();
         let voxel = scene.dataset.spacing();
-        grana_session::match_anchor(&anchors, point, voxel).map(|index| anchors[index])
+        Ok(grana_session::match_anchor(&anchors, point, voxel).map(|index| anchors[index]))
     }
 
     pub(super) fn retarget_mask(&mut self) {

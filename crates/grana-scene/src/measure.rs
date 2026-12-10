@@ -63,6 +63,7 @@ pub struct Measure {
     origin: Option<MeasureKey>,
     pending: Option<MeasureKey>,
     pending_state: Option<MeasureState>,
+    fault: Option<grana_i18n::Fault>,
     materialize_pending: Option<Vec<usize>>,
     deferred_filter: Option<FilterIntent>,
     time: u32,
@@ -108,11 +109,16 @@ impl Measure {
             origin: None,
             pending: None,
             pending_state: None,
+            fault: None,
             materialize_pending: None,
             deferred_filter: None,
             time: 0,
             dirty: false,
         }
+    }
+
+    pub fn take_fault(&mut self) -> Option<grana_i18n::Fault> {
+        self.fault.take()
     }
 
     pub fn set(&self) -> Option<ObjectSetId> {
@@ -587,9 +593,14 @@ impl Measure {
         let moved = self.time != time;
         self.time = time;
         if !busy && !self.settled(scene) {
-            let Some(request) = MeasureKey::of(scene, id, self.group, self.aggregate)
-                .zip(TableRequest::new(scene, id, self.group, self.aggregate))
-            else {
+            let request = match TableRequest::new(scene, id, self.group, self.aggregate) {
+                Ok(request) => MeasureKey::of(scene, id, self.group, self.aggregate).zip(request),
+                Err(fault) => {
+                    self.fault = Some(fault);
+                    None
+                }
+            };
+            let Some(request) = request else {
                 self.origin = None;
                 self.pending = None;
                 if self.table.is_some() {
@@ -632,9 +643,17 @@ impl Measure {
         if self.target_key == Some(key) {
             return None;
         }
-        let Some(request) = TableRequest::new(scene, target, Group::Object, Aggregate::MEAN) else {
-            self.set_target(None, scene);
-            return None;
+        let request = match TableRequest::new(scene, target, Group::Object, Aggregate::MEAN) {
+            Ok(Some(request)) => request,
+            Ok(None) => {
+                self.set_target(None, scene);
+                return None;
+            }
+            Err(fault) => {
+                self.fault = Some(fault);
+                self.set_target(None, scene);
+                return None;
+            }
         };
         self.target_pending = Some(key);
         Some(request)
@@ -841,10 +860,19 @@ impl Measure {
             self.pending_state = None;
             return;
         };
-        let Some(request) = TableRequest::new(scene, id, self.group, self.aggregate) else {
-            self.drop_table();
-            self.pending_state = None;
-            return;
+        let request = match TableRequest::new(scene, id, self.group, self.aggregate) {
+            Ok(Some(request)) => request,
+            Ok(None) => {
+                self.drop_table();
+                self.pending_state = None;
+                return;
+            }
+            Err(fault) => {
+                self.fault = Some(fault);
+                self.drop_table();
+                self.pending_state = None;
+                return;
+            }
         };
         let request = self.laid(scene, id, request);
         let key = request.key();

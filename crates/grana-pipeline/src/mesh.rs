@@ -43,7 +43,7 @@ impl Job {
             key: object.key().as_str().to_string(),
             time,
             format,
-            colors: scene.object_colors(object),
+            colors: scene.object_colors(object)?,
             color: object.color(),
             opacity: object.opacity(),
             surface: object.material(),

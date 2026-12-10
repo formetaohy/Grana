@@ -356,7 +356,15 @@ impl Offline {
                 }
             }
             let iteration = std::time::Instant::now();
-            let targets = grana_engine::plan_with(&scene, export.lens(), &mut cache);
+            let targets = match grana_engine::plan_with(&scene, export.lens(), &mut cache) {
+                Ok(targets) => targets,
+                Err(error) => {
+                    export.discard();
+                    return Outcome::Failed {
+                        detail: Fault::external(error.to_string()),
+                    };
+                }
+            };
             let topology = grana_engine::key(&scene).topology();
             let stale = prepared.as_ref().is_none_or(|(time, cached, key, _)| {
                 *time != pose.time || *cached != targets || *key != topology

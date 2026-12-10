@@ -482,7 +482,10 @@ impl Session {
         let Some(scene) = self.scene.as_ref() else {
             return;
         };
-        protocol.present_measure(recipe.sets(), &mut self.measure, scene);
+        if let Err(fault) = protocol.present_measure(recipe.sets(), &mut self.measure, scene) {
+            self.notices.say(Message::error(Notice::fault(fault)));
+            return;
+        }
         if let Some(origin) = protocol.origin() {
             let drift = origin.verify(scene, self.fingerprint);
             if !drift.is_empty() {

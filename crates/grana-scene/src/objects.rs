@@ -1188,16 +1188,25 @@ impl Objects {
             .map(ObjectSet::state)
     }
 
-    pub(crate) fn restore_set(&mut self, state: SetState, dataset: &Dataset) -> bool {
+    pub(crate) fn restore_set(
+        &mut self,
+        state: SetState,
+        dataset: &Dataset,
+    ) -> Result<bool, grana_i18n::Fault> {
         let Some(index) = self.sets.iter().position(|set| set.id().raw() == state.id) else {
-            return false;
+            return Ok(false);
         };
+        let restored = ObjectSet::restore(state, dataset, &mut self.revisions)?;
         self.forget_caches();
-        self.sets[index] = ObjectSet::restore(state, dataset, &mut self.revisions);
-        true
+        self.sets[index] = restored;
+        Ok(true)
     }
 
-    pub(crate) fn restore(&mut self, states: Vec<SetState>, dataset: &Dataset) {
+    pub(crate) fn restore(
+        &mut self,
+        states: Vec<SetState>,
+        dataset: &Dataset,
+    ) -> Result<(), grana_i18n::Fault> {
         self.sets.clear();
         self.ordinals = [0; ObjectKind::COUNT];
         self.forget_caches();
@@ -1213,8 +1222,8 @@ impl Objects {
             );
             self.next_id = self.next_id.max(state.id + 1);
             self.ordinals[state.kind.index()] += 1;
-            self.sets
-                .push(ObjectSet::restore(state, dataset, &mut self.revisions));
+            let restored = ObjectSet::restore(state, dataset, &mut self.revisions)?;
+            self.sets.push(restored);
         }
         for set in &self.sets {
             for relation in set.relations() {
@@ -1270,6 +1279,7 @@ impl Objects {
             self.check_object_metric(*id, set.object_coloring().metric());
             self.check_object_metric(*id, set.label_metric());
         }
+        Ok(())
     }
 
     pub fn child_sets(&self, parent: ObjectSetId) -> Vec<ObjectSetId> {
@@ -1318,15 +1328,20 @@ impl Objects {
         id: ObjectSetId,
         metric: ObjectColor,
         time: u32,
-    ) -> Option<Arc<Vec<f32>>> {
-        let revision = self.cache_revision(id, metric)?;
+    ) -> Result<Option<Arc<Vec<f32>>>, grana_i18n::Fault> {
+        let Some(revision) = self.cache_revision(id, metric) else {
+            return Ok(None);
+        };
         if let Some(entry) = self.cached_values(id, metric)
             && entry.revision == revision
             && entry.time == time
         {
-            return Some(entry.values);
+            return Ok(Some(entry.values));
         }
-        let values = Arc::new(self.compute_values(id, metric, time)?);
+        let Some(computed) = self.compute_values(id, metric, time)? else {
+            return Ok(None);
+        };
+        let values = Arc::new(computed);
         self.lock_values().insert(
             (id, metric),
             Values {
@@ -1335,24 +1350,33 @@ impl Objects {
                 values: Arc::clone(&values),
             },
         );
-        Some(values)
+        Ok(Some(values))
     }
 
-    fn compute_values(&self, id: ObjectSetId, metric: ObjectColor, time: u32) -> Option<Vec<f32>> {
-        let set = self.get(id)?;
-        let frame = set.frame_shared(time).ok()??;
+    fn compute_values(
+        &self,
+        id: ObjectSetId,
+        metric: ObjectColor,
+        time: u32,
+    ) -> Result<Option<Vec<f32>>, grana_i18n::Fault> {
+        let Some(set) = self.get(id) else {
+            return Ok(None);
+        };
+        let Some(frame) = set.frame_shared(time)? else {
+            return Ok(None);
+        };
         let step = set.sholl_step();
         match metric {
-            ObjectColor::Identity => Some(
+            ObjectColor::Identity => Ok(Some(
                 (0..frame.object_count())
                     .map(|object| object as f32)
                     .collect(),
-            ),
-            ObjectColor::Measurement(measurement) => Some(
+            )),
+            ObjectColor::Measurement(measurement) => Ok(Some(
                 (0..frame.object_count())
                     .map(|object| measurement.value(frame.objects(), object, step) as f32)
                     .collect(),
-            ),
+            )),
             ObjectColor::Relation {
                 target,
                 field,
@@ -1362,7 +1386,7 @@ impl Objects {
                     .relation(target, shift)
                     .and_then(|relation| relation.frame(time));
                 let objects = frame.objects();
-                Some(
+                Ok(Some(
                     (0..frame.object_count())
                         .map(|object| {
                             crate::track_color::relation_value(
@@ -1372,22 +1396,31 @@ impl Objects {
                             ) as f32
                         })
                         .collect(),
-                )
+                ))
             }
             ObjectColor::Child { target, field } => {
-                let child_frame = self.get(target)?.frame_shared(time).ok()??;
-                let child = self.child(id, target, time, &child_frame)?;
-                Some(
+                let Some(child_set) = self.get(target) else {
+                    return Ok(None);
+                };
+                let Some(child_frame) = child_set.frame_shared(time)? else {
+                    return Ok(None);
+                };
+                let Some(child) = self.child(id, target, time, &child_frame) else {
+                    return Ok(None);
+                };
+                Ok(Some(
                     child
                         .values(&frame.objects(), field)
                         .into_iter()
                         .map(|value| value as f32)
                         .collect(),
-                )
+                ))
             }
             ObjectColor::Coloc { pair, metric } => {
-                let coloc = set.object_coloc().filter(|coloc| coloc.pair() == pair)?;
-                Some(
+                let Some(coloc) = set.object_coloc().filter(|coloc| coloc.pair() == pair) else {
+                    return Ok(None);
+                };
+                Ok(Some(
                     (0..frame.object_count())
                         .map(|object| {
                             coloc
@@ -1395,15 +1428,17 @@ impl Objects {
                                 .map_or(f32::NAN, |value| value as f32)
                         })
                         .collect(),
-                )
+                ))
             }
             ObjectColor::Score => {
-                let classifier = set.classifier()?;
-                Some(
+                let Some(classifier) = set.classifier() else {
+                    return Ok(None);
+                };
+                Ok(Some(
                     (0..frame.object_count())
                         .map(|object| classifier.score(frame.objects(), object, step) as f32)
                         .collect(),
-                )
+                ))
             }
         }
     }
@@ -1551,22 +1586,28 @@ impl Objects {
         }
     }
 
-    pub fn object_extent(&self, id: ObjectSetId) -> Option<Extent> {
-        let set = self.get(id)?;
-        let metric = set.object_coloring().metric()?;
+    pub fn object_extent(&self, id: ObjectSetId) -> Result<Option<Extent>, grana_i18n::Fault> {
+        let Some(set) = self.get(id) else {
+            return Ok(None);
+        };
+        let Some(metric) = set.object_coloring().metric() else {
+            return Ok(None);
+        };
         if let Some(manual) = set.object_coloring().manual() {
-            return Some(manual);
+            return Ok(Some(manual));
         }
-        let revision = self.cache_revision(id, metric)?;
+        let Some(revision) = self.cache_revision(id, metric) else {
+            return Ok(None);
+        };
         if let Some((cached_revision, cached_metric, extent)) = self.cached_extent(id)
             && cached_revision == revision
             && cached_metric == metric
         {
-            return extent;
+            return Ok(extent);
         }
-        let extent = self.merged_extent(id, metric);
+        let extent = self.merged_extent(id, metric)?;
         self.lock_extents().insert(id, (revision, metric, extent));
-        extent
+        Ok(extent)
     }
 
     fn cache_revision(&self, id: ObjectSetId, metric: ObjectColor) -> Option<u64> {
@@ -1580,39 +1621,66 @@ impl Objects {
         }
     }
 
-    fn merged_extent(&self, id: ObjectSetId, metric: ObjectColor) -> Option<Extent> {
-        let frames = self.get(id)?.frame_count();
-        (0..frames).fold(None, |accumulated, time| {
-            let bound = self.extent_at(id, time, metric);
-            merge(accumulated, bound)
-        })
+    fn merged_extent(
+        &self,
+        id: ObjectSetId,
+        metric: ObjectColor,
+    ) -> Result<Option<Extent>, grana_i18n::Fault> {
+        let Some(set) = self.get(id) else {
+            return Ok(None);
+        };
+        let mut accumulated = None;
+        for time in 0..set.frame_count() {
+            accumulated = merge(accumulated, self.extent_at(id, time, metric)?);
+        }
+        Ok(accumulated)
     }
 
-    fn extent_at(&self, id: ObjectSetId, time: u32, metric: ObjectColor) -> Option<Extent> {
-        let set = self.get(id)?;
+    fn extent_at(
+        &self,
+        id: ObjectSetId,
+        time: u32,
+        metric: ObjectColor,
+    ) -> Result<Option<Extent>, grana_i18n::Fault> {
+        let Some(set) = self.get(id) else {
+            return Ok(None);
+        };
         match metric {
             ObjectColor::Child { target, field } => {
-                let parents = set.frame_shared(time).ok()??;
-                let child_frame = self.get(target)?.frame_shared(time).ok()??;
-                let values = self
-                    .child(id, target, time, &child_frame)?
-                    .values(&parents.objects(), field);
-                extent_of(&values)
+                let Some(parents) = set.frame_shared(time)? else {
+                    return Ok(None);
+                };
+                let Some(child_set) = self.get(target) else {
+                    return Ok(None);
+                };
+                let Some(child_frame) = child_set.frame_shared(time)? else {
+                    return Ok(None);
+                };
+                let Some(child) = self.child(id, target, time, &child_frame) else {
+                    return Ok(None);
+                };
+                Ok(extent_of(&child.values(&parents.objects(), field)))
             }
-            ObjectColor::Coloc { .. } | ObjectColor::Score => extent_of(
-                &self
-                    .metric_values(id, metric, time)?
-                    .iter()
-                    .map(|value| f64::from(*value))
-                    .collect::<Vec<_>>(),
-            ),
+            ObjectColor::Coloc { .. } | ObjectColor::Score => {
+                let Some(values) = self.metric_values(id, metric, time)? else {
+                    return Ok(None);
+                };
+                Ok(extent_of(
+                    &values
+                        .iter()
+                        .map(|value| f64::from(*value))
+                        .collect::<Vec<_>>(),
+                ))
+            }
             _ => {
-                let frame = set.frame_shared(time).ok()??;
+                let Some(frame) = set.frame_shared(time)? else {
+                    return Ok(None);
+                };
                 let relation = metric
                     .relation()
                     .and_then(|(target, shift)| set.relation(target, shift))
                     .and_then(|relation| relation.frame(time));
-                metric.extent(&frame, relation, set.sholl_step())
+                Ok(metric.extent(&frame, relation, set.sholl_step()))
             }
         }
     }

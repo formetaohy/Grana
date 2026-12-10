@@ -17,22 +17,33 @@ pub(super) fn appearance_fields<'a>(
     let hidden = set.hidden_count();
     let time = state.scene.time();
     let language = ctx.language();
+    let mut children = Vec::new();
     let selected = state
         .scene
         .selection()
         .and_then(|selection| match selection.item {
-            Item::Object(object)
-                if selection.set == id
-                    && set
-                        .frame_handle(time)
-                        .and_then(|frame| frame.index_of(object))
-                        .is_some_and(|index| set.visible_object(time, index).unwrap_or(false)) =>
-            {
-                Some(object)
+            Item::Object(object) if selection.set == id => {
+                let index = set
+                    .frame_handle(time)
+                    .and_then(|frame| frame.index_of(object));
+                match index {
+                    Some(index) => match set.visible_object(time, index) {
+                        Ok(true) => Some(object),
+                        Ok(false) => None,
+                        Err(fault) => {
+                            children.push(view::labelled(
+                                ctx,
+                                grana_i18n::object::selected_object(language),
+                                &fault.to_string(),
+                            ));
+                            None
+                        }
+                    },
+                    None => None,
+                }
             }
             _ => None,
         });
-    let mut children = Vec::new();
     let readout = format!("{:.0}%", opacity * 100.0);
     children.push(view::slider_readout(
         ctx,
@@ -197,7 +208,17 @@ pub(super) fn appearance<'a>(
                 grana_i18n::object::classifier_score(language).to_string(),
             ));
         }
-        let extent = state.scene.object_extent(set);
+        let extent = match state.scene.object_extent(set) {
+            Ok(extent) => extent,
+            Err(fault) => {
+                children.push(view::labelled(
+                    ctx,
+                    grana_i18n::object::coloring(language),
+                    &fault.to_string(),
+                ));
+                None
+            }
+        };
         let coloring = set.object_coloring().clone();
         children.extend(crate::coloring::edit(
             ctx,

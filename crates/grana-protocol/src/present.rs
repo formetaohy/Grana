@@ -4,28 +4,36 @@ use grana_scene::{Measure, ObjectSetId, Scene};
 use crate::Protocol;
 
 impl Protocol {
-    pub fn present_measure(&self, sets: &[ObjectSetId], measure: &mut Measure, scene: &Scene) {
+    pub fn present_measure(
+        &self,
+        sets: &[ObjectSetId],
+        measure: &mut Measure,
+        scene: &Scene,
+    ) -> Result<(), grana_i18n::Fault> {
         let Some(index) = self.sets.iter().position(|set| set.measure.is_some()) else {
-            return;
+            return Ok(());
         };
         let Some(spec) = self.sets[index].measure.as_ref() else {
-            return;
+            return Ok(());
         };
         let Some(id) = sets.get(index).copied() else {
-            return;
+            return Ok(());
         };
         measure.select(id, scene);
         measure.set_group(spec.group(), scene);
         measure.set_aggregate(spec.aggregate(), scene);
         measure.set_roi(scene.region_scope());
         measure.settle(scene);
+        if let Some(fault) = measure.take_fault() {
+            return Err(fault);
+        }
         let target = spec
             .target()
             .and_then(|key| scene.objects.iter().find(|set| set.key().as_str() == key))
             .map(|set| set.id());
         measure.set_target(target, scene);
         let Some(table) = measure.table() else {
-            return;
+            return Ok(());
         };
         let identity = table.identity_columns();
         let columns = table
@@ -75,5 +83,6 @@ impl Protocol {
         if let Some(lasso) = lasso {
             measure.set_lasso(Some(lasso));
         }
+        Ok(())
     }
 }
