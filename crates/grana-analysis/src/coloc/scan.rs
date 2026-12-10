@@ -260,11 +260,35 @@ impl ColocScan {
         let voxels = working.moments().voxels();
         let bins = bins_for(&counts_a, sum_a, sum_aa, voxels)
             .max(bins_for(&counts_b, sum_b, sum_bb, voxels));
-        let frames = self
+        let mut frames: Vec<ColocFrame> = self
             .frames
             .iter()
             .map(|frame| aggregate(frame, bins))
             .collect::<Vec<_>>();
+        let mut pooled: Vec<(f64, f64)> = Vec::new();
+        for (frame, sample) in frames.iter_mut().zip(&self.sample) {
+            let pairs: Vec<(f64, f64)> = sample
+                .included
+                .iter()
+                .map(|index| {
+                    let index = *index as usize;
+                    (sample.a[index], sample.b[index])
+                })
+                .collect();
+            assert_eq!(
+                pairs.len() as u64,
+                frame.moments().voxels(),
+                "ranked pairs count the voxels of their frame"
+            );
+            pooled.extend_from_slice(&pairs);
+            frame.finish_ranks(&pairs);
+        }
+        let mut pooled_frame = ColocFrame::new(bins);
+        for frame in &frames {
+            pooled_frame.merge(frame);
+        }
+        pooled_frame.finish_ranks(&pooled);
+        let total_ranks = pooled_frame.ranks();
         let cells = self
             .joints
             .iter()
@@ -279,7 +303,16 @@ impl ColocScan {
             self.mask,
             coverage,
         );
-        ColocSeries::from_parts(self.pair, info, bins, frames, joint, significance, cost)
+        ColocSeries::from_parts(grana_measure::ColocSeriesParts {
+            pair: self.pair,
+            info,
+            bins,
+            frames,
+            joint,
+            significance,
+            cost,
+            ranks: total_ranks,
+        })
     }
 
     fn coverage(&self, voxels: u64) -> f32 {

@@ -12,10 +12,10 @@ pub(super) struct Signature<'a> {
 impl Signature<'_> {
     pub(super) fn classification(self) -> u64 {
         let Self { data, versions, .. } = self;
-        let mut hasher = DefaultHasher::new();
-        versions.classification().hash(&mut hasher);
-        data.march[1].to_bits().hash(&mut hasher);
-        hasher.finish()
+        let mut digest = Digest::new();
+        digest.mix(versions.classification());
+        digest.real(data.march[1]);
+        digest.finish()
     }
 
     pub(super) fn appearance(self) -> u64 {
@@ -25,38 +25,57 @@ impl Signature<'_> {
             channels,
             ..
         } = self;
-        let mut hasher = DefaultHasher::new();
-        versions.appearance().hash(&mut hasher);
-        channels.hash(&mut hasher);
-        data.light.map(f32::to_bits).hash(&mut hasher);
-        data.light_reach.map(f32::to_bits).hash(&mut hasher);
-        data.shading.map(f32::to_bits).hash(&mut hasher);
-        data.region_center.map(f32::to_bits).hash(&mut hasher);
+        let mut digest = Digest::new();
+        digest.mix(versions.appearance());
+        digest.mix(channels);
+        for value in data.light {
+            digest.real(value);
+        }
+        for value in data.light_reach {
+            digest.real(value);
+        }
+        for value in data.shading {
+            digest.real(value);
+        }
+        for value in data.region_center {
+            digest.real(value);
+        }
         for axis in data.region_axis {
-            axis.map(f32::to_bits).hash(&mut hasher);
+            for value in axis {
+                digest.real(value);
+            }
         }
-        data.clip.map(f32::to_bits).hash(&mut hasher);
-        data.slice.map(f32::to_bits).hash(&mut hasher);
-        data.slice_view.map(f32::to_bits).hash(&mut hasher);
+        for value in data.clip {
+            digest.real(value);
+        }
+        for value in data.slice {
+            digest.real(value);
+        }
+        for value in data.slice_view {
+            digest.real(value);
+        }
         for value in &data.march[2..] {
-            value.to_bits().hash(&mut hasher);
+            digest.real(*value);
         }
-        hasher.finish()
+        digest.finish()
     }
 }
 
 pub(super) fn lens(data: &FrameData) -> u64 {
-    let mut hasher = DefaultHasher::new();
-    data.projection[0].to_bits().hash(&mut hasher);
-    data.lens[2].to_bits().hash(&mut hasher);
-    data.lens[3].to_bits().hash(&mut hasher);
-    hasher.finish()
+    let mut digest = Digest::new();
+    digest.real(data.projection[0]);
+    digest.real(data.lens[2]);
+    digest.real(data.lens[3]);
+    digest.finish()
 }
 
 pub(super) fn digest(words: &[u64]) -> u64 {
-    let mut hasher = DefaultHasher::new();
-    words.hash(&mut hasher);
-    hasher.finish()
+    let mut digest = Digest::new();
+    digest.mix(words.len() as u64);
+    for word in words {
+        digest.mix(*word);
+    }
+    digest.finish()
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -135,43 +154,42 @@ fn surface_bounds(scene: &SceneFrame<'_>, world: Vec3) -> (Vec3, Vec3) {
 }
 
 pub(super) fn channel_style(channels: &[crate::ChannelRow]) -> u64 {
-    let mut key = channels.len() as u64;
+    let mut key = Digest::new();
+    key.mix(channels.len() as u64);
     for channel in channels {
-        let mut row = (channel.visible as u64) ^ ((channel.opacity.to_bits() as u64) << 1);
-        row = row.rotate_left(17) ^ channel.projection.index() as u64;
-        row = row.rotate_left(17) ^ (channel.intensity.min().to_bits() as u64);
-        row = row.rotate_left(17) ^ (channel.intensity.max().to_bits() as u64);
-        row = row.rotate_left(17) ^ (channel.gamma.to_bits() as u64);
-        row = row.rotate_left(17) ^ u64::from(channel.equalized);
+        let mut row = Digest::new();
+        row.flag(channel.visible);
+        row.real(channel.opacity);
+        row.mix(channel.projection.index() as u64);
+        row.real(channel.intensity.min());
+        row.real(channel.intensity.max());
+        row.real(channel.gamma);
+        row.flag(channel.equalized);
         match &channel.histogram {
             Some(histogram) => {
-                row = row.rotate_left(17) ^ 1;
-                row = row.rotate_left(17) ^ (histogram.range().min().to_bits() as u64);
-                row = row.rotate_left(17) ^ (histogram.range().max().to_bits() as u64);
-                for count in histogram.bins() {
-                    row = row.rotate_left(11) ^ u64::from(*count);
-                }
+                row.flag(true);
+                row.mix(histogram.digest());
             }
-            None => row = row.rotate_left(17),
+            None => row.flag(false),
         }
-        row = row.rotate_left(17) ^ u64::from(channel.transfer.stops().is_some());
+        row.flag(channel.transfer.stops().is_some());
         for stop in channel.transfer.stops().unwrap_or_default() {
-            row = row.rotate_left(11) ^ (stop.position().to_bits() as u64);
-            row = row.rotate_left(11) ^ (stop.opacity().to_bits() as u64);
-            row = row.rotate_left(11) ^ (stop.color()[0].to_bits() as u64);
-            row = row.rotate_left(11) ^ (stop.color()[1].to_bits() as u64);
-            row = row.rotate_left(11) ^ (stop.color()[2].to_bits() as u64);
+            row.real(stop.position());
+            row.real(stop.opacity());
+            for component in stop.color() {
+                row.real(component);
+            }
         }
         for color in channel.transfer.colors() {
             for component in color {
-                row = row.rotate_left(11) ^ (component.to_bits() as u64);
+                row.real(*component);
             }
         }
         for label in channel.labels.iter().flat_map(crate::label::Labels::rows) {
-            row = row.rotate_left(7) ^ (label.alpha().to_bits() as u64);
-            row = row.rotate_left(7) ^ u64::from(label.selected());
+            row.real(label.alpha());
+            row.flag(label.selected());
         }
-        key = key.rotate_left(13) ^ row;
+        key.mix(row.finish());
     }
-    key
+    key.finish()
 }

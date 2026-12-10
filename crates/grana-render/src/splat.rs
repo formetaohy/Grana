@@ -711,14 +711,15 @@ impl SplatPasses {
             let entry = (chunk.key(), chunk.level());
             self.seen.insert(entry);
             count = count.max(chunk.len());
-            let fitted = self.slots.get(&entry).is_some_and(|slot| {
-                chunk.len() <= slot.capacity && chunk.len().saturating_mul(2) >= slot.capacity
-            });
-            if fitted {
-                if let Some(slot) = self.slots.get_mut(&entry) {
+            let fitted = self.slots.get_mut(&entry).is_some_and(|slot| {
+                let fits =
+                    chunk.len() <= slot.capacity && chunk.len().saturating_mul(2) >= slot.capacity;
+                if fits {
                     slot.write(upload, chunk.data(), &mut self.scratch);
                 }
-            } else {
+                fits
+            });
+            if !fitted {
                 self.slots.remove(&entry);
                 let mut occupied = self
                     .slots
@@ -769,10 +770,9 @@ impl SplatPasses {
     }
 
     pub(crate) fn resolve(ranges: &[Range], index: u32) -> Option<(u64, u8, u32)> {
-        let (start, _, key, level) = ranges
-            .iter()
-            .find(|(start, end, ..)| index >= *start && index < *end)?;
-        Some((*key, *level, index - start))
+        let candidate = ranges.partition_point(|(start, ..)| *start <= index);
+        let (start, end, key, level) = ranges.get(candidate.checked_sub(1)?)?;
+        (index < *end).then_some((*key, *level, index - start))
     }
 
     pub(crate) fn rewind(&self, upload: &mut grana_gpu::Upload) {

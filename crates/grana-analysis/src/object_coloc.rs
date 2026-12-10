@@ -86,6 +86,7 @@ impl ObjectColocScan {
         progress: &mut dyn FnMut(usize, usize),
     ) -> Result<Option<Vec<ObjectColocValue>>, Fault> {
         let mut totals = vec![0.0f64; self.objects * OBJECT_COLOC_FIELDS];
+        let mut pairs: Vec<Vec<(f64, f64)>> = vec![Vec::new(); self.objects];
         let workers = schedule::workers(workers);
         let mut done = 0usize;
         let completed = schedule::ordered(
@@ -112,7 +113,7 @@ impl ObjectColocScan {
             |delivery| match delivery {
                 schedule::Delivery::Progress { .. } => Ok(()),
                 schedule::Delivery::Unit { value, .. } => {
-                    merge(&mut totals, &value);
+                    merge(&mut totals, &mut pairs, value);
                     done += 1;
                     progress(done, self.tiles.len());
                     Ok(())
@@ -123,7 +124,7 @@ impl ObjectColocScan {
         if !completed {
             return Ok(None);
         }
-        Ok(Some(object_values(&totals)))
+        Ok(Some(object_values(&totals, &pairs)))
     }
 }
 
@@ -208,8 +209,15 @@ struct TileContext<'a> {
     no_data: [Option<NoData>; 2],
 }
 
+struct Contribution {
+    label: u32,
+    sums: [f64; OBJECT_COLOC_FIELDS],
+    pairs: Vec<(f64, f64)>,
+}
+
 struct Tile {
     sums: Vec<f64>,
+    pairs: Vec<Vec<(f64, f64)>>,
     touched: Vec<u32>,
 }
 
@@ -217,6 +225,7 @@ impl Tile {
     fn new() -> Self {
         Self {
             sums: Vec::new(),
+            pairs: Vec::new(),
             touched: Vec::new(),
         }
     }
@@ -225,7 +234,7 @@ impl Tile {
         &mut self,
         ranges: &[Range<u32>; 3],
         context: &TileContext<'_>,
-    ) -> Result<Vec<(u32, [f64; OBJECT_COLOC_FIELDS])>, Fault> {
+    ) -> Result<Vec<Contribution>, Fault> {
         let TileContext {
             labels,
             read,
@@ -236,6 +245,7 @@ impl Tile {
         } = *context;
         if self.sums.is_empty() {
             self.sums = vec![0.0; objects * OBJECT_COLOC_FIELDS];
+            self.pairs = vec![Vec::new(); objects];
         }
         assert_eq!(
             self.sums.len(),
@@ -285,46 +295,53 @@ impl Tile {
             self.sums[base + 3] += first * first;
             self.sums[base + 4] += second * second;
             self.sums[base + 5] += first * second;
+            self.pairs[object].push((first, second));
         }
         Ok(self.take())
     }
 
-    fn take(&mut self) -> Vec<(u32, [f64; OBJECT_COLOC_FIELDS])> {
+    fn take(&mut self) -> Vec<Contribution> {
         self.touched.sort_unstable();
         let mut drained = Vec::with_capacity(self.touched.len());
         for label in self.touched.drain(..) {
             let base = (label as usize - 1) * OBJECT_COLOC_FIELDS;
-            let mut values = [0.0; OBJECT_COLOC_FIELDS];
-            values.copy_from_slice(&self.sums[base..base + OBJECT_COLOC_FIELDS]);
+            let mut sums = [0.0; OBJECT_COLOC_FIELDS];
+            sums.copy_from_slice(&self.sums[base..base + OBJECT_COLOC_FIELDS]);
             self.sums[base..base + OBJECT_COLOC_FIELDS].fill(0.0);
-            drained.push((label, values));
+            let pairs = std::mem::take(&mut self.pairs[(label as usize) - 1]);
+            drained.push(Contribution { label, sums, pairs });
         }
         drained
     }
 }
 
-fn merge(totals: &mut [f64], values: &[(u32, [f64; OBJECT_COLOC_FIELDS])]) {
-    for (label, sums) in values {
-        let base = (*label as usize - 1) * OBJECT_COLOC_FIELDS;
+fn merge(totals: &mut [f64], pairs: &mut [Vec<(f64, f64)>], values: Vec<Contribution>) {
+    for contribution in values {
+        let object = (contribution.label as usize) - 1;
+        let base = object * OBJECT_COLOC_FIELDS;
         for (target, value) in totals[base..base + OBJECT_COLOC_FIELDS]
             .iter_mut()
-            .zip(sums)
+            .zip(&contribution.sums)
         {
             *target += value;
         }
+        pairs[object].extend(contribution.pairs);
     }
 }
 
-fn object_values(totals: &[f64]) -> Vec<ObjectColocValue> {
+fn object_values(totals: &[f64], pairs: &[Vec<(f64, f64)>]) -> Vec<ObjectColocValue> {
     totals
         .as_chunks::<OBJECT_COLOC_FIELDS>()
         .0
         .iter()
-        .map(|fields| {
-            ObjectColocValue::new(
+        .enumerate()
+        .map(|(object, fields)| {
+            let mut value = ObjectColocValue::new(
                 fields[0] as u64,
                 [fields[1], fields[2], fields[3], fields[4], fields[5]],
-            )
+            );
+            value.finish_ranks(&pairs[object]);
+            value
         })
         .collect()
 }

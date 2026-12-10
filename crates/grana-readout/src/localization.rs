@@ -1,4 +1,4 @@
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use grana_volume::Level;
 
@@ -60,20 +60,14 @@ impl<'a> Frame<'a> {
 }
 
 pub struct Reader {
-    path: PathBuf,
-    blocks: Blocks,
-    place: Place,
     pixel: f32,
     width: u32,
     height: u32,
     volume: bool,
     photons: bool,
     total: u64,
-    read: u64,
-    buffer: Vec<Localization>,
+    rows: Vec<Localization>,
     start: usize,
-    last: Option<u32>,
-    eof: bool,
 }
 
 enum Blocks {
@@ -82,18 +76,16 @@ enum Blocks {
 }
 
 impl Blocks {
-    fn read(&mut self, place: &Place, out: &mut Vec<Localization>) -> Result<usize, Error> {
+    fn read(&mut self, out: &mut Vec<Row>) -> Result<usize, Error> {
         match self {
-            Self::Picasso(blocks) => blocks.read(place, out),
-            Self::Text(blocks) => blocks.read(place, out),
+            Self::Picasso(blocks) => blocks.read(out),
+            Self::Text(blocks) => blocks.read(out),
         }
     }
 }
 
 pub(super) struct Header {
     pub(super) rows: u64,
-    pub(super) first: u32,
-    pub(super) last: u32,
     pub(super) pixel: f32,
     pub(super) width: u32,
     pub(super) height: u32,
@@ -175,28 +167,57 @@ pub fn open(
         text::open(path, level, frames, report)?
             .map(|(blocks, header)| (Blocks::Text(blocks), header))
     };
-    let Some((blocks, header)) = opened else {
+    let Some((mut blocks, header)) = opened else {
         return Ok(None);
     };
     if header.rows == 0 {
         return Err(Error::table(path, "the table holds no localization"));
     }
-    let shift = shift_of(path, &header, frames)?;
+    let mut raw: Vec<Row> = Vec::with_capacity(
+        usize::try_from(header.rows).expect("a localization table fits the address space"),
+    );
+    let mut read = 0u64;
+    loop {
+        let added = blocks.read(&mut raw)?;
+        if added == 0 {
+            break;
+        }
+        read += added as u64;
+        if !report(read, header.rows) {
+            return Ok(None);
+        }
+    }
+    assert_eq!(
+        read, header.rows,
+        "a localization table holds the rows it counted"
+    );
+    let first = raw
+        .iter()
+        .map(|row| row.time)
+        .min()
+        .expect("a nonempty table");
+    let last = raw
+        .iter()
+        .map(|row| row.time)
+        .max()
+        .expect("a nonempty table");
+    let shift = shift_of(path, first, last, frames)?;
+    let place = Place { level, shift };
+    let mut rows: Vec<Localization> = raw
+        .into_iter()
+        .enumerate()
+        .map(|(at, row)| place.row(path, at as u64, row))
+        .collect::<Result<_, _>>()?;
+    rows.sort_by_key(|row| row.time);
     Ok(Some(Reader {
-        path: path.to_path_buf(),
-        blocks,
-        place: Place { level, shift },
         pixel: header.pixel,
         width: header.width,
         height: header.height,
         volume: header.volume,
         photons: header.photons,
         total: header.rows,
-        read: 0,
-        buffer: Vec::with_capacity(BLOCK),
+        rows,
         start: 0,
-        last: None,
-        eof: false,
     }))
 }
 
@@ -227,79 +248,32 @@ impl Reader {
 
     pub fn next(
         &mut self,
-        report: &mut dyn FnMut(u64, u64) -> bool,
+        _report: &mut dyn FnMut(u64, u64) -> bool,
     ) -> Result<Option<Frame<'_>>, Error> {
-        loop {
-            if self.start == self.buffer.len() {
-                if self.eof {
-                    return Ok(None);
-                }
-                if !self.fill(report)? {
-                    return Ok(None);
-                }
-                continue;
-            }
-            let time = self.buffer[self.start].time;
-            let mut end = self.start;
-            while end < self.buffer.len() && self.buffer[end].time == time {
-                end += 1;
-            }
-            if end == self.buffer.len() && !self.eof {
-                if !self.fill(report)? {
-                    return Ok(None);
-                }
-                continue;
-            }
-            let rows = &self.buffer[self.start..end];
-            self.start = end;
-            return Ok(Some(Frame { time, rows }));
+        if self.start == self.rows.len() {
+            return Ok(None);
         }
-    }
-
-    fn fill(&mut self, report: &mut dyn FnMut(u64, u64) -> bool) -> Result<bool, Error> {
-        if self.start > 0 {
-            self.buffer.drain(..self.start);
-            self.start = 0;
+        let time = self.rows[self.start].time;
+        let mut end = self.start;
+        while end < self.rows.len() && self.rows[end].time == time {
+            end += 1;
         }
-        let before = self.buffer.len();
-        let place = self.place;
-        let read = self.blocks.read(&place, &mut self.buffer)?;
-        for (offset, row) in self.buffer[before..].iter().enumerate() {
-            if let Some(last) = self.last
-                && row.time < last
-            {
-                return Err(Error::table(
-                    &self.path,
-                    format!(
-                        "the row {} carries the frame {} after the frame {last}; a localization table orders its rows by frame",
-                        self.read + offset as u64,
-                        row.time
-                    ),
-                ));
-            }
-            self.last = Some(row.time);
-        }
-        self.read += read as u64;
-        if read == 0 {
-            self.eof = true;
-        }
-        Ok(report(self.read, self.total))
+        let rows = &self.rows[self.start..end];
+        self.start = end;
+        Ok(Some(Frame { time, rows }))
     }
 }
 
-fn shift_of(path: &Path, header: &Header, frames: u32) -> Result<u32, Error> {
-    if header.last < frames {
+fn shift_of(path: &Path, first: u32, last: u32, frames: u32) -> Result<u32, Error> {
+    if last < frames {
         return Ok(0);
     }
-    if header.first >= 1 && header.last - 1 < frames {
+    if first >= 1 && last - 1 < frames {
         return Ok(1);
     }
     Err(Error::table(
         path,
-        format!(
-            "the table carries the frames {} to {} and the dataset holds {frames}",
-            header.first, header.last
-        ),
+        format!("the table carries the frames {first} to {last} and the dataset holds {frames}"),
     ))
 }
 

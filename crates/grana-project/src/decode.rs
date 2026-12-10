@@ -11,8 +11,9 @@ use grana_measure::{
 };
 use grana_measure::{
     COLOC_BINS_MAX, COLOC_BINS_MIN, COLOC_BLOCK_MAX, COLOC_PERMUTATIONS_MAX, ColocCell, ColocCost,
-    ColocFrame, ColocJoint, ColocMetric, ColocMoments, ColocPair, ColocSeries, ColocSeriesInfo,
-    ColocSettings, ColocSignificance, ColocThresholds, ObjectColoc, ObjectColocValue,
+    ColocFrame, ColocJoint, ColocMetric, ColocMoments, ColocPair, ColocRanks, ColocSeries,
+    ColocSeriesInfo, ColocSeriesParts, ColocSettings, ColocSignificance, ColocThresholds,
+    ObjectColoc, ObjectColocValue,
 };
 use grana_object::{
     CellSet, FilamentSet, FilamentStatistics, FilamentTopology, IntensityTable, Link,
@@ -1697,7 +1698,11 @@ impl Decode for ObjectColocValue {
         if !sums.iter().all(|sum| sum.is_finite() && *sum >= 0.0) {
             return Err(FAULT_VALUE);
         }
-        Ok(Self::new(voxels, sums))
+        let mut value = Self::new(voxels, sums);
+        if reader.since(112) {
+            value.set_ranks(decode_ranks(reader)?);
+        }
+        Ok(value)
     }
 }
 
@@ -2383,7 +2388,11 @@ impl Decode for ColocSeries {
         {
             return Err(FAULT_SHAPE);
         }
-        Ok(Self::from_parts(
+        let ranks = match reader.since(112) {
+            true => decode_ranks(reader)?,
+            false => ColocRanks::default(),
+        };
+        Ok(Self::from_parts(ColocSeriesParts {
             pair,
             info,
             bins,
@@ -2391,7 +2400,8 @@ impl Decode for ColocSeries {
             joint,
             significance,
             cost,
-        ))
+            ranks,
+        }))
     }
 }
 
@@ -2453,7 +2463,11 @@ impl Decode for ColocFrame {
         if moments.voxels() != raw.voxels() {
             return Err(FAULT_SHAPE);
         }
-        Ok(Self::from_parts(moments, raw, a_by_b, b_by_a))
+        let mut frame = Self::from_parts(moments, raw, a_by_b, b_by_a);
+        if reader.since(112) {
+            frame.set_ranks(decode_ranks(reader)?);
+        }
+        Ok(frame)
     }
 }
 
@@ -2577,6 +2591,17 @@ fn stable(value: f64) -> Result<f64, &'static str> {
     } else {
         Err(FAULT_VALUE)
     }
+}
+
+fn decode_ranks(reader: &mut Reader<'_>) -> Result<ColocRanks, &'static str> {
+    let spearman = Option::<f64>::decode(reader)?;
+    let icq = Option::<f64>::decode(reader)?;
+    if spearman.is_some_and(|value| !value.is_finite() || !(-1.0..=1.0).contains(&value))
+        || icq.is_some_and(|value| !value.is_finite() || !(-0.5..=0.5).contains(&value))
+    {
+        return Err(FAULT_VALUE);
+    }
+    Ok(ColocRanks::new(spearman, icq))
 }
 
 fn precise(reader: &mut Reader<'_>, since: u32) -> Result<f64, &'static str> {

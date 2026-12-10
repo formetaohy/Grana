@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 
 use grana_volume::Level;
 
-use super::{BLOCK, Header, Localization, Place, Row, frame, group, narrow, normalize};
+use super::{BLOCK, Header, Row, frame, group, narrow, normalize};
 use crate::error::Error;
 
 const UNIT_NANOMETER: f64 = 0.001;
@@ -125,8 +125,6 @@ pub(super) fn open(
     let extent = level.extent();
     let header = Header {
         rows: survey.rows,
-        first: survey.first,
-        last: survey.last,
         pixel: (level.voxel()[0] * 1000.0).max(f32::MIN_POSITIVE),
         width: extent.x(),
         height: extent.y(),
@@ -205,11 +203,7 @@ pub(super) struct Blocks {
 }
 
 impl Blocks {
-    pub(super) fn read(
-        &mut self,
-        place: &Place,
-        out: &mut Vec<Localization>,
-    ) -> Result<usize, Error> {
+    pub(super) fn read(&mut self, out: &mut Vec<Row>) -> Result<usize, Error> {
         let mut added = 0usize;
         while added < BLOCK {
             let Some(line) = self.lines.next()? else {
@@ -217,8 +211,14 @@ impl Blocks {
             };
             let fields = split(self.lines.text(), self.columns.delimiter);
             let at = self.read + added as u64;
-            let row = row(&self.path, &self.columns, &self.scales, &fields, line, at)?;
-            out.push(place.row(&self.path, at, row)?);
+            out.push(row(
+                &self.path,
+                &self.columns,
+                &self.scales,
+                &fields,
+                line,
+                at,
+            )?);
             added += 1;
         }
         self.read += added as u64;
@@ -227,8 +227,6 @@ impl Blocks {
 }
 
 struct Survey {
-    first: u32,
-    last: u32,
     rows: u64,
 }
 
@@ -238,11 +236,7 @@ fn survey(
     columns: &Columns,
     report: &mut dyn FnMut(u64, u64) -> bool,
 ) -> Result<Option<Survey>, Error> {
-    let mut survey = Survey {
-        first: 0,
-        last: 0,
-        rows: 0,
-    };
+    let mut survey = Survey { rows: 0 };
     while let Some(line) = lines.next()? {
         let fields = split(lines.text(), columns.delimiter);
         for space in Space::ALL {
@@ -252,14 +246,7 @@ fn survey(
             number(path, &fields, column, line)?;
         }
         if let Some(column) = columns.frame {
-            let value = frame(path, number(path, &fields, column, line)?, survey.rows)?;
-            if survey.rows == 0 {
-                survey.first = value;
-                survey.last = value;
-            } else {
-                survey.first = survey.first.min(value);
-                survey.last = survey.last.max(value);
-            }
+            frame(path, number(path, &fields, column, line)?, survey.rows)?;
         }
         survey.rows += 1;
         if survey.rows.is_multiple_of(PROGRESS_STRIDE) && !report(survey.rows, 0) {

@@ -3,7 +3,7 @@ use std::path::{Path, PathBuf};
 use grana_volume::Level;
 use hdf5_pure::{Dataset, Datatype, File};
 
-use super::{BLOCK, Header, Localization, Place, Row, frame, group, narrow, normalize};
+use super::{BLOCK, Header, Row, frame, group, narrow, normalize};
 use crate::error::Error;
 use crate::number;
 
@@ -63,24 +63,15 @@ pub(super) fn open(path: &Path, level: Level, frames: u32) -> Result<(Blocks, He
     let columns = Columns::new(&decoder, path, frames)?;
     let pixel = pixel_size(&file, path, level);
     let [width, height] = field(&file, path, level);
-    let [first, last] = match columns.frame {
-        Some(column) => [
-            probe(&dataset, &decoder, column, 0, path)?,
-            probe(&dataset, &decoder, column, rows - 1, path)?,
-        ],
-        None => [0, 0],
-    };
-    let voxel = level.voxel();
     let header = Header {
         rows,
-        first,
-        last,
         pixel: (pixel * 1000.0) as f32,
         width,
         height,
         volume: columns.z.is_some(),
         photons: columns.photons.is_some(),
     };
+    let voxel = level.voxel();
     let blocks = Blocks {
         dataset,
         decoder,
@@ -92,31 +83,6 @@ pub(super) fn open(path: &Path, level: Level, frames: u32) -> Result<(Blocks, He
         path: path.to_path_buf(),
     };
     Ok((blocks, header))
-}
-
-fn probe(
-    dataset: &Dataset,
-    decoder: &Decoder,
-    column: usize,
-    at: u64,
-    path: &Path,
-) -> Result<u32, Error> {
-    let raw = dataset
-        .read_raw_rows(at, 1)
-        .map_err(|error| Error::table(path, error.to_string()))?;
-    if raw.len() < decoder.record {
-        return Err(Error::table(
-            path,
-            format!("the row {at} is missing from the table"),
-        ));
-    }
-    let value = decoder.value(&raw, 0, column).ok_or_else(|| {
-        Error::table(
-            path,
-            format!("the row {at} carries no readable {}", decoder.name(column)),
-        )
-    })?;
-    frame(path, value, at)
 }
 
 pub(super) struct Blocks {
@@ -131,11 +97,7 @@ pub(super) struct Blocks {
 }
 
 impl Blocks {
-    pub(super) fn read(
-        &mut self,
-        place: &Place,
-        out: &mut Vec<Localization>,
-    ) -> Result<usize, Error> {
+    pub(super) fn read(&mut self, out: &mut Vec<Row>) -> Result<usize, Error> {
         if self.next >= self.total {
             return Ok(0);
         }
@@ -197,17 +159,13 @@ impl Blocks {
                 Some(column) => group(&self.path, value(column)?, at)?,
                 None => None,
             };
-            out.push(place.row(
-                &self.path,
-                at,
-                Row {
-                    time,
-                    center,
-                    sigma,
-                    quality,
-                    group,
-                },
-            )?);
+            out.push(Row {
+                time,
+                center,
+                sigma,
+                quality,
+                group,
+            });
         }
         self.next += count as u64;
         Ok(count)

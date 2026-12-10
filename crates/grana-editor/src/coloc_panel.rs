@@ -324,6 +324,8 @@ fn diagnostics<'a>(
             grana_i18n::coloc::scope(language),
             "Pearson",
             grana_i18n::coloc::overlap(language),
+            "Spearman",
+            "ICQ",
             "M1",
             "M2",
             grana_i18n::coloc::voxels(language),
@@ -403,18 +405,20 @@ fn diagnostics<'a>(
     cards
 }
 
-fn statistic_widths(available: f32) -> [f32; 7] {
-    let base: [f32; 7] = [48.0, 50.0, 50.0, 38.0, 38.0, 46.0, 44.0];
+fn statistic_widths(available: f32) -> [f32; 9] {
+    let base: [f32; 9] = [42.0, 44.0, 44.0, 54.0, 36.0, 34.0, 34.0, 42.0, 34.0];
     let sum = base.iter().sum::<f32>();
     let scale = (available / sum).max(0.85);
     base.map(|width| width * scale)
 }
 
-fn metrics_values(statistics: ColocStatistics) -> [String; 6] {
+fn metrics_values(statistics: ColocStatistics) -> [String; 8] {
     let manders = statistics.manders();
     [
         number(statistics.pearson()),
         number(statistics.overlap()),
+        number(statistics.spearman()),
+        number(statistics.icq()),
         number(manders[0]),
         number(manders[1]),
         statistics.voxels().to_string(),
@@ -428,8 +432,8 @@ fn metrics_values(statistics: ColocStatistics) -> [String; 6] {
 fn metric_row(
     painter: &mut grana_ui::Painter<'_>,
     min: Vec2,
-    values: &[String; 6],
-    widths: &[f32; 7],
+    values: &[String; 8],
+    widths: &[f32; 9],
     style: TextStyle,
 ) {
     let mut left = min.x + widths[0];

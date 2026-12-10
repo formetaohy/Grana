@@ -5,7 +5,7 @@ use super::super::signature::digest;
 use super::super::view::View;
 use super::super::*;
 use crate::atlas::Standing;
-use crate::schema::Versions;
+use crate::schema::{Digest, Versions};
 use crate::window::Window;
 use grana_volume::{BrickGrid, Reel};
 
@@ -264,9 +264,14 @@ fn mix(set: &HashSet<BrickRequest>) -> u64 {
     let mut xor = 0u64;
     let mut sum = 0u64;
     for request in set {
-        let mut hasher = DefaultHasher::new();
-        request.hash(&mut hasher);
-        let value = hasher.finish();
+        let mut value = Digest::new();
+        value.mix(u64::from(request.time) | (request.level as u64) << 32);
+        value.mix(u64::from(request.coord.x()) | u64::from(request.coord.y()) << 32);
+        value.mix(u64::from(request.coord.z()));
+        for channel in request.channels.iter() {
+            value.mix(channel as u64 + 1);
+        }
+        let value = value.finish();
         xor ^= value;
         sum = sum.wrapping_add(value);
     }

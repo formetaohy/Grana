@@ -33,6 +33,20 @@ impl<T: Pod> Table<T> {
         grown
     }
 
+    pub fn write_at(&mut self, upload: &mut Upload, offset: usize, rows: &[T]) {
+        assert!(
+            offset + rows.len() <= self.capacity,
+            "a table slice lies inside the table it writes"
+        );
+        if !rows.is_empty() {
+            upload.buffer(
+                &self.buffer,
+                (offset * size_of::<T>()) as u64,
+                cast_slice(rows),
+            );
+        }
+    }
+
     pub fn reserve(&mut self, device: &Device, capacity: usize) -> bool {
         if capacity <= self.capacity {
             return false;

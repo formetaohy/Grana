@@ -72,7 +72,7 @@ pub(super) fn coloc_metrics(
         .into_iter()
         .map(|metric| {
             let label = match metric {
-                ColocMetric::Pearson => metric.label(),
+                ColocMetric::Pearson | ColocMetric::Spearman | ColocMetric::Icq => metric.label(),
                 ColocMetric::Overlap => grana_i18n::object::overlap(language),
             };
             (

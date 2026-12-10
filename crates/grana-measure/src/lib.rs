@@ -30,9 +30,9 @@ pub use classifier::{Classifier, ClassifierState, SCORE_KEY, SCORE_LABEL};
 pub use cluster::{ClusterSample, ClusteredWelch};
 pub use coloc::{
     COLOC_BINS_MAX, COLOC_BINS_MIN, COLOC_BLOCK_MAX, COLOC_PERMUTATIONS_MAX, ColocCell, ColocCost,
-    ColocFrame, ColocJoint, ColocMetric, ColocMoments, ColocPair, ColocPrecision, ColocSample,
-    ColocSeries, ColocSeriesInfo, ColocSettings, ColocSignificance, ColocStatistics,
-    ColocThresholdRange, ColocThresholds, ObjectColoc, ObjectColocValue,
+    ColocFrame, ColocJoint, ColocMetric, ColocMoments, ColocPair, ColocPrecision, ColocRanks,
+    ColocSample, ColocSeries, ColocSeriesInfo, ColocSeriesParts, ColocSettings, ColocSignificance,
+    ColocStatistics, ColocThresholdRange, ColocThresholds, ObjectColoc, ObjectColocValue,
 };
 pub use column::{
     Column, Dimension, Unit, area_key, dimension_of, header_of, length_key, speed_key, volume_key,

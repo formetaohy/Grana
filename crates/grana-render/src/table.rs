@@ -132,6 +132,9 @@ pub(crate) struct SceneTable {
     labels: Table<[f32; 2]>,
     palettes: Vec<Option<PaletteCache>>,
     thresholds: Vec<Option<f32>>,
+    written_channels: Vec<Option<ChannelData>>,
+    written_labels: Vec<Option<Vec<[f32; 2]>>>,
+    written_spans: Vec<u32>,
     coverage: Coverage,
     floor: f32,
     packs: [u32; 4],
@@ -211,6 +214,9 @@ impl SceneTable {
             labels: labels_table,
             palettes: (0..channels).map(|_| None).collect(),
             thresholds: vec![None; channels],
+            written_channels: vec![None; channels],
+            written_labels: vec![None; channels],
+            written_spans: Vec::new(),
             coverage,
             floor: 0.0,
             packs: [0; 4],
@@ -230,7 +236,7 @@ impl SceneTable {
 
     pub(crate) fn publish(
         &mut self,
-        device: &Device,
+        _device: &Device,
         upload: &mut Upload,
         pyramid: &Pyramid,
         rows: &[ChannelRow],
@@ -240,19 +246,63 @@ impl SceneTable {
             self.coverage.channels(),
             "the scene carries one row per channel"
         );
+        let mut stale: Vec<usize> = Vec::new();
         for (index, row) in rows.iter().enumerate() {
-            self.build_palette(index, row);
+            if self.build_palette(index, row) {
+                stale.push(index);
+            }
         }
         let data = channel_data(rows, &self.thresholds, pyramid, self.coverage);
-        self.channels.write(device, upload, &data.rows);
-        let palette = self.palette_data(rows);
-        self.palette.write(device, upload, &palette);
-        let labels = label_data(rows);
+        for (index, row) in data.rows.iter().enumerate() {
+            if self.written_channels[index]
+                .is_none_or(|written| bytemuck::bytes_of(&written) != bytemuck::bytes_of(row))
+            {
+                self.channels.write_at(upload, index, &[*row]);
+                self.written_channels[index] = Some(*row);
+            }
+        }
+        for index in stale {
+            let cache = self.palettes[index]
+                .as_ref()
+                .expect("a published row holds a built palette");
+            self.palette
+                .write_at(upload, self.coverage.base(index), &cache.entries);
+        }
+        let spans: Vec<u32> = rows
+            .iter()
+            .map(|row| row.labels.as_ref().map_or(0, Labels::span))
+            .collect();
         assert!(
-            labels.len() <= self.labels_capacity,
+            spans.iter().map(|span| *span as usize).sum::<usize>() <= self.labels_capacity,
             "the label table holds every label of the scene"
         );
-        self.labels.write(device, upload, &labels);
+        if spans != self.written_spans {
+            self.written_labels.fill(None);
+            self.written_spans = spans.clone();
+        }
+        let mut base = 0usize;
+        for (index, row) in rows.iter().enumerate() {
+            let span = spans[index] as usize;
+            if span > 0 {
+                let entries: Vec<[f32; 2]> = row
+                    .labels
+                    .as_ref()
+                    .expect("a spanned channel carries labels")
+                    .rows()
+                    .iter()
+                    .map(|label| [label.alpha(), f32::from(u8::from(label.selected()))])
+                    .collect();
+                assert_eq!(entries.len(), span, "a label table names every label");
+                let unchanged = self.written_labels[index]
+                    .as_ref()
+                    .is_some_and(|written| written == &entries);
+                if !unchanged {
+                    self.labels.write_at(upload, base, &entries);
+                    self.written_labels[index] = Some(entries);
+                }
+            }
+            base += span;
+        }
         self.floor = data.floor;
         self.packs = data.packs;
     }
@@ -278,7 +328,7 @@ impl SceneTable {
         );
     }
 
-    fn build_palette(&mut self, index: usize, row: &ChannelRow) {
+    fn build_palette(&mut self, index: usize, row: &ChannelRow) -> bool {
         let width = self.coverage.width(index);
         let stale = match &self.palettes[index] {
             Some(cache) => {
@@ -291,7 +341,7 @@ impl SceneTable {
             None => true,
         };
         if !stale {
-            return;
+            return false;
         }
         assert!(
             row.transfer.table_len().is_none_or(|len| len <= width),
@@ -317,20 +367,7 @@ impl SceneTable {
             histogram: row.histogram.clone(),
             entries: palette_entries(&lut),
         });
-    }
-
-    fn palette_data(&self, rows: &[ChannelRow]) -> Vec<[f32; 4]> {
-        let mut table = vec![[0.0f32; 4]; self.coverage.entries()];
-        for (index, _row) in rows.iter().enumerate() {
-            let cache = self.palettes[index]
-                .as_ref()
-                .expect("a published row holds a built palette");
-            let base = self.coverage.base(index);
-            for (offset, entry) in cache.entries.iter().copied().enumerate() {
-                table[base + offset] = entry;
-            }
-        }
-        table
+        true
     }
 }
 
@@ -377,19 +414,6 @@ fn scene_group(device: &Device, layouts: &Layouts, binding: &SceneBinding<'_>) -
             },
         ],
     })
-}
-
-fn label_data(rows: &[ChannelRow]) -> Vec<[f32; 2]> {
-    let mut table = Vec::new();
-    for row in rows {
-        let Some(labels) = row.labels.as_ref() else {
-            continue;
-        };
-        for label in labels.rows() {
-            table.push([label.alpha(), f32::from(u8::from(label.selected()))]);
-        }
-    }
-    table
 }
 
 fn palette_entries(lut: &[[f32; 4]]) -> Vec<[f32; 4]> {

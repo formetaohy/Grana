@@ -1502,6 +1502,8 @@ impl Encode for ColocSeries {
         self.joint().encode(writer);
         self.significance().encode(writer);
         self.cost().encode(writer);
+        self.total().spearman().encode(writer);
+        self.total().icq().encode(writer);
     }
 }
 
@@ -1535,6 +1537,8 @@ impl Encode for ColocFrame {
         self.raw().encode(writer);
         self.a_by_b().encode(writer);
         self.b_by_a().encode(writer);
+        self.spearman().encode(writer);
+        self.icq().encode(writer);
     }
 }
 
@@ -1566,6 +1570,8 @@ impl Encode for ObjectColocValue {
         for value in self.sums() {
             writer.f64(value);
         }
+        self.spearman().encode(writer);
+        self.icq().encode(writer);
     }
 }
 

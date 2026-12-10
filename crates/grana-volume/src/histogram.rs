@@ -9,6 +9,7 @@ pub struct Histogram {
     range: Intensity,
     counts: Vec<u32>,
     cumulative: OnceLock<Vec<u64>>,
+    digest: OnceLock<u64>,
 }
 
 impl PartialEq for Histogram {
@@ -23,6 +24,7 @@ impl Histogram {
             range,
             counts: vec![0; BINS],
             cumulative: OnceLock::new(),
+            digest: OnceLock::new(),
         }
     }
 
@@ -35,6 +37,7 @@ impl Histogram {
         let bin = (scaled.floor().clamp(0.0, (BINS - 1) as f64)) as usize;
         self.counts[bin] += 1;
         self.cumulative = OnceLock::new();
+        self.digest = OnceLock::new();
     }
 
     pub(crate) fn merge(&mut self, other: &Self) {
@@ -46,6 +49,24 @@ impl Histogram {
             *held += *added;
         }
         self.cumulative = OnceLock::new();
+        self.digest = OnceLock::new();
+    }
+
+    pub fn digest(&self) -> u64 {
+        *self.digest.get_or_init(|| {
+            let mut value = 0x6a09_e667_f3bc_c909u64;
+            let mut mix = |word: u64| {
+                value = (value ^ word)
+                    .wrapping_mul(0x0000_0100_0000_01b3)
+                    .rotate_left(23);
+            };
+            mix(u64::from(self.range.min().to_bits()));
+            mix(u64::from(self.range.max().to_bits()));
+            for count in &self.counts {
+                mix(u64::from(*count));
+            }
+            value ^ (value >> 31)
+        })
     }
 
     fn prefix(&self) -> &[u64] {

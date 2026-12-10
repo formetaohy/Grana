@@ -360,11 +360,34 @@ impl ColocMoments {
     }
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct ColocRanks {
+    spearman: Option<f64>,
+    icq: Option<f64>,
+}
+
+impl ColocRanks {
+    pub fn new(spearman: Option<f64>, icq: Option<f64>) -> Self {
+        let (spearman, icq) = checked_ranks(spearman, icq);
+        Self { spearman, icq }
+    }
+
+    pub fn spearman(self) -> Option<f64> {
+        self.spearman
+    }
+
+    pub fn icq(self) -> Option<f64> {
+        self.icq
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct ColocStatistics {
     voxels: u64,
     pearson: Option<f64>,
     overlap: Option<f64>,
+    spearman: Option<f64>,
+    icq: Option<f64>,
     manders: [Option<f64>; 2],
     significance: Option<ColocSignificance>,
 }
@@ -380,6 +403,14 @@ impl ColocStatistics {
 
     pub fn overlap(self) -> Option<f64> {
         self.overlap
+    }
+
+    pub fn spearman(self) -> Option<f64> {
+        self.spearman
+    }
+
+    pub fn icq(self) -> Option<f64> {
+        self.icq
     }
 
     pub fn manders(self) -> [Option<f64>; 2] {
@@ -485,6 +516,7 @@ pub struct ColocFrame {
     raw: ColocMoments,
     a_by_b: Vec<f64>,
     b_by_a: Vec<f64>,
+    ranks: ColocRanks,
 }
 
 impl ColocFrame {
@@ -495,6 +527,7 @@ impl ColocFrame {
             raw: ColocMoments::default(),
             a_by_b: vec![0.0; bins],
             b_by_a: vec![0.0; bins],
+            ranks: ColocRanks::default(),
         }
     }
 
@@ -517,7 +550,33 @@ impl ColocFrame {
             raw,
             a_by_b,
             b_by_a,
+            ranks: ColocRanks::default(),
         }
+    }
+
+    pub fn ranks(&self) -> ColocRanks {
+        self.ranks
+    }
+
+    pub fn spearman(&self) -> Option<f64> {
+        self.ranks.spearman()
+    }
+
+    pub fn icq(&self) -> Option<f64> {
+        self.ranks.icq()
+    }
+
+    pub fn set_ranks(&mut self, ranks: ColocRanks) {
+        self.ranks = ranks;
+    }
+
+    pub fn finish_ranks(&mut self, pairs: &[(f64, f64)]) {
+        assert_eq!(
+            pairs.len() as u64,
+            self.raw.voxels(),
+            "ranked pairs count the voxels of their frame"
+        );
+        self.ranks = ranks_of(self.raw, pairs);
     }
 
     pub fn bins(&self) -> usize {
@@ -555,6 +614,7 @@ impl ColocFrame {
             self.bins() == other.bins(),
             "colocalization frames merge at one bin resolution"
         );
+        self.ranks = ColocRanks::default();
         self.moments.merge(&other.moments);
         self.raw.merge(&other.raw);
         for (target, source) in self.a_by_b.iter_mut().zip(&other.a_by_b) {
@@ -574,6 +634,8 @@ impl ColocFrame {
             voxels: self.raw.voxels(),
             pearson: self.raw.pearson(),
             overlap: self.raw.overlap(),
+            spearman: self.ranks.spearman(),
+            icq: self.ranks.icq(),
             manders: [first, second],
             significance: None,
         }
@@ -599,16 +661,29 @@ pub struct ColocSeries {
     cost: ColocCost,
 }
 
+pub struct ColocSeriesParts {
+    pub pair: ColocPair,
+    pub info: ColocSeriesInfo,
+    pub bins: usize,
+    pub frames: Vec<ColocFrame>,
+    pub joint: ColocJoint,
+    pub significance: Option<ColocSignificance>,
+    pub cost: ColocCost,
+    pub ranks: ColocRanks,
+}
+
 impl ColocSeries {
-    pub fn from_parts(
-        pair: ColocPair,
-        info: ColocSeriesInfo,
-        bins: usize,
-        frames: Vec<ColocFrame>,
-        joint: ColocJoint,
-        significance: Option<ColocSignificance>,
-        cost: ColocCost,
-    ) -> Self {
+    pub fn from_parts(parts: ColocSeriesParts) -> Self {
+        let ColocSeriesParts {
+            pair,
+            info,
+            bins,
+            frames,
+            joint,
+            significance,
+            cost,
+            ranks,
+        } = parts;
         assert!(!frames.is_empty(), "a colocalization series covers a frame");
         assert!(
             (COLOC_BINS_MIN..=COLOC_BINS_MAX).contains(&bins),
@@ -637,6 +712,7 @@ impl ColocSeries {
         for frame in &frames {
             total.merge(frame);
         }
+        total.set_ranks(ranks);
         let voxels = total.moments().voxels();
         assert!(
             voxels > 0,
@@ -748,6 +824,8 @@ impl ColocSeries {
             "voxels",
             "pearson",
             "overlap",
+            "spearman",
+            "icq",
             "manders_a",
             "manders_b",
             "p",
@@ -777,6 +855,8 @@ impl ColocSeries {
             let voxels = statistics.voxels().to_string();
             let pearson = option(statistics.pearson());
             let overlap = option(statistics.overlap());
+            let spearman = option(statistics.spearman());
+            let icq = option(statistics.icq());
             let manders = statistics.manders();
             let first = option(manders[0]);
             let second = option(manders[1]);
@@ -786,6 +866,8 @@ impl ColocSeries {
                 &voxels,
                 &pearson,
                 &overlap,
+                &spearman,
+                &icq,
                 &first,
                 &second,
                 &p,
@@ -814,15 +896,19 @@ impl ColocSeries {
 pub enum ColocMetric {
     Pearson,
     Overlap,
+    Spearman,
+    Icq,
 }
 
 impl ColocMetric {
-    pub const ALL: [Self; 2] = [Self::Pearson, Self::Overlap];
+    pub const ALL: [Self; 4] = [Self::Pearson, Self::Overlap, Self::Spearman, Self::Icq];
 
     pub fn index(self) -> u8 {
         match self {
             Self::Pearson => 0,
             Self::Overlap => 1,
+            Self::Spearman => 2,
+            Self::Icq => 3,
         }
     }
 
@@ -834,6 +920,8 @@ impl ColocMetric {
         match self {
             Self::Pearson => "pearson",
             Self::Overlap => "overlap",
+            Self::Spearman => "spearman",
+            Self::Icq => "icq",
         }
     }
 
@@ -841,6 +929,8 @@ impl ColocMetric {
         match self {
             Self::Pearson => "Pearson",
             Self::Overlap => "Overlap",
+            Self::Spearman => "Spearman",
+            Self::Icq => "ICQ",
         }
     }
 
@@ -865,13 +955,36 @@ impl ColocMetric {
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct ObjectColocValue {
     moments: ColocMoments,
+    ranks: ColocRanks,
 }
 
 impl ObjectColocValue {
     pub fn new(voxels: u64, sums: [f64; 5]) -> Self {
         Self {
             moments: ColocMoments::new(voxels, sums),
+            ranks: ColocRanks::default(),
         }
+    }
+
+    pub fn spearman(self) -> Option<f64> {
+        self.ranks.spearman()
+    }
+
+    pub fn icq(self) -> Option<f64> {
+        self.ranks.icq()
+    }
+
+    pub fn set_ranks(&mut self, ranks: ColocRanks) {
+        self.ranks = ranks;
+    }
+
+    pub fn finish_ranks(&mut self, pairs: &[(f64, f64)]) {
+        assert_eq!(
+            pairs.len() as u64,
+            self.moments.voxels(),
+            "ranked pairs count the voxels of their object"
+        );
+        self.ranks = ranks_of(self.moments, pairs);
     }
 
     pub fn voxels(self) -> u64 {
@@ -894,6 +1007,8 @@ impl ObjectColocValue {
         match metric {
             ColocMetric::Pearson => self.moments.pearson(),
             ColocMetric::Overlap => self.moments.overlap(),
+            ColocMetric::Spearman => self.ranks.spearman(),
+            ColocMetric::Icq => self.ranks.icq(),
         }
     }
 }
@@ -993,4 +1108,71 @@ fn otsu(counts: &[u64]) -> f32 {
 
 fn option(value: Option<f64>) -> String {
     value.map_or_else(String::new, |value| format!("{value:.6}"))
+}
+
+fn checked_ranks(spearman: Option<f64>, icq: Option<f64>) -> (Option<f64>, Option<f64>) {
+    assert!(
+        spearman.is_none_or(|value| value.is_finite() && (-1.0..=1.0).contains(&value)),
+        "a spearman rank correlation lies between -1 and 1"
+    );
+    assert!(
+        icq.is_none_or(|value| value.is_finite() && (-0.5..=0.5).contains(&value)),
+        "an intensity correlation quotient lies between -0.5 and 0.5"
+    );
+    (spearman, icq)
+}
+
+fn ranks_of(moments: ColocMoments, pairs: &[(f64, f64)]) -> ColocRanks {
+    assert!(
+        pairs
+            .iter()
+            .all(|(first, second)| first.is_finite() && second.is_finite()),
+        "ranked samples are finite intensities"
+    );
+    if pairs.is_empty() {
+        return ColocRanks::default();
+    }
+    let voxels = moments.voxels() as f64;
+    let [sum_a, sum_b, ..] = moments.sums();
+    rank_statistics(pairs, [sum_a / voxels, sum_b / voxels])
+}
+
+fn rank_statistics(pairs: &[(f64, f64)], means: [f64; 2]) -> ColocRanks {
+    let count = pairs.len();
+    let value = |index: usize, axis: usize| {
+        if axis == 0 {
+            pairs[index].0
+        } else {
+            pairs[index].1
+        }
+    };
+    let mut ranked: [Vec<f64>; 2] = [vec![0.0; count], vec![0.0; count]];
+    for (axis, ranks) in ranked.iter_mut().enumerate() {
+        let mut order: Vec<usize> = (0..count).collect();
+        order.sort_unstable_by(|&left, &right| value(left, axis).total_cmp(&value(right, axis)));
+        let mut start = 0usize;
+        while start < count {
+            let mut end = start + 1;
+            while end < count && value(order[end], axis) == value(order[start], axis) {
+                end += 1;
+            }
+            let midrank = (start + end - 1) as f64 / 2.0 + 1.0;
+            for &index in &order[start..end] {
+                ranks[index] = midrank;
+            }
+            start = end;
+        }
+    }
+    let mut correlation = Pearson::default();
+    for index in 0..count {
+        correlation.push(ranked[0][index], ranked[1][index]);
+    }
+    let positive = pairs
+        .iter()
+        .filter(|(first, second)| (first - means[0]) * (second - means[1]) > 0.0)
+        .count();
+    ColocRanks::new(
+        correlation.value(),
+        Some(positive as f64 / count as f64 - 0.5),
+    )
 }
