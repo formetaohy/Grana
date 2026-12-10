@@ -542,6 +542,45 @@ impl ScoreRow<'_> {
     }
 }
 
+pub(crate) fn admits(score: f32, threshold: f32) -> bool {
+    score >= threshold
+}
+
+pub(crate) enum Field {
+    Local(BlockField),
+    Raw,
+}
+
+impl Field {
+    pub(crate) fn row(&self, key: RowKey) -> FieldRow<'_> {
+        match self {
+            Self::Local(field) => FieldRow::Local(field.row(key)),
+            Self::Raw => FieldRow::Raw,
+        }
+    }
+
+    pub(crate) fn block(&self) -> Option<&BlockField> {
+        match self {
+            Self::Local(field) => Some(field),
+            Self::Raw => None,
+        }
+    }
+}
+
+pub(crate) enum FieldRow<'a> {
+    Local(Row<'a>),
+    Raw,
+}
+
+impl FieldRow<'_> {
+    pub(crate) fn score(&mut self, x: i64, value: f32) -> f32 {
+        match self {
+            Self::Local(row) => row.contrast(x, value),
+            Self::Raw => value,
+        }
+    }
+}
+
 fn finish(
     anchor: [i64; 3],
     origin: [i64; 3],

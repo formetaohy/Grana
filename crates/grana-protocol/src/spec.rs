@@ -3705,8 +3705,8 @@ impl SourceSpec {
                 if !diameter_z.is_none_or(|z| z.is_finite() && z > 0.0) {
                     return invalid("needs a positive spot depth".to_string());
                 }
-                if !(0.0..=1.0).contains(contrast) {
-                    return invalid("needs a unit contrast threshold".to_string());
+                if !(contrast.is_finite() && *contrast >= 0.0) {
+                    return invalid("needs a non-negative contrast threshold".to_string());
                 }
             }
             Self::Surfaces {

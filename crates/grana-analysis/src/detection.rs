@@ -12,7 +12,7 @@ use grana_volume::{Intensity, NoData, VoxelData};
 
 use self::spill::Storage;
 use crate::budget::Budget;
-use crate::local::{BlockField, BlockLevels};
+use crate::local::{BlockLevels, Field};
 
 const BAND: u32 = 32;
 
@@ -28,6 +28,7 @@ pub(crate) struct Plan<'a> {
     pub(crate) intensity: Intensity,
     pub(crate) no_data: Option<NoData>,
     pub(crate) image_bytes: u64,
+    pub(crate) block_field: bool,
     pub(crate) budget: Budget,
     pub(crate) cancel: &'a AtomicBool,
     pub(crate) read: &'a Read<'a>,
@@ -35,7 +36,7 @@ pub(crate) struct Plan<'a> {
 
 pub(crate) struct Build {
     pub(crate) image: DetectionImage,
-    pub(crate) field: BlockField,
+    pub(crate) field: Field,
 }
 
 pub(crate) struct DetectionImage {
@@ -58,7 +59,7 @@ pub(crate) struct Patch<'a> {
 }
 
 struct Production<'a> {
-    levels: BlockLevels,
+    levels: Option<BlockLevels>,
     kernels: &'a [Vec<f32>; 3],
     radius: usize,
     workers: usize,
@@ -85,6 +86,7 @@ impl Plan<'_> {
             intensity,
             no_data,
             image_bytes,
+            block_field,
             budget,
             cancel,
             read,
@@ -116,7 +118,8 @@ impl Plan<'_> {
         let bands = (cover[2].end - cover[2].start).div_ceil(band) as usize;
         let mut done = 0usize;
         let mut production = Production {
-            levels: BlockLevels::new(anchor, region, cover.clone(), intensity, budget),
+            levels: block_field
+                .then(|| BlockLevels::new(anchor, region, cover.clone(), intensity, budget)),
             kernels,
             radius: kernels[2].len() / 2,
             workers: budget.workers(),
@@ -198,7 +201,10 @@ impl Plan<'_> {
         }
         Ok(Some(Build {
             image,
-            field: production.levels.finish(),
+            field: match production.levels {
+                Some(levels) => Field::Local(levels.finish()),
+                None => Field::Raw,
+            },
         }))
     }
 }
@@ -226,14 +232,18 @@ impl DetectionImage {
                 let offset = (start - low) as usize * plane;
                 let values = &mut store[offset..offset + planes * plane];
                 target(values);
-                levels.push(start, values, planes);
+                if let Some(levels) = levels.as_mut() {
+                    levels.push(start, values, planes);
+                }
             }
             Storage::Spill(scratch) => {
                 let mut values = vec![0.0f32; planes * plane];
                 target(&mut values);
                 let offset = (start - low) as usize * plane;
                 spill::write(scratch, offset, &values)?;
-                levels.push(start, &values, planes);
+                if let Some(levels) = levels.as_mut() {
+                    levels.push(start, &values, planes);
+                }
             }
         }
         Ok(())

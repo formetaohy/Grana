@@ -45,13 +45,14 @@ impl Session {
             }
             ranges[axis] = start..end;
         }
+        let source_channel = &pyramid.channels()[channel];
+        let floor = source_channel.intensity().value(PICK_FLOOR);
         let time = scene.time();
         let data = channels
             .read_region(time, level, channel, &ranges, &scene.drift_warps(time))
             .map_err(Fault::from)?;
         let mut values = vec![0.0f32; data.voxel_count()];
-        data.write_values(&mut values);
-        let intensity = pyramid.channels()[channel].intensity();
+        data.write_values_absent_as_nan(source_channel.no_data(), &mut values);
         let voxel = info.voxel();
         let step = (PICK_STRIDE
             * voxel
@@ -74,16 +75,16 @@ impl Session {
                 (cell[2] - ranges[2].start) as usize,
             ];
             let index = relative[0] + width * (relative[1] + height * relative[2]);
-            let unit = intensity.unit(values[index]);
-            if best.is_none_or(|(value, _)| unit > value) {
-                best = Some((unit, cell));
+            let raw = values[index];
+            if raw.is_finite() && best.is_none_or(|(value, _)| raw > value) {
+                best = Some((raw, cell));
             }
             t += step;
         }
-        let Some((unit, cell)) = best else {
+        let Some((raw, cell)) = best else {
             return Ok(None);
         };
-        if unit < PICK_FLOOR {
+        if raw < floor {
             return Ok(None);
         }
         Ok(Some(info.voxel_center(cell.map(|value| value as f32))))

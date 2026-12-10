@@ -87,7 +87,6 @@ impl Drop for Inflight {
 }
 
 pub(crate) const EMPTY: u32 = u32::MAX;
-pub(crate) const OUTSIDE: f32 = -1.0;
 pub(crate) const REMOVED: f32 = 1.0e-3;
 
 pub(crate) use crate::detection::Read;
@@ -195,8 +194,6 @@ pub struct SurfaceBuilder {
     channels: ChannelSet,
     extent: [u32; 3],
     placement: Level,
-    span: f32,
-    minimum: f32,
     intensity: Intensity,
     params: SurfaceParams,
     threshold: f32,
@@ -260,8 +257,6 @@ impl SurfaceBuilder {
             channels,
             extent,
             placement: level,
-            span: intensity.span(),
-            minimum: intensity.min(),
             intensity,
             params,
             threshold: params.threshold().value(),
@@ -281,8 +276,8 @@ impl SurfaceBuilder {
         }
     }
 
-    pub(super) fn score(&self, contrast: f32, value: f32) -> f32 {
-        if self.absolute { value } else { contrast }
+    pub(super) fn outside_value(&self) -> f32 {
+        (-1.0f32).min(self.threshold - REMOVED * self.threshold.abs().max(1.0))
     }
 
     fn plan_tiles(&mut self, budget: Budget) {
@@ -551,6 +546,7 @@ impl SurfaceBuilder {
                 intensity: self.intensity,
                 no_data: self.channels.no_data(self.channels.detection()),
                 image_bytes: volume,
+                block_field: !self.absolute,
                 budget,
                 cancel,
                 read: sources.read,
@@ -757,7 +753,7 @@ struct Inputs<'a> {
     measure: &'a Measure<'a>,
     source: &'a DetectionSource<'a>,
     solid: &'a SolidMask,
-    field: &'a crate::local::BlockField,
+    field: &'a crate::local::Field,
     roi: Option<&'a Mask>,
 }
 

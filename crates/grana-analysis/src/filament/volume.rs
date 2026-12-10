@@ -3,7 +3,7 @@ use grana_volume::{Region, VoxelData};
 
 use super::Grid;
 use super::neighbour;
-use crate::local::{RowKey, Scorer};
+use crate::local::{RowKey, Scorer, admits};
 use grana_object::Mask;
 
 const SCALE: f32 = 16.0;
@@ -174,7 +174,7 @@ fn fill<T: Sample>(
                         }
                     }
                 }
-                mask[cell] = u8::from(best > threshold);
+                mask[cell] = u8::from(admits(best, threshold));
             }
         }
     }

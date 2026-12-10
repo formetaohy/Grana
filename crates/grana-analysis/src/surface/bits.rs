@@ -210,6 +210,11 @@ pub(super) struct Grid {
 pub(super) struct MaskInputs<'a> {
     pub(super) foreground: &'a Bits,
     pub(super) admitted: Option<&'a Bits>,
+    pub(super) growth: Option<Growth<'a>>,
+}
+
+#[derive(Clone, Copy)]
+pub(super) struct Growth<'a> {
     pub(super) raised: &'a Bits,
     pub(super) field: &'a BlockField,
 }
@@ -292,7 +297,9 @@ impl Grid {
             growth: Bits::new(dims),
         };
         grid.flood(foreground, admitted, workers, cancel);
-        grid.grow(mask);
+        if let Some(growth) = mask.growth {
+            grid.grow(foreground, admitted, growth);
+        }
         grid
     }
 }
@@ -363,21 +370,21 @@ impl Grid {
             && !self.voxel.get(x, y, z)
     }
 
-    fn grow(&mut self, mask: &MaskInputs<'_>) {
+    fn grow(&mut self, foreground: &Bits, admitted: Option<&Bits>, growth: Growth<'_>) {
         let dims = self.dims;
-        let rows = mask.foreground.rows();
+        let rows = foreground.rows();
         let mut queue = std::collections::VecDeque::new();
         for z in 0..dims[2] {
             for y in 0..dims[1] {
                 for word in 0..rows {
-                    let mut bits = mask.foreground.word(y, z, word);
+                    let mut bits = foreground.word(y, z, word);
                     while bits != 0 {
                         let x = word * WORD + bits.trailing_zeros() as usize;
                         bits &= bits - 1;
                         if x >= dims[0] {
                             continue;
                         }
-                        let reference = mask.field.at(block_of([x, y, z])).1;
+                        let reference = growth.field.at(block_of([x, y, z])).1;
                         for axis in 0..3 {
                             for step in [-1i64, 1] {
                                 let reached = [x, y, z][axis] as i64 + step;
@@ -386,7 +393,9 @@ impl Grid {
                                 }
                                 let mut neighbour = [x, y, z];
                                 neighbour[axis] = reached as usize;
-                                self.enter(&mut queue, mask, neighbour, reference);
+                                self.enter(
+                                    &mut queue, foreground, admitted, &growth, neighbour, reference,
+                                );
                             }
                         }
                     }
@@ -402,7 +411,9 @@ impl Grid {
                     }
                     let mut neighbour = [x, y, z];
                     neighbour[axis] = reached as usize;
-                    self.enter(&mut queue, mask, neighbour, reference);
+                    self.enter(
+                        &mut queue, foreground, admitted, &growth, neighbour, reference,
+                    );
                 }
             }
         }
@@ -411,20 +422,23 @@ impl Grid {
     fn enter(
         &mut self,
         queue: &mut std::collections::VecDeque<([usize; 3], f32)>,
-        mask: &MaskInputs<'_>,
+        foreground: &Bits,
+        admitted: Option<&Bits>,
+        growth: &Growth<'_>,
         voxel: [usize; 3],
         reference: f32,
     ) {
         let [x, y, z] = voxel;
-        if mask.foreground.get(x, y, z)
+        if foreground.get(x, y, z)
             || self.growth.get(x, y, z)
-            || !mask.raised.get(x, y, z)
-            || mask.admitted.is_some_and(|admitted| !admitted.get(x, y, z))
+            || !growth.raised.get(x, y, z)
+            || admitted.is_some_and(|admitted| !admitted.get(x, y, z))
         {
             return;
         }
-        let (background, signal) = mask.field.at(block_of(voxel));
-        if signal - background >= mask.field.floor() || background < reference - mask.field.floor()
+        let (background, signal) = growth.field.at(block_of(voxel));
+        if signal - background >= growth.field.floor()
+            || background < reference - growth.field.floor()
         {
             return;
         }

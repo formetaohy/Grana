@@ -10,7 +10,7 @@ use grana_object::{Mask, SpotParams};
 use crate::budget::Budget;
 use crate::channel::ChannelSet;
 use crate::detection::{DetectionImage, Plan as DetectionPlan};
-use crate::local::BlockField;
+use crate::local::{Field, admits};
 use crate::schedule::Delivery;
 
 const SIGMA_FLOOR: f32 = 1.0;
@@ -123,6 +123,7 @@ impl SpotScanner {
             intensity: self.template.intensity,
             no_data: self.channels.no_data(detection),
             image_bytes: self.budget.detection_bytes(),
+            block_field: true,
             budget: self.budget,
             cancel,
             read: &detection_read,
@@ -214,7 +215,7 @@ impl<'a> SpotWorker<'a> {
         &mut self,
         index: usize,
         image: &DetectionImage,
-        field: &BlockField,
+        field: &Field,
         read: &ChannelRead<'_>,
     ) -> Result<SpotBlock, Fault> {
         let channels = self.channels.count();
@@ -460,13 +461,17 @@ impl SpotScan {
         }
     }
 
-    fn background(&self, field: &BlockField, voxel: [f32; 3]) -> f32 {
+    fn background(&self, field: &Field, voxel: [f32; 3]) -> f32 {
         let step = crate::local::BLOCK as f32;
         let block = [0, 1, 2].map(|axis| {
             let anchor = self.ranges[axis].start as f32;
             ((voxel[axis] - anchor) / step).floor() as i64
         });
-        field.at(block).0
+        field
+            .block()
+            .expect("a spot scan builds a block field")
+            .at(block)
+            .0
     }
 
     fn read_range(&self, index: usize) -> [Range<u32>; 3] {
@@ -482,7 +487,7 @@ impl SpotScan {
         &mut self,
         index: usize,
         image: &DetectionImage,
-        field: &BlockField,
+        field: &Field,
         roi: Option<&Mask>,
     ) -> Vec<Spot> {
         self.limits = FitLimits::default();
@@ -581,8 +586,8 @@ impl SpotScan {
                     if best_index != base {
                         continue;
                     }
-                    let contrast = field_row.contrast(i64::from(x), self.blurred[base]);
-                    if !contrast.is_finite() || contrast < self.threshold {
+                    let contrast = field_row.score(i64::from(x), self.blurred[base]);
+                    if !admits(contrast, self.threshold) {
                         continue;
                     }
                     let mut voxel = [x as f32, y as f32, z as f32];

@@ -95,7 +95,7 @@ const SPOT_FIELDS: [ParamField; SpotParams::FIELD_COUNT] = [
         label: "contrast",
         unit: Dimension::Count,
         minimum: ParamScale::Absolute(0.0),
-        maximum: ParamScale::Absolute(1.0),
+        maximum: ParamScale::Absolute(4.0),
         axis: ParamAxis::Scalar,
         logarithmic: false,
     },

@@ -5,7 +5,8 @@ use grana_geometry::MeshVertex;
 use grana_i18n::Fault;
 
 use super::tile::Contact;
-use super::{EMPTY, OUTSIDE, Tile, find};
+use super::{EMPTY, Tile, find};
+use crate::local::admits;
 use grana_geometry::marching::{CORNER, EDGE_CORNER, EDGE_TABLE};
 use grana_geometry::mc33;
 
@@ -84,13 +85,13 @@ impl Tile<'_> {
             corners[corner] = cell;
             values[corner] = match self.field_index(cell) {
                 Some(slot) => self.field[slot],
-                None => OUTSIDE,
+                None => self.pass.plan.outside_value(),
             };
             candidates[corner] = match self.mask_index(cell) {
                 Some(slot) => self.labels[slot],
                 None => EMPTY,
             };
-            if values[corner] < threshold {
+            if !admits(values[corner], threshold) {
                 index |= 1 << corner;
             }
         }
@@ -180,7 +181,7 @@ impl Tile<'_> {
             count: 0,
         };
         for corner in 0..8 {
-            if values[corner] < threshold || candidates[corner] == EMPTY {
+            if !admits(values[corner], threshold) || candidates[corner] == EMPTY {
                 continue;
             }
             contact.labels[contact.count as usize] = candidates[corner];

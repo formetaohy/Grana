@@ -2,11 +2,11 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use grana_i18n::Fault;
 
-use crate::local::{BLOCK, BlockField};
+use crate::local::{BLOCK, Field, admits};
 use crate::morphology;
 use grana_object::Mask;
 
-use super::bits::{Bits, Board, Grid, MaskInputs, SIDE};
+use super::bits::{Bits, Board, Grid, Growth, MaskInputs, SIDE};
 use super::detection::Detection;
 use super::{Gate, SurfaceBuilder, band, dims_of};
 
@@ -16,7 +16,7 @@ const LINE_WORDS: usize = (super::TILE_SIDE as usize).div_ceil(64);
 
 pub(super) struct SurfaceMask<'a> {
     pub(super) solid: SolidMask,
-    pub(super) field: &'a BlockField,
+    pub(super) field: &'a Field,
 }
 
 pub(super) enum SolidMask {
@@ -73,7 +73,7 @@ pub(super) fn build<'a>(
     roi: Option<&Mask>,
     progress: &mut dyn FnMut(usize, usize),
     step: usize,
-    field: &'a BlockField,
+    field: &'a Field,
     state: &mut Vec<MorphScratch>,
 ) -> Result<Option<SurfaceMask<'a>>, Fault> {
     let plan = source.plan();
@@ -81,7 +81,7 @@ pub(super) fn build<'a>(
     let blocks = plan.blocks();
     let gate = plan.gate(roi);
     let foreground = Board::new(dims);
-    let raised = Board::new(dims);
+    let raised = field.block().map(|_| Board::new(dims));
     let admitted = roi.map(|_| Board::new(dims));
     let occupied = (0..blocks[0] * blocks[1] * blocks[2])
         .map(|_| AtomicBool::new(false))
@@ -101,7 +101,7 @@ pub(super) fn build<'a>(
             field,
             detection: &detection,
             foreground: &foreground,
-            raised: &raised,
+            raised: raised.as_ref(),
             admitted: admitted.as_ref(),
             occupied: &occupied,
         };
@@ -133,14 +133,16 @@ pub(super) fn build<'a>(
         }
     }
     let foreground = foreground.finish();
-    let raised = raised.finish();
+    let raised = raised.map(Board::finish);
     let admitted = admitted.map(Board::finish);
     let grid = Grid::new(
         &MaskInputs {
             foreground: &foreground,
             admitted: admitted.as_ref(),
-            raised: &raised,
-            field,
+            growth: match (raised.as_ref(), field.block()) {
+                (Some(raised), Some(field)) => Some(Growth { raised, field }),
+                _ => None,
+            },
         },
         &occupied
             .iter()
@@ -178,10 +180,10 @@ pub(super) fn build<'a>(
 struct MaskRow<'a> {
     plan: &'a SurfaceBuilder,
     gate: &'a Gate<'a>,
-    field: &'a BlockField,
+    field: &'a Field,
     detection: &'a Detection<'a>,
     foreground: &'a Board,
-    raised: &'a Board,
+    raised: Option<&'a Board>,
     admitted: Option<&'a Board>,
     occupied: &'a [AtomicBool],
 }
@@ -236,8 +238,8 @@ impl MaskRow<'_> {
                     let Some(value) = line.get(base + x) else {
                         continue;
                     };
-                    let contrast = field_row.contrast(voxel_x, *value);
-                    if plan.score(contrast, *value) >= threshold {
+                    let score = field_row.score(voxel_x, *value);
+                    if admits(score, threshold) {
                         solid[x / 64] |= 1 << (x % 64);
                         let block = [
                             origin[0] + x / SIDE,
@@ -247,7 +249,7 @@ impl MaskRow<'_> {
                         occupied[block[0] + global[0] * (block[1] + global[1] * block[2])]
                             .store(true, Ordering::Relaxed);
                     }
-                    if contrast >= -RAISED_TOLERANCE {
+                    if raised.is_some() && score >= -RAISED_TOLERANCE {
                         near[x / 64] |= 1 << (x % 64);
                     }
                 }
@@ -258,13 +260,15 @@ impl MaskRow<'_> {
                     &solid[..rows],
                     core_dims[0],
                 );
-                raised.or_row(
-                    (core[0].start - plan.region[0].start) as usize,
-                    (core[1].start - plan.region[1].start) as usize + y,
-                    (core[2].start - plan.region[2].start) as usize + z,
-                    &near[..rows],
-                    core_dims[0],
-                );
+                if let Some(raised) = raised {
+                    raised.or_row(
+                        (core[0].start - plan.region[0].start) as usize,
+                        (core[1].start - plan.region[1].start) as usize + y,
+                        (core[2].start - plan.region[2].start) as usize + z,
+                        &near[..rows],
+                        core_dims[0],
+                    );
+                }
                 if let Some(admitted) = admitted {
                     admitted.or_row(
                         (core[0].start - plan.region[0].start) as usize,

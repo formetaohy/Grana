@@ -11,7 +11,7 @@ use super::band::Band;
 use super::detection::Detection;
 use super::mask::SolidMask;
 use super::{EMPTY, Face, Gate, Measure, Node, Pass, dims_of, strides_of};
-use crate::local::BlockField;
+use crate::local::Field;
 
 pub(super) struct Contact {
     pub(super) object: u32,
@@ -43,7 +43,7 @@ pub(super) enum TileResult {
 pub(super) struct Tile<'a> {
     pub(super) pass: &'a Pass<'a>,
     pub(super) solid: &'a SolidMask,
-    pub(super) grid: &'a BlockField,
+    pub(super) grid: &'a Field,
     pub(super) detection: &'a Detection<'a>,
     pub(super) gate: &'a Gate<'a>,
     pub(super) array: [Range<u32>; 3],
@@ -94,7 +94,7 @@ impl<'a> Tile<'a> {
     pub(super) fn new(
         pass: &'a Pass<'a>,
         solid: &'a SolidMask,
-        grid: &'a BlockField,
+        grid: &'a Field,
         detection: &'a Detection<'a>,
         gate: &'a Gate<'a>,
         scratch: &'a mut TileScratch,

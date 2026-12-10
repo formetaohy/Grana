@@ -1417,7 +1417,7 @@ impl Decode for ObjectParams {
                 if !diameter.positive() {
                     return Err(FAULT_VALUE);
                 }
-                let threshold = unit(reader.f32()?)?;
+                let threshold = non_negative(reader.f32()?)?;
                 Ok(Self::Spots(grana_object::SpotParams::new(
                     diameter, threshold,
                 )))

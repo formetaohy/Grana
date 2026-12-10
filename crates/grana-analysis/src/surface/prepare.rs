@@ -1,6 +1,7 @@
+use super::REMOVED;
 use super::bits::BlockFill;
 use super::tile::Tile;
-use super::{OUTSIDE, REMOVED};
+use crate::local::admits;
 
 impl Tile<'_> {
     pub(super) fn mark(&mut self) -> bool {
@@ -161,17 +162,16 @@ impl Tile<'_> {
                         let slot = base + x;
                         let value = detection.value(voxel);
                         let Some(value) = value else {
-                            field[slot] = OUTSIDE;
+                            field[slot] = pass.plan.outside_value();
                             continue;
                         };
                         if !value.is_finite() || !gate.admits(voxel) {
-                            field[slot] = OUTSIDE;
+                            field[slot] = pass.plan.outside_value();
                             continue;
                         }
-                        let contrast = field_row.contrast(voxel[0], value);
-                        let score = pass.plan.score(contrast, value);
+                        let score = field_row.score(voxel[0], value);
                         let inside = solid.get(voxel, anchor);
-                        field[slot] = match (inside, score >= threshold) {
+                        field[slot] = match (inside, admits(score, threshold)) {
                             (true, true) => score,
                             (true, false) => threshold,
                             (false, true) => threshold - removed,
