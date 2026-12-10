@@ -216,6 +216,9 @@ pub(super) struct FrameTarget {
     pub(super) volume: Option<crate::target::Volume>,
     pub(super) lane: Option<crate::lane::Lanes>,
     pub(super) wavefront: Option<crate::wavefront::Wavefront>,
+    stats: Option<BindGroup>,
+    settle: [Option<BindGroup>; 2],
+    temporal_groups: [Option<BindGroup>; crate::table::SAMPLE_SLOTS * 2],
     pub(super) size: [u32; 2],
     pub(super) layers: Option<u64>,
     pub(super) content: Option<u64>,
@@ -272,6 +275,9 @@ impl FrameTarget {
             volume: None,
             lane: None,
             wavefront: None,
+            stats: None,
+            settle: std::array::from_fn(|_| None),
+            temporal_groups: std::array::from_fn(|_| None),
             size,
             layers: None,
             content: None,
@@ -314,6 +320,69 @@ impl FrameTarget {
         self.objects
             .as_ref()
             .expect("the object surface group is ready")
+            .clone()
+    }
+
+    pub(super) fn stats(&mut self, device: &Device, layouts: &Layouts) -> BindGroup {
+        if self.stats.is_none() {
+            let history = self
+                .temporal
+                .as_ref()
+                .expect("a temporal frame holds its history");
+            self.stats = Some(super::resolve::stats_group(device, layouts, history));
+        }
+        self.stats
+            .as_ref()
+            .expect("the temporal stats group is ready")
+            .clone()
+    }
+
+    pub(super) fn settle(&mut self, device: &Device, layouts: &Layouts) -> BindGroup {
+        let index = self
+            .temporal
+            .as_ref()
+            .expect("a temporal frame holds its history")
+            .read_index();
+        if self.settle[index].is_none() {
+            let history = self
+                .temporal
+                .as_ref()
+                .expect("a temporal frame holds its history");
+            self.settle[index] = Some(super::resolve::settle_group(device, layouts, history));
+        }
+        self.settle[index]
+            .as_ref()
+            .expect("the settle group is ready")
+            .clone()
+    }
+
+    pub(super) fn temporal_bind(
+        &mut self,
+        device: &Device,
+        pass: &crate::temporal::Resolve,
+        slot: usize,
+    ) -> BindGroup {
+        let index = (slot % crate::table::SAMPLE_SLOTS) * 2
+            + self
+                .temporal
+                .as_ref()
+                .expect("a temporal frame holds its history")
+                .read_index();
+        if self.temporal_groups[index].is_none() {
+            let Self {
+                temporal,
+                scene,
+                temporal_groups,
+                ..
+            } = self;
+            let history = temporal
+                .as_ref()
+                .expect("a temporal frame holds its history");
+            temporal_groups[index] = Some(pass.bind(device, slot, scene.color(), history));
+        }
+        self.temporal_groups[index]
+            .as_ref()
+            .expect("the temporal group is ready")
             .clone()
     }
 

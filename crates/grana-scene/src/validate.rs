@@ -397,16 +397,22 @@ impl SceneState {
                 }) {
                     return Err(fault("a seed names a finite position"));
                 }
-                if set.kind != ObjectKind::Surfaces && frames.iter().any(|frame| !frame.is_empty())
+                if set.kind != ObjectKind::Surfaces
+                    && set.kind != ObjectKind::Filaments
+                    && frames.iter().any(|frame| !frame.is_empty())
                 {
-                    return Err(fault("only a surface set carries seeds"));
+                    return Err(fault("only a surface or filament set carries seeds"));
                 }
             }
             Seeds::Source(source) => {
-                if !matches!(set.kind, ObjectKind::Surfaces | ObjectKind::Cells)
-                    || source.raw() == set.id
+                if !matches!(
+                    set.kind,
+                    ObjectKind::Surfaces | ObjectKind::Cells | ObjectKind::Filaments
+                ) || source.raw() == set.id
                 {
-                    return Err(fault("a seed source names another surface or cell set"));
+                    return Err(fault(
+                        "a seed source names another surface, cell or filament set",
+                    ));
                 }
                 let Some(mut current) = self
                     .sets
@@ -532,8 +538,13 @@ impl SceneState {
                     }
                 }
                 Seeds::Source(_) => {
-                    if !matches!(part.kind(), ObjectKind::Surfaces | ObjectKind::Cells) {
-                        return Err(fault("only a surface part carries a seed source"));
+                    if !matches!(
+                        part.kind(),
+                        ObjectKind::Surfaces | ObjectKind::Cells | ObjectKind::Filaments
+                    ) {
+                        return Err(fault(
+                            "only a surface, cell or filament part carries a seed source",
+                        ));
                     }
                 }
             }

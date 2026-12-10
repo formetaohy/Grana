@@ -379,8 +379,11 @@ impl ObjectSet {
 
     pub(crate) fn set_seed_source(&mut self, source: Option<ObjectSetId>, frames: usize) -> bool {
         assert!(
-            matches!(self.kind, ObjectKind::Surfaces | ObjectKind::Cells),
-            "only a surface or a cell set seeds from another object set"
+            matches!(
+                self.kind,
+                ObjectKind::Surfaces | ObjectKind::Cells | ObjectKind::Filaments
+            ),
+            "only a surface, cell or filament set seeds from another object set"
         );
         let seeds = match source {
             Some(source) => {
@@ -1539,14 +1542,19 @@ impl ObjectSet {
                     "a restored seed point is finite"
                 );
                 assert!(
-                    kind == ObjectKind::Surfaces || frames.iter().all(Vec::is_empty),
-                    "only a surface set carries seed points"
+                    kind == ObjectKind::Surfaces
+                        || kind == ObjectKind::Filaments
+                        || frames.iter().all(Vec::is_empty),
+                    "only a surface or filament set carries seed points"
                 );
             }
             Seeds::Source(source) => {
                 assert!(
-                    matches!(kind, ObjectKind::Surfaces | ObjectKind::Cells),
-                    "only a surface or a cell set seeds from another object set"
+                    matches!(
+                        kind,
+                        ObjectKind::Surfaces | ObjectKind::Cells | ObjectKind::Filaments
+                    ),
+                    "only a surface, cell or filament set seeds from another object set"
                 );
                 assert!(
                     source.raw() > 0 && *source != ObjectSetId::new(id),
@@ -1786,7 +1794,7 @@ impl ObjectSet {
     }
 
     pub(crate) fn add_seed(&mut self, time: u32, position: [f32; 3], stamp: Revision) -> bool {
-        if self.kind != ObjectKind::Surfaces {
+        if self.kind != ObjectKind::Surfaces && self.kind != ObjectKind::Filaments {
             return false;
         }
         assert!(
@@ -1848,8 +1856,10 @@ impl ObjectSet {
             "the seed points cover every frame of the set"
         );
         assert!(
-            self.kind == ObjectKind::Surfaces || seeds.iter().all(Vec::is_empty),
-            "only a surface set carries seed points"
+            self.kind == ObjectKind::Surfaces
+                || self.kind == ObjectKind::Filaments
+                || seeds.iter().all(Vec::is_empty),
+            "only a surface or filament set carries seed points"
         );
         assert!(
             seeds

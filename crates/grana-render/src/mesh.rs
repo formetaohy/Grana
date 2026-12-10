@@ -1114,21 +1114,26 @@ impl MeshRows {
         if self.cached_styles.len() != styles.len() {
             self.cached_styles = vec![StyleData::zeroed(); styles.len()];
         }
-        let mut first = usize::MAX;
-        let mut end = 0;
+        let mut run: Option<usize> = None;
         for (row, style) in styles.iter().enumerate() {
             let data = style_data(*style);
-            if self.cached_styles[row] != data {
+            let dirty = self.cached_styles[row] != data;
+            if dirty {
                 self.cached_styles[row] = data;
-                first = first.min(row);
-                end = row + 1;
+                run.get_or_insert(row);
+            } else if let Some(first) = run.take() {
+                upload.buffer(
+                    self.styles.buffer(),
+                    (first * size_of::<StyleData>()) as u64,
+                    bytemuck::cast_slice(&self.cached_styles[first..row]),
+                );
             }
         }
-        if first < end {
+        if let Some(first) = run {
             upload.buffer(
                 self.styles.buffer(),
                 (first * size_of::<StyleData>()) as u64,
-                bytemuck::cast_slice(&self.cached_styles[first..end]),
+                bytemuck::cast_slice(&self.cached_styles[first..]),
             );
         }
     }

@@ -185,9 +185,8 @@ pub(super) fn channel_style(channels: &[crate::ChannelRow]) -> u64 {
                 row.real(*component);
             }
         }
-        for label in channel.labels.iter().flat_map(crate::label::Labels::rows) {
-            row.real(label.alpha());
-            row.flag(label.selected());
+        for labels in channel.labels.iter() {
+            row.mix(labels.digest());
         }
         key.mix(row.finish());
     }

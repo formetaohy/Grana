@@ -20,11 +20,11 @@ pub use spec::{
     ColorSpec, CompositionSpec, CurationSpec, DerivedSpec, DriftSpec, EditSpec, ExportSpec,
     FilterSpec, GroupSpec, HiddenSpec, KeySpec, LassoSpec, LatticeSpec, LinearSpec, MaskEditSpec,
     MaskFilterSpec, MaskSpec, MaterialSpec, MeasureSpec, MeasuredSpec, MetricSpec, MoleculesSpec,
-    NamedViewSpec, NodeSpec, PairSpec, PartSpec, ProfileSampleSpec, ProfileSpec, ProjectionSpec,
-    RatioSpec, RegionSpec, RegistrationSpec, RelationSpec, RemovalSpec, RenderSpec, RestoreSpec,
-    SetSpec, ShadingSpec, SliceSpec, SmoothSpec, SnapshotSpec, SortSpec, SourceSpec, StitchSpec,
-    StopSpec, SurfaceEditSpec, TermSpec, TimelineSpec, TrackSpec, TransferSpec, ViewSpec, WarpSpec,
-    WindowSpec,
+    NamedViewSpec, NodeSpec, OverrideSpec, PairSpec, PartSpec, ProfileSampleSpec, ProfileSpec,
+    ProjectionSpec, RatioSpec, RegionSpec, RegistrationSpec, RelationSpec, RemovalSpec, RenderSpec,
+    RestoreSpec, SetSpec, ShadingSpec, SliceSpec, SmoothSpec, SnapshotSpec, SortSpec, SourceSpec,
+    StitchSpec, StopSpec, SurfaceEditSpec, TermSpec, TimelineSpec, TrackSpec, TransferSpec,
+    ViewSpec, WarpSpec, WindowSpec,
 };
 pub use stage::Staged;
 pub use step::Step;
@@ -69,6 +69,8 @@ pub struct Protocol {
     views: Vec<NamedViewSpec>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     snapshot: Option<SnapshotSpec>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    overrides: Vec<OverrideSpec>,
 }
 
 #[derive(Debug, Error)]
@@ -177,6 +179,15 @@ impl Protocol {
         self.snapshot.clone()
     }
 
+    pub fn overrides(&self) -> &[OverrideSpec] {
+        &self.overrides
+    }
+
+    pub fn without_overrides(mut self) -> Self {
+        self.overrides.clear();
+        self
+    }
+
     pub fn to_toml(&self) -> Result<String, ProtocolError> {
         self.clone().checked()?;
         toml::to_string_pretty(self).map_err(|error| ProtocolError::Toml(error.to_string()))
@@ -270,6 +281,10 @@ impl Protocol {
                         ..
                     }
                     | SourceSpec::Segments {
+                        seed_source: Some(source),
+                        ..
+                    }
+                    | SourceSpec::Filaments {
                         seed_source: Some(source),
                         ..
                     } => {

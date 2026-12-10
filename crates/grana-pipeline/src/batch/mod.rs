@@ -4,6 +4,7 @@ mod discover;
 mod gate;
 mod hash;
 mod manifest;
+mod overrides;
 mod pipeline;
 mod profile;
 mod resume;
@@ -324,7 +325,17 @@ fn execute(plan: Plan, events: Sender<Event>, cancel: Cancel, gate: Arc<Gate>) {
             }
         }
     }
-    if let Err(detail) = prepare(&plan, &corrections) {
+    let mut overrides = Vec::with_capacity(plan.datasets.len());
+    for (index, dataset) in plan.datasets.iter().enumerate() {
+        match overrides::resolve(&plan.protocol, dataset) {
+            Ok(protocol) => overrides.push(protocol),
+            Err(detail) => {
+                faults[index].get_or_insert(detail);
+                overrides.push(None);
+            }
+        }
+    }
+    if let Err(detail) = prepare(&plan, &corrections, &overrides) {
         let _ = events.send(Event::Failed(detail));
         let _ = events.send(Event::Done { cancelled: false });
         return;
@@ -352,7 +363,15 @@ fn execute(plan: Plan, events: Sender<Event>, cancel: Cancel, gate: Arc<Gate>) {
             None => evidence.push(resume::empty()),
         }
     }
-    if let Err(detail) = manifest::write(&plan, &evidence, &[], &corrections, &[], &cancel) {
+    if let Err(detail) = manifest::write(
+        &plan,
+        &evidence,
+        &[],
+        &corrections,
+        &overrides,
+        &[],
+        &cancel,
+    ) {
         let _ = events.send(Event::Failed(detail));
         let _ = events.send(Event::Done { cancelled: false });
         return;
@@ -399,6 +418,7 @@ fn execute(plan: Plan, events: Sender<Event>, cancel: Cancel, gate: Arc<Gate>) {
             let plan = &plan;
             let evidence = &evidence;
             let corrections = &corrections;
+            let overrides = &overrides;
             scope.spawn(move || {
                 while gate.hold(&cancel) {
                     if let Some(report) = grana_gpu::health() {
@@ -443,7 +463,10 @@ fn execute(plan: Plan, events: Sender<Event>, cancel: Cancel, gate: Arc<Gate>) {
                     if lock(rows)[index].is_some() {
                         continue;
                     }
-                    let protocol = corrections[index].as_ref().unwrap_or(&plan.protocol);
+                    let protocol = corrections[index]
+                        .as_ref()
+                        .or(overrides[index].as_ref())
+                        .unwrap_or(&plan.protocol);
                     let task = Task {
                         protocol,
                         workers,
@@ -685,9 +708,15 @@ fn execute(plan: Plan, events: Sender<Event>, cancel: Cancel, gate: Arc<Gate>) {
             .iter()
             .map(|file| (*file).to_string())
             .collect::<Vec<_>>();
-        if let Err(detail) =
-            manifest::write(&plan, &evidence, &rows, &corrections, &artifacts, &cancel)
-        {
+        if let Err(detail) = manifest::write(
+            &plan,
+            &evidence,
+            &rows,
+            &corrections,
+            &overrides,
+            &artifacts,
+            &cancel,
+        ) {
             let _ = events.send(Event::Failed(detail));
         }
         if let Err(detail) = artifact::sweep(&plan.output, &produced) {
@@ -735,9 +764,17 @@ fn restitch(
     }
 }
 
-fn prepare(plan: &Plan, corrections: &[Option<Protocol>]) -> Result<(), Fault> {
+fn prepare(
+    plan: &Plan,
+    corrections: &[Option<Protocol>],
+    overrides: &[Option<Protocol>],
+) -> Result<(), Fault> {
     let captures = plan.protocol.snapshot().is_some()
         || corrections
+            .iter()
+            .flatten()
+            .any(|protocol| protocol.snapshot().is_some())
+        || overrides
             .iter()
             .flatten()
             .any(|protocol| protocol.snapshot().is_some());

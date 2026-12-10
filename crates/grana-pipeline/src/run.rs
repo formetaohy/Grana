@@ -713,6 +713,8 @@ fn filaments(
         ids,
         region,
         roi,
+        seeds,
+        seed_policy,
         drifts,
         store,
         budget,
@@ -761,9 +763,19 @@ fn filaments(
             let warps = &warps[time as usize];
             let detection = full_region(reader, pyramid, time, level, channel, warps)?;
             let mask = domain.mask(roi.as_ref(), time)?;
-            let set = scan.frame(&detection, mask.as_ref(), &store, |measured| {
-                full_region(reader, pyramid, time, level, measured, warps)
-            })?;
+            let frame_seeds = seeds.get(time as usize).map_or(&[][..], Vec::as_slice);
+            let policy = match seed_policy {
+                SeedPolicy::Strict if frame_seeds.is_empty() => SeedPolicy::Unseeded,
+                policy => policy,
+            };
+            let set = scan.frame(
+                &detection,
+                mask.as_ref(),
+                frame_seeds,
+                policy,
+                &store,
+                |measured| full_region(reader, pyramid, time, level, measured, warps),
+            )?;
             Ok(Some(ObjectFrame::Filaments(set)))
         },
         &mut |notice: Notice<ObjectFrame>| match notice {

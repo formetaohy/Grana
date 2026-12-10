@@ -91,8 +91,14 @@ pub(crate) fn planes() -> &'static Pages<Key, Plane, crate::error::Error> {
     PLANES.get_or_init(|| Pages::pooled(Pool::Readout, |plane: &Plane| plane.data.len() as u64))
 }
 
-pub(crate) trait Sample: Send {
+pub(crate) trait Sample: Send + Sized {
     fn sample(plane: &Plane, at: usize) -> Self;
+
+    fn row(plane: &Plane, at: usize, stride: usize, out: &mut [Self]) {
+        for (column, value) in out.iter_mut().enumerate() {
+            *value = Self::sample(plane, at + column * stride);
+        }
+    }
 }
 
 fn widened(plane: &Plane, at: usize) -> f64 {
@@ -114,6 +120,23 @@ macro_rules! native {
                     widened(plane, at) as $type
                 }
             }
+
+            fn row(plane: &Plane, at: usize, stride: usize, out: &mut [Self]) {
+                let width = size_of::<$type>();
+                if cfg!(target_endian = "little")
+                    && plane.pixel_type == PixelType::$pixel
+                    && stride == width
+                    && at % width == 0
+                {
+                    out.copy_from_slice(bytemuck::cast_slice(
+                        &plane.data[at..at + out.len() * width],
+                    ));
+                } else {
+                    for (column, value) in out.iter_mut().enumerate() {
+                        *value = Self::sample(plane, at + column * stride);
+                    }
+                }
+            }
         }
     };
 }
@@ -126,6 +149,16 @@ impl Sample for u8 {
             widened(plane, at) as u8
         }
     }
+
+    fn row(plane: &Plane, at: usize, stride: usize, out: &mut [Self]) {
+        if plane.pixel_type == PixelType::Uint8 && stride == 1 {
+            out.copy_from_slice(&plane.data[at..at + out.len()]);
+        } else {
+            for (column, value) in out.iter_mut().enumerate() {
+                *value = Self::sample(plane, at + column * stride);
+            }
+        }
+    }
 }
 
 impl Sample for i8 {
@@ -134,6 +167,16 @@ impl Sample for i8 {
             plane.data[at] as i8
         } else {
             widened(plane, at) as i8
+        }
+    }
+
+    fn row(plane: &Plane, at: usize, stride: usize, out: &mut [Self]) {
+        if plane.pixel_type == PixelType::Int8 && stride == 1 {
+            out.copy_from_slice(bytemuck::cast_slice(&plane.data[at..at + out.len()]));
+        } else {
+            for (column, value) in out.iter_mut().enumerate() {
+                *value = Self::sample(plane, at + column * stride);
+            }
         }
     }
 }
@@ -167,8 +210,11 @@ pub(crate) fn rows<T: Sample>(
     for (row, line) in y.clone().enumerate() {
         let start = row_bytes * line as usize + (x.start as usize * samples + sample) * bytes;
         let slot = row * width;
-        for (column, value) in target[slot..slot + width].iter_mut().enumerate() {
-            *value = T::sample(plane, start + column * samples * bytes);
-        }
+        T::row(
+            plane,
+            start,
+            samples * bytes,
+            &mut target[slot..slot + width],
+        );
     }
 }

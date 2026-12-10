@@ -3958,6 +3958,7 @@ dependencies = [
 name = "grana-readout"
 version = "0.2.3"
 dependencies = [
+ "bytemuck",
  "grana-file",
  "grana-store",
  "grana-volume",

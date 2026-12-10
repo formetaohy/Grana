@@ -410,6 +410,7 @@ impl Protocol {
             view,
             views,
             snapshot,
+            overrides: Vec::new(),
         }
         .checked()
     }
@@ -645,11 +646,16 @@ fn detection(
                 seed_source: seed.source,
             })
         }
-        ObjectParams::Filaments(params) => Ok(SourceSpec::Filaments {
-            channel: channel.to_string(),
-            threshold: params.threshold(),
-            min_length: params.min_length(),
-        }),
+        ObjectParams::Filaments(params) => {
+            let seed = seed_spec(scene, seeds)?;
+            Ok(SourceSpec::Filaments {
+                channel: channel.to_string(),
+                threshold: params.threshold(),
+                min_length: params.min_length(),
+                seeds: seed.points,
+                seed_source: seed.source,
+            })
+        }
         ObjectParams::Cells(params) => {
             let Seeds::Source(source) = seeds else {
                 return Err(ProtocolError::Invalid(

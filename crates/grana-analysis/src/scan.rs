@@ -192,6 +192,12 @@ struct SpotBlock {
     accumulators: Vec<SampleAccumulator>,
 }
 
+struct SpotGeometry {
+    offsets: Vec<usize>,
+    indices: Vec<u32>,
+    fallback: Vec<u32>,
+}
+
 impl<'a> SpotWorker<'a> {
     fn new(template: &SpotScan, channels: ChannelSet, roi: Option<&'a Mask>) -> Self {
         Self {
@@ -222,7 +228,8 @@ impl<'a> SpotWorker<'a> {
         self.accumulators.clear();
         self.accumulators
             .resize(self.spots.len() * channels, SampleAccumulator::new());
-        let measured = self.scan.measure(index, &self.spots, &self.values);
+        let geometry = self.scan.geometry(index, &self.spots);
+        let measured = self.scan.measure(index, &geometry, &self.values);
         for (slot, accumulator) in measured.into_iter().enumerate() {
             self.accumulators[slot * channels + detection] = accumulator;
         }
@@ -231,7 +238,7 @@ impl<'a> SpotWorker<'a> {
                 continue;
             }
             self.load(channel, &range, read)?;
-            let measured = self.scan.measure(index, &self.spots, &self.values);
+            let measured = self.scan.measure(index, &geometry, &self.values);
             for (slot, accumulator) in measured.into_iter().enumerate() {
                 self.accumulators[slot * channels + channel] = accumulator;
             }
@@ -606,7 +613,68 @@ impl SpotScan {
         spots
     }
 
-    fn measure(&self, index: usize, spots: &[Spot], values: &[f64]) -> Vec<SampleAccumulator> {
+    fn geometry(&self, index: usize, spots: &[Spot]) -> SpotGeometry {
+        let read = self.read_range(index);
+        let dims = dimensions(&read);
+        let origin = [read[0].start, read[1].start, read[2].start];
+        let mut geometry = SpotGeometry {
+            offsets: Vec::with_capacity(spots.len() + 1),
+            indices: Vec::new(),
+            fallback: Vec::with_capacity(spots.len()),
+        };
+        geometry.offsets.push(0);
+        for spot in spots {
+            let center = spot.center();
+            let ellipsoid = spot.ellipsoid();
+            let radii = ellipsoid.radii();
+            let mut low = [0u32; 3];
+            let mut high = [0u32; 3];
+            for axis in 0..3 {
+                let voxel = self.level.voxel_of(center)[axis] - 0.5;
+                let reach = radii[axis] / self.spacing[axis];
+                let minimum = origin[axis] as f32;
+                let maximum = (origin[axis] + dims[axis] as u32 - 1) as f32;
+                low[axis] = (voxel - reach).floor().clamp(minimum, maximum) as u32;
+                high[axis] = (voxel + reach).ceil().clamp(minimum, maximum) as u32;
+            }
+            for z in low[2]..=high[2] {
+                for y in low[1]..=high[1] {
+                    for x in low[0]..=high[0] {
+                        let world = self.level.voxel_center([x as f32, y as f32, z as f32]);
+                        if !ellipsoid.contains(world) {
+                            continue;
+                        }
+                        let at = (x - origin[0]) as usize
+                            + dims[0]
+                                * ((y - origin[1]) as usize + dims[1] * (z - origin[2]) as usize);
+                        geometry.indices.push(
+                            u32::try_from(at).expect("a block index fits in thirty-two bits"),
+                        );
+                    }
+                }
+            }
+            let mut fallback = 0usize;
+            for axis in 0..3 {
+                let voxel = self.level.voxel_of(center)[axis] - 0.5;
+                let minimum = origin[axis] as f32;
+                let maximum = (origin[axis] + dims[axis] as u32 - 1) as f32;
+                let nearest = voxel.round().clamp(minimum, maximum) as usize;
+                fallback += (nearest - origin[axis] as usize) * strides_for(&dims, axis);
+            }
+            geometry
+                .fallback
+                .push(u32::try_from(fallback).expect("a block index fits in thirty-two bits"));
+            geometry.offsets.push(geometry.indices.len());
+        }
+        geometry
+    }
+
+    fn measure(
+        &self,
+        index: usize,
+        geometry: &SpotGeometry,
+        values: &[f64],
+    ) -> Vec<SampleAccumulator> {
         let read = self.read_range(index);
         let dims = dimensions(&read);
         assert_eq!(
@@ -614,51 +682,19 @@ impl SpotScan {
             dims[0] * dims[1] * dims[2],
             "the block values cover the measured region"
         );
-        let origin = [read[0].start, read[1].start, read[2].start];
-        spots
-            .iter()
-            .map(|spot| {
-                let center = spot.center();
-                let ellipsoid = spot.ellipsoid();
-                let radii = ellipsoid.radii();
+        geometry
+            .offsets
+            .windows(2)
+            .enumerate()
+            .map(|(slot, window)| {
                 let mut accumulator = SampleAccumulator::new();
-                let mut low = [0u32; 3];
-                let mut high = [0u32; 3];
-                for axis in 0..3 {
-                    let voxel = self.level.voxel_of(center)[axis] - 0.5;
-                    let reach = radii[axis] / self.spacing[axis];
-                    let minimum = origin[axis] as f32;
-                    let maximum = (origin[axis] + dims[axis] as u32 - 1) as f32;
-                    low[axis] = (voxel - reach).floor().clamp(minimum, maximum) as u32;
-                    high[axis] = (voxel + reach).ceil().clamp(minimum, maximum) as u32;
-                }
-                let mut sampled = false;
-                for z in low[2]..=high[2] {
-                    for y in low[1]..=high[1] {
-                        for x in low[0]..=high[0] {
-                            let world = self.level.voxel_center([x as f32, y as f32, z as f32]);
-                            if !ellipsoid.contains(world) {
-                                continue;
-                            }
-                            let index = (x - origin[0]) as usize
-                                + dims[0]
-                                    * ((y - origin[1]) as usize
-                                        + dims[1] * (z - origin[2]) as usize);
-                            accumulator.push(values[index]);
-                            sampled = true;
-                        }
+                let (low, high) = (window[0], window[1]);
+                if low == high {
+                    accumulator.push(values[geometry.fallback[slot] as usize]);
+                } else {
+                    for at in &geometry.indices[low..high] {
+                        accumulator.push(values[*at as usize]);
                     }
-                }
-                if !sampled {
-                    let mut index = 0;
-                    for axis in 0..3 {
-                        let voxel = self.level.voxel_of(center)[axis] - 0.5;
-                        let minimum = origin[axis] as f32;
-                        let maximum = (origin[axis] + dims[axis] as u32 - 1) as f32;
-                        let nearest = voxel.round().clamp(minimum, maximum) as usize;
-                        index += (nearest - origin[axis] as usize) * strides_for(&dims, axis);
-                    }
-                    accumulator.push(values[index]);
                 }
                 accumulator
             })

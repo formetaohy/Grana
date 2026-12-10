@@ -669,8 +669,10 @@ impl Recipe {
         match &seeds {
             Seeds::Points(frames) => {
                 assert!(
-                    params.kind() == ObjectKind::Surfaces || frames.iter().all(Vec::is_empty),
-                    "only a surface part carries seed points"
+                    params.kind() == ObjectKind::Surfaces
+                        || params.kind() == ObjectKind::Filaments
+                        || frames.iter().all(Vec::is_empty),
+                    "only a surface or filament part carries seed points"
                 );
                 assert!(
                     frames
@@ -681,8 +683,11 @@ impl Recipe {
                 );
             }
             Seeds::Source(_) => assert!(
-                matches!(params.kind(), ObjectKind::Surfaces | ObjectKind::Cells),
-                "only a surface or a cell part seeds from another object set"
+                matches!(
+                    params.kind(),
+                    ObjectKind::Surfaces | ObjectKind::Cells | ObjectKind::Filaments
+                ),
+                "only a surface, cell or filament part seeds from another object set"
             ),
         }
         Self {

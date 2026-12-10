@@ -254,6 +254,7 @@ pub(super) fn write(
     evidence: &[resume::Evidence],
     rows: &[Option<Row>],
     corrections: &[Option<Protocol>],
+    overrides: &[Option<Protocol>],
     artifacts: &[String],
     cancel: &Cancel,
 ) -> Result<(), Fault> {
@@ -305,6 +306,7 @@ pub(super) fn write(
                     protocol: corrections
                         .get(index)
                         .and_then(Option::as_ref)
+                        .or_else(|| overrides.get(index).and_then(Option::as_ref))
                         .unwrap_or(&plan.protocol)
                         .digest(),
                     correction: corrections

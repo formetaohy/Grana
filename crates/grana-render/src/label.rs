@@ -1,5 +1,6 @@
 use std::sync::Arc;
 
+use grana_geometry::Digest;
 use grana_volume::{ChannelInfo, Pyramid};
 
 pub const LABEL_LIMIT: usize = 65537;
@@ -55,6 +56,7 @@ impl Label {
 pub struct Labels {
     span: usize,
     rows: Arc<[Label]>,
+    digest: u64,
 }
 
 impl Labels {
@@ -74,7 +76,20 @@ impl Labels {
             Label::hidden(),
             "the background of a label channel carries no object"
         );
-        Self { span, rows }
+        let mut digest = Digest::new();
+        for label in rows.iter() {
+            digest.real(label.alpha());
+            digest.flag(label.selected());
+        }
+        Self {
+            span,
+            rows,
+            digest: digest.finish(),
+        }
+    }
+
+    pub(crate) fn digest(&self) -> u64 {
+        self.digest
     }
 
     pub fn span(&self) -> u32 {

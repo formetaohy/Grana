@@ -102,6 +102,10 @@ impl History {
             + tiles * 4
     }
 
+    pub(crate) fn read_index(&self) -> usize {
+        self.read
+    }
+
     pub(crate) fn read_first(&self) -> &TextureView {
         &self.first_views[self.read]
     }

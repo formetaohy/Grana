@@ -362,38 +362,111 @@ fn box_axis(
     radius: u32,
 ) -> (Vec<f32>, Vec<f32>) {
     let line = dims[axis];
+    if line == 0 || sums.is_empty() {
+        return (Vec::new(), Vec::new());
+    }
     let stride = [1usize, dims[0], dims[0] * dims[1]][axis];
     let outer = [dims[1] * dims[2], dims[0] * dims[2], dims[0] * dims[1]][axis];
     let reach = (radius as usize).min(line - 1);
-    let mut value_prefix = vec![0.0f64; line + 1];
-    let mut mass_prefix = vec![0.0f64; line + 1];
     let mut means = vec![0.0f32; sums.len()];
     let mut weights = vec![0.0f32; mass.len()];
-    for index in 0..outer {
-        let base = line_base(index, axis, dims[0], dims[1]);
-        for position in 0..line {
-            let at = base + position * stride;
-            let held = match mass[at] > 0.0 {
-                true => sums[at],
-                false => 0.0,
-            };
-            value_prefix[position + 1] = value_prefix[position] + f64::from(held);
-            mass_prefix[position + 1] = mass_prefix[position] + f64::from(mass[at]);
+    let block_lines = ((1 << 16) / line).max(1).min(outer.max(1));
+    let scatter =
+        |means: &mut [f32], weights: &mut [f32], first: usize, block: (Vec<f32>, Vec<f32>)| {
+            let (block_means, block_weights) = block;
+            for (slot, index) in (first..first + block_lines.min(outer - first)).enumerate() {
+                let base = line_base(index, axis, dims[0], dims[1]);
+                let from = slot * line;
+                if stride == 1 {
+                    means[base..base + line].copy_from_slice(&block_means[from..from + line]);
+                    weights[base..base + line].copy_from_slice(&block_weights[from..from + line]);
+                } else {
+                    for position in 0..line {
+                        means[base + position * stride] = block_means[from + position];
+                        weights[base + position * stride] = block_weights[from + position];
+                    }
+                }
+            }
+        };
+    let compute = |first: usize| {
+        let count = block_lines.min(outer - first);
+        let mut block_means = vec![0.0f32; count * line];
+        let mut block_weights = vec![0.0f32; count * line];
+        let mut value_prefix = vec![0.0f64; line + 1];
+        let mut mass_prefix = vec![0.0f64; line + 1];
+        for (slot, index) in (first..first + count).enumerate() {
+            let base = line_base(index, axis, dims[0], dims[1]);
+            box_line(
+                sums,
+                mass,
+                base,
+                stride,
+                line,
+                reach,
+                &mut value_prefix,
+                &mut mass_prefix,
+                &mut block_means[slot * line..(slot + 1) * line],
+                &mut block_weights[slot * line..(slot + 1) * line],
+            );
         }
-        for position in 0..line {
-            let low = position.saturating_sub(reach);
-            let high = (position + reach + 1).min(line);
-            let weight = mass_prefix[high] - mass_prefix[low];
-            let at = base + position * stride;
-            means[at] = if weight > 0.0 {
-                ((value_prefix[high] - value_prefix[low]) / weight) as f32
-            } else {
-                f32::NAN
-            };
-            weights[at] = weight as f32;
+        (block_means, block_weights)
+    };
+    let blocks = outer.div_ceil(block_lines);
+    if outer.saturating_mul(line) < 1 << 16 {
+        for block in 0..blocks {
+            let first = block * block_lines;
+            scatter(&mut means, &mut weights, first, compute(first));
+        }
+    } else {
+        let blocks = (0..blocks)
+            .into_par_iter()
+            .map(|block| {
+                let first = block * block_lines;
+                (first, compute(first))
+            })
+            .collect::<Vec<_>>();
+        for (first, block) in blocks {
+            scatter(&mut means, &mut weights, first, block);
         }
     }
     (means, weights)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn box_line(
+    sums: &[f32],
+    mass: &[f32],
+    base: usize,
+    stride: usize,
+    line: usize,
+    reach: usize,
+    value_prefix: &mut [f64],
+    mass_prefix: &mut [f64],
+    means: &mut [f32],
+    weights: &mut [f32],
+) {
+    value_prefix[0] = 0.0;
+    mass_prefix[0] = 0.0;
+    for position in 0..line {
+        let at = base + position * stride;
+        let held = match mass[at] > 0.0 {
+            true => sums[at],
+            false => 0.0,
+        };
+        value_prefix[position + 1] = value_prefix[position] + f64::from(held);
+        mass_prefix[position + 1] = mass_prefix[position] + f64::from(mass[at]);
+    }
+    for position in 0..line {
+        let low = position.saturating_sub(reach);
+        let high = (position + reach + 1).min(line);
+        let weight = mass_prefix[high] - mass_prefix[low];
+        means[position] = if weight > 0.0 {
+            ((value_prefix[high] - value_prefix[low]) / weight) as f32
+        } else {
+            f32::NAN
+        };
+        weights[position] = weight as f32;
+    }
 }
 
 fn line_base(index: usize, axis: usize, width: usize, height: usize) -> usize {

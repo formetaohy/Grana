@@ -129,25 +129,39 @@ fn window_for(pyramid: &Pyramid, target: usize, last: usize, budget: usize) -> W
     Window::of(pyramid, target, last, budget)
 }
 
-struct Reach {
+struct MeasuredBrick {
+    index: u32,
+    low: f32,
+    high: f32,
+    middle: Vec3,
+}
+
+struct Reach<'a> {
+    pyramid: &'a Pyramid,
+    camera: &'a Camera,
     region: Region,
     aspect: f32,
     height: f32,
+    meter: &'a grana_volume::LodMeter,
     target: usize,
     last: usize,
 }
 
-fn fitted(
-    pyramid: &Pyramid,
-    camera: &Camera,
-    reach: &Reach,
-    meter: &grana_volume::LodMeter,
-    capacity: usize,
-) -> usize {
+fn measure_levels(reach: &Reach<'_>) -> Vec<Vec<MeasuredBrick>> {
+    let Reach {
+        pyramid,
+        camera,
+        region,
+        aspect,
+        height,
+        meter,
+        target,
+        last,
+    } = *reach;
     let radius = 0.5 * Vec3::from(pyramid.level(0).world_extent()).length();
-    let planes = crate::frame::planes(camera.view_projection(reach.aspect, radius));
-    let frustum = crate::culling::Frustum::new(planes, reach.region);
-    let measured = (reach.target..=reach.last)
+    let planes = crate::frame::planes(camera.view_projection(aspect, radius));
+    let frustum = crate::culling::Frustum::new(planes, region);
+    (target..=last)
         .map(|level| {
             let source = pyramid.level(level);
             let grid = BrickGrid::new(source.extent());
@@ -156,31 +170,39 @@ fn fitted(
                 .into_iter()
                 .map(|index| {
                     let (low, high) = crate::planner::brick_bounds(&source, grid, index as usize);
-                    let (union_low, union_high, _) =
-                        crate::planner::brick_measure(meter, camera, reach.height, low, high);
-                    (union_low, union_high)
+                    let (union_low, union_high, middle) =
+                        crate::planner::brick_measure(meter, camera, height, low, high);
+                    MeasuredBrick {
+                        index,
+                        low: union_low,
+                        high: union_high,
+                        middle,
+                    }
                 })
                 .collect::<Vec<_>>()
         })
-        .collect::<Vec<_>>();
-    let mut held = reach.target;
+        .collect::<Vec<_>>()
+}
+
+fn fitted_from(
+    measured: &[Vec<MeasuredBrick>],
+    target: usize,
+    last: usize,
+    capacity: usize,
+) -> usize {
+    let mut held = target;
     loop {
-        let demand = (held..=reach.last)
+        let demand = (held..=last)
             .map(|level| {
-                measured[level - reach.target]
+                measured[level - target]
                     .iter()
-                    .filter(|(union_low, union_high)| {
-                        crate::planner::level_needed(
-                            *union_low,
-                            *union_high,
-                            (held, reach.last),
-                            level,
-                        )
+                    .filter(|brick| {
+                        crate::planner::level_needed(brick.low, brick.high, (held, last), level)
                     })
                     .count()
             })
             .sum::<usize>();
-        if demand <= capacity || held >= reach.last {
+        if demand <= capacity || held >= last {
             return held;
         }
         held += 1;
@@ -505,7 +527,12 @@ impl Residence {
         });
     }
 
-    fn gather(&mut self, adapt: &Adapt<'_>, window: Window) {
+    fn gather(
+        &mut self,
+        adapt: &Adapt<'_>,
+        window: Window,
+        measured: Option<(&[Vec<MeasuredBrick>], usize)>,
+    ) {
         let Adapt {
             pyramid,
             camera,
@@ -532,24 +559,53 @@ impl Residence {
             self.visible[level].begin(count);
             let source = pyramid.level(level);
             let mut keyed = Vec::new();
-            for index in frustum.gather(source) {
-                let (low, high) = crate::planner::brick_bounds(&source, grid, index as usize);
-                let (union_low, union_high, middle) =
-                    crate::planner::brick_measure(&meter, camera, height, low, high);
-                if !crate::planner::level_needed(
-                    union_low,
-                    union_high,
-                    (window.target, window.last),
-                    level,
-                ) {
-                    continue;
+            let premeasured = match measured {
+                Some((levels, base)) => level
+                    .checked_sub(base)
+                    .and_then(|offset| levels.get(offset)),
+                None => None,
+            };
+            match premeasured {
+                Some(bricks) => {
+                    for brick in bricks {
+                        if !crate::planner::level_needed(
+                            brick.low,
+                            brick.high,
+                            (window.target, window.last),
+                            level,
+                        ) {
+                            continue;
+                        }
+                        let distance = (brick.middle - eye).length();
+                        keyed.push((
+                            atlas.is_hollow(time, level, brick.index as usize),
+                            distance.to_bits(),
+                            brick.index,
+                        ));
+                    }
                 }
-                let distance = (middle - eye).length();
-                keyed.push((
-                    atlas.is_hollow(time, level, index as usize),
-                    distance.to_bits(),
-                    index,
-                ));
+                None => {
+                    for index in frustum.gather(source) {
+                        let (low, high) =
+                            crate::planner::brick_bounds(&source, grid, index as usize);
+                        let (union_low, union_high, middle) =
+                            crate::planner::brick_measure(&meter, camera, height, low, high);
+                        if !crate::planner::level_needed(
+                            union_low,
+                            union_high,
+                            (window.target, window.last),
+                            level,
+                        ) {
+                            continue;
+                        }
+                        let distance = (middle - eye).length();
+                        keyed.push((
+                            atlas.is_hollow(time, level, index as usize),
+                            distance.to_bits(),
+                            index,
+                        ));
+                    }
+                }
             }
             total += keyed.len();
             if keyed.is_empty() {
@@ -631,16 +687,21 @@ impl Residence {
         );
         let changed = self.key != Some(input) || self.time != Some(time);
         let capacity = atlas.slots().min(budget);
+        let mut measured: Option<(Vec<Vec<MeasuredBrick>>, usize)> = None;
         let window = match changed {
             true => {
-                let reach = Reach {
+                let levels = measure_levels(&Reach {
+                    pyramid,
+                    camera,
                     region,
                     aspect: view.aspect,
                     height,
+                    meter: &meter,
                     target,
                     last,
-                };
-                let held = fitted(pyramid, camera, &reach, &meter, capacity);
+                });
+                let held = fitted_from(&levels, target, last, capacity);
+                measured = Some((levels, target));
                 window_for(pyramid, held, last, capacity)
             }
             false => self
@@ -661,10 +722,16 @@ impl Residence {
                     masks.fill(0);
                 }
             }
-            self.gather(&adapt, window);
+            self.gather(
+                &adapt,
+                window,
+                measured
+                    .as_ref()
+                    .map(|(levels, base)| (levels.as_slice(), *base)),
+            );
         } else if self.window != Some(window) {
             self.window = Some(window);
-            self.gather(&adapt, window);
+            self.gather(&adapt, window, None);
         }
         let settled = !volume || self.complete();
         let starved = volume && self.paced.observe(self.absent);

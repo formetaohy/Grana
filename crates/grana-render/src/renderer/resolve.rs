@@ -45,6 +45,27 @@ pub(super) fn stats_group(
     })
 }
 
+pub(super) fn settle_group(
+    device: &Device,
+    layouts: &Layouts,
+    history: &temporal::History,
+) -> BindGroup {
+    device.create_bind_group(&wgpu::BindGroupDescriptor {
+        label: Some("grana.wavefront.settle.group"),
+        layout: &layouts.wavefront_settle,
+        entries: &[
+            wgpu::BindGroupEntry {
+                binding: 0,
+                resource: wgpu::BindingResource::TextureView(history.read_first()),
+            },
+            wgpu::BindGroupEntry {
+                binding: 1,
+                resource: wgpu::BindingResource::TextureView(history.read_second()),
+            },
+        ],
+    })
+}
+
 pub(super) struct Present<'a> {
     pub(super) device: &'a Device,
     pub(super) upload: &'a mut grana_gpu::Upload,
@@ -74,10 +95,6 @@ pub(super) fn accumulate(stage: Accumulate<'_>) {
         valid,
         stream,
     } = stage;
-    let history = target
-        .temporal
-        .as_ref()
-        .expect("an accumulated frame holds its history");
     temporal_pass.write(
         upload,
         slot,
@@ -87,8 +104,8 @@ pub(super) fn accumulate(stage: Accumulate<'_>) {
             stream,
         },
     );
-    let stats = stats_group(device, layouts, history);
-    let group = temporal_pass.bind(device, slot, target.scene.color(), history);
+    let stats = target.stats(device, layouts);
+    let group = target.temporal_bind(device, temporal_pass, slot);
     let wavefront = target
         .wavefront
         .as_ref()

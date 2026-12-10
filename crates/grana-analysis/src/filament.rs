@@ -19,6 +19,14 @@ use grana_object::FilamentParams;
 use grana_object::Mask;
 
 const MAX_STEP: u32 = 32;
+const SEED_SNAP: i64 = 2;
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum SeedGate {
+    Open,
+    Seeded,
+    Empty,
+}
 
 pub fn filament_level(pyramid: &Pyramid, budget: Budget) -> Option<usize> {
     pyramid.fit_level_by(budget.filament_voxels(), |index| {
@@ -176,6 +184,8 @@ impl FilamentScan {
         &mut self,
         detection: &VoxelData,
         roi: Option<&Mask>,
+        seeds: &[[f32; 3]],
+        seed_policy: crate::SeedPolicy,
         store: &Arc<SpillStore>,
         mut read: impl FnMut(usize) -> Result<VoxelData, Fault>,
     ) -> Result<FilamentSet, Fault> {
@@ -222,6 +232,16 @@ impl FilamentScan {
             },
             &mut self.mask,
         );
+        if self.restrict_seeds(seeds, seed_policy)? == SeedGate::Empty {
+            return Ok(FilamentSet::new(
+                self.level,
+                ObjectIds::empty(),
+                Mesh::new(Vec::new(), Vec::new()),
+                Vec::new(),
+                Vec::new(),
+                IntensityTable::empty(self.channels.count()),
+            ));
+        }
         self.tube.copy_from_slice(&self.mask);
         volume::distance(&self.mask, &self.grid, &mut self.distance);
         if skeleton::rejects_sheet(&self.mask, &self.grid, &self.distance) {
@@ -299,6 +319,105 @@ impl FilamentScan {
             intensities,
         )
         .map_err(|error| Fault::external(error.to_string()))
+    }
+
+    fn landing(&self, seed: [f32; 3]) -> Option<usize> {
+        let voxel = self.grid.placement.voxel_of(seed);
+        let centre =
+            [0, 1, 2].map(|axis| (voxel[axis] / self.grid.step[axis] as f32 - 0.5).round() as i64);
+        let mut nearest: Option<(f32, usize)> = None;
+        for dz in -SEED_SNAP..=SEED_SNAP {
+            for dy in -SEED_SNAP..=SEED_SNAP {
+                for dx in -SEED_SNAP..=SEED_SNAP {
+                    let cell = [centre[0] + dx, centre[1] + dy, centre[2] + dz];
+                    if (0..3)
+                        .any(|axis| cell[axis] < 0 || cell[axis] >= i64::from(self.grid.dims[axis]))
+                    {
+                        continue;
+                    }
+                    let at = self.grid.stride[2] * (cell[2] as usize + 1)
+                        + self.grid.stride[1] * (cell[1] as usize + 1)
+                        + cell[0] as usize
+                        + 1;
+                    if self.mask[at] == 0 {
+                        continue;
+                    }
+                    let step = [dx, dy, dz];
+                    let distance = (0..3)
+                        .map(|axis| (step[axis] as f32 * self.grid.spacing[axis]).powi(2))
+                        .sum::<f32>();
+                    if nearest.is_none_or(|(current, _)| distance < current) {
+                        nearest = Some((distance, at));
+                    }
+                }
+            }
+        }
+        nearest.map(|(_, at)| at)
+    }
+
+    fn restrict_seeds(
+        &mut self,
+        seeds: &[[f32; 3]],
+        policy: crate::SeedPolicy,
+    ) -> Result<SeedGate, Fault> {
+        if policy == crate::SeedPolicy::Unseeded {
+            return Ok(SeedGate::Open);
+        }
+        assert!(
+            seeds
+                .iter()
+                .all(|seed| seed.iter().all(|value| value.is_finite())),
+            "a filament seed point is finite"
+        );
+        let strict = policy == crate::SeedPolicy::Strict;
+        let mut landed = Vec::with_capacity(seeds.len());
+        let mut seen = std::collections::HashSet::new();
+        for (index, seed) in seeds.iter().enumerate() {
+            let Some(cell) = self.landing(*seed) else {
+                if strict {
+                    return Err(Fault::SeedMiss { seed: index + 1 });
+                }
+                continue;
+            };
+            if !seen.insert(cell) {
+                if strict {
+                    return Err(Fault::SeedShared { seed: index + 1 });
+                }
+                continue;
+            }
+            landed.push(cell);
+        }
+        if landed.is_empty() {
+            return Ok(SeedGate::Empty);
+        }
+        let mut kept = vec![false; self.mask.len()];
+        let mut stack: Vec<usize> = Vec::new();
+        for cell in landed {
+            if kept[cell] {
+                continue;
+            }
+            kept[cell] = true;
+            stack.push(cell);
+            while let Some(at) = stack.pop() {
+                for offset in neighbour::OFFSET {
+                    let target = (at as isize
+                        + offset[0] * self.grid.stride[0] as isize
+                        + offset[1] * self.grid.stride[1] as isize
+                        + offset[2] * self.grid.stride[2] as isize)
+                        as usize;
+                    if self.mask[target] != 0 && !kept[target] {
+                        kept[target] = true;
+                        stack.push(target);
+                    }
+                }
+            }
+        }
+        for (cell, keep) in kept.iter().enumerate() {
+            if self.mask[cell] != 0 && !*keep {
+                self.mask[cell] = 0;
+            }
+        }
+        Ok(SeedGate::Seeded)
     }
 
     fn label(&mut self, traced: &[graph::Filament]) {

@@ -1572,6 +1572,10 @@ pub enum SourceSpec {
         channel: String,
         threshold: f32,
         min_length: f32,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        seeds: Vec<Vec<[f32; 3]>>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        seed_source: Option<String>,
     },
     Cells {
         channel: String,
@@ -3628,9 +3632,10 @@ impl SourceSpec {
 
     pub fn seeds(&self) -> &[Vec<[f32; 3]>] {
         match self {
-            Self::Surfaces { seeds, .. } | Self::Segments { seeds, .. } => seeds,
+            Self::Surfaces { seeds, .. }
+            | Self::Segments { seeds, .. }
+            | Self::Filaments { seeds, .. } => seeds,
             Self::Spots { .. }
-            | Self::Filaments { .. }
             | Self::Cells { .. }
             | Self::Labels { .. }
             | Self::External { .. }
@@ -3645,12 +3650,11 @@ impl SourceSpec {
 
     pub fn seed_source(&self) -> Option<&str> {
         match self {
-            Self::Surfaces { seed_source, .. } | Self::Segments { seed_source, .. } => {
-                seed_source.as_deref()
-            }
+            Self::Surfaces { seed_source, .. }
+            | Self::Segments { seed_source, .. }
+            | Self::Filaments { seed_source, .. } => seed_source.as_deref(),
             Self::Cells { seed_source, .. } => Some(seed_source),
             Self::Spots { .. }
-            | Self::Filaments { .. }
             | Self::Labels { .. }
             | Self::External { .. }
             | Self::Localizations { .. }
@@ -3754,6 +3758,8 @@ impl SourceSpec {
                 channel,
                 threshold,
                 min_length,
+                seeds,
+                seed_source,
             } => {
                 validate(channel, &format!("the channel of {set}"))?;
                 if !(0.0..=1.0).contains(threshold) {
@@ -3761,6 +3767,22 @@ impl SourceSpec {
                 }
                 if !(min_length.is_finite() && *min_length > 0.0) {
                     return invalid("needs a positive minimum length".to_string());
+                }
+                if seeds
+                    .iter()
+                    .flatten()
+                    .any(|point| point.iter().any(|value| !value.is_finite()))
+                {
+                    return invalid("seeds finite points".to_string());
+                }
+                if let Some(source) = seed_source {
+                    validate(source, "a seed source")?;
+                    if !seeds.is_empty() {
+                        return invalid("seeds from one source or from points".to_string());
+                    }
+                    if source == set {
+                        return invalid("seeds from itself".to_string());
+                    }
                 }
             }
             Self::Cells {
@@ -4239,6 +4261,84 @@ fn is_zero(value: &i32) -> bool {
 
 fn is_u32_zero(value: &u32) -> bool {
     *value == 0
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct OverrideSpec {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    group: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    scene_name: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    scene: Option<usize>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    well_row: Option<usize>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    well_column: Option<usize>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    well_field: Option<usize>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    plate: Option<String>,
+    protocol: Box<Protocol>,
+}
+
+impl OverrideSpec {
+    pub fn group(&self) -> Option<&str> {
+        self.group.as_deref()
+    }
+
+    pub fn scene_name(&self) -> Option<&str> {
+        self.scene_name.as_deref()
+    }
+
+    pub fn scene(&self) -> Option<usize> {
+        self.scene
+    }
+
+    pub fn well_row(&self) -> Option<usize> {
+        self.well_row
+    }
+
+    pub fn well_column(&self) -> Option<usize> {
+        self.well_column
+    }
+
+    pub fn well_field(&self) -> Option<usize> {
+        self.well_field
+    }
+
+    pub fn plate(&self) -> Option<&str> {
+        self.plate.as_deref()
+    }
+
+    pub fn protocol(&self) -> &Protocol {
+        &self.protocol
+    }
+
+    pub(crate) fn replace_protocol(&mut self, protocol: Protocol) {
+        *self.protocol = protocol;
+    }
+
+    pub(crate) fn selector_empty(&self) -> bool {
+        self.group.is_none()
+            && self.scene_name.is_none()
+            && self.scene.is_none()
+            && self.well_row.is_none()
+            && self.well_column.is_none()
+            && self.well_field.is_none()
+            && self.plate.is_none()
+    }
+
+    pub(crate) fn same_selector(&self, other: &Self) -> bool {
+        self.group == other.group
+            && self.scene_name == other.scene_name
+            && self.scene == other.scene
+            && self.well_row == other.well_row
+            && self.well_column == other.well_column
+            && self.well_field == other.well_field
+            && self.plate == other.plate
+    }
 }
 
 fn one() -> f32 {

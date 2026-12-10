@@ -5,7 +5,7 @@ use crate::spec::{SourceSpec, validate};
 use crate::{DerivedSpec, Protocol, ProtocolError};
 
 impl Protocol {
-    pub(crate) fn checked(self) -> Result<Self, ProtocolError> {
+    pub(crate) fn checked(mut self) -> Result<Self, ProtocolError> {
         if self.sets.is_empty() {
             return Err(ProtocolError::Invalid(
                 "a protocol names at least one object set".to_string(),
@@ -579,6 +579,42 @@ impl Protocol {
                 }
             }
         }
+        if !self.overrides.is_empty() {
+            for entry in &self.overrides {
+                if entry.selector_empty() {
+                    return Err(ProtocolError::Invalid(
+                        "a dataset override names the datasets it replaces".to_string(),
+                    ));
+                }
+                for field in [entry.group(), entry.scene_name(), entry.plate()]
+                    .into_iter()
+                    .flatten()
+                {
+                    validate(field, "a dataset override selector")?;
+                }
+                if !entry.protocol().overrides().is_empty() {
+                    return Err(ProtocolError::Invalid(
+                        "a dataset override protocol declares its own overrides".to_string(),
+                    ));
+                }
+            }
+            for index in 0..self.overrides.len() {
+                if self.overrides[..index]
+                    .iter()
+                    .any(|other| other.same_selector(&self.overrides[index]))
+                {
+                    return Err(ProtocolError::Invalid(
+                        "two dataset overrides name the same datasets".to_string(),
+                    ));
+                }
+            }
+            let mut overrides = std::mem::take(&mut self.overrides);
+            for entry in &mut overrides {
+                let inner = entry.protocol().clone().checked()?;
+                entry.replace_protocol(inner);
+            }
+            self.overrides = overrides;
+        }
         Ok(self)
     }
 
@@ -614,7 +650,9 @@ impl Protocol {
             )));
         }
         match source {
-            SourceSpec::Surfaces { seed_source, .. } | SourceSpec::Segments { seed_source, .. } => {
+            SourceSpec::Surfaces { seed_source, .. }
+            | SourceSpec::Segments { seed_source, .. }
+            | SourceSpec::Filaments { seed_source, .. } => {
                 if let Some(source) = seed_source
                     && !earlier.contains(source)
                 {
@@ -638,7 +676,6 @@ impl Protocol {
                 Ok(())
             }
             SourceSpec::Spots { .. }
-            | SourceSpec::Filaments { .. }
             | SourceSpec::Labels { .. }
             | SourceSpec::External { .. }
             | SourceSpec::Localizations { .. } => Ok(()),

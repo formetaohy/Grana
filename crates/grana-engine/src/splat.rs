@@ -78,6 +78,7 @@ impl SplatCache {
                     ladder: None,
                     levels: std::array::from_fn(|_| Level::default()),
                     color: None,
+                    visible: None,
                     seq: 0,
                 });
                 self.sets.len() - 1
@@ -102,6 +103,7 @@ impl SplatCache {
         let entry = &mut self.sets[index];
         if !present {
             entry.levels = std::array::from_fn(|_| Level::default());
+            entry.visible = None;
             return Ok(Prepared {
                 chunks: Vec::new(),
                 members: SplatMembers {
@@ -130,14 +132,30 @@ impl SplatCache {
             choice
         };
         let object_frames = frames(scene, set)?;
-        let mut visible_flags = Vec::with_capacity(object_frames.len());
-        for frame in &object_frames {
-            let flags = (0..frame.spots.len())
-                .map(|index| set.visible_object(frame.time, index))
-                .collect::<Result<Vec<_>, _>>()
-                .map_err(|error| error.to_string())?;
-            visible_flags.push((frame.time, flags));
+        let visible_stamp = visible_stamp(set, range, &object_frames);
+        if entry
+            .visible
+            .as_ref()
+            .is_none_or(|held| held.stamp != visible_stamp)
+        {
+            let mut times = Vec::with_capacity(object_frames.len());
+            let mut flags = Vec::with_capacity(object_frames.len());
+            for frame in &object_frames {
+                let held = (0..frame.spots.len())
+                    .map(|index| set.visible_object(frame.time, index))
+                    .collect::<Result<Vec<_>, _>>()
+                    .map_err(|error| error.to_string())?;
+                times.push(frame.time);
+                flags.push(held);
+            }
+            entry.visible = Some(Arc::new(VisibleFlags {
+                stamp: visible_stamp,
+                times,
+                flags,
+            }));
         }
+        let visible_flags =
+            Arc::clone(entry.visible.as_ref().expect("the visible flags are fresh"));
         let group_colored = set
             .localization()
             .is_some_and(grana_scene::LocalizationSource::group_colored);
@@ -162,12 +180,14 @@ impl SplatCache {
             }
         };
         let visible = |time: u32, index: usize| {
-            visible_flags
-                .iter()
-                .find(|(held, _)| *held == time)
-                .and_then(|(_, flags)| flags.get(index))
-                .copied()
-                .unwrap_or(false)
+            let at = visible_flags.times.partition_point(|held| *held < time);
+            visible_flags.times.get(at) == Some(&time)
+                && visible_flags
+                    .flags
+                    .get(at)
+                    .and_then(|flags| flags.get(index))
+                    .copied()
+                    .unwrap_or(false)
         };
         let look = spot::Look {
             color: &color,
@@ -470,7 +490,42 @@ struct SetLevels {
     ladder: Option<LadderSample>,
     levels: [Level; LEVEL_COUNT as usize],
     color: Option<ColorSample>,
+    visible: Option<Arc<VisibleFlags>>,
     seq: u64,
+}
+
+struct VisibleFlags {
+    stamp: u64,
+    times: Vec<u32>,
+    flags: Vec<Vec<bool>>,
+}
+
+fn visible_stamp(set: &ObjectSet, range: [u32; 2], frames: &[Frame]) -> u64 {
+    let mut digest = Digest::new();
+    digest.mix(set.revision().raw());
+    digest.mix(set.shape().raw());
+    digest.mix(range[0] as u64 * (u32::MAX as u64 + 1) + range[1] as u64);
+    digest.mix(set.hidden_count() as u64);
+    let filter = set
+        .localization()
+        .map_or(grana_object::LocalizationFilter::NONE, |source| {
+            source.spec().filter()
+        });
+    digest.real(filter.photons());
+    digest.real(filter.precision());
+    for frame in frames {
+        digest.mix(frame.time as u64);
+        digest.mix(frame.spots.len() as u64);
+        digest.mix(
+            set.frame_geometry(frame.time)
+                .map_or(u64::MAX, |held| held.raw()),
+        );
+        digest.mix(
+            set.frame_appearance(frame.time)
+                .map_or(u64::MAX, |held| held.raw()),
+        );
+    }
+    digest.finish()
 }
 
 struct ColorSample {
