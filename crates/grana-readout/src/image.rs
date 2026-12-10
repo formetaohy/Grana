@@ -324,7 +324,12 @@ impl Image {
 }
 
 fn levels(path: &Path, image: &ImageInfo, unit: Spacing) -> Result<Vec<Level>, Error> {
-    let base = Extent::new(image.size_x, image.size_y, image.size_z);
+    let base = Extent::try_new(image.size_x, image.size_y, image.size_z).ok_or_else(|| {
+        Error::unsupported(
+            path,
+            "the image extent holds more voxels than a 64-bit count can name",
+        )
+    })?;
     region::levels_of(image)
         .iter()
         .map(|level| {
@@ -350,7 +355,12 @@ fn level_extent(path: &Path, level: &ResolutionLevel, base: Extent) -> Result<Ex
             format!("resolution level {} declares an empty extent", level.level),
         ));
     }
-    Ok(Extent::new(size[0], size[1], size[2]))
+    Extent::try_new(size[0], size[1], size[2]).ok_or_else(|| {
+        Error::unsupported(
+            path,
+            "the image extent holds more voxels than a 64-bit count can name",
+        )
+    })
 }
 
 fn views(image: &ImageInfo, format: VoxelFormat) -> Vec<View> {

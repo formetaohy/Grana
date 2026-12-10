@@ -8,10 +8,21 @@ pub struct Extent {
 impl Extent {
     pub const fn new(x: u32, y: u32, z: u32) -> Self {
         assert!(
-            x > 0 && y > 0 && z > 0,
-            "extent dimensions must be positive"
+            Self::try_new(x, y, z).is_some(),
+            "extent dimensions must be positive and their voxel count must fit in 64 bits"
         );
         Self { x, y, z }
+    }
+
+    pub const fn try_new(x: u32, y: u32, z: u32) -> Option<Self> {
+        if x == 0 || y == 0 || z == 0 {
+            return None;
+        }
+        let voxels = x as u128 * y as u128 * z as u128;
+        if voxels > u64::MAX as u128 {
+            return None;
+        }
+        Some(Self { x, y, z })
     }
 
     pub const fn x(self) -> u32 {

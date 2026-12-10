@@ -165,7 +165,7 @@ pub(crate) fn fill_unit(
     Units::new(intensity, no_data, depth).filled(fill)
 }
 
-pub trait VoxelValue: Copy + 'static {
+pub trait VoxelValue: Copy + Send + Sync + 'static {
     fn to_f32(self) -> f32;
     fn to_f64(self) -> f64;
     fn from_f32(value: f32) -> Self;
@@ -860,10 +860,17 @@ fn gather<T: Copy>(data: &[T], offset: usize, stride: usize, count: usize) -> Ve
         stride > 0,
         "a gathered sample advances by at least one slot"
     );
-    assert!(
-        offset + stride * count.saturating_sub(1) < data.len(),
-        "a gathered sample lies inside the data"
-    );
+    if count == 0 {
+        return Vec::new();
+    }
+    let last = offset
+        .checked_add(
+            stride
+                .checked_mul(count - 1)
+                .expect("a gathered span fits in memory"),
+        )
+        .expect("a gathered span fits in memory");
+    assert!(last < data.len(), "a gathered sample lies inside the data");
     (0..count)
         .map(|index| data[offset + index * stride])
         .collect()

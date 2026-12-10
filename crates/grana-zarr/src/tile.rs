@@ -185,17 +185,16 @@ fn serve(
 ) -> Result<VoxelData, Error> {
     let format = crate::image::supported_format(unit.path, unit.array)?;
     let extents = [0, 1, 2].map(|axis| ranges[axis].end - ranges[axis].start);
-    let voxels = extents
-        .iter()
-        .map(|length| u64::from(*length))
-        .product::<u64>();
+    let voxels = extents.iter().fold(1u64, |total, length| {
+        total.saturating_mul(u64::from(*length))
+    });
     counters
         .requested
         .fetch_add(voxels * format.bytes() as u64, Ordering::Relaxed);
     let mut output = VoxelData::filled(unit.no_data, voxels as usize);
     let cache = pages();
     let shape = unit.shape;
-    let cacheable = unit_voxels(shape) * format.bytes() as u64 <= cache.capacity();
+    let cacheable = unit_voxels(shape).saturating_mul(format.bytes() as u64) <= cache.share();
     if !cacheable {
         counters.bypassed.fetch_add(1, Ordering::Relaxed);
     }
@@ -377,5 +376,6 @@ fn rows<T: Copy>(
 }
 
 fn unit_voxels(unit: [u32; 3]) -> u64 {
-    unit.iter().map(|side| u64::from(*side)).product()
+    unit.iter()
+        .fold(1u64, |total, side| total.saturating_mul(u64::from(*side)))
 }

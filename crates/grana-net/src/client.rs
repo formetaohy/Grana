@@ -296,7 +296,12 @@ impl Client {
             None => header(&response, "content-length").and_then(|value| value.parse().ok()),
         };
         if let Some(want) = want {
-            store.expect(base + want);
+            let Some(total) = base.checked_add(want) else {
+                return Outcome::Refuse(Error::Size {
+                    url: url.to_string(),
+                });
+            };
+            store.expect(total);
         }
         match read(&mut response, url, want, &mut store) {
             Body::Complete => Outcome::Ready(Some((store, base))),
@@ -463,7 +468,13 @@ fn read<S: Store>(
     store: &mut S,
 ) -> Body {
     let already = store.held();
-    if already > BODY_LIMIT || want.is_some_and(|want| already + want > BODY_LIMIT) {
+    let oversized = already > BODY_LIMIT
+        || want.is_some_and(|want| {
+            already
+                .checked_add(want)
+                .is_none_or(|total| total > BODY_LIMIT)
+        });
+    if oversized {
         return Body::Refused(Error::Size {
             url: url.to_string(),
         });

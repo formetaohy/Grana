@@ -279,12 +279,13 @@ impl Replayed {
 }
 
 fn mix(set: &HashSet<BrickRequest>) -> u64 {
+    use std::hash::BuildHasher as _;
+
+    let build = foldhash::fast::RandomState::default();
     let mut xor = 0u64;
     let mut sum = 0u64;
     for request in set {
-        let mut hasher = DefaultHasher::new();
-        request.hash(&mut hasher);
-        let value = hasher.finish();
+        let value = build.hash_one(request);
         xor ^= value;
         sum = sum.wrapping_add(value);
     }

@@ -263,6 +263,13 @@ pub(crate) fn read(store: &Store, position: u64, path: &Path) -> Result<Vec<Entr
         .filter(|count| *count >= 0)
         .ok_or_else(|| Error::metadata(path, "the subblock directory has an invalid entry count"))?
         as usize;
+    let smallest = ENTRY_HEADER + AXIS_LENGTH;
+    if count > (data.len() - DIRECTORY_HEADER) / smallest {
+        return Err(Error::metadata(
+            path,
+            "the subblock directory claims more entries than its segment holds",
+        ));
+    }
     let mut entries = Vec::with_capacity(count);
     let mut offset = DIRECTORY_HEADER;
     for _ in 0..count {

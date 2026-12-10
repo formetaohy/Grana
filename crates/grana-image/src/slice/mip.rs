@@ -1,3 +1,5 @@
+use rayon::prelude::*;
+
 use grana_volume::{NoData, Reduction, VoxelData, VoxelSemantics, VoxelValue};
 
 use crate::slice::Plane;
@@ -116,32 +118,38 @@ fn reduced<T: VoxelValue>(
 ) -> Vec<T> {
     let x_step = if out_width < width { 2u32 } else { 1u32 };
     let y_step = if out_height < height { 2u32 } else { 1u32 };
-    let mut held = Vec::with_capacity((out_width as usize) * (out_height as usize));
-    for y in 0..out_height {
-        let line = (y_step * y).min(height - 1);
-        for x in 0..out_width {
-            let base = (x_step * x).min(width - 1);
-            let mut values = [0.0f64; 8];
-            let mut present = 0usize;
-            for slice in [Some(lower), upper].into_iter().flatten() {
-                for offset in 0..y_step {
-                    let at = (line + offset).min(height - 1);
-                    for step in 0..x_step {
-                        let value = slice[index(width, height, (base + step).min(width - 1), at)];
-                        if no_data.is_some_and(|no_data| value.is_no_data(no_data)) {
-                            continue;
+    if out_width == 0 {
+        return Vec::new();
+    }
+    let mut held = vec![fill; (out_width as usize) * (out_height as usize)];
+    held.par_chunks_mut(out_width as usize)
+        .enumerate()
+        .for_each(|(y, row)| {
+            let line = (y_step * y as u32).min(height - 1);
+            for (x, held) in row.iter_mut().enumerate() {
+                let base = (x_step * x as u32).min(width - 1);
+                let mut values = [0.0f64; 8];
+                let mut present = 0usize;
+                for slice in [Some(lower), upper].into_iter().flatten() {
+                    for offset in 0..y_step {
+                        let at = (line + offset).min(height - 1);
+                        for step in 0..x_step {
+                            let value =
+                                slice[index(width, height, (base + step).min(width - 1), at)];
+                            if no_data.is_some_and(|no_data| value.is_no_data(no_data)) {
+                                continue;
+                            }
+                            values[present] = value.to_f64();
+                            present += 1;
                         }
-                        values[present] = value.to_f64();
-                        present += 1;
                     }
                 }
+                *held = if present == 0 {
+                    fill
+                } else {
+                    T::from_f64(reduction.combine(&values[..present], fill.to_f64()))
+                };
             }
-            held.push(if present == 0 {
-                fill
-            } else {
-                T::from_f64(reduction.combine(&values[..present], fill.to_f64()))
-            });
-        }
-    }
+        });
     held
 }

@@ -8,6 +8,7 @@ repository.workspace = true
 
 [dependencies]
 bytemuck = { workspace = true }
+foldhash = { workspace = true }
 glam = { workspace = true }
 grana-display = { workspace = true }
 grana-geometry = { workspace = true }

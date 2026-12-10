@@ -124,14 +124,19 @@ pub(crate) struct Layout {
 }
 
 impl Layout {
-    pub(crate) fn of(entries: Vec<Entry>, metadata: &Metadata, path: &Path) -> Result<Self, Error> {
+    pub(crate) fn of(
+        entries: Vec<Entry>,
+        metadata: &Metadata,
+        path: &Path,
+        bytes: u64,
+    ) -> Result<Self, Error> {
         let scenes = group(entries, path)?;
         let count = scenes.len();
         let checked = metadata.images.len() == count;
         let mut layouts = Vec::with_capacity(count);
         for (index, (_, mut groups)) in scenes.into_iter().enumerate() {
             let image = checked.then(|| &metadata.images[index]);
-            layouts.push(assemble(image, &mut groups, metadata, path)?);
+            layouts.push(assemble(image, &mut groups, metadata, path, bytes)?);
         }
         Ok(Self {
             scenes: layouts,
@@ -189,7 +194,8 @@ fn group(
 
 struct Context<'a> {
     path: &'a Path,
-    low: [i32; 2],
+    bytes: u64,
+    low: [i64; 2],
     logical_extent: [u32; 2],
     frames: u32,
     channels: u32,
@@ -203,27 +209,56 @@ fn assemble(
     groups: &mut BTreeMap<u32, Vec<Entry>>,
     metadata: &Metadata,
     path: &Path,
+    bytes: u64,
 ) -> Result<SceneLayout, Error> {
     let base = groups
         .remove(&1)
         .ok_or_else(|| Error::metadata(path, "the CZI image holds no full resolution subblocks"))?;
-    let mut low = [i32::MAX; 2];
-    let mut high = [i32::MIN; 2];
+    let mut low = [i64::MAX; 2];
+    let mut high = [i64::MIN; 2];
     let mut channels = 0;
     let mut frames = 0;
     let mut depth = 0;
+    let mut incidences = 0u128;
     for entry in &base {
         let starts = [entry.start(Dimension::X), entry.start(Dimension::Y)];
         let sizes = [entry.size(Dimension::X), entry.size(Dimension::Y)];
         for axis in 0..2 {
-            low[axis] = low[axis].min(starts[axis]);
-            high[axis] = high[axis].max((i64::from(starts[axis]) + i64::from(sizes[axis])) as i32);
+            low[axis] = low[axis].min(i64::from(starts[axis]));
+            high[axis] = high[axis].max(i64::from(starts[axis]) + i64::from(sizes[axis]));
         }
-        channels = channels.max(entry.start(Dimension::C) as u32 + 1);
-        frames = frames.max(entry.start(Dimension::T) as u32 + 1);
-        depth = depth.max(entry.start(Dimension::Z) as u32 + entry.stored(Dimension::Z));
+        let channel = entry.start(Dimension::C);
+        let frame = entry.start(Dimension::T);
+        let plane = entry.start(Dimension::Z);
+        if channel < 0 || frame < 0 || plane < 0 {
+            return Err(Error::metadata(
+                path,
+                "a CZI subblock starts before the image",
+            ));
+        }
+        let planes = entry.stored(Dimension::Z);
+        incidences += u128::from(planes);
+        channels = channels.max(channel as u32 + 1);
+        frames = frames.max(frame as u32 + 1);
+        let limit = (plane as u32)
+            .checked_add(planes)
+            .ok_or_else(|| Error::metadata(path, "a CZI subblock is too deep"))?;
+        depth = depth.max(limit);
     }
-    let extent = Extent::new((high[0] - low[0]) as u32, (high[1] - low[1]) as u32, depth);
+    let combos = u128::from(channels) * u128::from(frames) * u128::from(depth);
+    let coverable = u128::from(bytes).saturating_mul(4096) + 1_048_576;
+    if incidences > coverable || combos > incidences {
+        return Err(Error::metadata(
+            path,
+            "the CZI subblocks cannot cover the image they declare",
+        ));
+    }
+    let span = |axis: usize| -> Result<u32, Error> {
+        u32::try_from(high[axis] - low[axis])
+            .map_err(|_| Error::metadata(path, "the CZI image extent is too large"))
+    };
+    let extent = Extent::try_new(span(0)?, span(1)?, depth)
+        .ok_or_else(|| Error::metadata(path, "the CZI image extent is too large"))?;
     if let Some(image) = image {
         if image.size_x.is_some_and(|size| size != extent.x())
             || image.size_y.is_some_and(|size| size != extent.y())
@@ -273,6 +308,7 @@ fn assemble(
     if !lateral {
         let context = Context {
             path,
+            bytes,
             low,
             logical_extent: [extent.x(), extent.y()],
             frames,
@@ -298,6 +334,7 @@ fn assemble(
     };
     let context = Context {
         path,
+        bytes,
         low,
         logical_extent: [extent.x(), extent.y()],
         frames,
@@ -352,6 +389,7 @@ fn assemble_level(
     let mut plans: HashMap<PlaneKey, Plan> = HashMap::new();
     let mut high = [0; 2];
     let mut depth = 0;
+    let mut incidences = 0u128;
     for entry in entries {
         let time = entry.start(Dimension::T) as u32;
         let channel = entry.start(Dimension::C) as u32;
@@ -387,6 +425,13 @@ fn assemble_level(
             return Err(Error::metadata(
                 context.path,
                 "a subblock reaches past the planes the image declares",
+            ));
+        }
+        incidences += u128::from(planes);
+        if incidences > u128::from(context.bytes).saturating_mul(4096) + 1_048_576 {
+            return Err(Error::metadata(
+                context.path,
+                "the CZI subblocks cannot cover the image they declare",
             ));
         }
         depth = depth.max(limit);
@@ -448,7 +493,8 @@ fn assemble_level(
             }
         }
     }
-    let extent = Extent::new(high[0], high[1], depth);
+    let extent = Extent::try_new(high[0], high[1], depth)
+        .ok_or_else(|| Error::metadata(context.path, "a resolution level is too large"))?;
     let spacing = Spacing::new(
         context.spacing.x() * context.logical_extent[0] as f32 / extent.x() as f32,
         context.spacing.y() * context.logical_extent[1] as f32 / extent.y() as f32,
@@ -461,8 +507,8 @@ fn assemble_level(
     })
 }
 
-fn position(context: &Context<'_>, start: i32, low: i32, scale: u32) -> Result<u32, Error> {
-    let offset = i64::from(start) - i64::from(low);
+fn position(context: &Context<'_>, start: i32, low: i64, scale: u32) -> Result<u32, Error> {
+    let offset = i64::from(start) - low;
     if offset < 0 {
         return Err(Error::metadata(
             context.path,

@@ -67,7 +67,13 @@ impl Store {
         Some(VoxelData::from_le_bytes(shape.format, payload))
     }
 
-    pub(crate) fn save(&self, key: Key, shape: Shape, stamp: u64, data: &VoxelData) {
+    pub(crate) fn save(
+        &self,
+        key: Key,
+        shape: Shape,
+        stamp: u64,
+        data: &VoxelData,
+    ) -> Result<(), grana_store::Error> {
         let payload = data.to_le_bytes();
         let mut head = [0u8; HEADER];
         head[0..8].copy_from_slice(&MAGIC);
@@ -83,11 +89,8 @@ impl Store {
         write_u64(&mut head, 48, stamp);
         write_u64(&mut head, 56, payload.len() as u64);
         let stored = crc(&head, &payload);
-        let mut bytes = Vec::with_capacity(HEADER + payload.len() + TRAILER);
-        bytes.extend_from_slice(&head);
-        bytes.extend_from_slice(&payload);
-        bytes.extend_from_slice(&stored.to_le_bytes());
-        self.disk.save(&entry(key), &bytes);
+        let trailer = stored.to_le_bytes();
+        self.disk.save(&entry(key), &[&head, &payload, &trailer])
     }
 }
 

@@ -136,18 +136,27 @@ pub(crate) fn layout(axes: &[Axis], shape: &[u64], dataset: &Dataset) -> Result<
                 .to_string(),
         );
     }
-    let extent = Extent::new(
+    let extent = Extent::try_new(
         dimension(shape[x])?,
         dimension(shape[y])?,
         match space[2] {
             Some(z) => dimension(shape[z])?,
             None => 1,
         },
-    );
+    )
+    .ok_or_else(|| "the image extent holds more voxels than a 64-bit count can name".to_string())?;
     let frames = match time {
         Some(time) => dimension(shape[time])?,
         None => 1,
     };
+    let channels = match channel {
+        Some(channel) => shape[channel],
+        None => 1,
+    };
+    let samples = u128::from(extent.voxel_count()) * u128::from(channels) * u128::from(frames);
+    if samples > u128::from(u64::MAX) {
+        return Err("the image holds more samples than a 64-bit count can name".to_string());
+    }
     Ok(Layout {
         shape: shape.to_vec(),
         time,

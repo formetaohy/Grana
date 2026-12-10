@@ -141,7 +141,7 @@ impl Image {
             0
         };
         let sizes = counts(ome, imagej.as_ref(), stacked, samples, chunky, path)?;
-        let declared = declared(&images, &page, sizes);
+        let declared = declared(&images, &page, sizes, path)?;
         let dialect = match (ome, imagej) {
             (Some(ome), _) => Dialect::Ome(ome.dimension_order.as_deref().unwrap_or(DEFAULT_ORDER)),
             (None, Some(_)) => Dialect::ImageJ,
@@ -603,7 +603,12 @@ fn level_page(
             .expect("a plane count fits this platform's addresses")
     ];
     Ok(LevelPages {
-        extent: Extent::new(held.width, held.height, planes.depth()),
+        extent: Extent::try_new(held.width, held.height, planes.depth()).ok_or_else(|| {
+            Error::metadata(
+                path,
+                "the TIFF page extent holds more voxels than a 64-bit count can name",
+            )
+        })?,
         planes: planes.clone(),
         slots,
         depth: 0,
@@ -737,7 +742,12 @@ fn gather(
             ));
         }
         extent = Some(match extent {
-            None => Extent::new(page.width, page.height, planes.depth()),
+            None => Extent::try_new(page.width, page.height, planes.depth()).ok_or_else(|| {
+                Error::metadata(
+                    path,
+                    "the TIFF page extent holds more voxels than a 64-bit count can name",
+                )
+            })?,
             Some(held) if held.x() == page.width && held.y() == page.height => held,
             Some(_) => {
                 return Err(Error::metadata(
@@ -1050,28 +1060,41 @@ pub fn series_names(path: &Path) -> Result<Vec<Option<String>>, Error> {
         .map(|ome| ome.name)
         .collect())
 }
-fn declared(images: &[OmeImage], page: &Page, sizes: [u32; 3]) -> Vec<Series> {
+fn declared(
+    images: &[OmeImage],
+    page: &Page,
+    sizes: [u32; 3],
+    path: &Path,
+) -> Result<Vec<Series>, Error> {
+    let extent = |x: u32, y: u32, z: u32| {
+        Extent::try_new(x, y, z).ok_or_else(|| {
+            Error::metadata(
+                path,
+                "the TIFF series extent holds more voxels than a 64-bit count can name",
+            )
+        })
+    };
     if images.is_empty() {
-        return vec![Series::new(
-            Extent::new(page.width, page.height, sizes[2]),
+        return Ok(vec![Series::new(
+            extent(page.width, page.height, sizes[2])?,
             sizes[1] as usize,
             sizes[0],
             None,
-        )];
+        )]);
     }
     images
         .iter()
         .map(|ome| {
-            Series::new(
-                Extent::new(
+            Ok(Series::new(
+                extent(
                     ome.size_x.filter(|value| *value > 0).unwrap_or(page.width),
                     ome.size_y.filter(|value| *value > 0).unwrap_or(page.height),
                     ome.size_z.filter(|value| *value > 0).unwrap_or(1),
-                ),
+                )?,
                 usize::try_from(ome.size_c.filter(|value| *value > 0).unwrap_or(1)).unwrap_or(1),
                 ome.size_t.filter(|value| *value > 0).unwrap_or(1),
                 ome.name.clone().filter(|name| !name.is_empty()),
-            )
+            ))
         })
         .collect()
 }

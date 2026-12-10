@@ -80,7 +80,7 @@ impl Document {
         let header = header::read(&store, path)?;
         let metadata = xml(&store, &header, path)?;
         let entries = directory::read(&store, header.directory, path)?;
-        let layout = Layout::of(entries, &metadata, path)?;
+        let layout = Layout::of(entries, &metadata, path, store.length())?;
         Ok(Self {
             store,
             metadata,

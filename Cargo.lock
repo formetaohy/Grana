@@ -3981,6 +3981,7 @@ name = "grana-render"
 version = "0.2.3"
 dependencies = [
  "bytemuck",
+ "foldhash 0.2.0",
  "glam",
  "grana-display",
  "grana-geometry",

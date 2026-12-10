@@ -230,11 +230,11 @@ fn images(root: &Root) -> Result<Option<Vec<grana_ome::Image>>, Error> {
 }
 
 fn outline_of(image: &grana_ome::Image) -> Option<Outline> {
-    let extent = Extent::new(
+    let extent = Extent::try_new(
         positive(image.size_x?)?,
         positive(image.size_y?)?,
         image.size_z.and_then(positive).unwrap_or(1),
-    );
+    )?;
     let channels = image
         .size_c
         .and_then(positive)

@@ -478,18 +478,20 @@ pub fn levels_from<'a>(
     let mut levels = Vec::with_capacity(count);
     for (index, held) in resolved.iter().enumerate() {
         let extent = counts(&lookup, &format!("level.{index}.extent"))?;
-        let extent = Extent::new(extent[0], extent[1], extent[2]);
-        if extent != *held {
-            return Err(format!(
-                "the archive level {index} holds {}x{}x{} and its pages hold {}x{}x{}",
-                extent.x(),
-                extent.y(),
-                extent.z(),
-                held.x(),
-                held.y(),
-                held.z()
-            ));
-        }
+        let extent = match Extent::try_new(extent[0], extent[1], extent[2]) {
+            Some(extent) if extent == *held => extent,
+            _ => {
+                return Err(format!(
+                    "the archive level {index} holds {}x{}x{} and its pages hold {}x{}x{}",
+                    extent[0],
+                    extent[1],
+                    extent[2],
+                    held.x(),
+                    held.y(),
+                    held.z()
+                ));
+            }
+        };
         let basis = values(&lookup, &format!("level.{index}.basis"), BASIS_LENGTH)?;
         let origin = values(&lookup, &format!("level.{index}.origin"), 3)?;
         let columns = [
@@ -517,17 +519,19 @@ pub fn spacings_from<'a>(
     let mut spacings = Vec::with_capacity(count);
     for (index, held) in resolved.iter().enumerate() {
         let extent = counts(&lookup, &format!("level.{index}.extent"))?;
-        let extent = Extent::new(extent[0], extent[1], extent[2]);
-        if extent != *held {
-            return Err(format!(
-                "the archive level {index} holds {}x{}x{} and its pages hold {}x{}x{}",
-                extent.x(),
-                extent.y(),
-                extent.z(),
-                held.x(),
-                held.y(),
-                held.z()
-            ));
+        match Extent::try_new(extent[0], extent[1], extent[2]) {
+            Some(parsed) if parsed == *held => {}
+            _ => {
+                return Err(format!(
+                    "the archive level {index} holds {}x{}x{} and its pages hold {}x{}x{}",
+                    extent[0],
+                    extent[1],
+                    extent[2],
+                    held.x(),
+                    held.y(),
+                    held.z()
+                ));
+            }
         }
         let spacing = values(&lookup, &format!("level.{index}.spacing"), 3)?;
         if !spacing.iter().all(|value| *value > 0.0) {

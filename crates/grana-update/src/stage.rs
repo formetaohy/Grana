@@ -1,5 +1,5 @@
 use std::fs::{self, File};
-use std::io::{self, Write};
+use std::io::{self, Read as _, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;
 
@@ -76,9 +76,9 @@ impl Staging {
                 StagedArtifact::Installer(setup)
             }
         };
-        if let Ok(current) = std::env::current_exe() {
-            crate::signature::admits(&current, artifact.path())?;
-        }
+        let current =
+            std::env::current_exe().map_err(|error| Error::storage("this build", error))?;
+        crate::signature::admits(&current, artifact.path())?;
         Ok(Staged {
             version: offer.version.clone(),
             artifact,
@@ -145,7 +145,20 @@ fn extract(archive: &Path, executable: &Path) -> Result<(), Error> {
         path: format!("`{}`: {error}", archive.display()),
     })?;
     let mut out = File::create(executable).map_err(|error| Error::storage(executable, error))?;
-    io::copy(&mut entry, &mut out).map_err(|error| Error::storage(executable, error))?;
+    let expected = entry.size();
+    let written = io::copy(
+        &mut entry.by_ref().take(expected.saturating_add(1)),
+        &mut out,
+    )
+    .map_err(|error| Error::storage(executable, error))?;
+    if written != expected {
+        return Err(Error::Corrupt {
+            path: format!(
+                "`{}`: the executable does not match its declared size",
+                archive.display()
+            ),
+        });
+    }
     out.flush()
         .map_err(|error| Error::storage(executable, error))?;
     Ok(())

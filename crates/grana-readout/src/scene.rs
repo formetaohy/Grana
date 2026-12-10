@@ -93,11 +93,17 @@ pub(crate) fn describe(path: &Path, info: &FileInfo) -> Result<Vec<Scene>, Error
     info.images
         .iter()
         .map(|image| {
-            let extent = Extent::new(
+            let extent = Extent::try_new(
                 positive(path, image.size_x, "width")?,
                 positive(path, image.size_y, "height")?,
                 positive(path, image.size_z, "depth")?,
-            );
+            )
+            .ok_or_else(|| {
+                Error::unsupported(
+                    path,
+                    "the image extent holds more voxels than a 64-bit count can name",
+                )
+            })?;
             Ok(Scene::new(
                 extent,
                 channel_count(path, image.size_c, image.samples_per_pixel)?,

@@ -94,7 +94,12 @@ impl Store {
         Some(payload.to_vec())
     }
 
-    pub(crate) fn save_occupancy(&self, key: Key, depth: u32, planes: &[u8]) {
+    pub(crate) fn save_occupancy(
+        &self,
+        key: Key,
+        depth: u32,
+        planes: &[u8],
+    ) -> Result<(), grana_store::Error> {
         assert_eq!(
             planes.len(),
             depth as usize,
@@ -116,11 +121,9 @@ impl Store {
         write_u64(&mut head, 48, key.source);
         write_u64(&mut head, 56, planes.len() as u64);
         let stored = crc(&head, planes);
-        let mut bytes = Vec::with_capacity(HEADER + planes.len() + TRAILER);
-        bytes.extend_from_slice(&head);
-        bytes.extend_from_slice(planes);
-        bytes.extend_from_slice(&stored.to_le_bytes());
-        self.disk.save(&self.occupancy_entry(key), &bytes);
+        let trailer = stored.to_le_bytes();
+        self.disk
+            .save(&self.occupancy_entry(key), &[&head, planes, &trailer])
     }
 
     pub(crate) fn load(&self, key: Key) -> Option<Record> {
@@ -209,8 +212,8 @@ impl Store {
         })
     }
 
-    pub(crate) fn save_empty(&self, key: Key) {
-        self.save(key, EMPTY, &[], 0, 0, 0);
+    pub(crate) fn save_empty(&self, key: Key) -> Result<(), grana_store::Error> {
+        self.save(key, EMPTY, &[], 0, 0, 0)
     }
 
     pub(crate) fn save_surface(
@@ -220,7 +223,7 @@ impl Store {
         labels: &[u32],
         objects: &[SurfaceStatistics],
         intensities: &IntensityTable,
-    ) {
+    ) -> Result<(), grana_store::Error> {
         assert_eq!(
             labels.len(),
             mesh.object_count(),
@@ -262,7 +265,7 @@ impl Store {
             mesh.len() as u64,
             objects.len() as u64,
             intensities.channels() as u32,
-        );
+        )
     }
 
     fn save(
@@ -273,7 +276,7 @@ impl Store {
         mesh_length: u64,
         objects: u64,
         channels: u32,
-    ) {
+    ) -> Result<(), grana_store::Error> {
         let mut head = [0u8; HEADER];
         head[0..8].copy_from_slice(&MAGIC);
         write_u32(&mut head, 8, VERSION);
@@ -292,11 +295,9 @@ impl Store {
         write_u64(&mut head, 64, objects);
         write_u32(&mut head, 72, channels);
         let stored = crc(&head, payload);
-        let mut bytes = Vec::with_capacity(HEADER + payload.len() + TRAILER);
-        bytes.extend_from_slice(&head);
-        bytes.extend_from_slice(payload);
-        bytes.extend_from_slice(&stored.to_le_bytes());
-        self.disk.save(&self.entry(key), &bytes);
+        let trailer = stored.to_le_bytes();
+        self.disk
+            .save(&self.entry(key), &[&head, payload, &trailer])
     }
 
     fn entry(&self, key: Key) -> DiskEntry {

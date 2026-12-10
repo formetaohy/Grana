@@ -18,7 +18,11 @@ use crate::Error;
 
 pub(crate) fn admits(current: &Path, offered: &Path) -> Result<(), Error> {
     let Some(required) = publisher(current) else {
-        return Ok(());
+        return Err(Error::Signature {
+            path: current.display().to_string(),
+            detail: "this build carries no publisher signature, so no update can be verified"
+                .to_string(),
+        });
     };
     let path = offered.display().to_string();
     match publisher(offered) {

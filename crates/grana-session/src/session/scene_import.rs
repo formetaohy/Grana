@@ -326,6 +326,13 @@ fn surfaces(
         let mut objects = Vec::new();
         let mut intensities = Vec::new();
         for (index, surface) in surfaces.iter().enumerate() {
+            if surface.triangles().iter().any(|triangle| {
+                triangle
+                    .iter()
+                    .any(|slot| *slot as usize >= surface.vertices().len())
+            }) {
+                return Err(Fault::SurfaceTriangleVertex);
+            }
             let statistics = statistics_of(surface, spacing)?;
             let samples = match surface.intensities() {
                 Some(samples) if samples.len() == channels => samples
@@ -340,12 +347,6 @@ fn surfaces(
                 vertices.push(MeshVertex::new(*position, *normal, index as u32));
             }
             for triangle in surface.triangles() {
-                if triangle
-                    .iter()
-                    .any(|slot| *slot as usize >= surface.vertices().len())
-                {
-                    return Err(Fault::SurfaceTriangleVertex);
-                }
                 indices.extend(triangle.map(|slot| base + slot));
             }
             objects.push(statistics);
