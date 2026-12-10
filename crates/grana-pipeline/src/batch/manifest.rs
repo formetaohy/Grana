@@ -253,8 +253,7 @@ pub(super) fn write(
     plan: &Plan,
     evidence: &[resume::Evidence],
     rows: &[Option<Row>],
-    corrections: &[Option<Protocol>],
-    overrides: &[Option<Protocol>],
+    digests: &super::Digests,
     artifacts: &[String],
     cancel: &Cancel,
 ) -> Result<(), Fault> {
@@ -273,7 +272,7 @@ pub(super) fn write(
     let run = Run {
         format: FORMAT,
         build: resume::build(),
-        protocol: plan.protocol.digest(),
+        protocol: digests.plan,
         jobs: plan.jobs,
         project: plan.project,
         channels: plan.channels,
@@ -303,16 +302,8 @@ pub(super) fn write(
                     content: held.content,
                     bytes: held.bytes,
                     modified: held.modified,
-                    protocol: corrections
-                        .get(index)
-                        .and_then(Option::as_ref)
-                        .or_else(|| overrides.get(index).and_then(Option::as_ref))
-                        .unwrap_or(&plan.protocol)
-                        .digest(),
-                    correction: corrections
-                        .get(index)
-                        .and_then(Option::as_ref)
-                        .map(Protocol::digest),
+                    protocol: digests.effective[index],
+                    correction: digests.correction[index],
                     voxel: row.and_then(|row| row.voxel),
                     calibration: row.and_then(|row| row.calibration.clone()),
                     quality: row.map_or_else(Vec::new, |row| row.quality.clone()),

@@ -281,10 +281,6 @@ pub enum Fault {
     NoFrameDetected {
         set: String,
     },
-    SortColumn {
-        set: String,
-        column: String,
-    },
     MaskedEmpty {
         set: String,
         mask: String,
@@ -1494,10 +1490,6 @@ impl Fault {
             Self::NoFrameDetected { set } => match english {
                 true => format!("the set {set} detected no frame"),
                 false => format!("对象集 {set} 没有检测到任何帧"),
-            },
-            Self::SortColumn { set, column } => match english {
-                true => format!("the statistics of {set} sort by the missing column {column}"),
-                false => format!("{set} 的统计按缺失的列 {column} 排序"),
             },
             Self::MaskedEmpty { set, mask } => match english {
                 true => format!("the set {set} is masked by {mask}, which detected no objects"),

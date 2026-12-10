@@ -25,6 +25,7 @@ impl Protocol {
         view: Option<ViewSpec>,
         views: Vec<NamedViewSpec>,
         fingerprint: Option<Fingerprint>,
+        carried: Option<&Protocol>,
     ) -> Result<Self, ProtocolError> {
         let channels = scene
             .dataset
@@ -392,7 +393,7 @@ impl Protocol {
             .collect::<Vec<_>>();
         Protocol {
             origin: Some(OriginSpec::of(scene, fingerprint)),
-            stitch: None,
+            stitch: carried.and_then(|protocol| protocol.stitch.clone()),
             region: RegionSpec::of(scene.region, scene.dataset.world_size()),
             render: Some(RenderSpec::of(scene.shading, scene.exposure, scene.clip)),
             channels: specs,
@@ -405,12 +406,12 @@ impl Protocol {
             sets,
             relations,
             coloc,
-            composition: None,
+            composition: carried.and_then(|protocol| protocol.composition.clone()),
             label_images,
             view,
             views,
             snapshot,
-            overrides: Vec::new(),
+            overrides: carried.map_or_else(Vec::new, |protocol| protocol.overrides.clone()),
         }
         .checked()
     }

@@ -201,7 +201,7 @@ impl Session {
             return;
         };
         let protocol = match self.protocol_of() {
-            Ok(protocol) => protocol,
+            Ok(protocol) => protocol.without_batch(),
             Err(fault) => {
                 self.batch_message = Some(Notice::fault(fault));
                 return;

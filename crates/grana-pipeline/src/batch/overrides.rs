@@ -1,17 +1,32 @@
+use std::sync::Arc;
+
 use grana_i18n::Fault;
 use grana_protocol::{OverrideSpec, Protocol};
 
 use super::DatasetEntry;
 
+pub(super) fn prepare(protocol: &Protocol) -> Vec<Option<Arc<Protocol>>> {
+    protocol
+        .overrides()
+        .iter()
+        .map(|entry| {
+            let effective = entry.protocol().clone().without_overrides();
+            (effective.stitch() == protocol.stitch()).then(|| Arc::new(effective))
+        })
+        .collect()
+}
+
 pub(super) fn resolve(
     protocol: &Protocol,
+    prepared: &[Option<Arc<Protocol>>],
     dataset: &DatasetEntry,
-) -> Result<Option<Protocol>, Fault> {
+) -> Result<Option<Arc<Protocol>>, Fault> {
     let mut matched = protocol
         .overrides()
         .iter()
-        .filter(|entry| matches(entry, dataset));
-    let Some(entry) = matched.next() else {
+        .zip(prepared)
+        .filter(|(entry, _)| matches(entry, dataset));
+    let Some((_, effective)) = matched.next() else {
         return Ok(None);
     };
     if matched.next().is_some() {
@@ -20,14 +35,13 @@ pub(super) fn resolve(
             "two dataset overrides replace this dataset",
         ));
     }
-    let effective = entry.protocol().clone().without_overrides();
-    if effective.stitch() != protocol.stitch() {
-        return Err(invalid(
+    match effective {
+        Some(effective) => Ok(Some(Arc::clone(effective))),
+        None => Err(invalid(
             dataset,
             "a dataset override restitches the batch, which runs before the override",
-        ));
+        )),
     }
-    Ok(Some(effective))
 }
 
 fn invalid(dataset: &DatasetEntry, detail: &str) -> Fault {

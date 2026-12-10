@@ -40,6 +40,7 @@ pub(super) fn write(
     rows: &[Option<Row>],
     evidence: &[Evidence],
     produced: &[&str],
+    digests: &super::Digests,
 ) -> Result<(), Fault> {
     let name = plan.output.file_name().map_or_else(
         || "grana-batch".to_string(),
@@ -143,7 +144,7 @@ pub(super) fn write(
             &format!(
                 "{} objects; protocol {:016x}",
                 row.map_or(0, |row| row.objects),
-                plan.protocol.digest()
+                digests.effective[index]
             ),
             &input,
             &results,

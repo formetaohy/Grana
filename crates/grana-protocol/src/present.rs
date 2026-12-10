@@ -1,4 +1,5 @@
-use grana_measure::{Lasso, PlotAxis};
+use grana_i18n::Fault;
+use grana_measure::PlotAxis;
 use grana_scene::{Measure, ObjectSetId, Scene};
 
 use crate::Protocol;
@@ -9,7 +10,7 @@ impl Protocol {
         sets: &[ObjectSetId],
         measure: &mut Measure,
         scene: &Scene,
-    ) -> Result<(), grana_i18n::Fault> {
+    ) -> Result<(), Fault> {
         let Some(index) = self.sets.iter().position(|set| set.measure.is_some()) else {
             return Ok(());
         };
@@ -17,7 +18,10 @@ impl Protocol {
             return Ok(());
         };
         let Some(id) = sets.get(index).copied() else {
-            return Ok(());
+            return Err(Fault::external(format!(
+                "the object set {} is missing from the scene",
+                self.sets[index].name
+            )));
         };
         measure.select(id, scene);
         measure.set_group(spec.group(), scene);
@@ -27,60 +31,48 @@ impl Protocol {
         if let Some(fault) = measure.take_fault() {
             return Err(fault);
         }
-        let target = spec
-            .target()
-            .and_then(|key| scene.objects.iter().find(|set| set.key().as_str() == key))
-            .map(|set| set.id());
+        let target = match spec.target() {
+            None => None,
+            Some(key) => Some(
+                scene
+                    .objects
+                    .iter()
+                    .find(|set| set.key().as_str() == key)
+                    .map(|set| set.id())
+                    .ok_or_else(|| {
+                        Fault::external(format!(
+                            "the statistics pair with the object set {key}, which the scene does not hold"
+                        ))
+                    })?,
+            ),
+        };
         measure.set_target(target, scene);
         let Some(table) = measure.table() else {
             return Ok(());
         };
+        let resolved = spec.resolve(table).map_err(Fault::external)?;
         let identity = table.identity_columns();
-        let columns = table
-            .columns()
-            .iter()
-            .map(|column| column.key().to_string())
-            .collect::<Vec<_>>();
-        let visible = columns
-            .iter()
-            .enumerate()
-            .map(|(index, key)| index < identity || spec.columns.contains(key))
-            .collect::<Vec<_>>();
-        let filters = spec
-            .filters
-            .iter()
-            .filter_map(|filter| Some((table.column(&filter.column)?, filter)))
-            .map(|(column, filter)| (column, filter.minimum, filter.maximum))
-            .collect::<Vec<_>>();
-        let sort = spec.order(table);
-        let axes = spec
-            .axes()
-            .and_then(|[x, y]| Some([table.column(x)?, table.column(y)?]));
-        let lasso = spec.lasso().and_then(|lasso| {
-            let x = table.column(&lasso.x)?;
-            let y = table.column(&lasso.y)?;
-            Lasso::new(x, y, lasso.points.clone())
-        });
+        let columns = table.columns().len();
         measure.show_all_columns();
-        for (index, shown) in visible.iter().enumerate() {
-            if !shown {
-                measure.set_column_visible(index, false);
+        for column in identity..columns {
+            if !resolved.shown.contains(&column) {
+                measure.set_column_visible(column, false);
             }
         }
-        for (column, minimum, maximum) in filters {
-            measure.set_gate(column, f64::from(minimum), f64::from(maximum));
+        for filter in &resolved.filters {
+            measure.set_gate(filter.column(), filter.minimum(), filter.maximum());
         }
-        measure.set_sort(sort);
+        measure.set_sort(resolved.sort);
         measure.set_scope(spec.scope());
         measure.set_visibility(spec.visible());
         if let Some(view) = spec.view() {
             measure.set_view(view);
         }
-        if let Some([x, y]) = axes {
-            measure.set_axis(PlotAxis::X, x);
-            measure.set_axis(PlotAxis::Y, y);
+        if let Some(axes) = resolved.axes {
+            measure.set_axis(PlotAxis::X, axes[0]);
+            measure.set_axis(PlotAxis::Y, axes[1]);
         }
-        if let Some(lasso) = lasso {
+        if let Some(lasso) = resolved.lasso {
             measure.set_lasso(Some(lasso));
         }
         Ok(())

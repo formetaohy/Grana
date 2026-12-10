@@ -22,9 +22,9 @@ pub use spec::{
     MaskFilterSpec, MaskSpec, MaterialSpec, MeasureSpec, MeasuredSpec, MetricSpec, MoleculesSpec,
     NamedViewSpec, NodeSpec, OverrideSpec, PairSpec, PartSpec, ProfileSampleSpec, ProfileSpec,
     ProjectionSpec, RatioSpec, RegionSpec, RegistrationSpec, RelationSpec, RemovalSpec, RenderSpec,
-    RestoreSpec, SetSpec, ShadingSpec, SliceSpec, SmoothSpec, SnapshotSpec, SortSpec, SourceSpec,
-    StitchSpec, StopSpec, SurfaceEditSpec, TermSpec, TimelineSpec, TrackSpec, TransferSpec,
-    ViewSpec, WarpSpec, WindowSpec,
+    ResolvedMeasure, RestoreSpec, SetSpec, ShadingSpec, SliceSpec, SmoothSpec, SnapshotSpec,
+    SortSpec, SourceSpec, StitchSpec, StopSpec, SurfaceEditSpec, TermSpec, TimelineSpec, TrackSpec,
+    TransferSpec, ViewSpec, WarpSpec, WindowSpec,
 };
 pub use stage::Staged;
 pub use step::Step;
@@ -184,6 +184,13 @@ impl Protocol {
     }
 
     pub fn without_overrides(mut self) -> Self {
+        self.overrides.clear();
+        self
+    }
+
+    pub fn without_batch(mut self) -> Self {
+        self.stitch = None;
+        self.composition = None;
         self.overrides.clear();
         self
     }
@@ -472,6 +479,53 @@ impl Protocol {
             summary.push_str(&format!(
                 " · stitches {}×{} tiles on {}",
                 stitch.rows, stitch.columns, stitch.channel
+            ));
+        }
+        if let Some(composition) = self.composition.as_ref() {
+            let names = composition
+                .sets()
+                .iter()
+                .map(|key| self.name_of(key).unwrap_or(key))
+                .collect::<Vec<_>>()
+                .join(" + ");
+            summary.push_str(&format!(" · composes {names}"));
+        }
+        if !self.overrides.is_empty() {
+            let selector = |entry: &OverrideSpec| {
+                let mut parts = Vec::new();
+                if let Some(group) = entry.group() {
+                    parts.push(format!("group {group}"));
+                }
+                if let Some(name) = entry.scene_name() {
+                    parts.push(format!("scene {name}"));
+                }
+                if let Some(scene) = entry.scene() {
+                    parts.push(format!("scene {scene}"));
+                }
+                if let Some(row) = entry.well_row() {
+                    parts.push(format!("row {row}"));
+                }
+                if let Some(column) = entry.well_column() {
+                    parts.push(format!("column {column}"));
+                }
+                if let Some(field) = entry.well_field() {
+                    parts.push(format!("field {field}"));
+                }
+                if let Some(plate) = entry.plate() {
+                    parts.push(format!("plate {plate}"));
+                }
+                parts.join(" ")
+            };
+            let selectors = self
+                .overrides
+                .iter()
+                .map(selector)
+                .collect::<Vec<_>>()
+                .join(", ");
+            let held = self.overrides.len();
+            summary.push_str(&format!(
+                " · {held} dataset override{} for {selectors}",
+                if held == 1 { "" } else { "s" }
             ));
         }
         summary

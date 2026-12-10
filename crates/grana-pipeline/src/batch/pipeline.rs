@@ -6,7 +6,7 @@ use grana_animation::Timeline;
 use grana_display::Camera;
 use grana_exec::Cancel;
 use grana_image::{Format, Image, Source};
-use grana_measure::{ColocPair, ColocSeries, Lasso};
+use grana_measure::{ColocPair, ColocSeries};
 use grana_mesh::Format as MeshFormat;
 use grana_project::{Export, NamedView, Project, Source as ProjectSource, ViewState};
 use grana_scene::{
@@ -200,18 +200,15 @@ fn write_dataset(task: &Task<'_>, dataset: &DatasetEntry, folder: &Path) -> Resu
             .ok_or_else(|| Fault::NoFrameDetected {
                 set: spec.name().to_string(),
             })?;
-        let filters = spec
-            .filters(&table)
-            .map_err(|error| Fault::external(error.to_string()))?;
-        let lasso = spec
+        let resolved = spec
             .measure()
-            .and_then(|measure| measure.lasso())
-            .and_then(|lasso| {
-                let x = table.column(lasso.x())?;
-                let y = table.column(lasso.y())?;
-                Lasso::new(x, y, lasso.points().to_vec())
-            });
-        let mut rows = table.matching(&filters, lasso.as_ref(), None);
+            .map(|measure| measure.resolve(&table))
+            .transpose()
+            .map_err(Fault::external)?;
+        let mut rows = match &resolved {
+            Some(resolved) => table.matching(&resolved.filters, resolved.lasso.as_ref(), None),
+            None => table.matching(&[], None, None),
+        };
         if let Some(region) = scene.region_scope() {
             rows.retain(|row| {
                 table
@@ -219,16 +216,8 @@ fn write_dataset(task: &Task<'_>, dataset: &DatasetEntry, folder: &Path) -> Resu
                     .is_none_or(|position| region.contains(glam::Vec3::from(position)))
             });
         }
-        if let Some(measure) = spec.measure()
-            && let Some(sort) = measure.sort()
-        {
-            let column = table
-                .column(sort.column())
-                .ok_or_else(|| Fault::SortColumn {
-                    set: spec.name().to_string(),
-                    column: sort.column().to_string(),
-                })?;
-            table.sort(&mut rows, column, sort.descending());
+        if let Some((column, descending)) = resolved.as_ref().and_then(|resolved| resolved.sort) {
+            table.sort(&mut rows, column, descending);
         }
         let file = format!("{}-{}.csv", spec.key(), spec.group().key());
         stream(&folder.join(&file), &table, &rows)?;

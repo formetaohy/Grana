@@ -3,7 +3,7 @@ use grana_animation::{Keyframe, Timeline};
 use grana_display::{CameraState, Material, OutputSize, Palette, Shading};
 use grana_measure::{
     Aggregate, CLASS_MAXIMUM, CLASS_MINIMUM, ChildField, ColocMetric, Filter, Group, Grouping,
-    MeasureView, Quantile, RelationField, Scope, Statistic, Table, Threshold,
+    Lasso, MeasureView, Quantile, RelationField, Scope, Statistic, Table, Threshold,
 };
 use grana_mesh::Format as MeshFormat;
 use grana_object::{
@@ -3335,13 +3335,14 @@ impl SetSpec {
             .as_ref()
             .map_or(Aggregate::MEAN, MeasureSpec::aggregate)
     }
+}
 
-    pub fn filters(&self, table: &Table) -> Result<Vec<Filter>, String> {
-        match &self.measure {
-            Some(measure) => measure.filters(table),
-            None => Ok(Vec::new()),
-        }
-    }
+pub struct ResolvedMeasure {
+    pub filters: Vec<Filter>,
+    pub axes: Option<[usize; 2]>,
+    pub lasso: Option<Lasso>,
+    pub sort: Option<(usize, bool)>,
+    pub shown: Vec<usize>,
 }
 
 impl MeasureSpec {
@@ -3401,9 +3402,43 @@ impl MeasureSpec {
             .collect()
     }
 
-    pub fn order(&self, table: &Table) -> Option<(usize, bool)> {
-        let sort = self.sort.as_ref()?;
-        Some((table.column(&sort.column)?, sort.descending))
+    pub fn resolve(&self, table: &Table) -> Result<ResolvedMeasure, String> {
+        let column = |name: &str| {
+            table
+                .column(name)
+                .ok_or_else(|| format!("the table has no column named {name}"))
+        };
+        let filters = self.filters(table)?;
+        let axes = match &self.axes {
+            None => None,
+            Some([x, y]) => Some([column(x)?, column(y)?]),
+        };
+        let lasso = match &self.lasso {
+            None => None,
+            Some(lasso) => {
+                let x = column(&lasso.x)?;
+                let y = column(&lasso.y)?;
+                Some(
+                    Lasso::new(x, y, lasso.points.clone())
+                        .ok_or_else(|| "the lasso gates a degenerate polygon".to_string())?,
+                )
+            }
+        };
+        let sort = match &self.sort {
+            None => None,
+            Some(sort) => Some((column(&sort.column)?, sort.descending)),
+        };
+        let mut shown = Vec::with_capacity(self.columns.len());
+        for name in &self.columns {
+            shown.push(column(name)?);
+        }
+        Ok(ResolvedMeasure {
+            filters,
+            axes,
+            lasso,
+            sort,
+            shown,
+        })
     }
 
     pub(super) fn checked(

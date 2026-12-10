@@ -66,8 +66,15 @@ impl Session {
             .iter()
             .map(|named| NamedViewSpec::of(named.name.clone(), ViewSpec::of(&named.view, time)))
             .collect();
-        Protocol::capture(scene, &self.measure, view, views, self.fingerprint)
-            .map_err(|error| Fault::external(error.to_string()))
+        Protocol::capture(
+            scene,
+            &self.measure,
+            view,
+            views,
+            self.fingerprint,
+            self.protocol.as_ref(),
+        )
+        .map_err(|error| Fault::external(error.to_string()))
     }
 
     pub(super) fn apply_protocol(&mut self) {

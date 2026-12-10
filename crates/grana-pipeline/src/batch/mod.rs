@@ -80,6 +80,49 @@ pub(super) struct Row {
     pub(super) calibration: Option<String>,
 }
 
+pub(super) struct Digests {
+    pub(super) plan: u64,
+    pub(super) effective: Vec<u64>,
+    pub(super) correction: Vec<Option<u64>>,
+}
+
+impl Digests {
+    fn of(
+        plan: &Plan,
+        corrections: &[Option<Protocol>],
+        overrides: &[Option<Arc<Protocol>>],
+    ) -> Self {
+        let plan_digest = plan.protocol.digest();
+        let correction = corrections
+            .iter()
+            .map(|protocol| protocol.as_ref().map(Protocol::digest))
+            .collect::<Vec<_>>();
+        let mut memoized: Vec<(usize, u64)> = Vec::new();
+        let effective = (0..plan.datasets.len())
+            .map(|index| {
+                if let Some(digest) = correction[index] {
+                    return digest;
+                }
+                if let Some(protocol) = &overrides[index] {
+                    let key = Arc::as_ptr(protocol) as usize;
+                    if let Some((_, digest)) = memoized.iter().find(|(held, _)| *held == key) {
+                        return *digest;
+                    }
+                    let digest = protocol.digest();
+                    memoized.push((key, digest));
+                    return digest;
+                }
+                plan_digest
+            })
+            .collect();
+        Self {
+            plan: plan_digest,
+            effective,
+            correction,
+        }
+    }
+}
+
 const RESULT: &str = "result.toml";
 
 const PAGES: &str = "pages.toml";
@@ -325,9 +368,10 @@ fn execute(plan: Plan, events: Sender<Event>, cancel: Cancel, gate: Arc<Gate>) {
             }
         }
     }
+    let prepared = overrides::prepare(&plan.protocol);
     let mut overrides = Vec::with_capacity(plan.datasets.len());
     for (index, dataset) in plan.datasets.iter().enumerate() {
-        match overrides::resolve(&plan.protocol, dataset) {
+        match overrides::resolve(&plan.protocol, &prepared, dataset) {
             Ok(protocol) => overrides.push(protocol),
             Err(detail) => {
                 faults[index].get_or_insert(detail);
@@ -335,6 +379,7 @@ fn execute(plan: Plan, events: Sender<Event>, cancel: Cancel, gate: Arc<Gate>) {
             }
         }
     }
+    let digests = Digests::of(&plan, &corrections, &overrides);
     if let Err(detail) = prepare(&plan, &corrections, &overrides) {
         let _ = events.send(Event::Failed(detail));
         let _ = events.send(Event::Done { cancelled: false });
@@ -363,15 +408,7 @@ fn execute(plan: Plan, events: Sender<Event>, cancel: Cancel, gate: Arc<Gate>) {
             None => evidence.push(resume::empty()),
         }
     }
-    if let Err(detail) = manifest::write(
-        &plan,
-        &evidence,
-        &[],
-        &corrections,
-        &overrides,
-        &[],
-        &cancel,
-    ) {
+    if let Err(detail) = manifest::write(&plan, &evidence, &[], &digests, &[], &cancel) {
         let _ = events.send(Event::Failed(detail));
         let _ = events.send(Event::Done { cancelled: false });
         return;
@@ -419,6 +456,7 @@ fn execute(plan: Plan, events: Sender<Event>, cancel: Cancel, gate: Arc<Gate>) {
             let evidence = &evidence;
             let corrections = &corrections;
             let overrides = &overrides;
+            let digests = &digests;
             scope.spawn(move || {
                 while gate.hold(&cancel) {
                     if let Some(report) = grana_gpu::health() {
@@ -465,12 +503,12 @@ fn execute(plan: Plan, events: Sender<Event>, cancel: Cancel, gate: Arc<Gate>) {
                     }
                     let protocol = corrections[index]
                         .as_ref()
-                        .or(overrides[index].as_ref())
+                        .or(overrides[index].as_deref())
                         .unwrap_or(&plan.protocol);
                     let task = Task {
                         protocol,
                         workers,
-                        digest: protocol.digest(),
+                        digest: digests.effective[index],
                         evidence: evidence[index],
                         index,
                         project: plan.project,
@@ -708,21 +746,14 @@ fn execute(plan: Plan, events: Sender<Event>, cancel: Cancel, gate: Arc<Gate>) {
             .iter()
             .map(|file| (*file).to_string())
             .collect::<Vec<_>>();
-        if let Err(detail) = manifest::write(
-            &plan,
-            &evidence,
-            &rows,
-            &corrections,
-            &overrides,
-            &artifacts,
-            &cancel,
-        ) {
+        if let Err(detail) = manifest::write(&plan, &evidence, &rows, &digests, &artifacts, &cancel)
+        {
             let _ = events.send(Event::Failed(detail));
         }
         if let Err(detail) = artifact::sweep(&plan.output, &produced) {
             let _ = events.send(Event::Failed(detail));
         }
-        if let Err(detail) = ro_crate::write(&plan, &rows, &evidence, &produced) {
+        if let Err(detail) = ro_crate::write(&plan, &rows, &evidence, &produced, &digests) {
             let _ = events.send(Event::Failed(detail));
         }
         report
@@ -767,7 +798,7 @@ fn restitch(
 fn prepare(
     plan: &Plan,
     corrections: &[Option<Protocol>],
-    overrides: &[Option<Protocol>],
+    overrides: &[Option<Arc<Protocol>>],
 ) -> Result<(), Fault> {
     let captures = plan.protocol.snapshot().is_some()
         || corrections
