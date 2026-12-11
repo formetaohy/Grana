@@ -1118,17 +1118,51 @@ impl Renderer {
             true => crate::mesh::surface_bytes(frame.scene.layers),
             false => 0,
         };
+        if grana_gpu::pressure() {
+            grana_gpu::relieve();
+            self.targets.clear();
+            self.ceiling = self.ceiling.min(self.budget / 2).max(self.least());
+            grana_log::warn!(
+                target: "grana::render",
+                ceiling = self.ceiling,
+                "the device ran short of memory, so the frame targets are dropped and the residency ceiling shrinks"
+            );
+        }
         match self.exporting {
             true => self.replan_surface(device, queue, surface)?,
             false => self.fit(device, queue, size, shot.demand(), surface)?,
         }
-        let (mut target, created) = self.targets.take(
-            device,
-            &self.layouts,
-            &self.present,
-            size,
-            self.demand.temporal,
-        );
+        let mut attempts = 0u32;
+        let (mut target, created) = loop {
+            let (target, created) = self.targets.take(
+                device,
+                &self.layouts,
+                &self.present,
+                size,
+                self.demand.temporal,
+            );
+            if !grana_gpu::pressure() {
+                break (target, created);
+            }
+            grana_gpu::relieve();
+            drop(target);
+            attempts += 1;
+            if attempts > 2 {
+                return Err(
+                    "the graphics device cannot hold a frame target at this size".to_string(),
+                );
+            }
+            self.ceiling = self.ceiling.min(self.budget / 2).max(self.least());
+            grana_log::warn!(
+                target: "grana::render",
+                ceiling = self.ceiling,
+                "the device ran short of memory, so the residency ceiling shrinks and the frame target is retried"
+            );
+            match self.exporting {
+                true => self.replan_surface(device, queue, surface)?,
+                false => self.fit(device, queue, size, shot.demand(), surface)?,
+            }
+        };
         if created {
             self.residual.invalidate();
         }

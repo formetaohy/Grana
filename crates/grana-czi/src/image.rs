@@ -319,8 +319,20 @@ fn region(
     let sample = request.format.bytes();
     let width = (request.x.end - request.x.start) as usize;
     let height = (request.y.end - request.y.start) as usize;
-    let row = width * sample;
-    let mut bytes = vec![0u8; row * height * (request.z.end - request.z.start) as usize];
+    let dimensions = [
+        request.x.end - request.x.start,
+        request.y.end - request.y.start,
+        request.z.end - request.z.start,
+    ];
+    let voxels = grana_volume::voxel_count(dimensions, sample)
+        .ok_or_else(|| Error::region(path, "the requested region exceeds the voxel budget"))?;
+    let total = voxels
+        .checked_mul(sample)
+        .ok_or_else(|| Error::region(path, "the requested region exceeds the voxel budget"))?;
+    let row = width
+        .checked_mul(sample)
+        .ok_or_else(|| Error::region(path, "the requested region exceeds the voxel budget"))?;
+    let mut bytes = vec![0u8; total];
     for depth in request.z.clone() {
         let plan = plans
             .get(&(request.time, request.channel, depth))

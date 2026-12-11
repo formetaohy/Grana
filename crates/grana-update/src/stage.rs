@@ -1,5 +1,5 @@
 use std::fs::{self, File};
-use std::io::{self, Write};
+use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;
 
@@ -11,6 +11,7 @@ use crate::manifest::{Artifact, Offer};
 use crate::target::Target;
 
 pub(crate) const ENTRY: &str = "grana.exe";
+const EXTRACT_LIMIT: u64 = 1 << 30;
 
 pub struct Staged {
     pub version: Version,
@@ -148,9 +149,36 @@ fn extract(archive: &Path, executable: &Path) -> Result<(), Error> {
     let mut entry = entries.by_name(ENTRY).map_err(|error| Error::Corrupt {
         path: format!("`{}`: {error}", archive.display()),
     })?;
-    let mut out = File::create(executable).map_err(|error| Error::storage(executable, error))?;
-    io::copy(&mut entry, &mut out).map_err(|error| Error::storage(executable, error))?;
-    out.flush()
-        .map_err(|error| Error::storage(executable, error))?;
+    let declared = entry.size();
+    if declared > EXTRACT_LIMIT {
+        return Err(Error::Corrupt {
+            path: format!(
+                "`{}`: the {ENTRY} entry declares {declared} bytes",
+                archive.display()
+            ),
+        });
+    }
+    let staged = executable.with_extension("part");
+    let outcome = (|| -> Result<(), Error> {
+        let mut out = File::create(&staged).map_err(|error| Error::storage(&staged, error))?;
+        let written = io::copy(&mut entry.by_ref().take(EXTRACT_LIMIT + 1), &mut out)
+            .map_err(|error| Error::storage(&staged, error))?;
+        out.flush()
+            .map_err(|error| Error::storage(&staged, error))?;
+        if written != declared {
+            return Err(Error::Corrupt {
+                path: format!(
+                    "`{}`: the {ENTRY} entry decoded {written} of {declared} bytes",
+                    archive.display()
+                ),
+            });
+        }
+        Ok(())
+    })();
+    if let Err(error) = outcome {
+        let _ = fs::remove_file(&staged);
+        return Err(error);
+    }
+    fs::rename(&staged, executable).map_err(|error| Error::storage(executable, error))?;
     Ok(())
 }

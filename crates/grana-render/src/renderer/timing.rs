@@ -25,12 +25,13 @@ pub(super) struct Started {
     pub(super) resplatted: bool,
     pub(super) moved: bool,
     pub(super) changed: bool,
+    pub(super) windowed: bool,
     pub(super) snapshot: bool,
 }
 
 impl Started {
     pub(super) fn resets_accumulation(self) -> bool {
-        self.refresh || self.changed || self.moved
+        self.refresh || self.changed || self.moved || self.windowed
     }
 }
 
@@ -54,11 +55,8 @@ pub(super) fn begin(begin: Begin<'_>) -> Started {
     if moved || changed {
         *fade = None;
     }
-    let snapshot = target.window.is_some_and(|previous| previous != window)
-        && !moved
-        && !exporting
-        && !assured
-        && target.camera.is_some();
+    let windowed = target.window.is_some_and(|previous| previous != window);
+    let snapshot = windowed && !moved && !exporting && !assured && target.camera.is_some();
     target.window = Some(window);
     let restaged = target.classification != Some(classification);
     let restyled = target.appearance != Some(appearance);
@@ -71,7 +69,7 @@ pub(super) fn begin(begin: Begin<'_>) -> Started {
     target.splats = Some(splats);
     target.lens = Some(lens);
     target.camera = Some(camera);
-    if refresh || changed {
+    if refresh || changed || windowed {
         target.phase = 0;
     }
     Started {
@@ -81,6 +79,7 @@ pub(super) fn begin(begin: Begin<'_>) -> Started {
         resplatted,
         moved,
         changed,
+        windowed,
         snapshot,
     }
 }

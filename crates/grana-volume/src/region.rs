@@ -7,6 +7,20 @@ use crate::{Level, Stretch};
 const UNIT_TOLERANCE: f32 = 1.0e-3;
 const ORTHOGONAL_TOLERANCE: f32 = 1.0e-3;
 
+pub const REGION_LIMIT: u64 = 1 << 30;
+
+pub fn voxel_count(dimensions: [u32; 3], bytes: usize) -> Option<usize> {
+    let mut count: u64 = 1;
+    for dimension in dimensions {
+        count = count.checked_mul(u64::from(dimension))?;
+    }
+    let total = count.checked_mul(u64::try_from(bytes).ok()?)?;
+    if total > REGION_LIMIT {
+        return None;
+    }
+    usize::try_from(count).ok()
+}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Region {
     center: Vec3,
@@ -186,12 +200,12 @@ impl Region {
     }
 
     pub fn voxels(self, level: Level) -> Option<u64> {
-        self.voxel_range(level).map(|ranges| {
-            ranges
-                .iter()
-                .map(|range| u64::from(range.end - range.start))
-                .product()
-        })
+        let ranges = self.voxel_range(level)?;
+        let mut count: u64 = 1;
+        for range in &ranges {
+            count = count.checked_mul(u64::from(range.end - range.start))?;
+        }
+        Some(count)
     }
 
     pub fn voxel_range(self, level: Level) -> Option<[Range<u32>; 3]> {

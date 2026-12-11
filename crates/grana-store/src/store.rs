@@ -264,7 +264,10 @@ impl SpillStore {
         inner.record(id);
         inner.compact();
         drop(inner);
-        self.settle()?;
+        if let Err(error) = self.settle() {
+            self.release(id);
+            return Err(error);
+        }
         Ok(StoreId::new(id))
     }
 

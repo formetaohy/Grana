@@ -239,8 +239,8 @@ pub fn calibration(
     settings: grana_calibration::Settings,
     iterations: u32,
 ) -> Analysis {
-    analyse(job, move |_, sink| {
-        run::calibrate(image, settings, iterations, sink)
+    analyse(job, move |cancel, sink| {
+        run::calibrate(image, settings, iterations, cancel, sink)
     })
 }
 

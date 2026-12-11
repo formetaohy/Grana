@@ -474,38 +474,62 @@ fn walk(
     datasets: &mut Vec<DatasetEntry>,
     tiles: bool,
 ) -> Result<(), grana_i18n::Fault> {
-    let unreadable = |error: &std::io::Error| grana_i18n::Fault::Read {
-        path: folder.display().to_string(),
-        detail: error.to_string(),
-    };
-    let mut entries = match std::fs::read_dir(folder) {
-        Ok(entries) => entries,
-        Err(error) => {
-            if folder == root {
-                return Err(unreadable(&error));
-            }
-            datasets.push(DatasetEntry::broken(
-                folder.to_path_buf(),
-                group_of(root, folder),
-                unreadable(&error),
-            ));
-            return Ok(());
+    fn fault(path: &Path, error: &std::io::Error) -> grana_i18n::Fault {
+        grana_i18n::Fault::Read {
+            path: path.display().to_string(),
+            detail: error.to_string(),
         }
     }
-    .collect::<Vec<_>>();
-    entries.sort_by_key(|entry| {
-        entry
-            .as_ref()
-            .map_or_else(|_| std::ffi::OsString::new(), std::fs::DirEntry::file_name)
-    });
-    for entry in entries {
-        let entry = match entry {
-            Ok(entry) => entry,
+    struct Frame {
+        folder: PathBuf,
+        entries: std::vec::IntoIter<Result<std::fs::DirEntry, std::io::Error>>,
+    }
+    fn frame(
+        root: &Path,
+        folder: &Path,
+        datasets: &mut Vec<DatasetEntry>,
+    ) -> Result<Option<Frame>, grana_i18n::Fault> {
+        match std::fs::read_dir(folder) {
+            Ok(entries) => {
+                let mut entries = entries.collect::<Vec<_>>();
+                entries.sort_by_key(|entry| {
+                    entry
+                        .as_ref()
+                        .map_or_else(|_| std::ffi::OsString::new(), std::fs::DirEntry::file_name)
+                });
+                Ok(Some(Frame {
+                    folder: folder.to_path_buf(),
+                    entries: entries.into_iter(),
+                }))
+            }
+            Err(error) if folder == root => Err(fault(folder, &error)),
             Err(error) => {
                 datasets.push(DatasetEntry::broken(
                     folder.to_path_buf(),
                     group_of(root, folder),
-                    unreadable(&error),
+                    fault(folder, &error),
+                ));
+                Ok(None)
+            }
+        }
+    }
+    let mut stack = Vec::new();
+    if let Some(first) = frame(root, folder, datasets)? {
+        stack.push(first);
+    }
+    while let Some(top) = stack.last_mut() {
+        let Some(entry) = top.entries.next() else {
+            stack.pop();
+            continue;
+        };
+        let folder = top.folder.clone();
+        let entry = match entry {
+            Ok(entry) => entry,
+            Err(error) => {
+                datasets.push(DatasetEntry::broken(
+                    folder.clone(),
+                    group_of(root, &folder),
+                    fault(&folder, &error),
                 ));
                 continue;
             }
@@ -535,7 +559,9 @@ fn walk(
                     }
                 }
             }
-            walk(root, &path, datasets, tiles)?;
+            if let Some(next) = frame(root, &path, datasets)? {
+                stack.push(next);
+            }
         }
     }
     Ok(())

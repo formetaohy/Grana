@@ -65,7 +65,7 @@ pub use pyramid::Pyramid;
 pub use ramp::Ramp;
 pub use reach::Reach;
 pub use reel::Reel;
-pub use region::Region;
+pub use region::{REGION_LIMIT, Region, voxel_count};
 pub use resample::{Filter, nearest_index, resample};
 pub use semantics::{Reduction, VoxelSemantics};
 pub use slice::SliceFrame;

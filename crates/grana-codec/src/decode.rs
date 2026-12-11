@@ -137,8 +137,19 @@ impl<'a> Decoder<'a> {
 
     pub fn blob(&mut self) -> Result<Vec<u8>, Fault> {
         let length = self.count(1)?;
-        let mut bytes = vec![0u8; length];
-        self.fill(&mut bytes)?;
+        if length > self.remaining {
+            return Err(FAULT_TRUNCATED);
+        }
+        let mut bytes = Vec::new();
+        let mut chunk = [0u8; 256 * 1024];
+        let mut left = length;
+        while left > 0 {
+            let want = left.min(chunk.len());
+            self.take(&mut chunk[..want])?;
+            bytes.extend_from_slice(&chunk[..want]);
+            left -= want;
+            self.step();
+        }
         Ok(bytes)
     }
 
@@ -146,6 +157,10 @@ impl<'a> Decoder<'a> {
         if bytes.len() > self.remaining {
             return Err(FAULT_TRUNCATED);
         }
+        self.take(bytes)
+    }
+
+    fn take(&mut self, bytes: &mut [u8]) -> Result<(), Fault> {
         if self
             .cancel
             .is_some_and(|cancel| cancel.load(Ordering::Relaxed))

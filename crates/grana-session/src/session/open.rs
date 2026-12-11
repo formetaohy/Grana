@@ -318,6 +318,12 @@ impl Session {
             }
             ProjectSource::Remote { url, series, .. } => {
                 let url = url.clone();
+                if !grana_image::is_remote(&url) {
+                    grana_log::error!(target: "grana::session", %url, "the project remote source is not an http or https url");
+                    self.notices
+                        .say(Message::error(Notice::NotHttpUrl(url.clone())));
+                    return;
+                }
                 let series = *series;
                 self.source = Some(Loader::remote_series(url.clone(), series));
                 self.loading = Some(url);
@@ -780,21 +786,35 @@ fn endpoint(url: &str) -> &str {
 }
 
 fn beside_project(project: &Path, data: &Path) -> PathBuf {
-    if data.is_absolute() && data.exists() {
+    let packaged = grana_project::in_package(project);
+    let contained = |folder: Option<&Path>, candidate: &Path| {
+        if !packaged {
+            return true;
+        }
+        let Some(folder) = folder else {
+            return false;
+        };
+        let (Ok(root), Ok(resolved)) = (folder.canonicalize(), candidate.canonicalize()) else {
+            return false;
+        };
+        resolved.starts_with(&root)
+    };
+    let folder = project.parent();
+    if data.is_absolute() && data.exists() && contained(folder, data) {
         return data.to_path_buf();
     }
-    let Some(folder) = project.parent() else {
+    let Some(folder) = folder else {
         return data.to_path_buf();
     };
     let relative = folder.join(data);
-    if relative.exists() {
+    if relative.exists() && contained(Some(folder), &relative) {
         return relative;
     }
     let Some(name) = data.file_name() else {
         return data.to_path_buf();
     };
     let beside = folder.join(name);
-    if beside.exists() {
+    if packaged || beside.exists() {
         beside
     } else {
         data.to_path_buf()

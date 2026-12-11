@@ -286,17 +286,13 @@ impl Client {
         };
         let want = match span {
             Some(span) => match expected(url, &response, span) {
-                Ok(_) => span.length().or_else(|| {
-                    range_of(&response)
-                        .and_then(|range| range.total)
-                        .map(|total| total.saturating_sub(span.start()))
-                }),
+                Ok(length) => Some(length),
                 Err(error) => return Outcome::Refuse(error),
             },
             None => header(&response, "content-length").and_then(|value| value.parse().ok()),
         };
         if let Some(want) = want {
-            store.expect(base + want);
+            store.expect(base.saturating_add(want));
         }
         match read(&mut response, url, want, &mut store) {
             Body::Complete => Outcome::Ready(Some((store, base))),
@@ -424,7 +420,7 @@ fn expected(
     url: &str,
     response: &ureq::http::Response<ureq::Body>,
     span: Span,
-) -> Result<Option<u64>, Error> {
+) -> Result<u64, Error> {
     let range = range_of(response).ok_or_else(|| Error::Range {
         url: url.to_string(),
         detail: "the partial response carries no usable content-range".to_string(),
@@ -440,20 +436,19 @@ fn expected(
             ),
         });
     }
-    let expected = match span.length() {
-        Some(length) => Some(length),
-        None => range.total.map(|total| total.saturating_sub(range.start)),
-    };
+    let awaited = span
+        .length()
+        .or_else(|| range.total.map(|total| total.saturating_sub(span.start())));
     let sent = range.end - range.start + 1;
-    if let Some(expected) = expected
-        && sent != expected
+    if let Some(awaited) = awaited
+        && sent != awaited
     {
         return Err(Error::Range {
             url: url.to_string(),
-            detail: format!("the server answered {sent} of the requested {expected} bytes"),
+            detail: format!("the server answered {sent} of the requested {awaited} bytes"),
         });
     }
-    Ok(expected)
+    Ok(sent)
 }
 
 fn read<S: Store>(
@@ -463,18 +458,28 @@ fn read<S: Store>(
     store: &mut S,
 ) -> Body {
     let already = store.held();
-    if already > BODY_LIMIT || want.is_some_and(|want| already + want > BODY_LIMIT) {
+    let exceeds =
+        want.is_some_and(|want| already.checked_add(want).is_none_or(|end| end > BODY_LIMIT));
+    if already > BODY_LIMIT || exceeds {
         return Body::Refused(Error::Size {
             url: url.to_string(),
         });
     }
-    let guard = want.map_or(BODY_LIMIT, |want| want + 1);
+    let guard = want.map_or(BODY_LIMIT - already, |want| want.saturating_add(1));
     let mut reader = response.body_mut().with_config().limit(guard).reader();
     let mut buffer = [0u8; CHUNK];
+    let mut gained: u64 = 0;
     loop {
         match reader.read(&mut buffer) {
             Ok(0) => break,
             Ok(count) => {
+                gained += count as u64;
+                if want.is_some_and(|want| gained > want) {
+                    return Body::Refused(Error::Range {
+                        url: url.to_string(),
+                        detail: "the server sent more bytes than its declared range".to_string(),
+                    });
+                }
                 if let Err(error) = store.absorb(&buffer[..count]) {
                     return Body::Refused(error);
                 }
@@ -483,7 +488,6 @@ fn read<S: Store>(
             Err(error) => return Body::Truncated(transport(url, error.into())),
         }
     }
-    let gained = store.held() - already;
     match want {
         Some(want) if gained != want => Body::Truncated(Error::Range {
             url: url.to_string(),

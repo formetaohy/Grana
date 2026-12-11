@@ -224,6 +224,9 @@ fn store(
             detail: error.to_string(),
         }
     })?;
+    if cancel.load(Ordering::Relaxed) {
+        return Err(grana_i18n::Fault::Cancelled);
+    }
     atomic.commit().map_err(|error| grana_i18n::Fault::Write {
         path: root.display().to_string(),
         detail: error.to_string(),

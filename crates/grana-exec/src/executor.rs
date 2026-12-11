@@ -211,11 +211,13 @@ impl Executor {
         );
         let work = Arc::new(work);
         let mut rest = items;
+        let mut parts = Vec::new();
         while !rest.is_empty() {
             let held = rest.len().min(size);
-            let tail = rest.split_off(held);
-            let part = rest;
-            rest = tail;
+            parts.push(rest.split_off(rest.len() - held));
+        }
+        parts.reverse();
+        for part in parts {
             let work = Arc::clone(&work);
             let token = cancel.clone();
             let shard = self.shard();

@@ -185,17 +185,19 @@ fn serve(
 ) -> Result<VoxelData, Error> {
     let format = crate::image::supported_format(unit.path, unit.array)?;
     let extents = [0, 1, 2].map(|axis| ranges[axis].end - ranges[axis].start);
-    let voxels = extents
-        .iter()
-        .map(|length| u64::from(*length))
-        .product::<u64>();
+    let voxels =
+        grana_volume::voxel_count(extents, format.bytes()).ok_or_else(|| Error::Region {
+            array: unit.path.to_string(),
+            detail: "the requested region exceeds the voxel budget".to_string(),
+        })?;
     counters
         .requested
-        .fetch_add(voxels * format.bytes() as u64, Ordering::Relaxed);
-    let mut output = VoxelData::filled(unit.no_data, voxels as usize);
+        .fetch_add(voxels as u64 * format.bytes() as u64, Ordering::Relaxed);
+    let mut output = VoxelData::filled(unit.no_data, voxels);
     let cache = pages();
     let shape = unit.shape;
-    let cacheable = unit_voxels(shape) * format.bytes() as u64 <= cache.capacity();
+    let cacheable = grana_volume::voxel_count(shape, format.bytes())
+        .is_some_and(|count| count as u64 * format.bytes() as u64 <= cache.capacity());
     if !cacheable {
         counters.bypassed.fetch_add(1, Ordering::Relaxed);
     }
@@ -374,8 +376,4 @@ fn rows<T: Copy>(
             target[to..to + length[0]].copy_from_slice(&source[at..at + length[0]]);
         }
     }
-}
-
-fn unit_voxels(unit: [u32; 3]) -> u64 {
-    unit.iter().map(|side| u64::from(*side)).product()
 }

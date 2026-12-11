@@ -151,7 +151,7 @@ fn assemble(
         view,
         series,
     } = request;
-    let bytes = measure(&source)?;
+    let bytes = measure(&source, cancel)?;
     copy(&source, &root.join(&data), bytes, cancel, progress)?;
     progress(COPY_SHARE, TOTAL);
     let analysis = root.join(PROJECT_FILE);
@@ -509,7 +509,24 @@ fn stopped(cancel: &AtomicBool) -> bool {
     cancel.load(Ordering::Relaxed)
 }
 
-fn measure(path: &Path) -> Result<u64, Fault> {
+fn reject_link(path: &Path) -> Result<(), Fault> {
+    let kind = std::fs::symlink_metadata(path).map_err(|error| Fault::Read {
+        path: path.display().to_string(),
+        detail: error.to_string(),
+    })?;
+    if kind.file_type().is_symlink() {
+        return Err(Fault::Read {
+            path: path.display().to_string(),
+            detail: "a share package cannot carry symbolic links".to_string(),
+        });
+    }
+    Ok(())
+}
+
+fn measure(path: &Path, cancel: &AtomicBool) -> Result<u64, Fault> {
+    if stopped(cancel) {
+        return Err(Fault::Cancelled);
+    }
     let metadata = std::fs::metadata(path).map_err(|error| Fault::Read {
         path: path.display().to_string(),
         detail: error.to_string(),
@@ -527,7 +544,8 @@ fn measure(path: &Path) -> Result<u64, Fault> {
             path: path.display().to_string(),
             detail: error.to_string(),
         })?;
-        total += measure(&entry.path())?;
+        reject_link(&entry.path())?;
+        total += measure(&entry.path(), cancel)?;
     }
     Ok(total)
 }
@@ -572,6 +590,7 @@ fn copy_entry(
                 path: source.display().to_string(),
                 detail: error.to_string(),
             })?;
+            reject_link(&entry.path())?;
             copy_entry(
                 &entry.path(),
                 &target.join(entry.file_name()),

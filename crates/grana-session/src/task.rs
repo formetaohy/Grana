@@ -30,6 +30,18 @@ impl<T: Send + 'static> Task<T> {
     pub(crate) fn poll(&self) -> Poll<T> {
         self.events.poll()
     }
+
+    pub(crate) fn settle(&mut self) {
+        self.job.cancel();
+        loop {
+            match self.events.poll() {
+                Poll::Closed => break,
+                Poll::Event(_) | Poll::Empty => {
+                    std::thread::sleep(std::time::Duration::from_millis(1));
+                }
+            }
+        }
+    }
 }
 
 impl<T> Drop for Task<T> {
@@ -73,6 +85,10 @@ impl<T: Send + 'static> Progress<T> {
 
     pub(crate) fn poll(&mut self) -> Poll<T> {
         self.task.poll()
+    }
+
+    pub(crate) fn settle(&mut self) {
+        self.task.settle();
     }
 
     pub(crate) fn stepped(&mut self) -> bool {

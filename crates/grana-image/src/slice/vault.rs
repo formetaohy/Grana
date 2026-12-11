@@ -46,18 +46,18 @@ impl Vault {
         let extent = info.extent();
         let clipped = clip(ranges, extent);
         if clipped.iter().any(|range| range.start >= range.end) {
-            return Ok(region::allocate(fill, ranges));
+            return region::allocate(fill, ranges);
         }
         if level < pyramid.stored() {
             let held = self.reader.read_region(level, time, channel, &clipped)?;
             if [0, 1, 2].iter().all(|axis| clipped[*axis] == ranges[*axis]) {
                 return Ok(held);
             }
-            let mut out = region::allocate(fill, ranges);
+            let mut out = region::allocate(fill, ranges)?;
             place_box(&mut out, ranges, &clipped, &held);
             return Ok(out);
         }
-        let mut out = region::allocate(fill, ranges);
+        let mut out = region::allocate(fill, ranges)?;
         let rows = clipped[2].clone();
         if rows.len() == 1 {
             let plane = self.plane(

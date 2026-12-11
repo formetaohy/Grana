@@ -131,10 +131,12 @@ impl Image {
         })?;
         let ranges = [x, y, z];
         self.clamp(&ranges, extent)?;
-        let width = (ranges[0].end - ranges[0].start) as usize;
-        let height = (ranges[1].end - ranges[1].start) as usize;
-        let depth = (ranges[2].end - ranges[2].start) as usize;
-        let mut data = VoxelData::filled(NoData::zero(view.format), width * height * depth);
+        let dimensions = std::array::from_fn(|axis| ranges[axis].end - ranges[axis].start);
+        let count =
+            grana_volume::voxel_count(dimensions, view.format.bytes()).ok_or_else(|| {
+                Error::region(&self.path, "the requested region exceeds the voxel budget")
+            })?;
+        let mut data = VoxelData::filled(NoData::zero(view.format), count);
         match &mut data {
             VoxelData::U8(values) => self.read_planes(time, level, view, &ranges, values)?,
             VoxelData::U16(values) => self.read_planes(time, level, view, &ranges, values)?,

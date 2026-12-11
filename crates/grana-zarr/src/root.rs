@@ -2,6 +2,7 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, Weak};
+use std::time::{Duration, Instant};
 
 use grana_net::{Client, Presence, Span, Target, Transfer};
 use grana_store::{Pages, Pool};
@@ -16,6 +17,7 @@ use crate::Error;
 use crate::witness::{self, Local};
 
 const BLOCK_LIMIT: u64 = 64 << 20;
+const PROBE_TTL: Duration = Duration::from_secs(60);
 
 #[derive(Clone)]
 pub struct Root {
@@ -217,7 +219,7 @@ enum Block {
 pub(crate) struct RemoteStore {
     target: Target,
     client: Arc<Client>,
-    probes: Mutex<HashMap<String, Presence>>,
+    probes: Mutex<HashMap<String, (Presence, Instant)>>,
     blocks: Pages<String, Vec<u8>, String>,
     transfer: Arc<Transfer>,
 }
@@ -252,6 +254,17 @@ fn shared(target: &Target) -> Arc<RemoteStore> {
     store
 }
 
+fn fingerprint(presence: &Presence) -> String {
+    match presence {
+        Presence::Missing => String::new(),
+        Presence::Object {
+            size,
+            etag,
+            last_modified,
+        } => format!("{size:?}\u{0}{etag:?}\u{0}{last_modified:?}"),
+    }
+}
+
 impl RemoteStore {
     fn url(&self, key: &str) -> String {
         self.target.join(key)
@@ -271,11 +284,12 @@ impl RemoteStore {
     }
 
     fn probe(&self, key: &str) -> Result<Presence, StorageError> {
-        if let Some(probed) = self
+        if let Some((probed, at)) = self
             .probes
             .lock()
             .unwrap_or_else(|error| error.into_inner())
             .get(key)
+            && at.elapsed() < PROBE_TTL
         {
             return Ok(probed.clone());
         }
@@ -286,7 +300,7 @@ impl RemoteStore {
         self.probes
             .lock()
             .unwrap_or_else(|error| error.into_inner())
-            .insert(key.to_string(), probed.clone());
+            .insert(key.to_string(), (probed.clone(), Instant::now()));
         Ok(probed)
     }
 
@@ -302,11 +316,12 @@ impl RemoteStore {
     }
 
     fn block(&self, key: &StoreKey) -> Result<Option<Block>, StorageError> {
-        let name = self.name(key);
+        let presence = self.probe(key.as_str())?;
+        let name = format!("{}\u{0}{}", self.name(key), fingerprint(&presence));
         if let Some(block) = self.blocks.fetch(&name) {
             return Ok(Some(Block::Ready(block)));
         }
-        match self.probe(key.as_str())? {
+        match presence {
             Presence::Missing => Ok(None),
             Presence::Object {
                 size: Some(size), ..

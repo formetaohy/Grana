@@ -63,6 +63,7 @@ pub struct Lost(Arc<Mutex<LostState>>);
 #[derive(Default)]
 struct LostState {
     report: Option<LostReport>,
+    pressure: bool,
     wake: Option<Arc<dyn Fn() + Send + Sync>>,
 }
 
@@ -96,12 +97,9 @@ impl Lost {
                 return;
             }
             match error {
-                wgpu::Error::OutOfMemory { .. } => held.record(
-                    LostKind::OutOfMemory,
-                    format!(
-                        "the graphics device ran out of memory and cannot serve further work: {error}"
-                    ),
-                ),
+                wgpu::Error::OutOfMemory { .. } => {
+                    held.press(format!("the graphics device ran out of memory: {error}"))
+                }
                 wgpu::Error::Internal { .. } => held.record(
                     LostKind::Internal,
                     format!("the graphics device driver reported an internal failure: {error}"),
@@ -117,6 +115,35 @@ impl Lost {
     pub fn wake_with(&self, wake: impl Fn() + Send + Sync + 'static) {
         let mut state = self.0.lock().unwrap_or_else(|error| error.into_inner());
         state.wake = Some(Arc::new(wake));
+    }
+
+    fn press(&self, detail: String) {
+        let wake = {
+            let mut state = self.0.lock().unwrap_or_else(|error| error.into_inner());
+            if state.report.is_some() {
+                return;
+            }
+            grana_log::error!(target: "grana::gpu", %detail, "the graphics device is out of memory");
+            state.pressure = true;
+            state.wake.clone()
+        };
+        if let Some(wake) = wake {
+            wake();
+        }
+    }
+
+    pub fn pressured(&self) -> bool {
+        self.0
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .pressure
+    }
+
+    pub fn relieve(&self) {
+        self.0
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .pressure = false;
     }
 
     fn record(&self, kind: LostKind, detail: String) {
@@ -404,6 +431,14 @@ fn instance() -> &'static Instance {
 
 pub fn health() -> Option<LostReport> {
     shared().reason()
+}
+
+pub fn pressure() -> bool {
+    shared().pressured()
+}
+
+pub fn relieve() {
+    shared().relieve();
 }
 
 fn request(instance: &Instance, surface: Option<&Surface<'static>>) -> Result<Graphics, String> {

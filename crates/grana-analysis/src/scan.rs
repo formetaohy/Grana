@@ -587,7 +587,7 @@ impl SpotScan {
                         continue;
                     }
                     let contrast = field_row.score(i64::from(x), self.blurred[base]);
-                    if !admits(contrast, self.threshold) {
+                    if !contrast.is_finite() || !admits(contrast, self.threshold) {
                         continue;
                     }
                     let mut voxel = [x as f32, y as f32, z as f32];
@@ -611,7 +611,7 @@ impl SpotScan {
                         voxel,
                         self.background(field, voxel),
                     );
-                    spots.push(Spot::gaussian(center, sigma, contrast.clamp(0.0, 1.0)));
+                    spots.push(Spot::gaussian(center, sigma, contrast.max(0.0)));
                 }
             }
         }

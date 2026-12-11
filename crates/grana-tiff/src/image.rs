@@ -1126,13 +1126,17 @@ fn region(files: &Fileset, levels: &[LevelPages], request: &Request) -> Result<V
             detail: "the region lies outside the image extent".to_string(),
         });
     }
-    let width = request.x.end - request.x.start;
-    let height = request.y.end - request.y.start;
-    let depth = request.z.end - request.z.start;
-    let count = u64::from(width) * u64::from(height) * u64::from(depth);
-    let count = usize::try_from(count).map_err(|_| Error::Region {
-        path: PathBuf::new(),
-        detail: "the region holds more voxels than this platform addresses".to_string(),
+    let dimensions = [
+        request.x.end - request.x.start,
+        request.y.end - request.y.start,
+        request.z.end - request.z.start,
+    ];
+    let height = dimensions[1];
+    let count = grana_volume::voxel_count(dimensions, level.format.bytes()).ok_or_else(|| {
+        Error::Region {
+            path: PathBuf::new(),
+            detail: "the region exceeds the voxel budget".to_string(),
+        }
     })?;
     let mut data = VoxelData::filled(NoData::zero(level.format), count);
     let mut scratch = Scratch::default();

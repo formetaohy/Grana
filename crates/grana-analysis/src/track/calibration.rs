@@ -59,16 +59,12 @@ impl Marginals {
 
 pub(super) fn marginals(
     hypotheses: &[Hypothesis],
-    members: &[usize],
     incidents: &[Vec<u32>],
-    nodes: &[usize],
     node_count: usize,
 ) -> Marginals {
     let mut enumeration = Enumeration {
         hypotheses,
-        members,
         incidents,
-        nodes,
         used: vec![false; node_count],
         taken: Vec::new(),
         mass: vec![0.0; hypotheses.len()],
@@ -83,8 +79,8 @@ pub(super) fn marginals(
             probability: mean_field(hypotheses),
         };
     }
-    for (position, &index) in members.iter().enumerate() {
-        probability[index] = enumeration.mass[position] / enumeration.total;
+    for (position, mass) in enumeration.mass.iter().enumerate() {
+        probability[position] = mass / enumeration.total;
     }
     Marginals { probability }
 }
@@ -98,9 +94,7 @@ fn mean_field(hypotheses: &[Hypothesis]) -> Vec<f64> {
 
 struct Enumeration<'a> {
     hypotheses: &'a [Hypothesis],
-    members: &'a [usize],
     incidents: &'a [Vec<u32>],
-    nodes: &'a [usize],
     used: Vec<bool>,
     taken: Vec<usize>,
     mass: Vec<f64>,
@@ -157,10 +151,10 @@ impl Enumeration<'_> {
                             Act::Halt
                         } else {
                             let mut position = frame.cursor;
-                            while position < self.nodes.len() && self.used[self.nodes[position]] {
+                            while position < self.used.len() && self.used[position] {
                                 position += 1;
                             }
-                            if position == self.nodes.len() {
+                            if position == self.used.len() {
                                 self.total += frame.weight;
                                 for &held in &self.taken {
                                     self.mass[held] += frame.weight;
@@ -174,17 +168,17 @@ impl Enumeration<'_> {
                     }
                 } else if let Some(position) = frame.held.take() {
                     self.taken.pop();
-                    let hypothesis = self.hypotheses[self.members[position]];
+                    let hypothesis = self.hypotheses[position];
                     for &node in hypothesis.members() {
                         self.used[node as usize] = false;
                     }
                     Act::Stay
                 } else {
-                    let node = self.nodes[frame.position];
+                    let node = frame.position;
                     if frame.next < self.incidents[node].len() {
                         let position = self.incidents[node][frame.next] as usize;
                         frame.next += 1;
-                        let hypothesis = self.hypotheses[self.members[position]];
+                        let hypothesis = self.hypotheses[position];
                         if hypothesis
                             .members()
                             .iter()

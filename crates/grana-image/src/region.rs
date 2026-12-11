@@ -2,12 +2,19 @@ use std::ops::Range;
 
 use grana_volume::{NoData, VoxelData};
 
-pub(crate) fn allocate(no_data: NoData, ranges: &[Range<u32>; 3]) -> VoxelData {
-    let count = ranges
-        .iter()
-        .map(|range| u64::from(range.end - range.start))
-        .product::<u64>() as usize;
-    VoxelData::filled(no_data, count)
+pub(crate) fn allocate(
+    no_data: NoData,
+    ranges: &[Range<u32>; 3],
+) -> Result<VoxelData, crate::Error> {
+    let dimensions =
+        std::array::from_fn(|axis| ranges[axis].end.saturating_sub(ranges[axis].start));
+    let count =
+        grana_volume::voxel_count(dimensions, no_data.format().bytes()).ok_or_else(|| {
+            crate::Error::Resolved {
+                detail: "the requested region exceeds the voxel budget".to_string(),
+            }
+        })?;
+    Ok(VoxelData::filled(no_data, count))
 }
 
 pub(crate) fn copy_plane(

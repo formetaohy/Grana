@@ -77,8 +77,9 @@ impl Ellipsoid {
         let offset = Vec3::from(point) - Vec3::from(self.center);
         let radii = Vec3::from(self.radii);
         if self.eccentricity() <= 1.0 + 1.0e-4 {
-            return (Vec3::from(self.center) + offset.normalize() * self.equivalent_radius())
-                .to_array();
+            return (Vec3::from(self.center)
+                + offset.normalize_or(Vec3::X) * self.equivalent_radius())
+            .to_array();
         }
         let square = radii * radii;
         let scaled = square * offset;

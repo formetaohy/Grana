@@ -112,23 +112,22 @@ impl Readers {
             if pool.opened < self.limit {
                 pool.opened += 1;
                 drop(pool);
-                return self.reopen();
+                let mut opening = Opening {
+                    readers: self,
+                    armed: true,
+                };
+                let handle = self.reopen();
+                if handle.is_ok() {
+                    opening.disarm();
+                }
+                return handle;
             }
             drop(self.wait(pool));
         }
     }
 
     fn reopen(&self) -> Result<Box<dyn Dataset>, Error> {
-        match open::open(&self.path) {
-            Ok(document) => Ok(document.dataset),
-            Err(error) => {
-                let mut pool = self.lock();
-                pool.opened -= 1;
-                drop(pool);
-                self.ready.notify_one();
-                Err(error)
-            }
-        }
+        open::open(&self.path).map(|document| document.dataset)
     }
 
     fn release(&self, handle: Box<dyn Dataset>) {
@@ -146,6 +145,26 @@ impl Readers {
         self.ready
             .wait(pool)
             .unwrap_or_else(|error| error.into_inner())
+    }
+}
+
+struct Opening<'a> {
+    readers: &'a Readers,
+    armed: bool,
+}
+
+impl Opening<'_> {
+    fn disarm(&mut self) {
+        self.armed = false;
+    }
+}
+
+impl Drop for Opening<'_> {
+    fn drop(&mut self) {
+        if self.armed {
+            self.readers.lock().opened -= 1;
+            self.readers.ready.notify_one();
+        }
     }
 }
 

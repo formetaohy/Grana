@@ -328,8 +328,8 @@ fn pick(
 ) -> u32 {
     let mut best: Option<(f32, u32)> = None;
     for dz in -1i64..=1 {
-        for dy in -1i64..=1 {
-            for dx in -1i64..=1 {
+        for dy in -SCAN..=SCAN {
+            for dx in -SCAN..=SCAN {
                 let at = [
                     voxel[0] as i64 + dx,
                     voxel[1] as i64 + dy,
@@ -368,7 +368,7 @@ fn pick(
     }
     match best {
         Some((_, label)) => label,
-        None => 1,
+        None => 0,
     }
 }
 

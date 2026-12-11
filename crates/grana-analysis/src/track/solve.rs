@@ -176,13 +176,13 @@ fn resolve(hypotheses: &[Hypothesis], node_count: usize) -> Vec<(usize, f64)> {
         .collect::<Vec<_>>();
     let mut held = Vec::new();
     for group in packing::components(&unweighted, node_count) {
-        held.extend(settle(hypotheses, &group, node_count));
+        held.extend(settle(hypotheses, &group));
     }
     held.sort_unstable_by_key(|(index, _)| *index);
     held
 }
 
-fn settle(hypotheses: &[Hypothesis], group: &[usize], node_count: usize) -> Vec<(usize, f64)> {
+fn settle(hypotheses: &[Hypothesis], group: &[usize]) -> Vec<(usize, f64)> {
     let mut nodes = group
         .iter()
         .flat_map(|index| hypotheses[*index].nodes[..hypotheses[*index].count as usize].iter())
@@ -190,30 +190,47 @@ fn settle(hypotheses: &[Hypothesis], group: &[usize], node_count: usize) -> Vec<
         .collect::<Vec<_>>();
     nodes.sort_unstable();
     nodes.dedup();
-    let mut incidents = vec![Vec::new(); node_count];
-    for (position, &index) in group.iter().enumerate() {
-        for node in &hypotheses[index].nodes[..hypotheses[index].count as usize] {
+    let local = |global: u32| {
+        nodes
+            .binary_search(&(global as usize))
+            .expect("a component node is listed among its nodes") as u32
+    };
+    let locals = group
+        .iter()
+        .map(|&index| {
+            let hypothesis = hypotheses[index];
+            let mut remapped = hypothesis.nodes;
+            for slot in remapped[..hypothesis.count as usize].iter_mut() {
+                *slot = local(*slot);
+            }
+            Hypothesis {
+                nodes: remapped,
+                ..hypothesis
+            }
+        })
+        .collect::<Vec<_>>();
+    let mut incidents = vec![Vec::new(); nodes.len()];
+    for (position, hypothesis) in locals.iter().enumerate() {
+        for node in &hypothesis.nodes[..hypothesis.count as usize] {
             incidents[*node as usize].push(position as u32);
         }
     }
-    let marginals = calibration::marginals(hypotheses, group, &incidents, &nodes, node_count);
-    let entries = group
+    let marginals = calibration::marginals(&locals, &incidents, nodes.len());
+    let entries = locals
         .iter()
-        .map(|&index| Entry {
-            nodes: hypotheses[index].nodes,
-            count: hypotheses[index].count,
-            weight: calibration::selection(&hypotheses[index], marginals.probability(index)),
+        .enumerate()
+        .map(|(position, hypothesis)| Entry {
+            nodes: hypothesis.nodes,
+            count: hypothesis.count,
+            weight: calibration::selection(hypothesis, marginals.probability(position)),
         })
         .collect::<Vec<_>>();
-    let incidence = packing::Incidence::new(&entries, node_count);
+    let incidence = packing::Incidence::new(&entries, nodes.len());
     let members = (0..entries.len()).collect::<Vec<_>>();
     incidence
-        .pack(&entries, &members, node_count)
+        .pack(&entries, &members, nodes.len())
         .into_iter()
-        .map(|position| {
-            let index = group[position];
-            (index, marginals.probability(index))
-        })
+        .map(|position| (group[position], marginals.probability(position)))
         .collect()
 }
 

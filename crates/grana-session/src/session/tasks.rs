@@ -594,7 +594,9 @@ impl Tasks {
     }
 
     pub(super) fn cancel_autosave(&mut self) {
-        self.autosave = None;
+        if let Some(mut task) = self.autosave.take() {
+            task.settle();
+        }
     }
 
     pub(super) fn start_channel(&mut self, channel: PendingChannel) {

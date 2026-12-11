@@ -308,8 +308,7 @@ impl Bvh {
             return None;
         }
         let direction = Vec3::from(PROBE).normalize();
-        let mut counts = [(0u32, 0u32); 8];
-        let mut used = 0usize;
+        let mut counts: Vec<(u32, u32)> = Vec::new();
         let mut stack = [0u32; DEPTH];
         let mut depth = 1usize;
         stack[0] = 0;
@@ -330,23 +329,17 @@ impl Bvh {
                     if crossings == 0 {
                         continue;
                     }
-                    let Some(existing) = counts[..used]
-                        .iter_mut()
-                        .find(|count| count.0 == entry.object)
-                    else {
-                        assert!(used < counts.len(), "a probe meets few objects at once");
-                        counts[used] = (entry.object, crossings);
-                        used += 1;
-                        continue;
-                    };
-                    existing.1 += crossings;
+                    match counts.iter_mut().find(|count| count.0 == entry.object) {
+                        Some(existing) => existing.1 += crossings,
+                        None => counts.push((entry.object, crossings)),
+                    }
                 }
                 continue;
             }
             push(&mut stack, &mut depth, index + 1);
             push(&mut stack, &mut depth, node.right);
         }
-        counts[..used]
+        counts
             .iter()
             .find(|count| count.1 % 2 == 1)
             .map(|count| count.0)

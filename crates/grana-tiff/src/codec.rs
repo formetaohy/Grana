@@ -60,6 +60,15 @@ impl Compression {
         block: &Block<'_>,
         scratch: &mut Scratch,
     ) -> Result<Vec<u8>, String> {
+        let cap = input
+            .len()
+            .saturating_mul(2048)
+            .saturating_add(64 * 1024 * 1024);
+        if block.expected > cap {
+            return Err(
+                "the TIFF block decodes past what its compressed size can hold".to_string(),
+            );
+        }
         match self {
             Self::None => Ok(input.to_vec()),
             Self::Lzw => lzw(input, block.expected),
@@ -193,7 +202,7 @@ fn lzw(input: &[u8], expected: usize) -> Result<Vec<u8>, String> {
 }
 
 fn packbits(input: &[u8], expected: usize) -> Result<Vec<u8>, String> {
-    let mut decoded = Vec::with_capacity(expected);
+    let mut decoded = Vec::new();
     let mut index = 0;
     while index < input.len() && decoded.len() < expected {
         let header = input[index] as i8;
@@ -505,7 +514,10 @@ fn fax(input: &[u8], block: &Block<'_>, group: u32) -> Result<Vec<u8>, String> {
     let width = block.width as usize;
     let rows = block.rows as usize;
     let row_bytes = width.div_ceil(8);
-    let mut packed = vec![0u8; row_bytes * rows];
+    let size = row_bytes
+        .checked_mul(rows)
+        .ok_or_else(|| "the TIFF fax block geometry overflows this platform".to_string())?;
+    let mut packed = vec![0u8; size];
     let source: Vec<u8> = if block.lsb_first {
         input.iter().map(|byte| byte.reverse_bits()).collect()
     } else {

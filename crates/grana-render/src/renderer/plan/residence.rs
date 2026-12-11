@@ -379,8 +379,8 @@ impl Residence {
         self.replayed = None;
         self.revision = self.revision.wrapping_add(1);
         self.style = None;
-        self.content = 0;
-        self.generation = 0;
+        self.content = self.content.wrapping_add(1);
+        self.generation = self.generation.wrapping_add(1);
         self.shown = None;
         self.paced.restart();
         self.refreshes.clear();

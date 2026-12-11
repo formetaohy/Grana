@@ -6,6 +6,14 @@ const REPORT: Duration = Duration::from_millis(40);
 const THREAD_FLOOR: usize = 2;
 const THREAD_CEILING: usize = 8;
 
+struct Active<'a>(&'a AtomicUsize);
+
+impl Drop for Active<'_> {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::Relaxed);
+    }
+}
+
 pub(crate) fn threads() -> usize {
     std::thread::available_parallelism()
         .map_or(THREAD_FLOOR, |available| available.get())
@@ -28,6 +36,7 @@ pub(crate) fn write_each(
     std::thread::scope(|scope| {
         for _ in 0..threads {
             scope.spawn(|| {
+                let _active = Active(&active);
                 while !stopped.load(Ordering::Relaxed) {
                     let index = next.fetch_add(1, Ordering::Relaxed);
                     if index >= count {
@@ -49,7 +58,6 @@ pub(crate) fn write_each(
                         }
                     }
                 }
-                active.fetch_sub(1, Ordering::Relaxed);
             });
         }
         loop {

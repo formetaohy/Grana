@@ -33,11 +33,21 @@ impl Scratch {
         let size = extent(bytes);
         let (path, file) = create()?;
         let claim = claim(&path, size)?;
-        file.set_len(size).map_err(|error| Error::Create {
-            path: path.clone(),
-            detail: error.to_string(),
-        })?;
-        let mapping = map(&path, &file)?;
+        let mapping = file
+            .set_len(size)
+            .map_err(|error| Error::Create {
+                path: path.clone(),
+                detail: error.to_string(),
+            })
+            .and_then(|()| map(&path, &file));
+        let mapping = match mapping {
+            Ok(mapping) => mapping,
+            Err(error) => {
+                release(claim);
+                let _ = std::fs::remove_file(&path);
+                return Err(error);
+            }
+        };
         Ok(Self {
             path,
             file,
@@ -52,16 +62,28 @@ impl Scratch {
         if size <= self.size {
             return Ok(());
         }
-        claim(&self.path, size - self.size)?;
-        self.file.set_len(size).map_err(|error| Error::Create {
-            path: self.path.clone(),
-            detail: error.to_string(),
-        })?;
-        let mapping = map(&self.path, &self.file)?;
-        self.mapping = Some(mapping);
-        self.size = size;
-        self.claim = size;
-        Ok(())
+        let delta = size - self.size;
+        claim(&self.path, delta)?;
+        let mapping = self
+            .file
+            .set_len(size)
+            .map_err(|error| Error::Create {
+                path: self.path.clone(),
+                detail: error.to_string(),
+            })
+            .and_then(|()| map(&self.path, &self.file));
+        match mapping {
+            Ok(mapping) => {
+                self.mapping = Some(mapping);
+                self.size = size;
+                self.claim = size;
+                Ok(())
+            }
+            Err(error) => {
+                release(delta);
+                Err(error)
+            }
+        }
     }
 
     pub fn shrink(&mut self, bytes: u64) -> Result<(), Error> {

@@ -388,7 +388,9 @@ impl Page {
         scratch: &mut crate::codec::Scratch,
     ) -> Result<VoxelData, Error> {
         let path = source.path;
-        let pixels = block.width as usize * block.rows as usize;
+        let pixels = (block.width as usize)
+            .checked_mul(block.rows as usize)
+            .ok_or_else(|| Error::read(path, "the TIFF block geometry overflows this platform"))?;
         let samples = if self.planar {
             1
         } else {
@@ -397,14 +399,29 @@ impl Page {
         if block.count == 0 {
             return Ok(self.missing(pixels, samples));
         }
+        let end = block.offset.checked_add(block.count);
+        if end.is_none_or(|end| end > source.store.length()) {
+            return Err(Error::read(path, "the TIFF block lies outside the file"));
+        }
         raw.clear();
         raw.resize(block.count as usize, 0);
         source.store.read_into(raw, block.offset)?;
         let expected = if self.sample_type.packed() {
-            (block.width as usize * samples * self.sample_type.bits as usize).div_ceil(8)
-                * block.rows as usize
+            (block.width as usize)
+                .checked_mul(samples)
+                .and_then(|value| value.checked_mul(self.sample_type.bits as usize))
+                .map(|value| value.div_ceil(8))
+                .and_then(|value| value.checked_mul(block.rows as usize))
         } else {
-            pixels * samples * self.format.bytes()
+            pixels
+                .checked_mul(samples)
+                .and_then(|value| value.checked_mul(self.format.bytes()))
+        };
+        let Some(expected) = expected else {
+            return Err(Error::read(
+                path,
+                "the TIFF block geometry overflows this platform",
+            ));
         };
         let decoded = self
             .compression

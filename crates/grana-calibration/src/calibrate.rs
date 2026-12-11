@@ -1,3 +1,5 @@
+use std::sync::atomic::{AtomicBool, Ordering};
+
 use grana_image::Image;
 use grana_optics::{Kernel, MeasuredPsf};
 
@@ -28,7 +30,19 @@ impl Calibration {
     }
 }
 
-pub fn calibrate(image: &Image, settings: Settings) -> Result<Calibration, Error> {
+fn stopped(cancel: &AtomicBool) -> Result<(), Error> {
+    if cancel.load(Ordering::Relaxed) {
+        return Err(Error::Cancelled);
+    }
+    Ok(())
+}
+
+pub fn calibrate(
+    image: &Image,
+    settings: Settings,
+    cancel: &AtomicBool,
+) -> Result<Calibration, Error> {
+    stopped(cancel)?;
     let pyramid = image.pyramid();
     if settings.channel() >= pyramid.channel_count() {
         return Err(calibration("the calibrated channel does not exist"));
@@ -41,6 +55,7 @@ pub fn calibrate(image: &Image, settings: Settings) -> Result<Calibration, Error
     let extent = info.extent();
     let dims = [extent.x(), extent.y(), extent.z()];
     let volume = detect::read_level(image, settings.time(), settings.channel(), level)?;
+    stopped(cancel)?;
     let beads = detect::beads(
         &volume,
         dims,
@@ -49,9 +64,11 @@ pub fn calibrate(image: &Image, settings: Settings) -> Result<Calibration, Error
         settings.separation(),
         settings.bead_limit(),
     )?;
+    stopped(cancel)?;
     let mut patches = Vec::new();
     let mut depths = Vec::new();
     for bead in &beads {
+        stopped(cancel)?;
         let Some(patch) = extract::patch(image, &settings, bead)? else {
             continue;
         };
