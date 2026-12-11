@@ -128,7 +128,7 @@ impl<T: Decode> Page<T> {
     }
 
     pub fn bytes(&self) -> Result<u64, Error> {
-        Ok(self.store.bytes(self.id.raw())?.unwrap_or_default())
+        self.store.bytes(self.id.raw())?.ok_or(Error::Unknown)
     }
 
     pub fn source(&self) -> crate::store::Source {

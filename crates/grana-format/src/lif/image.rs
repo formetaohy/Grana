@@ -105,9 +105,9 @@ impl Document {
         let mut sidecar: Option<Container> = None;
         if container.kind == Kind::Lif
             && let Some(sidecar_path) = sidecar_of(path)
-            && let Ok(sidecar_store) = Store::open(&sidecar_path)
-            && let Ok(opened) = Container::open(&sidecar_store)
         {
+            let sidecar_store = Store::open(&sidecar_path)?;
+            let opened = Container::open(&sidecar_store)?;
             stores.push(sidecar_store);
             sidecar = Some(opened);
         }
@@ -144,16 +144,25 @@ impl Document {
                 continue;
             }
             let made = Geometry::of(node, path)?;
-            let layout = (made.mosaic > 1).then(|| {
-                mosaic::layout(
+            let layout = if made.mosaic > 1 {
+                Some(mosaic::layout(
+                    path,
+                    &node.path,
                     made.mosaic,
                     made.sx,
                     made.sy,
-                    geometry::metre_step(node.dim(Axis::X)),
-                    geometry::metre_step(node.dim(Axis::Y)),
+                    match (
+                        geometry::metre_step(node.dim(Axis::X)),
+                        geometry::metre_step(node.dim(Axis::Y)),
+                    ) {
+                        (Some(x), Some(y)) => Some((x, y)),
+                        _ => None,
+                    },
                     node.tile_scan.as_ref(),
-                )
-            });
+                )?)
+            } else {
+                None
+            };
             geometries.push(Some(made));
             layouts.push(layout);
         }
@@ -512,6 +521,15 @@ impl Image {
 
     pub fn name(&self) -> &str {
         &self.name
+    }
+
+    pub fn stamp(&self) -> u64 {
+        self.document
+            .stores
+            .iter()
+            .fold(grana_file::START, |hash, store| {
+                grana_file::mix(hash, store.identity())
+            })
     }
 
     pub fn scenes(&self) -> &[Scene] {

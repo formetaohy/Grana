@@ -1,3 +1,6 @@
+use std::path::Path;
+
+use crate::lif::Error;
 use crate::lif::xml::TileScan;
 
 #[derive(Clone, Debug)]
@@ -17,39 +20,40 @@ pub(crate) struct Layout {
 const MAX_CANVAS_PIXELS: u64 = 1 << 34;
 
 pub(crate) fn layout(
+    path: &Path,
+    name: &str,
     tile_count: u32,
     tile_width: u32,
     tile_height: u32,
-    step_x_m: Option<f64>,
-    step_y_m: Option<f64>,
+    steps_m: Option<(f64, f64)>,
     scan: Option<&TileScan>,
-) -> Layout {
-    let count = tile_count.max(1) as usize;
-    if let Some(scan) = scan.filter(|scan| scan.tiles.len() == count) {
-        if let (Some(step_x), Some(step_y)) = (step_x_m, step_y_m)
-            && let Some(offsets) = stage_offsets(scan, step_x, step_y)
-            && let Some(made) = from_offsets(tile_width, tile_height, &offsets)
-        {
-            return made;
-        }
-        if let Some(offsets) = field_offsets(scan, tile_width, tile_height)
-            && let Some(made) = from_offsets(tile_width, tile_height, &offsets)
-        {
-            return made;
-        }
+) -> Result<Layout, Error> {
+    let fault = |detail: String| Error::metadata(path, detail);
+    let Some(scan) = scan else {
+        return Err(fault(format!(
+            "image '{name}' declares {tile_count} mosaic tiles but carries no tile scan"
+        )));
+    };
+    if scan.tiles.len() != tile_count as usize {
+        return Err(fault(format!(
+            "image '{name}' declares {tile_count} mosaic tiles but its tile scan lists {}",
+            scan.tiles.len()
+        )));
     }
-    let offsets: Vec<(u64, u64)> = (0..count as u64)
-        .map(|index| (index * u64::from(tile_width), 0))
-        .collect();
-    from_offsets(tile_width, tile_height, &offsets).unwrap_or(Layout {
-        width: tile_width,
-        height: tile_height,
-        placements: vec![Placement {
-            index: 0,
-            x_px: 0,
-            y_px: 0,
-        }],
-    })
+    if let Some((step_x, step_y)) = steps_m
+        && let Some(offsets) = stage_offsets(scan, step_x, step_y)
+        && let Some(made) = from_offsets(tile_width, tile_height, &offsets)
+    {
+        return Ok(made);
+    }
+    if let Some(offsets) = field_offsets(scan, tile_width, tile_height)
+        && let Some(made) = from_offsets(tile_width, tile_height, &offsets)
+    {
+        return Ok(made);
+    }
+    Err(fault(format!(
+        "image '{name}' declares {tile_count} mosaic tiles but no tile position determines their layout"
+    )))
 }
 
 fn from_offsets(tile_width: u32, tile_height: u32, offsets: &[(u64, u64)]) -> Option<Layout> {
@@ -58,10 +62,6 @@ fn from_offsets(tile_width: u32, tile_height: u32, offsets: &[(u64, u64)]) -> Op
     let width = u32::try_from(max_x.checked_add(u64::from(tile_width))?).ok()?;
     let height = u32::try_from(max_y.checked_add(u64::from(tile_height))?).ok()?;
     if u64::from(width) * u64::from(height) > MAX_CANVAS_PIXELS {
-        return None;
-    }
-    let tiles_area = offsets.len() as u64 * u64::from(tile_width) * u64::from(tile_height);
-    if u64::from(width) * u64::from(height) > tiles_area.saturating_mul(64).max(1) {
         return None;
     }
     let placements = offsets
@@ -86,15 +86,14 @@ fn stage_offsets(scan: &TileScan, step_x_m: f64, step_y_m: f64) -> Option<Vec<(u
     if !(step_x_m.is_finite() && step_y_m.is_finite() && step_x_m > 0.0 && step_y_m > 0.0) {
         return None;
     }
-    let points: Vec<(f64, f64)> = scan
-        .tiles
-        .iter()
-        .map(|tile| {
-            let x = if scan.flip_x { -tile.pos_x } else { tile.pos_x };
-            let y = if scan.flip_y { -tile.pos_y } else { tile.pos_y };
-            if scan.swap_xy { (y, x) } else { (x, y) }
-        })
-        .collect();
+    let mut points = Vec::with_capacity(scan.tiles.len());
+    for tile in &scan.tiles {
+        let pos_x = tile.pos_x?;
+        let pos_y = tile.pos_y?;
+        let x = if scan.flip_x { -pos_x } else { pos_x };
+        let y = if scan.flip_y { -pos_y } else { pos_y };
+        points.push(if scan.swap_xy { (y, x) } else { (x, y) });
+    }
     if points.iter().any(|(x, y)| !x.is_finite() || !y.is_finite()) {
         return None;
     }
@@ -128,22 +127,26 @@ fn stage_offsets(scan: &TileScan, step_x_m: f64, step_y_m: f64) -> Option<Vec<(u
 }
 
 fn field_offsets(scan: &TileScan, tile_width: u32, tile_height: u32) -> Option<Vec<(u64, u64)>> {
-    let min_fx = scan.tiles.iter().map(|tile| tile.field_x).min()?;
-    let min_fy = scan.tiles.iter().map(|tile| tile.field_y).min()?;
-    let max_fx = scan.tiles.iter().map(|tile| tile.field_x).max()?;
-    let max_fy = scan.tiles.iter().map(|tile| tile.field_y).max()?;
-    scan.tiles
+    let mut fields = Vec::with_capacity(scan.tiles.len());
+    for tile in &scan.tiles {
+        fields.push((tile.field_x?, tile.field_y?));
+    }
+    let min_fx = fields.iter().map(|field| field.0).min()?;
+    let min_fy = fields.iter().map(|field| field.1).min()?;
+    let max_fx = fields.iter().map(|field| field.0).max()?;
+    let max_fy = fields.iter().map(|field| field.1).max()?;
+    fields
         .iter()
-        .map(|tile| {
+        .map(|&(field_x, field_y)| {
             let gx = if scan.flip_x {
-                max_fx.checked_sub(tile.field_x)?
+                max_fx.checked_sub(field_x)?
             } else {
-                tile.field_x.checked_sub(min_fx)?
+                field_x.checked_sub(min_fx)?
             };
             let gy = if scan.flip_y {
-                max_fy.checked_sub(tile.field_y)?
+                max_fy.checked_sub(field_y)?
             } else {
-                tile.field_y.checked_sub(min_fy)?
+                field_y.checked_sub(min_fy)?
             };
             let (gx, gy) = if scan.swap_xy { (gy, gx) } else { (gx, gy) };
             let gx = u64::try_from(gx).ok()?;

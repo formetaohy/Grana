@@ -243,28 +243,35 @@ impl Executor {
             parts.push(rest.split_off(rest.len() - held));
         }
         parts.reverse();
+        let mut tasks: Vec<(usize, Task)> = Vec::with_capacity(parts.len());
         for part in parts {
             let work = Arc::clone(&work);
             let token = cancel.clone();
             let shard = self.shard();
-            let mut queue = self.inner.shards[shard].lock()?;
-            if self.inner.closed.load(Ordering::Relaxed) {
-                return Err(shut());
-            }
-            queue.push(
-                priority,
+            tasks.push((
+                shard,
                 Task {
-                    cancel: token.clone(),
+                    cancel: token,
                     work: Box::new(move |cancel| {
                         for item in part {
                             work(cancel, item);
                         }
                     }),
                 },
-            );
-            drop(queue);
-            self.wake();
+            ));
         }
+        let mut queues: Vec<MutexGuard<'_, Queue>> = Vec::with_capacity(self.inner.shards.len());
+        for shard in &self.inner.shards {
+            queues.push(shard.lock()?);
+        }
+        if self.inner.closed.load(Ordering::Relaxed) {
+            return Err(shut());
+        }
+        for (shard, task) in tasks {
+            queues[shard].push(priority, task);
+        }
+        drop(queues);
+        self.wake();
         Ok(Job { cancel })
     }
 

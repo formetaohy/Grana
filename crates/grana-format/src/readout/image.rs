@@ -94,6 +94,10 @@ impl Image {
         self.family
     }
 
+    pub fn stamp(&self) -> u64 {
+        self.source
+    }
+
     pub fn name(&self) -> &str {
         &self.name
     }

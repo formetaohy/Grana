@@ -418,12 +418,16 @@ impl Session {
         let name = dataset.name().to_string();
         match dataset.origin() {
             Origin::Synthetic => None,
-            Origin::Zarr | Origin::Tiff | Origin::Czi | Origin::Nd2 | Origin::Lif | Origin::Readout => {
-                match self.source.as_ref()?.source() {
-                    Source::File { path, .. } => Some(ProjectSource::File { name, path, series }),
-                    Source::Remote { .. } => None,
-                }
-            }
+            Origin::Zarr
+            | Origin::Tiff
+            | Origin::Czi
+            | Origin::Nd2
+            | Origin::Lif
+            | Origin::Mrc
+            | Origin::Readout => match self.source.as_ref()?.source() {
+                Source::File { path, .. } => Some(ProjectSource::File { name, path, series }),
+                Source::Remote { .. } => None,
+            },
             Origin::Remote => match self.source.as_ref()?.source() {
                 Source::Remote { url, .. } => Some(ProjectSource::Remote { name, url, series }),
                 Source::File { .. } => None,
@@ -628,6 +632,7 @@ impl Session {
                         (false, Some(Format::Czi)) => Dataset::czi(opened.name, opened.pyramid),
                         (false, Some(Format::Nd2)) => Dataset::nd2(opened.name, opened.pyramid),
                         (false, Some(Format::Lif)) => Dataset::lif(opened.name, opened.pyramid),
+                        (false, Some(Format::Mrc)) => Dataset::mrc(opened.name, opened.pyramid),
                         (false, Some(Format::Readout)) => {
                             Dataset::readout(opened.name, opened.pyramid)
                         }

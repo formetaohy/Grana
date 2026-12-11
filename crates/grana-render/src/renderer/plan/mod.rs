@@ -1,4 +1,4 @@
-use super::signature::{SceneSummary, ShadowKeys, digest, shadow_visibility};
+use super::signature::{SceneSummary, ShadowKeys, digest};
 use super::view::View;
 use super::*;
 use crate::brick::BrickTable;
@@ -151,9 +151,8 @@ pub(super) fn shadow(frame: ShadowFrame<'_>) -> ShadowPlan {
     } = frame;
     let finest = pyramid.level(0);
     let world = Vec3::from(finest.world_extent());
-    let visibility = shadow_visibility(scene.layers);
     let held = match *summary {
-        Some(held) if held.holds(versions, visibility) => held,
+        Some(held) if held.holds(versions) => held,
         _ => {
             let held = SceneSummary::of(scene, world);
             *summary = Some(held);

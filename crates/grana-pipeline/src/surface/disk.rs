@@ -341,7 +341,14 @@ fn statistics(bytes: &[u8]) -> Option<SurfaceStatistics> {
             let axes = [0, 1, 2].map(|axis| read_f64(bytes, 70 + axis * 8));
             let diameter = read_f64(bytes, 94);
             let hull_volume = read_f64(bytes, 102);
-            Some(SurfaceShape::new(axes, diameter, hull_volume))
+            let valid = axes.iter().all(|axis| axis.is_finite() && *axis >= 0.0)
+                && axes[0] >= axes[1]
+                && axes[1] >= axes[2]
+                && diameter.is_finite()
+                && diameter >= 0.0
+                && hull_volume.is_finite()
+                && hull_volume >= 0.0;
+            valid.then(|| SurfaceShape::new(axes, diameter, hull_volume))
         }
         _ => return None,
     };
@@ -358,6 +365,7 @@ fn statistics(bytes: &[u8]) -> Option<SurfaceStatistics> {
             .chain(high.iter())
             .any(|value| !value.is_finite())
         || (0..3).any(|axis| low[axis] > high[axis])
+        || (bytes[69] == 1 && shape.is_none())
     {
         return None;
     }

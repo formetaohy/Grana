@@ -66,8 +66,8 @@ impl StyleCache {
         set: &ObjectSet,
         part: u32,
         count: usize,
-        fill: impl FnOnce(&mut Vec<Style>, &mut Vec<Selection>),
-    ) -> Rows {
+        fill: impl FnOnce(&mut Vec<Style>, &mut Vec<Selection>) -> Result<(), String>,
+    ) -> Result<Rows, String> {
         let digest = digest(scene, index, set, part, count);
         let index = match self
             .entries
@@ -91,7 +91,7 @@ impl StyleCache {
         if entry.digest != digest {
             let mut styles = Vec::with_capacity(count);
             let mut ids = Vec::with_capacity(count);
-            fill(&mut styles, &mut ids);
+            fill(&mut styles, &mut ids)?;
             assert_eq!(
                 styles.len(),
                 count,
@@ -103,12 +103,12 @@ impl StyleCache {
             entry.ids = Arc::from(ids);
             entry.digest = digest;
         }
-        Rows {
+        Ok(Rows {
             digest: entry.digest,
             classification: entry.classification,
             styles: Arc::clone(&entry.styles),
             ids: Arc::clone(&entry.ids),
-        }
+        })
     }
 }
 

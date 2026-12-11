@@ -7,6 +7,7 @@ pub(crate) struct Store {
     path: PathBuf,
     file: File,
     length: u64,
+    identity: u64,
 }
 
 impl Store {
@@ -19,7 +20,12 @@ impl Store {
             path: path.to_path_buf(),
             file,
             length: metadata.len(),
+            identity: grana_file::identity(path, &metadata),
         })
+    }
+
+    pub(crate) fn identity(&self) -> u64 {
+        self.identity
     }
 
     pub(crate) fn length(&self) -> u64 {

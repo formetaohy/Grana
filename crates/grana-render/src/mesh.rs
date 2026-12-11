@@ -1066,7 +1066,8 @@ struct MeshRows {
     pick: Table<u32>,
     pick_group: BindGroup,
     cached_styles: Vec<StyleData>,
-    cached_pick: Vec<u32>,
+    cached_source: Vec<Style>,
+    cached_pick_base: Option<u32>,
     bytes: u64,
     used: u64,
 }
@@ -1091,7 +1092,8 @@ impl MeshRows {
             pick,
             pick_group,
             cached_styles: Vec::new(),
-            cached_pick: Vec::new(),
+            cached_source: Vec::new(),
+            cached_pick_base: None,
             bytes,
             used: 0,
         }
@@ -1111,11 +1113,24 @@ impl MeshRows {
             self.objects,
             "every mesh object carries one style"
         );
+        if self.cached_source.as_slice() == styles {
+            return;
+        }
         if self.cached_styles.len() != styles.len() {
             self.cached_styles = vec![StyleData::zeroed(); styles.len()];
         }
         let mut run: Option<usize> = None;
         for (row, style) in styles.iter().enumerate() {
+            if self.cached_source.get(row) == Some(style) {
+                if let Some(first) = run.take() {
+                    upload.buffer(
+                        self.styles.buffer(),
+                        (first * size_of::<StyleData>()) as u64,
+                        bytemuck::cast_slice(&self.cached_styles[first..row]),
+                    );
+                }
+                continue;
+            }
             let data = style_data(*style);
             let dirty = self.cached_styles[row] != data;
             if dirty {
@@ -1136,23 +1151,24 @@ impl MeshRows {
                 bytemuck::cast_slice(&self.cached_styles[first..]),
             );
         }
+        self.cached_source = styles.to_vec();
     }
 
     fn write_pick(&mut self, upload: &mut grana_gpu::Upload, pick_base: u32) {
+        if self.cached_pick_base == Some(pick_base) {
+            return;
+        }
         let first = pick_base.checked_add(1).expect("a style row fits u32");
         let rows = (0..self.objects)
             .map(|index| first + index as u32)
             .collect::<Vec<_>>();
-        if self.cached_pick == rows {
-            return;
-        }
         assert_eq!(
             rows.len(),
             self.pick.capacity(),
             "the pick table holds one row per mesh object"
         );
         upload.buffer(self.pick.buffer(), 0, bytemuck::cast_slice(&rows));
-        self.cached_pick = rows;
+        self.cached_pick_base = Some(pick_base);
     }
 }
 

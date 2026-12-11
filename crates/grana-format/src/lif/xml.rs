@@ -92,10 +92,10 @@ pub(crate) struct ChannelDesc {
 
 #[derive(Clone, Debug, Default)]
 pub(crate) struct TilePosition {
-    pub(crate) field_x: i64,
-    pub(crate) field_y: i64,
-    pub(crate) pos_x: f64,
-    pub(crate) pos_y: f64,
+    pub(crate) field_x: Option<i64>,
+    pub(crate) field_y: Option<i64>,
+    pub(crate) pos_x: Option<f64>,
+    pub(crate) pos_y: Option<f64>,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -600,14 +600,10 @@ fn dimension_of(attrs: &Attrs) -> DimensionDesc {
 
 fn tile_of(attrs: &Attrs) -> TilePosition {
     TilePosition {
-        field_x: attr(attrs, "FieldX")
-            .and_then(|value| value.trim().parse().ok())
-            .unwrap_or(0),
-        field_y: attr(attrs, "FieldY")
-            .and_then(|value| value.trim().parse().ok())
-            .unwrap_or(0),
-        pos_x: attr_f64(attrs, "PosX").unwrap_or(0.0),
-        pos_y: attr_f64(attrs, "PosY").unwrap_or(0.0),
+        field_x: attr(attrs, "FieldX").and_then(|value| value.trim().parse().ok()),
+        field_y: attr(attrs, "FieldY").and_then(|value| value.trim().parse().ok()),
+        pos_x: attr_f64(attrs, "PosX"),
+        pos_y: attr_f64(attrs, "PosY"),
     }
 }
 

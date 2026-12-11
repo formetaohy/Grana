@@ -526,15 +526,7 @@ pub fn frame(
             Ok(None) => continue,
             Err(error) => return Err(error.to_string()),
         };
-        let colors = scene
-            .object_colors(set)
-            .map_err(|error| error.to_string())?;
-        let color = |index: usize| {
-            colors
-                .as_ref()
-                .and_then(|colors| colors.get(index).copied())
-                .unwrap_or_else(|| set.color())
-        };
+
         if frame.spots().is_some() {
             let prepared = cache.splats.prepare(
                 scene,
@@ -562,11 +554,17 @@ pub fn frame(
                     Item::Track(_) => None,
                 })
                 .collect::<Vec<_>>();
-            let visible_flags = (0..spots.len())
-                .map(|index| set.visible_object(time, index))
-                .collect::<Result<Vec<_>, _>>()
-                .map_err(|error| error.to_string())?;
-            let visible = |index: usize| visible_flags.get(index).copied().unwrap_or(false);
+            let mut flags = std::collections::HashMap::new();
+            for id in &selected {
+                if let Some(index) = spots.index_of(*id) {
+                    flags.insert(
+                        index,
+                        set.visible_object(time, index)
+                            .map_err(|error| error.to_string())?,
+                    );
+                }
+            }
+            let visible = |index: usize| flags.get(&index).copied().unwrap_or(false);
             let highlight = spot::highlights(spots, &selected, set.opacity(), visible);
             if !highlight.geometry.is_empty() {
                 let key = splat_key(set.id().raw(), HIGHLIGHT_PART);
@@ -615,10 +613,6 @@ pub fn frame(
             let lod_key = mesh.key();
             let mesh = Arc::clone(mesh.mesh());
             let count = frame.object_count();
-            let visible_flags = (0..count)
-                .map(|index| set.visible_object(time, index))
-                .collect::<Result<Vec<_>, _>>()
-                .map_err(|error| error.to_string())?;
             let rows = cache.styles.rows(
                 scene,
                 &selection_index,
@@ -626,7 +620,17 @@ pub fn frame(
                 OBJECT_PART,
                 count,
                 |styles, ids| {
-                    for (object, visible) in visible_flags.iter().copied().enumerate() {
+                    let colors = scene
+                        .object_colors(set)
+                        .map_err(|error| error.to_string())?;
+                    for object in 0..count {
+                        let visible = set
+                            .visible_object(time, object)
+                            .map_err(|error| error.to_string())?;
+                        let color = colors
+                            .as_ref()
+                            .and_then(|colors| colors.get(object).copied())
+                            .unwrap_or_else(|| set.color());
                         let selected = frame.id_of(object).is_some_and(|id| {
                             selection_index.contains(&Selection {
                                 set: set.id(),
@@ -634,7 +638,7 @@ pub fn frame(
                             })
                         });
                         styles.push(
-                            Style::new(color(object), visible, selected, set.opacity())
+                            Style::new(color, visible, selected, set.opacity())
                                 .with_material(set.material()),
                         );
                         if let Some(id) = frame.id_of(object) {
@@ -644,8 +648,9 @@ pub fn frame(
                             });
                         }
                     }
+                    Ok(())
                 },
-            );
+            )?;
             appearance.mix(rows.digest());
             classification.mix(rows.classification());
             let mut geometry = Digest::new();
@@ -703,8 +708,9 @@ pub fn frame(
                             item: Item::Track(track.id()),
                         });
                     }
+                    Ok(())
                 },
-            );
+            )?;
             appearance.mix(rows.digest());
             classification.mix(rows.classification());
             let layer = Layer::new(

@@ -580,6 +580,10 @@ impl Image {
         &self.name
     }
 
+    pub fn stamp(&self) -> u64 {
+        self.document.store.identity()
+    }
+
     pub fn scenes(&self) -> &[Scene] {
         &self.scenes
     }

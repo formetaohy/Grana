@@ -169,10 +169,8 @@ impl SceneSummary {
         }
     }
 
-    pub(super) fn holds(self, versions: Versions, visibility: u64) -> bool {
-        self.topology == versions.topology()
-            && self.classification == versions.classification()
-            && self.visibility == visibility
+    pub(super) fn holds(self, versions: Versions) -> bool {
+        self.topology == versions.topology() && self.classification == versions.classification()
     }
 
     pub(super) fn bounds(self) -> (Vec3, Vec3) {

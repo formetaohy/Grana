@@ -452,8 +452,13 @@ impl App {
         let (normal, offset) = match plane {
             Some(plane) => (plane.normal(), plane.offset()),
             None => {
-                if let Ok(Some(hit)) = scene.surface_hit(origin, direction) {
-                    return Some(hit.to_array());
+                match scene.surface_hit(origin, direction) {
+                    Ok(Some(hit)) => return Some(hit.to_array()),
+                    Ok(None) => {}
+                    Err(error) => {
+                        grana_log::alert!("the annotation cannot be placed on a surface: {error}");
+                        return None;
+                    }
                 }
                 let clip = scene.clip;
                 if clip.enabled() {

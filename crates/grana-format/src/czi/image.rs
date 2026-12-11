@@ -208,6 +208,10 @@ impl Image {
         &self.name
     }
 
+    pub fn stamp(&self) -> u64 {
+        self.identity
+    }
+
     pub fn scene(&self) -> usize {
         self.scene
     }
