@@ -488,11 +488,7 @@ fn is_czi(path: &Path) -> Result<bool, Error> {
 }
 
 fn is_nd2(path: &Path) -> Result<bool, Error> {
-    magic(path, 4).map(|magic| {
-        magic
-            .as_deref()
-            .is_some_and(|magic| magic == [0xDA, 0xCE, 0xBE, 0x0A])
-    })
+    Ok(grana_format::nd2::is_nd2(path))
 }
 
 fn magic(path: &Path, length: usize) -> Result<Option<Vec<u8>>, Error> {
@@ -529,6 +525,9 @@ pub fn is_image(path: &Path) -> bool {
         return true;
     }
     if grana_format::ims::is_ims(path) {
+        return true;
+    }
+    if grana_format::nd2::is_nd2(path) {
         return true;
     }
     grana_format::readout::has_extension(path) && grana_format::readout::is_supported(path)

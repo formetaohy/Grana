@@ -36,12 +36,13 @@ fn optional_u32(root: &Value, key: &str, fallback: u32) -> Result<u32, String> {
     }
 }
 
-fn required_i64(root: &Value, key: &str) -> Result<i64, String> {
-    let held = root
-        .get(key)
-        .ok_or_else(|| format!("ImageAttributes holds no `{key}`"))?;
-    held.as_i64()
-        .ok_or_else(|| format!("ImageAttributes `{key}` is not an integer"))
+fn optional_i64(root: &Value, key: &str, fallback: i64) -> Result<i64, String> {
+    match root.get(key) {
+        None => Ok(fallback),
+        Some(held) => held
+            .as_i64()
+            .ok_or_else(|| format!("ImageAttributes `{key}` is not an integer")),
+    }
 }
 
 impl Attributes {
@@ -54,8 +55,8 @@ impl Attributes {
             components: required_u32(root, "uiComp")?,
             bits_in_memory: required_u32(root, "uiBpcInMemory")?,
             frame_count: optional_u32(root, "uiSequenceCount", 0)?,
-            compression: required_i64(root, "eCompression")?,
-            pixel_kind: required_i64(root, "ePixelType")?,
+            compression: optional_i64(root, "eCompression", 2)?,
+            pixel_kind: optional_i64(root, "ePixelType", 1)?,
         })
     }
 }

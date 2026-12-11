@@ -241,6 +241,77 @@ fn legacy_file(with_map: bool) -> Vec<u8> {
 }
 
 #[test]
+fn attributes_without_kind_or_compression_default_to_unsigned_raw() {
+    let dir = dir("old-attrs");
+    let attributes = "<variant version=\"1.0\"><no_name runtype=\"CLxListVariant\">\
+         <uiWidth runtype=\"lx_uint32\" value=\"4\"/><uiHeight runtype=\"lx_uint32\" value=\"3\"/>\
+         <uiWidthBytes runtype=\"lx_uint32\" value=\"8\"/><uiComp runtype=\"lx_uint32\" value=\"1\"/>\
+         <uiBpcInMemory runtype=\"lx_uint32\" value=\"16\"/><uiBpcSignificant runtype=\"lx_uint32\" value=\"14\"/>\
+         <uiSequenceCount runtype=\"lx_uint32\" value=\"1\"/>\
+         </no_name></variant>"
+        .as_bytes()
+        .to_vec();
+    let chunks: Vec<(&str, Vec<u8>)> = vec![
+        signature_chunk(),
+        ("ImageAttributes!", attributes),
+        ("ImageDataSeq|0!", raw_frame(1000)),
+    ];
+    let path = dir.join("old.nd2");
+    std::fs::write(&path, nd2_file(&chunks)).unwrap();
+    assert_eq!(
+        read_series(&path, 0, 0, (0, 1)),
+        VoxelData::U16(vec![1000; 12])
+    );
+}
+
+#[test]
+fn msvc_float_literals_in_metadata_do_not_break_open() {
+    let dir = dir("msvc-float");
+    let sequence = "<variant version=\"1.0\"><no_name runtype=\"CLxListVariant\">\
+         <dCalibration runtype=\"double\" value=\"-1.#INF00000000000\"/>\
+         <dTimeMSec runtype=\"double\" value=\"1.#IND00000000000\"/>\
+         </no_name></variant>"
+        .as_bytes()
+        .to_vec();
+    let chunks: Vec<(&str, Vec<u8>)> = vec![
+        signature_chunk(),
+        ("ImageAttributes!", attributes_xml(2, 1)),
+        ("ImageMetadataSeq|0!", sequence),
+        ("ImageDataSeq|0!", raw_frame(1000)),
+    ];
+    let path = dir.join("msvc.nd2");
+    std::fs::write(&path, nd2_file(&chunks)).unwrap();
+    assert_eq!(
+        read_series(&path, 0, 0, (0, 1)),
+        VoxelData::U16(vec![1000; 12])
+    );
+}
+
+#[test]
+fn legacy_detection_uses_box_map_tail_or_nd2_extension() {
+    let dir = dir("detect");
+    let mapped = dir.join("mapped.jp2");
+    std::fs::write(&mapped, legacy_file(true)).unwrap();
+    assert!(grana_format::nd2::is_nd2(&mapped));
+    let walked = dir.join("walked.nd2");
+    std::fs::write(&walked, legacy_file(false)).unwrap();
+    assert!(grana_format::nd2::is_nd2(&walked));
+    let plain = dir.join("plain.jp2");
+    std::fs::write(&plain, &legacy_file(false)[..32]).unwrap();
+    assert!(!grana_format::nd2::is_nd2(&plain));
+    let modern = dir.join("modern.bin");
+    std::fs::write(
+        &modern,
+        nd2_file(&[
+            signature_chunk(),
+            ("ImageAttributes!", attributes_xml(2, 1)),
+        ]),
+    )
+    .unwrap();
+    assert!(grana_format::nd2::is_nd2(&modern));
+}
+
+#[test]
 fn legacy_jp2_frames_decode() {
     let dir = dir("legacy");
     for with_map in [true, false] {

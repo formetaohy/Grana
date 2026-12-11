@@ -795,9 +795,14 @@ fn number_at(value: &lv::Value, key: &str) -> Option<f64> {
 
 fn pixel_format(attrs: &Attributes) -> Option<VoxelFormat> {
     match (attrs.pixel_kind, attrs.bits_in_memory) {
+        (0, 8) => Some(VoxelFormat::I8),
+        (0, 16) => Some(VoxelFormat::I16),
+        (0, 32) => Some(VoxelFormat::I32),
+        (0, 64) => Some(VoxelFormat::I64),
         (1, 8) => Some(VoxelFormat::U8),
         (1, 16) => Some(VoxelFormat::U16),
         (1, 32) => Some(VoxelFormat::U32),
+        (1, 64) => Some(VoxelFormat::U64),
         (2, 32) => Some(VoxelFormat::F32),
         (2, 64) => Some(VoxelFormat::F64),
         _ => None,

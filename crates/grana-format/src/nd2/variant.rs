@@ -149,11 +149,7 @@ fn scalar_value(runtype: &str, raw: &str) -> Result<Value, String> {
         "lx_int32" | "lx_int64" => Value::Int(raw.parse::<i64>().map_err(|error| {
             format!("the ND2 variant value `{raw}` is not an integer: {error}")
         })?),
-        "double" | "float" => {
-            Value::Float(raw.parse::<f64>().map_err(|error| {
-                format!("the ND2 variant value `{raw}` is not a number: {error}")
-            })?)
-        }
+        "double" | "float" => Value::Float(parse_float(raw)?),
         "bool" => Value::Bool(match raw {
             "true" | "1" => true,
             "false" | "0" => false,
@@ -164,6 +160,36 @@ fn scalar_value(runtype: &str, raw: &str) -> Result<Value, String> {
         "CLxByteArray" => Value::Bytes(base64(raw)?),
         _ => Value::Text(raw.to_string()),
     })
+}
+
+fn parse_float(raw: &str) -> Result<f64, String> {
+    if let Ok(value) = raw.parse::<f64>() {
+        return Ok(value);
+    }
+    let upper = raw.trim().to_ascii_uppercase();
+    let negative = upper.starts_with('-');
+    let body = upper.trim_start_matches(['-', '+']);
+    let special = body
+        .strip_prefix("1.#")
+        .or_else(|| body.strip_prefix(".#"))
+        .or_else(|| body.strip_prefix('#'));
+    if let Some(token) = special {
+        let token = token.trim_end_matches('0');
+        return match token {
+            "INF" => Ok(if negative {
+                f64::NEG_INFINITY
+            } else {
+                f64::INFINITY
+            }),
+            "IND" | "QNAN" | "SNAN" | "NAN" => Ok(if negative { -f64::NAN } else { f64::NAN }),
+            _ => Err(format!(
+                "the ND2 variant value `{raw}` is not a number: invalid float literal"
+            )),
+        };
+    }
+    Err(format!(
+        "the ND2 variant value `{raw}` is not a number: invalid float literal"
+    ))
 }
 
 fn base64(raw: &str) -> Result<Vec<u8>, String> {

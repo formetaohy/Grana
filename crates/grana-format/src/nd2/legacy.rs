@@ -6,7 +6,7 @@ use crate::nd2::variant;
 pub(crate) const SIGNATURE: [u8; 12] = [
     0, 0, 0, 0x0C, b'j', b'P', b' ', b' ', 0x0D, 0x0A, 0x87, 0x0A,
 ];
-const BOX_MAP_SIGNATURE: &[u8; 32] = b"LABORATORY IMAGING ND BOX MAP 00";
+pub(crate) const BOX_MAP_SIGNATURE: &[u8; 32] = b"LABORATORY IMAGING ND BOX MAP 00";
 
 #[derive(Clone, Debug)]
 struct BoxRef {
