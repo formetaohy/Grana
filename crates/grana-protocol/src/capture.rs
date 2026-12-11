@@ -376,8 +376,8 @@ impl Protocol {
                 target: target.key().as_str().to_string(),
                 shift: filter.shift(),
                 field: filter.field().key(),
-                minimum: filter.range()[0] as f32,
-                maximum: filter.range()[1] as f32,
+                minimum: filter.range()[0],
+                maximum: filter.range()[1],
             })
         });
         let annotations = scene
@@ -464,8 +464,8 @@ fn source(
                     .iter()
                     .map(|filter| FilterSpec {
                         column: filter.key().to_string(),
-                        minimum: filter.minimum() as f32,
-                        maximum: filter.maximum() as f32,
+                        minimum: filter.minimum(),
+                        maximum: filter.maximum(),
                     })
                     .collect(),
                 lasso: criteria.lasso().map(|lasso| LassoSpec {
@@ -555,8 +555,8 @@ fn part_spec(scene: &Scene, channels: &[String], part: &Recipe) -> Result<PartSp
                     .iter()
                     .map(|filter| FilterSpec {
                         column: filter.key().to_string(),
-                        minimum: filter.minimum() as f32,
-                        maximum: filter.maximum() as f32,
+                        minimum: filter.minimum(),
+                        maximum: filter.maximum(),
                     })
                     .collect(),
                 lasso: criteria.lasso().map(|lasso| LassoSpec {
@@ -938,8 +938,8 @@ impl MeasureSpec {
                         .expect("a measure filter names a column of its table");
                     FilterSpec {
                         column: column.key().to_string(),
-                        minimum: filter.minimum() as f32,
-                        maximum: filter.maximum() as f32,
+                        minimum: filter.minimum(),
+                        maximum: filter.maximum(),
                     }
                 })
                 .collect(),

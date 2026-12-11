@@ -2,6 +2,7 @@ use std::path::Path;
 
 use burn::prelude::*;
 use burn::store::pytorch::PytorchReader;
+use burn::store::pytorch_reader::DType;
 use burn::tensor::TensorData;
 
 use crate::Result;
@@ -28,7 +29,7 @@ impl Checkpoint {
         self.reader
             .tensors()
             .values()
-            .map(|tensor| (tensor.num_elements() * size_of::<f32>()) as u64)
+            .map(|tensor| tensor.byte_len() as u64)
             .sum()
     }
 
@@ -43,22 +44,33 @@ impl Checkpoint {
             Error::model(format!("the weights `{name}` cannot be read: {error}"))
         })?;
         let count = tensor.num_elements();
-        match bytes.len().checked_div(count) {
-            Some(4) => Ok(bytes
+        if bytes.len() != tensor.byte_len() {
+            return Err(Error::model(format!(
+                "the weights `{name}` hold {} bytes for {count} values",
+                bytes.len()
+            )));
+        }
+        match tensor.dtype() {
+            DType::F32 => Ok(bytes
                 .as_chunks::<4>()
                 .0
                 .iter()
                 .map(|word| f32::from_le_bytes(*word))
                 .collect()),
-            Some(2) => Ok(bytes
+            DType::F16 => Ok(bytes
                 .as_chunks::<2>()
                 .0
                 .iter()
                 .map(|word| half::f16::from_bits(u16::from_le_bytes(*word)).to_f32())
                 .collect()),
-            _ => Err(Error::model(format!(
-                "the weights `{name}` hold {} bytes for {count} values",
-                bytes.len()
+            DType::BF16 => Ok(bytes
+                .as_chunks::<2>()
+                .0
+                .iter()
+                .map(|word| half::bf16::from_bits(u16::from_le_bytes(*word)).to_f32())
+                .collect()),
+            dtype => Err(Error::model(format!(
+                "the weights `{name}` hold {dtype:?} values, but a model reads float32, float16 or bfloat16 weights"
             ))),
         }
     }

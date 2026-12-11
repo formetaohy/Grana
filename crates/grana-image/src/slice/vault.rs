@@ -157,7 +157,28 @@ impl Vault {
     }
 
     fn stamp(&self, pyramid: &Pyramid, key: Key) -> Result<Option<u64>, Error> {
-        let level = key.level as usize;
+        self.stamp_range(
+            pyramid,
+            key.time,
+            key.level as usize,
+            key.channel as usize,
+            key.z..key.z.saturating_add(1),
+        )
+    }
+
+    pub(crate) fn stamp_range(
+        &self,
+        pyramid: &Pyramid,
+        time: u32,
+        level: usize,
+        channel: usize,
+        z: Range<u32>,
+    ) -> Result<Option<u64>, Error> {
+        if level >= pyramid.level_count() {
+            return Err(Error::Resolved {
+                detail: "the requested resolution level does not exist".to_string(),
+            });
+        }
         let source = level.min(pyramid.stored().saturating_sub(1));
         let mut factor = 1u32;
         for step in source..level {
@@ -166,10 +187,9 @@ impl Vault {
             }
         }
         let extent = pyramid.level(source).extent();
-        let start = key.z.saturating_mul(factor);
-        let end = start.saturating_add(factor).min(extent.z());
-        self.reader
-            .stamp(source, key.time, key.channel as usize, start..end)
+        let start = z.start.saturating_mul(factor);
+        let end = z.end.saturating_mul(factor).min(extent.z());
+        self.reader.stamp(source, time, channel, start..end)
     }
 }
 

@@ -85,7 +85,8 @@ impl Tile {
     pub fn new(origin: [u32; 2], size: [u32; 2], frame: [u32; 2]) -> Self {
         assert!(size[0] > 0 && size[1] > 0, "a tile covers a positive area");
         assert!(
-            origin[0] + size[0] <= frame[0] && origin[1] + size[1] <= frame[1],
+            u64::from(origin[0]) + u64::from(size[0]) <= u64::from(frame[0])
+                && u64::from(origin[1]) + u64::from(size[1]) <= u64::from(frame[1]),
             "a tile lies inside its frame"
         );
         Self {
@@ -450,10 +451,21 @@ impl Camera {
         state.projection.index().hash(&mut hasher);
         state.aperture.to_bits().hash(&mut hasher);
         state.focus.to_bits().hash(&mut hasher);
+        state.slice.is_some().hash(&mut hasher);
         if let Some(slice) = state.slice {
             slice.axis().hash(&mut hasher);
             slice.right().to_array().map(f32::to_bits).hash(&mut hasher);
             slice.up().to_array().map(f32::to_bits).hash(&mut hasher);
+            slice.step().to_bits().hash(&mut hasher);
+        }
+        match self.tile {
+            Some(tile) => {
+                true.hash(&mut hasher);
+                tile.origin.hash(&mut hasher);
+                tile.size.hash(&mut hasher);
+                tile.frame.hash(&mut hasher);
+            }
+            None => false.hash(&mut hasher),
         }
         hasher.finish()
     }

@@ -68,6 +68,30 @@ pub enum Presence {
 pub struct Fetch {
     pub bytes: Vec<u8>,
     pub resumed: u64,
+    pub etag: Option<String>,
+    pub last_modified: Option<String>,
+}
+
+#[derive(Clone, Default)]
+struct Validators {
+    etag: Option<String>,
+    last_modified: Option<String>,
+}
+
+impl Validators {
+    fn header(&self) -> Option<String> {
+        self.etag.clone().or_else(|| self.last_modified.clone())
+    }
+
+    fn matches(&self, other: &Validators) -> bool {
+        match (&self.etag, &other.etag) {
+            (Some(left), Some(right)) => left == right,
+            _ => match (&self.last_modified, &other.last_modified) {
+                (Some(left), Some(right)) => left == right,
+                _ => true,
+            },
+        }
+    }
 }
 
 pub struct Client {
@@ -188,8 +212,16 @@ impl Client {
     }
 
     pub fn get(&self, url: &str, span: Option<Span>) -> Result<Option<Fetch>, Error> {
-        let fetched = attempt(Vec::new(), |held| self.drain(url, span, held))?;
-        Ok(fetched.map(|(bytes, resumed)| Fetch { bytes, resumed }))
+        let mut validators = Validators::default();
+        let fetched = attempt(Vec::new(), |held| {
+            self.drain(url, span, held, &mut validators)
+        })?;
+        Ok(fetched.map(|(bytes, resumed)| Fetch {
+            bytes,
+            resumed,
+            etag: validators.etag,
+            last_modified: validators.last_modified,
+        }))
     }
 
     pub fn probe(&self, url: &str) -> Result<Presence, Error> {
@@ -221,7 +253,9 @@ impl Client {
             cancel,
             progress,
         };
-        let Some((sink, _)) = attempt(sink, |sink| self.drain(url, None, sink))? else {
+        let mut validators = Validators::default();
+        let Some((sink, _)) = attempt(sink, |sink| self.drain(url, None, sink, &mut validators))?
+        else {
             return Err(Error::Status {
                 url: url.to_string(),
                 status: 404,
@@ -235,6 +269,7 @@ impl Client {
         url: &str,
         wanted: Option<Span>,
         mut store: S,
+        validators: &mut Validators,
     ) -> Outcome<S, Option<(S, u64)>> {
         let base = store.held();
         if let Some(length) = wanted.and_then(Span::length)
@@ -248,7 +283,7 @@ impl Client {
             None if resume => Some(Span::From(base)),
             None => None,
         };
-        let request = match span {
+        let mut request = match span {
             Some(span) => self
                 .agent
                 .get(url)
@@ -256,6 +291,11 @@ impl Client {
                 .header("Accept-Encoding", "identity"),
             None => self.agent.get(url),
         };
+        if base > 0
+            && let Some(if_range) = validators.header()
+        {
+            request = request.header("If-Range", if_range);
+        }
         let mut response = match request.call() {
             Ok(response) => response,
             Err(error) => return classify(url, error, store),
@@ -263,6 +303,9 @@ impl Client {
         let status = response.status().as_u16();
         if matches!(status, 404 | 410) {
             return Outcome::Ready(None);
+        }
+        if status == 412 && span.is_some() {
+            return changed(url, wanted, store);
         }
         if retryable(status) {
             return Outcome::Retry(status_error(url, status), store);
@@ -284,6 +327,16 @@ impl Client {
             },
             (None, _) => (None, base),
         };
+        let seen = Validators {
+            etag: header(&response, "etag"),
+            last_modified: header(&response, "last-modified"),
+        };
+        if base > 0 && seen.header().is_some() && !validators.matches(&seen) {
+            return changed(url, wanted, store);
+        }
+        if seen.header().is_some() {
+            *validators = seen;
+        }
         let want = match span {
             Some(span) => match expected(url, &response, span) {
                 Ok(length) => Some(length),
@@ -364,6 +417,24 @@ impl Presence {
             Self::Missing => None,
             Self::Object { size, .. } => *size,
         }
+    }
+}
+
+fn changed<S: Store>(
+    url: &str,
+    wanted: Option<Span>,
+    mut store: S,
+) -> Outcome<S, Option<(S, u64)>> {
+    let error = Error::Range {
+        url: url.to_string(),
+        detail: "the source changed while a partial read was in flight".to_string(),
+    };
+    match wanted {
+        Some(_) => Outcome::Refuse(error),
+        None => match store.reset() {
+            Ok(()) => Outcome::Retry(error, store),
+            Err(reset) => Outcome::Refuse(reset),
+        },
     }
 }
 

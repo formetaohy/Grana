@@ -206,9 +206,11 @@ fn write_dataset(task: &Task<'_>, dataset: &DatasetEntry, folder: &Path) -> Resu
             None => table.matching(&[], None, None),
         };
         if let Some(region) = scene.region_scope() {
+            let positions = table.position_columns();
             rows.retain(|row| {
-                table
-                    .position(*row as usize)
+                positions
+                    .as_ref()
+                    .and_then(|held| held.at(*row as usize))
                     .is_none_or(|position| region.contains(glam::Vec3::from(position)))
             });
         }

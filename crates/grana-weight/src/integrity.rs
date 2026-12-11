@@ -28,8 +28,12 @@ fn sidecar(path: &Path) -> PathBuf {
 }
 
 pub(crate) fn checked(asset: &Asset, path: &Path, cancel: &AtomicBool) -> Result<bool, Error> {
-    let Ok(metadata) = fs::metadata(path) else {
-        return Ok(false);
+    let metadata = match fs::metadata(path) {
+        Ok(metadata) => metadata,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(false),
+        Err(error) => {
+            return Err(Error::storage(format!("`{}`: {error}", path.display())));
+        }
     };
     let length = metadata.len();
     if length != asset.length {
@@ -51,20 +55,19 @@ pub(crate) fn checked(asset: &Asset, path: &Path, cancel: &AtomicBool) -> Result
     if digest != asset.checksum {
         return Ok(false);
     }
-    record(path)?;
+    record_digest(path, &digest)?;
     Ok(true)
 }
 
-pub(crate) fn record(path: &Path) -> Result<(), Error> {
+pub(crate) fn record_digest(path: &Path, digest: &str) -> Result<(), Error> {
     let before = stamp(path);
-    let digest = digest(path, &AtomicBool::new(false))?;
     let sidecar = sidecar(path);
-    fs::write(&sidecar, &digest)
+    fs::write(&sidecar, digest)
         .map_err(|error| Error::storage(format!("`{}`: {error}", sidecar.display())))?;
     if let Some(held) = before
         && stamp(path) == Some(held)
     {
-        remember(path, &digest, held);
+        remember(path, digest, held);
     }
     Ok(())
 }

@@ -200,6 +200,7 @@ impl Table {
                 }
                 let column = self.column(crate::grouping::CLASS_KEY)?;
                 let values = self.materialize(column);
+                let positions = self.position_columns();
                 let mut frames = BTreeMap::<u32, Vec<crate::spatial::EnrichmentPoint>>::new();
                 for row in 0..self.rows() {
                     if !gated.contains(row) {
@@ -215,7 +216,7 @@ impl Table {
                             && class.fract() == 0.0,
                         "a class column holds non-negative integer class codes"
                     );
-                    let Some(position) = self.position(row) else {
+                    let Some(position) = positions.as_ref().and_then(|held| held.at(row)) else {
                         continue;
                     };
                     let Some(time) = self.observation(row).time() else {

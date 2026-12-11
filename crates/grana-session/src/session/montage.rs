@@ -99,7 +99,7 @@ fn compose(
             }
             let source = field_source(base, field.series(), field.path());
             let image =
-                grana_preview::field(&source, SAMPLE).map_err(grana_i18n::Fault::external)?;
+                grana_preview::thumbnail(&source, SAMPLE).map_err(grana_i18n::Fault::external)?;
             images.push(Some(image.raster()));
             progress(images.len(), total);
         }

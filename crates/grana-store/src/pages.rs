@@ -12,21 +12,21 @@ use crate::lru::Rows;
 
 const SHARDS: usize = 16;
 
-enum Flight<E> {
+enum Flight<E, V> {
     Loading,
-    Loaded,
+    Loaded(Arc<V>),
     Failed(E),
     Panicked,
 }
 
-struct Board<E> {
-    state: Mutex<Flight<E>>,
+struct Board<E, V> {
+    state: Mutex<Flight<E, V>>,
     ready: Condvar,
 }
 
 struct Held<K, V, E> {
     rows: Rows<K, V>,
-    flights: HashMap<K, Arc<Board<E>>>,
+    flights: HashMap<K, Arc<Board<E, V>>>,
 }
 
 struct Shard<K, V, E>(Mutex<Held<K, V, E>>);
@@ -39,7 +39,7 @@ pub struct Pages<K, V, E> {
     scopes: Option<&'static AtomicUsize>,
 }
 
-impl<E> Board<E> {
+impl<E, V> Board<E, V> {
     fn new() -> Self {
         Self {
             state: Mutex::new(Flight::Loading),
@@ -47,7 +47,7 @@ impl<E> Board<E> {
         }
     }
 
-    fn settle(&self) -> MutexGuard<'_, Flight<E>> {
+    fn settle(&self) -> MutexGuard<'_, Flight<E, V>> {
         let mut state = self.state.lock_or_reset(|state| *state = Flight::Panicked);
         while matches!(*state, Flight::Loading) {
             state = match self.ready.wait(state) {
@@ -58,7 +58,7 @@ impl<E> Board<E> {
         state
     }
 
-    fn finish(&self, flight: Flight<E>) {
+    fn finish(&self, flight: Flight<E, V>) {
         let mut state = self.state.lock_or_reset(|state| *state = Flight::Panicked);
         *state = flight;
         self.ready.notify_all();
@@ -144,13 +144,14 @@ where
             };
             drop(held);
             let state = board.settle();
-            let failure = match &*state {
-                Flight::Failed(error) => Some(error.clone()),
-                Flight::Loading | Flight::Loaded | Flight::Panicked => None,
+            let outcome = match &*state {
+                Flight::Loaded(value) => Some(Ok(Arc::clone(value))),
+                Flight::Failed(error) => Some(Err(error.clone())),
+                Flight::Loading | Flight::Panicked => None,
             };
             drop(state);
-            if let Some(error) = failure {
-                return Err(error);
+            if let Some(outcome) = outcome {
+                return outcome;
             }
         };
         let leader = Leader {
@@ -172,7 +173,7 @@ where
                     false => leader.embark(Arc::clone(&value), bytes),
                 };
                 self.meter().evict(evicted);
-                leader.done(Flight::Loaded);
+                leader.done(Flight::Loaded(Arc::clone(&value)));
                 Ok(value)
             }
             Err(error) => {
@@ -199,7 +200,7 @@ struct Leader<'a, K: Eq + std::hash::Hash, V, E> {
     pages: &'a Pages<K, V, E>,
     index: usize,
     key: K,
-    board: Arc<Board<E>>,
+    board: Arc<Board<E, V>>,
     settled: bool,
 }
 
@@ -217,7 +218,7 @@ where
         evicted
     }
 
-    fn done(mut self, flight: Flight<E>) {
+    fn done(mut self, flight: Flight<E, V>) {
         {
             let mut held = self.guard();
             held.flights.remove(&self.key);

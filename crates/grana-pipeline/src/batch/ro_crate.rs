@@ -142,7 +142,7 @@ pub(super) fn write(
             &format!("#analyse-{}", index + 1),
             &format!("Analyse {}", dataset.title()),
             &format!(
-                "{} objects; protocol {:016x}",
+                "{} objects; protocol {}",
                 row.map_or(0, |row| row.objects),
                 digests.effective[index]
             ),

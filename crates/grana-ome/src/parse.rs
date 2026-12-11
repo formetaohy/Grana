@@ -292,9 +292,9 @@ fn channel(start: &BytesStart, ome: &mut Image) -> Result<(), String> {
                 .map_err(|error| format!("the channel color `{color}` is invalid: {error}"))?
                 as u32;
             Some([
-                f32::from((value >> 24) as u8) / 255.0,
                 f32::from((value >> 16) as u8) / 255.0,
                 f32::from((value >> 8) as u8) / 255.0,
+                f32::from(value as u8) / 255.0,
             ])
             .filter(|tint| tint.iter().any(|component| *component > 0.0))
         }

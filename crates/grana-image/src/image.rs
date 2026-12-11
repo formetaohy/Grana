@@ -108,7 +108,8 @@ impl Image {
         channel: usize,
         z: Range<u32>,
     ) -> Result<Option<u64>, Error> {
-        self.vault.reader().stamp(level, time, channel, z)
+        self.vault
+            .stamp_range(&self.pyramid, time, level, channel, z)
     }
 
     pub fn family(&self) -> Option<grana_readout::Family> {

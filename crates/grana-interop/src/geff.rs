@@ -75,6 +75,42 @@ pub fn write_objects(
     store(path, lineage, axes, Some(objects))
 }
 
+fn prepare(path: &Path) -> Result<(), Error> {
+    let write = |detail: String| Error::Write { detail };
+    if !path.exists() {
+        return std::fs::create_dir_all(path)
+            .map_err(|error| write(format!("{}: {error}", path.display())));
+    }
+    if !path.is_dir() {
+        return Err(write(format!(
+            "{} exists and is not a directory; refusing to replace it with a graph store",
+            path.display()
+        )));
+    }
+    let mut entries =
+        std::fs::read_dir(path).map_err(|error| write(format!("{}: {error}", path.display())))?;
+    if entries.next().is_none() {
+        return Ok(());
+    }
+    let marked = std::fs::read_to_string(path.join("zarr.json"))
+        .ok()
+        .and_then(|text| serde_json::from_str::<Value>(&text).ok())
+        .and_then(|root| {
+            root.get("attributes")
+                .and_then(|attributes| attributes.get("geff"))
+                .cloned()
+        })
+        .is_some();
+    if !marked {
+        return Err(write(format!(
+            "{} holds other data and no GEFF store; refusing to delete it",
+            path.display()
+        )));
+    }
+    std::fs::remove_dir_all(path).map_err(|error| write(format!("{}: {error}", path.display())))?;
+    std::fs::create_dir_all(path).map_err(|error| write(format!("{}: {error}", path.display())))
+}
+
 fn store(
     path: &Path,
     lineage: &Lineage,
@@ -86,14 +122,7 @@ fn store(
             detail: "the graph carries no node".to_string(),
         });
     }
-    if path.exists() {
-        std::fs::remove_dir_all(path).map_err(|error| Error::Write {
-            detail: format!("{}: {error}", path.display()),
-        })?;
-    }
-    std::fs::create_dir_all(path).map_err(|error| Error::Write {
-        detail: format!("{}: {error}", path.display()),
-    })?;
+    prepare(path)?;
     let store = Arc::new(FilesystemStore::new(path).map_err(|error| Error::Write {
         detail: format!("{}: {error}", path.display()),
     })?);
@@ -155,6 +184,7 @@ fn store(
                 "y": property("y", "float32", Some("micrometer")),
                 "x": property("x", "float32", Some("micrometer")),
                 "radius": property("radius", "float32", Some("micrometer")),
+                "grana_radius": property("grana_radius", "float32", Some("micrometer")),
                 "quality": property("quality", "float32", None),
                 "tracklet_id": property("tracklet_id", "uint64", None),
                 "lineage_id": property("lineage_id", "uint64", None),
@@ -183,6 +213,7 @@ fn store(
         "y",
         "z",
         "radius",
+        "grana_radius",
         "quality",
         "tracklet_id",
         "lineage_id",
@@ -261,6 +292,19 @@ fn store(
         data_type::float32(),
         0.0f32,
         &radii,
+    )?;
+    let axes_radii = lineage
+        .detections()
+        .iter()
+        .flat_map(|detection| detection.radii())
+        .collect::<Vec<_>>();
+    array(
+        &store,
+        "/nodes/props/grana_radius/values",
+        vec![count as u64, 3],
+        data_type::float32(),
+        0.0f32,
+        &axes_radii,
     )?;
     array(
         &store,
@@ -413,6 +457,17 @@ pub fn read(path: &Path, fallback: [f32; 3]) -> Result<Lineage, Error> {
             detail: "the radii do not cover every node".to_string(),
         });
     }
+    let radii_axes = if declared(metadata, "grana_radius") {
+        let values = read_numbers(&store, &graph, "nodes/props/grana_radius/values")?;
+        if values.len() != ids.len() * 3 {
+            return Err(Error::Format {
+                detail: "the axis radii do not cover every node".to_string(),
+            });
+        }
+        Some(values)
+    } else {
+        None
+    };
     let missing = read_missing(
         &store,
         &graph,
@@ -438,10 +493,19 @@ pub fn read(path: &Path, fallback: [f32; 3]) -> Result<Lineage, Error> {
     }
     let mut detections = Vec::with_capacity(ids.len());
     for (slot, id) in ids.iter().enumerate() {
-        let radii = radii
-            .as_ref()
-            .filter(|_| !missing.get(slot).copied().unwrap_or(false))
-            .map_or(fallback, |values| [values[slot] as f32; 3]);
+        let radii = if missing.get(slot).copied().unwrap_or(false) {
+            fallback
+        } else if let Some(axes) = radii_axes.as_ref() {
+            [
+                axes[slot * 3] as f32,
+                axes[slot * 3 + 1] as f32,
+                axes[slot * 3 + 2] as f32,
+            ]
+        } else {
+            radii
+                .as_ref()
+                .map_or(fallback, |values| [values[slot] as f32; 3])
+        };
         if radii
             .iter()
             .any(|radius| !radius.is_finite() || *radius <= 0.0)
@@ -540,21 +604,41 @@ pub fn read_objects(path: &Path, fallback: [f32; 3]) -> Result<(Lineage, Objects
     let labels = read_labels(&store, &graph, &ids, metadata)?;
     let intensities = read_intensities(&store, &graph, &ids, metadata)?;
     let shapes = read_shapes(&store, &graph, &ids, kind)?;
+    let mut by_slot: Vec<Option<Vec<grana_object::SampleStatistics>>> = match intensities {
+        Some(list) => list.into_iter().map(Some).collect(),
+        None => vec![None; ids.len()],
+    };
     let mut pending = HashMap::with_capacity(ids.len());
     for (slot, id) in ids.iter().enumerate() {
-        pending.insert(*id, (shapes[slot].clone(), labels[slot]));
+        pending.insert(
+            *id,
+            (shapes[slot].clone(), labels[slot], by_slot[slot].take()),
+        );
     }
     let mut ordered = Vec::with_capacity(lineage.len());
     let mut ordered_labels = Vec::with_capacity(lineage.len());
+    let mut ordered_intensities = Vec::with_capacity(lineage.len());
     for detection in lineage.detections() {
-        let (shape, label) = pending
-            .remove(&detection.id())
-            .ok_or_else(|| Error::Format {
-                detail: format!("the node {} carries no shape", detection.id()),
-            })?;
+        let (shape, label, intensity) =
+            pending
+                .remove(&detection.id())
+                .ok_or_else(|| Error::Format {
+                    detail: format!("the node {} carries no shape", detection.id()),
+                })?;
         ordered.push(shape);
         ordered_labels.push(label);
+        ordered_intensities.push(intensity);
     }
+    let intensities = if ordered_intensities.iter().all(Option::is_none) {
+        None
+    } else {
+        Some(
+            ordered_intensities
+                .into_iter()
+                .map(|intensity| intensity.expect("every node carries its intensities or none do"))
+                .collect(),
+        )
+    };
     let objects = Objects::new(kind, ordered, ordered_labels, intensities, related);
     Ok((lineage, objects))
 }
@@ -652,7 +736,7 @@ fn read_intensities(
         });
     }
     let channels = shape[1] as usize;
-    let values = read_values::<f32>(&array, &path)?;
+    let values = read_numbers(store, graph, &path)?;
     let expected = ids
         .len()
         .checked_mul(channels)
@@ -679,11 +763,7 @@ fn read_intensities(
                 });
             }
             samples.push(grana_object::SampleStatistics::new(
-                f64::from(values[0]),
-                f64::from(values[1]),
-                f64::from(values[2]),
-                f64::from(values[3]),
-                f64::from(values[4]),
+                values[0], values[1], values[2], values[3], values[4],
             ));
         }
         intensities.push(samples);
@@ -1636,16 +1716,16 @@ fn declare_objects(attributes: &mut Value, objects: Option<&Objects>) {
                     );
                     properties.insert(
                         "grana_volume".to_string(),
-                        property("grana_volume", "float32", None),
+                        property("grana_volume", "float64", None),
                     );
                     properties.insert(
                         "grana_area".to_string(),
-                        property("grana_area", "float32", None),
+                        property("grana_area", "float64", None),
                     );
                 }
                 Kind::Filaments => {
                     for name in ["grana_length", "grana_diameter", "grana_volume"] {
-                        properties.insert(name.to_string(), property(name, "float32", None));
+                        properties.insert(name.to_string(), property(name, "float64", None));
                     }
                     for name in [
                         "grana_branches",
@@ -1660,7 +1740,7 @@ fn declare_objects(attributes: &mut Value, objects: Option<&Objects>) {
             }
         }
         if objects.channels() > 0 {
-            properties.insert(INTENSITY.to_string(), property(INTENSITY, "float32", None));
+            properties.insert(INTENSITY.to_string(), property(INTENSITY, "float64", None));
         }
     }
     if let Some(grana) = geff
@@ -1834,11 +1914,11 @@ fn write_shapes(
         for samples in intensities {
             for sample in samples {
                 values.extend([
-                    sample.mean() as f32,
-                    sample.minimum() as f32,
-                    sample.maximum() as f32,
-                    sample.deviation() as f32,
-                    sample.sum() as f32,
+                    sample.mean(),
+                    sample.minimum(),
+                    sample.maximum(),
+                    sample.deviation(),
+                    sample.sum(),
                 ]);
             }
         }
@@ -1846,8 +1926,8 @@ fn write_shapes(
             store,
             &format!("/nodes/props/{INTENSITY}/values"),
             vec![count, channels as u64, 5],
-            data_type::float32(),
-            0.0f32,
+            data_type::float64(),
+            0.0f64,
             &values,
         )?;
     }
@@ -1873,8 +1953,8 @@ fn write_statistics(store: &Arc<FilesystemStore>, objects: &Objects) -> Result<(
                 ..
             } => {
                 voxels.push(*count);
-                volume.push(*measured as f32);
-                area.push(*spanned as f32);
+                volume.push(*measured);
+                area.push(*spanned);
             }
             Shape::Filament {
                 length: measured,
@@ -1886,9 +1966,9 @@ fn write_statistics(store: &Arc<FilesystemStore>, objects: &Objects) -> Result<(
                 nodes: points,
                 ..
             } => {
-                length.push(*measured as f32);
-                diameter.push(*width as f32);
-                volume.push(*occupied as f32);
+                length.push(*measured);
+                diameter.push(*width);
+                volume.push(*occupied);
                 branches.push(*forks);
                 terminals.push(*ends);
                 junctions.push(*joins);
@@ -1916,16 +1996,16 @@ fn write_statistics(store: &Arc<FilesystemStore>, objects: &Objects) -> Result<(
                 store,
                 "/nodes/props/grana_volume/values",
                 vec![count],
-                data_type::float32(),
-                0.0f32,
+                data_type::float64(),
+                0.0f64,
                 &volume,
             )?;
             array(
                 store,
                 "/nodes/props/grana_area/values",
                 vec![count],
-                data_type::float32(),
-                0.0f32,
+                data_type::float64(),
+                0.0f64,
                 &area,
             )?;
         }
@@ -1934,24 +2014,24 @@ fn write_statistics(store: &Arc<FilesystemStore>, objects: &Objects) -> Result<(
                 store,
                 "/nodes/props/grana_length/values",
                 vec![count],
-                data_type::float32(),
-                0.0f32,
+                data_type::float64(),
+                0.0f64,
                 &length,
             )?;
             array(
                 store,
                 "/nodes/props/grana_diameter/values",
                 vec![count],
-                data_type::float32(),
-                0.0f32,
+                data_type::float64(),
+                0.0f64,
                 &diameter,
             )?;
             array(
                 store,
                 "/nodes/props/grana_volume/values",
                 vec![count],
-                data_type::float32(),
-                0.0f32,
+                data_type::float64(),
+                0.0f64,
                 &volume,
             )?;
             array(

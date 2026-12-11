@@ -34,13 +34,14 @@ pub(crate) fn fetch(
         .map_err(|error| Error::storage(format!("`{}`: {error}", target.display())))?;
     let staging = atomic.staging().to_path_buf();
     progress(0, asset.length);
-    if !segmented(asset, &staging, cancel, progress)? {
-        stream(asset, &staging, cancel, progress)?;
-    }
+    let digest = match segmented(asset, &staging, cancel, progress)? {
+        Some(digest) => digest,
+        None => stream(asset, &staging, cancel, progress)?,
+    };
     atomic
         .commit()
         .map_err(|error| Error::storage(format!("`{}`: {error}", target.display())))?;
-    if let Err(error) = crate::integrity::record(target) {
+    if let Err(error) = crate::integrity::record_digest(target, &digest) {
         let _ = fs::remove_file(target);
         return Err(error);
     }
@@ -60,13 +61,13 @@ fn segmented(
     staging: &Path,
     cancel: &AtomicBool,
     progress: &mut dyn FnMut(u64, u64),
-) -> Result<bool, Error> {
+) -> Result<Option<String>, Error> {
     let probe = match agent().get(asset.url).header("Range", "bytes=0-0").call() {
         Ok(response) => response,
-        Err(_) => return Ok(false),
+        Err(_) => return Ok(None),
     };
     if probe.status() != 206 {
-        return Ok(false);
+        return Ok(None);
     }
     drop(probe);
     let file = OpenOptions::new()
@@ -207,8 +208,7 @@ fn segmented(
     if written != asset.length {
         return Err(Error::download("the segmented download is incomplete"));
     }
-    verify(asset, staging)?;
-    Ok(true)
+    Ok(Some(verify(asset, staging)?))
 }
 
 fn stream(
@@ -216,7 +216,7 @@ fn stream(
     staging: &Path,
     cancel: &AtomicBool,
     progress: &mut dyn FnMut(u64, u64),
-) -> Result<(), Error> {
+) -> Result<String, Error> {
     let response = agent()
         .get(asset.url)
         .call()
@@ -232,6 +232,7 @@ fn stream(
         File::create(staging)
             .map_err(|error| Error::storage(format!("`{}`: {error}", staging.display())))?,
     );
+    let mut hasher = Xxh3::new();
     let mut buffer = vec![0u8; BUFFER];
     let mut written = 0u64;
     loop {
@@ -248,6 +249,7 @@ fn stream(
         writer
             .write_all(&buffer[..read])
             .map_err(|error| Error::storage(format!("`{}`: {error}", staging.display())))?;
+        hasher.update(&buffer[..read]);
         written += read as u64;
         if written > asset.length {
             return Err(Error::download("the download exceeds the declared length"));
@@ -261,7 +263,12 @@ fn stream(
     if written != asset.length {
         return Err(Error::download("the download is incomplete"));
     }
-    verify(asset, staging)
+    let digest = format!("{:032x}", hasher.digest128());
+    if digest != asset.checksum {
+        let _ = fs::remove_file(staging);
+        return Err(Error::Checksum);
+    }
+    Ok(digest)
 }
 
 fn range_matches(range: Option<&str>, start: u64, end: u64, total: u64) -> bool {
@@ -292,7 +299,7 @@ fn write_at(file: &File, data: &[u8], offset: u64) -> std::io::Result<()> {
     file.write_all_at(data, offset)
 }
 
-fn verify(asset: &Asset, path: &Path) -> Result<(), Error> {
+fn verify(asset: &Asset, path: &Path) -> Result<String, Error> {
     let mut file = File::open(path)
         .map_err(|error| Error::storage(format!("`{}`: {error}", path.display())))?;
     let mut hasher = Xxh3::new();
@@ -306,9 +313,10 @@ fn verify(asset: &Asset, path: &Path) -> Result<(), Error> {
         }
         hasher.update(&buffer[..read]);
     }
-    if format!("{:032x}", hasher.digest128()) != asset.checksum {
+    let digest = format!("{:032x}", hasher.digest128());
+    if digest != asset.checksum {
         let _ = fs::remove_file(path);
         return Err(Error::Checksum);
     }
-    Ok(())
+    Ok(digest)
 }

@@ -26,6 +26,8 @@ const TRANSFER: &str = "transfer";
 
 const STOPS: &str = "stops";
 
+const TABLE: &str = "table";
+
 const OPACITY: &str = "opacity";
 
 const ENABLED: &str = "enabled";
@@ -164,8 +166,19 @@ pub fn appearance_values(appearances: &[Option<&Appearance>]) -> Value {
                 entry.insert(CHANNEL.to_string(), Value::from(channel));
                 entry.insert(ENABLED.to_string(), Value::Bool(appearance.enabled()));
                 entry.insert(OPACITY.to_string(), exact(appearance.opacity()));
-                if let Some(TransferFunction::Ramp { stops }) = appearance.transfer() {
-                    entry.insert(TRANSFER.to_string(), json!({ STOPS: stop_values(stops) }));
+                match appearance.transfer() {
+                    Some(TransferFunction::Ramp { stops }) => {
+                        entry.insert(TRANSFER.to_string(), json!({ STOPS: stop_values(stops) }));
+                    }
+                    Some(TransferFunction::Table { colors }) => {
+                        entry.insert(
+                            TRANSFER.to_string(),
+                            json!({ TABLE: colors.iter().map(|color| {
+                                Value::Array(color.iter().map(|component| exact(*component)).collect())
+                            }).collect::<Vec<_>>() }),
+                        );
+                    }
+                    None => {}
                 }
                 Some(Value::Object(entry))
             })
@@ -243,6 +256,26 @@ fn stop_values(stops: &[Stop]) -> Value {
 }
 
 fn transfer_of(value: &Value, channel: usize) -> Result<TransferFunction, String> {
+    if let Some(table) = value.get(TABLE).and_then(Value::as_array) {
+        if table.len() < 2 {
+            return Err(format!(
+                "the transfer of channel {channel} records a colour table of less than two entries"
+            ));
+        }
+        let mut colors = Vec::with_capacity(table.len());
+        for entry in table {
+            let parts = entry
+                .as_array()
+                .filter(|parts| parts.len() == 3)
+                .ok_or_else(|| format!("a colour of channel {channel} records no rgb triple"))?;
+            let mut color = [0.0f32; 3];
+            for (component, part) in color.iter_mut().zip(parts) {
+                *component = unit(Some(part), channel, "table colour")?;
+            }
+            colors.push(color);
+        }
+        return Ok(TransferFunction::indexed(colors));
+    }
     let stops = value
         .get(STOPS)
         .and_then(Value::as_array)

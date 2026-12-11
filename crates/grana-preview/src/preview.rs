@@ -1,10 +1,11 @@
+use std::ops::Range;
 use std::sync::Arc;
 
-use grana_file::Stamp;
+use grana_file::{START, Stamp, mix};
 use grana_image::{Image, Source};
 use grana_raster::Bitmap;
 use grana_sync::Mutex;
-use grana_volume::{Extent, Pyramid, linear_to_srgb, srgb_to_linear};
+use grana_volume::{Extent, Pyramid, VoxelData, linear_to_srgb, srgb_to_linear};
 
 const PLANE_LIMIT: u64 = 8 << 20;
 
@@ -21,14 +22,26 @@ pub fn size(fields: usize) -> u32 {
 }
 
 pub fn thumbnail(source: &Source, size: u32) -> Result<Bitmap, String> {
-    let key = Key::of(source, size);
-    let cacheable = key.stamp.is_some();
-    if cacheable && let Some(found) = cached(&key) {
+    assert!(size > 0, "a preview covers at least one pixel");
+    if let Some(key) = file_key(source, size) {
+        if let Some(found) = cached(&key) {
+            return Ok(found);
+        }
+        let bitmap = field(source, size)?;
+        store(key, bitmap.clone());
+        return Ok(bitmap);
+    }
+    let image = Image::open_with_cache(source, None).map_err(|error| error.to_string())?;
+    let level = level(image.pyramid(), size);
+    let key = Key::of(source, &image, size, level)?;
+    if let Some(held) = key.as_ref()
+        && let Some(found) = cached(held)
+    {
         return Ok(found);
     }
-    let bitmap = field(source, size)?;
-    if cacheable {
-        store(key, bitmap.clone());
+    let bitmap = compute(&image, size, level)?;
+    if let Some(held) = key {
+        store(held, bitmap.clone());
     }
     Ok(bitmap)
 }
@@ -36,14 +49,18 @@ pub fn thumbnail(source: &Source, size: u32) -> Result<Bitmap, String> {
 pub fn field(source: &Source, size: u32) -> Result<Bitmap, String> {
     assert!(size > 0, "a preview covers at least one pixel");
     let image = Image::open_with_cache(source, None).map_err(|error| error.to_string())?;
+    let level = level(image.pyramid(), size);
+    compute(&image, size, level)
+}
+
+fn compute(image: &Image, size: u32, level: usize) -> Result<Bitmap, String> {
     let pyramid = image.pyramid();
-    let level = level(pyramid, size);
     let extent = pyramid.level(level).extent();
     let [width, height] = fit(extent, size);
     let mut pixels = vec![[0.0f32; 3]; width as usize * height as usize];
     for channel in 0..pyramid.channel_count() {
         let info = &pyramid.channels()[channel];
-        let data = image
+        let data: VoxelData = image
             .read_region(
                 0,
                 level,
@@ -105,16 +122,18 @@ fn fit(extent: Extent, size: u32) -> [u32; 2] {
     ]
 }
 
-fn project(data: &grana_volume::VoxelData, extent: Extent, width: u32, height: u32) -> Vec<f32> {
+fn project(data: &VoxelData, extent: Extent, width: u32, height: u32) -> Vec<f32> {
+    let columns: Vec<Range<u32>> = (0..width).map(|x| band(x, width, extent.x())).collect();
+    let rows: Vec<Range<u32>> = (0..height).map(|y| band(y, height, extent.y())).collect();
     let mut plane = vec![f32::NEG_INFINITY; width as usize * height as usize];
     for y in 0..height {
-        let rows = band(y, height, extent.y());
         for x in 0..width {
-            let columns = band(x, width, extent.x());
             let mut maximum = f32::NEG_INFINITY;
+            let row_range = rows[y as usize].start..rows[y as usize].end;
+            let column_range = columns[x as usize].start..columns[x as usize].end;
             for z in 0..extent.z() {
-                for row in rows.clone() {
-                    for column in columns.clone() {
+                for row in row_range.clone() {
+                    for column in column_range.clone() {
                         let value = data.value(extent.index(column, row, z) as usize);
                         if value.is_finite() && value > maximum {
                             maximum = value;
@@ -131,7 +150,7 @@ fn project(data: &grana_volume::VoxelData, extent: Extent, width: u32, height: u
         .collect()
 }
 
-fn band(index: u32, count: u32, extent: u32) -> std::ops::Range<u32> {
+fn band(index: u32, count: u32, extent: u32) -> Range<u32> {
     let start = ((u64::from(index) * u64::from(extent)) / u64::from(count)) as u32;
     let end = (((u64::from(index) + 1) * u64::from(extent)) / u64::from(count)) as u32;
     start..end.max(start + 1).min(extent)
@@ -144,21 +163,60 @@ struct Key {
     group: Option<String>,
     size: u32,
     stamp: Option<Stamp>,
+    digest: Option<u64>,
 }
 
 impl Key {
-    fn of(source: &Source, size: u32) -> Self {
-        let (location, stamp) = match source {
-            Source::File { path, .. } => (path.display().to_string(), Stamp::held(path)),
-            Source::Remote { url, .. } => (url.clone(), None),
+    fn of(source: &Source, image: &Image, size: u32, level: usize) -> Result<Option<Self>, String> {
+        let Some(identity) = image.identity() else {
+            return Ok(None);
         };
-        Self {
-            location,
+        let pyramid = image.pyramid();
+        let extent = pyramid.level(level).extent();
+        let mut hash = mix(START, identity);
+        for channel in 0..pyramid.channel_count() {
+            let stamp = image
+                .stamp(0, level, channel, 0..extent.z())
+                .map_err(|error| error.to_string())?;
+            let Some(stamp) = stamp else {
+                return Ok(None);
+            };
+            hash = mix(hash, stamp);
+            hash = mix(hash, channel as u64);
+        }
+        Ok(Some(Self {
+            location: location(source),
             series: source.series(),
             group: source.group().map(str::to_string),
             size,
-            stamp,
-        }
+            stamp: None,
+            digest: Some(hash),
+        }))
+    }
+}
+
+fn file_key(source: &Source, size: u32) -> Option<Key> {
+    let Source::File { path, .. } = source else {
+        return None;
+    };
+    if path.is_dir() {
+        return None;
+    }
+    let stamp = Stamp::held(path)?;
+    Some(Key {
+        location: location(source),
+        series: source.series(),
+        group: source.group().map(str::to_string),
+        size,
+        stamp: Some(stamp),
+        digest: None,
+    })
+}
+
+fn location(source: &Source) -> String {
+    match source {
+        Source::File { path, .. } => path.display().to_string(),
+        Source::Remote { url, .. } => url.clone(),
     }
 }
 

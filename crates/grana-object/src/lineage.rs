@@ -51,17 +51,34 @@ struct Edge {
 struct Adjacency {
     outgoing: Vec<Vec<usize>>,
     incoming: Vec<Vec<usize>>,
+    next: Vec<Option<usize>>,
+    prev: Vec<Option<usize>>,
 }
 
 impl Adjacency {
     fn of(detections: usize, edges: &[Edge]) -> Self {
         let mut outgoing = vec![Vec::new(); detections];
         let mut incoming = vec![Vec::new(); detections];
+        let mut next = vec![None; detections];
+        let mut prev = vec![None; detections];
         for edge in edges {
             outgoing[edge.source].push(edge.target);
             incoming[edge.target].push(edge.source);
+            if edge.kind == Kind::Continue {
+                if next[edge.source].is_none() {
+                    next[edge.source] = Some(edge.target);
+                }
+                if prev[edge.target].is_none() {
+                    prev[edge.target] = Some(edge.source);
+                }
+            }
         }
-        Self { outgoing, incoming }
+        Self {
+            outgoing,
+            incoming,
+            next,
+            prev,
+        }
     }
 }
 
@@ -272,13 +289,13 @@ impl Lineage {
         first != second
             && first != child
             && second != child
-            && self.track_start(first) != self.track_start(second)
+            && Self::track_start(&adjacency, first) != Self::track_start(&adjacency, second)
             && adjacency.outgoing[first].is_empty()
             && adjacency.outgoing[second].is_empty()
             && adjacency.incoming[child].len() < 2
             && adjacency.incoming[child]
                 .iter()
-                .all(|source| self.continues(*source) != Some(child))
+                .all(|source| adjacency.next[*source] != Some(child))
             && adjacency.incoming[child]
                 .iter()
                 .all(|source| adjacency.outgoing[*source].len() == 1)
@@ -315,9 +332,10 @@ impl Lineage {
     }
 
     pub(crate) fn can_reparent(&self, child: usize, parent: usize) -> bool {
+        let adjacency = self.adjacency();
         parent != child
-            && self.begins(child)
-            && self.finishes(parent)
+            && Self::begins(&adjacency, child)
+            && Self::finishes(&adjacency, parent)
             && self
                 .edges
                 .iter()
@@ -347,7 +365,8 @@ impl Lineage {
     }
 
     pub(crate) fn can_detach(&self, child: usize) -> bool {
-        self.begins(child) && self.edges.iter().any(|edge| edge.target == child)
+        let adjacency = self.adjacency();
+        Self::begins(&adjacency, child) && self.edges.iter().any(|edge| edge.target == child)
     }
 
     pub(crate) fn detach(&mut self, child: usize) {
@@ -406,7 +425,7 @@ impl Lineage {
         for (start, incoming) in adjacency.incoming.iter().enumerate() {
             if incoming
                 .iter()
-                .any(|source| self.continues(*source) == Some(start))
+                .any(|source| adjacency.next[*source] == Some(start))
             {
                 continue;
             }
@@ -415,7 +434,7 @@ impl Lineage {
             while current != usize::MAX {
                 chain_of[current] = chains.len();
                 held.push(current);
-                current = self.continues(current).unwrap_or(usize::MAX);
+                current = adjacency.next[current].unwrap_or(usize::MAX);
             }
             chains.push(held);
         }
@@ -471,34 +490,22 @@ impl Lineage {
         TrackSet::assembled(frame_interval, tracks, links, source.clone())
     }
 
-    fn continues(&self, node: usize) -> Option<usize> {
-        self.edges
-            .iter()
-            .find(|edge| edge.source == node && edge.kind == Kind::Continue)
-            .map(|edge| edge.target)
-    }
-
-    fn track_start(&self, node: usize) -> usize {
+    fn track_start(adjacency: &Adjacency, node: usize) -> usize {
         let mut current = node;
-        while let Some(edge) = self
-            .edges
-            .iter()
-            .find(|edge| edge.target == current && edge.kind == Kind::Continue)
-        {
-            current = edge.source;
+        while let Some(source) = adjacency.prev[current] {
+            current = source;
         }
         current
     }
 
-    fn begins(&self, node: usize) -> bool {
-        let adjacency = self.adjacency();
+    fn begins(adjacency: &Adjacency, node: usize) -> bool {
         adjacency.incoming[node]
             .iter()
-            .all(|source| self.continues(*source) != Some(node))
+            .all(|source| adjacency.next[*source] != Some(node))
     }
 
-    fn finishes(&self, node: usize) -> bool {
-        self.continues(node).is_none()
+    fn finishes(adjacency: &Adjacency, node: usize) -> bool {
+        adjacency.next[node].is_none()
     }
 
     fn adjacency(&self) -> Adjacency {

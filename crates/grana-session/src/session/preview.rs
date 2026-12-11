@@ -15,6 +15,7 @@ pub(super) struct Previews {
     task: Task<Event>,
     thumbs: HashMap<usize, Bitmap>,
     missing: Option<String>,
+    failed: usize,
     closed: bool,
 }
 
@@ -50,6 +51,7 @@ impl Previews {
             task,
             thumbs: HashMap::new(),
             missing: None,
+            failed: 0,
             closed: false,
         }
     }
@@ -59,7 +61,7 @@ impl Previews {
     }
 
     pub(super) fn done(&self) -> usize {
-        self.thumbs.len()
+        self.thumbs.len() + self.failed
     }
 
     pub(super) fn closed(&self) -> bool {
@@ -82,7 +84,11 @@ impl Previews {
                     repaint = true;
                 }
                 Poll::Event(Event::Missing { detail }) => {
-                    self.missing = Some(detail);
+                    self.failed += 1;
+                    if self.missing.is_none() {
+                        self.missing = Some(detail);
+                    }
+                    repaint = true;
                 }
                 Poll::Empty => break,
                 Poll::Closed => {

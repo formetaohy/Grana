@@ -264,6 +264,11 @@ pub fn write_dataset(
         levels.len(),
         "every exported level names the voxel its crop starts at"
     );
+    assert_eq!(
+        drift.len(),
+        frames as usize,
+        "every exported frame names its drift warp"
+    );
     let format = Format::of(&path).ok_or_else(|| Fault::ArchiveExtension {
         path: path.display().to_string(),
     })?;
@@ -329,7 +334,7 @@ pub fn write_dataset(
             start[1]..start[1] + block.extent[1],
             start[2]..start[2] + block.extent[2],
         ];
-        let warps = drift.get(block.frame as usize).cloned().unwrap_or_default();
+        let warps = drift[block.frame as usize].clone();
         channels
             .read_region(block.frame, block.level, index, &ranges, &warps)
             .map_err(|error| error.to_string())

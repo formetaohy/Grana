@@ -7,6 +7,7 @@ mod lv;
 mod meta;
 mod plane;
 mod store;
+mod variant;
 
 use std::sync::OnceLock;
 

@@ -61,23 +61,18 @@ fn shift_row(source: &[u64], target: &mut [u64], dx: i64, width: usize) {
     }
 }
 
-fn translate(source: &[u64], width: usize, height: usize, dx: i64, dy: i64) -> Vec<u64> {
+fn shift_into(source: &[u64], out: &mut [u64], width: usize, height: usize, dx: i64, dy: i64) {
     let rows = rows_of(width);
-    let mut out = vec![0u64; rows * height];
     for y in 0..height {
         let sy = y as i64 - dy;
+        let target = &mut out[y * rows..y * rows + rows];
         if sy < 0 || sy >= height as i64 {
+            target.fill(0);
             continue;
         }
         let line = sy as usize * rows;
-        shift_row(
-            &source[line..line + rows],
-            &mut out[y * rows..y * rows + rows],
-            dx,
-            width,
-        );
+        shift_row(&source[line..line + rows], target, dx, width);
     }
-    out
 }
 
 fn or_into(target: &mut [u64], source: &[u64]) {
@@ -125,9 +120,10 @@ fn ellipsoid(step: [f32; 3]) -> Vec<[i64; 2]> {
 
 fn dilate_plane(plane: &[u64], footprint: &[[i64; 2]], width: usize, height: usize) -> Vec<u64> {
     let mut out = vec![0u64; rows_of(width) * height];
+    let mut scratch = vec![0u64; rows_of(width) * height];
     for offset in footprint {
-        let shifted = translate(plane, width, height, offset[0], offset[1]);
-        or_into(&mut out, &shifted);
+        shift_into(plane, &mut scratch, width, height, offset[0], offset[1]);
+        or_into(&mut out, &scratch);
     }
     out
 }
@@ -140,12 +136,17 @@ fn closing_fill(
     height: usize,
 ) -> Vec<u64> {
     let mut eroded: Option<Vec<u64>> = None;
+    let mut scratch = vec![0u64; rows_of(width) * height];
     for offset in footprint {
-        let shifted = translate(dilated, width, height, -offset[0], -offset[1]);
-        eroded = Some(match eroded {
-            None => shifted,
-            Some(held) => held.iter().zip(&shifted).map(|(a, b)| a & b).collect(),
-        });
+        shift_into(dilated, &mut scratch, width, height, -offset[0], -offset[1]);
+        match eroded.as_mut() {
+            None => eroded = Some(scratch.clone()),
+            Some(held) => {
+                for (bit, shifted) in held.iter_mut().zip(&scratch) {
+                    *bit &= shifted;
+                }
+            }
+        }
     }
     eroded
         .expect("a closing ellipsoid holds its center")
@@ -157,6 +158,7 @@ fn closing_fill(
 
 fn spread_plane(plane: &[u64], width: usize, height: usize, radius: i64) -> Vec<u64> {
     let mut out = plane.to_vec();
+    let mut scratch = vec![0u64; rows_of(width) * height];
     for dy in -radius..=radius {
         for dx in -radius..=radius {
             if dx == 0 && dy == 0 {
@@ -165,8 +167,8 @@ fn spread_plane(plane: &[u64], width: usize, height: usize, radius: i64) -> Vec<
             if dx * dx + dy * dy > radius * radius {
                 continue;
             }
-            let shifted = translate(plane, width, height, dx, dy);
-            or_into(&mut out, &shifted);
+            shift_into(plane, &mut scratch, width, height, dx, dy);
+            or_into(&mut out, &scratch);
         }
     }
     out

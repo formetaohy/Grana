@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -81,11 +81,13 @@ impl Decode for Project {
             views,
             panes,
         };
-        let unique = project.views.iter().enumerate().all(|(index, view)| {
-            project.views[index + 1..]
+        let unique = {
+            let mut names = HashSet::with_capacity(project.views.len());
+            project
+                .views
                 .iter()
-                .all(|other| other.name != view.name)
-        });
+                .all(|view| names.insert(view.name.as_str()))
+        };
         if !unique {
             return Err(FAULT_VALUE);
         }
@@ -956,11 +958,18 @@ fn validate_visibility(
 ) -> Result<(), &'static str> {
     let holds = match visibility {
         Visibility::All => true,
-        Visibility::Objects(ids) => slots.iter().flatten().all(|frame| {
-            ids.as_slice()
-                .iter()
-                .all(|id| frame.index_of(*id).is_some())
-        }),
+        Visibility::Objects(ids) => {
+            let wanted: HashSet<ObjectId> = ids.as_slice().iter().copied().collect();
+            slots.iter().flatten().all(|frame| {
+                frame
+                    .ids()
+                    .as_slice()
+                    .iter()
+                    .filter(|id| wanted.contains(id))
+                    .count()
+                    == wanted.len()
+            })
+        }
         Visibility::Tracks(ids) => {
             tracks.is_some_and(|tracks| ids.as_slice().iter().all(|id| tracks.contains(*id)))
         }
@@ -2383,11 +2392,9 @@ impl Decode for ColocState {
         if state.revision.is_zero() {
             return Err(FAULT_VALUE);
         }
-        for (index, result) in state.results.iter().enumerate() {
-            if state.results[index + 1..]
-                .iter()
-                .any(|other| other.pair() == result.pair())
-            {
+        let mut pairs = HashSet::with_capacity(state.results.len());
+        for result in &state.results {
+            if !pairs.insert((result.pair().a(), result.pair().b())) {
                 return Err(FAULT_SHAPE);
             }
         }

@@ -154,9 +154,7 @@ impl Workspace {
     }
 
     pub(crate) fn write_source(&self, queue: &Queue, values: &[f32]) {
-        let bytes = bytemuck::cast_slice(values);
-        queue.write_buffer(&self.measured, 0, bytes);
-        queue.write_buffer(&self.estimate[0], 0, bytes);
+        queue.write_buffer(&self.measured, 0, bytemuck::cast_slice(values));
     }
 
     pub(crate) fn write_uniforms(&self, queue: &Queue, uniform: &Dims) {

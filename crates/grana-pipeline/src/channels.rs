@@ -815,9 +815,11 @@ impl Channels {
                 .get((values.len().saturating_sub(1)) * BLEACH_PERCENTILE / 100)
                 .copied()
                 .unwrap_or(0.0);
-            levels.push(bright);
+            levels.push((bright > 0.0).then_some(bright));
         }
-        let reference = levels.first().copied().unwrap_or(0.0);
+        let Some(reference) = levels.iter().flatten().next().copied() else {
+            return Ok(vec![1.0; frames as usize].into());
+        };
         let factors = (0..frames)
             .map(|time| {
                 if frames <= 1 {
@@ -826,13 +828,20 @@ impl Channels {
                 let position = time as f32 * (sampled - 1) as f32 / (frames - 1) as f32;
                 let low = (position.floor() as u32).min(sampled - 1) as usize;
                 let high = (low + 1).min(sampled as usize - 1);
-                let weight = position - low as f32;
-                let bright = levels[low] * (1.0 - weight) + levels[high] * weight;
-                if reference > 0.0 && bright > 0.0 {
-                    (bright / reference).clamp(1.0e-3, 1.0e3)
-                } else {
-                    1.0
-                }
+                let before = (0..=low)
+                    .rev()
+                    .find_map(|index| levels[index].map(|value| (index, value)));
+                let after = (high..levels.len())
+                    .find_map(|index| levels[index].map(|value| (index, value)));
+                let bright = match (before, after) {
+                    (Some((left, a)), Some((right, b))) if right > left => {
+                        a + (b - a) * (position - left as f32) / (right - left) as f32
+                    }
+                    (Some((_, value)), _) => value,
+                    (None, Some((_, value))) => value,
+                    (None, None) => reference,
+                };
+                (bright / reference).clamp(1.0e-3, 1.0e3)
             })
             .collect::<Vec<_>>();
         Ok(factors.into())

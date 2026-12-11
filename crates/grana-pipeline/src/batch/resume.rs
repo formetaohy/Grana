@@ -4,6 +4,7 @@ use serde::{Deserialize, Serialize};
 
 use grana_exec::Cancel;
 use grana_i18n::Fault;
+use grana_protocol::ProtocolDigest;
 use grana_report::Quality;
 use grana_volume::Fingerprint;
 
@@ -12,8 +13,7 @@ use super::{ANALYSIS_REVISION, RESULT};
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Record {
-    #[serde(with = "super::hash::hex")]
-    pub(super) protocol: u64,
+    pub(super) protocol: ProtocolDigest,
     pub(super) build: String,
     pub(super) content: Fingerprint,
     pub(super) bytes: u64,
@@ -44,7 +44,7 @@ pub(super) struct LabelArtifact {
 
 pub(super) fn completed(
     folder: &Path,
-    digest: u64,
+    digest: ProtocolDigest,
     build: &str,
     evidence: &Evidence,
     artifacts: &[String],

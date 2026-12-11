@@ -376,7 +376,11 @@ impl RemoteStore {
 
 impl ReadableStorageTraits for RemoteStore {
     fn get(&self, key: &StoreKey) -> Result<MaybeBytes, StorageError> {
-        Ok(self.fetch(key, None)?.map(Bytes::from))
+        match self.block(key)? {
+            Some(Block::Ready(block)) => Ok(Some(Bytes::copy_from_slice(&block))),
+            Some(Block::Ranged) => Ok(self.fetch(key, None)?.map(Bytes::from)),
+            None => Ok(None),
+        }
     }
 
     fn get_partial_many<'a>(

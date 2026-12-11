@@ -38,6 +38,10 @@ pub(crate) fn frame_chunk(
     })
 }
 
+pub(crate) fn raw(store: &Store, chunk: &FrameChunk, frame_bytes: usize) -> Result<Vec<u8>, Error> {
+    store.read(chunk.payload_offset + 8, frame_bytes)
+}
+
 pub(crate) fn decoded(
     store: &Store,
     chunk: &FrameChunk,

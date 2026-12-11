@@ -92,13 +92,7 @@ impl Gpu {
                 ],
             };
             workspace.write_uniforms(&self.queue, &uniform);
-            let mut values = job.source.to_vec();
-            for value in &mut values {
-                if !value.is_finite() || *value < 0.0 {
-                    *value = 0.0;
-                }
-            }
-            workspace.write_source(&self.queue, &values);
+            workspace.write_source(&self.queue, job.source);
             active.push((workspace, job.iterations));
         }
         let mut encoder = self
@@ -106,6 +100,15 @@ impl Gpu {
             .create_command_encoder(&wgpu::CommandEncoderDescriptor {
                 label: Some("grana.restore"),
             });
+        for (workspace, _) in &active {
+            encoder.copy_buffer_to_buffer(
+                &workspace.measured,
+                0,
+                &workspace.estimate[0],
+                0,
+                workspace.bytes(),
+            );
+        }
         for (workspace, iterations) in &active {
             let pad = pad_dispatch(workspace.padded);
             let convolution = convolution_dispatch(workspace.dims);

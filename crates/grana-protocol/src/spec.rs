@@ -75,7 +75,10 @@ pub struct WindowSpec {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct TransferSpec {
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub(crate) stops: Vec<StopSpec>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) table: Option<Vec<[f32; 3]>>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
@@ -275,8 +278,8 @@ pub struct MaskFilterSpec {
     #[serde(default, skip_serializing_if = "is_zero")]
     pub(crate) shift: i32,
     pub(crate) field: String,
-    pub(crate) minimum: f32,
-    pub(crate) maximum: f32,
+    pub(crate) minimum: f64,
+    pub(crate) maximum: f64,
 }
 
 impl MaskFilterSpec {
@@ -1751,8 +1754,8 @@ impl SortSpec {
 #[serde(deny_unknown_fields)]
 pub struct FilterSpec {
     pub(crate) column: String,
-    pub(crate) minimum: f32,
-    pub(crate) maximum: f32,
+    pub(crate) minimum: f64,
+    pub(crate) maximum: f64,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -3096,26 +3099,37 @@ impl ChannelSpec {
 
 impl TransferSpec {
     pub fn of(transfer: &TransferFunction) -> Option<Self> {
-        let stops = transfer.stops()?;
-        Some(Self {
-            stops: stops
-                .iter()
-                .map(|stop| StopSpec {
-                    position: stop.position(),
-                    color: stop.color(),
-                    opacity: stop.opacity(),
-                })
-                .collect(),
-        })
+        match transfer {
+            TransferFunction::Ramp { .. } => Some(Self {
+                stops: transfer
+                    .stops()
+                    .expect("a ramp transfer holds stops")
+                    .iter()
+                    .map(|stop| StopSpec {
+                        position: stop.position(),
+                        color: stop.color(),
+                        opacity: stop.opacity(),
+                    })
+                    .collect(),
+                table: None,
+            }),
+            TransferFunction::Table { colors } => Some(Self {
+                stops: Vec::new(),
+                table: Some(colors.clone()),
+            }),
+        }
     }
 
     pub fn transfer(&self) -> TransferFunction {
-        TransferFunction::new(
-            self.stops
-                .iter()
-                .map(|stop| Stop::new(stop.position, stop.color, stop.opacity))
-                .collect(),
-        )
+        match &self.table {
+            Some(colors) => TransferFunction::indexed(colors.clone()),
+            None => TransferFunction::new(
+                self.stops
+                    .iter()
+                    .map(|stop| Stop::new(stop.position, stop.color, stop.opacity))
+                    .collect(),
+            ),
+        }
     }
 
     pub(super) fn checked(&self, channel: &str) -> Result<(), ProtocolError> {
@@ -3124,6 +3138,22 @@ impl TransferSpec {
                 "the transfer of the channel {channel} {detail}"
             )))
         };
+        if let Some(table) = &self.table {
+            if !self.stops.is_empty() {
+                return invalid("holds stops and a colour table at once".to_string());
+            }
+            if table.len() < 2 {
+                return invalid("holds a colour table of at least two entries".to_string());
+            }
+            if table
+                .iter()
+                .flatten()
+                .any(|value| !value.is_finite() || !(0.0..=1.0).contains(value))
+            {
+                return invalid("holds an srgb colour table".to_string());
+            }
+            return Ok(());
+        }
         if self.stops.is_empty() {
             return invalid("holds at least one stop".to_string());
         }
@@ -3397,11 +3427,7 @@ impl MeasureSpec {
                 let column = table
                     .column(&filter.column)
                     .ok_or_else(|| format!("the table has no column named {}", filter.column))?;
-                Ok(Filter::new(
-                    column,
-                    f64::from(filter.minimum),
-                    f64::from(filter.maximum),
-                ))
+                Ok(Filter::new(column, filter.minimum, filter.maximum))
             })
             .collect()
     }

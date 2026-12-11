@@ -115,13 +115,14 @@ pub fn step(low: f32, high: f32, target: usize) -> f32 {
 }
 
 pub fn decimals(step: f32) -> usize {
-    for places in 0..=4 {
+    for places in 0..=12 {
         let scaled = step * 10f32.powi(places as i32);
-        if (scaled - scaled.round()).abs() < 1.0e-3 * scaled.max(1.0) {
+        let nearest = scaled.round();
+        if nearest >= 1.0 && (scaled - nearest).abs() < 1.0e-3 * nearest {
             return places;
         }
     }
-    4
+    12
 }
 
 pub fn number(value: f32, places: usize) -> String {

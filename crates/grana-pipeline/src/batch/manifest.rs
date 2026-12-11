@@ -4,7 +4,7 @@ use serde::{Deserialize, Serialize};
 
 use grana_exec::Cancel;
 use grana_i18n::Fault;
-use grana_protocol::Protocol;
+use grana_protocol::{Protocol, ProtocolDigest};
 use grana_report::{ComparisonReport, Quality, comparison_of};
 use grana_volume::Fingerprint;
 
@@ -16,15 +16,14 @@ pub(super) const RUN: &str = "run.toml";
 
 const CORRECTION: &str = "correction.toml";
 
-const FORMAT: u32 = 7;
+const FORMAT: u32 = 8;
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Run {
     format: u32,
     build: String,
-    #[serde(with = "super::hash::hex")]
-    protocol: u64,
+    protocol: ProtocolDigest,
     jobs: usize,
     project: bool,
     channels: bool,
@@ -55,10 +54,9 @@ pub struct RunDataset {
     content: Fingerprint,
     bytes: u64,
     modified: Option<u64>,
-    #[serde(with = "super::hash::hex")]
-    protocol: u64,
-    #[serde(default, with = "super::hash::maybe_hex")]
-    correction: Option<u64>,
+    protocol: ProtocolDigest,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    correction: Option<ProtocolDigest>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     voxel: Option<[f32; 3]>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -71,7 +69,7 @@ impl Run {
         &self.build
     }
 
-    pub fn protocol(&self) -> u64 {
+    pub fn protocol(&self) -> ProtocolDigest {
         self.protocol
     }
 
@@ -117,7 +115,7 @@ impl RunDataset {
         self.objects
     }
 
-    pub fn correction(&self) -> Option<u64> {
+    pub fn correction(&self) -> Option<ProtocolDigest> {
         self.correction
     }
 

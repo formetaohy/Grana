@@ -11,6 +11,7 @@ const IDLE: Duration = Duration::from_secs(1);
 pub(crate) struct Watcher {
     handle: Option<Arc<Transfer>>,
     sampled: u64,
+    baseline: u64,
     carried: Option<Instant>,
     rate: Rate,
 }
@@ -20,14 +21,16 @@ impl Watcher {
         Self {
             handle: None,
             sampled: 0,
+            baseline: 0,
             carried: None,
             rate: Rate::default(),
         }
     }
 
     pub(crate) fn watch(&mut self, handle: Option<Arc<Transfer>>) {
+        self.baseline = handle.as_ref().map_or(0, |held| held.fetched());
+        self.sampled = self.baseline;
         self.handle = handle;
-        self.sampled = 0;
         self.carried = None;
         self.rate = Rate::default();
     }
@@ -50,7 +53,7 @@ impl Watcher {
     pub(crate) fn view(&self) -> Option<Network> {
         let handle = self.handle.as_ref()?;
         Some(Network {
-            fetched: handle.fetched(),
+            fetched: handle.fetched().saturating_sub(self.baseline),
             resumed: handle.resumed(),
             rate: self.rate.rate(),
         })

@@ -576,7 +576,8 @@ impl SpotScan {
                                     + dz * strides[2] as i64)
                                     as usize;
                                 let candidate = self.response[neighbour];
-                                if candidate > best {
+                                if candidate > best || (candidate == best && neighbour < best_index)
+                                {
                                     best = candidate;
                                     best_index = neighbour;
                                 }

@@ -9,7 +9,8 @@ mod step;
 
 use std::path::Path;
 
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize, Serializer};
+use sha2::Digest;
 use thiserror::Error;
 
 pub use origin::{AlgorithmSpec, ExpectedSpec, OriginSpec};
@@ -71,6 +72,59 @@ pub struct Protocol {
     snapshot: Option<SnapshotSpec>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     overrides: Vec<OverrideSpec>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct ProtocolDigest([u8; 32]);
+
+impl std::fmt::Display for ProtocolDigest {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        for byte in &self.0 {
+            write!(formatter, "{byte:02x}")?;
+        }
+        Ok(())
+    }
+}
+
+impl std::fmt::LowerHex for ProtocolDigest {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        std::fmt::Display::fmt(self, formatter)
+    }
+}
+
+impl Serialize for ProtocolDigest {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_str(&self.to_string())
+    }
+}
+
+impl<'de> Deserialize<'de> for ProtocolDigest {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct Digests;
+
+        impl serde::de::Visitor<'_> for Digests {
+            type Value = ProtocolDigest;
+
+            fn expecting(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                formatter.write_str("a sha-256 hex digest")
+            }
+
+            fn visit_str<E: serde::de::Error>(self, text: &str) -> Result<Self::Value, E> {
+                let invalid = || E::custom("a protocol digest is 64 hex digits");
+                if text.len() != 64 {
+                    return Err(invalid());
+                }
+                let mut bytes = [0u8; 32];
+                for (slot, pair) in text.as_bytes().as_chunks::<2>().0.iter().enumerate() {
+                    let digits = std::str::from_utf8(pair).map_err(|_| invalid())?;
+                    bytes[slot] = u8::from_str_radix(digits, 16).map_err(|_| invalid())?;
+                }
+                Ok(ProtocolDigest(bytes))
+            }
+        }
+
+        deserializer.deserialize_str(Digests)
+    }
 }
 
 #[derive(Debug, Error)]
@@ -241,15 +295,13 @@ impl Protocol {
         })
     }
 
-    pub fn digest(&self) -> u64 {
+    pub fn digest(&self) -> ProtocolDigest {
         let mut canonical = self.clone();
         for set in &mut canonical.sets {
             set.name = set.key.clone();
         }
         let text = toml::to_string(&canonical).expect("a protocol always serializes");
-        text.bytes().fold(0xcbf2_9ce4_8422_2325u64, |hash, byte| {
-            (hash ^ u64::from(byte)).wrapping_mul(0x0000_0100_0000_01b3)
-        })
+        ProtocolDigest(sha2::Sha256::digest(text.as_bytes()).into())
     }
 
     pub fn summary(&self) -> String {

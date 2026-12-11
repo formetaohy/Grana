@@ -1069,7 +1069,7 @@ fn cut(unit: f64, bins: usize) -> usize {
     } else if position >= bins as f64 {
         bins
     } else {
-        (position.ceil() as usize).min(bins - 1)
+        position.ceil() as usize
     }
 }
 

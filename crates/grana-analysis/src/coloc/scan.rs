@@ -1,4 +1,5 @@
 use std::collections::BTreeMap;
+use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 
 use grana_i18n::Fault;
@@ -165,7 +166,7 @@ impl ColocScan {
                     .as_ref()
                     .is_none_or(|(cached, _)| *cached != time)
                 {
-                    worker.mask = Some((time, mask(time)?));
+                    worker.mask = Some((time, mask(time)?.map(Arc::new)));
                 }
                 let cached = worker.mask.as_ref().and_then(|(_, mask)| mask.clone());
                 let ranges = sampling.grid().tile(index % tiles);
@@ -180,7 +181,7 @@ impl ColocScan {
                         a: &a,
                         b: &b,
                         no_data: self.no_data,
-                        mask: cached.as_ref(),
+                        mask: cached.as_deref(),
                     },
                 ))
             },
@@ -335,7 +336,7 @@ fn seed(pair: ColocPair, level: usize, stride: u32) -> u64 {
 struct ColocWorker {
     counts: Vec<u64>,
     touched: Vec<u32>,
-    mask: Option<(u32, Option<Mask>)>,
+    mask: Option<(u32, Option<Arc<Mask>>)>,
     indices: Vec<u32>,
     included: Vec<u32>,
     a: Vec<f64>,

@@ -860,7 +860,7 @@ impl MaskChannel {
         };
         let mask = Arc::new(rasterize(&shape, level, radius)?);
         let mut cache = self.cache.lock_or_reset(|cache| cache.clear());
-        cache.retain(|entry| entry.stamp == stamp && entry.time != time);
+        cache.retain(|entry| entry.stamp == stamp);
         cache.push(CacheEntry {
             stamp,
             time,

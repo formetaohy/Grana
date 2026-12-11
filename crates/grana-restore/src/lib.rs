@@ -70,6 +70,12 @@ impl Restorer {
                 job.dims[0] as usize * job.dims[1] as usize * job.dims[2] as usize,
                 "a restored volume holds every requested voxel"
             );
+            assert!(
+                job.source
+                    .iter()
+                    .all(|value| value.is_finite() && *value >= 0.0),
+                "a restored volume holds finite nonnegative intensities"
+            );
         }
         if jobs.is_empty() {
             return Ok(Vec::new());

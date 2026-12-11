@@ -3744,6 +3744,7 @@ dependencies = [
  "grana-file",
  "grana-store",
  "grana-volume",
+ "quick-xml 0.41.0",
  "thiserror 2.0.21",
 ]
 
@@ -3965,6 +3966,7 @@ dependencies = [
  "grana-volume",
  "grana-warp",
  "serde",
+ "sha2",
  "thiserror 2.0.21",
  "toml",
 ]

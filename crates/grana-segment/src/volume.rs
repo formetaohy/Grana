@@ -84,8 +84,10 @@ impl Volume {
 
     pub fn cropped(&self, origin: [u32; 3], extent: [u32; 3]) -> Self {
         let zero = extent.iter().all(|value| *value > 0);
-        let inside = (0..3)
-            .all(|axis| origin[axis] + extent[axis] <= [self.width, self.height, self.depth][axis]);
+        let inside = (0..3).all(|axis| {
+            u64::from(origin[axis]) + u64::from(extent[axis])
+                <= u64::from([self.width, self.height, self.depth][axis])
+        });
         assert!(
             zero && inside,
             "a crop covers a non empty block inside the volume"
@@ -102,13 +104,15 @@ impl Volume {
                 labels.extend_from_slice(&self.labels[start..start + width]);
             }
         }
-        Self {
+        let mut cropped = Self {
             width: extent[0],
             height: extent[1],
             depth: extent[2],
             labels,
             count: self.count,
-        }
+        };
+        cropped.renumber();
+        cropped
     }
 
     fn renumber(&mut self) {

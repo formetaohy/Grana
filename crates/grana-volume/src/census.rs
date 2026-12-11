@@ -184,7 +184,12 @@ impl Totals {
         let intensity = if self.minimum > self.maximum {
             Intensity::new(0.0, 0.0)
         } else {
-            Intensity::new(self.minimum as f32, self.maximum as f32)
+            Intensity::new(
+                self.minimum
+                    .clamp(-f64::from(f32::MAX), f64::from(f32::MAX)) as f32,
+                self.maximum
+                    .clamp(-f64::from(f32::MAX), f64::from(f32::MAX)) as f32,
+            )
         };
         let counted = u32::try_from(self.distinct.len())
             .unwrap_or(u32::MAX)

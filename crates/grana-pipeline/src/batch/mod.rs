@@ -2,7 +2,6 @@ mod artifact;
 mod channel;
 mod discover;
 mod gate;
-mod hash;
 mod manifest;
 mod overrides;
 mod pipeline;
@@ -20,7 +19,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use grana_exec::{Cancel, Pipe, Poll, Sender};
 use grana_i18n::Fault;
 use grana_i18n::stage::Stage;
-use grana_protocol::Protocol;
+use grana_protocol::{Protocol, ProtocolDigest};
 
 use crate::capture::Capture;
 use discover::dataset_workers;
@@ -80,9 +79,9 @@ pub(super) struct Row {
 }
 
 pub(super) struct Digests {
-    pub(super) plan: u64,
-    pub(super) effective: Vec<u64>,
-    pub(super) correction: Vec<Option<u64>>,
+    pub(super) plan: ProtocolDigest,
+    pub(super) effective: Vec<ProtocolDigest>,
+    pub(super) correction: Vec<Option<ProtocolDigest>>,
 }
 
 impl Digests {
@@ -96,7 +95,7 @@ impl Digests {
             .iter()
             .map(|protocol| protocol.as_ref().map(Protocol::digest))
             .collect::<Vec<_>>();
-        let mut memoized: Vec<(usize, u64)> = Vec::new();
+        let mut memoized: Vec<(usize, ProtocolDigest)> = Vec::new();
         let effective = (0..plan.datasets.len())
             .map(|index| {
                 if let Some(digest) = correction[index] {
@@ -325,7 +324,7 @@ fn record(event: &Event) {
 struct Task<'a> {
     protocol: &'a Protocol,
     workers: usize,
-    digest: u64,
+    digest: ProtocolDigest,
     evidence: Evidence,
     index: usize,
     project: bool,

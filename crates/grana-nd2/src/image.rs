@@ -109,8 +109,12 @@ impl Document {
     fn open(path: &Path) -> Result<Self, Error> {
         let store = Store::open(path)?;
         let container = Container::open(&store)?;
-        let attributes = chunk_value(&container, &store, "ImageAttributesLV!")?
-            .ok_or_else(|| Error::metadata(path, "no readable ImageAttributesLV chunk"))?;
+        let attributes = chunk_value(
+            &container,
+            &store,
+            &["ImageAttributesLV!", "ImageAttributes!"],
+        )?
+        .ok_or_else(|| Error::metadata(path, "no readable ImageAttributes chunk"))?;
         let attrs = Attributes::from_value(&attributes)
             .ok_or_else(|| Error::metadata(path, "ImageAttributes lacks width or height"))?;
         if attrs.width == 0 || attrs.height == 0 || attrs.components == 0 {
@@ -130,15 +134,23 @@ impl Document {
         } else {
             attrs.frame_count
         };
-        let experiment = chunk_value(&container, &store, "ImageMetadataLV!")?;
+        let experiment = chunk_value(&container, &store, &["ImageMetadataLV!", "ImageMetadata!"])?;
         let loops = experiment
             .as_ref()
             .map(meta::loops_from_value)
             .unwrap_or_default();
         let layout = FrameLayout::from_loops(&loops, frame_count)
             .map_err(|detail| Error::metadata(path, detail))?;
-        let sequence = chunk_value(&container, &store, "ImageMetadataSeqLV|0!")?;
-        let calibration_chunk = chunk_value(&container, &store, "ImageCalibrationLV|0!")?;
+        let sequence = chunk_value(
+            &container,
+            &store,
+            &["ImageMetadataSeqLV|0!", "ImageMetadataSeq|0!"],
+        )?;
+        let calibration_chunk = chunk_value(
+            &container,
+            &store,
+            &["ImageCalibrationLV|0!", "ImageCalibration|0!"],
+        )?;
         let planes = sequence
             .as_ref()
             .map(meta::planes_from_value)
@@ -303,9 +315,7 @@ impl Document {
                 let decoded = self.decoded_frame(&chunk, frame)?;
                 for line in 0..height {
                     let source_y = ranges[1].start as usize + line;
-                    let start = source_y * self.stride
-                        + ranges[0].start as usize * pixel_in
-                        + component_offset;
+                    let start = source_y * self.stride + ranges[0].start as usize * pixel_in;
                     let row = &decoded[start..start + width * pixel_in];
                     scatter(
                         &mut target[line * row_out..(line + 1) * row_out],
@@ -336,16 +346,14 @@ impl Document {
                             .read_into(&mut target[line * row_out..(line + 1) * row_out], offset)?;
                     }
                 } else {
-                    let mut row = vec![0u8; width * pixel_in];
+                    let decoded = self.raw_frame(&chunk)?;
                     for line in 0..height {
                         let source_y = ranges[1].start as usize + line;
-                        let offset = chunk.payload_offset
-                            + 8
-                            + (source_y * self.stride + ranges[0].start as usize * pixel_in) as u64;
-                        self.store.read_into(&mut row, offset)?;
+                        let start = source_y * self.stride + ranges[0].start as usize * pixel_in;
+                        let row = &decoded[start..start + width * pixel_in];
                         scatter(
                             &mut target[line * row_out..(line + 1) * row_out],
-                            &row,
+                            row,
                             pixel_in,
                             component_offset,
                             sample,
@@ -355,6 +363,14 @@ impl Document {
             }
         }
         Ok(bytes)
+    }
+
+    fn raw_frame(&self, chunk: &plane::FrameChunk) -> Result<Arc<Vec<u8>>, Error> {
+        let store = &self.store;
+        let frame_bytes = self.frame_bytes;
+        crate::cache().load((self.store.identity(), chunk.payload_offset), || {
+            plane::raw(store, chunk, frame_bytes)
+        })
     }
 
     fn decoded_frame(&self, chunk: &plane::FrameChunk, frame: u32) -> Result<Arc<Vec<u8>>, Error> {
@@ -377,16 +393,23 @@ fn scatter(target: &mut [u8], row: &[u8], pixel_in: usize, component_offset: usi
 fn chunk_value(
     container: &Container,
     store: &Store,
-    name: &str,
+    names: &[&str],
 ) -> Result<Option<lv::Value>, Error> {
-    let Some(entry) = container.entry(name) else {
-        return Ok(None);
-    };
-    let payload = container.payload(store, entry)?;
-    match lv::decode(&payload) {
-        Ok(value) => Ok(Some(value)),
-        Err(_) => Ok(None),
+    for name in names {
+        let Some(entry) = container.entry(name) else {
+            continue;
+        };
+        let payload = container.payload(store, entry)?;
+        let decoded = if crate::variant::is_xml(&payload) {
+            crate::variant::decode(&payload)
+        } else {
+            lv::decode(&payload)
+        };
+        return decoded.map(Some).map_err(|detail| {
+            Error::metadata(store.path(), format!("the '{name}' chunk: {detail}"))
+        });
     }
+    Ok(None)
 }
 
 fn pixel_format(attrs: &Attributes) -> Option<VoxelFormat> {

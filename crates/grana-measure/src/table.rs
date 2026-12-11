@@ -575,6 +575,22 @@ struct Store {
     pinned: Vec<bool>,
 }
 
+pub struct PositionColumns {
+    axes: [Arc<Vec<Measured>>; 3],
+    rows: usize,
+}
+
+impl PositionColumns {
+    pub fn at(&self, row: usize) -> Option<[f32; 3]> {
+        assert!(row < self.rows, "the row lies inside the table");
+        let mut position = [0.0f32; 3];
+        for (slot, axis) in position.iter_mut().zip(&self.axes) {
+            *slot = axis[row].present()? as f32;
+        }
+        Some(position)
+    }
+}
+
 pub struct Table {
     columns: Vec<Column>,
     identity: usize,
@@ -1535,14 +1551,15 @@ impl Table {
         self.observations[row]
     }
 
-    pub fn position(&self, row: usize) -> Option<[f32; 3]> {
-        assert!(row < self.rows(), "the row lies inside the table");
-        let axis = |name: &str| {
+    pub fn position_columns(&self) -> Option<PositionColumns> {
+        let [x, y, z] = ["x", "y", "z"].map(|name| {
             let key = length_key(name);
-            self.column(&key)
-                .and_then(|column| self.materialize(column)[row].present())
-        };
-        Some([axis("x")? as f32, axis("y")? as f32, axis("z")? as f32])
+            self.column(&key).map(|column| self.materialize(column))
+        });
+        Some(PositionColumns {
+            axes: [x?, y?, z?],
+            rows: self.rows(),
+        })
     }
 
     pub fn molecule_rows(&self) -> Option<&HashMap<u32, u32>> {

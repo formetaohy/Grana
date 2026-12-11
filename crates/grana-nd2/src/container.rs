@@ -56,10 +56,12 @@ impl Container {
         let version = String::from_utf8_lossy(&version_bytes)
             .trim_end_matches('\0')
             .to_string();
-        if !version.starts_with("Ver3") {
+        if !version.starts_with("Ver2") && !version.starts_with("Ver3") {
             return Err(Error::unsupported(
                 path,
-                format!("ND2 version '{version}' is not supported; only Ver3 files are read"),
+                format!(
+                    "ND2 version '{version}' is not supported; only Ver2 and Ver3 files are read"
+                ),
             ));
         }
         let mut entries = Vec::new();
@@ -82,7 +84,7 @@ impl Container {
         let has_attributes = |entries: &[Entry]| {
             entries
                 .iter()
-                .any(|entry| entry.name == "ImageAttributesLV!")
+                .any(|entry| entry.name == "ImageAttributesLV!" || entry.name == "ImageAttributes!")
         };
         if entries.is_empty() || !has_attributes(&entries) {
             let scanned = rescue_scan(store)?;
@@ -91,7 +93,7 @@ impl Container {
             } else {
                 return Err(Error::metadata(
                     path,
-                    "no chunk map and no recoverable ImageAttributesLV chunk",
+                    "no chunk map and no recoverable ImageAttributes chunk",
                 ));
             }
         }

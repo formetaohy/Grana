@@ -125,7 +125,14 @@ fn write(
     match assemble(request, cancel, progress) {
         Ok(()) => Ok(root),
         Err(detail) => {
-            let _ = std::fs::remove_dir_all(&root);
+            if let Err(error) = std::fs::remove_dir_all(&root) {
+                grana_log::error!(
+                    target: "grana::session",
+                    path = %root.display(),
+                    %error,
+                    "the failed share package could not be removed and blocks later exports to the same path"
+                );
+            }
             Err(detail)
         }
     }

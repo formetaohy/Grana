@@ -144,13 +144,21 @@ impl TestWorker {
         seed: u64,
     ) -> bool {
         let mut rng = SplitMix64::new(seed);
+        let partition = Partition::new(dims, block);
         for (slot, value) in self.order.iter_mut().enumerate() {
             *value = slot as u32;
         }
-        shuffle(&mut self.order, &mut rng);
+        partition.shuffle(&mut self.order, &mut rng);
         let mut totals = Totals::default();
         for frame in frames {
-            fill(&mut self.shuffled, &frame.a, dims, block, &self.order);
+            fill(
+                &mut self.shuffled,
+                &frame.a,
+                dims,
+                block,
+                &partition,
+                &self.order,
+            );
             for index in &frame.included {
                 let index = *index as usize;
                 totals.push(self.shuffled[index], frame.b[index]);
@@ -173,38 +181,85 @@ fn shuffle(order: &mut [u32], rng: &mut SplitMix64) {
     }
 }
 
-fn fill(shuffled: &mut [f64], source: &[f64], dims: [u32; 3], block: [u32; 3], order: &[u32]) {
-    let blocks = [
-        dims[0].div_ceil(block[0]),
-        dims[1].div_ceil(block[1]),
-        dims[2].div_ceil(block[2]),
-    ];
+struct Partition {
+    blocks: [u32; 3],
+    groups: Vec<Vec<u32>>,
+}
+
+impl Partition {
+    fn new(dims: [u32; 3], block: [u32; 3]) -> Self {
+        let blocks = [
+            dims[0].div_ceil(block[0]),
+            dims[1].div_ceil(block[1]),
+            dims[2].div_ceil(block[2]),
+        ];
+        let total = (blocks[0] * blocks[1] * blocks[2]) as usize;
+        let mut groups: Vec<Vec<u32>> = Vec::new();
+        let mut shapes: Vec<[u32; 3]> = Vec::new();
+        for id in 0..total as u32 {
+            let shape = self_shape(id, blocks, dims, block);
+            match shapes.iter().position(|held| *held == shape) {
+                Some(slot) => groups[slot].push(id),
+                None => {
+                    shapes.push(shape);
+                    groups.push(vec![id]);
+                }
+            }
+        }
+        Self { blocks, groups }
+    }
+
+    fn shuffle(&self, order: &mut [u32], rng: &mut SplitMix64) {
+        for group in &self.groups {
+            let mut values: Vec<u32> = group.iter().map(|slot| order[*slot as usize]).collect();
+            shuffle(&mut values, rng);
+            for (slot, value) in group.iter().zip(values) {
+                order[*slot as usize] = value;
+            }
+        }
+    }
+
+    fn shape(&self, id: u32, dims: [u32; 3], block: [u32; 3]) -> [u32; 3] {
+        self_shape(id, self.blocks, dims, block)
+    }
+}
+
+fn self_shape(id: u32, blocks: [u32; 3], dims: [u32; 3], block: [u32; 3]) -> [u32; 3] {
+    let at = decode(id, blocks);
+    [0, 1, 2].map(|axis| block[axis].min(dims[axis] - at[axis] * block[axis]))
+}
+
+fn fill(
+    shuffled: &mut [f64],
+    source: &[f64],
+    dims: [u32; 3],
+    block: [u32; 3],
+    partition: &Partition,
+    order: &[u32],
+) {
     let strides = [
         1usize,
         dims[0] as usize,
         dims[0] as usize * dims[1] as usize,
     ];
-    for (destination, origin) in order.iter().enumerate() {
-        let origin = decode(*origin, blocks);
-        let target = decode(destination as u32, blocks);
-        for local_z in 0..block[2] {
+    for (destination, origin_id) in order.iter().enumerate() {
+        let origin = decode(*origin_id, partition.blocks);
+        let target = decode(destination as u32, partition.blocks);
+        let size = partition.shape(*origin_id, dims, block);
+        assert_eq!(
+            size,
+            partition.shape(destination as u32, dims, block),
+            "a block permutation only exchanges blocks of one shape"
+        );
+        for local_z in 0..size[2] {
             let z = target[2] * block[2] + local_z;
-            if z >= dims[2] {
-                break;
-            }
-            let source_z = mirror(origin[2] * block[2] + local_z, dims[2]);
-            for local_y in 0..block[1] {
+            let source_z = origin[2] * block[2] + local_z;
+            for local_y in 0..size[1] {
                 let y = target[1] * block[1] + local_y;
-                if y >= dims[1] {
-                    break;
-                }
-                let source_y = mirror(origin[1] * block[1] + local_y, dims[1]);
-                for local_x in 0..block[0] {
+                let source_y = origin[1] * block[1] + local_y;
+                for local_x in 0..size[0] {
                     let x = target[0] * block[0] + local_x;
-                    if x >= dims[0] {
-                        break;
-                    }
-                    let source_x = mirror(origin[0] * block[0] + local_x, dims[0]);
+                    let source_x = origin[0] * block[0] + local_x;
                     let target_index =
                         x as usize + strides[1] * y as usize + strides[2] * z as usize;
                     let source_index = source_x as usize
@@ -214,20 +269,6 @@ fn fill(shuffled: &mut [f64], source: &[f64], dims: [u32; 3], block: [u32; 3], o
                 }
             }
         }
-    }
-}
-
-fn mirror(index: u32, dim: u32) -> u32 {
-    assert!(dim > 0, "a sampled grid spans a positive extent");
-    if dim == 1 {
-        return 0;
-    }
-    let period = 2 * (dim - 1);
-    let folded = index % period;
-    if folded < dim {
-        folded
-    } else {
-        period - folded
     }
 }
 
