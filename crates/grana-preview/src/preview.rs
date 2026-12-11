@@ -22,11 +22,14 @@ pub fn size(fields: usize) -> u32 {
 
 pub fn thumbnail(source: &Source, size: u32) -> Result<Bitmap, String> {
     let key = Key::of(source, size);
-    if let Some(found) = cached(&key) {
+    let cacheable = key.stamp.is_some();
+    if cacheable && let Some(found) = cached(&key) {
         return Ok(found);
     }
     let bitmap = field(source, size)?;
-    store(key, bitmap.clone());
+    if cacheable {
+        store(key, bitmap.clone());
+    }
     Ok(bitmap)
 }
 

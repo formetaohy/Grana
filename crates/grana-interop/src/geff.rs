@@ -653,7 +653,11 @@ fn read_intensities(
     }
     let channels = shape[1] as usize;
     let values = read_values::<f32>(&array, &path)?;
-    if values.len() != ids.len() * channels * 5 {
+    let expected = ids
+        .len()
+        .checked_mul(channels)
+        .and_then(|count| count.checked_mul(5));
+    if expected != Some(values.len()) {
         return Err(Error::Format {
             detail: "the graph intensities do not cover every node".to_string(),
         });
@@ -919,9 +923,12 @@ fn mesh_positions(
     let start = usize::try_from(rows.offsets[slot]).map_err(|_| Error::Format {
         detail: format!("the node {id} names an unaddressable vertex offset"),
     })?;
-    let end = start.checked_add(count * 3).ok_or_else(|| Error::Format {
-        detail: format!("the node {id} names an unaddressable vertex range"),
-    })?;
+    let end = count
+        .checked_mul(3)
+        .and_then(|span| start.checked_add(span))
+        .ok_or_else(|| Error::Format {
+            detail: format!("the node {id} names an unaddressable vertex range"),
+        })?;
     let values = values.get(start..end).ok_or_else(|| Error::Format {
         detail: format!("the node {id} names vertices outside the graph"),
     })?;

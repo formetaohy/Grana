@@ -48,7 +48,6 @@ openreadout-core = "0.4"
 openreadout-hdf5 = "0.4"
 openreadout-jpegxr = "0.4"
 openreadout-lif = "0.4"
-openreadout-nd2 = "0.4"
 openreadout-oir = "0.4"
 openreadout-oif = "0.4"
 openreadout-vsi = "0.4"
@@ -111,6 +110,7 @@ grana-render = { version = "0.2.3", path = "crates/grana-render" }
 grana-zarr = { version = "0.2.3", path = "crates/grana-zarr" }
 grana-tiff = { version = "0.2.3", path = "crates/grana-tiff" }
 grana-czi = { version = "0.2.3", path = "crates/grana-czi" }
+grana-nd2 = { version = "0.2.3", path = "crates/grana-nd2" }
 grana-readout = { version = "0.2.3", path = "crates/grana-readout" }
 grana-image = { version = "0.2.3", path = "crates/grana-image" }
 grana-interop = { version = "0.2.3", path = "crates/grana-interop" }

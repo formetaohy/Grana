@@ -411,7 +411,7 @@ impl Session {
         let name = dataset.name().to_string();
         match dataset.origin() {
             Origin::Synthetic => None,
-            Origin::Zarr | Origin::Tiff | Origin::Czi | Origin::Readout => {
+            Origin::Zarr | Origin::Tiff | Origin::Czi | Origin::Nd2 | Origin::Readout => {
                 match self.source.as_ref()?.source() {
                     Source::File { path, .. } => Some(ProjectSource::File { name, path, series }),
                     Source::Remote { .. } => None,
@@ -619,6 +619,7 @@ impl Session {
                         (false, Some(Format::Zarr)) => Dataset::zarr(opened.name, opened.pyramid),
                         (false, Some(Format::Tiff)) => Dataset::tiff(opened.name, opened.pyramid),
                         (false, Some(Format::Czi)) => Dataset::czi(opened.name, opened.pyramid),
+                        (false, Some(Format::Nd2)) => Dataset::nd2(opened.name, opened.pyramid),
                         (false, Some(Format::Readout)) => {
                             Dataset::readout(opened.name, opened.pyramid)
                         }

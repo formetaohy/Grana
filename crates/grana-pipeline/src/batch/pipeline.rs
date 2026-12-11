@@ -1735,6 +1735,7 @@ fn dataset_of(format: Option<Format>, name: &str, pyramid: &Pyramid) -> Dataset 
         Some(Format::Zarr) => Dataset::zarr(name, pyramid),
         Some(Format::Tiff) => Dataset::tiff(name, pyramid),
         Some(Format::Czi) => Dataset::czi(name, pyramid),
+        Some(Format::Nd2) => Dataset::nd2(name, pyramid),
         Some(Format::Readout) => Dataset::readout(name, pyramid),
         None => Dataset::synthetic(name, pyramid),
     }

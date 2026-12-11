@@ -1436,9 +1436,20 @@ fn read_columns(
     let raw = dataset
         .read_raw()
         .map_err(|error| Error::read(path, error.to_string()))?;
-    let count = rows * columns;
+    let count = rows.checked_mul(columns).ok_or_else(|| {
+        Error::read(
+            path,
+            format!("the Imaris dataset `{name}` does not hold its declared rows"),
+        )
+    })?;
     if let Some(width) = number::size(&datatype) {
-        if raw.len() < count * width {
+        let needed = count.checked_mul(width).ok_or_else(|| {
+            Error::read(
+                path,
+                format!("the Imaris dataset `{name}` does not hold its declared rows"),
+            )
+        })?;
+        if raw.len() < needed {
             return Err(Error::read(
                 path,
                 format!("the Imaris dataset `{name}` does not hold its declared rows"),
@@ -1469,7 +1480,8 @@ fn read_columns(
             ));
         }
         let record = size as usize;
-        if record == 0 || raw.len() < rows * record {
+        let declared = rows.checked_mul(record);
+        if record == 0 || declared.is_none_or(|needed| raw.len() < needed) {
             return Err(Error::read(
                 path,
                 format!("the Imaris dataset `{name}` does not hold its declared rows"),

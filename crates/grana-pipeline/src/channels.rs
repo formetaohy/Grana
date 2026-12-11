@@ -292,6 +292,62 @@ impl Channels {
         }
     }
 
+    pub fn digest(&self) -> u64 {
+        let mut digest = grana_geometry::Digest::new();
+        match self.reader.identity() {
+            Some(identity) => {
+                digest.flag(true);
+                digest.mix(identity);
+            }
+            None => {
+                digest.flag(false);
+                digest.mix(Arc::as_ptr(&self.reader).addr() as u64);
+            }
+        }
+        digest.mix(self.reader.pyramid().digest());
+        digest.mix(self.pyramid.digest());
+        digest.flag(self.metric.is_some());
+        if let Some(metric) = &self.metric {
+            digest.mix(metric.pyramid().digest());
+        }
+        digest.mix(self.registration.digest());
+        digest.mix(self.layout().digest());
+        for node in &self.derived {
+            match &node.kind {
+                Kind::Mask(mask) => {
+                    digest.mix(1);
+                    digest.mix(mask.stamp());
+                    digest.mix(mask.source() as u64);
+                    digest.real(mask.radius());
+                }
+                Kind::Bleach { source, factors } => {
+                    digest.mix(2);
+                    digest.mix(*source as u64);
+                    match factors {
+                        Ok(factors) => {
+                            digest.flag(true);
+                            digest.mix(factors.len() as u64);
+                            for factor in factors.iter() {
+                                digest.mix(u64::from(factor.to_bits()));
+                            }
+                        }
+                        Err(fault) => {
+                            digest.flag(false);
+                            let detail = fault.to_string();
+                            digest.mix(detail.len() as u64);
+                            for byte in detail.as_bytes() {
+                                digest.mix(u64::from(*byte));
+                            }
+                        }
+                    }
+                }
+                Kind::Restore(_) => digest.mix(3),
+                Kind::Operator => digest.mix(4),
+            }
+        }
+        digest.finish()
+    }
+
     pub fn matches(&self, scene: &Scene) -> bool {
         let derived = scene.derived_shared();
         self.derived.len() == derived.len()

@@ -92,6 +92,7 @@ pub enum Outcome {
 
 pub struct Cache {
     channels: Arc<Channels>,
+    digest: u64,
     drifts: Drifts,
     stamp: u64,
     held: RwLock<Held>,
@@ -125,8 +126,10 @@ impl Cache {
             (Some(namespace), Some(root)) => Some(disk::Store::open(root, namespace, stamp)?),
             _ => None,
         };
+        let digest = channels.digest();
         Ok(Self {
             channels,
+            digest,
             drifts: scene.drifts().clone(),
             stamp,
             held: RwLock::new(Held::default()),
@@ -142,7 +145,7 @@ impl Cache {
     }
 
     pub fn holds(&self, channels: &Arc<Channels>) -> bool {
-        Arc::ptr_eq(&self.channels, channels)
+        self.digest == channels.digest()
     }
 
     pub fn peek(&self, channel: usize, time: u32) -> Option<Surface> {

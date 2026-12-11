@@ -396,4 +396,79 @@ impl ChannelInfo {
     pub fn format(&self) -> VoxelFormat {
         self.format
     }
+
+    pub fn digest(&self) -> u64 {
+        let mut value = 0x6a09_e667_f3bc_c909u64;
+        let mut mix = |word: u64| {
+            value = (value ^ word)
+                .wrapping_mul(0x0000_0100_0000_01b3)
+                .rotate_left(23);
+        };
+        mix(self.name.len() as u64);
+        for byte in self.name.as_bytes() {
+            mix(u64::from(*byte));
+        }
+        for component in self.tint {
+            mix(u64::from(component.to_bits()));
+        }
+        mix(self.statistics.digest());
+        mix(u64::from(self.format.code()));
+        match self.window {
+            Some(window) => {
+                mix(1);
+                mix(u64::from(window.min().to_bits()));
+                mix(u64::from(window.max().to_bits()));
+            }
+            None => mix(0),
+        };
+        match self.no_data {
+            Some(no_data) => {
+                mix(1);
+                mix(u64::from(no_data.format().code()));
+                mix(no_data.value().to_bits());
+            }
+            None => mix(0),
+        };
+        match &self.color_table {
+            Some(table) => {
+                mix(1);
+                mix(table.colors().len() as u64);
+                for color in table.colors() {
+                    for component in color {
+                        mix(u64::from(component.to_bits()));
+                    }
+                }
+            }
+            None => mix(0),
+        };
+        match &self.histogram {
+            Some(histogram) => {
+                mix(1);
+                mix(histogram.digest());
+            }
+            None => mix(0),
+        };
+        match self.illumination {
+            Some(Illumination::Fluorescence) => mix(1),
+            Some(Illumination::Transmitted) => mix(2),
+            None => mix(0),
+        };
+        match &self.appearance {
+            Some(appearance) => {
+                mix(1);
+                match appearance.transfer() {
+                    Some(transfer) => {
+                        mix(1);
+                        mix(transfer.digest());
+                    }
+                    None => mix(0),
+                };
+                mix(u64::from(appearance.opacity().to_bits()));
+                mix(u64::from(appearance.enabled()));
+            }
+            None => mix(0),
+        };
+        mix(u64::from(self.censused));
+        value ^ (value >> 31)
+    }
 }

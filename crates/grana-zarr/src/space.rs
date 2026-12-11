@@ -29,8 +29,19 @@ fn planned(levels: &[Level], frames: u64, channels: u64, bytes_per_voxel: u64) -
     let mut shards = 0u64;
     for level in levels {
         let extent = shape::extent(*level);
-        raw += shape::voxels(extent) * frames * channels * bytes_per_voxel;
-        shards += shape::count(extent) * frames * channels;
+        raw = raw.saturating_add(
+            shape::voxels(extent)
+                .saturating_mul(frames)
+                .saturating_mul(channels)
+                .saturating_mul(bytes_per_voxel),
+        );
+        shards = shards.saturating_add(
+            shape::count(extent)
+                .saturating_mul(frames)
+                .saturating_mul(channels),
+        );
     }
-    raw + raw / COMPRESSED_EXPANSION + shards * SHARD_OVERHEAD + METADATA
+    raw.saturating_add(raw / COMPRESSED_EXPANSION)
+        .saturating_add(shards.saturating_mul(SHARD_OVERHEAD))
+        .saturating_add(METADATA)
 }

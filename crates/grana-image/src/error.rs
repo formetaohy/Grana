@@ -11,6 +11,8 @@ pub enum Error {
     #[error(transparent)]
     Czi(#[from] grana_czi::Error),
     #[error(transparent)]
+    Nd2(#[from] grana_nd2::Error),
+    #[error(transparent)]
     Readout(#[from] grana_readout::Error),
     #[error(transparent)]
     Store(#[from] grana_store::Error),
@@ -36,6 +38,7 @@ impl Error {
             | Self::Zarr(_)
             | Self::Tiff(_)
             | Self::Czi(_)
+            | Self::Nd2(_)
             | Self::Readout(_)
             | Self::Store(_) => true,
         }

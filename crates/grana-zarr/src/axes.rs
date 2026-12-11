@@ -136,14 +136,15 @@ pub(crate) fn layout(axes: &[Axis], shape: &[u64], dataset: &Dataset) -> Result<
                 .to_string(),
         );
     }
-    let extent = Extent::new(
+    let extent = Extent::checked(
         dimension(shape[x])?,
         dimension(shape[y])?,
         match space[2] {
             Some(z) => dimension(shape[z])?,
             None => 1,
         },
-    );
+    )
+    .ok_or_else(|| "the image extent is outside the supported range".to_string())?;
     let frames = match time {
         Some(time) => dimension(shape[time])?,
         None => 1,

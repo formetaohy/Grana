@@ -199,6 +199,30 @@ impl Statistics {
         self.labels
     }
 
+    pub fn digest(self) -> u64 {
+        let mut value = 0x6a09_e667_f3bc_c909u64;
+        let mut mix = |word: u64| {
+            value = (value ^ word)
+                .wrapping_mul(0x0000_0100_0000_01b3)
+                .rotate_left(23);
+        };
+        mix(u64::from(self.intensity.min().to_bits()));
+        mix(u64::from(self.intensity.max().to_bits()));
+        mix(u64::from(self.distinct));
+        mix(u64::from(self.semantics.code()));
+        mix(u64::from(self.background.to_bits()));
+        mix(u64::from(self.noise.value().to_bits()));
+        mix(u64::from(self.noise.gradient().to_bits()));
+        match self.labels {
+            Some(labels) => {
+                mix(1);
+                mix(u64::from(labels));
+            }
+            None => mix(0),
+        };
+        value ^ (value >> 31)
+    }
+
     pub fn census(data: &VoxelData, no_data: Option<NoData>) -> Measured {
         let mut values = BTreeSet::new();
         let mut evidence = Evidence::empty();

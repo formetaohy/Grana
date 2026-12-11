@@ -3656,6 +3656,7 @@ dependencies = [
  "grana-dir",
  "grana-file",
  "grana-log",
+ "grana-nd2",
  "grana-readout",
  "grana-store",
  "grana-tiff",
@@ -3732,6 +3733,17 @@ dependencies = [
  "grana-geometry",
  "serde",
  "serde_json",
+ "thiserror 2.0.21",
+]
+
+[[package]]
+name = "grana-nd2"
+version = "0.2.3"
+dependencies = [
+ "flate2",
+ "grana-file",
+ "grana-store",
+ "grana-volume",
  "thiserror 2.0.21",
 ]
 
@@ -3984,7 +3996,6 @@ dependencies = [
  "openreadout-hcs",
  "openreadout-hdf5",
  "openreadout-lif",
- "openreadout-nd2",
  "openreadout-oif",
  "openreadout-oir",
  "openreadout-vsi",
@@ -6336,18 +6347,6 @@ dependencies = [
  "openreadout-core",
  "openreadout-tiff",
  "png",
- "roxmltree",
- "serde_json",
-]
-
-[[package]]
-name = "openreadout-nd2"
-version = "0.4.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "b08dff0776049771de4ce916326a4c418c20792a2895da8c11a8add5bb847822"
-dependencies = [
- "openreadout-codecs",
- "openreadout-core",
  "roxmltree",
  "serde_json",
 ]

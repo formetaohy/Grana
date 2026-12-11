@@ -32,6 +32,27 @@ impl Level {
         }
     }
 
+    pub fn digest(self) -> u64 {
+        let mut value = 0x6a09_e667_f3bc_c909u64;
+        let mut mix = |word: u64| {
+            value = (value ^ word)
+                .wrapping_mul(0x0000_0100_0000_01b3)
+                .rotate_left(23);
+        };
+        mix(u64::from(self.extent.x()));
+        mix(u64::from(self.extent.y()));
+        mix(u64::from(self.extent.z()));
+        for axis in 0..3 {
+            for component in self.basis.column(axis) {
+                mix(u64::from(component.to_bits()));
+            }
+        }
+        for component in self.origin {
+            mix(u64::from(component.to_bits()));
+        }
+        value ^ (value >> 31)
+    }
+
     pub fn extent(self) -> Extent {
         self.extent
     }

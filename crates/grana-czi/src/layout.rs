@@ -246,13 +246,14 @@ fn assemble(
             "the CZI subblocks claim more planes than they hold",
         ));
     }
-    let extent = Extent::new(
+    let extent = Extent::checked(
         u32::try_from(high[0] - i64::from(low[0]))
             .map_err(|_| Error::metadata(path, "the CZI subblock extent is too large"))?,
         u32::try_from(high[1] - i64::from(low[1]))
             .map_err(|_| Error::metadata(path, "the CZI subblock extent is too large"))?,
         depth,
-    );
+    )
+    .ok_or_else(|| Error::metadata(path, "the CZI subblock extent is too large"))?;
     if let Some(image) = image {
         if image.size_x.is_some_and(|size| size != extent.x())
             || image.size_y.is_some_and(|size| size != extent.y())
@@ -479,7 +480,8 @@ fn assemble_level(
             }
         }
     }
-    let extent = Extent::new(high[0], high[1], depth);
+    let extent = Extent::checked(high[0], high[1], depth)
+        .ok_or_else(|| Error::metadata(context.path, "a resolution level is too large"))?;
     let spacing = Spacing::new(
         context.spacing.x() * context.logical_extent[0] as f32 / extent.x() as f32,
         context.spacing.y() * context.logical_extent[1] as f32 / extent.y() as f32,

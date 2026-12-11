@@ -154,6 +154,11 @@ pub fn synthesize_file(spec: &Path, output: &Path) -> Result<(), Error> {
 }
 
 pub fn synthesize(spec: &Spec, output: &Path) -> Result<(), Error> {
+    if Extent::checked(spec.extent[0], spec.extent[1], spec.extent[2]).is_none() {
+        return Err(Error::Write(
+            "the synthetic extent is outside the supported range".to_string(),
+        ));
+    }
     let levels = spec.levels();
     let pyramid = spec.pyramid.unwrap_or(Pyramid::Derived);
     let filler = |block: Block| spec.fill(block);

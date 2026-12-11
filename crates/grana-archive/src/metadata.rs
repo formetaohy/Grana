@@ -489,7 +489,9 @@ pub fn levels_from<'a>(
     let mut levels = Vec::with_capacity(count);
     for (index, held) in resolved.iter().enumerate() {
         let extent = counts(&lookup, &format!("level.{index}.extent"))?;
-        let extent = Extent::new(extent[0], extent[1], extent[2]);
+        let extent = Extent::checked(extent[0], extent[1], extent[2]).ok_or_else(|| {
+            format!("the archive level {index} extent is outside the supported range")
+        })?;
         if extent != *held {
             return Err(format!(
                 "the archive level {index} holds {}x{}x{} and its pages hold {}x{}x{}",
@@ -528,7 +530,9 @@ pub fn spacings_from<'a>(
     let mut spacings = Vec::with_capacity(count);
     for (index, held) in resolved.iter().enumerate() {
         let extent = counts(&lookup, &format!("level.{index}.extent"))?;
-        let extent = Extent::new(extent[0], extent[1], extent[2]);
+        let extent = Extent::checked(extent[0], extent[1], extent[2]).ok_or_else(|| {
+            format!("the archive level {index} extent is outside the supported range")
+        })?;
         if extent != *held {
             return Err(format!(
                 "the archive level {index} holds {}x{}x{} and its pages hold {}x{}x{}",

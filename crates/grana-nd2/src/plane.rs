@@ -1,0 +1,58 @@
+use crate::Error;
+use crate::codec;
+use crate::container;
+use crate::store::Store;
+
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct FrameChunk {
+    pub(crate) payload_offset: u64,
+    pub(crate) data_len: u64,
+}
+
+pub(crate) fn frame_chunk(
+    store: &Store,
+    chunk_offset: u64,
+    frame: u32,
+) -> Result<FrameChunk, Error> {
+    let path = store.path();
+    let name = format!("ImageDataSeq|{frame}!");
+    let found = container::header(store, chunk_offset)?;
+    if found.name != name {
+        return Err(Error::metadata(
+            path,
+            format!(
+                "the chunk index says '{name}' but the chunk is '{}'",
+                found.name
+            ),
+        ));
+    }
+    if found.payload_offset.saturating_add(found.data_len) > store.length() {
+        return Err(Error::metadata(
+            path,
+            format!("frame chunk {name} extends past the end of the file"),
+        ));
+    }
+    Ok(FrameChunk {
+        payload_offset: found.payload_offset,
+        data_len: found.data_len,
+    })
+}
+
+pub(crate) fn decoded(
+    store: &Store,
+    chunk: &FrameChunk,
+    frame: u32,
+    frame_bytes: usize,
+) -> Result<Vec<u8>, Error> {
+    let path = store.path();
+    if chunk.data_len < 8 {
+        return Err(Error::metadata(
+            path,
+            format!("frame {frame} holds no pixel block"),
+        ));
+    }
+    let packed_len = usize::try_from(chunk.data_len - 8)
+        .map_err(|_| Error::metadata(path, format!("frame {frame} is too large")))?;
+    let packed = store.read(chunk.payload_offset + 8, packed_len)?;
+    codec::inflate(&packed, frame_bytes).map_err(|detail| Error::read(path, detail))
+}

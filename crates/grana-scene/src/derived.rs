@@ -1,6 +1,6 @@
 use std::sync::Arc;
 
-use grana_sync::Mutex;
+use grana_sync::{Mutex, MutexGuard};
 
 use grana_object::{Mask, rasterize};
 use grana_optics::Psf;
@@ -803,39 +803,35 @@ impl MaskChannel {
         self.source
     }
 
+    fn bound(&self) -> MutexGuard<'_, Bound> {
+        self.bound.lock_or_reset(|bound| {
+            bound.stamp = bound.stamp.wrapping_add(1);
+            grana_log::alert!("the mask binding lock was poisoned; the binding is refreshed");
+        })
+    }
+
     pub(crate) fn gate(&self) -> Arc<MaskGate> {
-        let bound = self
-            .bound
-            .lock()
-            .expect("the mask binding lock was poisoned");
-        Arc::clone(&bound.gate)
+        Arc::clone(&self.bound().gate)
     }
 
     pub fn radius(&self) -> f32 {
-        self.bound
-            .lock()
-            .expect("the mask binding lock was poisoned")
-            .radius
+        self.bound().radius
     }
 
     pub fn stamp(&self) -> u64 {
-        self.bound
-            .lock()
-            .expect("the mask binding lock was poisoned")
-            .stamp
+        self.bound().stamp
     }
 
     pub(crate) fn refresh(&self, gate: Arc<MaskGate>, radius: f32, stamp: u64) -> bool {
-        let mut held = self
-            .bound
-            .lock()
-            .expect("the mask binding lock was poisoned");
+        let mut held = self.bound();
         if held.stamp == stamp {
             return false;
         }
-        held.gate = gate;
-        held.radius = radius;
-        held.stamp = stamp;
+        *held = Bound {
+            gate,
+            radius,
+            stamp,
+        };
         true
     }
 

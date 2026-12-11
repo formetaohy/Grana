@@ -51,6 +51,15 @@ pub struct Claim {
     bytes: u64,
 }
 
+fn poisoned(claims: &mut Claims) {
+    *claims = Claims {
+        render: u64::MAX,
+        inference: u64::MAX,
+        export: u64::MAX,
+    };
+    grana_log::alert!("the graphics ledger lock was poisoned; the budget is treated as exhausted");
+}
+
 impl Ledger {
     pub fn of(memory: &Memory) -> Arc<Self> {
         Arc::new(Self {
@@ -98,9 +107,7 @@ impl Ledger {
     }
 
     fn claims(&self) -> MutexGuard<'_, Claims> {
-        self.claims
-            .lock()
-            .expect("the graphics ledger lock was poisoned")
+        self.claims.lock_or_reset(poisoned)
     }
 }
 

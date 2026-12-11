@@ -97,6 +97,31 @@ impl Pyramid {
         }
     }
 
+    pub fn digest(&self) -> u64 {
+        let mut value = 0x6a09_e667_f3bc_c909u64;
+        let mut mix = |word: u64| {
+            value = (value ^ word)
+                .wrapping_mul(0x0000_0100_0000_01b3)
+                .rotate_left(23);
+        };
+        mix(self.levels.len() as u64);
+        for level in &self.levels {
+            mix(level.digest());
+        }
+        mix(self.stored as u64);
+        mix(self.channels.len() as u64);
+        for channel in &self.channels {
+            mix(channel.digest());
+        }
+        mix(u64::from(self.frames));
+        mix(u64::from(self.frame_interval.to_bits()));
+        for component in self.placement {
+            mix(u64::from(component.to_bits()));
+        }
+        mix(u64::from(self.calibration.index()));
+        value ^ (value >> 31)
+    }
+
     pub fn levels(&self) -> &[Level] {
         &self.levels
     }

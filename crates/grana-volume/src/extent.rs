@@ -11,7 +11,24 @@ impl Extent {
             x > 0 && y > 0 && z > 0,
             "extent dimensions must be positive"
         );
+        assert!(
+            Self::checked(x, y, z).is_some(),
+            "the extent voxel count must fit in u64"
+        );
         Self { x, y, z }
+    }
+
+    pub const fn checked(x: u32, y: u32, z: u32) -> Option<Self> {
+        if x == 0 || y == 0 || z == 0 {
+            return None;
+        }
+        match (x as u64).checked_mul(y as u64) {
+            Some(stem) => match stem.checked_mul(z as u64) {
+                Some(_) => Some(Self { x, y, z }),
+                None => None,
+            },
+            None => None,
+        }
     }
 
     pub const fn x(self) -> u32 {

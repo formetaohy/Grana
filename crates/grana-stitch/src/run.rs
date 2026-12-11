@@ -278,7 +278,8 @@ impl Mosaic {
             .map_err(|_| Error::new("the mosaic is wider than the image format holds"))?;
         let height = u32::try_from(max.y - min.y)
             .map_err(|_| Error::new("the mosaic is taller than the image format holds"))?;
-        let canvas = Extent::new(width, height, extent.z());
+        let canvas = Extent::checked(width, height, extent.z())
+            .ok_or_else(|| Error::new("the mosaic is wider than the image format holds"))?;
         let origin = positions[0][0];
         let shift = [
             spacing.x()

@@ -149,8 +149,7 @@ fn pages() -> &'static Cache {
 pub(crate) fn dataset(tag: &str) -> u32 {
     let mut datasets = DATASETS
         .get_or_init(|| Mutex::new(Datasets::default()))
-        .lock()
-        .expect("the dataset registry lock was poisoned");
+        .lock_or_reset(|datasets| datasets.ids.clear());
     if let Some(id) = datasets.ids.get(tag) {
         return *id;
     }

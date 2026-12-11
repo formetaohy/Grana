@@ -6,50 +6,35 @@ pub const START: u64 = 0xcbf2_9ce4_8422_2325;
 
 const PRIME: u64 = 0x0000_0100_0000_01b3;
 
-#[derive(Clone, Copy, Debug, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct Stamp {
     length: u64,
-    modified: Option<u128>,
-    created: Option<u128>,
-    file: Option<u64>,
-}
-
-fn known<T: PartialEq>(left: Option<T>, right: Option<T>) -> bool {
-    matches!((left, right), (Some(wanted), Some(held)) if wanted == held)
-}
-
-impl std::hash::Hash for Stamp {
-    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
-        self.length.hash(state);
-        self.modified.hash(state);
-        self.created.hash(state);
-        self.file.hash(state);
-    }
-}
-
-impl PartialEq for Stamp {
-    fn eq(&self, other: &Self) -> bool {
-        self.length == other.length
-            && known(self.modified, other.modified)
-            && known(self.created, other.created)
-            && known(self.file, other.file)
-    }
+    modified: u128,
+    created: u128,
+    file: u64,
 }
 
 impl Stamp {
     pub fn of(path: &Path, metadata: &Metadata) -> Self {
         Self {
             length: metadata.len(),
-            modified: stamp(metadata.modified()),
-            created: stamp(metadata.created()),
-            file: file_stamp(path, metadata),
+            modified: stamp_or_zero(metadata.modified()),
+            created: stamp_or_zero(metadata.created()),
+            file: file_stamp(path, metadata).unwrap_or(0),
         }
     }
 
     pub fn held(path: &Path) -> Option<Self> {
-        std::fs::metadata(path)
-            .ok()
-            .map(|metadata| Self::of(path, &metadata))
+        let metadata = std::fs::metadata(path).ok()?;
+        let modified = stamp(metadata.modified())?;
+        let created = stamp(metadata.created())?;
+        let file = file_stamp(path, &metadata)?;
+        Some(Self {
+            length: metadata.len(),
+            modified,
+            created,
+            file,
+        })
     }
 }
 
@@ -59,23 +44,9 @@ pub fn identity(path: &Path, metadata: &Metadata) -> u64 {
     let mut hash = mix_bytes(START, resolved.to_string_lossy().as_bytes());
     hash = mix_bytes(hash, &[0xff]);
     hash = mix(hash, stamp.length);
-    hash = mix_option128(hash, stamp.modified);
-    hash = mix_option128(hash, stamp.created);
-    mix_option(hash, stamp.file)
-}
-
-fn mix_option128(hash: u64, value: Option<u128>) -> u64 {
-    match value {
-        Some(value) => mix128(mix(hash, 1), value),
-        None => mix(hash, 0),
-    }
-}
-
-fn mix_option(hash: u64, value: Option<u64>) -> u64 {
-    match value {
-        Some(value) => mix(mix(hash, 1), value),
-        None => mix(hash, 0),
-    }
+    hash = mix128(hash, stamp.modified);
+    hash = mix128(hash, stamp.created);
+    mix(hash, stamp.file)
 }
 
 pub fn modified(metadata: &Metadata) -> u128 {

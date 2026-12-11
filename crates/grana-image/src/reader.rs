@@ -14,6 +14,7 @@ pub enum Format {
     Zarr,
     Tiff,
     Czi,
+    Nd2,
     Readout,
 }
 
@@ -21,6 +22,7 @@ pub(crate) enum Reader {
     Zarr(grana_zarr::Image),
     Tiff(grana_tiff::Image),
     Czi(grana_czi::Image),
+    Nd2(grana_nd2::Image),
     Readout(grana_readout::Image),
 }
 
@@ -50,6 +52,22 @@ impl Reader {
                 })
                 .collect();
             return Ok((Self::Czi(image), scenes));
+        }
+        if is_nd2(path)? {
+            let image = grana_nd2::Image::open(path, series)?;
+            let scenes = image
+                .scenes()
+                .iter()
+                .map(|scene| {
+                    Series::new(
+                        scene.extent(),
+                        scene.channels(),
+                        scene.frames(),
+                        scene.name().map(str::to_string),
+                    )
+                })
+                .collect();
+            return Ok((Self::Nd2(image), scenes));
         }
         if is_tiff(path)? {
             let image = grana_tiff::Image::open(path, series)?;
@@ -104,6 +122,7 @@ impl Reader {
             Self::Zarr(image) => image.pyramid(),
             Self::Tiff(image) => image.pyramid(),
             Self::Czi(image) => image.pyramid(),
+            Self::Nd2(image) => image.pyramid(),
             Self::Readout(image) => image.pyramid(),
         }
     }
@@ -113,6 +132,7 @@ impl Reader {
             Self::Zarr(image) => image.name(),
             Self::Tiff(image) => image.name(),
             Self::Czi(image) => image.name(),
+            Self::Nd2(image) => image.name(),
             Self::Readout(image) => image.name(),
         }
     }
@@ -122,6 +142,7 @@ impl Reader {
             Self::Zarr(_) => Some(Format::Zarr),
             Self::Tiff(_) => Some(Format::Tiff),
             Self::Czi(_) => Some(Format::Czi),
+            Self::Nd2(_) => Some(Format::Nd2),
             Self::Readout(_) => Some(Format::Readout),
         }
     }
@@ -129,28 +150,28 @@ impl Reader {
     pub(crate) fn family(&self) -> Option<grana_readout::Family> {
         match self {
             Self::Readout(image) => Some(image.family()),
-            Self::Zarr(_) | Self::Tiff(_) | Self::Czi(_) => None,
+            Self::Zarr(_) | Self::Tiff(_) | Self::Czi(_) | Self::Nd2(_) => None,
         }
     }
 
     pub(crate) fn transfer(&self) -> Option<Arc<grana_zarr::Transfer>> {
         match self {
             Self::Zarr(image) => image.transfer(),
-            Self::Tiff(_) | Self::Czi(_) | Self::Readout(_) => None,
+            Self::Tiff(_) | Self::Czi(_) | Self::Nd2(_) | Self::Readout(_) => None,
         }
     }
 
     pub(crate) fn labels(&self) -> Result<Labels, Error> {
         match self {
             Self::Zarr(image) => Ok(image.labels()?),
-            Self::Tiff(_) | Self::Czi(_) | Self::Readout(_) => Ok(Labels::empty()),
+            Self::Tiff(_) | Self::Czi(_) | Self::Nd2(_) | Self::Readout(_) => Ok(Labels::empty()),
         }
     }
 
     pub(crate) fn decode(&self) -> Option<grana_zarr::Decode> {
         match self {
             Self::Zarr(image) => Some(image.decode()),
-            Self::Tiff(_) | Self::Czi(_) | Self::Readout(_) => None,
+            Self::Tiff(_) | Self::Czi(_) | Self::Nd2(_) | Self::Readout(_) => None,
         }
     }
 
@@ -158,7 +179,7 @@ impl Reader {
         match self {
             Self::Zarr(image) => image.identity(),
             Self::Tiff(image) => Some(image.stamp()),
-            Self::Czi(_) | Self::Readout(_) => None,
+            Self::Czi(_) | Self::Nd2(_) | Self::Readout(_) => None,
         }
     }
 
@@ -171,7 +192,7 @@ impl Reader {
         match self {
             Self::Zarr(image) => Ok(image.empty(time, level, coord)?),
             Self::Tiff(image) => Ok(image.empty(time, level, coord)?),
-            Self::Czi(_) | Self::Readout(_) => Ok(None),
+            Self::Czi(_) | Self::Nd2(_) | Self::Readout(_) => Ok(None),
         }
     }
 
@@ -190,6 +211,7 @@ impl Reader {
             Self::Zarr(image) => Ok(image.read_region(time, level, channel, x, y, z)?),
             Self::Tiff(image) => Ok(image.read_region(time, level, channel, x, y, z)?),
             Self::Czi(image) => Ok(image.read_region(time, level, channel, x, y, z)?),
+            Self::Nd2(image) => Ok(image.read_region(time, level, channel, x, y, z)?),
             Self::Readout(image) => Ok(image.read_region(time, level, channel, x, y, z)?),
         }
     }
@@ -223,7 +245,7 @@ impl Reader {
                 Ok(image.stamps(level, time, channel, 0..extent.x(), 0..extent.y(), z)?)
             }
             Self::Tiff(image) => Ok(Some(image.stamp())),
-            Self::Czi(_) | Self::Readout(_) => Ok(Some(0)),
+            Self::Czi(_) | Self::Nd2(_) | Self::Readout(_) => Ok(Some(0)),
         }
     }
 
@@ -360,6 +382,14 @@ fn is_czi(path: &Path) -> Result<bool, Error> {
     magic(path, 10).map(|magic| magic.as_deref().is_some_and(|magic| magic == b"ZISRAWFILE"))
 }
 
+fn is_nd2(path: &Path) -> Result<bool, Error> {
+    magic(path, 4).map(|magic| {
+        magic
+            .as_deref()
+            .is_some_and(|magic| magic == [0xDA, 0xCE, 0xBE, 0x0A])
+    })
+}
+
 fn magic(path: &Path, length: usize) -> Result<Option<Vec<u8>>, Error> {
     let mut file = File::open(path).map_err(|error| Error::Open {
         path: path.to_path_buf(),
@@ -392,6 +422,7 @@ pub fn is_image(path: &Path) -> bool {
 
 fn recognised(prefix: &[u8]) -> bool {
     prefix.starts_with(b"ZISRAWFILE")
+        || prefix.starts_with(&[0xDA, 0xCE, 0xBE, 0x0A])
         || matches!(
             prefix.get(..4),
             Some(b"II*\0" | b"MM\0*" | b"II+\0" | b"MM\0+")
@@ -420,6 +451,9 @@ pub fn series_count(path: &Path) -> Result<usize, Error> {
     if is_czi(path)? {
         return Ok(grana_czi::scene_count(path)?);
     }
+    if is_nd2(path)? {
+        return Ok(grana_nd2::scene_count(path)?);
+    }
     if grana_readout::is_supported(path) {
         return Ok(grana_readout::scene_count(path)?);
     }
@@ -442,6 +476,12 @@ pub fn series_names(path: &Path) -> Result<Vec<Option<String>>, Error> {
     }
     if is_czi(path)? {
         return Ok(grana_czi::scenes(path)?
+            .into_iter()
+            .map(|scene| scene.name().map(str::to_string))
+            .collect());
+    }
+    if is_nd2(path)? {
+        return Ok(grana_nd2::scenes(path)?
             .into_iter()
             .map(|scene| scene.name().map(str::to_string))
             .collect());
@@ -569,6 +609,9 @@ pub fn dataset_name(path: &Path) -> String {
     }
     if name.to_ascii_lowercase().ends_with(".czi") {
         return grana_czi::dataset_name(Path::new(name));
+    }
+    if name.to_ascii_lowercase().ends_with(".nd2") {
+        return grana_nd2::dataset_name(Path::new(name));
     }
     if grana_readout::has_extension(Path::new(name)) {
         return grana_readout::dataset_name(Path::new(name));
