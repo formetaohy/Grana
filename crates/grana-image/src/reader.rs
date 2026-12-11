@@ -4,8 +4,8 @@ use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+use grana_format::zarr::{Labels, Plate};
 use grana_volume::{Extent, Pyramid, VoxelData};
-use grana_zarr::{Labels, Plate};
 
 use crate::{Error, Series, Source};
 
@@ -19,11 +19,11 @@ pub enum Format {
 }
 
 pub(crate) enum Reader {
-    Zarr(grana_zarr::Image),
-    Tiff(grana_tiff::Image),
-    Czi(grana_czi::Image),
-    Nd2(grana_nd2::Image),
-    Readout(grana_readout::Image),
+    Zarr(grana_format::zarr::Image),
+    Tiff(grana_format::tiff::Image),
+    Czi(grana_format::czi::Image),
+    Nd2(grana_format::nd2::Image),
+    Readout(grana_format::readout::Image),
 }
 
 impl Reader {
@@ -33,12 +33,12 @@ impl Reader {
         group: Option<&str>,
     ) -> Result<(Self, Vec<Series>), Error> {
         if path.is_dir() {
-            let root = grana_zarr::Root::local(path)?;
+            let root = grana_format::zarr::Root::local(path)?;
             let (image, series) = open_zarr(root, path, series, group)?;
             return Ok((Self::Zarr(image), series));
         }
         if is_czi(path)? {
-            let image = grana_czi::Image::open(path, series)?;
+            let image = grana_format::czi::Image::open(path, series)?;
             let scenes = image
                 .scenes()
                 .iter()
@@ -54,7 +54,7 @@ impl Reader {
             return Ok((Self::Czi(image), scenes));
         }
         if is_nd2(path)? {
-            let image = grana_nd2::Image::open(path, series)?;
+            let image = grana_format::nd2::Image::open(path, series)?;
             let scenes = image
                 .scenes()
                 .iter()
@@ -70,7 +70,7 @@ impl Reader {
             return Ok((Self::Nd2(image), scenes));
         }
         if is_tiff(path)? {
-            let image = grana_tiff::Image::open(path, series)?;
+            let image = grana_format::tiff::Image::open(path, series)?;
             let series = image
                 .series()
                 .iter()
@@ -85,8 +85,8 @@ impl Reader {
                 .collect();
             return Ok((Self::Tiff(image), series));
         }
-        if grana_readout::is_supported(path) {
-            let image = grana_readout::Image::open(path, series)?;
+        if grana_format::readout::is_supported(path) {
+            let image = grana_format::readout::Image::open(path, series)?;
             let scenes = image
                 .scenes()
                 .iter()
@@ -112,7 +112,7 @@ impl Reader {
         series: usize,
         group: Option<&str>,
     ) -> Result<(Self, Vec<Series>), Error> {
-        let root = grana_zarr::Root::remote(url)?;
+        let root = grana_format::zarr::Root::remote(url)?;
         let (image, series) = open_zarr(root, Path::new(url), series, group)?;
         Ok((Self::Zarr(image), series))
     }
@@ -147,14 +147,14 @@ impl Reader {
         }
     }
 
-    pub(crate) fn family(&self) -> Option<grana_readout::Family> {
+    pub(crate) fn family(&self) -> Option<grana_format::readout::Family> {
         match self {
             Self::Readout(image) => Some(image.family()),
             Self::Zarr(_) | Self::Tiff(_) | Self::Czi(_) | Self::Nd2(_) => None,
         }
     }
 
-    pub(crate) fn transfer(&self) -> Option<Arc<grana_zarr::Transfer>> {
+    pub(crate) fn transfer(&self) -> Option<Arc<grana_format::zarr::Transfer>> {
         match self {
             Self::Zarr(image) => image.transfer(),
             Self::Tiff(_) | Self::Czi(_) | Self::Nd2(_) | Self::Readout(_) => None,
@@ -168,7 +168,7 @@ impl Reader {
         }
     }
 
-    pub(crate) fn decode(&self) -> Option<grana_zarr::Decode> {
+    pub(crate) fn decode(&self) -> Option<grana_format::zarr::Decode> {
         match self {
             Self::Zarr(image) => Some(image.decode()),
             Self::Tiff(_) | Self::Czi(_) | Self::Nd2(_) | Self::Readout(_) => None,
@@ -255,14 +255,14 @@ impl Reader {
 }
 
 fn open_zarr(
-    root: grana_zarr::Root,
+    root: grana_format::zarr::Root,
     location: &Path,
     series: usize,
     group: Option<&str>,
-) -> Result<(grana_zarr::Image, Vec<Series>), Error> {
-    let plate = grana_zarr::group_kind(&root)? == grana_zarr::GroupKind::Plate;
+) -> Result<(grana_format::zarr::Image, Vec<Series>), Error> {
+    let plate = grana_format::zarr::group_kind(&root)? == grana_format::zarr::GroupKind::Plate;
     if let Some(group) = group {
-        let image = grana_zarr::Image::open_root(root.clone(), group)?;
+        let image = grana_format::zarr::Image::open_root(root.clone(), group)?;
         let listed = if plate {
             vec![Series::of(image.pyramid())]
         } else if let Some(collection) = collection_of_root(&root)? {
@@ -279,7 +279,7 @@ fn open_zarr(
         });
     }
     let Some(collection) = collection_of_root(&root)? else {
-        let image = grana_zarr::Image::open_root(root, "/")?;
+        let image = grana_format::zarr::Image::open_root(root, "/")?;
         let listed = single_series(image.pyramid(), location, series)?;
         return Ok((image, listed));
     };
@@ -292,16 +292,16 @@ fn open_zarr(
                 collection.series().len()
             ),
         })?;
-    let image = grana_zarr::Image::open_root(root.clone(), entry.path())?;
+    let image = grana_format::zarr::Image::open_root(root.clone(), entry.path())?;
     let listed = collection_series(&root, &collection, series, &image)?;
     Ok((image, listed))
 }
 
 fn collection_series(
-    root: &grana_zarr::Root,
-    collection: &grana_zarr::Collection,
+    root: &grana_format::zarr::Root,
+    collection: &grana_format::zarr::Collection,
     selected: usize,
-    opened: &grana_zarr::Image,
+    opened: &grana_format::zarr::Image,
 ) -> Result<Vec<Series>, Error> {
     let unresolved = collection
         .series()
@@ -310,7 +310,7 @@ fn collection_series(
         .filter(|(index, entry)| *index != selected && entry.outline().is_none())
         .map(|(_, entry)| entry.path())
         .collect::<Vec<_>>();
-    let mut resolved = grana_zarr::outlines(root, &unresolved)?.into_iter();
+    let mut resolved = grana_format::zarr::outlines(root, &unresolved)?.into_iter();
     let mut listed = Vec::with_capacity(collection.series().len());
     for (index, entry) in collection.series().iter().enumerate() {
         let name = entry.name().map(str::to_string);
@@ -350,11 +350,11 @@ fn single_series(pyramid: &Pyramid, path: &Path, series: usize) -> Result<Vec<Se
     Ok(vec![Series::of(pyramid)])
 }
 
-pub(crate) fn plate_of_root(root: &grana_zarr::Root) -> Result<Option<Plate>, Error> {
-    if grana_zarr::group_kind(root)? != grana_zarr::GroupKind::Plate {
+pub(crate) fn plate_of_root(root: &grana_format::zarr::Root) -> Result<Option<Plate>, Error> {
+    if grana_format::zarr::group_kind(root)? != grana_format::zarr::GroupKind::Plate {
         return Ok(None);
     }
-    let plate = grana_zarr::open_plate(root)?;
+    let plate = grana_format::zarr::open_plate(root)?;
     if plate.is_empty() {
         return Err(Error::Unsupported {
             path: PathBuf::from(root.display()),
@@ -365,9 +365,9 @@ pub(crate) fn plate_of_root(root: &grana_zarr::Root) -> Result<Option<Plate>, Er
 }
 
 pub(crate) fn collection_of_root(
-    root: &grana_zarr::Root,
-) -> Result<Option<grana_zarr::Collection>, Error> {
-    Ok(grana_zarr::collection(root)?)
+    root: &grana_format::zarr::Root,
+) -> Result<Option<grana_format::zarr::Collection>, Error> {
+    Ok(grana_format::zarr::collection(root)?)
 }
 
 fn is_tiff(path: &Path) -> Result<bool, Error> {
@@ -417,7 +417,7 @@ pub fn is_image(path: &Path) -> bool {
     {
         return true;
     }
-    grana_readout::has_extension(path) && grana_readout::is_supported(path)
+    grana_format::readout::has_extension(path) && grana_format::readout::is_supported(path)
 }
 
 fn recognised(prefix: &[u8]) -> bool {
@@ -446,24 +446,24 @@ fn prefix(path: &Path, limit: usize) -> Option<Vec<u8>> {
 
 pub fn series_count(path: &Path) -> Result<usize, Error> {
     if path.is_dir() {
-        return series_count_at(&grana_zarr::Root::local(path)?);
+        return series_count_at(&grana_format::zarr::Root::local(path)?);
     }
     if is_czi(path)? {
-        return Ok(grana_czi::scene_count(path)?);
+        return Ok(grana_format::czi::scene_count(path)?);
     }
     if is_nd2(path)? {
-        return Ok(grana_nd2::scene_count(path)?);
+        return Ok(grana_format::nd2::scene_count(path)?);
     }
-    if grana_readout::is_supported(path) {
-        return Ok(grana_readout::scene_count(path)?);
+    if grana_format::readout::is_supported(path) {
+        return Ok(grana_format::readout::scene_count(path)?);
     }
     if is_tiff(path)? {
-        return Ok(grana_tiff::series_count(path)?);
+        return Ok(grana_format::tiff::series_count(path)?);
     }
     Ok(1)
 }
 
-fn series_count_at(root: &grana_zarr::Root) -> Result<usize, Error> {
+fn series_count_at(root: &grana_format::zarr::Root) -> Result<usize, Error> {
     if let Some(plate) = plate_of_root(root)? {
         return Ok(plate.len().max(1));
     }
@@ -472,33 +472,33 @@ fn series_count_at(root: &grana_zarr::Root) -> Result<usize, Error> {
 
 pub fn series_names(path: &Path) -> Result<Vec<Option<String>>, Error> {
     if path.is_dir() {
-        return series_names_at(&grana_zarr::Root::local(path)?);
+        return series_names_at(&grana_format::zarr::Root::local(path)?);
     }
     if is_czi(path)? {
-        return Ok(grana_czi::scenes(path)?
+        return Ok(grana_format::czi::scenes(path)?
             .into_iter()
             .map(|scene| scene.name().map(str::to_string))
             .collect());
     }
     if is_nd2(path)? {
-        return Ok(grana_nd2::scenes(path)?
+        return Ok(grana_format::nd2::scenes(path)?
             .into_iter()
             .map(|scene| scene.name().map(str::to_string))
             .collect());
     }
-    if grana_readout::is_supported(path) {
-        return Ok(grana_readout::scenes(path)?
+    if grana_format::readout::is_supported(path) {
+        return Ok(grana_format::readout::scenes(path)?
             .into_iter()
             .map(|scene| scene.name().map(str::to_string))
             .collect());
     }
     if is_tiff(path)? {
-        return Ok(grana_tiff::series_names(path)?);
+        return Ok(grana_format::tiff::series_names(path)?);
     }
     Ok(Vec::new())
 }
 
-fn series_names_at(root: &grana_zarr::Root) -> Result<Vec<Option<String>>, Error> {
+fn series_names_at(root: &grana_format::zarr::Root) -> Result<Vec<Option<String>>, Error> {
     if let Some(plate) = plate_of_root(root)? {
         return Ok(plate
             .fields()
@@ -521,14 +521,17 @@ pub fn series_group(path: &Path, series: usize) -> Result<Option<String>, Error>
     if !path.is_dir() {
         return Ok(None);
     }
-    series_group_at(&grana_zarr::Root::local(path)?, series)
+    series_group_at(&grana_format::zarr::Root::local(path)?, series)
 }
 
 pub(crate) fn remote_series_group(url: &str, series: usize) -> Result<Option<String>, Error> {
-    series_group_at(&grana_zarr::Root::remote(url)?, series)
+    series_group_at(&grana_format::zarr::Root::remote(url)?, series)
 }
 
-fn series_group_at(root: &grana_zarr::Root, series: usize) -> Result<Option<String>, Error> {
+fn series_group_at(
+    root: &grana_format::zarr::Root,
+    series: usize,
+) -> Result<Option<String>, Error> {
     if let Some(plate) = plate_of_root(root)? {
         let field = plate.field(series).ok_or_else(|| Error::Unsupported {
             path: PathBuf::from(root.display()),
@@ -560,9 +563,9 @@ pub fn plate(source: &Source) -> Result<Option<Plate>, Error> {
             if !path.is_dir() {
                 return Ok(None);
             }
-            plate_of_root(&grana_zarr::Root::local(path)?)
+            plate_of_root(&grana_format::zarr::Root::local(path)?)
         }
-        Source::Remote { url, .. } => plate_of_root(&grana_zarr::Root::remote(url)?),
+        Source::Remote { url, .. } => plate_of_root(&grana_format::zarr::Root::remote(url)?),
     }
 }
 
@@ -570,11 +573,11 @@ pub fn plate_at(path: &Path) -> Result<Option<Plate>, Error> {
     if !path.is_dir() || !is_zarr(path) {
         return Ok(None);
     }
-    plate_of_root(&grana_zarr::Root::local(path)?)
+    plate_of_root(&grana_format::zarr::Root::local(path)?)
 }
 
 pub fn is_remote(location: &str) -> bool {
-    grana_zarr::Root::remote(location).is_ok()
+    grana_format::zarr::Root::remote(location).is_ok()
 }
 
 pub fn resolve_series(source: &Source) -> Result<Source, Error> {
@@ -608,13 +611,13 @@ pub fn dataset_name(path: &Path) -> String {
         return stem.to_string();
     }
     if name.to_ascii_lowercase().ends_with(".czi") {
-        return grana_czi::dataset_name(Path::new(name));
+        return grana_format::czi::dataset_name(Path::new(name));
     }
     if name.to_ascii_lowercase().ends_with(".nd2") {
-        return grana_nd2::dataset_name(Path::new(name));
+        return grana_format::nd2::dataset_name(Path::new(name));
     }
-    if grana_readout::has_extension(Path::new(name)) {
-        return grana_readout::dataset_name(Path::new(name));
+    if grana_format::readout::has_extension(Path::new(name)) {
+        return grana_format::readout::dataset_name(Path::new(name));
     }
-    grana_tiff::dataset_name(Path::new(name))
+    grana_format::tiff::dataset_name(Path::new(name))
 }

@@ -174,7 +174,7 @@ impl Encode for Source {
             Self::File { name, path, series } => {
                 writer.u8(1);
                 writer.string(name);
-                writer.string(&path.to_string_lossy());
+                path.encode(writer);
                 writer.u32(u32::try_from(*series).expect("a series index fits a project"));
             }
             Self::Remote { name, url, series } => {

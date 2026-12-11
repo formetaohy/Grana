@@ -26,7 +26,7 @@ grana-page = { workspace = true }
 grana-raster = { workspace = true }
 grana-render = { workspace = true }
 grana-scene = { workspace = true }
-grana-tiff = { workspace = true }
+grana-format = { workspace = true }
 grana-text = { workspace = true }
 grana-ui = { workspace = true }
 grana-vector = { workspace = true }

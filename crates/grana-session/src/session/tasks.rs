@@ -4,6 +4,7 @@ use grana_i18n::task::Label;
 use std::path::PathBuf;
 use std::sync::Arc;
 
+use grana_format::zarr::Written;
 use grana_measure::{ColumnValues, Plot, Table};
 use grana_mesh::Format as MeshFormat;
 use grana_pipeline::export::Summary;
@@ -12,7 +13,6 @@ use grana_scene::{
     TableRequest,
 };
 use grana_volume::Intensity;
-use grana_zarr::Written;
 
 use super::Session;
 use super::dataset::DatasetExport;

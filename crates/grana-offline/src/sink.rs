@@ -98,7 +98,7 @@ impl Sink {
                 };
                 let cancel = AtomicBool::new(false);
                 let mut progress = |_: usize, _: usize| {};
-                grana_tiff::write_archive(
+                grana_format::tiff::write_archive(
                     path,
                     &mut ImageSpec {
                         name: &name,

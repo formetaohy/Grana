@@ -45,9 +45,10 @@ impl Channel {
     }
 
     pub(crate) fn retint(&mut self, tint: [f32; 3]) {
-        let transfer = self.transfer.retinted(self.tint, tint);
-        self.set_tint(tint);
-        self.set_transfer(transfer);
+        if let Some(transfer) = self.transfer.retinted(self.tint, tint) {
+            self.set_tint(tint);
+            self.set_transfer(transfer);
+        }
     }
 
     pub fn transfer(&self) -> &TransferFunction {

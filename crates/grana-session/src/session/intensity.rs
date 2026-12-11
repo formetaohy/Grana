@@ -1,8 +1,8 @@
 use glam::Vec3;
+use grana_format::readout::{ImportedFilament, ImportedSpot, ImportedSurface};
 use grana_geometry::Ellipsoid;
 use grana_object::{SampleAccumulator, SampleStatistics};
 use grana_pipeline::Channels;
-use grana_readout::{ImportedFilament, ImportedSpot, ImportedSurface};
 use grana_scene::Drifts;
 use grana_volume::Level;
 

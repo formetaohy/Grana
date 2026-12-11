@@ -1,5 +1,6 @@
 use super::*;
 use crate::schema::{Digest, Layer, Versions};
+use crate::window::Window;
 
 #[derive(Clone, Copy)]
 pub(super) struct Signature<'a> {
@@ -10,6 +11,51 @@ pub(super) struct Signature<'a> {
 }
 
 impl Signature<'_> {
+    pub(super) fn frame(
+        self,
+        window: Window,
+        time: u32,
+        size: [u32; 2],
+        viewport: [u32; 4],
+        exposure: f32,
+        transparent: bool,
+    ) -> u64 {
+        let classification = self.classification();
+        let appearance = self.appearance();
+        let Self {
+            data,
+            versions,
+            channels,
+            content,
+        } = self;
+        let mut digest = Digest::new();
+        digest.mix(classification);
+        digest.mix(appearance);
+        digest.mix(content);
+        digest.mix(channels);
+        digest.mix(versions.splats());
+        digest.mix(lens(data));
+        for axis in data.view_projection {
+            for value in axis {
+                digest.real(value);
+            }
+        }
+        digest.mix(window.target as u64);
+        digest.mix(window.last as u64);
+        digest.mix(window.pin as u64);
+        digest.mix(window.capacity as u64);
+        digest.mix(u64::from(time));
+        digest.mix(u64::from(size[0]));
+        digest.mix(u64::from(size[1]));
+        for value in viewport {
+            digest.mix(u64::from(value));
+        }
+        digest.real(exposure);
+        digest.flag(transparent);
+        let stamp = digest.finish();
+        std::num::NonZeroU64::new(stamp).map_or(1, std::num::NonZeroU64::get)
+    }
+
     pub(super) fn classification(self) -> u64 {
         let Self { data, versions, .. } = self;
         let mut digest = Digest::new();

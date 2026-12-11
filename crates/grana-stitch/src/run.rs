@@ -124,7 +124,7 @@ pub fn stitch(request: &Request, cancel: &Cancel) -> Result<Summary, Error> {
         progress: &mut progress,
         sidecar: Some((crate::manifest::FILE, &manifest)),
     };
-    let written = grana_zarr::write_image(&request.output, &mut image)
+    let written = grana_format::zarr::write_image(&request.output, &mut image)
         .map_err(|error| Error::new(error.to_string()))?;
     Ok(Summary {
         width: mosaic.extent.x(),

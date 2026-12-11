@@ -77,7 +77,7 @@ impl Image {
         self.vault.reader().name()
     }
 
-    pub fn transfer(&self) -> Option<Arc<grana_zarr::Transfer>> {
+    pub fn transfer(&self) -> Option<Arc<grana_format::zarr::Transfer>> {
         self.vault.reader().transfer()
     }
 
@@ -85,11 +85,11 @@ impl Image {
         &self.pyramid
     }
 
-    pub fn decode(&self) -> Option<grana_zarr::Decode> {
+    pub fn decode(&self) -> Option<grana_format::zarr::Decode> {
         self.vault.reader().decode()
     }
 
-    pub fn labels(&self) -> Result<grana_zarr::Labels, Error> {
+    pub fn labels(&self) -> Result<grana_format::zarr::Labels, Error> {
         self.vault.reader().labels()
     }
 
@@ -112,7 +112,7 @@ impl Image {
             .stamp_range(&self.pyramid, time, level, channel, z)
     }
 
-    pub fn family(&self) -> Option<grana_readout::Family> {
+    pub fn family(&self) -> Option<grana_format::readout::Family> {
         self.vault.reader().family()
     }
 

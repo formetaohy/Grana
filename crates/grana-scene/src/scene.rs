@@ -35,6 +35,7 @@ use grana_profile::SampleContext;
 use grana_volume::{
     Appearance, CHANNEL_LIMIT, Calibration, CalibrationOrigin, ChannelInfo, ChannelSet, Clip,
     Intensity, Projection, Reach, Region, Space, Spacing, Statistics, Stretch, TransferFunction,
+    VoxelSemantics,
 };
 
 pub type MaskExtent = ([f32; 3], [f32; 3]);
@@ -585,7 +586,10 @@ impl Scene {
         let intensity = self.derived[channel - self.base_channels]
             .spec()
             .intensity();
-        let statistics = Statistics::declared(intensity, info.statistics().semantics());
+        let statistics = match info.statistics().semantics() {
+            VoxelSemantics::Empty => Statistics::empty(),
+            semantics => Statistics::declared(intensity, semantics),
+        };
         let mut channels = self.dataset.channels().to_vec();
         channels[channel] = info.with_statistics(statistics);
         self.dataset = self.dataset.with_channels(channels);
@@ -825,6 +829,9 @@ impl Scene {
     }
 
     pub fn set_channel_tint(&mut self, index: usize, tint: [f32; 3]) {
+        if self.channel(index).indexed() {
+            return;
+        }
         let mut channels = self.dataset.channels().to_vec();
         channels[index] = channels[index].clone().with_tint(tint);
         self.dataset = self.dataset.with_channels(channels);

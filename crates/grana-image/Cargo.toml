@@ -11,14 +11,10 @@ grana-file = { workspace = true }
 grana-log = { workspace = true }
 grana-warp = { workspace = true }
 glam = { workspace = true }
-grana-czi = { workspace = true }
-grana-nd2 = { workspace = true }
+grana-format = { workspace = true }
 grana-dir = { workspace = true }
-grana-readout = { workspace = true }
 grana-store = { workspace = true }
-grana-tiff = { workspace = true }
 grana-volume = { workspace = true }
-grana-zarr = { workspace = true }
 rayon = { workspace = true }
 sha2 = { workspace = true }
 thiserror = { workspace = true }

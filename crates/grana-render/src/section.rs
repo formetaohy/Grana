@@ -59,19 +59,24 @@ struct SectionPlaneData {
     origin: [f32; 4],
 }
 
+#[derive(Clone, Copy)]
+pub(crate) struct SectionPlacement {
+    pub(crate) plane: Plane,
+    pub(crate) axis: u8,
+    pub(crate) index: u32,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 struct PlaneKey {
-    normal: [u32; 3],
-    right: [u32; 3],
-    offset: u32,
+    axis: u8,
+    index: u32,
 }
 
 impl PlaneKey {
-    fn of(plane: SectionPlane) -> Self {
+    fn of(placement: SectionPlacement) -> Self {
         Self {
-            normal: plane.normal.map(f32::to_bits),
-            right: plane.right.map(f32::to_bits),
-            offset: plane.offset.to_bits(),
+            axis: placement.axis,
+            index: placement.index,
         }
     }
 }
@@ -244,7 +249,7 @@ struct Indexed {
 }
 
 struct LayerIndex {
-    normal: [u32; 3],
+    axis: u8,
     geometry: u64,
     objects: Vec<Option<Indexed>>,
 }
@@ -451,12 +456,17 @@ impl Sections {
         layouts: &Layouts,
         encoder: &mut CommandEncoder,
         scene: &SceneFrame<'_>,
-        plane: Option<Plane>,
+        placement: Option<SectionPlacement>,
     ) {
-        let plane =
-            plane.map(|plane| SectionPlane::new(plane.normal(), plane.right(), plane.offset()));
+        let plane = placement.map(|placement| {
+            SectionPlane::new(
+                placement.plane.normal(),
+                placement.plane.right(),
+                placement.plane.offset(),
+            )
+        });
         let (scene_stamp, style_stamp) = stamps(scene);
-        let geometry = geometry_stamp(plane.map(PlaneKey::of), scene_stamp);
+        let geometry = geometry_stamp(placement.map(PlaneKey::of), scene_stamp);
         self.cut_seconds = 0.0;
         self.write_seconds = 0.0;
         self.hits = 0;
@@ -465,8 +475,8 @@ impl Sections {
             self.geometry = Some(geometry);
             self.drop_transient();
             self.draws.clear();
-            if let Some(plane) = plane {
-                let (cut, write) = self.cut(device, upload, layouts, encoder, scene, plane);
+            if let Some(placement) = placement {
+                let (cut, write) = self.cut(device, upload, layouts, encoder, scene, placement);
                 self.cut_seconds = cut;
                 self.write_seconds = write;
             }
@@ -1006,8 +1016,13 @@ impl Sections {
         layouts: &Layouts,
         encoder: &mut CommandEncoder,
         scene: &SceneFrame<'_>,
-        plane: SectionPlane,
+        placement: SectionPlacement,
     ) -> (f64, f64) {
+        let plane = SectionPlane::new(
+            placement.plane.normal(),
+            placement.plane.right(),
+            placement.plane.offset(),
+        );
         let mut cut_seconds = 0.0f64;
         let mut write_seconds = 0.0f64;
         let dropped = self
@@ -1020,8 +1035,8 @@ impl Sections {
             let entry = self.indices.remove(&key).expect("a dropped layer exists");
             self.unindex(entry.objects);
         }
-        let plane_key = PlaneKey::of(plane);
-        let normal_bits = plane.normal.map(f32::to_bits);
+        let plane_key = PlaneKey::of(placement);
+        let axis = placement.axis;
         let mut pinned: HashSet<SegmentKey> = HashSet::new();
         let mut pinned_index: HashSet<(LayerKey, u32)> = HashSet::new();
         for layer in scene.layers {
@@ -1034,15 +1049,15 @@ impl Sections {
             let mut stale: Vec<Option<Indexed>> = Vec::new();
             {
                 let entry = self.indices.entry(key).or_insert_with(|| LayerIndex {
-                    normal: normal_bits,
+                    axis,
                     geometry: layer.geometry,
                     objects: Vec::new(),
                 });
-                if entry.normal != normal_bits || entry.geometry != layer.geometry {
+                if entry.axis != axis || entry.geometry != layer.geometry {
                     stale = std::mem::replace(
                         entry,
                         LayerIndex {
-                            normal: normal_bits,
+                            axis,
                             geometry: layer.geometry,
                             objects: Vec::new(),
                         },
@@ -1360,9 +1375,8 @@ fn geometry_stamp(plane: Option<PlaneKey>, scene_stamp: u64) -> u64 {
     let mut digest = Digest::new();
     match plane {
         Some(key) => {
-            for value in key.normal.into_iter().chain(key.right).chain([key.offset]) {
-                digest.mix(u64::from(value));
-            }
+            digest.mix(u64::from(key.axis));
+            digest.mix(u64::from(key.index));
             digest.mix(scene_stamp);
         }
         None => digest.mix(u64::MAX),
@@ -1371,20 +1385,17 @@ fn geometry_stamp(plane: Option<PlaneKey>, scene_stamp: u64) -> u64 {
 }
 
 fn stamps(scene: &SceneFrame<'_>) -> (u64, u64) {
+    let versions = scene.versions;
     let mut scene_digest = Digest::new();
-    let mut style_digest = Digest::new();
+    scene_digest.mix(versions.topology());
+    scene_digest.mix(versions.classification());
     for layer in scene.layers {
         scene_digest.mix(layer.key.digest());
         scene_digest.mix(u64::from(layer.pick_base));
         scene_digest.mix(layer.geometry);
-        for style in layer.styles.iter() {
-            scene_digest.flag(style.visible());
-            for value in style.color() {
-                style_digest.real(value);
-            }
-            style_digest.real(style.opacity());
-            style_digest.flag(style.visible());
-        }
     }
+    let mut style_digest = Digest::new();
+    style_digest.mix(versions.classification());
+    style_digest.mix(versions.appearance());
     (scene_digest.finish(), style_digest.finish())
 }

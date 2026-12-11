@@ -54,7 +54,7 @@ impl Session {
         if self.loading.is_some() {
             return false;
         }
-        if !path.is_file() || !grana_readout::localization::has_extension(path) {
+        if !path.is_file() || !grana_format::readout::localization::has_extension(path) {
             self.notices
                 .say(Message::error(Notice::NotLocalizationTable(
                     path.display().to_string(),
@@ -122,7 +122,7 @@ impl Session {
         let extent = scene.dataset.extent();
         let level = scene.dataset.pyramid().level(0);
         let source = object.localization();
-        let metadata = grana_readout::localization::Metadata::new(
+        let metadata = grana_format::readout::localization::Metadata::new(
             scene.frame_count(),
             source.map_or(extent.x(), grana_scene::LocalizationSource::width),
             source.map_or(extent.y(), grana_scene::LocalizationSource::height),
@@ -302,7 +302,7 @@ struct GraphRequest {
 
 struct TableRequest {
     frames: Vec<FrameRow>,
-    metadata: grana_readout::localization::Metadata,
+    metadata: grana_format::readout::localization::Metadata,
     path: PathBuf,
 }
 
@@ -341,7 +341,7 @@ fn start_table_export(request: TableRequest) -> Writer {
             frames, metadata, ..
         } = request;
         let total = frames.len() + 1;
-        let mut table = grana_readout::localization::Table::new(path, metadata)
+        let mut table = grana_format::readout::localization::Table::new(path, metadata)
             .map_err(|error| Fault::external(error.to_string()))?;
         for (done, row) in frames.iter().enumerate() {
             if cancel.load(Ordering::Relaxed) {

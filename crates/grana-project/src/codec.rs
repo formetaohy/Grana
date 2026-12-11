@@ -1,5 +1,7 @@
 use std::io::Read;
 use std::ops::{Deref, DerefMut};
+use std::os::windows::ffi::{OsStrExt, OsStringExt};
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 
@@ -94,6 +96,19 @@ impl Encode for String {
     }
 }
 
+const PATH_SCHEMA: u32 = 115;
+const PATH_BYTES_LIMIT: usize = 1 << 20;
+
+impl Encode for PathBuf {
+    fn encode(&self, writer: &mut Encoder<'_>) {
+        let mut bytes = Vec::with_capacity(self.as_os_str().len() * 2);
+        for unit in self.as_os_str().encode_wide() {
+            bytes.extend_from_slice(&unit.to_le_bytes());
+        }
+        writer.blob(&bytes);
+    }
+}
+
 impl<T: Encode + ?Sized> Encode for Arc<T> {
     fn encode(&self, writer: &mut Encoder<'_>) {
         (**self).encode(writer);
@@ -125,6 +140,26 @@ decode_primitive!(u64, u64);
 decode_primitive!(f32, f32);
 decode_primitive!(f64, f64);
 decode_primitive!(String, string);
+
+impl Decode for PathBuf {
+    fn decode(reader: &mut Reader<'_>) -> Result<Self, Fault> {
+        if reader.since(PATH_SCHEMA) {
+            let bytes = reader.blob()?;
+            if bytes.len() > PATH_BYTES_LIMIT || bytes.len() % 2 != 0 {
+                return Err("the project path exceeds its byte limit");
+            }
+            let units = bytes
+                .as_chunks::<2>()
+                .0
+                .iter()
+                .map(|pair| u16::from_le_bytes(*pair))
+                .collect::<Vec<_>>();
+            Ok(PathBuf::from(std::ffi::OsString::from_wide(&units)))
+        } else {
+            Ok(PathBuf::from(reader.string()?))
+        }
+    }
+}
 
 impl<T: Decode> Decode for Arc<T> {
     fn decode(reader: &mut Reader<'_>) -> Result<Self, Fault> {

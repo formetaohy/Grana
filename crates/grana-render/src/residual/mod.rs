@@ -115,6 +115,7 @@ struct Measured {
     pixels: u32,
     index: u32,
     frozen: u32,
+    stamp: u64,
 }
 
 #[derive(Clone, Copy)]
@@ -123,6 +124,7 @@ pub(crate) struct Stage<'a> {
     pub(crate) region: [u32; 4],
     pub(crate) exposure: f32,
     pub(crate) transparent: bool,
+    pub(crate) stamp: u64,
     pub(crate) index: u32,
 }
 
@@ -130,6 +132,7 @@ pub(crate) struct Residual {
     gauge: Gauge,
     generation: u64,
     measured: Option<Measured>,
+    staged: Option<u64>,
 }
 
 impl Residual {
@@ -138,12 +141,17 @@ impl Residual {
             gauge: Gauge::new(device, code_values(format), pipelines),
             generation: 0,
             measured: None,
+            staged: None,
         }
     }
 
     pub(crate) fn invalidate(&mut self) {
         self.generation = self.generation.wrapping_add(1);
         self.measured = None;
+    }
+
+    pub(crate) fn stamp(&self) -> Option<u64> {
+        self.measured.map(|measured| measured.stamp)
     }
 
     pub(crate) fn outstanding(&self) -> Option<u32> {
@@ -162,12 +170,15 @@ impl Residual {
             region,
             exposure,
             transparent,
+            stamp,
             index,
         } = stage;
         assert!(
             self.outstanding().is_none(),
             "a measured sample reads back before it stages the next measurement"
         );
+        assert!(stamp != 0, "a measured frame carries its stamp");
+        self.staged = Some(stamp);
         self.gauge.stage(
             device,
             upload,
@@ -178,6 +189,7 @@ impl Residual {
                 exposure,
                 transparent,
                 generation: self.generation,
+                stamp,
                 index,
             },
         );
@@ -187,7 +199,8 @@ impl Residual {
         let Some(reading) = self.gauge.poll(device, poll)? else {
             return Ok(false);
         };
-        if reading.generation != self.generation {
+        let staged = self.staged.take();
+        if reading.generation != self.generation || Some(reading.stamp) != staged {
             return Ok(false);
         }
         self.measured = Some(measured(&reading));
@@ -221,6 +234,7 @@ fn measured(reading: &Reading) -> Measured {
             .expect("a residual region covers fewer than four billion pixels"),
         index: reading.index,
         frozen: reading.tally.frozen(),
+        stamp: reading.stamp,
     }
 }
 

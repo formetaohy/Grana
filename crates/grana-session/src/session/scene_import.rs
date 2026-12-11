@@ -1,13 +1,13 @@
 use glam::Vec3;
+use grana_format::readout::{
+    Imported, ImportedFilament, ImportedFrame, ImportedKind, ImportedObject, ImportedSample,
+    ImportedSpot, ImportedSurface,
+};
 use grana_geometry::{Ball, Bounds, Mesh, MeshVertex, SurfaceShape, Union, ends};
 use grana_object::{
     FilamentSet, FilamentStatistics, FilamentTopology, IntensityTable, ObjectIdSource, Occupancy,
     SampleStatistics, Skeleton, Spot, SpotSet, SurfaceMeasure, SurfaceSet, SurfaceStatistics,
     Truncation,
-};
-use grana_readout::{
-    Imported, ImportedFilament, ImportedFrame, ImportedKind, ImportedObject, ImportedSample,
-    ImportedSpot, ImportedSurface,
 };
 use grana_scene::{IntensitySource, ObjectKind};
 use grana_store::SpillStore;

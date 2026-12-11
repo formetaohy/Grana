@@ -3,6 +3,7 @@ pub enum VoxelSemantics {
     Scalar,
     Label,
     Presence,
+    Empty,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -69,6 +70,7 @@ impl VoxelSemantics {
             Self::Scalar => 0,
             Self::Label => 1,
             Self::Presence => 2,
+            Self::Empty => 3,
         }
     }
 
@@ -76,7 +78,7 @@ impl VoxelSemantics {
         match self {
             Self::Scalar => Reduction::Average,
             Self::Label => Reduction::Dominant,
-            Self::Presence => Reduction::Presence,
+            Self::Presence | Self::Empty => Reduction::Presence,
         }
     }
 }

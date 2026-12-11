@@ -3,8 +3,8 @@ use std::path::Path;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
+use grana_format::readout::localization::{self, Localization};
 use grana_object::{IntensityTable, ObjectIdSource, SampleAccumulator, Spot, SpotSet};
-use grana_readout::localization::{self, Localization};
 use grana_scene::{Alignment, ObjectFrame};
 
 use crate::channels::Channels;

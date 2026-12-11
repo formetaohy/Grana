@@ -3521,19 +3521,6 @@ name = "grana-codec"
 version = "0.2.3"
 
 [[package]]
-name = "grana-czi"
-version = "0.2.3"
-dependencies = [
- "grana-file",
- "grana-store",
- "grana-volume",
- "openreadout-jpegxr",
- "quick-xml 0.41.0",
- "thiserror 2.0.21",
- "zstd 0.13.3",
-]
-
-[[package]]
 name = "grana-dir"
 version = "0.2.3"
 
@@ -3616,6 +3603,43 @@ dependencies = [
 ]
 
 [[package]]
+name = "grana-format"
+version = "0.2.3"
+dependencies = [
+ "bytemuck",
+ "fax 0.3.0",
+ "flate2",
+ "grana-archive",
+ "grana-file",
+ "grana-log",
+ "grana-net",
+ "grana-ome",
+ "grana-store",
+ "grana-sync",
+ "grana-volume",
+ "hdf5-pure",
+ "openreadout-core",
+ "openreadout-em",
+ "openreadout-hcs",
+ "openreadout-hdf5",
+ "openreadout-jpegxr",
+ "openreadout-lif",
+ "openreadout-oif",
+ "openreadout-oir",
+ "openreadout-vsi",
+ "openreadout-wsi",
+ "openreadout-zvi",
+ "quick-xml 0.41.0",
+ "rayon",
+ "serde_json",
+ "thiserror 2.0.21",
+ "weezl 0.2.1",
+ "zarrs",
+ "zstd 0.13.3",
+ "zune-jpeg",
+]
+
+[[package]]
 name = "grana-geometry"
 version = "0.2.3"
 dependencies = [
@@ -3652,17 +3676,13 @@ name = "grana-image"
 version = "0.2.3"
 dependencies = [
  "glam",
- "grana-czi",
  "grana-dir",
  "grana-file",
+ "grana-format",
  "grana-log",
- "grana-nd2",
- "grana-readout",
  "grana-store",
- "grana-tiff",
  "grana-volume",
  "grana-warp",
- "grana-zarr",
  "rayon",
  "sha2",
  "thiserror 2.0.21",
@@ -3737,18 +3757,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "grana-nd2"
-version = "0.2.3"
-dependencies = [
- "flate2",
- "grana-file",
- "grana-store",
- "grana-volume",
- "quick-xml 0.41.0",
- "thiserror 2.0.21",
-]
-
-[[package]]
 name = "grana-net"
 version = "0.2.3"
 dependencies = [
@@ -3789,6 +3797,7 @@ dependencies = [
  "grana-exec",
  "grana-figure",
  "grana-file",
+ "grana-format",
  "grana-gpu",
  "grana-i18n",
  "grana-log",
@@ -3798,7 +3807,6 @@ dependencies = [
  "grana-render",
  "grana-scene",
  "grana-text",
- "grana-tiff",
  "grana-ui",
  "grana-vector",
  "grana-video",
@@ -3865,6 +3873,7 @@ dependencies = [
  "grana-display",
  "grana-exec",
  "grana-file",
+ "grana-format",
  "grana-geometry",
  "grana-gpu",
  "grana-i18n",
@@ -3881,7 +3890,6 @@ dependencies = [
  "grana-project",
  "grana-protocol",
  "grana-raster",
- "grana-readout",
  "grana-report",
  "grana-restore",
  "grana-scene",
@@ -3890,12 +3898,10 @@ dependencies = [
  "grana-store",
  "grana-sync",
  "grana-text",
- "grana-tiff",
  "grana-video",
  "grana-volume",
  "grana-warp",
  "grana-weight",
- "grana-zarr",
  "rayon",
  "serde",
  "sha2",
@@ -3979,30 +3985,6 @@ dependencies = [
  "grana-text",
  "grana-volume",
  "png",
- "thiserror 2.0.21",
-]
-
-[[package]]
-name = "grana-readout"
-version = "0.2.3"
-dependencies = [
- "bytemuck",
- "grana-file",
- "grana-log",
- "grana-store",
- "grana-sync",
- "grana-volume",
- "hdf5-pure",
- "openreadout-core",
- "openreadout-em",
- "openreadout-hcs",
- "openreadout-hdf5",
- "openreadout-lif",
- "openreadout-oif",
- "openreadout-oir",
- "openreadout-vsi",
- "openreadout-wsi",
- "openreadout-zvi",
  "thiserror 2.0.21",
 ]
 
@@ -4097,6 +4079,7 @@ dependencies = [
  "grana-display",
  "grana-exec",
  "grana-file",
+ "grana-format",
  "grana-geometry",
  "grana-i18n",
  "grana-image",
@@ -4112,17 +4095,14 @@ dependencies = [
  "grana-project",
  "grana-protocol",
  "grana-raster",
- "grana-readout",
  "grana-report",
  "grana-scene",
  "grana-stitch",
  "grana-store",
  "grana-sync",
  "grana-text",
- "grana-tiff",
  "grana-volume",
  "grana-warp",
- "grana-zarr",
  "serde",
  "toml",
 ]
@@ -4134,11 +4114,11 @@ dependencies = [
  "grana-archive",
  "grana-exec",
  "grana-file",
+ "grana-format",
  "grana-image",
  "grana-sync",
  "grana-volume",
  "grana-warp",
- "grana-zarr",
  "serde",
  "thiserror 2.0.21",
  "toml",
@@ -4169,8 +4149,8 @@ name = "grana-synth"
 version = "0.2.3"
 dependencies = [
  "grana-archive",
+ "grana-format",
  "grana-volume",
- "grana-zarr",
  "serde",
  "thiserror 2.0.21",
  "toml",
@@ -4181,25 +4161,6 @@ name = "grana-text"
 version = "0.2.3"
 dependencies = [
  "swash",
-]
-
-[[package]]
-name = "grana-tiff"
-version = "0.2.3"
-dependencies = [
- "fax 0.3.0",
- "flate2",
- "grana-archive",
- "grana-file",
- "grana-ome",
- "grana-store",
- "grana-sync",
- "grana-volume",
- "rayon",
- "thiserror 2.0.21",
- "weezl 0.2.1",
- "zstd 0.13.3",
- "zune-jpeg",
 ]
 
 [[package]]
@@ -4284,23 +4245,6 @@ dependencies = [
  "thiserror 2.0.21",
  "ureq 3.5.1",
  "xxhash-rust",
-]
-
-[[package]]
-name = "grana-zarr"
-version = "0.2.3"
-dependencies = [
- "grana-archive",
- "grana-file",
- "grana-net",
- "grana-ome",
- "grana-store",
- "grana-sync",
- "grana-volume",
- "rayon",
- "serde_json",
- "thiserror 2.0.21",
- "zarrs",
 ]
 
 [[package]]

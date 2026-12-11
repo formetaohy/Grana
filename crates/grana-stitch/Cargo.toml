@@ -15,7 +15,7 @@ grana-exec = { workspace = true }
 grana-warp = { workspace = true }
 grana-image = { workspace = true }
 grana-volume = { workspace = true }
-grana-zarr = { workspace = true }
+grana-format = { workspace = true }
 grana-sync = { workspace = true }
 thiserror = { workspace = true }
 

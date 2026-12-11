@@ -3,7 +3,7 @@ use grana_volume::{NoData, Reduction, VoxelData, VoxelSemantics, VoxelValue};
 use crate::slice::Plane;
 use crate::slice::store::mix;
 
-const REVISION: u32 = 2;
+const REVISION: u32 = 3;
 
 pub(crate) fn stamp(state: u64) -> u64 {
     let mut hash = mix(state, &REVISION.to_le_bytes());
@@ -11,6 +11,7 @@ pub(crate) fn stamp(state: u64) -> u64 {
         VoxelSemantics::Scalar,
         VoxelSemantics::Label,
         VoxelSemantics::Presence,
+        VoxelSemantics::Empty,
     ] {
         hash = mix(hash, &[semantics.code(), semantics.reduction().code()]);
     }

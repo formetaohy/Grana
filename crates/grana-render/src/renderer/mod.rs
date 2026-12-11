@@ -45,7 +45,7 @@ use crate::present::Present;
 use crate::profile::Profiler;
 use crate::reserve;
 use crate::schema::SceneFrame;
-use crate::section::Sections;
+use crate::section::{SectionPlacement, Sections};
 use crate::shadow::{Shadow, ShadowSpace};
 use crate::splat::SplatPasses;
 use crate::statistics::{Statistics, Transfer};
@@ -96,6 +96,7 @@ pub struct FrameInfo {
     pub composed: bool,
     pub frozen: u32,
     pub submissions: u64,
+    pub stamp: u64,
 }
 
 impl FrameInfo {
@@ -406,6 +407,7 @@ pub struct Renderer {
     claim: Claim,
     pipelines: Pipelines,
     pending: VecDeque<wgpu::SubmissionIndex>,
+    stamp: u64,
 }
 
 pub(crate) const RUNAHEAD: usize = 2;
@@ -513,7 +515,12 @@ impl Renderer {
             claim,
             pipelines: pipelines.clone(),
             pending: VecDeque::new(),
+            stamp: 0,
         }
+    }
+
+    pub fn stamp(&self) -> u64 {
+        self.stamp
     }
     pub fn format(&self) -> TextureFormat {
         self.present.format()
@@ -893,6 +900,7 @@ impl Renderer {
         self.pick_pending = false;
         self.fade = None;
         self.info = FrameInfo::default();
+        self.stamp = 0;
         Ok(installed)
     }
 
@@ -1024,6 +1032,7 @@ impl Renderer {
         self.targets.restart();
         self.residual.invalidate();
         self.info = FrameInfo::default();
+        self.stamp = 0;
     }
 
     pub fn begin_export(&mut self, samples: u32) {
@@ -1041,6 +1050,7 @@ impl Renderer {
         self.residual.invalidate();
         self.fade = None;
         self.info = FrameInfo::default();
+        self.stamp = 0;
     }
 
     pub fn set_exporting(&mut self, exporting: bool) {

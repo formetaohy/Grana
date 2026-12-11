@@ -1,41 +1,49 @@
 use std::ffi::OsStr;
+use std::fmt;
 use std::mem::size_of;
 use std::os::windows::ffi::OsStrExt;
 use std::path::Path;
 
 use windows_sys::Win32::Foundation::HANDLE;
 use windows_sys::Win32::Security::Cryptography::{
-    CERT_CONTEXT, CERT_NAME_SIMPLE_DISPLAY_TYPE, CertGetNameStringW,
+    CERT_CONTEXT, CryptEncodeObject, X509_ASN_ENCODING, X509_PUBLIC_KEY_INFO,
 };
 use windows_sys::Win32::Security::WinTrust::{
     CRYPT_PROVIDER_CERT, WINTRUST_ACTION_GENERIC_VERIFY_V2, WINTRUST_DATA, WINTRUST_FILE_INFO,
-    WTD_CACHE_ONLY_URL_RETRIEVAL, WTD_CHOICE_FILE, WTD_REVOKE_NONE, WTD_STATEACTION_CLOSE,
-    WTD_STATEACTION_VERIFY, WTD_UI_NONE, WTHelperGetProvCertFromChain,
-    WTHelperGetProvSignerFromChain, WTHelperProvDataFromStateData, WinVerifyTrust,
+    WTD_CHOICE_FILE, WTD_REVOKE_WHOLECHAIN, WTD_STATEACTION_CLOSE, WTD_STATEACTION_VERIFY,
+    WTD_UI_NONE, WTHelperGetProvCertFromChain, WTHelperGetProvSignerFromChain,
+    WTHelperProvDataFromStateData, WinVerifyTrust,
 };
 
 use crate::Error;
 
-pub(crate) fn require_signed(current: &Path) -> Result<(), Error> {
-    required_publisher(current).map(|_| ())
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct PublisherKey([u8; 32]);
+
+impl fmt::Display for PublisherKey {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        for byte in self.0 {
+            write!(formatter, "{byte:02x}")?;
+        }
+        Ok(())
+    }
 }
 
-fn required_publisher(current: &Path) -> Result<String, Error> {
-    publisher(current).ok_or_else(|| Error::Signature {
+pub(crate) fn publisher_of(current: &Path) -> Result<PublisherKey, Error> {
+    signer_key(current).ok_or_else(|| Error::Signature {
         path: current.display().to_string(),
         detail: "the running application has no verifiable publisher signature; the authenticity of an update cannot be established"
             .to_string(),
     })
 }
 
-pub(crate) fn admits(current: &Path, offered: &Path) -> Result<(), Error> {
-    let required = required_publisher(current)?;
+pub(crate) fn admits(required: &PublisherKey, offered: &Path) -> Result<(), Error> {
     let path = offered.display().to_string();
-    match publisher(offered) {
-        Some(actual) if actual.eq_ignore_ascii_case(&required) => Ok(()),
+    match signer_key(offered) {
+        Some(actual) if actual == *required => Ok(()),
         Some(actual) => Err(Error::Signature {
             path,
-            detail: format!("the release is signed by `{actual}` instead of `{required}`"),
+            detail: format!("the release is signed by publisher {actual} instead of {required}"),
         }),
         None => Err(Error::Signature {
             path,
@@ -44,7 +52,7 @@ pub(crate) fn admits(current: &Path, offered: &Path) -> Result<(), Error> {
     }
 }
 
-fn publisher(path: &Path) -> Option<String> {
+fn signer_key(path: &Path) -> Option<PublisherKey> {
     let file = wide(path.as_os_str());
     let mut info: WINTRUST_FILE_INFO = unsafe { std::mem::zeroed() };
     info.cbStruct = size_of::<WINTRUST_FILE_INFO>() as u32;
@@ -52,21 +60,20 @@ fn publisher(path: &Path) -> Option<String> {
     let mut data: WINTRUST_DATA = unsafe { std::mem::zeroed() };
     data.cbStruct = size_of::<WINTRUST_DATA>() as u32;
     data.dwUIChoice = WTD_UI_NONE;
-    data.fdwRevocationChecks = WTD_REVOKE_NONE;
+    data.fdwRevocationChecks = WTD_REVOKE_WHOLECHAIN;
     data.dwUnionChoice = WTD_CHOICE_FILE;
     data.Anonymous.pFile = &mut info;
     data.dwStateAction = WTD_STATEACTION_VERIFY;
-    data.dwProvFlags = WTD_CACHE_ONLY_URL_RETRIEVAL;
     let mut action = WINTRUST_ACTION_GENERIC_VERIFY_V2;
     let status = verify(&mut action, &mut data);
-    let name = if status == 0 {
+    let key = if status == 0 {
         subject(data.hWVTStateData)
     } else {
         None
     };
     data.dwStateAction = WTD_STATEACTION_CLOSE;
     verify(&mut action, &mut data);
-    name
+    key
 }
 
 fn verify(action: &mut windows_sys::core::GUID, data: &mut WINTRUST_DATA) -> i32 {
@@ -79,7 +86,7 @@ fn verify(action: &mut windows_sys::core::GUID, data: &mut WINTRUST_DATA) -> i32
     }
 }
 
-fn subject(state: HANDLE) -> Option<String> {
+fn subject(state: HANDLE) -> Option<PublisherKey> {
     if state.is_null() {
         return None;
     }
@@ -97,42 +104,43 @@ fn subject(state: HANDLE) -> Option<String> {
             return None;
         }
         let context: *const CERT_CONTEXT = (*provider).pCert;
-        if context.is_null() {
+        if context.is_null() || (*context).pCertInfo.is_null() {
             return None;
         }
-        display_name(context)
+        public_key(context)
     }
 }
 
-fn display_name(context: *const CERT_CONTEXT) -> Option<String> {
-    let length = unsafe {
-        CertGetNameStringW(
-            context,
-            CERT_NAME_SIMPLE_DISPLAY_TYPE,
-            0,
-            std::ptr::null(),
+fn public_key(context: *const CERT_CONTEXT) -> Option<PublisherKey> {
+    let info = unsafe { &*(*context).pCertInfo };
+    let mut length = 0u32;
+    let encoded = unsafe {
+        CryptEncodeObject(
+            X509_ASN_ENCODING,
+            X509_PUBLIC_KEY_INFO,
+            std::ptr::from_ref(&info.SubjectPublicKeyInfo).cast(),
             std::ptr::null_mut(),
-            0,
+            &mut length,
         )
     };
-    if length <= 1 {
+    if encoded == 0 || length == 0 {
         return None;
     }
-    let mut buffer = vec![0u16; length as usize];
+    let mut bytes = vec![0u8; length as usize];
     let written = unsafe {
-        CertGetNameStringW(
-            context,
-            CERT_NAME_SIMPLE_DISPLAY_TYPE,
-            0,
-            std::ptr::null(),
-            buffer.as_mut_ptr(),
-            length,
+        CryptEncodeObject(
+            X509_ASN_ENCODING,
+            X509_PUBLIC_KEY_INFO,
+            std::ptr::from_ref(&info.SubjectPublicKeyInfo).cast(),
+            bytes.as_mut_ptr(),
+            &mut length,
         )
     };
-    if written <= 1 {
+    if written == 0 {
         return None;
     }
-    String::from_utf16(&buffer[..(written - 1) as usize]).ok()
+    bytes.truncate(length as usize);
+    Some(PublisherKey(grana_file::sha256_bytes(&bytes)))
 }
 
 fn wide(text: &OsStr) -> Vec<u16> {

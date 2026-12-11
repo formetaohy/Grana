@@ -120,5 +120,5 @@ impl Session {
 
 pub(super) fn localization_table(file: &str) -> bool {
     let path = Path::new(file);
-    path.is_file() && grana_readout::localization::has_extension(path)
+    path.is_file() && grana_format::readout::localization::has_extension(path)
 }

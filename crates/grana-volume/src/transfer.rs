@@ -131,11 +131,11 @@ impl TransferFunction {
         Some(Self::new(next))
     }
 
-    pub fn retinted(&self, from: [f32; 3], to: [f32; 3]) -> Self {
+    pub fn retinted(&self, from: [f32; 3], to: [f32; 3]) -> Option<Self> {
         let Self::Ramp { stops } = self else {
-            return self.clone();
+            return None;
         };
-        Self::new(
+        Some(Self::new(
             stops
                 .iter()
                 .map(|stop| {
@@ -146,7 +146,7 @@ impl TransferFunction {
                     )
                 })
                 .collect(),
-        )
+        ))
     }
 
     pub fn grayscale() -> Self {

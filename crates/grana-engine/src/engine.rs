@@ -92,6 +92,7 @@ pub struct Engine {
     image: Option<ViewportImage>,
     readback: Option<grana_gpu::Readback>,
     content: Option<Content>,
+    settled: Option<(Content, u64)>,
     failure: Option<Failure>,
     generation: u64,
     image_revision: u64,
@@ -117,6 +118,7 @@ impl Engine {
             image: None,
             readback: None,
             content: None,
+            settled: None,
             failure: None,
             generation: 0,
             image_revision: 0,
@@ -141,6 +143,7 @@ impl Engine {
         self.plan = None;
         self.cache.clear();
         self.content = None;
+        self.settled = None;
         self.failure = None;
         self.info = FrameInfo::default();
         Ok(())
@@ -155,6 +158,7 @@ impl Engine {
         self.generation = self.renderer.generation();
         self.pending_pick = None;
         self.content = None;
+        self.settled = None;
         self.failure = None;
         self.info = FrameInfo::default();
     }
@@ -162,6 +166,7 @@ impl Engine {
     pub fn restart_capture(&mut self) {
         self.renderer.restart();
         self.content = None;
+        self.settled = None;
         self.failure = None;
         self.info = FrameInfo::default();
     }
@@ -229,9 +234,10 @@ impl Engine {
         self.renderer.set_exporting(false);
         let keys = view::key(view.scene);
         let content = self.content_of(&view, keys);
-        if self.content == Some(content) && self.resolved(view.delivery) {
+        if self.settled == Some((content, self.info.stamp)) && self.resolved(view.delivery) {
             return Ok(());
         }
+        self.settled = None;
         if let Some(previous) = self.content
             && previous.exposure != content.exposure
             && previous.same_structure(&content)
@@ -357,6 +363,9 @@ impl Engine {
         };
         self.info = info;
         self.content = Some(content);
+        self.settled = self
+            .resolved(view.delivery)
+            .then_some((content, info.stamp));
         if info.drawn {
             self.image_revision = self.image_revision.wrapping_add(1);
         }
@@ -473,7 +482,11 @@ impl Engine {
 
     fn resolved(&self, delivery: Delivery) -> bool {
         let info = self.info;
-        if self.image.is_none() || !info.drawn {
+        if self.image.is_none()
+            || !info.drawn
+            || info.stamp == 0
+            || info.stamp != self.renderer.stamp()
+        {
             return false;
         }
         if delivery.awaits() {

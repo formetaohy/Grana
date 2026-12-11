@@ -67,6 +67,7 @@ struct Prepared {
     rebuilt: bool,
     ready: bool,
     lanes: u32,
+    stamp: u64,
 }
 
 enum Halt {
@@ -110,26 +111,13 @@ impl Renderer {
             return Err(report.detail);
         }
         self.info.submissions = 0;
-        if frame.delivery.judges()
-            && let Some(refinement) = self.conclude(device, frame.delivery.budget())?
-        {
-            if std::env::var_os("GRANA_TRACE").is_some() {
-                eprintln!(
-                    "concluded acc={} gen={} refinement={:?}",
-                    self.info.accumulated,
-                    self.residence.generation(),
-                    refinement
-                );
-            }
-            self.info.refinement = refinement;
-            return Ok(self.info);
-        }
         let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
             label: Some("grana.frame"),
         });
         self.info.drawn = false;
         self.info.composed = false;
         self.info.samples = 0;
+        self.info.stamp = 0;
         self.info.refinement = crate::Refinement::default();
         self.info.presented = self.residence.shown();
         let mut gpu = Gpu { device, upload };
@@ -150,6 +138,26 @@ impl Renderer {
                 return Err(detail);
             }
         };
+        self.info.stamp = prepared.stamp;
+        self.info.accumulated = target.accumulated;
+        if frame.delivery.judges()
+            && !prepared.started.resets_accumulation()
+            && let Some(refinement) =
+                self.conclude(device, frame.delivery.budget(), prepared.stamp)?
+        {
+            if std::env::var_os("GRANA_TRACE").is_some() {
+                eprintln!(
+                    "concluded acc={} gen={} refinement={:?}",
+                    self.info.accumulated,
+                    self.residence.generation(),
+                    refinement
+                );
+            }
+            self.info.drawn = true;
+            self.info.composed = true;
+            self.info.refinement = refinement;
+            return Ok(self.info);
+        }
         if prepared.started.resets_accumulation() {
             if std::env::var_os("GRANA_TRACE").is_some() {
                 eprintln!(
@@ -200,7 +208,8 @@ impl Renderer {
             }
             self.record(&mut gpu, &mut encoder, target, &frame, &prepared, slot);
             self.accumulate(&mut gpu, &mut encoder, target, &frame, &prepared, slot);
-            judged |= frame.delivery.judges() && self.judge(&mut gpu, &mut encoder, target, &frame);
+            judged |= frame.delivery.judges()
+                && self.judge(&mut gpu, &mut encoder, target, &frame, prepared.stamp);
             if let Some(profiler) = self.profiler.as_mut() {
                 profiler.mark(&mut encoder);
             }
@@ -330,14 +339,19 @@ impl Renderer {
             "the requested frame lies inside the time series"
         );
         *sliced = shot.slice;
-        let slice_plane = frame.camera.slice().map(|slice| {
+        let section_placement = frame.camera.slice().map(|slice| {
             let level = resources.pyramid.level(0);
             let index = level.slice_index(slice.axis(), frame.camera.pivot().to_array());
-            slice.plane(Vec3::from(level.slice_center(slice.axis(), index)))
+            SectionPlacement {
+                plane: slice.plane(Vec3::from(level.slice_center(slice.axis(), index))),
+                axis: u8::try_from(slice.axis()).expect("a slice follows one of three voxel axes"),
+                index,
+            }
         });
+        let slice_plane = section_placement.map(|placement| placement.plane);
         let section_probe = std::time::Instant::now();
         let section_before = upload.pending().payload;
-        sections.prepare(device, upload, layouts, encoder, scene, slice_plane);
+        sections.prepare(device, upload, layouts, encoder, scene, section_placement);
         let section_time = section_probe.elapsed();
         let section_payload = upload.pending().payload - section_before;
         let forgotten = resources.atlas.remember(frame.time);
@@ -468,6 +482,16 @@ impl Renderer {
             channels: channel,
             content,
         };
+        let stamp = signature.frame(
+            outlook.window,
+            frame.time,
+            frame.size,
+            frame.viewport,
+            frame.exposure,
+            shot.transparent,
+        );
+        self.stamp = stamp;
+        info.stamp = stamp;
         let started = timing::begin(Begin {
             target,
             window: outlook.window,
@@ -525,6 +549,7 @@ impl Renderer {
             rebuilt: stale,
             ready: outlook.ready,
             lanes: lanes as u32,
+            stamp,
         })
     }
 
@@ -757,6 +782,7 @@ impl Renderer {
         encoder: &mut CommandEncoder,
         target: &FrameTarget,
         frame: &Frame<'_, '_>,
+        stamp: u64,
     ) -> bool {
         let (device, upload) = (gpu.device, &mut *gpu.upload);
         if !self.info.drawn {
@@ -782,6 +808,7 @@ impl Renderer {
                 region: frame.viewport,
                 exposure: frame.exposure,
                 transparent,
+                stamp,
                 index,
             },
         );
@@ -792,17 +819,20 @@ impl Renderer {
         &mut self,
         device: &Device,
         budget: u32,
+        stamp: u64,
     ) -> Result<Option<crate::Refinement>, String> {
-        if self.residual.outstanding().is_none() {
+        if self.residual.outstanding().is_some() {
+            let waiting = std::time::Instant::now();
+            let ready = self.residual.poll(device, grana_gpu::Poll::Now)?;
+            if !ready {
+                self.residual.poll(device, grana_gpu::Poll::Await)?;
+            }
+            self.cadence.conclude += 1;
+            self.cadence.waited += waiting.elapsed().as_secs_f64();
+        }
+        if self.residual.stamp() != Some(stamp) {
             return Ok(None);
         }
-        let waiting = std::time::Instant::now();
-        let ready = self.residual.poll(device, grana_gpu::Poll::Now)?;
-        if !ready {
-            self.residual.poll(device, grana_gpu::Poll::Await)?;
-        }
-        self.cadence.conclude += 1;
-        self.cadence.waited += waiting.elapsed().as_secs_f64();
         let refinement = self.residual.refinement(budget);
         Ok(refinement.refined().then_some(refinement))
     }

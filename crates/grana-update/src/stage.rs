@@ -62,7 +62,7 @@ impl Staging {
         progress: &mut dyn FnMut(u64, u64),
     ) -> Result<Staged, Error> {
         let current = std::env::current_exe().map_err(|error| Error::storage("grana", error))?;
-        crate::signature::require_signed(&current)?;
+        let publisher = crate::signature::publisher_of(&current)?;
         let directory = self.directory(&offer.version)?;
         self.prune(&offer.version);
         let artifact = match target {
@@ -83,7 +83,7 @@ impl Staging {
                 StagedArtifact::Installer(setup)
             }
         };
-        crate::signature::admits(&current, artifact.path())?;
+        crate::signature::admits(&publisher, artifact.path())?;
         Ok(Staged {
             version: offer.version.clone(),
             artifact,

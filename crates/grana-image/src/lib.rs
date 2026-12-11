@@ -12,7 +12,7 @@ mod source;
 
 pub use error::Error;
 pub use fingerprint::FINGERPRINT_COVERAGE;
-pub use grana_zarr::{Decode, Field, Label, Labels, Plate, Transfer, Well};
+pub use grana_format::zarr::{Decode, Field, Label, Labels, Plate, Transfer, Well};
 pub use image::Image;
 pub use metric::Metric;
 pub use reader::{

@@ -36,6 +36,7 @@ impl Recorder {
             "a recorded surface covers at least one point"
         );
         self.text.begin(1.0);
+        self.images.begin();
         self.instances = Instances::default();
         self.marks.clear();
         {

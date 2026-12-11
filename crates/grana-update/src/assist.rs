@@ -23,8 +23,10 @@ const RESTART_INITIATED: u32 = 1641;
 
 pub fn assist(arguments: &[String]) -> Result<(), Error> {
     let (setup, pid, launch) = parse(arguments)?;
+    let current = std::env::current_exe().map_err(|error| Error::storage("grana", error))?;
+    let publisher = crate::signature::publisher_of(&current)?;
     wait_for(pid);
-    let setup = verify_setup(&setup)?;
+    let setup = verify_setup(&publisher, &setup)?;
     let code = elevate(&setup)?;
     if code != 0 && code != RESTART_REQUIRED && code != RESTART_INITIATED {
         grana_log::error!(target: "grana::update", code, "the installer failed");
@@ -33,7 +35,7 @@ pub fn assist(arguments: &[String]) -> Result<(), Error> {
         });
     }
     grana_log::info!(target: "grana::update", code, "the installer finished");
-    let launch = verify_launch(&launch)?;
+    let launch = verify_launch(&publisher, &launch)?;
     Command::new(&launch)
         .spawn()
         .map_err(|error| Error::storage(&launch, error))?;
@@ -48,7 +50,10 @@ fn refused(detail: String) -> Error {
     Error::Installer { detail }
 }
 
-fn verify_setup(setup: &Path) -> Result<PathBuf, Error> {
+fn verify_setup(
+    publisher: &crate::signature::PublisherKey,
+    setup: &Path,
+) -> Result<PathBuf, Error> {
     let staging = crate::stage::Staging::system()?;
     let root = staging.root();
     let setup = held(setup)?;
@@ -73,12 +78,14 @@ fn verify_setup(setup: &Path) -> Result<PathBuf, Error> {
             setup.display()
         )));
     }
-    let current = std::env::current_exe().map_err(|error| Error::storage("grana", error))?;
-    crate::signature::admits(&current, &setup)?;
+    crate::signature::admits(publisher, &setup)?;
     Ok(setup)
 }
 
-fn verify_launch(launch: &Path) -> Result<PathBuf, Error> {
+fn verify_launch(
+    publisher: &crate::signature::PublisherKey,
+    launch: &Path,
+) -> Result<PathBuf, Error> {
     let root = crate::target::install_root().ok_or_else(|| {
         refused("the installed application directory is not recorded".to_string())
     })?;
@@ -91,8 +98,7 @@ fn verify_launch(launch: &Path) -> Result<PathBuf, Error> {
             launch.display()
         )));
     }
-    let current = std::env::current_exe().map_err(|error| Error::storage("grana", error))?;
-    crate::signature::admits(&current, &launch)?;
+    crate::signature::admits(publisher, &launch)?;
     Ok(launch)
 }
 

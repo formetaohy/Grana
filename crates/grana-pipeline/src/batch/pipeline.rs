@@ -739,7 +739,7 @@ impl Run<'_, '_> {
         match provenance {
             grana_scene::Provenance::Imported { label } => self.import_labels(id, &label)?,
             grana_scene::Provenance::Interop { file }
-                if grana_readout::localization::has_extension(Path::new(&file)) =>
+                if grana_format::readout::localization::has_extension(Path::new(&file)) =>
             {
                 self.import_localizations(id, &file)?;
             }
@@ -1366,11 +1366,11 @@ impl Run<'_, '_> {
         let mut progress = move |done: usize, total: usize| {
             let _ = events.send(Event::Progress { index, done, total });
         };
-        let group = grana_zarr::group_path(Path::new(dataset.group()));
-        let written = grana_zarr::write_group_labels(
+        let group = grana_format::zarr::group_path(Path::new(dataset.group()));
+        let written = grana_format::zarr::write_group_labels(
             dataset.path(),
             &group,
-            grana_zarr::LabelSpec {
+            grana_format::zarr::LabelSpec {
                 name: &slug(&name),
                 frames: &frames,
                 labels,

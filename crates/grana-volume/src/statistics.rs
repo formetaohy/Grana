@@ -158,7 +158,22 @@ impl Statistics {
         }
     }
 
+    pub fn empty() -> Self {
+        Self {
+            intensity: Intensity::new(0.0, 0.0),
+            distinct: 0,
+            semantics: VoxelSemantics::Empty,
+            background: 0.0,
+            noise: Noise::silence(),
+            labels: None,
+        }
+    }
+
     pub fn declared(intensity: Intensity, semantics: VoxelSemantics) -> Self {
+        assert!(
+            semantics != VoxelSemantics::Empty,
+            "an empty channel is constructed by Statistics::empty alone"
+        );
         Self {
             intensity,
             distinct: 0,
@@ -242,7 +257,7 @@ impl Statistics {
             }
         });
         if minimum > maximum {
-            let statistics = Self::of(Intensity::new(0.0, 0.0), 1);
+            let statistics = Self::empty();
             let histogram = Histogram::over(statistics.intensity());
             return Measured {
                 statistics,
@@ -299,10 +314,10 @@ impl Statistics {
             self.intensity.min().min(other.intensity.min()),
             self.intensity.max().max(other.intensity.max()),
         );
-        let semantics = if self.semantics == other.semantics {
-            self.semantics
-        } else {
-            VoxelSemantics::Scalar
+        let semantics = match (self.semantics, other.semantics) {
+            (VoxelSemantics::Empty, kept) | (kept, VoxelSemantics::Empty) => kept,
+            (left, right) if left == right => left,
+            _ => VoxelSemantics::Scalar,
         };
         let noise = match self.noise.loudness() >= other.noise.loudness() {
             true => self.noise,

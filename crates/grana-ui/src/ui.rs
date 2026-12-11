@@ -329,7 +329,7 @@ impl<A: Clone> Ui<A> {
                 self.tree.nodes[edit].paint_dirty = true;
             }
         }
-        if self.text.begin(scale) {
+        if self.text.begin(scale) || self.images.begin() {
             self.invalidate();
         }
         self.cursor = Cursor::Arrow;

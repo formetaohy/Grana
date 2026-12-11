@@ -5,15 +5,15 @@ use thiserror::Error;
 #[derive(Clone, Debug, Error)]
 pub enum Error {
     #[error(transparent)]
-    Zarr(#[from] grana_zarr::Error),
+    Zarr(#[from] grana_format::zarr::Error),
     #[error(transparent)]
-    Tiff(#[from] grana_tiff::Error),
+    Tiff(#[from] grana_format::tiff::Error),
     #[error(transparent)]
-    Czi(#[from] grana_czi::Error),
+    Czi(#[from] grana_format::czi::Error),
     #[error(transparent)]
-    Nd2(#[from] grana_nd2::Error),
+    Nd2(#[from] grana_format::nd2::Error),
     #[error(transparent)]
-    Readout(#[from] grana_readout::Error),
+    Readout(#[from] grana_format::readout::Error),
     #[error(transparent)]
     Store(#[from] grana_store::Error),
     #[error("failed to open the image `{path}`: {detail}")]

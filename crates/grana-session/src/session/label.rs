@@ -3,10 +3,10 @@ use grana_i18n::what::What;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::Ordering;
 
+use grana_format::zarr::Written;
 use grana_pipeline::label::Labeling;
 use grana_scene::ObjectSetId;
 use grana_volume::Level;
-use grana_zarr::Written;
 
 use crate::task::{Poll, Progress};
 
@@ -57,10 +57,10 @@ impl Labels {
                         .fill(level, time, origin, extent, data)
                         .map_err(|fault| fault.to_string())
                 };
-            grana_zarr::write_group_labels(
+            grana_format::zarr::write_group_labels(
                 &path,
                 &group,
-                grana_zarr::LabelSpec {
+                grana_format::zarr::LabelSpec {
                     name: &name,
                     frames: &frames,
                     labels,
@@ -264,7 +264,7 @@ impl super::Session {
             .unwrap_or_else(|| "/".to_string());
         let request = Request {
             path,
-            group: grana_zarr::group_path(Path::new(&group)),
+            group: grana_format::zarr::group_path(Path::new(&group)),
             name: grana_scene::slug(object.name()),
             frames,
             labels,

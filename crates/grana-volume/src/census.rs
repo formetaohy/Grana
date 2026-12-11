@@ -181,19 +181,16 @@ impl Totals {
     }
 
     fn statistics(self) -> Statistics {
-        let intensity = if self.minimum > self.maximum {
-            Intensity::new(0.0, 0.0)
-        } else {
-            Intensity::new(
-                self.minimum
-                    .clamp(-f64::from(f32::MAX), f64::from(f32::MAX)) as f32,
-                self.maximum
-                    .clamp(-f64::from(f32::MAX), f64::from(f32::MAX)) as f32,
-            )
-        };
-        let counted = u32::try_from(self.distinct.len())
-            .unwrap_or(u32::MAX)
-            .max(1);
+        if self.distinct.is_empty() {
+            return Statistics::empty();
+        }
+        let intensity = Intensity::new(
+            self.minimum
+                .clamp(-f64::from(f32::MAX), f64::from(f32::MAX)) as f32,
+            self.maximum
+                .clamp(-f64::from(f32::MAX), f64::from(f32::MAX)) as f32,
+        );
+        let counted = u32::try_from(self.distinct.len()).unwrap_or(u32::MAX);
         Statistics::of(intensity, counted)
     }
 }

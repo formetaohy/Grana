@@ -20,10 +20,10 @@ impl Source {
             location: location.to_string(),
             detail: "the url names no scheme".to_string(),
         })?;
-        if !matches!(scheme, "http" | "https") {
+        if scheme != "https" {
             return Err(Error::Source {
                 location: location.to_string(),
-                detail: format!("the scheme `{scheme}` is not http or https"),
+                detail: format!("the scheme `{scheme}` is not https"),
             });
         }
         if rest.contains(|character: char| character.is_whitespace() || character.is_control()) {

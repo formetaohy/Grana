@@ -107,11 +107,7 @@ grana-exec = { version = "0.2.3", path = "crates/grana-exec" }
 grana-analysis = { version = "0.2.3", path = "crates/grana-analysis" }
 grana-localization = { version = "0.2.3", path = "crates/grana-localization" }
 grana-render = { version = "0.2.3", path = "crates/grana-render" }
-grana-zarr = { version = "0.2.3", path = "crates/grana-zarr" }
-grana-tiff = { version = "0.2.3", path = "crates/grana-tiff" }
-grana-czi = { version = "0.2.3", path = "crates/grana-czi" }
-grana-nd2 = { version = "0.2.3", path = "crates/grana-nd2" }
-grana-readout = { version = "0.2.3", path = "crates/grana-readout" }
+grana-format = { version = "0.2.3", path = "crates/grana-format" }
 grana-image = { version = "0.2.3", path = "crates/grana-image" }
 grana-interop = { version = "0.2.3", path = "crates/grana-interop" }
 grana-net = { version = "0.2.3", path = "crates/grana-net" }

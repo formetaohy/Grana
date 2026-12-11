@@ -34,7 +34,7 @@ pub struct Opened {
     pub labels_error: Option<grana_i18n::Fault>,
     pub plate: Option<Plate>,
     pub field: usize,
-    pub imports: grana_readout::Imported,
+    pub imports: grana_format::readout::Imported,
     pub imports_error: Option<grana_i18n::Fault>,
     pub transfer: Option<Arc<grana_image::Transfer>>,
 }
@@ -337,17 +337,19 @@ fn open(source: Source, remote: bool, shared: &Shared, cancel: &Cancel, sender: 
         ),
     };
     let (imports, imports_error) = match (reader.family(), source.path()) {
-        (Some(grana_readout::Family::Imaris), Some(path)) => match grana_readout::imported(path) {
-            Ok(imported) => (imported, None),
-            Err(detail) => (
-                grana_readout::Imported::default(),
-                Some(grana_i18n::Fault::ImportsObjects {
-                    path: path.display().to_string(),
-                    detail: detail.to_string(),
-                }),
-            ),
-        },
-        _ => (grana_readout::Imported::default(), None),
+        (Some(grana_format::readout::Family::Imaris), Some(path)) => {
+            match grana_format::readout::imported(path) {
+                Ok(imported) => (imported, None),
+                Err(detail) => (
+                    grana_format::readout::Imported::default(),
+                    Some(grana_i18n::Fault::ImportsObjects {
+                        path: path.display().to_string(),
+                        detail: detail.to_string(),
+                    }),
+                ),
+            }
+        }
+        _ => (grana_format::readout::Imported::default(), None),
     };
     let opened = Event::Opened(Box::new(Opened {
         name: reader.name().to_string(),

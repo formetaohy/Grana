@@ -29,6 +29,7 @@ pub(super) struct Measure {
     pub(super) exposure: f32,
     pub(super) transparent: bool,
     pub(super) generation: u64,
+    pub(super) stamp: u64,
     pub(super) index: u32,
 }
 
@@ -70,6 +71,7 @@ impl Tally {
 #[derive(Clone, Copy)]
 pub(super) struct Reading {
     pub(super) generation: u64,
+    pub(super) stamp: u64,
     pub(super) index: u32,
     pub(super) pixels: u64,
     pub(super) tally: Tally,
@@ -89,6 +91,7 @@ pub(super) struct Gauge {
 #[derive(Clone, Copy)]
 struct Staged {
     generation: u64,
+    stamp: u64,
     index: u32,
     pixels: u64,
 }
@@ -224,6 +227,7 @@ impl Gauge {
         self.readback.stage(encoder, slot, 0, &self.tally, WORDS);
         self.staged = Some(Staged {
             generation: measure.generation,
+            stamp: measure.stamp,
             index: measure.index,
             pixels: u64::from(measure.region[2]) * u64::from(measure.region[3]),
         });
@@ -239,9 +243,10 @@ impl Gauge {
         let staged = self
             .staged
             .take()
-            .expect("every residual readback is staged with its generation");
+            .expect("every residual readback is staged with its frame stamp");
         Ok(Some(Reading {
             generation: staged.generation,
+            stamp: staged.stamp,
             index: staged.index,
             pixels: staged.pixels,
             tally,

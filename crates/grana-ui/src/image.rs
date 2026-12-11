@@ -33,6 +33,7 @@ pub struct ImageAtlas {
     slots: HashMap<u64, [f32; 4]>,
     uploads: Vec<Upload>,
     generation: u64,
+    used: u64,
 }
 
 impl ImageAtlas {
@@ -69,6 +70,7 @@ impl ImageAtlas {
             slots: HashMap::new(),
             uploads: Vec::new(),
             generation: 0,
+            used: 0,
         }
     }
 
@@ -82,7 +84,28 @@ impl ImageAtlas {
             slots: HashMap::new(),
             uploads: Vec::new(),
             generation: 0,
+            used: 0,
         }
+    }
+
+    pub fn begin(&mut self) -> bool {
+        let saturated = self.saturated();
+        if saturated {
+            self.reset();
+        }
+        saturated
+    }
+
+    fn saturated(&self) -> bool {
+        self.used * 8 >= u64::from(SIZE) * u64::from(SIZE) * 7
+    }
+
+    fn reset(&mut self) {
+        self.shelves.clear();
+        self.slots.clear();
+        self.uploads.clear();
+        self.used = 0;
+        self.generation = self.generation.wrapping_add(1);
     }
 
     pub fn view(&self) -> &TextureView {
@@ -113,6 +136,7 @@ impl ImageAtlas {
         }
         self.reserve()?;
         let (x, y) = self.allocate(tile.0, tile.1)?;
+        self.used += u64::from(tile.0) * u64::from(tile.1);
         let mut data = vec![0u8; (tile.0 * tile.1) as usize * 4];
         for row in 0..height {
             let source = (row * width) as usize * 4;

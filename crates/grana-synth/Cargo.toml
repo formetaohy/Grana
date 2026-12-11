@@ -9,7 +9,7 @@ repository.workspace = true
 [dependencies]
 grana-archive = { workspace = true }
 grana-volume = { workspace = true }
-grana-zarr = { workspace = true }
+grana-format = { workspace = true }
 serde = { workspace = true }
 thiserror = { workspace = true }
 toml = { workspace = true }
