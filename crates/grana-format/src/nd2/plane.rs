@@ -78,46 +78,6 @@ pub(crate) fn codestream(data: &[u8], path: &std::path::Path) -> Result<DecodedP
     })
 }
 
-pub(crate) fn jp2(
-    store: &Store,
-    chunk: &FrameChunk,
-    frame: u32,
-    width: u32,
-    height: u32,
-    components: u32,
-    sample_bytes: usize,
-) -> Result<Vec<u8>, Error> {
-    let path = store.path();
-    if chunk.data_len < 8 {
-        return Err(Error::metadata(
-            path,
-            format!("frame {frame} holds no pixel block"),
-        ));
-    }
-    let packed_len = usize::try_from(chunk.data_len - 8)
-        .map_err(|_| Error::metadata(path, format!("frame {frame} is too large")))?;
-    let packed = store.read(chunk.payload_offset + 8, packed_len)?;
-    let decoded = codestream(&packed, path)?;
-    let rows = u64::from(width)
-        .checked_mul(u64::from(components))
-        .and_then(|samples| samples.checked_mul(sample_bytes as u64));
-    if decoded.width != width
-        || decoded.height != height
-        || decoded.components != components
-        || decoded.sample_bytes != sample_bytes
-        || rows.is_none_or(|row| decoded.data.len() as u64 != row * u64::from(height))
-    {
-        return Err(Error::metadata(
-            path,
-            format!(
-                "frame {frame} decodes to {} by {} with {} components instead of {width} by {height} with {components}",
-                decoded.width, decoded.height, decoded.components
-            ),
-        ));
-    }
-    Ok(decoded.data)
-}
-
 pub(crate) fn decoded(
     store: &Store,
     chunk: &FrameChunk,

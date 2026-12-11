@@ -480,11 +480,17 @@ impl Document {
         if self.legacy.is_some() {
             return self.legacy_region_bytes(position, time, component, ranges);
         }
-        if !matches!(self.compression, 0..=2) {
+        if self.compression == 1 {
+            return Err(Error::unsupported(
+                path,
+                "lossy-compressed frames (eCompression 1) use an undocumented codec",
+            ));
+        }
+        if !matches!(self.compression, 0 | 2) {
             return Err(Error::unsupported(
                 path,
                 format!(
-                    "lossy-compressed frames (eCompression {}) are not supported",
+                    "frames declare the unknown compression {}",
                     self.compression
                 ),
             ));
@@ -522,21 +528,6 @@ impl Document {
                 for line in 0..height {
                     let source_y = ranges[1].start as usize + line;
                     let start = source_y * self.stride + ranges[0].start as usize * pixel_in;
-                    let row = &decoded[start..start + width * pixel_in];
-                    scatter(
-                        &mut target[line * row_out..(line + 1) * row_out],
-                        row,
-                        pixel_in,
-                        component_offset,
-                        sample,
-                    );
-                }
-            } else if self.compression == 1 {
-                let decoded = self.jp2_frame(&chunk, frame)?;
-                let packed_stride = self.extent.x() as usize * pixel_in;
-                for line in 0..height {
-                    let source_y = ranges[1].start as usize + line;
-                    let start = source_y * packed_stride + ranges[0].start as usize * pixel_in;
                     let row = &decoded[start..start + width * pixel_in];
                     scatter(
                         &mut target[line * row_out..(line + 1) * row_out],
@@ -599,19 +590,6 @@ impl Document {
         let frame_bytes = self.frame_bytes;
         crate::nd2::cache().load((self.store.identity(), chunk.payload_offset), || {
             plane::decoded(store, chunk, frame, frame_bytes)
-        })
-    }
-
-    fn jp2_frame(&self, chunk: &plane::FrameChunk, frame: u32) -> Result<Arc<Vec<u8>>, Error> {
-        let store = &self.store;
-        let (width, height, components, sample) = (
-            self.extent.x(),
-            self.extent.y(),
-            self.components,
-            self.format.bytes(),
-        );
-        crate::nd2::cache().load((self.store.identity(), chunk.payload_offset), || {
-            plane::jp2(store, chunk, frame, width, height, components, sample)
         })
     }
 

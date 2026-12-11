@@ -148,7 +148,7 @@ fn ledger() {
 }
 
 #[test]
-fn lossy_jp2_frames_decode() {
+fn lossy_frames_fail_with_explicit_unsupported() {
     ledger();
     let dir = dir("lossy");
     let mut frame = Vec::new();
@@ -161,8 +161,16 @@ fn lossy_jp2_frames_decode() {
     ];
     let path = dir.join("lossy.nd2");
     std::fs::write(&path, nd2_file(&chunks)).unwrap();
-    let values: Vec<u16> = (0..12).map(|index| 1000 + index).collect();
-    assert_eq!(read_series(&path, 0, 0, (0, 1)), VoxelData::U16(values));
+    assert_eq!(scenes(&path).expect("the metadata reads").len(), 1);
+    let error = match Image::open(&path, 0) {
+        Ok(_) => panic!("lossy frames open"),
+        Err(error) => error,
+    };
+    assert!(matches!(
+        error,
+        grana_format::nd2::Error::Unsupported { .. }
+    ));
+    assert!(error.to_string().contains("eCompression 1"));
 }
 
 fn jp2_box(kind: &[u8; 4], payload: &[u8]) -> Vec<u8> {
