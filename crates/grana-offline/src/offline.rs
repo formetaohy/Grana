@@ -1,5 +1,4 @@
 use std::collections::HashMap;
-use std::collections::HashSet;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -9,7 +8,7 @@ use grana_gpu::{Claim, Consumer, Headless, Pipelines};
 use grana_render::{FrameBudget, Renderer};
 use grana_scene::Scene;
 use grana_ui::Ui;
-use grana_volume::PackedBrick;
+use grana_volume::{PackedBrick, RequestSet};
 use rayon::prelude::*;
 use wgpu::{Device, Queue, TextureFormat};
 
@@ -474,7 +473,7 @@ impl Offline {
     ) -> Result<(), Fault> {
         let Some(requests) = self
             .renderer
-            .poll_requests(&HashSet::new(), &HashSet::new())
+            .poll_requests(&RequestSet::new(), &RequestSet::new())
         else {
             return Ok(());
         };

@@ -1,4 +1,3 @@
-use std::collections::HashSet;
 use std::sync::Arc;
 
 use grana_display::CameraState;
@@ -6,7 +5,7 @@ use grana_gpu::{Ledger, Pipelines};
 use grana_object::ObjectId;
 use grana_render::{Delivery, FrameInfo, PickId, Renderer, Requests};
 use grana_scene::{Item, Selection};
-use grana_volume::{BrickRequest, Clip, Damage, PackedBrick, Pyramid, Region};
+use grana_volume::{BrickRequest, Clip, Damage, PackedBrick, Pyramid, Region, RequestSet};
 use wgpu::{Device, Queue, TextureFormat, TextureView};
 
 use crate::frame::{self, View};
@@ -180,11 +179,7 @@ impl Engine {
         self.renderer.prefetch_pending()
     }
 
-    pub fn poll_requests(
-        &mut self,
-        pending: &HashSet<BrickRequest>,
-        held: &HashSet<BrickRequest>,
-    ) -> Option<Requests> {
+    pub fn poll_requests(&mut self, pending: &RequestSet, held: &RequestSet) -> Option<Requests> {
         self.renderer.poll_requests(pending, held)
     }
 

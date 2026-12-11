@@ -5,9 +5,9 @@ use super::super::signature::digest;
 use super::super::view::View;
 use super::super::*;
 use crate::atlas::Standing;
-use crate::schema::{Digest, Versions};
+use crate::schema::Versions;
 use crate::window::Window;
-use grana_volume::{BrickGrid, Reel};
+use grana_volume::{BrickGrid, Reel, RequestSet};
 
 const STARVE_FRAMES: u32 = 240;
 
@@ -242,8 +242,8 @@ pub(crate) struct Poll<'a> {
     pub(crate) pyramid: &'a Pyramid,
     pub(crate) time: u32,
     pub(crate) delivery: Delivery,
-    pub(crate) pending: &'a HashSet<BrickRequest>,
-    pub(crate) held: &'a HashSet<BrickRequest>,
+    pub(crate) pending: &'a RequestSet,
+    pub(crate) held: &'a RequestSet,
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -282,24 +282,6 @@ impl Replayed {
     }
 }
 
-fn mix(set: &HashSet<BrickRequest>) -> u64 {
-    let mut xor = 0u64;
-    let mut sum = 0u64;
-    for request in set {
-        let mut value = Digest::new();
-        value.mix(u64::from(request.time) | (request.level as u64) << 32);
-        value.mix(u64::from(request.coord.x()) | u64::from(request.coord.y()) << 32);
-        value.mix(u64::from(request.coord.z()));
-        for channel in request.channels.iter() {
-            value.mix(channel as u64 + 1);
-        }
-        let value = value.finish();
-        xor ^= value;
-        sum = sum.wrapping_add(value);
-    }
-    digest(&[xor, sum])
-}
-
 pub(crate) struct Residence {
     grids: Vec<BrickGrid>,
     visible: Vec<Visible>,
@@ -314,8 +296,8 @@ pub(crate) struct Residence {
     shown: Option<u32>,
     style: Option<u64>,
     passes: Option<Passes>,
-    refreshes: HashSet<BrickRequest>,
-    prefetched: HashSet<BrickRequest>,
+    refreshes: RequestSet,
+    prefetched: RequestSet,
     absent: usize,
     unfetchable: usize,
     visible_total: usize,
@@ -343,8 +325,8 @@ impl Residence {
             shown: None,
             style: None,
             passes: None,
-            refreshes: HashSet::new(),
-            prefetched: HashSet::new(),
+            refreshes: RequestSet::new(),
+            prefetched: RequestSet::new(),
             absent: 0,
             unfetchable: 0,
             visible_total: 0,
@@ -479,7 +461,7 @@ impl Residence {
         }
     }
 
-    pub(crate) fn streams(&mut self) -> (&mut HashSet<BrickRequest>, &mut HashSet<BrickRequest>) {
+    pub(crate) fn streams(&mut self) -> (&mut RequestSet, &mut RequestSet) {
         (&mut self.prefetched, &mut self.refreshes)
     }
 
@@ -491,7 +473,7 @@ impl Residence {
         self.prefetched.clear();
     }
 
-    pub(crate) fn refreshes(&mut self) -> &mut HashSet<BrickRequest> {
+    pub(crate) fn refreshes(&mut self) -> &mut RequestSet {
         &mut self.refreshes
     }
 
@@ -805,10 +787,10 @@ impl Residence {
             generation: self.generation,
             atlas: poll.atlas.epoch(),
             revision: self.revision,
-            pending: mix(poll.pending),
-            held: mix(poll.held),
-            refreshes: mix(&self.refreshes),
-            prefetched: mix(&self.prefetched),
+            pending: poll.pending.digest(),
+            held: poll.held.digest(),
+            refreshes: self.refreshes.digest(),
+            prefetched: self.prefetched.digest(),
         };
         if let Some((held_key, replayed)) = &self.replayed
             && *held_key == key

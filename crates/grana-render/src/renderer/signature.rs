@@ -174,19 +174,7 @@ pub(super) fn channel_style(channels: &[crate::ChannelRow]) -> u64 {
             }
             None => row.flag(false),
         }
-        row.flag(channel.transfer.stops().is_some());
-        for stop in channel.transfer.stops().unwrap_or_default() {
-            row.real(stop.position());
-            row.real(stop.opacity());
-            for component in stop.color() {
-                row.real(component);
-            }
-        }
-        for color in channel.transfer.colors() {
-            for component in color {
-                row.real(*component);
-            }
-        }
+        row.mix(channel.transfer_digest);
         for labels in channel.labels.iter() {
             row.mix(labels.digest());
         }

@@ -1,44 +1,31 @@
 use std::fs::File;
 use std::path::{Path, PathBuf};
-use std::time::UNIX_EPOCH;
 
 use crate::Error;
-
-const FNV_BASE: u64 = 0xcbf2_9ce4_8422_2325;
-const FNV_PRIME: u64 = 0x0000_0100_0000_01b3;
 
 pub(crate) struct Store {
     path: PathBuf,
     file: File,
     length: u64,
+    identity: u64,
 }
 
 impl Store {
     pub(crate) fn open(path: &Path) -> Result<Self, Error> {
         let file = File::open(path).map_err(|error| Error::open(path, error.to_string()))?;
-        let length = file
+        let metadata = file
             .metadata()
-            .map_err(|error| Error::open(path, error.to_string()))?
-            .len();
+            .map_err(|error| Error::open(path, error.to_string()))?;
         Ok(Self {
             path: path.to_path_buf(),
             file,
-            length,
+            length: metadata.len(),
+            identity: grana_file::identity(path, &metadata),
         })
     }
 
     pub(crate) fn identity(&self) -> u64 {
-        let path = std::fs::canonicalize(&self.path).unwrap_or_else(|_| self.path.clone());
-        let hash = mix(FNV_BASE, path.to_string_lossy().as_bytes());
-        let modified = std::fs::metadata(&self.path)
-            .ok()
-            .and_then(|metadata| metadata.modified().ok())
-            .and_then(|time| time.duration_since(UNIX_EPOCH).ok())
-            .map_or(0, |duration| duration.as_nanos());
-        mix(
-            mix(hash, &self.length.to_le_bytes()),
-            &modified.to_le_bytes(),
-        )
+        self.identity
     }
 
     pub(crate) fn length(&self) -> u64 {
@@ -94,12 +81,4 @@ fn read_at(file: &File, buffer: &mut [u8], offset: u64) -> std::io::Result<usize
 fn read_at(file: &File, buffer: &mut [u8], offset: u64) -> std::io::Result<usize> {
     use std::os::unix::fs::FileExt;
     file.read_at(buffer, offset)
-}
-
-fn mix(hash: u64, bytes: &[u8]) -> u64 {
-    let mut hash = hash;
-    for byte in bytes {
-        hash = (hash ^ u64::from(*byte)).wrapping_mul(FNV_PRIME);
-    }
-    hash
 }

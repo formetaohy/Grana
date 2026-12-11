@@ -1,7 +1,6 @@
 use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::time::UNIX_EPOCH;
 
 use grana_volume::{
     Calibration, ChannelInfo, Extent, Illumination, Level, Measured, NoData, Pyramid, Spacing,
@@ -17,9 +16,6 @@ use crate::plane::{self, View};
 use crate::probe;
 use crate::reader::{self, Readers};
 use crate::scene::{self, Scene};
-
-const FNV_BASE: u64 = 0xcbf2_9ce4_8422_2325;
-const FNV_PRIME: u64 = 0x0000_0100_0000_01b3;
 
 const RED: [f32; 3] = [1.0, 0.0, 0.0];
 const GREEN: [f32; 3] = [0.0, 1.0, 0.0];
@@ -443,25 +439,9 @@ fn interval(image: &ImageInfo) -> f32 {
 }
 
 fn source_identity(path: &Path, index: u32) -> Result<u64, Error> {
-    let resolved = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
     let metadata = std::fs::metadata(path).map_err(|error| Error::read(path, error.to_string()))?;
-    let modified = metadata
-        .modified()
-        .ok()
-        .and_then(|time| time.duration_since(UNIX_EPOCH).ok())
-        .map_or(0, |duration| duration.as_nanos() as u64);
-    let hash = mix(FNV_BASE, resolved.to_string_lossy().as_bytes());
-    let hash = mix(hash, &metadata.len().to_le_bytes());
-    let hash = mix(hash, &modified.to_le_bytes());
-    Ok(mix(hash, &u64::from(index).to_le_bytes()))
-}
-
-fn mix(hash: u64, bytes: &[u8]) -> u64 {
-    let mut hash = hash;
-    for byte in bytes {
-        hash = (hash ^ u64::from(*byte)).wrapping_mul(FNV_PRIME);
-    }
-    hash
+    let hash = grana_file::identity(path, &metadata);
+    Ok(grana_file::mix(hash, u64::from(index)))
 }
 
 fn color(value: &str) -> Option<[f32; 3]> {

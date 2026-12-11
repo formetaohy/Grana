@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 
 use crate::{ChannelSet, Extent, VoxelData};
@@ -56,6 +56,105 @@ impl BrickRequest {
             channels,
         }
     }
+}
+
+#[derive(Clone, Default)]
+pub struct RequestSet {
+    set: HashSet<BrickRequest>,
+    xor: u64,
+    sum: u64,
+}
+
+impl RequestSet {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub fn insert(&mut self, request: BrickRequest) -> bool {
+        if !self.set.insert(request) {
+            return false;
+        }
+        let held = request_hash(&request);
+        self.xor ^= held;
+        self.sum = self.sum.wrapping_add(held);
+        true
+    }
+
+    pub fn remove(&mut self, request: &BrickRequest) -> bool {
+        if !self.set.remove(request) {
+            return false;
+        }
+        let held = request_hash(request);
+        self.xor ^= held;
+        self.sum = self.sum.wrapping_sub(held);
+        true
+    }
+
+    pub fn contains(&self, request: &BrickRequest) -> bool {
+        self.set.contains(request)
+    }
+
+    pub fn clear(&mut self) {
+        self.set.clear();
+        self.xor = 0;
+        self.sum = 0;
+    }
+
+    pub fn retain(&mut self, keep: impl FnMut(&BrickRequest) -> bool) {
+        self.set.retain(keep);
+        self.rebuild();
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.set.is_empty()
+    }
+
+    pub fn len(&self) -> usize {
+        self.set.len()
+    }
+
+    pub fn iter(&self) -> impl Iterator<Item = &BrickRequest> {
+        self.set.iter()
+    }
+
+    pub fn digest(&self) -> u64 {
+        let mut value = 0x6a09_e667_f3bc_c909u64;
+        let mut mix = |word: u64| {
+            value = (value ^ word)
+                .wrapping_mul(0x0000_0100_0000_01b3)
+                .rotate_left(23);
+        };
+        mix(self.xor);
+        mix(self.sum);
+        mix(self.set.len() as u64);
+        value ^ (value >> 31)
+    }
+
+    fn rebuild(&mut self) {
+        self.xor = 0;
+        self.sum = 0;
+        for request in &self.set {
+            let held = request_hash(request);
+            self.xor ^= held;
+            self.sum = self.sum.wrapping_add(held);
+        }
+    }
+}
+
+fn request_hash(request: &BrickRequest) -> u64 {
+    let mut value = 0x6a09_e667_f3bc_c909u64;
+    let mut mix = |word: u64| {
+        value = (value ^ word)
+            .wrapping_mul(0x0000_0100_0000_01b3)
+            .rotate_left(23);
+    };
+    mix(u64::from(request.time) | (request.level as u64) << 32);
+    mix(u64::from(request.coord.x()) | u64::from(request.coord.y()) << 32);
+    mix(u64::from(request.coord.z()));
+    for channel in request.channels.iter() {
+        mix(channel as u64 + 1);
+    }
+    value ^ (value >> 31)
 }
 
 pub const BRICK_SIDE: u32 = 32;

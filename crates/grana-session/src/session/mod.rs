@@ -53,8 +53,8 @@ use grana_scene::{
 use grana_store::SPILL_BUDGET;
 use grana_store::SpillStore;
 use grana_volume::{
-    BrickRequest, Calibration, CalibrationOrigin, Damage, Fingerprint, PackedBrick, Reel, Spacing,
-    packed_bytes,
+    BrickRequest, Calibration, CalibrationOrigin, Damage, Fingerprint, PackedBrick, Reel,
+    RequestSet, Spacing, packed_bytes,
 };
 
 use crate::access::Access;
@@ -233,7 +233,7 @@ pub struct Session {
     channels: Option<Arc<grana_pipeline::Channels>>,
     analysis: Vec<Analysis>,
     progress: Vec<Progress>,
-    in_flight: HashSet<BrickRequest>,
+    in_flight: RequestSet,
     prefetch: HashSet<BrickRequest>,
     shelf: Shelf,
     abandoned: Vec<BrickRequest>,
@@ -341,7 +341,7 @@ impl Session {
             channels: None,
             analysis: Vec::new(),
             progress: Vec::new(),
-            in_flight: HashSet::new(),
+            in_flight: RequestSet::new(),
             prefetch: HashSet::new(),
             shelf: Shelf::new(),
             abandoned: Vec::new(),
@@ -526,11 +526,11 @@ impl Session {
         self.in_flight.len()
     }
 
-    pub fn pending_requests(&self) -> &HashSet<BrickRequest> {
+    pub fn pending_requests(&self) -> &RequestSet {
         &self.in_flight
     }
 
-    pub fn held_requests(&self) -> &HashSet<BrickRequest> {
+    pub fn held_requests(&self) -> &RequestSet {
         self.shelf.held()
     }
 
@@ -1215,6 +1215,7 @@ fn report_pools() {
             misses = meter.misses(),
             hit_rate = meter.hit_rate(),
             evicted = meter.evicted(),
+            bypassed = meter.bypassed(),
             "the cache pool reports its reuse"
         );
     }

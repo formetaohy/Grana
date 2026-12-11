@@ -3522,6 +3522,7 @@ version = "0.2.3"
 name = "grana-czi"
 version = "0.2.3"
 dependencies = [
+ "grana-file",
  "grana-store",
  "grana-volume",
  "openreadout-jpegxr",
@@ -3649,6 +3650,7 @@ dependencies = [
  "glam",
  "grana-czi",
  "grana-dir",
+ "grana-file",
  "grana-readout",
  "grana-store",
  "grana-tiff",

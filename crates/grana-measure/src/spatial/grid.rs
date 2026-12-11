@@ -1,9 +1,11 @@
+use std::collections::HashMap;
+
 pub(crate) struct Grid<'a> {
     points: &'a [[f32; 3]],
     low: [f32; 3],
     cell: f32,
-    dims: [usize; 3],
-    slots: Vec<Vec<u32>>,
+    dims: [i64; 3],
+    slots: HashMap<[i64; 3], Vec<u32>>,
 }
 
 impl<'a> Grid<'a> {
@@ -22,53 +24,48 @@ impl<'a> Grid<'a> {
         }
         let low = low.map(|value| if value.is_finite() { value } else { 0.0 });
         let high = high.map(|value| if value.is_finite() { value } else { 0.0 });
-        let dims = [0, 1, 2].map(|axis| {
-            (((high[axis] - low[axis]) / cell).floor() as usize)
-                .saturating_add(1)
-                .max(1)
-        });
+        let dims = [0, 1, 2].map(|axis| cells((high[axis] - low[axis]) / cell));
         let mut grid = Self {
             points,
             low,
             cell,
             dims,
-            slots: vec![Vec::new(); dims[0] * dims[1] * dims[2]],
+            slots: HashMap::new(),
         };
         for (index, point) in points.iter().enumerate() {
-            let slot = grid.slot(grid.coord(*point));
-            grid.slots[slot].push(index as u32);
+            let slot = grid.coord(*point);
+            grid.slots.entry(slot).or_default().push(index as u32);
         }
         grid
     }
 
-    fn coord(&self, point: [f32; 3]) -> [i32; 3] {
+    fn coord(&self, point: [f32; 3]) -> [i64; 3] {
         [0, 1, 2].map(|axis| {
             let unit = ((point[axis] - self.low[axis]) / self.cell).floor();
-            (unit as i32).clamp(0, self.dims[axis] as i32 - 1)
+            (unit as i64).clamp(0, self.dims[axis] - 1)
         })
-    }
-
-    fn slot(&self, coord: [i32; 3]) -> usize {
-        (coord[2] as usize * self.dims[1] + coord[1] as usize) * self.dims[0] + coord[0] as usize
     }
 
     pub(crate) fn within(&self, point: [f32; 3], radius: f32, mut visit: impl FnMut(usize, f32)) {
         if !(radius.is_finite() && radius > 0.0) {
             return;
         }
-        let reach = (radius / self.cell).ceil() as i32;
+        let reach = (radius / self.cell).ceil() as i64;
         let origin = self.coord(point);
         let squared = radius * radius;
         let bounds = [0, 1, 2].map(|axis| {
             [
                 (origin[axis] - reach).max(0),
-                (origin[axis] + reach).min(self.dims[axis] as i32 - 1),
+                (origin[axis] + reach).min(self.dims[axis] - 1),
             ]
         });
         for z in bounds[2][0]..=bounds[2][1] {
             for y in bounds[1][0]..=bounds[1][1] {
                 for x in bounds[0][0]..=bounds[0][1] {
-                    for index in &self.slots[self.slot([x, y, z])] {
+                    let Some(indexes) = self.slots.get(&[x, y, z]) else {
+                        continue;
+                    };
+                    for index in indexes {
                         let other = self.points[*index as usize];
                         let distance = (0..3)
                             .map(|axis| {
@@ -121,5 +118,16 @@ impl<'a> Grid<'a> {
             farthest = farthest.max(squared.sqrt());
         }
         farthest
+    }
+}
+
+fn cells(span: f32) -> i64 {
+    let count = span.floor();
+    if count >= i64::MAX as f32 {
+        i64::MAX
+    } else if count <= 0.0 {
+        1
+    } else {
+        count as i64 + 1
     }
 }

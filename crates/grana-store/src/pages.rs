@@ -163,7 +163,13 @@ where
             Ok(value) => {
                 let value = Arc::new(value);
                 let bytes = (self.size)(&value);
-                let evicted = leader.embark(Arc::clone(&value), bytes);
+                let evicted = match bytes > self.capacity() {
+                    true => {
+                        self.meter().bypass();
+                        0
+                    }
+                    false => leader.embark(Arc::clone(&value), bytes),
+                };
                 self.meter().evict(evicted);
                 leader.done(Flight::Loaded);
                 Ok(value)

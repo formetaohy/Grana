@@ -1,5 +1,4 @@
 use std::path::{Path, PathBuf};
-use std::time::UNIX_EPOCH;
 
 use grana_store::{Crc32, DiskCache, DiskEntry};
 use grana_volume::{VoxelData, VoxelFormat};
@@ -114,14 +113,6 @@ pub(crate) fn mix(mut hash: u64, bytes: &[u8]) -> u64 {
         hash = (hash ^ u64::from(*byte)).wrapping_mul(0x100_0000_01b3);
     }
     hash
-}
-
-pub(crate) fn modified(metadata: &std::fs::Metadata) -> u128 {
-    metadata
-        .modified()
-        .ok()
-        .and_then(|time| time.duration_since(UNIX_EPOCH).ok())
-        .map_or(0, |duration| duration.as_nanos())
 }
 
 pub(crate) fn clear(root: &Path) -> std::io::Result<u64> {

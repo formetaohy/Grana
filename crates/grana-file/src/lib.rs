@@ -7,9 +7,11 @@ use std::time::Duration;
 use rayon::prelude::*;
 
 mod digest;
+mod identity;
 mod lease;
 
 pub use digest::{Digested, digested, sha256};
+pub use identity::{START, created, identity, mix, modified};
 pub use lease::Lease;
 
 const ATTEMPTS: usize = 8;

@@ -105,6 +105,7 @@ pub struct Meter {
     hits: AtomicU64,
     misses: AtomicU64,
     evicted: AtomicU64,
+    bypassed: AtomicU64,
 }
 
 impl Meter {
@@ -113,6 +114,7 @@ impl Meter {
             hits: AtomicU64::new(0),
             misses: AtomicU64::new(0),
             evicted: AtomicU64::new(0),
+            bypassed: AtomicU64::new(0),
         }
     }
 
@@ -130,6 +132,10 @@ impl Meter {
         }
     }
 
+    pub(crate) fn bypass(&self) {
+        self.bypassed.fetch_add(1, Ordering::Relaxed);
+    }
+
     pub fn hits(&self) -> u64 {
         self.hits.load(Ordering::Relaxed)
     }
@@ -140,6 +146,10 @@ impl Meter {
 
     pub fn evicted(&self) -> u64 {
         self.evicted.load(Ordering::Relaxed)
+    }
+
+    pub fn bypassed(&self) -> u64 {
+        self.bypassed.load(Ordering::Relaxed)
     }
 
     pub fn hit_rate(&self) -> f32 {

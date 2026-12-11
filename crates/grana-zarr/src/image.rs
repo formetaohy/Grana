@@ -305,7 +305,7 @@ impl GroupImage {
             VoxelSemantics::Scalar
         };
         let origin = root.tag(group);
-        let identity = dataset_digest(root.path(), &levels);
+        let identity = dataset_digest(root, &levels);
         let tag = identity.map_or(origin.clone(), |held| format!("{origin}#{held:016x}"));
         let dataset = crate::tile::dataset(&tag);
         let counters = Counters::new();
@@ -714,7 +714,9 @@ fn levels_ordered(levels: &[LevelArray]) -> bool {
     })
 }
 
-fn dataset_digest(directory: Option<&Path>, levels: &[LevelArray]) -> Option<u64> {
+const MANIFEST_LIMIT: u64 = 1 << 16;
+
+fn dataset_digest(root: &Root, levels: &[LevelArray]) -> Option<u64> {
     let metadata = levels
         .iter()
         .map(|level| {
@@ -723,7 +725,60 @@ fn dataset_digest(directory: Option<&Path>, levels: &[LevelArray]) -> Option<u64
             (level.path.clone(), array)
         })
         .collect::<Vec<_>>();
-    crate::identity::dataset(directory, &metadata)
+    let mut hash = crate::identity::dataset(root.path(), &metadata)?;
+    if root.path().is_none() {
+        return Some(hash);
+    }
+    let mut budget = MANIFEST_LIMIT;
+    for level in levels {
+        let (total, keys) = manifest_keys(&level.array, budget)?;
+        budget = budget.saturating_sub(keys.len() as u64);
+        hash = crate::witness::mix(hash, &total.to_le_bytes());
+        let stamp = root.witness(&level.path).stamp(keys.into_iter()).ok()??;
+        hash = crate::witness::mix(hash, &stamp.to_le_bytes());
+    }
+    Some(hash)
+}
+
+fn manifest_keys(
+    array: &Array<dyn ReadableStorageTraits>,
+    budget: u64,
+) -> Option<(u64, Vec<String>)> {
+    let shape = array.shape();
+    if shape.contains(&0) {
+        return Some((0, Vec::new()));
+    }
+    let ranges = shape.iter().map(|extent| 0..*extent).collect::<Vec<_>>();
+    let subset = ArraySubset::new_with_ranges(&ranges);
+    let chunks = array.chunks_in_array_subset(&subset).ok()??;
+    let start = chunks.start();
+    let grid = chunks.shape();
+    let total = grid
+        .iter()
+        .fold(1u64, |held, extent| held.saturating_mul(*extent));
+    if budget == 0 || total == 0 {
+        return Some((total, Vec::new()));
+    }
+    let stride = total.div_ceil(budget).max(1);
+    let mut keys = Vec::new();
+    let mut index = 0u64;
+    loop {
+        let mut remaining = index;
+        let mut indices = vec![0u64; grid.len()];
+        for axis in (0..grid.len()).rev() {
+            indices[axis] = start[axis] + remaining % grid[axis];
+            remaining /= grid[axis];
+        }
+        keys.push(array.chunk_key(&indices).as_str().to_string());
+        let Some(next) = index.checked_add(stride) else {
+            break;
+        };
+        if next >= total {
+            break;
+        }
+        index = next;
+    }
+    Some((total, keys))
 }
 
 fn open_array(

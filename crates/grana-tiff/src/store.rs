@@ -47,6 +47,7 @@ impl Handles {
 pub(crate) struct Store {
     path: PathBuf,
     length: u64,
+    identity: u64,
     handles: Arc<Handles>,
 }
 
@@ -56,14 +57,18 @@ impl Store {
     }
 
     pub(crate) fn open_with(path: &Path, handles: Arc<Handles>) -> Result<Self, Error> {
-        let length = std::fs::metadata(path)
-            .map_err(|error| Error::open(path, error.to_string()))?
-            .len();
+        let metadata =
+            std::fs::metadata(path).map_err(|error| Error::open(path, error.to_string()))?;
         Ok(Self {
             path: path.to_path_buf(),
-            length,
+            length: metadata.len(),
+            identity: grana_file::identity(path, &metadata),
             handles,
         })
+    }
+
+    pub(crate) fn identity(&self) -> u64 {
+        self.identity
     }
 
     pub(crate) fn handles(&self) -> Arc<Handles> {

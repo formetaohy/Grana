@@ -157,6 +157,7 @@ pub struct ChannelRow {
     pub equalized: bool,
     pub histogram: Option<std::sync::Arc<grana_volume::Histogram>>,
     pub transfer: TransferFunction,
+    pub transfer_digest: u64,
     pub labels: Option<Labels>,
 }
 

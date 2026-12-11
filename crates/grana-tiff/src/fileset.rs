@@ -2,7 +2,6 @@ use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock};
-use std::time::UNIX_EPOCH;
 
 use grana_ome::{Image as OmeImage, TiffData};
 use grana_store::{Pages, Pool};
@@ -17,10 +16,8 @@ const MEMO_LIMIT: usize = 1 << 16;
 
 const EXTENSIONS: [&str; 5] = ["tif", "tiff", "tf2", "tf8", "btf"];
 
-const FNV_BASE: u64 = 0xcbf2_9ce4_8422_2325;
-
 type PageCache = Pages<(u64, usize, usize), Page, Error>;
-type MemoKey = (PathBuf, u64, u128);
+type MemoKey = (PathBuf, u64);
 
 static PROBED: OnceLock<Mutex<HashMap<MemoKey, Option<String>>>> = OnceLock::new();
 
@@ -55,13 +52,14 @@ impl File {
             .map(|offset| Directory::read(&store, &header, *offset, path))
             .transpose()?
             .ok_or_else(|| Error::metadata(path, "the file holds no TIFF directory"))?;
+        let identity = store.identity();
         Ok(Self {
             path: path.to_path_buf(),
             store,
             header,
             ifds,
             first,
-            identity: digest(path),
+            identity,
         })
     }
 
@@ -102,20 +100,6 @@ impl File {
     pub(crate) fn page_count(&self) -> usize {
         self.ifds.len()
     }
-}
-
-fn digest(path: &Path) -> u64 {
-    let path = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
-    let hash = mix(FNV_BASE, path.to_string_lossy().as_bytes());
-    let metadata = std::fs::metadata(&path).ok();
-    let length = metadata.as_ref().map_or(0, std::fs::Metadata::len);
-    let modified = metadata.as_ref().map_or(0, |held| {
-        held.modified()
-            .ok()
-            .and_then(|time| time.duration_since(UNIX_EPOCH).ok())
-            .map_or(0, |duration| duration.as_nanos() as u64)
-    });
-    mix(mix(hash, &length.to_le_bytes()), &modified.to_le_bytes())
 }
 
 pub(crate) struct Fileset {
@@ -253,9 +237,9 @@ impl Fileset {
             .map(|member| member.identity)
             .collect::<Vec<_>>();
         digests.sort_unstable();
-        digests
-            .iter()
-            .fold(FNV_BASE, |hash, digest| mix(hash, &digest.to_le_bytes()))
+        digests.iter().fold(grana_file::START, |hash, digest| {
+            grana_file::mix(hash, *digest)
+        })
     }
 
     pub(crate) fn resolve(&self, block: &TiffData) -> Result<usize, Error> {
@@ -350,8 +334,7 @@ fn signature(path: &Path, handles: &Arc<Handles>) -> Result<Option<String>, Erro
     let metadata = fs::metadata(path).map_err(|error| Error::open(path, error.to_string()))?;
     let key = (
         fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf()),
-        metadata.len(),
-        modified(&metadata),
+        grana_file::identity(path, &metadata),
     );
     let memo = PROBED.get_or_init(|| Mutex::new(HashMap::new()));
     if let Some(held) = memo
@@ -374,14 +357,6 @@ fn signature(path: &Path, handles: &Arc<Handles>) -> Result<Option<String>, Erro
     }
     memo.insert(key, signature.clone());
     Ok(signature)
-}
-
-fn modified(metadata: &fs::Metadata) -> u128 {
-    metadata
-        .modified()
-        .ok()
-        .and_then(|time| time.duration_since(UNIX_EPOCH).ok())
-        .map_or(0, |duration| duration.as_nanos())
 }
 
 fn identify(file: &File) -> Result<Option<String>, String> {
@@ -417,13 +392,4 @@ fn named(path: &Path, file: &str) -> bool {
     }
     let bare = Path::new(file).file_name().and_then(|name| name.to_str());
     held.is_some() && held == bare
-}
-
-fn mix(hash: u64, bytes: &[u8]) -> u64 {
-    let mut hash = hash;
-    for byte in bytes {
-        hash ^= u64::from(*byte);
-        hash = hash.wrapping_mul(0x100_0000_01b3);
-    }
-    hash
 }

@@ -39,7 +39,7 @@ pub use axis::Axis;
 pub use basis::Basis;
 pub use brick::{
     BRICK_SIDE, BrickCoord, BrickData, BrickGrid, BrickRequest, CHANNEL_LIMIT, PADDED_SIDE,
-    blank_brick, pad_brick, read_order,
+    RequestSet, blank_brick, pad_brick, read_order,
 };
 pub use calibration::{Calibration, CalibrationOrigin, Space};
 pub use census::Census;

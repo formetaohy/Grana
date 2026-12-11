@@ -1,7 +1,8 @@
 use std::fs::{File, OpenOptions};
+use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Mutex, Once};
+use std::sync::{Arc, Mutex, Once};
 use std::time::Duration;
 
 use memmap2::MmapMut;
@@ -21,7 +22,7 @@ static SWEEP: Once = Once::new();
 
 pub struct Scratch {
     path: PathBuf,
-    file: File,
+    file: Arc<File>,
     mapping: Option<MmapMut>,
     size: u64,
     claim: u64,
@@ -50,7 +51,7 @@ impl Scratch {
         };
         Ok(Self {
             path,
-            file,
+            file: Arc::new(file),
             mapping: Some(mapping),
             size,
             claim,
@@ -124,6 +125,68 @@ impl Scratch {
     pub fn path(&self) -> &Path {
         &self.path
     }
+
+    pub fn handle(&self) -> Arc<File> {
+        Arc::clone(&self.file)
+    }
+
+    pub fn pread(file: &File, offset: u64, buffer: &mut [u8]) -> io::Result<()> {
+        let mut read = 0;
+        while read < buffer.len() {
+            let count = read_at(file, &mut buffer[read..], offset + read as u64)?;
+            if count == 0 {
+                return Err(io::Error::new(
+                    io::ErrorKind::UnexpectedEof,
+                    "the spill file ended before the requested range",
+                ));
+            }
+            read += count;
+        }
+        Ok(())
+    }
+
+    pub fn pwrite(file: &File, offset: u64, payload: &[u8]) -> io::Result<()> {
+        let mut written = 0;
+        while written < payload.len() {
+            let count = write_at(file, &payload[written..], offset + written as u64)?;
+            if count == 0 {
+                return Err(io::Error::new(
+                    io::ErrorKind::WriteZero,
+                    "the spill file refused the requested range",
+                ));
+            }
+            written += count;
+        }
+        Ok(())
+    }
+}
+
+#[cfg(windows)]
+fn read_at(file: &File, buffer: &mut [u8], offset: u64) -> io::Result<usize> {
+    use std::os::windows::fs::FileExt;
+
+    file.seek_read(buffer, offset)
+}
+
+#[cfg(unix)]
+fn read_at(file: &File, buffer: &mut [u8], offset: u64) -> io::Result<usize> {
+    use std::os::unix::fs::FileExt;
+
+    file.read_at(buffer, offset)
+}
+
+#[cfg(windows)]
+fn write_at(file: &File, payload: &[u8], offset: u64) -> io::Result<usize> {
+    use std::os::windows::fs::FileExt;
+
+    file.seek_write(payload, offset)
+}
+
+#[cfg(unix)]
+fn write_at(file: &File, payload: &[u8], offset: u64) -> io::Result<usize> {
+    use std::os::unix::fs::FileExt;
+
+    file.write_at(payload, offset)
 }
 
 impl Drop for Scratch {

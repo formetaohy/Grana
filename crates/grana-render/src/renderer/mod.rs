@@ -14,7 +14,6 @@ use plan::Residence;
 use residency::{FrameTarget, TargetCache};
 use resources::Resources;
 use signature::Signature;
-use std::collections::HashSet;
 use std::collections::VecDeque;
 use std::num::NonZeroU32;
 use std::sync::Arc;
@@ -23,7 +22,7 @@ use bytemuck::cast_slice;
 use glam::Vec3;
 use grana_display::Camera;
 use grana_gpu::{Claim, Consumer, Ledger, Pipelines, Poll, Readback};
-use grana_volume::{BrickRequest, Clip, Damage, Level, PackedBrick, Pyramid, Region};
+use grana_volume::{BrickRequest, Clip, Damage, Level, PackedBrick, Pyramid, Region, RequestSet};
 use wgpu::{
     BindGroup, BindGroupDescriptor, BindGroupEntry, CommandEncoder, Device, Extent3d, LoadOp,
     Operations, Queue, RenderPassColorAttachment, RenderPassDepthStencilAttachment,
@@ -1177,11 +1176,7 @@ impl Renderer {
         info
     }
 
-    pub fn poll_requests(
-        &mut self,
-        pending: &HashSet<BrickRequest>,
-        held: &HashSet<BrickRequest>,
-    ) -> Option<Requests> {
+    pub fn poll_requests(&mut self, pending: &RequestSet, held: &RequestSet) -> Option<Requests> {
         if !self.demand.volume {
             return None;
         }

@@ -1,6 +1,6 @@
 use std::collections::{HashMap, HashSet, VecDeque};
 
-use grana_volume::{BrickRequest, PackedBrick};
+use grana_volume::{BrickRequest, PackedBrick, RequestSet};
 
 const TOTAL: u64 = 128 << 20;
 
@@ -117,7 +117,7 @@ pub(crate) struct Shelf {
     demand: HashMap<u32, u64>,
     carried: Option<u32>,
     prior: Option<u32>,
-    held: HashSet<BrickRequest>,
+    held: RequestSet,
     prefetch: HashSet<BrickRequest>,
     prefetched_holds: u64,
     prefetch_hits: u64,
@@ -149,7 +149,7 @@ impl Shelf {
             demand: HashMap::new(),
             carried: None,
             prior: None,
-            held: HashSet::new(),
+            held: RequestSet::new(),
             prefetch: HashSet::new(),
             prefetched_holds: 0,
             prefetch_hits: 0,
@@ -208,7 +208,7 @@ impl Shelf {
         self.held.contains(request)
     }
 
-    pub(crate) fn held(&self) -> &HashSet<BrickRequest> {
+    pub(crate) fn held(&self) -> &RequestSet {
         &self.held
     }
 

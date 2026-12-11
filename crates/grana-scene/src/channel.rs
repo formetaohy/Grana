@@ -10,6 +10,7 @@ pub struct Channel {
     pub equalized: bool,
     tint: [f32; 3],
     transfer: TransferFunction,
+    transfer_digest: u64,
 }
 
 impl Channel {
@@ -26,6 +27,7 @@ impl Channel {
             gamma: 1.0,
             equalized: false,
             tint,
+            transfer_digest: transfer.digest(),
             transfer,
         }
     }
@@ -45,14 +47,19 @@ impl Channel {
     pub(crate) fn retint(&mut self, tint: [f32; 3]) {
         let transfer = self.transfer.retinted(self.tint, tint);
         self.set_tint(tint);
-        self.transfer = transfer;
+        self.set_transfer(transfer);
     }
 
     pub fn transfer(&self) -> &TransferFunction {
         &self.transfer
     }
 
+    pub fn transfer_digest(&self) -> u64 {
+        self.transfer_digest
+    }
+
     pub fn set_transfer(&mut self, transfer: TransferFunction) {
+        self.transfer_digest = transfer.digest();
         self.transfer = transfer;
     }
 

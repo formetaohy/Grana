@@ -172,10 +172,20 @@ impl DiskCache {
 
     fn grow(&self, length: u64, replaced: u64) {
         let mut guard = self.bytes.lock().unwrap_or_else(|error| error.into_inner());
-        let total = guard.get_or_insert_with(|| self.scan());
+        if guard.is_none() {
+            drop(guard);
+            let scanned = self.scan();
+            guard = self.bytes.lock().unwrap_or_else(|error| error.into_inner());
+            if guard.is_none() {
+                *guard = Some(scanned);
+            }
+        }
+        let total = guard.as_mut().expect("the scan seeds the total");
         *total = total.saturating_sub(replaced).saturating_add(length);
-        if *total > self.budget {
-            self.evict(total);
+        let over = *total > self.budget;
+        drop(guard);
+        if over {
+            self.evict();
         }
     }
 
@@ -183,16 +193,22 @@ impl DiskCache {
         self.entries().iter().map(|(_, length, _)| *length).sum()
     }
 
-    fn evict(&self, total: &mut u64) {
+    fn evict(&self) {
         let mut entries = self.entries();
         entries.sort_by_key(|entry| entry.0);
         for (_, length, path) in entries {
-            if *total <= self.retain {
-                break;
+            {
+                let guard = self.bytes.lock().unwrap_or_else(|error| error.into_inner());
+                if guard.as_ref().is_some_and(|total| *total <= self.retain) {
+                    return;
+                }
             }
             if std::fs::remove_file(&path).is_ok() {
                 self.forget(&path);
-                *total = total.saturating_sub(length);
+                let mut guard = self.bytes.lock().unwrap_or_else(|error| error.into_inner());
+                if let Some(total) = guard.as_mut() {
+                    *total = total.saturating_sub(length);
+                }
             }
         }
     }
@@ -201,7 +217,8 @@ impl DiskCache {
         let recent = self
             .recent
             .lock()
-            .unwrap_or_else(|error| error.into_inner());
+            .unwrap_or_else(|error| error.into_inner())
+            .clone();
         let mut entries = Vec::new();
         let Ok(directories) = std::fs::read_dir(&self.root) else {
             return entries;

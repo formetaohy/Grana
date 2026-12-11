@@ -37,6 +37,13 @@ pub struct Targets {
 pub struct Cache {
     splats: SplatCache,
     styles: StyleCache,
+    labels: Vec<Option<LabelEntry>>,
+}
+
+struct LabelEntry {
+    key: u64,
+    labels: Labels,
+    ids: Arc<[Option<Selection>]>,
 }
 
 impl Default for Cache {
@@ -50,12 +57,14 @@ impl Cache {
         Self {
             splats: SplatCache::new(),
             styles: StyleCache::new(),
+            labels: Vec::new(),
         }
     }
 
     pub fn clear(&mut self) {
         self.splats.clear();
         self.styles.clear();
+        self.labels.clear();
     }
 }
 
@@ -234,19 +243,7 @@ pub fn key(scene: &Scene) -> Key {
         display.mix(channel.projection().index() as u64);
         display.real(channel.window.min());
         display.real(channel.window.max());
-        display.flag(channel.transfer().stops().is_some());
-        for stop in channel.transfer().stops().unwrap_or_default() {
-            display.real(stop.position());
-            display.real(stop.opacity());
-            for component in stop.color() {
-                display.real(component);
-            }
-        }
-        for color in channel.transfer().colors() {
-            for component in color {
-                display.real(*component);
-            }
-        }
+        display.mix(channel.transfer_digest());
     }
     display.real(scene.shading.ambient);
     display.real(scene.shading.diffuse);
@@ -576,7 +573,7 @@ pub fn frame(
     let present = scene.objects.iter().map(|set| set.id()).collect::<Vec<_>>();
     cache.splats.retain(&present);
     cache.styles.retain(&present);
-    let (tables, label_picks) = label_tables(scene, &selection_index)?;
+    let (tables, label_picks) = label_tables(scene, &selection_index, cache)?;
     Ok(RenderedScene {
         versions: Versions::new(
             topology.finish(),
@@ -609,6 +606,7 @@ fn channel_rows(scene: &Scene, labels: Vec<Option<Labels>>) -> Vec<ChannelRow> {
             equalized: channel.equalized,
             histogram: scene.dataset.channels()[index].histogram_shared(),
             transfer: channel.transfer().clone(),
+            transfer_digest: channel.transfer_digest(),
             labels: labels.next().flatten(),
         })
         .collect()
@@ -617,8 +615,10 @@ fn channel_rows(scene: &Scene, labels: Vec<Option<Labels>>) -> Vec<ChannelRow> {
 fn label_tables(
     scene: &Scene,
     index: &SelectionIndex,
+    cache: &mut Cache,
 ) -> Result<(Vec<Option<Labels>>, Vec<LabelRows>), String> {
     let mut tables = (0..scene.channels.len()).map(|_| None).collect::<Vec<_>>();
+    cache.labels.resize_with(scene.channels.len(), || None);
     let mut rows = Vec::new();
     let mut base = 0u32;
     for (channel, table) in tables.iter_mut().enumerate() {
@@ -628,12 +628,52 @@ fn label_tables(
         else {
             continue;
         };
-        let (labels, picks) = label_table(scene, index, set, base)?;
+        let key = label_key(scene, index, set);
+        let held = cache.labels[channel]
+            .as_ref()
+            .filter(|entry| entry.key == key)
+            .map(|entry| (entry.labels.clone(), Arc::clone(&entry.ids)));
+        let (labels, ids) = match held {
+            Some((labels, ids)) => (labels, ids),
+            None => {
+                let (labels, picks) = label_table(scene, index, set, base)?;
+                cache.labels[channel] = Some(LabelEntry {
+                    key,
+                    labels: labels.clone(),
+                    ids: Arc::clone(&picks.ids),
+                });
+                (labels, picks.ids)
+            }
+        };
+        let at = base;
         base += labels.span();
         *table = Some(labels);
-        rows.push(picks);
+        rows.push(LabelRows { base: at, ids });
     }
     Ok((tables, rows))
+}
+
+fn label_key(scene: &Scene, index: &SelectionIndex, set: &ObjectSet) -> u64 {
+    let time = scene.time();
+    let mut digest = Digest::new();
+    digest.mix(set.id().raw());
+    digest.mix(u64::from(time));
+    digest.mix(set.document().raw());
+    digest.mix(set.frame_stamp(time).map_or(u64::MAX, |stamp| stamp.raw()));
+    digest.mix(
+        set.frame_appearance(time)
+            .map_or(u64::MAX, |stamp| stamp.raw()),
+    );
+    digest.mix(u64::from(set.opacity().to_bits()));
+    digest.flag(scene.channels[set.channel()].enabled);
+    digest.mix(u64::from(label_span(scene.channel(set.channel()))));
+    let selected = index.in_set(set.id());
+    digest.mix(selected.len() as u64);
+    for selection in selected {
+        digest.mix(selection.set.raw());
+        digest.mix(item_digest(selection.item));
+    }
+    digest.finish()
 }
 
 fn label_table(

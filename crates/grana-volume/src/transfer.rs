@@ -174,6 +174,38 @@ impl TransferFunction {
         Self::Table { colors }
     }
 
+    pub fn digest(&self) -> u64 {
+        let mut value = 0x6a09_e667_f3bc_c909u64;
+        let mut mix = |word: u64| {
+            value = (value ^ word)
+                .wrapping_mul(0x0000_0100_0000_01b3)
+                .rotate_left(23);
+        };
+        match self {
+            Self::Ramp { stops } => {
+                mix(1);
+                mix(stops.len() as u64);
+                for stop in stops {
+                    mix(u64::from(stop.position.to_bits()));
+                    mix(u64::from(stop.opacity.to_bits()));
+                    for component in stop.color {
+                        mix(u64::from(component.to_bits()));
+                    }
+                }
+            }
+            Self::Table { colors } => {
+                mix(2);
+                mix(colors.len() as u64);
+                for color in colors {
+                    for component in color {
+                        mix(u64::from(component.to_bits()));
+                    }
+                }
+            }
+        }
+        value ^ (value >> 31)
+    }
+
     pub fn stops(&self) -> Option<&[Stop]> {
         match self {
             Self::Ramp { stops } => Some(stops),

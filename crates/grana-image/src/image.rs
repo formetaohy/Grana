@@ -13,7 +13,7 @@ use crate::Error;
 use crate::align;
 use crate::read::Read;
 use crate::reader::{Format, Reader};
-use crate::slice::{Store, Vault, default_root, mix, modified, stamp};
+use crate::slice::{Store, Vault, default_root, mix, stamp};
 use crate::{Series, Source};
 
 const RESOLVED_LIMIT: usize = 8;
@@ -45,7 +45,12 @@ impl Image {
             }
         };
         let pyramid = extended(reader.pyramid());
-        let identity = identity(source, &geometry(&pyramid), reader.digest());
+        let identity = identity(
+            source,
+            &geometry(&pyramid),
+            reader.digest(),
+            content_of(&pyramid),
+        );
         let namespace = identity.unwrap_or_else(anonymous);
         let store = match (identity, cache.as_deref()) {
             (Some(_), Some(root)) => Some(Store::open(root)?),
@@ -312,7 +317,24 @@ fn geometry(pyramid: &Pyramid) -> Vec<u8> {
     bytes
 }
 
-fn identity(source: &Source, geometry: &[u8], dataset: Option<u64>) -> Option<u64> {
+fn content_of(pyramid: &Pyramid) -> u64 {
+    let mut hash = mix(FNV_BASE, b"grana-content");
+    for channel in pyramid.channels() {
+        match channel.histogram() {
+            Some(histogram) => {
+                hash = mix(hash, &[1]);
+                hash = mix(hash, &histogram.digest().to_le_bytes());
+            }
+            None => hash = mix(hash, &[0]),
+        }
+        let intensity = channel.intensity();
+        hash = mix(hash, &intensity.min().to_bits().to_le_bytes());
+        hash = mix(hash, &intensity.max().to_bits().to_le_bytes());
+    }
+    hash
+}
+
+fn identity(source: &Source, geometry: &[u8], dataset: Option<u64>, content: u64) -> Option<u64> {
     let mut hash = mix(FNV_BASE, geometry);
     match source {
         Source::File {
@@ -327,15 +349,18 @@ fn identity(source: &Source, geometry: &[u8], dataset: Option<u64>) -> Option<u6
                 hash = mix(hash, group.as_bytes());
             }
             match dataset {
-                Some(digest) => Some(mix(hash, &digest.to_le_bytes())),
+                Some(digest) => Some(mix(
+                    mix(hash, &digest.to_le_bytes()),
+                    &content.to_le_bytes(),
+                )),
                 None => {
                     let metadata = std::fs::metadata(path).ok()?;
                     if metadata.is_dir() {
                         return None;
                     }
                     Some(mix(
-                        mix(hash, &metadata.len().to_le_bytes()),
-                        &modified(&metadata).to_le_bytes(),
+                        mix(hash, &grana_file::identity(path, &metadata).to_le_bytes()),
+                        &content.to_le_bytes(),
                     ))
                 }
             }
@@ -346,7 +371,10 @@ fn identity(source: &Source, geometry: &[u8], dataset: Option<u64>) -> Option<u6
             if let Some(group) = group {
                 hash = mix(hash, group.as_bytes());
             }
-            Some(mix(hash, &dataset?.to_le_bytes()))
+            Some(mix(
+                mix(hash, &dataset?.to_le_bytes()),
+                &content.to_le_bytes(),
+            ))
         }
     }
 }

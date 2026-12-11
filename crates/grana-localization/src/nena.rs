@@ -1,3 +1,5 @@
+use std::collections::HashMap;
+
 use grana_object::LocalizationFilter;
 
 use super::LocalizationSource;
@@ -144,9 +146,9 @@ fn accumulate(source: &[super::Point], target: &Lattice<'_>, reach: f32, counts:
 struct Lattice<'a> {
     low: [f32; 2],
     cell: f32,
-    dims: [usize; 2],
+    dims: [i64; 2],
     points: &'a [super::Point],
-    cells: Vec<Vec<u32>>,
+    cells: HashMap<[i64; 2], Vec<u32>>,
 }
 
 impl<'a> Lattice<'a> {
@@ -161,7 +163,7 @@ impl<'a> Lattice<'a> {
                 cell,
                 dims: [1, 1],
                 points,
-                cells: vec![Vec::new()],
+                cells: HashMap::new(),
             };
         }
         let mut low = [f32::INFINITY; 2];
@@ -172,41 +174,47 @@ impl<'a> Lattice<'a> {
                 high[axis] = high[axis].max(*value);
             }
         }
-        let dims = [0, 1].map(|axis| ((high[axis] - low[axis]) / cell).ceil() as usize + 1);
-        let mut cells = vec![Vec::new(); dims[0] * dims[1]];
-        for (index, point) in points.iter().enumerate() {
-            let coord = [0, 1].map(|axis| {
-                (((point.center[axis] - low[axis]) / cell) as usize).min(dims[axis] - 1)
-            });
-            cells[coord[0] + dims[0] * coord[1]].push(index as u32);
-        }
-        Self {
+        let dims = [0, 1].map(|axis| cells((high[axis] - low[axis]) / cell));
+        let mut lattice = Self {
             low,
             cell,
             dims,
             points,
-            cells,
+            cells: HashMap::new(),
+        };
+        for (index, point) in points.iter().enumerate() {
+            let slot = lattice.coord(point.center);
+            lattice.cells.entry(slot).or_default().push(index as u32);
         }
+        lattice
+    }
+
+    fn coord(&self, center: [f32; 2]) -> [i64; 2] {
+        [0, 1].map(|axis| {
+            (((center[axis] - self.low[axis]) / self.cell) as i64).clamp(0, self.dims[axis] - 1)
+        })
     }
 
     fn visit_near(&self, point: super::Point, reach: f32, mut visit: impl FnMut(&super::Point)) {
         let center = [0, 1].map(|axis| {
             let probe = (point.center[axis] - self.low[axis]) / self.cell;
             if probe.is_finite() {
-                (probe.floor() as i64).clamp(0, self.dims[axis] as i64 - 1)
+                (probe.floor() as i64).clamp(0, self.dims[axis] - 1)
             } else {
                 0
             }
         });
         for row in (center[1] - 1)..=(center[1] + 1) {
-            if !(0..self.dims[1] as i64).contains(&row) {
+            if !(0..self.dims[1]).contains(&row) {
                 continue;
             }
             for column in (center[0] - 1)..=(center[0] + 1) {
-                if !(0..self.dims[0] as i64).contains(&column) {
+                if !(0..self.dims[0]).contains(&column) {
                     continue;
                 }
-                let cell = &self.cells[column as usize + self.dims[0] * row as usize];
+                let Some(cell) = self.cells.get(&[column, row]) else {
+                    continue;
+                };
                 for index in cell {
                     let other = &self.points[*index as usize];
                     let x = other.center[0] - point.center[0];
@@ -217,5 +225,16 @@ impl<'a> Lattice<'a> {
                 }
             }
         }
+    }
+}
+
+fn cells(span: f32) -> i64 {
+    let count = span.ceil();
+    if count >= i64::MAX as f32 {
+        i64::MAX
+    } else if count <= 0.0 {
+        1
+    } else {
+        count as i64 + 1
     }
 }
