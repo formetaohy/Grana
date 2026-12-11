@@ -2,8 +2,8 @@ use std::collections::HashMap;
 
 use super::grid::Grid;
 use super::{
-    Census, Envelope, MINIMUM_CELL, SIMULATION_SEED, Timed, Window, inside, radii, sampled,
-    simulations, uniform,
+    Census, Envelope, MINIMUM_CELL, SIMULATION_SEED, Timed, Window, envelope_simulations, inside,
+    radii, sampled, uniform,
 };
 use crate::random::SplitMix64;
 use crate::sample::Sample;
@@ -176,6 +176,7 @@ pub(crate) fn ripley(
     let mut census = Census::default();
     let mut samples = vec![Vec::<f64>::new(); radii.len()];
     let mut held = Vec::<Sampled>::new();
+    let mut visits = 0u64;
     for (time, points) in frames {
         census.frames += 1;
         let source = inside(points, window);
@@ -204,7 +205,15 @@ pub(crate) fn ripley(
         let partners = cross.then(|| sampled(partners));
         census.valid += 1;
         census.sampled += source.len() as u64;
-        let values = curve(&source, partners.as_deref(), window, volume, step, &radii);
+        let values = curve(
+            &source,
+            partners.as_deref(),
+            window,
+            volume,
+            step,
+            &radii,
+            &mut visits,
+        );
         for (order, value) in values.iter().enumerate() {
             if value.is_finite() {
                 samples[order].push(*value);
@@ -215,11 +224,7 @@ pub(crate) fn ripley(
     if census.objects == 0 || census.valid == 0 {
         return None;
     }
-    let total = held
-        .iter()
-        .map(|frame| frame.source.len() as u64 + frame.partners.as_ref().map_or(0, Vec::len) as u64)
-        .sum::<u64>();
-    let simulations = simulations(total);
+    let simulations = envelope_simulations(visits);
     let envelope = envelope(&held, window, volume, step, &radii, simulations);
     let mut points = Vec::with_capacity(radii.len());
     let mut observed = Vec::with_capacity(radii.len());
@@ -280,6 +285,25 @@ pub(crate) fn ripley(
     })
 }
 
+fn adaptive_cell(points: &[[f32; 3]], widest_radius: f32) -> f32 {
+    let mut low = [f32::INFINITY; 3];
+    let mut high = [f32::NEG_INFINITY; 3];
+    for point in points {
+        for axis in 0..3 {
+            low[axis] = low[axis].min(point[axis]);
+            high[axis] = high[axis].max(point[axis]);
+        }
+    }
+    let side = [0, 1, 2]
+        .map(|axis| (high[axis] - low[axis]).max(MINIMUM_CELL))
+        .into_iter()
+        .fold(0.0f32, f32::max);
+    let density = side / (points.len().max(1) as f64).cbrt() as f32;
+    let floor = (0.5 * widest_radius).max(MINIMUM_CELL);
+    let ceiling = widest_radius.max(MINIMUM_CELL);
+    density.clamp(floor, ceiling)
+}
+
 fn curve(
     source: &[[f32; 3]],
     partner: Option<&[[f32; 3]]>,
@@ -287,6 +311,7 @@ fn curve(
     volume: f64,
     step: f32,
     radii: &[f32],
+    visits: &mut u64,
 ) -> Vec<f64> {
     let count = radii.len();
     let mut result = vec![f64::NAN; count];
@@ -306,13 +331,15 @@ fn curve(
     let mut ordered = clearance.clone();
     ordered.sort_by(f32::total_cmp);
     let mut pairs = vec![0i64; count + 1];
-    let grid = Grid::new(partners, radii[count - 1].max(MINIMUM_CELL));
+    let widest_radius = radii[count - 1];
+    let cell = adaptive_cell(partners, widest_radius);
+    let grid = Grid::new(partners, cell);
     for (index, point) in source.iter().enumerate() {
-        let reach = clearance[index].min(radii[count - 1]);
+        let reach = clearance[index].min(widest_radius);
         if !reach.is_finite() || reach <= 0.0 {
             continue;
         }
-        grid.within(*point, reach, |other, distance| {
+        *visits += grid.within(*point, reach, |other, distance| {
             if !cross && other == index {
                 return;
             }
@@ -324,7 +351,7 @@ fn curve(
             let end = end.min(count as i64 - 1);
             pairs[start as usize] += 1;
             pairs[end as usize + 1] -= 1;
-        });
+        }) as u64;
     }
     let denominator = if cross {
         partners.len() as f64
@@ -366,7 +393,16 @@ fn envelope(
                 .partners
                 .as_ref()
                 .map(|partners| uniform(&mut rng, window, partners.len()));
-            let values = curve(&source, partners.as_deref(), window, volume, step, radii);
+            let mut ignored = 0u64;
+            let values = curve(
+                &source,
+                partners.as_deref(),
+                window,
+                volume,
+                step,
+                radii,
+                &mut ignored,
+            );
             for (order, value) in values.iter().enumerate() {
                 if value.is_finite() {
                     sums[order] += *value;

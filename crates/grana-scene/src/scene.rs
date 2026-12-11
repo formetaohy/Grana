@@ -120,6 +120,7 @@ pub struct Scene {
     time: u32,
     pub(crate) calibration_origin: CalibrationOrigin,
     pub(crate) selections: Vec<Selection>,
+    selections_epoch: u64,
 }
 
 impl Scene {
@@ -154,6 +155,7 @@ impl Scene {
             time: 0,
             calibration_origin: CalibrationOrigin::Metadata,
             selections: Vec::new(),
+            selections_epoch: 0,
         };
         scene.ensure_traced_objects();
         scene
@@ -751,6 +753,7 @@ impl Scene {
         {
             self.selections
                 .retain(|selection| matches!(selection.item, Item::Track(_)));
+            self.bump_selections();
         }
     }
 
@@ -895,6 +898,7 @@ impl Scene {
         self.objects.remove(id);
         self.selections
             .retain(|selection| self.objects.get(selection.set).is_some());
+        self.bump_selections();
         if self
             .mask
             .is_some_and(|mask| self.objects.get(mask).is_none())
@@ -930,6 +934,7 @@ impl Scene {
         self.mask = None;
         self.mask_filter = None;
         self.selections.clear();
+        self.bump_selections();
         self.set_derived_layout(Vec::new())
             .expect("the base channels fit the channel limit");
     }
@@ -1042,6 +1047,7 @@ impl Scene {
             return Ok(None);
         };
         self.selections.clear();
+        self.bump_selections();
         self.sync_coloc_mask();
         self.sync_masks();
         Ok(Some(masked))
@@ -1130,6 +1136,7 @@ impl Scene {
             self.mask = None;
         }
         self.selections.retain(|selection| selection.set != source);
+        self.bump_selections();
         self.prune_mask_filter();
         self.sync_coloc_mask();
         self.sync_masks();
@@ -1146,6 +1153,7 @@ impl Scene {
             return Ok(None);
         };
         self.selections.clear();
+        self.bump_selections();
         self.sync_coloc_mask();
         self.sync_masks();
         Ok(Some(edited))
@@ -2078,6 +2086,7 @@ impl Scene {
                     .is_some_and(|frame| frame.index_of(id).is_some())
             })
         });
+        self.bump_selections();
         self.retain_track_selection(id);
         self.sync_coloc_mask();
         self.sync_masks();
@@ -2087,6 +2096,7 @@ impl Scene {
         self.objects.clear(id);
         self.objects.clear_relations(id);
         self.selections.retain(|selection| selection.set != id);
+        self.bump_selections();
         self.prune_mask_filter();
         self.sync_coloc_mask();
     }
@@ -2400,6 +2410,7 @@ impl Scene {
                 Item::Object(_) => true,
             }
         });
+        self.bump_selections();
     }
 
     pub fn selection(&self) -> Option<Selection> {
@@ -2408,6 +2419,14 @@ impl Scene {
 
     pub fn selections(&self) -> &[Selection] {
         &self.selections
+    }
+
+    pub fn selections_epoch(&self) -> u64 {
+        self.selections_epoch
+    }
+
+    fn bump_selections(&mut self) {
+        self.selections_epoch = self.selections_epoch.wrapping_add(1);
     }
 
     pub fn selection_index(&self) -> SelectionIndex {
@@ -2419,10 +2438,12 @@ impl Scene {
     pub fn select(&mut self, selection: Option<Selection>) {
         self.selections.clear();
         self.selections.extend(selection);
+        self.bump_selections();
     }
 
     pub(crate) fn select_many(&mut self, selections: Vec<Selection>) {
         self.selections = selections;
+        self.bump_selections();
     }
 
     pub fn toggle_select(&mut self, selection: Selection) {
@@ -2432,6 +2453,7 @@ impl Scene {
             }
             None => self.selections.push(selection),
         }
+        self.bump_selections();
     }
 
     pub fn select_track(&mut self, id: ObjectSetId, track: TrackId) {

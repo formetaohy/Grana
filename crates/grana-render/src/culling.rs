@@ -12,13 +12,18 @@ impl Frustum {
     }
 
     pub(crate) fn gather(&self, level: Level) -> Vec<u32> {
-        let grid = BrickGrid::new(level.extent()).counts();
         let mut indices = Vec::new();
-        if grid.contains(&0) {
-            return indices;
-        }
-        self.collect(level, grid, [0; 3], grid, &mut indices);
+        self.gather_into(level, &mut indices);
         indices
+    }
+
+    pub(crate) fn gather_into(&self, level: Level, indices: &mut Vec<u32>) {
+        indices.clear();
+        let grid = BrickGrid::new(level.extent()).counts();
+        if grid.contains(&0) {
+            return;
+        }
+        self.collect(level, grid, [0; 3], grid, indices);
     }
 
     fn collect(

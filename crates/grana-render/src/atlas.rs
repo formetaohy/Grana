@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 
 use grana_volume::PADDED_SIDE;
 use grana_volume::Reel;
@@ -40,11 +40,23 @@ pub(crate) fn bytes(slots: crate::slots::Slots, channels: &[ChannelInfo]) -> u64
         .sum()
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) struct ResidentBrick {
     pub time: u32,
     pub level: usize,
     pub index: usize,
+}
+
+#[derive(Clone, Copy)]
+pub(crate) struct Journaled {
+    pub time: u32,
+    pub level: usize,
+    pub index: usize,
+    pub slot: Option<u32>,
+}
+
+const fn class_index(future: bool, referenced: bool, pinned: bool) -> usize {
+    (future as usize) * 4 + (referenced as usize) * 2 + pinned as usize
 }
 
 pub(crate) struct Resident {
@@ -221,16 +233,40 @@ impl Frames {
         self.frames.clear();
     }
 
-    fn clear_time(&mut self, time: u32) {
-        self.frames.retain(|(held, _), _| *held != time);
+    fn take_time(&mut self, time: u32) -> Vec<(usize, usize)> {
+        let keys = self
+            .frames
+            .keys()
+            .copied()
+            .filter(|(held, _)| *held == time)
+            .collect::<Vec<_>>();
+        let mut bricks = Vec::new();
+        for (_, level) in keys {
+            if let Some(frame) = self.frames.remove(&(time, level)) {
+                bricks.extend(bricks_of(&frame).into_iter().map(|index| (level, index)));
+            }
+        }
+        bricks
     }
 
-    fn drop_frame(&mut self, time: u32) {
-        self.frames.retain(|(held, _), _| *held != time);
+    fn drop_frame(&mut self, time: u32) -> Vec<(usize, usize)> {
+        self.take_time(time)
     }
 
-    fn retain(&mut self, keep: impl Fn(u32, usize) -> bool) {
-        self.frames.retain(|(time, level), _| keep(*time, *level));
+    fn retain_journaled(&mut self, keep: impl Fn(u32, usize) -> bool) -> Vec<(u32, usize, usize)> {
+        let mut dropped = Vec::new();
+        self.frames.retain(|(time, level), frame| {
+            if keep(*time, *level) {
+                return true;
+            }
+            dropped.extend(
+                bricks_of(frame)
+                    .into_iter()
+                    .map(|index| (*time, *level, index)),
+            );
+            false
+        });
+        dropped
     }
 
     fn words(&self, time: u32, level: usize) -> Option<&[u64]> {
@@ -261,9 +297,22 @@ impl Frames {
     }
 }
 
+fn bricks_of(frame: &BrickFrame) -> Vec<usize> {
+    let mut bricks = Vec::with_capacity(frame.count);
+    for (position, word) in frame.words.iter().enumerate() {
+        let mut bits = *word;
+        while bits != 0 {
+            bricks.push(position * u64::BITS as usize + bits.trailing_zeros() as usize);
+            bits &= bits - 1;
+        }
+    }
+    bricks
+}
+
 struct Hollows {
     frames: Frames,
     order: Vec<u32>,
+    dropped: Vec<(u32, usize, usize)>,
 }
 
 impl Hollows {
@@ -271,12 +320,18 @@ impl Hollows {
         Self {
             frames: Frames::default(),
             order: Vec::new(),
+            dropped: Vec::new(),
         }
     }
 
     fn clear(&mut self) {
         self.frames.reset();
         self.order.clear();
+        self.dropped.clear();
+    }
+
+    fn take_dropped(&mut self) -> Vec<(u32, usize, usize)> {
+        std::mem::take(&mut self.dropped)
     }
 
     fn holds(&self, time: u32, level: usize, index: usize) -> bool {
@@ -315,7 +370,12 @@ impl Hollows {
         let mut forgotten = Vec::new();
         while self.order.len() > 1 && self.frames.bytes() > HOLLOW_BYTES {
             let dropped = self.order.remove(0);
-            self.frames.drop_frame(dropped);
+            let bricks = self.frames.drop_frame(dropped);
+            self.dropped.extend(
+                bricks
+                    .into_iter()
+                    .map(|(level, index)| (dropped, level, index)),
+            );
             forgotten.push(dropped);
         }
         forgotten
@@ -357,7 +417,12 @@ pub(crate) struct Atlas {
     frames: HashMap<(u32, usize), Frame>,
     hollow: Hollows,
     unavailable: Frames,
-    hand: usize,
+    classes: [BTreeSet<(usize, u32)>; 8],
+    by_time: BTreeSet<(u32, u32)>,
+    hand: (usize, u32),
+    journal: Vec<Journaled>,
+    journal_reset: bool,
+    journaled: u64,
     hold_epoch: u32,
     evictions: u64,
     epoch: u64,
@@ -460,7 +525,12 @@ impl Atlas {
             frames: HashMap::new(),
             hollow: Hollows::new(),
             unavailable: Frames::default(),
-            hand: 0,
+            classes: std::array::from_fn(|_| BTreeSet::new()),
+            by_time: BTreeSet::new(),
+            hand: (0, 0),
+            journal: Vec::new(),
+            journal_reset: false,
+            journaled: 0,
             hold_epoch: 1,
             evictions: 0,
             epoch: 0,
@@ -484,7 +554,122 @@ impl Atlas {
             level < usize::MAX,
             "a residency pins the levels from a reachable one onwards"
         );
+        if level == self.pin {
+            return;
+        }
+        let (lo, hi) = if level < self.pin {
+            (level, self.pin)
+        } else {
+            (self.pin, level)
+        };
+        for future in [false, true] {
+            for referenced in [false, true] {
+                let active = class_index(future, referenced, false);
+                let pinned = class_index(future, referenced, true);
+                if level < self.pin {
+                    self.shift_levels(active, pinned, lo, hi);
+                } else {
+                    self.shift_levels(pinned, active, lo, hi);
+                }
+            }
+        }
         self.pin = level;
+    }
+
+    fn shift_levels(&mut self, source: usize, target: usize, lo: usize, hi: usize) {
+        let moved = self.classes[source]
+            .range((lo, 0)..(hi, 0))
+            .copied()
+            .collect::<Vec<_>>();
+        for key in moved {
+            self.classes[source].remove(&key);
+            self.classes[target].insert(key);
+        }
+    }
+
+    fn push_journal(&mut self, time: u32, level: usize, index: usize, slot: Option<u32>) {
+        self.journaled = self.journaled.wrapping_add(1);
+        self.journal.push(Journaled {
+            time,
+            level,
+            index,
+            slot,
+        });
+    }
+
+    fn drain_hollow_journal(&mut self) {
+        let dropped = self.hollow.take_dropped();
+        for (time, level, index) in dropped {
+            self.push_journal(time, level, index, None);
+        }
+    }
+
+    pub(crate) fn take_journal(&mut self) -> (Vec<Journaled>, bool) {
+        (
+            std::mem::take(&mut self.journal),
+            std::mem::take(&mut self.journal_reset),
+        )
+    }
+
+    pub(crate) fn journal_seq(&self) -> u64 {
+        self.journaled
+    }
+
+    pub(crate) fn brick_of(&self, slot: u32) -> Option<ResidentBrick> {
+        self.slots.get(slot as usize).and_then(|held| held.brick)
+    }
+
+    fn insert_class(&mut self, slot: u32, future: bool) {
+        let held = self.slots[slot as usize];
+        let brick = held.brick.expect("a classified slot holds a brick");
+        self.classes[class_index(future, held.referenced, brick.level >= self.pin)]
+            .insert((brick.level, slot));
+        self.by_time.insert((brick.time, slot));
+    }
+
+    fn remove_class(&mut self, slot: u32, future: bool) {
+        let held = self.slots[slot as usize];
+        let brick = held.brick.expect("a classified slot holds a brick");
+        self.classes[class_index(future, held.referenced, brick.level >= self.pin)]
+            .remove(&(brick.level, slot));
+        self.by_time.remove(&(brick.time, slot));
+    }
+
+    fn flip_future(&mut self, now: u32) {
+        if now == self.now {
+            return;
+        }
+        let old = self.now;
+        let (lo, hi, from_future) = if now > old {
+            (old, now, true)
+        } else {
+            (now, old, false)
+        };
+        let flipping = self
+            .by_time
+            .range((lo.saturating_add(1), 0)..=(hi, u32::MAX))
+            .map(|&(_, slot)| slot)
+            .collect::<Vec<_>>();
+        for slot in flipping {
+            let held = self.slots[slot as usize];
+            let brick = held.brick.expect("a timed slot holds a brick");
+            let pinned = brick.level >= self.pin;
+            self.classes[class_index(from_future, held.referenced, pinned)]
+                .remove(&(brick.level, slot));
+            self.classes[class_index(!from_future, held.referenced, pinned)]
+                .insert((brick.level, slot));
+        }
+        self.now = now;
+    }
+
+    fn future_count(&self) -> usize {
+        [false, true]
+            .into_iter()
+            .map(|referenced| {
+                self.classes[class_index(true, referenced, false)].len()
+                    + self.classes[class_index(true, referenced, true)].len()
+            })
+            .sum()
     }
 
     pub(crate) fn bytes(&self) -> u64 {
@@ -551,6 +736,7 @@ impl Atlas {
         for time in remembered {
             if self.hollow.release(time, level, index) {
                 self.epoch = self.epoch.wrapping_add(1);
+                self.push_journal(time, level, index, None);
                 released.push(time);
             }
         }
@@ -558,31 +744,28 @@ impl Atlas {
 
     pub(crate) fn evict(&mut self, keep: impl Fn(u32) -> bool) -> Vec<ResidentBrick> {
         self.epoch = self.epoch.wrapping_add(1);
-        let Self {
-            slots,
-            frames,
-            space,
-            identity,
-            ..
-        } = self;
-        let doomed = frames
+        let doomed = self
+            .frames
             .keys()
             .copied()
             .filter(|frame| !keep(frame.0))
             .collect::<Vec<_>>();
         let mut evicted = Vec::new();
         for key in doomed {
-            let Some(frame) = frames.remove(&key) else {
+            let Some(frame) = self.frames.remove(&key) else {
                 continue;
             };
             let mut cursor = frame.head;
             while cursor != ABSENT {
-                let slot = &mut slots[cursor as usize];
-                let brick = slot.brick.take().expect("a framed slot holds a brick");
-                let next = slot.next;
-                *slot = Slot::EMPTY;
-                identity.remove(&(brick.time, brick.level, brick.index));
-                space.release(cursor);
+                let held = self.slots[cursor as usize];
+                let brick = held.brick.expect("a framed slot holds a brick");
+                let next = held.next;
+                self.remove_class(cursor, brick.time > self.now);
+                self.push_journal(brick.time, brick.level, brick.index, Some(cursor));
+                self.slots[cursor as usize] = Slot::EMPTY;
+                self.identity
+                    .remove(&(brick.time, brick.level, brick.index));
+                self.space.release(cursor);
                 self.evictions += 1;
                 evicted.push(brick);
                 cursor = next;
@@ -599,6 +782,8 @@ impl Atlas {
         self.unavailable.clear(time, level, index);
         let forgotten = self.hollow.assign(time, level, index);
         self.epoch = self.epoch.wrapping_add(1);
+        self.push_journal(time, level, index, None);
+        self.drain_hollow_journal();
         forgotten
     }
 
@@ -610,25 +795,34 @@ impl Atlas {
         if self.hollow.holds(time, level, index) {
             return;
         }
-        self.unavailable.set(time, level, index);
+        if self.unavailable.set(time, level, index) {
+            self.push_journal(time, level, index, None);
+        }
         self.epoch = self.epoch.wrapping_add(1);
     }
 
     pub(crate) fn retry(&mut self, time: u32, level: usize, index: usize) {
         if self.unavailable.clear(time, level, index) {
             self.epoch = self.epoch.wrapping_add(1);
+            self.push_journal(time, level, index, None);
         }
     }
 
     pub(crate) fn retry_time(&mut self, time: u32) {
         self.epoch = self.epoch.wrapping_add(1);
-        self.unavailable.clear_time(time);
+        let bricks = self.unavailable.take_time(time);
+        for (level, index) in bricks {
+            self.push_journal(time, level, index, None);
+        }
     }
 
     pub(crate) fn retire(&mut self, reel: Reel, level: usize) {
-        self.unavailable.retain(|held, held_level| {
+        let dropped = self.unavailable.retain_journaled(|held, held_level| {
             reel.live(held) && (held != reel.current() || held_level == level)
         });
+        for (time, level, index) in dropped {
+            self.push_journal(time, level, index, None);
+        }
     }
 
     pub(crate) fn remember(&mut self, time: u32) -> Vec<u32> {
@@ -636,6 +830,7 @@ impl Atlas {
         if !forgotten.is_empty() {
             self.epoch = self.epoch.wrapping_add(1);
         }
+        self.drain_hollow_journal();
         forgotten
     }
 
@@ -647,7 +842,11 @@ impl Atlas {
         self.frames.clear();
         self.hollow.clear();
         self.unavailable.reset();
-        self.hand = 0;
+        self.classes = std::array::from_fn(|_| BTreeSet::new());
+        self.by_time.clear();
+        self.hand = (0, 0);
+        self.journal.clear();
+        self.journal_reset = true;
         self.hold_epoch = 1;
         self.identity.clear();
         self.pin = usize::MAX;
@@ -743,7 +942,11 @@ impl Atlas {
                 .iter()
                 .map(|word| word.count_ones() as usize)
                 .sum();
+            for index in bricks_of(frame) {
+                self.push_journal(time, level, index, None);
+            }
             self.hollow.remember(time);
+            self.drain_hollow_journal();
         }
     }
 
@@ -761,6 +964,9 @@ impl Atlas {
                 .iter()
                 .map(|word| word.count_ones() as usize)
                 .sum();
+            for index in bricks_of(frame) {
+                self.push_journal(time, level, index, None);
+            }
         }
     }
 
@@ -805,7 +1011,16 @@ impl Atlas {
 
     pub(crate) fn pin_slot(&mut self, slot: u32) {
         self.hold(slot);
+        let entry = self.slots[slot as usize];
+        if entry.referenced {
+            return;
+        }
+        let brick = entry.brick.expect("a pinned slot holds a brick");
+        let future = brick.time > self.now;
+        let pinned = brick.level >= self.pin;
+        self.classes[class_index(future, false, pinned)].remove(&(brick.level, slot));
         self.slots[slot as usize].referenced = true;
+        self.classes[class_index(future, true, pinned)].insert((brick.level, slot));
     }
 
     fn hold(&mut self, slot: u32) {
@@ -832,20 +1047,15 @@ impl Atlas {
         count: usize,
         evicted: &mut Vec<ResidentBrick>,
     ) -> Vec<u32> {
-        self.now = now;
-        let mut ahead: Option<usize> = None;
+        self.flip_future(now);
+        let mut ahead = Some(self.future_count());
         let mut slots = Vec::with_capacity(count);
         while slots.len() < count {
             if let Some(slot) = self.space.take() {
                 slots.push(slot);
                 continue;
             }
-            let future = *ahead.get_or_insert_with(|| {
-                self.slots
-                    .iter()
-                    .filter(|slot| slot.brick.is_some_and(|brick| brick.time > now))
-                    .count()
-            });
+            let future = *ahead.get_or_insert_with(|| self.future_count());
             let Some(victim) = self.victim(future > 0) else {
                 break;
             };
@@ -861,14 +1071,16 @@ impl Atlas {
     }
 
     fn detach(&mut self, slot: u32) -> Option<ResidentBrick> {
+        let held = self.slots[slot as usize];
+        let brick = held.brick?;
+        self.remove_class(slot, brick.time > self.now);
+        self.push_journal(brick.time, brick.level, brick.index, Some(slot));
         let Self {
             slots,
             frames,
             identity,
             ..
         } = self;
-        let held = slots[slot as usize];
-        let brick = held.brick?;
         self.evictions += 1;
         self.epoch = self.epoch.wrapping_add(1);
         let key = (brick.time, brick.level);
@@ -894,52 +1106,42 @@ impl Atlas {
     }
 
     fn victim(&mut self, ahead: bool) -> Option<u32> {
-        if ahead {
-            if let Some(slot) = self.sweep(true, true) {
-                return Some(slot);
-            }
-            if let Some(slot) = self.sweep(true, false) {
-                return Some(slot);
-            }
+        if ahead && let Some(slot) = self.victim_in(true) {
+            return Some(slot);
         }
-        self.sweep(false, true).or_else(|| self.sweep(false, false))
+        self.victim_in(false)
     }
 
-    fn sweep(&mut self, future: bool, referenced: bool) -> Option<u32> {
-        for _ in 0..self.slots.len() {
-            let slot = self.hand;
-            self.hand = (self.hand + 1) % self.slots.len();
-            let candidate = self.slots[slot];
-            let Some(brick) = candidate.brick else {
-                continue;
-            };
-            if brick.level >= self.pin {
-                continue;
-            }
-            if self.held(slot as u32) {
-                continue;
-            }
-            if self.future(slot as u32) != future {
-                continue;
-            }
-            if !referenced {
-                return Some(slot as u32);
-            }
-            if candidate.referenced {
-                self.slots[slot].referenced = false;
-            } else {
-                return Some(slot as u32);
-            }
+    fn victim_in(&mut self, future: bool) -> Option<u32> {
+        if let Some(slot) = self.candidate(class_index(future, false, false)) {
+            return Some(slot);
         }
-        None
+        self.clear_referenced(future);
+        self.candidate(class_index(future, false, false))
     }
 
-    fn future(&self, slot: u32) -> bool {
-        self.slots[slot as usize]
-            .brick
-            .expect("a placed slot holds a brick")
-            .time
-            > self.now
+    fn candidate(&mut self, class: usize) -> Option<u32> {
+        let hand = self.hand;
+        let found = self.classes[class]
+            .range(hand..)
+            .chain(self.classes[class].range(..hand))
+            .copied()
+            .find(|&(_, slot)| !self.held(slot));
+        let (level, slot) = found?;
+        self.classes[class].remove(&(level, slot));
+        self.hand = (level, slot);
+        Some(slot)
+    }
+
+    fn clear_referenced(&mut self, future: bool) {
+        let source = class_index(future, true, false);
+        let target = class_index(future, false, false);
+        let cleared = self.classes[source].iter().copied().collect::<Vec<_>>();
+        self.classes[source].clear();
+        for (level, slot) in cleared {
+            self.slots[slot as usize].referenced = false;
+            self.classes[target].insert((level, slot));
+        }
     }
 
     pub(crate) fn assign(&mut self, slot: u32, brick: ResidentBrick, hold: bool) {
@@ -954,30 +1156,34 @@ impl Atlas {
     }
 
     fn link(&mut self, slot: u32, brick: ResidentBrick, hold: bool) {
-        let Self {
-            slots,
-            frames,
-            identity,
-            hold_epoch,
-            ..
-        } = self;
-        identity.insert((brick.time, brick.level, brick.index), slot);
-        let frame = frames.entry((brick.time, brick.level)).or_insert(Frame {
-            head: ABSENT,
-            tail: ABSENT,
-        });
-        let tail = frame.tail;
-        slots[slot as usize].previous = tail;
-        slots[slot as usize].next = ABSENT;
-        slots[slot as usize].brick = Some(brick);
-        slots[slot as usize].referenced = true;
-        if tail == ABSENT {
-            frame.head = slot;
-        } else {
-            slots[tail as usize].next = slot;
+        {
+            let Self {
+                slots,
+                frames,
+                identity,
+                hold_epoch,
+                ..
+            } = self;
+            identity.insert((brick.time, brick.level, brick.index), slot);
+            let frame = frames.entry((brick.time, brick.level)).or_insert(Frame {
+                head: ABSENT,
+                tail: ABSENT,
+            });
+            let tail = frame.tail;
+            slots[slot as usize].previous = tail;
+            slots[slot as usize].next = ABSENT;
+            slots[slot as usize].brick = Some(brick);
+            slots[slot as usize].referenced = true;
+            if tail == ABSENT {
+                frame.head = slot;
+            } else {
+                slots[tail as usize].next = slot;
+            }
+            frame.tail = slot;
+            slots[slot as usize].hold_epoch = if hold { *hold_epoch } else { 0 };
         }
-        frame.tail = slot;
-        slots[slot as usize].hold_epoch = if hold { *hold_epoch } else { 0 };
+        self.insert_class(slot, brick.time > self.now);
+        self.push_journal(brick.time, brick.level, brick.index, Some(slot));
     }
 
     pub(crate) fn texture(&self, pack: usize) -> &Texture {

@@ -190,6 +190,11 @@ pub(crate) fn simulations(points: u64) -> u32 {
     allowed.clamp(SIMULATION_MINIMUM, SIMULATIONS)
 }
 
+pub(crate) fn envelope_simulations(visits: u64) -> u32 {
+    let allowed = (SIMULATION_VISITS / visits.max(1)).max(1) as u32;
+    allowed.clamp(SIMULATION_MINIMUM, SIMULATIONS)
+}
+
 pub(crate) struct Envelope {
     centre: Vec<Option<f64>>,
     low: Vec<Option<f64>>,

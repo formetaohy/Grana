@@ -4,8 +4,6 @@ use crate::Error;
 
 const MIN_OVERLAP: i64 = 16;
 const MIN_AGREEMENT: f32 = 0.4;
-const COARSE_SIDE: usize = 128;
-const REFINE_REACH: i64 = 2;
 const RELAXATIONS: usize = 64;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -79,27 +77,109 @@ impl Plane {
     pub fn values(&self) -> &[f32] {
         &self.values
     }
+}
 
-    fn reduced(&self, scale: usize) -> Plane {
-        if scale <= 1 {
-            return self.clone();
-        }
-        let width = self.width.div_ceil(scale);
-        let height = self.height.div_ceil(scale);
-        let mut values = vec![0.0f32; width * height];
-        let mut counts = vec![0.0f32; width * height];
-        for y in 0..self.height {
-            for x in 0..self.width {
-                let cell = (x / scale) + width * (y / scale);
-                values[cell] += self.values[x + self.width * y];
-                counts[cell] += 1.0;
+struct Integral {
+    width: usize,
+    sum: Vec<f64>,
+    square: Vec<f64>,
+}
+
+impl Integral {
+    fn new(plane: &Plane) -> Self {
+        let width = plane.width + 1;
+        let height = plane.height + 1;
+        let mut sum = vec![0.0f64; width * height];
+        let mut square = vec![0.0f64; width * height];
+        for y in 0..plane.height {
+            let mut row_sum = 0.0f64;
+            let mut row_square = 0.0f64;
+            for x in 0..plane.width {
+                let value = f64::from(plane.values[x + plane.width * y]);
+                let value = if value.is_finite() { value } else { 0.0 };
+                row_sum += value;
+                row_square += value * value;
+                let slot = (x + 1) + width * (y + 1);
+                sum[slot] = sum[x + 1 + width * y] + row_sum;
+                square[slot] = square[x + 1 + width * y] + row_square;
             }
         }
-        for (value, count) in values.iter_mut().zip(&counts) {
-            *value /= *count;
-        }
-        Plane::new(width, height, values)
+        Self { width, sum, square }
     }
+
+    fn rect(&self, x0: usize, x1: usize, y0: usize, y1: usize) -> (f64, f64) {
+        let at = |table: &[f64]| {
+            table[x1 + self.width * y1] - table[x0 + self.width * y1] - table[x1 + self.width * y0]
+                + table[x0 + self.width * y0]
+        };
+        (at(&self.sum), at(&self.square))
+    }
+}
+
+fn transform(
+    values: &mut [rustfft::num_complex::Complex<f64>],
+    across: usize,
+    down: usize,
+    inverse: bool,
+    planner: &mut rustfft::FftPlanner<f64>,
+) {
+    let row_fft = if inverse {
+        planner.plan_fft_inverse(across)
+    } else {
+        planner.plan_fft_forward(across)
+    };
+    for row in 0..down {
+        row_fft.process(&mut values[row * across..(row + 1) * across]);
+    }
+    let column_fft = if inverse {
+        planner.plan_fft_inverse(down)
+    } else {
+        planner.plan_fft_forward(down)
+    };
+    let mut line = vec![rustfft::num_complex::Complex::default(); down];
+    for column in 0..across {
+        for (slot, value) in line.iter_mut().enumerate() {
+            *value = values[column + across * slot];
+        }
+        column_fft.process(&mut line);
+        for (slot, value) in line.iter().enumerate() {
+            values[column + across * slot] = *value;
+        }
+    }
+    if inverse {
+        let scale = 1.0 / (across * down) as f64;
+        for value in values.iter_mut() {
+            *value *= scale;
+        }
+    }
+}
+
+fn correlate(first: &Plane, second: &Plane) -> Vec<f64> {
+    let across = (2 * first.width - 1).next_power_of_two();
+    let down = (2 * first.height - 1).next_power_of_two();
+    let fill = |plane: &Plane| {
+        let mut spectrum = vec![rustfft::num_complex::Complex::default(); across * down];
+        for y in 0..plane.height {
+            for x in 0..plane.width {
+                let value = f64::from(plane.values[x + plane.width * y]);
+                spectrum[x + across * y] = rustfft::num_complex::Complex::new(
+                    if value.is_finite() { value } else { 0.0 },
+                    0.0,
+                );
+            }
+        }
+        spectrum
+    };
+    let mut planner = rustfft::FftPlanner::new();
+    let mut left = fill(first);
+    let mut right = fill(second);
+    transform(&mut left, across, down, false, &mut planner);
+    transform(&mut right, across, down, false, &mut planner);
+    for (held, other) in left.iter_mut().zip(&right) {
+        *held *= other.conj();
+    }
+    transform(&mut left, across, down, true, &mut planner);
+    left.into_iter().map(|value| value.re).collect()
 }
 
 pub fn estimate(first: &Plane, second: &Plane, side: Side) -> Result<Offset, Error> {
@@ -108,22 +188,36 @@ pub fn estimate(first: &Plane, second: &Plane, side: Side) -> Result<Offset, Err
             "the tiles of a mosaic share the extent of their registration plane",
         ));
     }
-    let widest = first.width.max(first.height);
-    let scale = widest.div_ceil(COARSE_SIDE).max(1);
-    let coarse = (first.reduced(scale), second.reduced(scale));
-    let overlap = (MIN_OVERLAP / scale as i64).max(2);
-    let bounds = search_bounds(coarse.0.width, coarse.0.height, side, overlap);
-    let Some((found, _)) = search(&coarse.0, &coarse.1, bounds, overlap) else {
-        return Err(Error::new("the tiles share no overlapping region"));
-    };
-    let guess = Offset::new(found.x * scale as i64, found.y * scale as i64);
-    let reach = REFINE_REACH * scale as i64;
     let bounds = search_bounds(first.width, first.height, side, MIN_OVERLAP);
-    let window = Bounds {
-        x: (guess.x - reach).max(*bounds.x.start())..=(guess.x + reach).min(*bounds.x.end()),
-        y: (guess.y - reach).max(*bounds.y.start())..=(guess.y + reach).min(*bounds.y.end()),
-    };
-    match search(first, second, window, MIN_OVERLAP) {
+    if bounds.x.is_empty() || bounds.y.is_empty() {
+        return Err(Error::new("the tiles share no overlapping region"));
+    }
+    let first_integral = Integral::new(first);
+    let second_integral = Integral::new(second);
+    let cross = correlate(first, second);
+    let across = (2 * first.width - 1).next_power_of_two();
+    let down = (2 * first.height - 1).next_power_of_two();
+    let mut best: Option<(Offset, f32)> = None;
+    for y in bounds.y {
+        for x in bounds.x.clone() {
+            let offset = Offset::new(x, y);
+            let Some(score) = normalized(
+                first,
+                &first_integral,
+                &second_integral,
+                &cross,
+                across,
+                down,
+                offset,
+            ) else {
+                continue;
+            };
+            if best.is_none_or(|(_, current)| score > current) {
+                best = Some((offset, score));
+            }
+        }
+    }
+    match best {
         Some((offset, score)) if score >= MIN_AGREEMENT => Ok(offset),
         Some((_, score)) => Err(Error::new(format!(
             "the tiles overlap by too little structure to register (correlation {score:.2})"
@@ -152,53 +246,40 @@ fn search_bounds(width: usize, height: usize, side: Side, overlap: i64) -> Bound
     }
 }
 
-fn search(first: &Plane, second: &Plane, bounds: Bounds, overlap: i64) -> Option<(Offset, f32)> {
-    if bounds.x.is_empty() || bounds.y.is_empty() {
-        return None;
-    }
-    let mut best: Option<(Offset, f32)> = None;
-    for y in bounds.y {
-        for x in bounds.x.clone() {
-            let offset = Offset::new(x, y);
-            let Some(score) = agreement(first, second, offset, overlap) else {
-                continue;
-            };
-            if best.is_none_or(|(_, current)| score > current) {
-                best = Some((offset, score));
-            }
-        }
-    }
-    best
-}
-
-fn agreement(first: &Plane, second: &Plane, offset: Offset, overlap: i64) -> Option<f32> {
+fn normalized(
+    first: &Plane,
+    first_integral: &Integral,
+    second_integral: &Integral,
+    cross: &[f64],
+    across: usize,
+    down: usize,
+    offset: Offset,
+) -> Option<f32> {
     let width = first.width as i64;
     let height = first.height as i64;
     let x_start = offset.x.max(0);
     let x_end = (width + offset.x).min(width);
     let y_start = offset.y.max(0);
     let y_end = (height + offset.y).min(height);
-    if x_end - x_start < overlap || y_end - y_start < overlap {
+    if x_end - x_start < MIN_OVERLAP || y_end - y_start < MIN_OVERLAP {
         return None;
     }
-    let mut count = 0.0f64;
-    let mut left = 0.0f64;
-    let mut right = 0.0f64;
-    let mut left_square = 0.0f64;
-    let mut right_square = 0.0f64;
-    let mut product = 0.0f64;
-    for y in y_start..y_end {
-        for x in x_start..x_end {
-            let a = f64::from(first.values[(x + width * y) as usize]);
-            let b = f64::from(second.values[((x - offset.x) + width * (y - offset.y)) as usize]);
-            count += 1.0;
-            left += a;
-            right += b;
-            left_square += a * a;
-            right_square += b * b;
-            product += a * b;
-        }
-    }
+    let count = ((x_end - x_start) * (y_end - y_start)) as f64;
+    let (left, left_square) = first_integral.rect(
+        x_start as usize,
+        x_end as usize,
+        y_start as usize,
+        y_end as usize,
+    );
+    let (right, right_square) = second_integral.rect(
+        (x_start - offset.x) as usize,
+        (x_end - offset.x) as usize,
+        (y_start - offset.y) as usize,
+        (y_end - offset.y) as usize,
+    );
+    let lag_x = offset.x.rem_euclid(across as i64) as usize;
+    let lag_y = offset.y.rem_euclid(down as i64) as usize;
+    let product = cross[lag_x + across * lag_y];
     let covariance = product - left * right / count;
     let variance = (left_square - left * left / count).max(0.0)
         * (right_square - right * right / count).max(0.0);

@@ -18,6 +18,7 @@ grana-volume = { workspace = true }
 grana-format = { workspace = true }
 grana-sync = { workspace = true }
 thiserror = { workspace = true }
+rustfft = { workspace = true }
 
 [lints]
 workspace = true

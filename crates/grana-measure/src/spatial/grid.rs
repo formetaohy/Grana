@@ -46,9 +46,14 @@ impl<'a> Grid<'a> {
         })
     }
 
-    pub(crate) fn within(&self, point: [f32; 3], radius: f32, mut visit: impl FnMut(usize, f32)) {
+    pub(crate) fn within(
+        &self,
+        point: [f32; 3],
+        radius: f32,
+        mut visit: impl FnMut(usize, f32),
+    ) -> usize {
         if !(radius.is_finite() && radius > 0.0) {
-            return;
+            return 0;
         }
         let reach = (radius / self.cell).ceil() as i64;
         let origin = self.coord(point);
@@ -59,6 +64,7 @@ impl<'a> Grid<'a> {
                 (origin[axis] + reach).min(self.dims[axis] - 1),
             ]
         });
+        let mut visited = 0usize;
         for z in bounds[2][0]..=bounds[2][1] {
             for y in bounds[1][0]..=bounds[1][1] {
                 for x in bounds[0][0]..=bounds[0][1] {
@@ -66,6 +72,7 @@ impl<'a> Grid<'a> {
                         continue;
                     };
                     for index in indexes {
+                        visited += 1;
                         let other = self.points[*index as usize];
                         let distance = (0..3)
                             .map(|axis| {
@@ -80,6 +87,7 @@ impl<'a> Grid<'a> {
                 }
             }
         }
+        visited
     }
 
     pub(crate) fn nearest(&self, point: [f32; 3], limit: f32, skip: Option<usize>) -> Option<f32> {

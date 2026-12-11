@@ -151,6 +151,20 @@ pub struct Key {
 }
 
 impl Key {
+    pub(crate) fn from_parts(
+        topology: u64,
+        classification: u64,
+        appearance: u64,
+        display: u64,
+    ) -> Self {
+        Self {
+            topology,
+            classification,
+            appearance,
+            display,
+        }
+    }
+
     pub fn topology(self) -> u64 {
         self.topology
     }
@@ -184,6 +198,111 @@ fn item_digest(item: Item) -> u64 {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct SetFingerprint {
+    revision: u64,
+    shape: u64,
+    document: u64,
+    opacity: u32,
+    shown: bool,
+    track_visible: bool,
+    frame_stamp: u64,
+    frame_appearance: u64,
+    tracks: u64,
+    lod: Option<u64>,
+    projected: u64,
+    table: u64,
+}
+
+fn lod_stamp(scene: &Scene, set: &ObjectSet) -> Option<u64> {
+    if !scene.shown(set) {
+        return None;
+    }
+    let handle = set.frame_handle(scene.time());
+    match handle.as_ref().and_then(|frame| frame.resident_frame()) {
+        Some(ObjectFrame::Surfaces(surfaces)) => Some(surfaces.lod_revision()),
+        Some(ObjectFrame::Cells(cells)) => Some(cells.lod_revision()),
+        _ => None,
+    }
+}
+
+pub(crate) fn set_fingerprint(scene: &Scene, set: &ObjectSet) -> SetFingerprint {
+    let time = scene.time();
+    let projected = match set.localization() {
+        Some(source) if source.projected() => source
+            .projected_frames(time, scene.frame_count())
+            .iter()
+            .fold(0u64, |held, &frame| {
+                held.wrapping_add(
+                    set.frame_stamp(frame)
+                        .map_or(u64::MAX, |stamp| stamp.raw())
+                        .wrapping_mul(0x9E37_79B9_7F4A_7C15),
+                )
+                .rotate_left(29)
+            }),
+        _ => 0,
+    };
+    SetFingerprint {
+        revision: set.revision().raw(),
+        shape: set.shape().raw(),
+        document: set.document().raw(),
+        opacity: set.opacity().to_bits(),
+        shown: scene.shown(set),
+        track_visible: set.track_visible(),
+        frame_stamp: set.frame_stamp(time).map_or(u64::MAX, |stamp| stamp.raw()),
+        frame_appearance: set
+            .frame_appearance(time)
+            .map_or(u64::MAX, |stamp| stamp.raw()),
+        tracks: set
+            .tracks()
+            .map_or(u64::MAX, |tracks| tracks.revision().raw()),
+        lod: lod_stamp(scene, set),
+        projected,
+        table: scene.table_revision(set.id()).unwrap_or(u64::MAX),
+    }
+}
+
+pub(crate) fn set_partials(scene: &Scene, set: &ObjectSet) -> (u64, u64, u64) {
+    let mut topology = Digest::new();
+    topology.mix(set.id().raw());
+    topology.mix(set.revision().raw());
+    topology.mix(
+        set.frame_stamp(scene.time())
+            .map_or(u64::MAX, |stamp| stamp.raw()),
+    );
+    if let Some(lod) = lod_stamp(scene, set) {
+        topology.mix(lod);
+    }
+    if let Some(source) = set.localization()
+        && source.projected()
+    {
+        for time in source.projected_frames(scene.time(), scene.frame_count()) {
+            topology.mix(set.frame_stamp(time).map_or(u64::MAX, |stamp| stamp.raw()));
+        }
+    }
+    topology.mix(
+        set.tracks()
+            .map_or(u64::MAX, |tracks| tracks.revision().raw()),
+    );
+    let mut classification = Digest::new();
+    classification.mix(set.shape().raw());
+    classification.flag(scene.shown(set));
+    classification.mix(u64::from(set.opacity().to_bits()));
+    classification.flag(set.track_visible());
+    classification.mix(
+        set.frame_appearance(scene.time())
+            .map_or(u64::MAX, |stamp| stamp.raw()),
+    );
+    let mut appearance = Digest::new();
+    appearance.mix(set.document().raw());
+    appearance.mix(scene.table_revision(set.id()).unwrap_or(u64::MAX));
+    (
+        topology.finish(),
+        classification.finish(),
+        appearance.finish(),
+    )
+}
+
 pub fn key(scene: &Scene) -> Key {
     let mut topology = Digest::new();
     topology.mix(u64::from(scene.time()));
@@ -192,48 +311,30 @@ pub fn key(scene: &Scene) -> Key {
     let mut classification = Digest::new();
     let mut appearance = Digest::new();
     for set in scene.objects.iter() {
-        topology.mix(set.id().raw());
-        topology.mix(set.revision().raw());
-        topology.mix(
-            set.frame_stamp(scene.time())
-                .map_or(u64::MAX, |stamp| stamp.raw()),
-        );
-        if scene.shown(set) {
-            let handle = set.frame_handle(scene.time());
-            if let Some(frame) = handle.as_ref().and_then(|frame| frame.resident_frame()) {
-                match frame {
-                    ObjectFrame::Surfaces(surfaces) => topology.mix(surfaces.lod_revision()),
-                    ObjectFrame::Cells(cells) => topology.mix(cells.lod_revision()),
-                    ObjectFrame::Spots(_) | ObjectFrame::Filaments(_) => {}
-                }
-            }
-        }
-        if let Some(source) = set.localization()
-            && source.projected()
-        {
-            for time in source.projected_frames(scene.time(), scene.frame_count()) {
-                topology.mix(set.frame_stamp(time).map_or(u64::MAX, |stamp| stamp.raw()));
-            }
-        }
-        topology.mix(
-            set.tracks()
-                .map_or(u64::MAX, |tracks| tracks.revision().raw()),
-        );
-        classification.mix(set.shape().raw());
-        classification.flag(scene.shown(set));
-        classification.mix(u64::from(set.opacity().to_bits()));
-        classification.flag(set.track_visible());
-        classification.mix(
-            set.frame_appearance(scene.time())
-                .map_or(u64::MAX, |stamp| stamp.raw()),
-        );
-        appearance.mix(set.document().raw());
-        appearance.mix(scene.table_revision(set.id()).unwrap_or(u64::MAX));
+        let (topology_part, classification_part, appearance_part) = set_partials(scene, set);
+        topology.mix(topology_part);
+        classification.mix(classification_part);
+        appearance.mix(appearance_part);
     }
+    appearance.mix(selections_digest(scene));
+    Key::from_parts(
+        topology.finish(),
+        classification.finish(),
+        appearance.finish(),
+        display_digest(scene),
+    )
+}
+
+pub(crate) fn selections_digest(scene: &Scene) -> u64 {
+    let mut appearance = Digest::new();
     for selection in scene.selections() {
         appearance.mix(selection.set.raw());
         appearance.mix(item_digest(selection.item));
     }
+    appearance.finish()
+}
+
+pub(crate) fn display_digest(scene: &Scene) -> u64 {
     let mut display = Digest::new();
     for channel in &scene.channels {
         display.flag(channel.enabled);
@@ -250,12 +351,7 @@ pub fn key(scene: &Scene) -> Key {
     display.real(scene.shading.shadows);
     display.real(scene.shading.azimuth);
     display.real(scene.shading.elevation);
-    Key {
-        topology: topology.finish(),
-        classification: classification.finish(),
-        appearance: appearance.finish(),
-        display: display.finish(),
-    }
+    display.finish()
 }
 
 pub fn plan(scene: &Scene, lens: Option<Lens<'_>>) -> Result<Targets, String> {

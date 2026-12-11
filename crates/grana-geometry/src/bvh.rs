@@ -121,13 +121,13 @@ impl Bvh {
                 entries,
             };
         }
-        let mut order = (0..entries.len() as u32).collect::<Vec<_>>();
-        let centres = entries
+        let extents = entries
             .iter()
-            .map(|entry| entry.primitive.centre())
+            .map(|entry| entry.primitive.extent())
             .collect::<Vec<_>>();
+        let mut order = morton_order(&entries);
         let mut nodes = Vec::new();
-        Self::build(&mut order, 0, &entries, &centres, &mut nodes);
+        Self::build(&mut order, 0, &extents, &mut nodes);
         Self {
             nodes,
             order,
@@ -348,33 +348,18 @@ impl Bvh {
     fn build(
         order: &mut [u32],
         base: usize,
-        entries: &[Entry],
-        centres: &[Vec3],
+        extents: &[(Vec3, Vec3)],
         nodes: &mut Vec<Node>,
     ) -> u32 {
         let index = nodes.len() as u32;
-        let mut low = Vec3::splat(f32::INFINITY);
-        let mut high = Vec3::splat(f32::NEG_INFINITY);
-        let mut centre_low = Vec3::splat(f32::INFINITY);
-        let mut centre_high = Vec3::splat(f32::NEG_INFINITY);
-        for slot in order.iter() {
-            let entry = entries[*slot as usize];
-            let (entry_low, entry_high) = entry.primitive.extent();
-            low = low.min(entry_low);
-            high = high.max(entry_high);
-            let centre = centres[*slot as usize];
-            centre_low = centre_low.min(centre);
-            centre_high = centre_high.max(centre);
-        }
-        let spread = centre_high - centre_low;
-        let axis = if spread.x >= spread.y && spread.x >= spread.z {
-            0
-        } else if spread.y >= spread.z {
-            1
-        } else {
-            2
-        };
-        if order.len() <= LEAF || spread[axis] <= 0.0 {
+        if order.len() <= LEAF {
+            let mut low = Vec3::splat(f32::INFINITY);
+            let mut high = Vec3::splat(f32::NEG_INFINITY);
+            for slot in order.iter() {
+                let (entry_low, entry_high) = extents[*slot as usize];
+                low = low.min(entry_low);
+                high = high.max(entry_high);
+            }
             nodes.push(Node {
                 low,
                 high,
@@ -384,23 +369,70 @@ impl Bvh {
             });
             return index;
         }
-        order.sort_unstable_by(|left, right| {
-            centres[*left as usize][axis].total_cmp(&centres[*right as usize][axis])
-        });
-        let middle = order.len() / 2;
         nodes.push(Node {
-            low,
-            high,
+            low: Vec3::ZERO,
+            high: Vec3::ZERO,
             start: 0,
             count: 0,
             right: 0,
         });
+        let middle = order.len() / 2;
         let (left, right) = order.split_at_mut(middle);
-        Self::build(left, base, entries, centres, nodes);
-        let right_index = Self::build(right, base + middle, entries, centres, nodes);
+        Self::build(left, base, extents, nodes);
+        let right_index = Self::build(right, base + middle, extents, nodes);
+        let left_node = nodes[index as usize + 1];
+        let right_node = nodes[right_index as usize];
+        nodes[index as usize].low = left_node.low.min(right_node.low);
+        nodes[index as usize].high = left_node.high.max(right_node.high);
         nodes[index as usize].right = right_index;
         index
     }
+}
+
+fn morton_order(entries: &[Entry]) -> Vec<u32> {
+    let centres = entries
+        .iter()
+        .map(|entry| entry.primitive.centre())
+        .collect::<Vec<_>>();
+    let mut low = Vec3::splat(f32::INFINITY);
+    let mut high = Vec3::splat(f32::NEG_INFINITY);
+    for centre in &centres {
+        low = low.min(*centre);
+        high = high.max(*centre);
+    }
+    let span = high - low;
+    let quantize = |centre: Vec3, axis: usize| -> u64 {
+        let extent = span[axis];
+        if extent <= 0.0 || extent.is_nan() {
+            return 0;
+        }
+        let scaled = ((centre[axis] - low[axis]) / extent * 1023.0).floor();
+        if scaled.is_finite() {
+            spread(scaled.clamp(0.0, 1023.0) as u32)
+        } else {
+            0
+        }
+    };
+    let mut coded = centres
+        .iter()
+        .enumerate()
+        .map(|(index, centre)| {
+            (
+                quantize(*centre, 0) | quantize(*centre, 1) << 1 | quantize(*centre, 2) << 2,
+                index as u32,
+            )
+        })
+        .collect::<Vec<_>>();
+    coded.sort_unstable();
+    coded.into_iter().map(|(_, index)| index).collect()
+}
+
+fn spread(value: u32) -> u64 {
+    let mut code = 0u64;
+    for bit in 0..10 {
+        code |= u64::from((value >> bit) & 1) << (3 * bit);
+    }
+    code
 }
 
 fn push(stack: &mut [u32; DEPTH], depth: &mut usize, index: u32) {

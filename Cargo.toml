@@ -29,6 +29,7 @@ tracing-appender = "0.2"
 tracing-subscriber = { version = "0.3", default-features = false, features = ["fmt", "time", "tracing-log"] }
 sys-locale = "0.3"
 rfd = "0.17"
+rustfft = "6.4"
 flate2 = "1"
 foldhash = "0.2"
 crc32fast = "1"

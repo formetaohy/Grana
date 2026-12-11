@@ -147,7 +147,7 @@ struct Reach<'a> {
     last: usize,
 }
 
-fn measure_levels(reach: &Reach<'_>) -> Vec<Vec<MeasuredBrick>> {
+fn measure_into(scratch: &mut Vec<Vec<MeasuredBrick>>, reach: &Reach<'_>) {
     let Reach {
         pyramid,
         camera,
@@ -161,27 +161,28 @@ fn measure_levels(reach: &Reach<'_>) -> Vec<Vec<MeasuredBrick>> {
     let radius = 0.5 * Vec3::from(pyramid.level(0).world_extent()).length();
     let planes = crate::frame::planes(camera.view_projection(aspect, radius));
     let frustum = crate::culling::Frustum::new(planes, region);
-    (target..=last)
-        .map(|level| {
-            let source = pyramid.level(level);
-            let grid = BrickGrid::new(source.extent());
-            frustum
-                .gather(source)
-                .into_iter()
-                .map(|index| {
-                    let (low, high) = crate::planner::brick_bounds(&source, grid, index as usize);
-                    let (union_low, union_high, middle) =
-                        crate::planner::brick_measure(meter, camera, height, low, high);
-                    MeasuredBrick {
-                        index,
-                        low: union_low,
-                        high: union_high,
-                        middle,
-                    }
-                })
-                .collect::<Vec<_>>()
-        })
-        .collect::<Vec<_>>()
+    while scratch.len() < last + 1 {
+        scratch.push(Vec::new());
+    }
+    let mut indices = Vec::new();
+    for (offset, slot) in scratch[target..=last].iter_mut().enumerate() {
+        let level = target + offset;
+        slot.clear();
+        let source = pyramid.level(level);
+        let grid = BrickGrid::new(source.extent());
+        frustum.gather_into(source, &mut indices);
+        for &index in &indices {
+            let (low, high) = crate::planner::brick_bounds(&source, grid, index as usize);
+            let (union_low, union_high, middle) =
+                crate::planner::brick_measure(meter, camera, height, low, high);
+            slot.push(MeasuredBrick {
+                index,
+                low: union_low,
+                high: union_high,
+                middle,
+            });
+        }
+    }
 }
 
 fn fitted_from(
@@ -190,23 +191,32 @@ fn fitted_from(
     last: usize,
     capacity: usize,
 ) -> usize {
-    let mut held = target;
-    loop {
-        let demand = (held..=last)
-            .map(|level| {
-                measured[level - target]
-                    .iter()
-                    .filter(|brick| {
-                        crate::planner::level_needed(brick.low, brick.high, (held, last), level)
-                    })
-                    .count()
-            })
-            .sum::<usize>();
-        if demand <= capacity || held >= last {
-            return held;
+    let margin = grana_volume::LEVEL_MARGIN;
+    let span = last + 1;
+    let mut wide = vec![0usize; span];
+    let mut only = vec![0usize; span];
+    for level in target..=last {
+        let level_f = level as f32;
+        for brick in &measured[level - target] {
+            let admitted = (brick.low - margin <= level_f) || (brick.low - margin > last as f32);
+            if !admitted {
+                continue;
+            }
+            only[level] += 1;
+            if brick.high + margin >= level_f {
+                wide[level] += 1;
+            }
         }
-        held += 1;
     }
+    let mut suffix = 0usize;
+    let mut demand = vec![0usize; span];
+    for level in (target..=last).rev() {
+        demand[level] = suffix + only[level];
+        suffix += wide[level];
+    }
+    (target..last)
+        .find(|&held| demand[held] <= capacity)
+        .unwrap_or(last)
 }
 
 pub(crate) struct Adapt<'a> {
@@ -253,6 +263,7 @@ struct PollKey {
     prefetch: bool,
     generation: u64,
     atlas: u64,
+    journal: u64,
     revision: u64,
     pending: u64,
     held: u64,
@@ -262,10 +273,37 @@ struct PollKey {
 
 struct Replayed {
     requests: Requests,
-    pinned: Vec<u32>,
     inserted: Vec<BrickRequest>,
     absent: usize,
     unfetchable: usize,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Category {
+    Resident(u32),
+    Hollow,
+    Absent,
+    Unfetchable,
+}
+
+fn bit_set(words: &mut [u64], index: usize) {
+    let word = index / u64::BITS as usize;
+    if word < words.len() {
+        words[word] |= 1u64 << (index % u64::BITS as usize);
+    }
+}
+
+fn bit_clear(words: &mut [u64], index: usize) {
+    let word = index / u64::BITS as usize;
+    if word < words.len() {
+        words[word] &= !(1u64 << (index % u64::BITS as usize));
+    }
+}
+
+fn bit_holds(words: &[u64], index: usize) -> bool {
+    words
+        .get(index / u64::BITS as usize)
+        .is_some_and(|word| word & (1u64 << (index % u64::BITS as usize)) != 0)
 }
 
 impl Replayed {
@@ -285,6 +323,12 @@ impl Replayed {
 pub(crate) struct Residence {
     grids: Vec<BrickGrid>,
     visible: Vec<Visible>,
+    absent_bits: Vec<Vec<u64>>,
+    unfetch_bits: Vec<Vec<u64>>,
+    resident_slots: Vec<u32>,
+    slot_pos: Vec<u32>,
+    measured: Vec<Vec<MeasuredBrick>>,
+    mirrors_stale: bool,
     failed: Vec<Vec<u64>>,
     window: Option<Window>,
     shift: Option<(usize, u32)>,
@@ -314,6 +358,12 @@ impl Residence {
         Self {
             grids: Vec::new(),
             visible: Vec::new(),
+            absent_bits: Vec::new(),
+            unfetch_bits: Vec::new(),
+            resident_slots: Vec::new(),
+            slot_pos: Vec::new(),
+            measured: Vec::new(),
+            mirrors_stale: false,
             failed: Vec::new(),
             window: None,
             shift: None,
@@ -348,6 +398,8 @@ impl Residence {
         self.visible = (0..pyramid.level_count())
             .map(|_| Visible::default())
             .collect();
+        self.absent_bits = (0..pyramid.level_count()).map(|_| Vec::new()).collect();
+        self.unfetch_bits = (0..pyramid.level_count()).map(|_| Vec::new()).collect();
         self.failed = (0..pyramid.level_count()).map(|_| Vec::new()).collect();
         self.epoch += 1;
         self.forget();
@@ -371,9 +423,22 @@ impl Residence {
         self.time = None;
         self.planned = false;
         self.shift = None;
+        self.clear_mirrors();
         for held in &mut self.visible {
             held.begin(0);
         }
+    }
+
+    fn clear_mirrors(&mut self) {
+        for words in &mut self.absent_bits {
+            words.clear();
+        }
+        for words in &mut self.unfetch_bits {
+            words.clear();
+        }
+        self.resident_slots.clear();
+        self.slot_pos.fill(u32::MAX);
+        self.mirrors_stale = false;
     }
 
     pub(crate) fn invalidate(&mut self) {
@@ -387,6 +452,7 @@ impl Residence {
         self.refreshes.clear();
         self.prefetched.clear();
         self.shift = None;
+        self.clear_mirrors();
         for held in &mut self.visible {
             held.begin(0);
         }
@@ -513,81 +579,45 @@ impl Residence {
         &mut self,
         adapt: &Adapt<'_>,
         window: Window,
-        measured: Option<(&[Vec<MeasuredBrick>], usize)>,
+        measured: (&[Vec<MeasuredBrick>], usize),
     ) {
         let Adapt {
-            pyramid,
             camera,
-            region,
-            view,
             time,
             atlas,
             ..
         } = *adapt;
         self.revision = self.revision.wrapping_add(1);
-        let radius = 0.5 * Vec3::from(pyramid.level(0).world_extent()).length();
-        let planes = crate::frame::planes(camera.view_projection(view.aspect, radius));
-        let frustum = crate::culling::Frustum::new(planes, region);
+        let (levels, base) = measured;
         let eye = camera.eye();
-        let height = view.height as f32;
         for held in &mut self.visible {
             held.begin(0);
         }
         let mut total = 0usize;
-        let meter = grana_volume::LodMeter::new(pyramid);
         for level in descending(window) {
             let grid = self.grids[level];
             let count = grid.count();
             self.visible[level].begin(count);
-            let source = pyramid.level(level);
-            let mut keyed = Vec::new();
-            let premeasured = match measured {
-                Some((levels, base)) => level
-                    .checked_sub(base)
-                    .and_then(|offset| levels.get(offset)),
-                None => None,
-            };
-            match premeasured {
-                Some(bricks) => {
-                    for brick in bricks {
-                        if !crate::planner::level_needed(
-                            brick.low,
-                            brick.high,
-                            (window.target, window.last),
-                            level,
-                        ) {
-                            continue;
-                        }
-                        let distance = (brick.middle - eye).length();
-                        keyed.push((
-                            atlas.is_hollow(time, level, brick.index as usize),
-                            distance.to_bits(),
-                            brick.index,
-                        ));
-                    }
+            let bricks = level
+                .checked_sub(base)
+                .and_then(|offset| levels.get(offset))
+                .expect("the measured scratch covers the window");
+            let mut keyed = Vec::with_capacity(bricks.len());
+            for brick in bricks {
+                if !crate::planner::level_needed(
+                    brick.low,
+                    brick.high,
+                    (window.target, window.last),
+                    level,
+                ) {
+                    continue;
                 }
-                None => {
-                    for index in frustum.gather(source) {
-                        let (low, high) =
-                            crate::planner::brick_bounds(&source, grid, index as usize);
-                        let (union_low, union_high, middle) =
-                            crate::planner::brick_measure(&meter, camera, height, low, high);
-                        if !crate::planner::level_needed(
-                            union_low,
-                            union_high,
-                            (window.target, window.last),
-                            level,
-                        ) {
-                            continue;
-                        }
-                        let distance = (middle - eye).length();
-                        keyed.push((
-                            atlas.is_hollow(time, level, index as usize),
-                            distance.to_bits(),
-                            index,
-                        ));
-                    }
-                }
+                let distance = (brick.middle - eye).length();
+                keyed.push((
+                    atlas.is_hollow(time, level, brick.index as usize),
+                    distance.to_bits(),
+                    brick.index,
+                ));
             }
             total += keyed.len();
             if keyed.is_empty() {
@@ -614,6 +644,183 @@ impl Residence {
                 ));
             }
         }
+        self.rebuild_mirrors(window, time, atlas);
+    }
+
+    fn categorize(&self, atlas: &Atlas, time: u32, level: usize, index: usize) -> Category {
+        match atlas.standing(time, level, index) {
+            Standing::Data(slot) => Category::Resident(slot),
+            Standing::Hollow => Category::Hollow,
+            Standing::Absent => {
+                if atlas.is_unavailable(time, level, index) || failed(&self.failed, level, index) {
+                    Category::Unfetchable
+                } else {
+                    Category::Absent
+                }
+            }
+        }
+    }
+
+    fn ensure_slot_pos(&mut self, capacity: usize) {
+        if self.slot_pos.len() < capacity {
+            self.slot_pos.resize(capacity, u32::MAX);
+        }
+    }
+
+    fn remove_resident(&mut self, slot: u32) {
+        let Some(position) = self
+            .slot_pos
+            .get(slot as usize)
+            .copied()
+            .filter(|held| *held != u32::MAX)
+        else {
+            return;
+        };
+        let position = position as usize;
+        if position >= self.resident_slots.len() || self.resident_slots[position] != slot {
+            if (slot as usize) < self.slot_pos.len() {
+                self.slot_pos[slot as usize] = u32::MAX;
+            }
+            return;
+        }
+        let last = self
+            .resident_slots
+            .pop()
+            .expect("a resident slot is listed");
+        if position < self.resident_slots.len() {
+            self.resident_slots[position] = last;
+            if (last as usize) < self.slot_pos.len() {
+                self.slot_pos[last as usize] = position as u32;
+            }
+        }
+        if (slot as usize) < self.slot_pos.len() {
+            self.slot_pos[slot as usize] = u32::MAX;
+        }
+    }
+
+    fn rebuild_mirrors(&mut self, window: Window, time: u32, atlas: &Atlas) {
+        self.ensure_slot_pos(atlas.slots());
+        self.slot_pos.fill(u32::MAX);
+        self.resident_slots.clear();
+        let mut absent = 0usize;
+        let mut unfetchable = 0usize;
+        for level in 0..self.visible.len() {
+            let words = self.grids[level].count().div_ceil(u64::BITS as usize);
+            self.absent_bits[level].clear();
+            self.absent_bits[level].resize(words, 0);
+            self.unfetch_bits[level].clear();
+            self.unfetch_bits[level].resize(words, 0);
+        }
+        for level in window.levels() {
+            for &index in &self.visible[level].ranked {
+                let index = index as usize;
+                match self.categorize(atlas, time, level, index) {
+                    Category::Resident(slot) => {
+                        self.slot_pos[slot as usize] = self.resident_slots.len() as u32;
+                        self.resident_slots.push(slot);
+                    }
+                    Category::Absent => {
+                        absent += 1;
+                        bit_set(&mut self.absent_bits[level], index);
+                    }
+                    Category::Unfetchable => {
+                        unfetchable += 1;
+                        bit_set(&mut self.unfetch_bits[level], index);
+                    }
+                    Category::Hollow => {}
+                }
+            }
+        }
+        self.absent = absent;
+        self.unfetchable = unfetchable;
+        self.mirrors_stale = false;
+    }
+
+    fn apply_journal(
+        &mut self,
+        entries: Vec<crate::atlas::Journaled>,
+        window: Window,
+        time: u32,
+        atlas: &Atlas,
+    ) {
+        self.ensure_slot_pos(atlas.slots());
+        for entry in entries {
+            if entry.time != time
+                || entry.level < window.target
+                || entry.level > window.last
+                || !self.demanded(entry.level, entry.index)
+            {
+                continue;
+            }
+            let level = entry.level;
+            let index = entry.index;
+            match self.categorize(atlas, time, level, index) {
+                Category::Resident(slot) => {
+                    bit_clear(&mut self.absent_bits[level], index);
+                    bit_clear(&mut self.unfetch_bits[level], index);
+                    let held = self
+                        .slot_pos
+                        .get(slot as usize)
+                        .copied()
+                        .filter(|held| *held != u32::MAX);
+                    let stale = held.is_some_and(|position| {
+                        self.resident_slots.get(position as usize).copied() != Some(slot)
+                            || atlas.brick_of(slot)
+                                != Some(crate::atlas::ResidentBrick { time, level, index })
+                    });
+                    if stale {
+                        self.remove_resident(slot);
+                    }
+                    if self
+                        .slot_pos
+                        .get(slot as usize)
+                        .is_none_or(|position| *position == u32::MAX)
+                    {
+                        self.slot_pos[slot as usize] = self.resident_slots.len() as u32;
+                        self.resident_slots.push(slot);
+                    }
+                }
+                Category::Hollow => {
+                    bit_clear(&mut self.absent_bits[level], index);
+                    bit_clear(&mut self.unfetch_bits[level], index);
+                    if let Some(slot) = entry.slot {
+                        self.remove_resident(slot);
+                    }
+                }
+                Category::Absent => {
+                    bit_set(&mut self.absent_bits[level], index);
+                    bit_clear(&mut self.unfetch_bits[level], index);
+                    if let Some(slot) = entry.slot {
+                        self.remove_resident(slot);
+                    }
+                }
+                Category::Unfetchable => {
+                    bit_clear(&mut self.absent_bits[level], index);
+                    bit_set(&mut self.unfetch_bits[level], index);
+                    if let Some(slot) = entry.slot {
+                        self.remove_resident(slot);
+                    }
+                }
+            }
+        }
+        self.absent = window
+            .levels()
+            .map(|level| {
+                self.absent_bits[level]
+                    .iter()
+                    .map(|word| word.count_ones() as usize)
+                    .sum::<usize>()
+            })
+            .sum();
+        self.unfetchable = window
+            .levels()
+            .map(|level| {
+                self.unfetch_bits[level]
+                    .iter()
+                    .map(|word| word.count_ones() as usize)
+                    .sum::<usize>()
+            })
+            .sum();
     }
 
     pub(crate) fn adapt(&mut self, adapt: Adapt<'_>) -> Outlook {
@@ -669,10 +876,11 @@ impl Residence {
         );
         let changed = self.key != Some(input) || self.time != Some(time);
         let capacity = atlas.slots().min(budget);
-        let mut measured: Option<(Vec<Vec<MeasuredBrick>>, usize)> = None;
-        let window = match changed {
-            true => {
-                let levels = measure_levels(&Reach {
+        let mut scratch = std::mem::take(&mut self.measured);
+        let window = if changed || scratch.len() <= last {
+            measure_into(
+                &mut scratch,
+                &Reach {
                     pyramid,
                     camera,
                     region,
@@ -681,14 +889,13 @@ impl Residence {
                     meter: &meter,
                     target,
                     last,
-                });
-                let held = fitted_from(&levels, target, last, capacity);
-                measured = Some((levels, target));
-                window_for(pyramid, held, last, capacity)
-            }
-            false => self
-                .window
-                .unwrap_or_else(|| window_for(pyramid, target, last, capacity)),
+                },
+            );
+            let held = fitted_from(&scratch[target..=last], target, last, capacity);
+            window_for(pyramid, held, last, capacity)
+        } else {
+            self.window
+                .unwrap_or_else(|| window_for(pyramid, target, last, capacity))
         };
         let restored = self.window.is_some_and(|held| held.target != window.target);
         if !volume {
@@ -704,17 +911,12 @@ impl Residence {
                     masks.fill(0);
                 }
             }
-            self.gather(
-                &adapt,
-                window,
-                measured
-                    .as_ref()
-                    .map(|(levels, base)| (levels.as_slice(), *base)),
-            );
+            self.gather(&adapt, window, (&scratch[target..=last], target));
         } else if self.window != Some(window) {
             self.window = Some(window);
-            self.gather(&adapt, window, None);
+            self.gather(&adapt, window, (&scratch[target..=last], target));
         }
+        self.measured = scratch;
         let settled = !volume || self.complete();
         let starved = volume && self.paced.observe(self.absent);
         let truncated = window.target > wanted;
@@ -780,12 +982,22 @@ impl Residence {
         });
         self.prefetched
             .retain(|request| poll.held.contains(request));
+        let (entries, reset) = poll.atlas.take_journal();
+        if reset || self.mirrors_stale {
+            self.rebuild_mirrors(window, time, poll.atlas);
+        } else if !entries.is_empty() {
+            self.apply_journal(entries, window, time, poll.atlas);
+        }
+        for &slot in &self.resident_slots {
+            poll.atlas.pin_slot(slot);
+        }
         let key = PollKey {
             time,
             window,
             prefetch: poll.delivery.prefetches(),
             generation: self.generation,
             atlas: poll.atlas.epoch(),
+            journal: poll.atlas.journal_seq(),
             revision: self.revision,
             pending: poll.pending.digest(),
             held: poll.held.digest(),
@@ -798,9 +1010,6 @@ impl Residence {
             self.absent = replayed.absent;
             self.unfetchable = replayed.unfetchable;
             self.verified = true;
-            for &slot in &replayed.pinned {
-                poll.atlas.pin_slot(slot);
-            }
             for request in &replayed.inserted {
                 self.prefetched.insert(*request);
             }
@@ -824,7 +1033,6 @@ impl Residence {
                 time,
                 ..Default::default()
             },
-            pinned: Vec::new(),
             inserted: Vec::new(),
             absent: 0,
             unfetchable: 0,
@@ -835,24 +1043,19 @@ impl Residence {
             let mut missing = Vec::new();
             for index in &visible.ranked {
                 let index = *index as usize;
-                match atlas.standing(time, level, index) {
-                    Standing::Data(slot) => {
-                        atlas.pin_slot(slot);
-                        replayed.pinned.push(slot);
-                        continue;
-                    }
-                    Standing::Hollow => continue,
-                    Standing::Absent => {}
-                }
-                let coord = grid.coord(index);
-                let request = BrickRequest::new(time, level, coord);
-                if atlas.is_unavailable(time, level, index) || failed(&self.failed, level, index) {
+                if bit_holds(&self.unfetch_bits[level], index) {
                     replayed.unfetchable += 1;
-                    replayed.requests.unavailable.push(request);
+                    replayed.requests.unavailable.push(BrickRequest::new(
+                        time,
+                        level,
+                        grid.coord(index),
+                    ));
                     continue;
                 }
-                replayed.absent += 1;
-                missing.push(request);
+                if bit_holds(&self.absent_bits[level], index) {
+                    replayed.absent += 1;
+                    missing.push(BrickRequest::new(time, level, grid.coord(index)));
+                }
             }
             for request in missing {
                 if pending.contains(&request) {
@@ -922,6 +1125,7 @@ impl Residence {
         };
         let index = grid.index(request.coord);
         fail(&mut self.failed, request.level, index, true);
+        self.mirrors_stale = true;
         self.revision = self.revision.wrapping_add(1);
     }
 
@@ -934,6 +1138,7 @@ impl Residence {
             fail(&mut self.failed, request.level, index, false);
         }
         if !requests.is_empty() {
+            self.mirrors_stale = true;
             self.revision = self.revision.wrapping_add(1);
         }
     }
@@ -942,6 +1147,7 @@ impl Residence {
         for masks in &mut self.failed {
             masks.fill(0);
         }
+        self.mirrors_stale = true;
         self.revision = self.revision.wrapping_add(1);
     }
 
