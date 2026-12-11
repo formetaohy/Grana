@@ -39,7 +39,7 @@ impl Montage {
     }
 
     pub(super) fn poll(&mut self) -> Poll<Result<PathBuf, grana_i18n::Fault>> {
-        let outcome = self.task.poll();
+        let outcome = crate::task::folded(self.task.poll(), "the plate montage");
         match &outcome {
             Poll::Event(Ok(path)) => {
                 grana_log::info!(target: "grana::session", path = %path.display(), "the plate montage was written");

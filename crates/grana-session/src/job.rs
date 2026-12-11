@@ -51,7 +51,12 @@ impl Analysis {
     }
 
     pub fn poll(&self) -> Poll<Event> {
-        self.task.poll()
+        match self.task.poll() {
+            Poll::Event(Ok(event)) => Poll::Event(event),
+            Poll::Event(Err(fault)) => Poll::Event(Event::Failed(fault.describe("the analysis"))),
+            Poll::Empty => Poll::Empty,
+            Poll::Closed => Poll::Closed,
+        }
     }
 }
 

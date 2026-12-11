@@ -104,7 +104,14 @@ impl Document {
     }
 
     pub(crate) fn poll(&mut self) -> Poll<Outcome> {
-        self.task.poll()
+        match self.task.poll() {
+            Poll::Event(Ok(outcome)) => Poll::Event(outcome),
+            Poll::Event(Err(fault)) => {
+                Poll::Event(Outcome::Failed(fault.describe("the project transfer")))
+            }
+            Poll::Empty => Poll::Empty,
+            Poll::Closed => Poll::Closed,
+        }
     }
 }
 

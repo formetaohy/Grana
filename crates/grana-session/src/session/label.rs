@@ -94,7 +94,7 @@ impl Labels {
     }
 
     pub(super) fn poll(&mut self) -> Poll<Result<Written, Fault>> {
-        let outcome = self.task.poll();
+        let outcome = crate::task::folded(self.task.poll(), "the label export");
         match &outcome {
             Poll::Event(Ok(written)) => {
                 grana_log::info!(

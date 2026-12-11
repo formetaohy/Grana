@@ -22,7 +22,7 @@ struct Prepared {
     annotations: Vec<PlacedAnnotation>,
 }
 
-fn prepare(figure: &Figure<'_>) -> Prepared {
+fn prepare(figure: &Figure<'_>, scratch: &mut grana_figure::LabelScratch) -> Prepared {
     let [_, _, width, height] = figure.viewport.region;
     let size = [width, height];
     let rect = grana_ui::Rect::from_min_size(
@@ -41,6 +41,7 @@ fn prepare(figure: &Figure<'_>) -> Prepared {
         view_projection,
         grana_figure::Depth::new(figure.camera),
         rect,
+        scratch,
     );
     let annotations = grana_figure::volume_annotations(figure.annotations, view_projection, rect);
     let world_per_point = 2.0 * figure.camera.distance() * (0.5 * figure.camera.fov_y()).tan()
@@ -53,8 +54,12 @@ fn prepare(figure: &Figure<'_>) -> Prepared {
     }
 }
 
-pub(crate) fn instances(ui: &mut grana_ui::Ui<()>, figure: Figure<'_>) -> Vec<Instance> {
-    let prepared = prepare(&figure);
+pub(crate) fn instances(
+    ui: &mut grana_ui::Ui<()>,
+    figure: Figure<'_>,
+    scratch: &mut grana_figure::LabelScratch,
+) -> Vec<Instance> {
+    let prepared = prepare(&figure, scratch);
     assert_eq!(
         prepared.size, figure.viewport.size,
         "the figure covers the export"
@@ -75,8 +80,12 @@ pub(crate) fn instances(ui: &mut grana_ui::Ui<()>, figure: Figure<'_>) -> Vec<In
     )
 }
 
-pub(crate) fn marks(ui: &mut grana_ui::Ui<()>, figure: Figure<'_>) -> Vec<Mark> {
-    let prepared = prepare(&figure);
+pub(crate) fn marks(
+    ui: &mut grana_ui::Ui<()>,
+    figure: Figure<'_>,
+    scratch: &mut grana_figure::LabelScratch,
+) -> Vec<Mark> {
+    let prepared = prepare(&figure, scratch);
     assert_eq!(
         prepared.size, figure.viewport.size,
         "the figure covers the export"

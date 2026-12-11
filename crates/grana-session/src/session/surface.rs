@@ -97,7 +97,7 @@ impl Surfaces {
         };
         let channel = tracing.channel;
         let time = tracing.time;
-        match tracing.task.poll() {
+        match crate::task::folded(tracing.task.poll(), "the surface trace") {
             crate::task::Poll::Event(Ok(Outcome::Traced(held))) => {
                 self.tracing = None;
                 self.tried.remove(&(channel, time));

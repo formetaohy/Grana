@@ -11,6 +11,10 @@ impl Fault {
         &self.detail
     }
 
+    pub fn named(detail: String) -> Self {
+        Self { detail }
+    }
+
     pub(crate) fn from_payload(payload: Box<dyn Any + Send>) -> Self {
         let detail = match payload.downcast::<String>() {
             Ok(text) => *text,

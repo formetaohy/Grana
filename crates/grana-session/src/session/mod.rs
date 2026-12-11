@@ -983,9 +983,15 @@ impl Session {
         };
         let key = slot.key();
         match slot.poll() {
-            Poll::Event(table) => {
+            Poll::Event(Ok(table)) => {
                 self.tasks.measure = None;
                 self.finish_measure(key, Some(table));
+                true
+            }
+            Poll::Event(Err(fault)) => {
+                grana_log::error!(target: "grana::session", "{}", fault.describe("measuring"));
+                self.tasks.measure = None;
+                self.finish_measure(key, None);
                 true
             }
             Poll::Empty => false,

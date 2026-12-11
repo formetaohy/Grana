@@ -38,6 +38,7 @@ pub struct Cache {
     splats: SplatCache,
     styles: StyleCache,
     labels: Vec<Option<LabelEntry>>,
+    label_mix: Vec<(u64, u64, usize, u64)>,
 }
 
 struct LabelEntry {
@@ -58,6 +59,7 @@ impl Cache {
             splats: SplatCache::new(),
             styles: StyleCache::new(),
             labels: Vec::new(),
+            label_mix: Vec::new(),
         }
     }
 
@@ -65,6 +67,29 @@ impl Cache {
         self.splats.clear();
         self.styles.clear();
         self.labels.clear();
+        self.label_mix.clear();
+    }
+
+    fn selection_mix(&mut self, scene: &Scene, index: &SelectionIndex, set: &ObjectSet) -> u64 {
+        let epoch = scene.selections_epoch();
+        let selected = index.in_set(set.id());
+        let id = set.id().raw();
+        if let Some((_, _, _, mix)) = self.label_mix.iter().find(|(held_id, held_epoch, len, _)| {
+            *held_id == id && *held_epoch == epoch && *len == selected.len()
+        }) {
+            return *mix;
+        }
+        let mut digest = Digest::new();
+        digest.mix(selected.len() as u64);
+        for selection in selected {
+            digest.mix(selection.set.raw());
+            digest.mix(item_digest(selection.item));
+        }
+        let mix = digest.finish();
+        self.label_mix
+            .retain(|(_, held_epoch, _, _)| *held_epoch == epoch);
+        self.label_mix.push((id, epoch, selected.len(), mix));
+        mix
     }
 }
 
@@ -803,7 +828,7 @@ fn label_tables(
         else {
             continue;
         };
-        let key = label_key(scene, index, set);
+        let key = label_key(scene, index, set, cache);
         let held = cache.labels[channel]
             .as_ref()
             .filter(|entry| entry.key == key)
@@ -828,7 +853,7 @@ fn label_tables(
     Ok((tables, rows))
 }
 
-fn label_key(scene: &Scene, index: &SelectionIndex, set: &ObjectSet) -> u64 {
+fn label_key(scene: &Scene, index: &SelectionIndex, set: &ObjectSet, cache: &mut Cache) -> u64 {
     let time = scene.time();
     let mut digest = Digest::new();
     digest.mix(set.id().raw());
@@ -842,12 +867,7 @@ fn label_key(scene: &Scene, index: &SelectionIndex, set: &ObjectSet) -> u64 {
     digest.mix(u64::from(set.opacity().to_bits()));
     digest.flag(scene.channels[set.channel()].enabled);
     digest.mix(u64::from(label_span(scene.channel(set.channel()))));
-    let selected = index.in_set(set.id());
-    digest.mix(selected.len() as u64);
-    for selection in selected {
-        digest.mix(selection.set.raw());
-        digest.mix(item_digest(selection.item));
-    }
+    digest.mix(cache.selection_mix(scene, index, set));
     digest.finish()
 }
 

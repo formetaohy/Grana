@@ -298,7 +298,7 @@ impl Session {
         let Some(task) = stitch.scanning.as_ref() else {
             return false;
         };
-        match task.poll() {
+        match crate::task::folded(task.poll(), "scanning the tile folder") {
             Poll::Event(Ok((folder, fresh))) => {
                 stitch.scanning = None;
                 if folder.count() < 2 {

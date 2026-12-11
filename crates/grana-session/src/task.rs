@@ -1,14 +1,14 @@
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
-use grana_exec::{Executor, Job, Pipe, Role};
+use grana_exec::{Executor, Fault, Job, Pipe, Role};
 
 pub use grana_exec::Poll;
 
 const CAPACITY: usize = 32;
 
 pub(crate) struct Task<T> {
-    events: Pipe<T>,
+    events: Pipe<Result<T, Fault>>,
     job: Option<Job>,
 }
 
@@ -18,22 +18,25 @@ impl<T: Send + 'static> Task<T> {
         work: impl FnOnce(&AtomicBool, &mut dyn FnMut(T)) + Send + 'static,
     ) -> Self {
         let (sender, events) = Pipe::new(CAPACITY);
+        let stopped = sender.clone();
         let job = match Executor::lane(role).submit(move |cancel| {
             let mut sink = |event: T| {
-                sender.send_until(event, || cancel.cancelled());
+                sender.send_until(Ok(event), || cancel.cancelled());
             };
-            work(cancel, &mut sink);
+            if let Err(fault) = grana_exec::contain(|| work(cancel, &mut sink)) {
+                sender.send_until(Err(fault), || cancel.cancelled());
+            }
         }) {
             Ok(job) => Some(job),
             Err(fault) => {
-                grana_log::alert!("{fault}");
+                stopped.send(Err(Fault::named(fault.to_string())));
                 None
             }
         };
         Self { events, job }
     }
 
-    pub(crate) fn poll(&self) -> Poll<T> {
+    pub(crate) fn poll(&self) -> Poll<Result<T, Fault>> {
         self.events.poll()
     }
 
@@ -49,6 +52,18 @@ impl<T: Send + 'static> Task<T> {
                 }
             }
         }
+    }
+}
+
+pub(crate) fn folded<X>(
+    outcome: Poll<Result<Result<X, grana_i18n::Fault>, Fault>>,
+    subject: &str,
+) -> Poll<Result<X, grana_i18n::Fault>> {
+    match outcome {
+        Poll::Event(Ok(outcome)) => Poll::Event(outcome),
+        Poll::Event(Err(fault)) => Poll::Event(Err(fault.describe(subject))),
+        Poll::Empty => Poll::Empty,
+        Poll::Closed => Poll::Closed,
     }
 }
 
@@ -93,7 +108,7 @@ impl<T: Send + 'static> Progress<T> {
         }
     }
 
-    pub(crate) fn poll(&mut self) -> Poll<T> {
+    pub(crate) fn poll(&mut self) -> Poll<Result<T, Fault>> {
         self.task.poll()
     }
 

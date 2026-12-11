@@ -90,7 +90,7 @@ impl DatasetExport {
     }
 
     pub(super) fn poll(&mut self) -> Poll<Result<Summary, Fault>> {
-        let outcome = self.task.poll();
+        let outcome = crate::task::folded(self.task.poll(), "the dataset export");
         match &outcome {
             Poll::Event(Ok(summary)) => {
                 grana_log::info!(

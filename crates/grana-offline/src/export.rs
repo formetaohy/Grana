@@ -98,6 +98,7 @@ pub(crate) struct Export {
     readback: Readback,
     staged: VecDeque<[u32; 2]>,
     stride: u64,
+    scratch: grana_figure::LabelScratch,
     _claim: Claim,
 }
 
@@ -233,6 +234,7 @@ impl Export {
             readback,
             staged: VecDeque::new(),
             stride,
+            scratch: grana_figure::LabelScratch::default(),
             _claim: claim,
         })
     }
@@ -451,7 +453,7 @@ impl Export {
             backdrop: !self.transparent,
             space: drawn.scene.space(),
         };
-        let instances = figure::instances(ui, figure);
+        let instances = figure::instances(ui, figure, &mut self.scratch);
         let size = self.viewport.size;
         let scale = self.viewport.pixels_per_point;
         let overlay = &self.overlay.1;
@@ -529,7 +531,7 @@ impl Export {
             backdrop: !self.transparent,
             space: drawn.scene.space(),
         };
-        let marks = figure::marks(ui, figure);
+        let marks = figure::marks(ui, figure, &mut self.scratch);
         let transparent = self.transparent;
         let image = drawn
             .renderer

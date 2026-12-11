@@ -50,8 +50,14 @@ impl Layout {
         if tile_width.is_some() || tile_length.is_some() {
             let tile_width = block_dimension(tile_width, path, TAG_TILE_WIDTH)?;
             let tile_length = block_dimension(tile_length, path, TAG_TILE_LENGTH)?;
-            let per_plane =
-                width.div_ceil(tile_width) as usize * height.div_ceil(tile_length) as usize;
+            let per_plane = (width.div_ceil(tile_width) as usize)
+                .checked_mul(height.div_ceil(tile_length) as usize)
+                .ok_or_else(|| {
+                    Error::metadata(
+                        path,
+                        "the TIFF tile grid exceeds the addressable tile count",
+                    )
+                })?;
             let offsets = directory.integers(store, TAG_TILE_OFFSETS, path)?;
             let counts = directory.integers(store, TAG_TILE_BYTE_COUNTS, path)?;
             check(

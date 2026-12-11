@@ -1,5 +1,3 @@
-use std::collections::HashMap;
-
 use glam::{Mat4, Vec2, Vec3};
 use grana_scene::{Item, Scene, Selection};
 use grana_ui::{Color, Corners, Fill, Painter, Rect};
@@ -115,67 +113,118 @@ fn text(metric: Option<grana_scene::ObjectColor>, value: Option<f32>, index: usi
     }
 }
 
+#[derive(Default)]
+pub struct LabelScratch {
+    candidates: Vec<(bool, f32, Vec2, u32)>,
+    ranges: Vec<(i32, i32, i32, i32)>,
+    words: Vec<u64>,
+    touched: Vec<usize>,
+}
+
 pub fn volume_labels(
     labels: &[Label],
     view_projection: Mat4,
     depth: Depth,
     rect: Rect,
+    scratch: &mut LabelScratch,
 ) -> Vec<Placed> {
-    let mut near = labels
-        .iter()
-        .filter_map(|label| {
-            let point = Vec3::from(label.position);
-            let at = project(view_projection, point, rect)?;
-            if !inside(rect, at) {
-                return None;
-            }
-            Some((!label.selected, depth.of(point), at, label))
-        })
-        .collect::<Vec<_>>();
-    near.sort_unstable_by(
+    scratch.candidates.clear();
+    for (index, label) in labels.iter().enumerate() {
+        let point = Vec3::from(label.position);
+        let Some(at) = project(view_projection, point, rect) else {
+            continue;
+        };
+        if !inside(rect, at) {
+            continue;
+        }
+        scratch
+            .candidates
+            .push((!label.selected, depth.of(point), at, index as u32));
+    }
+    scratch.candidates.sort_unstable_by(
         |(left_selected, left, _, _), (right_selected, right, _, _)| {
             left_selected
                 .cmp(right_selected)
                 .then(left.total_cmp(right))
         },
     );
-    place(near.into_iter().map(|(_, _, at, label)| (at, label)))
+    place(labels, scratch)
 }
 
-fn place<'a>(labels: impl Iterator<Item = (Vec2, &'a Label)>) -> Vec<Placed> {
+fn place(labels: &[Label], scratch: &mut LabelScratch) -> Vec<Placed> {
     let mut placed = Vec::new();
-    let mut cells = HashMap::<(i32, i32), ()>::new();
-    for (at, label) in labels {
+    scratch.ranges.clear();
+    let mut bounds: Option<(i32, i32, i32, i32)> = None;
+    for &(_, _, at, index) in &scratch.candidates {
+        let label = &labels[index as usize];
+        let width = chip_width(&label.text, label.selected);
+        let chip = chip_rect(at, width, label.selected);
+        let range = (
+            (chip.min.x / CELL_WIDTH).floor() as i32,
+            (chip.min.y / CELL_HEIGHT).floor() as i32,
+            (chip.max.x / CELL_WIDTH).floor() as i32,
+            (chip.max.y / CELL_HEIGHT).floor() as i32,
+        );
+        scratch.ranges.push(range);
+        bounds = Some(match bounds {
+            None => range,
+            Some((x0, y0, x1, y1)) => (
+                x0.min(range.0),
+                y0.min(range.1),
+                x1.max(range.2),
+                y1.max(range.3),
+            ),
+        });
+    }
+    let Some((min_x, min_y, max_x, max_y)) = bounds else {
+        return placed;
+    };
+    let cols = (i64::from(max_x) - i64::from(min_x) + 1) as usize;
+    let rows = (i64::from(max_y) - i64::from(min_y) + 1) as usize;
+    let words = cols
+        .checked_mul(rows)
+        .and_then(|cells| cells.checked_add(63))
+        .map(|cells| cells / 64)
+        .expect("the label grid fits inside its viewport");
+    if scratch.words.len() < words {
+        scratch.words.resize(words, 0);
+    }
+    for (candidate, &(first_x, first_y, last_x, last_y)) in
+        scratch.candidates.iter().zip(scratch.ranges.iter())
+    {
         if placed.len() >= LIMIT {
             break;
         }
-        let width = chip_width(&label.text, label.selected);
-        let rect = chip_rect(at, width, label.selected);
-        let first = (
-            (rect.min.x / CELL_WIDTH).floor() as i32,
-            (rect.min.y / CELL_HEIGHT).floor() as i32,
-        );
-        let last = (
-            (rect.max.x / CELL_WIDTH).floor() as i32,
-            (rect.max.y / CELL_HEIGHT).floor() as i32,
-        );
-        let blocked =
-            (first.1..=last.1).any(|y| (first.0..=last.0).any(|x| cells.contains_key(&(x, y))));
+        let blocked = (first_y..=last_y).any(|y| {
+            (first_x..=last_x).any(|x| {
+                let cell = (y - min_y) as usize * cols + (x - min_x) as usize;
+                scratch.words[cell / 64] & (1u64 << (cell % 64)) != 0
+            })
+        });
         if blocked {
             continue;
         }
-        for y in first.1..=last.1 {
-            for x in first.0..=last.0 {
-                cells.insert((x, y), ());
+        for y in first_y..=last_y {
+            for x in first_x..=last_x {
+                let cell = (y - min_y) as usize * cols + (x - min_x) as usize;
+                let word = cell / 64;
+                if scratch.words[word] == 0 {
+                    scratch.touched.push(word);
+                }
+                scratch.words[word] |= 1u64 << (cell % 64);
             }
         }
+        let label = &labels[candidate.3 as usize];
         placed.push(Placed {
-            at,
+            at: candidate.2,
             text: label.text.clone(),
             color: Color::rgb(label.color[0], label.color[1], label.color[2]),
             selected: label.selected,
-            width,
+            width: chip_width(&label.text, label.selected),
         });
+    }
+    for word in scratch.touched.drain(..) {
+        scratch.words[word] = 0;
     }
     placed.reverse();
     placed

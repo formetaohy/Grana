@@ -14,8 +14,13 @@ pub(crate) fn decompress(
     size: [u32; 2],
     depth: u32,
 ) -> Result<Vec<u8>, String> {
-    let planes = size[0] as usize * size[1] as usize * pixel.bytes();
-    let expected = planes * depth as usize;
+    let planes = (size[0] as usize)
+        .checked_mul(size[1] as usize)
+        .and_then(|voxels| voxels.checked_mul(pixel.bytes()))
+        .ok_or_else(|| "a CZI subblock declares an impossible pixel count".to_string())?;
+    let expected = planes
+        .checked_mul(depth as usize)
+        .ok_or_else(|| "a CZI subblock declares an impossible pixel count".to_string())?;
     match compression {
         Compression::None => fit(input.to_vec(), expected, "raw"),
         Compression::JpegXr => {
@@ -56,8 +61,10 @@ fn jpeg_xr(
             image.sample, pixel
         ));
     }
-    let row = image.width as usize * pixel.bytes();
-    if image.data.len() != row * image.height as usize {
+    let total = (image.width as usize)
+        .checked_mul(pixel.bytes())
+        .and_then(|row| row.checked_mul(image.height as usize));
+    if total != Some(image.data.len()) {
         return Err("the CZI JPEG XR subblock is truncated".to_string());
     }
     if image.width != size[0] || image.height != size[1] {

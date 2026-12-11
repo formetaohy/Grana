@@ -47,7 +47,7 @@ impl Scratch {
             Ok(mapping) => mapping,
             Err(error) => {
                 release(claim);
-                let _ = std::fs::remove_file(&path);
+                retire(&path);
                 return Err(error);
             }
         };
@@ -195,7 +195,18 @@ impl Drop for Scratch {
     fn drop(&mut self) {
         drop(self.mapping.take());
         release(self.claim);
-        let _ = std::fs::remove_file(&self.path);
+        retire(&self.path);
+    }
+}
+
+fn retire(path: &Path) {
+    if let Err(error) = std::fs::remove_file(path)
+        && error.kind() != io::ErrorKind::NotFound
+    {
+        grana_log::alert!(
+            "the spill file {} could not be removed: {error}",
+            path.display()
+        );
     }
 }
 
@@ -261,7 +272,7 @@ fn create() -> Result<(PathBuf, File), Error> {
             Ok(file) => match file.lock() {
                 Ok(()) => return Ok((path, file)),
                 Err(error) => {
-                    let _ = std::fs::remove_file(&path);
+                    retire(&path);
                     return Err(Error::Create {
                         path,
                         detail: error.to_string(),
@@ -309,7 +320,7 @@ fn sweep() {
         if file.try_lock().is_err() {
             continue;
         }
-        let _ = std::fs::remove_file(entry.path());
+        retire(&entry.path());
     }
 }
 

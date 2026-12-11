@@ -10,6 +10,7 @@ labels! {
     lost_destroyed => "The device was destroyed from inside the process" / "设备被进程内部销毁";
     lost_out_of_memory => "Graphics memory exhausted" / "显存耗尽";
     lost_internal => "The graphics driver reported an internal failure" / "驱动报告内部故障";
+    lost_validation => "The graphics device rejected a command" / "图形设备拒绝了一条命令";
     recovery_saved => "The analysis was written to the recovery store; reopen grana to restore it." / "分析已写入恢复存储，重新打开 Grana 即可恢复。";
     recovery_nothing => "There was no unsaved analysis to store." / "没有尚未保存的分析需要写入。";
     open_anything => "Open a dataset, project or image" / "打开数据集、项目或图像";

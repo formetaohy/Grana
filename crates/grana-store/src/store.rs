@@ -1019,27 +1019,29 @@ impl SpillStore {
         Ok(self.changed.wait(guard)?)
     }
 
-    fn handle(&self) -> Option<Arc<File>> {
-        match self.scratch.lock() {
-            Ok(guard) => guard.as_ref().map(Scratch::handle),
-            Err(error) => {
-                grana_log::alert!("the spill scratch lock failed: {error}");
-                None
+    fn scratch(&self) -> MutexGuard<'_, Option<Scratch>> {
+        self.scratch.lock_or_reset(|slot| {
+            if slot.is_some() {
+                grana_log::alert!(
+                    "the spill scratch lock was poisoned by a panicked holder; the spill file is released"
+                );
             }
-        }
+            *slot = None;
+        })
+    }
+
+    fn handle(&self) -> Option<Arc<File>> {
+        self.scratch().as_ref().map(Scratch::handle)
     }
 
     fn path(&self) -> PathBuf {
-        match self.scratch.lock() {
-            Ok(guard) => guard
-                .as_ref()
-                .map_or_else(PathBuf::new, |scratch| scratch.path().to_path_buf()),
-            Err(_) => PathBuf::new(),
-        }
+        self.scratch()
+            .as_ref()
+            .map_or_else(PathBuf::new, |scratch| scratch.path().to_path_buf())
     }
 
     fn ensure_scratch(&self, bytes: u64) -> Result<Arc<File>, Error> {
-        let mut guard = self.scratch.lock()?;
+        let mut guard = self.scratch();
         if guard.is_none() {
             *guard = Some(Scratch::acquire(bytes)?);
         } else if let Some(scratch) = guard.as_mut() {
@@ -1052,14 +1054,11 @@ impl SpillStore {
     }
 
     fn scratch_capacity(&self) -> u64 {
-        match self.scratch.lock() {
-            Ok(guard) => guard.as_ref().map_or(0, Scratch::capacity),
-            Err(_) => 0,
-        }
+        self.scratch().as_ref().map_or(0, Scratch::capacity)
     }
 
     fn scratch_shrink(&self, bytes: u64) -> Result<(), Error> {
-        let mut guard = self.scratch.lock()?;
+        let mut guard = self.scratch();
         match guard.as_mut() {
             Some(scratch) => scratch.shrink(bytes),
             None => Ok(()),

@@ -607,7 +607,7 @@ impl Session {
         let mut repaint = false;
         loop {
             if let Some(running) = self.edits.running.as_mut() {
-                let outcome = match running.task.poll() {
+                let outcome = match crate::task::folded(running.task.poll(), "the edit worker") {
                     Poll::Event(outcome) => outcome,
                     Poll::Empty => break,
                     Poll::Closed => Err(Fault::InternalFault {

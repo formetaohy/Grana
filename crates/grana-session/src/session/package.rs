@@ -93,7 +93,7 @@ impl Export {
     }
 
     pub(crate) fn poll(&mut self) -> Poll<Result<PathBuf, Fault>> {
-        let outcome = self.task.poll();
+        let outcome = crate::task::folded(self.task.poll(), "the package export");
         match &outcome {
             Poll::Event(Ok(path)) => {
                 grana_log::info!(target: "grana::session", path = %path.display(), "the share package was written");

@@ -33,6 +33,7 @@ impl App {
             LostKind::Destroyed => grana_i18n::app::lost_destroyed(language),
             LostKind::OutOfMemory => grana_i18n::app::lost_out_of_memory(language),
             LostKind::Internal => grana_i18n::app::lost_internal(language),
+            LostKind::Validation => grana_i18n::app::lost_validation(language),
         };
         let detail = format!("{kind}\n{}", report.detail);
         self.stop_with_title(detail, grana_i18n::app::device_lost(language));

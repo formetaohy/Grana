@@ -11,7 +11,7 @@ use grana_ui::{
 use grana_volume::{Clip, Region, Space};
 
 use crate::annotation::{self, Item as AnnotationItem};
-use crate::labels::{self, Label};
+use crate::labels::{self, Label, LabelScratch};
 use crate::value;
 
 const BAR: Color = Color::rgba(1.0, 1.0, 1.0, 0.90);
@@ -169,6 +169,7 @@ pub struct Viewport<'a> {
     pub clip: Clip,
     pub legends: &'a [Legend],
     pub labels: &'a [Label],
+    pub labels_scratch: &'a std::cell::RefCell<LabelScratch>,
     pub annotations: &'a [AnnotationItem],
     pub pending: Option<[f32; 3]>,
     pub fault: Option<&'a str>,
@@ -227,12 +228,15 @@ pub fn paint(painter: &mut Painter, overlay: &Viewport<'_>) {
     }
     orientation(painter, overlay.safe, overlay.camera);
     if !overlay.labels.is_empty() {
+        let mut scratch = overlay.labels_scratch.borrow_mut();
         let placed = labels::volume_labels(
             overlay.labels,
             view_projection,
             labels::Depth::new(overlay.camera),
             rect,
+            &mut scratch,
         );
+        drop(scratch);
         labels::paint(painter, rect, &placed);
     }
     let placed = annotation::volume(overlay.annotations, view_projection, rect);

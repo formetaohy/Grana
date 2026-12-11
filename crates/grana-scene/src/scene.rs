@@ -2425,7 +2425,7 @@ impl Scene {
         self.selections_epoch
     }
 
-    fn bump_selections(&mut self) {
+    pub(crate) fn bump_selections(&mut self) {
         self.selections_epoch = self.selections_epoch.wrapping_add(1);
     }
 

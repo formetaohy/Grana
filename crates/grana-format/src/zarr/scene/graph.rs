@@ -29,6 +29,7 @@ pub(super) struct Link {
     from: usize,
     to: usize,
     affine: Affine,
+    inverse: Option<Affine>,
 }
 
 pub(super) fn endpoints(
@@ -162,7 +163,25 @@ pub(super) fn links(
             nodes[from].axes.len(),
             nodes[to].axes.len(),
         )?;
-        links.push(Link { from, to, affine });
+        let inverse = if affine.rows() == affine.columns() {
+            Some(affine.inverse().map_err(|detail| {
+                metadata_error(
+                    path,
+                    format!(
+                        "the scene transform from `{}` to `{}` is not invertible: {detail}",
+                        pair[0].name, pair[1].name
+                    ),
+                )
+            })?)
+        } else {
+            None
+        };
+        links.push(Link {
+            from,
+            to,
+            affine,
+            inverse,
+        });
     }
     Ok(links)
 }
@@ -181,7 +200,7 @@ pub(super) fn route(links: &[Link], nodes: &[Node], from: usize, to: usize) -> O
             let (next, step) = if link.from == node {
                 (link.to, Some(link.affine.clone()))
             } else if link.to == node {
-                (link.from, link.affine.inverse().ok())
+                (link.from, link.inverse.clone())
             } else {
                 continue;
             };

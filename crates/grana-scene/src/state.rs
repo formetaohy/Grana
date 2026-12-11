@@ -985,6 +985,7 @@ impl Scene {
     }
 
     pub(crate) fn validate_selections(&mut self) {
+        let held = self.selections.len();
         let objects = &self.objects;
         self.selections.retain(|selection| {
             objects
@@ -998,6 +999,9 @@ impl Scene {
                         .is_some_and(|layer| layer.set().contains(track)),
                 })
         });
+        if self.selections.len() != held {
+            self.bump_selections();
+        }
     }
 }
 

@@ -128,7 +128,7 @@ impl Session {
         let Some(slot) = self.tasks.batch.as_mut() else {
             return false;
         };
-        match slot.poll() {
+        match crate::task::folded(slot.poll(), "the batch scan") {
             Poll::Event(Ok(Scan::Discovered(found))) => {
                 self.tasks.batch = None;
                 self.install_batch_datasets(found);

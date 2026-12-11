@@ -114,6 +114,10 @@ impl Affine {
         Ok(affine)
     }
 
+    pub(crate) fn rows(&self) -> usize {
+        self.rows
+    }
+
     pub(crate) fn columns(&self) -> usize {
         self.columns
     }

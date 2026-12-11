@@ -68,6 +68,16 @@ impl Meshes {
     }
 
     pub(super) fn poll(&mut self) -> Poll<Vec<(ObjectSetId, Outcome)>> {
-        self.task.poll()
+        match self.task.poll() {
+            Poll::Event(Ok(outcomes)) => Poll::Event(outcomes),
+            Poll::Event(Err(fault)) => Poll::Event(
+                self.sets
+                    .iter()
+                    .map(|set| (*set, Outcome::Failed(fault.describe("the mesh export"))))
+                    .collect(),
+            ),
+            Poll::Empty => Poll::Empty,
+            Poll::Closed => Poll::Closed,
+        }
     }
 }

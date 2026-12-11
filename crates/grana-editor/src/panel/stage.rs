@@ -615,6 +615,7 @@ fn viewport<'a>(
         clip: state.scene.clip,
         legends: state.workspace.overlay.legends(),
         labels,
+        labels_scratch: state.workspace.overlay.scratch(),
         annotations,
         pending: state.workspace.annotation_pending,
         fault: state.workspace.overlay.fault(),

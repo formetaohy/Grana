@@ -90,14 +90,21 @@ impl Previews {
         let mut repaint = false;
         loop {
             match self.task.poll() {
-                Poll::Event(Event::Thumb { series, bitmap }) => {
+                Poll::Event(Ok(Event::Thumb { series, bitmap })) => {
                     self.thumbs.insert(series, bitmap);
                     repaint = true;
                 }
-                Poll::Event(Event::Missing { detail }) => {
+                Poll::Event(Ok(Event::Missing { detail })) => {
                     self.failed += 1;
                     if self.missing.is_none() {
                         self.missing = Some(detail);
+                    }
+                    repaint = true;
+                }
+                Poll::Event(Err(fault)) => {
+                    self.failed += 1;
+                    if self.missing.is_none() {
+                        self.missing = Some(fault.describe("the thumbnail").to_string());
                     }
                     repaint = true;
                 }

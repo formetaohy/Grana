@@ -10,7 +10,7 @@ pub use annotation::{
     collect as annotations, pick as pick_annotation, volume as volume_annotations,
 };
 pub use figure::{Contents, instances, marks};
-pub use labels::{Depth, Label, Placed as PlacedLabel, labels, volume_labels};
+pub use labels::{Depth, Label, LabelScratch, Placed as PlacedLabel, labels, volume_labels};
 pub use link::{LinkStroke, link_stroke};
 pub use overlay::{
     Caption, Handle, Legend, LegendDomain, Viewport, caption, handles, legends, paint,

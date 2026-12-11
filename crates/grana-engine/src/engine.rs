@@ -230,10 +230,9 @@ impl Engine {
     }
 
     pub fn draw(&mut self, device: &Device, queue: &Queue, view: View<'_>) -> Result<(), String> {
-        assert!(
-            view.size[0] > 0 && view.size[1] > 0,
-            "a viewport covers at least one pixel"
-        );
+        if view.size[0] == 0 || view.size[1] == 0 {
+            return Err("a viewport covers at least one pixel".to_string());
+        }
         self.renderer.set_exporting(false);
         let keys = self.keys.key(view.scene);
         let content = self.content_of(&view, keys);

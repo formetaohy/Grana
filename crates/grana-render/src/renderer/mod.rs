@@ -1170,18 +1170,15 @@ impl Renderer {
         queue: &Queue,
         frame: Frame<'_, '_>,
     ) -> Result<FrameInfo, String> {
-        assert!(
-            frame.size[0] > 0 && frame.size[1] > 0,
-            "the surface is not empty"
-        );
-        assert!(
-            frame.exposure.is_finite() && frame.exposure > 0.0,
-            "an exposure scales radiance by a positive factor"
-        );
-        assert!(
-            frame.viewport == [0, 0, frame.size[0], frame.size[1]],
-            "a frame renders the full target surface"
-        );
+        if frame.size[0] == 0 || frame.size[1] == 0 {
+            return Err("the surface is not empty".to_string());
+        }
+        if !frame.exposure.is_finite() || frame.exposure <= 0.0 {
+            return Err("an exposure scales radiance by a positive factor".to_string());
+        }
+        if frame.viewport != [0, 0, frame.size[0], frame.size[1]] {
+            return Err("a frame renders the full target surface".to_string());
+        }
         let size = frame.size;
         if let Some(profiler) = self.profiler.as_mut() {
             profiler.poll(device)?;

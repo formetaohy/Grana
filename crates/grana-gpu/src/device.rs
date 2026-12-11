@@ -51,6 +51,7 @@ pub enum LostKind {
     Destroyed,
     OutOfMemory,
     Internal,
+    Validation,
 }
 
 #[derive(Clone, Debug)]
@@ -120,9 +121,10 @@ impl Lost {
                     LostKind::Internal,
                     format!("the graphics device driver reported an internal failure: {error}"),
                 ),
-                wgpu::Error::Validation { .. } => {
-                    panic!("the graphics device reported an uncaptured error: {error}")
-                }
+                wgpu::Error::Validation { .. } => held.record(
+                    LostKind::Validation,
+                    format!("the graphics device rejected a command: {error}"),
+                ),
             }
         }));
         lost

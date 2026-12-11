@@ -89,7 +89,7 @@ impl Measure {
         Self { key, task }
     }
 
-    pub(super) fn poll(&mut self) -> Poll<Table> {
+    pub(super) fn poll(&mut self) -> Poll<Result<Table, grana_exec::Fault>> {
         self.task.poll()
     }
 
@@ -114,7 +114,7 @@ impl PlotJob {
         Self { key, task }
     }
 
-    pub(super) fn poll(&mut self) -> Poll<Option<Plot>> {
+    pub(super) fn poll(&mut self) -> Poll<Result<Option<Plot>, grana_exec::Fault>> {
         self.task.poll()
     }
 
@@ -137,7 +137,7 @@ impl RowsJob {
         Self { task }
     }
 
-    pub(super) fn poll(&mut self) -> Poll<Rows> {
+    pub(super) fn poll(&mut self) -> Poll<Result<Rows, grana_exec::Fault>> {
         self.task.poll()
     }
 
@@ -156,7 +156,7 @@ impl MaterializeJob {
         Self { task }
     }
 
-    pub(super) fn poll(&mut self) -> Poll<(Arc<Table>, ColumnValues)> {
+    pub(super) fn poll(&mut self) -> Poll<Result<(Arc<Table>, ColumnValues), grana_exec::Fault>> {
         self.task.poll()
     }
 
@@ -197,12 +197,17 @@ impl Tasks {
             stepped |= slot.stepped();
             let key = slot.key();
             match slot.poll() {
-                Poll::Event(table) => {
+                Poll::Event(Ok(table)) => {
                     self.measure = None;
                     completions.push(Completion::Measure {
                         key,
                         table: Some(table),
                     });
+                }
+                Poll::Event(Err(fault)) => {
+                    grana_log::error!(target: "grana::session", "{}", fault.describe("measuring"));
+                    self.measure = None;
+                    completions.push(Completion::Measure { key, table: None });
                 }
                 Poll::Empty => {}
                 Poll::Closed => {
@@ -215,9 +220,14 @@ impl Tasks {
             stepped |= slot.stepped();
             let key = slot.key();
             match slot.poll() {
-                Poll::Event(plot) => {
+                Poll::Event(Ok(plot)) => {
                     self.plot = None;
                     completions.push(Completion::Plot { key, plot });
+                }
+                Poll::Event(Err(fault)) => {
+                    grana_log::error!(target: "grana::session", "{}", fault.describe("plotting"));
+                    self.plot = None;
+                    completions.push(Completion::Plot { key, plot: None });
                 }
                 Poll::Empty => {}
                 Poll::Closed => {
@@ -229,9 +239,14 @@ impl Tasks {
         if let Some(slot) = self.rows.as_mut() {
             stepped |= slot.stepped();
             match slot.poll() {
-                Poll::Event(rows) => {
+                Poll::Event(Ok(rows)) => {
                     self.rows = None;
                     completions.push(Completion::Rows(rows));
+                }
+                Poll::Event(Err(fault)) => {
+                    grana_log::error!(target: "grana::session", "{}", fault.describe("reading rows"));
+                    self.rows = None;
+                    completions.push(Completion::Interrupted(Notice::RowsInterrupted));
                 }
                 Poll::Empty => {}
                 Poll::Closed => {
@@ -243,9 +258,14 @@ impl Tasks {
         if let Some(slot) = self.materialize.as_mut() {
             stepped |= slot.stepped();
             match slot.poll() {
-                Poll::Event((table, values)) => {
+                Poll::Event(Ok((table, values))) => {
                     self.materialize = None;
                     completions.push(Completion::Materialized { table, values });
+                }
+                Poll::Event(Err(fault)) => {
+                    grana_log::error!(target: "grana::session", "{}", fault.describe("materializing values"));
+                    self.materialize = None;
+                    completions.push(Completion::Interrupted(Notice::ValuesInterrupted));
                 }
                 Poll::Empty => {}
                 Poll::Closed => {
@@ -476,7 +496,7 @@ impl Tasks {
         }
         let mut autosaved = None;
         if let Some(slot) = self.autosave.as_mut() {
-            match slot.poll() {
+            match crate::task::folded(slot.poll(), "the autosave") {
                 Poll::Event(outcome) => autosaved = Some(outcome),
                 Poll::Empty => {}
                 Poll::Closed => {
@@ -500,7 +520,10 @@ impl Tasks {
         let mut repaint = false;
         let mut index = 0;
         while index < self.channels.len() {
-            let outcome = match self.channels[index].task().poll() {
+            let outcome = match crate::task::folded(
+                self.channels[index].task().poll(),
+                "a derived channel",
+            ) {
                 Poll::Event(outcome) => Some(outcome),
                 Poll::Empty => None,
                 Poll::Closed => Some(Err(Fault::InternalFault {

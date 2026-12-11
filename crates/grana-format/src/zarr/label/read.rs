@@ -124,7 +124,14 @@ impl Label {
             ranges[1].end - ranges[1].start,
             ranges[2].end - ranges[2].start,
         ];
-        let volume = dims[0] as usize * dims[1] as usize * dims[2] as usize;
+        let volume = dims
+            .iter()
+            .try_fold(1usize, |held, dim| held.checked_mul(*dim as usize))
+            .ok_or_else(|| Error::Region {
+                array: level.path.clone(),
+                detail: "the requested label region exceeds the addressable voxel count"
+                    .to_string(),
+            })?;
         let mut output = vec![0u32; volume];
         let mut source = [0..0, 0..0, 0..0];
         for axis in 0..3 {
@@ -149,7 +156,10 @@ impl Label {
             (source[1].end - source[1].start) as usize,
             (source[2].end - source[2].start) as usize,
         ];
-        if data.len() != widths[0] * widths[1] * widths[2] {
+        let decoded = widths
+            .iter()
+            .try_fold(1usize, |held, width| held.checked_mul(*width));
+        if decoded != Some(data.len()) {
             return Err(Error::Read {
                 array: level.path.clone(),
                 detail: "the decoded label region has an unexpected voxel count".to_string(),

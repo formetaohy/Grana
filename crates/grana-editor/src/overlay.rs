@@ -1,7 +1,8 @@
+use std::cell::RefCell;
 use std::collections::hash_map::DefaultHasher;
 use std::hash::{Hash, Hasher};
 
-use grana_figure::{Label, Legend};
+use grana_figure::{Label, LabelScratch, Legend};
 use grana_i18n::Language;
 use grana_scene::{Item, Scene};
 
@@ -12,6 +13,7 @@ pub(crate) struct Overlay {
     legends: Vec<Legend>,
     fault: Option<String>,
     language: Option<Language>,
+    scratch: RefCell<LabelScratch>,
 }
 
 impl Overlay {
@@ -41,6 +43,10 @@ impl Overlay {
 
     pub(crate) fn labels(&self) -> &[Label] {
         &self.labels
+    }
+
+    pub(crate) fn scratch(&self) -> &RefCell<LabelScratch> {
+        &self.scratch
     }
 
     pub(crate) fn legends(&self) -> &[Legend] {

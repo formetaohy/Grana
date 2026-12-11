@@ -86,7 +86,7 @@ impl Writer {
     }
 
     pub(super) fn poll(&mut self) -> Poll<Result<PathBuf, Fault>> {
-        let outcome = self.task.poll();
+        let outcome = crate::task::folded(self.task.poll(), "the export");
         match &outcome {
             Poll::Event(Ok(path)) => {
                 grana_log::info!(target: "grana::session", export = %self.label, path = %path.display(), "the export finished");
