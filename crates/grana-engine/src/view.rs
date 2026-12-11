@@ -303,26 +303,97 @@ pub(crate) fn set_partials(scene: &Scene, set: &ObjectSet) -> (u64, u64, u64) {
     )
 }
 
-pub fn key(scene: &Scene) -> Key {
-    let mut topology = Digest::new();
-    topology.mix(u64::from(scene.time()));
-    topology.mix(scene.channels.len() as u64);
-    topology.mix(scene.derived().len() as u64);
-    let mut classification = Digest::new();
-    let mut appearance = Digest::new();
-    for set in scene.objects.iter() {
-        let (topology_part, classification_part, appearance_part) = set_partials(scene, set);
-        topology.mix(topology_part);
-        classification.mix(classification_part);
-        appearance.mix(appearance_part);
+struct KeyEntry {
+    id: u64,
+    fingerprint: SetFingerprint,
+    topology: u64,
+    classification: u64,
+    appearance: u64,
+}
+
+pub struct KeyCache {
+    entries: Vec<KeyEntry>,
+    selections: Option<(u64, usize, u64)>,
+}
+
+impl Default for KeyCache {
+    fn default() -> Self {
+        Self::new()
     }
-    appearance.mix(selections_digest(scene));
-    Key::from_parts(
-        topology.finish(),
-        classification.finish(),
-        appearance.finish(),
-        display_digest(scene),
-    )
+}
+
+impl KeyCache {
+    pub fn new() -> Self {
+        Self {
+            entries: Vec::new(),
+            selections: None,
+        }
+    }
+
+    pub fn clear(&mut self) {
+        self.entries.clear();
+        self.selections = None;
+    }
+
+    pub fn key(&mut self, scene: &Scene) -> Key {
+        let mut topology = Digest::new();
+        topology.mix(u64::from(scene.time()));
+        topology.mix(scene.channels.len() as u64);
+        topology.mix(scene.derived().len() as u64);
+        let mut classification = Digest::new();
+        let mut appearance = Digest::new();
+        let mut count = 0usize;
+        for set in scene.objects.iter() {
+            let fingerprint = set_fingerprint(scene, set);
+            let id = set.id().raw();
+            let held = self
+                .entries
+                .get(count)
+                .is_some_and(|entry| entry.id == id && entry.fingerprint == fingerprint);
+            if !held {
+                let (topology_part, classification_part, appearance_part) =
+                    set_partials(scene, set);
+                let entry = KeyEntry {
+                    id,
+                    fingerprint,
+                    topology: topology_part,
+                    classification: classification_part,
+                    appearance: appearance_part,
+                };
+                match self.entries.get_mut(count) {
+                    Some(slot) => *slot = entry,
+                    None => self.entries.push(entry),
+                }
+            }
+            let entry = &self.entries[count];
+            topology.mix(entry.topology);
+            classification.mix(entry.classification);
+            appearance.mix(entry.appearance);
+            count += 1;
+        }
+        self.entries.truncate(count);
+        appearance.mix(self.selections_digest(scene));
+        Key::from_parts(
+            topology.finish(),
+            classification.finish(),
+            appearance.finish(),
+            display_digest(scene),
+        )
+    }
+
+    fn selections_digest(&mut self, scene: &Scene) -> u64 {
+        let epoch = scene.selections_epoch();
+        let len = scene.selections().len();
+        if let Some((held_epoch, held_len, digest)) = self.selections
+            && held_epoch == epoch
+            && held_len == len
+        {
+            return digest;
+        }
+        let digest = selections_digest(scene);
+        self.selections = Some((epoch, len, digest));
+        digest
+    }
 }
 
 pub(crate) fn selections_digest(scene: &Scene) -> u64 {

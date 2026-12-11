@@ -281,6 +281,7 @@ impl Offline {
         let mut prepared: Option<(u32, grana_engine::Targets, u64, RenderedScene)> = None;
         let mut shown: Option<u32> = None;
         let mut cache = grana_engine::Cache::new();
+        let mut keys = grana_engine::KeyCache::new();
         loop {
             let wake = std::time::Instant::now();
             if cancel.load(Ordering::Relaxed) {
@@ -357,7 +358,7 @@ impl Offline {
                     };
                 }
             };
-            let topology = grana_engine::key(&scene).topology();
+            let topology = keys.key(&scene).topology();
             let stale = prepared.as_ref().is_none_or(|(time, cached, key, _)| {
                 *time != pose.time || *cached != targets || *key != topology
             });

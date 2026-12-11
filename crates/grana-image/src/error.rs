@@ -13,6 +13,8 @@ pub enum Error {
     #[error(transparent)]
     Nd2(#[from] grana_format::nd2::Error),
     #[error(transparent)]
+    Lif(#[from] grana_format::lif::Error),
+    #[error(transparent)]
     Readout(#[from] grana_format::readout::Error),
     #[error(transparent)]
     Store(#[from] grana_store::Error),
@@ -39,6 +41,7 @@ impl Error {
             | Self::Tiff(_)
             | Self::Czi(_)
             | Self::Nd2(_)
+            | Self::Lif(_)
             | Self::Readout(_)
             | Self::Store(_) => true,
         }

@@ -1,0 +1,815 @@
+use std::path::Path;
+
+use quick_xml::Reader;
+use quick_xml::events::{BytesStart, Event};
+
+use crate::lif::Error;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Axis {
+    X,
+    Y,
+    Z,
+    T,
+    Lambda,
+    Rotation,
+    XtSlices,
+    TSlices,
+    Mosaic,
+    Other(u32),
+}
+
+impl Axis {
+    pub(crate) fn from_dim_id(id: u32) -> Self {
+        match id {
+            1 => Axis::X,
+            2 => Axis::Y,
+            3 => Axis::Z,
+            4 => Axis::T,
+            5 => Axis::Lambda,
+            6 => Axis::Rotation,
+            7 => Axis::XtSlices,
+            8 => Axis::TSlices,
+            10 => Axis::Mosaic,
+            other => Axis::Other(other),
+        }
+    }
+
+    pub(crate) fn name(self) -> String {
+        match self {
+            Axis::X => "x".into(),
+            Axis::Y => "y".into(),
+            Axis::Z => "z".into(),
+            Axis::T => "t".into(),
+            Axis::Lambda => "lambda".into(),
+            Axis::Rotation => "rotation".into(),
+            Axis::XtSlices => "xt_slices".into(),
+            Axis::TSlices => "t_slices".into(),
+            Axis::Mosaic => "mosaic".into(),
+            Axis::Other(9) => "excitation_lambda".into(),
+            Axis::Other(11) => "loop".into(),
+            Axis::Other(n) => format!("dim{n}"),
+        }
+    }
+}
+
+#[derive(Clone, Debug)]
+pub(crate) struct DimensionDesc {
+    pub(crate) axis: Axis,
+    pub(crate) count: u32,
+    pub(crate) origin: f64,
+    pub(crate) length: f64,
+    pub(crate) unit: String,
+    pub(crate) bytes_inc: u64,
+}
+
+impl DimensionDesc {
+    pub(crate) fn step(&self) -> Option<f64> {
+        if self.count > 1 && self.length.is_finite() {
+            Some((self.length / f64::from(self.count - 1)).abs())
+        } else {
+            None
+        }
+    }
+
+    pub(crate) fn coordinate(&self, index: u32) -> f64 {
+        if self.count > 1 {
+            self.origin + self.length * f64::from(index) / f64::from(self.count - 1)
+        } else {
+            self.origin
+        }
+    }
+}
+
+#[derive(Clone, Debug)]
+pub(crate) struct ChannelDesc {
+    pub(crate) data_type: u32,
+    pub(crate) resolution_bits: u32,
+    pub(crate) bytes_inc: u64,
+    pub(crate) lut_name: String,
+    pub(crate) dye_name: Option<String>,
+}
+
+#[derive(Clone, Debug, Default)]
+pub(crate) struct TilePosition {
+    pub(crate) field_x: i64,
+    pub(crate) field_y: i64,
+    pub(crate) pos_x: f64,
+    pub(crate) pos_y: f64,
+}
+
+#[derive(Clone, Debug, Default)]
+pub(crate) struct TileScan {
+    pub(crate) flip_x: bool,
+    pub(crate) flip_y: bool,
+    pub(crate) swap_xy: bool,
+    pub(crate) tiles: Vec<TilePosition>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct LambdaWindows {
+    pub(crate) begin_nm: f64,
+    pub(crate) step_nm: f64,
+    pub(crate) bandwidth_nm: f64,
+    pub(crate) step_count: u32,
+}
+
+#[derive(Clone, Debug, Default)]
+pub(crate) struct Hardware {
+    pub(crate) acquisition_mode: Option<String>,
+    pub(crate) lambda_windows: Option<LambdaWindows>,
+}
+
+#[derive(Clone, Debug, Default)]
+pub(crate) struct Flim {
+    pub(crate) dims: Vec<(String, u32)>,
+}
+
+impl Flim {
+    pub(crate) fn size(&self, id: &str) -> u32 {
+        self.dims
+            .iter()
+            .find(|(held, _)| held == id)
+            .map_or(1, |(_, n)| (*n).max(1))
+    }
+}
+
+#[derive(Clone, Debug)]
+pub(crate) struct ImageNode {
+    pub(crate) path: String,
+    pub(crate) memory_block_id: String,
+    pub(crate) channels: Vec<ChannelDesc>,
+    pub(crate) dimensions: Vec<DimensionDesc>,
+    pub(crate) hardware: Hardware,
+    pub(crate) tile_scan: Option<TileScan>,
+    pub(crate) flim: Option<Flim>,
+}
+
+impl ImageNode {
+    pub(crate) fn dim(&self, axis: Axis) -> Option<&DimensionDesc> {
+        self.dimensions.iter().find(|dim| dim.axis == axis)
+    }
+
+    pub(crate) fn count(&self, axis: Axis) -> u32 {
+        self.dim(axis).map_or(1, |dim| dim.count.max(1))
+    }
+
+    pub(crate) fn inc(&self, axis: Axis) -> u64 {
+        self.dim(axis).map_or(0, |dim| dim.bytes_inc)
+    }
+}
+
+type Attrs = Vec<(String, String)>;
+
+fn attr<'a>(attrs: &'a Attrs, name: &str) -> Option<&'a str> {
+    attrs
+        .iter()
+        .find(|(key, _)| key == name)
+        .map(|(_, value)| value.as_str())
+}
+
+fn attr_f64(attrs: &Attrs, name: &str) -> Option<f64> {
+    attr(attrs, name).and_then(|value| value.trim().parse().ok())
+}
+
+fn attr_u32(attrs: &Attrs, name: &str) -> Option<u32> {
+    attr(attrs, name).and_then(|value| value.trim().parse().ok())
+}
+
+fn attr_u64(attrs: &Attrs, name: &str) -> Option<u64> {
+    attr(attrs, name).and_then(|value| value.trim().parse().ok())
+}
+
+enum Ev {
+    Start(String, Attrs),
+    Empty(String, Attrs),
+    End,
+    Text(String),
+    Eof,
+}
+
+pub(crate) struct Parser<'a> {
+    reader: Reader<&'a [u8]>,
+    path: &'a Path,
+}
+
+pub(crate) fn parse(xml: &str, path: &Path) -> Result<Vec<ImageNode>, Error> {
+    let mut parser = Parser {
+        reader: Reader::from_str(xml),
+        path,
+    };
+    parser.reader.config_mut().trim_text(true);
+    let mut out = Vec::new();
+    loop {
+        match parser.next()? {
+            Ev::Start(name, attrs) if name == "Element" => {
+                parser.walk_element(&attrs, "", &mut out)?;
+            }
+            Ev::Start(name, attrs) if name == "ChildrenOf" => {
+                let parent = attr(&attrs, "MemoryBlockID").unwrap_or("").to_string();
+                parser.walk_children_of(&parent, &mut out)?;
+            }
+            Ev::Eof => break,
+            _ => {}
+        }
+    }
+    Ok(out)
+}
+
+impl Parser<'_> {
+    fn fault(&self, detail: impl Into<String>) -> Error {
+        Error::metadata(self.path, detail.into())
+    }
+
+    fn next(&mut self) -> Result<Ev, Error> {
+        loop {
+            match self.reader.read_event() {
+                Ok(Event::Start(start)) => {
+                    let name = local_name(&start);
+                    let attrs = attributes(&start, self.path)?;
+                    return Ok(Ev::Start(name, attrs));
+                }
+                Ok(Event::Empty(start)) => {
+                    let name = local_name(&start);
+                    let attrs = attributes(&start, self.path)?;
+                    return Ok(Ev::Empty(name, attrs));
+                }
+                Ok(Event::End(_)) => return Ok(Ev::End),
+                Ok(Event::Text(text)) => {
+                    let text = text
+                        .decode()
+                        .map_err(|error| self.fault(error.to_string()))?
+                        .into_owned();
+                    return Ok(Ev::Text(text));
+                }
+                Ok(Event::Eof) => return Ok(Ev::Eof),
+                Ok(_) => {}
+                Err(error) => {
+                    return Err(self.fault(format!("the XML header does not parse: {error}")));
+                }
+            }
+        }
+    }
+
+    fn skip_rest(&mut self, name: &str) -> Result<(), Error> {
+        let mut depth = 1usize;
+        loop {
+            match self.next()? {
+                Ev::Start(held, _) if held == name => depth += 1,
+                Ev::Start(_, _) => depth += 1,
+                Ev::End => {
+                    depth -= 1;
+                    if depth == 0 {
+                        return Ok(());
+                    }
+                }
+                Ev::Eof => return Err(self.fault("the XML header ends inside an element")),
+                _ => {}
+            }
+        }
+    }
+
+    fn capture_rest(&mut self, name: String, attrs: Attrs) -> Result<Node, Error> {
+        let mut node = Node {
+            name,
+            attrs,
+            children: Vec::new(),
+            text: String::new(),
+        };
+        loop {
+            match self.next()? {
+                Ev::Start(name, attrs) => {
+                    let child = self.capture_rest(name, attrs)?;
+                    node.children.push(child);
+                }
+                Ev::Empty(name, attrs) => node.children.push(Node {
+                    name,
+                    attrs,
+                    children: Vec::new(),
+                    text: String::new(),
+                }),
+                Ev::Text(text) => node.text.push_str(&text),
+                Ev::End => return Ok(node),
+                Ev::Eof => return Err(self.fault("the XML header ends inside an element")),
+            }
+        }
+    }
+
+    fn walk_children_of(&mut self, parent: &str, out: &mut Vec<ImageNode>) -> Result<(), Error> {
+        loop {
+            match self.next()? {
+                Ev::Start(name, attrs) if name == "Element" => {
+                    self.walk_element(&attrs, parent, out)?;
+                }
+                Ev::Start(name, _) => self.skip_rest(&name)?,
+                Ev::End => return Ok(()),
+                Ev::Eof => return Err(self.fault("the XML header ends inside ChildrenOf")),
+                _ => {}
+            }
+        }
+    }
+
+    fn walk_element(
+        &mut self,
+        attrs: &Attrs,
+        parent_path: &str,
+        out: &mut Vec<ImageNode>,
+    ) -> Result<(), Error> {
+        let name = attr(attrs, "Name").unwrap_or("").to_string();
+        let path = if parent_path.is_empty() {
+            name.clone()
+        } else {
+            format!("{parent_path}/{name}")
+        };
+        let mut pending: Option<ImageNode> = None;
+        let mut memory_id: Option<String> = None;
+        loop {
+            match self.next()? {
+                Ev::Start(name, _) if name == "Data" => {
+                    pending = self.parse_data(&path)?;
+                }
+                Ev::Start(name, attrs) if name == "Memory" => {
+                    memory_id = Some(attr(&attrs, "MemoryBlockID").unwrap_or("").to_string());
+                    self.skip_rest(&name)?;
+                }
+                Ev::Empty(name, attrs) if name == "Memory" => {
+                    memory_id = Some(attr(&attrs, "MemoryBlockID").unwrap_or("").to_string());
+                }
+                Ev::Start(name, _) if name == "Children" => {
+                    self.flush(&mut pending, &memory_id, out);
+                    self.walk_children(&path, out)?;
+                }
+                Ev::End => {
+                    self.flush(&mut pending, &memory_id, out);
+                    return Ok(());
+                }
+                Ev::Eof => return Err(self.fault("the XML header ends inside an element")),
+                Ev::Start(name, _) => self.skip_rest(&name)?,
+                _ => {}
+            }
+        }
+    }
+
+    fn flush(
+        &self,
+        pending: &mut Option<ImageNode>,
+        memory_id: &Option<String>,
+        out: &mut Vec<ImageNode>,
+    ) {
+        if let Some(mut node) = pending.take() {
+            if let Some(id) = memory_id {
+                node.memory_block_id = id.clone();
+            }
+            out.push(node);
+        }
+    }
+
+    fn walk_children(&mut self, path: &str, out: &mut Vec<ImageNode>) -> Result<(), Error> {
+        loop {
+            match self.next()? {
+                Ev::Start(name, attrs) if name == "Element" => {
+                    self.walk_element(&attrs, path, out)?;
+                }
+                Ev::Start(name, _) => self.skip_rest(&name)?,
+                Ev::End => return Ok(()),
+                Ev::Eof => return Err(self.fault("the XML header ends inside Children")),
+                _ => {}
+            }
+        }
+    }
+
+    fn parse_data(&mut self, path: &str) -> Result<Option<ImageNode>, Error> {
+        let mut found: Option<ImageNode> = None;
+        loop {
+            match self.next()? {
+                Ev::Start(name, _) if name == "Image" => {
+                    let node = self.parse_image(path)?;
+                    if found.is_none() {
+                        found = node;
+                    }
+                }
+                Ev::Start(name, attrs) if name == "SingleMoleculeDetection" => {
+                    if attr(&attrs, "IsImage") == Some("true") {
+                        let dom = self.capture_rest(name, attrs)?;
+                        if found.is_none() {
+                            found = Some(flim_node(&dom, path));
+                        }
+                    } else {
+                        self.skip_rest(&name)?;
+                    }
+                }
+                Ev::End => return Ok(found),
+                Ev::Eof => return Err(self.fault("the XML header ends inside Data")),
+                Ev::Start(name, _) => self.skip_rest(&name)?,
+                _ => {}
+            }
+        }
+    }
+
+    fn parse_image(&mut self, path: &str) -> Result<Option<ImageNode>, Error> {
+        let mut channels: Vec<ChannelDesc> = Vec::new();
+        let mut dimensions: Vec<DimensionDesc> = Vec::new();
+        let mut tile_scan: Option<TileScan> = None;
+        let mut hardware_atts: Vec<Node> = Vec::new();
+        loop {
+            match self.next()? {
+                Ev::Start(name, _) if name == "ImageDescription" => {
+                    self.parse_description(&mut channels, &mut dimensions)?;
+                }
+                Ev::Start(name, attrs) if name == "Attachment" => match attr(&attrs, "Name") {
+                    Some("TileScanInfo") => {
+                        tile_scan = Some(self.parse_tile_scan(&attrs)?);
+                    }
+                    Some("HardwareSetting" | "HardwareSettingList") => {
+                        let dom = self.capture_rest(name, attrs)?;
+                        hardware_atts.push(dom);
+                    }
+                    _ => self.skip_rest(&name)?,
+                },
+                Ev::End => break,
+                Ev::Eof => return Err(self.fault("the XML header ends inside an image")),
+                Ev::Start(name, _) => self.skip_rest(&name)?,
+                _ => {}
+            }
+        }
+        if channels.is_empty() || dimensions.is_empty() {
+            return Ok(None);
+        }
+        channels.sort_by_key(|channel| channel.bytes_inc);
+        if channels.iter().all(|channel| channel.dye_name.is_none())
+            && let Some(dyes) = hardware_dyes(&hardware_atts, channels.len())
+        {
+            for (channel, dye) in channels.iter_mut().zip(dyes) {
+                channel.dye_name = dye;
+            }
+        }
+        let mut hardware = Hardware::default();
+        if let Some(att) = hardware_atts.iter().find(|att| {
+            matches!(
+                att.attr("Name"),
+                Some("HardwareSetting" | "HardwareSettingList")
+            )
+        }) {
+            hardware.acquisition_mode = acquisition_mode(att);
+        }
+        if let Some(att) = hardware_atts
+            .iter()
+            .find(|att| att.attr("Name") == Some("HardwareSetting"))
+        {
+            hardware.lambda_windows = lambda_windows(att);
+        }
+        Ok(Some(ImageNode {
+            path: path.to_string(),
+            memory_block_id: String::new(),
+            channels,
+            dimensions,
+            hardware,
+            tile_scan: tile_scan.filter(|scan| !scan.tiles.is_empty()),
+            flim: None,
+        }))
+    }
+
+    fn parse_description(
+        &mut self,
+        channels: &mut Vec<ChannelDesc>,
+        dimensions: &mut Vec<DimensionDesc>,
+    ) -> Result<(), Error> {
+        loop {
+            match self.next()? {
+                Ev::Start(name, _) if name == "Channels" => self.parse_channels(channels)?,
+                Ev::Start(name, _) if name == "Dimensions" => self.parse_dimensions(dimensions)?,
+                Ev::End => return Ok(()),
+                Ev::Eof => return Err(self.fault("the XML header ends inside a description")),
+                Ev::Start(name, _) => self.skip_rest(&name)?,
+                _ => {}
+            }
+        }
+    }
+
+    fn parse_channels(&mut self, channels: &mut Vec<ChannelDesc>) -> Result<(), Error> {
+        loop {
+            match self.next()? {
+                Ev::Start(name, attrs) if name == "ChannelDescription" => {
+                    channels.push(self.parse_channel(&attrs)?);
+                }
+                Ev::Empty(name, attrs) if name == "ChannelDescription" => {
+                    channels.push(channel_of(&attrs, None));
+                }
+                Ev::End => return Ok(()),
+                Ev::Eof => return Err(self.fault("the XML header ends inside channels")),
+                Ev::Start(name, _) => self.skip_rest(&name)?,
+                _ => {}
+            }
+        }
+    }
+
+    fn parse_channel(&mut self, attrs: &Attrs) -> Result<ChannelDesc, Error> {
+        let mut dye_name: Option<String> = None;
+        loop {
+            match self.next()? {
+                Ev::Start(name, _) if name == "ChannelProperty" => {
+                    let dom = self.capture_rest(name, Vec::new())?;
+                    if dye_name.is_none()
+                        && child_text(&dom, "Key") == Some("DyeName")
+                        && let Some(value) = child_text(&dom, "Value")
+                    {
+                        dye_name = dye(value);
+                    }
+                }
+                Ev::End => return Ok(channel_of(attrs, dye_name)),
+                Ev::Eof => return Err(self.fault("the XML header ends inside a channel")),
+                Ev::Start(name, _) => self.skip_rest(&name)?,
+                _ => {}
+            }
+        }
+    }
+
+    fn parse_dimensions(&mut self, dimensions: &mut Vec<DimensionDesc>) -> Result<(), Error> {
+        loop {
+            match self.next()? {
+                Ev::Start(name, attrs) if name == "DimensionDescription" => {
+                    dimensions.push(dimension_of(&attrs));
+                    self.skip_rest(&name)?;
+                }
+                Ev::Empty(name, attrs) if name == "DimensionDescription" => {
+                    dimensions.push(dimension_of(&attrs));
+                }
+                Ev::End => return Ok(()),
+                Ev::Eof => return Err(self.fault("the XML header ends inside dimensions")),
+                Ev::Start(name, _) => self.skip_rest(&name)?,
+                _ => {}
+            }
+        }
+    }
+
+    fn parse_tile_scan(&mut self, attrs: &Attrs) -> Result<TileScan, Error> {
+        let flag = |key: &str| attr(attrs, key).is_some_and(|value| value.trim() == "1");
+        let mut scan = TileScan {
+            flip_x: flag("FlipX"),
+            flip_y: flag("FlipY"),
+            swap_xy: flag("SwapXY"),
+            tiles: Vec::new(),
+        };
+        loop {
+            match self.next()? {
+                Ev::Start(name, attrs) if name == "Tile" => {
+                    scan.tiles.push(tile_of(&attrs));
+                    self.skip_rest(&name)?;
+                }
+                Ev::Empty(name, attrs) if name == "Tile" => {
+                    scan.tiles.push(tile_of(&attrs));
+                }
+                Ev::End => return Ok(scan),
+                Ev::Eof => return Err(self.fault("the XML header ends inside a tile scan")),
+                Ev::Start(name, _) => self.skip_rest(&name)?,
+                _ => {}
+            }
+        }
+    }
+}
+
+fn local_name(start: &BytesStart) -> String {
+    String::from_utf8_lossy(start.name().local_name().as_ref()).into_owned()
+}
+
+fn attributes(start: &BytesStart, path: &Path) -> Result<Attrs, Error> {
+    let mut out = Vec::new();
+    for attribute in start.attributes() {
+        let attribute = attribute.map_err(|error| Error::metadata(path, error.to_string()))?;
+        let key = String::from_utf8_lossy(attribute.key.local_name().as_ref()).into_owned();
+        let value = attribute
+            .normalized_value(Default::default())
+            .map_err(|error| Error::metadata(path, error.to_string()))?
+            .into_owned();
+        out.push((key, value));
+    }
+    Ok(out)
+}
+
+fn dimension_of(attrs: &Attrs) -> DimensionDesc {
+    let dim_id = attr_u32(attrs, "DimID").unwrap_or(0);
+    DimensionDesc {
+        axis: Axis::from_dim_id(dim_id),
+        count: attr_u32(attrs, "NumberOfElements").unwrap_or(1),
+        origin: attr_f64(attrs, "Origin").unwrap_or(0.0),
+        length: attr_f64(attrs, "Length").unwrap_or(0.0),
+        unit: attr(attrs, "Unit").unwrap_or("").to_string(),
+        bytes_inc: attr_u64(attrs, "BytesInc").unwrap_or(0),
+    }
+}
+
+fn tile_of(attrs: &Attrs) -> TilePosition {
+    TilePosition {
+        field_x: attr(attrs, "FieldX")
+            .and_then(|value| value.trim().parse().ok())
+            .unwrap_or(0),
+        field_y: attr(attrs, "FieldY")
+            .and_then(|value| value.trim().parse().ok())
+            .unwrap_or(0),
+        pos_x: attr_f64(attrs, "PosX").unwrap_or(0.0),
+        pos_y: attr_f64(attrs, "PosY").unwrap_or(0.0),
+    }
+}
+
+fn channel_of(attrs: &Attrs, dye_name: Option<String>) -> ChannelDesc {
+    ChannelDesc {
+        data_type: attr_u32(attrs, "DataType").unwrap_or(0),
+        resolution_bits: attr_u32(attrs, "Resolution").unwrap_or(8),
+        bytes_inc: attr_u64(attrs, "BytesInc").unwrap_or(0),
+        lut_name: attr(attrs, "LUTName").unwrap_or("").to_string(),
+        dye_name,
+    }
+}
+
+fn dye(value: &str) -> Option<String> {
+    let value = value.trim();
+    let value = value.strip_prefix("Leica/").unwrap_or(value).trim();
+    (!value.is_empty() && value != "None").then(|| value.to_string())
+}
+
+#[derive(Clone, Debug)]
+struct Node {
+    name: String,
+    attrs: Attrs,
+    children: Vec<Node>,
+    text: String,
+}
+
+impl Node {
+    fn attr(&self, name: &str) -> Option<&str> {
+        attr(&self.attrs, name)
+    }
+
+    fn children_named<'a>(&'a self, name: &str) -> Vec<&'a Node> {
+        self.children
+            .iter()
+            .filter(|child| child.name == name)
+            .collect()
+    }
+
+    fn descendants<'a>(&'a self, out: &mut Vec<&'a Node>) {
+        for child in &self.children {
+            out.push(child);
+            child.descendants(out);
+        }
+    }
+}
+
+fn child_text<'a>(node: &'a Node, tag: &str) -> Option<&'a str> {
+    node.children_named(tag)
+        .first()
+        .map(|child| child.text.trim())
+}
+
+fn acquisition_mode(att: &Node) -> Option<String> {
+    let mut all = Vec::new();
+    att.descendants(&mut all);
+    let mut camera = false;
+    for node in all {
+        if node.name == "ATLConfocalSettingDefinition"
+            || (node.name == "ScannerSettingRecord"
+                && node.attr("Identifier") == Some("dblPinhole"))
+        {
+            return Some("Laser Scanning Confocal".to_string());
+        }
+        camera |= node.name == "ATLCameraSettingDefinition";
+    }
+    camera.then(|| "Widefield".to_string())
+}
+
+fn lambda_windows(att: &Node) -> Option<LambdaWindows> {
+    let mut all = Vec::new();
+    att.descendants(&mut all);
+    let node = all.iter().find(|node| {
+        node.name == "LambdaEmission" && node.attr("ValidLambdaDetectionDefinition") != Some("0")
+    })?;
+    let windows = LambdaWindows {
+        begin_nm: attr_f64(&node.attrs, "LambdaDetectionBegin")?,
+        step_nm: attr_f64(&node.attrs, "LambdaDetectionStepSize")?,
+        bandwidth_nm: attr_f64(&node.attrs, "LambdaDetectionBandWidth")?,
+        step_count: attr_u32(&node.attrs, "LambdaDetectionStepCount")?,
+    };
+    (windows.begin_nm.is_finite()
+        && windows.begin_nm > 0.0
+        && windows.step_nm.is_finite()
+        && windows.bandwidth_nm.is_finite()
+        && windows.bandwidth_nm > 0.0)
+        .then_some(windows)
+}
+
+fn hardware_dyes(atts: &[Node], count: usize) -> Option<Vec<Option<String>>> {
+    let mut hs: Option<&Node> = None;
+    for att in atts {
+        match att.attr("Name") {
+            Some("HardwareSetting") => {
+                hs = Some(att);
+                break;
+            }
+            Some("HardwareSettingList") => {
+                let mut settings = att.children_named("HardwareSetting").into_iter();
+                hs = settings.next().filter(|_| settings.next().is_none());
+                break;
+            }
+            _ => {}
+        }
+    }
+    let hs = hs?;
+    let is_setting = |node: &Node| node.name == "ATLConfocalSettingDefinition";
+    let sequential = hs.children_named("LDM_Block_Sequential").into_iter().next();
+    let mut steps: Vec<&Node> = sequential
+        .and_then(|node| {
+            node.children_named("LDM_Block_Sequential_List")
+                .into_iter()
+                .next()
+        })
+        .map(|list| {
+            list.children
+                .iter()
+                .filter(|child| is_setting(child))
+                .collect()
+        })
+        .unwrap_or_default();
+    if steps.is_empty() {
+        let main = hs
+            .children
+            .iter()
+            .find(|child| is_setting(child))
+            .or_else(|| {
+                sequential
+                    .and_then(|node| {
+                        node.children_named("LDM_Block_Sequential_Master")
+                            .into_iter()
+                            .next()
+                    })?
+                    .children
+                    .iter()
+                    .find(|child| is_setting(child))
+            })?;
+        steps.push(main);
+    }
+    let mut dyes: Vec<Option<String>> = Vec::new();
+    for step in &steps {
+        let bands: Vec<&Node> = step
+            .children_named("Spectro")
+            .iter()
+            .flat_map(|spectro| spectro.children_named("MultiBand"))
+            .collect();
+        if bands.is_empty() {
+            return None;
+        }
+        let detectors: Vec<&Node> = step
+            .children_named("DetectorList")
+            .iter()
+            .flat_map(|list| list.children_named("Detector"))
+            .filter(|detector| detector.attr("IsActive") == Some("1"))
+            .collect();
+        for detector in detectors {
+            let channel = detector.attr("Channel");
+            match bands.iter().find(|band| band.attr("Channel") == channel) {
+                Some(band) => dyes.push(band.attr("DyeName").and_then(dye)),
+                None if channel == Some("100") => dyes.push(None),
+                None => return None,
+            }
+            if dyes.len() > count {
+                return None;
+            }
+        }
+    }
+    let named: Vec<&String> = dyes.iter().flatten().collect();
+    let distinct = named
+        .iter()
+        .enumerate()
+        .all(|(index, held)| !named[..index].contains(held));
+    (dyes.len() == count && !named.is_empty() && distinct).then_some(dyes)
+}
+
+fn flim_node(smd: &Node, path: &str) -> ImageNode {
+    let raw = smd
+        .children_named("Dataset")
+        .into_iter()
+        .next()
+        .and_then(|dataset| dataset.children_named("RawData").into_iter().next());
+    let dims = raw
+        .and_then(|raw| raw.children_named("Dimensions").into_iter().next())
+        .map(|dimensions| {
+            dimensions
+                .children_named("Dimension")
+                .iter()
+                .filter_map(|dim| {
+                    let id = child_text(dim, "DimensionIdentifier")?.to_string();
+                    let size: u32 = child_text(dim, "Size")?.parse().ok()?;
+                    Some((id, size))
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    ImageNode {
+        path: path.to_string(),
+        memory_block_id: String::new(),
+        channels: Vec::new(),
+        dimensions: Vec::new(),
+        hardware: Hardware::default(),
+        tile_scan: None,
+        flim: Some(Flim { dims }),
+    }
+}

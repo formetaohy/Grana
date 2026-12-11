@@ -3,15 +3,15 @@ use std::sync::Arc;
 use grana_display::CameraState;
 use grana_gpu::{Ledger, Pipelines};
 use grana_object::ObjectId;
-use grana_render::{Delivery, Digest, FrameInfo, PickId, Renderer, Requests};
-use grana_scene::{Item, Scene, Selection};
+use grana_render::{Delivery, FrameInfo, PickId, Renderer, Requests};
+use grana_scene::{Item, Selection};
 use grana_volume::{BrickRequest, Clip, Damage, PackedBrick, Pyramid, Region, RequestSet};
 use wgpu::{Device, Queue, TextureFormat, TextureView};
 
 use crate::frame::{self, View};
 use crate::image::ViewportImage;
 use crate::splat::SplatMembers;
-use crate::view::{self, Cache, LabelRows, PickRows, RenderedScene};
+use crate::view::{self, Cache, KeyCache, LabelRows, PickRows, RenderedScene};
 
 #[derive(Clone, Copy, PartialEq)]
 struct Content {
@@ -82,14 +82,6 @@ struct Failure {
     detail: String,
 }
 
-struct KeyEntry {
-    id: u64,
-    fingerprint: view::SetFingerprint,
-    topology: u64,
-    classification: u64,
-    appearance: u64,
-}
-
 pub struct Engine {
     renderer: Renderer,
     budget: u64,
@@ -97,8 +89,7 @@ pub struct Engine {
     prepared: Option<Prepared>,
     plan: Option<Plan>,
     cache: Cache,
-    key_entries: Vec<KeyEntry>,
-    selections_key: Option<(u64, usize, u64)>,
+    keys: KeyCache,
     image: Option<ViewportImage>,
     readback: Option<grana_gpu::Readback>,
     content: Option<Content>,
@@ -125,8 +116,7 @@ impl Engine {
             prepared: None,
             plan: None,
             cache: Cache::new(),
-            key_entries: Vec::new(),
-            selections_key: None,
+            keys: KeyCache::new(),
             image: None,
             readback: None,
             content: None,
@@ -154,8 +144,7 @@ impl Engine {
         self.prepared = None;
         self.plan = None;
         self.cache.clear();
-        self.key_entries.clear();
-        self.selections_key = None;
+        self.keys.clear();
         self.content = None;
         self.settled = None;
         self.failure = None;
@@ -246,7 +235,7 @@ impl Engine {
             "a viewport covers at least one pixel"
         );
         self.renderer.set_exporting(false);
-        let keys = self.scene_key(view.scene);
+        let keys = self.keys.key(view.scene);
         let content = self.content_of(&view, keys);
         if self.settled == Some((content, self.info.stamp)) && self.resolved(view.delivery) {
             return Ok(());
@@ -277,66 +266,6 @@ impl Engine {
                 Err(detail)
             }
         }
-    }
-
-    fn scene_key(&mut self, scene: &Scene) -> view::Key {
-        let mut topology = Digest::new();
-        topology.mix(u64::from(scene.time()));
-        topology.mix(scene.channels.len() as u64);
-        topology.mix(scene.derived().len() as u64);
-        let mut classification = Digest::new();
-        let mut appearance = Digest::new();
-        let mut count = 0usize;
-        for set in scene.objects.iter() {
-            let fingerprint = view::set_fingerprint(scene, set);
-            let id = set.id().raw();
-            let held = self
-                .key_entries
-                .get(count)
-                .is_some_and(|entry| entry.id == id && entry.fingerprint == fingerprint);
-            if !held {
-                let (topology_part, classification_part, appearance_part) =
-                    view::set_partials(scene, set);
-                let entry = KeyEntry {
-                    id,
-                    fingerprint,
-                    topology: topology_part,
-                    classification: classification_part,
-                    appearance: appearance_part,
-                };
-                match self.key_entries.get_mut(count) {
-                    Some(slot) => *slot = entry,
-                    None => self.key_entries.push(entry),
-                }
-            }
-            let entry = &self.key_entries[count];
-            topology.mix(entry.topology);
-            classification.mix(entry.classification);
-            appearance.mix(entry.appearance);
-            count += 1;
-        }
-        self.key_entries.truncate(count);
-        appearance.mix(self.selections_digest(scene));
-        view::Key::from_parts(
-            topology.finish(),
-            classification.finish(),
-            appearance.finish(),
-            view::display_digest(scene),
-        )
-    }
-
-    fn selections_digest(&mut self, scene: &Scene) -> u64 {
-        let epoch = scene.selections_epoch();
-        let len = scene.selections().len();
-        if let Some((held_epoch, held_len, digest)) = self.selections_key
-            && held_epoch == epoch
-            && held_len == len
-        {
-            return digest;
-        }
-        let digest = view::selections_digest(scene);
-        self.selections_key = Some((epoch, len, digest));
-        digest
     }
 
     fn content_of(&self, view: &View<'_>, keys: view::Key) -> Content {

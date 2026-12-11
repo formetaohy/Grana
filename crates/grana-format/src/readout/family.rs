@@ -1,6 +1,5 @@
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Family {
-    Leica,
     Olympus,
     Vsi,
     Zeiss,
@@ -17,7 +16,6 @@ impl Family {
 
     pub(crate) fn of(id: &str) -> Option<Self> {
         match id {
-            openreadout_lif::FORMAT_ID => Some(Self::Leica),
             openreadout_hdf5::IMS_FORMAT_ID => Some(Self::Imaris),
             openreadout_oir::FORMAT_ID
             | openreadout_oif::OIF_FORMAT_ID

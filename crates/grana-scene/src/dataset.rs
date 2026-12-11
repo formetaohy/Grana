@@ -8,6 +8,7 @@ pub enum Origin {
     Tiff,
     Czi,
     Nd2,
+    Lif,
     Readout,
     Remote,
 }
@@ -57,6 +58,14 @@ impl Dataset {
             name: name.into(),
             pyramid,
             origin: Origin::Nd2,
+        }
+    }
+
+    pub fn lif(name: impl Into<String>, pyramid: Pyramid) -> Self {
+        Self {
+            name: name.into(),
+            pyramid,
+            origin: Origin::Lif,
         }
     }
 

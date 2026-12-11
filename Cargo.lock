@@ -3623,7 +3623,6 @@ dependencies = [
  "openreadout-hcs",
  "openreadout-hdf5",
  "openreadout-jpegxr",
- "openreadout-lif",
  "openreadout-oif",
  "openreadout-oir",
  "openreadout-vsi",
@@ -6283,20 +6282,6 @@ name = "openreadout-jpegxr"
 version = "0.4.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e36e2e787cbaa846b7809c9c6ca250a97c3fe81c116eddb6c4441b988a418f9b"
-
-[[package]]
-name = "openreadout-lif"
-version = "0.4.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "ece2ad629f1439318c4547d2efb89aea829e5dc366f121287a8c07c1c841f7a4"
-dependencies = [
- "openreadout-codecs",
- "openreadout-core",
- "openreadout-tiff",
- "png",
- "roxmltree",
- "serde_json",
-]
 
 [[package]]
 name = "openreadout-oif"
