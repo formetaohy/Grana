@@ -4,11 +4,12 @@ pub(crate) const FILTER_DEFLATE: u16 = 1;
 pub(crate) const FILTER_SHUFFLE: u16 = 2;
 pub(crate) const FILTER_FLETCHER32: u16 = 3;
 pub(crate) const FILTER_LZ4: u16 = 32004;
+pub(crate) const FILTER_BITSHUFFLE: u16 = 32008;
 
 pub(crate) fn supported(filter: u16) -> bool {
     matches!(
         filter,
-        FILTER_DEFLATE | FILTER_SHUFFLE | FILTER_FLETCHER32 | FILTER_LZ4
+        FILTER_DEFLATE | FILTER_SHUFFLE | FILTER_FLETCHER32 | FILTER_LZ4 | FILTER_BITSHUFFLE
     )
 }
 
@@ -34,6 +35,7 @@ pub(crate) fn unfilter(
                 unshuffle(&data, width)?
             }
             FILTER_FLETCHER32 => fletcher32_strip(&data)?,
+            FILTER_BITSHUFFLE => bitunshuffle_filter(&data, client_data, element_size, expected)?,
             other => {
                 return Err(format!(
                     "the chunk uses the unsupported HDF5 filter {other}"
@@ -117,7 +119,7 @@ fn hdf5_lz4_decode(data: &[u8], expected: usize) -> Result<Vec<u8>, String> {
         usize::try_from(decoded).map_err(|_| "the LZ4 chunk decoded size overflows".to_string())?;
     let mut out = Vec::with_capacity(total);
     let mut at = 12usize;
-    while at < data.len() {
+    while out.len() < total {
         if at + 4 > data.len() {
             return Err("the LZ4 chunk ends inside a block header".to_string());
         }
@@ -147,4 +149,145 @@ fn hdf5_lz4_decode(data: &[u8], expected: usize) -> Result<Vec<u8>, String> {
         return Err("the LZ4 chunk decodes to an unexpected size".to_string());
     }
     Ok(out)
+}
+
+fn default_block(elem_size: usize) -> usize {
+    ((8192 / elem_size) / 8 * 8).max(128)
+}
+
+fn bitunshuffle_filter(
+    data: &[u8],
+    client_data: &[u32],
+    element_size: usize,
+    expected: usize,
+) -> Result<Vec<u8>, String> {
+    let elem_size = client_data
+        .get(2)
+        .copied()
+        .filter(|value| *value > 0)
+        .map_or(element_size, |value| value as usize);
+    if elem_size == 0 {
+        return Err("the bitshuffle chunk declares a zero element size".to_string());
+    }
+    let requested = client_data.get(3).copied().unwrap_or(0) as usize;
+    let block = if requested == 0 {
+        default_block(elem_size)
+    } else {
+        requested
+    };
+    let compression = client_data.get(4).copied().unwrap_or(0);
+    let (raw, blocks) = match compression {
+        0 => {
+            if !expected.is_multiple_of(elem_size) {
+                return Err("the bitshuffle chunk does not divide into elements".to_string());
+            }
+            (data[..expected.min(data.len())].to_vec(), block)
+        }
+        2 => {
+            if data.len() < 12 {
+                return Err("the bitshuffle LZ4 chunk is too short for its header".to_string());
+            }
+            let block_bytes =
+                u32::from_be_bytes(data[8..12].try_into().expect("four block bytes")) as usize;
+            if !block_bytes.is_multiple_of(elem_size) {
+                return Err(
+                    "the bitshuffle LZ4 chunk block size does not divide into elements".to_string(),
+                );
+            }
+            (hdf5_lz4_decode(data, expected)?, block_bytes / elem_size)
+        }
+        3 => {
+            return Err(
+                "the bitshuffle chunk uses the unsupported ZSTD compression variant".to_string(),
+            );
+        }
+        other => {
+            return Err(format!(
+                "the bitshuffle chunk uses the unsupported compression {other}"
+            ));
+        }
+    };
+    if raw.len() != expected {
+        return Err(format!(
+            "the bitshuffle chunk decodes to {} bytes instead of {expected}",
+            raw.len()
+        ));
+    }
+    bitunshuffle_blocked(&raw, elem_size, blocks)
+}
+
+fn bitunshuffle_blocked(data: &[u8], elem_size: usize, block: usize) -> Result<Vec<u8>, String> {
+    if block == 0 || !block.is_multiple_of(8) {
+        return Err(format!(
+            "the bitshuffle chunk declares the invalid block size {block}"
+        ));
+    }
+    let elements = data.len() / elem_size;
+    let mut out = vec![0u8; data.len()];
+    let full = elements / block;
+    for index in 0..full {
+        let start = index * block * elem_size;
+        bitunshuffle_block(
+            &data[start..start + block * elem_size],
+            &mut out[start..start + block * elem_size],
+            block,
+            elem_size,
+        );
+    }
+    let rest = elements - full * block;
+    let last = rest - rest % 8;
+    if last > 0 {
+        let start = full * block * elem_size;
+        bitunshuffle_block(
+            &data[start..start + last * elem_size],
+            &mut out[start..start + last * elem_size],
+            last,
+            elem_size,
+        );
+    }
+    let done = full * block + last;
+    out[done * elem_size..].copy_from_slice(&data[done * elem_size..]);
+    Ok(out)
+}
+
+fn bitunshuffle_block(input: &[u8], out: &mut [u8], elements: usize, elem_size: usize) {
+    debug_assert!(elements.is_multiple_of(8) && input.len() == elements * elem_size);
+    let bitrows = elements / 8;
+    let mut tmp = vec![0u8; input.len()];
+    for byte_plane in 0..elem_size {
+        for row in 0..bitrows {
+            for bit in 0..8 {
+                tmp[row * 8 * elem_size + byte_plane * 8 + bit] =
+                    input[(byte_plane * 8 + bit) * bitrows + row];
+            }
+        }
+    }
+    let mut planes = 0usize;
+    while planes < 8 * elem_size {
+        let mut at = 0usize;
+        while at + 8 * elem_size <= tmp.len() {
+            let mut word = u64::from_le_bytes(
+                tmp[at + planes..at + planes + 8]
+                    .try_into()
+                    .expect("eight bytes"),
+            );
+            word = trans_bit_8x8(word);
+            for bit in 0..8 {
+                out[at + planes / 8 + bit * elem_size] = (word & 0xFF) as u8;
+                word >>= 8;
+            }
+            at += 8 * elem_size;
+        }
+        planes += 8;
+    }
+}
+
+fn trans_bit_8x8(mut word: u64) -> u64 {
+    let mut t = (word ^ (word >> 7)) & 0x00AA_00AA_00AA_00AA;
+    word ^= t ^ (t << 7);
+    t = (word ^ (word >> 14)) & 0x0000_CCCC_0000_CCCC;
+    word ^= t ^ (t << 14);
+    t = (word ^ (word >> 28)) & 0x0000_0000_F0F0_F0F0;
+    word ^= t ^ (t << 28);
+    word
 }
