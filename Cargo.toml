@@ -66,6 +66,7 @@ ureq = "3"
 windows = "0.62"
 windows-sys = "0.61"
 zip = { version = "9", default-features = false, features = ["deflate"] }
+dicom-toolkit-jpeg2000 = "0.5"
 zstd = "0.13"
 xxhash-rust = { version = "0.8", features = ["xxh3"] }
 grana-animation = { version = "0.2.3", path = "crates/grana-animation" }

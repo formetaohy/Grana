@@ -67,12 +67,15 @@ impl Value {
 }
 
 pub(crate) fn unwrap_root(value: &Value) -> &Value {
-    match value {
-        Value::Level(items) if items.len() == 1 => match &items[0].1 {
-            inner @ Value::Level(_) => inner,
-            _ => value,
-        },
-        _ => value,
+    let mut held = value;
+    loop {
+        match held {
+            Value::Level(items) if items.len() == 1 => match &items[0].1 {
+                inner @ Value::Level(_) => held = inner,
+                _ => return held,
+            },
+            _ => return held,
+        }
     }
 }
 

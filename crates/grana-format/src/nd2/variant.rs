@@ -5,6 +5,23 @@ use crate::nd2::lv::Value;
 
 const MAX_DEPTH: usize = 128;
 
+pub(crate) fn root_name(payload: &[u8]) -> Option<String> {
+    let text = text(payload);
+    let mut reader = Reader::from_str(text.trim());
+    loop {
+        match reader.read_event() {
+            Ok(Event::Start(start)) | Ok(Event::Empty(start)) => {
+                return Some(
+                    String::from_utf8_lossy(start.name().local_name().as_ref()).into_owned(),
+                );
+            }
+            Ok(Event::Eof) => return None,
+            Ok(_) => {}
+            Err(_) => return None,
+        }
+    }
+}
+
 pub(crate) fn is_xml(payload: &[u8]) -> bool {
     match payload {
         [0xFF, 0xFE, ..] | [0xFE, 0xFF, ..] | [b'<', 0, ..] => true,
@@ -39,6 +56,13 @@ pub(crate) fn decode(payload: &[u8]) -> Result<Value, String> {
                     .ok_or_else(|| "the variant XML closes an element never opened".to_string())?;
                 attach(&mut stack, &mut root, frame.finish());
             }
+            Ok(Event::Text(text)) => {
+                if let Some(frame) = stack.last_mut() {
+                    frame
+                        .text
+                        .push_str(&text.decode().map_err(|error| error.to_string())?);
+                }
+            }
             Ok(Event::Eof) => break,
             Ok(_) => {}
             Err(error) => return Err(error.to_string()),
@@ -66,6 +90,7 @@ struct Frame {
     name: String,
     items: Vec<(String, Value)>,
     scalar: Option<Value>,
+    text: String,
 }
 
 impl Frame {
@@ -100,12 +125,16 @@ impl Frame {
             name,
             items,
             scalar,
+            text: String::new(),
         })
     }
 
     fn finish(mut self) -> (String, Value) {
         let value = match self.scalar.take() {
             Some(scalar) => scalar,
+            None if self.items.is_empty() && !self.text.trim().is_empty() => {
+                Value::Text(self.text.trim().to_string())
+            }
             None => Value::Level(std::mem::take(&mut self.items)),
         };
         (self.name, value)

@@ -3,6 +3,7 @@ mod codec;
 mod container;
 mod error;
 mod image;
+mod legacy;
 mod lv;
 mod meta;
 mod plane;

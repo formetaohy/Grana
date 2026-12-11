@@ -63,6 +63,13 @@ struct ViewSpec {
     component: u32,
 }
 
+struct LegacyData {
+    codestreams: Vec<(u64, u64)>,
+    planes: usize,
+    plane_components: Vec<u32>,
+    cache: std::sync::Mutex<Option<(usize, Arc<plane::DecodedPlane>)>>,
+}
+
 struct Document {
     store: Store,
     format: VoxelFormat,
@@ -78,6 +85,7 @@ struct Document {
     spacing: Spacing,
     calibration: Calibration,
     interval: f32,
+    legacy: Option<LegacyData>,
 }
 
 pub struct Image {
@@ -108,6 +116,9 @@ pub fn dataset_name(path: &Path) -> String {
 impl Document {
     fn open(path: &Path) -> Result<Self, Error> {
         let store = Store::open(path)?;
+        if crate::nd2::legacy::is_legacy(&store) {
+            return Self::open_legacy(store, path);
+        }
         let container = Container::open(&store)?;
         let attributes = chunk_value(
             &container,
@@ -214,27 +225,7 @@ impl Document {
                 (seconds.is_finite() && seconds > 0.0).then_some(seconds)
             })
             .unwrap_or(1.0);
-        let position_count = layout.position_count.max(1);
-        let position_names = loops
-            .iter()
-            .find(|loop_| loop_.kind == LoopKind::XyPosition)
-            .map(|loop_| loop_.position_names.clone())
-            .unwrap_or_default();
-        let scenes = (0..position_count)
-            .map(|position| {
-                let name = if position_count > 1 {
-                    Some(
-                        position_names
-                            .get(position as usize)
-                            .and_then(|held| held.clone())
-                            .unwrap_or_else(|| format!("Position {position}")),
-                    )
-                } else {
-                    None
-                };
-                Scene::new(extent, views.len(), layout.time_count, name)
-            })
-            .collect();
+        let scenes = scenes_of(extent, views.len(), &layout, &loops);
         let frame_chunks = container
             .entries
             .iter()
@@ -263,6 +254,210 @@ impl Document {
             spacing,
             calibration,
             interval,
+            legacy: None,
+        })
+    }
+
+    fn open_legacy(store: Store, path: &Path) -> Result<Self, Error> {
+        let parts = crate::nd2::legacy::open(&store)?;
+        if parts.width == 0 || parts.height == 0 || parts.components == 0 {
+            return Err(Error::metadata(
+                path,
+                "the legacy image header declares an empty image",
+            ));
+        }
+        let decode_at = |index: usize| -> Result<plane::DecodedPlane, Error> {
+            let (offset, len) = parts
+                .codestreams
+                .get(index)
+                .copied()
+                .ok_or_else(|| Error::read(path, format!("codestream {index} is missing")))?;
+            let len = usize::try_from(len)
+                .map_err(|_| Error::metadata(path, "a codestream is too large"))?;
+            let data = store.read(offset, len)?;
+            plane::codestream(&data, path)
+        };
+        let first = decode_at(0)?;
+        if first.width != parts.width
+            || first.height != parts.height
+            || first.components != parts.components
+        {
+            return Err(Error::metadata(
+                path,
+                format!(
+                    "the first codestream measures {} by {} with {} components instead of the {} by {} with {} in the header",
+                    first.width,
+                    first.height,
+                    first.components,
+                    parts.width,
+                    parts.height,
+                    parts.components
+                ),
+            ));
+        }
+        if parts.bits != 0 && first.bit_depth != parts.bits {
+            return Err(Error::metadata(
+                path,
+                format!(
+                    "the first codestream holds {} bit samples instead of the {} in the header",
+                    first.bit_depth, parts.bits
+                ),
+            ));
+        }
+        let bit_depth = if parts.bits == 0 {
+            first.bit_depth
+        } else {
+            parts.bits
+        };
+        let format = match bit_depth {
+            8 => VoxelFormat::U8,
+            16 => VoxelFormat::U16,
+            other => {
+                return Err(Error::unsupported(
+                    path,
+                    format!("legacy samples of {other} bits"),
+                ));
+            }
+        };
+        if first.sample_bytes != format.bytes() {
+            return Err(Error::metadata(
+                path,
+                "the first codestream sample width does not match its bit depth",
+            ));
+        }
+        let mut by_tag: HashMap<String, Vec<lv::Value>> = HashMap::new();
+        for (tag, payload) in &parts.xml {
+            let value = crate::nd2::variant::decode(payload).map_err(|detail| {
+                Error::metadata(path, format!("the '{tag}' metadata box: {detail}"))
+            })?;
+            by_tag.entry(tag.clone()).or_default().push(value);
+        }
+        let frames = by_tag
+            .get("VCAL")
+            .map(Vec::len)
+            .filter(|count| *count > 0)
+            .ok_or_else(|| Error::metadata(path, "the legacy ND2 holds no CalibrationSeq boxes"))?;
+        let vimd = by_tag.get("VIMD").and_then(|values| values.first());
+        let mut planes = vimd.map(meta::planes_from_value).unwrap_or_default();
+        let planes_count = if planes.is_empty() {
+            if parts.codestreams.len() % frames != 0 {
+                return Err(Error::metadata(
+                    path,
+                    "the legacy codestreams do not divide into frames",
+                ));
+            }
+            let count = parts.codestreams.len() / frames;
+            planes = (0..count)
+                .map(|_| PlaneDesc {
+                    component_count: parts.components,
+                    ..PlaneDesc::default()
+                })
+                .collect();
+            count
+        } else {
+            planes.len()
+        };
+        if parts.codestreams.len() != frames * planes_count {
+            return Err(Error::metadata(
+                path,
+                "the legacy codestreams do not match the frames times the planes",
+            ));
+        }
+        let plane_components: Vec<u32> = planes
+            .iter()
+            .map(|plane| plane.component_count.max(1))
+            .collect();
+        for (plane, expected) in plane_components.iter().enumerate() {
+            let decoded = decode_at(plane)?;
+            if decoded.components != *expected
+                || decoded.width != parts.width
+                || decoded.height != parts.height
+                || decoded.bit_depth != bit_depth
+            {
+                return Err(Error::metadata(
+                    path,
+                    format!(
+                        "plane {plane} decodes to {} by {} with {} components at {} bits instead of the declared shape",
+                        decoded.width, decoded.height, decoded.components, decoded.bit_depth
+                    ),
+                ));
+            }
+        }
+        let components: u32 = plane_components.iter().sum();
+        if components == 0 || components > MAX_COMPONENTS {
+            return Err(Error::metadata(
+                path,
+                format!("the legacy image declares {components} components per pixel"),
+            ));
+        }
+        let samples = channel_samples(&planes, components, path)?;
+        let views = views(&planes, &samples);
+        let loops = by_tag
+            .get("AIMD")
+            .and_then(|values| values.first())
+            .or_else(|| by_tag.get("AIM1").and_then(|values| values.first()))
+            .map(meta::loops_from_value)
+            .unwrap_or_default();
+        let frame_count = u32::try_from(frames)
+            .map_err(|_| Error::metadata(path, "the legacy ND2 holds too many frames"))?;
+        let layout = FrameLayout::from_loops(&loops, frame_count)
+            .map_err(|detail| Error::metadata(path, detail))?;
+        let extent =
+            Extent::checked(parts.width, parts.height, layout.depth_count).ok_or_else(|| {
+                Error::metadata(path, "the image extent is outside the supported range")
+            })?;
+        let calibration_um = by_tag
+            .get("ACAL")
+            .and_then(|values| values.first())
+            .and_then(|value| number_at(lv::unwrap_root(value), "Calibration_11"))
+            .or_else(|| {
+                by_tag
+                    .get("VCAL")
+                    .and_then(|values| values.first())
+                    .and_then(|value| number_at(lv::unwrap_root(value), "dCalibration"))
+            });
+        let (spacing, calibration) = spacing_of(calibration_um, &loops, layout.depth_count);
+        let interval = meta::time_increment_ms(&loops)
+            .map(|period| period / 1000.0)
+            .and_then(|seconds| {
+                let seconds = seconds as f32;
+                (seconds.is_finite() && seconds > 0.0).then_some(seconds)
+            })
+            .unwrap_or(1.0);
+        let scenes = scenes_of(extent, views.len(), &layout, &loops);
+        let sample = format.bytes() as u64;
+        let stride = u64::from(parts.width)
+            .checked_mul(u64::from(components))
+            .and_then(|samples| samples.checked_mul(sample))
+            .ok_or_else(|| Error::metadata(path, "the image row is too large"))?;
+        let frame_bytes = stride
+            .checked_mul(u64::from(parts.height))
+            .filter(|bytes| *bytes <= u64::from(u32::MAX))
+            .and_then(|bytes| usize::try_from(bytes).ok())
+            .ok_or_else(|| Error::metadata(path, "a frame is too large"))?;
+        let stride = usize::try_from(stride)
+            .map_err(|_| Error::metadata(path, "the image row is too large"))?;
+        Ok(Self {
+            store,
+            format,
+            compression: 0,
+            stride,
+            frame_bytes,
+            components,
+            layout,
+            views,
+            frame_chunks: HashMap::new(),
+            scenes,
+            extent,
+            spacing,
+            calibration,
+            interval,
+            legacy: Some(LegacyData {
+                codestreams: parts.codestreams,
+                planes: planes_count,
+                plane_components,
+                cache: std::sync::Mutex::new(None),
+            }),
         })
     }
 
@@ -282,7 +477,10 @@ impl Document {
         ranges: &[Range<u32>; 3],
     ) -> Result<Vec<u8>, Error> {
         let path = self.store.path();
-        if self.compression != 0 && self.compression != 2 {
+        if self.legacy.is_some() {
+            return self.legacy_region_bytes(position, time, component, ranges);
+        }
+        if !matches!(self.compression, 0..=2) {
             return Err(Error::unsupported(
                 path,
                 format!(
@@ -324,6 +522,21 @@ impl Document {
                 for line in 0..height {
                     let source_y = ranges[1].start as usize + line;
                     let start = source_y * self.stride + ranges[0].start as usize * pixel_in;
+                    let row = &decoded[start..start + width * pixel_in];
+                    scatter(
+                        &mut target[line * row_out..(line + 1) * row_out],
+                        row,
+                        pixel_in,
+                        component_offset,
+                        sample,
+                    );
+                }
+            } else if self.compression == 1 {
+                let decoded = self.jp2_frame(&chunk, frame)?;
+                let packed_stride = self.extent.x() as usize * pixel_in;
+                for line in 0..height {
+                    let source_y = ranges[1].start as usize + line;
+                    let start = source_y * packed_stride + ranges[0].start as usize * pixel_in;
                     let row = &decoded[start..start + width * pixel_in];
                     scatter(
                         &mut target[line * row_out..(line + 1) * row_out],
@@ -388,6 +601,130 @@ impl Document {
             plane::decoded(store, chunk, frame, frame_bytes)
         })
     }
+
+    fn jp2_frame(&self, chunk: &plane::FrameChunk, frame: u32) -> Result<Arc<Vec<u8>>, Error> {
+        let store = &self.store;
+        let (width, height, components, sample) = (
+            self.extent.x(),
+            self.extent.y(),
+            self.components,
+            self.format.bytes(),
+        );
+        crate::nd2::cache().load((self.store.identity(), chunk.payload_offset), || {
+            plane::jp2(store, chunk, frame, width, height, components, sample)
+        })
+    }
+
+    fn legacy_plane(
+        &self,
+        legacy: &LegacyData,
+        index: usize,
+        offset: u64,
+        len: u64,
+    ) -> Result<Arc<plane::DecodedPlane>, Error> {
+        if let Some((held, plane)) = legacy
+            .cache
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .as_ref()
+            && *held == index
+        {
+            return Ok(Arc::clone(plane));
+        }
+        let len = usize::try_from(len)
+            .map_err(|_| Error::metadata(self.store.path(), "a codestream is too large"))?;
+        let data = self.store.read(offset, len)?;
+        let decoded = Arc::new(plane::codestream(&data, self.store.path())?);
+        *legacy
+            .cache
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some((index, Arc::clone(&decoded)));
+        Ok(decoded)
+    }
+
+    fn legacy_region_bytes(
+        &self,
+        position: u32,
+        time: u32,
+        component: u32,
+        ranges: &[Range<u32>; 3],
+    ) -> Result<Vec<u8>, Error> {
+        let path = self.store.path();
+        let legacy = self
+            .legacy
+            .as_ref()
+            .expect("the legacy branch holds legacy frames");
+        let mut plane_index = legacy.planes;
+        let mut sub = component;
+        for (index, count) in legacy.plane_components.iter().enumerate() {
+            if sub < *count {
+                plane_index = index;
+                break;
+            }
+            sub -= *count;
+        }
+        if plane_index >= legacy.planes {
+            return Err(Error::region(
+                path,
+                "the requested component lies outside the image",
+            ));
+        }
+        let plane_components = legacy.plane_components[plane_index] as usize;
+        let sample = self.format.bytes();
+        let width = (ranges[0].end - ranges[0].start) as usize;
+        let height = (ranges[1].end - ranges[1].start) as usize;
+        let dimensions = [
+            ranges[0].end - ranges[0].start,
+            ranges[1].end - ranges[1].start,
+            ranges[2].end - ranges[2].start,
+        ];
+        let voxels = grana_volume::voxel_count(dimensions, sample)
+            .ok_or_else(|| Error::region(path, "the requested region exceeds the voxel budget"))?;
+        let total = voxels
+            .checked_mul(sample)
+            .ok_or_else(|| Error::region(path, "the requested region exceeds the voxel budget"))?;
+        let mut bytes = vec![0u8; total];
+        let pixel_in = plane_components * sample;
+        let row_out = width * sample;
+        let component_offset = sub as usize * sample;
+        let packed_stride = self.extent.x() as usize * pixel_in;
+        for (index, depth) in ranges[2].clone().enumerate() {
+            let frame = self.layout.frame_index(position, time, depth) as usize;
+            let codestream = frame * legacy.planes + plane_index;
+            let (offset, len) =
+                legacy.codestreams.get(codestream).copied().ok_or_else(|| {
+                    Error::read(path, format!("codestream {codestream} is missing"))
+                })?;
+            let decoded = self.legacy_plane(legacy, codestream, offset, len)?;
+            if decoded.width != self.extent.x()
+                || decoded.height != self.extent.y()
+                || decoded.components as usize != plane_components
+                || decoded.sample_bytes != sample
+            {
+                return Err(Error::metadata(
+                    path,
+                    format!(
+                        "codestream {codestream} decodes to {} by {} with {} components instead of the declared shape",
+                        decoded.width, decoded.height, decoded.components
+                    ),
+                ));
+            }
+            let target = &mut bytes[index * row_out * height..(index + 1) * row_out * height];
+            for line in 0..height {
+                let source_y = ranges[1].start as usize + line;
+                let start = source_y * packed_stride + ranges[0].start as usize * pixel_in;
+                let row = &decoded.data[start..start + width * pixel_in];
+                scatter(
+                    &mut target[line * row_out..(line + 1) * row_out],
+                    row,
+                    pixel_in,
+                    component_offset,
+                    sample,
+                );
+            }
+        }
+        Ok(bytes)
+    }
 }
 
 fn scatter(target: &mut [u8], row: &[u8], pixel_in: usize, component_offset: usize, sample: usize) {
@@ -418,6 +755,42 @@ fn chunk_value(
         });
     }
     Ok(None)
+}
+
+fn scenes_of(
+    extent: Extent,
+    view_count: usize,
+    layout: &FrameLayout,
+    loops: &[meta::Loop],
+) -> Vec<Scene> {
+    let position_count = layout.position_count.max(1);
+    let position_names = loops
+        .iter()
+        .find(|loop_| loop_.kind == LoopKind::XyPosition)
+        .map(|loop_| loop_.position_names.clone())
+        .unwrap_or_default();
+    (0..position_count)
+        .map(|position| {
+            let name = if position_count > 1 {
+                Some(
+                    position_names
+                        .get(position as usize)
+                        .and_then(|held| held.clone())
+                        .unwrap_or_else(|| format!("Position {position}")),
+                )
+            } else {
+                None
+            };
+            Scene::new(extent, view_count, layout.time_count, name)
+        })
+        .collect()
+}
+
+fn number_at(value: &lv::Value, key: &str) -> Option<f64> {
+    value.get(key).and_then(|held| {
+        held.as_f64()
+            .or_else(|| held.as_str().and_then(|text| text.trim().parse().ok()))
+    })
 }
 
 fn pixel_format(attrs: &Attributes) -> Option<VoxelFormat> {
