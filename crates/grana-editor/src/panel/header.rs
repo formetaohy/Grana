@@ -41,9 +41,9 @@ pub(super) fn lead_extent(theme: &Theme) -> f32 {
     SIDEBAR_WIDTH
         - 2.0 * PADDING
         - 2.0 * ITEM_GAP
-        - 2.0 * theme.metrics.control_height
-        - theme.metrics.group_gap
-        - theme.metrics.control_height
+        - 2.0 * theme.metrics.control_height()
+        - theme.metrics.group_gap()
+        - theme.metrics.control_height()
 }
 
 pub(super) fn view<'a>(
@@ -69,7 +69,7 @@ fn navigation<'a>(
     } else {
         grana_i18n::header::hide_sidebar(language)
     };
-    let toggle_size = theme.metrics.control_height;
+    let toggle_size = theme.metrics.control_height();
     let toggle = crate::view::icon_button(
         ctx,
         "sidebar.toggle",
@@ -87,7 +87,7 @@ fn navigation<'a>(
     let project = project(state, language);
     let split = project_split(ctx, &project);
     let settings_open = state.workspace.settings.open;
-    let settings_size = theme.metrics.control_height;
+    let settings_size = theme.metrics.control_height();
     let settings = crate::view::icon_button(
         ctx,
         "header.settings",
@@ -125,7 +125,7 @@ fn project_split<'a>(
 ) -> Element<'a, Message> {
     let theme = *ctx.theme();
     let palette = theme.palette;
-    let inner = theme.metrics.corner_xs;
+    let inner = theme.metrics.corner_xs();
     let project_font = theme.font(Level::Label);
     let dirty = project.dirty;
     let full = ctx
@@ -147,25 +147,25 @@ fn project_split<'a>(
     } else {
         Icon::Cube
     };
-    let lead_element = grana_ui::canvas(Length::Fill, theme.metrics.control_height)
+    let lead_element = grana_ui::canvas(Length::Fill, theme.metrics.control_height())
         .view(
             (title.clone(), dirty, full.to_bits()),
             move |_, painter, info| {
                 let frame = info.rect;
                 let corners = Corners::split_leading(inner)
                     .resolved(frame.size())
-                    .lerp(Corners::all(theme.metrics.corner_sm), info.press);
+                    .lerp(Corners::all(theme.metrics.corner_sm()), info.press);
                 let fill = palette
-                    .surface_container_high
-                    .lerp(palette.surface_container_highest, info.hover)
-                    .lerp(palette.on_surface, 0.08 * info.press);
+                    .surface_container_high()
+                    .lerp(palette.surface_container_highest(), info.hover)
+                    .lerp(palette.on_surface(), 0.08 * info.press);
                 painter.rect(frame, corners, fill);
                 icon::paint(
                     mark,
                     painter,
                     Vec2::new(frame.min.x + 13.5, frame.center().y),
                     15.0,
-                    palette.primary,
+                    palette.primary(),
                     IconStyle::REGULAR,
                 );
                 let title_left = frame.min.x + TITLE_LEFT;
@@ -176,7 +176,7 @@ fn project_split<'a>(
                         Vec2::new(title_left + width, frame.max.y),
                     ),
                     &title,
-                    TextStyle::new(project_font, palette.on_surface).truncating(),
+                    TextStyle::new(project_font, palette.on_surface()).truncating(),
                     Align::Center,
                 );
                 if dirty {
@@ -189,7 +189,7 @@ fn project_split<'a>(
                             Vec2::splat(DIRTY_DOT),
                         ),
                         Corners::capsule(),
-                        palette.tertiary,
+                        palette.tertiary(),
                     );
                 }
             },
@@ -217,7 +217,7 @@ fn project_split<'a>(
     };
     let trail = grana_ui::widget::icon_button(
         trail_icon,
-        theme.metrics.control_height,
+        theme.metrics.control_height(),
         if open { Role::Tonal } else { Role::SurfaceHigh },
         "",
     )
@@ -226,7 +226,7 @@ fn project_split<'a>(
     .press(Message::Noop);
     grana_ui::row()
         .width(Length::Fill)
-        .gap(theme.metrics.group_gap)
+        .gap(theme.metrics.group_gap())
         .align(Align::Center)
         .children([lead, trail])
 }
@@ -237,7 +237,7 @@ fn actions<'a>(
     state: &'a View<'a>,
 ) -> Element<'a, Message> {
     let theme = *ctx.theme();
-    let inner = theme.metrics.corner_xs;
+    let inner = theme.metrics.corner_xs();
     let undo = state.history.undo;
     let redo = state.history.redo;
     let undo_tooltip = undo.map_or_else(
@@ -271,7 +271,7 @@ fn actions<'a>(
             .enabled(redo.is_some())
             .press(Message::Command(Command::Redo));
     let history_group = grana_ui::row()
-        .gap(theme.metrics.group_gap)
+        .gap(theme.metrics.group_gap())
         .align(Align::Center)
         .children([undo_element, redo_element]);
 
@@ -313,7 +313,7 @@ fn actions<'a>(
         sliced,
     ));
     let tools_group = grana_ui::row()
-        .gap(theme.metrics.group_gap)
+        .gap(theme.metrics.group_gap())
         .align(Align::Center)
         .children([fit, slice_btn]);
 
@@ -378,7 +378,7 @@ fn transfer<'a>(
             .named("header.transfer")
             .gap(6.0)
             .padding(Edges::symmetric(10.0, 0.0))
-            .height(Length::Fixed(theme.metrics.control_height))
+            .height(Length::Fixed(theme.metrics.control_height()))
             .align(Align::Center)
             .background(theme.surface(Role::SurfaceHigh, State::Rest))
             .shaped(Corners::capsule())
@@ -387,12 +387,12 @@ fn transfer<'a>(
                 grana_ui::widget::icon(
                     Icon::Globe,
                     15.0,
-                    palette.on_surface_variant,
+                    palette.on_surface_variant(),
                     IconStyle::REGULAR,
                 ),
                 grana_ui::text(
                     label,
-                    TextStyle::new(theme.font(Level::Caption), palette.on_surface_variant),
+                    TextStyle::new(theme.font(Level::Caption), palette.on_surface_variant()),
                 ),
             ]),
     )
@@ -448,7 +448,7 @@ fn export<'a>(ctx: &mut BuildContext<'_, Message>, state: &'a View<'a>) -> Eleme
         ctx,
         "header.export",
         Icon::Export,
-        ctx.theme().metrics.control_height,
+        ctx.theme().metrics.control_height(),
         role,
         label,
         message,

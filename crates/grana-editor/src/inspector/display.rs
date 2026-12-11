@@ -193,8 +193,8 @@ pub(super) fn display<'a>(
     let transfer = scene.channels[index].transfer().clone();
     let gradient = transfer_colors(&transfer);
     let width = card_width();
-    let group_gap = theme.metrics.group_gap;
-    let inner_sm = theme.metrics.corner_sm;
+    let group_gap = theme.metrics.group_gap();
+    let inner_sm = theme.metrics.corner_sm();
     let language = ctx.language();
     let mut children = Vec::new();
     children.push(view::card_title(
@@ -224,7 +224,7 @@ pub(super) fn display<'a>(
             (minimum.clone(), maximum.clone()),
             move |_, painter, info| {
                 let rect = info.rect;
-                let style = TextStyle::new(mono, palette.on_surface_variant);
+                let style = TextStyle::new(mono, palette.on_surface_variant());
                 painter.text_in(
                     Rect::from_min_size(rect.min, Vec2::new(rect.width() * 0.5, rect.height())),
                     &minimum,
@@ -234,7 +234,7 @@ pub(super) fn display<'a>(
                 painter.text_in(
                     rect,
                     &maximum,
-                    TextStyle::new(mono, palette.on_surface_variant).aligned(Align::End),
+                    TextStyle::new(mono, palette.on_surface_variant()).aligned(Align::End),
                     Align::Center,
                 );
             },
@@ -491,8 +491,8 @@ pub(super) fn display<'a>(
             let sigma = voxel.max(0.05);
             let radius = (10.0 * voxel).max(1.0);
             let half = (width - group_gap) * 0.5;
-            let outer = theme.metrics.corner_md;
-            let inner = theme.metrics.corner_xs;
+            let outer = theme.metrics.corner_md();
+            let inner = theme.metrics.corner_xs();
             ops.push(
                 grana_ui::column().gap(group_gap).children([
                     grana_ui::row()
@@ -808,7 +808,7 @@ fn arithmetic_fields<'a>(
     let language = ctx.language();
     let terms = spec.terms().to_vec();
     let offset = spec.offset();
-    let gap = ctx.theme().metrics.group_gap;
+    let gap = ctx.theme().metrics.group_gap();
     let choices = (0..channel)
         .map(|candidate| (candidate, scene.channel(candidate).name().to_string()))
         .collect::<Vec<(usize, String)>>();

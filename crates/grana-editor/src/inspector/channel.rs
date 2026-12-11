@@ -25,7 +25,7 @@ pub(super) fn channels<'a>(
     for index in 0..count {
         rows.push(channel_row(ctx, state, index, count));
     }
-    let group_gap = ctx.theme().metrics.group_gap;
+    let group_gap = ctx.theme().metrics.group_gap();
     let list = grana_ui::column().gap(group_gap).children(rows);
     grana_ui::column().gap(4.0).children([header, list])
 }
@@ -51,10 +51,15 @@ pub(super) fn channel_row<'a>(
         theme.font(Level::Body).medium()
     };
     let mono = theme.font(Level::Monospace);
-    let switch_left = metrics.switch_width + 12.0;
+    let switch_left = metrics.switch_width() + 12.0;
     let width = panel_width() - switch_left;
-    let corners =
-        Corners::group_vertical(index, count, metrics.corner_lg, metrics.corner_xs, active);
+    let corners = Corners::group_vertical(
+        index,
+        count,
+        metrics.corner_lg(),
+        metrics.corner_xs(),
+        active,
+    );
     let canvas = grana_ui::canvas(Length::Fixed(width), CHANNEL_ROW)
         .view(
             (
@@ -71,12 +76,12 @@ pub(super) fn channel_row<'a>(
                     Rect::from_min_max(rect.min, Vec2::new(rect.max.x + switch_left, rect.max.y));
                 let fill = if active {
                     palette
-                        .secondary_container
-                        .lerp(palette.on_secondary_container, 0.06 * info.hover)
+                        .secondary_container()
+                        .lerp(palette.on_secondary_container(), 0.06 * info.hover)
                 } else {
                     palette
-                        .surface_container
-                        .lerp(palette.surface_container_high, info.hover)
+                        .surface_container()
+                        .lerp(palette.surface_container_high(), info.hover)
                 };
                 painter.rect(full, corners, fill);
                 let dot = Rect::from_center_size(
@@ -107,9 +112,9 @@ pub(super) fn channel_row<'a>(
                         badge,
                         Corners::capsule(),
                         if active {
-                            palette.on_secondary_container.with_alpha(0.12)
+                            palette.on_secondary_container().with_alpha(0.12)
                         } else {
-                            palette.surface_container_highest
+                            palette.surface_container_highest()
                         },
                     );
                     painter.text_in(
@@ -118,9 +123,9 @@ pub(super) fn channel_row<'a>(
                         TextStyle::new(
                             mono,
                             if active {
-                                palette.on_secondary_container
+                                palette.on_secondary_container()
                             } else {
-                                palette.on_surface_variant
+                                palette.on_surface_variant()
                             },
                         )
                         .aligned(Align::Center),
@@ -131,11 +136,11 @@ pub(super) fn channel_row<'a>(
                     rect.max.x - 6.0
                 };
                 let color = if !enabled {
-                    palette.outline
+                    palette.outline()
                 } else if active {
-                    palette.on_secondary_container
+                    palette.on_secondary_container()
                 } else {
-                    palette.on_surface
+                    palette.on_surface()
                 };
                 painter.text_in(
                     Rect::from_min_max(
@@ -159,7 +164,7 @@ pub(super) fn channel_row<'a>(
             })
         });
     let gap = grana_ui::canvas(
-        Length::Fixed(switch_left - metrics.switch_width - SWITCH_TRAIL),
+        Length::Fixed(switch_left - metrics.switch_width() - SWITCH_TRAIL),
         0.0,
     )
     .view_static(|_painter, _info| {});

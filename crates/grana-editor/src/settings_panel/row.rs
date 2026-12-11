@@ -26,7 +26,8 @@ pub(super) fn section<'a>(
         .padding(Edges::all(CARD_INSET))
         .gap(2.0)
         .background(
-            Surface::fill(theme.palette.surface_container).with_corners(Corners::all(CARD_RADIUS)),
+            Surface::fill(theme.palette.surface_container())
+                .with_corners(Corners::all(CARD_RADIUS)),
         )
         .clipped()
         .children(rows);
@@ -35,7 +36,7 @@ pub(super) fn section<'a>(
     };
     let label = ctx.text(
         title,
-        TextStyle::new(theme.font(Level::Label), theme.palette.on_surface_variant),
+        TextStyle::new(theme.font(Level::Label), theme.palette.on_surface_variant()),
     );
     let head = grana_ui::row()
         .width(Length::Fill)
@@ -63,9 +64,9 @@ pub(super) fn action<'a>(
 ) -> Element<'a, Message> {
     let theme = *ctx.theme();
     let color = if enabled {
-        theme.palette.on_surface_variant
+        theme.palette.on_surface_variant()
     } else {
-        theme.palette.on_surface_variant.with_alpha(0.38)
+        theme.palette.on_surface_variant().with_alpha(0.38)
     };
     let row = frame(
         ctx,
@@ -156,19 +157,19 @@ fn frame<'a>(
     let theme = *ctx.theme();
     let palette = theme.palette;
     let title_color = if enabled {
-        palette.on_surface
+        palette.on_surface()
     } else {
-        palette.on_surface.with_alpha(0.38)
+        palette.on_surface().with_alpha(0.38)
     };
     let detail_color = if enabled {
-        palette.outline
+        palette.outline()
     } else {
-        palette.outline.with_alpha(0.38)
+        palette.outline().with_alpha(0.38)
     };
     let icon_color = if enabled {
-        palette.on_surface_variant
+        palette.on_surface_variant()
     } else {
-        palette.on_surface_variant.with_alpha(0.38)
+        palette.on_surface_variant().with_alpha(0.38)
     };
     let mut lines = vec![
         ctx.text(title, TextStyle::new(theme.font(Level::Body), title_color))
@@ -203,5 +204,5 @@ fn frame<'a>(
 }
 
 fn hover(theme: grana_ui::Theme) -> Surface {
-    Surface::fill(theme.palette.surface_container_high).with_corners(Corners::all(ROW_RADIUS))
+    Surface::fill(theme.palette.surface_container_high()).with_corners(Corners::all(ROW_RADIUS))
 }

@@ -63,7 +63,7 @@ pub(crate) fn view<'a>(
         .gap(PANE_GAP)
         .children([navigation, content]);
     let mut surface = theme.surface(Role::Dialog, State::Rest);
-    surface.fill = Fill::Solid(theme.palette.surface_container_low);
+    surface.fill = Fill::Solid(theme.palette.surface_container_low());
     surface.corners = Corners::all(SHEET_RADIUS);
     let dialog = grana_ui::column()
         .at(sheet.rect)
@@ -84,7 +84,7 @@ fn header<'a>(ctx: &mut BuildContext<'_, Message>, open: bool) -> Element<'a, Me
     let title = ctx
         .text(
             grana_i18n::export::title(ctx.language()),
-            TextStyle::new(theme.font(Level::Display), theme.palette.on_surface),
+            TextStyle::new(theme.font(Level::Display), theme.palette.on_surface()),
         )
         .width(Length::Fill);
     let close = ctx
@@ -140,21 +140,21 @@ fn nav_item<'a>(
     let palette = theme.palette;
     let corners = Corners::capsule();
     let color = if selected {
-        palette.on_secondary_container
+        palette.on_secondary_container()
     } else {
-        palette.on_surface_variant
+        palette.on_surface_variant()
     };
     let base = if selected {
-        Surface::fill(palette.secondary_container).with_corners(corners)
+        Surface::fill(palette.secondary_container()).with_corners(corners)
     } else {
         Surface::NONE
     };
     let hover = Surface::fill(if selected {
         palette
-            .secondary_container
-            .lerp(palette.on_secondary_container, 0.08)
+            .secondary_container()
+            .lerp(palette.on_secondary_container(), 0.08)
     } else {
-        palette.surface_container_high
+        palette.surface_container_high()
     })
     .with_corners(corners);
     let symbol = ctx.icon(
@@ -604,7 +604,7 @@ fn formats<'a>(
     scope: MeshScope,
     open: bool,
 ) -> Element<'a, Message> {
-    let inner = ctx.theme().metrics.corner_xs;
+    let inner = ctx.theme().metrics.corner_xs();
     let mut children = Vec::with_capacity(MESH_FORMATS.len());
     for (index, format) in MESH_FORMATS.into_iter().enumerate() {
         let button = ctx
@@ -647,14 +647,19 @@ fn mesh_rows<'a>(
         let active = index == mesh.done;
         let theme = *ctx.theme();
         let color = match written || active {
-            true => theme.palette.on_surface,
-            false => theme.palette.on_surface_variant,
+            true => theme.palette.on_surface(),
+            false => theme.palette.on_surface_variant(),
         };
         let name = ctx
             .text(set.name(), TextStyle::new(theme.font(Level::Body), color))
             .width(Length::Fill);
         let status = match (written, active) {
-            (true, _) => ctx.icon(Icon::Check, 16.0, theme.palette.primary, IconStyle::FILLED),
+            (true, _) => ctx.icon(
+                Icon::Check,
+                16.0,
+                theme.palette.primary(),
+                IconStyle::FILLED,
+            ),
             (false, true) if mesh.total > 0 => ctx.caption(&grana_i18n::export::exporting_frames(
                 ctx.language(),
                 mesh.done as u32 + 1,
@@ -945,7 +950,7 @@ fn buttons<'a>(
     key: &str,
     children: Vec<Element<'a, Message>>,
 ) -> Element<'a, Message> {
-    let gap = ctx.theme().metrics.group_gap;
+    let gap = ctx.theme().metrics.group_gap();
     grana_ui::row()
         .named(key)
         .width(Length::Fill)
@@ -986,7 +991,7 @@ fn combo<'a>(
     let theme = *ctx.theme();
     let palette = theme.palette;
     let label = labels.get(selected).cloned().unwrap_or_default();
-    let style = TextStyle::new(theme.font(Level::Label), palette.on_surface).truncating();
+    let style = TextStyle::new(theme.font(Level::Label), palette.on_surface()).truncating();
     let rest = theme.surface(Role::Field, State::Rest);
     let hover = theme.surface(Role::Field, State::Hover);
     let anchor = grana_ui::canvas(Length::Fixed(width), 30.0)
@@ -1007,7 +1012,7 @@ fn combo<'a>(
                 Vec2::new(info.rect.max.x - 12.0, info.rect.center().y),
                 16.0,
                 std::f32::consts::FRAC_PI_2,
-                palette.on_surface_variant,
+                palette.on_surface_variant(),
                 IconStyle::REGULAR,
             );
         })

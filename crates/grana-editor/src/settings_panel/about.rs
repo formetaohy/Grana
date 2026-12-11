@@ -54,7 +54,7 @@ fn identity<'a>(ctx: &mut BuildContext<'_, Message>) -> Element<'a, Message> {
     let name = ctx
         .text(
             "Grana",
-            TextStyle::new(theme.font(Level::Display), palette.on_surface),
+            TextStyle::new(theme.font(Level::Display), palette.on_surface()),
         )
         .width(Length::Fill);
     let version = ctx.text(
@@ -63,10 +63,10 @@ fn identity<'a>(ctx: &mut BuildContext<'_, Message>) -> Element<'a, Message> {
             grana_i18n::settings::version(language),
             env!("CARGO_PKG_VERSION")
         ),
-        TextStyle::new(theme.font(Level::Caption), palette.on_surface_variant),
+        TextStyle::new(theme.font(Level::Caption), palette.on_surface_variant()),
     );
     let mut surface = theme.surface(Role::CardElevated, State::Rest);
-    surface.fill = Fill::Solid(palette.surface_container_high);
+    surface.fill = Fill::Solid(palette.surface_container_high());
     surface.corners = Corners::all(24.0);
     grana_ui::row()
         .width(Length::Fill)

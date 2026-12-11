@@ -64,7 +64,7 @@ pub fn view<'a>(
             content(ctx, workspace, open),
         ]);
     let mut surface = theme.surface(Role::Dialog, State::Rest);
-    surface.fill = Fill::Solid(theme.palette.surface_container_low);
+    surface.fill = Fill::Solid(theme.palette.surface_container_low());
     surface.corners = Corners::all(SHEET_RADIUS);
     let dialog = grana_ui::column()
         .at(sheet.rect)
@@ -85,7 +85,7 @@ fn header<'a>(ctx: &mut BuildContext<'_, Message>, open: bool) -> Element<'a, Me
     let title = ctx
         .text(
             grana_i18n::settings::title(ctx.language()),
-            TextStyle::new(theme.font(Level::Display), theme.palette.on_surface),
+            TextStyle::new(theme.font(Level::Display), theme.palette.on_surface()),
         )
         .width(Length::Fill);
     let close = ctx
@@ -136,21 +136,21 @@ fn nav_item<'a>(
     let palette = theme.palette;
     let corners = Corners::capsule();
     let color = if selected {
-        palette.on_secondary_container
+        palette.on_secondary_container()
     } else {
-        palette.on_surface_variant
+        palette.on_surface_variant()
     };
     let base = if selected {
-        Surface::fill(palette.secondary_container).with_corners(corners)
+        Surface::fill(palette.secondary_container()).with_corners(corners)
     } else {
         Surface::NONE
     };
     let hover = Surface::fill(if selected {
         palette
-            .secondary_container
-            .lerp(palette.on_secondary_container, 0.08)
+            .secondary_container()
+            .lerp(palette.on_secondary_container(), 0.08)
     } else {
-        palette.surface_container_high
+        palette.surface_container_high()
     })
     .with_corners(corners);
     let item = grana_ui::row()

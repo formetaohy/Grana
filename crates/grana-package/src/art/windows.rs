@@ -23,22 +23,30 @@ pub(crate) fn write(dir: &Path) -> io::Result<()> {
         let suffix = suffix(scale);
         surface(scale, &palette).write(&dir.join(format!("surface{suffix}.png")))?;
         mark(scale).write(&dir.join(format!("mark{suffix}.png")))?;
-        primary(scale, palette.primary, 22.0).write(&dir.join(format!("primary{suffix}.png")))?;
-        primary(scale, palette.primary.lerp(palette.on_primary, 0.08), 22.0)
-            .write(&dir.join(format!("primary-hover{suffix}.png")))?;
-        primary(scale, palette.primary.lerp(palette.on_primary, 0.12), 12.0)
-            .write(&dir.join(format!("primary-pressed{suffix}.png")))?;
+        primary(scale, palette.primary(), 22.0).write(&dir.join(format!("primary{suffix}.png")))?;
+        primary(
+            scale,
+            palette.primary().lerp(palette.on_primary(), 0.08),
+            22.0,
+        )
+        .write(&dir.join(format!("primary-hover{suffix}.png")))?;
+        primary(
+            scale,
+            palette.primary().lerp(palette.on_primary(), 0.12),
+            12.0,
+        )
+        .write(&dir.join(format!("primary-pressed{suffix}.png")))?;
         primary_focus(scale, &palette).write(&dir.join(format!("primary-focus{suffix}.png")))?;
         ghost(scale, Color::TRANSPARENT).write(&dir.join(format!("ghost{suffix}.png")))?;
-        ghost(scale, palette.on_surface.with_alpha(0.08))
+        ghost(scale, palette.on_surface().with_alpha(0.08))
             .write(&dir.join(format!("ghost-hover{suffix}.png")))?;
-        ghost(scale, palette.on_surface.with_alpha(0.12))
+        ghost(scale, palette.on_surface().with_alpha(0.12))
             .write(&dir.join(format!("ghost-pressed{suffix}.png")))?;
         ghost_focus(scale, &palette).write(&dir.join(format!("ghost-focus{suffix}.png")))?;
         close(scale, &palette, None).write(&dir.join(format!("close{suffix}.png")))?;
-        close(scale, &palette, Some(palette.on_surface.with_alpha(0.08)))
+        close(scale, &palette, Some(palette.on_surface().with_alpha(0.08)))
             .write(&dir.join(format!("close-hover{suffix}.png")))?;
-        close(scale, &palette, Some(palette.on_surface.with_alpha(0.12)))
+        close(scale, &palette, Some(palette.on_surface().with_alpha(0.12)))
             .write(&dir.join(format!("close-pressed{suffix}.png")))?;
         track(scale, &palette).write(&dir.join(format!("track{suffix}.png")))?;
     }
@@ -52,16 +60,16 @@ pub(crate) fn write(dir: &Path) -> io::Result<()> {
 fn surface(scale: u32, palette: &Palette) -> Canvas {
     let size = scale as f32;
     let mut canvas = Canvas::new((WIDTH * size) as u32, (HEIGHT * size) as u32);
-    canvas.fill(palette.surface);
+    canvas.fill(palette.surface());
     canvas.glow(
         (700.0 * size, 20.0 * size),
         520.0 * size,
-        palette.primary.with_alpha(0.11),
+        palette.primary().with_alpha(0.11),
     );
     canvas.glow(
         (760.0 * size, 470.0 * size),
         380.0 * size,
-        palette.tertiary.with_alpha(0.06),
+        palette.tertiary().with_alpha(0.06),
     );
     canvas.rounded(
         Area::new(540.0, 320.0, 300.0, 190.0).scaled(size),
@@ -102,7 +110,7 @@ fn primary(scale: u32, color: Color, radius: f32) -> Canvas {
 
 fn primary_focus(scale: u32, palette: &Palette) -> Canvas {
     let size = scale as f32;
-    let mut canvas = primary(scale, palette.primary, 22.0);
+    let mut canvas = primary(scale, palette.primary(), 22.0);
     canvas.ring(
         Area::new(
             2.5 * size,
@@ -112,7 +120,7 @@ fn primary_focus(scale: u32, palette: &Palette) -> Canvas {
         ),
         19.5 * size,
         1.6 * size,
-        palette.on_primary.with_alpha(0.85),
+        palette.on_primary().with_alpha(0.85),
     );
     canvas
 }
@@ -142,7 +150,7 @@ fn ghost_focus(scale: u32, palette: &Palette) -> Canvas {
         ),
         20.5 * size,
         1.2 * size,
-        palette.outline.with_alpha(0.9),
+        palette.outline().with_alpha(0.9),
     );
     canvas
 }
@@ -165,7 +173,7 @@ fn close(scale: u32, palette: &Palette, background: Option<Color>) -> Canvas {
             (center.0 + arm, center.1 - arm),
         ),
     ] {
-        canvas.line(from, to, 1.35 * size, palette.on_surface_variant);
+        canvas.line(from, to, 1.35 * size, palette.on_surface_variant());
     }
     canvas
 }
@@ -176,7 +184,7 @@ fn track(scale: u32, palette: &Palette) -> Canvas {
     canvas.rounded(
         Area::new(0.0, 0.0, TRACK_WIDTH * size, TRACK_HEIGHT * size),
         TRACK_HEIGHT * size * 0.5,
-        palette.surface_container_highest,
+        palette.surface_container_highest(),
     );
     canvas
 }
@@ -184,7 +192,7 @@ fn track(scale: u32, palette: &Palette) -> Canvas {
 fn fill(palette: &Palette) -> Canvas {
     let mut canvas = Canvas::new(4, 8);
     for y in 0..8 {
-        canvas.set(1, y, palette.primary);
+        canvas.set(1, y, palette.primary());
     }
     canvas
 }

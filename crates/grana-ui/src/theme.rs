@@ -98,37 +98,37 @@ impl std::hash::Hash for TypeStyle {
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Palette {
-    pub surface_dim: Color,
-    pub surface: Color,
+    pub(crate) surface_dim: Color,
+    pub(crate) surface: Color,
     pub(crate) surface_bright: Color,
-    pub surface_container_lowest: Color,
-    pub surface_container_low: Color,
-    pub surface_container: Color,
-    pub surface_container_high: Color,
-    pub surface_container_highest: Color,
-    pub on_surface: Color,
-    pub on_surface_variant: Color,
-    pub outline: Color,
-    pub outline_variant: Color,
-    pub primary: Color,
-    pub on_primary: Color,
-    pub primary_container: Color,
-    pub on_primary_container: Color,
+    pub(crate) surface_container_lowest: Color,
+    pub(crate) surface_container_low: Color,
+    pub(crate) surface_container: Color,
+    pub(crate) surface_container_high: Color,
+    pub(crate) surface_container_highest: Color,
+    pub(crate) on_surface: Color,
+    pub(crate) on_surface_variant: Color,
+    pub(crate) outline: Color,
+    pub(crate) outline_variant: Color,
+    pub(crate) primary: Color,
+    pub(crate) on_primary: Color,
+    pub(crate) primary_container: Color,
+    pub(crate) on_primary_container: Color,
     pub(crate) secondary: Color,
     pub(crate) on_secondary: Color,
-    pub secondary_container: Color,
-    pub on_secondary_container: Color,
-    pub tertiary: Color,
+    pub(crate) secondary_container: Color,
+    pub(crate) on_secondary_container: Color,
+    pub(crate) tertiary: Color,
     pub(crate) on_tertiary: Color,
-    pub tertiary_container: Color,
-    pub on_tertiary_container: Color,
-    pub error: Color,
+    pub(crate) tertiary_container: Color,
+    pub(crate) on_tertiary_container: Color,
+    pub(crate) error: Color,
     pub(crate) on_error: Color,
-    pub error_container: Color,
-    pub on_error_container: Color,
-    pub warning: Color,
-    pub success: Color,
-    pub scrim: Color,
+    pub(crate) error_container: Color,
+    pub(crate) on_error_container: Color,
+    pub(crate) warning: Color,
+    pub(crate) success: Color,
+    pub(crate) scrim: Color,
 }
 
 impl Palette {
@@ -168,6 +168,110 @@ impl Palette {
         }
     }
 
+    pub fn surface_dim(self) -> Color {
+        self.surface_dim
+    }
+
+    pub fn surface(self) -> Color {
+        self.surface
+    }
+
+    pub fn surface_container_lowest(self) -> Color {
+        self.surface_container_lowest
+    }
+
+    pub fn surface_container_low(self) -> Color {
+        self.surface_container_low
+    }
+
+    pub fn surface_container(self) -> Color {
+        self.surface_container
+    }
+
+    pub fn surface_container_high(self) -> Color {
+        self.surface_container_high
+    }
+
+    pub fn surface_container_highest(self) -> Color {
+        self.surface_container_highest
+    }
+
+    pub fn on_surface(self) -> Color {
+        self.on_surface
+    }
+
+    pub fn on_surface_variant(self) -> Color {
+        self.on_surface_variant
+    }
+
+    pub fn outline(self) -> Color {
+        self.outline
+    }
+
+    pub fn outline_variant(self) -> Color {
+        self.outline_variant
+    }
+
+    pub fn primary(self) -> Color {
+        self.primary
+    }
+
+    pub fn on_primary(self) -> Color {
+        self.on_primary
+    }
+
+    pub fn primary_container(self) -> Color {
+        self.primary_container
+    }
+
+    pub fn on_primary_container(self) -> Color {
+        self.on_primary_container
+    }
+
+    pub fn secondary_container(self) -> Color {
+        self.secondary_container
+    }
+
+    pub fn on_secondary_container(self) -> Color {
+        self.on_secondary_container
+    }
+
+    pub fn tertiary(self) -> Color {
+        self.tertiary
+    }
+
+    pub fn tertiary_container(self) -> Color {
+        self.tertiary_container
+    }
+
+    pub fn on_tertiary_container(self) -> Color {
+        self.on_tertiary_container
+    }
+
+    pub fn error(self) -> Color {
+        self.error
+    }
+
+    pub fn error_container(self) -> Color {
+        self.error_container
+    }
+
+    pub fn on_error_container(self) -> Color {
+        self.on_error_container
+    }
+
+    pub fn warning(self) -> Color {
+        self.warning
+    }
+
+    pub fn success(self) -> Color {
+        self.success
+    }
+
+    pub fn scrim(self) -> Color {
+        self.scrim
+    }
+
     pub fn series(self) -> [Color; 6] {
         [
             self.primary,
@@ -182,31 +286,69 @@ impl Palette {
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Metrics {
-    pub control_height: f32,
+    pub(crate) control_height: f32,
     pub(crate) row_height: f32,
-    pub gap: f32,
-    pub group_gap: f32,
-    pub corner_xs: f32,
-    pub corner_sm: f32,
-    pub corner_md: f32,
-    pub corner_lg: f32,
-    pub corner_xl: f32,
+    pub(crate) group_gap: f32,
+    pub(crate) corner_xs: f32,
+    pub(crate) corner_sm: f32,
+    pub(crate) corner_md: f32,
+    pub(crate) corner_lg: f32,
+    pub(crate) corner_xl: f32,
     pub(crate) corner_xxl: f32,
-    pub slider_track: f32,
-    pub slider_gap: f32,
+    pub(crate) slider_track: f32,
+    pub(crate) slider_gap: f32,
     pub(crate) slider_handle_width: f32,
     pub(crate) slider_handle_height: f32,
-    pub switch_width: f32,
+    pub(crate) switch_width: f32,
     pub(crate) switch_height: f32,
     pub(crate) spinner: f32,
 }
 
 impl Metrics {
+    pub fn control_height(self) -> f32 {
+        self.control_height
+    }
+
+    pub fn group_gap(self) -> f32 {
+        self.group_gap
+    }
+
+    pub fn corner_xs(self) -> f32 {
+        self.corner_xs
+    }
+
+    pub fn corner_sm(self) -> f32 {
+        self.corner_sm
+    }
+
+    pub fn corner_md(self) -> f32 {
+        self.corner_md
+    }
+
+    pub fn corner_lg(self) -> f32 {
+        self.corner_lg
+    }
+
+    pub fn corner_xl(self) -> f32 {
+        self.corner_xl
+    }
+
+    pub fn slider_track(self) -> f32 {
+        self.slider_track
+    }
+
+    pub fn slider_gap(self) -> f32 {
+        self.slider_gap
+    }
+
+    pub fn switch_width(self) -> f32 {
+        self.switch_width
+    }
+
     pub(crate) const fn expressive() -> Self {
         Self {
             control_height: 30.0,
             row_height: 32.0,
-            gap: 6.0,
             group_gap: 2.0,
             corner_xs: 4.0,
             corner_sm: 8.0,

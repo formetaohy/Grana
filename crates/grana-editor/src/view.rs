@@ -53,7 +53,7 @@ pub(crate) fn disclosure_group_card<'a>(
     open: bool,
 ) -> View<'a> {
     let filled = open && !children.is_empty();
-    let radius = ctx.theme().metrics.corner_lg;
+    let radius = ctx.theme().metrics.corner_lg();
     let band = Band::new(
         Edges {
             left: CARD_PADDING,

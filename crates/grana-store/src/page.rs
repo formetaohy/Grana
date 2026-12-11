@@ -134,6 +134,10 @@ impl<T: Decode> Page<T> {
     pub fn source(&self) -> crate::store::Source {
         self.store.source(self.id.raw())
     }
+
+    pub fn seekable_source(&self) -> Result<Option<(u64, crate::store::RangeReader)>, Error> {
+        self.store.seekable_source(self.id.raw())
+    }
 }
 
 impl<T> Drop for Page<T> {

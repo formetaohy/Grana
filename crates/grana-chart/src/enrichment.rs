@@ -41,11 +41,11 @@ pub(crate) fn paint(
             let pair = enrichment.pair(row, column);
             let weight = (pair.z().abs() / ceiling).clamp(0.0, 1.0) as f32;
             let tint = if pair.z() >= 0.0 {
-                palette.error
+                palette.error()
             } else {
-                palette.primary
+                palette.primary()
             };
-            let color = palette.surface_container_low.lerp(tint, weight);
+            let color = palette.surface_container_low().lerp(tint, weight);
             let left = frame.min.x + size.x * column as f32 + 0.5 * gap;
             let right = frame.min.x + size.x * (column + 1) as f32 - 0.5 * gap;
             let top = frame.max.y - size.y * (row + 1) as f32 + 0.5 * gap;
@@ -61,7 +61,7 @@ pub(crate) fn paint(
         }
     }
     let step = count.div_ceil(LABEL_LIMIT).max(1);
-    let label = TextStyle::new(metrics.caption, palette.on_surface_variant);
+    let label = TextStyle::new(metrics.caption, palette.on_surface_variant());
     let height = (size.y * step as f32).max(14.0);
     let left = Rect::from_min_max(
         Vec2::new(frame.min.x - LABEL_WIDTH, frame.min.y),

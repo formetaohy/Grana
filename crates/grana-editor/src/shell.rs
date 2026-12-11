@@ -41,8 +41,8 @@ pub(crate) fn view<'a>(
     let palette = theme.palette;
     let shown = view.recent.len().min(crate::RECENT_LIMIT);
     let glow = Rect::from_min_size(full.min, Vec2::new(full.width(), 0.62 * full.height()));
-    let primary = palette.primary;
-    let panel_color = palette.surface_container_low;
+    let primary = palette.primary();
+    let panel_color = palette.surface_container_low();
     let mut elements = vec![
         grana_ui::canvas(Length::Fill, full.height())
             .view_static(move |painter, info| {
@@ -119,7 +119,7 @@ fn hero_header<'a>(
             painter.text_in(
                 info.rect,
                 "Grana",
-                TextStyle::new(display, palette.on_surface),
+                TextStyle::new(display, palette.on_surface()),
                 Align::Center,
             );
         },
@@ -151,9 +151,9 @@ fn status_banner<'a>(ctx: &mut BuildContext<'_, Message>, status: &Status) -> El
     let theme = *ctx.theme();
     let palette = theme.palette;
     let (bg, fg) = if status.error {
-        (palette.error_container, palette.on_error_container)
+        (palette.error_container(), palette.on_error_container())
     } else {
-        (palette.surface_container, palette.on_surface)
+        (palette.surface_container(), palette.on_surface())
     };
     let mut row = Vec::new();
     if status.busy {
@@ -181,7 +181,7 @@ fn status_banner<'a>(ctx: &mut BuildContext<'_, Message>, status: &Status) -> El
     }
     let mut surface = theme.surface(Role::Card, State::Rest);
     surface.fill = Fill::Solid(bg);
-    surface.corners = Corners::all(theme.metrics.corner_md);
+    surface.corners = Corners::all(theme.metrics.corner_md());
     grana_ui::row()
         .width(Length::Fill)
         .padding(Edges::symmetric(14.0, 10.0))
@@ -197,8 +197,8 @@ fn open_bento<'a>(
 ) -> Element<'a, Message> {
     let theme = *ctx.theme();
     let language = ctx.language();
-    let inner = theme.metrics.corner_xs;
-    let gap = theme.metrics.group_gap;
+    let inner = theme.metrics.corner_xs();
+    let gap = theme.metrics.group_gap();
     let content_width = PANEL_WIDTH - 2.0 * PANEL_PADDING;
     let menu_key = Key::new("shell.open.menu");
     let open = ctx.popup_open(menu_key);
@@ -469,9 +469,9 @@ fn recovery_block<'a>(
     let saved = ago(language, recovery.age);
     let detail = grana_i18n::shell::saved_detail(language, &recovery.detail, &saved);
     let mut surface = theme.surface(Role::Card, State::Rest);
-    surface.fill = Fill::Solid(palette.tertiary_container);
-    let inner = theme.metrics.corner_xs;
-    let gap = theme.metrics.group_gap;
+    surface.fill = Fill::Solid(palette.tertiary_container());
+    let inner = theme.metrics.corner_xs();
+    let gap = theme.metrics.group_gap();
     grana_ui::column()
         .padding(Edges::all(12.0))
         .gap(8.0)
@@ -483,7 +483,7 @@ fn recovery_block<'a>(
                 .children([
                     grana_ui::text(
                         headline,
-                        TextStyle::new(theme.font(Level::Title), palette.on_tertiary_container)
+                        TextStyle::new(theme.font(Level::Title), palette.on_tertiary_container())
                             .truncating(),
                     )
                     .width(Length::Fill),
@@ -491,7 +491,7 @@ fn recovery_block<'a>(
                         detail,
                         TextStyle::new(
                             theme.font(Level::Caption),
-                            palette.on_tertiary_container.with_alpha(0.78),
+                            palette.on_tertiary_container().with_alpha(0.78),
                         )
                         .truncating(),
                     ),
@@ -543,7 +543,7 @@ fn recent_block<'a>(
     }
     let theme = *ctx.theme();
     let palette = theme.palette;
-    let header_style = TextStyle::new(theme.font(Level::Overline), palette.on_surface_variant);
+    let header_style = TextStyle::new(theme.font(Level::Overline), palette.on_surface_variant());
     let recent_label = grana_i18n::shell::recent(ctx.language());
     let mut children = vec![
         grana_ui::canvas(Length::Fill, RECENT_HEADER)
@@ -565,7 +565,7 @@ fn recent_block<'a>(
         children.push(recent_row(ctx, index, count, entry));
     }
     grana_ui::column()
-        .gap(theme.metrics.group_gap)
+        .gap(theme.metrics.group_gap())
         .children(children)
 }
 
@@ -580,8 +580,8 @@ fn recent_row<'a>(
     let corners = Corners::group_vertical(
         index,
         count,
-        theme.metrics.corner_lg,
-        theme.metrics.corner_xs,
+        theme.metrics.corner_lg(),
+        theme.metrics.corner_xs(),
         false,
     );
     let symbol = match entry.kind() {
@@ -595,18 +595,18 @@ fn recent_row<'a>(
         |path| path.display().to_string(),
     );
     let tooltip = detail.clone();
-    let title_style = TextStyle::new(theme.font(Level::Label), palette.on_surface).truncating();
-    let detail_style = TextStyle::new(theme.font(Level::Monospace), palette.outline).truncating();
+    let title_style = TextStyle::new(theme.font(Level::Label), palette.on_surface()).truncating();
+    let detail_style = TextStyle::new(theme.font(Level::Monospace), palette.outline()).truncating();
     grana_ui::canvas(Length::Fill, RECENT_ROW)
         .view(
             (title.clone(), detail.clone(), symbol, index, count),
             move |_, painter, info| {
                 let rect = info.rect;
                 let fill = palette
-                    .surface_container
-                    .lerp(palette.secondary_container, info.hover);
+                    .surface_container()
+                    .lerp(palette.secondary_container(), info.hover);
                 let row_corners = if info.hover > 0.25 {
-                    corners.lerp(Corners::all(theme.metrics.corner_md), info.hover)
+                    corners.lerp(Corners::all(theme.metrics.corner_md()), info.hover)
                 } else {
                     corners
                 };
@@ -619,8 +619,8 @@ fn recent_row<'a>(
                     badge,
                     Corners::all(8.0),
                     palette
-                        .surface_container_high
-                        .lerp(palette.primary.with_alpha(0.18), info.hover),
+                        .surface_container_high()
+                        .lerp(palette.primary().with_alpha(0.18), info.hover),
                 );
                 grana_ui::icon::paint(
                     symbol,
@@ -628,8 +628,8 @@ fn recent_row<'a>(
                     badge.center(),
                     15.0,
                     palette
-                        .primary
-                        .lerp(palette.on_secondary_container, info.hover),
+                        .primary()
+                        .lerp(palette.on_secondary_container(), info.hover),
                     IconStyle::REGULAR,
                 );
                 painter.text_in(
@@ -656,8 +656,8 @@ fn recent_row<'a>(
                     Vec2::new(rect.max.x - 15.0, rect.center().y),
                     16.0,
                     palette
-                        .outline
-                        .lerp(palette.on_secondary_container, info.hover),
+                        .outline()
+                        .lerp(palette.on_secondary_container(), info.hover),
                     IconStyle::REGULAR,
                 );
             },

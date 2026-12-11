@@ -67,9 +67,9 @@ pub(super) fn header_row<'a>(
     } else {
         subtitle
     };
-    let name_style = TextStyle::new(theme.font(Level::Title), palette.on_surface).truncating();
+    let name_style = TextStyle::new(theme.font(Level::Title), palette.on_surface()).truncating();
     let subtitle_style =
-        TextStyle::new(theme.font(Level::Caption), palette.on_surface_variant).truncating();
+        TextStyle::new(theme.font(Level::Caption), palette.on_surface_variant()).truncating();
     let toggle = move || Message::ExpandObject {
         set: id,
         open: !expanded,
@@ -171,9 +171,9 @@ pub(super) fn header_row<'a>(
                 info.rect,
                 Corners::capsule(),
                 if expanded {
-                    palette.secondary_container
+                    palette.secondary_container()
                 } else {
-                    palette.surface_container_high
+                    palette.surface_container_high()
                 },
             );
             icon::chevron(
@@ -182,9 +182,9 @@ pub(super) fn header_row<'a>(
                 16.0,
                 std::f32::consts::FRAC_PI_2 * arrow,
                 if expanded {
-                    palette.on_secondary_container
+                    palette.on_secondary_container()
                 } else {
-                    palette.on_surface_variant
+                    palette.on_surface_variant()
                 },
                 IconStyle::REGULAR,
             );

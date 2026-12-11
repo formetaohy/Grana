@@ -118,13 +118,13 @@ fn caption(painter: &mut Painter, theme: &Theme, rect: Rect, title: &str, detail
         band_rect,
         Corners::ZERO,
         Color::TRANSPARENT,
-        palette.surface_dim.with_alpha(0.84),
+        palette.surface_dim().with_alpha(0.84),
     );
     let inset = (rect.width() * 0.017).clamp(12.0, 24.0);
     let width = (rect.width() - 2.0 * inset).max(1.0);
-    let title_style = TextStyle::new(theme.font(Level::Title), palette.on_surface).truncating();
+    let title_style = TextStyle::new(theme.font(Level::Title), palette.on_surface()).truncating();
     let detail_style =
-        TextStyle::new(theme.font(Level::Label), palette.on_surface_variant).truncating();
+        TextStyle::new(theme.font(Level::Label), palette.on_surface_variant()).truncating();
     let top = rect.max.y - band + 10.0;
     painter.text_in(
         Rect::from_min_size(Vec2::new(rect.min.x + inset, top), Vec2::new(width, 24.0)),

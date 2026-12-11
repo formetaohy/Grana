@@ -199,7 +199,7 @@ impl Inner {
 }
 
 enum Captured {
-    Payload(Arc<dyn Payload>, PathBuf),
+    Payload(Arc<dyn Payload>, Option<Encoded>, PathBuf),
     Stored(Encoded, Digest, Arc<File>, PathBuf),
 }
 
@@ -360,21 +360,23 @@ impl SpillStore {
             };
             slot.touch(stamp);
             enum Held {
-                Payload(Arc<dyn Payload>),
+                Payload(Arc<dyn Payload>, Option<Encoded>),
                 Stored(Encoded, Digest),
             }
             let held = match slot {
-                Slot::Resident { payload, .. } => Held::Payload(Arc::clone(payload)),
+                Slot::Resident {
+                    payload, encoded, ..
+                } => Held::Payload(Arc::clone(payload), *encoded),
                 Slot::Spilled {
                     encoded, digest, ..
                 } => Held::Stored(*encoded, *digest),
             };
             match held {
-                Held::Payload(payload) => {
+                Held::Payload(payload, encoded) => {
                     inner.lru.push(Reverse((stamp, id)));
                     inner.compact();
                     let path = self.path();
-                    return Ok(Some(Captured::Payload(payload, path)));
+                    return Ok(Some(Captured::Payload(payload, encoded, path)));
                 }
                 Held::Stored(encoded, digest) => {
                     if inner.reclaiming {
@@ -395,9 +397,31 @@ impl SpillStore {
     }
 
     pub fn source(self: &Arc<Self>, id: u32) -> Source {
+        match self.seekable_source(id)? {
+            Some((length, reader)) => Ok(Some((length, Box::new(reader)))),
+            None => Ok(None),
+        }
+    }
+
+    pub fn seekable_source(self: &Arc<Self>, id: u32) -> Result<Option<(u64, RangeReader)>, Error> {
         match self.capture(id)? {
             None => Ok(None),
-            Some(Captured::Payload(payload, path)) => {
+            Some(Captured::Payload(payload, held_encoded, path)) => {
+                if let Some(wanted) = held_encoded
+                    && let Some((encoded, handle)) = self.pin_encoded(id, wanted)?
+                {
+                    return Ok(Some((
+                        encoded.length,
+                        RangeReader {
+                            store: Arc::clone(self),
+                            handle,
+                            encoded,
+                            at: 0,
+                            pinned: true,
+                            transient: None,
+                        },
+                    )));
+                }
                 let mut writer = self.spill_writer(payload.stored_bytes())?;
                 payload
                     .encode_to(&mut writer)
@@ -407,43 +431,120 @@ impl SpillStore {
                     })?;
                 writer.publish()?;
                 let raw = writer.id;
-                match self.capture(raw)? {
-                    Some(Captured::Stored(encoded, _, handle, _)) => Ok(Some((
+                let (encoded, digest, handle) = match self.capture(raw)? {
+                    Some(Captured::Stored(encoded, digest, handle, _)) => (encoded, digest, handle),
+                    _ => {
+                        self.release(raw);
+                        return Err(Error::Corrupt);
+                    }
+                };
+                if self.promote(raw, id, &payload, encoded, digest) {
+                    Ok(Some((
                         encoded.length,
-                        Box::new(RangeReader {
+                        RangeReader {
+                            store: Arc::clone(self),
+                            handle,
+                            encoded,
+                            at: 0,
+                            pinned: true,
+                            transient: None,
+                        },
+                    )))
+                } else {
+                    Ok(Some((
+                        encoded.length,
+                        RangeReader {
                             store: Arc::clone(self),
                             handle,
                             encoded,
                             at: 0,
                             pinned: true,
                             transient: Some(raw),
-                        }),
-                    ))),
-                    _ => {
-                        self.release(raw);
-                        Err(Error::Corrupt)
-                    }
+                        },
+                    )))
                 }
             }
             Some(Captured::Stored(encoded, _, handle, _)) => Ok(Some((
                 encoded.length,
-                Box::new(RangeReader {
+                RangeReader {
                     store: Arc::clone(self),
                     handle,
                     encoded,
                     at: 0,
                     pinned: true,
                     transient: None,
-                }),
+                },
             ))),
         }
+    }
+
+    fn pin_encoded(&self, id: u32, wanted: Encoded) -> Result<Option<(Encoded, Arc<File>)>, Error> {
+        let mut inner = self.inner()?;
+        loop {
+            if inner.entries.get(&id).and_then(|slot| slot.encoded()) != Some(wanted) {
+                return Ok(None);
+            }
+            if inner.reclaiming {
+                inner = self.wait(inner)?;
+                continue;
+            }
+            let Some(handle) = self.handle() else {
+                return Err(Error::Corrupt);
+            };
+            inner.pins += 1;
+            return Ok(Some((wanted, handle)));
+        }
+    }
+
+    fn promote(
+        &self,
+        raw: u32,
+        id: u32,
+        payload: &Arc<dyn Payload>,
+        encoded: Encoded,
+        digest: Digest,
+    ) -> bool {
+        let mut inner = match self.inner() {
+            Ok(inner) => inner,
+            Err(error) => {
+                grana_log::alert!("the spill store cannot promote entry {id}: {error}");
+                return false;
+            }
+        };
+        let current = matches!(
+            inner.entries.get(&id),
+            Some(Slot::Resident {
+                payload: held,
+                encoded: None,
+                ..
+            }) if Arc::ptr_eq(held, payload)
+        );
+        if !current {
+            return false;
+        }
+        inner.stamp += 1;
+        let stamp = inner.stamp;
+        let replaces = inner.entries.insert(
+            id,
+            Slot::Spilled {
+                encoded,
+                digest,
+                stamp,
+            },
+        );
+        if let Some(Slot::Resident { bytes, .. }) = replaces {
+            inner.resident = inner.resident.saturating_sub(bytes);
+        }
+        inner.entries.remove(&raw);
+        inner.record(id);
+        true
     }
 
     pub fn load<T: Decode>(self: &Arc<Self>, id: StoreId<T>) -> Result<Arc<T>, Error> {
         let raw = id.raw();
         match self.capture(raw)? {
             None => Err(Error::Unknown),
-            Some(Captured::Payload(payload, path)) => payload
+            Some(Captured::Payload(payload, _, path)) => payload
                 .into_any()
                 .downcast::<T>()
                 .map_err(|_| Error::Format { path }),

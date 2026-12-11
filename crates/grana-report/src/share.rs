@@ -471,15 +471,15 @@ a:hover{{border-bottom-color:var(--tertiary)}}\n\
 .files{{column-count:2;column-gap:28px;padding-left:20px}}\n\
 @media (max-width:720px){{.files{{column-count:1}}}}\n\
 footer{{padding:0 clamp(20px,5vw,72px) 48px;color:var(--variant);font-size:12.5px;line-height:1.7;max-width:1100px}}\n",
-        surface = hex(palette.surface),
-        surface_low = hex(palette.surface_container_low),
-        surface_high = hex(palette.surface_container_high),
-        on_surface = hex(palette.on_surface),
-        on_surface_variant = hex(palette.on_surface_variant),
-        outline_variant = hex(palette.outline_variant),
-        primary = hex(palette.primary),
-        primary_container = hex(palette.primary_container),
-        on_primary_container = hex(palette.on_primary_container),
-        tertiary = hex(palette.tertiary),
+        surface = hex(palette.surface()),
+        surface_low = hex(palette.surface_container_low()),
+        surface_high = hex(palette.surface_container_high()),
+        on_surface = hex(palette.on_surface()),
+        on_surface_variant = hex(palette.on_surface_variant()),
+        outline_variant = hex(palette.outline_variant()),
+        primary = hex(palette.primary()),
+        primary_container = hex(palette.primary_container()),
+        on_primary_container = hex(palette.on_primary_container()),
+        tertiary = hex(palette.tertiary()),
     )
 }

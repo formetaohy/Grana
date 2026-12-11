@@ -216,13 +216,13 @@ fn toolbar<'a>(
     };
     let caption_style = TextStyle::new(
         ctx.theme().font(Level::Caption),
-        ctx.theme().palette.on_surface_variant,
+        ctx.theme().palette.on_surface_variant(),
     );
     let caption_width = ctx.measure(&caption, caption_style).x;
     let measured = state.measure.table().is_some();
     let view_label_style = TextStyle::new(
         ctx.theme().label_font(),
-        ctx.theme().palette.on_surface_variant,
+        ctx.theme().palette.on_surface_variant(),
     );
     let view_width = if measured { 136.0 } else { 0.0 };
     let view_label_width = if measured {
@@ -233,7 +233,7 @@ fn toolbar<'a>(
         0.0
     };
     let icon_count = 2usize;
-    let group_gap = ctx.theme().metrics.group_gap;
+    let group_gap = ctx.theme().metrics.group_gap();
     let icons_width = icon_count as f32 * 30.0 + (icon_count.saturating_sub(1)) as f32 * group_gap;
     let right_width = view_label_width + view_width + caption_width + icons_width + 24.0;
     let right = Rect::from_min_size(
@@ -260,7 +260,7 @@ fn toolbar<'a>(
         ));
     }
     right_items.push(view::caption(ctx, &caption));
-    let inner = ctx.theme().metrics.corner_xs;
+    let inner = ctx.theme().metrics.corner_xs();
     let mut icon_group = Vec::with_capacity(icon_count);
     icon_group.push(
         view::icon_button(
@@ -732,8 +732,8 @@ fn filters<'a>(
         surface.corners = Corners::group_vertical(
             index,
             count,
-            theme.metrics.corner_lg,
-            theme.metrics.corner_xs,
+            theme.metrics.corner_lg(),
+            theme.metrics.corner_xs(),
             false,
         );
         elements.push(grana_ui::column().at(card).background(surface));
@@ -885,8 +885,8 @@ fn table<'a>(
             .view_static(move |painter, info| {
                 painter.rect(
                     info.rect,
-                    Corners::top(theme.metrics.corner_lg),
-                    palette.surface_container_high,
+                    Corners::top(theme.metrics.corner_lg()),
+                    palette.surface_container_high(),
                 );
             })
             .at(band),
@@ -904,14 +904,14 @@ fn table<'a>(
         let style = TextStyle::new(
             theme.font(Level::Caption).semibold(),
             if sorted.is_some() {
-                palette.primary
+                palette.primary()
             } else {
-                palette.on_surface_variant
+                palette.on_surface_variant()
             },
         )
         .aligned(Align::End)
         .truncating();
-        let icon_color = palette.primary;
+        let icon_color = palette.primary();
         let arrow = match sorted {
             Some(true) => Some(Icon::ChevronDown),
             Some(false) => Some(Icon::ChevronUp),
@@ -925,8 +925,8 @@ fn table<'a>(
                         if info.hover > 0.01 {
                             painter.rect(
                                 info.rect.shrink(2.0),
-                                Corners::all(theme.metrics.corner_xs),
-                                palette.on_surface.with_alpha(0.08 * info.hover),
+                                Corners::all(theme.metrics.corner_xs()),
+                                palette.on_surface().with_alpha(0.08 * info.hover),
                             );
                         }
                         painter.text_in(
@@ -989,8 +989,8 @@ fn table<'a>(
     let time = state.scene.time();
     let selection = state.scene.selection();
     let font = theme.font(Level::Monospace);
-    let on_selected = palette.on_secondary_container;
-    let on_row = palette.on_surface;
+    let on_selected = palette.on_secondary_container();
+    let on_row = palette.on_surface();
     let rows_key = Key::new("measure.rows");
     elements.push(
         ctx.scroll(
@@ -1035,7 +1035,7 @@ fn table<'a>(
                                         painter.rect(
                                             body,
                                             Corners::all(8.0),
-                                            palette.secondary_container,
+                                            palette.secondary_container(),
                                         );
                                     } else if row.index % 2 == 1 {
                                         painter.rect(
@@ -1048,7 +1048,7 @@ fn table<'a>(
                                         painter.rect(
                                             body,
                                             Corners::all(8.0),
-                                            palette.on_surface.with_alpha(0.07 * info.hover),
+                                            palette.on_surface().with_alpha(0.07 * info.hover),
                                         );
                                     }
                                     let mut text = String::new();
@@ -1151,7 +1151,7 @@ fn field_label<'a>(ctx: &mut BuildContext<'_, Message>, text: &str) -> Element<'
     let theme = *ctx.theme();
     grana_ui::text(
         text,
-        TextStyle::new(theme.label_font(), theme.palette.on_surface_variant),
+        TextStyle::new(theme.label_font(), theme.palette.on_surface_variant()),
     )
 }
 

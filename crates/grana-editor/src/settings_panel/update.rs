@@ -64,14 +64,14 @@ fn hero<'a>(
     let language = ctx.language();
     let failed = matches!(update.phase, UpdatePhase::Failed(_));
     let badge_fill = if failed {
-        palette.error_container
+        palette.error_container()
     } else {
-        palette.primary_container
+        palette.primary_container()
     };
     let badge_color = if failed {
-        palette.on_error_container
+        palette.on_error_container()
     } else {
-        palette.on_primary_container
+        palette.on_primary_container()
     };
     let badge_symbol = if failed {
         Icon::Warning
@@ -96,15 +96,15 @@ fn hero<'a>(
                 grana_i18n::settings::version(language),
                 env!("CARGO_PKG_VERSION")
             ),
-            TextStyle::new(theme.font(Level::Title), palette.on_surface),
+            TextStyle::new(theme.font(Level::Title), palette.on_surface()),
         )
         .width(Length::Fill);
     let mut lines = vec![title];
     if let Some(detail) = status(update, language) {
         let color = if failed {
-            palette.error
+            palette.error()
         } else {
-            palette.on_surface_variant
+            palette.on_surface_variant()
         };
         lines.push(
             ctx.text(
@@ -139,7 +139,7 @@ fn hero<'a>(
         body.push(progress(ctx, done, total));
     }
     let mut surface = theme.surface(Role::CardElevated, State::Rest);
-    surface.fill = Fill::Solid(palette.surface_container_high);
+    surface.fill = Fill::Solid(palette.surface_container_high());
     surface.corners = Corners::all(24.0);
     grana_ui::column()
         .width(Length::Fill)
@@ -165,8 +165,8 @@ fn progress<'a>(
         target,
         grana_ui::Motion::effect_fast(),
     );
-    let track = palette.on_surface.with_alpha(0.12);
-    let fill = palette.primary;
+    let track = palette.on_surface().with_alpha(0.12);
+    let fill = palette.primary();
     grana_ui::canvas(Length::Fill, PROGRESS).view_static(move |painter, info| {
         painter.rect(info.rect, Corners::capsule(), track);
         if fraction > 0.0 {

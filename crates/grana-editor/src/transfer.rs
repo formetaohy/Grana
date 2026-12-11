@@ -18,7 +18,7 @@ pub(crate) fn edit<'a>(
     let theme = *ctx.theme();
     let palette = theme.palette;
     let language = ctx.language();
-    let caption_style = TextStyle::new(theme.font(Level::Monospace), palette.on_surface_variant);
+    let caption_style = TextStyle::new(theme.font(Level::Monospace), palette.on_surface_variant());
     let lut = transfer.lut(96);
     let colors = lut
         .iter()
@@ -42,7 +42,7 @@ pub(crate) fn edit<'a>(
         })
     };
     let mut children = Vec::new();
-    let control = theme.metrics.control_height;
+    let control = theme.metrics.control_height();
     children.push(grana_ui::widget::gradient_bar(&colors, 14.0));
     for (index, stop) in stops.iter().enumerate() {
         let text = format!("{:>6.0}", window.value(stop.position()));

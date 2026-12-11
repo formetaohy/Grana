@@ -190,7 +190,7 @@ fn protocol<'a>(ctx: &mut BuildContext<'_, Message>, state: &'a View<'a>) -> Ele
         let surface = ctx.theme().surface(Role::Field, State::Rest);
         let style = TextStyle::new(
             ctx.theme().font(Level::Monospace),
-            ctx.theme().palette.on_surface_variant,
+            ctx.theme().palette.on_surface_variant(),
         )
         .wrapping();
         let body = grana_ui::text(text, style);
@@ -234,8 +234,8 @@ fn datasets<'a>(ctx: &mut BuildContext<'_, Message>, state: &'a View<'a>) -> Ele
                         if info.hover > 0.01 {
                             painter.rect(
                                 info.rect,
-                                Corners::all(theme.metrics.corner_sm),
-                                palette.on_surface.with_alpha(0.07 * info.hover),
+                                Corners::all(theme.metrics.corner_sm()),
+                                palette.on_surface().with_alpha(0.07 * info.hover),
                             );
                         }
                         icon::paint(
@@ -243,7 +243,7 @@ fn datasets<'a>(ctx: &mut BuildContext<'_, Message>, state: &'a View<'a>) -> Ele
                             painter,
                             Vec2::new(info.rect.min.x + 13.0, info.rect.center().y),
                             16.0,
-                            palette.on_surface_variant,
+                            palette.on_surface_variant(),
                             IconStyle::REGULAR,
                         );
                         painter.text_in(
@@ -252,7 +252,7 @@ fn datasets<'a>(ctx: &mut BuildContext<'_, Message>, state: &'a View<'a>) -> Ele
                                 Vec2::new(info.rect.max.x - 100.0, info.rect.max.y),
                             ),
                             &name,
-                            TextStyle::new(label_font, palette.on_surface).truncating(),
+                            TextStyle::new(label_font, palette.on_surface()).truncating(),
                             Align::Center,
                         );
                         let badge = Rect::from_min_size(
@@ -451,7 +451,7 @@ fn output<'a>(ctx: &mut BuildContext<'_, Message>, state: &'a View<'a>) -> Eleme
         let look = theme.surface(Role::Field, State::Rest);
         let style = TextStyle::new(
             theme.font(Level::Monospace),
-            theme.palette.on_surface_variant,
+            theme.palette.on_surface_variant(),
         )
         .truncating();
         let path = path.to_string();
@@ -590,8 +590,11 @@ fn output<'a>(ctx: &mut BuildContext<'_, Message>, state: &'a View<'a>) -> Eleme
         });
     }
     if let Some(message) = state.batch_message() {
-        let style =
-            TextStyle::new(ctx.theme().font(Level::Caption), ctx.theme().palette.error).wrapping();
+        let style = TextStyle::new(
+            ctx.theme().font(Level::Caption),
+            ctx.theme().palette.error(),
+        )
+        .wrapping();
         children.push(grana_ui::text(message.text(language), style));
     }
     view::card(ctx, 7.0, children)
@@ -818,17 +821,17 @@ fn detail<'a>(
     let mut parts = vec![
         grana_ui::text(
             readout,
-            TextStyle::new(theme.font(Level::Label), palette.on_surface).wrapping(),
+            TextStyle::new(theme.font(Level::Label), palette.on_surface()).wrapping(),
         ),
         grana_ui::text(
             sample_line(language, row, metric, index),
-            TextStyle::new(theme.font(Level::Caption), palette.on_surface_variant).wrapping(),
+            TextStyle::new(theme.font(Level::Caption), palette.on_surface_variant()).wrapping(),
         ),
     ];
     if !tests.is_empty() {
         parts.push(grana_ui::text(
             test_line(language, &row.group, &tests),
-            TextStyle::new(theme.font(Level::Caption), palette.on_surface_variant).wrapping(),
+            TextStyle::new(theme.font(Level::Caption), palette.on_surface_variant()).wrapping(),
         ));
     }
     parts
@@ -897,11 +900,11 @@ fn metric_label(language: grana_i18n::Language, metric: &grana_session::BatchMet
 
 fn state_tint(state: &RowState, theme: &grana_ui::Theme) -> Color {
     match state {
-        RowState::Complete { .. } => theme.palette.success,
-        RowState::Corrected => theme.palette.warning,
-        RowState::Failed | RowState::Unreadable => theme.palette.error,
-        RowState::Cancelled => theme.palette.outline,
-        RowState::Started | RowState::Running(_) => theme.palette.tertiary,
-        RowState::Queued => theme.palette.on_surface_variant,
+        RowState::Complete { .. } => theme.palette.success(),
+        RowState::Corrected => theme.palette.warning(),
+        RowState::Failed | RowState::Unreadable => theme.palette.error(),
+        RowState::Cancelled => theme.palette.outline(),
+        RowState::Started | RowState::Running(_) => theme.palette.tertiary(),
+        RowState::Queued => theme.palette.on_surface_variant(),
     }
 }

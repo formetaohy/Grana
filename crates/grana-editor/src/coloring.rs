@@ -199,13 +199,13 @@ fn range<'a>(
                 &grana_figure::value(minimum, unit, decimals),
                 &grana_figure::value(maximum, unit, decimals),
             );
-            let style = TextStyle::new(theme.font(Level::Caption), palette.on_surface_variant);
-            let inset = (theme.metrics.control_height * 0.44).round();
+            let style = TextStyle::new(theme.font(Level::Caption), palette.on_surface_variant());
+            let inset = (theme.metrics.control_height() * 0.44).round();
             let fix_label = grana_i18n::inspector::fix_range(language);
             let button =
                 ctx.measure(
                     fix_label,
-                    TextStyle::new(theme.button_font(), palette.on_surface),
+                    TextStyle::new(theme.button_font(), palette.on_surface()),
                 )
                 .x + inset * 2.0;
             let caption = (width - crate::panel::FORM_LABEL - 6.0 - button - 2.0).max(40.0);
@@ -221,7 +221,7 @@ fn range<'a>(
                 apply(set, next)
             });
             children.push(grana_ui::row().gap(6.0).align(Align::Center).children([
-                crate::inspector::centered(theme.metrics.control_height, label),
+                crate::inspector::centered(theme.metrics.control_height(), label),
                 fix,
             ]));
         }

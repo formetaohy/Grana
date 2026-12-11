@@ -337,7 +337,7 @@ impl Renderer {
         });
         let section_probe = std::time::Instant::now();
         let section_before = upload.pending().payload;
-        sections.prepare(device, upload, layouts, scene, slice_plane);
+        sections.prepare(device, upload, layouts, encoder, scene, slice_plane);
         let section_time = section_probe.elapsed();
         let section_payload = upload.pending().payload - section_before;
         let forgotten = resources.atlas.remember(frame.time);

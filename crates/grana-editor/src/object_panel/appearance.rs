@@ -112,7 +112,7 @@ pub(super) fn appearance_fields<'a>(
         ));
     }
     if hidden > 0 || selected.is_some() {
-        let control = theme.metrics.control_height;
+        let control = theme.metrics.control_height();
         let mut row = Vec::new();
         if hidden > 0 {
             row.push(crate::inspector::centered(

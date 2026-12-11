@@ -167,7 +167,7 @@ fn lineage_button<'a>(
     let theme = *ctx.theme();
     let palette = theme.palette;
     let label = grana_i18n::track::lineage(ctx.language());
-    let style = TextStyle::new(theme.button_font(), palette.on_surface);
+    let style = TextStyle::new(theme.button_font(), palette.on_surface());
     let rest = theme.surface(Role::SurfaceHigh, State::Rest);
     let hover = theme.surface(Role::SurfaceHigh, State::Hover);
     grana_ui::canvas(Length::Fixed(78.0), 30.0)
@@ -388,7 +388,7 @@ fn header<'a>(
             &grana_i18n::track::track_summary(language, tracks, divisions, merges, detected),
         ),
     ];
-    let badge_tint = ctx.theme().palette.tertiary;
+    let badge_tint = ctx.theme().palette.tertiary();
     if uncertain > 0 {
         left_items.push(grana_ui::widget::badge(
             &grana_i18n::track::uncertain_count(language, uncertain),
@@ -480,8 +480,8 @@ fn lineage<'a>(
 ) -> Element<'a, Message> {
     let theme = *ctx.theme();
     let palette = theme.palette;
-    let accent = palette.primary;
-    let tertiary = palette.outline;
+    let accent = palette.primary();
+    let tertiary = palette.outline();
     let inner = Rect::from_min_max(
         rect.min + Vec2::new(SIDE, AXIS + 4.0),
         rect.max - Vec2::new(SIDE + 6.0, 6.0),
@@ -546,8 +546,8 @@ fn lineage<'a>(
                 let rect = info.rect;
                 painter.rect(
                     rect,
-                    Corners::all(theme.metrics.corner_lg),
-                    palette.surface_container,
+                    Corners::all(theme.metrics.corner_lg()),
+                    palette.surface_container(),
                 );
                 let clip = painter.clip();
                 painter.push_clip(inner, Corners::ZERO);
@@ -564,7 +564,7 @@ fn lineage<'a>(
                             Vec2::new(inner.width(), ROW),
                         ),
                         Corners::capsule(),
-                        palette.on_surface.with_alpha(0.06),
+                        palette.on_surface().with_alpha(0.06),
                     );
                 }
                 painter.pop_clip(clip);
@@ -602,7 +602,7 @@ fn lineage<'a>(
                             Vec2::new(64.0, ROW),
                         ),
                         &format!("#{}", track.raw()),
-                        TextStyle::new(TypeStyle::new(10.0, 600.0, 13.0), palette.on_surface),
+                        TextStyle::new(TypeStyle::new(10.0, 600.0, 13.0), palette.on_surface()),
                         Align::Center,
                     );
                 }
@@ -1639,7 +1639,7 @@ fn field_label<'a>(ctx: &mut BuildContext<'_, Message>, text: &str) -> Element<'
     let theme = *ctx.theme();
     grana_ui::text(
         text,
-        TextStyle::new(theme.label_font(), theme.palette.on_surface_variant),
+        TextStyle::new(theme.label_font(), theme.palette.on_surface_variant()),
     )
 }
 
@@ -1688,13 +1688,15 @@ fn link_legend<'a>(
         .view_static(move |painter, info| {
             let rect = info.rect;
             let y = rect.center().y;
-            let style =
-                TextStyle::new(TypeStyle::new(9.0, 500.0, 12.0), palette.on_surface_variant);
+            let style = TextStyle::new(
+                TypeStyle::new(9.0, 500.0, 12.0),
+                palette.on_surface_variant(),
+            );
             painter.segment(
                 Vec2::new(rect.min.x, y),
                 Vec2::new(rect.min.x + 16.0, y),
                 1.3,
-                palette.on_surface_variant.with_alpha(0.68),
+                palette.on_surface_variant().with_alpha(0.68),
             );
             painter.text_in(
                 Rect::from_min_size(
@@ -1710,7 +1712,7 @@ fn link_legend<'a>(
                 Vec2::new(second, y),
                 Vec2::new(second + 16.0, y),
                 0.7,
-                palette.on_surface_variant.with_alpha(0.24),
+                palette.on_surface_variant().with_alpha(0.24),
             );
             painter.text_in(
                 Rect::from_min_size(

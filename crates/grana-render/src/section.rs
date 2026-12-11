@@ -8,8 +8,8 @@ use grana_gpu::{Pipelines, Table};
 use grana_volume::srgb_to_linear;
 use wgpu::{
     BindGroup, BindGroupDescriptor, BindGroupEntry, BlendComponent, BlendFactor, BlendOperation,
-    BlendState, Buffer, BufferUsages, ColorTargetState, ColorWrites, Device, FragmentState,
-    IndexFormat, MultisampleState, PrimitiveState, RenderPass, RenderPipeline,
+    BlendState, Buffer, BufferUsages, ColorTargetState, ColorWrites, CommandEncoder, Device,
+    FragmentState, IndexFormat, MultisampleState, PrimitiveState, RenderPass, RenderPipeline,
     RenderPipelineDescriptor, VertexState, util::DeviceExt,
 };
 
@@ -111,12 +111,21 @@ struct Segment {
     seq: u64,
 }
 
+struct Migration {
+    key: SegmentKey,
+    from: u32,
+    quads: u32,
+    dest: usize,
+    to: u32,
+}
+
 struct Page {
     corners: Table<[f32; 2]>,
     styles: Table<u32>,
     group: BindGroup,
     free: Vec<(u32, u32)>,
     live: u32,
+    occupants: Vec<(u32, u32, SegmentKey)>,
 }
 
 impl Page {
@@ -143,15 +152,26 @@ impl Page {
             group,
             free: vec![(0, PAGE_QUADS as u32)],
             live: 0,
+            occupants: Vec::new(),
         }
     }
 
-    fn fits(&self, quads: u32) -> bool {
-        self.free.iter().any(|(_, span)| *span >= quads)
+    fn best_fit(&self, quads: u32) -> Option<u32> {
+        self.free
+            .iter()
+            .map(|(_, span)| *span)
+            .filter(|span| *span >= quads)
+            .min()
     }
 
-    fn alloc(&mut self, quads: u32) -> Option<u32> {
-        let at = self.free.iter().position(|(_, span)| *span >= quads)?;
+    fn alloc(&mut self, key: SegmentKey, quads: u32) -> Option<u32> {
+        let mut best: Option<(u32, usize)> = None;
+        for (at, (_, span)) in self.free.iter().enumerate() {
+            if *span >= quads && best.is_none_or(|(held, _)| *span < held) {
+                best = Some((*span, at));
+            }
+        }
+        let (_, at) = best?;
         let (offset, span) = self.free[at];
         if span == quads {
             self.free.remove(at);
@@ -159,11 +179,34 @@ impl Page {
             self.free[at] = (offset + quads, span - quads);
         }
         self.live += quads;
+        self.occupants.push((offset, quads, key));
         Some(offset)
+    }
+
+    fn alloc_at(&mut self, offset: u32, quads: u32, key: SegmentKey) {
+        let at = self
+            .free
+            .iter()
+            .position(|(held, span)| *held == offset && *span >= quads)
+            .expect("a migration target span exists");
+        let span = self.free[at].1;
+        if span == quads {
+            self.free.remove(at);
+        } else {
+            self.free[at] = (offset + quads, span - quads);
+        }
+        self.live += quads;
+        self.occupants.push((offset, quads, key));
     }
 
     fn release(&mut self, offset: u32, quads: u32) {
         self.live -= quads;
+        let held = self
+            .occupants
+            .iter()
+            .position(|(placed, span, _)| *placed == offset && *span == quads)
+            .expect("a released segment occupies the page");
+        self.occupants.swap_remove(held);
         let at = self
             .free
             .iter()
@@ -185,6 +228,7 @@ struct Gpu<'a> {
     device: &'a Device,
     upload: &'a mut grana_gpu::Upload,
     layouts: &'a Layouts,
+    encoder: &'a mut CommandEncoder,
 }
 
 struct Draw {
@@ -193,10 +237,16 @@ struct Draw {
     quads: u32,
 }
 
+struct Indexed {
+    index: Box<SectionIndex>,
+    bytes: u64,
+    seq: u64,
+}
+
 struct LayerIndex {
     normal: [u32; 3],
     geometry: u64,
-    objects: Vec<Option<Box<SectionIndex>>>,
+    objects: Vec<Option<Indexed>>,
 }
 
 struct StyleTable {
@@ -254,6 +304,9 @@ pub(crate) struct Sections {
     segments: HashMap<SegmentKey, Segment>,
     lru: VecDeque<(u64, SegmentKey)>,
     gpu_bytes: u64,
+    index_bytes: u64,
+    index_count: usize,
+    index_lru: VecDeque<(u64, LayerKey, u32)>,
     clock: u64,
     cutter: SectionCutter,
     scratch: Vec<[f32; 2]>,
@@ -351,6 +404,9 @@ impl Sections {
             segments: HashMap::new(),
             lru: VecDeque::new(),
             gpu_bytes: 0,
+            index_bytes: 0,
+            index_count: 0,
+            index_lru: VecDeque::new(),
             clock: 0,
             cutter: SectionCutter::new(),
             scratch: Vec::new(),
@@ -378,6 +434,9 @@ impl Sections {
         self.segments.clear();
         self.lru.clear();
         self.gpu_bytes = 0;
+        self.index_bytes = 0;
+        self.index_count = 0;
+        self.index_lru.clear();
         self.pages.clear();
         self.free_pages.clear();
         self.transient.clear();
@@ -390,6 +449,7 @@ impl Sections {
         device: &Device,
         upload: &mut grana_gpu::Upload,
         layouts: &Layouts,
+        encoder: &mut CommandEncoder,
         scene: &SceneFrame<'_>,
         plane: Option<Plane>,
     ) {
@@ -406,7 +466,7 @@ impl Sections {
             self.drop_transient();
             self.draws.clear();
             if let Some(plane) = plane {
-                let (cut, write) = self.cut(device, upload, layouts, scene, plane);
+                let (cut, write) = self.cut(device, upload, layouts, encoder, scene, plane);
                 self.cut_seconds = cut;
                 self.write_seconds = write;
             }
@@ -450,22 +510,289 @@ impl Sections {
     }
 
     fn charged(&self) -> u64 {
-        self.gpu_bytes + ENTRY_BYTES * self.segments.len() as u64
+        self.gpu_bytes + ENTRY_BYTES * self.segments.len() as u64 + self.index_bytes
     }
 
     fn drop_transient(&mut self) {
         for slot in self.transient.drain(..) {
-            self.gpu_bytes -= slot.bytes() + ENTRY_BYTES;
+            self.gpu_bytes -= slot.bytes();
         }
     }
 
-    fn admit(&mut self, need: u64, pinned: &HashSet<SegmentKey>) -> bool {
+    fn admit(
+        &mut self,
+        need: u64,
+        pinned: &HashSet<SegmentKey>,
+        pinned_index: &HashSet<(LayerKey, u32)>,
+        encoder: &mut CommandEncoder,
+    ) -> bool {
         while self.charged() + need > BUDGET {
-            if !self.evict_one(pinned) {
-                return false;
+            if self.retire_page(encoder, pinned) {
+                continue;
             }
+            if self.evict_one(pinned) {
+                continue;
+            }
+            if self.evict_index(pinned_index) {
+                continue;
+            }
+            return false;
         }
         true
+    }
+
+    fn admit_index(
+        &mut self,
+        need: u64,
+        pinned_index: &HashSet<(LayerKey, u32)>,
+        pinned: &HashSet<SegmentKey>,
+        encoder: &mut CommandEncoder,
+    ) -> bool {
+        while self.charged() + need > BUDGET {
+            if self.evict_index(pinned_index) {
+                continue;
+            }
+            if self.retire_page(encoder, pinned) {
+                continue;
+            }
+            if self.evict_one(pinned) {
+                continue;
+            }
+            return false;
+        }
+        true
+    }
+
+    fn unindex(&mut self, objects: Vec<Option<Indexed>>) {
+        for held in objects.into_iter().flatten() {
+            self.index_bytes -= held.bytes;
+            self.index_count -= 1;
+        }
+    }
+
+    fn touch_index(&mut self, layer: LayerKey, object: u32) -> u64 {
+        self.clock += 1;
+        let seq = self.clock;
+        self.index_lru.push_back((seq, layer, object));
+        if self.index_lru.len() > (self.index_count * 4).max(4096) {
+            let mut live = Vec::with_capacity(self.index_count);
+            for (held_layer, entry) in &self.indices {
+                for (object, slot) in entry.objects.iter().enumerate() {
+                    if let Some(held) = slot {
+                        live.push((held.seq, *held_layer, object as u32));
+                    }
+                }
+            }
+            live.sort_by_key(|(seq, _, _)| *seq);
+            self.index_lru = live.into();
+        }
+        seq
+    }
+
+    fn evict_index(&mut self, pinned: &HashSet<(LayerKey, u32)>) -> bool {
+        loop {
+            let Some((seq, layer, object)) = self.index_lru.pop_front() else {
+                return false;
+            };
+            if pinned.contains(&(layer, object)) {
+                continue;
+            }
+            let Some(entry) = self.indices.get_mut(&layer) else {
+                continue;
+            };
+            let Some(slot) = entry.objects.get_mut(object as usize) else {
+                continue;
+            };
+            let held = slot.as_ref();
+            if held.is_none_or(|held| held.seq != seq) {
+                continue;
+            }
+            let held = slot.take().expect("a queued index exists");
+            self.index_bytes -= held.bytes;
+            self.index_count -= 1;
+            return true;
+        }
+    }
+
+    fn best_page(&self, quads: u32) -> Option<usize> {
+        self.pages
+            .iter()
+            .enumerate()
+            .filter_map(|(at, page)| {
+                page.as_ref()
+                    .and_then(|page| page.best_fit(quads))
+                    .map(|span| (span, at))
+            })
+            .min()
+            .map(|(_, at)| at)
+    }
+
+    fn take_page(&mut self, device: &Device, layouts: &Layouts) -> usize {
+        let at = match self.free_pages.pop() {
+            Some(at) => at as usize,
+            None => {
+                self.pages.push(None);
+                self.pages.len() - 1
+            }
+        };
+        assert!(
+            self.pages[at].is_none(),
+            "a recycled page slot holds no page"
+        );
+        self.pages[at] = Some(Page::new(device, layouts));
+        self.gpu_bytes += PAGE_BYTES;
+        at
+    }
+
+    fn retire_page(&mut self, encoder: &mut CommandEncoder, pinned: &HashSet<SegmentKey>) -> bool {
+        let mut candidates = self
+            .pages
+            .iter()
+            .enumerate()
+            .filter_map(|(at, page)| {
+                let page = page.as_ref()?;
+                if page.live == 0
+                    || page
+                        .occupants
+                        .iter()
+                        .any(|(_, _, key)| pinned.contains(key))
+                {
+                    return None;
+                }
+                Some((page.live, at))
+            })
+            .collect::<Vec<_>>();
+        candidates.sort();
+        for (_, source_at) in candidates {
+            let Some(plan) = self.plan_retire(source_at) else {
+                continue;
+            };
+            self.execute_retire(source_at, plan, encoder);
+            return true;
+        }
+        false
+    }
+
+    fn plan_retire(&self, source_at: usize) -> Option<Vec<Migration>> {
+        let mut simulated = self
+            .pages
+            .iter()
+            .enumerate()
+            .map(|(at, page)| {
+                if at == source_at {
+                    Vec::new()
+                } else {
+                    page.as_ref()
+                        .map_or_else(Vec::new, |page| page.free.clone())
+                }
+            })
+            .collect::<Vec<_>>();
+        let source = self.pages[source_at].as_ref()?;
+        let mut occupants = source.occupants.clone();
+        occupants.sort_by_key(|(_, quads, _)| std::cmp::Reverse(*quads));
+        let mut plan = Vec::with_capacity(occupants.len());
+        for (offset, quads, key) in occupants {
+            let mut best: Option<(u32, usize, u32)> = None;
+            for (at, spans) in simulated.iter().enumerate() {
+                if at == source_at {
+                    continue;
+                }
+                for &(span_offset, span) in spans {
+                    if span >= quads && best.is_none_or(|(held, _, _)| span < held) {
+                        best = Some((span, at, span_offset));
+                    }
+                }
+            }
+            let (_, dest_at, dest_offset) = best?;
+            let spans = &mut simulated[dest_at];
+            let at = spans
+                .iter()
+                .position(|(held, _)| *held == dest_offset)
+                .expect("a simulated span exists");
+            if spans[at].1 == quads {
+                spans.remove(at);
+            } else {
+                spans[at] = (dest_offset + quads, spans[at].1 - quads);
+            }
+            plan.push(Migration {
+                key,
+                from: offset,
+                quads,
+                dest: dest_at,
+                to: dest_offset,
+            });
+        }
+        Some(plan)
+    }
+
+    fn execute_retire(
+        &mut self,
+        source_at: usize,
+        plan: Vec<Migration>,
+        encoder: &mut CommandEncoder,
+    ) {
+        let source = self.pages[source_at]
+            .take()
+            .expect("a retiring page exists");
+        let held_quads: u32 = plan.iter().map(|migration| migration.quads).sum();
+        assert_eq!(
+            source.live, held_quads,
+            "a retiring page holds exactly the migrated segments"
+        );
+        assert_eq!(
+            source.occupants.len(),
+            plan.len(),
+            "a retiring page holds exactly the migrated segments"
+        );
+        let source_corners = source.corners.buffer().clone();
+        let source_styles = source.styles.buffer().clone();
+        drop(source);
+        for migration in plan {
+            let Migration {
+                key,
+                from,
+                quads,
+                dest,
+                to,
+            } = migration;
+            let (dest_corners, dest_styles) = {
+                let dest_page = self.pages[dest]
+                    .as_ref()
+                    .expect("a migration destination exists");
+                (
+                    dest_page.corners.buffer().clone(),
+                    dest_page.styles.buffer().clone(),
+                )
+            };
+            encoder.copy_buffer_to_buffer(
+                &source_corners,
+                u64::from(from) * 4 * size_of::<[f32; 2]>() as u64,
+                &dest_corners,
+                u64::from(to) * 4 * size_of::<[f32; 2]>() as u64,
+                u64::from(quads) * 4 * size_of::<[f32; 2]>() as u64,
+            );
+            encoder.copy_buffer_to_buffer(
+                &source_styles,
+                u64::from(from) * size_of::<u32>() as u64,
+                &dest_styles,
+                u64::from(to) * size_of::<u32>() as u64,
+                u64::from(quads) * size_of::<u32>() as u64,
+            );
+            self.pages[dest]
+                .as_mut()
+                .expect("a migration destination exists")
+                .alloc_at(to, quads, key);
+            let segment = self
+                .segments
+                .get_mut(&key)
+                .expect("a migrated segment exists");
+            segment.slot = Slot::Page {
+                page: dest as u32,
+                offset: to,
+            };
+        }
+        self.free_pages.push(source_at as u32);
+        self.gpu_bytes -= PAGE_BYTES;
     }
 
     fn evict_one(&mut self, pinned: &HashSet<SegmentKey>) -> bool {
@@ -480,7 +807,6 @@ impl Sections {
                 continue;
             }
             let segment = self.segments.remove(&key).expect("a queued segment exists");
-            self.gpu_bytes -= ENTRY_BYTES;
             match segment.slot {
                 Slot::Empty => {}
                 Slot::Page { page, offset } => {
@@ -560,11 +886,13 @@ impl Sections {
         corners: &[[f32; 2]],
         style: u32,
         pinned: &HashSet<SegmentKey>,
+        pinned_index: &HashSet<(LayerKey, u32)>,
     ) {
         let Gpu {
             device,
             upload,
             layouts,
+            encoder,
         } = gpu;
         assert!(
             corners.len().is_multiple_of(4),
@@ -572,7 +900,7 @@ impl Sections {
         );
         let quads = (corners.len() / 4) as u32;
         if quads == 0 {
-            if self.admit(ENTRY_BYTES, pinned) {
+            if self.admit(ENTRY_BYTES, pinned, pinned_index, encoder) {
                 let seq = self.touch(key);
                 self.segments.insert(
                     key,
@@ -587,52 +915,42 @@ impl Sections {
             return;
         }
         if (quads as usize) <= PAGE_QUADS {
-            let fit = self
-                .pages
-                .iter()
-                .position(|page| page.as_ref().is_some_and(|page| page.fits(quads)));
-            let need = if fit.is_some() {
-                ENTRY_BYTES
-            } else {
-                ENTRY_BYTES + PAGE_BYTES
-            };
-            if self.admit(need, pinned) {
-                let at = fit
-                    .or_else(|| self.pages.iter().position(|page| page.is_none()))
-                    .unwrap_or_else(|| {
-                        self.pages.push(None);
-                        self.pages.len() - 1
-                    });
-                if self.pages[at].is_none() {
-                    self.pages[at] = Some(Page::new(device, layouts));
-                    self.gpu_bytes += PAGE_BYTES;
+            let need = ENTRY_BYTES
+                + if self.best_page(quads).is_some() {
+                    0
+                } else {
+                    PAGE_BYTES
+                };
+            let mut placed = false;
+            if self.admit(need, pinned, pinned_index, encoder) {
+                match self.best_page(quads) {
+                    Some(at) => {
+                        self.place_page(upload, at, key, corners, style, quads);
+                        placed = true;
+                    }
+                    None => {
+                        if self.admit(ENTRY_BYTES + PAGE_BYTES, pinned, pinned_index, encoder) {
+                            let at = self
+                                .best_page(quads)
+                                .unwrap_or_else(|| self.take_page(device, layouts));
+                            self.place_page(upload, at, key, corners, style, quads);
+                            placed = true;
+                        }
+                    }
                 }
-                let page = self.pages[at].as_mut().expect("a segment page exists");
-                let offset = page
-                    .alloc(quads)
-                    .expect("an admitted page fits the segment");
-                page.corners.write_at(upload, offset as usize * 4, corners);
-                page.styles
-                    .write_at(upload, offset as usize, &vec![style; quads as usize]);
-                let seq = self.touch(key);
-                self.segments.insert(
-                    key,
-                    Segment {
-                        slot: Slot::Page {
-                            page: at as u32,
-                            offset,
-                        },
-                        quads,
-                        style,
-                        seq,
-                    },
-                );
+            }
+            if placed {
                 return;
             }
         }
-        if self.admit(own_bytes(quads) + ENTRY_BYTES, pinned) {
+        if self.admit(
+            own_bytes(quads) + ENTRY_BYTES,
+            pinned,
+            pinned_index,
+            encoder,
+        ) {
             let slot = Self::own_slot(device, layouts, upload, corners, style);
-            self.gpu_bytes += slot.bytes() + ENTRY_BYTES;
+            self.gpu_bytes += slot.bytes();
             let seq = self.touch(key);
             self.segments.insert(
                 key,
@@ -646,8 +964,39 @@ impl Sections {
             return;
         }
         let slot = Self::own_slot(device, layouts, upload, corners, style);
-        self.gpu_bytes += slot.bytes() + ENTRY_BYTES;
+        self.gpu_bytes += slot.bytes();
         self.transient.push(slot);
+    }
+
+    fn place_page(
+        &mut self,
+        upload: &mut grana_gpu::Upload,
+        at: usize,
+        key: SegmentKey,
+        corners: &[[f32; 2]],
+        style: u32,
+        quads: u32,
+    ) {
+        let page = self.pages[at].as_mut().expect("a segment page exists");
+        let offset = page
+            .alloc(key, quads)
+            .expect("an admitted page fits the segment");
+        page.corners.write_at(upload, offset as usize * 4, corners);
+        page.styles
+            .write_at(upload, offset as usize, &vec![style; quads as usize]);
+        let seq = self.touch(key);
+        self.segments.insert(
+            key,
+            Segment {
+                slot: Slot::Page {
+                    page: at as u32,
+                    offset,
+                },
+                quads,
+                style,
+                seq,
+            },
+        );
     }
 
     fn cut(
@@ -655,16 +1004,26 @@ impl Sections {
         device: &Device,
         upload: &mut grana_gpu::Upload,
         layouts: &Layouts,
+        encoder: &mut CommandEncoder,
         scene: &SceneFrame<'_>,
         plane: SectionPlane,
     ) -> (f64, f64) {
         let mut cut_seconds = 0.0f64;
         let mut write_seconds = 0.0f64;
-        self.indices
-            .retain(|key, _| scene.layers.iter().any(|layer| layer.key == *key));
+        let dropped = self
+            .indices
+            .keys()
+            .filter(|key| !scene.layers.iter().any(|layer| layer.key == **key))
+            .copied()
+            .collect::<Vec<_>>();
+        for key in dropped {
+            let entry = self.indices.remove(&key).expect("a dropped layer exists");
+            self.unindex(entry.objects);
+        }
         let plane_key = PlaneKey::of(plane);
         let normal_bits = plane.normal.map(f32::to_bits);
         let mut pinned: HashSet<SegmentKey> = HashSet::new();
+        let mut pinned_index: HashSet<(LayerKey, u32)> = HashSet::new();
         for layer in scene.layers {
             assert_eq!(
                 layer.mesh.groups().len(),
@@ -672,27 +1031,40 @@ impl Sections {
                 "section objects and styles agree"
             );
             let key = layer.key;
-            let entry = self.indices.entry(key).or_insert_with(|| LayerIndex {
-                normal: normal_bits,
-                geometry: layer.geometry,
-                objects: Vec::new(),
-            });
-            if entry.normal != normal_bits || entry.geometry != layer.geometry {
-                *entry = LayerIndex {
+            let mut stale: Vec<Option<Indexed>> = Vec::new();
+            {
+                let entry = self.indices.entry(key).or_insert_with(|| LayerIndex {
                     normal: normal_bits,
                     geometry: layer.geometry,
                     objects: Vec::new(),
-                };
+                });
+                if entry.normal != normal_bits || entry.geometry != layer.geometry {
+                    stale = std::mem::replace(
+                        entry,
+                        LayerIndex {
+                            normal: normal_bits,
+                            geometry: layer.geometry,
+                            objects: Vec::new(),
+                        },
+                    )
+                    .objects;
+                }
+                if entry.objects.len() != layer.mesh.groups().len() {
+                    let mut replaced = std::mem::replace(
+                        &mut entry.objects,
+                        (0..layer.mesh.groups().len()).map(|_| None).collect(),
+                    );
+                    stale.append(&mut replaced);
+                }
             }
-            if entry.objects.len() != layer.mesh.groups().len() {
-                entry.objects = (0..layer.mesh.groups().len()).map(|_| None).collect();
-            }
+            self.unindex(stale);
             for (object, style) in layer.styles.iter().enumerate() {
                 if !style.visible() {
                     continue;
                 }
                 let style_index = layer.pick_base + object as u32;
                 let mut piece = 0u32;
+                let mut ephemeral: Option<Box<SectionIndex>> = None;
                 let mut resume: Option<SectionResume> = None;
                 loop {
                     let segment_key = SegmentKey {
@@ -759,23 +1131,72 @@ impl Sections {
                             self.misses += 1;
                             let mut corners = std::mem::take(&mut self.scratch);
                             corners.clear();
-                            let index = self
+                            let retained = self
                                 .indices
-                                .get_mut(&key)
+                                .get(&key)
                                 .expect("a layer index exists")
                                 .objects[object]
-                                .get_or_insert_with(|| {
-                                    Box::new(SectionIndex::new(&layer.mesh, object, plane.normal))
-                                });
+                                .is_some();
+                            if !retained && ephemeral.is_none() {
+                                let fresh =
+                                    Box::new(SectionIndex::new(&layer.mesh, object, plane.normal));
+                                let bytes = fresh.bytes();
+                                if self.admit_index(bytes, &pinned_index, &pinned, encoder) {
+                                    let seq = self.touch_index(key, object as u32);
+                                    let slot = &mut self
+                                        .indices
+                                        .get_mut(&key)
+                                        .expect("a layer index exists")
+                                        .objects[object];
+                                    *slot = Some(Indexed {
+                                        index: fresh,
+                                        bytes,
+                                        seq,
+                                    });
+                                    self.index_bytes += bytes;
+                                    self.index_count += 1;
+                                    pinned_index.insert((key, object as u32));
+                                } else {
+                                    ephemeral = Some(fresh);
+                                }
+                            }
                             let cutting = std::time::Instant::now();
-                            let cut = self.cutter.cut_indexed(
-                                &layer.mesh,
-                                object,
-                                &plane,
-                                index,
-                                resume,
-                                &mut corners,
-                            );
+                            let retained = self
+                                .indices
+                                .get(&key)
+                                .expect("a layer index exists")
+                                .objects[object]
+                                .is_some();
+                            let cut = if retained {
+                                let seq = self.touch_index(key, object as u32);
+                                pinned_index.insert((key, object as u32));
+                                let held = self
+                                    .indices
+                                    .get_mut(&key)
+                                    .expect("a layer index exists")
+                                    .objects[object]
+                                    .as_mut()
+                                    .expect("a retained index exists");
+                                held.seq = seq;
+                                self.cutter.cut_indexed(
+                                    &layer.mesh,
+                                    object,
+                                    &plane,
+                                    &held.index,
+                                    resume,
+                                    &mut corners,
+                                )
+                            } else {
+                                let index = ephemeral.as_mut().expect("an ephemeral index exists");
+                                self.cutter.cut_indexed(
+                                    &layer.mesh,
+                                    object,
+                                    &plane,
+                                    index,
+                                    resume,
+                                    &mut corners,
+                                )
+                            };
                             cut_seconds += cutting.elapsed().as_secs_f64();
                             assert!(
                                 corners.len().is_multiple_of(4),
@@ -787,11 +1208,13 @@ impl Sections {
                                     device,
                                     upload: &mut *upload,
                                     layouts,
+                                    encoder: &mut *encoder,
                                 },
                                 segment_key,
                                 &corners,
                                 style_index,
                                 &pinned,
+                                &pinned_index,
                             );
                             write_seconds += writing.elapsed().as_secs_f64();
                             corners.clear();
@@ -827,7 +1250,18 @@ impl Sections {
                 }
             }
         }
-        while self.charged() > BUDGET && self.evict_one(&pinned) {}
+        while self.charged() > BUDGET {
+            if self.retire_page(encoder, &pinned) {
+                continue;
+            }
+            if self.evict_one(&pinned) {
+                continue;
+            }
+            if self.evict_index(&pinned_index) {
+                continue;
+            }
+            break;
+        }
         (cut_seconds, write_seconds)
     }
 

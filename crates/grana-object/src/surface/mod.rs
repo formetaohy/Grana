@@ -1,4 +1,4 @@
-﻿mod edit;
+mod edit;
 mod topology;
 
 use std::sync::{Arc, Weak};
@@ -225,6 +225,17 @@ impl SurfaceStatistics {
     }
 }
 
+struct SurfaceParts {
+    ids: ObjectIds,
+    geometry: MeshGeometry,
+    objects: Vec<SurfaceStatistics>,
+    intensities: IntensityTable,
+    topology: Option<TopologyGeometry>,
+    leaves: Vec<Vec<u32>>,
+    removed: Vec<u32>,
+    triangles: usize,
+}
+
 #[derive(Clone, Debug)]
 pub struct SurfaceSet {
     level: usize,
@@ -248,23 +259,20 @@ impl SurfaceSet {
         intensities: IntensityTable,
     ) -> Self {
         let triangles = mesh.triangle_count();
-        let geometry = PackedMesh::new(mesh);
-        assert!(
-            agrees(&probe_of(&geometry), &ids, &objects, &intensities),
-            "every packed surface names an object"
-        );
-        Self {
+        let geometry = MeshGeometry::resident(PackedMesh::new(mesh));
+        Self::from_parts(
             level,
-            ids,
-            geometry: MeshGeometry::resident(geometry),
-            objects,
-            intensities,
-            topology: None,
-            leaves: Vec::new(),
-            removed: Vec::new(),
-            triangles,
-            lod: Arc::new(SharedLod::new()),
-        }
+            SurfaceParts {
+                ids,
+                geometry,
+                objects,
+                intensities,
+                topology: None,
+                leaves: Vec::new(),
+                removed: Vec::new(),
+                triangles,
+            },
+        )
     }
 
     pub fn paged(
@@ -276,23 +284,20 @@ impl SurfaceSet {
         intensities: IntensityTable,
     ) -> Result<Self, grana_geometry::Error> {
         let triangles = mesh.triangle_count();
-        let geometry = PackedMesh::new(mesh);
-        assert!(
-            agrees(&probe_of(&geometry), &ids, &objects, &intensities),
-            "every packed surface names an object"
-        );
-        Ok(Self {
+        let geometry = MeshGeometry::paged(store, PackedMesh::new(mesh))?;
+        Ok(Self::from_parts(
             level,
-            ids,
-            geometry: MeshGeometry::paged(store, geometry)?,
-            objects,
-            intensities,
-            topology: None,
-            leaves: Vec::new(),
-            removed: Vec::new(),
-            triangles,
-            lod: Arc::new(SharedLod::new()),
-        })
+            SurfaceParts {
+                ids,
+                geometry,
+                objects,
+                intensities,
+                topology: None,
+                leaves: Vec::new(),
+                removed: Vec::new(),
+                triangles,
+            },
+        ))
     }
 
     pub fn from_geometry(
@@ -306,18 +311,52 @@ impl SurfaceSet {
             return Ok(None);
         }
         let triangles = geometry.probe().triangles;
-        Ok(Some(Self {
+        Ok(Some(Self::from_parts(
+            level,
+            SurfaceParts {
+                ids,
+                geometry,
+                objects,
+                intensities,
+                topology: None,
+                leaves: Vec::new(),
+                removed: Vec::new(),
+                triangles,
+            },
+        )))
+    }
+
+    fn from_parts(level: usize, parts: SurfaceParts) -> Self {
+        let SurfaceParts {
+            ids,
+            geometry,
+            objects,
+            intensities,
+            topology,
+            leaves,
+            removed,
+            triangles,
+        } = parts;
+        assert!(
+            agrees(geometry.probe(), &ids, &objects, &intensities),
+            "every packed surface names an object"
+        );
+        assert!(
+            leaves.is_empty() || leaves.len() == objects.len(),
+            "a cut surface names the basins of its set or of none of it"
+        );
+        Self {
             level,
             ids,
             geometry,
             objects,
             intensities,
-            topology: None,
-            leaves: Vec::new(),
-            removed: Vec::new(),
+            topology,
+            leaves,
+            removed,
             triangles,
             lod: Arc::new(SharedLod::new()),
-        }))
+        }
     }
 
     pub fn reidentified(&self, ids: ObjectIds) -> Self {
@@ -326,44 +365,52 @@ impl SurfaceSet {
             self.objects.len(),
             "a reidentified surface set names every surface"
         );
-        Self {
-            ids,
-            ..self.clone()
-        }
+        Self::from_parts(
+            self.level,
+            SurfaceParts {
+                ids,
+                geometry: self.geometry.clone(),
+                objects: self.objects.clone(),
+                intensities: self.intensities.clone(),
+                topology: self.topology.clone(),
+                leaves: self.leaves.clone(),
+                removed: self.removed.clone(),
+                triangles: self.triangles,
+            },
+        )
     }
 
     pub fn scaled(&self, stretch: Stretch) -> Result<Self, grana_geometry::Error> {
-        let packed = self.geometry.load()?;
-        let geometry = self.geometry.replace(packed.scaled(stretch))?;
+        let geometry = self.geometry.scaled(stretch)?;
         let objects = match stretch.is_uniform() {
             true => self
                 .objects
                 .iter()
                 .map(|object| object.scaled(stretch))
                 .collect(),
-            false => remeasured(&packed, stretch, &self.objects),
+            false => self.remeasured(stretch)?,
         };
         let topology = match self.topology.as_ref() {
             Some(topology) => Some(topology.replace(topology.load()?.scaled(stretch))?),
             None => None,
         };
-        Ok(Self {
-            level: self.level,
-            ids: self.ids.clone(),
-            geometry,
-            objects,
-            intensities: self.intensities.clone(),
-            topology,
-            leaves: self.leaves.clone(),
-            removed: self.removed.clone(),
-            triangles: self.triangles,
-            lod: Arc::new(SharedLod::new()),
-        })
+        Ok(Self::from_parts(
+            self.level,
+            SurfaceParts {
+                ids: self.ids.clone(),
+                geometry,
+                objects,
+                intensities: self.intensities.clone(),
+                topology,
+                leaves: self.leaves.clone(),
+                removed: self.removed.clone(),
+                triangles: self.triangles,
+            },
+        ))
     }
 
     pub fn rebased(&self, reframe: &Reframe<'_>) -> Result<Self, grana_geometry::Error> {
-        let packed = self.geometry.load()?;
-        let geometry = self.geometry.replace(packed.rebased(reframe))?;
+        let geometry = self.geometry.rebased(reframe)?;
         let objects = self
             .objects
             .iter()
@@ -373,18 +420,51 @@ impl SurfaceSet {
             Some(topology) => Some(topology.replace(topology.load()?.rebased(reframe))?),
             None => None,
         };
-        Ok(Self {
-            level: self.level,
-            ids: self.ids.clone(),
-            geometry,
-            objects,
-            intensities: self.intensities.clone(),
-            topology,
-            leaves: self.leaves.clone(),
-            removed: self.removed.clone(),
-            triangles: self.triangles,
-            lod: Arc::new(SharedLod::new()),
-        })
+        Ok(Self::from_parts(
+            self.level,
+            SurfaceParts {
+                ids: self.ids.clone(),
+                geometry,
+                objects,
+                intensities: self.intensities.clone(),
+                topology,
+                leaves: self.leaves.clone(),
+                removed: self.removed.clone(),
+                triangles: self.triangles,
+            },
+        ))
+    }
+
+    fn remeasured(
+        &self,
+        stretch: Stretch,
+    ) -> Result<Vec<SurfaceStatistics>, grana_geometry::Error> {
+        self.objects
+            .iter()
+            .enumerate()
+            .map(|(object, held)| {
+                let data = self.geometry.measure_group(object)?;
+                let positions = data
+                    .positions
+                    .iter()
+                    .map(|position| stretch.dot(*position))
+                    .collect::<Vec<_>>();
+                Ok(SurfaceStatistics::new(
+                    Occupancy::new(
+                        held.voxel_count(),
+                        held.volume() * f64::from(stretch.volume()),
+                    ),
+                    SurfaceMeasure::new(
+                        grana_geometry::surface_area(&positions, &data.triangles),
+                        grana_geometry::enclosed_volume(&positions, &data.triangles),
+                    ),
+                    stretch.dot(held.centroid()),
+                    held.bounds().scaled(stretch),
+                    SurfaceShape::of(&positions, &data.triangles),
+                    held.truncation(),
+                ))
+            })
+            .collect()
     }
 
     pub fn with_cut(mut self, leaves: Vec<Vec<u32>>, removed: Vec<u32>) -> Self {
@@ -407,6 +487,10 @@ impl SurfaceSet {
         assert!(
             probe.level() == self.level,
             "a surface topology describes the level of its set"
+        );
+        assert!(
+            self.leaves.is_empty() || self.leaves.len() == self.objects.len(),
+            "a surface topology names the basins of its set or of none of it"
         );
         assert!(
             self.leaves
@@ -589,21 +673,22 @@ impl SurfaceSet {
             removed.sort_unstable();
             removed.dedup();
         }
-        Ok(Some(Self {
-            level: self.level,
-            ids,
-            geometry,
-            objects,
-            intensities,
-            topology: self.topology.clone(),
-            leaves,
-            removed,
-            triangles: self
-                .triangles
-                .checked_sub(dropped)
-                .expect("a removed surface counts inside the set total"),
-            lod: Arc::new(SharedLod::new()),
-        }))
+        Ok(Some(Self::from_parts(
+            self.level,
+            SurfaceParts {
+                ids,
+                geometry,
+                objects,
+                intensities,
+                topology: self.topology.clone(),
+                leaves,
+                removed,
+                triangles: self
+                    .triangles
+                    .checked_sub(dropped)
+                    .expect("a removed surface counts inside the set total"),
+            },
+        )))
     }
 
     pub fn retain(&self, keep: &[bool]) -> Result<Self, grana_geometry::Error> {
@@ -644,18 +729,19 @@ impl SurfaceSet {
             removed.sort_unstable();
             removed.dedup();
         }
-        Ok(Self {
-            level: self.level,
-            ids: self.ids.retained(keep),
-            geometry,
-            objects,
-            intensities: self.intensities.retain(keep),
-            topology: self.topology.clone(),
-            leaves,
-            removed,
-            triangles,
-            lod: Arc::new(SharedLod::new()),
-        })
+        Ok(Self::from_parts(
+            self.level,
+            SurfaceParts {
+                ids: self.ids.retained(keep),
+                geometry,
+                objects,
+                intensities: self.intensities.retain(keep),
+                topology: self.topology.clone(),
+                leaves,
+                removed,
+                triangles,
+            },
+        ))
     }
 
     pub fn edited(
@@ -756,18 +842,19 @@ impl SurfaceSet {
         } else {
             None
         };
-        Ok(Some(Self {
-            level: self.level,
-            ids: self.ids.retained(&kept),
-            geometry,
-            objects,
-            intensities,
-            topology,
-            leaves,
-            removed,
-            triangles,
-            lod: Arc::new(SharedLod::new()),
-        }))
+        Ok(Some(Self::from_parts(
+            self.level,
+            SurfaceParts {
+                ids: self.ids.retained(&kept),
+                geometry,
+                objects,
+                intensities,
+                topology,
+                leaves,
+                removed,
+                triangles,
+            },
+        )))
     }
 
     pub fn merge(&self, other: &Self) -> Result<Self, grana_geometry::Error> {
@@ -816,18 +903,19 @@ impl SurfaceSet {
             }
             None => (None, Vec::new(), Vec::new()),
         };
-        Ok(Self {
-            level: self.level,
-            ids,
-            geometry,
-            objects,
-            intensities,
-            topology,
-            leaves,
-            removed,
-            triangles: self.triangles + other.triangles,
-            lod: Arc::new(SharedLod::new()),
-        })
+        Ok(Self::from_parts(
+            self.level,
+            SurfaceParts {
+                ids,
+                geometry,
+                objects,
+                intensities,
+                topology,
+                leaves,
+                removed,
+                triangles: self.triangles + other.triangles,
+            },
+        ))
     }
 }
 
@@ -860,42 +948,4 @@ fn agrees(
         && (probe.objects == 0) == objects.is_empty()
         && intensities.objects() == objects.len()
         && ids.len() == objects.len()
-}
-
-fn probe_of(mesh: &PackedMesh) -> MeshProbe {
-    MeshProbe::of(mesh)
-}
-
-fn remeasured(
-    packed: &PackedMesh,
-    stretch: Stretch,
-    held: &[SurfaceStatistics],
-) -> Vec<SurfaceStatistics> {
-    let groups = packed.groups();
-    held.iter()
-        .enumerate()
-        .map(|(object, held)| {
-            let group = groups[object];
-            let positions = (0..group.vertex_count() as usize)
-                .map(|vertex| stretch.dot(packed.position(object, vertex)))
-                .collect::<Vec<_>>();
-            let triangles = (0..group.index_count() as usize / 3)
-                .map(|triangle| packed.triangle_vertices(object, triangle))
-                .collect::<Vec<_>>();
-            SurfaceStatistics::new(
-                Occupancy::new(
-                    held.voxel_count(),
-                    held.volume() * f64::from(stretch.volume()),
-                ),
-                SurfaceMeasure::new(
-                    grana_geometry::surface_area(&positions, &triangles),
-                    grana_geometry::enclosed_volume(&positions, &triangles),
-                ),
-                stretch.dot(held.centroid()),
-                held.bounds().scaled(stretch),
-                SurfaceShape::of(&positions, &triangles),
-                held.truncation(),
-            )
-        })
-        .collect()
 }

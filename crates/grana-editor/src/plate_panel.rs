@@ -150,15 +150,15 @@ fn cell<'a>(
             let corners = Corners::all(if cell.active { 14.0 } else { 8.0 });
             if cell.present {
                 let fill = if cell.active {
-                    palette.secondary_container
+                    palette.secondary_container()
                 } else {
                     palette
-                        .surface_container_high
-                        .lerp(palette.surface_container_highest, engaged)
+                        .surface_container_high()
+                        .lerp(palette.surface_container_highest(), engaged)
                 };
                 painter.rect(rect, corners, fill);
             } else {
-                painter.rect(rect, corners, palette.surface_container_lowest);
+                painter.rect(rect, corners, palette.surface_container_lowest());
             }
             if let Some(bitmap) = &cell.thumbnail {
                 let inner = if cell.active { rect.shrink(3.0) } else { rect };
@@ -168,9 +168,11 @@ fn cell<'a>(
                 let tint = if cell.lit {
                     Color::white_alpha(0.95)
                 } else if cell.active {
-                    palette.on_secondary_container
+                    palette.on_secondary_container()
                 } else {
-                    palette.on_surface_variant.lerp(palette.on_surface, engaged)
+                    palette
+                        .on_surface_variant()
+                        .lerp(palette.on_surface(), engaged)
                 };
                 let style = TextStyle::new(cell.font, tint).aligned(Align::Center);
                 let ink = painter.measure(&cell.label, style);

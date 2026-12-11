@@ -12,7 +12,7 @@ use crate::reframe::Reframe;
 use grana_store::{Decode, Payload};
 use grana_volume::Stretch;
 
-const UNIT: f32 = 65535.0;
+pub(crate) const UNIT: f32 = 65535.0;
 const NARROW_LIMIT: usize = u16::MAX as usize;
 
 #[repr(C)]
@@ -851,7 +851,7 @@ impl PackedMesh {
     }
 }
 
-fn decode_normal(packed: [u16; 2]) -> [f32; 3] {
+pub(crate) fn decode_normal(packed: [u16; 2]) -> [f32; 3] {
     let [mut x, mut y] = packed.map(|value| f32::from(value) / UNIT * 2.0 - 1.0);
     let z = 1.0 - x.abs() - y.abs();
     if z < 0.0 {
@@ -868,14 +868,14 @@ fn decode_normal(packed: [u16; 2]) -> [f32; 3] {
     }
 }
 
-fn quantize(value: f32, min: f32, scale: f32) -> u16 {
+pub(crate) fn quantize(value: f32, min: f32, scale: f32) -> u16 {
     if scale <= 0.0 {
         return 0;
     }
     ((value - min) / scale).round().clamp(0.0, UNIT) as u16
 }
 
-fn encode_normal(normal: [f32; 3]) -> [u16; 2] {
+pub(crate) fn encode_normal(normal: [f32; 3]) -> [u16; 2] {
     let normal = Vec3::from(normal).normalize_or_zero();
     let normal = if normal == Vec3::ZERO {
         Vec3::Z

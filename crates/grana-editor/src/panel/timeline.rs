@@ -15,7 +15,7 @@ pub(super) fn transport<'a>(
 ) -> Element<'a, Message> {
     let theme = *ctx.theme();
     let palette = theme.palette;
-    let inner = theme.metrics.corner_xs;
+    let inner = theme.metrics.corner_xs();
     let center = rect.center().y;
     let left = rect.min.x + 8.0;
     let back = Rect::from_center_size(Vec2::new(left + 15.0, center), Vec2::splat(30.0));
@@ -84,12 +84,12 @@ pub(super) fn transport<'a>(
                 painter.rect(
                     info.rect,
                     Corners::capsule(),
-                    palette.surface_container_high,
+                    palette.surface_container_high(),
                 );
                 painter.text_in(
                     info.rect.shrink2(Vec2::new(10.0, 0.0)),
                     &readout,
-                    TextStyle::new(font, palette.on_surface).aligned(Align::Center),
+                    TextStyle::new(font, palette.on_surface()).aligned(Align::Center),
                     Align::Center,
                 );
             })
@@ -118,7 +118,7 @@ fn scrub_track<'a>(
     let metrics = theme.metrics;
     let frame = state.scene.time();
     let frames = state.scene.frame_count();
-    let track_h = metrics.slider_track;
+    let track_h = metrics.slider_track();
     let bar = Rect::from_center_size(rect.center(), Vec2::new(rect.width(), track_h));
     let position = if frames > 1 {
         ctx.animate(
@@ -130,7 +130,7 @@ fn scrub_track<'a>(
         0.0
     };
     let handle_x = bar.min.x + bar.width() * position;
-    let gap = metrics.slider_gap;
+    let gap = metrics.slider_gap();
     let outer_r = track_h * 0.5;
     let inner_r = 2.0;
     let ticks = frames > 1 && frames <= 48 && bar.width() / (frames - 1) as f32 >= 9.0;
@@ -142,7 +142,7 @@ fn scrub_track<'a>(
                 painter.rect(
                     Rect::from_min_max(bar.min, Vec2::new(active_end, bar.max.y)),
                     Corners::left(outer_r, inner_r),
-                    palette.primary,
+                    palette.primary(),
                 );
             }
             let inactive_start = (handle_x + gap).clamp(bar.min.x, bar.max.x);
@@ -150,7 +150,7 @@ fn scrub_track<'a>(
                 painter.rect(
                     Rect::from_min_max(Vec2::new(inactive_start, bar.min.y), bar.max),
                     Corners::right(outer_r, inner_r),
-                    palette.surface_container_highest,
+                    palette.surface_container_highest(),
                 );
             }
             if ticks {
@@ -161,9 +161,9 @@ fn scrub_track<'a>(
                         continue;
                     }
                     let color = if x < handle_x {
-                        palette.on_primary.with_alpha(0.45)
+                        palette.on_primary().with_alpha(0.45)
                     } else {
-                        palette.primary.with_alpha(0.42)
+                        palette.primary().with_alpha(0.42)
                     };
                     painter.rect(
                         Rect::from_center_size(Vec2::new(x, bar.center().y), Vec2::splat(3.0)),
@@ -178,7 +178,7 @@ fn scrub_track<'a>(
                         Vec2::splat(4.0),
                     ),
                     Corners::capsule(),
-                    palette.primary,
+                    palette.primary(),
                 );
             }
             let handle = Rect::from_center_size(
@@ -189,9 +189,9 @@ fn scrub_track<'a>(
                 handle,
                 Corners::capsule(),
                 if info.press > 0.5 {
-                    palette.primary.lerp(Color::WHITE, 0.25)
+                    palette.primary().lerp(Color::WHITE, 0.25)
                 } else {
-                    palette.primary
+                    palette.primary()
                 },
             );
         })

@@ -497,7 +497,7 @@ fn header_row<'a>(ctx: &mut BuildContext<'_, Message>, matrix: &Matrix) -> Eleme
     let cell = matrix.cell;
     let theme = *ctx.theme();
     let palette = theme.palette;
-    let style = TextStyle::new(theme.font(Level::Caption), palette.on_surface_variant)
+    let style = TextStyle::new(theme.font(Level::Caption), palette.on_surface_variant())
         .aligned(Align::Center);
     let step = ((24.0 / cell).ceil() as usize).max(1);
     let mut labels = Vec::with_capacity(matrix.columns);
@@ -523,7 +523,7 @@ fn header_row<'a>(ctx: &mut BuildContext<'_, Message>, matrix: &Matrix) -> Eleme
                 .press(Message::Command(Command::Select(Some(selection)))),
         );
     }
-    let gutter_style = TextStyle::new(theme.font(Level::Caption), palette.outline);
+    let gutter_style = TextStyle::new(theme.font(Level::Caption), palette.outline());
     let source_target = grana_i18n::relation::source_target(ctx.language());
     let gutter = grana_ui::canvas(Length::Fixed(GUTTER), HEADER).view(
         source_target,
@@ -540,8 +540,8 @@ fn body_row<'a>(ctx: &mut BuildContext<'_, Message>, matrix: &'a Matrix) -> Elem
     let cell = matrix.cell;
     let theme = *ctx.theme();
     let palette = theme.palette;
-    let label_style =
-        TextStyle::new(theme.font(Level::Caption), palette.on_surface_variant).aligned(Align::End);
+    let label_style = TextStyle::new(theme.font(Level::Caption), palette.on_surface_variant())
+        .aligned(Align::End);
     let mut gutter = Vec::with_capacity(matrix.rows);
     for index in 0..matrix.rows {
         let Some(id) = matrix.source_ids.get(index).copied() else {
@@ -570,7 +570,7 @@ fn body_row<'a>(ctx: &mut BuildContext<'_, Message>, matrix: &'a Matrix) -> Elem
     let rows = matrix.rows;
     let width = (columns as f32 * cell).max(1.0);
     let height = (rows as f32 * cell).max(1.0);
-    let grid = palette.surface_container_highest;
+    let grid = palette.surface_container_highest();
     let digest = matrix.digest;
     let canvas = grana_ui::canvas(Length::Fixed(width), height).view(
         (digest, rows, columns),
@@ -612,7 +612,7 @@ fn legend<'a>(
     let language = ctx.language();
     let theme = *ctx.theme();
     let palette = theme.palette;
-    let caption = TextStyle::new(theme.font(Level::Caption), palette.on_surface_variant);
+    let caption = TextStyle::new(theme.font(Level::Caption), palette.on_surface_variant());
     let low = metric.format(matrix.minimum, space);
     let high = metric.format(matrix.maximum, space);
     let label = if matrix.maximum <= matrix.minimum {
@@ -683,9 +683,9 @@ fn pairs_card<'a>(
         let target = pair.target;
         let value = pair.value;
         let strength = pair.strength;
-        let body = TextStyle::new(theme.font(Level::Label), palette.on_surface_variant);
+        let body = TextStyle::new(theme.font(Level::Label), palette.on_surface_variant());
         let number =
-            TextStyle::new(theme.font(Level::Monospace), palette.on_surface).aligned(Align::End);
+            TextStyle::new(theme.font(Level::Monospace), palette.on_surface()).aligned(Align::End);
         let message = Message::SelectPair {
             source: matrix.source,
             target: matrix.target,
@@ -699,8 +699,8 @@ fn pairs_card<'a>(
                         if info.hover > 0.01 {
                             painter.rect(
                                 info.rect,
-                                Corners::all(theme.metrics.corner_sm),
-                                palette.on_surface.with_alpha(0.08 * info.hover),
+                                Corners::all(theme.metrics.corner_sm()),
+                                palette.on_surface().with_alpha(0.08 * info.hover),
                             );
                         }
                         let swatch = Rect::from_min_size(

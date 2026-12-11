@@ -158,7 +158,9 @@ impl SectionIndex {
     }
 
     pub fn bytes(&self) -> u64 {
-        ((self.offsets.len() + self.triangles.len() + self.wide.len()) * size_of::<u32>()) as u64
+        (size_of::<Self>()
+            + (self.offsets.capacity() + self.triangles.capacity() + self.wide.capacity())
+                * size_of::<u32>()) as u64
     }
 
     fn bin(&self, plane: f32) -> &[u32] {

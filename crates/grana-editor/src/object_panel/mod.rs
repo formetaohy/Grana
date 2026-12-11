@@ -76,7 +76,7 @@ pub(crate) fn view<'a>(
     for (position, id) in ids.into_iter().enumerate() {
         cards.push(object(ctx, state, id, position, sets));
     }
-    let group_gap = ctx.theme().metrics.group_gap;
+    let group_gap = ctx.theme().metrics.group_gap();
     elements.push(grana_ui::column().gap(group_gap).children(cards));
     elements
 }
@@ -118,7 +118,7 @@ fn header<'a>(
     let language = ctx.language();
     let total = crate::inspector::panel_width();
     let spots_label = grana_i18n::object::spots(language);
-    let inset = (theme.metrics.control_height * 0.44).round() + 1.0;
+    let inset = (theme.metrics.control_height() * 0.44).round() + 1.0;
     let lead_w =
         ctx.measure(
             spots_label,
@@ -127,13 +127,13 @@ fn header<'a>(
         .x + inset * 2.0
             + 20.0;
     let split_w = if authoring {
-        lead_w + theme.metrics.group_gap + theme.metrics.control_height
+        lead_w + theme.metrics.group_gap() + theme.metrics.control_height()
     } else {
         0.0
     };
     let title_w = (total - split_w - 8.0).max(60.0);
-    let label_style = TextStyle::new(theme.font(Level::Overline), palette.on_surface_variant);
-    let badge_style = TextStyle::new(theme.font(Level::Caption), palette.on_surface_variant)
+    let label_style = TextStyle::new(theme.font(Level::Overline), palette.on_surface_variant());
+    let badge_style = TextStyle::new(theme.font(Level::Caption), palette.on_surface_variant())
         .aligned(Align::Center);
     let count_text = count.to_string();
     let title = grana_ui::canvas(Length::Fixed(title_w), 30.0).view(
@@ -154,7 +154,7 @@ fn header<'a>(
                     Vec2::new(rect.max.x - 28.0, rect.center().y - 9.5),
                     Vec2::new(24.0, 19.0),
                 );
-                painter.rect(pill, Corners::capsule(), palette.surface_container_high);
+                painter.rect(pill, Corners::capsule(), palette.surface_container_high());
                 painter.text_in(pill, &count_text, badge_style, Align::Center);
             }
         },

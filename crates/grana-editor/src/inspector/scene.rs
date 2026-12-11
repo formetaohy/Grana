@@ -91,8 +91,8 @@ pub(super) fn region<'a>(
             Message::Command(Command::SetRegion(region))
         };
         let fill = Message::Command(Command::SetRegion(grana_volume::Region::full(-half, half)));
-        let inner_sm = theme.metrics.corner_sm;
-        let buttons = grana_ui::row().gap(theme.metrics.group_gap).children([
+        let inner_sm = theme.metrics.corner_sm();
+        let buttons = grana_ui::row().gap(theme.metrics.group_gap()).children([
             view::button_shaped(
                 ctx,
                 grana_i18n::inspector::align_to_axes(language),

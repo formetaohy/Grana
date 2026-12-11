@@ -101,8 +101,8 @@ pub(super) fn clip<'a>(
         let azimuth = normal.y.atan2(normal.x).to_degrees();
         let elevation = normal.z.clamp(-1.0, 1.0).asin().to_degrees();
         let width = card_width();
-        let group_gap = theme.metrics.group_gap;
-        let inner_sm = theme.metrics.corner_sm;
+        let group_gap = theme.metrics.group_gap();
+        let inner_sm = theme.metrics.corner_sm();
         let apply = move |azimuth: f32, elevation: f32, offset: f32, enabled: bool| {
             Message::Command(Command::SetClip(if enabled {
                 Clip::new(direction(azimuth, elevation), offset.clamp(-reach, reach))

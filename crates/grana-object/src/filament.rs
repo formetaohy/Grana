@@ -1,4 +1,4 @@
-﻿use std::sync::Arc;
+use std::sync::Arc;
 
 use crate::{IntensityTable, ObjectId, ObjectIds};
 use glam::Vec3;
@@ -350,25 +350,8 @@ impl FilamentSet {
         skeletons: Vec<Skeleton>,
         intensities: IntensityTable,
     ) -> Self {
-        let geometry = PackedMesh::new(mesh);
-        assert!(
-            agrees(
-                &probe_of(&geometry),
-                &ids,
-                &objects,
-                &skeletons,
-                &intensities
-            ),
-            "every packed filament names an object"
-        );
-        Self {
-            level,
-            ids,
-            geometry: MeshGeometry::resident(geometry),
-            objects,
-            skeletons,
-            intensities,
-        }
+        let geometry = MeshGeometry::resident(PackedMesh::new(mesh));
+        Self::from_parts(level, ids, geometry, objects, skeletons, intensities)
     }
 
     pub fn paged(
@@ -380,25 +363,15 @@ impl FilamentSet {
         skeletons: Vec<Skeleton>,
         intensities: IntensityTable,
     ) -> Result<Self, grana_geometry::Error> {
-        let geometry = PackedMesh::new(mesh);
-        assert!(
-            agrees(
-                &probe_of(&geometry),
-                &ids,
-                &objects,
-                &skeletons,
-                &intensities
-            ),
-            "every packed filament names an object"
-        );
-        Ok(Self {
+        let geometry = MeshGeometry::paged(store, PackedMesh::new(mesh))?;
+        Ok(Self::from_parts(
             level,
             ids,
-            geometry: MeshGeometry::paged(store, geometry)?,
+            geometry,
             objects,
             skeletons,
             intensities,
-        })
+        ))
     }
 
     pub fn from_geometry(
@@ -412,14 +385,36 @@ impl FilamentSet {
         if !agrees(geometry.probe(), &ids, &objects, &skeletons, &intensities) {
             return Ok(None);
         }
-        Ok(Some(Self {
+        Ok(Some(Self::from_parts(
             level,
             ids,
             geometry,
             objects,
             skeletons,
             intensities,
-        }))
+        )))
+    }
+
+    fn from_parts(
+        level: usize,
+        ids: ObjectIds,
+        geometry: MeshGeometry,
+        objects: Vec<FilamentStatistics>,
+        skeletons: Vec<Skeleton>,
+        intensities: IntensityTable,
+    ) -> Self {
+        assert!(
+            agrees(geometry.probe(), &ids, &objects, &skeletons, &intensities),
+            "every packed filament names an object"
+        );
+        Self {
+            level,
+            ids,
+            geometry,
+            objects,
+            skeletons,
+            intensities,
+        }
     }
 
     pub fn level(&self) -> usize {
@@ -452,21 +447,20 @@ impl FilamentSet {
             self.objects.len(),
             "a reidentified filament set names every filament"
         );
-        Self {
+        Self::from_parts(
+            self.level,
             ids,
-            ..self.clone()
-        }
+            self.geometry.clone(),
+            self.objects.clone(),
+            self.skeletons.clone(),
+            self.intensities.clone(),
+        )
     }
 
     pub fn scaled(&self, stretch: Stretch) -> Result<Self, Fault> {
         let geometry = self
             .geometry
-            .replace(
-                self.geometry
-                    .load()
-                    .map_err(|error| Fault::external(error.to_string()))?
-                    .scaled(stretch),
-            )
+            .scaled(stretch)
             .map_err(|error| Fault::external(error.to_string()))?;
         let mut objects = Vec::with_capacity(self.objects.len());
         let skeletons = self
@@ -484,14 +478,14 @@ impl FilamentSet {
             };
             objects.push(remeasured);
         }
-        Ok(Self {
-            level: self.level,
-            ids: self.ids.clone(),
+        Ok(Self::from_parts(
+            self.level,
+            self.ids.clone(),
             geometry,
             objects,
             skeletons,
-            intensities: self.intensities.clone(),
-        })
+            self.intensities.clone(),
+        ))
     }
 
     pub fn skeletons(&self) -> &[Skeleton] {
@@ -499,8 +493,7 @@ impl FilamentSet {
     }
 
     pub fn rebased(&self, reframe: &Reframe<'_>) -> Result<Self, grana_geometry::Error> {
-        let packed = self.geometry.load()?;
-        let geometry = self.geometry.replace(packed.rebased(reframe))?;
+        let geometry = self.geometry.rebased(reframe)?;
         let objects = self
             .objects
             .iter()
@@ -511,14 +504,14 @@ impl FilamentSet {
             .iter()
             .map(|skeleton| skeleton.rebased(reframe))
             .collect();
-        Ok(Self {
-            level: self.level,
-            ids: self.ids.clone(),
+        Ok(Self::from_parts(
+            self.level,
+            self.ids.clone(),
             geometry,
             objects,
             skeletons,
-            intensities: self.intensities.clone(),
-        })
+            self.intensities.clone(),
+        ))
     }
 
     pub fn bytes(&self) -> Result<u64, grana_store::Error> {
@@ -584,14 +577,14 @@ impl FilamentSet {
                 skeletons.push(self.skeletons[object].clone());
             }
         }
-        Ok(Self {
-            level: self.level,
-            ids: self.ids.retained(keep),
+        Ok(Self::from_parts(
+            self.level,
+            self.ids.retained(keep),
             geometry,
             objects,
             skeletons,
-            intensities: self.intensities.retain(keep),
-        })
+            self.intensities.retain(keep),
+        ))
     }
 
     pub fn merge(&self, other: &Self) -> Result<Self, grana_geometry::Error> {
@@ -609,18 +602,14 @@ impl FilamentSet {
         let mut skeletons = self.skeletons.clone();
         skeletons.extend_from_slice(&other.skeletons);
         let intensities = self.intensities.merge(&other.intensities);
-        assert!(
-            agrees(geometry.probe(), &ids, &objects, &skeletons, &intensities),
-            "a merged filament set names every object it holds"
-        );
-        Ok(Self {
-            level: self.level,
+        Ok(Self::from_parts(
+            self.level,
             ids,
             geometry,
             objects,
             skeletons,
             intensities,
-        })
+        ))
     }
 }
 
@@ -636,8 +625,4 @@ fn agrees(
         && skeletons.len() == objects.len()
         && intensities.objects() == objects.len()
         && ids.len() == objects.len()
-}
-
-fn probe_of(mesh: &PackedMesh) -> MeshProbe {
-    MeshProbe::of(mesh)
 }

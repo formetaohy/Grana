@@ -216,7 +216,7 @@ fn thresholds<'a>(
         let label = if index == 0 { "M1" } else { "M2" };
         let current = if index == 0 { b } else { a };
         let theme = *ctx.theme();
-        let style = TextStyle::new(theme.font(Level::Monospace), theme.palette.on_surface)
+        let style = TextStyle::new(theme.font(Level::Monospace), theme.palette.on_surface())
             .aligned(Align::End);
         let readout = grana_ui::canvas(Length::Fixed(54.0), 28.0).view(
             value.to_bits(),
@@ -250,7 +250,7 @@ fn thresholds<'a>(
             dot,
             grana_ui::text(
                 label,
-                TextStyle::new(theme.font(Level::Label), theme.palette.on_surface_variant),
+                TextStyle::new(theme.font(Level::Label), theme.palette.on_surface_variant()),
             ),
             slider,
             readout,
@@ -312,9 +312,9 @@ fn diagnostics<'a>(
         let caption_font = theme.font(Level::Caption);
         let mono_font = theme.font(Level::Monospace);
         let overline_font = theme.font(Level::Overline);
-        let header_style = TextStyle::new(overline_font, palette.outline);
-        let caption_style = TextStyle::new(caption_font, palette.on_surface_variant);
-        let value_style = TextStyle::new(mono_font, palette.on_surface).aligned(Align::End);
+        let header_style = TextStyle::new(overline_font, palette.outline());
+        let caption_style = TextStyle::new(caption_font, palette.on_surface_variant());
+        let value_style = TextStyle::new(mono_font, palette.on_surface()).aligned(Align::End);
         let rows = 1 + usize::from(current.is_some());
         let height = 18.0 + 9.0 + rows as f32 * 20.0;
         let series_values = metrics_values(series);
@@ -610,7 +610,7 @@ fn field_label<'a>(ctx: &mut BuildContext<'_, Message>, text: &str) -> Element<'
     let theme = *ctx.theme();
     grana_ui::text(
         text,
-        TextStyle::new(theme.label_font(), theme.palette.on_surface_variant),
+        TextStyle::new(theme.label_font(), theme.palette.on_surface_variant()),
     )
 }
 

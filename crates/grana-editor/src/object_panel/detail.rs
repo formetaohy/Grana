@@ -624,7 +624,7 @@ pub(super) fn seeds<'a>(
         return children;
     }
     let armed = state.workspace.seed == Some(id);
-    let control = theme.metrics.control_height;
+    let control = theme.metrics.control_height();
     let placed = crate::inspector::centered(
         control,
         view::caption(ctx, &grana_i18n::object::placed(language, count)),

@@ -79,7 +79,7 @@ pub(crate) fn view_body<'a>(
     if state.plate.is_some() {
         elements.push(plate(ctx, state));
     }
-    let group_gap = ctx.theme().metrics.group_gap;
+    let group_gap = ctx.theme().metrics.group_gap();
     let show_views = !state.views.is_empty() || state.access.author();
     let count = if show_views { 5 } else { 4 };
     let mut group = vec![
@@ -308,7 +308,7 @@ pub(crate) fn objects_body<'a>(
 ) -> Vec<Element<'a, Message>> {
     let mut elements = Vec::new();
     if state.access.author() {
-        let group_gap = ctx.theme().metrics.group_gap;
+        let group_gap = ctx.theme().metrics.group_gap();
         let roi = region(ctx, state, 0, 4);
         let drift_card = drift(ctx, state, 1, 4);
         let registration_card = registration(ctx, state, 2, 4);
@@ -400,8 +400,8 @@ pub(crate) fn disclosure<'a>(
             if info.hover > 0.01 {
                 painter.rect(
                     rect.expand(2.0),
-                    Corners::all(theme.metrics.corner_sm),
-                    palette.on_surface.with_alpha(0.08 * info.hover),
+                    Corners::all(theme.metrics.corner_sm()),
+                    palette.on_surface().with_alpha(0.08 * info.hover),
                 );
             }
             painter.text_in(
@@ -410,8 +410,8 @@ pub(crate) fn disclosure<'a>(
                 TextStyle::new(
                     font,
                     palette
-                        .on_surface_variant
-                        .lerp(palette.on_surface, info.hover),
+                        .on_surface_variant()
+                        .lerp(palette.on_surface(), info.hover),
                 ),
                 Align::Center,
             );
@@ -420,13 +420,13 @@ pub(crate) fn disclosure<'a>(
                 Vec2::new(rect.max.x - 9.0, rect.center().y),
                 16.0,
                 std::f32::consts::FRAC_PI_2 * arrow,
-                palette.outline.lerp(palette.on_surface, info.hover),
+                palette.outline().lerp(palette.on_surface(), info.hover),
                 IconStyle::REGULAR,
             );
         })
         .key(token)
         .press(Message::ToggleOpen(token))
-        .focus_ring(Corners::all(theme.metrics.corner_sm))
+        .focus_ring(Corners::all(theme.metrics.corner_sm()))
         .cursor(grana_ui::Cursor::Pointing);
     let mut items = vec![header];
     if open {

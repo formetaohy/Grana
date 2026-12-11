@@ -75,7 +75,7 @@ fn tools_card<'a>(
     for (index, tool) in AnnotationTool::ALL.into_iter().enumerate() {
         row.push(tool_button(ctx, index, count, tool, active == Some(tool)));
     }
-    let group_gap = ctx.theme().metrics.group_gap;
+    let group_gap = ctx.theme().metrics.group_gap();
     let buttons = grana_ui::row()
         .gap(group_gap)
         .align(Align::Center)
@@ -91,7 +91,7 @@ fn tool_button<'a>(
     tool: AnnotationTool,
     active: bool,
 ) -> Element<'a, Message> {
-    let inner = ctx.theme().metrics.corner_sm;
+    let inner = ctx.theme().metrics.corner_sm();
     let corners = Corners::group_horizontal(index, count, Corners::CAPSULE, inner, active);
     let role = if active {
         Role::Tonal
@@ -126,7 +126,7 @@ fn list_card<'a>(ctx: &mut BuildContext<'_, Message>, state: &'a View<'a>) -> El
         return view::card(ctx, 8.0, children);
     }
     let count = scene.annotations.len();
-    let group_gap = ctx.theme().metrics.group_gap;
+    let group_gap = ctx.theme().metrics.group_gap();
     let index_key = Key::new("annotation.rows");
     let window = ctx.window(index_key, ROW_HEIGHT + group_gap, count);
     let shown = window.last - window.first;
@@ -162,7 +162,7 @@ fn list_card<'a>(ctx: &mut BuildContext<'_, Message>, state: &'a View<'a>) -> El
         return view::card(ctx, 8.0, children);
     }
     let selected = scene.annotations.selected();
-    let inner = ctx.theme().metrics.corner_sm;
+    let inner = ctx.theme().metrics.corner_sm();
     let remove = view::button_shaped(
         ctx,
         grana_i18n::common::remove(language),
@@ -238,8 +238,8 @@ fn row<'a>(
     let corners = Corners::group_vertical(
         position,
         count,
-        theme.metrics.corner_md,
-        theme.metrics.corner_xs,
+        theme.metrics.corner_md(),
+        theme.metrics.corner_xs(),
         selected,
     );
     let distance = matches!(kind.tag(), AnnotationTag::Distance);
@@ -250,17 +250,17 @@ fn row<'a>(
                 let rect = info.rect;
                 let hovered = info.hover.max(info.press);
                 let fill = if selected {
-                    palette.secondary_container
+                    palette.secondary_container()
                 } else {
                     palette
-                        .surface_container_high
-                        .lerp(palette.surface_container_highest, hovered)
+                        .surface_container_high()
+                        .lerp(palette.surface_container_highest(), hovered)
                 };
                 painter.rect(rect, corners, fill);
                 let fg = if selected {
-                    palette.on_secondary_container
+                    palette.on_secondary_container()
                 } else {
-                    palette.on_surface
+                    palette.on_surface()
                 };
                 icon::paint(
                     match kind.tag() {
@@ -272,9 +272,9 @@ fn row<'a>(
                     Vec2::new(rect.min.x + 15.0, rect.center().y),
                     16.0,
                     if selected {
-                        palette.on_secondary_container
+                        palette.on_secondary_container()
                     } else {
-                        palette.primary
+                        palette.primary()
                     },
                     IconStyle::REGULAR,
                 );
@@ -296,9 +296,9 @@ fn row<'a>(
                     TextStyle::new(
                         theme.font(Level::Caption),
                         if selected {
-                            palette.on_secondary_container.with_alpha(0.82)
+                            palette.on_secondary_container().with_alpha(0.82)
                         } else {
-                            palette.on_surface_variant
+                            palette.on_surface_variant()
                         },
                     )
                     .aligned(Align::End)
@@ -395,7 +395,7 @@ fn text_card<'a>(
         grana_i18n::annotation::annotation_text(language),
         Some(annotation.name()),
     );
-    let style = TextStyle::new(theme.font(Level::Body), theme.palette.on_surface);
+    let style = TextStyle::new(theme.font(Level::Body), theme.palette.on_surface());
     let field = grana_ui::widget::text_field(&name, style, 300.0, false)
         .key(Key::index("annotation.text", 0))
         .select_all()
@@ -611,7 +611,7 @@ fn point_table_card<'a>(
     let font = theme.font(Level::Caption);
     grana_ui::canvas(Length::Fill, height).view(table, move |table, painter, info| {
         let rect = info.rect;
-        let heading = TextStyle::new(font, theme.palette.on_surface_variant)
+        let heading = TextStyle::new(font, theme.palette.on_surface_variant())
             .aligned(Align::End)
             .truncating();
         for (column, text) in table.headings.iter().enumerate() {
@@ -625,14 +625,14 @@ fn point_table_card<'a>(
                     Vec2::new(rect.max.x - 4.0 * POINT_COLUMN, top + POINT_ROW),
                 ),
                 &entry.name,
-                TextStyle::new(font, theme.palette.on_surface).truncating(),
+                TextStyle::new(font, theme.palette.on_surface()).truncating(),
                 Align::Center,
             );
             let Some(values) = entry.values else {
                 painter.text_in(
                     cell(rect, top, 0),
                     "\u{2014}",
-                    TextStyle::new(font, theme.palette.on_surface_variant).aligned(Align::End),
+                    TextStyle::new(font, theme.palette.on_surface_variant()).aligned(Align::End),
                     Align::Center,
                 );
                 continue;
@@ -641,7 +641,7 @@ fn point_table_card<'a>(
                 painter.text_in(
                     cell(rect, top, column),
                     &number(f64::from_bits(value)),
-                    TextStyle::new(font, theme.palette.on_surface).aligned(Align::End),
+                    TextStyle::new(font, theme.palette.on_surface()).aligned(Align::End),
                     Align::Center,
                 );
             }

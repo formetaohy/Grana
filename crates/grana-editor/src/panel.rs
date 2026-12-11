@@ -360,7 +360,7 @@ fn sidebar<'a>(
         Vec2::new(rect.min.x + SIDEBAR_PAD, rect.min.y + SIDEBAR_PAD),
         Vec2::new(
             rect.width() - SIDEBAR_PAD * 2.0,
-            theme.metrics.control_height,
+            theme.metrics.control_height(),
         ),
     );
     let active = state.workspace.sidebar_tab.min(1);
@@ -428,12 +428,12 @@ fn sidebar<'a>(
         .view(
             (dims.clone(), spacing.clone(), authoring),
             move |_, painter, info| {
-                painter.rect(info.rect, Corners::capsule(), palette.surface_container);
+                painter.rect(info.rect, Corners::capsule(), palette.surface_container());
                 let inner = info.rect.shrink2(Vec2::new(12.0, 0.0));
                 painter.text_in(
                     inner,
                     &dims,
-                    TextStyle::new(mono, palette.on_surface_variant).truncating(),
+                    TextStyle::new(mono, palette.on_surface_variant()).truncating(),
                     Align::Center,
                 );
                 let text_right = if authoring {
@@ -444,7 +444,7 @@ fn sidebar<'a>(
                 painter.text_in(
                     Rect::from_min_max(inner.min, Vec2::new(text_right, inner.max.y)),
                     &spacing,
-                    TextStyle::new(mono, palette.primary).aligned(Align::End),
+                    TextStyle::new(mono, palette.primary()).aligned(Align::End),
                     Align::Center,
                 );
                 if authoring {
@@ -453,7 +453,9 @@ fn sidebar<'a>(
                         painter,
                         Vec2::new(inner.max.x - 6.0, inner.center().y),
                         13.0,
-                        palette.on_surface_variant.lerp(palette.primary, info.hover),
+                        palette
+                            .on_surface_variant()
+                            .lerp(palette.primary(), info.hover),
                         IconStyle::REGULAR,
                     );
                 }
@@ -519,8 +521,8 @@ fn dock<'a>(
                 ),
                 Corners::capsule(),
                 palette
-                    .surface_container_highest
-                    .lerp(palette.outline, engaged),
+                    .surface_container_highest()
+                    .lerp(palette.outline(), engaged),
             );
         })
         .at(grip)

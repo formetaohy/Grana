@@ -81,8 +81,9 @@ pub fn view<'a>(
         .clamp(MINIMUM_WIDTH, WIDTH)
         .min(full.width());
     let inner_width = (width - 2.0 * PADDING).max(80.0);
-    let title_style = TextStyle::new(theme.font(Level::Headline), palette.on_surface);
-    let body_style = TextStyle::new(theme.font(Level::Body), palette.on_surface_variant).wrapping();
+    let title_style = TextStyle::new(theme.font(Level::Headline), palette.on_surface());
+    let body_style =
+        TextStyle::new(theme.font(Level::Body), palette.on_surface_variant()).wrapping();
     let text_width = (inner_width - SYMBOL - SYMBOL_GAP).max(60.0);
     let title_layout = ctx.layout_text(title, title_style, text_width);
     let body_layout = ctx.layout_text(&body, body_style, inner_width);
@@ -107,9 +108,9 @@ pub fn view<'a>(
         Vec2::new(inner_width, ACTION_HEIGHT),
     );
     let (symbol, tint) = match prompt {
-        Prompt::ExportRunning => (Icon::Info, palette.tertiary),
+        Prompt::ExportRunning => (Icon::Info, palette.tertiary()),
         Prompt::Unsaved | Prompt::UnsavedField { .. } | Prompt::Recalibrate { .. } => {
-            (Icon::Warning, palette.warning)
+            (Icon::Warning, palette.warning())
         }
     };
     let backdrop = crate::dialog::scrim(ctx, full, "prompt.scrim", open, Layer::Hud, None);
@@ -130,7 +131,7 @@ pub fn view<'a>(
                     info.rect.min.x + SYMBOL + SYMBOL_GAP,
                     info.rect.min.y + (info.rect.height() - layout.size.y) * 0.5,
                 ),
-                palette.on_surface,
+                palette.on_surface(),
             );
         })
         .named("prompt.title")
@@ -138,7 +139,7 @@ pub fn view<'a>(
     let body_element = grana_ui::canvas(Length::Fill, body_layout.size.y)
         .view(body, move |text: &String, painter, info| {
             let layout = painter.layout(text, body_style, inner_width);
-            painter.text(&layout, info.rect.min, palette.on_surface_variant);
+            painter.text(&layout, info.rect.min, palette.on_surface_variant());
         })
         .named("prompt.body")
         .at(body_rect);

@@ -71,7 +71,7 @@ fn timeline<'a>(ctx: &mut BuildContext<'_, Message>, state: &'a View<'a>) -> Ele
         format!("{position:.2} / {duration:.2} s · F{current_frame}"),
         TextStyle::new(
             theme.font(Level::Monospace),
-            theme.palette.on_surface_variant,
+            theme.palette.on_surface_variant(),
         ),
     ));
     let fps_value = state.timeline.fps();
@@ -158,9 +158,9 @@ fn keyframe_track<'a>(
 ) -> Element<'a, Message> {
     let theme = *ctx.theme();
     let palette = theme.palette;
-    let accent = palette.primary;
-    let label_style = TextStyle::new(theme.font(Level::Caption), palette.outline);
-    let empty = TextStyle::new(theme.font(Level::Caption), palette.on_surface_variant)
+    let accent = palette.primary();
+    let label_style = TextStyle::new(theme.font(Level::Caption), palette.outline());
+    let empty = TextStyle::new(theme.font(Level::Caption), palette.on_surface_variant())
         .aligned(Align::Center);
     let hint = grana_i18n::animation::add_keyframe(ctx.language());
     let keys = keys.to_vec();
@@ -204,7 +204,7 @@ fn keyframe_track<'a>(
                     painter.rect(
                         Rect::from_min_max(Vec2::new(inactive_start, bar.min.y), bar.max),
                         Corners::right(6.0, 2.0),
-                        palette.surface_container_highest,
+                        palette.surface_container_highest(),
                     );
                 }
                 let ticks = 6;
@@ -248,7 +248,7 @@ fn keyframe_track<'a>(
                         || (info.pointer.x - x).abs() <= 10.0 && bar.contains(info.pointer);
                     let size = if active { 6.5 } else { 5.2 };
                     let color = if key_selected == Some(*index) {
-                        palette.tertiary
+                        palette.tertiary()
                     } else {
                         Color::WHITE
                     };
@@ -324,12 +324,12 @@ fn keyframe_list<'a>(
                 move |props: &(bool, String), painter, info| {
                     let (active, text) = props;
                     if *active {
-                        painter.rect(info.rect, Corners::capsule(), palette.secondary_container);
+                        painter.rect(info.rect, Corners::capsule(), palette.secondary_container());
                     } else if info.hover > 0.01 {
                         painter.rect(
                             info.rect,
-                            Corners::all(theme.metrics.corner_sm),
-                            palette.on_surface.with_alpha(0.06 * info.hover),
+                            Corners::all(theme.metrics.corner_sm()),
+                            palette.on_surface().with_alpha(0.06 * info.hover),
                         );
                     }
                     painter.text_in(
@@ -338,9 +338,9 @@ fn keyframe_list<'a>(
                         TextStyle::new(
                             font,
                             if *active {
-                                palette.on_secondary_container
+                                palette.on_secondary_container()
                             } else {
-                                palette.on_surface_variant
+                                palette.on_surface_variant()
                             },
                         ),
                         Align::Center,

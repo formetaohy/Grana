@@ -46,7 +46,7 @@ pub(crate) fn scrim(
     layer: Layer,
     dismiss: Option<Message>,
 ) -> Element<'static, Message> {
-    let color = ctx.theme().palette.scrim.with_alpha(SCRIM);
+    let color = ctx.theme().palette.scrim().with_alpha(SCRIM);
     let element = grana_ui::canvas(Length::Fill, pane.height())
         .view_static(move |painter, info| {
             painter.rect(info.rect, Corners::ZERO, color);

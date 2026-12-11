@@ -23,7 +23,7 @@ pub(super) fn view<'a>(
     let mut elements = Vec::new();
     let theme = *ctx.theme();
     let palette = theme.palette;
-    let backdrop = palette.surface_dim;
+    let backdrop = palette.surface_dim();
     let stage = state.stage;
     let region = stage.region();
     let quad = stage.quad();
@@ -55,7 +55,7 @@ fn viewer_chip<'a>(
         return Vec::new();
     }
     let origin = layout.safe.shrink(STAGE_INSET).min;
-    let tint = ctx.theme().palette.tertiary;
+    let tint = ctx.theme().palette.tertiary();
     let language = ctx.language();
     vec![
         chip(
@@ -124,8 +124,8 @@ fn mask_bar<'a>(
             Message::SetMaskRadius,
         ));
     }
-    let inner = ctx.theme().metrics.corner_xs;
-    let gap = ctx.theme().metrics.group_gap;
+    let inner = ctx.theme().metrics.corner_xs();
+    let gap = ctx.theme().metrics.group_gap();
     rows.push(
         grana_ui::row().gap(gap).children([
             crate::view::button_shaped(
@@ -160,7 +160,7 @@ fn mask_bar<'a>(
     let surface = ctx
         .theme()
         .surface(Role::Menu, State::Rest)
-        .with_corners(Corners::all(ctx.theme().metrics.corner_xl));
+        .with_corners(Corners::all(ctx.theme().metrics.corner_xl()));
     vec![
         grana_ui::column()
             .padding(Edges::all(12.0))
@@ -222,7 +222,7 @@ pub(crate) fn remote<'a>(
         ]);
     let field = grana_ui::widget::text_field(
         "",
-        TextStyle::new(theme.font(Level::Body), palette.on_surface),
+        TextStyle::new(theme.font(Level::Body), palette.on_surface()),
         (sheet.rect.width() - 32.0).max(160.0),
         false,
     )
@@ -347,9 +347,9 @@ pub(crate) fn calibration<'a>(
         let name = format!("calibration.{}", AXES[axis].to_ascii_lowercase());
         let active = hover == Some(axis);
         let color = if known[axis] {
-            palette.on_surface
+            palette.on_surface()
         } else {
-            palette.warning
+            palette.warning()
         };
         let style = TextStyle::new(theme.font(Level::Body), color);
         let field = grana_ui::widget::text_field(text, style, field_width, false)
@@ -372,11 +372,11 @@ pub(crate) fn calibration<'a>(
         let label_style = TextStyle::new(
             font,
             if active {
-                palette.on_surface
+                palette.on_surface()
             } else if known[axis] {
-                palette.on_surface_variant
+                palette.on_surface_variant()
             } else {
-                palette.warning
+                palette.warning()
             },
         );
         fields.push(
@@ -465,7 +465,7 @@ fn paint_voxel_cell(
             + Vec2::new(0.0, -y * lengths.y)
             + depth * (z * depth_length)
     };
-    let faint = palette.outline_variant.with_alpha(0.55);
+    let faint = palette.outline_variant().with_alpha(0.55);
     let coordinate = |flag: bool| f32::from(u8::from(flag));
     for vertex in 0..8u8 {
         let bits = [0, 1, 2].map(|axis| vertex & (1u8 << axis) != 0);
@@ -493,9 +493,9 @@ fn paint_voxel_cell(
         let tip = corner(coordinate(end[0]), coordinate(end[1]), coordinate(end[2]));
         let active = hover == Some(axis);
         let color = if known[axis] {
-            palette.primary
+            palette.primary()
         } else {
-            palette.warning
+            palette.warning()
         };
         let color = if hover.is_some() && !active {
             color.with_alpha(0.4)
@@ -527,7 +527,7 @@ fn paint_voxel_cell(
             1 => Vec2::new(tip.x - 12.0, tip.y - 6.0),
             _ => Vec2::new(tip.x + 5.0, tip.y - 2.0),
         };
-        let label = if active { palette.on_surface } else { color };
+        let label = if active { palette.on_surface() } else { color };
         painter.text_at(anchor, ["X", "Y", "Z"][axis], TextStyle::new(font, label));
     }
 }
@@ -547,10 +547,16 @@ fn paint_provenance(
     let alpha = if dim { 0.35 } else { 1.0 };
     let width = if active { 2.2 } else { 1.5 };
     if !known {
-        dashed(painter, from, to, width, palette.warning.with_alpha(alpha));
+        dashed(
+            painter,
+            from,
+            to,
+            width,
+            palette.warning().with_alpha(alpha),
+        );
         return;
     }
-    let color = palette.primary.with_alpha(alpha);
+    let color = palette.primary().with_alpha(alpha);
     painter.segment(from, to, width, color);
     let cap = if active { 5.0 } else { 4.0 };
     for point in [from, to] {
@@ -793,7 +799,7 @@ pub(super) fn toast<'a>(
     let stage = layout.safe.shrink(STAGE_INSET);
     let ceiling = stage.max.y;
     let width = (stage.width() - 32.0).min(420.0);
-    let style = TextStyle::new(ctx.theme().font(Level::Body), palette.on_surface).wrapping();
+    let style = TextStyle::new(ctx.theme().font(Level::Body), palette.on_surface()).wrapping();
     let layout_text = ctx.layout_text(&text, style, width - 56.0);
     let height = (layout_text.size.y + 20.0).max(38.0);
     let rect = Rect::from_min_size(
@@ -801,8 +807,8 @@ pub(super) fn toast<'a>(
         Vec2::new(width, height),
     );
     let (mark, tint) = match kind {
-        grana_session::Kind::Error => (Icon::Warning, palette.error),
-        grana_session::Kind::Info => (Icon::Info, palette.tertiary),
+        grana_session::Kind::Error => (Icon::Warning, palette.error()),
+        grana_session::Kind::Info => (Icon::Info, palette.tertiary()),
     };
     let appear = ctx.animate(
         Key::new(&text).id(),
@@ -829,8 +835,8 @@ pub(super) fn toast<'a>(
                         &layout_text,
                         Vec2::new(rect.min.x + 34.0, rect.min.y + 10.0),
                         palette
-                            .on_surface
-                            .with_alpha(palette.on_surface.alpha * appear),
+                            .on_surface()
+                            .with_alpha(palette.on_surface().alpha * appear),
                     );
                 },
             )
