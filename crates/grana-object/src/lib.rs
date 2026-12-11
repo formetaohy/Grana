@@ -43,7 +43,8 @@ pub use spot::{RADIUS_PER_SIGMA, Spot, SpotSet};
 pub use spot_page::SpotPage;
 pub use surface::{
     Basin, BasinParts, Occupancy, Seam, SurfaceEdit, SurfaceEditKind, SurfaceMeasure,
-    SurfacePatches, SurfaceSet, SurfaceStatistics, SurfaceTopology, TopologyInfo, Truncation,
+    SurfacePatches, SurfaceSet, SurfaceStatistics, SurfaceTopology, TopologyGeometry, TopologyInfo,
+    TopologyProbe, Truncation,
 };
 pub use track::{
     Link, LinkConfidence, SolvedConfidence, Track, TrackDetection, TrackLink, TrackNode, TrackSet,

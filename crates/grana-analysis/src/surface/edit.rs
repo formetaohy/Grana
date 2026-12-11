@@ -257,9 +257,7 @@ fn rebuild(
         store,
     )?;
     match set.topology() {
-        Some(topology) => assembled
-            .with_topology(topology.clone())
-            .map_err(|error| Fault::external(error.to_string())),
+        Some(topology) => Ok(assembled.with_topology(topology.clone())),
         None => Ok(assembled),
     }
 }

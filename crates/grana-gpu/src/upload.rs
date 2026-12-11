@@ -277,6 +277,7 @@ impl Upload {
                         *target_offset,
                         &self.bytes[start..start + *size as usize],
                     );
+                    self.staged += *size;
                     self.chunks += 1;
                 }
             }

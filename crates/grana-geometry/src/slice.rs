@@ -64,13 +64,24 @@ impl SectionPlane {
 struct Edge {
     low: f32,
     high: f32,
+    base: f32,
     across: f32,
     slope: f32,
 }
 
 impl Edge {
     fn at(self, up: f32) -> f32 {
-        self.across + (up - self.low) * self.slope
+        self.across + (up - self.base) * self.slope
+    }
+}
+
+fn event_of(events: &[f32], value: f32) -> f32 {
+    let index = events.partition_point(|event| *event < value);
+    match index {
+        0 => events[0],
+        _ if index >= events.len() => events[events.len() - 1],
+        _ if value - events[index - 1] <= events[index] - value => events[index - 1],
+        _ => events[index],
     }
 }
 
@@ -273,6 +284,7 @@ impl SectionCutter {
             self.edges.push(Edge {
                 low: from[1],
                 high: to[1],
+                base: from[1],
                 across: from[0],
                 slope: (to[0] - from[0]) / (to[1] - from[1]),
             });
@@ -288,6 +300,10 @@ impl SectionCutter {
         self.events
             .dedup_by(|left, right| (*left - *right).abs() <= 1.0e-6 * reach);
         self.quantise();
+        for edge in &mut self.edges {
+            edge.low = event_of(&self.events, edge.low);
+            edge.high = event_of(&self.events, edge.high);
+        }
         self.order.clear();
         self.order.extend(0..self.edges.len());
         self.order

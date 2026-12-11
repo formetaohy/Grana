@@ -3,9 +3,7 @@ mod topology;
 
 use std::sync::Arc;
 
-use grana_geometry::{
-    Bounds, Geometry, Mesh, MeshGeometry, MeshProbe, PackedMesh, Reframe, SurfaceShape,
-};
+use grana_geometry::{Bounds, Mesh, MeshGeometry, MeshProbe, PackedMesh, Reframe, SurfaceShape};
 use grana_lod::{ClusterLod, LodMesh, LodView, SharedLod, worth};
 use grana_store::SpillStore;
 use grana_volume::Stretch;
@@ -13,7 +11,10 @@ use grana_volume::Stretch;
 use crate::{IntensityTable, ObjectId, ObjectIds};
 
 pub use edit::{SurfaceEdit, SurfaceEditKind};
-pub use topology::{Basin, BasinParts, Seam, SurfacePatches, SurfaceTopology, TopologyInfo};
+pub use topology::{
+    Basin, BasinParts, Seam, SurfacePatches, SurfaceTopology, TopologyGeometry, TopologyInfo,
+    TopologyProbe,
+};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Truncation {
@@ -209,7 +210,7 @@ pub struct SurfaceSet {
     geometry: MeshGeometry,
     objects: Vec<SurfaceStatistics>,
     intensities: IntensityTable,
-    topology: Option<Geometry<SurfaceTopology>>,
+    topology: Option<TopologyGeometry>,
     leaves: Vec<Vec<u32>>,
     removed: Vec<u32>,
     triangles: usize,
@@ -379,29 +380,30 @@ impl SurfaceSet {
         self
     }
 
-    pub fn with_topology(
-        mut self,
-        topology: Geometry<SurfaceTopology>,
-    ) -> Result<Self, grana_geometry::Error> {
-        let loaded = topology.load()?;
+    pub fn with_topology(mut self, topology: TopologyGeometry) -> Self {
+        let probe = topology.probe();
         assert!(
-            loaded.level() == self.level,
+            probe.level() == self.level,
             "a surface topology describes the level of its set"
         );
-        let basins = loaded.basins().len() as u32;
         assert!(
-            self.leaves.iter().flatten().all(|basin| *basin < basins),
+            self.leaves
+                .iter()
+                .flatten()
+                .all(|basin| (*basin as usize) < probe.basins()),
             "a cut surface names the watershed basins of its topology"
         );
         assert!(
-            self.removed.iter().all(|basin| *basin < basins),
+            self.removed
+                .iter()
+                .all(|basin| (*basin as usize) < probe.basins()),
             "a removed surface names the watershed basins of its topology"
         );
         self.topology = Some(topology);
-        Ok(self)
+        self
     }
 
-    pub fn topology(&self) -> Option<&Geometry<SurfaceTopology>> {
+    pub fn topology(&self) -> Option<&TopologyGeometry> {
         self.topology.as_ref()
     }
 
@@ -752,7 +754,7 @@ impl SurfaceSet {
                 let carried = left.load()?;
                 let absorbed = right.load()?;
                 match carried.merge(&absorbed) {
-                    Some(merged) => Some((left.replace(merged)?, carried.basins().len() as u32)),
+                    Some(merged) => Some((left.replace(merged)?, left.probe().basins() as u32)),
                     None => None,
                 }
             }

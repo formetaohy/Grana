@@ -6,6 +6,7 @@ use std::sync::atomic::AtomicBool;
 use glam::Vec3;
 use grana_codec::{Decoder, Encoder, FAULT_VALUE, Fault};
 use grana_geometry::{Bounds, Decode, Payload, Reframe};
+use grana_store::{Error, SpillStore, SpilledWriter, StoreId, Stored};
 
 use grana_volume::{Basis, Extent, Level, Stretch};
 
@@ -600,7 +601,7 @@ impl SurfaceTopology {
         Self::decode(bytes).ok()
     }
 
-    pub fn probe_reader<S: Read + Seek>(source: &mut S) -> Option<usize> {
+    pub fn probe_reader<S: Read + Seek>(source: &mut S) -> Option<TopologyProbe> {
         let length = source.seek(SeekFrom::End(0)).ok()? as usize;
         source.seek(SeekFrom::Start(0)).ok()?;
         let cancelled = AtomicBool::new(false);
@@ -609,8 +610,8 @@ impl SurfaceTopology {
         Self::probe_decoder(&mut reader)
     }
 
-    fn probe_decoder(reader: &mut Decoder<'_>) -> Option<usize> {
-        reader.count(1).ok()?;
+    fn probe_decoder(reader: &mut Decoder<'_>) -> Option<TopologyProbe> {
+        let level = reader.count(1).ok()?;
         let channels = reader.count(1).ok()?;
         let detection = reader.count(1).ok()?;
         if channels == 0 || detection >= channels {
@@ -738,7 +739,10 @@ impl SurfaceTopology {
             _ => return None,
         }
         reader.done().ok()?;
-        Some(basin_count)
+        Some(TopologyProbe {
+            level,
+            basins: basin_count,
+        })
     }
 
     fn decode(bytes: &[u8]) -> Result<Self, Fault> {
@@ -982,5 +986,112 @@ impl std::fmt::Debug for SurfaceTopology {
             .field("triangles", &self.patches.triangles().len())
             .field("bytes", &self.stored_bytes())
             .finish()
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct TopologyProbe {
+    level: usize,
+    basins: usize,
+}
+
+impl TopologyProbe {
+    pub fn level(self) -> usize {
+        self.level
+    }
+
+    pub fn basins(self) -> usize {
+        self.basins
+    }
+}
+
+fn probe_of(payload: &SurfaceTopology) -> TopologyProbe {
+    TopologyProbe {
+        level: payload.level(),
+        basins: payload.basins().len(),
+    }
+}
+
+pub struct TopologyGeometry {
+    stored: Stored<SurfaceTopology>,
+    probe: TopologyProbe,
+}
+
+impl TopologyGeometry {
+    pub fn resident(payload: SurfaceTopology) -> Self {
+        let probe = probe_of(&payload);
+        Self {
+            stored: Stored::resident(payload),
+            probe,
+        }
+    }
+
+    pub fn paged(store: &Arc<SpillStore>, payload: SurfaceTopology) -> Result<Self, Error> {
+        let probe = probe_of(&payload);
+        Ok(Self {
+            stored: Stored::paged(store, payload)?,
+            probe,
+        })
+    }
+
+    pub fn spilled(writer: SpilledWriter) -> Result<Self, Error> {
+        let mut source = writer.reader();
+        let probe = SurfaceTopology::probe_reader(&mut source).ok_or(Error::Corrupt)?;
+        let store = writer.store();
+        let id = writer.commit::<SurfaceTopology>()?;
+        Ok(Self {
+            stored: Stored::from_spill(&store, id),
+            probe,
+        })
+    }
+
+    pub fn from_spill(
+        store: &Arc<SpillStore>,
+        id: StoreId<SurfaceTopology>,
+        probe: TopologyProbe,
+    ) -> Self {
+        Self {
+            stored: Stored::from_spill(store, id),
+            probe,
+        }
+    }
+
+    pub fn probe(&self) -> TopologyProbe {
+        self.probe
+    }
+
+    pub fn load(&self) -> Result<Arc<SurfaceTopology>, Error> {
+        self.stored.load()
+    }
+
+    pub fn bytes(&self) -> u64 {
+        self.stored.bytes()
+    }
+
+    pub fn source(&self) -> Option<(u64, Box<dyn Read + Send>)> {
+        self.stored.source()
+    }
+
+    pub fn replace(&self, payload: SurfaceTopology) -> Result<Self, Error> {
+        let probe = probe_of(&payload);
+        Ok(Self {
+            stored: self.stored.replace(payload)?,
+            probe,
+        })
+    }
+}
+
+impl Clone for TopologyGeometry {
+    fn clone(&self) -> Self {
+        Self {
+            stored: self.stored.clone(),
+            probe: self.probe,
+        }
+    }
+}
+
+impl std::fmt::Debug for TopologyGeometry {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        self.stored.fmt(formatter)
     }
 }

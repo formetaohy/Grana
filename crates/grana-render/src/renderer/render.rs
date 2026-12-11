@@ -335,7 +335,11 @@ impl Renderer {
             let index = level.slice_index(slice.axis(), frame.camera.pivot().to_array());
             slice.plane(Vec3::from(level.slice_center(slice.axis(), index)))
         });
+        let section_probe = std::time::Instant::now();
+        let section_before = upload.pending().payload;
         sections.prepare(device, upload, layouts, scene, slice_plane);
+        let section_time = section_probe.elapsed();
+        let section_payload = upload.pending().payload - section_before;
         let forgotten = resources.atlas.remember(frame.time);
         resources.drop_hollows(&forgotten);
         if switched {
@@ -390,10 +394,12 @@ impl Renderer {
         let counters = upload.pending();
         if std::env::var_os("GRANA_TRACE").is_some() {
             eprintln!(
-                "prepare adapt={:.1}ms plan={:.1}ms payload={:.1}MiB copies={} bricks={}",
+                "prepare adapt={:.1}ms plan={:.1}ms section={:.1}ms payload={:.1}MiB section_payload={:.1}MiB copies={} bricks={}",
                 adapt_time.as_secs_f64() * 1.0e3,
                 plan_time.as_secs_f64() * 1.0e3,
+                section_time.as_secs_f64() * 1.0e3,
                 counters.payload as f64 / (1u64 << 20) as f64,
+                section_payload as f64 / (1u64 << 20) as f64,
                 counters.copies,
                 counters.bricks,
             );

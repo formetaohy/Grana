@@ -16,9 +16,8 @@ use std::ops::Range;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
-use grana_geometry::Geometry;
 use grana_i18n::Fault;
-use grana_object::SurfaceSet;
+use grana_object::{SurfaceSet, TopologyGeometry};
 use grana_store::SpillStore;
 use grana_volume::{Intensity, Level, Pyramid, Region, VoxelData};
 
@@ -618,8 +617,8 @@ impl SurfaceBuilder {
             peak = measured.peak,
             "the surface detection reports its allocation"
         );
-        let topology =
-            Geometry::paged(store, topology).map_err(|error| Fault::external(error.to_string()))?;
+        let topology = TopologyGeometry::paged(store, topology)
+            .map_err(|error| Fault::external(error.to_string()))?;
         let loaded = topology
             .load()
             .map_err(|error| Fault::external(error.to_string()))?;
@@ -635,10 +634,7 @@ impl SurfaceBuilder {
             return Ok(SurfaceScan::Empty);
         };
         progress(step, step);
-        Ok(SurfaceScan::Set(Box::new(
-            set.with_topology(topology)
-                .map_err(|error| Fault::external(error.to_string()))?,
-        )))
+        Ok(SurfaceScan::Set(Box::new(set.with_topology(topology))))
     }
 }
 
@@ -664,9 +660,7 @@ pub fn recut(
     let Some(cut) = cut::cut(&loaded, spec, set.removed(), workers, store, None)? else {
         return Ok(None);
     };
-    let cut = cut
-        .with_topology(topology.clone())
-        .map_err(|error| Fault::external(error.to_string()))?;
+    let cut = cut.with_topology(topology.clone());
     Ok(Some(cut))
 }
 

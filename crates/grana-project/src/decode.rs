@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 use grana_animation::{Keyframe, Timeline};
 use grana_display::{CameraState, Palette, Shading};
-use grana_geometry::{Bounds, Geometry, MeshGeometry, SurfaceShape};
+use grana_geometry::{Bounds, MeshGeometry, SurfaceShape};
 use grana_measure::{
     Aggregate, ChildField, ChildMetric, ClassifierState, Filter, Group, Grouping, MeasureView,
     Measurement, Quantile, RelationField, Scope, Statistic, Threshold, TrackMeasurement,
@@ -19,8 +19,8 @@ use grana_object::{
     CellSet, FilamentSet, FilamentStatistics, FilamentTopology, IntensityTable, Link,
     LinkConfidence, MaskEdit, MaskMode, MaskTool, ObjectId, ObjectIds, Occupancy, RelationFrame,
     RelationPair, RelationReading, SampleStatistics, Skeleton, SolvedConfidence, SurfaceMeasure,
-    SurfaceSet, SurfaceStatistics, SurfaceTopology, Track, TrackId, TrackIds, TrackLink, TrackNode,
-    TrackSet, Truncation,
+    SurfaceSet, SurfaceStatistics, SurfaceTopology, TopologyGeometry, Track, TrackId, TrackIds,
+    TrackLink, TrackNode, TrackSet, Truncation,
 };
 use grana_optics::{Kernel, MeasuredPsf, Psf, PsfParams};
 use grana_profile::{Line, Profile, Sample, SampleContext};
@@ -1916,10 +1916,14 @@ impl Decode for SurfaceSet {
             1 => {
                 reader.step();
                 let writer = spool(reader, TOPOLOGY_LIMIT)?;
-                let basins = {
+                let probe = {
                     let mut source = writer.reader();
                     SurfaceTopology::probe_reader(&mut source).ok_or(FAULT_SHAPE)?
-                } as u32;
+                };
+                if probe.level() != level {
+                    return Err(FAULT_SHAPE);
+                }
+                let basins = probe.basins() as u32;
                 let groups = reader.count(size_of::<u32>())?;
                 if groups != set.objects().len() {
                     return Err(FAULT_SHAPE);
@@ -1954,8 +1958,8 @@ impl Decode for SurfaceSet {
                         grana_store::Error::Corrupt => FAULT_SHAPE,
                         _ => FAULT_SPILL,
                     })?;
-                let topology = Geometry::from_spill(&topology_store, id);
-                set.with_topology(topology).map_err(|_| FAULT_SPILL)
+                let topology = TopologyGeometry::from_spill(&topology_store, id, probe);
+                Ok(set.with_topology(topology))
             }
             _ => Err(FAULT_TAG),
         }
