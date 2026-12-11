@@ -1,5 +1,7 @@
 use std::collections::HashSet;
 
+use slotmap::Key as _;
+
 use crate::dispatch::Finish;
 use crate::element::{Content, Layer};
 use crate::node::NodeId;
@@ -8,19 +10,34 @@ use crate::widget::FrameAnimation;
 
 impl<A: Clone> Ui<A> {
     pub(crate) fn sync_hover(&mut self) {
-        let mut chain = HashSet::new();
+        let mut chain = Vec::new();
         let mut cursor = self.hover;
         while let Some(id) = cursor {
             let Some(node) = self.tree.nodes.get(id) else {
                 break;
             };
-            chain.insert(id);
+            chain.push(id);
             cursor = node.parent;
         }
+        let previous = std::mem::replace(&mut self.hover_chain, chain.clone());
+        let mut changed: Vec<(NodeId, bool)> = Vec::new();
+        for id in &chain {
+            if !previous.contains(id) {
+                changed.push((*id, true));
+            }
+        }
+        for id in &previous {
+            if !chain.contains(id) {
+                changed.push((*id, false));
+            }
+        }
+        changed.sort_by_key(|(id, _)| id.data().as_ffi() & 0xffff_ffff);
         let mut fired = Vec::new();
-        for (id, node) in self.tree.nodes.iter_mut() {
-            let within = chain.contains(&id);
-            if within == node.runtime.within_hover {
+        for (id, within) in changed {
+            let Some(node) = self.tree.nodes.get_mut(id) else {
+                continue;
+            };
+            if node.runtime.within_hover == within {
                 continue;
             }
             node.runtime.within_hover = within;
@@ -33,15 +50,7 @@ impl<A: Clone> Ui<A> {
 
     pub(crate) fn animate_nodes(&mut self) {
         let elapsed = self.elapsed;
-        let mut hovered_chain = Vec::new();
-        let mut ancestor = self.hover;
-        while let Some(id) = ancestor {
-            if !self.tree.nodes.contains_key(id) {
-                break;
-            }
-            hovered_chain.push(id);
-            ancestor = self.tree.nodes[id].parent;
-        }
+        let hovered_chain = &self.hover_chain;
         let mut animation = std::mem::take(&mut self.animation);
         animation.append(&mut self.tree.activated);
         let mut next = Vec::with_capacity(animation.len());

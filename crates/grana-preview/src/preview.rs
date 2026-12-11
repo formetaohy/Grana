@@ -1,13 +1,19 @@
 use std::ops::Range;
 use std::sync::Arc;
 
+use rayon::prelude::*;
+
 use grana_file::{START, Stamp, mix};
 use grana_image::{Image, Source};
 use grana_raster::Bitmap;
 use grana_sync::Mutex;
-use grana_volume::{Extent, Pyramid, VoxelData, linear_to_srgb, srgb_to_linear};
+use grana_volume::{Extent, Pyramid, linear_to_srgb, srgb_to_linear};
 
 const PLANE_LIMIT: u64 = 8 << 20;
+
+const SAMPLE_LIMIT: u64 = 1 << 26;
+
+const TILE_VOXELS: u64 = 1 << 20;
 
 const CACHE_LIMIT: usize = 512;
 
@@ -60,16 +66,7 @@ fn compute(image: &Image, size: u32, level: usize) -> Result<Bitmap, String> {
     let mut pixels = vec![[0.0f32; 3]; width as usize * height as usize];
     for channel in 0..pyramid.channel_count() {
         let info = &pyramid.channels()[channel];
-        let data: VoxelData = image
-            .read_region(
-                0,
-                level,
-                channel,
-                &[0..extent.x(), 0..extent.y(), 0..extent.z()],
-                &grana_warp::Warp::IDENTITY,
-            )
-            .map_err(|error| error.to_string())?;
-        let projected = project(&data, extent, width, height);
+        let projected = project(image, level, channel, extent, width, height)?;
         let tint = srgb_to_linear(info.tint());
         let window = info.intensity();
         for (pixel, value) in pixels.iter_mut().zip(projected) {
@@ -92,10 +89,13 @@ fn compute(image: &Image, size: u32, level: usize) -> Result<Bitmap, String> {
 
 fn level(pyramid: &Pyramid, size: u32) -> usize {
     let count = pyramid.level_count();
+    let channels = pyramid.channel_count() as u64;
     let mut chosen = count - 1;
     for index in 0..count {
         let extent = pyramid.level(index).extent();
-        if plane(extent) > PLANE_LIMIT {
+        if plane(extent) > PLANE_LIMIT
+            || extent.voxel_count().saturating_mul(channels) > SAMPLE_LIMIT
+        {
             continue;
         }
         chosen = index;
@@ -122,32 +122,101 @@ fn fit(extent: Extent, size: u32) -> [u32; 2] {
     ]
 }
 
-fn project(data: &VoxelData, extent: Extent, width: u32, height: u32) -> Vec<f32> {
+fn project(
+    image: &Image,
+    level: usize,
+    channel: usize,
+    extent: Extent,
+    width: u32,
+    height: u32,
+) -> Result<Vec<f32>, String> {
     let columns: Vec<Range<u32>> = (0..width).map(|x| band(x, width, extent.x())).collect();
     let rows: Vec<Range<u32>> = (0..height).map(|y| band(y, height, extent.y())).collect();
-    let mut plane = vec![f32::NEG_INFINITY; width as usize * height as usize];
-    for y in 0..height {
-        for x in 0..width {
+    let count = width as usize * height as usize;
+    let tiles = extent.slabs(TILE_VOXELS);
+    let merged: Result<Vec<f32>, String> = tiles
+        .par_iter()
+        .fold(
+            || Ok(vec![f32::NEG_INFINITY; count]),
+            |held, ranges| {
+                let mut held = held?;
+                let partial = tile_plane(image, level, channel, ranges, &columns, &rows)?;
+                merge(&mut held, &partial);
+                Ok(held)
+            },
+        )
+        .reduce(
+            || Ok(vec![f32::NEG_INFINITY; count]),
+            |left, right| match (left, right) {
+                (Ok(mut held), Ok(partial)) => {
+                    merge(&mut held, &partial);
+                    Ok(held)
+                }
+                (Err(error), _) => Err(error),
+                (_, Err(error)) => Err(error),
+            },
+        );
+    merged.map(|plane| {
+        plane
+            .into_iter()
+            .map(|value| if value.is_finite() { value } else { 0.0 })
+            .collect()
+    })
+}
+
+fn merge(held: &mut [f32], partial: &[f32]) {
+    for (slot, value) in held.iter_mut().zip(partial) {
+        if value.is_finite() && *value > *slot {
+            *slot = *value;
+        }
+    }
+}
+
+fn tile_plane(
+    image: &Image,
+    level: usize,
+    channel: usize,
+    ranges: &[Range<u32>; 3],
+    columns: &[Range<u32>],
+    rows: &[Range<u32>],
+) -> Result<Vec<f32>, String> {
+    let data = image
+        .read_region(0, level, channel, ranges, &grana_warp::Warp::IDENTITY)
+        .map_err(|error| error.to_string())?;
+    let span = Extent::new(
+        ranges[0].end - ranges[0].start,
+        ranges[1].end - ranges[1].start,
+        ranges[2].end - ranges[2].start,
+    );
+    let mut plane = vec![f32::NEG_INFINITY; columns.len() * rows.len()];
+    let xs = columns.partition_point(|range| range.end <= ranges[0].start)
+        ..columns.partition_point(|range| range.start < ranges[0].end);
+    let ys = rows.partition_point(|range| range.end <= ranges[1].start)
+        ..rows.partition_point(|range| range.start < ranges[1].end);
+    for y in ys {
+        let row_range = rows[y].start.max(ranges[1].start)..rows[y].end.min(ranges[1].end);
+        for x in xs.clone() {
+            let column_range =
+                columns[x].start.max(ranges[0].start)..columns[x].end.min(ranges[0].end);
             let mut maximum = f32::NEG_INFINITY;
-            let row_range = rows[y as usize].start..rows[y as usize].end;
-            let column_range = columns[x as usize].start..columns[x as usize].end;
-            for z in 0..extent.z() {
+            for z in ranges[2].clone() {
                 for row in row_range.clone() {
                     for column in column_range.clone() {
-                        let value = data.value(extent.index(column, row, z) as usize);
+                        let value = data.value(span.index(
+                            column - ranges[0].start,
+                            row - ranges[1].start,
+                            z - ranges[2].start,
+                        ) as usize);
                         if value.is_finite() && value > maximum {
                             maximum = value;
                         }
                     }
                 }
             }
-            plane[(x + width * y) as usize] = maximum;
+            plane[x + columns.len() * y] = maximum;
         }
     }
-    plane
-        .into_iter()
-        .map(|value| if value.is_finite() { value } else { 0.0 })
-        .collect()
+    Ok(plane)
 }
 
 fn band(index: u32, count: u32, extent: u32) -> Range<u32> {

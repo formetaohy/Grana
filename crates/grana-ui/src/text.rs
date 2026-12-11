@@ -2,7 +2,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use glam::Vec2;
-use grana_text::{Contour, Fonts, GlyphStyle, IconGlyph};
+use grana_text::{Contour, Fonts, GlyphStyle, IconGlyph, ShapedRun};
 
 use crate::atlas::{Atlas, GlyphRequest, GlyphSlot};
 use crate::color::Color;
@@ -106,10 +106,31 @@ struct Entry {
     layout: Arc<TextLayout>,
 }
 
+const LAYOUT_LIMIT: usize = 4096;
+
+const SHAPED_LIMIT: usize = 8192;
+
+#[derive(Clone, PartialEq, Eq, Hash)]
+struct ShapeKey {
+    token: String,
+    size: u32,
+    weight: u32,
+    stretch: u32,
+    grade: u32,
+    monospace: bool,
+}
+
+struct ShapedEntry {
+    used: u64,
+    runs: Arc<Vec<(u16, ShapedRun)>>,
+}
+
 pub struct Text {
     fonts: Fonts,
     atlas: Option<Atlas>,
     entries: HashMap<String, Vec<Entry>>,
+    layouts: usize,
+    shaped: HashMap<ShapeKey, ShapedEntry>,
     frame: u64,
     pixels_per_point: f32,
 }
@@ -120,6 +141,8 @@ impl Text {
             fonts: Fonts::system(),
             atlas: Some(Atlas::new(device)),
             entries: HashMap::new(),
+            layouts: 0,
+            shaped: HashMap::new(),
             frame: 0,
             pixels_per_point: 1.0,
         }
@@ -130,6 +153,8 @@ impl Text {
             fonts: Fonts::system(),
             atlas: None,
             entries: HashMap::new(),
+            layouts: 0,
+            shaped: HashMap::new(),
             frame: 0,
             pixels_per_point: 1.0,
         }
@@ -177,6 +202,90 @@ impl Text {
             entries.retain(|entry| entry.used >= floor);
             !entries.is_empty()
         });
+        self.layouts = self.entries.values().map(Vec::len).sum();
+        self.shaped.retain(|_, entry| entry.used >= floor);
+    }
+
+    fn cap_layouts(&mut self) {
+        while self.layouts > LAYOUT_LIMIT {
+            let mut oldest: Option<(&String, usize, u64)> = None;
+            for (text, entries) in &self.entries {
+                for (index, entry) in entries.iter().enumerate() {
+                    if oldest.is_none_or(|(_, _, used)| entry.used < used) {
+                        oldest = Some((text, index, entry.used));
+                    }
+                }
+            }
+            let Some((text, index)) = oldest.map(|(text, index, _)| (text.clone(), index)) else {
+                break;
+            };
+            let emptied = {
+                let entries = self
+                    .entries
+                    .get_mut(&text)
+                    .expect("the oldest layout is held");
+                entries.remove(index);
+                entries.is_empty()
+            };
+            if emptied {
+                self.entries.remove(&text);
+            }
+            self.layouts -= 1;
+        }
+    }
+
+    fn cap_shaped(&mut self) {
+        while self.shaped.len() > SHAPED_LIMIT {
+            let oldest = self
+                .shaped
+                .iter()
+                .min_by_key(|(_, entry)| entry.used)
+                .map(|(key, _)| key.clone());
+            let Some(oldest) = oldest else {
+                break;
+            };
+            self.shaped.remove(&oldest);
+        }
+    }
+
+    fn shaped_token(
+        &mut self,
+        token: &str,
+        style: TypeStyle,
+        glyph_style: GlyphStyle,
+    ) -> Arc<Vec<(u16, ShapedRun)>> {
+        let key = ShapeKey {
+            token: token.to_string(),
+            size: style.size.to_bits(),
+            weight: style.weight.to_bits(),
+            stretch: style.width.to_bits(),
+            grade: style.grade.to_bits(),
+            monospace: style.monospace,
+        };
+        if let Some(entry) = self.shaped.get_mut(&key) {
+            entry.used = self.frame;
+            return Arc::clone(&entry.runs);
+        }
+        let runs = if style.monospace {
+            self.fonts.monospace_runs(token)
+        } else {
+            self.fonts.runs(token)
+        };
+        let mut shaped = Vec::with_capacity(runs.len());
+        for run in runs {
+            let glyphs = self.fonts.shape(run.face, run.text, glyph_style, 1.0);
+            shaped.push((run.face as u16, glyphs));
+        }
+        let shaped = Arc::new(shaped);
+        self.shaped.insert(
+            key,
+            ShapedEntry {
+                used: self.frame,
+                runs: Arc::clone(&shaped),
+            },
+        );
+        self.cap_shaped();
+        shaped
     }
 
     pub fn layout(
@@ -217,6 +326,8 @@ impl Text {
                 used: self.frame,
                 layout: Arc::clone(&layout),
             });
+        self.layouts += 1;
+        self.cap_layouts();
         layout
     }
 
@@ -260,17 +371,10 @@ impl Text {
             }
             for token in tokenize(paragraph) {
                 let whitespace = token.starts_with(' ');
-                let runs = if style.monospace {
-                    self.fonts.monospace_runs(token)
-                } else {
-                    self.fonts.runs(token)
-                };
-                let mut shaped = Vec::with_capacity(runs.len());
+                let shaped = self.shaped_token(token, style, glyph_style);
                 let mut width = 0.0f32;
-                for run in runs {
-                    let glyphs = self.fonts.shape(run.face, run.text, glyph_style, 1.0);
-                    width += glyphs.width + style.tracking * glyphs.glyphs.len() as f32;
-                    shaped.push((run.face as u16, glyphs));
+                for (_, run) in shaped.iter() {
+                    width += run.width + style.tracking * run.glyphs.len() as f32;
                 }
                 if wrap && bounded && !whitespace && pen > 0.0 && pen + width > max_width + 0.01 {
                     flush(&mut lines, &mut glyphs, &mut pen);
@@ -285,7 +389,7 @@ impl Text {
                     let room = (max_width - pen - ellipsis.width).max(0.0);
                     let mut base = 0.0f32;
                     let mut used = 0.0f32;
-                    'prefix: for (face, run) in &shaped {
+                    'prefix: for (face, run) in shaped.iter() {
                         for (index, glyph) in run.glyphs.iter().enumerate() {
                             let advance = run
                                 .glyphs
@@ -321,7 +425,7 @@ impl Text {
                     flush(&mut lines, &mut glyphs, &mut pen);
                     break 'paragraphs;
                 }
-                for (face, run) in &shaped {
+                for (face, run) in shaped.iter() {
                     for (index, glyph) in run.glyphs.iter().enumerate() {
                         glyphs.push(PlacedGlyph {
                             face: *face,

@@ -151,12 +151,23 @@ fn place<'a>(labels: impl Iterator<Item = (Vec2, &'a Label)>) -> Vec<Placed> {
         }
         let width = chip_width(&label.text, label.selected);
         let rect = chip_rect(at, width, label.selected);
-        let span = cell_span(rect);
-        if span.iter().any(|cell| cells.contains_key(cell)) {
+        let first = (
+            (rect.min.x / CELL_WIDTH).floor() as i32,
+            (rect.min.y / CELL_HEIGHT).floor() as i32,
+        );
+        let last = (
+            (rect.max.x / CELL_WIDTH).floor() as i32,
+            (rect.max.y / CELL_HEIGHT).floor() as i32,
+        );
+        let blocked =
+            (first.1..=last.1).any(|y| (first.0..=last.0).any(|x| cells.contains_key(&(x, y))));
+        if blocked {
             continue;
         }
-        for cell in span {
-            cells.insert(cell, ());
+        for y in first.1..=last.1 {
+            for x in first.0..=last.0 {
+                cells.insert((x, y), ());
+            }
         }
         placed.push(Placed {
             at,
@@ -204,24 +215,6 @@ fn chip_rect(at: Vec2, width: f32, selected: bool) -> Rect {
         Vec2::new(at.x - 0.5 * width, bottom - height),
         Vec2::new(width, height),
     )
-}
-
-fn cell_span(rect: Rect) -> Vec<(i32, i32)> {
-    let first = (
-        (rect.min.x / CELL_WIDTH).floor() as i32,
-        (rect.min.y / CELL_HEIGHT).floor() as i32,
-    );
-    let last = (
-        (rect.max.x / CELL_WIDTH).floor() as i32,
-        (rect.max.y / CELL_HEIGHT).floor() as i32,
-    );
-    let mut cells = Vec::new();
-    for y in first.1..=last.1 {
-        for x in first.0..=last.0 {
-            cells.push((x, y));
-        }
-    }
-    cells
 }
 
 pub(crate) fn paint(painter: &mut Painter, pane: Rect, placed: &[Placed]) {

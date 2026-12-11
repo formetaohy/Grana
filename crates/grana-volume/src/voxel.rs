@@ -444,6 +444,21 @@ impl VoxelData {
         }
     }
 
+    pub fn for_each_le_bytes(&self, visit: &mut impl FnMut(&[u8])) {
+        match self {
+            Self::U8(data) => emit_le_bytes(data, visit),
+            Self::U16(data) => emit_le_bytes(data, visit),
+            Self::U32(data) => emit_le_bytes(data, visit),
+            Self::U64(data) => emit_le_bytes(data, visit),
+            Self::I8(data) => emit_le_bytes(data, visit),
+            Self::I16(data) => emit_le_bytes(data, visit),
+            Self::I32(data) => emit_le_bytes(data, visit),
+            Self::I64(data) => emit_le_bytes(data, visit),
+            Self::F32(data) => emit_le_bytes(data, visit),
+            Self::F64(data) => emit_le_bytes(data, visit),
+        }
+    }
+
     pub fn from_le_bytes(format: VoxelFormat, bytes: &[u8]) -> Self {
         assert!(
             bytes.len().is_multiple_of(format.bytes()),
@@ -864,6 +879,22 @@ impl VoxelUnits<'_> {
                 quantize_pair_range(&data[range], units, other_units, byte_out, word_out)
             }
         }
+    }
+}
+
+fn emit_le_bytes<T: bytemuck::Pod>(data: &[T], visit: &mut impl FnMut(&[u8])) {
+    if cfg!(target_endian = "little") {
+        visit(bytemuck::cast_slice(data));
+        return;
+    }
+    let mut reversed = [0u8; 8];
+    for value in data {
+        let native = bytemuck::bytes_of(value);
+        let slot = &mut reversed[..native.len()];
+        for (target, byte) in slot.iter_mut().zip(native.iter().rev()) {
+            *target = *byte;
+        }
+        visit(slot);
     }
 }
 

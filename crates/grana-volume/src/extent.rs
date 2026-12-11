@@ -1,3 +1,5 @@
+use std::ops::Range;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct Extent {
     x: u32,
@@ -56,6 +58,38 @@ impl Extent {
             max = self.z;
         }
         max
+    }
+
+    pub fn slabs(self, budget: u64) -> Vec<[Range<u32>; 3]> {
+        assert!(budget > 0, "a slab budget covers at least one voxel");
+        let limits = [self.x, self.y, self.z];
+        let plane = u64::from(limits[0]) * u64::from(limits[1]);
+        let steps = if plane <= budget {
+            let slab = (budget / plane).min(u64::from(limits[2])) as u32;
+            [limits[0], limits[1], slab.max(1)]
+        } else {
+            let across = limits[0].min(1024);
+            let down = ((budget / u64::from(across)) as u32).clamp(1, limits[1]);
+            [across, down, 1]
+        };
+        let mut held = Vec::new();
+        let mut z = 0;
+        while z < limits[2] {
+            let zend = (z + steps[2]).min(limits[2]);
+            let mut y = 0;
+            while y < limits[1] {
+                let yend = (y + steps[1]).min(limits[1]);
+                let mut x = 0;
+                while x < limits[0] {
+                    let xend = (x + steps[0]).min(limits[0]);
+                    held.push([x..xend, y..yend, z..zend]);
+                    x = xend;
+                }
+                y = yend;
+            }
+            z = zend;
+        }
+        held
     }
 
     pub const fn index(self, x: u32, y: u32, z: u32) -> u64 {

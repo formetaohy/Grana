@@ -94,6 +94,21 @@ impl NoData {
         }
     }
 
+    pub fn bits(self) -> u64 {
+        match self {
+            Self::U8(value) => u64::from(value),
+            Self::U16(value) => u64::from(value),
+            Self::U32(value) => u64::from(value),
+            Self::U64(value) => value,
+            Self::I8(value) => value as u64,
+            Self::I16(value) => value as u64,
+            Self::I32(value) => value as u64,
+            Self::I64(value) => value as u64,
+            Self::F32(value) => u64::from(value.to_bits()),
+            Self::F64(value) => value.to_bits(),
+        }
+    }
+
     pub fn value(self) -> f64 {
         match self {
             Self::U8(value) => VoxelValue::to_f64(value),

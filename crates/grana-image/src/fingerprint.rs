@@ -1,29 +1,35 @@
+use std::ops::Range;
+
+use rayon::prelude::*;
 use sha2::{Digest, Sha256};
 
-use grana_volume::{Fingerprint, Level, Pyramid, VoxelData};
+use grana_volume::{Fingerprint, Pyramid};
 
 use crate::{Error, Image};
 
-const SAMPLE_CHANNELS: usize = 4;
-
-const SAMPLE_LEVELS: usize = 2;
-
-const PATCH_SIDE: u32 = 64;
+const TILE_VOXELS: u64 = 1 << 20;
 
 pub const FINGERPRINT_COVERAGE: &str =
-    "two stored levels, four channels, three frames and centered 64×64 patches at two depths";
+    "all stored levels, channels and frames over their full extents";
 
 impl Image {
     pub fn fingerprint(&self) -> Result<Fingerprint, Error> {
         let pyramid = self.pyramid();
         let mut hasher = Sha256::new();
         digest_pyramid(&mut hasher, pyramid);
-        let levels = sampled_levels(pyramid);
-        for channel in sampled_channels(pyramid.channel_count()) {
-            for frame in sampled_frames(pyramid.frame_count()) {
-                for index in &levels {
-                    for depth in depths(pyramid.level(*index)) {
-                        digest_patch(&mut hasher, self, *index, frame, channel, depth)?;
+        for level in 0..pyramid.stored() {
+            integer(&mut hasher, level as u64);
+            let extent = pyramid.level(level).extent();
+            let tiles = extent.slabs(TILE_VOXELS);
+            for frame in 0..pyramid.frame_count() {
+                for channel in 0..pyramid.channel_count() {
+                    let digests = tiles
+                        .par_iter()
+                        .map(|ranges| tile_digest(self, level, frame, channel, ranges))
+                        .collect::<Result<Vec<_>, Error>>()?;
+                    for (ranges, digest) in tiles.iter().zip(digests) {
+                        digest_ranges(&mut hasher, ranges);
+                        hasher.update(digest);
                     }
                 }
             }
@@ -32,10 +38,53 @@ impl Image {
     }
 }
 
+fn tile_digest(
+    image: &Image,
+    level: usize,
+    frame: u32,
+    channel: usize,
+    ranges: &[Range<u32>; 3],
+) -> Result<[u8; 32], Error> {
+    let mut hasher = Sha256::new();
+    integer(
+        &mut hasher,
+        u64::from(image.pyramid().channels()[channel].format().code()),
+    );
+    integer(&mut hasher, channel as u64);
+    integer(&mut hasher, u64::from(frame));
+    integer(&mut hasher, level as u64);
+    digest_ranges(&mut hasher, ranges);
+    let data = image.read_region(frame, level, channel, ranges, &grana_warp::Warp::IDENTITY)?;
+    let expected = ranges
+        .iter()
+        .map(|range| u64::from(range.end - range.start))
+        .product::<u64>();
+    assert_eq!(
+        data.voxel_count() as u64,
+        expected,
+        "a read region holds the voxels its ranges name"
+    );
+    assert_eq!(
+        data.format(),
+        image.pyramid().channels()[channel].format(),
+        "a read region carries the format of its channel"
+    );
+    data.for_each_le_bytes(&mut |bytes| hasher.update(bytes));
+    Ok(hasher.finalize().into())
+}
+
+fn digest_ranges(hasher: &mut Sha256, ranges: &[Range<u32>; 3]) {
+    for range in ranges {
+        integer(hasher, u64::from(range.start));
+        integer(hasher, u64::from(range.end));
+    }
+}
+
 fn digest_pyramid(hasher: &mut Sha256, pyramid: &Pyramid) {
     integer(hasher, u64::from(pyramid.frame_count()));
     integer(hasher, u64::from(pyramid.frame_interval().to_bits()));
     integer(hasher, pyramid.stored() as u64);
+    integer(hasher, u64::from(pyramid.calibration().index()));
     for level in pyramid.levels() {
         let extent = level.extent();
         for value in [extent.x(), extent.y(), extent.z()] {
@@ -54,78 +103,18 @@ fn digest_pyramid(hasher: &mut Sha256, pyramid: &Pyramid) {
     for value in pyramid.placement() {
         integer(hasher, u64::from(value.to_bits()));
     }
+    integer(hasher, pyramid.channels().len() as u64);
     for channel in pyramid.channels() {
         integer(hasher, u64::from(channel.format().code()));
-    }
-}
-
-fn digest_patch(
-    hasher: &mut Sha256,
-    image: &Image,
-    index: usize,
-    frame: u32,
-    channel: usize,
-    depth: u32,
-) -> Result<(), Error> {
-    let extent = image.pyramid().level(index).extent();
-    let ranges = [
-        patch(extent.x()),
-        patch(extent.y()),
-        depth..(depth + 1).min(extent.z()),
-    ];
-    integer(hasher, u64::from(channel as u32));
-    integer(hasher, u64::from(frame));
-    integer(hasher, index as u64);
-    for range in &ranges {
-        integer(hasher, u64::from(range.start));
-        integer(hasher, u64::from(range.end));
-    }
-    let data = image.read_region(frame, index, channel, &ranges, &grana_warp::Warp::IDENTITY)?;
-    digest_values(hasher, &data);
-    Ok(())
-}
-
-fn digest_values(hasher: &mut Sha256, data: &VoxelData) {
-    for index in 0..data.voxel_count() {
-        integer(hasher, data.wide_value(index).to_bits());
-    }
-}
-
-fn patch(limit: u32) -> std::ops::Range<u32> {
-    let side = PATCH_SIDE.min(limit).max(1);
-    let start = (limit - side) / 2;
-    start..(start + side)
-}
-
-fn depths(level: Level) -> Vec<u32> {
-    let extent = level.extent();
-    if extent.z() <= 1 {
-        return vec![0];
-    }
-    let mut picked = vec![extent.z() / 4, 3 * extent.z() / 4];
-    picked.dedup();
-    picked
-}
-
-fn sampled_levels(pyramid: &Pyramid) -> Vec<usize> {
-    (0..pyramid.stored().min(SAMPLE_LEVELS)).collect()
-}
-
-fn sampled_channels(count: usize) -> Vec<usize> {
-    if count <= SAMPLE_CHANNELS {
-        return (0..count).collect();
-    }
-    let mut picked = vec![0, count / 3, 2 * count / 3, count - 1];
-    picked.sort_unstable();
-    picked.dedup();
-    picked
-}
-
-fn sampled_frames(count: u32) -> Vec<u32> {
-    match count {
-        0 | 1 => vec![0],
-        2 => vec![0, 1],
-        _ => vec![0, count / 2, count - 1],
+        integer(hasher, u64::from(channel.semantics().code()));
+        match channel.no_data() {
+            Some(no_data) => {
+                integer(hasher, 1);
+                integer(hasher, u64::from(no_data.format().code()));
+                integer(hasher, no_data.bits());
+            }
+            None => integer(hasher, 0),
+        }
     }
 }
 

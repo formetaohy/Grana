@@ -1,6 +1,8 @@
 use std::collections::HashMap;
 use std::sync::atomic::Ordering;
 
+use rayon::prelude::*;
+
 use grana_image::{Plate, Source};
 use grana_raster::Bitmap;
 
@@ -33,16 +35,25 @@ impl Previews {
             })
             .collect::<Vec<_>>();
         let task = Task::spawn(grana_exec::Role::Read, move |cancel, sink| {
-            for (series, source) in sources {
+            for batch in sources.chunks(8) {
                 if cancel.load(Ordering::Relaxed) {
                     return;
                 }
-                match grana_preview::thumbnail(&source, size) {
-                    Ok(bitmap) => {
-                        sink(Event::Thumb { series, bitmap });
+                let rendered = batch
+                    .par_iter()
+                    .map(|(series, source)| (*series, grana_preview::thumbnail(source, size)))
+                    .collect::<Vec<_>>();
+                for (series, outcome) in rendered {
+                    if cancel.load(Ordering::Relaxed) {
+                        return;
                     }
-                    Err(detail) => {
-                        sink(Event::Missing { detail });
+                    match outcome {
+                        Ok(bitmap) => {
+                            sink(Event::Thumb { series, bitmap });
+                        }
+                        Err(detail) => {
+                            sink(Event::Missing { detail });
+                        }
                     }
                 }
             }

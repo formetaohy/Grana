@@ -13,6 +13,7 @@ grana-image = { workspace = true }
 grana-raster = { workspace = true }
 grana-sync = { workspace = true }
 grana-volume = { workspace = true }
+rayon = { workspace = true }
 
 [lints]
 workspace = true

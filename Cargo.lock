@@ -3918,6 +3918,7 @@ dependencies = [
  "grana-sync",
  "grana-volume",
  "grana-warp",
+ "rayon",
 ]
 
 [[package]]
@@ -4102,6 +4103,7 @@ dependencies = [
  "grana-text",
  "grana-volume",
  "grana-warp",
+ "rayon",
  "serde",
  "toml",
 ]
