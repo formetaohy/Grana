@@ -273,20 +273,33 @@ pub struct Frame<'a, 'b> {
     pub(crate) delivery: Delivery,
 }
 
+pub struct FrameParts<'a, 'b> {
+    pub target: &'a TextureView,
+    pub size: [u32; 2],
+    pub camera: &'a Camera,
+    pub viewport: [u32; 4],
+    pub time: u32,
+    pub region: Region,
+    pub clip: Clip,
+    pub exposure: f32,
+    pub scene: &'a SceneFrame<'b>,
+    pub delivery: Delivery,
+}
+
 impl<'a, 'b> Frame<'a, 'b> {
-    #[allow(clippy::too_many_arguments)]
-    pub fn new(
-        target: &'a TextureView,
-        size: [u32; 2],
-        camera: &'a Camera,
-        viewport: [u32; 4],
-        time: u32,
-        region: Region,
-        clip: Clip,
-        exposure: f32,
-        scene: &'a SceneFrame<'b>,
-        delivery: Delivery,
-    ) -> Self {
+    pub fn new(parts: FrameParts<'a, 'b>) -> Self {
+        let FrameParts {
+            target,
+            size,
+            camera,
+            viewport,
+            time,
+            region,
+            clip,
+            exposure,
+            scene,
+            delivery,
+        } = parts;
         Self {
             target,
             size,
@@ -754,7 +767,7 @@ impl Renderer {
         if let Reset::Residency(queue) = reset
             && let Some(old) = held.as_mut()
         {
-            old.upload.flush(queue);
+            old.upload.flush(device, queue);
         }
         let carried = held
             .as_ref()
@@ -1647,7 +1660,7 @@ impl Renderer {
             None,
             resolve::coverage(region, target.size),
         );
-        upload.flush(queue);
+        upload.flush(device, queue);
         let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
             label: Some("grana.present.only"),
         });
@@ -1676,7 +1689,7 @@ impl Renderer {
         );
         let mut upload = grana_gpu::Upload::new();
         self.present.write_wide(&mut upload, exposure, transparent);
-        upload.flush(queue);
+        upload.flush(device, queue);
         let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
             label: Some("grana.picture"),
         });

@@ -139,16 +139,16 @@ impl DatasetEntry {
     }
 
     pub fn override_for(&self, protocol: grana_protocol::Protocol) -> grana_protocol::OverrideSpec {
-        grana_protocol::OverrideSpec::new(
-            (!self.group.is_empty()).then(|| self.group.clone()),
-            self.scene_name.clone(),
-            Some(self.scene),
-            self.well.map(|well| well.row()),
-            self.well.map(|well| well.column()),
-            self.well.map(|well| well.field()),
-            self.plate_label.clone(),
+        grana_protocol::OverrideSpec::from_parts(grana_protocol::OverrideParts {
+            group: (!self.group.is_empty()).then(|| self.group.clone()),
+            scene_name: self.scene_name.clone(),
+            scene: Some(self.scene),
+            well_row: self.well.map(|well| well.row()),
+            well_column: self.well.map(|well| well.column()),
+            well_field: self.well.map(|well| well.field()),
+            plate: self.plate_label.clone(),
             protocol,
-        )
+        })
     }
 
     pub fn matches_override(&self, entry: &grana_protocol::OverrideSpec) -> bool {

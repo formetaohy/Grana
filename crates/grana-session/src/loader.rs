@@ -20,7 +20,7 @@ fn poisoned(_: grana_sync::Poisoned) -> grana_i18n::Fault {
 
 const INBOX: usize = 1024;
 
-const SHED_CAPACITY: usize = 4096;
+const SHED_CAPACITY: usize = crate::session::MAX_IN_FLIGHT + crate::session::MAX_PREFETCH;
 
 const BATCH: usize = 2;
 
@@ -241,26 +241,40 @@ impl Loader {
             let shared = Arc::clone(&self.shared);
             let events = self.sender.clone();
             let failed = self.sender.clone();
-            if let Err(fault) =
-                self.reader
-                    .submit_batch(priority, batch, BATCH, move |cancel, request| {
-                        let outcome = grana_exec::contain(|| {
-                            read(request, generation, &shared, cancel, &events);
-                        });
-                        if let Err(fault) = outcome {
-                            events.send_until(
-                                Event::ReadFailed {
-                                    generation,
-                                    request,
-                                    detail: fault.describe("reading a brick").to_string(),
-                                    retryable: false,
-                                },
-                                || cancel.cancelled(),
-                            );
-                        }
-                    })
-            {
-                failed.send(Event::Failed(fault));
+            match self
+                .reader
+                .try_submit_batch(priority, batch, BATCH, move |cancel, request| {
+                    let outcome = grana_exec::contain(|| {
+                        read(request, generation, &shared, cancel, &events);
+                    });
+                    if let Err(fault) = outcome {
+                        events.send_until(
+                            Event::ReadFailed {
+                                generation,
+                                request,
+                                detail: fault.describe("reading a brick").to_string(),
+                                retryable: false,
+                            },
+                            || cancel.cancelled(),
+                        );
+                    }
+                }) {
+                Ok((_, unsent)) => {
+                    for request in unsent {
+                        let held = match self.shared.shed(request) {
+                            Ok(held) => held,
+                            Err(fault) => {
+                                grana_log::alert!("{fault}");
+                                failed.offer(Event::Failed(fault));
+                                continue;
+                            }
+                        };
+                        assert!(held, "the shed queue holds every in-flight brick");
+                    }
+                }
+                Err(fault) => {
+                    failed.send(Event::Failed(fault));
+                }
             }
         }
         true

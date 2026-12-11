@@ -397,12 +397,14 @@ fn box_axis(
         for (slot, index) in (first..first + count).enumerate() {
             let base = line_base(index, axis, dims[0], dims[1]);
             box_line(
-                sums,
-                mass,
-                base,
-                stride,
-                line,
-                reach,
+                BoxLine {
+                    sums,
+                    mass,
+                    base,
+                    stride,
+                    line,
+                    reach,
+                },
                 &mut value_prefix,
                 &mut mass_prefix,
                 &mut block_means[slot * line..(slot + 1) * line],
@@ -432,19 +434,30 @@ fn box_axis(
     (means, weights)
 }
 
-#[allow(clippy::too_many_arguments)]
-fn box_line(
-    sums: &[f32],
-    mass: &[f32],
+struct BoxLine<'a> {
+    sums: &'a [f32],
+    mass: &'a [f32],
     base: usize,
     stride: usize,
     line: usize,
     reach: usize,
+}
+
+fn box_line(
+    span: BoxLine<'_>,
     value_prefix: &mut [f64],
     mass_prefix: &mut [f64],
     means: &mut [f32],
     weights: &mut [f32],
 ) {
+    let BoxLine {
+        sums,
+        mass,
+        base,
+        stride,
+        line,
+        reach,
+    } = span;
     value_prefix[0] = 0.0;
     mass_prefix[0] = 0.0;
     for position in 0..line {

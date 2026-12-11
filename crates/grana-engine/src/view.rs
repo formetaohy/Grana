@@ -821,18 +821,18 @@ fn channel_rows(scene: &Scene, labels: Vec<Option<Labels>>) -> Vec<ChannelRow> {
         .iter()
         .enumerate()
         .map(|(index, channel)| {
-            ChannelRow::new(
-                channel.enabled,
-                channel.opacity,
-                channel.projection(),
-                channel.window,
-                channel.gamma,
-                channel.equalized,
-                scene.dataset.channels()[index].histogram_shared(),
-                channel.transfer().clone(),
-                channel.transfer_digest(),
-                labels.next().flatten(),
-            )
+            ChannelRow::new(grana_render::ChannelRowParts {
+                visible: channel.enabled,
+                opacity: channel.opacity,
+                projection: channel.projection(),
+                intensity: channel.window,
+                gamma: channel.gamma,
+                equalized: channel.equalized,
+                histogram: scene.dataset.channels()[index].histogram_shared(),
+                transfer: channel.transfer().clone(),
+                transfer_digest: channel.transfer_digest(),
+                labels: labels.next().flatten(),
+            })
         })
         .collect()
 }

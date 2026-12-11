@@ -26,12 +26,13 @@ use grana_optics::{Kernel, MeasuredPsf, Psf, PsfParams};
 use grana_profile::{Line, Profile, Sample, SampleContext};
 use grana_scene::{
     Alignment, Annotation, AnnotationKind, AnnotationState, BackgroundSpec, BooleanSpec,
-    ChannelState, ColocResult, ColocState, ColorState, Criteria, Curation, DerivedSpec, Drift,
-    Drifts, FilterRange, ItemState, LabelExport, LassoPath, LinearSpec, LocalizationSource,
-    MaskFilter, MeasureState, ObjectAnchor, ObjectColor, ObjectFrame, ObjectKind, ObjectParams,
-    ObjectSetId, ObjectSetKey, Operation, Provenance, RatioSpec, Recipe, Registration,
-    RelationState, RestoreSpec, SceneState, Seeds, SelectionState, SetState, SmoothSpec,
-    SurfaceEdit, SurfaceEditKind, TrackAnchor, TrackColor, TrackEdit, TrackStyle, Visibility,
+    ChannelState, ChannelStateParts, ColocResult, ColocState, ColorState, Criteria, Curation,
+    DerivedSpec, Drift, Drifts, FilterRange, ItemState, LabelExport, LassoPath, LinearSpec,
+    LocalizationSource, MaskFilter, MeasureState, ObjectAnchor, ObjectColor, ObjectFrame,
+    ObjectKind, ObjectParams, ObjectSetId, ObjectSetKey, Operation, Provenance, RatioSpec, Recipe,
+    Registration, RelationState, RestoreSpec, SceneState, SceneStateParts, Seeds, SelectionState,
+    SetState, SetStateParts, SmoothSpec, SurfaceEdit, SurfaceEditKind, TrackAnchor, TrackColor,
+    TrackEdit, TrackStyle, Visibility,
 };
 use grana_volume::{
     CHANNEL_LIMIT, Calibration, CalibrationOrigin, Clip, Fingerprint, Intensity, Projection,
@@ -447,7 +448,7 @@ impl Decode for SceneState {
         let registration = Registration::decode(reader)?;
         let annotations = AnnotationState::decode(reader)?;
         let calibration = CalibrationOrigin::from_index(reader.u8()?).ok_or(FAULT_VALUE)?;
-        let state = Self::new(
+        let state = Self::new(SceneStateParts {
             channels,
             derived,
             selected,
@@ -466,7 +467,7 @@ impl Decode for SceneState {
             sets,
             coloc,
             calibration,
-        );
+        });
         state.check().map_err(|_| FAULT_SHAPE)?;
         Ok(state)
     }
@@ -644,9 +645,16 @@ impl Decode for ChannelState {
         } else {
             (gamma(reader.f32()?)?, reader.bool()?)
         };
-        Ok(Self::new(
-            enabled, opacity, window, projection, gamma, equalized, tint, transfer,
-        ))
+        Ok(Self::new(ChannelStateParts {
+            enabled,
+            opacity,
+            window,
+            projection,
+            gamma,
+            equalized,
+            tint,
+            transfer,
+        }))
     }
 }
 
@@ -822,7 +830,7 @@ impl Decode for SetState {
         let curation = Arc::<Curation>::decode(reader)?;
         let document = grana_scene::Revision::from_raw(reader.u64()?);
         let visibility = Visibility::decode(reader)?;
-        let state = Self::new(
+        let state = Self::new(SetStateParts {
             id,
             key,
             kind,
@@ -854,7 +862,7 @@ impl Decode for SetState {
             version,
             curation,
             document,
-        );
+        });
         validate_visibility(state.visibility(), state.frames(), state.tracks())?;
         Ok(state)
     }

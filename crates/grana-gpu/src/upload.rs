@@ -1,11 +1,27 @@
 use rayon::prelude::*;
 use wgpu::{
-    Buffer, Extent3d, Queue, TexelCopyBufferLayout, TexelCopyTextureInfo, Texture, TextureAspect,
+    Buffer, Device, Extent3d, PollType, Queue, TexelCopyBufferLayout, TexelCopyTextureInfo,
+    Texture, TextureAspect,
 };
 
 const ALIGNMENT: usize = wgpu::COPY_BYTES_PER_ROW_ALIGNMENT as usize;
 
 const GATHER_BYTES: usize = 128 << 10;
+
+pub const WRITE_BYTES: usize = 8 << 20;
+
+const FLUSH_WAIT_BYTES: u64 = 32 << 20;
+
+pub fn brick_run_columns(side: u32, texel: u32) -> usize {
+    assert!(
+        side > 0 && texel > 0,
+        "a brick run has a positive side and texel"
+    );
+    let rows = (side as usize) * (side as usize);
+    let stride = (side * texel) as usize;
+    let per_column = stride.next_multiple_of(ALIGNMENT) * rows;
+    (WRITE_BYTES / per_column).max(1)
+}
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Counters {
@@ -98,41 +114,47 @@ impl Upload {
         self.bricks += columns.len() as u64;
         self.textures += 1;
         let rows = extent * extent;
-        let payload = stride * columns.len();
-        let row_bytes = payload.next_multiple_of(ALIGNMENT);
-        let length = row_bytes * rows;
-        let offset = self.reserve(length);
-        self.payload += (payload * rows) as u64;
-        self.commanded += 1;
-        let task = row_bytes * (GATHER_BYTES / row_bytes).max(1);
+        let width = brick_run_columns(side, texel);
         let timer = std::time::Instant::now();
-        self.bytes[offset..offset + length]
-            .par_chunks_mut(task)
-            .enumerate()
-            .for_each(|(index, band)| {
-                let base = index * (task / row_bytes);
-                for (position, held_row) in band.chunks_mut(row_bytes).enumerate() {
-                    let line = base + position;
-                    for (column, source) in columns.iter().enumerate() {
-                        held_row[column * stride..(column + 1) * stride]
-                            .copy_from_slice(&source[line * stride..(line + 1) * stride]);
+        let mut start = 0usize;
+        while start < columns.len() {
+            let count = width.min(columns.len() - start);
+            let run = &columns[start..start + count];
+            let row_bytes = (stride * count).next_multiple_of(ALIGNMENT);
+            let length = row_bytes * rows;
+            let offset = self.reserve(length);
+            self.payload += (stride * count * rows) as u64;
+            self.commanded += 1;
+            let task = row_bytes * (GATHER_BYTES / row_bytes).max(1);
+            self.bytes[offset..offset + length]
+                .par_chunks_mut(task)
+                .enumerate()
+                .for_each(|(index, band)| {
+                    let base = index * (task / row_bytes);
+                    for (position, held_row) in band.chunks_mut(row_bytes).enumerate() {
+                        let line = base + position;
+                        for (column, source) in run.iter().enumerate() {
+                            held_row[column * stride..(column + 1) * stride]
+                                .copy_from_slice(&source[line * stride..(line + 1) * stride]);
+                        }
                     }
-                }
+                });
+            self.copies.push(Copy::Texture {
+                texture: texture.clone(),
+                origin: [origin[0] + (start as u32) * side, origin[1], origin[2]],
+                extent: [
+                    side * u32::try_from(count).expect("a brick run fits u32 columns"),
+                    side,
+                    side,
+                ],
+                rows: side,
+                row_bytes: u32::try_from(row_bytes).expect("a brick row fits u32"),
+                offset: offset as u64,
+                length: length as u64,
             });
+            start += count;
+        }
         self.gather_seconds += timer.elapsed().as_secs_f64();
-        self.copies.push(Copy::Texture {
-            texture: texture.clone(),
-            origin,
-            extent: [
-                side * u32::try_from(columns.len()).expect("a brick run fits u32 columns"),
-                side,
-                side,
-            ],
-            rows: side,
-            row_bytes: u32::try_from(row_bytes).expect("a brick row fits u32"),
-            offset: offset as u64,
-            length: length as u64,
-        });
     }
 
     pub fn buffer(&mut self, target: &Buffer, target_offset: u64, bytes: &[u8]) {
@@ -140,19 +162,22 @@ impl Upload {
             target_offset.is_multiple_of(4) && bytes.len().is_multiple_of(4),
             "an uploaded buffer run keeps the copy alignment"
         );
-        if bytes.is_empty() {
-            return;
+        let mut start = 0usize;
+        while start < bytes.len() {
+            let count = WRITE_BYTES.min(bytes.len() - start);
+            let held = &bytes[start..start + count];
+            let offset = self.reserve(held.len());
+            self.bytes[offset..offset + held.len()].copy_from_slice(held);
+            self.payload += held.len() as u64;
+            self.commanded += 1;
+            self.copies.push(Copy::Buffer {
+                target: target.clone(),
+                target_offset: target_offset + start as u64,
+                offset: offset as u64,
+                size: held.len() as u64,
+            });
+            start += count;
         }
-        let offset = self.reserve(bytes.len());
-        self.bytes[offset..offset + bytes.len()].copy_from_slice(bytes);
-        self.payload += bytes.len() as u64;
-        self.commanded += 1;
-        self.copies.push(Copy::Buffer {
-            target: target.clone(),
-            target_offset,
-            offset: offset as u64,
-            size: bytes.len() as u64,
-        });
     }
 
     pub fn texture(
@@ -180,7 +205,6 @@ impl Upload {
         let offset = self.reserve(length);
         self.payload += bytes.len() as u64;
         self.textures += 1;
-        self.commanded += 1;
         if row_bytes == row {
             self.bytes[offset..offset + bytes.len()].copy_from_slice(bytes);
         } else {
@@ -199,15 +223,24 @@ impl Upload {
                     }
                 });
         }
-        self.copies.push(Copy::Texture {
-            texture: texture.clone(),
-            origin,
-            extent,
-            rows: extent[1],
-            row_bytes: u32::try_from(row_bytes).expect("a texture row fits u32"),
-            offset: offset as u64,
-            length: length as u64,
-        });
+        let per_write = (WRITE_BYTES / row_bytes).max(1);
+        let mut first = 0usize;
+        while first < rows {
+            let count = per_write.min(rows - first);
+            let layer = (first / extent[1] as usize) as u32;
+            let line = (first % extent[1] as usize) as u32;
+            self.commanded += 1;
+            self.copies.push(Copy::Texture {
+                texture: texture.clone(),
+                origin: [origin[0], origin[1] + line, origin[2] + layer],
+                extent: [extent[0], count as u32, 1],
+                rows: count as u32,
+                row_bytes: u32::try_from(row_bytes).expect("a texture row fits u32"),
+                offset: (offset + first * row_bytes) as u64,
+                length: (row_bytes * count) as u64,
+            });
+            first += count;
+        }
     }
 
     pub fn pending(&self) -> Counters {
@@ -226,8 +259,9 @@ impl Upload {
         }
     }
 
-    pub fn flush(&mut self, queue: &Queue) -> Counters {
+    pub fn flush(&mut self, device: &Device, queue: &Queue) -> Counters {
         let flush_started = std::time::Instant::now();
+        let mut in_flight: u64 = 0;
         for copy in &self.copies {
             match copy {
                 Copy::Texture {
@@ -265,6 +299,7 @@ impl Upload {
                     );
                     self.staged += *length;
                     self.chunks += 1;
+                    in_flight += *length;
                 }
                 Copy::Buffer {
                     target,
@@ -280,7 +315,16 @@ impl Upload {
                     );
                     self.staged += *size;
                     self.chunks += 1;
+                    in_flight += *size;
                 }
+            }
+            if in_flight >= FLUSH_WAIT_BYTES {
+                let submitted = queue.submit([]);
+                let _ = device.poll(PollType::Wait {
+                    submission_index: Some(submitted),
+                    timeout: None,
+                });
+                in_flight = 0;
             }
         }
         if std::env::var_os("GRANA_TRACE").is_some() {

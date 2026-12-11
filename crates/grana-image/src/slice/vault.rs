@@ -254,16 +254,16 @@ fn place(
                             let VoxelData::$variant(source) = plane.data() else {
                                 panic!("a plane carries the format of the volume it serves");
                             };
-                            region::plane_rows(
-                                slab,
-                                [dims[0], dims[1], 1],
-                                [ranges[0].start, ranges[1].start, z],
+                            region::plane_rows(region::PlaneRows {
+                                out: slab,
+                                out_dims: [dims[0], dims[1], 1],
+                                out_origin: [ranges[0].start, ranges[1].start, z],
                                 source,
-                                [plane.width(), plane.height()],
-                                &x,
-                                &y,
+                                source_dims: [plane.width(), plane.height()],
+                                x: &x,
+                                y: &y,
                                 z,
-                            );
+                            });
                         }),
                 )*
             }

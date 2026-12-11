@@ -88,8 +88,8 @@ pub use slug::slug;
 pub use snapshot::Snapshot;
 pub use source::ObjectSource;
 pub use state::{
-    ChannelState, ItemState, RelationState, SceneState, SceneStateParts, SelectionState, SetState,
-    SetStateParts,
+    ChannelState, ChannelStateParts, ItemState, RelationState, SceneState, SceneStateParts,
+    SelectionState, SetState, SetStateParts,
 };
 pub use table_request::{MeasureKey, TableRequest, TableRequestOutcome};
 pub use trace::Trace;

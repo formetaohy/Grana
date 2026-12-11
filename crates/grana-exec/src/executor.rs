@@ -253,13 +253,13 @@ impl Executor {
         }
     }
 
-    pub fn submit_batch<T, F>(
+    pub fn try_submit_batch<T, F>(
         &self,
         priority: Priority,
         items: Vec<T>,
         size: usize,
         work: F,
-    ) -> Result<Job, grana_i18n::Fault>
+    ) -> Result<(Job, Vec<T>), grana_i18n::Fault>
     where
         T: Send + 'static,
         F: Fn(&Cancel, T) + Send + Sync + 'static,
@@ -267,110 +267,45 @@ impl Executor {
         assert!(size > 0, "a batch task runs at least one item");
         let cancel = Cancel::new();
         if items.is_empty() {
-            return Ok(Job { cancel });
+            return Ok((Job { cancel }, Vec::new()));
         }
         if self.inner.closed.load(Ordering::Relaxed) {
             return Err(shut());
         }
         let work = Arc::new(work);
         let mut rest = items;
-        let mut parts = Vec::new();
+        let mut unsent = Vec::new();
         while !rest.is_empty() {
             let held = rest.len().min(size);
-            parts.push(rest.split_off(rest.len() - held));
-        }
-        parts.reverse();
-        let mut tasks: Vec<(usize, Task)> = Vec::with_capacity(parts.len());
-        for part in parts {
-            let work = Arc::clone(&work);
-            let token = cancel.clone();
+            let part = rest.drain(..held).collect::<Vec<T>>();
             let shard = self.shard();
-            tasks.push((
-                shard,
-                Task {
-                    cancel: token,
-                    work: Box::new(move |cancel| {
-                        for item in part {
-                            work(cancel, item);
-                        }
-                    }),
-                },
-            ));
-        }
-        let shard_count = self.inner.shards.len();
-        let mut groups: Vec<Vec<(usize, Task)>> = Vec::new();
-        let mut group: Vec<(usize, Task)> = Vec::new();
-        let mut counts = vec![0usize; shard_count];
-        for task in tasks {
-            if counts[task.0] >= SHARD_CAPACITY {
-                groups.push(std::mem::take(&mut group));
-                counts.fill(0);
-            }
-            counts[task.0] += 1;
-            group.push(task);
-        }
-        if !group.is_empty() {
-            groups.push(group);
-        }
-        for group in groups {
-            self.enqueue(priority, group)?;
-        }
-        Ok(Job { cancel })
-    }
-
-    fn enqueue(
-        &self,
-        priority: Priority,
-        group: Vec<(usize, Task)>,
-    ) -> Result<(), grana_i18n::Fault> {
-        let mut group = Some(group);
-        loop {
-            if self.inner.closed.load(Ordering::Relaxed) {
-                return Err(shut());
-            }
-            let held = group.as_deref().expect("the batch group is still held");
-            let fits = {
-                let mut counts = vec![0usize; self.inner.shards.len()];
-                for (shard, _) in held {
-                    counts[*shard] += 1;
+            let queued = {
+                let mut queue = self.inner.shards[shard].lock()?;
+                if queue.len() < SHARD_CAPACITY {
+                    let work = Arc::clone(&work);
+                    let token = cancel.clone();
+                    queue.push(
+                        priority,
+                        Task {
+                            cancel: token,
+                            work: Box::new(move |cancel| {
+                                for item in part {
+                                    work(cancel, item);
+                                }
+                            }),
+                        },
+                    );
+                    true
+                } else {
+                    unsent.extend(part);
+                    false
                 }
-                let mut fits = true;
-                for (shard, count) in counts.iter().enumerate() {
-                    if self.inner.shards[shard].lock()?.len() + count > SHARD_CAPACITY {
-                        fits = false;
-                        break;
-                    }
-                }
-                fits
             };
-            if fits {
-                let mut queues: Vec<MutexGuard<'_, Queue>> =
-                    Vec::with_capacity(self.inner.shards.len());
-                for shard in &self.inner.shards {
-                    queues.push(shard.lock()?);
-                }
-                if self.inner.closed.load(Ordering::Relaxed) {
-                    return Err(shut());
-                }
-                let mut counts = vec![0usize; self.inner.shards.len()];
-                for (shard, _) in held {
-                    counts[*shard] += 1;
-                }
-                let still_fits = counts
-                    .iter()
-                    .enumerate()
-                    .all(|(shard, count)| queues[shard].len() + count <= SHARD_CAPACITY);
-                if still_fits {
-                    for (shard, task) in group.take().expect("the batch group is still held") {
-                        queues[shard].push(priority, task);
-                    }
-                    drop(queues);
-                    self.wake();
-                    return Ok(());
-                }
+            if queued {
+                self.wake();
             }
-            wait_space(&self.inner);
         }
+        Ok((Job { cancel }, unsent))
     }
 
     fn shard(&self) -> usize {

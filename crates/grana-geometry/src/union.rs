@@ -45,6 +45,15 @@ pub struct Union {
     members: HashMap<[i64; 3], Vec<u32>>,
 }
 
+struct Corner<'a> {
+    values: &'a [f32; 8],
+    candidates: &'a [u32],
+    anchor: Vec3,
+    key: [i64; 3],
+    edge: [usize; 2],
+    object: u32,
+}
+
 impl Union {
     pub fn new(balls: Vec<Ball>) -> Option<Self> {
         let cell = balls
@@ -156,12 +165,14 @@ impl Union {
                         self.vertex(
                             &mut vertices,
                             &mut edges,
-                            &values,
-                            &candidates,
-                            anchor,
-                            key,
-                            edge,
-                            object,
+                            Corner {
+                                values: &values,
+                                candidates: &candidates,
+                                anchor,
+                                key,
+                                edge,
+                                object,
+                            },
                         )
                     };
                 }
@@ -189,18 +200,20 @@ impl Union {
         best
     }
 
-    #[allow(clippy::too_many_arguments)]
     fn vertex(
         &self,
         vertices: &mut Vec<MeshVertex>,
         edges: &mut HashMap<([i64; 3], u8), u32>,
-        values: &[f32; 8],
-        candidates: &[u32],
-        anchor: Vec3,
-        key: [i64; 3],
-        edge: [usize; 2],
-        object: u32,
+        corner: Corner<'_>,
     ) -> u32 {
+        let Corner {
+            values,
+            candidates,
+            anchor,
+            key,
+            edge,
+            object,
+        } = corner;
         let first = CORNER[edge[0]];
         let second = CORNER[edge[1]];
         let mut lower = key;

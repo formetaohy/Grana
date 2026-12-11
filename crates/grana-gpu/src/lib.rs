@@ -33,4 +33,4 @@ pub use readback::{Poll, Readback, drain};
 pub use scope::scoped;
 pub use system::physical_memory;
 pub use table::Table;
-pub use upload::{Counters, Upload};
+pub use upload::{Counters, Upload, WRITE_BYTES, brick_run_columns};

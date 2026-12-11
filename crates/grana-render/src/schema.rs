@@ -161,20 +161,33 @@ pub struct ChannelRow {
     pub(crate) labels: Option<Labels>,
 }
 
+pub struct ChannelRowParts {
+    pub visible: bool,
+    pub opacity: f32,
+    pub projection: Projection,
+    pub intensity: grana_volume::Intensity,
+    pub gamma: f32,
+    pub equalized: bool,
+    pub histogram: Option<std::sync::Arc<grana_volume::Histogram>>,
+    pub transfer: TransferFunction,
+    pub transfer_digest: u64,
+    pub labels: Option<Labels>,
+}
+
 impl ChannelRow {
-    #[allow(clippy::too_many_arguments)]
-    pub fn new(
-        visible: bool,
-        opacity: f32,
-        projection: Projection,
-        intensity: grana_volume::Intensity,
-        gamma: f32,
-        equalized: bool,
-        histogram: Option<std::sync::Arc<grana_volume::Histogram>>,
-        transfer: TransferFunction,
-        transfer_digest: u64,
-        labels: Option<Labels>,
-    ) -> Self {
+    pub fn new(parts: ChannelRowParts) -> Self {
+        let ChannelRowParts {
+            visible,
+            opacity,
+            projection,
+            intensity,
+            gamma,
+            equalized,
+            histogram,
+            transfer,
+            transfer_digest,
+            labels,
+        } = parts;
         Self {
             visible,
             opacity,

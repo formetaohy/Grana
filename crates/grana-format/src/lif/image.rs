@@ -58,6 +58,22 @@ struct Exposed {
     split: u32,
 }
 
+struct TileRows<'a> {
+    block: BlockRef,
+    node: &'a ImageNode,
+    geometry: &'a Geometry,
+    time: u32,
+    channel: u32,
+    z: Range<u32>,
+    split: u32,
+    tile: u32,
+    local: &'a [Range<u32>; 2],
+    out: &'a mut [u8],
+    row_bytes: usize,
+    origin: usize,
+    slice_bytes: usize,
+}
+
 struct Document {
     path: PathBuf,
     stores: Vec<Store>,
@@ -277,62 +293,61 @@ impl Document {
                     let origin = ((y0 - ranges[1].start) as usize * width
                         + (x0 - ranges[0].start) as usize)
                         * out_bps;
-                    self.read_tile_rows(
+                    self.read_tile_rows(TileRows {
                         block,
                         node,
                         geometry,
                         time,
                         channel,
-                        ranges[2].clone(),
-                        exposed.split,
-                        placement.index,
-                        &local,
-                        &mut out,
+                        z: ranges[2].clone(),
+                        split: exposed.split,
+                        tile: placement.index,
+                        local: &local,
+                        out: &mut out,
                         row_bytes,
                         origin,
-                        width * height * out_bps,
-                    )?;
+                        slice_bytes: width * height * out_bps,
+                    })?;
                 }
             }
             None => {
                 let local = [ranges[0].clone(), ranges[1].clone()];
-                self.read_tile_rows(
+                self.read_tile_rows(TileRows {
                     block,
                     node,
                     geometry,
                     time,
                     channel,
-                    ranges[2].clone(),
-                    exposed.split,
-                    0,
-                    &local,
-                    &mut out,
+                    z: ranges[2].clone(),
+                    split: exposed.split,
+                    tile: 0,
+                    local: &local,
+                    out: &mut out,
                     row_bytes,
-                    0,
-                    width * height * out_bps,
-                )?;
+                    origin: 0,
+                    slice_bytes: width * height * out_bps,
+                })?;
             }
         }
         Ok(out)
     }
 
-    #[allow(clippy::too_many_arguments)]
-    fn read_tile_rows(
-        &self,
-        block: BlockRef,
-        node: &ImageNode,
-        geometry: &Geometry,
-        time: u32,
-        channel: u32,
-        z: Range<u32>,
-        split: u32,
-        tile: u32,
-        local: &[Range<u32>; 2],
-        out: &mut [u8],
-        row_bytes: usize,
-        origin: usize,
-        slice_bytes: usize,
-    ) -> Result<(), Error> {
+    fn read_tile_rows(&self, rows: TileRows<'_>) -> Result<(), Error> {
+        let TileRows {
+            block,
+            node,
+            geometry,
+            time,
+            channel,
+            z,
+            split,
+            tile,
+            local,
+            out,
+            row_bytes,
+            origin,
+            slice_bytes,
+        } = rows;
         let store = &self.stores[block.store];
         let bps = geometry.fmt.stored_bytes;
         let x_inc = node.inc(Axis::X).max(bps);

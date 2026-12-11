@@ -51,10 +51,13 @@ pub use label::{LABEL_LIMIT, Label, Labels, label_span};
 pub use mesh::SurfaceInfo;
 pub use pick::PickId;
 pub use profile::{Phase, Profile};
-pub use renderer::{Cadence, Delivery, Frame, FrameInfo, Placement, Renderer, Requests, ViewInfo};
+pub use renderer::{
+    Cadence, Delivery, Frame, FrameInfo, FrameParts, Placement, Renderer, Requests, ViewInfo,
+};
 pub use residual::Refinement;
 pub use schema::{
-    ChannelRow, Digest, Layer, LayerKey, Overlay, SceneFrame, Style, Versions, overlay_digest,
+    ChannelRow, ChannelRowParts, Digest, Layer, LayerKey, Overlay, SceneFrame, Style, Versions,
+    overlay_digest,
 };
 pub use splat::{
     SPLAT_LEVELS, Splat, SplatChunk, SplatGeometry, SplatLevel, SplatStyle, Splats, splat_bytes,

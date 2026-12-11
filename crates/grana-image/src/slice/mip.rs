@@ -57,37 +57,37 @@ pub(crate) fn reduce(
             match (lower.data(), upper.map(Plane::data)) {
                 $(
                     (VoxelData::$variant(lower), None) => {
-                        let data = reduced(
+                        let data = reduced(SliceReduction {
                             lower,
-                            None,
-                            child[0],
-                            child[1],
-                            width,
-                            height,
+                            upper: None,
+                            width: child[0],
+                            height: child[1],
+                            out_width: width,
+                            out_height: height,
                             reduction,
-                            match fill {
+                            fill: match fill {
                                 NoData::$variant(value) => value,
                                 _ => unreachable!("a reduction fills with the format of its level"),
                             },
-                            declared,
-                        );
+                            no_data: declared,
+                        });
                         Plane::new(width, height, VoxelData::$variant(data))
                     }
                     (VoxelData::$variant(lower), Some(VoxelData::$variant(upper))) => {
-                        let data = reduced(
+                        let data = reduced(SliceReduction {
                             lower,
-                            Some(upper),
-                            child[0],
-                            child[1],
-                            width,
-                            height,
+                            upper: Some(upper),
+                            width: child[0],
+                            height: child[1],
+                            out_width: width,
+                            out_height: height,
                             reduction,
-                            match fill {
+                            fill: match fill {
                                 NoData::$variant(value) => value,
                                 _ => unreachable!("a reduction fills with the format of its level"),
                             },
-                            declared,
-                        );
+                            no_data: declared,
+                        });
                         Plane::new(width, height, VoxelData::$variant(data))
                     }
                 )*
@@ -103,10 +103,9 @@ fn index(width: u32, height: u32, x: u32, y: u32) -> usize {
     x as usize + width as usize * y as usize
 }
 
-#[allow(clippy::too_many_arguments)]
-fn reduced<T: VoxelValue>(
-    lower: &[T],
-    upper: Option<&[T]>,
+struct SliceReduction<'a, T> {
+    lower: &'a [T],
+    upper: Option<&'a [T]>,
     width: u32,
     height: u32,
     out_width: u32,
@@ -114,7 +113,20 @@ fn reduced<T: VoxelValue>(
     reduction: Reduction,
     fill: T,
     no_data: Option<NoData>,
-) -> Vec<T> {
+}
+
+fn reduced<T: VoxelValue>(input: SliceReduction<'_, T>) -> Vec<T> {
+    let SliceReduction {
+        lower,
+        upper,
+        width,
+        height,
+        out_width,
+        out_height,
+        reduction,
+        fill,
+        no_data,
+    } = input;
     let x_step = if out_width < width { 2u32 } else { 1u32 };
     let y_step = if out_height < height { 2u32 } else { 1u32 };
     let mut held = Vec::with_capacity((out_width as usize) * (out_height as usize));

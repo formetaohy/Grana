@@ -93,9 +93,9 @@ use stitch::Stitch;
 use surface::Surfaces;
 use tasks::Tasks;
 
-const MAX_IN_FLIGHT: usize = 8192;
+pub(crate) const MAX_IN_FLIGHT: usize = 8192;
 
-const MAX_PREFETCH: usize = MAX_IN_FLIGHT / 4;
+pub(crate) const MAX_PREFETCH: usize = MAX_IN_FLIGHT / 4;
 
 const DEMAND_BYTES: u64 = 256 << 20;
 

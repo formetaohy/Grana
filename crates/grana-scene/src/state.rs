@@ -55,49 +55,50 @@ pub struct SceneState {
     calibration: CalibrationOrigin,
 }
 
-pub type SceneStateParts = (
-    Vec<ChannelState>,
-    Vec<Arc<DerivedSpec>>,
-    usize,
-    Shading,
-    f32,
-    Region,
-    Clip,
-    Drifts,
-    Registration,
-    Option<u64>,
-    Option<MaskFilter>,
-    f32,
-    AnnotationState,
-    u32,
-    Vec<SelectionState>,
-    Vec<SetState>,
-    ColocState,
-    CalibrationOrigin,
-);
+#[derive(Debug, PartialEq)]
+pub struct SceneStateParts {
+    pub channels: Vec<ChannelState>,
+    pub derived: Vec<Arc<DerivedSpec>>,
+    pub selected: usize,
+    pub shading: Shading,
+    pub exposure: f32,
+    pub region: Region,
+    pub clip: Clip,
+    pub drifts: Drifts,
+    pub registration: Registration,
+    pub mask: Option<u64>,
+    pub mask_filter: Option<MaskFilter>,
+    pub mask_radius: f32,
+    pub annotations: AnnotationState,
+    pub time: u32,
+    pub selections: Vec<SelectionState>,
+    pub sets: Vec<SetState>,
+    pub coloc: ColocState,
+    pub calibration: CalibrationOrigin,
+}
 
 impl SceneState {
-    #[allow(clippy::too_many_arguments)]
-    pub fn new(
-        channels: Vec<ChannelState>,
-        derived: Vec<Arc<DerivedSpec>>,
-        selected: usize,
-        shading: Shading,
-        exposure: f32,
-        region: Region,
-        clip: Clip,
-        drifts: Drifts,
-        registration: Registration,
-        mask: Option<u64>,
-        mask_filter: Option<MaskFilter>,
-        mask_radius: f32,
-        annotations: AnnotationState,
-        time: u32,
-        selections: Vec<SelectionState>,
-        sets: Vec<SetState>,
-        coloc: ColocState,
-        calibration: CalibrationOrigin,
-    ) -> Self {
+    pub fn new(parts: SceneStateParts) -> Self {
+        let SceneStateParts {
+            channels,
+            derived,
+            selected,
+            shading,
+            exposure,
+            region,
+            clip,
+            drifts,
+            registration,
+            mask,
+            mask_filter,
+            mask_radius,
+            annotations,
+            time,
+            selections,
+            sets,
+            coloc,
+            calibration,
+        } = parts;
         Self {
             channels,
             derived,
@@ -192,28 +193,27 @@ impl SceneState {
         self.calibration
     }
 
-    #[allow(clippy::too_many_arguments)]
     pub fn into_parts(self) -> SceneStateParts {
-        (
-            self.channels,
-            self.derived,
-            self.selected,
-            self.shading,
-            self.exposure,
-            self.region,
-            self.clip,
-            self.drifts,
-            self.registration,
-            self.mask,
-            self.mask_filter,
-            self.mask_radius,
-            self.annotations,
-            self.time,
-            self.selections,
-            self.sets,
-            self.coloc,
-            self.calibration,
-        )
+        SceneStateParts {
+            channels: self.channels,
+            derived: self.derived,
+            selected: self.selected,
+            shading: self.shading,
+            exposure: self.exposure,
+            region: self.region,
+            clip: self.clip,
+            drifts: self.drifts,
+            registration: self.registration,
+            mask: self.mask,
+            mask_filter: self.mask_filter,
+            mask_radius: self.mask_radius,
+            annotations: self.annotations,
+            time: self.time,
+            selections: self.selections,
+            sets: self.sets,
+            coloc: self.coloc,
+            calibration: self.calibration,
+        }
     }
 }
 
@@ -229,18 +229,30 @@ pub struct ChannelState {
     transfer: Option<TransferFunction>,
 }
 
+#[derive(Debug, PartialEq)]
+pub struct ChannelStateParts {
+    pub enabled: bool,
+    pub opacity: f32,
+    pub window: Intensity,
+    pub projection: Projection,
+    pub gamma: f32,
+    pub equalized: bool,
+    pub tint: Option<[f32; 3]>,
+    pub transfer: Option<TransferFunction>,
+}
+
 impl ChannelState {
-    #[allow(clippy::too_many_arguments)]
-    pub fn new(
-        enabled: bool,
-        opacity: f32,
-        window: Intensity,
-        projection: Projection,
-        gamma: f32,
-        equalized: bool,
-        tint: Option<[f32; 3]>,
-        transfer: Option<TransferFunction>,
-    ) -> Self {
+    pub fn new(parts: ChannelStateParts) -> Self {
+        let ChannelStateParts {
+            enabled,
+            opacity,
+            window,
+            projection,
+            gamma,
+            equalized,
+            tint,
+            transfer,
+        } = parts;
         Self {
             enabled,
             opacity,
@@ -391,75 +403,76 @@ pub struct SetState {
     document: Revision,
 }
 
-pub type SetStateParts = (
-    u64,
-    ObjectSetKey,
-    ObjectKind,
-    String,
-    usize,
-    [f32; 3],
-    bool,
-    bool,
-    Option<ObjectColor>,
-    Arc<Vec<ObjectIds>>,
-    f32,
-    Material,
-    ObjectParams,
-    Option<TrackStyle>,
-    Option<Arc<TrackSet>>,
-    ColorState<ObjectColor>,
-    ColorState<TrackColor>,
-    Option<grana_measure::ClassifierState>,
-    Grouping,
-    Option<Arc<ObjectColoc>>,
-    Option<LabelExport>,
-    Option<LocalizationSource>,
-    Alignment,
-    Seeds,
-    Vec<Option<Frame>>,
-    Vec<RelationState>,
-    Visibility,
-    Provenance,
-    u32,
-    Arc<Curation>,
-    Revision,
-);
+#[derive(Debug, PartialEq)]
+pub struct SetStateParts {
+    pub id: u64,
+    pub key: ObjectSetKey,
+    pub kind: ObjectKind,
+    pub name: String,
+    pub channel: usize,
+    pub color: [f32; 3],
+    pub visible: bool,
+    pub labels: bool,
+    pub label: Option<ObjectColor>,
+    pub hidden: Arc<Vec<ObjectIds>>,
+    pub opacity: f32,
+    pub material: Material,
+    pub params: ObjectParams,
+    pub track_style: Option<TrackStyle>,
+    pub tracks: Option<Arc<TrackSet>>,
+    pub object_color: ColorState<ObjectColor>,
+    pub track_color: ColorState<TrackColor>,
+    pub classifier: Option<grana_measure::ClassifierState>,
+    pub grouping: Grouping,
+    pub object_coloc: Option<Arc<ObjectColoc>>,
+    pub label_export: Option<LabelExport>,
+    pub localization: Option<LocalizationSource>,
+    pub alignment: Alignment,
+    pub seeds: Seeds,
+    pub frames: Vec<Option<Frame>>,
+    pub relations: Vec<RelationState>,
+    pub visibility: Visibility,
+    pub provenance: Provenance,
+    pub version: u32,
+    pub curation: Arc<Curation>,
+    pub document: Revision,
+}
 
 impl SetState {
-    #[allow(clippy::too_many_arguments)]
-    pub fn new(
-        id: u64,
-        key: ObjectSetKey,
-        kind: ObjectKind,
-        name: String,
-        channel: usize,
-        color: [f32; 3],
-        visible: bool,
-        labels: bool,
-        label: Option<ObjectColor>,
-        hidden: Arc<Vec<ObjectIds>>,
-        opacity: f32,
-        material: Material,
-        params: ObjectParams,
-        track_style: Option<TrackStyle>,
-        tracks: Option<Arc<TrackSet>>,
-        object_color: ColorState<ObjectColor>,
-        track_color: ColorState<TrackColor>,
-        classifier: Option<grana_measure::ClassifierState>,
-        grouping: Grouping,
-        object_coloc: Option<Arc<ObjectColoc>>,
-        label_export: Option<LabelExport>,
-        localization: Option<LocalizationSource>,
-        alignment: Alignment,
-        seeds: Seeds,
-        frames: Vec<Option<Frame>>,
-        relations: Vec<RelationState>,
-        visibility: Visibility,
-        provenance: Provenance,
-        version: u32,
-        curation: Arc<Curation>,
-        document: Revision,
-    ) -> Self {
+    pub fn new(parts: SetStateParts) -> Self {
+        let SetStateParts {
+            id,
+            key,
+            kind,
+            name,
+            channel,
+            color,
+            visible,
+            labels,
+            label,
+            hidden,
+            opacity,
+            material,
+            params,
+            track_style,
+            tracks,
+            object_color,
+            track_color,
+            classifier,
+            grouping,
+            object_coloc,
+            label_export,
+            localization,
+            alignment,
+            seeds,
+            frames,
+            relations,
+            visibility,
+            provenance,
+            version,
+            curation,
+            document,
+        } = parts;
         Self {
             id,
             key,
@@ -619,41 +632,40 @@ impl SetState {
         self.document
     }
 
-    #[allow(clippy::too_many_arguments)]
     pub fn into_parts(self) -> SetStateParts {
-        (
-            self.id,
-            self.key,
-            self.kind,
-            self.name,
-            self.channel,
-            self.color,
-            self.visible,
-            self.labels,
-            self.label,
-            self.hidden,
-            self.opacity,
-            self.material,
-            self.params,
-            self.track_style,
-            self.tracks,
-            self.object_color,
-            self.track_color,
-            self.classifier,
-            self.grouping,
-            self.object_coloc,
-            self.label_export,
-            self.localization,
-            self.alignment,
-            self.seeds,
-            self.frames,
-            self.relations,
-            self.visibility,
-            self.provenance,
-            self.version,
-            self.curation,
-            self.document,
-        )
+        SetStateParts {
+            id: self.id,
+            key: self.key,
+            kind: self.kind,
+            name: self.name,
+            channel: self.channel,
+            color: self.color,
+            visible: self.visible,
+            labels: self.labels,
+            label: self.label,
+            hidden: self.hidden,
+            opacity: self.opacity,
+            material: self.material,
+            params: self.params,
+            track_style: self.track_style,
+            tracks: self.tracks,
+            object_color: self.object_color,
+            track_color: self.track_color,
+            classifier: self.classifier,
+            grouping: self.grouping,
+            object_coloc: self.object_coloc,
+            label_export: self.label_export,
+            localization: self.localization,
+            alignment: self.alignment,
+            seeds: self.seeds,
+            frames: self.frames,
+            relations: self.relations,
+            visibility: self.visibility,
+            provenance: self.provenance,
+            version: self.version,
+            curation: self.curation,
+            document: self.document,
+        }
     }
 }
 
@@ -665,19 +677,19 @@ impl Scene {
                 .iter()
                 .enumerate()
                 .map(|(index, channel)| {
-                    ChannelState::new(
-                        channel.enabled,
-                        channel.opacity,
-                        channel.window,
-                        channel.projection(),
-                        channel.gamma,
-                        channel.equalized,
-                        Some(channel.tint()),
-                        match self.dataset.channels()[index].indexed() {
+                    ChannelState::new(ChannelStateParts {
+                        enabled: channel.enabled,
+                        opacity: channel.opacity,
+                        window: channel.window,
+                        projection: channel.projection(),
+                        gamma: channel.gamma,
+                        equalized: channel.equalized,
+                        tint: Some(channel.tint()),
+                        transfer: match self.dataset.channels()[index].indexed() {
                             true => None,
                             false => Some(channel.transfer().clone()),
                         },
-                    )
+                    })
                 })
                 .collect(),
             derived: self.derived_shared(),

@@ -1,5 +1,5 @@
 use grana_display::Camera;
-use grana_render::{Delivery, Frame, FrameInfo, Renderer};
+use grana_render::{Delivery, Frame, FrameInfo, FrameParts, Renderer};
 use grana_scene::Scene;
 use wgpu::{Device, Queue, TextureView};
 
@@ -31,17 +31,17 @@ pub(crate) fn draw(
     renderer.draw(
         device,
         queue,
-        Frame::new(
+        Frame::new(FrameParts {
             target,
-            view.size,
-            view.camera,
-            [0, 0, view.size[0], view.size[1]],
-            view.scene.time(),
-            view.scene.region,
-            view.scene.clip,
-            view.scene.exposure,
-            &scene,
-            view.delivery,
-        ),
+            size: view.size,
+            camera: view.camera,
+            viewport: [0, 0, view.size[0], view.size[1]],
+            time: view.scene.time(),
+            region: view.scene.region,
+            clip: view.scene.clip,
+            exposure: view.scene.exposure,
+            scene: &scene,
+            delivery: view.delivery,
+        }),
     )
 }

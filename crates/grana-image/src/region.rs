@@ -50,14 +50,16 @@ pub(crate) fn copy_plane(
             match (out, source) {
                 $(
                     (VoxelData::$variant(out), VoxelData::$variant(source)) => plane_rows(
-                        out,
-                        out_dims,
-                        out_origin,
-                        source,
-                        source_dims,
-                        &x,
-                        &y,
-                        z,
+                        PlaneRows {
+                            out,
+                            out_dims,
+                            out_origin,
+                            source,
+                            source_dims,
+                            x: &x,
+                            y: &y,
+                            z,
+                        },
                     ),
                 )*
                 _ => panic!("a plane carries the format of the volume it serves"),
@@ -98,17 +100,17 @@ pub(crate) fn copy_region(
                 $(
                     (VoxelData::$variant(out), VoxelData::$variant(source)) => {
                         for layer in z.clone() {
-                            region_rows(
-                                out,
+                            region_rows(RegionRows {
+                                out: &mut *out,
                                 out_dims,
                                 out_origin,
                                 source,
                                 source_dims,
                                 origin,
-                                &x,
-                                &y,
-                                layer,
-                            );
+                                x: &x,
+                                y: &y,
+                                z: layer,
+                            });
                         }
                     }
                 )*
@@ -119,18 +121,30 @@ pub(crate) fn copy_region(
     copy_arms!(U8, U16, U32, U64, I8, I16, I32, I64, F32, F64);
 }
 
-#[allow(clippy::too_many_arguments)]
-fn region_rows<T: Copy>(
-    out: &mut [T],
+struct RegionRows<'a, T> {
+    out: &'a mut [T],
     out_dims: [u32; 3],
     out_origin: [u32; 3],
-    source: &[T],
+    source: &'a [T],
     source_dims: [u32; 3],
     origin: [u32; 3],
-    x: &Range<u32>,
-    y: &Range<u32>,
+    x: &'a Range<u32>,
+    y: &'a Range<u32>,
     z: u32,
-) {
+}
+
+fn region_rows<T: Copy>(rows: RegionRows<'_, T>) {
+    let RegionRows {
+        out,
+        out_dims,
+        out_origin,
+        source,
+        source_dims,
+        origin,
+        x,
+        y,
+        z,
+    } = rows;
     let width = (x.end - x.start) as usize;
     for line in y.clone() {
         let source_at = (x.start - origin[0]) as usize
@@ -149,17 +163,28 @@ fn origin_of(ranges: &[Range<u32>; 3]) -> [u32; 3] {
     [ranges[0].start, ranges[1].start, ranges[2].start]
 }
 
-#[allow(clippy::too_many_arguments)]
-pub(crate) fn plane_rows<T: Copy>(
-    out: &mut [T],
-    out_dims: [u32; 3],
-    out_origin: [u32; 3],
-    source: &[T],
-    source_dims: [u32; 2],
-    x: &Range<u32>,
-    y: &Range<u32>,
-    z: u32,
-) {
+pub(crate) struct PlaneRows<'a, T> {
+    pub out: &'a mut [T],
+    pub out_dims: [u32; 3],
+    pub out_origin: [u32; 3],
+    pub source: &'a [T],
+    pub source_dims: [u32; 2],
+    pub x: &'a Range<u32>,
+    pub y: &'a Range<u32>,
+    pub z: u32,
+}
+
+pub(crate) fn plane_rows<T: Copy>(rows: PlaneRows<'_, T>) {
+    let PlaneRows {
+        out,
+        out_dims,
+        out_origin,
+        source,
+        source_dims,
+        x,
+        y,
+        z,
+    } = rows;
     let width = (x.end - x.start) as usize;
     for line in y.clone() {
         let source_at = x.start as usize + source_dims[0] as usize * line as usize;

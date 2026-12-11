@@ -4665,18 +4665,29 @@ pub struct OverrideSpec {
     protocol: Box<Protocol>,
 }
 
+pub struct OverrideParts {
+    pub group: Option<String>,
+    pub scene_name: Option<String>,
+    pub scene: Option<usize>,
+    pub well_row: Option<usize>,
+    pub well_column: Option<usize>,
+    pub well_field: Option<usize>,
+    pub plate: Option<String>,
+    pub protocol: Protocol,
+}
+
 impl OverrideSpec {
-    #[allow(clippy::too_many_arguments)]
-    pub fn new(
-        group: Option<String>,
-        scene_name: Option<String>,
-        scene: Option<usize>,
-        well_row: Option<usize>,
-        well_column: Option<usize>,
-        well_field: Option<usize>,
-        plate: Option<String>,
-        protocol: Protocol,
-    ) -> Self {
+    pub fn from_parts(parts: OverrideParts) -> Self {
+        let OverrideParts {
+            group,
+            scene_name,
+            scene,
+            well_row,
+            well_column,
+            well_field,
+            plate,
+            protocol,
+        } = parts;
         Self {
             group,
             scene_name,
