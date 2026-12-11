@@ -609,7 +609,7 @@ impl Renderer {
             crate::residual::code_values(self.present.format()),
             frame.exposure,
             crate::residual::target(),
-            crate::residual::hits(),
+            0.0,
         ];
         data.flags = [f32::from(u8::from(shot.transparent)), 0.0, 0.0, 0.0];
         resources.scene.write_frame(upload, slot as usize, data);

@@ -15,9 +15,7 @@ struct TemporalData {
 @group(2) @binding(0) var<storage, read_write> freeze_tiles: array<atomic<u32>>;
 @group(2) @binding(1) var<storage, read_write> settle_states: array<atomic<u32>>;
 @group(2) @binding(2) var<storage, read_write> stream_counts: array<atomic<u32>>;
-@group(2) @binding(3) var<storage, read_write> stream_squares: array<vec2<f32>>;
-
-const LUMA: vec3<f32> = vec3<f32>(0.2126, 0.7152, 0.0722);
+@group(2) @binding(3) var<storage, read_write> stream_squares: array<vec4<f32>>;
 
 @group(3) @binding(1) var<storage, read> wavefront_pixels: array<u32>;
 @group(3) @binding(2) var<storage, read> wavefront_control: Control;
@@ -78,18 +76,27 @@ fn cs_main(
                 select(0.0, 1.0 / f32(next_second), !first_stream),
             );
         }
-        let luma = max(dot(max(colour.rgb, vec3<f32>(0.0)), LUMA), 0.0);
-        var squares = stream_squares[slot];
+        let squared = vec4<f32>(colour.rgb * colour.rgb, colour.a * colour.a);
+        let crossed = vec4<f32>(colour.rgb * colour.a, 0.0);
+        var first_square = stream_squares[slot * 4u];
+        var first_cross = stream_squares[slot * 4u + 1u];
+        var second_square = stream_squares[slot * 4u + 2u];
+        var second_cross = stream_squares[slot * 4u + 3u];
         if (!valid) {
-            squares = vec2<f32>(
-                select(0.0, luma * luma, first_stream),
-                select(luma * luma, 0.0, first_stream),
-            );
+            first_square = vec4<f32>(select(vec4<f32>(0.0), squared, first_stream));
+            first_cross = vec4<f32>(select(vec4<f32>(0.0), crossed, first_stream));
+            second_square = vec4<f32>(select(squared, vec4<f32>(0.0), first_stream));
+            second_cross = vec4<f32>(select(crossed, vec4<f32>(0.0), first_stream));
         } else {
-            squares.x = mix(squares.x, luma * luma, select(0.0, 1.0 / f32(next_first), first_stream));
-            squares.y = mix(squares.y, luma * luma, select(0.0, 1.0 / f32(next_second), !first_stream));
+            first_square = mix(first_square, squared, select(0.0, 1.0 / f32(next_first), first_stream));
+            first_cross = mix(first_cross, crossed, select(0.0, 1.0 / f32(next_first), first_stream));
+            second_square = mix(second_square, squared, select(0.0, 1.0 / f32(next_second), !first_stream));
+            second_cross = mix(second_cross, crossed, select(0.0, 1.0 / f32(next_second), !first_stream));
         }
-        stream_squares[slot] = squares;
+        stream_squares[slot * 4u] = first_square;
+        stream_squares[slot * 4u + 1u] = first_cross;
+        stream_squares[slot * 4u + 2u] = second_square;
+        stream_squares[slot * 4u + 3u] = second_cross;
         textureStore(mean_first_write, pixel, mean_first);
         textureStore(mean_second_write, pixel, mean_second);
         textureStore(

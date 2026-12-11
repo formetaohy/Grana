@@ -10,7 +10,7 @@ pub(crate) const STATES_BYTES: u64 = 4;
 
 pub(crate) const COUNT_BYTES: u64 = 4;
 
-pub(crate) const SQUARES_BYTES: u64 = COUNT_BYTES * 2;
+pub(crate) const SQUARES_BYTES: u64 = 64;
 
 pub(crate) const RESOLVED_BYTES: u64 = 8;
 

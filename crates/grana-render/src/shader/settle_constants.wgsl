@@ -1,5 +1,6 @@
 const SETTLE_BEYOND: f32 = 1.0e6;
 const SETTLE_STREAM: f32 = 32.0;
+const SETTLE_EVIDENCE: f32 = 8.0;
 
 const SETTLE_LIVE: u32 = 0u;
 const SETTLE_CANDIDATE: u32 = 1u;

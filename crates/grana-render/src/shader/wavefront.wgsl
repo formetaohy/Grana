@@ -7,14 +7,13 @@ const TILE: u32 = 256u;
 @group(2) @binding(0) var<storage, read_write> freeze_tiles: array<atomic<u32>>;
 @group(2) @binding(1) var<storage, read_write> settle_states: array<atomic<u32>>;
 @group(2) @binding(2) var<storage, read_write> stream_counts: array<u32>;
-@group(2) @binding(3) var<storage, read_write> stream_squares: array<vec2<f32>>;
+@group(2) @binding(3) var<storage, read_write> stream_squares: array<vec4<f32>>;
 
 @group(3) @binding(0) var settle_first: texture_2d<f32>;
 @group(3) @binding(1) var settle_second: texture_2d<f32>;
 
 const COUNT_MASK: u32 = 0xffffu;
 const COUNT_HALF: u32 = 16u;
-const LUMA: vec3<f32> = vec3<f32>(0.2126, 0.7152, 0.0722);
 
 fn stream_pair(slot: u32) -> vec2<u32> {
     let counts = stream_counts[slot];
@@ -25,22 +24,6 @@ fn settle_error(pixel: vec2<i32>) -> f32 {
     let first = textureLoad(settle_first, pixel, 0);
     let second = textureLoad(settle_second, pixel, 0);
     return split_error(first, second, frame.settle.y, frame.settle.x, frame.flags.x > 0.5);
-}
-
-fn settle_support(pixel: vec2<i32>, pair: vec2<u32>, slot: u32) -> f32 {
-    let first = textureLoad(settle_first, pixel, 0);
-    let second = textureLoad(settle_second, pixel, 0);
-    let squares = stream_squares[slot];
-    var support = 1.0e30;
-    if (squares.x > 0.0 && pair.x > 0u) {
-        let mean_first = max(dot(max(first.rgb, vec3<f32>(0.0)), LUMA), 0.0);
-        support = min(support, f32(pair.x) * mean_first * mean_first / squares.x);
-    }
-    if (squares.y > 0.0 && pair.y > 0u) {
-        let mean_second = max(dot(max(second.rgb, vec3<f32>(0.0)), LUMA), 0.0);
-        support = min(support, f32(pair.y) * mean_second * mean_second / squares.y);
-    }
-    return support;
 }
 
 fn settle_mass(pixel: vec2<i32>) -> f32 {
@@ -95,7 +78,22 @@ fn settle_freeze(slot: u32, pixel: vec2<i32>, empty: bool) {
     if ((held & SETTLE_STATE_MASK) >= SETTLE_FROZEN) {
         return;
     }
+    let first = textureLoad(settle_first, pixel, 0);
+    let second = textureLoad(settle_second, pixel, 0);
+    let pair = stream_pair(slot);
+    let tolerance = frame.settle.z;
+    let seen = evidenced(
+        first,
+        second,
+        stream_squares[slot * 4u].rgb,
+        stream_squares[slot * 4u + 2u].rgb,
+        f32(pair.x),
+        f32(pair.y),
+        frame.settle.x,
+        tolerance,
+    );
     if (empty
+        && seen
         && settle_mass(pixel) <= 0.0
         && (held & SETTLE_PROVEN) != 0u
         && (held & SETTLE_BLOCKED) == 0u) {
@@ -103,18 +101,28 @@ fn settle_freeze(slot: u32, pixel: vec2<i32>, empty: bool) {
         atomicAdd(&freeze_tiles[freeze_tile_index(slot)], 1u);
         return;
     }
-    let pair = stream_pair(slot);
     if (min(pair.x, pair.y) < u32(SETTLE_STREAM)) {
         return;
     }
     let tiled = freeze_tile_index(slot);
     let error = settle_error(pixel);
-    let tolerance = frame.settle.z;
     if (error <= tolerance) {
-        if (settle_mass(pixel) <= 0.0) {
+        if (settle_mass(pixel) <= 0.0 || !seen) {
             settle_mark(slot, SETTLE_LIVE);
             return;
-        } else if (settle_support(pixel, pair, slot) < frame.settle.w) {
+        } else if (standard_error(
+            first,
+            second,
+            stream_squares[slot * 4u],
+            stream_squares[slot * 4u + 1u].rgb,
+            stream_squares[slot * 4u + 2u],
+            stream_squares[slot * 4u + 3u].rgb,
+            f32(pair.x),
+            f32(pair.y),
+            frame.settle.y,
+            frame.settle.x,
+            frame.flags.x > 0.5,
+        ) > tolerance) {
             settle_mark(slot, SETTLE_LIVE);
             return;
         }

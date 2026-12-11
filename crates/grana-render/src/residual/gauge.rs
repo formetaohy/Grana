@@ -278,12 +278,7 @@ impl Limit {
     fn new(measure: Measure, codes: f32) -> Self {
         Self {
             region: measure.region,
-            scale: [
-                codes,
-                measure.exposure,
-                super::target(),
-                crate::residual::hits(),
-            ],
+            scale: [codes, measure.exposure, super::target(), 0.0],
             flags: [f32::from(u8::from(measure.transparent)), 0.0, 0.0, 0.0],
         }
     }
