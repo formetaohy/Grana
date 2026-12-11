@@ -5,7 +5,7 @@ use std::sync::Arc;
 use glam::Vec3;
 use grana_codec::{Decoder, Encoder, FAULT_VALUE, Fault};
 use grana_geometry::{Bounds, Decode, Payload, Reframe};
-use grana_store::{Error, SpillStore, SpilledWriter, StoreId, Stored};
+use grana_store::{Error, Page, RangeReader, SpillStore, SpilledWriter, StoreId, Stored};
 
 use grana_volume::{Basis, Extent, Level, Stretch};
 
@@ -526,25 +526,7 @@ impl SurfaceTopology {
 
     fn write(&self, writer: &mut Encoder<'_>) {
         let info = self.info;
-        let placement = info.placement();
-        let extent = placement.extent();
-        writer.count(info.resolution());
-        writer.count(info.channels());
-        writer.count(info.detection());
-        for value in [extent.x(), extent.y(), extent.z()] {
-            writer.u32(value);
-        }
-        for axis in 0..3 {
-            for value in placement.basis().column(axis) {
-                writer.f32(value);
-            }
-        }
-        for value in placement.origin() {
-            writer.f32(value);
-        }
-        writer.f32(info.span());
-        writer.count(info.seeds());
-        writer.count(self.basins.len());
+        write_info(writer, info, self.basins.len());
         for basin in &self.basins {
             writer.u32(basin.reach());
             writer.u64(basin.voxels());
@@ -733,8 +715,12 @@ impl SurfaceTopology {
         }
         reader.done().ok()?;
         Some(TopologyProbe {
-            level,
-            basins: basin_count,
+            level: u32::try_from(level).ok()?,
+            channels: u32::try_from(channels).ok()?,
+            basins: u32::try_from(basin_count).ok()?,
+            seams: u32::try_from(seam_count).ok()?,
+            positions: u32::try_from(positions).ok()?,
+            triangles: u32::try_from(triangles).ok()?,
         })
     }
 
@@ -933,6 +919,471 @@ const BASIN_BYTES: usize = size_of::<u32>()
     + size_of::<u8>();
 const ACCUMULATOR_BYTES: usize = size_of::<u64>() + 5 * size_of::<f64>();
 const SEAM_BYTES: usize = 3 * size_of::<u32>();
+const HEADER_BYTES: u64 = 8 * size_of::<u32>() as u64 + 13 * size_of::<f32>() as u64;
+const POSITION_BYTES: usize = 3 * size_of::<f32>();
+const CONTACT_AT: usize =
+    size_of::<u32>() + size_of::<u64>() + 3 * size_of::<f64>() + 6 * size_of::<u32>();
+const SEED_AT: usize = CONTACT_AT + size_of::<u32>();
+const STREAM_CHUNK: usize = 8192;
+
+struct TopologyLayout {
+    basins_at: u64,
+    accumulators_at: u64,
+    seams_at: u64,
+    positions_at: u64,
+    normals_at: u64,
+    triangles_at: u64,
+    tagged_at: u64,
+    length: u64,
+}
+
+fn topology_layout(probe: &TopologyProbe) -> TopologyLayout {
+    let basins_at = HEADER_BYTES;
+    let accumulators_at =
+        basins_at + probe.basins as u64 * BASIN_BYTES as u64 + size_of::<u32>() as u64;
+    let seams_at = accumulators_at
+        + probe.basins as u64 * probe.channels as u64 * ACCUMULATOR_BYTES as u64
+        + size_of::<u32>() as u64;
+    let positions_at =
+        seams_at + probe.seams as u64 * SEAM_BYTES as u64 + 4 * size_of::<u32>() as u64;
+    let normals_at = positions_at + probe.positions as u64 * POSITION_BYTES as u64;
+    let triangles_at = normals_at + probe.positions as u64 * POSITION_BYTES as u64;
+    let tagged_at = triangles_at + probe.triangles as u64 * 3 * size_of::<u32>() as u64;
+    let length =
+        tagged_at + probe.triangles as u64 * size_of::<u32>() as u64 + size_of::<f32>() as u64;
+    TopologyLayout {
+        basins_at,
+        accumulators_at,
+        seams_at,
+        positions_at,
+        normals_at,
+        triangles_at,
+        tagged_at,
+        length,
+    }
+}
+
+fn read_info<S: Read + Seek>(source: &mut S, probe: &TopologyProbe) -> Option<TopologyInfo> {
+    let length = source.seek(SeekFrom::End(0)).ok()?;
+    let layout = topology_layout(probe);
+    let sampled = length == layout.length;
+    if !sampled && length + size_of::<f32>() as u64 != layout.length {
+        return None;
+    }
+    source.seek(SeekFrom::Start(0)).ok()?;
+    let mut reader = Decoder::reader(source, HEADER_BYTES as usize);
+    let resolution = reader.u32().ok()? as usize;
+    let channels = reader.u32().ok()? as usize;
+    let detection = reader.u32().ok()? as usize;
+    if channels == 0 || detection >= channels {
+        return None;
+    }
+    let mut extent = [0u32; 3];
+    for value in &mut extent {
+        *value = reader.u32().ok()?;
+        if *value == 0 {
+            return None;
+        }
+    }
+    let mut columns = [[0.0f32; 3]; 3];
+    for column in &mut columns {
+        for value in column {
+            *value = finite(reader.f32().ok()?).ok()?;
+        }
+    }
+    let mut origin = [0.0f32; 3];
+    for value in &mut origin {
+        *value = finite(reader.f32().ok()?).ok()?;
+    }
+    let placed = placement(extent, columns, origin).ok()?;
+    let span = reader.f32().ok()?;
+    if !span.is_finite() || span < 0.0 {
+        return None;
+    }
+    let seeds = reader.u32().ok()? as usize;
+    reader.u32().ok()?;
+    if reader.remaining() != 0 {
+        return None;
+    }
+    let minimum = if sampled {
+        source
+            .seek(SeekFrom::Start(layout.length - size_of::<f32>() as u64))
+            .ok()?;
+        let mut bytes = [0u8; size_of::<f32>()];
+        source.read_exact(&mut bytes).ok()?;
+        let value = f32::from_le_bytes(bytes);
+        if !value.is_finite() {
+            return None;
+        }
+        value
+    } else {
+        0.0
+    };
+    Some(
+        TopologyInfo::new(resolution, channels, detection, placed).with_sampling(
+            if sampled { span } else { 0.0 },
+            minimum,
+            seeds,
+        ),
+    )
+}
+
+fn copy_span<S: Read + Seek>(
+    source: &mut S,
+    at: u64,
+    length: u64,
+    encoder: &mut Encoder<'_>,
+) -> bool {
+    if source.seek(SeekFrom::Start(at)).is_err() {
+        return false;
+    }
+    let mut buffer = [0u8; 256 * 1024];
+    let mut left = length;
+    while left > 0 {
+        let take = left.min(buffer.len() as u64) as usize;
+        if source.read_exact(&mut buffer[..take]).is_err() {
+            return false;
+        }
+        encoder.raw(&buffer[..take]);
+        left -= take as u64;
+    }
+    true
+}
+
+fn point_at(bytes: &[u8]) -> [f32; 3] {
+    [0, 1, 2].map(|axis| {
+        f32::from_le_bytes([
+            bytes[axis * 4],
+            bytes[axis * 4 + 1],
+            bytes[axis * 4 + 2],
+            bytes[axis * 4 + 3],
+        ])
+    })
+}
+
+fn write_point(encoder: &mut Encoder<'_>, point: [f32; 3]) {
+    for value in point {
+        encoder.f32(value);
+    }
+}
+
+fn position_bounds<S: Read + Seek>(source: &mut S, at: u64, count: usize) -> Option<Bounds> {
+    source.seek(SeekFrom::Start(at)).ok()?;
+    let mut buffer = [0u8; STREAM_CHUNK * POSITION_BYTES];
+    let mut min = [f32::INFINITY; 3];
+    let mut max = [f32::NEG_INFINITY; 3];
+    let mut left = count;
+    while left > 0 {
+        let take = left.min(STREAM_CHUNK);
+        source
+            .read_exact(&mut buffer[..take * POSITION_BYTES])
+            .ok()?;
+        for chunk in buffer[..take * POSITION_BYTES]
+            .as_chunks::<POSITION_BYTES>()
+            .0
+        {
+            let point = point_at(chunk);
+            for axis in 0..3 {
+                min[axis] = min[axis].min(point[axis]);
+                max[axis] = max[axis].max(point[axis]);
+            }
+        }
+        left -= take;
+    }
+    Some(Bounds::new(min, max))
+}
+
+fn scaled_positions<S: Read + Seek>(
+    source: &mut S,
+    at: u64,
+    count: usize,
+    stretch: Stretch,
+    encoder: &mut Encoder<'_>,
+) -> bool {
+    if source.seek(SeekFrom::Start(at)).is_err() {
+        return false;
+    }
+    let mut buffer = [0u8; STREAM_CHUNK * POSITION_BYTES];
+    let mut left = count;
+    while left > 0 {
+        let take = left.min(STREAM_CHUNK);
+        if source
+            .read_exact(&mut buffer[..take * POSITION_BYTES])
+            .is_err()
+        {
+            return false;
+        }
+        for chunk in buffer[..take * POSITION_BYTES]
+            .as_chunks::<POSITION_BYTES>()
+            .0
+        {
+            write_point(encoder, stretch.dot(point_at(chunk)));
+        }
+        left -= take;
+    }
+    true
+}
+
+fn scaled_normals<S: Read + Seek>(
+    source: &mut S,
+    at: u64,
+    count: usize,
+    stretch: Stretch,
+    encoder: &mut Encoder<'_>,
+) -> bool {
+    if source.seek(SeekFrom::Start(at)).is_err() {
+        return false;
+    }
+    let gradient = stretch.gradient();
+    let mut buffer = [0u8; STREAM_CHUNK * POSITION_BYTES];
+    let mut left = count;
+    while left > 0 {
+        let take = left.min(STREAM_CHUNK);
+        if source
+            .read_exact(&mut buffer[..take * POSITION_BYTES])
+            .is_err()
+        {
+            return false;
+        }
+        for chunk in buffer[..take * POSITION_BYTES]
+            .as_chunks::<POSITION_BYTES>()
+            .0
+        {
+            let normal = (gradient * Vec3::from(point_at(chunk))).normalize_or_zero();
+            write_point(encoder, normal.to_array());
+        }
+        left -= take;
+    }
+    true
+}
+
+fn rebased_positions<S: Read + Seek>(
+    source: &mut S,
+    at: u64,
+    count: usize,
+    reframe: &Reframe<'_>,
+    encoder: &mut Encoder<'_>,
+) -> bool {
+    if source.seek(SeekFrom::Start(at)).is_err() {
+        return false;
+    }
+    let mut buffer = [0u8; STREAM_CHUNK * POSITION_BYTES];
+    let mut left = count;
+    while left > 0 {
+        let take = left.min(STREAM_CHUNK);
+        if source
+            .read_exact(&mut buffer[..take * POSITION_BYTES])
+            .is_err()
+        {
+            return false;
+        }
+        for chunk in buffer[..take * POSITION_BYTES]
+            .as_chunks::<POSITION_BYTES>()
+            .0
+        {
+            let moved = reframe.point(point_at(chunk));
+            assert!(
+                moved.iter().all(|value| value.is_finite()),
+                "a rebased surface stays at finite positions"
+            );
+            write_point(encoder, moved);
+        }
+        left -= take;
+    }
+    true
+}
+
+fn rebased_normals<S: Read + Seek>(
+    source: &mut S,
+    positions_at: u64,
+    normals_at: u64,
+    count: usize,
+    reframe: &Reframe<'_>,
+    probe: f32,
+    encoder: &mut Encoder<'_>,
+) -> bool {
+    let mut positions = [0u8; STREAM_CHUNK * POSITION_BYTES];
+    let mut normals = [0u8; STREAM_CHUNK * POSITION_BYTES];
+    let mut done = 0usize;
+    while done < count {
+        let take = (count - done).min(STREAM_CHUNK);
+        let bytes = take * POSITION_BYTES;
+        if source
+            .seek(SeekFrom::Start(
+                positions_at + (done * POSITION_BYTES) as u64,
+            ))
+            .is_err()
+            || source.read_exact(&mut positions[..bytes]).is_err()
+            || source
+                .seek(SeekFrom::Start(normals_at + (done * POSITION_BYTES) as u64))
+                .is_err()
+            || source.read_exact(&mut normals[..bytes]).is_err()
+        {
+            return false;
+        }
+        for (position, normal) in positions[..bytes]
+            .as_chunks::<POSITION_BYTES>()
+            .0
+            .iter()
+            .zip(normals[..bytes].as_chunks::<POSITION_BYTES>().0.iter())
+        {
+            write_point(
+                encoder,
+                reframe.normal(point_at(position), point_at(normal), probe),
+            );
+        }
+        done += take;
+    }
+    true
+}
+
+fn patch_values<S: Read + Seek>(
+    source: &mut S,
+    at: u64,
+    count: usize,
+    base: u32,
+    encoder: &mut Encoder<'_>,
+) -> bool {
+    if source.seek(SeekFrom::Start(at)).is_err() {
+        return false;
+    }
+    let mut buffer = [0u8; 16384 * size_of::<u32>()];
+    let mut left = count;
+    while left > 0 {
+        let take = left.min(16384);
+        let bytes = take * size_of::<u32>();
+        if source.read_exact(&mut buffer[..bytes]).is_err() {
+            return false;
+        }
+        for chunk in buffer[..bytes].as_chunks_mut::<{ size_of::<u32>() }>().0 {
+            let value = u32::from_le_bytes([chunk[0], chunk[1], chunk[2], chunk[3]]);
+            match value.checked_add(base) {
+                Some(patched) => chunk.copy_from_slice(&patched.to_le_bytes()),
+                None => return false,
+            }
+        }
+        encoder.raw(&buffer[..bytes]);
+        left -= take;
+    }
+    true
+}
+
+fn patch_basins<S: Read + Seek>(
+    source: &mut S,
+    at: u64,
+    count: usize,
+    base_basin: u32,
+    base_seed: u32,
+    encoder: &mut Encoder<'_>,
+) -> bool {
+    if source.seek(SeekFrom::Start(at)).is_err() {
+        return false;
+    }
+    let mut buffer = [0u8; 512 * BASIN_BYTES];
+    let mut left = count;
+    while left > 0 {
+        let take = left.min(512);
+        let bytes = take * BASIN_BYTES;
+        if source.read_exact(&mut buffer[..bytes]).is_err() {
+            return false;
+        }
+        for record in buffer[..bytes].as_chunks_mut::<BASIN_BYTES>().0 {
+            for (offset, base) in [(CONTACT_AT, base_basin), (SEED_AT, base_seed)] {
+                let value = u32::from_le_bytes([
+                    record[offset],
+                    record[offset + 1],
+                    record[offset + 2],
+                    record[offset + 3],
+                ]);
+                if value != u32::MAX {
+                    match value.checked_add(base) {
+                        Some(patched) => {
+                            record[offset..offset + 4].copy_from_slice(&patched.to_le_bytes())
+                        }
+                        None => return false,
+                    }
+                }
+            }
+        }
+        encoder.raw(&buffer[..bytes]);
+        left -= take;
+    }
+    true
+}
+
+fn patch_seams<S: Read + Seek>(
+    source: &mut S,
+    at: u64,
+    count: usize,
+    base: u32,
+    encoder: &mut Encoder<'_>,
+) -> bool {
+    if source.seek(SeekFrom::Start(at)).is_err() {
+        return false;
+    }
+    let mut buffer = [0u8; 4096 * SEAM_BYTES];
+    let mut left = count;
+    while left > 0 {
+        let take = left.min(4096);
+        let bytes = take * SEAM_BYTES;
+        if source.read_exact(&mut buffer[..bytes]).is_err() {
+            return false;
+        }
+        for record in buffer[..bytes].as_chunks_mut::<SEAM_BYTES>().0 {
+            for offset in [0, size_of::<u32>()] {
+                let value = u32::from_le_bytes([
+                    record[offset],
+                    record[offset + 1],
+                    record[offset + 2],
+                    record[offset + 3],
+                ]);
+                match value.checked_add(base) {
+                    Some(patched) => {
+                        record[offset..offset + 4].copy_from_slice(&patched.to_le_bytes())
+                    }
+                    None => return false,
+                }
+            }
+        }
+        encoder.raw(&buffer[..bytes]);
+        left -= take;
+    }
+    true
+}
+
+fn streamed_topology(
+    writer: SpilledWriter,
+    probe: TopologyProbe,
+) -> Result<TopologyGeometry, Error> {
+    let store = writer.store();
+    let id = writer.finish::<SurfaceTopology>()?;
+    Ok(TopologyGeometry {
+        stored: Stored::from_spill(&store, id),
+        probe,
+    })
+}
+
+fn write_info(writer: &mut Encoder<'_>, info: TopologyInfo, basins: usize) {
+    let placement = info.placement();
+    let extent = placement.extent();
+    writer.count(info.resolution());
+    writer.count(info.channels());
+    writer.count(info.detection());
+    for value in [extent.x(), extent.y(), extent.z()] {
+        writer.u32(value);
+    }
+    for axis in 0..3 {
+        for value in placement.basis().column(axis) {
+            writer.f32(value);
+        }
+    }
+    for value in placement.origin() {
+        writer.f32(value);
+    }
+    writer.f32(info.span());
+    writer.count(info.seeds());
+    writer.count(basins);
+}
 
 fn finite(value: f32) -> Result<f32, Fault> {
     value.is_finite().then_some(value).ok_or(FAULT_VALUE)
@@ -1008,24 +1459,38 @@ impl std::fmt::Debug for SurfaceTopology {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct TopologyProbe {
-    level: usize,
-    basins: usize,
+    level: u32,
+    channels: u32,
+    basins: u32,
+    seams: u32,
+    positions: u32,
+    triangles: u32,
 }
 
 impl TopologyProbe {
     pub fn level(self) -> usize {
-        self.level
+        self.level as usize
     }
 
     pub fn basins(self) -> usize {
-        self.basins
+        self.basins as usize
     }
 }
 
 fn probe_of(payload: &SurfaceTopology) -> TopologyProbe {
     TopologyProbe {
-        level: payload.level(),
-        basins: payload.basins().len(),
+        level: u32::try_from(payload.level())
+            .expect("a surface topology level holds fewer than four billion entries"),
+        channels: u32::try_from(payload.info().channels())
+            .expect("a surface topology channel count holds fewer than four billion entries"),
+        basins: u32::try_from(payload.basins().len())
+            .expect("a surface topology basin count holds fewer than four billion entries"),
+        seams: u32::try_from(payload.seams().len())
+            .expect("a surface topology seam count holds fewer than four billion entries"),
+        positions: u32::try_from(payload.patches().positions().len())
+            .expect("a surface topology position count holds fewer than four billion entries"),
+        triangles: u32::try_from(payload.patches().triangles().len())
+            .expect("a surface topology triangle count holds fewer than four billion entries"),
     }
 }
 
@@ -1095,6 +1560,384 @@ impl TopologyGeometry {
             stored: self.stored.replace(payload)?,
             probe,
         })
+    }
+
+    pub fn scaled(&self, stretch: Stretch) -> Result<Self, Error> {
+        match &self.stored {
+            Stored::Resident(payload) => self.replace(payload.scaled(stretch)),
+            Stored::Paged(page) => self.scaled_spilled(page, stretch),
+        }
+    }
+
+    fn scaled_spilled(
+        &self,
+        page: &Arc<Page<SurfaceTopology>>,
+        stretch: Stretch,
+    ) -> Result<Self, Error> {
+        let probe = self.probe;
+        let layout = topology_layout(&probe);
+        let Some((_, mut source)) = page.seekable_source()? else {
+            return Err(Error::Corrupt);
+        };
+        let info = read_info(&mut source, &probe)
+            .ok_or(Error::Corrupt)?
+            .scaled(stretch);
+        let accumulators = probe.basins as usize * probe.channels as usize;
+        let mut writer = page.store().spill_writer(layout.length)?;
+        let mut copied = true;
+        {
+            let mut encoder = Encoder::writer(&mut writer);
+            write_info(&mut encoder, info, probe.basins as usize);
+            copied &= copy_span(
+                &mut source,
+                layout.basins_at,
+                probe.basins as u64 * BASIN_BYTES as u64,
+                &mut encoder,
+            );
+            encoder.count(accumulators);
+            copied &= copy_span(
+                &mut source,
+                layout.accumulators_at,
+                accumulators as u64 * ACCUMULATOR_BYTES as u64,
+                &mut encoder,
+            );
+            encoder.count(probe.seams as usize);
+            copied &= copy_span(
+                &mut source,
+                layout.seams_at,
+                probe.seams as u64 * SEAM_BYTES as u64,
+                &mut encoder,
+            );
+            encoder.count(probe.positions as usize);
+            encoder.count(probe.positions as usize);
+            encoder.count(probe.triangles as usize);
+            encoder.count(probe.triangles as usize);
+            copied &= scaled_positions(
+                &mut source,
+                layout.positions_at,
+                probe.positions as usize,
+                stretch,
+                &mut encoder,
+            );
+            copied &= scaled_normals(
+                &mut source,
+                layout.normals_at,
+                probe.positions as usize,
+                stretch,
+                &mut encoder,
+            );
+            copied &= copy_span(
+                &mut source,
+                layout.triangles_at,
+                probe.triangles as u64 * 3 * size_of::<u32>() as u64,
+                &mut encoder,
+            );
+            copied &= copy_span(
+                &mut source,
+                layout.tagged_at,
+                probe.triangles as u64 * size_of::<u32>() as u64,
+                &mut encoder,
+            );
+            encoder.f32(info.minimum());
+            copied &= encoder.fault().is_none();
+        }
+        if !copied {
+            return Err(Error::Corrupt);
+        }
+        streamed_topology(writer, probe)
+    }
+
+    pub fn rebased(&self, reframe: &Reframe<'_>) -> Result<Self, Error> {
+        match &self.stored {
+            Stored::Resident(payload) => self.replace(payload.rebased(reframe)),
+            Stored::Paged(page) => self.rebased_spilled(page, reframe),
+        }
+    }
+
+    fn rebased_spilled(
+        &self,
+        page: &Arc<Page<SurfaceTopology>>,
+        reframe: &Reframe<'_>,
+    ) -> Result<Self, Error> {
+        let probe = self.probe;
+        let layout = topology_layout(&probe);
+        let Some((_, mut source)) = page.seekable_source()? else {
+            return Err(Error::Corrupt);
+        };
+        let bounds = position_bounds(&mut source, layout.positions_at, probe.positions as usize)
+            .ok_or(Error::Corrupt)?;
+        let anchor = bounds.center();
+        let moved = reframe.point(anchor);
+        let shift = [0, 1, 2].map(|axis| moved[axis] - anchor[axis]);
+        let info = read_info(&mut source, &probe)
+            .ok_or(Error::Corrupt)?
+            .rebased(shift);
+        let normal = grana_geometry::normal_probe(bounds.size());
+        let accumulators = probe.basins as usize * probe.channels as usize;
+        let mut writer = page.store().spill_writer(layout.length)?;
+        let mut copied = true;
+        {
+            let mut encoder = Encoder::writer(&mut writer);
+            write_info(&mut encoder, info, probe.basins as usize);
+            copied &= copy_span(
+                &mut source,
+                layout.basins_at,
+                probe.basins as u64 * BASIN_BYTES as u64,
+                &mut encoder,
+            );
+            encoder.count(accumulators);
+            copied &= copy_span(
+                &mut source,
+                layout.accumulators_at,
+                accumulators as u64 * ACCUMULATOR_BYTES as u64,
+                &mut encoder,
+            );
+            encoder.count(probe.seams as usize);
+            copied &= copy_span(
+                &mut source,
+                layout.seams_at,
+                probe.seams as u64 * SEAM_BYTES as u64,
+                &mut encoder,
+            );
+            encoder.count(probe.positions as usize);
+            encoder.count(probe.positions as usize);
+            encoder.count(probe.triangles as usize);
+            encoder.count(probe.triangles as usize);
+            copied &= rebased_positions(
+                &mut source,
+                layout.positions_at,
+                probe.positions as usize,
+                reframe,
+                &mut encoder,
+            );
+            copied &= rebased_normals(
+                &mut source,
+                layout.positions_at,
+                layout.normals_at,
+                probe.positions as usize,
+                reframe,
+                normal,
+                &mut encoder,
+            );
+            copied &= copy_span(
+                &mut source,
+                layout.triangles_at,
+                probe.triangles as u64 * 3 * size_of::<u32>() as u64,
+                &mut encoder,
+            );
+            copied &= copy_span(
+                &mut source,
+                layout.tagged_at,
+                probe.triangles as u64 * size_of::<u32>() as u64,
+                &mut encoder,
+            );
+            encoder.f32(info.minimum());
+            copied &= encoder.fault().is_none();
+        }
+        if !copied {
+            return Err(Error::Corrupt);
+        }
+        streamed_topology(writer, probe)
+    }
+
+    pub fn merge(&self, other: &Self) -> Result<Option<Self>, Error> {
+        match (&self.stored, &other.stored) {
+            (Stored::Resident(left), Stored::Resident(right)) => Ok(match left.merge(right) {
+                Some(merged) => Some(self.replace(merged)?),
+                None => None,
+            }),
+            _ => self.merge_spilled(other),
+        }
+    }
+
+    fn opened(
+        &self,
+        store: &Arc<SpillStore>,
+    ) -> Result<(Arc<Page<SurfaceTopology>>, RangeReader), Error> {
+        match &self.stored {
+            Stored::Paged(page) => Ok((
+                Arc::clone(page),
+                page.seekable_source()?
+                    .map(|(_, source)| source)
+                    .ok_or(Error::Corrupt)?,
+            )),
+            Stored::Resident(payload) => {
+                let mut writer = store.spill_writer(payload.stored_bytes() as u64)?;
+                payload.encode_to(&mut writer).map_err(|_| Error::Corrupt)?;
+                let page_store = writer.store();
+                let id = writer.finish::<SurfaceTopology>()?;
+                let page = Page::from_spill(&page_store, id);
+                let source = page
+                    .seekable_source()?
+                    .map(|(_, source)| source)
+                    .ok_or(Error::Corrupt)?;
+                Ok((page, source))
+            }
+        }
+    }
+
+    fn merge_spilled(&self, other: &Self) -> Result<Option<Self>, Error> {
+        let store = match &self.stored {
+            Stored::Paged(page) => page.store(),
+            Stored::Resident(_) => match &other.stored {
+                Stored::Paged(page) => page.store(),
+                Stored::Resident(_) => return Err(Error::Corrupt),
+            },
+        };
+        let (_left_page, mut left_source) = self.opened(&store)?;
+        let (_right_page, mut right_source) = other.opened(&store)?;
+        let left_info = read_info(&mut left_source, &self.probe).ok_or(Error::Corrupt)?;
+        let right_info = read_info(&mut right_source, &other.probe).ok_or(Error::Corrupt)?;
+        if !left_info.shares_detection(right_info) {
+            return Ok(None);
+        }
+        let base_basin = self.probe.basins;
+        let base_seed = u32::try_from(left_info.seeds()).map_err(|_| Error::Corrupt)?;
+        let base_vertex = self.probe.positions;
+        let basins = self
+            .probe
+            .basins
+            .checked_add(other.probe.basins)
+            .ok_or(Error::Corrupt)?;
+        let seams = self
+            .probe
+            .seams
+            .checked_add(other.probe.seams)
+            .ok_or(Error::Corrupt)?;
+        let positions = self
+            .probe
+            .positions
+            .checked_add(other.probe.positions)
+            .ok_or(Error::Corrupt)?;
+        let triangles = self
+            .probe
+            .triangles
+            .checked_add(other.probe.triangles)
+            .ok_or(Error::Corrupt)?;
+        let seeds = left_info
+            .seeds()
+            .checked_add(right_info.seeds())
+            .ok_or(Error::Corrupt)?;
+        let info = left_info.with_sampling(left_info.span(), left_info.minimum(), seeds);
+        let probe = TopologyProbe {
+            level: self.probe.level,
+            channels: self.probe.channels,
+            basins,
+            seams,
+            positions,
+            triangles,
+        };
+        let layout = topology_layout(&probe);
+        let left = topology_layout(&self.probe);
+        let right = topology_layout(&other.probe);
+        let channels = left_info.channels();
+        let mut writer = store.spill_writer(layout.length)?;
+        let mut copied = true;
+        {
+            let mut encoder = Encoder::writer(&mut writer);
+            write_info(&mut encoder, info, basins as usize);
+            copied &= copy_span(
+                &mut left_source,
+                left.basins_at,
+                self.probe.basins as u64 * BASIN_BYTES as u64,
+                &mut encoder,
+            );
+            copied &= patch_basins(
+                &mut right_source,
+                right.basins_at,
+                other.probe.basins as usize,
+                base_basin,
+                base_seed,
+                &mut encoder,
+            );
+            encoder.count(basins as usize * channels);
+            copied &= copy_span(
+                &mut left_source,
+                left.accumulators_at,
+                self.probe.basins as u64 * channels as u64 * ACCUMULATOR_BYTES as u64,
+                &mut encoder,
+            );
+            copied &= copy_span(
+                &mut right_source,
+                right.accumulators_at,
+                other.probe.basins as u64 * channels as u64 * ACCUMULATOR_BYTES as u64,
+                &mut encoder,
+            );
+            encoder.count(seams as usize);
+            copied &= copy_span(
+                &mut left_source,
+                left.seams_at,
+                self.probe.seams as u64 * SEAM_BYTES as u64,
+                &mut encoder,
+            );
+            copied &= patch_seams(
+                &mut right_source,
+                right.seams_at,
+                other.probe.seams as usize,
+                base_basin,
+                &mut encoder,
+            );
+            encoder.count(positions as usize);
+            encoder.count(positions as usize);
+            encoder.count(triangles as usize);
+            encoder.count(triangles as usize);
+            copied &= copy_span(
+                &mut left_source,
+                left.positions_at,
+                self.probe.positions as u64 * POSITION_BYTES as u64,
+                &mut encoder,
+            );
+            copied &= copy_span(
+                &mut right_source,
+                right.positions_at,
+                other.probe.positions as u64 * POSITION_BYTES as u64,
+                &mut encoder,
+            );
+            copied &= copy_span(
+                &mut left_source,
+                left.normals_at,
+                self.probe.positions as u64 * POSITION_BYTES as u64,
+                &mut encoder,
+            );
+            copied &= copy_span(
+                &mut right_source,
+                right.normals_at,
+                other.probe.positions as u64 * POSITION_BYTES as u64,
+                &mut encoder,
+            );
+            copied &= copy_span(
+                &mut left_source,
+                left.triangles_at,
+                self.probe.triangles as u64 * 3 * size_of::<u32>() as u64,
+                &mut encoder,
+            );
+            copied &= patch_values(
+                &mut right_source,
+                right.triangles_at,
+                other.probe.triangles as usize * 3,
+                base_vertex,
+                &mut encoder,
+            );
+            copied &= copy_span(
+                &mut left_source,
+                left.tagged_at,
+                self.probe.triangles as u64 * size_of::<u32>() as u64,
+                &mut encoder,
+            );
+            copied &= patch_values(
+                &mut right_source,
+                right.tagged_at,
+                other.probe.triangles as usize,
+                base_basin,
+                &mut encoder,
+            );
+            encoder.f32(info.minimum());
+            copied &= encoder.fault().is_none();
+        }
+        if !copied {
+            return Err(Error::Corrupt);
+        }
+        Ok(Some(streamed_topology(writer, probe)?))
     }
 }
 

@@ -9,7 +9,7 @@ use grana_codec::{Decoder, Encoder, FAULT_TAG, FAULT_VALUE, Fault};
 
 use crate::Mesh;
 use crate::reframe::Reframe;
-use grana_store::{Decode, Payload};
+use grana_store::{Decode, Error, Payload};
 use grana_volume::Stretch;
 
 pub(crate) const UNIT: f32 = 65535.0;
@@ -508,41 +508,47 @@ impl PackedMesh {
         }
     }
 
-    pub fn merge(&self, other: &Self) -> Self {
+    pub fn merge(&self, other: &Self) -> Result<Self, Error> {
         if other.groups.is_empty() {
-            return self.clone();
+            return Ok(self.clone());
         }
         if self.groups.is_empty() {
-            return other.clone();
+            return Ok(other.clone());
         }
-        let base_vertex = self.vertices.len() as u32;
-        let base_narrow = self.narrow.len() as u32;
-        let base_wide = self.wide.len() as u32;
+        let base_vertex = u32::try_from(self.vertices.len()).map_err(|_| Error::Corrupt)?;
+        let base_narrow = u32::try_from(self.narrow.len()).map_err(|_| Error::Corrupt)?;
+        let base_wide = u32::try_from(self.wide.len()).map_err(|_| Error::Corrupt)?;
         let mut groups = Vec::with_capacity(self.groups.len() + other.groups.len());
         groups.extend_from_slice(&self.groups);
-        groups.extend(other.groups.iter().map(|group| {
-            GeometryGroup::new(
+        for group in &other.groups {
+            groups.push(GeometryGroup::new(
                 group.min,
                 group.scale,
-                group.first_vertex + base_vertex,
+                group
+                    .first_vertex
+                    .checked_add(base_vertex)
+                    .ok_or(Error::Corrupt)?,
                 group.vertex_count,
-                group.first_index + if group.wide { base_wide } else { base_narrow },
+                group
+                    .first_index
+                    .checked_add(if group.wide { base_wide } else { base_narrow })
+                    .ok_or(Error::Corrupt)?,
                 group.index_count,
                 group.wide,
-            )
-        }));
+            ));
+        }
         let mut vertices = self.vertices.clone();
         vertices.extend_from_slice(&other.vertices);
         let mut narrow = self.narrow.clone();
         narrow.extend_from_slice(&other.narrow);
         let mut wide = self.wide.clone();
         wide.extend_from_slice(&other.wide);
-        Self {
+        Ok(Self {
             groups,
             vertices,
             narrow,
             wide,
-        }
+        })
     }
 
     pub fn edited(&self, edits: &[(usize, Option<&Self>)]) -> Self {

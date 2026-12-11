@@ -1882,7 +1882,7 @@ impl ObjectSet {
         stamp: Revision,
     ) -> Result<usize, grana_i18n::Fault> {
         enum Retained {
-            Loaded(Option<ObjectFrame>, Arc<ObjectFrame>),
+            Loaded(Box<Option<ObjectFrame>>, Arc<ObjectFrame>),
             Spilled(Frame, ObjectIds, Vec<grana_object::ObjectAnchor>),
         }
         let mut pruned: Vec<(u32, &Vec<bool>, Retained)> = Vec::with_capacity(plan.len());
@@ -1935,7 +1935,7 @@ impl ObjectSet {
                     time: *time,
                     detail: error.to_string(),
                 })?;
-            pruned.push((*time, keep, Retained::Loaded(retained, frame)));
+            pruned.push((*time, keep, Retained::Loaded(Box::new(retained), frame)));
         }
         if pruned.is_empty() {
             return Ok(0);
@@ -1962,6 +1962,7 @@ impl ObjectSet {
         for (time, keep, retained) in pruned {
             let (ids, kept, placed) = match retained {
                 Retained::Loaded(retained, frame) => {
+                    let retained = *retained;
                     let ids = removed_ids(&frame, keep);
                     removed += ids.len();
                     let kept = retained

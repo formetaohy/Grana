@@ -233,7 +233,7 @@ struct SurfaceParts {
     topology: Option<TopologyGeometry>,
     leaves: Vec<Vec<u32>>,
     removed: Vec<u32>,
-    triangles: usize,
+    lod: Arc<SharedLod>,
 }
 
 #[derive(Clone, Debug)]
@@ -246,7 +246,6 @@ pub struct SurfaceSet {
     topology: Option<TopologyGeometry>,
     leaves: Vec<Vec<u32>>,
     removed: Vec<u32>,
-    triangles: usize,
     lod: Arc<SharedLod>,
 }
 
@@ -258,7 +257,6 @@ impl SurfaceSet {
         objects: Vec<SurfaceStatistics>,
         intensities: IntensityTable,
     ) -> Self {
-        let triangles = mesh.triangle_count();
         let geometry = MeshGeometry::resident(PackedMesh::new(mesh));
         Self::from_parts(
             level,
@@ -270,7 +268,7 @@ impl SurfaceSet {
                 topology: None,
                 leaves: Vec::new(),
                 removed: Vec::new(),
-                triangles,
+                lod: Arc::new(SharedLod::new()),
             },
         )
     }
@@ -283,7 +281,6 @@ impl SurfaceSet {
         objects: Vec<SurfaceStatistics>,
         intensities: IntensityTable,
     ) -> Result<Self, grana_geometry::Error> {
-        let triangles = mesh.triangle_count();
         let geometry = MeshGeometry::paged(store, PackedMesh::new(mesh))?;
         Ok(Self::from_parts(
             level,
@@ -295,7 +292,7 @@ impl SurfaceSet {
                 topology: None,
                 leaves: Vec::new(),
                 removed: Vec::new(),
-                triangles,
+                lod: Arc::new(SharedLod::new()),
             },
         ))
     }
@@ -310,7 +307,6 @@ impl SurfaceSet {
         if !agrees(geometry.probe(), &ids, &objects, &intensities) {
             return Ok(None);
         }
-        let triangles = geometry.probe().triangles;
         Ok(Some(Self::from_parts(
             level,
             SurfaceParts {
@@ -321,7 +317,7 @@ impl SurfaceSet {
                 topology: None,
                 leaves: Vec::new(),
                 removed: Vec::new(),
-                triangles,
+                lod: Arc::new(SharedLod::new()),
             },
         )))
     }
@@ -335,7 +331,7 @@ impl SurfaceSet {
             topology,
             leaves,
             removed,
-            triangles,
+            lod,
         } = parts;
         assert!(
             agrees(geometry.probe(), &ids, &objects, &intensities),
@@ -354,8 +350,7 @@ impl SurfaceSet {
             topology,
             leaves,
             removed,
-            triangles,
-            lod: Arc::new(SharedLod::new()),
+            lod,
         }
     }
 
@@ -375,7 +370,7 @@ impl SurfaceSet {
                 topology: self.topology.clone(),
                 leaves: self.leaves.clone(),
                 removed: self.removed.clone(),
-                triangles: self.triangles,
+                lod: Arc::clone(&self.lod),
             },
         )
     }
@@ -391,7 +386,7 @@ impl SurfaceSet {
             false => self.remeasured(stretch)?,
         };
         let topology = match self.topology.as_ref() {
-            Some(topology) => Some(topology.replace(topology.load()?.scaled(stretch))?),
+            Some(topology) => Some(topology.scaled(stretch)?),
             None => None,
         };
         Ok(Self::from_parts(
@@ -404,7 +399,7 @@ impl SurfaceSet {
                 topology,
                 leaves: self.leaves.clone(),
                 removed: self.removed.clone(),
-                triangles: self.triangles,
+                lod: Arc::new(SharedLod::new()),
             },
         ))
     }
@@ -417,7 +412,7 @@ impl SurfaceSet {
             .map(|object| object.rebased(reframe))
             .collect();
         let topology = match self.topology.as_ref() {
-            Some(topology) => Some(topology.replace(topology.load()?.rebased(reframe))?),
+            Some(topology) => Some(topology.rebased(reframe)?),
             None => None,
         };
         Ok(Self::from_parts(
@@ -430,7 +425,7 @@ impl SurfaceSet {
                 topology,
                 leaves: self.leaves.clone(),
                 removed: self.removed.clone(),
-                triangles: self.triangles,
+                lod: Arc::new(SharedLod::new()),
             },
         ))
     }
@@ -545,7 +540,7 @@ impl SurfaceSet {
     }
 
     pub fn triangles(&self) -> usize {
-        self.triangles
+        self.geometry.probe().triangles
     }
 
     pub fn lod_revision(&self) -> u64 {
@@ -656,7 +651,6 @@ impl SurfaceSet {
         if object >= self.objects.len() {
             return Ok(None);
         }
-        let dropped = self.geometry.probe().triangles_of(object);
         let Some(geometry) = self.geometry.without(object)? else {
             return Ok(None);
         };
@@ -683,10 +677,7 @@ impl SurfaceSet {
                 topology: self.topology.clone(),
                 leaves,
                 removed,
-                triangles: self
-                    .triangles
-                    .checked_sub(dropped)
-                    .expect("a removed surface counts inside the set total"),
+                lod: Arc::new(SharedLod::new()),
             },
         )))
     }
@@ -703,12 +694,6 @@ impl SurfaceSet {
             self.objects.len(),
             "surface geometry probes every surface"
         );
-        let triangles = keep
-            .iter()
-            .enumerate()
-            .filter(|(_, kept)| **kept)
-            .map(|(object, _)| probe.triangles_of(object))
-            .sum();
         let geometry = self.geometry.retain(keep)?;
         let carries = self.leaves.len() == self.objects.len();
         let kept_count = keep.iter().filter(|kept| **kept).count();
@@ -739,7 +724,7 @@ impl SurfaceSet {
                 topology: self.topology.clone(),
                 leaves,
                 removed,
-                triangles,
+                lod: Arc::new(SharedLod::new()),
             },
         ))
     }
@@ -770,22 +755,13 @@ impl SurfaceSet {
         let replacements = edits
             .iter()
             .map(|(object, replacement)| {
-                Ok((
+                (
                     *object,
-                    replacement
-                        .map(|replacement| replacement.geometry.load())
-                        .transpose()?,
-                ))
+                    replacement.map(|replacement| &replacement.geometry),
+                )
             })
-            .collect::<Result<Vec<_>, grana_geometry::Error>>()?;
-        let base = self.geometry.load()?;
-        let packed = replacements
-            .iter()
-            .map(|(object, mesh)| (*object, mesh.as_deref()))
             .collect::<Vec<_>>();
-        let edited = base.edited(&packed);
-        let triangles = edited.triangle_count();
-        let geometry = self.geometry.replace(edited)?;
+        let geometry = self.geometry.edited(&replacements)?;
         let dropped = edits
             .iter()
             .filter(|(_, replacement)| replacement.is_none())
@@ -852,7 +828,7 @@ impl SurfaceSet {
                 topology,
                 leaves,
                 removed,
-                triangles,
+                lod: Arc::new(SharedLod::new()),
             },
         )))
     }
@@ -882,12 +858,14 @@ impl SurfaceSet {
                     other.objects.len(),
                     "a cut surface set names the basins of every object"
                 );
-                let carried = left.load()?;
-                let absorbed = right.load()?;
-                match carried.merge(&absorbed) {
-                    Some(merged) => Some((left.replace(merged)?, left.probe().basins() as u32)),
-                    None => None,
-                }
+                left.merge(right)?.map(|merged| {
+                    (
+                        merged,
+                        u32::try_from(left.probe().basins()).expect(
+                            "a surface topology holds fewer basins than the empty sentinel",
+                        ),
+                    )
+                })
             }
             _ => None,
         };
@@ -913,7 +891,7 @@ impl SurfaceSet {
                 topology,
                 leaves,
                 removed,
-                triangles: self.triangles + other.triangles,
+                lod: Arc::new(SharedLod::new()),
             },
         ))
     }

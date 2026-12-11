@@ -185,7 +185,7 @@ fn frame<'a>(
         );
     }
     let extra = details.len().saturating_sub(1) as f32
-        * (theme.typography.style(Level::Monospace).leading + LINES_GAP);
+        * (theme.font(Level::Monospace).leading() + LINES_GAP);
     let mut children = vec![
         ctx.icon(icon, ROW_ICON, icon_color, IconStyle::REGULAR),
         grana_ui::column()

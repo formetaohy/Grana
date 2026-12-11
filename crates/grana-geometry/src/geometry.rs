@@ -127,6 +127,83 @@ fn cast_section(
     }
 }
 
+struct SpanSource<'a> {
+    memory: Option<Arc<PackedMesh>>,
+    source: Option<(u64, RangeReader)>,
+    stored: &'a Stored<PackedMesh>,
+    vertices_at: u64,
+    narrow_at: u64,
+    wide_at: u64,
+}
+
+impl<'a> SpanSource<'a> {
+    fn opened(geometry: &'a MeshGeometry) -> Result<Self, Error> {
+        let layout = sections(&geometry.probe.groups);
+        Ok(Self {
+            memory: match &geometry.stored {
+                Stored::Resident(payload) => Some(Arc::clone(payload)),
+                Stored::Paged(_) => None,
+            },
+            source: match &geometry.stored {
+                Stored::Paged(page) => page.seekable_source()?,
+                Stored::Resident(_) => None,
+            },
+            stored: &geometry.stored,
+            vertices_at: layout.vertices_at,
+            narrow_at: layout.narrow_at,
+            wide_at: layout.wide_at,
+        })
+    }
+
+    fn vertices(&mut self, encoder: &mut Encoder<'_>, group: &GeometryGroup) -> bool {
+        let first = group.first_vertex() as usize * VERTEX_BYTES;
+        let length = group.vertex_count() as usize * VERTEX_BYTES;
+        cast_section(
+            &self.memory,
+            &mut self.source,
+            self.stored,
+            encoder,
+            self.vertices_at + first as u64,
+            length as u64,
+            |mesh| &bytemuck::cast_slice(mesh.vertices())[first..first + length],
+        )
+    }
+
+    fn narrow(&mut self, encoder: &mut Encoder<'_>, group: &GeometryGroup) -> bool {
+        if group.wide() {
+            return true;
+        }
+        let first = group.first_index() as usize * size_of::<u16>();
+        let length = group.index_count() as usize * size_of::<u16>();
+        cast_section(
+            &self.memory,
+            &mut self.source,
+            self.stored,
+            encoder,
+            self.narrow_at + first as u64,
+            length as u64,
+            |mesh| &bytemuck::cast_slice(mesh.narrow())[first..first + length],
+        )
+    }
+
+    fn wide(&mut self, encoder: &mut Encoder<'_>, group: &GeometryGroup) -> bool {
+        if !group.wide() {
+            return true;
+        }
+        let first = group.first_index() as usize * size_of::<u32>();
+        let length = group.index_count() as usize * size_of::<u32>();
+        cast_section(
+            &self.memory,
+            &mut self.source,
+            self.stored,
+            encoder,
+            self.wide_at + first as u64,
+            length as u64,
+            |mesh| &bytemuck::cast_slice(mesh.wide())[first..first + length],
+        )
+    }
+}
+
 fn take_vertices<'a, S: Read>(
     source: &mut S,
     left: usize,
@@ -565,6 +642,158 @@ impl MeshGeometry {
         })
     }
 
+    pub fn edited(&self, edits: &[(usize, Option<&MeshGeometry>)]) -> Result<Self, Error> {
+        assert!(
+            edits.iter().all(|(object, _)| *object < self.probe.objects),
+            "an edited packed mesh names its own objects"
+        );
+        let mut table: Vec<Option<Option<&MeshGeometry>>> = vec![None; self.probe.objects];
+        for (object, mesh) in edits {
+            if table[*object].is_none() {
+                table[*object] = Some(*mesh);
+            }
+        }
+        if table.iter().all(|entry| entry.is_none()) {
+            return Ok(self.clone());
+        }
+        let mut groups = Vec::new();
+        let mut kept: Vec<usize> = Vec::new();
+        let mut sources: Vec<GeometryGroup> = Vec::new();
+        let mut vertices = 0usize;
+        let mut narrow = 0usize;
+        let mut wide = 0usize;
+        let mut triangles = 0usize;
+        for (object, group) in self.probe.groups.iter().enumerate() {
+            let source = match table[object] {
+                Some(None) => continue,
+                Some(Some(replacement)) => {
+                    assert_eq!(
+                        replacement.probe.objects, 1,
+                        "an edited object is replaced by one packed object"
+                    );
+                    &replacement.probe.groups[0]
+                }
+                None => group,
+            };
+            triangles += source.index_count() as usize / 3;
+            let first_index = if source.wide() {
+                let first = wide;
+                wide += source.index_count() as usize;
+                first
+            } else {
+                let first = narrow;
+                narrow += source.index_count() as usize;
+                first
+            };
+            groups.push(GeometryGroup::new(
+                source.min(),
+                source.scale(),
+                u32::try_from(vertices).map_err(|_| Error::Corrupt)?,
+                source.vertex_count(),
+                u32::try_from(first_index).map_err(|_| Error::Corrupt)?,
+                source.index_count(),
+                source.wide(),
+            ));
+            vertices += source.vertex_count() as usize;
+            kept.push(object);
+            sources.push(*source);
+        }
+        let resident = |geometry: &MeshGeometry| matches!(geometry.stored, Stored::Resident(_));
+        let all_resident = resident(self)
+            && table.iter().all(|entry| match entry {
+                Some(Some(replacement)) => resident(replacement),
+                _ => true,
+            });
+        if all_resident {
+            let payload = self.stored.load()?;
+            let mut replacements = Vec::new();
+            for (object, entry) in table.iter().enumerate() {
+                if let Some(mesh) = entry {
+                    replacements.push((object, mesh.map(|mesh| mesh.stored.load()).transpose()?));
+                }
+            }
+            let refs = replacements
+                .iter()
+                .map(|(object, mesh)| (*object, mesh.as_deref()))
+                .collect::<Vec<_>>();
+            return self.replace(payload.edited(&refs));
+        }
+        let store = match &self.stored {
+            Stored::Paged(page) => page.store(),
+            Stored::Resident(_) => table
+                .iter()
+                .filter_map(|entry| match entry {
+                    Some(Some(replacement)) => match &replacement.stored {
+                        Stored::Paged(page) => Some(page.store()),
+                        Stored::Resident(_) => None,
+                    },
+                    _ => None,
+                })
+                .next()
+                .ok_or(Error::Corrupt)?,
+        };
+        let mut base = SpanSource::opened(self)?;
+        let mut replacements: Vec<Option<SpanSource<'_>>> = Vec::new();
+        replacements.resize_with(table.len(), || None);
+        for (object, entry) in table.iter().enumerate() {
+            if let Some(Some(replacement)) = entry {
+                replacements[object] = Some(SpanSource::opened(replacement)?);
+            }
+        }
+        let layout = sections(&groups);
+        let mut writer = store.spill_writer(layout.length)?;
+        let mut copied = true;
+        {
+            let mut encoder = Encoder::writer(&mut writer);
+            encoder.count(groups.len());
+            for group in &groups {
+                write_group(&mut encoder, *group);
+            }
+            encoder.count(layout.vertices);
+            for (object, group) in kept.iter().zip(&sources) {
+                copied &= match table[*object] {
+                    Some(Some(_)) => replacements[*object]
+                        .as_mut()
+                        .expect("a replaced object opens its source")
+                        .vertices(&mut encoder, group),
+                    _ => base.vertices(&mut encoder, group),
+                };
+            }
+            encoder.count(layout.narrow);
+            for (object, group) in kept.iter().zip(&sources) {
+                copied &= match table[*object] {
+                    Some(Some(_)) => replacements[*object]
+                        .as_mut()
+                        .expect("a replaced object opens its source")
+                        .narrow(&mut encoder, group),
+                    _ => base.narrow(&mut encoder, group),
+                };
+            }
+            encoder.count(layout.wide);
+            for (object, group) in kept.iter().zip(&sources) {
+                copied &= match table[*object] {
+                    Some(Some(_)) => replacements[*object]
+                        .as_mut()
+                        .expect("a replaced object opens its source")
+                        .wide(&mut encoder, group),
+                    _ => base.wide(&mut encoder, group),
+                };
+            }
+            copied &= encoder.fault().is_none();
+        }
+        if !copied {
+            return Err(Error::Corrupt);
+        }
+        streamed_mesh(
+            writer,
+            MeshProbe {
+                objects: groups.len(),
+                triangles,
+                groups: Arc::from(groups),
+            },
+        )
+    }
+
     pub fn scaled(&self, stretch: Stretch) -> Result<Self, Error> {
         match &self.stored {
             Stored::Resident(payload) => self.replace(payload.scaled(stretch)),
@@ -827,7 +1056,7 @@ impl MeshGeometry {
             return Ok(other.clone());
         }
         match (&self.stored, &other.stored) {
-            (Stored::Resident(left), Stored::Resident(right)) => self.replace(left.merge(right)),
+            (Stored::Resident(left), Stored::Resident(right)) => self.replace(left.merge(right)?),
             _ => {
                 let store = match (&self.stored, &other.stored) {
                     (Stored::Paged(page), _) | (_, Stored::Paged(page)) => page.store(),

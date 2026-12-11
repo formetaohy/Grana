@@ -1,9 +1,7 @@
-use std::sync::Arc;
-
 use grana_gpu::Table;
 use grana_volume::{
-    CHANNEL_LIMIT, ChannelInfo, DisplayCurve, Histogram, Intensity, PACK_LIMIT, PackLayout,
-    Pyramid, occupancy_floor,
+    CHANNEL_LIMIT, ChannelInfo, DisplayCurve, Intensity, PACK_LIMIT, PackLayout, Pyramid,
+    occupancy_floor,
 };
 use wgpu::{
     BindGroup, BindGroupDescriptor, BindGroupEntry, Buffer, BufferUsages, Device, util::DeviceExt,
@@ -149,7 +147,7 @@ struct PaletteCache {
     gamma: f32,
     equalized: bool,
     window: Intensity,
-    histogram: Option<Arc<Histogram>>,
+    histogram: Option<u64>,
     entries: Vec<[f32; 4]>,
 }
 
@@ -337,13 +335,14 @@ impl SceneTable {
 
     fn build_palette(&mut self, index: usize, row: &ChannelRow) -> bool {
         let width = self.coverage.width(index);
+        let histogram = row.histogram.as_ref().map(|histogram| histogram.digest());
         let stale = match &self.palettes[index] {
             Some(cache) => {
                 cache.transfer != row.transfer
                     || cache.gamma != row.gamma
                     || cache.equalized != row.equalized
                     || cache.window != row.intensity
-                    || !same_histogram(&cache.histogram, &row.histogram)
+                    || cache.histogram != histogram
             }
             None => true,
         };
@@ -371,18 +370,10 @@ impl SceneTable {
             gamma: row.gamma,
             equalized: row.equalized,
             window: row.intensity,
-            histogram: row.histogram.clone(),
+            histogram,
             entries: palette_entries(&lut),
         });
         true
-    }
-}
-
-fn same_histogram(left: &Option<Arc<Histogram>>, right: &Option<Arc<Histogram>>) -> bool {
-    match (left, right) {
-        (None, None) => true,
-        (Some(left), Some(right)) => Arc::ptr_eq(left, right),
-        _ => false,
     }
 }
 

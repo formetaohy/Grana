@@ -36,12 +36,12 @@ pub enum Level {
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct TypeStyle {
-    pub size: f32,
-    pub weight: f32,
-    pub width: f32,
-    pub grade: f32,
+    pub(crate) size: f32,
+    pub(crate) weight: f32,
+    pub(crate) width: f32,
+    pub(crate) grade: f32,
     pub(crate) tracking: f32,
-    pub leading: f32,
+    pub(crate) leading: f32,
     pub(crate) monospace: bool,
 }
 
@@ -56,6 +56,10 @@ impl TypeStyle {
             leading,
             monospace: false,
         }
+    }
+
+    pub fn leading(self) -> f32 {
+        self.leading
     }
 
     pub(crate) const fn with_tracking(mut self, tracking: f32) -> Self {
@@ -369,12 +373,12 @@ impl Metrics {
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Typography {
-    pub display: TypeStyle,
+    pub(crate) display: TypeStyle,
     pub(crate) headline: TypeStyle,
-    pub title: TypeStyle,
-    pub body: TypeStyle,
-    pub label: TypeStyle,
-    pub caption: TypeStyle,
+    pub(crate) title: TypeStyle,
+    pub(crate) body: TypeStyle,
+    pub(crate) label: TypeStyle,
+    pub(crate) caption: TypeStyle,
     pub(crate) overline: TypeStyle,
     pub(crate) monospace: TypeStyle,
 }
@@ -474,7 +478,7 @@ impl Typography {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Theme {
     pub palette: Palette,
-    pub typography: Typography,
+    pub(crate) typography: Typography,
     pub metrics: Metrics,
 }
 
