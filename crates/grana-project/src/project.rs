@@ -441,9 +441,8 @@ fn sweep(path: &Path) {
         }
         let stale = entry
             .metadata()
-            .and_then(|metadata| metadata.modified())
             .ok()
-            .and_then(|modified| modified.elapsed().ok())
+            .and_then(|metadata| grana_file::age(&metadata))
             .is_none_or(|age| age >= STALE_AGE);
         if stale {
             let _ = std::fs::remove_file(&candidate);

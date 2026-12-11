@@ -3884,6 +3884,7 @@ dependencies = [
 name = "grana-preview"
 version = "0.2.3"
 dependencies = [
+ "grana-file",
  "grana-image",
  "grana-raster",
  "grana-volume",
@@ -4117,6 +4118,7 @@ dependencies = [
  "crc32fast",
  "foldhash 0.2.0",
  "fs4",
+ "grana-file",
  "memmap2",
  "rayon",
  "thiserror 2.0.21",

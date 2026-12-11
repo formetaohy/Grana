@@ -1,19 +1,45 @@
 use std::fs::Metadata;
 use std::path::Path;
-use std::time::UNIX_EPOCH;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 pub const START: u64 = 0xcbf2_9ce4_8422_2325;
 
 const PRIME: u64 = 0x0000_0100_0000_01b3;
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct Stamp {
+    length: u64,
+    modified: u128,
+    created: u128,
+    file: u64,
+}
+
+impl Stamp {
+    pub fn of(path: &Path, metadata: &Metadata) -> Self {
+        Self {
+            length: metadata.len(),
+            modified: modified(metadata),
+            created: created(metadata),
+            file: file_stamp(path, metadata),
+        }
+    }
+
+    pub fn held(path: &Path) -> Option<Self> {
+        std::fs::metadata(path)
+            .ok()
+            .map(|metadata| Self::of(path, &metadata))
+    }
+}
+
 pub fn identity(path: &Path, metadata: &Metadata) -> u64 {
     let resolved = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+    let stamp = Stamp::of(path, metadata);
     let mut hash = mix_bytes(START, resolved.to_string_lossy().as_bytes());
     hash = mix_bytes(hash, &[0xff]);
-    hash = mix(hash, metadata.len());
-    hash = mix128(hash, modified(metadata));
-    hash = mix128(hash, created(metadata));
-    mix(hash, file_stamp(path, metadata))
+    hash = mix(hash, stamp.length);
+    hash = mix128(hash, stamp.modified);
+    hash = mix128(hash, stamp.created);
+    mix(hash, stamp.file)
 }
 
 pub fn modified(metadata: &Metadata) -> u128 {
@@ -24,6 +50,15 @@ pub fn created(metadata: &Metadata) -> u128 {
     stamp(metadata.created())
 }
 
+fn nanos(time: SystemTime) -> u128 {
+    time.duration_since(UNIX_EPOCH)
+        .map_or(0, |duration| duration.as_nanos())
+}
+
+pub fn age(metadata: &Metadata) -> Option<Duration> {
+    metadata.modified().ok()?.elapsed().ok()
+}
+
 pub fn mix(mut hash: u64, value: u64) -> u64 {
     for byte in value.to_le_bytes() {
         hash = (hash ^ u64::from(byte)).wrapping_mul(PRIME);
@@ -31,10 +66,8 @@ pub fn mix(mut hash: u64, value: u64) -> u64 {
     hash
 }
 
-fn stamp(at: std::io::Result<std::time::SystemTime>) -> u128 {
-    at.ok()
-        .and_then(|time| time.duration_since(UNIX_EPOCH).ok())
-        .map_or(0, |duration| duration.as_nanos())
+fn stamp(at: std::io::Result<SystemTime>) -> u128 {
+    at.ok().map_or(0, nanos)
 }
 
 fn mix128(hash: u64, value: u128) -> u64 {

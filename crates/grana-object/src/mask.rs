@@ -4,14 +4,12 @@ use grana_i18n::Fault;
 use grana_volume::{Level, Region};
 
 use crate::Shape;
+use crate::sweep::Triangle;
 
-const NUDGE: [f32; 2] = [1.0e-4, 3.7e-4];
 const WORD: usize = 64;
 const PARALLEL: f32 = 1.0e-12;
 const DILATE_LIMIT: u64 = 1 << 28;
 const FAR: f32 = 1.0e18;
-
-type Triangle = [[f32; 3]; 3];
 
 #[derive(Clone)]
 pub struct Mask {
@@ -639,100 +637,15 @@ fn cut(triangles: &[Triangle], area: &mut Area) {
             }
         }
     }
-    let mut origin = [0i64; 3];
-    let mut limit = [0i64; 3];
+    let mut origin = [0i64; 2];
+    let mut limit = [0i64; 2];
     for (slot, axis) in [across, down].into_iter().enumerate() {
         origin[slot] = area.clip_axis(low[slot], axis);
         limit[slot] = area.clip_axis(high[slot] + 1, axis);
     }
-    let columns = [0, 1].map(|slot| (limit[slot] - origin[slot]).max(0) as usize);
-    if columns.contains(&0) {
-        return;
-    }
-    let mut buckets = vec![Vec::new(); columns[0] * columns[1]];
-    for (index, triangle) in triangles.iter().enumerate() {
-        let mut range = [(0usize, 0usize); 2];
-        let mut skipped = false;
-        for (slot, axis) in [across, down].into_iter().enumerate() {
-            let minimum = triangle
-                .iter()
-                .map(|point| point[axis])
-                .fold(f32::INFINITY, f32::min);
-            let maximum = triangle
-                .iter()
-                .map(|point| point[axis])
-                .fold(f32::NEG_INFINITY, f32::max);
-            let first = (minimum.floor() as i64).max(origin[slot]);
-            let last = (maximum.floor() as i64).min(limit[slot] - 1);
-            if last < first {
-                skipped = true;
-                break;
-            }
-            range[slot] = (
-                (first - origin[slot]) as usize,
-                (last - origin[slot]) as usize,
-            );
-        }
-        if skipped {
-            continue;
-        }
-        for down_index in range[1].0..=range[1].1 {
-            for across_index in range[0].0..=range[0].1 {
-                buckets[across_index + columns[0] * down_index].push(index as u32);
-            }
-        }
-    }
-    let mut crossings: Vec<f32> = Vec::new();
-    for down_index in 0..columns[1] {
-        for across_index in 0..columns[0] {
-            let bucket = &buckets[across_index + columns[0] * down_index];
-            if bucket.is_empty() {
-                continue;
-            }
-            let sample = [
-                origin[0] as f32 + across_index as f32 + 0.5 + NUDGE[0],
-                origin[1] as f32 + down_index as f32 + 0.5 + NUDGE[1],
-            ];
-            crossings.clear();
-            for index in bucket {
-                let triangle = &triangles[*index as usize];
-                let first = triangle[0];
-                let second = triangle[1];
-                let third = triangle[2];
-                let double = (second[across] - first[across]) * (third[down] - first[down])
-                    - (third[across] - first[across]) * (second[down] - first[down]);
-                if double.abs() < PARALLEL {
-                    continue;
-                }
-                let left = ((sample[0] - first[across]) * (third[down] - first[down])
-                    - (sample[1] - first[down]) * (third[across] - first[across]))
-                    / double;
-                let right = ((second[across] - first[across]) * (sample[1] - first[down])
-                    - (second[down] - first[down]) * (sample[0] - first[across]))
-                    / double;
-                let base = 1.0 - left - right;
-                if left <= 0.0 || right <= 0.0 || base <= 0.0 {
-                    continue;
-                }
-                crossings.push(left * second[plane] + right * third[plane] + base * first[plane]);
-            }
-            if crossings.len() < 2 {
-                continue;
-            }
-            crossings.sort_unstable_by(f32::total_cmp);
-            let mut cell = [0i64; 3];
-            cell[across] = origin[0] + across_index as i64;
-            cell[down] = origin[1] + down_index as i64;
-            for pair in crossings.as_chunks::<2>().0 {
-                let first = (pair[0] - 0.5).floor() as i64 + 1;
-                let last = (pair[1] - 0.5).ceil() as i64 - 1;
-                for position in first..=last {
-                    cell[plane] = position;
-                    area.set(cell);
-                }
-            }
-        }
-    }
+    crate::sweep::sweep(triangles, plane, across, down, origin, limit, |cell| {
+        area.set(cell)
+    });
 }
 
 fn dominant(triangles: &[Triangle]) -> (usize, usize, usize) {

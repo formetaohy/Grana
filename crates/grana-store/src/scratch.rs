@@ -290,9 +290,8 @@ fn sweep() {
         }
         let stale = entry
             .metadata()
-            .and_then(|metadata| metadata.modified())
             .ok()
-            .and_then(|modified| modified.elapsed().ok())
+            .and_then(|metadata| grana_file::age(&metadata))
             .is_some_and(|age| age > STALE);
         if !stale {
             continue;

@@ -228,10 +228,6 @@ fn modified_of(dataset: &Path, prefixes: &[String]) -> Option<u64> {
 }
 
 fn modified(metadata: &std::fs::Metadata) -> Option<u64> {
-    metadata
-        .modified()
-        .ok()?
-        .duration_since(std::time::UNIX_EPOCH)
-        .ok()
-        .map(|elapsed| elapsed.as_secs())
+    let nanos = grana_file::modified(metadata);
+    (nanos > 0).then_some((nanos / 1_000_000_000) as u64)
 }

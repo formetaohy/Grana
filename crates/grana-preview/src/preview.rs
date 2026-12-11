@@ -1,7 +1,7 @@
 use std::sync::Arc;
 use std::sync::Mutex;
-use std::time::SystemTime;
 
+use grana_file::Stamp;
 use grana_image::{Image, Source};
 use grana_raster::Bitmap;
 use grana_volume::{Extent, Pyramid, linear_to_srgb, srgb_to_linear};
@@ -140,18 +140,13 @@ struct Key {
     series: usize,
     group: Option<String>,
     size: u32,
-    stamp: Option<SystemTime>,
+    stamp: Option<Stamp>,
 }
 
 impl Key {
     fn of(source: &Source, size: u32) -> Self {
         let (location, stamp) = match source {
-            Source::File { path, .. } => (
-                path.display().to_string(),
-                std::fs::metadata(path)
-                    .and_then(|metadata| metadata.modified())
-                    .ok(),
-            ),
+            Source::File { path, .. } => (path.display().to_string(), Stamp::held(path)),
             Source::Remote { url, .. } => (url.clone(), None),
         };
         Self {

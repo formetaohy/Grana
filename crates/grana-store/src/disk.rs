@@ -5,7 +5,8 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
-use std::time::UNIX_EPOCH;
+
+use grana_file::modified;
 
 use crate::Error;
 
@@ -267,14 +268,6 @@ fn accounting(root: &Path) -> Accounting {
         .lock()
         .unwrap_or_else(|error| error.into_inner());
     Arc::clone(accounts.entry(root.to_path_buf()).or_default())
-}
-
-fn modified(metadata: &std::fs::Metadata) -> u128 {
-    metadata
-        .modified()
-        .ok()
-        .and_then(|time| time.duration_since(UNIX_EPOCH).ok())
-        .map_or(0, |duration| duration.as_nanos())
 }
 
 fn directory_bytes(path: &Path) -> u64 {

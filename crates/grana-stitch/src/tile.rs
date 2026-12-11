@@ -1,15 +1,15 @@
 use std::cmp::Ordering;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
-use std::time::SystemTime;
 
+use grana_file::Stamp;
 use grana_image::{Image, Source};
 
 use crate::Error;
 
 const CACHE_LIMIT: usize = 8;
 
-type Entry = (PathBuf, Option<SystemTime>, Arc<Folder>);
+type Entry = (PathBuf, Option<Stamp>, Arc<Folder>);
 
 pub struct Folder {
     tiles: Vec<Source>,
@@ -59,7 +59,7 @@ impl Folder {
 }
 
 pub fn folder(path: &Path) -> Result<Arc<Folder>, Error> {
-    let stamp = stamp(path);
+    let stamp = Stamp::held(path);
     if let Some(found) = cached(path, stamp) {
         return Ok(found);
     }
@@ -143,13 +143,7 @@ fn series_of(files: &[PathBuf]) -> Result<usize, Error> {
     count.ok_or_else(|| Error::new("a mosaic holds at least one tile"))
 }
 
-fn stamp(path: &Path) -> Option<SystemTime> {
-    std::fs::metadata(path)
-        .and_then(|metadata| metadata.modified())
-        .ok()
-}
-
-fn cached(path: &Path, stamp: Option<SystemTime>) -> Option<Arc<Folder>> {
+fn cached(path: &Path, stamp: Option<Stamp>) -> Option<Arc<Folder>> {
     let cache = cache().lock().ok()?;
     cache
         .iter()
@@ -157,7 +151,7 @@ fn cached(path: &Path, stamp: Option<SystemTime>) -> Option<Arc<Folder>> {
         .map(|entry| Arc::clone(&entry.2))
 }
 
-fn store(path: &Path, stamp: Option<SystemTime>, folder: Arc<Folder>) {
+fn store(path: &Path, stamp: Option<Stamp>, folder: Arc<Folder>) {
     let Ok(mut cache) = cache().lock() else {
         return;
     };

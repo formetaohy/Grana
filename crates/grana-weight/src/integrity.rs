@@ -4,7 +4,6 @@ use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, OnceLock};
-use std::time::SystemTime;
 
 use xxhash_rust::xxh3::Xxh3;
 
@@ -14,8 +13,7 @@ use crate::model::Asset;
 const BUFFER: usize = 1 << 20;
 
 struct Held {
-    length: u64,
-    modified: SystemTime,
+    stamp: grana_file::Stamp,
     digest: String,
 }
 
@@ -38,17 +36,14 @@ pub(crate) fn checked(asset: &Asset, path: &Path, cancel: &AtomicBool) -> Result
     }
     let recorded = recorded(path)?;
     if recorded.as_deref() == Some(asset.checksum)
-        && metadata.modified().is_ok_and(|modified| {
-            verified()
-                .lock()
-                .unwrap_or_else(|error| error.into_inner())
-                .get(path)
-                .is_some_and(|held| {
-                    held.length == length
-                        && held.modified == modified
-                        && held.digest == asset.checksum
-                })
-        })
+        && verified()
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .get(path)
+            .is_some_and(|held| {
+                held.stamp == grana_file::Stamp::of(path, &metadata)
+                    && held.digest == asset.checksum
+            })
     {
         return Ok(true);
     }
@@ -74,20 +69,18 @@ pub(crate) fn record(path: &Path) -> Result<(), Error> {
     Ok(())
 }
 
-fn stamp(path: &Path) -> Option<(u64, SystemTime)> {
-    let metadata = fs::metadata(path).ok()?;
-    Some((metadata.len(), metadata.modified().ok()?))
+fn stamp(path: &Path) -> Option<grana_file::Stamp> {
+    grana_file::Stamp::held(path)
 }
 
-fn remember(path: &Path, digest: &str, stamp: (u64, SystemTime)) {
+fn remember(path: &Path, digest: &str, stamp: grana_file::Stamp) {
     verified()
         .lock()
         .unwrap_or_else(|error| error.into_inner())
         .insert(
             path.to_path_buf(),
             Held {
-                length: stamp.0,
-                modified: stamp.1,
+                stamp,
                 digest: digest.to_string(),
             },
         );

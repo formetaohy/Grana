@@ -17,6 +17,7 @@ mod skeleton;
 mod spot;
 mod spot_page;
 mod surface;
+mod sweep;
 mod track;
 mod weight;
 
