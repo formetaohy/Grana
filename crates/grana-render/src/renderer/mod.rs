@@ -14,7 +14,7 @@ use plan::Residence;
 use residency::{FrameTarget, TargetCache};
 use resources::Resources;
 use signature::Signature;
-use std::collections::VecDeque;
+use std::collections::{HashMap, VecDeque};
 use std::num::NonZeroU32;
 use std::sync::Arc;
 
@@ -65,6 +65,15 @@ const UNIT: f32 = 65535.0;
 #[derive(Clone, Copy, Debug, Default)]
 pub(super) struct Fade {
     pub(super) weight: f32,
+}
+
+#[derive(Default)]
+pub(super) struct PickState {
+    target: Option<PickTarget>,
+    readback: Option<Readback>,
+    pending: bool,
+    issued: u64,
+    ranges: Option<Vec<crate::splat::Range>>,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -260,7 +269,19 @@ impl Delivery {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct SlotId(u32);
+
+impl SlotId {
+    pub const PRIMARY: Self = Self(0);
+
+    pub fn new(index: u32) -> Self {
+        Self(index)
+    }
+}
+
 pub struct Frame<'a, 'b> {
+    pub(crate) slot: SlotId,
     pub(crate) target: &'a TextureView,
     pub(crate) size: [u32; 2],
     pub(crate) camera: &'a Camera,
@@ -274,6 +295,7 @@ pub struct Frame<'a, 'b> {
 }
 
 pub struct FrameParts<'a, 'b> {
+    pub slot: SlotId,
     pub target: &'a TextureView,
     pub size: [u32; 2],
     pub camera: &'a Camera,
@@ -289,6 +311,7 @@ pub struct FrameParts<'a, 'b> {
 impl<'a, 'b> Frame<'a, 'b> {
     pub fn new(parts: FrameParts<'a, 'b>) -> Self {
         let FrameParts {
+            slot,
             target,
             size,
             camera,
@@ -301,6 +324,7 @@ impl<'a, 'b> Frame<'a, 'b> {
             delivery,
         } = parts;
         Self {
+            slot,
             target,
             size,
             camera,
@@ -384,20 +408,17 @@ pub struct Renderer {
     reclaim: bool,
     degraded: Option<String>,
     temporal: temporal::Resolve,
-    residual: crate::residual::Residual,
-    fade: Option<Fade>,
+    current: SlotId,
+    residuals: HashMap<SlotId, crate::residual::Residual>,
+    fades: HashMap<SlotId, Option<Fade>>,
     sections: Sections,
-    sliced: bool,
+    sliced: HashMap<SlotId, bool>,
     overlay: Overlays,
-    viewport: Option<[u32; 4]>,
-    present_region: Option<[u32; 4]>,
-    pick_target: Option<PickTarget>,
-    pick_readback: Option<Readback>,
-    pick_pending: bool,
-    pick_issued: u64,
-    pick_ranges: Option<Vec<crate::splat::Range>>,
+    viewports: HashMap<SlotId, [u32; 4]>,
+    regions: HashMap<SlotId, [u32; 4]>,
+    picks: HashMap<SlotId, PickState>,
     sequence: u64,
-    info: FrameInfo,
+    infos: HashMap<SlotId, FrameInfo>,
     plans: u64,
     waits: u64,
     uploads: u64,
@@ -446,7 +467,6 @@ impl Renderer {
         });
         let sections = Sections::new(device, &layouts, pipelines);
         let temporal = temporal::Resolve::new(device, &layouts, pipelines);
-        let residual = crate::residual::Residual::new(device, format, pipelines);
         let present = Present::new(device, format, pipelines);
         let volume = VolumePass::new(device, &layouts, pipelines);
         let surface = crate::surface::Pipeline::new(device, &layouts, pipelines);
@@ -492,20 +512,20 @@ impl Renderer {
             reclaim: false,
             degraded: None,
             temporal,
-            residual,
-            fade: None,
+            current: SlotId::PRIMARY,
+            residuals: HashMap::from([(
+                SlotId::PRIMARY,
+                crate::residual::Residual::new(device, format, pipelines),
+            )]),
+            fades: HashMap::new(),
             sections,
-            sliced: false,
+            sliced: HashMap::new(),
             overlay,
-            viewport: None,
-            present_region: None,
-            pick_target: None,
-            pick_readback: None,
-            pick_pending: false,
-            pick_issued: 0,
-            pick_ranges: None,
+            viewports: HashMap::new(),
+            regions: HashMap::new(),
+            picks: HashMap::new(),
             sequence: 0,
-            info: FrameInfo::default(),
+            infos: HashMap::new(),
             plans: 0,
             waits: 0,
             uploads: 0,
@@ -519,6 +539,56 @@ impl Renderer {
             pending: VecDeque::new(),
             stamp: 0,
         }
+    }
+
+    fn ensure_slot(&mut self, device: &Device) {
+        if !self.residuals.contains_key(&self.current) {
+            let slot = self.current;
+            let residual = crate::residual::Residual::new(device, self.format(), &self.pipelines);
+            self.residuals.insert(slot, residual);
+        }
+    }
+
+    fn residual(&mut self) -> &mut crate::residual::Residual {
+        self.residuals
+            .get_mut(&self.current)
+            .expect("the current slot residual is ensured when a frame draws")
+    }
+
+    fn invalidate_residual(&mut self) {
+        if let Some(residual) = self.residuals.get_mut(&self.current) {
+            residual.invalidate();
+        }
+    }
+
+    fn clear_fade(&mut self) {
+        if let Some(fade) = self.fades.get_mut(&self.current) {
+            *fade = None;
+        }
+    }
+
+    fn info(&self) -> FrameInfo {
+        self.infos.get(&self.current).copied().unwrap_or_default()
+    }
+
+    fn info_mut(&mut self) -> &mut FrameInfo {
+        self.infos.entry(self.current).or_default()
+    }
+
+    fn reset_info(&mut self) {
+        self.infos.remove(&self.current);
+    }
+
+    fn viewport(&self) -> Option<[u32; 4]> {
+        self.viewports.get(&self.current).copied()
+    }
+
+    fn present_region(&self) -> Option<[u32; 4]> {
+        self.regions.get(&self.current).copied()
+    }
+
+    fn pick_state(&mut self) -> &mut PickState {
+        self.picks.entry(self.current).or_default()
     }
 
     pub fn stamp(&self) -> u64 {
@@ -895,13 +965,14 @@ impl Renderer {
             Reset::Residency(_) => return Ok(installed),
         }
         self.time = 0;
-        self.sliced = false;
-        self.viewport = None;
-        self.present_region = None;
-        self.pick_readback = None;
-        self.pick_pending = false;
-        self.fade = None;
-        self.info = FrameInfo::default();
+        self.sliced.remove(&self.current);
+        self.viewports.remove(&self.current);
+        self.regions.remove(&self.current);
+        let pick = self.pick_state();
+        pick.readback = None;
+        pick.pending = false;
+        self.clear_fade();
+        self.reset_info();
         self.stamp = 0;
         Ok(installed)
     }
@@ -1031,9 +1102,9 @@ impl Renderer {
         resources.pyramid = pyramid.clone();
         resources.invalidate();
         self.residence.invalidate();
-        self.targets.restart();
-        self.residual.invalidate();
-        self.info = FrameInfo::default();
+        self.targets.restart(self.current);
+        self.invalidate_residual();
+        self.reset_info();
         self.stamp = 0;
     }
 
@@ -1041,23 +1112,23 @@ impl Renderer {
         assert!(samples > 0, "an export draws at least one sample");
         self.targets.clear();
         self.residence.begin_export();
-        self.residual.invalidate();
+        self.invalidate_residual();
         self.exporting = true;
-        self.fade = None;
-        self.info = FrameInfo::default();
+        self.clear_fade();
+        self.reset_info();
     }
 
     pub fn restart(&mut self) {
-        self.targets.restart();
-        self.residual.invalidate();
-        self.fade = None;
-        self.info = FrameInfo::default();
+        self.targets.restart(self.current);
+        self.invalidate_residual();
+        self.clear_fade();
+        self.reset_info();
         self.stamp = 0;
     }
 
     pub fn set_exporting(&mut self, exporting: bool) {
         if self.exporting != exporting {
-            self.fade = None;
+            self.clear_fade();
         }
         self.exporting = exporting;
         if !exporting {
@@ -1071,14 +1142,14 @@ impl Renderer {
             "an export names the truncation floor it draws while it is exporting"
         );
         if self.export_level != Some(floor) {
-            self.fade = None;
+            self.clear_fade();
         }
         self.export_level = Some(floor);
     }
 
     pub fn set_level_pin(&mut self, pin: Option<usize>) {
         if self.pin != pin {
-            self.fade = None;
+            self.clear_fade();
         }
         self.pin = pin;
     }
@@ -1181,6 +1252,8 @@ impl Renderer {
         if frame.viewport != [0, 0, frame.size[0], frame.size[1]] {
             return Err("a frame renders the full target surface".to_string());
         }
+        self.current = frame.slot;
+        self.ensure_slot(device);
         let size = frame.size;
         if let Some(profiler) = self.profiler.as_mut() {
             profiler.poll(device)?;
@@ -1212,6 +1285,7 @@ impl Renderer {
         let mut attempts = 0u32;
         let (mut target, created) = loop {
             let (target, created) = self.targets.take(
+                self.current,
                 device,
                 &self.layouts,
                 &self.present,
@@ -1241,7 +1315,7 @@ impl Renderer {
             }
         };
         if created {
-            self.residual.invalidate();
+            self.invalidate_residual();
         }
         let info = self.render(device, queue, &mut target, frame, shot);
         self.targets.put(target);
@@ -1352,7 +1426,7 @@ impl Renderer {
                 resources.atlas.times(),
             )
         });
-        let unavailable = self.info.view.unavailable as u64;
+        let unavailable = self.info().view.unavailable as u64;
         let (residency, atlas, records, surfaces) =
             self.resources
                 .as_ref()
@@ -1406,15 +1480,15 @@ impl Renderer {
         }
         resources.damage(&scopes, &mut self.residence, self.time);
         self.residence.bump();
-        self.targets.restart();
-        self.residual.invalidate();
+        self.targets.restart(self.current);
+        self.invalidate_residual();
     }
 
     pub fn request_pick(&mut self, device: &Device, queue: &Queue, point: [u32; 2]) -> bool {
-        if self.pick_pending {
+        if self.pick_pending() {
             return false;
         }
-        let Some(region) = self.viewport else {
+        let Some(region) = self.viewport() else {
             return false;
         };
         let inside = point[0] >= region[0]
@@ -1430,7 +1504,7 @@ impl Renderer {
         };
         let Some(objects) = self
             .targets
-            .current()
+            .current(self.current)
             .map(|target| target.scene.depth_group())
         else {
             return false;
@@ -1438,23 +1512,29 @@ impl Renderer {
         let group = resources.scene.group(0);
         let lane = self
             .targets
-            .current()
+            .current(self.current)
             .and_then(|target| target.lane.as_ref())
             .map_or_else(|| resources.lane_dummy.clone(), crate::lane::Lanes::write);
+        let current = self.current;
         let Self {
             meshes,
             splats,
             sections,
             volume: volume_pass,
-            pick_target,
-            pick_readback,
-            pick_pending,
-            pick_issued,
-            pick_ranges,
+            picks,
             sequence,
             sliced,
             ..
         } = self;
+        let sliced = sliced.get(&current).copied().unwrap_or_default();
+        let pick = picks.entry(current).or_default();
+        let PickState {
+            target: pick_target,
+            readback: pick_readback,
+            pending: pick_pending,
+            issued: pick_issued,
+            ranges: pick_ranges,
+        } = pick;
         let target = PickTarget::ensure(device, pick_target);
         let readback = pick_readback
             .get_or_insert_with(|| Readback::new(device, "grana.pick.readback", PICK_ROW, 1));
@@ -1464,7 +1544,7 @@ impl Renderer {
         let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
             label: Some("grana.pick"),
         });
-        if *sliced {
+        if sliced {
             {
                 let mut pass = encoder.begin_render_pass(&RenderPassDescriptor {
                     label: Some("grana.pick.section.pass"),
@@ -1593,28 +1673,30 @@ impl Renderer {
     }
 
     pub fn poll_pick(&mut self, device: &Device) -> Result<Option<PickId>, String> {
-        if !self.pick_pending {
+        let sequence = self.sequence;
+        let pick = self.pick_state();
+        if !pick.pending {
             return Ok(None);
         }
-        if self.sequence.wrapping_sub(self.pick_issued) > PICK_LIFETIME {
-            self.pick_pending = false;
-            self.pick_readback = None;
-            self.pick_ranges = None;
+        if sequence.wrapping_sub(pick.issued) > PICK_LIFETIME {
+            pick.pending = false;
+            pick.readback = None;
+            pick.ranges = None;
             return Ok(Some(PickId::Expired));
         }
-        let Some(readback) = self.pick_readback.as_mut() else {
+        let Some(readback) = pick.readback.as_mut() else {
             return Ok(None);
         };
         let Some(raw) = readback.take_with(device, Poll::Now, |_, bytes| pick::decode(bytes))?
         else {
             return Ok(None);
         };
-        self.pick_pending = false;
+        pick.pending = false;
         Ok(Some(match raw {
             pick::Raw::None => PickId::None,
             pick::Raw::Style(index) => PickId::Style(index),
             pick::Raw::Label(index) => PickId::Label(index),
-            pick::Raw::Splat(index) => match self.pick_ranges.take().as_deref() {
+            pick::Raw::Splat(index) => match pick.ranges.take().as_deref() {
                 Some(ranges) => match SplatPasses::resolve(ranges, index) {
                     Some((key, level, index)) => PickId::Splat { key, level, index },
                     None => PickId::None,
@@ -1625,7 +1707,9 @@ impl Renderer {
     }
 
     pub fn pick_pending(&self) -> bool {
-        self.pick_pending
+        self.picks
+            .get(&self.current)
+            .is_some_and(|pick| pick.pending)
     }
 
     pub fn present_only(
@@ -1640,13 +1724,13 @@ impl Renderer {
             exposure.is_finite() && exposure > 0.0,
             "an exposure scales radiance by a positive factor"
         );
-        let Some(viewport) = self.viewport else {
+        let Some(viewport) = self.viewport() else {
             return false;
         };
-        let Some(region) = self.present_region else {
+        let Some(region) = self.present_region() else {
             return false;
         };
-        let Some(target) = self.targets.current() else {
+        let Some(target) = self.targets.current(self.current) else {
             return false;
         };
         if target.camera.is_none() {
@@ -1681,7 +1765,7 @@ impl Renderer {
     ) {
         let target = self
             .targets
-            .current()
+            .current(self.current)
             .expect("a drawn frame holds a target");
         assert_eq!(
             target.size, size,
@@ -1709,7 +1793,7 @@ impl Renderer {
     ) -> Result<crate::Streams, String> {
         let target = self
             .targets
-            .current()
+            .current(self.current)
             .ok_or_else(|| "a drawn frame holds no target".to_string())?;
         let history = target
             .temporal
@@ -1754,7 +1838,7 @@ impl Renderer {
     ) -> Result<R, String> {
         let size = self
             .targets
-            .current()
+            .current(self.current)
             .expect("a drawn frame holds a target")
             .size;
         let texture = crate::image::target(device, size);

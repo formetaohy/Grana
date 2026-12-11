@@ -32,6 +32,7 @@ pub(crate) fn draw(
         device,
         queue,
         Frame::new(FrameParts {
+            slot: grana_render::SlotId::PRIMARY,
             target,
             size: view.size,
             camera: view.camera,

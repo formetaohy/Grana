@@ -136,20 +136,22 @@ impl ViewKey {
 }
 
 pub(super) struct TargetCache {
-    target: Option<FrameTarget>,
+    targets: HashMap<SlotId, FrameTarget>,
 }
 
 impl TargetCache {
     pub(super) fn new() -> Self {
-        Self { target: None }
+        Self {
+            targets: HashMap::new(),
+        }
     }
 
     pub(super) fn clear(&mut self) {
-        self.target = None;
+        self.targets.clear();
     }
 
-    pub(super) fn restart(&mut self) {
-        let Some(target) = self.target.as_mut() else {
+    pub(super) fn restart(&mut self, slot: SlotId) {
+        let Some(target) = self.targets.get_mut(&slot) else {
             return;
         };
         target.layers = None;
@@ -159,35 +161,37 @@ impl TargetCache {
         target.accumulated = 0;
     }
 
-    pub(super) fn current(&self) -> Option<&FrameTarget> {
-        self.target.as_ref()
+    pub(super) fn current(&self, slot: SlotId) -> Option<&FrameTarget> {
+        self.targets.get(&slot)
     }
 
     pub(super) fn bytes(&self) -> u64 {
-        self.target.as_ref().map_or(0, FrameTarget::bytes)
+        self.targets.values().map(FrameTarget::bytes).sum()
     }
 
     pub(super) fn held(&self, size: [u32; 2]) -> u64 {
-        self.target
-            .as_ref()
+        self.targets
+            .values()
             .filter(|target| target.size == size)
-            .map_or(0, FrameTarget::bytes)
+            .map(FrameTarget::bytes)
+            .sum()
     }
 
     pub(super) fn take(
         &mut self,
+        slot: SlotId,
         device: &Device,
         layouts: &Layouts,
         present: &Present,
         size: [u32; 2],
         temporal: bool,
     ) -> (FrameTarget, bool) {
-        match self.target.take() {
+        match self.targets.remove(&slot) {
             Some(held) if held.size == size && held.temporal.is_some() == temporal => (held, false),
             stale => {
                 drop(stale);
                 (
-                    FrameTarget::new(device, layouts, present, size, temporal),
+                    FrameTarget::new(device, layouts, present, slot, size, temporal),
                     true,
                 )
             }
@@ -196,14 +200,14 @@ impl TargetCache {
 
     pub(super) fn put(&mut self, target: FrameTarget) {
         assert!(
-            self.target.is_none(),
+            self.targets.insert(target.slot, target).is_none(),
             "a drawn frame returns the target it took"
         );
-        self.target = Some(target);
     }
 }
 
 pub(super) struct FrameTarget {
+    pub(super) slot: SlotId,
     pub(super) scene: SceneTarget,
     pub(super) temporal: Option<crate::temporal::History>,
     pub(super) present_group: BindGroup,
@@ -250,6 +254,7 @@ impl FrameTarget {
         device: &Device,
         layouts: &Layouts,
         present: &Present,
+        slot: SlotId,
         size: [u32; 2],
         temporal: bool,
     ) -> Self {
@@ -263,6 +268,7 @@ impl FrameTarget {
             .map_or_else(|| scene.color(), crate::temporal::History::resolved);
         let present_group = present.bind(device, resolved, resolved);
         Self {
+            slot,
             scene,
             temporal,
             present_group,

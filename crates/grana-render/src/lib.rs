@@ -52,7 +52,8 @@ pub use mesh::SurfaceInfo;
 pub use pick::PickId;
 pub use profile::{Phase, Profile};
 pub use renderer::{
-    Cadence, Delivery, Frame, FrameInfo, FrameParts, Placement, Renderer, Requests, ViewInfo,
+    Cadence, Delivery, Frame, FrameInfo, FrameParts, Placement, Renderer, Requests, SlotId,
+    ViewInfo,
 };
 pub use residual::Refinement;
 pub use schema::{

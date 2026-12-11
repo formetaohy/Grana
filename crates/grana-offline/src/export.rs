@@ -303,6 +303,7 @@ impl Export {
             device,
             queue,
             grana_render::Frame::new(grana_render::FrameParts {
+                slot: grana_render::SlotId::PRIMARY,
                 target: &self.draw.1,
                 size: self.viewport.size,
                 camera: &camera,
