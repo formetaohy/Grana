@@ -1193,7 +1193,11 @@ impl Objects {
         state: SetState,
         dataset: &Dataset,
     ) -> Result<bool, grana_i18n::Fault> {
-        let Some(index) = self.sets.iter().position(|set| set.id().raw() == state.id) else {
+        let Some(index) = self
+            .sets
+            .iter()
+            .position(|set| set.id().raw() == state.id())
+        else {
             return Ok(false);
         };
         let restored = ObjectSet::restore(state, dataset, &mut self.revisions)?;
@@ -1211,17 +1215,17 @@ impl Objects {
         self.ordinals = [0; ObjectKind::COUNT];
         self.forget_caches();
         for state in states {
-            assert!(state.id > 0, "an object set id is positive");
+            assert!(state.id() > 0, "an object set id is positive");
             assert!(
-                !self.sets.iter().any(|set| set.id().raw() == state.id),
+                !self.sets.iter().any(|set| set.id().raw() == state.id()),
                 "object set ids are unique"
             );
             assert!(
-                !self.sets.iter().any(|set| set.key() == &state.key),
+                !self.sets.iter().any(|set| set.key() == state.key()),
                 "object set keys are unique"
             );
-            self.next_id = self.next_id.max(state.id + 1);
-            self.ordinals[state.kind.index()] += 1;
+            self.next_id = self.next_id.max(state.id() + 1);
+            self.ordinals[state.kind().index()] += 1;
             let restored = ObjectSet::restore(state, dataset, &mut self.revisions)?;
             self.sets.push(restored);
         }

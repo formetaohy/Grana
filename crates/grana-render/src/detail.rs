@@ -7,20 +7,63 @@ const SPARE_SLOT: usize = 1;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Detail {
-    pub level: usize,
-    pub bricks: usize,
+    level: usize,
+    bricks: usize,
+}
+
+impl Detail {
+    pub fn new(level: usize, bricks: usize) -> Self {
+        Self { level, bricks }
+    }
+
+    pub fn level(&self) -> usize {
+        self.level
+    }
+
+    pub fn bricks(&self) -> usize {
+        self.bricks
+    }
+
+    pub fn absorb(&mut self, other: Detail) {
+        self.level = self.level.min(other.level);
+        self.bricks = self.bricks.max(other.bricks);
+    }
+
+    pub fn with_bricks(self, bricks: usize) -> Self {
+        Self { bricks, ..self }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Residency {
-    pub detail: Detail,
-    pub slots: usize,
+    detail: Detail,
+    pub(crate) slots: usize,
+}
+
+impl Residency {
+    pub fn detail(&self) -> Detail {
+        self.detail
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct LevelDemand {
-    pub level: usize,
-    pub bricks: Vec<u32>,
+    level: usize,
+    bricks: Vec<u32>,
+}
+
+impl LevelDemand {
+    pub fn level(&self) -> usize {
+        self.level
+    }
+
+    pub fn bricks(&self) -> &[u32] {
+        &self.bricks
+    }
+
+    pub fn bricks_mut(&mut self) -> &mut [u32] {
+        &mut self.bricks
+    }
 }
 
 fn needed(

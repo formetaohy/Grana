@@ -87,7 +87,10 @@ pub use segment::{SEGMENT_FIELDS, SegmentParams};
 pub use slug::slug;
 pub use snapshot::Snapshot;
 pub use source::ObjectSource;
-pub use state::{ChannelState, ItemState, RelationState, SceneState, SelectionState, SetState};
+pub use state::{
+    ChannelState, ItemState, RelationState, SceneState, SceneStateParts, SelectionState, SetState,
+    SetStateParts,
+};
 pub use table_request::{MeasureKey, TableRequest, TableRequestOutcome};
 pub use trace::Trace;
 pub use track_color::TrackColor;

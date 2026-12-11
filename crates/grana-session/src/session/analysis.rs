@@ -981,7 +981,7 @@ impl Session {
     }
 
     fn rollback(&mut self, state: grana_scene::SetState) -> bool {
-        let Some(set) = ObjectSetId::from_raw(state.id) else {
+        let Some(set) = ObjectSetId::from_raw(state.id()) else {
             return false;
         };
         match self.scene.as_mut() {

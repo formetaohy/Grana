@@ -1,7 +1,7 @@
 use std::sync::Arc;
 
 use grana_object::{ObjectIds, SpotPage, SpotSet};
-use grana_store::{Digest, Page, Payload, SpillStore};
+use grana_store::{Digest, Page, Payload, SpillStore, SpilledWriter};
 
 use grana_volume::Stretch;
 
@@ -45,15 +45,15 @@ impl Frame {
         })
     }
 
-    pub fn paged_bytes(
-        store: &Arc<SpillStore>,
-        bytes: Vec<u8>,
-    ) -> Result<Self, grana_store::Error> {
-        let (level, channels, ids) = SpotPage::probe(&bytes).ok_or(grana_store::Error::Corrupt)?;
+    pub fn paged_spilled(writer: SpilledWriter) -> Result<Self, grana_store::Error> {
+        let mut source = writer.reader();
+        let (level, channels, ids) =
+            SpotPage::probe_reader(&mut source).ok_or(grana_store::Error::Corrupt)?;
         let objects = ids.len();
-        let page = Page::<SpotPage>::encoded(store, bytes)?;
+        let store = writer.store();
+        let id = writer.finish::<SpotPage>()?;
         Ok(Self::Paged {
-            page,
+            page: Page::from_spill(&store, id),
             objects,
             ids,
             channels,

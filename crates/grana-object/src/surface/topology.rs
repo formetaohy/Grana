@@ -1,5 +1,7 @@
 use std::any::Any;
+use std::io::{Read, Seek, SeekFrom};
 use std::sync::Arc;
+use std::sync::atomic::AtomicBool;
 
 use glam::Vec3;
 use grana_codec::{Decoder, Encoder, FAULT_VALUE, Fault};
@@ -598,8 +600,16 @@ impl SurfaceTopology {
         Self::decode(bytes).ok()
     }
 
-    pub fn probe(bytes: &[u8]) -> Option<usize> {
-        let mut reader = Decoder::memory(bytes);
+    pub fn probe_reader<S: Read + Seek>(source: &mut S) -> Option<usize> {
+        let length = source.seek(SeekFrom::End(0)).ok()? as usize;
+        source.seek(SeekFrom::Start(0)).ok()?;
+        let cancelled = AtomicBool::new(false);
+        let mut report = |_: usize| {};
+        let mut reader = Decoder::stream(source, length, &cancelled, &mut report);
+        Self::probe_decoder(&mut reader)
+    }
+
+    fn probe_decoder(reader: &mut Decoder<'_>) -> Option<usize> {
         reader.count(1).ok()?;
         let channels = reader.count(1).ok()?;
         let detection = reader.count(1).ok()?;
@@ -957,8 +967,8 @@ impl Decode for SurfaceTopology {
         Self::from_bytes(bytes)
     }
 
-    fn validate(bytes: &[u8]) -> bool {
-        Self::probe(bytes).is_some()
+    fn validate<S: Read + Seek>(source: &mut S) -> bool {
+        Self::probe_reader(source).is_some()
     }
 }
 

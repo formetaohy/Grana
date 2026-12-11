@@ -155,10 +155,7 @@ impl Offline {
             &pyramid,
             grana_render::Placement {
                 total: self.renderer.budget(),
-                detail: grana_render::Detail {
-                    level: needed.detail.level,
-                    bricks: usize::MAX / 4,
-                },
+                detail: grana_render::Detail::new(needed.detail.level(), usize::MAX / 4),
                 frame,
                 surface: 0,
                 ceiling,
@@ -175,7 +172,7 @@ impl Offline {
         let mut levels = needed.levels.clone();
         let mut hollow = Vec::new();
         let mut bricks_held = probe::Cache::empty();
-        if room < detail.bricks {
+        if room < detail.bricks() {
             let started = std::time::Instant::now();
             let scanned = match probe::scan(probe::Scan {
                 plan: &plan,
@@ -193,8 +190,8 @@ impl Offline {
             if std::env::var_os("GRANA_TRACE").is_some() {
                 eprintln!(
                     "scan room={room} wanted={} bricks={} hollow={} took={:.1}ms",
-                    detail.bricks,
-                    scanned.detail.bricks,
+                    detail.bricks(),
+                    scanned.detail.bricks(),
                     scanned
                         .hollow
                         .iter()
@@ -204,11 +201,11 @@ impl Offline {
                 );
             }
             detail = scanned.detail;
-            detail.bricks = detail.bricks.min(needed.detail.bricks);
+            detail = detail.with_bricks(detail.bricks().min(needed.detail.bricks()));
             hollow = scanned.hollow;
             bricks_held = scanned.cache;
         }
-        if room < detail.bricks {
+        if room < detail.bricks() {
             let held = match plan::fitted(&plan, &pyramid, room) {
                 Ok(held) => held,
                 Err(detail) => return Outcome::Failed { detail },
@@ -216,7 +213,9 @@ impl Offline {
             if std::env::var_os("GRANA_TRACE").is_some() {
                 eprintln!(
                     "fitted room={room} level={} bricks={} poses={:?}",
-                    held.detail.level, held.detail.bricks, held.levels
+                    held.detail.level(),
+                    held.detail.bricks(),
+                    held.levels
                 );
             }
             detail = held.detail;
@@ -243,10 +242,10 @@ impl Offline {
         let reserved = layout_started.elapsed();
         self.renderer.seed_hollow(hollow);
         let first = self.renderer.first_level();
-        if first > detail.level {
+        if first > detail.level() {
             return Outcome::Failed {
                 detail: Fault::LevelAddress {
-                    level: detail.level,
+                    level: detail.level(),
                     first,
                 },
             };

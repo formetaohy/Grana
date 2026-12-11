@@ -1,4 +1,5 @@
 use std::any::Any;
+use std::io::{BufReader, Cursor, Read, Seek, SeekFrom};
 use std::sync::Arc;
 
 use bytemuck::{Pod, Zeroable};
@@ -900,13 +901,9 @@ impl Decode for PackedMesh {
         Self::from_bytes(bytes)
     }
 
-    fn validate(bytes: &[u8]) -> bool {
-        mesh_bytes_valid(bytes)
+    fn validate<S: Read + Seek>(source: &mut S) -> bool {
+        PackedMesh::probe_reader(source).is_some()
     }
-}
-
-fn mesh_bytes_valid(bytes: &[u8]) -> bool {
-    mesh_bytes_sound(bytes).is_some()
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -917,36 +914,52 @@ pub struct MeshProbe {
 
 impl PackedMesh {
     pub fn probe(bytes: &[u8]) -> Option<MeshProbe> {
-        mesh_bytes_sound(bytes)
+        Self::probe_reader(&mut Cursor::new(bytes))
+    }
+
+    pub fn probe_reader<S: Read + Seek>(source: &mut S) -> Option<MeshProbe> {
+        let total = source.seek(SeekFrom::End(0)).ok()? as usize;
+        source.seek(SeekFrom::Start(0)).ok()?;
+        mesh_bytes_sound(source, total)
     }
 }
 
-fn mesh_bytes_sound(bytes: &[u8]) -> Option<MeshProbe> {
-    struct Cursor<'a> {
-        bytes: &'a [u8],
+fn mesh_bytes_sound<S: Read + Seek>(source: &mut S, total: usize) -> Option<MeshProbe> {
+    struct Cursor<'a, S: Read + Seek> {
+        reader: BufReader<&'a mut S>,
         at: usize,
+        total: usize,
     }
-    impl Cursor<'_> {
+    impl<S: Read + Seek> Cursor<'_, S> {
         fn u8(&mut self) -> Option<u8> {
-            let value = *self.bytes.get(self.at)?;
+            let mut byte = [0u8; 1];
+            self.reader.read_exact(&mut byte).ok()?;
             self.at += 1;
-            Some(value)
+            Some(byte[0])
         }
 
         fn u32(&mut self) -> Option<u32> {
-            let value = u32::from_le_bytes(self.bytes.get(self.at..self.at + 4)?.try_into().ok()?);
+            let mut bytes = [0u8; 4];
+            self.reader.read_exact(&mut bytes).ok()?;
             self.at += 4;
-            Some(value)
+            Some(u32::from_le_bytes(bytes))
         }
 
         fn f32(&mut self) -> Option<f32> {
-            let value = f32::from_le_bytes(self.bytes.get(self.at..self.at + 4)?.try_into().ok()?);
+            let mut bytes = [0u8; 4];
+            self.reader.read_exact(&mut bytes).ok()?;
             self.at += 4;
-            Some(value)
+            Some(f32::from_le_bytes(bytes))
         }
 
         fn remaining(&self) -> usize {
-            self.bytes.len() - self.at
+            self.total - self.at
+        }
+
+        fn seek_to(&mut self, at: usize) -> Option<()> {
+            self.reader.seek(SeekFrom::Start(at as u64)).ok()?;
+            self.at = at;
+            Some(())
         }
 
         fn section(&mut self, stride: usize) -> Option<(usize, usize)> {
@@ -956,11 +969,16 @@ fn mesh_bytes_sound(bytes: &[u8]) -> Option<MeshProbe> {
                 return None;
             }
             let start = self.at;
+            self.reader.seek(SeekFrom::Current(length as i64)).ok()?;
             self.at += length;
             Some((count, start))
         }
     }
-    let mut reader = Cursor { bytes, at: 0 };
+    let mut reader = Cursor {
+        reader: BufReader::with_capacity(1 << 16, source),
+        at: 0,
+        total,
+    };
     let (groups, groups_start) = reader.section(41)?;
     struct Held {
         first_vertex: u32,
@@ -970,21 +988,18 @@ fn mesh_bytes_sound(bytes: &[u8]) -> Option<MeshProbe> {
         wide: bool,
     }
     let mut held = Vec::with_capacity(groups);
-    let mut heads = Cursor {
-        bytes,
-        at: groups_start,
-    };
+    reader.seek_to(groups_start)?;
     for _ in 0..groups {
         let mut min = [0.0f32; 3];
         let mut scale = [0.0f32; 3];
         for value in min.iter_mut().chain(scale.iter_mut()) {
-            *value = heads.f32()?;
+            *value = reader.f32()?;
         }
-        let first_vertex = heads.u32()?;
-        let vertex_count = heads.u32()?;
-        let first_index = heads.u32()?;
-        let index_count = heads.u32()?;
-        let wide = match heads.u8()? {
+        let first_vertex = reader.u32()?;
+        let vertex_count = reader.u32()?;
+        let first_index = reader.u32()?;
+        let index_count = reader.u32()?;
+        let wide = match reader.u8()? {
             0 => false,
             1 => true,
             _ => return None,
@@ -1012,7 +1027,7 @@ fn mesh_bytes_sound(bytes: &[u8]) -> Option<MeshProbe> {
     let (vertices, _) = reader.section(5 * size_of::<u16>())?;
     let (narrow_len, narrow_start) = reader.section(size_of::<u16>())?;
     let (wide_len, wide_start) = reader.section(size_of::<u32>())?;
-    if reader.at != bytes.len() {
+    if reader.at != total {
         return None;
     }
     let mut next_vertex = 0usize;
@@ -1034,14 +1049,11 @@ fn mesh_bytes_sound(bytes: &[u8]) -> Option<MeshProbe> {
             if end > wide_len {
                 return None;
             }
-            let stride = size_of::<u32>();
-            let mut at = wide_start + next_wide * stride;
+            reader.seek_to(wide_start + next_wide * size_of::<u32>())?;
             for _ in next_wide..end {
-                let index = u32::from_le_bytes(bytes.get(at..at + stride)?.try_into().ok()?);
-                if index >= group.vertex_count {
+                if reader.u32()? >= group.vertex_count {
                     return None;
                 }
-                at += stride;
             }
             next_wide = end;
         } else {
@@ -1055,14 +1067,14 @@ fn mesh_bytes_sound(bytes: &[u8]) -> Option<MeshProbe> {
             if end > narrow_len {
                 return None;
             }
-            let stride = size_of::<u16>();
-            let mut at = narrow_start + next_narrow * stride;
+            reader.seek_to(narrow_start + next_narrow * size_of::<u16>())?;
             for _ in next_narrow..end {
-                let index = u16::from_le_bytes(bytes.get(at..at + stride)?.try_into().ok()?);
-                if u32::from(index) >= group.vertex_count {
+                let mut bytes = [0u8; 2];
+                reader.reader.read_exact(&mut bytes).ok()?;
+                reader.at += 2;
+                if u32::from(u16::from_le_bytes(bytes)) >= group.vertex_count {
                     return None;
                 }
-                at += stride;
             }
             next_narrow = end;
         }

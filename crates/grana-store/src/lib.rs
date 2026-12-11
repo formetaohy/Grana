@@ -17,4 +17,4 @@ pub use error::Error;
 pub use page::{Decode, Page, Payload, StoreId, Stored};
 pub use pages::Pages;
 pub use scratch::Scratch;
-pub use store::{SPILL_BUDGET, SpillStore, StoreStats};
+pub use store::{RangeReader, SPILL_BUDGET, SpillStore, SpilledWriter, StoreStats};

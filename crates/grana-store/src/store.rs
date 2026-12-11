@@ -1,12 +1,13 @@
 use std::cmp::Reverse;
 use std::collections::{BinaryHeap, HashMap};
 use std::fs::File;
+use std::io::{Cursor, Read, Seek, SeekFrom, Write};
 use std::path::PathBuf;
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 
 use rayon::prelude::*;
 
-use crate::digest::Digest;
+use crate::digest::{Digest, Digester};
 use crate::error::Error;
 use crate::page::{Decode, Payload, StoreId};
 use crate::scratch::Scratch;
@@ -60,6 +61,7 @@ struct Inner {
     lru: BinaryHeap<Reverse<(u64, u32)>>,
     spilling: HashMap<u32, u64>,
     pending: usize,
+    pins: usize,
     reclaiming: bool,
 }
 
@@ -154,6 +156,7 @@ impl Inner {
             lru: BinaryHeap::new(),
             spilling: HashMap::new(),
             pending: 0,
+            pins: 0,
             reclaiming: false,
         }
     }
@@ -234,11 +237,6 @@ impl Inner {
     }
 }
 
-enum Held {
-    Payload(Arc<dyn Payload>),
-    Stored(Encoded, Digest, Arc<File>),
-}
-
 struct Reserved {
     id: u32,
     payload: Vec<u8>,
@@ -292,11 +290,7 @@ impl SpillStore {
         Ok(StoreId::new(id))
     }
 
-    pub(crate) fn insert_encoded<T: Decode>(&self, bytes: Vec<u8>) -> Result<StoreId<T>, Error> {
-        if !T::validate(&bytes) {
-            return Err(Error::Corrupt);
-        }
-        let digest = Digest::of(&bytes);
+    pub fn spill_writer(self: &Arc<Self>, length: u64) -> Result<SpilledWriter, Error> {
         let (id, encoded, handle, path, stamp) = {
             let mut inner = self.inner();
             while inner.reclaiming {
@@ -308,7 +302,7 @@ impl SpillStore {
             let stamp = inner.stamp;
             let encoded = Encoded {
                 offset: inner.length,
-                length: bytes.len() as u64,
+                length,
             };
             inner.scratch()?.reserve(encoded.offset + encoded.length)?;
             inner.length += encoded.length;
@@ -316,108 +310,67 @@ impl SpillStore {
             inner.pending += 1;
             (id, encoded, inner.handle(), inner.path(), stamp)
         };
-        if let Err(error) = Scratch::pwrite(&handle, encoded.offset, &bytes) {
-            let mut inner = self.inner();
-            inner.pending -= 1;
-            drop(inner);
-            self.changed.notify_all();
-            return Err(Error::Spill {
-                path,
-                detail: error.to_string(),
-            });
-        }
-        let mut inner = self.inner();
-        inner.pending -= 1;
-        inner.spilled += encoded.length;
-        inner.entries.insert(
+        Ok(SpilledWriter {
+            store: Arc::clone(self),
             id,
-            Slot::Spilled {
-                encoded,
-                digest,
-                stamp,
-            },
-        );
-        drop(inner);
-        self.changed.notify_all();
-        Ok(StoreId::new(id))
+            encoded,
+            handle,
+            path,
+            stamp,
+            written: 0,
+            digester: Some(Digester::new()),
+            done: false,
+        })
     }
 
-    pub fn encoded(&self, id: u32) -> Option<Vec<u8>> {
-        let mut attempts = 0;
-        loop {
-            let (held, resident, stamp) = {
-                let mut inner = self.inner();
-                inner.stamp += 1;
-                let stamp = inner.stamp;
-                let handle = inner.scratch.as_ref().map(Scratch::handle);
-                let slot = inner.entries.get_mut(&id)?;
-                slot.touch(stamp);
-                let resident = matches!(slot, Slot::Resident { .. });
-                let held = match slot {
-                    Slot::Resident {
-                        payload,
-                        encoded: None,
-                        ..
-                    } => Held::Payload(Arc::clone(payload)),
-                    Slot::Resident {
-                        encoded: Some(encoded),
-                        digest,
-                        ..
-                    } => Held::Stored(
-                        *encoded,
-                        digest.expect("an encoded resident carries its digest"),
-                        handle.expect("an encoded entry implies a scratch"),
-                    ),
-                    Slot::Spilled {
-                        encoded, digest, ..
-                    } => Held::Stored(
-                        *encoded,
-                        *digest,
-                        handle.expect("an encoded entry implies a scratch"),
-                    ),
-                };
-                (held, resident, stamp)
-            };
-            match held {
-                Held::Payload(payload) => return Some(payload.encode()),
-                Held::Stored(encoded, digest, handle) => {
-                    if let Some(bytes) = fetch(&handle, encoded, digest) {
-                        if resident {
-                            let mut inner = self.inner();
-                            inner.lru.push(Reverse((stamp, id)));
-                        }
-                        return Some(bytes);
-                    }
-                    attempts += 1;
-                    if attempts >= READ_ATTEMPTS {
-                        return self.encoded_fallback(id);
-                    }
-                }
-            }
+    pub fn source(self: &Arc<Self>, id: u32) -> Option<(u64, Box<dyn Read + Send>)> {
+        enum Held {
+            Payload(Arc<dyn Payload>, u64),
+            Stored(Encoded),
         }
-    }
-
-    fn encoded_fallback(&self, id: u32) -> Option<Vec<u8>> {
-        let mut inner = self.inner();
-        while inner.reclaiming {
-            inner = self.wait(inner);
-        }
-        inner.stamp += 1;
-        let stamp = inner.stamp;
-        let (encoded, resident) = {
+        let held = {
+            let mut inner = self.inner();
+            inner.stamp += 1;
+            let stamp = inner.stamp;
             let slot = inner.entries.get_mut(&id)?;
             slot.touch(stamp);
-            (
-                slot.encoded()
-                    .expect("the fallback only serves encoded slots"),
-                matches!(slot, Slot::Resident { .. }),
-            )
+            let resident = matches!(slot, Slot::Resident { .. });
+            let held = match slot {
+                Slot::Resident {
+                    payload,
+                    bytes,
+                    encoded: None,
+                    ..
+                } => Held::Payload(Arc::clone(payload), *bytes),
+                _ => Held::Stored(slot.encoded().expect("an encoded slot holds its encoding")),
+            };
+            if matches!(held, Held::Stored(_)) {
+                inner.pins += 1;
+            }
+            if resident {
+                inner.lru.push(Reverse((stamp, id)));
+            }
+            held
         };
-        let bytes = inner.bytes(encoded).ok()?.to_vec();
-        if resident {
-            inner.lru.push(Reverse((stamp, id)));
+        match held {
+            Held::Payload(payload, bytes) => Some((bytes, Box::new(Cursor::new(payload.encode())))),
+            Held::Stored(encoded) => {
+                let handle = {
+                    let inner = self.inner();
+                    inner.handle()
+                };
+                Some((
+                    encoded.length,
+                    Box::new(RangeReader {
+                        store: Arc::clone(self),
+                        handle,
+                        encoded,
+                        at: 0,
+                        pinned: true,
+                    }),
+                ))
+            }
         }
-        Some(bytes)
     }
 
     pub fn load<T: Decode>(&self, id: StoreId<T>) -> Result<Arc<T>, Error> {
@@ -441,8 +394,8 @@ impl SpillStore {
             let outcome = payload.into_any().downcast::<T>();
             return outcome.map_err(|_| inner.format());
         }
-        let held = match inner.entries.get(&raw) {
-            Some(slot) => Held::Stored(
+        let (encoded, digest, handle) = match inner.entries.get(&raw) {
+            Some(slot) => (
                 slot.encoded().expect("a spilled slot holds its encoding"),
                 slot.digest().expect("a spilled slot carries its digest"),
                 inner.handle(),
@@ -451,9 +404,6 @@ impl SpillStore {
         };
         let path = inner.path();
         drop(inner);
-        let Held::Stored(encoded, digest, handle) = held else {
-            unreachable!("a spilled slot is never a payload")
-        };
         let mut fetched = None;
         let mut attempts = 0;
         while fetched.is_none() {
@@ -749,7 +699,7 @@ impl SpillStore {
 
     fn reclaim(&self) -> Result<(), Error> {
         let mut inner = self.inner();
-        if inner.reclaiming || inner.scratch.is_none() {
+        if inner.reclaiming || inner.scratch.is_none() || inner.pins > 0 {
             return Ok(());
         }
         if inner.length <= self.budget.saturating_mul(RECLAIM_FACTOR)
@@ -815,6 +765,184 @@ impl SpillStore {
         self.changed
             .wait(guard)
             .unwrap_or_else(|error| error.into_inner())
+    }
+}
+
+pub struct SpilledWriter {
+    store: Arc<SpillStore>,
+    id: u32,
+    encoded: Encoded,
+    handle: Arc<File>,
+    path: PathBuf,
+    stamp: u64,
+    written: u64,
+    digester: Option<Digester>,
+    done: bool,
+}
+
+impl SpilledWriter {
+    pub fn store(&self) -> Arc<SpillStore> {
+        Arc::clone(&self.store)
+    }
+
+    pub fn reader(&self) -> RangeReader {
+        RangeReader {
+            store: Arc::clone(&self.store),
+            handle: Arc::clone(&self.handle),
+            encoded: self.encoded,
+            at: 0,
+            pinned: false,
+        }
+    }
+
+    pub fn commit<T: Decode>(mut self) -> Result<StoreId<T>, Error> {
+        self.publish()?;
+        Ok(StoreId::new(self.id))
+    }
+
+    pub fn finish<T: Decode>(mut self) -> Result<StoreId<T>, Error> {
+        if self.written != self.encoded.length {
+            self.abort();
+            return Err(Error::Corrupt);
+        }
+        let valid = {
+            let mut source = self.reader();
+            T::validate(&mut source)
+        };
+        if !valid {
+            self.abort();
+            return Err(Error::Corrupt);
+        }
+        self.publish()?;
+        Ok(StoreId::new(self.id))
+    }
+
+    fn publish(&mut self) -> Result<(), Error> {
+        if self.done || self.written != self.encoded.length {
+            self.abort();
+            return Err(Error::Corrupt);
+        }
+        let digester = self
+            .digester
+            .take()
+            .expect("a writer digests until it publishes");
+        let digest = digester.finish();
+        {
+            let mut inner = self.store.inner();
+            inner.pending -= 1;
+            inner.spilled += self.encoded.length;
+            inner.entries.insert(
+                self.id,
+                Slot::Spilled {
+                    encoded: self.encoded,
+                    digest,
+                    stamp: self.stamp,
+                },
+            );
+        }
+        self.done = true;
+        self.store.changed.notify_all();
+        Ok(())
+    }
+
+    fn abort(&mut self) {
+        if !self.done {
+            self.done = true;
+            {
+                let mut inner = self.store.inner();
+                inner.pending -= 1;
+            }
+            self.store.changed.notify_all();
+        }
+    }
+}
+
+impl Write for SpilledWriter {
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        if self.done || self.written + bytes.len() as u64 > self.encoded.length {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::InvalidInput,
+                "a spill writer holds exactly its reserved length",
+            ));
+        }
+        Scratch::pwrite(&self.handle, self.encoded.offset + self.written, bytes).map_err(
+            |error| {
+                std::io::Error::new(
+                    std::io::ErrorKind::StorageFull,
+                    format!("{}: {error}", self.path.display()),
+                )
+            },
+        )?;
+        if let Some(digester) = self.digester.as_mut() {
+            digester.update(bytes);
+        }
+        self.written += bytes.len() as u64;
+        Ok(bytes.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+impl Drop for SpilledWriter {
+    fn drop(&mut self) {
+        self.abort();
+    }
+}
+
+pub struct RangeReader {
+    store: Arc<SpillStore>,
+    handle: Arc<File>,
+    encoded: Encoded,
+    at: u64,
+    pinned: bool,
+}
+
+impl Read for RangeReader {
+    fn read(&mut self, buffer: &mut [u8]) -> std::io::Result<usize> {
+        let remaining = self.encoded.length.saturating_sub(self.at);
+        let want = (buffer.len() as u64).min(remaining) as usize;
+        if want == 0 {
+            return Ok(0);
+        }
+        Scratch::pread(
+            &self.handle,
+            self.encoded.offset + self.at,
+            &mut buffer[..want],
+        )?;
+        self.at += want as u64;
+        Ok(want)
+    }
+}
+
+impl Seek for RangeReader {
+    fn seek(&mut self, position: SeekFrom) -> std::io::Result<u64> {
+        let target = match position {
+            SeekFrom::Start(offset) => offset as i64,
+            SeekFrom::Current(offset) => self.at as i64 + offset,
+            SeekFrom::End(offset) => self.encoded.length as i64 + offset,
+        };
+        if target < 0 || target as u64 > self.encoded.length {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::InvalidInput,
+                "a range reader stays inside its entry",
+            ));
+        }
+        self.at = target as u64;
+        Ok(self.at)
+    }
+}
+
+impl Drop for RangeReader {
+    fn drop(&mut self) {
+        if self.pinned {
+            {
+                let mut inner = self.store.inner();
+                inner.pins = inner.pins.saturating_sub(1);
+            }
+            self.store.changed.notify_all();
+        }
     }
 }
 

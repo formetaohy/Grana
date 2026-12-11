@@ -1,4 +1,5 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
+use std::sync::Arc;
 
 use bytemuck::{Pod, Zeroable};
 use glam::Vec3;
@@ -25,6 +26,8 @@ const PARTS: &[Part] = &[
 ];
 
 const CHUNK_QUADS: usize = 1 << 16;
+const SEGMENT_BUDGET: u64 = 256 << 20;
+const SEGMENT_LIMIT: usize = 1 << 20;
 const INDICES: [usize; 6] = [0, 1, 2, 0, 2, 3];
 
 const BLEND: BlendState = BlendState {
@@ -55,7 +58,7 @@ struct SectionPlaneData {
     origin: [f32; 4],
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 struct PlaneKey {
     normal: [u32; 3],
     right: [u32; 3],
@@ -84,6 +87,19 @@ struct Indices {
     geometry: u64,
     normal: [u32; 3],
     objects: Vec<SectionIndex>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+struct SegmentKey {
+    layer: LayerKey,
+    geometry: u64,
+    object: u32,
+    plane: PlaneKey,
+}
+
+struct Segment {
+    corners: Arc<Vec<[f32; 2]>>,
+    seq: u64,
 }
 
 struct Chunk {
@@ -190,6 +206,9 @@ pub(crate) struct Sections {
     visibility: Option<Visibility>,
     styles: Option<(u64, u64)>,
     indices: HashMap<LayerKey, Indices>,
+    segments: HashMap<SegmentKey, Segment>,
+    segment_bytes: u64,
+    clock: u64,
     cutter: SectionCutter,
     chunks: Vec<Chunk>,
     index: Buffer,
@@ -278,6 +297,9 @@ impl Sections {
             visibility: None,
             styles: None,
             indices: HashMap::new(),
+            segments: HashMap::new(),
+            segment_bytes: 0,
+            clock: 0,
             cutter: SectionCutter::new(),
             chunks: Vec::new(),
             index,
@@ -292,6 +314,8 @@ impl Sections {
         self.visibility = None;
         self.styles = None;
         self.indices.clear();
+        self.segments.clear();
+        self.segment_bytes = 0;
         for chunk in &mut self.chunks {
             chunk.quads = 0;
         }
@@ -403,7 +427,9 @@ impl Sections {
     fn cut(&mut self, scene: &SceneFrame<'_>, plane: SectionPlane) {
         self.indices
             .retain(|key, _| scene.layers.iter().any(|layer| layer.key == *key));
+        let plane_key = PlaneKey::of(plane);
         let mut quads = Vec::new();
+        let mut pinned: HashSet<SegmentKey> = HashSet::new();
         for layer in scene.layers {
             let indices = self
                 .indices
@@ -420,15 +446,70 @@ impl Sections {
                 if !layer.styles[object].visible() {
                     continue;
                 }
+                let key = SegmentKey {
+                    layer: layer.key,
+                    geometry: layer.geometry,
+                    object: object as u32,
+                    plane: plane_key,
+                };
+                pinned.insert(key);
+                let corners = match self.segments.get(&key) {
+                    Some(segment) => {
+                        let corners = Arc::clone(&segment.corners);
+                        self.clock += 1;
+                        let seq = self.clock;
+                        if let Some(segment) = self.segments.get_mut(&key) {
+                            segment.seq = seq;
+                        }
+                        corners
+                    }
+                    None => {
+                        quads.clear();
+                        self.cutter
+                            .cut_indexed(&layer.mesh, object, &plane, index, &mut quads);
+                        if quads.is_empty() {
+                            Arc::new(Vec::new())
+                        } else {
+                            let corners = Arc::new(quads.clone());
+                            self.clock += 1;
+                            let seq = self.clock;
+                            self.segment_bytes += (corners.len() * size_of::<[f32; 2]>()) as u64;
+                            self.segments.insert(
+                                key,
+                                Segment {
+                                    corners: Arc::clone(&corners),
+                                    seq,
+                                },
+                            );
+                            corners
+                        }
+                    }
+                };
                 let style_index = layer.pick_base + object as u32;
-                quads.clear();
-                self.cutter
-                    .cut_indexed(&layer.mesh, object, &plane, index, &mut quads);
-                for quad in quads.as_chunks::<4>().0 {
-                    self.corners.extend_from_slice(quad);
-                    self.quad_styles.push(style_index);
-                }
+                self.corners.extend_from_slice(&corners);
+                self.quad_styles
+                    .resize(self.quad_styles.len() + corners.len() / 4, style_index);
             }
+        }
+        self.evict(&pinned);
+    }
+
+    fn evict(&mut self, pinned: &HashSet<SegmentKey>) {
+        while self.segment_bytes > SEGMENT_BUDGET || self.segments.len() > SEGMENT_LIMIT {
+            let victim = self
+                .segments
+                .iter()
+                .filter(|(key, _)| !pinned.contains(*key))
+                .min_by_key(|(_, segment)| segment.seq)
+                .map(|(key, _)| *key);
+            let Some(key) = victim else {
+                break;
+            };
+            let segment = self
+                .segments
+                .remove(&key)
+                .expect("an evicted segment exists");
+            self.segment_bytes -= (segment.corners.len() * size_of::<[f32; 2]>()) as u64;
         }
     }
 

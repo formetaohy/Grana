@@ -1374,33 +1374,32 @@ impl ObjectSet {
     }
 
     pub(crate) fn state(&self) -> SetState {
-        SetState {
-            id: self.id.raw(),
-            key: self.key.clone(),
-            kind: self.kind,
-            name: self.name.clone(),
-            channel: self.channel,
-            color: self.color,
-            visible: self.visible,
-            labels: self.labels,
-            label: self.label,
-            hidden: Arc::clone(&self.hidden),
-            opacity: self.opacity,
-            material: self.material,
-            params: self.params,
-            track_style: self.track_style,
-            tracks: self.tracks.as_ref().map(TrackLayer::shared_set),
-            object_color: self.object_coloring.state(),
-            track_color: self.track_coloring.state(),
-            classifier: self.classifier.as_ref().map(Classifier::state),
-            grouping: self.grouping.clone(),
-            object_coloc: self.object_coloc.clone(),
-            label_export: self.label_export.clone(),
-            localization: self.localization.clone(),
-            alignment: self.alignment.clone(),
-            seeds: self.seeds.clone(),
-            frames: self
-                .frames
+        SetState::new(
+            self.id.raw(),
+            self.key.clone(),
+            self.kind,
+            self.name.clone(),
+            self.channel,
+            self.color,
+            self.visible,
+            self.labels,
+            self.label,
+            Arc::clone(&self.hidden),
+            self.opacity,
+            self.material,
+            self.params,
+            self.track_style,
+            self.tracks.as_ref().map(TrackLayer::shared_set),
+            self.object_coloring.state(),
+            self.track_coloring.state(),
+            self.classifier.as_ref().map(Classifier::state),
+            self.grouping.clone(),
+            self.object_coloc.clone(),
+            self.label_export.clone(),
+            self.localization.clone(),
+            self.alignment.clone(),
+            self.seeds.clone(),
+            self.frames
                 .iter()
                 .map(|slot| {
                     if self.provenance.is_traced() {
@@ -1410,8 +1409,7 @@ impl ObjectSet {
                     }
                 })
                 .collect(),
-            relations: self
-                .relations
+            self.relations
                 .iter()
                 .map(|relation| {
                     RelationState::new(
@@ -1422,12 +1420,12 @@ impl ObjectSet {
                     )
                 })
                 .collect(),
-            visibility: self.visibility.clone(),
-            provenance: self.provenance.clone(),
-            version: self.version,
-            curation: Arc::clone(&self.curation),
-            document: self.document,
-        }
+            self.visibility.clone(),
+            self.provenance.clone(),
+            self.version,
+            Arc::clone(&self.curation),
+            self.document,
+        )
     }
 
     pub(crate) fn restore(
@@ -1435,7 +1433,7 @@ impl ObjectSet {
         dataset: &Dataset,
         stamps: &mut Revisions,
     ) -> Result<Self, grana_i18n::Fault> {
-        let SetState {
+        let (
             id,
             key,
             kind,
@@ -1467,7 +1465,7 @@ impl ObjectSet {
             version,
             curation,
             document,
-        } = state;
+        ) = state.into_parts();
         assert_eq!(
             params.kind(),
             kind,

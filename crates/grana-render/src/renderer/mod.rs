@@ -527,7 +527,7 @@ impl Renderer {
         let plan = reserve::Plan::of(
             pyramid,
             reserve::Allocation::Export {
-                slots: detail.bricks + 1,
+                slots: detail.bricks() + 1,
                 ceiling,
                 surface,
             },
@@ -563,7 +563,7 @@ impl Renderer {
         let least = reserve::Plan::of(
             pyramid,
             reserve::Allocation::Export {
-                slots: detail.bricks + 1,
+                slots: detail.bricks() + 1,
                 ceiling,
                 surface,
             },
@@ -576,10 +576,10 @@ impl Renderer {
             device.limits().max_texture_dimension_3d,
         )?;
         let room = least.slots().capacity();
-        let streaming = detail.bricks + 1 > room;
+        let streaming = detail.bricks() + 1 > room;
         self.total = total;
         self.ceiling = total;
-        self.wanted = (detail.bricks + 1).min(room);
+        self.wanted = (detail.bricks() + 1).min(room);
         self.streaming = streaming;
         self.export_ceiling = ceiling;
         self.export_surface = surface;

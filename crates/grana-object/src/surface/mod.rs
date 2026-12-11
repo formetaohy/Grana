@@ -425,18 +425,14 @@ impl SurfaceSet {
         self.geometry.load()
     }
 
-    pub fn geometry_bytes(&self) -> Vec<u8> {
-        self.geometry
-            .copy()
-            .expect("a packed mesh geometry re-encodes deterministically")
+    pub fn geometry_source(&self) -> Option<(u64, Box<dyn std::io::Read + Send>)> {
+        self.geometry.source()
     }
 
-    pub fn topology_bytes(&self) -> Option<Vec<u8>> {
-        self.topology.as_ref().map(|topology| {
-            topology
-                .copy()
-                .expect("a surface topology re-encodes deterministically")
-        })
+    pub fn topology_source(&self) -> Option<(u64, Box<dyn std::io::Read + Send>)> {
+        self.topology
+            .as_ref()
+            .and_then(|topology| topology.source())
     }
 
     pub fn triangles(&self) -> usize {

@@ -871,26 +871,26 @@ fn write_streams(
     exposure: f32,
 ) -> Result<(), String> {
     let mut bytes = Vec::with_capacity(
-        (streams.first.len()
-            + streams.second.len()
-            + streams.states.len()
-            + streams.counts.len()
-            + streams.squares.len())
+        (streams.first().len()
+            + streams.second().len()
+            + streams.states().len()
+            + streams.counts().len()
+            + streams.squares().len())
             * 4,
     );
-    for value in &streams.first {
+    for value in streams.first() {
         bytes.extend_from_slice(&value.to_ne_bytes());
     }
-    for value in &streams.second {
+    for value in streams.second() {
         bytes.extend_from_slice(&value.to_ne_bytes());
     }
-    for value in &streams.states {
+    for value in streams.states() {
         bytes.extend_from_slice(&value.to_ne_bytes());
     }
-    for value in &streams.counts {
+    for value in streams.counts() {
         bytes.extend_from_slice(&value.to_ne_bytes());
     }
-    for value in &streams.squares {
+    for value in streams.squares() {
         bytes.extend_from_slice(&value.to_ne_bytes());
     }
     let path = output.join(format!("{stem}-streams.bin"));
@@ -898,7 +898,9 @@ fn write_streams(
         .map_err(|error| format!("failed to write {}: {error}", path.display()))?;
     let meta = format!(
         "width = {}\nheight = {}\nexposure = {:.6}\n",
-        streams.size[0], streams.size[1], exposure
+        streams.size()[0],
+        streams.size()[1],
+        exposure
     );
     let path = output.join(format!("{stem}-streams.toml"));
     std::fs::write(&path, meta)

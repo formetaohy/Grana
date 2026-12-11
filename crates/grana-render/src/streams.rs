@@ -3,15 +3,39 @@ use std::sync::mpsc;
 use wgpu::{Buffer, BufferDescriptor, BufferUsages, Device, MapMode, Queue, SubmissionIndex};
 
 pub struct Streams {
-    pub first: Vec<f32>,
-    pub second: Vec<f32>,
-    pub states: Vec<u32>,
-    pub counts: Vec<u32>,
-    pub squares: Vec<f32>,
-    pub size: [u32; 2],
+    first: Vec<f32>,
+    second: Vec<f32>,
+    states: Vec<u32>,
+    counts: Vec<u32>,
+    squares: Vec<f32>,
+    size: [u32; 2],
 }
 
 impl Streams {
+    pub fn first(&self) -> &[f32] {
+        &self.first
+    }
+
+    pub fn second(&self) -> &[f32] {
+        &self.second
+    }
+
+    pub fn states(&self) -> &[u32] {
+        &self.states
+    }
+
+    pub fn counts(&self) -> &[u32] {
+        &self.counts
+    }
+
+    pub fn squares(&self) -> &[f32] {
+        &self.squares
+    }
+
+    pub fn size(&self) -> [u32; 2] {
+        self.size
+    }
+
     pub fn pixels(&self) -> usize {
         self.size[0] as usize * self.size[1] as usize
     }

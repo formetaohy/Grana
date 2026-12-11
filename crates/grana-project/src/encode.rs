@@ -243,16 +243,16 @@ impl Encode for CameraState {
 
 impl Encode for SceneState {
     fn encode(&self, writer: &mut Encoder<'_>) {
-        self.channels.encode(writer);
-        self.derived.encode(writer);
-        writer.count(self.selected);
-        self.shading.encode(writer);
-        writer.f32(self.exposure);
-        self.region.encode(writer);
-        self.clip.encode(writer);
-        writer.u64(self.mask.unwrap_or(0));
-        writer.f32(self.mask_radius);
-        match self.mask_filter {
+        self.channels().encode(writer);
+        self.derived().encode(writer);
+        writer.count(self.selected());
+        self.shading().encode(writer);
+        writer.f32(self.exposure());
+        self.region().encode(writer);
+        self.clip().encode(writer);
+        writer.u64(self.mask().unwrap_or(0));
+        writer.f32(self.mask_radius());
+        match self.mask_filter() {
             Some(filter) => {
                 writer.bool(true);
                 writer.u64(filter.target().raw());
@@ -264,14 +264,14 @@ impl Encode for SceneState {
             }
             None => writer.bool(false),
         }
-        writer.u32(self.time);
-        self.selections.encode(writer);
-        self.sets.encode(writer);
-        self.coloc.encode(writer);
-        self.drifts.encode(writer);
-        self.registration.encode(writer);
-        self.annotations.encode(writer);
-        writer.u8(self.calibration.index());
+        writer.u32(self.time());
+        self.selections().encode(writer);
+        self.sets().encode(writer);
+        self.coloc().encode(writer);
+        self.drifts().encode(writer);
+        self.registration().encode(writer);
+        self.annotations().encode(writer);
+        writer.u8(self.calibration().index());
     }
 }
 
@@ -526,43 +526,43 @@ impl Encode for ItemState {
 
 impl Encode for SetState {
     fn encode(&self, writer: &mut Encoder<'_>) {
-        writer.u64(self.id);
-        writer.u8(self.kind.index() as u8);
-        writer.string(self.key.as_str());
-        writer.string(&self.name);
-        writer.count(self.channel);
-        for value in self.color {
+        writer.u64(self.id());
+        writer.u8(self.kind().index() as u8);
+        writer.string(self.key().as_str());
+        writer.string(self.name());
+        writer.count(self.channel());
+        for value in self.color() {
             writer.f32(value);
         }
-        writer.bool(self.visible);
-        writer.bool(self.labels);
-        self.label.encode(writer);
-        writer.count(self.hidden.len());
-        for ids in self.hidden.iter() {
+        writer.bool(self.visible());
+        writer.bool(self.labels());
+        self.label().encode(writer);
+        writer.count(self.hidden().len());
+        for ids in self.hidden().iter() {
             ids.encode(writer);
         }
-        writer.f32(self.opacity);
-        writer.f32(self.material.roughness());
-        writer.f32(self.material.metallic());
-        self.params.encode(writer);
-        self.track_style.encode(writer);
-        self.tracks.encode(writer);
-        self.object_color.encode(writer);
-        self.track_color.encode(writer);
-        self.classifier.encode(writer);
-        self.grouping.encode(writer);
-        self.object_coloc.encode(writer);
-        self.label_export.encode(writer);
-        self.localization.encode(writer);
-        self.alignment.encode(writer);
-        self.seeds.encode(writer);
-        self.frames.encode(writer);
-        self.relations.encode(writer);
-        self.provenance.encode(writer);
-        writer.u32(self.version);
-        self.curation.encode(writer);
-        writer.u64(self.document.raw());
-        self.visibility.encode(writer);
+        writer.f32(self.opacity());
+        writer.f32(self.material().roughness());
+        writer.f32(self.material().metallic());
+        self.params().encode(writer);
+        self.track_style().encode(writer);
+        self.tracks().encode(writer);
+        self.object_color().encode(writer);
+        self.track_color().encode(writer);
+        self.classifier().encode(writer);
+        self.grouping().encode(writer);
+        self.object_coloc().encode(writer);
+        self.label_export().encode(writer);
+        self.localization().encode(writer);
+        self.alignment().encode(writer);
+        self.seeds().encode(writer);
+        self.frames().encode(writer);
+        self.relations().encode(writer);
+        self.provenance().encode(writer);
+        writer.u32(self.version());
+        self.curation().encode(writer);
+        writer.u64(self.document().raw());
+        self.visibility().encode(writer);
     }
 }
 
@@ -1206,8 +1206,8 @@ impl Encode for grana_scene::Frame {
         match self {
             grana_scene::Frame::Paged { page, .. } => {
                 writer.u8(TAG_SPOTS);
-                match page.copy() {
-                    Some(bytes) => writer.blob(&bytes),
+                match page.source() {
+                    Some((length, mut source)) => writer.blob_from(length as usize, &mut source),
                     None => writer.fail("a paged localization frame keeps its bytes"),
                 }
             }
@@ -1272,14 +1272,17 @@ impl Encode for SurfaceSet {
         self.ids().encode(writer);
         self.objects().encode(writer);
         writer.step();
-        writer.blob(&self.geometry_bytes());
+        match self.geometry_source() {
+            Some((length, mut source)) => writer.blob_from(length as usize, &mut source),
+            None => writer.fail("the surface geometry keeps its bytes"),
+        }
         self.intensities().encode(writer);
-        match self.topology_bytes() {
+        match self.topology_source() {
             None => writer.u8(0),
-            Some(bytes) => {
+            Some((length, mut source)) => {
                 writer.u8(1);
                 writer.step();
-                writer.blob(&bytes);
+                writer.blob_from(length as usize, &mut source);
                 writer.count(self.leaves().len());
                 for leaves in self.leaves() {
                     writer.count(leaves.len());
@@ -1328,7 +1331,10 @@ impl Encode for FilamentSet {
         self.objects().encode(writer);
         self.skeletons().encode(writer);
         writer.step();
-        writer.blob(&self.geometry_bytes());
+        match self.geometry_source() {
+            Some((length, mut source)) => writer.blob_from(length as usize, &mut source),
+            None => writer.fail("the filament geometry keeps its bytes"),
+        }
         self.intensities().encode(writer);
     }
 }

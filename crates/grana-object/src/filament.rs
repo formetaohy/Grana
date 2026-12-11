@@ -441,10 +441,8 @@ impl FilamentSet {
         self.geometry.load()
     }
 
-    pub fn geometry_bytes(&self) -> Vec<u8> {
-        self.geometry
-            .copy()
-            .expect("a packed mesh geometry re-encodes deterministically")
+    pub fn geometry_source(&self) -> Option<(u64, Box<dyn std::io::Read + Send>)> {
+        self.geometry.source()
     }
 
     pub fn reidentified(&self, ids: ObjectIds) -> Self {

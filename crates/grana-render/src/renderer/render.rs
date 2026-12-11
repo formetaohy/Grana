@@ -7,7 +7,7 @@ use super::timing::{self, Begin};
 use super::view::View;
 use super::*;
 use crate::profile::{self, Marks};
-use glam::Mat4;
+use glam::{Mat4, Vec3};
 
 struct Gpu<'a> {
     device: &'a Device,
@@ -330,16 +330,12 @@ impl Renderer {
             "the requested frame lies inside the time series"
         );
         *sliced = shot.slice;
-        sections.prepare(
-            device,
-            upload,
-            layouts,
-            scene,
-            frame
-                .camera
-                .slice()
-                .map(|slice| slice.plane(frame.camera.pivot())),
-        );
+        let slice_plane = frame.camera.slice().map(|slice| {
+            let level = resources.pyramid.level(0);
+            let index = level.slice_index(slice.axis(), frame.camera.pivot().to_array());
+            slice.plane(Vec3::from(level.slice_center(slice.axis(), index)))
+        });
+        sections.prepare(device, upload, layouts, scene, slice_plane);
         let forgotten = resources.atlas.remember(frame.time);
         resources.drop_hollows(&forgotten);
         if switched {
@@ -443,6 +439,7 @@ impl Renderer {
             camera: frame.camera,
             region: frame.region,
             clip: frame.clip,
+            slice: slice_plane,
             view,
             time: frame.time,
             ladder: plan::ladder(&resources.bricks, outlook.window),

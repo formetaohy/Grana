@@ -1,4 +1,4 @@
-use std::io::Write;
+use std::io::{Read, Write};
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use crate::FAULT_CANCELLED;
@@ -124,6 +124,32 @@ impl<'a> Encoder<'a> {
     pub fn blob(&mut self, bytes: &[u8]) {
         self.count(bytes.len());
         self.push(bytes);
+    }
+
+    pub fn blob_from(&mut self, length: usize, source: &mut dyn Read) {
+        self.count(length);
+        let mut chunk = [0u8; 256 * 1024];
+        let mut left = length;
+        while left > 0 {
+            if self.fault.is_some() {
+                return;
+            }
+            let want = left.min(chunk.len());
+            match source.read(&mut chunk[..want]) {
+                Ok(0) => {
+                    self.fault = Some("the binary source ended before its length".to_string());
+                    return;
+                }
+                Ok(read) => {
+                    self.push(&chunk[..read]);
+                    left -= read;
+                }
+                Err(error) => {
+                    self.fault = Some(error.to_string());
+                    return;
+                }
+            }
+        }
     }
 
     pub fn raw(&mut self, bytes: &[u8]) {

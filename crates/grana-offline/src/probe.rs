@@ -56,18 +56,18 @@ pub(crate) fn scan(scan: Scan<'_>) -> Result<Option<Probe>, grana_i18n::Fault> {
         .collect::<Vec<_>>();
     for (_, levels) in views.iter_mut() {
         for demand in levels.iter_mut() {
-            demand.bricks.sort_unstable();
+            demand.bricks_mut().sort_unstable();
         }
     }
     let total = views
         .iter()
         .flat_map(|(_, levels)| levels.iter())
-        .map(|demand| demand.bricks.len())
+        .map(|demand| demand.bricks().len())
         .sum::<usize>() as u32;
     let finest = views
         .iter()
         .flat_map(|(_, levels)| levels.iter())
-        .map(|demand| demand.level)
+        .map(|demand| demand.level())
         .min()
         .unwrap_or(0);
     let mut visited = 0u32;
@@ -79,14 +79,14 @@ pub(crate) fn scan(scan: Scan<'_>) -> Result<Option<Probe>, grana_i18n::Fault> {
         let warps = scene.drift_warps(*time);
         let mut count = 0usize;
         for demand in levels {
-            let grid = BrickGrid::new(pyramid.level(demand.level).extent());
-            for chunk in demand.bricks.chunks(CHUNK) {
+            let grid = BrickGrid::new(pyramid.level(demand.level()).extent());
+            for chunk in demand.bricks().chunks(CHUNK) {
                 if cancel.load(Ordering::Relaxed) {
                     return Ok(None);
                 }
                 let mut fresh = Vec::with_capacity(chunk.len());
                 for index in chunk {
-                    match known.get(&(*time, demand.level, *index)) {
+                    match known.get(&(*time, demand.level(), *index)) {
                         Some(true) => {}
                         Some(false) => count += 1,
                         None => fresh.push(*index),
@@ -100,7 +100,7 @@ pub(crate) fn scan(scan: Scan<'_>) -> Result<Option<Probe>, grana_i18n::Fault> {
                     .par_iter()
                     .map(|index| {
                         let request =
-                            BrickRequest::new(*time, demand.level, grid.coord(*index as usize));
+                            BrickRequest::new(*time, demand.level(), grid.coord(*index as usize));
                         let Some(fill) = bricks
                             .empty(request, &warps)
                             .map_err(|error| grana_i18n::Fault::external(error.to_string()))?
@@ -120,7 +120,7 @@ pub(crate) fn scan(scan: Scan<'_>) -> Result<Option<Probe>, grana_i18n::Fault> {
                     })
                     .collect::<Result<Vec<_>, grana_i18n::Fault>>()?;
                 for (index, packed, hollow) in probed {
-                    known.insert((*time, demand.level, index), hollow);
+                    known.insert((*time, demand.level(), index), hollow);
                     if hollow {
                         continue;
                     }
@@ -140,10 +140,7 @@ pub(crate) fn scan(scan: Scan<'_>) -> Result<Option<Probe>, grana_i18n::Fault> {
         counts.push(count);
     }
     Ok(Some(Probe {
-        detail: Detail {
-            level: finest,
-            bricks: counts.iter().copied().max().unwrap_or(0),
-        },
+        detail: Detail::new(finest, counts.iter().copied().max().unwrap_or(0)),
         hollow: group(&known),
         cache,
     }))

@@ -76,25 +76,18 @@ pub(crate) fn residency(plan: &Plan, pyramid: &Pyramid, volume: bool) -> Result<
     );
     if !volume {
         return Ok(Needed {
-            detail: grana_render::Detail {
-                level: pyramid.level_count() - 1,
-                bricks: 0,
-            },
+            detail: grana_render::Detail::new(pyramid.level_count() - 1, 0),
             levels: Vec::new(),
         });
     }
     let size = plan.size.to_array();
-    let mut detail = grana_render::Detail {
-        level: pyramid.level_count() - 1,
-        bricks: 0,
-    };
+    let mut detail = grana_render::Detail::new(pyramid.level_count() - 1, 0);
     let mut levels = Vec::with_capacity(plan.poses.len());
     for pose in &plan.poses {
         let camera = camera(&pose.camera);
         let held = grana_render::residency(pyramid, &camera, size, plan.region);
-        detail.bricks = detail.bricks.max(held.detail.bricks);
-        detail.level = detail.level.min(held.detail.level);
-        levels.push(held.detail.level);
+        detail.absorb(held.detail());
+        levels.push(held.detail().level());
     }
     Ok(Needed { detail, levels })
 }
@@ -102,10 +95,7 @@ pub(crate) fn residency(plan: &Plan, pyramid: &Pyramid, volume: bool) -> Result<
 pub(crate) fn fitted(plan: &Plan, pyramid: &Pyramid, capacity: usize) -> Result<Needed, Fault> {
     let size = plan.size.to_array();
     let coarsest = pyramid.level_count() - 1;
-    let mut detail = grana_render::Detail {
-        level: coarsest,
-        bricks: 0,
-    };
+    let mut detail = grana_render::Detail::new(coarsest, 0);
     let mut levels = Vec::with_capacity(plan.poses.len());
     for pose in &plan.poses {
         let camera = camera(&pose.camera);
@@ -118,9 +108,8 @@ pub(crate) fn fitted(plan: &Plan, pyramid: &Pyramid, capacity: usize) -> Result<
                 capacity,
             },
         )?;
-        detail.level = detail.level.min(held.level);
-        detail.bricks = detail.bricks.max(held.bricks);
-        levels.push(held.level);
+        detail.absorb(held);
+        levels.push(held.level());
     }
     Ok(Needed { detail, levels })
 }

@@ -24,6 +24,9 @@ const STEPS: usize = size_of::<u32>();
 const HEADER: usize = MAGIC.len() + VERSION_BYTES + LENGTH + STEPS;
 const COMPRESSION_LEVEL: i32 = 6;
 const RAW_LIMIT: u64 = 16 << 30;
+pub(crate) const GEOMETRY_LIMIT: u64 = u32::MAX as u64;
+pub(crate) const TOPOLOGY_LIMIT: u64 = 1 << 30;
+pub(crate) const SPOT_LIMIT: u64 = 512 << 20;
 const STALE_AGE: Duration = Duration::from_secs(3600);
 const HASH_OFFSET: u64 = 0xcbf2_9ce4_8422_2325;
 const HASH_PRIME: u64 = 0x0000_0100_0000_01b3;
@@ -349,9 +352,9 @@ impl Project {
 
     fn steps(&self) -> usize {
         self.scene
-            .sets
+            .sets()
             .iter()
-            .flat_map(|set| set.frames.iter().flatten())
+            .flat_map(|set| set.frames().iter().flatten())
             .map(grana_scene::Frame::write_steps)
             .sum()
     }

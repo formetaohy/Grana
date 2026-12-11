@@ -1,4 +1,5 @@
 use std::any::Any;
+use std::io::{Read, Seek, SeekFrom};
 use std::sync::Arc;
 
 use grana_store::{Decode, Payload};
@@ -87,13 +88,13 @@ impl Decode for SpotPage {
         let ids = ObjectIds::checked(ids)?;
         let mut spots = Vec::with_capacity(sections.count);
         for _ in 0..sections.count {
-            let record = spot_record(bytes, cursor)?;
+            let record = spot_record(bytes.get(cursor..cursor + RECORD_BYTES)?)?;
             cursor += RECORD_BYTES;
             spots.push(record);
         }
         let mut table = Vec::with_capacity(sections.count * sections.channels);
         for _ in 0..sections.count * sections.channels {
-            let cell = statistics_cell(bytes, cursor)?;
+            let cell = statistics_cell(bytes.get(cursor..cursor + STATISTICS_BYTES)?)?;
             cursor += STATISTICS_BYTES;
             table.push(cell);
         }
@@ -105,49 +106,48 @@ impl Decode for SpotPage {
         ))))
     }
 
-    fn validate(bytes: &[u8]) -> bool {
-        let Some(sections) = Sections::of(bytes) else {
+    fn validate<S: Read + Seek>(source: &mut S) -> bool {
+        let Some(sections) = Sections::read(source) else {
             return false;
         };
-        let Some(ids) = scan_ids(bytes, sections.count) else {
+        let Some(ids) = scan_ids_reader(source, sections.count) else {
             return false;
         };
         if ObjectIds::checked(ids).is_none() {
             return false;
         }
-        let mut cursor = HEADER_BYTES + sections.count * ID_BYTES;
+        let mut record = [0u8; RECORD_BYTES];
         for _ in 0..sections.count {
-            if spot_record(bytes, cursor).is_none() {
+            if source.read_exact(&mut record).is_err() || spot_record(&record).is_none() {
                 return false;
             }
-            cursor += RECORD_BYTES;
         }
+        let mut cell = [0u8; STATISTICS_BYTES];
         for _ in 0..sections.count * sections.channels {
-            if statistics_cell(bytes, cursor).is_none() {
+            if source.read_exact(&mut cell).is_err() || statistics_cell(&cell).is_none() {
                 return false;
             }
-            cursor += STATISTICS_BYTES;
         }
         true
     }
 }
 
 impl SpotPage {
-    pub fn probe(bytes: &[u8]) -> Option<(usize, usize, ObjectIds)> {
-        let sections = Sections::of(bytes)?;
-        let ids = scan_ids(bytes, sections.count)?;
+    pub fn probe_reader<S: Read + Seek>(source: &mut S) -> Option<(usize, usize, ObjectIds)> {
+        let sections = Sections::read(source)?;
+        let ids = scan_ids_reader(source, sections.count)?;
         let ids = ObjectIds::checked(ids)?;
         Some((sections.level, sections.channels, ids))
     }
 }
 
-fn scan_ids(bytes: &[u8], count: usize) -> Option<Vec<ObjectId>> {
-    let mut cursor = HEADER_BYTES;
+fn scan_ids_reader<S: Read + Seek>(source: &mut S, count: usize) -> Option<Vec<ObjectId>> {
+    source.seek(SeekFrom::Start(HEADER_BYTES as u64)).ok()?;
     let mut ids = Vec::with_capacity(count);
     for _ in 0..count {
-        let raw = u32::from_le_bytes(bytes.get(cursor..cursor + ID_BYTES)?.try_into().ok()?);
-        cursor += ID_BYTES;
-        ids.push(ObjectId::from_raw(raw)?);
+        let mut raw = [0u8; ID_BYTES];
+        source.read_exact(&mut raw).ok()?;
+        ids.push(ObjectId::from_raw(u32::from_le_bytes(raw))?);
     }
     Some(ids)
 }
@@ -159,6 +159,27 @@ struct Sections {
 }
 
 impl Sections {
+    fn read<S: Read + Seek>(source: &mut S) -> Option<Self> {
+        source.seek(SeekFrom::Start(0)).ok()?;
+        let mut header = [0u8; HEADER_BYTES];
+        source.read_exact(&mut header).ok()?;
+        let level = u32::from_le_bytes(header[0..4].try_into().ok()?) as usize;
+        let count = u32::from_le_bytes(header[4..8].try_into().ok()?) as usize;
+        let channels = u32::from_le_bytes(header[8..12].try_into().ok()?) as usize;
+        if channels == 0 {
+            return None;
+        }
+        let length = source.seek(SeekFrom::End(0)).ok()? as usize;
+        if length != encoded_bytes(count, channels) {
+            return None;
+        }
+        Some(Self {
+            level,
+            count,
+            channels,
+        })
+    }
+
     fn of(bytes: &[u8]) -> Option<Self> {
         let level = u32::from_le_bytes(bytes.get(0..4)?.try_into().ok()?) as usize;
         let count = u32::from_le_bytes(bytes.get(4..8)?.try_into().ok()?) as usize;
@@ -174,8 +195,8 @@ impl Sections {
     }
 }
 
-fn spot_record(bytes: &[u8], cursor: usize) -> Option<Spot> {
-    let record = bytes.get(cursor..cursor + RECORD_BYTES)?;
+fn spot_record(bytes: &[u8]) -> Option<Spot> {
+    let record = bytes.get(..RECORD_BYTES)?;
     let read = |at: usize| {
         f32::from_le_bytes(
             record[at..at + 4]
@@ -201,8 +222,8 @@ fn spot_record(bytes: &[u8], cursor: usize) -> Option<Spot> {
     Some(Spot::grouped(center, sigma, quality, group))
 }
 
-fn statistics_cell(bytes: &[u8], cursor: usize) -> Option<Option<SampleStatistics>> {
-    let cell = bytes.get(cursor..cursor + STATISTICS_BYTES)?;
+fn statistics_cell(bytes: &[u8]) -> Option<Option<SampleStatistics>> {
+    let cell = bytes.get(..STATISTICS_BYTES)?;
     let read = |at: usize| {
         f64::from_le_bytes(
             cell[at..at + 8]

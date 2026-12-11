@@ -41,8 +41,12 @@ use grana_warp::{Grid, Warp};
 
 use crate::codec::{Decode, Reader, reserve};
 use crate::encode::{TAG_CELLS, TAG_FILAMENTS, TAG_SPOTS, TAG_SURFACES};
-use crate::project::{Export, NamedView, Project, Shape, Source, ViewState};
+use crate::project::{
+    Export, GEOMETRY_LIMIT, NamedView, Project, SPOT_LIMIT, Shape, Source, TOPOLOGY_LIMIT,
+    ViewState,
+};
 
+const FAULT_LENGTH: &str = "the project data declares a length it cannot hold";
 const FAULT_VALUE: &str = "the project data carries a value outside its domain";
 const FAULT_SHAPE: &str = "the project data carries an inconsistent shape";
 const FAULT_TAG: &str = "the project data carries an unknown variant tag";
@@ -400,29 +404,42 @@ impl Decode for SceneState {
             positive(reader.f32()?)?;
         }
         let exposure = positive(reader.f32()?)?;
-        let state = Self {
+        let region = Region::decode(reader)?;
+        let clip = Clip::decode(reader)?;
+        let mask = match reader.u64()? {
+            0 => None,
+            set => Some(set),
+        };
+        let mask_radius = non_negative(reader.f32()?)?;
+        let mask_filter = decode_mask_filter(reader)?;
+        let time = reader.u32()?;
+        let selections = Vec::<SelectionState>::decode(reader)?;
+        let sets = Vec::<SetState>::decode(reader)?;
+        let coloc = ColocState::decode(reader)?;
+        let drifts = Drifts::decode(reader)?;
+        let registration = Registration::decode(reader)?;
+        let annotations = AnnotationState::decode(reader)?;
+        let calibration = CalibrationOrigin::from_index(reader.u8()?).ok_or(FAULT_VALUE)?;
+        let state = Self::new(
             channels,
             derived,
             selected,
             shading,
             exposure,
-            region: Region::decode(reader)?,
-            clip: Clip::decode(reader)?,
-            mask: match reader.u64()? {
-                0 => None,
-                set => Some(set),
-            },
-            mask_radius: non_negative(reader.f32()?)?,
-            mask_filter: decode_mask_filter(reader)?,
-            time: reader.u32()?,
-            selections: Vec::<SelectionState>::decode(reader)?,
-            sets: Vec::<SetState>::decode(reader)?,
-            coloc: ColocState::decode(reader)?,
-            drifts: Drifts::decode(reader)?,
-            registration: Registration::decode(reader)?,
-            annotations: AnnotationState::decode(reader)?,
-            calibration: CalibrationOrigin::from_index(reader.u8()?).ok_or(FAULT_VALUE)?,
-        };
+            region,
+            clip,
+            drifts,
+            registration,
+            mask,
+            mask_filter,
+            mask_radius,
+            annotations,
+            time,
+            selections,
+            sets,
+            coloc,
+            calibration,
+        );
         state.check().map_err(|_| FAULT_SHAPE)?;
         Ok(state)
     }
@@ -778,7 +795,7 @@ impl Decode for SetState {
         let curation = Arc::<Curation>::decode(reader)?;
         let document = grana_scene::Revision::from_raw(reader.u64()?);
         let visibility = Visibility::decode(reader)?;
-        let state = Self {
+        let state = Self::new(
             id,
             key,
             kind,
@@ -805,13 +822,13 @@ impl Decode for SetState {
             seeds,
             frames,
             relations,
+            visibility,
             provenance,
             version,
             curation,
             document,
-            visibility,
-        };
-        validate_visibility(&state.visibility, &state.frames, state.tracks.as_deref())?;
+        );
+        validate_visibility(state.visibility(), state.frames(), state.tracks())?;
         Ok(state)
     }
 }
@@ -872,9 +889,8 @@ fn decode_frames(
                 if kind != ObjectKind::Spots {
                     return Err(FAULT_SHAPE);
                 }
-                let bytes = reader.blob()?;
-                let store = Arc::clone(reader.store());
-                grana_scene::Frame::paged_bytes(&store, bytes).map_err(|error| match error {
+                let writer = spool(reader, SPOT_LIMIT)?;
+                grana_scene::Frame::paged_spilled(writer).map_err(|error| match error {
                     grana_store::Error::Corrupt => FAULT_VALUE,
                     _ => FAULT_SPILL,
                 })?
@@ -1861,10 +1877,23 @@ impl Decode for CellSet {
     }
 }
 
+fn spool(reader: &mut Reader<'_>, limit: u64) -> Result<grana_store::SpilledWriter, &'static str> {
+    let length = reader.blob_length()?;
+    if length as u64 > limit {
+        return Err(FAULT_LENGTH);
+    }
+    let mut writer = reader
+        .store()
+        .spill_writer(length as u64)
+        .map_err(|_| FAULT_SPILL)?;
+    reader.blob_body(&mut writer, length)?;
+    Ok(writer)
+}
+
 fn decode_geometry(reader: &mut Reader<'_>) -> Result<MeshGeometry, &'static str> {
     reader.step();
-    let bytes = reader.blob()?;
-    MeshGeometry::encoded(reader.store(), bytes).map_err(|error| match error {
+    let writer = spool(reader, GEOMETRY_LIMIT)?;
+    MeshGeometry::spilled(writer).map_err(|error| match error {
         grana_store::Error::Corrupt => FAULT_SHAPE,
         _ => FAULT_SPILL,
     })
@@ -1875,7 +1904,6 @@ impl Decode for SurfaceSet {
         let level = reader.count(1)?;
         let ids = decode_ids(reader)?;
         let objects = Vec::<SurfaceStatistics>::decode(reader)?;
-        let store = Arc::clone(reader.store());
         let geometry = decode_geometry(reader)?;
         let intensities = IntensityTable::decode(reader)?;
         let Some(set) = Self::from_geometry(level, ids, geometry, objects, intensities)
@@ -1887,8 +1915,11 @@ impl Decode for SurfaceSet {
             0 => Ok(set),
             1 => {
                 reader.step();
-                let bytes = reader.blob()?;
-                let basins = SurfaceTopology::probe(&bytes).ok_or(FAULT_SHAPE)? as u32;
+                let writer = spool(reader, TOPOLOGY_LIMIT)?;
+                let basins = {
+                    let mut source = writer.reader();
+                    SurfaceTopology::probe_reader(&mut source).ok_or(FAULT_SHAPE)?
+                } as u32;
                 let groups = reader.count(size_of::<u32>())?;
                 if groups != set.objects().len() {
                     return Err(FAULT_SHAPE);
@@ -1916,10 +1947,14 @@ impl Decode for SurfaceSet {
                     pruned.push(basin);
                 }
                 let set = set.with_cut(leaves, pruned);
-                let topology = Geometry::encoded(&store, bytes).map_err(|error| match error {
-                    grana_store::Error::Format { .. } => FAULT_SHAPE,
-                    _ => FAULT_SPILL,
-                })?;
+                let topology_store = writer.store();
+                let id = writer
+                    .commit::<SurfaceTopology>()
+                    .map_err(|error| match error {
+                        grana_store::Error::Corrupt => FAULT_SHAPE,
+                        _ => FAULT_SPILL,
+                    })?;
+                let topology = Geometry::from_spill(&topology_store, id);
                 set.with_topology(topology).map_err(|_| FAULT_SPILL)
             }
             _ => Err(FAULT_TAG),

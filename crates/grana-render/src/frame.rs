@@ -5,7 +5,7 @@ use grana_volume::{Clip, PACK_LIMIT, Region};
 use crate::brick::BrickTable;
 use crate::shadow::ShadowSpace;
 use crate::window::{LEVEL_LIMIT, Window};
-use grana_display::{Camera, Shading};
+use grana_display::{Camera, Plane, Shading};
 
 pub(crate) const STEP_SCALE: f32 = 0.5;
 
@@ -135,6 +135,7 @@ pub(crate) struct VolumeView<'a> {
     pub camera: &'a Camera,
     pub region: Region,
     pub clip: Clip,
+    pub slice: Option<Plane>,
     pub aspect: f32,
     pub height: u32,
     pub time: u32,
@@ -167,6 +168,7 @@ impl FrameData {
             camera,
             region,
             clip,
+            slice,
             aspect,
             height,
             time,
@@ -195,9 +197,8 @@ impl FrameData {
             span += count;
         }
         let view_projection = camera.view_projection(aspect, 0.5 * first.world.length());
-        let (slice, slice_view) = match camera.slice() {
-            Some(frame) => {
-                let plane = frame.plane(camera.pivot());
+        let (slice, slice_view) = match slice {
+            Some(plane) => {
                 let normal = plane.normal();
                 (
                     [normal.x, normal.y, normal.z, plane.offset()],

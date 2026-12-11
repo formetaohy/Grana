@@ -1,9 +1,9 @@
-use std::io::Read;
+use std::io::{Read, Write};
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use crate::{
-    FAULT_CANCELLED, FAULT_LENGTH, FAULT_TAG, FAULT_TRAILING, FAULT_TRUNCATED, FAULT_UTF8, Fault,
-    STRING_LIMIT,
+    FAULT_CANCELLED, FAULT_LENGTH, FAULT_TAG, FAULT_TRAILING, FAULT_TRUNCATED, FAULT_UTF8,
+    FAULT_WRITE, Fault, STRING_LIMIT,
 };
 
 enum Source<'a> {
@@ -136,21 +136,31 @@ impl<'a> Decoder<'a> {
     }
 
     pub fn blob(&mut self) -> Result<Vec<u8>, Fault> {
+        let length = self.blob_length()?;
+        let mut bytes = Vec::new();
+        self.blob_body(&mut bytes, length)?;
+        Ok(bytes)
+    }
+
+    pub fn blob_length(&mut self) -> Result<usize, Fault> {
         let length = self.count(1)?;
         if length > self.remaining {
             return Err(FAULT_TRUNCATED);
         }
-        let mut bytes = Vec::new();
+        Ok(length)
+    }
+
+    pub fn blob_body(&mut self, sink: &mut dyn Write, length: usize) -> Result<(), Fault> {
         let mut chunk = [0u8; 256 * 1024];
         let mut left = length;
         while left > 0 {
             let want = left.min(chunk.len());
             self.take(&mut chunk[..want])?;
-            bytes.extend_from_slice(&chunk[..want]);
+            sink.write_all(&chunk[..want]).map_err(|_| FAULT_WRITE)?;
             left -= want;
             self.step();
         }
-        Ok(bytes)
+        Ok(())
     }
 
     fn fill(&mut self, bytes: &mut [u8]) -> Result<(), Fault> {

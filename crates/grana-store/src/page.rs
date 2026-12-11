@@ -1,4 +1,5 @@
 use std::any::Any;
+use std::io::{Cursor, Read, Seek};
 use std::marker::PhantomData;
 use std::sync::Arc;
 
@@ -17,8 +18,9 @@ pub trait Payload: Send + Sync + 'static {
 pub trait Decode: Payload + Sized {
     fn decode(bytes: &[u8]) -> Option<Self>;
 
-    fn validate(bytes: &[u8]) -> bool {
-        Self::decode(bytes).is_some()
+    fn validate<S: Read + Seek>(source: &mut S) -> bool {
+        let mut bytes = Vec::new();
+        source.read_to_end(&mut bytes).is_ok() && Self::decode(&bytes).is_some()
     }
 }
 
@@ -82,12 +84,11 @@ impl<T: Decode> Page<T> {
         }))
     }
 
-    pub fn encoded(store: &Arc<SpillStore>, bytes: Vec<u8>) -> Result<Arc<Self>, Error> {
-        let id = store.insert_encoded::<T>(bytes)?;
-        Ok(Arc::new(Self {
+    pub fn from_spill(store: &Arc<SpillStore>, id: StoreId<T>) -> Arc<Self> {
+        Arc::new(Self {
             store: Arc::clone(store),
             id,
-        }))
+        })
     }
 
     pub fn load(&self) -> Result<Arc<T>, Error> {
@@ -98,8 +99,8 @@ impl<T: Decode> Page<T> {
         self.store.bytes(self.id.raw()).unwrap_or_default()
     }
 
-    pub fn copy(&self) -> Option<Vec<u8>> {
-        self.store.encoded(self.id.raw())
+    pub fn source(&self) -> Option<(u64, Box<dyn Read + Send>)> {
+        self.store.source(self.id.raw())
     }
 }
 
@@ -123,8 +124,8 @@ impl<T: Decode> Stored<T> {
         Ok(Self::Paged(Page::stored(store, payload)?))
     }
 
-    pub fn encoded(store: &Arc<SpillStore>, bytes: Vec<u8>) -> Result<Self, Error> {
-        Ok(Self::Paged(Page::encoded(store, bytes)?))
+    pub fn from_spill(store: &Arc<SpillStore>, id: StoreId<T>) -> Self {
+        Self::Paged(Page::from_spill(store, id))
     }
 
     pub fn load(&self) -> Result<Arc<T>, Error> {
@@ -141,10 +142,13 @@ impl<T: Decode> Stored<T> {
         }
     }
 
-    pub fn copy(&self) -> Option<Vec<u8>> {
+    pub fn source(&self) -> Option<(u64, Box<dyn Read + Send>)> {
         match self {
-            Self::Resident(payload) => Some(payload.encode()),
-            Self::Paged(page) => page.copy(),
+            Self::Resident(payload) => Some((
+                payload.stored_bytes(),
+                Box::new(Cursor::new(payload.encode())),
+            )),
+            Self::Paged(page) => page.source(),
         }
     }
 

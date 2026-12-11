@@ -1,6 +1,7 @@
+use std::io::Read;
 use std::sync::Arc;
 
-use grana_store::{Decode, Error, SpillStore, Stored};
+use grana_store::{Decode, Error, SpillStore, SpilledWriter, StoreId, Stored};
 
 use crate::packed::{MeshProbe, PackedMesh};
 
@@ -36,10 +37,13 @@ impl MeshGeometry {
         })
     }
 
-    pub fn encoded(store: &Arc<SpillStore>, bytes: Vec<u8>) -> Result<Self, Error> {
-        let probe = PackedMesh::probe(&bytes).ok_or(Error::Corrupt)?;
+    pub fn spilled(writer: SpilledWriter) -> Result<Self, Error> {
+        let mut source = writer.reader();
+        let probe = PackedMesh::probe_reader(&mut source).ok_or(Error::Corrupt)?;
+        let store = writer.store();
+        let id = writer.commit::<PackedMesh>()?;
         Ok(Self {
-            stored: Stored::encoded(store, bytes)?,
+            stored: Stored::from_spill(&store, id),
             probe,
         })
     }
@@ -56,8 +60,8 @@ impl MeshGeometry {
         self.stored.bytes()
     }
 
-    pub fn copy(&self) -> Option<Vec<u8>> {
-        self.stored.copy()
+    pub fn source(&self) -> Option<(u64, Box<dyn Read + Send>)> {
+        self.stored.source()
     }
 
     pub fn replace(&self, payload: PackedMesh) -> Result<Self, Error> {
@@ -130,10 +134,18 @@ impl<T: Decode> Geometry<T> {
         })
     }
 
-    pub fn encoded(store: &Arc<SpillStore>, bytes: Vec<u8>) -> Result<Self, Error> {
+    pub fn spilled(writer: SpilledWriter) -> Result<Self, Error> {
+        let store = writer.store();
+        let id = writer.finish::<T>()?;
         Ok(Self {
-            stored: Stored::encoded(store, bytes)?,
+            stored: Stored::from_spill(&store, id),
         })
+    }
+
+    pub fn from_spill(store: &Arc<SpillStore>, id: StoreId<T>) -> Self {
+        Self {
+            stored: Stored::from_spill(store, id),
+        }
     }
 
     pub fn load(&self) -> Result<Arc<T>, Error> {
@@ -144,8 +156,8 @@ impl<T: Decode> Geometry<T> {
         self.stored.bytes()
     }
 
-    pub fn copy(&self) -> Option<Vec<u8>> {
-        self.stored.copy()
+    pub fn source(&self) -> Option<(u64, Box<dyn Read + Send>)> {
+        self.stored.source()
     }
 
     pub fn replace(&self, payload: T) -> Result<Self, Error> {
