@@ -579,14 +579,6 @@ impl Renderer {
         self.infos.remove(&self.current);
     }
 
-    fn viewport(&self) -> Option<[u32; 4]> {
-        self.viewports.get(&self.current).copied()
-    }
-
-    fn present_region(&self) -> Option<[u32; 4]> {
-        self.regions.get(&self.current).copied()
-    }
-
     fn pick_state(&mut self) -> &mut PickState {
         self.picks.entry(self.current).or_default()
     }
@@ -1012,13 +1004,20 @@ impl Renderer {
         };
         let live = crate::budget::texture_budget(self.claim.ledger().memory());
         let total = self.total.min(live);
+        let mut held = self.targets.held(size);
+        let fresh = self.targets.current(self.current).is_none_or(|target| {
+            target.size != size || target.temporal.is_some() != self.demand.temporal
+        });
+        if fresh {
+            held += budget::Frames::of(size, self.demand, self.layers).bytes();
+        }
         let split = budget::split(budget::Limits {
             total,
             ceiling: self.ceiling.min(total),
             size,
             demand: self.demand,
             surface,
-            held: self.targets.held(size),
+            held,
             splats: self.splat_budget(),
             least: self.least(),
         })?;
@@ -1484,11 +1483,17 @@ impl Renderer {
         self.invalidate_residual();
     }
 
-    pub fn request_pick(&mut self, device: &Device, queue: &Queue, point: [u32; 2]) -> bool {
-        if self.pick_pending() {
+    pub fn request_pick(
+        &mut self,
+        device: &Device,
+        queue: &Queue,
+        slot: SlotId,
+        point: [u32; 2],
+    ) -> bool {
+        if self.pick_pending(slot) {
             return false;
         }
-        let Some(region) = self.viewport() else {
+        let Some(region) = self.viewports.get(&slot).copied() else {
             return false;
         };
         let inside = point[0] >= region[0]
@@ -1504,7 +1509,7 @@ impl Renderer {
         };
         let Some(objects) = self
             .targets
-            .current(self.current)
+            .current(slot)
             .map(|target| target.scene.depth_group())
         else {
             return false;
@@ -1512,10 +1517,9 @@ impl Renderer {
         let group = resources.scene.group(0);
         let lane = self
             .targets
-            .current(self.current)
+            .current(slot)
             .and_then(|target| target.lane.as_ref())
             .map_or_else(|| resources.lane_dummy.clone(), crate::lane::Lanes::write);
-        let current = self.current;
         let Self {
             meshes,
             splats,
@@ -1526,8 +1530,8 @@ impl Renderer {
             sliced,
             ..
         } = self;
-        let sliced = sliced.get(&current).copied().unwrap_or_default();
-        let pick = picks.entry(current).or_default();
+        let sliced = sliced.get(&slot).copied().unwrap_or_default();
+        let pick = picks.entry(slot).or_default();
         let PickState {
             target: pick_target,
             readback: pick_readback,
@@ -1538,7 +1542,7 @@ impl Renderer {
         let target = PickTarget::ensure(device, pick_target);
         let readback = pick_readback
             .get_or_insert_with(|| Readback::new(device, "grana.pick.readback", PICK_ROW, 1));
-        let Some(slot) = readback.reserve() else {
+        let Some(staging) = readback.reserve() else {
             return false;
         };
         let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
@@ -1662,7 +1666,7 @@ impl Renderer {
                 splats.draw_pick(&mut pass, group);
             }
         }
-        readback.stage_pixel(&mut encoder, slot, target.color(), PICK_ROW);
+        readback.stage_pixel(&mut encoder, staging, target.color(), PICK_ROW);
         let submitted = queue.submit([encoder.finish()]);
         readback.submitted(submitted);
         readback.register();
@@ -1672,9 +1676,11 @@ impl Renderer {
         true
     }
 
-    pub fn poll_pick(&mut self, device: &Device) -> Result<Option<PickId>, String> {
+    pub fn poll_pick(&mut self, device: &Device, slot: SlotId) -> Result<Option<PickId>, String> {
         let sequence = self.sequence;
-        let pick = self.pick_state();
+        let Some(pick) = self.picks.get_mut(&slot) else {
+            return Ok(None);
+        };
         if !pick.pending {
             return Ok(None);
         }
@@ -1706,16 +1712,15 @@ impl Renderer {
         }))
     }
 
-    pub fn pick_pending(&self) -> bool {
-        self.picks
-            .get(&self.current)
-            .is_some_and(|pick| pick.pending)
+    pub fn pick_pending(&self, slot: SlotId) -> bool {
+        self.picks.get(&slot).is_some_and(|pick| pick.pending)
     }
 
     pub fn present_only(
         &mut self,
         device: &Device,
         queue: &Queue,
+        slot: SlotId,
         surface: &TextureView,
         exposure: f32,
         transparent: bool,
@@ -1724,13 +1729,13 @@ impl Renderer {
             exposure.is_finite() && exposure > 0.0,
             "an exposure scales radiance by a positive factor"
         );
-        let Some(viewport) = self.viewport() else {
+        let Some(viewport) = self.viewports.get(&slot).copied() else {
             return false;
         };
-        let Some(region) = self.present_region() else {
+        let Some(region) = self.regions.get(&slot).copied() else {
             return false;
         };
-        let Some(target) = self.targets.current(self.current) else {
+        let Some(target) = self.targets.current(slot) else {
             return false;
         };
         if target.camera.is_none() {
@@ -1758,19 +1763,16 @@ impl Renderer {
         &mut self,
         device: &Device,
         queue: &Queue,
+        slot: SlotId,
         picture: &TextureView,
-        size: [u32; 2],
         exposure: f32,
         transparent: bool,
     ) {
         let target = self
             .targets
-            .current(self.current)
+            .current(slot)
             .expect("a drawn frame holds a target");
-        assert_eq!(
-            target.size, size,
-            "a presented picture covers the drawn frame"
-        );
+        let size = target.size;
         let mut upload = grana_gpu::Upload::new();
         self.present.write_wide(&mut upload, exposure, transparent);
         upload.flush(device, queue);
@@ -1790,10 +1792,11 @@ impl Renderer {
         &mut self,
         device: &Device,
         queue: &Queue,
+        slot: SlotId,
     ) -> Result<crate::Streams, String> {
         let target = self
             .targets
-            .current(self.current)
+            .current(slot)
             .ok_or_else(|| "a drawn frame holds no target".to_string())?;
         let history = target
             .temporal
@@ -1832,18 +1835,19 @@ impl Renderer {
         &mut self,
         device: &Device,
         queue: &Queue,
+        slot: SlotId,
         exposure: f32,
         transparent: bool,
         read: impl FnOnce(crate::Pixels<'_>) -> R,
     ) -> Result<R, String> {
         let size = self
             .targets
-            .current(self.current)
+            .current(slot)
             .expect("a drawn frame holds a target")
             .size;
         let texture = crate::image::target(device, size);
         let view = texture.create_view(&TextureViewDescriptor::default());
-        self.present_picture(device, queue, &view, size, exposure, transparent);
+        self.present_picture(device, queue, slot, &view, exposure, transparent);
         crate::image::read(device, queue, &texture, size, read)
     }
 }

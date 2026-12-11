@@ -192,7 +192,7 @@ impl VolumePass {
         );
         let pick = pipeline(
             device,
-            &layouts.volume_march,
+            &layouts.volume_pick,
             pipelines,
             Spec {
                 label: "grana.volume.pick",

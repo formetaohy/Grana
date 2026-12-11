@@ -178,6 +178,7 @@ impl App {
                     surface.device(),
                     surface.queue(),
                     grana_engine::View {
+                        slot: grana_render::SlotId::PRIMARY,
                         scene,
                         camera,
                         size: [viewport.region[2], viewport.region[3]],

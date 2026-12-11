@@ -481,8 +481,8 @@ impl Export {
         drawn.renderer.present_picture(
             drawn.device,
             drawn.queue,
+            grana_render::SlotId::PRIMARY,
             &self.picture.1,
-            size,
             drawn.scene.exposure,
             self.transparent,
         );
@@ -539,6 +539,7 @@ impl Export {
             .picture(
                 drawn.device,
                 drawn.queue,
+                grana_render::SlotId::PRIMARY,
                 drawn.scene.exposure,
                 transparent,
                 |pixels| crate::quantize::rgba8(pixels, transparent),

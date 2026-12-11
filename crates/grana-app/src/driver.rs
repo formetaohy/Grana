@@ -584,6 +584,7 @@ impl Driver<'_> {
                     &self.headless.device,
                     &self.headless.queue,
                     View {
+                        slot: grana_render::SlotId::PRIMARY,
                         scene,
                         camera: &self.camera,
                         size,
@@ -858,6 +859,7 @@ impl Driver<'_> {
                     &self.headless.device,
                     &self.headless.queue,
                     View {
+                        slot: grana_render::SlotId::PRIMARY,
                         scene,
                         camera,
                         size,

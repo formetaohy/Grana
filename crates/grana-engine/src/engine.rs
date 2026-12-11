@@ -3,7 +3,7 @@ use std::sync::Arc;
 use grana_display::CameraState;
 use grana_gpu::{Ledger, Pipelines};
 use grana_object::ObjectId;
-use grana_render::{Delivery, FrameInfo, PickId, Renderer, Requests};
+use grana_render::{Delivery, FrameInfo, PickId, Renderer, Requests, SlotId};
 use grana_scene::{Item, Selection};
 use grana_volume::{BrickRequest, Clip, Damage, PackedBrick, Pyramid, Region, RequestSet};
 use wgpu::{Device, Queue, TextureFormat, TextureView};
@@ -15,6 +15,7 @@ use crate::view::{self, Cache, KeyCache, LabelRows, PickRows, RenderedScene};
 
 #[derive(Clone, Copy, PartialEq)]
 struct Content {
+    slot: SlotId,
     scene: u64,
     overlays: u64,
     camera: CameraState,
@@ -28,7 +29,8 @@ struct Content {
 
 impl Content {
     fn same_structure(&self, other: &Self) -> bool {
-        self.scene == other.scene
+        self.slot == other.slot
+            && self.scene == other.scene
             && self.overlays == other.overlays
             && self.camera == other.camera
             && self.tile == other.tile
@@ -84,6 +86,7 @@ struct Failure {
 
 pub struct Engine {
     renderer: Renderer,
+    slot: SlotId,
     budget: u64,
     pending_pick: Option<Identities>,
     prepared: Option<Prepared>,
@@ -111,6 +114,7 @@ impl Engine {
     ) -> Self {
         Self {
             renderer: Renderer::new(device, queue, format, ledger, budget, pipelines),
+            slot: SlotId::PRIMARY,
             budget,
             pending_pick: None,
             prepared: None,
@@ -233,6 +237,7 @@ impl Engine {
         if view.size[0] == 0 || view.size[1] == 0 {
             return Err("a viewport covers at least one pixel".to_string());
         }
+        self.slot = view.slot;
         self.renderer.set_exporting(false);
         let keys = self.keys.key(view.scene);
         let content = self.content_of(&view, keys);
@@ -269,6 +274,7 @@ impl Engine {
 
     fn content_of(&self, view: &View<'_>, keys: view::Key) -> Content {
         Content {
+            slot: view.slot,
             scene: keys.digest(),
             overlays: grana_render::overlay_digest(view.overlays),
             camera: view.camera.state(),
@@ -353,6 +359,7 @@ impl Engine {
                 frame::Draw {
                     target: &image.view,
                     view: View {
+                        slot: view.slot,
                         scene: view.scene,
                         camera: view.camera,
                         size,
@@ -380,7 +387,7 @@ impl Engine {
         };
         if !self
             .renderer
-            .present_only(device, queue, &image.view, exposure, false)
+            .present_only(device, queue, self.slot, &image.view, exposure, false)
         {
             return false;
         }
@@ -447,7 +454,7 @@ impl Engine {
         device: &Device,
         queue: &Queue,
     ) -> Result<grana_render::Streams, String> {
-        self.renderer.read_streams(device, queue)
+        self.renderer.read_streams(device, queue, self.slot)
     }
 
     pub fn sampled(
@@ -516,7 +523,7 @@ impl Engine {
         let Some(prepared) = prepared.as_ref() else {
             return false;
         };
-        if !renderer.request_pick(device, queue, point) {
+        if !renderer.request_pick(device, queue, self.slot, point) {
             return false;
         }
         *pending_pick = Some(Identities {
@@ -531,7 +538,7 @@ impl Engine {
         if self.pending_pick.is_none() {
             return Ok(None);
         }
-        let Some(pick) = self.renderer.poll_pick(device)? else {
+        let Some(pick) = self.renderer.poll_pick(device, self.slot)? else {
             return Ok(None);
         };
         let identities = self.pending_pick.take().expect("the pick was pending");

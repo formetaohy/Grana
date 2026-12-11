@@ -19,5 +19,11 @@ half = { workspace = true }
 rayon = { workspace = true }
 wgpu = { workspace = true }
 
+[dev-dependencies]
+grana-engine = { workspace = true }
+grana-image = { workspace = true }
+grana-scene = { workspace = true }
+grana-warp = { workspace = true }
+
 [lints]
 workspace = true

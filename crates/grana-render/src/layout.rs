@@ -39,6 +39,7 @@ pub(crate) struct Layouts {
     pub wavefront_settle: BindGroupLayout,
     pub wavefront_march: BindGroupLayout,
     pub volume_march: PipelineLayout,
+    pub volume_pick: PipelineLayout,
     pub volume_wavefront: PipelineLayout,
     pub volume_composite: PipelineLayout,
     pub volume_slice: PipelineLayout,
@@ -336,6 +337,18 @@ impl Layouts {
             ],
             immediate_size: 0,
         });
+        let volume_pick = device.create_pipeline_layout(&PipelineLayoutDescriptor {
+            label: Some("grana.volume.pick.layout"),
+            bind_group_layouts: &[
+                Some(&scene),
+                Some(&level),
+                Some(&atlas),
+                Some(&depth),
+                Some(&occupancy),
+                Some(&lane),
+            ],
+            immediate_size: 0,
+        });
         let volume_wavefront = pipeline_layout(
             device,
             "grana.volume.wavefront.layout",
@@ -458,6 +471,7 @@ impl Layouts {
             wavefront_settle,
             wavefront_march,
             volume_march,
+            volume_pick,
             volume_wavefront,
             volume_composite,
             volume_slice,

@@ -1,11 +1,12 @@
 use grana_display::Camera;
-use grana_render::{Delivery, Frame, FrameInfo, FrameParts, Renderer};
+use grana_render::{Delivery, Frame, FrameInfo, FrameParts, Renderer, SlotId};
 use grana_scene::Scene;
 use wgpu::{Device, Queue, TextureView};
 
 use crate::view;
 
 pub struct View<'a> {
+    pub slot: SlotId,
     pub scene: &'a Scene,
     pub camera: &'a Camera,
     pub size: [u32; 2],
@@ -32,7 +33,7 @@ pub(crate) fn draw(
         device,
         queue,
         Frame::new(FrameParts {
-            slot: grana_render::SlotId::PRIMARY,
+            slot: view.slot,
             target,
             size: view.size,
             camera: view.camera,
