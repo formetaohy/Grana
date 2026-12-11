@@ -135,6 +135,19 @@ impl Flim {
 }
 
 #[derive(Clone, Debug)]
+pub(crate) struct FrameRef {
+    pub(crate) file: String,
+    pub(crate) offset: Option<u64>,
+    pub(crate) size: Option<u64>,
+}
+
+#[derive(Clone, Debug)]
+pub(crate) enum External {
+    Frames(Vec<FrameRef>),
+    Blocks(Vec<FrameRef>),
+}
+
+#[derive(Clone, Debug)]
 pub(crate) struct ImageNode {
     pub(crate) path: String,
     pub(crate) memory_block_id: String,
@@ -143,6 +156,7 @@ pub(crate) struct ImageNode {
     pub(crate) hardware: Hardware,
     pub(crate) tile_scan: Option<TileScan>,
     pub(crate) flim: Option<Flim>,
+    pub(crate) external: Option<External>,
 }
 
 impl ImageNode {
@@ -215,6 +229,32 @@ enum Ev {
 pub(crate) struct Parser<'a> {
     reader: Reader<&'a [u8]>,
     path: &'a Path,
+}
+
+pub(crate) fn references(xml: &str, path: &Path) -> Result<(Option<String>, Vec<String>), Error> {
+    let mut parser = Parser {
+        reader: Reader::from_str(xml),
+        path,
+    };
+    parser.reader.config_mut().trim_text(true);
+    let mut root_name: Option<String> = None;
+    let mut files = Vec::new();
+    loop {
+        match parser.next()? {
+            Ev::Start(name, attrs) | Ev::Empty(name, attrs) => {
+                if name == "Element" && root_name.is_none() {
+                    root_name = attr(&attrs, "Name").map(str::to_string);
+                }
+                if name == "Reference"
+                    && let Some(file) = attr(&attrs, "File").filter(|value| !value.is_empty())
+                {
+                    files.push(file.to_string());
+                }
+            }
+            Ev::Eof => return Ok((root_name, files)),
+            _ => {}
+        }
+    }
 }
 
 pub(crate) fn parse(xml: &str, path: &Path) -> Result<Vec<ImageNode>, Error> {
@@ -347,24 +387,26 @@ impl Parser<'_> {
         };
         let mut pending: Option<ImageNode> = None;
         let mut memory_id: Option<String> = None;
+        let mut external: Option<External> = None;
         loop {
             match self.next()? {
                 Ev::Start(name, _) if name == "Data" => {
                     pending = self.parse_data(&path)?;
                 }
                 Ev::Start(name, attrs) if name == "Memory" => {
-                    memory_id = Some(attr(&attrs, "MemoryBlockID").unwrap_or("").to_string());
-                    self.skip_rest(&name)?;
+                    let (id, refs) = self.parse_memory(&attrs)?;
+                    memory_id = Some(id);
+                    external = refs;
                 }
                 Ev::Empty(name, attrs) if name == "Memory" => {
                     memory_id = Some(attr(&attrs, "MemoryBlockID").unwrap_or("").to_string());
                 }
                 Ev::Start(name, _) if name == "Children" => {
-                    self.flush(&mut pending, &memory_id, out);
+                    self.flush(&mut pending, &memory_id, &external, out);
                     self.walk_children(&path, out)?;
                 }
                 Ev::End => {
-                    self.flush(&mut pending, &memory_id, out);
+                    self.flush(&mut pending, &memory_id, &external, out);
                     return Ok(());
                 }
                 Ev::Eof => return Err(self.fault("the XML header ends inside an element")),
@@ -378,14 +420,66 @@ impl Parser<'_> {
         &self,
         pending: &mut Option<ImageNode>,
         memory_id: &Option<String>,
+        external: &Option<External>,
         out: &mut Vec<ImageNode>,
     ) {
         if let Some(mut node) = pending.take() {
             if let Some(id) = memory_id {
                 node.memory_block_id = id.clone();
             }
+            if external.is_some() {
+                node.external = external.clone();
+            }
             out.push(node);
         }
+    }
+
+    fn parse_memory(&mut self, attrs: &Attrs) -> Result<(String, Option<External>), Error> {
+        let id = attr(attrs, "MemoryBlockID").unwrap_or("").to_string();
+        let mut frames = Vec::new();
+        let mut blocks = Vec::new();
+        fn reference(parser: &mut Parser<'_>, attrs: &Attrs) -> Result<FrameRef, Error> {
+            let file = attr(attrs, "File")
+                .filter(|value| !value.is_empty())
+                .ok_or_else(|| parser.fault("the LIF frame reference holds no `File` attribute"))?
+                .to_string();
+            Ok(FrameRef {
+                file,
+                offset: attr_u64(attrs, "Offset").map_err(|detail| parser.fault(detail))?,
+                size: attr_u64(attrs, "Size").map_err(|detail| parser.fault(detail))?,
+            })
+        }
+        loop {
+            match self.next()? {
+                Ev::Empty(name, attrs) if name == "Frame" => {
+                    frames.push(reference(self, &attrs)?);
+                }
+                Ev::Empty(name, attrs) if name == "Block" => {
+                    blocks.push(reference(self, &attrs)?);
+                }
+                Ev::Start(name, attrs) if name == "Frame" => {
+                    frames.push(reference(self, &attrs)?);
+                    self.skip_rest(&name)?;
+                }
+                Ev::Start(name, attrs) if name == "Block" => {
+                    blocks.push(reference(self, &attrs)?);
+                    self.skip_rest(&name)?;
+                }
+                Ev::End => break,
+                Ev::Eof => return Err(self.fault("the XML header ends inside a memory element")),
+                Ev::Start(name, _) => self.skip_rest(&name)?,
+                _ => {}
+            }
+        }
+        let external = match (frames.is_empty(), blocks.is_empty()) {
+            (true, true) => None,
+            (false, true) => Some(External::Frames(frames)),
+            (true, false) => Some(External::Blocks(blocks)),
+            (false, false) => {
+                return Err(self.fault("the LIF memory holds both Frame and Block references"));
+            }
+        };
+        Ok((id, external))
     }
 
     fn walk_children(&mut self, path: &str, out: &mut Vec<ImageNode>) -> Result<(), Error> {
@@ -500,6 +594,7 @@ impl Parser<'_> {
             hardware,
             tile_scan: tile_scan.filter(|scan| !scan.tiles.is_empty()),
             flim: None,
+            external: None,
         }))
     }
 
@@ -863,5 +958,6 @@ fn flim_node(smd: &Node, path: &str) -> Result<ImageNode, String> {
         hardware: Hardware::default(),
         tile_scan: None,
         flim: Some(Flim { dims }),
+        external: None,
     })
 }

@@ -29,11 +29,63 @@ pub(crate) struct Container {
     pub(crate) blocks: Vec<MemoryBlock>,
 }
 
+pub(crate) fn starts_container(path: &Path) -> bool {
+    let Ok(mut file) = std::fs::File::open(path) else {
+        return false;
+    };
+    let mut head = [0u8; 13];
+    if file.read_exact(&mut head).is_err() {
+        return false;
+    }
+    le_u32(&head, 0) == Some(MARKER) && head[8] == TEXT_MARKER
+}
+
+pub(crate) fn plain_xml(bytes: &[u8]) -> Option<String> {
+    let (text, wide) = if let Some(rest) = bytes.strip_prefix(&[0xEF, 0xBB, 0xBF]) {
+        (rest, false)
+    } else if let Some(rest) = bytes.strip_prefix(&[0xFF, 0xFE]) {
+        (rest, true)
+    } else if let Some(rest) = bytes.strip_prefix(&[0xFE, 0xFF]) {
+        return decode_utf16be(rest);
+    } else if bytes.starts_with(b"<\0") {
+        (bytes, true)
+    } else if bytes.starts_with(b"\0<") {
+        return decode_utf16be(bytes);
+    } else {
+        (bytes, false)
+    };
+    if wide {
+        decode_utf16le(text)
+    } else {
+        String::from_utf8(text.to_vec()).ok()
+    }
+}
+
+fn decode_utf16le(bytes: &[u8]) -> Option<String> {
+    let units = bytes
+        .as_chunks::<2>()
+        .0
+        .iter()
+        .map(|pair| u16::from_le_bytes(*pair))
+        .collect::<Vec<u16>>();
+    String::from_utf16(&units).ok()
+}
+
+fn decode_utf16be(bytes: &[u8]) -> Option<String> {
+    let units = bytes
+        .as_chunks::<2>()
+        .0
+        .iter()
+        .map(|pair| u16::from_be_bytes(*pair))
+        .collect::<Vec<u16>>();
+    String::from_utf16(&units).ok()
+}
+
 pub(crate) fn looks_like(path: &Path) -> bool {
     let Ok(mut file) = std::fs::File::open(path) else {
         return false;
     };
-    let mut head = [0u8; 64];
+    let mut head = [0u8; 4096];
     let mut filled = 0;
     while filled < head.len() {
         match file.read(&mut head[filled..]) {
@@ -43,12 +95,12 @@ pub(crate) fn looks_like(path: &Path) -> bool {
         }
     }
     let head = &head[..filled];
-    let Some(text) = header_text(head) else {
-        return false;
-    };
-    text.starts_with(&utf16_tag("<LMSDataContainerHeader"))
-        || text.starts_with(&utf16_tag("<LMSDataContainerEnhancedHeader"))
-        || text.starts_with(&utf16_tag(LOF_TEXT))
+    if let Some(text) = header_text(head) {
+        return text.starts_with(&utf16_tag("<LMSDataContainerHeader"))
+            || text.starts_with(&utf16_tag("<LMSDataContainerEnhancedHeader"))
+            || text.starts_with(&utf16_tag(LOF_TEXT));
+    }
+    plain_xml(head).is_some_and(|text| text.contains("<LMSDataContainerHeader"))
 }
 
 fn header_text(head: &[u8]) -> Option<&[u8]> {
