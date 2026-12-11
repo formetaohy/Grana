@@ -86,7 +86,9 @@ impl Store {
         bytes.extend_from_slice(&head);
         bytes.extend_from_slice(&payload);
         bytes.extend_from_slice(&stored.to_le_bytes());
-        self.disk.save(&entry(key), &bytes);
+        if let Err(error) = self.disk.save(&entry(key), &bytes) {
+            grana_log::error!(target: "grana::image", %error, "failed to write the pyramid slice cache");
+        }
     }
 }
 

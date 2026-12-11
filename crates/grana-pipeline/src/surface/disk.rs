@@ -120,7 +120,9 @@ impl Store {
         bytes.extend_from_slice(&head);
         bytes.extend_from_slice(planes);
         bytes.extend_from_slice(&stored.to_le_bytes());
-        self.disk.save(&self.occupancy_entry(key), &bytes);
+        if let Err(error) = self.disk.save(&self.occupancy_entry(key), &bytes) {
+            grana_log::error!(target: "grana::surface", %error, "failed to write the occupancy cache");
+        }
     }
 
     pub(crate) fn load(&self, key: Key) -> Option<Record> {
@@ -296,7 +298,9 @@ impl Store {
         bytes.extend_from_slice(&head);
         bytes.extend_from_slice(payload);
         bytes.extend_from_slice(&stored.to_le_bytes());
-        self.disk.save(&self.entry(key), &bytes);
+        if let Err(error) = self.disk.save(&self.entry(key), &bytes) {
+            grana_log::error!(target: "grana::surface", %error, "failed to write the surface disk cache");
+        }
     }
 
     fn entry(&self, key: Key) -> DiskEntry {

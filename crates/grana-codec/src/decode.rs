@@ -45,6 +45,16 @@ impl<'a> Decoder<'a> {
         }
     }
 
+    pub fn reader(source: &'a mut dyn Read, length: usize) -> Self {
+        Self {
+            source: Source::Stream(source),
+            remaining: length,
+            cancel: None,
+            report: None,
+            steps: 0,
+        }
+    }
+
     pub fn step(&mut self) {
         self.steps += 1;
         if let Some(report) = self.report.as_deref_mut() {

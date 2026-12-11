@@ -3651,6 +3651,7 @@ dependencies = [
  "grana-czi",
  "grana-dir",
  "grana-file",
+ "grana-log",
  "grana-readout",
  "grana-store",
  "grana-tiff",
@@ -3691,6 +3692,7 @@ dependencies = [
  "glam",
  "grana-exec",
  "grana-geometry",
+ "grana-log",
  "meshopt-pure",
 ]
 

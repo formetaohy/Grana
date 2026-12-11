@@ -8,6 +8,7 @@ repository.workspace = true
 
 [dependencies]
 grana-file = { workspace = true }
+grana-log = { workspace = true }
 grana-warp = { workspace = true }
 glam = { workspace = true }
 grana-czi = { workspace = true }

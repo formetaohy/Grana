@@ -1,7 +1,7 @@
 mod edit;
 mod topology;
 
-use std::sync::Arc;
+use std::sync::{Arc, Weak};
 
 use grana_geometry::{Bounds, Mesh, MeshGeometry, MeshProbe, PackedMesh, Reframe, SurfaceShape};
 use grana_lod::{ClusterLod, LodMesh, LodView, SharedLod, worth};
@@ -11,6 +11,27 @@ use grana_volume::Stretch;
 use crate::{IntensityTable, ObjectId, ObjectIds};
 
 pub use edit::{SurfaceEdit, SurfaceEditKind};
+
+struct BuildGuard {
+    lod: Weak<SharedLod>,
+    committed: bool,
+}
+
+impl Drop for BuildGuard {
+    fn drop(&mut self) {
+        if self.committed {
+            return;
+        }
+        let Some(lod) = self.lod.upgrade() else {
+            return;
+        };
+        if std::thread::panicking() {
+            lod.fail("the cluster lod build panicked".to_string());
+        } else {
+            lod.abandon_build();
+        }
+    }
+}
 pub use topology::{
     Basin, BasinParts, Seam, SurfacePatches, SurfaceTopology, TopologyGeometry, TopologyInfo,
     TopologyProbe,
@@ -453,16 +474,29 @@ impl SurfaceSet {
             let job = grana_exec::Executor::lane(grana_exec::Role::Compute).submit_with(
                 grana_exec::Priority::Background,
                 move |cancel| {
+                    let mut guard = BuildGuard {
+                        lod: Weak::clone(&lod),
+                        committed: false,
+                    };
                     if cancel.cancelled() {
                         return;
                     }
-                    let built = ClusterLod::build(&source)
-                        .expect("an object surface builds its cluster lod");
-                    let built = built.clustered().then_some(built);
-                    if !cancel.cancelled()
-                        && let Some(lod) = lod.upgrade()
-                    {
-                        lod.set(built);
+                    match ClusterLod::build(&source) {
+                        Ok(built) => {
+                            let built = built.clustered().then_some(built);
+                            if !cancel.cancelled()
+                                && let Some(shared) = lod.upgrade()
+                            {
+                                shared.set(built);
+                                guard.committed = true;
+                            }
+                        }
+                        Err(error) => {
+                            if let Some(shared) = lod.upgrade() {
+                                shared.fail(error.to_string());
+                                guard.committed = true;
+                            }
+                        }
                     }
                 },
             );

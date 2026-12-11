@@ -201,19 +201,8 @@ impl<'a, L: TraceVoxel> Field<'a, L> {
     }
 }
 
-fn voxel_key(voxel: [i32; 3]) -> u64 {
-    const BIAS: u64 = 1 << 20;
-    let mut key = 0u64;
-    for (axis, component) in voxel.iter().enumerate() {
-        let value = *component as i64 + BIAS as i64;
-        debug_assert!((0..(1 << 21)).contains(&value), "a voxel key fits its bits");
-        key |= (value as u64) << (21 * axis);
-    }
-    key
-}
-
 struct Faces {
-    bins: FastMap<u64, Vec<usize>>,
+    bins: FastMap<[i64; 3], Vec<usize>>,
     centers: Vec<[f32; 3]>,
     normals: Vec<usize>,
     bin_scale: f32,
@@ -265,15 +254,8 @@ impl Faces {
         faces
     }
 
-    fn bin_key(&self, point: [f32; 3]) -> u64 {
-        const BIAS: i64 = 1 << 20;
-        let mut key = 0u64;
-        for (axis, component) in point.iter().enumerate() {
-            let index = (*component / self.bin_scale).floor() as i64 + BIAS;
-            debug_assert!((0..(1 << 21)).contains(&index), "a face bin fits its bits");
-            key |= (index as u64) << (21 * axis);
-        }
-        key
+    fn bin_key(&self, point: [f32; 3]) -> [i64; 3] {
+        point.map(|component| (component / self.bin_scale).floor() as i64)
     }
 
     fn query(&self, centre: [f32; 3]) -> f32 {
@@ -282,12 +264,7 @@ impl Faces {
         for bz in -1..=1i64 {
             for by in -1..=1i64 {
                 for bx in -1..=1i64 {
-                    const BIAS: i64 = 1 << 20;
-                    let bin = [base[0] + bx, base[1] + by, base[2] + bz];
-                    let mut key = 0u64;
-                    for (axis, component) in bin.iter().enumerate() {
-                        key |= ((*component + BIAS) as u64) << (21 * axis);
-                    }
+                    let key = [base[0] + bx, base[1] + by, base[2] + bz];
                     let Some(faces) = self.bins.get(&key) else {
                         continue;
                     };
@@ -323,8 +300,8 @@ impl Faces {
 struct Signed<'a, 'b, L: TraceVoxel> {
     field: &'a Field<'b, L>,
     faces: &'a Faces,
-    distances: FastMap<u64, f32>,
-    exact: FastMap<(u32, u64), f32>,
+    distances: FastMap<[i32; 3], f32>,
+    exact: FastMap<(u32, [i32; 3]), f32>,
 }
 
 impl<'a, 'b, L: TraceVoxel> Signed<'a, 'b, L> {
@@ -338,7 +315,7 @@ impl<'a, 'b, L: TraceVoxel> Signed<'a, 'b, L> {
     }
 
     fn distance(&mut self, voxel: [i32; 3]) -> f32 {
-        let key = voxel_key(voxel);
+        let key = voxel;
         if let Some(distance) = self.distances.get(&key) {
             return *distance;
         }
@@ -353,7 +330,7 @@ impl<'a, 'b, L: TraceVoxel> Signed<'a, 'b, L> {
     }
 
     fn exact(&mut self, label: u32, voxel: [i32; 3]) -> f32 {
-        let key = (label, voxel_key(voxel));
+        let key = (label, voxel);
         if let Some(value) = self.exact.get(&key) {
             return *value;
         }

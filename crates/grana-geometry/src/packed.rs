@@ -352,6 +352,10 @@ impl PackedMesh {
 
     fn decode(bytes: &[u8]) -> Result<Self, Fault> {
         let mut reader = Decoder::memory(bytes);
+        Self::decode_stream(&mut reader)
+    }
+
+    fn decode_stream(reader: &mut Decoder<'_>) -> Result<Self, Fault> {
         let groups = reader.count(6 * size_of::<f32>() + 4 * size_of::<u32>() + 1)?;
         let mut decoded = Vec::with_capacity(groups);
         for _ in 0..groups {
@@ -899,6 +903,11 @@ impl Payload for PackedMesh {
 impl Decode for PackedMesh {
     fn decode(bytes: &[u8]) -> Option<Self> {
         Self::from_bytes(bytes)
+    }
+
+    fn decode_reader<S: Read>(source: &mut S, length: usize) -> Option<Self> {
+        let mut reader = Decoder::reader(source, length);
+        Self::decode_stream(&mut reader).ok()
     }
 
     fn validate<S: Read + Seek>(source: &mut S) -> bool {

@@ -63,14 +63,19 @@ impl Inner {
         let Some(parent) = path.parent() else {
             return;
         };
-        if fs::create_dir_all(parent).is_err() {
+        if let Err(error) = fs::create_dir_all(parent) {
+            grana_log::error!(target: "grana::gpu", %error, "failed to create the pipeline cache directory");
             return;
         }
         let temporary = path.with_extension("tmp");
-        if fs::write(&temporary, &data).is_err() {
+        if let Err(error) = fs::write(&temporary, &data) {
+            grana_log::error!(target: "grana::gpu", %error, "failed to write the pipeline cache");
             return;
         }
-        let _ = fs::rename(&temporary, path);
+        if let Err(error) = fs::rename(&temporary, path) {
+            let _ = fs::remove_file(&temporary);
+            grana_log::error!(target: "grana::gpu", %error, "failed to persist the pipeline cache");
+        }
     }
 }
 

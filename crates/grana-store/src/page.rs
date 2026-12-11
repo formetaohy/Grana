@@ -18,9 +18,29 @@ pub trait Payload: Send + Sync + 'static {
 pub trait Decode: Payload + Sized {
     fn decode(bytes: &[u8]) -> Option<Self>;
 
-    fn validate<S: Read + Seek>(source: &mut S) -> bool {
+    fn decode_reader<S: Read>(source: &mut S, length: usize) -> Option<Self> {
         let mut bytes = Vec::new();
-        source.read_to_end(&mut bytes).is_ok() && Self::decode(&bytes).is_some()
+        source
+            .take(length as u64 + 1)
+            .read_to_end(&mut bytes)
+            .ok()?;
+        if bytes.len() != length {
+            return None;
+        }
+        Self::decode(&bytes)
+    }
+
+    fn validate<S: Read + Seek>(source: &mut S) -> bool {
+        let Ok(length) = source.seek(std::io::SeekFrom::End(0)) else {
+            return false;
+        };
+        let Ok(length) = usize::try_from(length) else {
+            return false;
+        };
+        if source.seek(std::io::SeekFrom::Start(0)).is_err() {
+            return false;
+        }
+        Self::decode_reader(source, length).is_some()
     }
 }
 
@@ -144,10 +164,11 @@ impl<T: Decode> Stored<T> {
 
     pub fn source(&self) -> Option<(u64, Box<dyn Read + Send>)> {
         match self {
-            Self::Resident(payload) => Some((
-                payload.stored_bytes(),
-                Box::new(Cursor::new(payload.encode())),
-            )),
+            Self::Resident(payload) => {
+                let encoded = payload.encode();
+                let length = encoded.len() as u64;
+                Some((length, Box::new(Cursor::new(encoded))))
+            }
             Self::Paged(page) => page.source(),
         }
     }

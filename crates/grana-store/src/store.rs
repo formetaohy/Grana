@@ -18,8 +18,6 @@ const RECLAIM_FACTOR: u64 = 4;
 
 const LRU_SLACK: usize = 1024;
 
-const READ_ATTEMPTS: usize = 8;
-
 const COPY_CHUNK: usize = 8 << 20;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -98,13 +96,6 @@ impl Slot {
         match self {
             Self::Resident { encoded, .. } => *encoded,
             Self::Spilled { encoded, .. } => Some(*encoded),
-        }
-    }
-
-    fn digest(&self) -> Option<Digest> {
-        match self {
-            Self::Resident { digest, .. } => *digest,
-            Self::Spilled { digest, .. } => Some(*digest),
         }
     }
 
@@ -189,10 +180,6 @@ impl Inner {
             .collect();
     }
 
-    fn format(&self) -> Error {
-        Error::Format { path: self.path() }
-    }
-
     fn path(&self) -> PathBuf {
         self.scratch
             .as_ref()
@@ -213,16 +200,6 @@ impl Inner {
             .handle()
     }
 
-    fn bytes(&self, encoded: Encoded) -> Result<&[u8], Error> {
-        let start = usize::try_from(encoded.offset).map_err(|_| self.format())?;
-        let end = usize::try_from(encoded.offset + encoded.length).map_err(|_| self.format())?;
-        self.scratch
-            .as_ref()
-            .and_then(Scratch::bytes)
-            .and_then(|bytes| bytes.get(start..end))
-            .ok_or_else(|| self.format())
-    }
-
     fn reseat(&mut self, id: u32, encoded: Encoded, digest: Digest) {
         self.stamp += 1;
         let stamp = self.stamp;
@@ -235,6 +212,11 @@ impl Inner {
             },
         );
     }
+}
+
+enum Captured {
+    Payload(Arc<dyn Payload>, PathBuf),
+    Stored(Encoded, Digest, Arc<File>, PathBuf),
 }
 
 struct Reserved {
@@ -323,140 +305,129 @@ impl SpillStore {
         })
     }
 
-    pub fn source(self: &Arc<Self>, id: u32) -> Option<(u64, Box<dyn Read + Send>)> {
-        enum Held {
-            Payload(Arc<dyn Payload>, u64),
-            Stored(Encoded),
-        }
-        let held = {
-            let mut inner = self.inner();
-            inner.stamp += 1;
-            let stamp = inner.stamp;
+    fn capture(&self, id: u32) -> Option<Captured> {
+        let mut inner = self.inner();
+        inner.stamp += 1;
+        let mut stamp = inner.stamp;
+        loop {
             let slot = inner.entries.get_mut(&id)?;
             slot.touch(stamp);
-            let resident = matches!(slot, Slot::Resident { .. });
+            enum Held {
+                Payload(Arc<dyn Payload>),
+                Stored(Encoded, Digest),
+            }
             let held = match slot {
-                Slot::Resident {
-                    payload,
-                    bytes,
-                    encoded: None,
-                    ..
-                } => Held::Payload(Arc::clone(payload), *bytes),
-                _ => Held::Stored(slot.encoded().expect("an encoded slot holds its encoding")),
+                Slot::Resident { payload, .. } => Held::Payload(Arc::clone(payload)),
+                Slot::Spilled {
+                    encoded, digest, ..
+                } => Held::Stored(*encoded, *digest),
             };
-            if matches!(held, Held::Stored(_)) {
-                inner.pins += 1;
+            match held {
+                Held::Payload(payload) => {
+                    inner.lru.push(Reverse((stamp, id)));
+                    inner.compact();
+                    return Some(Captured::Payload(payload, inner.path()));
+                }
+                Held::Stored(encoded, digest) => {
+                    if inner.reclaiming {
+                        inner = self.wait(inner);
+                        inner.stamp += 1;
+                        stamp = inner.stamp;
+                        continue;
+                    }
+                    inner.pins += 1;
+                    let handle = inner.handle();
+                    let path = inner.path();
+                    return Some(Captured::Stored(encoded, digest, handle, path));
+                }
             }
-            if resident {
-                inner.lru.push(Reverse((stamp, id)));
+        }
+    }
+
+    pub fn source(self: &Arc<Self>, id: u32) -> Option<(u64, Box<dyn Read + Send>)> {
+        match self.capture(id)? {
+            Captured::Payload(payload, _) => {
+                let encoded = payload.encode();
+                let length = encoded.len() as u64;
+                Some((length, Box::new(Cursor::new(encoded))))
             }
-            held
-        };
-        match held {
-            Held::Payload(payload, bytes) => Some((bytes, Box::new(Cursor::new(payload.encode())))),
-            Held::Stored(encoded) => {
-                let handle = {
-                    let inner = self.inner();
-                    inner.handle()
-                };
-                Some((
-                    encoded.length,
-                    Box::new(RangeReader {
+            Captured::Stored(encoded, _, handle, _) => Some((
+                encoded.length,
+                Box::new(RangeReader {
+                    store: Arc::clone(self),
+                    handle,
+                    encoded,
+                    at: 0,
+                    pinned: true,
+                }),
+            )),
+        }
+    }
+
+    pub fn load<T: Decode>(self: &Arc<Self>, id: StoreId<T>) -> Result<Arc<T>, Error> {
+        let raw = id.raw();
+        match self.capture(raw) {
+            None => Err(Error::Unknown),
+            Some(Captured::Payload(payload, path)) => payload
+                .into_any()
+                .downcast::<T>()
+                .map_err(|_| Error::Format { path }),
+            Some(Captured::Stored(encoded, digest, handle, path)) => {
+                let payload = {
+                    let length = usize::try_from(encoded.length)
+                        .map_err(|_| Error::Format { path: path.clone() })?;
+                    let range = RangeReader {
                         store: Arc::clone(self),
                         handle,
                         encoded,
                         at: 0,
                         pinned: true,
-                    }),
-                ))
-            }
-        }
-    }
-
-    pub fn load<T: Decode>(&self, id: StoreId<T>) -> Result<Arc<T>, Error> {
-        let mut inner = self.inner();
-        inner.stamp += 1;
-        let stamp = inner.stamp;
-        let raw = id.raw();
-        let resident = match inner.entries.get_mut(&raw) {
-            None => return Err(Error::Unknown),
-            Some(slot) => {
-                slot.touch(stamp);
-                match slot {
-                    Slot::Resident { payload, .. } => Some(Arc::clone(payload)),
-                    Slot::Spilled { .. } => None,
-                }
-            }
-        };
-        if let Some(payload) = resident {
-            inner.lru.push(Reverse((stamp, raw)));
-            inner.compact();
-            let outcome = payload.into_any().downcast::<T>();
-            return outcome.map_err(|_| inner.format());
-        }
-        let (encoded, digest, handle) = match inner.entries.get(&raw) {
-            Some(slot) => (
-                slot.encoded().expect("a spilled slot holds its encoding"),
-                slot.digest().expect("a spilled slot carries its digest"),
-                inner.handle(),
-            ),
-            None => return Err(Error::Unknown),
-        };
-        let path = inner.path();
-        drop(inner);
-        let mut fetched = None;
-        let mut attempts = 0;
-        while fetched.is_none() {
-            match fetch(&handle, encoded, digest) {
-                Some(bytes) => fetched = Some(bytes),
-                None => {
-                    attempts += 1;
-                    if attempts >= READ_ATTEMPTS {
-                        fetched = Some(self.spilled_bytes(raw)?);
+                    };
+                    let mut tee = Digesting {
+                        inner: range,
+                        digester: Digester::new(),
+                    };
+                    let decoded = T::decode_reader(&mut tee, length);
+                    let authentic = decoded.is_some() && tee.digester.finish() == digest;
+                    match decoded {
+                        Some(payload) if authentic => payload,
+                        _ => return Err(Error::Format { path }),
                     }
+                };
+                let payload = Arc::new(payload);
+                let mut inner = self.inner();
+                let current = matches!(
+                    inner.entries.get(&raw),
+                    Some(Slot::Spilled {
+                        encoded: held,
+                        digest: held_digest,
+                        ..
+                    }) if *held == encoded && *held_digest == digest
+                );
+                if !current {
+                    return Ok(payload);
                 }
+                let bytes = payload.stored_bytes();
+                inner.stamp += 1;
+                let stamp = inner.stamp;
+                inner.entries.insert(
+                    raw,
+                    Slot::Resident {
+                        payload: Arc::clone(&payload) as Arc<dyn Payload>,
+                        bytes,
+                        encoded: Some(encoded),
+                        digest: Some(digest),
+                        stamp,
+                    },
+                );
+                inner.resident += bytes;
+                inner.spilled = inner.spilled.saturating_sub(encoded.length);
+                inner.lru.push(Reverse((stamp, raw)));
+                inner.compact();
+                drop(inner);
+                self.settle()?;
+                Ok(payload)
             }
-        }
-        let bytes = fetched.expect("the fetch loop resolves a payload");
-        let payload = Arc::new(T::decode(&bytes).ok_or(Error::Format { path })?);
-        let mut inner = self.inner();
-        let current = match inner.entries.get(&raw) {
-            Some(Slot::Spilled {
-                encoded, digest, ..
-            }) => Some((*encoded, *digest)),
-            _ => None,
-        };
-        if let Some((encoded, digest)) = current {
-            let bytes = payload.stored_bytes();
-            inner.entries.insert(
-                raw,
-                Slot::Resident {
-                    payload: Arc::clone(&payload) as Arc<dyn Payload>,
-                    bytes,
-                    encoded: Some(encoded),
-                    digest: Some(digest),
-                    stamp,
-                },
-            );
-            inner.resident += bytes;
-            inner.spilled = inner.spilled.saturating_sub(encoded.length);
-            inner.lru.push(Reverse((stamp, raw)));
-            inner.compact();
-        }
-        drop(inner);
-        self.settle()?;
-        Ok(payload)
-    }
-
-    fn spilled_bytes(&self, id: u32) -> Result<Vec<u8>, Error> {
-        let mut inner = self.inner();
-        while inner.reclaiming {
-            inner = self.wait(inner);
-        }
-        let slot = inner.entries.get(&id).ok_or(Error::Unknown)?;
-        match slot.encoded() {
-            Some(encoded) => Ok(inner.bytes(encoded)?.to_vec()),
-            None => Err(inner.format()),
         }
     }
 
@@ -711,6 +682,12 @@ impl SpillStore {
         while inner.pending > 0 {
             inner = self.wait(inner);
         }
+        if inner.pins > 0 {
+            inner.reclaiming = false;
+            drop(inner);
+            self.changed.notify_all();
+            return Ok(());
+        }
         let mut plan = inner
             .entries
             .iter()
@@ -786,12 +763,16 @@ impl SpilledWriter {
     }
 
     pub fn reader(&self) -> RangeReader {
+        {
+            let mut inner = self.store.inner();
+            inner.pins += 1;
+        }
         RangeReader {
             store: Arc::clone(&self.store),
             handle: Arc::clone(&self.handle),
             encoded: self.encoded,
             at: 0,
-            pinned: false,
+            pinned: true,
         }
     }
 
@@ -891,6 +872,19 @@ impl Drop for SpilledWriter {
     }
 }
 
+struct Digesting {
+    inner: RangeReader,
+    digester: Digester,
+}
+
+impl Read for Digesting {
+    fn read(&mut self, buffer: &mut [u8]) -> std::io::Result<usize> {
+        let read = self.inner.read(buffer)?;
+        self.digester.update(&buffer[..read]);
+        Ok(read)
+    }
+}
+
 pub struct RangeReader {
     store: Arc<SpillStore>,
     handle: Arc<File>,
@@ -944,13 +938,6 @@ impl Drop for RangeReader {
             self.store.changed.notify_all();
         }
     }
-}
-
-fn fetch(handle: &File, encoded: Encoded, digest: Digest) -> Option<Vec<u8>> {
-    let length = usize::try_from(encoded.length).ok()?;
-    let mut bytes = vec![0u8; length];
-    Scratch::pread(handle, encoded.offset, &mut bytes).ok()?;
-    (Digest::of(&bytes) == digest).then_some(bytes)
 }
 
 fn copy_range(handle: &File, from: u64, to: u64, length: u64) -> std::io::Result<()> {

@@ -9,6 +9,7 @@ repository.workspace = true
 [dependencies]
 grana-exec = { workspace = true }
 grana-geometry = { workspace = true }
+grana-log = { workspace = true }
 glam = { workspace = true }
 meshopt-pure = { workspace = true }
 

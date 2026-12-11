@@ -1,5 +1,5 @@
 use std::any::Any;
-use std::io::{Read, Seek, SeekFrom};
+use std::io::{Cursor, Read, Seek, SeekFrom};
 use std::sync::Arc;
 
 use grana_store::{Decode, Payload};
@@ -77,26 +77,29 @@ impl Payload for SpotPage {
 
 impl Decode for SpotPage {
     fn decode(bytes: &[u8]) -> Option<Self> {
-        let sections = Sections::of(bytes)?;
-        let mut cursor = HEADER_BYTES;
+        Self::decode_reader(&mut Cursor::new(bytes), bytes.len())
+    }
+
+    fn decode_reader<S: Read>(source: &mut S, length: usize) -> Option<Self> {
+        let sections = Sections::header(source, length)?;
         let mut ids = Vec::with_capacity(sections.count);
         for _ in 0..sections.count {
-            let raw = u32::from_le_bytes(bytes.get(cursor..cursor + ID_BYTES)?.try_into().ok()?);
-            cursor += ID_BYTES;
-            ids.push(ObjectId::from_raw(raw)?);
+            let mut raw = [0u8; ID_BYTES];
+            source.read_exact(&mut raw).ok()?;
+            ids.push(ObjectId::from_raw(u32::from_le_bytes(raw))?);
         }
         let ids = ObjectIds::checked(ids)?;
         let mut spots = Vec::with_capacity(sections.count);
         for _ in 0..sections.count {
-            let record = spot_record(bytes.get(cursor..cursor + RECORD_BYTES)?)?;
-            cursor += RECORD_BYTES;
-            spots.push(record);
+            let mut record = [0u8; RECORD_BYTES];
+            source.read_exact(&mut record).ok()?;
+            spots.push(spot_record(&record)?);
         }
         let mut table = Vec::with_capacity(sections.count * sections.channels);
         for _ in 0..sections.count * sections.channels {
-            let cell = statistics_cell(bytes.get(cursor..cursor + STATISTICS_BYTES)?)?;
-            cursor += STATISTICS_BYTES;
-            table.push(cell);
+            let mut cell = [0u8; STATISTICS_BYTES];
+            source.read_exact(&mut cell).ok()?;
+            table.push(statistics_cell(&cell)?);
         }
         Some(Self::new(Arc::new(SpotSet::new(
             sections.level,
@@ -159,18 +162,13 @@ struct Sections {
 }
 
 impl Sections {
-    fn read<S: Read + Seek>(source: &mut S) -> Option<Self> {
-        source.seek(SeekFrom::Start(0)).ok()?;
+    fn header<S: Read>(source: &mut S, length: usize) -> Option<Self> {
         let mut header = [0u8; HEADER_BYTES];
         source.read_exact(&mut header).ok()?;
         let level = u32::from_le_bytes(header[0..4].try_into().ok()?) as usize;
         let count = u32::from_le_bytes(header[4..8].try_into().ok()?) as usize;
         let channels = u32::from_le_bytes(header[8..12].try_into().ok()?) as usize;
-        if channels == 0 {
-            return None;
-        }
-        let length = source.seek(SeekFrom::End(0)).ok()? as usize;
-        if length != encoded_bytes(count, channels) {
+        if channels == 0 || checked_encoded_bytes(count, channels)? != length {
             return None;
         }
         Some(Self {
@@ -180,18 +178,10 @@ impl Sections {
         })
     }
 
-    fn of(bytes: &[u8]) -> Option<Self> {
-        let level = u32::from_le_bytes(bytes.get(0..4)?.try_into().ok()?) as usize;
-        let count = u32::from_le_bytes(bytes.get(4..8)?.try_into().ok()?) as usize;
-        let channels = u32::from_le_bytes(bytes.get(8..12)?.try_into().ok()?) as usize;
-        if channels == 0 || bytes.len() != encoded_bytes(count, channels) {
-            return None;
-        }
-        Some(Self {
-            level,
-            count,
-            channels,
-        })
+    fn read<S: Read + Seek>(source: &mut S) -> Option<Self> {
+        let length = usize::try_from(source.seek(SeekFrom::End(0)).ok()?).ok()?;
+        source.seek(SeekFrom::Start(0)).ok()?;
+        Self::header(source, length)
     }
 }
 
@@ -259,4 +249,9 @@ fn statistics_cell(bytes: &[u8]) -> Option<Option<SampleStatistics>> {
 
 fn encoded_bytes(count: usize, channels: usize) -> usize {
     HEADER_BYTES + count * (ID_BYTES + RECORD_BYTES + STATISTICS_BYTES * channels)
+}
+
+fn checked_encoded_bytes(count: usize, channels: usize) -> Option<usize> {
+    let stride = (ID_BYTES + RECORD_BYTES).checked_add(STATISTICS_BYTES.checked_mul(channels)?)?;
+    HEADER_BYTES.checked_add(count.checked_mul(stride)?)
 }

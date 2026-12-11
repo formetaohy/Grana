@@ -33,6 +33,7 @@ struct Selection {
     current: Option<(LodView, LodMesh)>,
     requested: Option<LodView>,
     running: bool,
+    failed: bool,
 }
 
 impl Selection {
@@ -41,6 +42,30 @@ impl Selection {
             current: None,
             requested: None,
             running: false,
+            failed: false,
+        }
+    }
+}
+
+struct SelectGuard(std::sync::Weak<SharedLod>);
+
+impl Drop for SelectGuard {
+    fn drop(&mut self) {
+        let Some(shared) = self.0.upgrade() else {
+            return;
+        };
+        let mut selection = shared
+            .selection
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
+        if selection.running {
+            selection.running = false;
+            if std::thread::panicking() {
+                selection.failed = true;
+                grana_log::alert!(
+                    "the cluster lod selection failed; the full resolution mesh is kept"
+                );
+            }
         }
     }
 }
@@ -48,6 +73,7 @@ impl Selection {
 pub struct SharedLod {
     ready: OnceLock<Option<Arc<ClusterLod>>>,
     selection: Mutex<Selection>,
+    failure: Mutex<Option<String>>,
     building: AtomicBool,
     revision: AtomicU64,
     build_job: Mutex<Option<Job>>,
@@ -59,6 +85,7 @@ impl SharedLod {
         Self {
             ready: OnceLock::new(),
             selection: Mutex::new(Selection::new()),
+            failure: Mutex::new(None),
             building: AtomicBool::new(false),
             revision: AtomicU64::new(0),
             build_job: Mutex::new(None),
@@ -74,7 +101,42 @@ impl SharedLod {
     }
 
     pub fn begin(&self) -> bool {
-        self.ready.get().is_none() && !self.building.swap(true, Ordering::AcqRel)
+        self.ready.get().is_none()
+            && self
+                .failure
+                .lock()
+                .unwrap_or_else(|error| error.into_inner())
+                .is_none()
+            && !self.building.swap(true, Ordering::AcqRel)
+    }
+
+    pub fn fail(&self, detail: String) {
+        {
+            let mut failure = self
+                .failure
+                .lock()
+                .unwrap_or_else(|error| error.into_inner());
+            if failure.is_none() {
+                *failure = Some(detail.clone());
+            }
+        }
+        self.building.store(false, Ordering::Release);
+        self.revision.fetch_add(1, Ordering::AcqRel);
+        grana_log::error!(target: "grana::lod", %detail, "the cluster lod build failed");
+        grana_log::alert!(
+            "the cluster lod build failed: {detail}; the full resolution mesh is kept"
+        );
+    }
+
+    pub fn abandon_build(&self) {
+        self.building.store(false, Ordering::Release);
+    }
+
+    pub fn failed(&self) -> bool {
+        self.failure
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .is_some()
     }
 
     pub fn set(&self, lod: Option<ClusterLod>) {
@@ -125,6 +187,8 @@ impl SharedLod {
             let start = if selection.running {
                 selection.requested = Some(view);
                 false
+            } else if selection.failed {
+                false
             } else {
                 selection.running = true;
                 selection.requested = Some(view);
@@ -136,6 +200,7 @@ impl SharedLod {
             let target = Arc::downgrade(self);
             let source = Arc::clone(source);
             let job = Executor::lane(Role::Compute).submit_with(Priority::Demand, move |cancel| {
+                let _guard = SelectGuard(std::sync::Weak::clone(&target));
                 let mut view = view;
                 loop {
                     if cancel.cancelled() {
@@ -226,6 +291,7 @@ impl std::fmt::Debug for SharedLod {
         formatter
             .debug_struct("SharedLod")
             .field("ready", &self.ready())
+            .field("failed", &self.failed())
             .field("revision", &self.revision())
             .field("bytes", &self.bytes())
             .finish()

@@ -16,4 +16,6 @@ pub enum Error {
     Corrupt,
     #[error("the page handle is unknown to the store that issued it")]
     Unknown,
+    #[error("failed to write the cache file `{path}`: {detail}")]
+    Cache { path: PathBuf, detail: String },
 }

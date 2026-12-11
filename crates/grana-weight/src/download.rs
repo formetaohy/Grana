@@ -118,14 +118,37 @@ fn segmented(
                         .call()
                     {
                         Ok(response) => {
-                            let mut body = Vec::with_capacity((end - start + 1) as usize);
-                            let mut reader = response.into_body().into_reader();
-                            if reader.read_to_end(&mut body).is_ok()
-                                && body.len() as u64 == end - start + 1
+                            let want = end - start + 1;
+                            let range = response
+                                .headers()
+                                .get("content-range")
+                                .and_then(|value| value.to_str().ok());
+                            let declared = response
+                                .headers()
+                                .get("content-length")
+                                .and_then(|value| value.to_str().ok())
+                                .and_then(|value| value.parse::<u64>().ok());
+                            let declared_matches =
+                                response.headers().get("content-length").is_none()
+                                    || declared == Some(want);
+                            if response.status() == 206
+                                && range_matches(range, start, end, total)
+                                && declared_matches
                             {
-                                data = Some(body);
-                                break;
+                                let mut body =
+                                    Vec::with_capacity(usize::try_from(want).unwrap_or(0));
+                                let reader = response.into_body().into_reader();
+                                if reader
+                                    .take(want.saturating_add(1))
+                                    .read_to_end(&mut body)
+                                    .is_ok()
+                                    && body.len() as u64 == want
+                                {
+                                    data = Some(body);
+                                    break;
+                                }
                             }
+                            std::thread::sleep(Duration::from_millis(500 * (attempt as u64 + 1)));
                         }
                         Err(_) => {
                             std::thread::sleep(Duration::from_millis(500 * (attempt as u64 + 1)));
@@ -219,6 +242,9 @@ fn stream(
             .write_all(&buffer[..read])
             .map_err(|error| Error::storage(format!("`{}`: {error}", staging.display())))?;
         written += read as u64;
+        if written > asset.length {
+            return Err(Error::download("the download exceeds the declared length"));
+        }
         progress(written.min(total), total);
     }
     writer
@@ -229,6 +255,16 @@ fn stream(
         return Err(Error::download("the download is incomplete"));
     }
     verify(asset, staging)
+}
+
+fn range_matches(range: Option<&str>, start: u64, end: u64, total: u64) -> bool {
+    let Some(range) = range else {
+        return false;
+    };
+    let Some(received) = range.strip_prefix(&format!("bytes {start}-{end}/")) else {
+        return false;
+    };
+    received == "*" || received.parse::<u64>().is_ok_and(|value| value == total)
 }
 
 #[cfg(windows)]
