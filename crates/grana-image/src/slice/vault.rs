@@ -15,15 +15,19 @@ use crate::slice::{Key, Plane, mip};
 
 pub(crate) struct Vault {
     reader: Reader,
-    namespace: u64,
+    identity: Arc<crate::identity::IdentityCell>,
     store: Option<Store>,
 }
 
 impl Vault {
-    pub(crate) fn new(reader: Reader, namespace: u64, store: Option<Store>) -> Self {
+    pub(crate) fn new(
+        reader: Reader,
+        identity: Arc<crate::identity::IdentityCell>,
+        store: Option<Store>,
+    ) -> Self {
         Self {
             reader,
-            namespace,
+            identity,
             store,
         }
     }
@@ -59,11 +63,9 @@ impl Vault {
         }
         let mut out = region::allocate(fill, ranges)?;
         let rows = clipped[2].clone();
+        let namespace = self.identity.namespace();
         if rows.len() == 1 {
-            let plane = self.plane(
-                pyramid,
-                key(self.namespace, time, level, channel, rows.start),
-            )?;
+            let plane = self.plane(pyramid, key(namespace, time, level, channel, rows.start))?;
             region::copy_plane(
                 &mut out,
                 ranges,
@@ -77,7 +79,7 @@ impl Vault {
         let planes = rows
             .clone()
             .into_par_iter()
-            .map(|z| self.plane(pyramid, key(self.namespace, time, level, channel, z)))
+            .map(|z| self.plane(pyramid, key(namespace, time, level, channel, z)))
             .collect::<Result<Vec<_>, Error>>()?;
         place(
             &mut out,

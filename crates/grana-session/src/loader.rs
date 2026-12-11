@@ -30,7 +30,7 @@ pub struct Opened {
     pub format: Option<Format>,
     pub series: Vec<Series>,
     pub selected: usize,
-    pub fingerprint: Fingerprint,
+    pub fingerprint: Option<Fingerprint>,
     pub remote: bool,
     pub labels: Vec<String>,
     pub labels_error: Option<grana_i18n::Fault>,
@@ -43,6 +43,8 @@ pub struct Opened {
 
 pub enum Event {
     Opened(Box<Opened>),
+    FingerprintReady(Fingerprint),
+    FingerprintFailed(grana_i18n::Fault),
     Brick {
         generation: u64,
         request: BrickRequest,
@@ -165,7 +167,14 @@ impl Loader {
         let opening_shared = Arc::clone(&shared);
         if let Err(fault) = reader.submit_with(Priority::Immediate, move |cancel| {
             let opened = grana_exec::contain(|| {
-                open(opening, remote, &opening_shared, cancel, &opening_sender)
+                open(
+                    opening,
+                    remote,
+                    &opening_shared,
+                    cancel,
+                    &opening_sender,
+                    reader,
+                )
             });
             if let Err(fault) = opened {
                 opening_sender.send_until(
@@ -300,7 +309,14 @@ impl Drop for Loader {
     }
 }
 
-fn open(source: Source, remote: bool, shared: &Shared, cancel: &Cancel, sender: &Sender<Event>) {
+fn open(
+    source: Source,
+    remote: bool,
+    shared: &Arc<Shared>,
+    cancel: &Cancel,
+    sender: &Sender<Event>,
+    lane: &'static Executor,
+) {
     let stopped = || shared.closed.load(AtomicOrdering::Relaxed) || cancel.cancelled();
     let fail = |detail: grana_i18n::Fault| {
         sender.send_until(Event::Failed(detail), stopped);
@@ -336,12 +352,16 @@ fn open(source: Source, remote: bool, shared: &Shared, cancel: &Cancel, sender: 
         });
     }
     let format = reader.format().expect("a file image declares its format");
-    let fingerprint = match reader.fingerprint() {
-        Ok(fingerprint) => fingerprint,
-        Err(detail) => {
-            return fail(grana_i18n::Fault::DatasetFingerprint {
-                detail: detail.to_string(),
-            });
+    let fingerprint = if remote {
+        None
+    } else {
+        match reader.fingerprint() {
+            Ok(fingerprint) => Some(fingerprint),
+            Err(detail) => {
+                return fail(grana_i18n::Fault::DatasetFingerprint {
+                    detail: detail.to_string(),
+                });
+            }
         }
     };
     let (labels, labels_error) = match reader.labels() {
@@ -394,14 +414,58 @@ fn open(source: Source, remote: bool, shared: &Shared, cancel: &Cancel, sender: 
             );
         }
     }
-    let reader = Arc::new(Channels::stored(Arc::new(reader)));
-    let frames = reader.pyramid().frame_count();
+    let image = Arc::new(reader);
+    let stored = Arc::new(Channels::stored(Arc::clone(&image)));
+    let frames = stored.pyramid().frame_count();
     *shared.channels.write_or_reset(|channels| {
         *channels = None;
         grana_log::alert!("{}", poisoned(grana_sync::Poisoned));
-    }) = Some(reader);
+    }) = Some(stored);
     shared.frames.store(frames, AtomicOrdering::Relaxed);
-    sender.send_until(opened, stopped);
+    if !sender.send_until(opened, &stopped) {
+        return;
+    }
+    if fingerprint.is_none() {
+        fingerprint_scan(image, Arc::clone(shared), sender, lane);
+    }
+}
+
+fn fingerprint_scan(
+    image: Arc<grana_image::Image>,
+    shared: Arc<Shared>,
+    sender: &Sender<Event>,
+    lane: &'static Executor,
+) {
+    let ready = sender.clone();
+    let failed = sender.clone();
+    let submitted = lane.submit_with(Priority::Background, move |cancel| {
+        let stopped = || shared.closed.load(AtomicOrdering::Relaxed) || cancel.cancelled();
+        match grana_exec::contain(|| image.fingerprint_until(&stopped)) {
+            Ok(Ok(Some(full))) => {
+                ready.send_until(Event::FingerprintReady(full), &stopped);
+            }
+            Ok(Ok(None)) => {}
+            Ok(Err(detail)) => {
+                failed.send_until(
+                    Event::FingerprintFailed(grana_i18n::Fault::DatasetFingerprint {
+                        detail: detail.to_string(),
+                    }),
+                    &stopped,
+                );
+            }
+            Err(fault) => {
+                failed.send_until(
+                    Event::FingerprintFailed(grana_i18n::Fault::external(
+                        fault.describe("fingerprinting the dataset").to_string(),
+                    )),
+                    &stopped,
+                );
+            }
+        }
+    });
+    if let Err(fault) = submitted {
+        sender.send(Event::FingerprintFailed(fault));
+    }
 }
 
 fn check_wanted(

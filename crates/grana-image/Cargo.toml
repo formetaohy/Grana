@@ -14,6 +14,7 @@ glam = { workspace = true }
 grana-format = { workspace = true }
 grana-dir = { workspace = true }
 grana-store = { workspace = true }
+grana-sync = { workspace = true }
 grana-volume = { workspace = true }
 rayon = { workspace = true }
 sha2 = { workspace = true }

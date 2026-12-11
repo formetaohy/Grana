@@ -993,6 +993,9 @@ fn resolution(
     let Some(value) = directory.rational(&volume.store, tag, path)? else {
         return Ok(None);
     };
+    if value == 0.0 {
+        return Ok(None);
+    }
     if !(value.is_finite() && value > 0.0) {
         return Err(Error::metadata(
             path,

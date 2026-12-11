@@ -151,6 +151,7 @@ pub enum Notice {
     DatasetDoesHoldSceneRun,
     DatasetHoldsStoredResolutionLevel,
     DatasetStillOpeningCanExport,
+    DatasetFingerprintPending,
     DatasetReaderStopped,
     DerivedChannelFinishedAfterChannels,
     DriftCorrectionAlignsStoredChannel,
@@ -926,6 +927,10 @@ impl Notice {
             Self::DatasetStillOpeningCanExport => match english {
                 true => "the dataset is still opening before it can export".to_string(),
                 false => "数据集仍在打开，无法导出".to_string(),
+            },
+            Self::DatasetFingerprintPending => match english {
+                true => "the dataset fingerprint is not ready yet".to_string(),
+                false => "数据集指纹尚未就绪".to_string(),
             },
             Self::DatasetReaderStopped => match english {
                 true => "the dataset reader stopped".to_string(),

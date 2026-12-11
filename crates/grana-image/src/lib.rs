@@ -1,6 +1,7 @@
 mod align;
 mod error;
 mod fingerprint;
+mod identity;
 mod image;
 mod metric;
 mod read;

@@ -4,6 +4,7 @@ mod capture;
 mod cli;
 mod clipboard;
 mod driver;
+mod listener;
 mod preference;
 pub mod render;
 mod stitch;

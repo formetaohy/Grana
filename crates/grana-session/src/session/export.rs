@@ -122,6 +122,11 @@ impl Session {
     }
 
     fn write_provenance(&mut self, root: PathBuf) {
+        if self.fingerprint_pending || self.fingerprint_failed {
+            self.notices
+                .say(Message::error(Notice::DatasetFingerprintPending));
+            return;
+        }
         let Some(protocol) = self.captured_protocol() else {
             self.notices
                 .say(Message::error(Notice::AnalysisCarriesProtocol));

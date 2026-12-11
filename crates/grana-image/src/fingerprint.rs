@@ -14,6 +14,16 @@ pub const FINGERPRINT_COVERAGE: &str =
 
 impl Image {
     pub fn fingerprint(&self) -> Result<Fingerprint, Error> {
+        match self.fingerprint_until(&|| false)? {
+            Some(fingerprint) => Ok(fingerprint),
+            None => unreachable!("a fingerprint scan that never stops always finishes"),
+        }
+    }
+
+    pub fn fingerprint_until(
+        &self,
+        stop: &(dyn Fn() -> bool + Send + Sync),
+    ) -> Result<Option<Fingerprint>, Error> {
         let pyramid = self.pyramid();
         let mut hasher = Sha256::new();
         digest_pyramid(&mut hasher, pyramid);
@@ -23,10 +33,23 @@ impl Image {
             let tiles = extent.slabs(TILE_VOXELS);
             for frame in 0..pyramid.frame_count() {
                 for channel in 0..pyramid.channel_count() {
+                    if stop() {
+                        return Ok(None);
+                    }
                     let digests = tiles
                         .par_iter()
-                        .map(|ranges| tile_digest(self, level, frame, channel, ranges))
-                        .collect::<Result<Vec<_>, Error>>()?;
+                        .map(|ranges| {
+                            if stop() {
+                                return Err(stopped());
+                            }
+                            tile_digest(self, level, frame, channel, ranges)
+                        })
+                        .collect::<Result<Vec<_>, Error>>();
+                    let digests = match digests {
+                        Ok(digests) => digests,
+                        Err(_) if stop() => return Ok(None),
+                        Err(error) => return Err(error),
+                    };
                     for (ranges, digest) in tiles.iter().zip(digests) {
                         digest_ranges(&mut hasher, ranges);
                         hasher.update(digest);
@@ -34,7 +57,18 @@ impl Image {
                 }
             }
         }
-        Ok(Fingerprint::new(hasher.finalize().into()))
+        if stop() {
+            return Ok(None);
+        }
+        let fingerprint = Fingerprint::new(hasher.finalize().into());
+        self.publish_identity(fingerprint);
+        Ok(Some(fingerprint))
+    }
+}
+
+fn stopped() -> Error {
+    Error::Resolved {
+        detail: "the fingerprint scan stopped".to_string(),
     }
 }
 

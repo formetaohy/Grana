@@ -4,7 +4,7 @@ use std::sync::{Arc, OnceLock};
 
 use grana_i18n::Language;
 use grana_i18n::console;
-use grana_pipeline::{Batch, BatchEvent, Control, Outcome, Plan, discover};
+use grana_pipeline::{Batch, BatchEvent, Outcome, Plan, discover};
 use grana_protocol::Protocol;
 use grana_session::Access;
 use grana_volume::Projection;
@@ -210,69 +210,124 @@ pub fn batch(
         capture: Some(Arc::new(OfflineCapture::new())),
     });
     let language = language();
-    listen(running.control(), language);
+    let control = running.control();
+    let listener = crate::listener::Listener::start();
+    grana_log::out!("{}", console::batch_prompt(language));
     let mut failures = 0;
-    while let Some(event) = running.wait() {
-        match event {
-            BatchEvent::Started { name, .. } => grana_log::out!("{name}"),
-            BatchEvent::Step { label, .. } => {
-                grana_log::out!("{}", console::step(language, &label.text(language)));
+    let mut heard = true;
+    let outcome = 'run: loop {
+        let mut progressed = false;
+        match running.poll() {
+            grana_pipeline::BatchPoll::Event(event) => {
+                progressed = true;
+                match event {
+                    BatchEvent::Started { name, .. } => grana_log::out!("{name}"),
+                    BatchEvent::Step { label, .. } => {
+                        grana_log::out!("{}", console::step(language, &label.text(language)));
+                    }
+                    BatchEvent::Progress { .. } => {}
+                    BatchEvent::Dataset { outcome, .. } => match outcome {
+                        Outcome::Complete {
+                            objects,
+                            detail,
+                            resumed,
+                        } => {
+                            let line = match resumed {
+                                true => console::dataset_done_resumed(language, objects, &detail),
+                                false => console::dataset_done(language, objects, &detail),
+                            };
+                            grana_log::out!("{line}");
+                        }
+                        Outcome::Failed { detail } => {
+                            grana_log::alert!(
+                                "{}",
+                                console::dataset_failed(language, &detail.text(language))
+                            );
+                            failures += 1;
+                        }
+                    },
+                    BatchEvent::Failed(detail) => {
+                        grana_log::alert!(
+                            "{}",
+                            console::batch_failed(language, &detail.text(language))
+                        );
+                        failures += 1;
+                    }
+                    BatchEvent::Comparison(report) => {
+                        for row in &report.groups {
+                            grana_log::out!("  {}", grana_session::comparison_row(language, row));
+                        }
+                        for test in report.tests.iter().filter(|test| test.significant()) {
+                            grana_log::out!(
+                                "  {}",
+                                grana_session::significance_test(language, &test.group_a, test)
+                            );
+                        }
+                    }
+                    BatchEvent::Done { cancelled } => {
+                        if cancelled {
+                            grana_log::alert!("{}", console::batch_cancelled(language));
+                            failures += 1;
+                        }
+                        break 'run if failures == 0 {
+                            ExitCode::SUCCESS
+                        } else {
+                            ExitCode::FAILURE
+                        };
+                    }
+                }
             }
-            BatchEvent::Progress { .. } => {}
-            BatchEvent::Dataset { outcome, .. } => match outcome {
-                Outcome::Complete {
-                    objects,
-                    detail,
-                    resumed,
-                } => {
-                    let line = match resumed {
-                        true => console::dataset_done_resumed(language, objects, &detail),
-                        false => console::dataset_done(language, objects, &detail),
-                    };
-                    grana_log::out!("{line}");
-                }
-                Outcome::Failed { detail } => {
-                    grana_log::alert!(
-                        "{}",
-                        console::dataset_failed(language, &detail.text(language))
-                    );
-                    failures += 1;
-                }
-            },
-            BatchEvent::Failed(detail) => {
-                grana_log::alert!(
-                    "{}",
-                    console::batch_failed(language, &detail.text(language))
-                );
-                failures += 1;
-            }
-            BatchEvent::Comparison(report) => {
-                for row in &report.groups {
-                    grana_log::out!("  {}", grana_session::comparison_row(language, row));
-                }
-                for test in report.tests.iter().filter(|test| test.significant()) {
-                    grana_log::out!(
-                        "  {}",
-                        grana_session::significance_test(language, &test.group_a, test)
-                    );
-                }
-            }
-            BatchEvent::Done { cancelled } => {
-                if cancelled {
-                    grana_log::alert!("{}", console::batch_cancelled(language));
-                    failures += 1;
-                }
-                return if failures == 0 {
-                    ExitCode::SUCCESS
-                } else {
-                    ExitCode::FAILURE
-                };
+            grana_pipeline::BatchPoll::Empty => {}
+            grana_pipeline::BatchPoll::Closed => {
+                grana_log::error!(target: "grana::batch", "the batch stopped before it finished");
+                grana_log::alert!("{}", console::batch_stopped(language));
+                break 'run ExitCode::FAILURE;
             }
         }
-    }
-    grana_log::error!(target: "grana::batch", "the batch stopped before it finished");
-    grana_log::alert!("{}", console::batch_stopped(language));
-    ExitCode::FAILURE
+        if heard {
+            match listener.poll() {
+                grana_exec::Poll::Event(crate::listener::Heard::Line(line)) => {
+                    progressed = true;
+                    match line.trim().to_ascii_lowercase().as_str() {
+                        "p" if control.paused() => {
+                            control.resume();
+                            grana_log::out!("{}", console::batch_resumed(language));
+                        }
+                        "p" => {
+                            control.pause();
+                            grana_log::out!("{}", console::batch_paused(language));
+                        }
+                        "c" => {
+                            control.cancel();
+                            grana_log::out!("{}", console::batch_cancelling(language));
+                            heard = false;
+                        }
+                        "" => {}
+                        _ => grana_log::out!("{}", console::batch_prompt(language)),
+                    }
+                }
+                grana_exec::Poll::Event(crate::listener::Heard::Closed) => {
+                    heard = false;
+                    grana_log::alert!("{}", console::batch_input_closed(language));
+                }
+                grana_exec::Poll::Event(crate::listener::Heard::Failed(detail)) => {
+                    heard = false;
+                    grana_log::error!(target: "grana::batch", %detail, "the batch console stopped reading commands");
+                    grana_log::alert!("{}", console::batch_input_failed(language, &detail));
+                }
+                grana_exec::Poll::Empty => {}
+                grana_exec::Poll::Closed => {
+                    heard = false;
+                    grana_log::alert!("{}", console::batch_input_closed(language));
+                }
+            }
+        }
+        if !progressed {
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+    };
+    listener.finish();
+    outcome
 }
 
 pub fn session_command(arguments: &[String]) -> Option<ExitCode> {
@@ -404,36 +459,4 @@ pub fn render(arguments: &[String]) -> Option<ExitCode> {
             Some(ExitCode::FAILURE)
         }
     }
-}
-
-fn listen(control: Control, language: Language) {
-    grana_log::out!("{}", console::batch_prompt(language));
-    std::thread::spawn(move || {
-        let stdin = std::io::stdin();
-        let mut line = String::new();
-        loop {
-            line.clear();
-            match stdin.read_line(&mut line) {
-                Ok(0) | Err(_) => return,
-                Ok(_) => {}
-            }
-            match line.trim().to_ascii_lowercase().as_str() {
-                "p" if control.paused() => {
-                    control.resume();
-                    grana_log::out!("{}", console::batch_resumed(language));
-                }
-                "p" => {
-                    control.pause();
-                    grana_log::out!("{}", console::batch_paused(language));
-                }
-                "c" => {
-                    control.cancel();
-                    grana_log::out!("{}", console::batch_cancelling(language));
-                    return;
-                }
-                "" => {}
-                _ => grana_log::out!("{}", console::batch_prompt(language)),
-            }
-        }
-    });
 }

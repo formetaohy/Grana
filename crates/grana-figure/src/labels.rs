@@ -1,3 +1,5 @@
+use std::cmp::Ordering;
+
 use glam::{Mat4, Vec2, Vec3};
 use grana_scene::{Item, Scene, Selection};
 use grana_ui::{Color, Corners, Fill, Painter, Rect};
@@ -119,6 +121,15 @@ pub struct LabelScratch {
     ranges: Vec<(i32, i32, i32, i32)>,
     words: Vec<u64>,
     touched: Vec<usize>,
+    grid: Vec<i32>,
+    stack: Vec<usize>,
+    cells: Vec<usize>,
+    component: Vec<u32>,
+    order: Vec<u32>,
+    counts: Vec<u32>,
+    starts: Vec<u32>,
+    cursor: Vec<u32>,
+    placed: Vec<u32>,
 }
 
 pub fn volume_labels(
@@ -141,19 +152,22 @@ pub fn volume_labels(
             .candidates
             .push((!label.selected, depth.of(point), at, index as u32));
     }
-    scratch.candidates.sort_unstable_by(
-        |(left_selected, left, _, _), (right_selected, right, _, _)| {
-            left_selected
-                .cmp(right_selected)
-                .then(left.total_cmp(right))
-        },
-    );
     place(labels, scratch)
+}
+
+fn priority(candidates: &[(bool, f32, Vec2, u32)], left: u32, right: u32) -> Ordering {
+    let left = &candidates[left as usize];
+    let right = &candidates[right as usize];
+    left.0
+        .cmp(&right.0)
+        .then(left.1.total_cmp(&right.1))
+        .then(left.3.cmp(&right.3))
 }
 
 fn place(labels: &[Label], scratch: &mut LabelScratch) -> Vec<Placed> {
     let mut placed = Vec::new();
     scratch.ranges.clear();
+    scratch.cells.clear();
     let mut bounds: Option<(i32, i32, i32, i32)> = None;
     for &(_, _, at, index) in &scratch.candidates {
         let label = &labels[index as usize];
@@ -181,20 +195,80 @@ fn place(labels: &[Label], scratch: &mut LabelScratch) -> Vec<Placed> {
     };
     let cols = (i64::from(max_x) - i64::from(min_x) + 1) as usize;
     let rows = (i64::from(max_y) - i64::from(min_y) + 1) as usize;
-    let words = cols
+    let cells = cols
         .checked_mul(rows)
-        .and_then(|cells| cells.checked_add(63))
-        .map(|cells| cells / 64)
+        .expect("the label grid fits inside its viewport");
+    if scratch.grid.len() < cells {
+        scratch.grid.resize(cells, -1);
+    }
+    for &(first_x, first_y, last_x, last_y) in &scratch.ranges {
+        for y in first_y..=last_y {
+            for x in first_x..=last_x {
+                let cell = (y - min_y) as usize * cols + (x - min_x) as usize;
+                if scratch.grid[cell] != -2 {
+                    scratch.grid[cell] = -2;
+                    scratch.cells.push(cell);
+                }
+            }
+        }
+    }
+    let components = flood(scratch, cols, rows);
+    scratch.component.clear();
+    scratch.component.resize(scratch.candidates.len(), 0);
+    for (slot, &(first_x, first_y, _, _)) in scratch.ranges.iter().enumerate() {
+        let cell = (first_y - min_y) as usize * cols + (first_x - min_x) as usize;
+        scratch.component[slot] = scratch.grid[cell] as u32;
+    }
+    for &cell in &scratch.cells {
+        scratch.grid[cell] = -1;
+    }
+    let total = scratch.component.len();
+    if scratch.counts.len() < components {
+        scratch.counts.resize(components, 0);
+    }
+    scratch.counts[..components].fill(0);
+    for &component in &scratch.component {
+        scratch.counts[component as usize] += 1;
+    }
+    if scratch.starts.len() < components {
+        scratch.starts.resize(components, 0);
+    }
+    if scratch.cursor.len() < components {
+        scratch.cursor.resize(components, 0);
+    }
+    let mut running = 0u32;
+    for component in 0..components {
+        scratch.starts[component] = running;
+        scratch.cursor[component] = running;
+        running += scratch.counts[component];
+    }
+    if scratch.order.len() < total {
+        scratch.order.resize(total, 0);
+    }
+    for slot in 0..total {
+        let component = scratch.component[slot] as usize;
+        let at = scratch.cursor[component];
+        scratch.order[at as usize] = slot as u32;
+        scratch.cursor[component] = at + 1;
+    }
+    for component in 0..components {
+        let low = scratch.starts[component] as usize;
+        let high = low + scratch.counts[component] as usize;
+        if high - low > 1 {
+            scratch.order[low..high]
+                .sort_unstable_by(|&left, &right| priority(&scratch.candidates, left, right));
+        }
+    }
+    let words = cells
+        .checked_add(63)
+        .map(|held| held / 64)
         .expect("the label grid fits inside its viewport");
     if scratch.words.len() < words {
         scratch.words.resize(words, 0);
     }
-    for (candidate, &(first_x, first_y, last_x, last_y)) in
-        scratch.candidates.iter().zip(scratch.ranges.iter())
-    {
-        if placed.len() >= LIMIT {
-            break;
-        }
+    scratch.placed.clear();
+    for &slot in &scratch.order {
+        let (first_x, first_y, last_x, last_y) = scratch.ranges[slot as usize];
         let blocked = (first_y..=last_y).any(|y| {
             (first_x..=last_x).any(|x| {
                 let cell = (y - min_y) as usize * cols + (x - min_x) as usize;
@@ -214,6 +288,25 @@ fn place(labels: &[Label], scratch: &mut LabelScratch) -> Vec<Placed> {
                 scratch.words[word] |= 1u64 << (cell % 64);
             }
         }
+        scratch.placed.push(slot);
+    }
+    for word in scratch.touched.drain(..) {
+        scratch.words[word] = 0;
+    }
+    if scratch.placed.len() > LIMIT {
+        scratch
+            .placed
+            .select_nth_unstable_by(LIMIT - 1, |&left, &right| {
+                priority(&scratch.candidates, left, right)
+            });
+        scratch.placed.truncate(LIMIT);
+    }
+    scratch
+        .placed
+        .sort_unstable_by(|&left, &right| priority(&scratch.candidates, left, right));
+    scratch.placed.reverse();
+    for &slot in &scratch.placed {
+        let candidate = &scratch.candidates[slot as usize];
         let label = &labels[candidate.3 as usize];
         placed.push(Placed {
             at: candidate.2,
@@ -223,11 +316,39 @@ fn place(labels: &[Label], scratch: &mut LabelScratch) -> Vec<Placed> {
             width: chip_width(&label.text, label.selected),
         });
     }
-    for word in scratch.touched.drain(..) {
-        scratch.words[word] = 0;
-    }
-    placed.reverse();
     placed
+}
+
+fn flood(scratch: &mut LabelScratch, cols: usize, rows: usize) -> usize {
+    scratch.stack.clear();
+    let mut components = 0usize;
+    for index in 0..scratch.cells.len() {
+        let cell = scratch.cells[index];
+        if scratch.grid[cell] != -2 {
+            continue;
+        }
+        let id = i32::try_from(components).expect("the label grid components fit inside i32");
+        scratch.grid[cell] = id;
+        scratch.stack.push(cell);
+        while let Some(at) = scratch.stack.pop() {
+            let x = at % cols;
+            let y = at / cols;
+            let neighbours = [
+                (x > 0).then_some(at - 1),
+                (x + 1 < cols).then_some(at + 1),
+                (y > 0).then_some(at - cols),
+                (y + 1 < rows).then_some(at + cols),
+            ];
+            for neighbour in neighbours.into_iter().flatten() {
+                if scratch.grid[neighbour] == -2 {
+                    scratch.grid[neighbour] = id;
+                    scratch.stack.push(neighbour);
+                }
+            }
+        }
+        components += 1;
+    }
+    components
 }
 
 fn project(view_projection: Mat4, point: Vec3, rect: Rect) -> Option<Vec2> {

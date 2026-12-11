@@ -154,6 +154,11 @@ impl Session {
         if self.switching_wells() {
             return Transfer::Refused;
         }
+        if self.fingerprint.is_none() && (self.fingerprint_pending || self.fingerprint_failed) {
+            self.notices
+                .say(Message::error(Notice::DatasetFingerprintPending));
+            return Transfer::Refused;
+        }
         if let Err(held) = self.capture_field() {
             return Transfer::Held(vec![held]);
         }
@@ -191,6 +196,11 @@ impl Session {
             return Transfer::Refused;
         }
         if self.switching_wells() {
+            return Transfer::Refused;
+        }
+        if self.fingerprint.is_none() && (self.fingerprint_pending || self.fingerprint_failed) {
+            self.notices
+                .say(Message::error(Notice::DatasetFingerprintPending));
             return Transfer::Refused;
         }
         if let Err(held) = self.capture_field() {
@@ -242,7 +252,11 @@ impl Session {
         };
         let Some(fingerprint) = self.fingerprint else {
             self.notices.say(Message::error(
-                Notice::LoadedDatasetCarriesFingerprintProject,
+                if self.fingerprint_pending || self.fingerprint_failed {
+                    Notice::DatasetFingerprintPending
+                } else {
+                    Notice::LoadedDatasetCarriesFingerprintProject
+                },
             ));
             return;
         };
@@ -488,6 +502,9 @@ impl Session {
         self.history.clear();
         self.label_images.clear();
         self.fingerprint = None;
+        self.fingerprint_pending = false;
+        self.fingerprint_failed = false;
+        self.deferred_open = None;
         self.mask_stamps.clear();
         self.mask_extents.clear();
         self.channels = None;
@@ -496,7 +513,11 @@ impl Session {
         self.transfer.reset();
     }
 
-    pub(super) fn open_dataset(&mut self, dataset: Dataset, fingerprint: Fingerprint) -> bool {
+    pub(super) fn open_dataset(
+        &mut self,
+        dataset: Dataset,
+        fingerprint: Option<Fingerprint>,
+    ) -> bool {
         let mut scene = Scene::new(dataset);
         self.loading = None;
         self.abort_recipe();
@@ -509,7 +530,11 @@ impl Session {
         let mut imports = true;
         let mut restored = Restored::Fresh;
         if let Some(pending) = self.pending.take() {
-            match pending.project.matches(&scene.dataset, fingerprint) {
+            let matched = match fingerprint {
+                Some(full) => pending.project.matches(&scene.dataset, full),
+                None => Err(Mismatch::Dataset),
+            };
+            match matched {
                 Ok(()) => {
                     let shape = pending.project.shape;
                     scene.dataset = scene.dataset.with_calibration(
@@ -557,23 +582,25 @@ impl Session {
             }
         }
         self.scene = Some(scene);
-        match self.fields.take(self.series_index, fingerprint) {
-            Recovered::Field(field) => {
-                self.recover_field(*field);
-                imports = false;
-                if restored == Restored::Fresh {
-                    restored = Restored::Field;
+        if let Some(full) = fingerprint {
+            match self.fields.take(self.series_index, full) {
+                Recovered::Field(field) => {
+                    self.recover_field(*field);
+                    imports = false;
+                    if restored == Restored::Fresh {
+                        restored = Restored::Field;
+                    }
                 }
+                Recovered::Changed { kept } => {
+                    self.notices.say(Message::info(match kept {
+                        true => Notice::WellChangedKeptAnalysis,
+                        false => Notice::WellChangedResetAnalysis,
+                    }));
+                }
+                Recovered::Absent => {}
             }
-            Recovered::Changed { kept } => {
-                self.notices.say(Message::info(match kept {
-                    true => Notice::WellChangedKeptAnalysis,
-                    false => Notice::WellChangedResetAnalysis,
-                }));
-            }
-            Recovered::Absent => {}
         }
-        self.fingerprint = Some(fingerprint);
+        self.fingerprint = fingerprint;
         self.replace();
         self.mask_stamps.clear();
         self.mask_extents.clear();
@@ -600,6 +627,108 @@ impl Session {
         imports
     }
 
+    fn identity_blocks_open(&self, selected: usize) -> bool {
+        self.pending.is_some()
+            || self.restore.is_some()
+            || self.batch_review_pending.is_some()
+            || self.fields.find(selected).is_some()
+    }
+
+    fn install_opened(
+        &mut self,
+        opened: Box<crate::loader::Opened>,
+        fingerprint: Option<Fingerprint>,
+    ) {
+        let opened = *opened;
+        let name = opened.name.clone();
+        let selected = opened.selected;
+        let remote = opened.remote;
+        let format = opened.format;
+        let current = self.source.as_ref().map(Loader::source);
+        let file = current
+            .as_ref()
+            .map(Source::label)
+            .unwrap_or_else(|| name.clone());
+        self.series = opened.series;
+        self.series_index = opened.selected;
+        self.plate = opened.plate;
+        self.field = opened.field;
+        self.label_images = opened.labels;
+        self.network.watch(opened.transfer);
+        let dataset = match (opened.remote, opened.format) {
+            (true, _) => Dataset::remote(opened.name, opened.pyramid),
+            (false, Some(Format::Zarr)) => Dataset::zarr(opened.name, opened.pyramid),
+            (false, Some(Format::Tiff)) => Dataset::tiff(opened.name, opened.pyramid),
+            (false, Some(Format::Czi)) => Dataset::czi(opened.name, opened.pyramid),
+            (false, Some(Format::Nd2)) => Dataset::nd2(opened.name, opened.pyramid),
+            (false, Some(Format::Lif)) => Dataset::lif(opened.name, opened.pyramid),
+            (false, Some(Format::Mrc)) => Dataset::mrc(opened.name, opened.pyramid),
+            (false, Some(Format::Ims)) => Dataset::ims(opened.name, opened.pyramid),
+            (false, Some(Format::Readout)) => Dataset::readout(opened.name, opened.pyramid),
+            (false, None) => Dataset::synthetic(opened.name, opened.pyramid),
+        };
+        let imports = self.open_dataset(dataset, fingerprint);
+        grana_log::info!(
+            target: "grana::session",
+            dataset = %name,
+            series = selected,
+            remote,
+            format = ?format,
+            "dataset opened"
+        );
+        let imported = imports && !opened.imports.is_empty();
+        if imports {
+            self.import_scene(opened.imports, &file);
+        }
+        self.remember_open(current.as_ref(), &name, selected);
+        match fingerprint {
+            Some(full) => {
+                if let Some((index, path, scene)) = self.batch_review_pending.clone() {
+                    if scene >= self.series.len() {
+                        self.batch_review_pending = None;
+                        self.notices
+                            .say(Message::error(Notice::DatasetDoesHoldSceneRun));
+                    } else if self.series_index != scene {
+                        if !matches!(self.select_series(scene), Transfer::Started) {
+                            self.batch_review_pending = None;
+                            self.notices
+                                .say(Message::error(Notice::ReviewedSceneBeOpened));
+                        }
+                    } else {
+                        self.batch_review_pending = None;
+                        self.batch_review = Some((index, path, scene, full));
+                        self.apply_protocol();
+                    }
+                }
+            }
+            None => {
+                self.batch_review_pending = None;
+            }
+        }
+        self.start_previews();
+        if let Some(detail) = opened.labels_error {
+            self.notices.say(Message::error(Notice::context(
+                What::Reading,
+                self.dataset_name(),
+                Notice::fault(detail),
+            )));
+        }
+        if let Some(detail) = opened.imports_error {
+            self.notices.say(Message::error(Notice::context(
+                What::Reading,
+                self.dataset_name(),
+                Notice::fault(detail),
+            )));
+        }
+        if imported {
+            self.baseline = self.document_hash();
+        }
+        if self.batch_review.is_some() {
+            self.baseline = None;
+            self.deferred = true;
+        }
+    }
+
     pub(super) fn poll_source(&mut self) -> bool {
         let mut repaint = self.drain_shed();
         let deadline = Instant::now() + DRAIN;
@@ -608,90 +737,47 @@ impl Session {
                 break;
             };
             repaint = true;
-            let current = self.source.as_ref().map(Loader::source);
             match event {
-                LoaderEvent::Opened(opened) => {
-                    let opened = *opened;
-                    let name = opened.name.clone();
-                    let selected = opened.selected;
-                    let remote = opened.remote;
-                    let format = opened.format;
-                    let file = current
-                        .as_ref()
-                        .map(Source::label)
-                        .unwrap_or_else(|| name.clone());
-                    self.series = opened.series;
-                    self.series_index = opened.selected;
-                    self.plate = opened.plate;
-                    self.field = opened.field;
-                    self.label_images = opened.labels;
-                    self.network.watch(opened.transfer);
-                    let dataset = match (opened.remote, opened.format) {
-                        (true, _) => Dataset::remote(opened.name, opened.pyramid),
-                        (false, Some(Format::Zarr)) => Dataset::zarr(opened.name, opened.pyramid),
-                        (false, Some(Format::Tiff)) => Dataset::tiff(opened.name, opened.pyramid),
-                        (false, Some(Format::Czi)) => Dataset::czi(opened.name, opened.pyramid),
-                        (false, Some(Format::Nd2)) => Dataset::nd2(opened.name, opened.pyramid),
-                        (false, Some(Format::Lif)) => Dataset::lif(opened.name, opened.pyramid),
-                        (false, Some(Format::Mrc)) => Dataset::mrc(opened.name, opened.pyramid),
-                        (false, Some(Format::Ims)) => Dataset::ims(opened.name, opened.pyramid),
-                        (false, Some(Format::Readout)) => {
-                            Dataset::readout(opened.name, opened.pyramid)
-                        }
-                        (false, None) => Dataset::synthetic(opened.name, opened.pyramid),
-                    };
-                    let imports = self.open_dataset(dataset, opened.fingerprint);
-                    grana_log::info!(
-                        target: "grana::session",
-                        dataset = %name,
-                        series = selected,
-                        remote,
-                        format = ?format,
-                        "dataset opened"
-                    );
-                    let imported = imports && !opened.imports.is_empty();
-                    if imports {
-                        self.import_scene(opened.imports, &file);
+                LoaderEvent::Opened(opened) => match opened.fingerprint {
+                    Some(full) => self.install_opened(opened, Some(full)),
+                    None if self.identity_blocks_open(opened.selected) => {
+                        self.deferred_open = Some(opened);
                     }
-                    self.remember_open(current.as_ref(), &name, selected);
-                    if let Some((index, path, scene)) = self.batch_review_pending.clone() {
-                        if scene >= self.series.len() {
-                            self.batch_review_pending = None;
-                            self.notices
-                                .say(Message::error(Notice::DatasetDoesHoldSceneRun));
-                        } else if self.series_index != scene {
-                            if !matches!(self.select_series(scene), Transfer::Started) {
-                                self.batch_review_pending = None;
-                                self.notices
-                                    .say(Message::error(Notice::ReviewedSceneBeOpened));
-                            }
-                        } else {
-                            self.batch_review_pending = None;
-                            self.batch_review = Some((index, path, scene, opened.fingerprint));
-                            self.apply_protocol();
+                    None => {
+                        self.fingerprint_pending = true;
+                        self.install_opened(opened, None);
+                    }
+                },
+                LoaderEvent::FingerprintReady(full) => {
+                    self.fingerprint_pending = false;
+                    match self.deferred_open.take() {
+                        Some(opened) => self.install_opened(opened, Some(full)),
+                        None => {
+                            self.fingerprint = Some(full);
                         }
                     }
-                    self.start_previews();
-                    if let Some(detail) = opened.labels_error {
-                        self.notices.say(Message::error(Notice::context(
-                            What::Reading,
-                            self.dataset_name(),
-                            Notice::fault(detail),
-                        )));
-                    }
-                    if let Some(detail) = opened.imports_error {
-                        self.notices.say(Message::error(Notice::context(
-                            What::Reading,
-                            self.dataset_name(),
-                            Notice::fault(detail),
-                        )));
-                    }
-                    if imported {
-                        self.baseline = self.document_hash();
-                    }
-                    if self.batch_review.is_some() {
-                        self.baseline = None;
-                        self.deferred = true;
+                }
+                LoaderEvent::FingerprintFailed(detail) => {
+                    self.fingerprint_pending = false;
+                    self.fingerprint_failed = true;
+                    grana_log::error!(target: "grana::session", %detail, "the dataset fingerprint failed");
+                    match self.deferred_open.take() {
+                        Some(opened) => {
+                            self.pending = None;
+                            self.notices.say(Message::error(Notice::context(
+                                What::Reading,
+                                self.dataset_name(),
+                                Notice::fault(detail.clone()),
+                            )));
+                            self.install_opened(opened, None);
+                        }
+                        None => {
+                            self.notices.say(Message::error(Notice::context(
+                                What::Reading,
+                                self.dataset_name(),
+                                Notice::fault(detail),
+                            )));
+                        }
                     }
                 }
                 LoaderEvent::Brick {
@@ -762,6 +848,10 @@ impl Session {
                     self.failed.clear();
                     self.project = None;
                     self.baseline = None;
+                    self.fingerprint = None;
+                    self.fingerprint_pending = false;
+                    self.fingerprint_failed = false;
+                    self.deferred_open = None;
                     self.transfer.reset();
                 }
             }

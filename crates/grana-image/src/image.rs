@@ -24,7 +24,7 @@ pub struct Image {
     pyramid: Pyramid,
     series: Vec<Series>,
     selected: usize,
-    identity: Option<u64>,
+    identity: Arc<crate::identity::IdentityCell>,
     vault: Vault,
 }
 
@@ -45,14 +45,15 @@ impl Image {
             }
         };
         let pyramid = extended(reader.pyramid());
-        let identity = identity(
+        let weak = identity(
             source,
             &geometry(&pyramid),
             reader.digest(),
             content_of(&pyramid),
         );
-        let namespace = identity.unwrap_or_else(anonymous);
-        let store = match (identity, cache.as_deref()) {
+        let spares = weak.map_or_else(anonymous, |_| 0);
+        let cell = Arc::new(crate::identity::IdentityCell::new(weak, spares));
+        let store = match (weak, cache.as_deref()) {
             (Some(_), Some(root)) => Some(Store::open(root)?),
             _ => None,
         };
@@ -60,8 +61,8 @@ impl Image {
             pyramid,
             series,
             selected: source.series(),
-            identity,
-            vault: Vault::new(reader, namespace, store),
+            identity: Arc::clone(&cell),
+            vault: Vault::new(reader, cell, store),
         })
     }
 
@@ -98,7 +99,11 @@ impl Image {
     }
 
     pub fn identity(&self) -> Option<u64> {
-        self.identity
+        self.identity.identity()
+    }
+
+    pub(crate) fn publish_identity(&self, fingerprint: grana_volume::Fingerprint) {
+        self.identity.publish(fingerprint);
     }
 
     pub fn stamp(

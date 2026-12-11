@@ -702,8 +702,13 @@ impl Session {
             return false;
         };
         let Some(fingerprint) = self.fingerprint else {
-            self.notices
-                .say(Message::error(Notice::LoadedDatasetCarriesFingerprintShare));
+            self.notices.say(Message::error(
+                if self.fingerprint_pending || self.fingerprint_failed {
+                    Notice::DatasetFingerprintPending
+                } else {
+                    Notice::LoadedDatasetCarriesFingerprintShare
+                },
+            ));
             return false;
         };
         let Some(view) = self.current_view.clone() else {

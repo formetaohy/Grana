@@ -43,6 +43,7 @@ labels! {
     batch_cancelling => "the batch is cancelling" / "正在取消批处理";
     batch_cancelled => "the batch was cancelled" / "批处理已取消";
     batch_stopped => "the batch stopped before it finished" / "批处理在完成前停止";
+    batch_input_closed => "the batch console closed, so pause and cancel are unavailable" / "批处理控制台已关闭，暂停与取消不可用";
 }
 
 messages! {
@@ -59,6 +60,7 @@ messages! {
     dataset_done_resumed(objects: usize, detail: &str) => "  {objects} objects · {detail} (resumed)" / "  {objects} 个对象 · {detail}（已继续）";
     dataset_failed(reason: &str) => "  failed: {reason}" / "  失败：{reason}";
     batch_failed(reason: &str) => "the batch stopped: {reason}" / "批处理停止：{reason}";
+    batch_input_failed(reason: &str) => "the batch console stopped reading commands ({reason}), so pause and cancel are unavailable" / "批处理控制台停止读取命令（{reason}），暂停与取消不可用";
     render_failed(reason: &str) => "the render failed: {reason}" / "渲染失败：{reason}";
     update_failed(reason: &str) => "the update stopped: {reason}" / "更新停止：{reason}";
     tiles_unreadable(reason: &str) => "failed to read the tiles: {reason}" / "读取瓦片失败：{reason}";

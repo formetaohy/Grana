@@ -3680,6 +3680,7 @@ dependencies = [
  "grana-format",
  "grana-log",
  "grana-store",
+ "grana-sync",
  "grana-volume",
  "grana-warp",
  "rayon",
