@@ -14,7 +14,7 @@ use plan::Residence;
 use residency::{FrameTarget, TargetCache};
 use resources::Resources;
 use signature::Signature;
-use std::collections::{HashMap, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::num::NonZeroU32;
 use std::sync::Arc;
 
@@ -269,7 +269,7 @@ impl Delivery {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct SlotId(u32);
 
 impl SlotId {
@@ -409,6 +409,7 @@ pub struct Renderer {
     degraded: Option<String>,
     temporal: temporal::Resolve,
     current: SlotId,
+    declared: HashSet<SlotId>,
     residuals: HashMap<SlotId, crate::residual::Residual>,
     fades: HashMap<SlotId, Option<Fade>>,
     sections: Sections,
@@ -513,6 +514,7 @@ impl Renderer {
             degraded: None,
             temporal,
             current: SlotId::PRIMARY,
+            declared: HashSet::from([SlotId::PRIMARY]),
             residuals: HashMap::from([(
                 SlotId::PRIMARY,
                 crate::residual::Residual::new(device, format, pipelines),
@@ -539,6 +541,10 @@ impl Renderer {
             pending: VecDeque::new(),
             stamp: 0,
         }
+    }
+
+    pub fn declare_slot(&mut self, slot: SlotId) {
+        self.declared.insert(slot);
     }
 
     fn ensure_slot(&mut self, device: &Device) {
@@ -1004,12 +1010,16 @@ impl Renderer {
         };
         let live = crate::budget::texture_budget(self.claim.ledger().memory());
         let total = self.total.min(live);
-        let mut held = self.targets.held(size);
-        let fresh = self.targets.current(self.current).is_none_or(|target| {
-            target.size != size || target.temporal.is_some() != self.demand.temporal
-        });
-        if fresh {
-            held += budget::Frames::of(size, self.demand, self.layers).bytes();
+        let mut held = 0u64;
+        for slot in &self.declared {
+            held += match self.targets.current(*slot) {
+                Some(target)
+                    if target.size == size && target.temporal.is_some() == self.demand.temporal =>
+                {
+                    target.bytes()
+                }
+                _ => budget::Frames::of(size, self.demand, self.layers).bytes(),
+            };
         }
         let split = budget::split(budget::Limits {
             total,
@@ -1252,6 +1262,7 @@ impl Renderer {
             return Err("a frame renders the full target surface".to_string());
         }
         self.current = frame.slot;
+        self.declared.insert(frame.slot);
         self.ensure_slot(device);
         let size = frame.size;
         if let Some(profiler) = self.profiler.as_mut() {

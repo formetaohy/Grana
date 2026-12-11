@@ -365,22 +365,25 @@ impl Renderer {
             resources.evict_other_times(frame.time);
         }
         let probe = std::time::Instant::now();
-        let outlook = residence.adapt(Adapt {
-            volume: shot.volume,
-            pyramid: &resources.pyramid,
-            camera: frame.camera,
-            region: frame.region,
-            view,
-            budget: resources.atlas.slots(),
-            size: frame.size,
-            time: frame.time,
-            versions: scene.versions,
-            awaits: frame.delivery.awaits(),
-            level: *export_level,
-            pin: *pin,
-            first: resources.arena.first(),
-            atlas: &resources.atlas,
-        });
+        let outlook = residence.adapt(
+            frame.slot,
+            Adapt {
+                volume: shot.volume,
+                pyramid: &resources.pyramid,
+                camera: frame.camera,
+                region: frame.region,
+                view,
+                budget: resources.atlas.slots(),
+                size: frame.size,
+                time: frame.time,
+                versions: scene.versions,
+                awaits: frame.delivery.awaits(),
+                level: *export_level,
+                pin: *pin,
+                first: resources.arena.first(),
+                atlas: &resources.atlas,
+            },
+        );
         resources.retire(frame.time, outlook.window.target);
         resources.atlas.pin(outlook.window.pin);
         let channel = channel_style(scene.channels);

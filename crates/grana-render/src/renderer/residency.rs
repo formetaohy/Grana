@@ -169,14 +169,6 @@ impl TargetCache {
         self.targets.values().map(FrameTarget::bytes).sum()
     }
 
-    pub(super) fn held(&self, size: [u32; 2]) -> u64 {
-        self.targets
-            .values()
-            .filter(|target| target.size == size)
-            .map(FrameTarget::bytes)
-            .sum()
-    }
-
     pub(super) fn take(
         &mut self,
         slot: SlotId,

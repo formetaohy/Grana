@@ -356,3 +356,131 @@ fn unknown_slot_has_no_present_or_pick_state() {
         "an undrawn slot presents nothing"
     );
 }
+
+#[test]
+fn declared_slots_are_charged_in_fit() {
+    let Some(headless) = Headless::shared().ok() else {
+        return;
+    };
+    let Some(stage) = arena() else {
+        return;
+    };
+    let device = &headless.device;
+    let queue = &headless.queue;
+    let pyramid = stage.image.pyramid().clone();
+    let budget = texture_budget(headless.memory());
+    let world = stage.scene.dataset.world_size();
+    let mut camera = Camera::new(35.0);
+    camera.fit(world, 1.0);
+    let (_texture, view) = draw_texture(device);
+
+    let undeclared = {
+        let mut renderer = renderer(&headless);
+        renderer
+            .set_dataset(device, &pyramid, budget, SIZE, grana_render::Demand::full())
+            .expect("the renderer holds the fixture dataset");
+        let mut cache = Cache::new();
+        {
+            let mut bench = Bench {
+                renderer: &mut renderer,
+                device,
+                queue,
+                stage: &stage,
+                cache: &mut cache,
+                target: &view,
+            };
+            bench.settle(SlotId::PRIMARY, &camera);
+        }
+        renderer.frames()
+    };
+
+    let second = SlotId::new(1);
+    let mut renderer = renderer(&headless);
+    renderer.declare_slot(second);
+    renderer
+        .set_dataset(device, &pyramid, budget, SIZE, grana_render::Demand::full())
+        .expect("the renderer holds the fixture dataset");
+    let mut cache = Cache::new();
+    {
+        let mut bench = Bench {
+            renderer: &mut renderer,
+            device,
+            queue,
+            stage: &stage,
+            cache: &mut cache,
+            target: &view,
+        };
+        bench.settle(SlotId::PRIMARY, &camera);
+    }
+    assert!(
+        renderer.frames() > undeclared,
+        "a declared second slot charges a second frame target in fit: {} <= {}",
+        renderer.frames(),
+        undeclared
+    );
+}
+
+#[test]
+fn residency_unions_slot_plans() {
+    let Some(headless) = Headless::shared().ok() else {
+        return;
+    };
+    let Some(stage) = arena() else {
+        return;
+    };
+    let device = &headless.device;
+    let queue = &headless.queue;
+    let pyramid = stage.image.pyramid().clone();
+    let budget = texture_budget(headless.memory());
+    let world = stage.scene.dataset.world_size();
+    let mut zoomed = Camera::new(35.0);
+    zoomed.fit(world, 1.0);
+    zoomed.zoom(2.0);
+    let mut wide = Camera::new(35.0);
+    wide.fit(world, 1.0);
+    wide.orbit(Vec2::new(0.9, 0.35));
+    let (_texture, view) = draw_texture(device);
+    let second = SlotId::new(1);
+
+    let mut renderer = renderer(&headless);
+    renderer
+        .set_dataset(device, &pyramid, budget, SIZE, grana_render::Demand::full())
+        .expect("the renderer holds the fixture dataset");
+    let mut cache = Cache::new();
+    {
+        let mut bench = Bench {
+            renderer: &mut renderer,
+            device,
+            queue,
+            stage: &stage,
+            cache: &mut cache,
+            target: &view,
+        };
+        bench.settle(SlotId::PRIMARY, &zoomed);
+    }
+    let solo = renderer
+        .poll_requests(&RequestSet::new(), &RequestSet::new())
+        .expect("the settled primary slot reports its wanted bricks")
+        .wanted
+        .len();
+    {
+        let mut bench = Bench {
+            renderer: &mut renderer,
+            device,
+            queue,
+            stage: &stage,
+            cache: &mut cache,
+            target: &view,
+        };
+        bench.settle(second, &wide);
+    }
+    let union = renderer
+        .poll_requests(&RequestSet::new(), &RequestSet::new())
+        .expect("the settled slots report their wanted bricks")
+        .wanted
+        .len();
+    assert!(
+        union > solo,
+        "the union of both slot plans wants more bricks ({union}) than the zoomed slot alone ({solo})"
+    );
+}

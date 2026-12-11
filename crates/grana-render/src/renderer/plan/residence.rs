@@ -1,4 +1,4 @@
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use super::super::residency::{Resolution, ViewKey, ViewState};
 use super::super::signature::digest;
@@ -320,28 +320,19 @@ impl Replayed {
     }
 }
 
-pub(crate) struct Residence {
-    grids: Vec<BrickGrid>,
+#[derive(Default)]
+pub(crate) struct SlotPlan {
     visible: Vec<Visible>,
     absent_bits: Vec<Vec<u64>>,
     unfetch_bits: Vec<Vec<u64>>,
     resident_slots: Vec<u32>,
     slot_pos: Vec<u32>,
-    measured: Vec<Vec<MeasuredBrick>>,
     mirrors_stale: bool,
-    failed: Vec<Vec<u64>>,
     window: Option<Window>,
     shift: Option<(usize, u32)>,
     key: Option<ViewKey>,
-    epoch: u64,
     time: Option<u32>,
-    content: u32,
-    generation: u64,
     shown: Option<u32>,
-    style: Option<u64>,
-    passes: Option<Passes>,
-    refreshes: RequestSet,
-    prefetched: RequestSet,
     absent: usize,
     unfetchable: usize,
     visible_total: usize,
@@ -349,43 +340,101 @@ pub(crate) struct Residence {
     planned: bool,
     verified: bool,
     plan: Vec<BrickRequest>,
+}
+
+impl SlotPlan {
+    fn sized(levels: usize) -> Self {
+        Self {
+            visible: (0..levels).map(|_| Visible::default()).collect(),
+            absent_bits: (0..levels).map(|_| Vec::new()).collect(),
+            unfetch_bits: (0..levels).map(|_| Vec::new()).collect(),
+            ..Self::default()
+        }
+    }
+}
+
+pub(crate) struct Residence {
+    grids: Vec<BrickGrid>,
+    measured: Vec<Vec<MeasuredBrick>>,
+    failed: Vec<Vec<u64>>,
+    epoch: u64,
+    content: u32,
+    generation: u64,
+    style: Option<u64>,
+    passes: Option<Passes>,
+    refreshes: RequestSet,
+    prefetched: RequestSet,
     revision: u64,
     replayed: Option<(PollKey, Replayed)>,
+    active: SlotPlan,
+    saved: HashMap<SlotId, SlotPlan>,
+    active_slot: Option<SlotId>,
+}
+
+impl std::ops::Deref for Residence {
+    type Target = SlotPlan;
+
+    fn deref(&self) -> &SlotPlan {
+        &self.active
+    }
+}
+
+impl std::ops::DerefMut for Residence {
+    fn deref_mut(&mut self) -> &mut SlotPlan {
+        &mut self.active
+    }
 }
 
 impl Residence {
     pub(crate) fn new() -> Self {
         Self {
             grids: Vec::new(),
-            visible: Vec::new(),
-            absent_bits: Vec::new(),
-            unfetch_bits: Vec::new(),
-            resident_slots: Vec::new(),
-            slot_pos: Vec::new(),
             measured: Vec::new(),
-            mirrors_stale: false,
             failed: Vec::new(),
-            window: None,
-            shift: None,
-            key: None,
             epoch: 0,
-            time: None,
             content: 0,
             generation: 0,
-            shown: None,
             style: None,
             passes: None,
             refreshes: RequestSet::new(),
             prefetched: RequestSet::new(),
-            absent: 0,
-            unfetchable: 0,
-            visible_total: 0,
-            paced: Pacing::default(),
-            planned: false,
-            verified: false,
-            plan: Vec::new(),
             revision: 0,
             replayed: None,
+            active: SlotPlan::default(),
+            saved: HashMap::new(),
+            active_slot: None,
+        }
+    }
+
+    fn slots(&self) -> Vec<SlotId> {
+        let mut slots = self.saved.keys().copied().collect::<Vec<SlotId>>();
+        if let Some(active) = self.active_slot {
+            slots.push(active);
+        }
+        slots.sort_unstable();
+        slots.dedup();
+        slots
+    }
+
+    fn activate(&mut self, slot: SlotId) {
+        if self.active_slot == Some(slot) {
+            return;
+        }
+        let incoming = self
+            .saved
+            .remove(&slot)
+            .unwrap_or_else(|| SlotPlan::sized(self.grids.len()));
+        let outgoing = std::mem::replace(&mut self.active, incoming);
+        if let Some(old) = self.active_slot {
+            self.saved.insert(old, outgoing);
+        }
+        self.active_slot = Some(slot);
+    }
+
+    fn mark_mirrors_stale(&mut self) {
+        self.active.mirrors_stale = true;
+        for plan in self.saved.values_mut() {
+            plan.mirrors_stale = true;
         }
     }
 
@@ -395,13 +444,11 @@ impl Residence {
             .iter()
             .map(|level| BrickGrid::new(level.extent()))
             .collect();
-        self.visible = (0..pyramid.level_count())
-            .map(|_| Visible::default())
-            .collect();
-        self.absent_bits = (0..pyramid.level_count()).map(|_| Vec::new()).collect();
-        self.unfetch_bits = (0..pyramid.level_count()).map(|_| Vec::new()).collect();
         self.failed = (0..pyramid.level_count()).map(|_| Vec::new()).collect();
         self.epoch += 1;
+        self.active = SlotPlan::sized(pyramid.level_count());
+        self.saved.clear();
+        self.active_slot = None;
         self.forget();
     }
 
@@ -410,6 +457,8 @@ impl Residence {
     }
 
     pub(crate) fn forget(&mut self) {
+        self.saved.clear();
+        self.active_slot = None;
         self.replayed = None;
         self.revision = self.revision.wrapping_add(1);
         self.style = None;
@@ -442,6 +491,7 @@ impl Residence {
     }
 
     pub(crate) fn invalidate(&mut self) {
+        self.saved.clear();
         self.content = self.content.wrapping_add(1);
         self.style = None;
         self.shown = None;
@@ -464,6 +514,7 @@ impl Residence {
     }
 
     pub(crate) fn begin_export(&mut self) {
+        self.activate(SlotId::PRIMARY);
         self.passes = None;
         self.key = None;
         self.time = None;
@@ -634,13 +685,15 @@ impl Residence {
         self.verified = false;
         self.visible_total = total;
         self.plan.clear();
+        let shown_time = self.time.unwrap_or(0);
         for level in descending(window) {
             let grid = self.grids[level];
-            for index in &self.visible[level].ranked {
+            let ranked = self.visible[level].ranked.clone();
+            for index in ranked {
                 self.plan.push(BrickRequest::new(
-                    self.time.unwrap_or(0),
+                    shown_time,
                     level,
-                    grid.coord(*index as usize),
+                    grid.coord(index as usize),
                 ));
             }
         }
@@ -712,7 +765,8 @@ impl Residence {
             self.unfetch_bits[level].resize(words, 0);
         }
         for level in window.levels() {
-            for &index in &self.visible[level].ranked {
+            let ranked = self.visible[level].ranked.clone();
+            for index in ranked {
                 let index = index as usize;
                 match self.categorize(atlas, time, level, index) {
                     Category::Resident(slot) => {
@@ -823,7 +877,8 @@ impl Residence {
             .sum();
     }
 
-    pub(crate) fn adapt(&mut self, adapt: Adapt<'_>) -> Outlook {
+    pub(crate) fn adapt(&mut self, slot: SlotId, adapt: Adapt<'_>) -> Outlook {
+        self.activate(slot);
         let Adapt {
             volume,
             pyramid,
@@ -918,7 +973,8 @@ impl Residence {
         }
         self.measured = scratch;
         let settled = !volume || self.complete();
-        let starved = volume && self.paced.observe(self.absent);
+        let absent = self.absent;
+        let starved = volume && self.paced.observe(absent);
         let truncated = window.target > wanted;
         let shown = !volume || self.shown.is_none_or(|held| held == time);
         let ready = settled || starved || truncated || (!awaits && shown);
@@ -962,6 +1018,91 @@ impl Residence {
     }
 
     pub(crate) fn poll(&mut self, mut poll: Poll<'_>) -> Option<Requests> {
+        let slots = self.slots();
+        if slots.len() > 1 {
+            return self.poll_union(&mut poll, slots);
+        }
+        let slot = slots.first().copied()?;
+        self.activate(slot);
+        self.poll_one(&mut poll)
+    }
+
+    fn poll_union(&mut self, poll: &mut Poll<'_>, slots: Vec<SlotId>) -> Option<Requests> {
+        let time = poll.time;
+        poll.atlas.advance_holds();
+        self.refreshes.retain(|request| {
+            if request.time != time {
+                return false;
+            }
+            match self.grids.get(request.level) {
+                Some(grid) => poll
+                    .atlas
+                    .slot(time, request.level, grid.index(request.coord))
+                    .is_some(),
+                None => false,
+            }
+        });
+        self.prefetched
+            .retain(|request| poll.held.contains(request));
+        let (entries, reset) = poll.atlas.take_journal();
+        let mut union = Requests {
+            time,
+            ..Default::default()
+        };
+        let mut seen_volume = HashSet::new();
+        let mut seen_prefetch = HashSet::new();
+        let mut seen_unavailable = HashSet::new();
+        let mut seen_wanted = HashSet::new();
+        for slot in slots {
+            self.activate(slot);
+            if self.time != Some(time) || !self.planned {
+                continue;
+            }
+            let Some(window) = self.window else {
+                continue;
+            };
+            if reset || self.mirrors_stale {
+                self.rebuild_mirrors(window, time, poll.atlas);
+            } else if !entries.is_empty() {
+                self.apply_journal(entries.clone(), window, time, poll.atlas);
+            }
+            for resident in &self.resident_slots {
+                poll.atlas.pin_slot(*resident);
+            }
+            let replayed = self.poll_walk(poll, window);
+            for request in replayed.requests.volume {
+                if seen_volume.insert(request) {
+                    union.volume.push(request);
+                }
+            }
+            for request in replayed.requests.prefetch {
+                if seen_prefetch.insert(request) {
+                    union.prefetch.push(request);
+                }
+            }
+            for request in replayed.requests.unavailable {
+                if seen_unavailable.insert(request) {
+                    union.unavailable.push(request);
+                }
+            }
+            for request in replayed.requests.wanted {
+                if seen_wanted.insert(request) {
+                    union.wanted.push(request);
+                }
+            }
+        }
+        if union.volume.is_empty()
+            && union.prefetch.is_empty()
+            && union.unavailable.is_empty()
+            && union.wanted.is_empty()
+        {
+            None
+        } else {
+            Some(union)
+        }
+    }
+
+    fn poll_one(&mut self, poll: &mut Poll<'_>) -> Option<Requests> {
         let time = poll.time;
         if self.time != Some(time) || !self.planned {
             return None;
@@ -1004,18 +1145,25 @@ impl Residence {
             refreshes: self.refreshes.digest(),
             prefetched: self.prefetched.digest(),
         };
-        if let Some((held_key, replayed)) = &self.replayed
-            && *held_key == key
-        {
-            self.absent = replayed.absent;
-            self.unfetchable = replayed.unfetchable;
+        let hit = match &self.replayed {
+            Some((held_key, replayed)) if *held_key == key => Some((
+                replayed.absent,
+                replayed.unfetchable,
+                replayed.inserted.clone(),
+                replayed.finished(),
+            )),
+            _ => None,
+        };
+        if let Some((absent, unfetchable, inserted, finished)) = hit {
+            self.absent = absent;
+            self.unfetchable = unfetchable;
             self.verified = true;
-            for request in &replayed.inserted {
+            for request in &inserted {
                 self.prefetched.insert(*request);
             }
-            return replayed.finished();
+            return finished;
         }
-        let replayed = self.poll_walk(&mut poll, window);
+        let replayed = self.poll_walk(poll, window);
         let finished = replayed.finished();
         self.replayed = Some((key, replayed));
         finished
@@ -1085,11 +1233,12 @@ impl Residence {
                 let mut room = (PREFETCH_LIMIT - self.prefetched.len()).min(spare);
                 for level in descending(window) {
                     let grid = self.grids[level];
-                    for index in &self.visible[level].ranked {
+                    let ranked = self.visible[level].ranked.clone();
+                    for index in ranked {
                         if room == 0 {
                             break;
                         }
-                        let index = *index as usize;
+                        let index = index as usize;
                         if atlas.slot(next, level, index).is_some()
                             || atlas.is_hollow(next, level, index)
                             || atlas.is_unavailable(next, level, index)
@@ -1125,7 +1274,7 @@ impl Residence {
         };
         let index = grid.index(request.coord);
         fail(&mut self.failed, request.level, index, true);
-        self.mirrors_stale = true;
+        self.mark_mirrors_stale();
         self.revision = self.revision.wrapping_add(1);
     }
 
@@ -1138,7 +1287,7 @@ impl Residence {
             fail(&mut self.failed, request.level, index, false);
         }
         if !requests.is_empty() {
-            self.mirrors_stale = true;
+            self.mark_mirrors_stale();
             self.revision = self.revision.wrapping_add(1);
         }
     }
