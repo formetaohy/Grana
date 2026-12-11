@@ -114,19 +114,24 @@ impl Frame {
 
 fn scalar_value(runtype: &str, raw: &str) -> Result<Value, String> {
     Ok(match runtype {
-        "lx_uint32" | "lx_uint64" => match raw.parse::<u64>() {
-            Ok(held) => Value::UInt(held),
-            Err(_) => Value::Text(raw.to_string()),
-        },
-        "lx_int32" | "lx_int64" => match raw.parse::<i64>() {
-            Ok(held) => Value::Int(held),
-            Err(_) => Value::Text(raw.to_string()),
-        },
-        "double" | "float" => match raw.parse::<f64>() {
-            Ok(held) => Value::Float(held),
-            Err(_) => Value::Text(raw.to_string()),
-        },
-        "bool" => Value::Bool(raw == "true" || raw == "1"),
+        "lx_uint32" | "lx_uint64" => Value::UInt(raw.parse::<u64>().map_err(|error| {
+            format!("the ND2 variant value `{raw}` is not an unsigned integer: {error}")
+        })?),
+        "lx_int32" | "lx_int64" => Value::Int(raw.parse::<i64>().map_err(|error| {
+            format!("the ND2 variant value `{raw}` is not an integer: {error}")
+        })?),
+        "double" | "float" => {
+            Value::Float(raw.parse::<f64>().map_err(|error| {
+                format!("the ND2 variant value `{raw}` is not a number: {error}")
+            })?)
+        }
+        "bool" => Value::Bool(match raw {
+            "true" | "1" => true,
+            "false" | "0" => false,
+            other => {
+                return Err(format!("the ND2 variant value `{other}` is not a boolean"));
+            }
+        }),
         "CLxByteArray" => Value::Bytes(base64(raw)?),
         _ => Value::Text(raw.to_string()),
     })
@@ -152,7 +157,7 @@ fn base64(raw: &str) -> Result<Vec<u8>, String> {
     while index < bytes.len() {
         let remaining = &bytes[index..];
         if remaining.len() < 4 {
-            break;
+            return Err("the base64 data ends inside a four-byte group".to_string());
         }
         let mut values = [0u8; 4];
         let mut padding = 0usize;

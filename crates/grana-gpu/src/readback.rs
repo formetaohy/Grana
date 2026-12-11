@@ -251,7 +251,7 @@ impl Readback {
                     held.submission.is_some(),
                     "a staged readback names the submission that carries its copy"
                 );
-                let (sender, receiver) = mpsc::channel();
+                let (sender, receiver) = mpsc::sync_channel(1);
                 held.buffer
                     .slice(..)
                     .map_async(MapMode::Read, move |result| {

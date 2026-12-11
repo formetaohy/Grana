@@ -1,10 +1,9 @@
-use std::num::NonZeroU32;
 use std::time::{Duration, Instant};
 
 use grana_animation::Keyframe;
 use grana_render::Delivery;
 
-use super::{App, PLAYBACK_INTERVAL, PLAYBACK_SAMPLES, STREAM_POLL};
+use super::{App, PLAYBACK_INTERVAL, STREAM_POLL};
 
 impl App {
     pub(super) fn playback_wait(&self) -> Duration {
@@ -22,25 +21,10 @@ impl App {
     }
 
     pub(super) fn delivery(&self) -> Delivery {
-        if let Some(snapshot) = self.capture.as_ref() {
-            return Delivery::captured(snapshot.samples());
+        match self.capture.as_ref() {
+            Some(snapshot) => Delivery::captured(snapshot.samples()),
+            None => Delivery::IMMEDIATE,
         }
-        if !self.workspace.playback.previewing && self.workspace.playback.playing {
-            Delivery::sampled(self.playback_samples)
-        } else {
-            Delivery::IMMEDIATE
-        }
-    }
-
-    pub(super) fn tune_playback_samples(&mut self, period: Duration) {
-        if !self.workspace.playback.playing || period.is_zero() {
-            return;
-        }
-        let ratio = PLAYBACK_INTERVAL.as_secs_f64() / period.as_secs_f64();
-        let wanted = f64::from(self.playback_samples.get()) * ratio;
-        let samples = wanted.round().clamp(1.0, f64::from(PLAYBACK_SAMPLES)) as u32;
-        self.playback_samples =
-            NonZeroU32::new(samples).expect("a playback sample count is positive");
     }
 
     pub(super) fn set_keyframe(&mut self) {
@@ -74,7 +58,7 @@ impl App {
             self.workspace.playback.playing = false;
             return;
         }
-        if !self.frame_info().drawn {
+        if !self.frame_info().refined() {
             return;
         }
         let current = scene.time();
@@ -124,7 +108,6 @@ impl App {
         }
         let playing = !self.workspace.playback.playing;
         self.workspace.playback.playing = playing;
-        self.playback_samples = NonZeroU32::MIN;
         self.last_advance = playing.then(Instant::now);
         if playing {
             self.workspace.playback.previewing = false;

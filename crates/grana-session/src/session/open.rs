@@ -424,6 +424,7 @@ impl Session {
             | Origin::Nd2
             | Origin::Lif
             | Origin::Mrc
+            | Origin::Ims
             | Origin::Readout => match self.source.as_ref()?.source() {
                 Source::File { path, .. } => Some(ProjectSource::File { name, path, series }),
                 Source::Remote { .. } => None,
@@ -633,6 +634,7 @@ impl Session {
                         (false, Some(Format::Nd2)) => Dataset::nd2(opened.name, opened.pyramid),
                         (false, Some(Format::Lif)) => Dataset::lif(opened.name, opened.pyramid),
                         (false, Some(Format::Mrc)) => Dataset::mrc(opened.name, opened.pyramid),
+                        (false, Some(Format::Ims)) => Dataset::ims(opened.name, opened.pyramid),
                         (false, Some(Format::Readout)) => {
                             Dataset::readout(opened.name, opened.pyramid)
                         }
@@ -777,7 +779,13 @@ impl Session {
         let Some(source) = self.source.as_ref() else {
             return false;
         };
-        let shed = source.take_shed();
+        let shed = match source.take_shed() {
+            Ok(shed) => shed,
+            Err(fault) => {
+                grana_log::alert!("{fault}");
+                return false;
+            }
+        };
         if shed.is_empty() {
             return false;
         }

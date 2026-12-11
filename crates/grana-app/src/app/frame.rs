@@ -162,7 +162,6 @@ impl App {
         if self.fallback.is_some() {
             return None;
         }
-        let started = Instant::now();
         let viewport = self.viewport();
         let scene = self.session.scene();
         let overlays = scene.map_or_else(Vec::new, grana_engine::overlays);
@@ -193,7 +192,6 @@ impl App {
         let presenting = Instant::now();
         self.present_ui();
         self.trace_present(presenting.elapsed());
-        self.tune_playback_samples(started.elapsed());
         self.trace_drawn();
         self.trace_profile();
         match outcome {

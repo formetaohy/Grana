@@ -126,7 +126,7 @@ impl Plan<'_> {
         };
         let completed = std::thread::scope(|scope| -> Result<bool, Fault> {
             let (sender, receiver) = mpsc::sync_channel::<Result<Band, Fault>>(1);
-            let (recycle_tx, recycle_rx) = mpsc::channel::<Vec<f32>>();
+            let (recycle_tx, recycle_rx) = mpsc::sync_channel::<Vec<f32>>(4);
             {
                 let read = &*read;
                 let cancel = &*cancel;

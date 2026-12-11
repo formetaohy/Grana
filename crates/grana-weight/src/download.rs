@@ -1,8 +1,8 @@
 use std::fs::{self, File, OpenOptions};
 use std::io::{BufWriter, Read, Write};
 use std::path::Path;
+use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{Arc, mpsc};
 use std::time::Duration;
 
 #[cfg(unix)]
@@ -80,12 +80,12 @@ fn segmented(
         .map_err(|error| Error::storage(format!("`{}`: {error}", staging.display())))?;
     let next = Arc::new(AtomicU64::new(0));
     let aborted = Arc::new(AtomicBool::new(false));
-    let (sender, receiver) = mpsc::channel::<u64>();
+    let written = Arc::new(AtomicU64::new(0));
     let mut handles = Vec::with_capacity(WORKERS);
     for _ in 0..WORKERS {
         let next = Arc::clone(&next);
         let aborted = Arc::clone(&aborted);
-        let sender = sender.clone();
+        let written = Arc::clone(&written);
         let url = asset.url;
         let total = asset.length;
         let path = staging.to_path_buf();
@@ -162,22 +162,24 @@ fn segmented(
                     aborted.store(true, Ordering::SeqCst);
                     return Err(Error::storage(format!("`{}`: {error}", path.display())));
                 }
-                if sender.send(data.len() as u64).is_err() {
-                    return Ok(());
-                }
+                written.fetch_add(data.len() as u64, Ordering::SeqCst);
             }
             Ok(())
         }));
     }
-    drop(sender);
-    let mut written = 0u64;
-    for received in receiver {
-        written += received;
-        progress(written.min(asset.length), asset.length);
+    loop {
+        if handles.iter().all(|handle| handle.is_finished()) {
+            break;
+        }
+        progress(
+            written.load(Ordering::SeqCst).min(asset.length),
+            asset.length,
+        );
         if cancel.load(Ordering::Relaxed) {
             aborted.store(true, Ordering::SeqCst);
             break;
         }
+        std::thread::sleep(Duration::from_millis(16));
     }
     let mut failure = None;
     let mut panicked = None;
@@ -204,6 +206,10 @@ fn segmented(
     }
     if let Some(error) = failure {
         return Err(error);
+    }
+    let written = written.load(Ordering::SeqCst);
+    if written == asset.length {
+        progress(written, asset.length);
     }
     if written != asset.length {
         return Err(Error::download("the segmented download is incomplete"));

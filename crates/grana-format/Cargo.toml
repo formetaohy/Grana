@@ -19,10 +19,10 @@ bytemuck = { workspace = true }
 fax = { workspace = true }
 flate2 = { workspace = true }
 hdf5-pure = { workspace = true }
+lz4_flex = { workspace = true }
 openreadout-core = { workspace = true }
 openreadout-em = { workspace = true }
 openreadout-hcs = { workspace = true }
-openreadout-hdf5 = { workspace = true }
 openreadout-jpegxr = { workspace = true }
 openreadout-oif = { workspace = true }
 openreadout-oir = { workspace = true }

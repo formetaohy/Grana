@@ -1,0 +1,498 @@
+use std::collections::{HashMap, VecDeque};
+use std::sync::Arc;
+
+use grana_sync::Mutex;
+use grana_volume::VoxelFormat;
+use hdf5_pure::{Datatype, DatatypeByteOrder, Layout};
+
+use crate::ims::Error;
+use crate::ims::codec;
+use crate::ims::store::Store;
+
+const MAX_CHUNK_BYTES: u64 = 256 << 20;
+const CACHE_BYTES: usize = 64 << 20;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct ChunkRef {
+    offset: [u64; 3],
+    address: u64,
+    size: u64,
+    mask: u32,
+}
+
+enum Storage {
+    Contiguous {
+        address: u64,
+    },
+    Chunked {
+        chunk: [u64; 3],
+        chunks: Vec<ChunkRef>,
+        filters: Vec<(u16, Vec<u32>)>,
+    },
+    Library,
+}
+
+pub(crate) struct PlaneDataset {
+    path: String,
+    shape: [u64; 3],
+    format: VoxelFormat,
+    big_endian: bool,
+    storage: Storage,
+}
+
+pub(crate) struct ChunkCache {
+    inner: Mutex<CacheInner>,
+}
+
+#[derive(Default)]
+struct CacheInner {
+    entries: HashMap<u64, Arc<Vec<u8>>>,
+    order: VecDeque<u64>,
+    bytes: usize,
+}
+
+impl ChunkCache {
+    pub(crate) fn new() -> Self {
+        Self {
+            inner: Mutex::new(CacheInner::default()),
+        }
+    }
+
+    fn get(&self, address: u64) -> Option<Arc<Vec<u8>>> {
+        let inner = self.inner.lock_or_reset(|inner| inner.clear());
+        inner.entries.get(&address).cloned()
+    }
+
+    fn put(&self, address: u64, data: Arc<Vec<u8>>) {
+        if data.len() > CACHE_BYTES {
+            return;
+        }
+        let mut inner = self.inner.lock_or_reset(|inner| inner.clear());
+        if let Some(old) = inner.entries.insert(address, Arc::clone(&data)) {
+            inner.bytes -= old.len();
+        } else {
+            inner.order.push_back(address);
+        }
+        inner.bytes += data.len();
+        while inner.bytes > CACHE_BYTES {
+            let Some(oldest) = inner.order.pop_front() else {
+                break;
+            };
+            if let Some(evicted) = inner.entries.remove(&oldest) {
+                inner.bytes -= evicted.len();
+            }
+        }
+    }
+}
+
+impl CacheInner {
+    fn clear(&mut self) {
+        self.entries.clear();
+        self.order.clear();
+        self.bytes = 0;
+    }
+}
+
+fn voxel_format(datatype: &Datatype) -> Option<(VoxelFormat, bool)> {
+    match datatype {
+        Datatype::FixedPoint {
+            size,
+            byte_order,
+            layout,
+        } => {
+            let big_endian = matches!(byte_order, DatatypeByteOrder::BigEndian);
+            let format = match (size, layout.signed) {
+                (1, false) => VoxelFormat::U8,
+                (1, true) => VoxelFormat::I8,
+                (2, false) => VoxelFormat::U16,
+                (2, true) => VoxelFormat::I16,
+                (4, false) => VoxelFormat::U32,
+                (4, true) => VoxelFormat::I32,
+                (8, false) => VoxelFormat::U64,
+                (8, true) => VoxelFormat::I64,
+                _ => return None,
+            };
+            Some((format, big_endian))
+        }
+        Datatype::FloatingPoint {
+            size, byte_order, ..
+        } => {
+            let big_endian = matches!(byte_order, DatatypeByteOrder::BigEndian);
+            let format = match size {
+                4 => VoxelFormat::F32,
+                8 => VoxelFormat::F64,
+                _ => return None,
+            };
+            Some((format, big_endian))
+        }
+        _ => None,
+    }
+}
+
+impl PlaneDataset {
+    pub(crate) fn open(store: &Store, path: &str) -> Result<Self, Error> {
+        let file_path = store.path();
+        let dataset = store
+            .h5()
+            .dataset(path)
+            .map_err(|error| Error::read(file_path, format!("{path}: {error}")))?;
+        let shape = dataset
+            .shape()
+            .map_err(|error| Error::read(file_path, format!("{path}: {error}")))?;
+        let rank = shape.len();
+        let shape: [u64; 3] = match shape.as_slice() {
+            [z, y, x] => [*z, *y, *x],
+            [y, x] => [1, *y, *x],
+            other => {
+                return Err(Error::read(
+                    file_path,
+                    format!("{path}: shape {other:?}, expected (z, y, x)"),
+                ));
+            }
+        };
+        let datatype = dataset
+            .datatype()
+            .map_err(|error| Error::read(file_path, format!("{path}: {error}")))?;
+        let (format, big_endian) = voxel_format(&datatype).ok_or_else(|| {
+            Error::unsupported(file_path, format!("{path}: sample type {datatype}"))
+        })?;
+        let storage = match dataset
+            .layout()
+            .map_err(|error| Error::read(file_path, format!("{path}: {error}")))?
+        {
+            Layout::Contiguous {
+                address: Some(address),
+                ..
+            } => Storage::Contiguous { address },
+            Layout::Chunked { chunk_shape, .. } if chunk_shape.len() == rank => {
+                chunked_storage(store, path, &dataset, &chunk_shape, format)?
+            }
+            _ => Storage::Library,
+        };
+        Ok(Self {
+            path: path.to_string(),
+            shape,
+            format,
+            big_endian,
+            storage,
+        })
+    }
+
+    pub(crate) fn shape(&self) -> [u64; 3] {
+        self.shape
+    }
+
+    pub(crate) fn format(&self) -> VoxelFormat {
+        self.format
+    }
+
+    pub(crate) fn read_region(
+        &self,
+        store: &Store,
+        cache: &ChunkCache,
+        z: u64,
+        region: (u64, u64, u64, u64),
+        full: (u64, u64),
+    ) -> Result<Vec<u8>, Error> {
+        let path = store.path();
+        let (rx, ry, rw, rh) = region;
+        let (width, height) = full;
+        let [sz, sy, sx] = self.shape;
+        if z >= sz || width > sx || height > sy {
+            return Err(Error::read(
+                path,
+                format!(
+                    "{}: plane z={z} {width}x{height} outside the stored extent {sz}x{sy}x{sx}",
+                    self.path
+                ),
+            ));
+        }
+        let inside = rx.checked_add(rw).is_some_and(|end| end <= width)
+            && ry.checked_add(rh).is_some_and(|end| end <= height)
+            && rw > 0
+            && rh > 0;
+        if !inside {
+            return Err(Error::region(
+                path,
+                format!("region {rx},{ry},{rw},{rh} is outside the {width} x {height} plane"),
+            ));
+        }
+        let bps = self.format.bytes() as u64;
+        let row = usize::try_from(
+            rw.checked_mul(bps)
+                .ok_or_else(|| Error::read(path, "the requested row overflows"))?,
+        )
+        .map_err(|_| Error::read(path, "the requested row overflows"))?;
+        let mut out = vec![0u8; row * rh as usize];
+        match &self.storage {
+            Storage::Contiguous { address } => {
+                self.read_contiguous(store, *address, z, region, &mut out)?;
+            }
+            Storage::Chunked { .. } => {
+                self.read_chunked(store, cache, z, region, &mut out)?;
+            }
+            Storage::Library => {
+                self.read_library(store, z, region, &mut out)?;
+            }
+        }
+        if self.big_endian && bps > 1 {
+            swap_samples(&mut out, bps as usize);
+        }
+        Ok(out)
+    }
+
+    fn read_contiguous(
+        &self,
+        store: &Store,
+        address: u64,
+        z: u64,
+        (rx, ry, rw, rh): (u64, u64, u64, u64),
+        out: &mut [u8],
+    ) -> Result<(), Error> {
+        let path = store.path();
+        let [_, sy, sx] = self.shape;
+        let bps = self.format.bytes() as u64;
+        let overflow = || Error::read(path, format!("{}: plane address overflows", self.path));
+        let plane = sy
+            .checked_mul(sx)
+            .and_then(|cells| cells.checked_mul(bps))
+            .ok_or_else(&overflow)?;
+        let base = address
+            .checked_add(z.checked_mul(plane).ok_or_else(&overflow)?)
+            .ok_or_else(&overflow)?;
+        let row = (rw * bps) as usize;
+        if rx == 0 && rw == sx {
+            let skip = ry
+                .checked_mul(sx)
+                .and_then(|cells| cells.checked_mul(bps))
+                .ok_or_else(&overflow)?;
+            let at = base.checked_add(skip).ok_or_else(&overflow)?;
+            let bytes = store.read(at, out.len())?;
+            out.copy_from_slice(&bytes);
+        } else {
+            for y in 0..rh {
+                let at = base
+                    .checked_add(
+                        ((ry + y) * sx + rx)
+                            .checked_mul(bps)
+                            .ok_or_else(&overflow)?,
+                    )
+                    .ok_or_else(&overflow)?;
+                let bytes = store.read(at, row)?;
+                out[y as usize * row..(y as usize + 1) * row].copy_from_slice(&bytes);
+            }
+        }
+        Ok(())
+    }
+
+    fn read_chunked(
+        &self,
+        store: &Store,
+        cache: &ChunkCache,
+        z: u64,
+        (rx, ry, rw, rh): (u64, u64, u64, u64),
+        out: &mut [u8],
+    ) -> Result<(), Error> {
+        let path = store.path();
+        let Storage::Chunked {
+            chunk,
+            chunks,
+            filters,
+        } = &self.storage
+        else {
+            return Err(Error::read(
+                path,
+                format!("{}: chunked storage vanished", self.path),
+            ));
+        };
+        let bps = self.format.bytes() as u64;
+        let [cz, cy, cx] = *chunk;
+        let chunk_bytes =
+            usize::try_from(chunk_span_bytes(*chunk, bps).ok_or_else(|| {
+                Error::read(path, format!("{}: chunk size overflows", self.path))
+            })?)
+            .map_err(|_| Error::read(path, format!("{}: chunk size overflows", self.path)))?;
+        for chunk_ref in chunks {
+            let off = chunk_ref.offset;
+            if !(off[0] <= z && z < off[0] + cz)
+                || off[1] >= ry + rh
+                || off[1] + cy <= ry
+                || off[2] >= rx + rw
+                || off[2] + cx <= rx
+            {
+                continue;
+            }
+            let decoded = match cache.get(chunk_ref.address) {
+                Some(held) => held,
+                None => {
+                    let raw = store
+                        .read(chunk_ref.address, chunk_ref.size as usize)
+                        .map_err(|_| {
+                            Error::read(
+                                path,
+                                format!(
+                                    "{}: chunk {off:?} lies past the end of the file",
+                                    self.path
+                                ),
+                            )
+                        })?;
+                    let decoded =
+                        codec::unfilter(raw, filters, chunk_ref.mask, bps as usize, chunk_bytes)
+                            .map_err(|detail| {
+                                Error::read(path, format!("{}: chunk {off:?}: {detail}", self.path))
+                            })?;
+                    if decoded.len() < chunk_bytes {
+                        return Err(Error::read(
+                            path,
+                            format!(
+                                "{}: chunk {off:?} decoded to {} bytes, expected {chunk_bytes}",
+                                self.path,
+                                decoded.len()
+                            ),
+                        ));
+                    }
+                    let decoded = Arc::new(decoded);
+                    cache.put(chunk_ref.address, Arc::clone(&decoded));
+                    decoded
+                }
+            };
+            let zi = z - off[0];
+            let (x0, x1) = (off[2].max(rx), (off[2] + cx).min(rx + rw));
+            let (y0, y1) = (off[1].max(ry), (off[1] + cy).min(ry + rh));
+            let n = ((x1 - x0) * bps) as usize;
+            for y in y0..y1 {
+                let src = ((zi * cy + (y - off[1])) * cx + (x0 - off[2])) * bps;
+                let dst = ((y - ry) * rw + (x0 - rx)) * bps;
+                let (src, dst) = (src as usize, dst as usize);
+                out[dst..dst + n].copy_from_slice(&decoded[src..src + n]);
+            }
+        }
+        Ok(())
+    }
+
+    fn read_library(
+        &self,
+        store: &Store,
+        z: u64,
+        (rx, ry, rw, rh): (u64, u64, u64, u64),
+        out: &mut [u8],
+    ) -> Result<(), Error> {
+        let path = store.path();
+        let [_, _, sx] = self.shape;
+        let bps = self.format.bytes() as u64;
+        let dataset = store
+            .h5()
+            .dataset(&self.path)
+            .map_err(|error| Error::read(path, format!("{}: {error}", self.path)))?;
+        let raw = dataset
+            .read_raw_rows(z, 1)
+            .map_err(|error| Error::read(path, format!("{}: {error}", self.path)))?;
+        let srow = (sx * bps) as usize;
+        let row = (rw * bps) as usize;
+        if raw.len() < srow * (ry + rh) as usize {
+            return Err(Error::read(
+                path,
+                format!("{}: plane z={z} is short", self.path),
+            ));
+        }
+        let skip = (rx * bps) as usize;
+        for y in 0..rh as usize {
+            let src = (ry as usize + y) * srow + skip;
+            out[y * row..(y + 1) * row].copy_from_slice(&raw[src..src + row]);
+        }
+        Ok(())
+    }
+}
+
+fn chunk_span_bytes(chunk: [u64; 3], bps: u64) -> Option<u64> {
+    chunk[0]
+        .checked_mul(chunk[1])?
+        .checked_mul(chunk[2])?
+        .checked_mul(bps)
+}
+
+fn chunked_storage(
+    store: &Store,
+    path: &str,
+    dataset: &hdf5_pure::Dataset,
+    chunk_shape: &[u64],
+    format: VoxelFormat,
+) -> Result<Storage, Error> {
+    let file_path = store.path();
+    let chunks = match dataset.chunks() {
+        Ok(list) => list,
+        Err(_) => return Ok(Storage::Library),
+    };
+    let chunk_bytes = match chunk_shape {
+        [cz, cy, cx] => chunk_span_bytes([*cz, *cy, *cx], format.bytes() as u64),
+        [cy, cx] => chunk_span_bytes([1, *cy, *cx], format.bytes() as u64),
+        _ => None,
+    };
+    let Some(chunk_bytes) = chunk_bytes else {
+        return Err(Error::read(
+            file_path,
+            format!("{path}: chunk size overflows"),
+        ));
+    };
+    if chunk_bytes > MAX_CHUNK_BYTES {
+        return Err(Error::unsupported(
+            file_path,
+            format!("{path}: chunks of {chunk_bytes} bytes exceed the supported size"),
+        ));
+    }
+    let chunk = match chunk_shape {
+        [cz, cy, cx] => [*cz, *cy, *cx],
+        [cy, cx] => [1, *cy, *cx],
+        _ => [1, 1, 1],
+    };
+    let rank2 = chunk_shape.len() == 2;
+    let mut refs = Vec::with_capacity(chunks.len());
+    for entry in &chunks {
+        let offset = if rank2 {
+            [
+                0,
+                entry.offset.first().copied().unwrap_or(0),
+                entry.offset.get(1).copied().unwrap_or(0),
+            ]
+        } else {
+            [
+                entry.offset.first().copied().unwrap_or(0),
+                entry.offset.get(1).copied().unwrap_or(0),
+                entry.offset.get(2).copied().unwrap_or(0),
+            ]
+        };
+        refs.push(ChunkRef {
+            offset,
+            address: entry.address,
+            size: entry.storage_size,
+            mask: entry.filter_mask,
+        });
+    }
+    let mut filters = Vec::new();
+    for filter in dataset.filter_pipeline() {
+        if !codec::supported(filter.id) {
+            return Err(Error::unsupported(
+                file_path,
+                format!(
+                    "{path}: chunks use the unsupported HDF5 filter {}",
+                    filter.id
+                ),
+            ));
+        }
+        filters.push((filter.id, filter.client_data));
+    }
+    Ok(Storage::Chunked {
+        chunk,
+        chunks: refs,
+        filters,
+    })
+}
+
+fn swap_samples(data: &mut [u8], bps: usize) {
+    if bps <= 1 {
+        return;
+    }
+    for sample in data.chunks_exact_mut(bps) {
+        sample.reverse();
+    }
+}

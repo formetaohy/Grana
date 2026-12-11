@@ -59,8 +59,9 @@ impl MediaBox {
         self.bytes + u64::from(length) <= MEDIA_BOX_PAYLOAD_LIMIT
     }
 
-    fn size(&self) -> u32 {
-        u32::try_from(self.bytes + 8).expect("a media box carries its size in four bytes")
+    fn size(&self) -> Result<u32, Error> {
+        u32::try_from(self.bytes + 8)
+            .map_err(|_| Error::Encode("a media box outgrew its four byte size".to_string()))
     }
 }
 
@@ -184,12 +185,11 @@ impl Movie {
             path: temporary.clone(),
             detail: error.to_string(),
         };
+        let size = media.size()?;
         self.sink
             .seek(SeekFrom::Start(media.header))
             .map_err(fault)?;
-        self.sink
-            .write_all(&media.size().to_be_bytes())
-            .map_err(fault)?;
+        self.sink.write_all(&size.to_be_bytes()).map_err(fault)?;
         self.chunks.push(Chunk {
             offset: media.header + 8,
             samples: media.samples,
@@ -456,12 +456,21 @@ fn ftyp(format: Format) -> Vec<u8> {
 }
 
 fn boxed(kind: [u8; 4], payload: Vec<u8>) -> Vec<u8> {
-    let size = u32::try_from(payload.len() + 8).expect("a box fits its four byte size");
-    let mut out = Vec::with_capacity(payload.len() + 8);
-    out.extend_from_slice(&size.to_be_bytes());
-    out.extend_from_slice(&kind);
-    out.extend_from_slice(&payload);
-    out
+    let total = payload.len() + 8;
+    if total <= u32::MAX as usize {
+        let mut out = Vec::with_capacity(total);
+        out.extend_from_slice(&(total as u32).to_be_bytes());
+        out.extend_from_slice(&kind);
+        out.extend_from_slice(&payload);
+        out
+    } else {
+        let mut out = Vec::with_capacity(payload.len() + 16);
+        out.extend_from_slice(&1u32.to_be_bytes());
+        out.extend_from_slice(&kind);
+        out.extend_from_slice(&((payload.len() + 16) as u64).to_be_bytes());
+        out.extend_from_slice(&payload);
+        out
+    }
 }
 
 fn full_box(kind: [u8; 4], version: u8, flags: u32, payload: Vec<u8>) -> Vec<u8> {

@@ -10,27 +10,52 @@ pub(crate) struct Attributes {
     pub(crate) components: u32,
     pub(crate) bits_in_memory: u32,
     pub(crate) frame_count: u32,
-    pub(crate) compression: Option<i64>,
-    pub(crate) pixel_kind: Option<i64>,
+    pub(crate) compression: i64,
+    pub(crate) pixel_kind: i64,
+}
+
+fn required_u32(root: &Value, key: &str) -> Result<u32, String> {
+    let held = root
+        .get(key)
+        .ok_or_else(|| format!("ImageAttributes holds no `{key}`"))?;
+    let value = held
+        .as_u64()
+        .ok_or_else(|| format!("ImageAttributes `{key}` is not an unsigned integer"))?;
+    u32::try_from(value).map_err(|_| format!("ImageAttributes `{key}` overflows u32"))
+}
+
+fn optional_u32(root: &Value, key: &str, fallback: u32) -> Result<u32, String> {
+    match root.get(key) {
+        None => Ok(fallback),
+        Some(held) => {
+            let value = held
+                .as_u64()
+                .ok_or_else(|| format!("ImageAttributes `{key}` is not an unsigned integer"))?;
+            u32::try_from(value).map_err(|_| format!("ImageAttributes `{key}` overflows u32"))
+        }
+    }
+}
+
+fn required_i64(root: &Value, key: &str) -> Result<i64, String> {
+    let held = root
+        .get(key)
+        .ok_or_else(|| format!("ImageAttributes holds no `{key}`"))?;
+    held.as_i64()
+        .ok_or_else(|| format!("ImageAttributes `{key}` is not an integer"))
 }
 
 impl Attributes {
-    pub(crate) fn from_value(value: &Value) -> Option<Self> {
+    pub(crate) fn from_value(value: &Value) -> Result<Self, String> {
         let root = unwrap_root(value);
-        let get = |key: &str| {
-            root.get(key)
-                .and_then(Value::as_u64)
-                .and_then(|held| u32::try_from(held).ok())
-        };
-        Some(Self {
-            width: get("uiWidth")?,
-            height: get("uiHeight")?,
-            row_bytes: get("uiWidthBytes").unwrap_or(0),
-            components: get("uiComp").unwrap_or(1),
-            bits_in_memory: get("uiBpcInMemory").unwrap_or(16),
-            frame_count: get("uiSequenceCount").unwrap_or(1),
-            compression: root.get("eCompression").and_then(Value::as_i64),
-            pixel_kind: root.get("ePixelType").and_then(Value::as_i64),
+        Ok(Self {
+            width: required_u32(root, "uiWidth")?,
+            height: required_u32(root, "uiHeight")?,
+            row_bytes: optional_u32(root, "uiWidthBytes", 0)?,
+            components: required_u32(root, "uiComp")?,
+            bits_in_memory: required_u32(root, "uiBpcInMemory")?,
+            frame_count: optional_u32(root, "uiSequenceCount", 0)?,
+            compression: required_i64(root, "eCompression")?,
+            pixel_kind: required_i64(root, "ePixelType")?,
         })
     }
 }
@@ -319,11 +344,9 @@ impl FrameLayout {
         if order.is_empty() {
             order = vec![(Axis::Time, frame_count.max(1))];
         } else if total > written {
-            let inner = product(&order[1..]).unwrap_or(1).max(1);
-            let outer = written.div_ceil(inner).max(1);
-            order[0].1 = u32::try_from(outer).map_err(|_| {
-                "the loop tree describes more frames than the format holds".to_string()
-            })?;
+            return Err(format!(
+                "the loop tree describes {total} frames but the file holds {written}"
+            ));
         }
         let axis_count = |axis: Axis| -> Result<u32, String> {
             let held = order

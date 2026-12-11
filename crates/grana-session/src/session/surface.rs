@@ -86,7 +86,7 @@ impl Surfaces {
         let time = scene.time();
         (0..scene.channels.len()).all(|channel| {
             !surface::wanted(scene, channel)
-                || cache.peek(channel, time).is_some()
+                || cache.peek(channel, time).is_ok_and(|held| held.is_some())
                 || self.lifted.contains_key(&(channel, time))
         })
     }
@@ -193,7 +193,9 @@ impl Surfaces {
         }
         let Some(channel) = (0..scene.channels.len()).find(|channel| {
             surface::wanted(scene, *channel)
-                && cache.peek(*channel, time).is_none()
+                && cache
+                    .peek(*channel, time)
+                    .map_or(true, |held| held.is_none())
                 && !self.lifted.contains_key(&(*channel, time))
         }) else {
             return;

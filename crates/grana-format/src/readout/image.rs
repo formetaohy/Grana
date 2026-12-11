@@ -55,10 +55,10 @@ impl Image {
             Error::unsupported(path, "the image stores a sample type grana cannot read")
         })?;
         let views = views(image, format);
-        let (unit, calibration) = spacing(image);
+        let (unit, calibration) = spacing(path, image)?;
         let levels = levels(path, image, unit)?;
         let frames = scene.frames();
-        let interval = interval(image);
+        let interval = interval(path, image)?;
         let mut dataset = document.dataset;
         let source = source_identity(path, image.index)?;
         let regional = document.family.regional();
@@ -424,32 +424,59 @@ fn format_of(pixel: PixelType) -> Option<VoxelFormat> {
     }
 }
 
-fn spacing(image: &ImageInfo) -> (Spacing, Calibration) {
-    let lateral = positive(image.physical_size.x);
-    if lateral.is_none() {
-        return (Spacing::new(1.0, 1.0, 1.0), Calibration::Uncalibrated);
-    }
-    let x = lateral.unwrap_or(1.0);
-    let y = positive(image.physical_size.y).unwrap_or(x);
-    let Some(z) = positive(image.physical_size.z) else {
+fn spacing(path: &Path, image: &ImageInfo) -> Result<(Spacing, Calibration), Error> {
+    let axis = |value: Option<f64>, name: &str| -> Result<Option<f32>, Error> {
+        match value {
+            None => Ok(None),
+            Some(value) => {
+                let scaled = value as f32;
+                if value.is_finite() && value > 0.0 && scaled.is_finite() && scaled > 0.0 {
+                    Ok(Some(scaled))
+                } else {
+                    Err(Error::unsupported(
+                        path,
+                        format!("the image declares an invalid physical size on its {name} axis"),
+                    ))
+                }
+            }
+        }
+    };
+    let Some(x) = axis(image.physical_size.x, "x")? else {
+        if image.physical_size.y.is_some() || image.physical_size.z.is_some() {
+            return Err(Error::unsupported(
+                path,
+                "the image declares physical sizes on some axes but not on x",
+            ));
+        }
+        return Ok((Spacing::new(1.0, 1.0, 1.0), Calibration::Uncalibrated));
+    };
+    let y = axis(image.physical_size.y, "y")?.unwrap_or(x);
+    let Some(z) = axis(image.physical_size.z, "z")? else {
         let calibration = if image.size_z > 1 {
             Calibration::Assumed
         } else {
             Calibration::Recorded
         };
-        return (Spacing::new(x, y, x), calibration);
+        return Ok((Spacing::new(x, y, x), calibration));
     };
-    (Spacing::new(x, y, z), Calibration::Recorded)
+    Ok((Spacing::new(x, y, z), Calibration::Recorded))
 }
 
-fn positive(value: Option<f64>) -> Option<f32> {
-    value
-        .map(|value| value as f32)
-        .filter(|value| value.is_finite() && *value > 0.0)
-}
-
-fn interval(image: &ImageInfo) -> f32 {
-    positive(image.time_increment_s).unwrap_or(1.0)
+fn interval(path: &Path, image: &ImageInfo) -> Result<f32, Error> {
+    match image.time_increment_s {
+        None => Ok(1.0),
+        Some(value) => {
+            let scaled = value as f32;
+            if value.is_finite() && value > 0.0 && scaled.is_finite() && scaled > 0.0 {
+                Ok(scaled)
+            } else {
+                Err(Error::unsupported(
+                    path,
+                    "the image declares an invalid time increment",
+                ))
+            }
+        }
+    }
 }
 
 fn source_identity(path: &Path, index: u32) -> Result<u64, Error> {

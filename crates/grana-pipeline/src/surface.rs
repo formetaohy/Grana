@@ -107,8 +107,11 @@ struct Held {
     empty: HashSet<(usize, u32)>,
 }
 
-fn reset_held(held: &mut Held) {
-    *held = Held::default();
+fn poisoned() -> Fault {
+    Fault::InternalFault {
+        subject: "the surface cache".to_string(),
+        detail: "a lock was poisoned by a panicked holder".to_string(),
+    }
 }
 
 impl Cache {
@@ -148,8 +151,8 @@ impl Cache {
         self.digest == channels.digest()
     }
 
-    pub fn peek(&self, channel: usize, time: u32) -> Option<Surface> {
-        self.read().find(channel, time).cloned()
+    pub fn peek(&self, channel: usize, time: u32) -> Result<Option<Surface>, Fault> {
+        Ok(self.read()?.find(channel, time).cloned())
     }
 
     pub fn get(
@@ -159,11 +162,14 @@ impl Cache {
         cancel: &AtomicBool,
         progress: &mut dyn FnMut(usize, usize),
     ) -> Result<Outcome, Fault> {
-        let _sole = self.tracing.lock_or_reset(|held| *held = ());
-        if let Some(held) = self.peek(channel, time) {
+        let _sole = self.tracing.lock_or_reset(|held| {
+            *held = ();
+            grana_log::alert!("{}", poisoned());
+        });
+        if let Some(held) = self.peek(channel, time)? {
             return Ok(Outcome::Traced(Box::new(held)));
         }
-        if self.read().empty(channel, time) {
+        if self.read()?.empty(channel, time) {
             return Ok(Outcome::Empty);
         }
         if cancel.load(Ordering::Relaxed) {
@@ -199,12 +205,12 @@ impl Cache {
                         &self.store,
                     )?;
                     let surface = Surface::of(channel, time, set);
-                    let mut held = self.held.write_or_reset(reset_held);
+                    let mut held = self.write_held()?;
                     held.insert(surface.clone(), time);
                     return Ok(Outcome::Traced(Box::new(surface)));
                 }
                 Some(disk::Record::Empty) => {
-                    let mut held = self.held.write_or_reset(reset_held);
+                    let mut held = self.write_held()?;
                     held.insert_empty(channel, time);
                     return Ok(Outcome::Empty);
                 }
@@ -237,9 +243,7 @@ impl Cache {
             if let (Some(store), Some(key)) = (&self.disk, key) {
                 store.save_empty(key);
             }
-            self.held
-                .write_or_reset(reset_held)
-                .insert_empty(channel, time);
+            self.write_held()?.insert_empty(channel, time);
             return Ok(Outcome::Empty);
         };
         if let (Some(store), Some(key)) = (&self.disk, key) {
@@ -255,7 +259,7 @@ impl Cache {
             store.save_surface(key, &mesh, &labels, set.objects(), set.intensities());
         }
         let surface = Surface::of(channel, time, *set);
-        let mut held = self.held.write_or_reset(reset_held);
+        let mut held = self.write_held()?;
         held.insert(surface.clone(), time);
         Ok(Outcome::Traced(Box::new(surface)))
     }
@@ -285,8 +289,12 @@ impl Cache {
         digest.finish()
     }
 
-    fn read(&self) -> RwLockReadGuard<'_, Held> {
-        self.held.read_or_reset(reset_held)
+    fn read(&self) -> Result<RwLockReadGuard<'_, Held>, Fault> {
+        self.held.read().map_err(|_| poisoned())
+    }
+
+    fn write_held(&self) -> Result<grana_sync::RwLockWriteGuard<'_, Held>, Fault> {
+        self.held.write().map_err(|_| poisoned())
     }
 }
 

@@ -115,8 +115,17 @@ impl Document {
             &["ImageAttributesLV!", "ImageAttributes!"],
         )?
         .ok_or_else(|| Error::metadata(path, "no readable ImageAttributes chunk"))?;
-        let attrs = Attributes::from_value(&attributes)
-            .ok_or_else(|| Error::metadata(path, "ImageAttributes lacks width or height"))?;
+        let attrs =
+            Attributes::from_value(&attributes).map_err(|detail| Error::metadata(path, detail))?;
+        if !(0..=2).contains(&attrs.compression) {
+            return Err(Error::metadata(
+                path,
+                format!(
+                    "ImageAttributes declare the unknown compression {}",
+                    attrs.compression
+                ),
+            ));
+        }
         if attrs.width == 0 || attrs.height == 0 || attrs.components == 0 {
             return Err(Error::metadata(
                 path,
@@ -161,8 +170,7 @@ impl Document {
                 path,
                 format!(
                     "pixel kind {} with {} bits per sample",
-                    attrs.pixel_kind.unwrap_or(1),
-                    attrs.bits_in_memory
+                    attrs.pixel_kind, attrs.bits_in_memory
                 ),
             )
         })?;
@@ -243,7 +251,7 @@ impl Document {
         Ok(Self {
             store,
             format,
-            compression: attrs.compression.unwrap_or(2),
+            compression: attrs.compression,
             stride,
             frame_bytes,
             components: attrs.components,
@@ -413,7 +421,7 @@ fn chunk_value(
 }
 
 fn pixel_format(attrs: &Attributes) -> Option<VoxelFormat> {
-    match (attrs.pixel_kind.unwrap_or(1), attrs.bits_in_memory) {
+    match (attrs.pixel_kind, attrs.bits_in_memory) {
         (1, 8) => Some(VoxelFormat::U8),
         (1, 16) => Some(VoxelFormat::U16),
         (1, 32) => Some(VoxelFormat::U32),

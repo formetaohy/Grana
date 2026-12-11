@@ -231,9 +231,12 @@ fn item(buffer: &[u8], pos: usize, depth: usize) -> Result<Item, String> {
             while scan + 1 < buffer.len() && !(buffer[scan] == 0 && buffer[scan + 1] == 0) {
                 scan += 2;
             }
-            let units = (scan.min(buffer.len()) - at) / 2;
+            if scan + 1 >= buffer.len() {
+                return Err(format!("the LV text at {pos} runs past the buffer"));
+            }
+            let units = (scan - at) / 2;
             let held = Value::Text(text_at(buffer, at, units)?);
-            at = (scan + 2).min(buffer.len());
+            at = scan + 2;
             held
         }
         9 => {
@@ -250,12 +253,13 @@ fn item(buffer: &[u8], pos: usize, depth: usize) -> Result<Item, String> {
             if depth >= MAX_DEPTH {
                 return Err(format!("the LV nesting is too deep at {pos}"));
             }
-            let children = u32_at(buffer, at).unwrap_or(0) as usize;
+            let children = field(u32_at(buffer, at), at)? as usize;
             at += 12;
             let mut level = Vec::new();
+            let mut compressed = false;
             for _ in 0..children {
                 if at >= buffer.len() {
-                    break;
+                    return Err(format!("the LV level at {pos} is truncated"));
                 }
                 match item(buffer, at, depth + 1)? {
                     Item::Named(child_name, child_value, next) => {
@@ -264,11 +268,22 @@ fn item(buffer: &[u8], pos: usize, depth: usize) -> Result<Item, String> {
                     }
                     Item::Compressed(inner) => {
                         level.extend(decode_items(&inner, depth + 1)?);
+                        compressed = true;
                         at = buffer.len();
+                        break;
                     }
                 }
             }
-            at = at.saturating_add(children.saturating_mul(8));
+            if compressed {
+                return Ok(Item::Named(name, Value::Level(level), at));
+            }
+            let offsets = children
+                .checked_mul(8)
+                .ok_or_else(|| format!("the LV offset table overflows at {pos}"))?;
+            if at < buffer.len() {
+                need(buffer, at, offsets)?;
+            }
+            at = at.saturating_add(offsets).min(buffer.len());
             Value::Level(level)
         }
         other => {

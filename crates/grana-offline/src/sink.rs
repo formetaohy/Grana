@@ -172,9 +172,27 @@ impl Sink {
 
     pub(crate) fn discard(self) {
         match self {
-            Self::Png { .. } | Self::Tiff { .. } | Self::Figure { .. } => {}
-            Self::Movie { recorder, .. } => recorder.abort(),
+            Self::Png { path } | Self::Tiff { path } | Self::Figure { path } => {
+                remove_partial(&path);
+            }
+            Self::Movie { path, recorder } => {
+                recorder.abort();
+                remove_partial(&path);
+            }
             Self::Sequence { sequence } => sequence.discard(),
+        }
+    }
+}
+
+fn remove_partial(path: &std::path::Path) {
+    match std::fs::remove_file(path) {
+        Ok(()) => {}
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+        Err(error) => {
+            grana_log::alert!(
+                "the partial export `{}` could not be removed: {error}",
+                path.display()
+            );
         }
     }
 }

@@ -372,6 +372,7 @@ fn identity(source: &Source, geometry: &[u8], dataset: Option<u64>, content: u64
             if let Some(group) = group {
                 hash = mix(hash, group.as_bytes());
             }
+            hash = mix(hash, &anonymous().to_le_bytes());
             Some(mix(
                 mix(hash, &dataset?.to_le_bytes()),
                 &content.to_le_bytes(),

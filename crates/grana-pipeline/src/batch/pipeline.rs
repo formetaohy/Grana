@@ -1740,6 +1740,7 @@ fn dataset_of(format: Option<Format>, name: &str, pyramid: &Pyramid) -> Dataset 
         Some(Format::Nd2) => Dataset::nd2(name, pyramid),
         Some(Format::Lif) => Dataset::lif(name, pyramid),
         Some(Format::Mrc) => Dataset::mrc(name, pyramid),
+        Some(Format::Ims) => Dataset::ims(name, pyramid),
         Some(Format::Readout) => Dataset::readout(name, pyramid),
         None => Dataset::synthetic(name, pyramid),
     }

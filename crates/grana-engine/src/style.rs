@@ -8,6 +8,7 @@ use crate::view::TRACK_PART;
 
 pub(crate) struct StyleCache {
     entries: Vec<Entry>,
+    selections: Vec<(u64, u64, usize, u64)>,
 }
 
 struct Entry {
@@ -48,11 +49,33 @@ impl StyleCache {
     pub(crate) fn new() -> Self {
         Self {
             entries: Vec::new(),
+            selections: Vec::new(),
         }
     }
 
     pub(crate) fn clear(&mut self) {
         self.entries.clear();
+        self.selections.clear();
+    }
+
+    fn selection_mix(&mut self, scene: &Scene, index: &SelectionIndex, set: &ObjectSet) -> u64 {
+        let epoch = scene.selections_epoch();
+        let selected = index.in_set(set.id());
+        let id = set.id().raw();
+        if let Some((_, _, _, mix)) =
+            self.selections
+                .iter()
+                .find(|(held_id, held_epoch, len, _)| {
+                    *held_id == id && *held_epoch == epoch && *len == selected.len()
+                })
+        {
+            return *mix;
+        }
+        let mix = selection_digest(index, set);
+        self.selections
+            .retain(|(_, held_epoch, _, _)| *held_epoch == epoch);
+        self.selections.push((id, epoch, selected.len(), mix));
+        mix
     }
 
     pub(crate) fn retain(&mut self, present: &[ObjectSetId]) {
@@ -68,7 +91,8 @@ impl StyleCache {
         count: usize,
         fill: impl FnOnce(&mut Vec<Style>, &mut Vec<Selection>) -> Result<(), String>,
     ) -> Result<Rows, String> {
-        let digest = digest(scene, index, set, part, count);
+        let selection_mix = self.selection_mix(scene, index, set);
+        let digest = digest(scene, set, part, count, selection_mix);
         let index = match self
             .entries
             .iter()
@@ -121,7 +145,7 @@ fn classification(styles: &[Style]) -> u64 {
     digest.finish()
 }
 
-fn digest(scene: &Scene, index: &SelectionIndex, set: &ObjectSet, part: u32, count: usize) -> u64 {
+fn digest(scene: &Scene, set: &ObjectSet, part: u32, count: usize, selection_mix: u64) -> u64 {
     let mut digest = Digest::new();
     let material = set.material();
     let time = scene.time();
@@ -146,7 +170,7 @@ fn digest(scene: &Scene, index: &SelectionIndex, set: &ObjectSet, part: u32, cou
         }
     }
     digest.mix(scene.table_revision(set.id()).unwrap_or(u64::MAX));
-    digest.mix(selection_digest(index, set));
+    digest.mix(selection_mix);
     digest.mix(u64::from(set.opacity().to_bits()));
     digest.real(material.roughness());
     digest.real(material.metallic());

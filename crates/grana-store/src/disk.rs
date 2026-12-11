@@ -19,6 +19,13 @@ static ACCOUNTING: OnceLock<Mutex<HashMap<PathBuf, Accounting>>> = OnceLock::new
 
 type Accounting = Arc<Mutex<Option<u64>>>;
 
+fn bytes_lock(account: &Accounting) -> grana_sync::MutexGuard<'_, Option<u64>> {
+    account.lock_or_reset(|total| {
+        *total = None;
+        grana_log::alert!("the disk cache byte accounting was reset after a lock was poisoned");
+    })
+}
+
 pub struct DiskEntry {
     directory: String,
     file: String,
@@ -171,11 +178,11 @@ impl DiskCache {
     }
 
     fn grow(&self, length: u64, replaced: u64) {
-        let mut guard = self.bytes.lock_or_reset(|total| *total = None);
+        let mut guard = bytes_lock(&self.bytes);
         if guard.is_none() {
             drop(guard);
             let scanned = self.scan();
-            guard = self.bytes.lock_or_reset(|total| *total = None);
+            guard = bytes_lock(&self.bytes);
             if guard.is_none() {
                 *guard = Some(scanned);
             }
@@ -196,18 +203,36 @@ impl DiskCache {
     }
 
     fn evict(&self) {
+        {
+            let mut guard = bytes_lock(&self.bytes);
+            if guard.is_none() {
+                drop(guard);
+                let scanned = self.scan();
+                guard = bytes_lock(&self.bytes);
+                if guard.is_none() {
+                    *guard = Some(scanned);
+                }
+            }
+        }
         let mut entries = self.entries();
         entries.sort_by_key(|entry| entry.0);
         for (_, length, path) in entries {
             {
-                let guard = self.bytes.lock_or_reset(|total| *total = None);
-                if guard.as_ref().is_some_and(|total| *total <= self.retain) {
-                    return;
+                let guard = bytes_lock(&self.bytes);
+                match guard.as_ref() {
+                    Some(total) if *total <= self.retain => return,
+                    Some(_) => {}
+                    None => {
+                        grana_log::alert!(
+                            "the disk cache eviction stopped because its byte total is unknown"
+                        );
+                        return;
+                    }
                 }
             }
             if std::fs::remove_file(&path).is_ok() {
                 self.forget(&path);
-                let mut guard = self.bytes.lock_or_reset(|total| *total = None);
+                let mut guard = bytes_lock(&self.bytes);
                 if let Some(total) = guard.as_mut() {
                     *total = total.saturating_sub(length);
                 }
@@ -304,7 +329,7 @@ fn reset(root: &Path) -> Result<(), Error> {
         .get_or_init(|| Mutex::new(HashMap::new()))
         .lock()?;
     if let Some(account) = accounts.get(root) {
-        *account.lock_or_reset(|total| *total = None) = Some(0);
+        *bytes_lock(account) = Some(0);
     }
     Ok(())
 }

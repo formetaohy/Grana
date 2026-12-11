@@ -851,10 +851,14 @@ fn spacing(
     let y_tag = scale(volume, TAG_Y_RESOLUTION, path, declared)?;
     let lateral = physical[0].is_some() || x_tag.is_some();
     if !lateral {
-        let bounded = volume
+        let bounded = match volume
             .directory()
             .ascii(&volume.store, TAG_IMAGE_DESCRIPTION, path)?
-            .and_then(|text| crate::tiff::bounding::bounding_box(&text, extent));
+        {
+            Some(text) => crate::tiff::bounding::bounding_box(&text, extent)
+                .map_err(|detail| Error::metadata(path, detail))?,
+            None => None,
+        };
         return Ok(match bounded {
             Some(spacing) => (spacing, Calibration::Inferred),
             None => (Spacing::new(1.0, 1.0, 1.0), Calibration::Uncalibrated),
@@ -986,12 +990,15 @@ fn resolution(
     declared: Option<f32>,
 ) -> Result<Option<f32>, Error> {
     let directory = volume.directory();
-    let Some(value) = directory
-        .rational(&volume.store, tag, path)?
-        .filter(|value| *value > 0.0)
-    else {
+    let Some(value) = directory.rational(&volume.store, tag, path)? else {
         return Ok(None);
     };
+    if !(value.is_finite() && value > 0.0) {
+        return Err(Error::metadata(
+            path,
+            "the TIFF resolution declares a value outside the magnitudes it holds",
+        ));
+    }
     let unit = directory
         .integer(&volume.store, TAG_RESOLUTION_UNIT, path)?
         .unwrap_or(2);
@@ -1002,9 +1009,21 @@ fn resolution(
         },
         2 => 25_400.0,
         3 => 10_000.0,
-        _ => return Ok(None),
+        other => {
+            return Err(Error::metadata(
+                path,
+                format!("the TIFF resolution unit {other} is not supported"),
+            ));
+        }
     };
-    Ok(Some((micrometres / value) as f32))
+    let spacing = (micrometres / value) as f32;
+    if !(spacing.is_finite() && spacing > 0.0) {
+        return Err(Error::metadata(
+            path,
+            "the TIFF resolution declares a spacing outside the magnitudes it holds",
+        ));
+    }
+    Ok(Some(spacing))
 }
 
 struct Description {

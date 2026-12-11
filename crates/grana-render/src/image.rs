@@ -110,7 +110,7 @@ pub(crate) fn read<R>(
     stage(&mut encoder, &buffer, texture, size, stride);
     let submitted = queue.submit([encoder.finish()]);
     let slice = buffer.slice(..);
-    let (sender, receiver) = mpsc::channel();
+    let (sender, receiver) = mpsc::sync_channel(1);
     slice.map_async(MapMode::Read, move |result| {
         let _ = sender.send(result);
     });

@@ -575,6 +575,21 @@ struct Store {
     pinned: Vec<bool>,
 }
 
+impl Store {
+    fn align(&mut self, len: usize) {
+        self.values.resize_with(len, || None);
+        self.extents.resize_with(len, || None);
+        self.pinned.resize(len, false);
+    }
+
+    fn reset(&mut self, len: usize) {
+        self.values.clear();
+        self.extents.clear();
+        self.pinned.clear();
+        self.align(len);
+    }
+}
+
 pub struct PositionColumns {
     axes: [Arc<Vec<Measured>>; 3],
     rows: usize,
@@ -783,10 +798,23 @@ impl Table {
         self.columns.push(column);
         self.sources.push(source);
         self.plan.push(plan);
-        let store = self.store.get_mut().expect("a table store writes");
-        store.values.push(None);
-        store.extents.push(None);
-        store.pinned.push(false);
+        self.write_store().align(self.columns.len());
+    }
+
+    fn read_store(&self) -> grana_sync::RwLockReadGuard<'_, Store> {
+        let len = self.columns.len();
+        self.store.read_or_reset(|store| {
+            store.reset(len);
+            grana_log::alert!("the measurement table cache was reset after a lock was poisoned");
+        })
+    }
+
+    fn write_store(&self) -> grana_sync::RwLockWriteGuard<'_, Store> {
+        let len = self.columns.len();
+        self.store.write_or_reset(|store| {
+            store.reset(len);
+            grana_log::alert!("the measurement table cache was reset after a lock was poisoned");
+        })
     }
 
     fn attach_neighbours(&mut self) {
@@ -824,13 +852,13 @@ impl Table {
             "a column lies inside its table"
         );
         {
-            let store = self.store.read().expect("a table store reads");
+            let store = self.read_store();
             if let Some(values) = store.values[column].as_ref() {
                 return Arc::clone(values);
             }
         }
         let values = self.compute(column);
-        let mut store = self.store.write().expect("a table store writes");
+        let mut store = self.write_store();
         if let Some(existing) = store.values[column].as_ref() {
             return Arc::clone(existing);
         }
@@ -1029,10 +1057,9 @@ impl Table {
     }
 
     pub fn install(&self, values: ColumnValues) {
-        let mut store = self.store.write().expect("a table store writes");
-        for (column, values) in values {
+        for (column, values) in &values {
             assert!(
-                column < self.columns.len(),
+                *column < self.columns.len(),
                 "a column lies inside its table"
             );
             assert_eq!(
@@ -1040,6 +1067,9 @@ impl Table {
                 self.rows(),
                 "an installed column covers every observation"
             );
+        }
+        let mut store = self.write_store();
+        for (column, values) in values {
             if store.values[column].is_some() {
                 continue;
             }
@@ -1053,13 +1083,13 @@ impl Table {
             row < self.rows() && column < self.columns.len(),
             "the cell lies inside the table"
         );
-        let store = self.store.read().expect("a table store reads");
+        let store = self.read_store();
         store.values[column].as_ref().map(|values| values[row])
     }
 
     pub fn cached_extent(&self, column: usize) -> Option<(f64, f64)> {
         assert!(column < self.columns.len(), "the column exists");
-        self.store.read().expect("a table store reads").extents[column]
+        self.read_store().extents[column]
     }
 
     pub fn retain(&self, columns: impl IntoIterator<Item = usize>) {
@@ -1069,7 +1099,7 @@ impl Table {
                 *slot = true;
             }
         }
-        let mut store = self.store.write().expect("a table store writes");
+        let mut store = self.write_store();
         for (index, pinned) in keep.iter().enumerate() {
             if *pinned || matches!(self.plan[index], Plan::Explicit(_)) {
                 continue;
@@ -1081,7 +1111,7 @@ impl Table {
     }
 
     pub fn release(&self) {
-        let mut store = self.store.write().expect("a table store writes");
+        let mut store = self.write_store();
         for index in 0..self.columns.len() {
             if store.pinned[index] || matches!(self.plan[index], Plan::Explicit(_)) {
                 continue;
@@ -1096,7 +1126,7 @@ impl Table {
             column < self.columns.len(),
             "a column lies inside its table"
         );
-        self.store.read().expect("a table store reads").values[column].is_some()
+        self.read_store().values[column].is_some()
     }
 
     fn compute(&self, column: usize) -> Arc<Vec<Measured>> {
@@ -1809,7 +1839,7 @@ impl Table {
     pub fn extent(&self, column: usize) -> Option<(f64, f64)> {
         assert!(column < self.columns.len(), "the column exists");
         self.materialize(column);
-        self.store.read().expect("a table store reads").extents[column]
+        self.read_store().extents[column]
     }
 
     pub fn write_csv(

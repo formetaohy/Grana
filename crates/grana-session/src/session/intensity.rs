@@ -1,5 +1,5 @@
 use glam::Vec3;
-use grana_format::readout::{ImportedFilament, ImportedSpot, ImportedSurface};
+use grana_format::ims::{ImportedFilament, ImportedSpot, ImportedSurface};
 use grana_geometry::Ellipsoid;
 use grana_object::{SampleAccumulator, SampleStatistics};
 use grana_pipeline::Channels;

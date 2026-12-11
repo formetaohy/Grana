@@ -9,6 +9,7 @@ use crate::cancel::Cancel;
 const READ_THREADS: usize = 8;
 const WRITE_THREADS: usize = 2;
 const COMPUTE_CEILING: usize = 8;
+const SHARD_CAPACITY: usize = 256;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Priority {
@@ -108,6 +109,16 @@ impl Queue {
     fn vacant(&self) -> bool {
         self.lanes.iter().all(VecDeque::is_empty)
     }
+
+    fn len(&self) -> usize {
+        self.lanes.iter().map(VecDeque::len).sum()
+    }
+
+    fn clear(&mut self) {
+        for lane in &mut self.lanes {
+            lane.clear();
+        }
+    }
 }
 
 struct Shard {
@@ -132,12 +143,25 @@ impl Shard {
     fn lock(&self) -> Result<MutexGuard<'_, Queue>, grana_i18n::Fault> {
         self.queue.lock().map_err(|_| poisoned())
     }
+
+    fn lock_serve(&self) -> MutexGuard<'_, Queue> {
+        self.queue.lock_or_reset(|queue| {
+            let lost = queue.len();
+            queue.clear();
+            if lost > 0 {
+                grana_log::alert!(
+                    "the executor discarded {lost} queued tasks after a lock was poisoned"
+                );
+            }
+        })
+    }
 }
 
 struct Inner {
     shards: Vec<Shard>,
     sleeper: Mutex<()>,
     ready: Condvar,
+    space: Condvar,
     idle: AtomicUsize,
     closed: AtomicBool,
     next: AtomicUsize,
@@ -145,6 +169,7 @@ struct Inner {
 
 pub struct Executor {
     inner: Arc<Inner>,
+    workers: Vec<std::thread::JoinHandle<()>>,
 }
 
 impl Executor {
@@ -158,18 +183,22 @@ impl Executor {
                 .collect(),
             sleeper: Mutex::new(()),
             ready: Condvar::new(),
+            space: Condvar::new(),
             idle: AtomicUsize::new(0),
             closed: AtomicBool::new(false),
             next: AtomicUsize::new(0),
         });
+        let mut workers = Vec::with_capacity(threads);
         for index in 0..threads {
             let inner = Arc::clone(&inner);
-            std::thread::Builder::new()
-                .name(format!("grana-{}-{index}", role.name()))
-                .spawn(move || serve(&inner, index))
-                .expect("an executor worker starts");
+            workers.push(
+                std::thread::Builder::new()
+                    .name(format!("grana-{}-{index}", role.name()))
+                    .spawn(move || serve(&inner, index))
+                    .expect("an executor worker starts"),
+            );
         }
-        Self { inner }
+        Self { inner, workers }
     }
 
     pub fn lane(role: Role) -> &'static Executor {
@@ -195,25 +224,33 @@ impl Executor {
         priority: Priority,
         work: impl FnOnce(&Cancel) + Send + 'static,
     ) -> Result<Job, grana_i18n::Fault> {
-        if self.inner.closed.load(Ordering::Relaxed) {
-            return Err(shut());
-        }
         let cancel = Cancel::new();
         let shard = self.shard();
-        let mut queue = self.inner.shards[shard].lock()?;
-        if self.inner.closed.load(Ordering::Relaxed) {
-            return Err(shut());
+        let mut work = Some(work);
+        loop {
+            if self.inner.closed.load(Ordering::Relaxed) {
+                return Err(shut());
+            }
+            {
+                let mut queue = self.inner.shards[shard].lock()?;
+                if self.inner.closed.load(Ordering::Relaxed) {
+                    return Err(shut());
+                }
+                if queue.len() < SHARD_CAPACITY {
+                    queue.push(
+                        priority,
+                        Task {
+                            cancel: cancel.clone(),
+                            work: Box::new(work.take().expect("a queued task is still held")),
+                        },
+                    );
+                    drop(queue);
+                    self.wake();
+                    return Ok(Job { cancel });
+                }
+            }
+            wait_space(&self.inner);
         }
-        queue.push(
-            priority,
-            Task {
-                cancel: cancel.clone(),
-                work: Box::new(work),
-            },
-        );
-        drop(queue);
-        self.wake();
-        Ok(Job { cancel })
     }
 
     pub fn submit_batch<T, F>(
@@ -260,19 +297,80 @@ impl Executor {
                 },
             ));
         }
-        let mut queues: Vec<MutexGuard<'_, Queue>> = Vec::with_capacity(self.inner.shards.len());
-        for shard in &self.inner.shards {
-            queues.push(shard.lock()?);
+        let shard_count = self.inner.shards.len();
+        let mut groups: Vec<Vec<(usize, Task)>> = Vec::new();
+        let mut group: Vec<(usize, Task)> = Vec::new();
+        let mut counts = vec![0usize; shard_count];
+        for task in tasks {
+            if counts[task.0] >= SHARD_CAPACITY {
+                groups.push(std::mem::take(&mut group));
+                counts.fill(0);
+            }
+            counts[task.0] += 1;
+            group.push(task);
         }
-        if self.inner.closed.load(Ordering::Relaxed) {
-            return Err(shut());
+        if !group.is_empty() {
+            groups.push(group);
         }
-        for (shard, task) in tasks {
-            queues[shard].push(priority, task);
+        for group in groups {
+            self.enqueue(priority, group)?;
         }
-        drop(queues);
-        self.wake();
         Ok(Job { cancel })
+    }
+
+    fn enqueue(
+        &self,
+        priority: Priority,
+        group: Vec<(usize, Task)>,
+    ) -> Result<(), grana_i18n::Fault> {
+        let mut group = Some(group);
+        loop {
+            if self.inner.closed.load(Ordering::Relaxed) {
+                return Err(shut());
+            }
+            let held = group.as_deref().expect("the batch group is still held");
+            let fits = {
+                let mut counts = vec![0usize; self.inner.shards.len()];
+                for (shard, _) in held {
+                    counts[*shard] += 1;
+                }
+                let mut fits = true;
+                for (shard, count) in counts.iter().enumerate() {
+                    if self.inner.shards[shard].lock()?.len() + count > SHARD_CAPACITY {
+                        fits = false;
+                        break;
+                    }
+                }
+                fits
+            };
+            if fits {
+                let mut queues: Vec<MutexGuard<'_, Queue>> =
+                    Vec::with_capacity(self.inner.shards.len());
+                for shard in &self.inner.shards {
+                    queues.push(shard.lock()?);
+                }
+                if self.inner.closed.load(Ordering::Relaxed) {
+                    return Err(shut());
+                }
+                let mut counts = vec![0usize; self.inner.shards.len()];
+                for (shard, _) in held {
+                    counts[*shard] += 1;
+                }
+                let still_fits = counts
+                    .iter()
+                    .enumerate()
+                    .all(|(shard, count)| queues[shard].len() + count <= SHARD_CAPACITY);
+                if still_fits {
+                    for (shard, task) in group.take().expect("the batch group is still held") {
+                        queues[shard].push(priority, task);
+                    }
+                    drop(queues);
+                    self.wake();
+                    return Ok(());
+                }
+            }
+            wait_space(&self.inner);
+        }
     }
 
     fn shard(&self) -> usize {
@@ -283,16 +381,50 @@ impl Executor {
         if self.inner.idle.load(Ordering::Relaxed) == 0 {
             return;
         }
-        let _held = self.inner.sleeper.lock_or_reset(|held| *held = ());
+        let _held = sleeper_guard(&self.inner);
         self.inner.ready.notify_all();
     }
+}
+
+fn sleeper_guard(inner: &Inner) -> MutexGuard<'_, ()> {
+    match inner.sleeper.lock() {
+        Ok(guard) => guard,
+        Err(_) => {
+            grana_log::alert!("{}", poisoned());
+            inner.sleeper.lock_or_reset(|held| *held = ())
+        }
+    }
+}
+
+fn wait_space(inner: &Inner) {
+    let held = sleeper_guard(inner);
+    match inner
+        .space
+        .wait_timeout(held, std::time::Duration::from_millis(1))
+    {
+        Ok((guard, _)) => drop(guard),
+        Err(_) => grana_log::alert!("{}", poisoned()),
+    }
+}
+
+fn notify_space(inner: &Inner) {
+    let _held = sleeper_guard(inner);
+    inner.space.notify_all();
 }
 
 impl Drop for Executor {
     fn drop(&mut self) {
         self.inner.closed.store(true, Ordering::Relaxed);
-        let _held = self.inner.sleeper.lock_or_reset(|held| *held = ());
-        self.inner.ready.notify_all();
+        {
+            let _held = sleeper_guard(&self.inner);
+            self.inner.ready.notify_all();
+            self.inner.space.notify_all();
+        }
+        for worker in self.workers.drain(..) {
+            if worker.join().is_err() {
+                grana_log::alert!("an executor worker panicked outside a task");
+            }
+        }
     }
 }
 
@@ -308,58 +440,47 @@ fn serve(inner: &Inner, index: usize) {
 
 fn take(inner: &Inner, index: usize) -> Option<Task> {
     loop {
-        match take_ready(inner, index) {
-            Ok(Some(task)) => return Some(task),
-            Ok(None) => {}
-            Err(fault) => {
-                grana_log::alert!("{fault}");
-                return None;
-            }
+        if inner.closed.load(Ordering::Relaxed) {
+            return None;
+        }
+        if let Some(task) = take_ready(inner, index) {
+            notify_space(inner);
+            return Some(task);
         }
         inner.idle.fetch_add(1, Ordering::SeqCst);
-        let held = inner.sleeper.lock_or_reset(|held| *held = ());
-        match take_ready(inner, index) {
-            Ok(Some(task)) => {
-                inner.idle.fetch_sub(1, Ordering::SeqCst);
-                return Some(task);
-            }
-            Ok(None) => {}
-            Err(fault) => {
-                inner.idle.fetch_sub(1, Ordering::SeqCst);
-                grana_log::alert!("{fault}");
-                return None;
-            }
-        }
+        let held = sleeper_guard(inner);
         if inner.closed.load(Ordering::Relaxed) {
             inner.idle.fetch_sub(1, Ordering::SeqCst);
             return None;
         }
+        if let Some(task) = take_ready(inner, index) {
+            inner.idle.fetch_sub(1, Ordering::SeqCst);
+            drop(held);
+            notify_space(inner);
+            return Some(task);
+        }
         match inner.ready.wait(held) {
             Ok(guard) => drop(guard),
-            Err(_) => {
-                grana_log::alert!("{}", poisoned());
-                inner.idle.fetch_sub(1, Ordering::SeqCst);
-                return None;
-            }
+            Err(_) => grana_log::alert!("{}", poisoned()),
         }
         inner.idle.fetch_sub(1, Ordering::SeqCst);
     }
 }
 
-fn take_ready(inner: &Inner, index: usize) -> Result<Option<Task>, grana_i18n::Fault> {
-    if let Some(task) = inner.shards[index].lock()?.pop() {
-        return Ok(Some(task));
+fn take_ready(inner: &Inner, index: usize) -> Option<Task> {
+    if let Some(task) = inner.shards[index].lock_serve().pop() {
+        return Some(task);
     }
     let count = inner.shards.len();
     for offset in 1..count {
         let shard = (index + offset) % count;
-        let mut queue = inner.shards[shard].lock()?;
+        let mut queue = inner.shards[shard].lock_serve();
         if queue.vacant() {
             continue;
         }
         if let Some(task) = queue.pop() {
-            return Ok(Some(task));
+            return Some(task);
         }
     }
-    Ok(None)
+    None
 }

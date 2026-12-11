@@ -254,4 +254,4 @@ pub struct SessionView<'a> {
     pub export: Export,
 }
 
-pub use grana_format::readout::ImportedDiagnostic as ImportNote;
+pub use grana_format::ims::ImportedDiagnostic as ImportNote;

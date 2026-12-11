@@ -192,7 +192,7 @@ impl Session {
             stitch.channel,
             stitch.series,
         );
-        let (sender, outcome) = mpsc::channel();
+        let (sender, outcome) = mpsc::sync_channel(1);
         let job = match Executor::lane(Role::Compute).submit(move |cancel| {
             let (folder, output, rows, columns, channel, series) = request;
             let written = grana_stitch::folder(&folder)

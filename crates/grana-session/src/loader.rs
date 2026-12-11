@@ -20,6 +20,8 @@ fn poisoned(_: grana_sync::Poisoned) -> grana_i18n::Fault {
 
 const INBOX: usize = 1024;
 
+const SHED_CAPACITY: usize = 4096;
+
 const BATCH: usize = 2;
 
 pub struct Opened {
@@ -34,7 +36,7 @@ pub struct Opened {
     pub labels_error: Option<grana_i18n::Fault>,
     pub plate: Option<Plate>,
     pub field: usize,
-    pub imports: grana_format::readout::Imported,
+    pub imports: grana_format::ims::Imported,
     pub imports_error: Option<grana_i18n::Fault>,
     pub transfer: Option<Arc<grana_image::Transfer>>,
 }
@@ -105,8 +107,16 @@ impl Shared {
         Ok(self.wanted.read().map_err(poisoned)?.contains(request))
     }
 
-    fn shed(&self, request: BrickRequest) {
-        self.shed.lock_or_reset(|shed| shed.clear()).push(request);
+    fn shed(&self, request: BrickRequest) -> Result<bool, grana_i18n::Fault> {
+        let mut shed = self.shed.lock().map_err(poisoned)?;
+        if shed.contains(&request) {
+            return Ok(true);
+        }
+        if shed.len() >= SHED_CAPACITY {
+            return Ok(false);
+        }
+        shed.push(request);
+        Ok(true)
     }
 }
 
@@ -198,8 +208,10 @@ impl Loader {
         }
     }
 
-    pub(crate) fn take_shed(&self) -> Vec<BrickRequest> {
-        std::mem::take(&mut *self.shared.shed.lock_or_reset(|shed| shed.clear()))
+    pub(crate) fn take_shed(&self) -> Result<Vec<BrickRequest>, grana_i18n::Fault> {
+        Ok(std::mem::take(
+            &mut *self.shared.shed.lock().map_err(poisoned)?,
+        ))
     }
 
     pub fn request(&self, demand: &[BrickRequest], prefetch: &[BrickRequest]) -> bool {
@@ -264,17 +276,20 @@ impl Loader {
 
     pub(crate) fn set_channels(&self, channels: Channels) {
         let frames = channels.pyramid().frame_count();
-        *self
-            .shared
-            .channels
-            .write_or_reset(|channels| *channels = None) = Some(Arc::new(channels));
+        *self.shared.channels.write_or_reset(|channels| {
+            *channels = None;
+            grana_log::alert!("{}", poisoned(grana_sync::Poisoned));
+        }) = Some(Arc::new(channels));
         self.shared.frames.store(frames, AtomicOrdering::Relaxed);
     }
 
     pub fn channels(&self) -> Option<Arc<Channels>> {
         self.shared
             .channels
-            .read_or_reset(|channels| *channels = None)
+            .read_or_reset(|channels| {
+                *channels = None;
+                grana_log::alert!("{}", poisoned(grana_sync::Poisoned));
+            })
             .clone()
     }
 }
@@ -336,20 +351,18 @@ fn open(source: Source, remote: bool, shared: &Shared, cancel: &Cancel, sender: 
             Some(grana_i18n::Fault::external(detail.to_string())),
         ),
     };
-    let (imports, imports_error) = match (reader.family(), source.path()) {
-        (Some(grana_format::readout::Family::Imaris), Some(path)) => {
-            match grana_format::readout::imported(path) {
-                Ok(imported) => (imported, None),
-                Err(detail) => (
-                    grana_format::readout::Imported::default(),
-                    Some(grana_i18n::Fault::ImportsObjects {
-                        path: path.display().to_string(),
-                        detail: detail.to_string(),
-                    }),
-                ),
-            }
-        }
-        _ => (grana_format::readout::Imported::default(), None),
+    let (imports, imports_error) = match (reader.format(), source.path()) {
+        (Some(Format::Ims), Some(path)) => match grana_format::ims::imported(path) {
+            Ok(imported) => (imported, None),
+            Err(detail) => (
+                grana_format::ims::Imported::default(),
+                Some(grana_i18n::Fault::ImportsObjects {
+                    path: path.display().to_string(),
+                    detail: detail.to_string(),
+                }),
+            ),
+        },
+        _ => (grana_format::ims::Imported::default(), None),
     };
     let opened = Event::Opened(Box::new(Opened {
         name: reader.name().to_string(),
@@ -383,7 +396,10 @@ fn open(source: Source, remote: bool, shared: &Shared, cancel: &Cancel, sender: 
     }
     let reader = Arc::new(Channels::stored(Arc::new(reader)));
     let frames = reader.pyramid().frame_count();
-    *shared.channels.write_or_reset(|channels| *channels = None) = Some(reader);
+    *shared.channels.write_or_reset(|channels| {
+        *channels = None;
+        grana_log::alert!("{}", poisoned(grana_sync::Poisoned));
+    }) = Some(reader);
     shared.frames.store(frames, AtomicOrdering::Relaxed);
     sender.send_until(opened, stopped);
 }
@@ -403,6 +419,32 @@ fn check_wanted(
     }
 }
 
+fn shed_or_fail(
+    shared: &Shared,
+    generation: u64,
+    request: BrickRequest,
+    events: &Sender<Event>,
+    stopped: &dyn Fn() -> bool,
+) {
+    match shared.shed(request) {
+        Ok(true) => {}
+        Ok(false) => {
+            events.send_until(
+                Event::ReadFailed {
+                    generation,
+                    request,
+                    detail: "the loader shed queue is full".to_string(),
+                    retryable: true,
+                },
+                stopped,
+            );
+        }
+        Err(fault) => {
+            events.send_until(Event::Failed(fault), stopped);
+        }
+    }
+}
+
 fn read(
     request: BrickRequest,
     generation: u64,
@@ -415,14 +457,18 @@ fn read(
         return;
     }
     if !check_wanted(shared, &request, events, &stopped) {
-        shared.shed(request);
+        shed_or_fail(shared, generation, request, events, &stopped);
         return;
     }
-    let Some(channels) = shared
-        .channels
-        .read_or_reset(|channels| *channels = None)
-        .clone()
-    else {
+    let channels = match shared.channels.read().map_err(poisoned) {
+        Ok(held) => held.clone(),
+        Err(fault) => {
+            events.send_until(Event::Failed(fault), &stopped);
+            return;
+        }
+    };
+    let Some(channels) = channels else {
+        shed_or_fail(shared, generation, request, events, &stopped);
         return;
     };
     let base = channels.pyramid().channel_count();
@@ -445,7 +491,7 @@ fn read(
                 return;
             }
             if !check_wanted(shared, &request, events, &stopped) {
-                shared.shed(request);
+                shed_or_fail(shared, generation, request, events, &stopped);
                 return;
             }
             let bytes = data.bytes();
@@ -465,7 +511,7 @@ fn read(
                 return;
             }
             if !check_wanted(shared, &request, events, &stopped) {
-                shared.shed(request);
+                shed_or_fail(shared, generation, request, events, &stopped);
                 return;
             }
             events.send_until(

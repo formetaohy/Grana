@@ -10,6 +10,7 @@ pub enum Origin {
     Nd2,
     Lif,
     Mrc,
+    Ims,
     Readout,
     Remote,
 }
@@ -75,6 +76,14 @@ impl Dataset {
             name: name.into(),
             pyramid,
             origin: Origin::Mrc,
+        }
+    }
+
+    pub fn ims(name: impl Into<String>, pyramid: Pyramid) -> Self {
+        Self {
+            name: name.into(),
+            pyramid,
+            origin: Origin::Ims,
         }
     }
 

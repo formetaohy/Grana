@@ -185,7 +185,11 @@ impl Header {
                 Layout::Volume
             };
         let map = [i(64), i(68), i(72)];
-        let axis_map = permutation(map).unwrap_or([0, 1, 2]);
+        let axis_map = permutation(map).ok_or_else(|| {
+            fault(format!(
+                "MAPC/MAPR/MAPS are not a permutation of 1, 2, 3 ({map:?})"
+            ))
+        })?;
         let imod_stamp = i(152) == IMOD_STAMP;
         let imod_flags = i(156);
         Ok(Self {

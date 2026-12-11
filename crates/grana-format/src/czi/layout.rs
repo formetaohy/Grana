@@ -323,10 +323,12 @@ fn assemble(
         .copied()
         .unwrap_or(1.0);
     let spacing = metadata.spacing.map(|value| value.unwrap_or(fallback));
-    let calibration = if metadata.spacing[2].is_some() || depth <= 1 {
-        Calibration::Recorded
-    } else {
-        Calibration::Assumed
+    let calibration = match (
+        metadata.spacing[0].is_some() && metadata.spacing[1].is_some(),
+        metadata.spacing[2].is_some() || depth <= 1,
+    ) {
+        (true, true) => Calibration::Recorded,
+        _ => Calibration::Assumed,
     };
     let context = Context {
         path,

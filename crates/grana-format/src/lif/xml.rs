@@ -168,16 +168,40 @@ fn attr<'a>(attrs: &'a Attrs, name: &str) -> Option<&'a str> {
         .map(|(_, value)| value.as_str())
 }
 
-fn attr_f64(attrs: &Attrs, name: &str) -> Option<f64> {
-    attr(attrs, name).and_then(|value| value.trim().parse().ok())
+fn attr_f64(attrs: &Attrs, name: &str) -> Result<Option<f64>, String> {
+    match attr(attrs, name) {
+        None => Ok(None),
+        Some(value) => value.trim().parse().map(Some).map_err(|error| {
+            format!("the LIF attribute `{name}={value}` is not a number: {error}")
+        }),
+    }
 }
 
-fn attr_u32(attrs: &Attrs, name: &str) -> Option<u32> {
-    attr(attrs, name).and_then(|value| value.trim().parse().ok())
+fn attr_u32(attrs: &Attrs, name: &str) -> Result<Option<u32>, String> {
+    match attr(attrs, name) {
+        None => Ok(None),
+        Some(value) => value.trim().parse().map(Some).map_err(|error| {
+            format!("the LIF attribute `{name}={value}` is not a number: {error}")
+        }),
+    }
 }
 
-fn attr_u64(attrs: &Attrs, name: &str) -> Option<u64> {
-    attr(attrs, name).and_then(|value| value.trim().parse().ok())
+fn attr_u64(attrs: &Attrs, name: &str) -> Result<Option<u64>, String> {
+    match attr(attrs, name) {
+        None => Ok(None),
+        Some(value) => value.trim().parse().map(Some).map_err(|error| {
+            format!("the LIF attribute `{name}={value}` is not a number: {error}")
+        }),
+    }
+}
+
+fn attr_i64(attrs: &Attrs, name: &str) -> Result<Option<i64>, String> {
+    match attr(attrs, name) {
+        None => Ok(None),
+        Some(value) => value.trim().parse().map(Some).map_err(|error| {
+            format!("the LIF attribute `{name}={value}` is not a number: {error}")
+        }),
+    }
 }
 
 enum Ev {
@@ -384,6 +408,9 @@ impl Parser<'_> {
             match self.next()? {
                 Ev::Start(name, _) if name == "Image" => {
                     let node = self.parse_image(path)?;
+                    if found.is_some() && node.is_some() {
+                        return Err(self.fault("the LIF data holds more than one image"));
+                    }
                     if found.is_none() {
                         found = node;
                     }
@@ -391,9 +418,11 @@ impl Parser<'_> {
                 Ev::Start(name, attrs) if name == "SingleMoleculeDetection" => {
                     if attr(&attrs, "IsImage") == Some("true") {
                         let dom = self.capture_rest(name, attrs)?;
-                        if found.is_none() {
-                            found = Some(flim_node(&dom, path));
+                        let node = flim_node(&dom, path).map_err(|detail| self.fault(detail))?;
+                        if found.is_some() {
+                            return Err(self.fault("the LIF data holds more than one image"));
                         }
+                        found = Some(node);
                     } else {
                         self.skip_rest(&name)?;
                     }
@@ -411,9 +440,11 @@ impl Parser<'_> {
         let mut dimensions: Vec<DimensionDesc> = Vec::new();
         let mut tile_scan: Option<TileScan> = None;
         let mut hardware_atts: Vec<Node> = Vec::new();
+        let mut described = false;
         loop {
             match self.next()? {
                 Ev::Start(name, _) if name == "ImageDescription" => {
+                    described = true;
                     self.parse_description(&mut channels, &mut dimensions)?;
                 }
                 Ev::Start(name, attrs) if name == "Attachment" => match attr(&attrs, "Name") {
@@ -431,6 +462,9 @@ impl Parser<'_> {
                 Ev::Start(name, _) => self.skip_rest(&name)?,
                 _ => {}
             }
+        }
+        if described && (channels.is_empty() || dimensions.is_empty()) {
+            return Err(self.fault("the LIF image description holds no channels or no dimensions"));
         }
         if channels.is_empty() || dimensions.is_empty() {
             return Ok(None);
@@ -456,7 +490,7 @@ impl Parser<'_> {
             .iter()
             .find(|att| att.attr("Name") == Some("HardwareSetting"))
         {
-            hardware.lambda_windows = lambda_windows(att);
+            hardware.lambda_windows = lambda_windows(att).map_err(|detail| self.fault(detail))?;
         }
         Ok(Some(ImageNode {
             path: path.to_string(),
@@ -493,7 +527,7 @@ impl Parser<'_> {
                     channels.push(self.parse_channel(&attrs)?);
                 }
                 Ev::Empty(name, attrs) if name == "ChannelDescription" => {
-                    channels.push(channel_of(&attrs, None));
+                    channels.push(channel_of(&attrs, None).map_err(|detail| self.fault(detail))?);
                 }
                 Ev::End => return Ok(()),
                 Ev::Eof => return Err(self.fault("the XML header ends inside channels")),
@@ -516,7 +550,9 @@ impl Parser<'_> {
                         dye_name = dye(value);
                     }
                 }
-                Ev::End => return Ok(channel_of(attrs, dye_name)),
+                Ev::End => {
+                    return channel_of(attrs, dye_name).map_err(|detail| self.fault(detail));
+                }
                 Ev::Eof => return Err(self.fault("the XML header ends inside a channel")),
                 Ev::Start(name, _) => self.skip_rest(&name)?,
                 _ => {}
@@ -528,11 +564,11 @@ impl Parser<'_> {
         loop {
             match self.next()? {
                 Ev::Start(name, attrs) if name == "DimensionDescription" => {
-                    dimensions.push(dimension_of(&attrs));
+                    dimensions.push(dimension_of(&attrs).map_err(|detail| self.fault(detail))?);
                     self.skip_rest(&name)?;
                 }
                 Ev::Empty(name, attrs) if name == "DimensionDescription" => {
-                    dimensions.push(dimension_of(&attrs));
+                    dimensions.push(dimension_of(&attrs).map_err(|detail| self.fault(detail))?);
                 }
                 Ev::End => return Ok(()),
                 Ev::Eof => return Err(self.fault("the XML header ends inside dimensions")),
@@ -553,11 +589,13 @@ impl Parser<'_> {
         loop {
             match self.next()? {
                 Ev::Start(name, attrs) if name == "Tile" => {
-                    scan.tiles.push(tile_of(&attrs));
+                    scan.tiles
+                        .push(tile_of(&attrs).map_err(|detail| self.fault(detail))?);
                     self.skip_rest(&name)?;
                 }
                 Ev::Empty(name, attrs) if name == "Tile" => {
-                    scan.tiles.push(tile_of(&attrs));
+                    scan.tiles
+                        .push(tile_of(&attrs).map_err(|detail| self.fault(detail))?);
                 }
                 Ev::End => return Ok(scan),
                 Ev::Eof => return Err(self.fault("the XML header ends inside a tile scan")),
@@ -586,35 +624,38 @@ fn attributes(start: &BytesStart, path: &Path) -> Result<Attrs, Error> {
     Ok(out)
 }
 
-fn dimension_of(attrs: &Attrs) -> DimensionDesc {
-    let dim_id = attr_u32(attrs, "DimID").unwrap_or(0);
-    DimensionDesc {
+fn dimension_of(attrs: &Attrs) -> Result<DimensionDesc, String> {
+    let dim_id = attr_u32(attrs, "DimID")?
+        .ok_or_else(|| "the LIF dimension holds no `DimID` attribute".to_string())?;
+    let count = attr_u32(attrs, "NumberOfElements")?
+        .ok_or_else(|| "the LIF dimension holds no `NumberOfElements` attribute".to_string())?;
+    Ok(DimensionDesc {
         axis: Axis::from_dim_id(dim_id),
-        count: attr_u32(attrs, "NumberOfElements").unwrap_or(1),
-        origin: attr_f64(attrs, "Origin").unwrap_or(0.0),
-        length: attr_f64(attrs, "Length").unwrap_or(0.0),
+        count,
+        origin: attr_f64(attrs, "Origin")?.unwrap_or(0.0),
+        length: attr_f64(attrs, "Length")?.unwrap_or(0.0),
         unit: attr(attrs, "Unit").unwrap_or("").to_string(),
-        bytes_inc: attr_u64(attrs, "BytesInc").unwrap_or(0),
-    }
+        bytes_inc: attr_u64(attrs, "BytesInc")?.unwrap_or(0),
+    })
 }
 
-fn tile_of(attrs: &Attrs) -> TilePosition {
-    TilePosition {
-        field_x: attr(attrs, "FieldX").and_then(|value| value.trim().parse().ok()),
-        field_y: attr(attrs, "FieldY").and_then(|value| value.trim().parse().ok()),
-        pos_x: attr_f64(attrs, "PosX"),
-        pos_y: attr_f64(attrs, "PosY"),
-    }
+fn tile_of(attrs: &Attrs) -> Result<TilePosition, String> {
+    Ok(TilePosition {
+        field_x: attr_i64(attrs, "FieldX")?,
+        field_y: attr_i64(attrs, "FieldY")?,
+        pos_x: attr_f64(attrs, "PosX")?,
+        pos_y: attr_f64(attrs, "PosY")?,
+    })
 }
 
-fn channel_of(attrs: &Attrs, dye_name: Option<String>) -> ChannelDesc {
-    ChannelDesc {
-        data_type: attr_u32(attrs, "DataType").unwrap_or(0),
-        resolution_bits: attr_u32(attrs, "Resolution").unwrap_or(8),
-        bytes_inc: attr_u64(attrs, "BytesInc").unwrap_or(0),
+fn channel_of(attrs: &Attrs, dye_name: Option<String>) -> Result<ChannelDesc, String> {
+    Ok(ChannelDesc {
+        data_type: attr_u32(attrs, "DataType")?.unwrap_or(0),
+        resolution_bits: attr_u32(attrs, "Resolution")?.unwrap_or(8),
+        bytes_inc: attr_u64(attrs, "BytesInc")?.unwrap_or(0),
         lut_name: attr(attrs, "LUTName").unwrap_or("").to_string(),
         dye_name,
-    }
+    })
 }
 
 fn dye(value: &str) -> Option<String> {
@@ -673,24 +714,37 @@ fn acquisition_mode(att: &Node) -> Option<String> {
     camera.then(|| "Widefield".to_string())
 }
 
-fn lambda_windows(att: &Node) -> Option<LambdaWindows> {
+fn lambda_windows(att: &Node) -> Result<Option<LambdaWindows>, String> {
     let mut all = Vec::new();
     att.descendants(&mut all);
-    let node = all.iter().find(|node| {
+    let Some(node) = all.iter().find(|node| {
         node.name == "LambdaEmission" && node.attr("ValidLambdaDetectionDefinition") != Some("0")
-    })?;
-    let windows = LambdaWindows {
-        begin_nm: attr_f64(&node.attrs, "LambdaDetectionBegin")?,
-        step_nm: attr_f64(&node.attrs, "LambdaDetectionStepSize")?,
-        bandwidth_nm: attr_f64(&node.attrs, "LambdaDetectionBandWidth")?,
-        step_count: attr_u32(&node.attrs, "LambdaDetectionStepCount")?,
+    }) else {
+        return Ok(None);
     };
-    (windows.begin_nm.is_finite()
+    let windows = LambdaWindows {
+        begin_nm: attr_f64(&node.attrs, "LambdaDetectionBegin")?.ok_or_else(|| {
+            "the LIF lambda definition holds no `LambdaDetectionBegin` attribute".to_string()
+        })?,
+        step_nm: attr_f64(&node.attrs, "LambdaDetectionStepSize")?.ok_or_else(|| {
+            "the LIF lambda definition holds no `LambdaDetectionStepSize` attribute".to_string()
+        })?,
+        bandwidth_nm: attr_f64(&node.attrs, "LambdaDetectionBandWidth")?.ok_or_else(|| {
+            "the LIF lambda definition holds no `LambdaDetectionBandWidth` attribute".to_string()
+        })?,
+        step_count: attr_u32(&node.attrs, "LambdaDetectionStepCount")?.ok_or_else(|| {
+            "the LIF lambda definition holds no `LambdaDetectionStepCount` attribute".to_string()
+        })?,
+    };
+    if !(windows.begin_nm.is_finite()
         && windows.begin_nm > 0.0
         && windows.step_nm.is_finite()
         && windows.bandwidth_nm.is_finite()
         && windows.bandwidth_nm > 0.0)
-        .then_some(windows)
+    {
+        return Err("the LIF lambda definition holds values outside its valid range".to_string());
+    }
+    Ok(Some(windows))
 }
 
 fn hardware_dyes(atts: &[Node], count: usize) -> Option<Vec<Option<String>>> {
@@ -779,27 +833,29 @@ fn hardware_dyes(atts: &[Node], count: usize) -> Option<Vec<Option<String>>> {
     (dyes.len() == count && !named.is_empty() && distinct).then_some(dyes)
 }
 
-fn flim_node(smd: &Node, path: &str) -> ImageNode {
+fn flim_node(smd: &Node, path: &str) -> Result<ImageNode, String> {
     let raw = smd
         .children_named("Dataset")
         .into_iter()
         .next()
         .and_then(|dataset| dataset.children_named("RawData").into_iter().next());
-    let dims = raw
-        .and_then(|raw| raw.children_named("Dimensions").into_iter().next())
-        .map(|dimensions| {
-            dimensions
-                .children_named("Dimension")
-                .iter()
-                .filter_map(|dim| {
-                    let id = child_text(dim, "DimensionIdentifier")?.to_string();
-                    let size: u32 = child_text(dim, "Size")?.parse().ok()?;
-                    Some((id, size))
-                })
-                .collect()
-        })
-        .unwrap_or_default();
-    ImageNode {
+    let mut dims = Vec::new();
+    if let Some(dimensions) =
+        raw.and_then(|raw| raw.children_named("Dimensions").into_iter().next())
+    {
+        for dim in dimensions.children_named("Dimension") {
+            let id = child_text(dim, "DimensionIdentifier")
+                .ok_or_else(|| "the LIF FLIM dimension holds no identifier".to_string())?
+                .to_string();
+            let text = child_text(dim, "Size")
+                .ok_or_else(|| "the LIF FLIM dimension holds no size".to_string())?;
+            let size: u32 = text.parse().map_err(|error| {
+                format!("the LIF FLIM dimension size `{text}` is invalid: {error}")
+            })?;
+            dims.push((id, size));
+        }
+    }
+    Ok(ImageNode {
         path: path.to_string(),
         memory_block_id: String::new(),
         channels: Vec::new(),
@@ -807,5 +863,5 @@ fn flim_node(smd: &Node, path: &str) -> ImageNode {
         hardware: Hardware::default(),
         tile_scan: None,
         flim: Some(Flim { dims }),
-    }
+    })
 }

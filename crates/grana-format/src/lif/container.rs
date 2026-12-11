@@ -92,12 +92,25 @@ fn utf16le(bytes: &[u8]) -> String {
     String::from_utf16_lossy(&units)
 }
 
-fn parse_version(xml: &str) -> u32 {
+fn parse_version(xml: &str, path: &Path) -> Result<u32, Error> {
     let head: String = xml.chars().take(400).collect();
-    head.find("Version=\"")
+    let text = head
+        .find("Version=\"")
         .and_then(|at| head[at + 9..].split('"').next())
-        .and_then(|value| value.parse().ok())
-        .unwrap_or(1)
+        .ok_or_else(|| Error::metadata(path, "the LIF container header holds no version"))?;
+    let version: u32 = text.parse().map_err(|error| {
+        Error::metadata(
+            path,
+            format!("the LIF container version `{text}` is invalid: {error}"),
+        )
+    })?;
+    match version {
+        1 | 2 => Ok(version),
+        other => Err(Error::metadata(
+            path,
+            format!("the LIF container version {other} is not supported"),
+        )),
+    }
 }
 
 fn memory_block_id_of(xml: &str) -> Option<String> {
@@ -124,7 +137,10 @@ impl Container {
         } else {
             Kind::Lif
         };
-        let wide = kind == Kind::Lifext || parse_version(&text) >= 2;
+        let wide = match kind {
+            Kind::Lifext => true,
+            _ => parse_version(&text, store.path())? >= 2,
+        };
         let first = 13 + 2 * u64::from(xml_len);
         let blocks = walk_blocks(store, first, file_len, wide)?;
         Ok(Self {

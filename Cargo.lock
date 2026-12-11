@@ -3618,10 +3618,10 @@ dependencies = [
  "grana-sync",
  "grana-volume",
  "hdf5-pure",
+ "lz4_flex 0.14.0",
  "openreadout-core",
  "openreadout-em",
  "openreadout-hcs",
- "openreadout-hdf5",
  "openreadout-jpegxr",
  "openreadout-oif",
  "openreadout-oir",
@@ -3738,6 +3738,7 @@ name = "grana-measure"
 version = "0.2.3"
 dependencies = [
  "grana-i18n",
+ "grana-log",
  "grana-object",
  "grana-sync",
  "grana-volume",
@@ -5271,6 +5272,9 @@ name = "lz4_flex"
 version = "0.14.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "ecbdfe44b1bd960b68170b417450a628c43f7cf56bb3c5317e61cb230ee7f226"
+dependencies = [
+ "twox-hash",
+]
 
 [[package]]
 name = "macerator"
@@ -6262,21 +6266,6 @@ dependencies = [
  "quick-xml 0.42.0",
  "roxmltree",
  "serde_json",
-]
-
-[[package]]
-name = "openreadout-hdf5"
-version = "0.4.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "7df146e8608f4aa6e72155abed7a9660d88f767203d1aad12477b790072f62dc"
-dependencies = [
- "hdf5-pure",
- "openreadout-codecs",
- "openreadout-core",
- "schemars",
- "serde",
- "serde_json",
- "xxhash-rust",
 ]
 
 [[package]]

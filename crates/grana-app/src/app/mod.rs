@@ -1,5 +1,4 @@
 use std::collections::VecDeque;
-use std::num::NonZeroU32;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::mpsc::{self, Receiver, TryRecvError};
@@ -58,7 +57,6 @@ use crate::window;
 const STREAM_POLL: Duration = Duration::from_millis(16);
 const EXPORT_POLL: Duration = Duration::from_millis(200);
 const PLAYBACK_INTERVAL: Duration = Duration::from_millis(90);
-const PLAYBACK_SAMPLES: u32 = 8;
 const ANIMATION_INTERVAL: Duration = Duration::from_millis(16);
 const INTERACTION_HOLD: Duration = Duration::from_millis(220);
 const MAX_REPAINT_DELAY: Duration = Duration::from_secs(3600);
@@ -127,7 +125,6 @@ pub(crate) struct App {
     needs_fit: bool,
     last_advance: Option<Instant>,
     last_animation: Option<Instant>,
-    playback_samples: NonZeroU32,
     repaint_at: Option<Instant>,
     pump_at: Option<Instant>,
     title: Option<String>,
@@ -219,7 +216,6 @@ impl App {
             needs_fit: true,
             last_advance: None,
             last_animation: None,
-            playback_samples: NonZeroU32::MIN,
             repaint_at: None,
             pump_at: None,
             title: None,
@@ -462,7 +458,9 @@ impl App {
         if let Some(wait) = wait {
             delay = delay.min(wait);
         }
-        if self.workspace.playback.playing {
+        if self.workspace.playback.playing && self.settling() {
+            delay = Duration::ZERO;
+        } else if self.workspace.playback.playing {
             delay = delay.min(self.playback_delay());
         } else if self.workspace.playback.previewing {
             delay = delay.min(ANIMATION_INTERVAL);
@@ -917,7 +915,7 @@ impl ApplicationHandler<Wake> for App {
 impl Drop for App {
     fn drop(&mut self) {
         if let Some(pending) = self.pending_engine.take() {
-            let _ = pending.recv();
+            let _ = pending.recv_timeout(Duration::from_secs(5));
         }
     }
 }
@@ -930,7 +928,7 @@ fn spawn_engine(
     budget: u64,
     pipelines: grana_gpu::Pipelines,
 ) -> Receiver<Result<Engine, grana_i18n::Fault>> {
-    let (sender, receiver) = mpsc::channel();
+    let (sender, receiver) = mpsc::sync_channel(1);
     std::thread::spawn(move || {
         let outcome = grana_exec::contain(|| {
             Engine::new(&device, &queue, format, &ledger, budget, &pipelines)

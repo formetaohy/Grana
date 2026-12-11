@@ -17,6 +17,8 @@ pub enum Error {
     #[error(transparent)]
     Mrc(#[from] grana_format::mrc::Error),
     #[error(transparent)]
+    Ims(#[from] grana_format::ims::Error),
+    #[error(transparent)]
     Readout(#[from] grana_format::readout::Error),
     #[error(transparent)]
     Store(#[from] grana_store::Error),
@@ -45,6 +47,7 @@ impl Error {
             | Self::Nd2(_)
             | Self::Lif(_)
             | Self::Mrc(_)
+            | Self::Ims(_)
             | Self::Readout(_)
             | Self::Store(_) => true,
         }

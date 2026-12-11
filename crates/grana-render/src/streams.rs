@@ -56,7 +56,7 @@ fn map<R>(
     read: impl FnOnce(&[u8]) -> R,
 ) -> Result<R, String> {
     let slice = buffer.slice(..);
-    let (sender, receiver) = mpsc::channel();
+    let (sender, receiver) = mpsc::sync_channel(1);
     slice.map_async(MapMode::Read, move |result| {
         let _ = sender.send(result);
     });

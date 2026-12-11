@@ -281,31 +281,36 @@ fn scan(
     signatures: &mut HashMap<String, usize>,
     unresolved: &mut Vec<String>,
 ) -> Result<(), Error> {
-    let Ok(entries) = fs::read_dir(directory) else {
-        return Ok(());
-    };
+    let entries =
+        fs::read_dir(directory).map_err(|error| Error::read(directory, error.to_string()))?;
     let held = members
         .iter()
         .map(|member| member.path.clone())
-        .collect::<Vec<_>>();
-    let mut candidates = entries
-        .filter_map(Result::ok)
-        .map(|entry| entry.path())
-        .filter(|path| path.is_file() && !held.contains(path))
-        .filter(|path| {
-            path.extension()
-                .and_then(|extension| extension.to_str())
-                .is_some_and(|extension| {
-                    EXTENSIONS.contains(&extension.to_ascii_lowercase().as_str())
-                })
-        })
-        .collect::<Vec<_>>();
+        .collect::<std::collections::HashSet<_>>();
+    let mut candidates = Vec::new();
+    for entry in entries {
+        let entry = entry.map_err(|error| Error::read(directory, error.to_string()))?;
+        let path = entry.path();
+        if !path.is_file() || held.contains(&path) {
+            continue;
+        }
+        let is_tiff_extension = path
+            .extension()
+            .and_then(|extension| extension.to_str())
+            .is_some_and(|extension| EXTENSIONS.contains(&extension.to_ascii_lowercase().as_str()));
+        if is_tiff_extension {
+            candidates.push(path);
+        }
+    }
     candidates.sort();
     for candidate in candidates {
         if unresolved.is_empty() {
             break;
         }
-        let Ok(Some(signature)) = signature(&candidate, handles) else {
+        if !looks_like_tiff(&candidate)? {
+            continue;
+        }
+        let Some(signature) = signature(&candidate, handles)? else {
             continue;
         };
         if !unresolved.contains(&signature) {
@@ -329,6 +334,17 @@ fn scan(
         members.push(file);
     }
     Ok(())
+}
+
+fn looks_like_tiff(path: &Path) -> Result<bool, Error> {
+    use std::io::Read;
+    let mut file = fs::File::open(path).map_err(|error| Error::open(path, error.to_string()))?;
+    let mut head = [0u8; 2];
+    match file.read_exact(&mut head) {
+        Ok(()) => Ok(&head == b"II" || &head == b"MM"),
+        Err(error) if error.kind() == std::io::ErrorKind::UnexpectedEof => Ok(false),
+        Err(error) => Err(Error::read(path, error.to_string())),
+    }
 }
 
 fn signature(path: &Path, handles: &Arc<Handles>) -> Result<Option<String>, Error> {

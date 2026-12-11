@@ -42,11 +42,11 @@ burn = { version = "0.22.1", default-features = false, features = ["std", "wgpu"
 burn-cubecl = { version = "0.22.1", default-features = false }
 cubek = { version = "0.3.1", features = ["convolution", "matmul"] }
 hdf5-pure = "0.47"
+lz4_flex = "0.14"
 memmap2 = "0.9"
 mimalloc = "0.1"
 meshopt-pure = "1.3.0"
 openreadout-core = "0.4"
-openreadout-hdf5 = "0.4"
 openreadout-jpegxr = "0.4"
 openreadout-oir = "0.4"
 openreadout-oif = "0.4"

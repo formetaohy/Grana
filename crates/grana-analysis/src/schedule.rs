@@ -154,7 +154,7 @@ where
     let halted = AtomicBool::new(false);
     let held = Held::new(window);
     let (results, received) = mpsc::sync_channel::<Message<T>>(window);
-    let (reports, reported) = mpsc::channel::<(usize, usize, usize)>();
+    let (reports, reported) = mpsc::sync_channel::<(usize, usize, usize)>(running * 4);
     states.truncate(running);
     while states.len() < running {
         states.push(local());

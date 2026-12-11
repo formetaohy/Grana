@@ -20,6 +20,10 @@ impl<T> Sender<T> {
         self.inner.send(value).is_ok()
     }
 
+    pub fn offer(&self, value: T) -> bool {
+        self.inner.try_send(value).is_ok()
+    }
+
     pub fn send_until(&self, mut value: T, mut stop: impl FnMut() -> bool) -> bool {
         loop {
             match self.inner.try_send(value) {

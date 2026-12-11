@@ -143,7 +143,7 @@ impl Gpu {
         let mut mapped = Vec::with_capacity(active.len());
         for (workspace, _) in &active {
             let slice = workspace.staging.slice(..workspace.bytes());
-            let (sender, receiver) = std::sync::mpsc::channel();
+            let (sender, receiver) = std::sync::mpsc::sync_channel(1);
             slice.map_async(wgpu::MapMode::Read, move |result| {
                 let _ = sender.send(result);
             });

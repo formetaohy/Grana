@@ -17,6 +17,7 @@ pub enum Format {
     Nd2,
     Lif,
     Mrc,
+    Ims,
     Readout,
 }
 
@@ -27,6 +28,7 @@ pub(crate) enum Reader {
     Nd2(grana_format::nd2::Image),
     Lif(grana_format::lif::Image),
     Mrc(grana_format::mrc::Image),
+    Ims(grana_format::ims::Image),
     Readout(grana_format::readout::Image),
 }
 
@@ -105,6 +107,22 @@ impl Reader {
                 .collect();
             return Ok((Self::Mrc(image), scenes));
         }
+        if grana_format::ims::is_ims(path) {
+            let image = grana_format::ims::Image::open(path, series)?;
+            let scenes = image
+                .scenes()
+                .iter()
+                .map(|scene| {
+                    Series::new(
+                        scene.extent(),
+                        scene.channels(),
+                        scene.frames(),
+                        scene.name().map(str::to_string),
+                    )
+                })
+                .collect();
+            return Ok((Self::Ims(image), scenes));
+        }
         if is_tiff(path)? {
             let image = grana_format::tiff::Image::open(path, series)?;
             let series = image
@@ -161,6 +179,7 @@ impl Reader {
             Self::Nd2(image) => image.pyramid(),
             Self::Lif(image) => image.pyramid(),
             Self::Mrc(image) => image.pyramid(),
+            Self::Ims(image) => image.pyramid(),
             Self::Readout(image) => image.pyramid(),
         }
     }
@@ -173,6 +192,7 @@ impl Reader {
             Self::Nd2(image) => image.name(),
             Self::Lif(image) => image.name(),
             Self::Mrc(image) => image.name(),
+            Self::Ims(image) => image.name(),
             Self::Readout(image) => image.name(),
         }
     }
@@ -185,6 +205,7 @@ impl Reader {
             Self::Nd2(_) => Some(Format::Nd2),
             Self::Lif(_) => Some(Format::Lif),
             Self::Mrc(_) => Some(Format::Mrc),
+            Self::Ims(_) => Some(Format::Ims),
             Self::Readout(_) => Some(Format::Readout),
         }
     }
@@ -197,7 +218,8 @@ impl Reader {
             | Self::Czi(_)
             | Self::Nd2(_)
             | Self::Lif(_)
-            | Self::Mrc(_) => None,
+            | Self::Mrc(_)
+            | Self::Ims(_) => None,
         }
     }
 
@@ -209,6 +231,7 @@ impl Reader {
             | Self::Nd2(_)
             | Self::Lif(_)
             | Self::Mrc(_)
+            | Self::Ims(_)
             | Self::Readout(_) => None,
         }
     }
@@ -221,6 +244,7 @@ impl Reader {
             | Self::Nd2(_)
             | Self::Lif(_)
             | Self::Mrc(_)
+            | Self::Ims(_)
             | Self::Readout(_) => Ok(Labels::empty()),
         }
     }
@@ -233,6 +257,7 @@ impl Reader {
             | Self::Nd2(_)
             | Self::Lif(_)
             | Self::Mrc(_)
+            | Self::Ims(_)
             | Self::Readout(_) => None,
         }
     }
@@ -245,6 +270,7 @@ impl Reader {
             Self::Nd2(image) => Some(image.stamp()),
             Self::Lif(image) => Some(image.stamp()),
             Self::Mrc(image) => Some(image.stamp()),
+            Self::Ims(image) => Some(image.stamp()),
             Self::Readout(image) => Some(image.stamp()),
         }
     }
@@ -258,9 +284,12 @@ impl Reader {
         match self {
             Self::Zarr(image) => Ok(image.empty(time, level, coord)?),
             Self::Tiff(image) => Ok(image.empty(time, level, coord)?),
-            Self::Czi(_) | Self::Nd2(_) | Self::Lif(_) | Self::Mrc(_) | Self::Readout(_) => {
-                Ok(None)
-            }
+            Self::Czi(_)
+            | Self::Nd2(_)
+            | Self::Lif(_)
+            | Self::Mrc(_)
+            | Self::Ims(_)
+            | Self::Readout(_) => Ok(None),
         }
     }
 
@@ -282,6 +311,7 @@ impl Reader {
             Self::Nd2(image) => Ok(image.read_region(time, level, channel, x, y, z)?),
             Self::Lif(image) => Ok(image.read_region(time, level, channel, x, y, z)?),
             Self::Mrc(image) => Ok(image.read_region(time, level, channel, x, y, z)?),
+            Self::Ims(image) => Ok(image.read_region(time, level, channel, x, y, z)?),
             Self::Readout(image) => Ok(image.read_region(time, level, channel, x, y, z)?),
         }
     }
@@ -319,6 +349,7 @@ impl Reader {
             Self::Nd2(image) => Ok(Some(image.stamp())),
             Self::Lif(image) => Ok(Some(image.stamp())),
             Self::Mrc(image) => Ok(Some(image.stamp())),
+            Self::Ims(image) => Ok(Some(image.stamp())),
             Self::Readout(image) => Ok(Some(image.stamp())),
         }
     }
@@ -497,6 +528,9 @@ pub fn is_image(path: &Path) -> bool {
     if grana_format::mrc::is_mrc(path) {
         return true;
     }
+    if grana_format::ims::is_ims(path) {
+        return true;
+    }
     grana_format::readout::has_extension(path) && grana_format::readout::is_supported(path)
 }
 
@@ -540,6 +574,9 @@ pub fn series_count(path: &Path) -> Result<usize, Error> {
     if grana_format::mrc::is_mrc(path) {
         return Ok(grana_format::mrc::scene_count(path)?);
     }
+    if grana_format::ims::is_ims(path) {
+        return Ok(grana_format::ims::scene_count(path)?);
+    }
     if grana_format::readout::is_supported(path) {
         return Ok(grana_format::readout::scene_count(path)?);
     }
@@ -580,6 +617,12 @@ pub fn series_names(path: &Path) -> Result<Vec<Option<String>>, Error> {
     }
     if grana_format::mrc::is_mrc(path) {
         return Ok(grana_format::mrc::scenes(path)?
+            .into_iter()
+            .map(|scene| scene.name().map(str::to_string))
+            .collect());
+    }
+    if grana_format::ims::is_ims(path) {
+        return Ok(grana_format::ims::scenes(path)?
             .into_iter()
             .map(|scene| scene.name().map(str::to_string))
             .collect());
@@ -735,6 +778,9 @@ pub fn dataset_name(path: &Path) -> String {
         })
     {
         return grana_format::mrc::dataset_name(Path::new(name));
+    }
+    if name.to_ascii_lowercase().ends_with(".ims") {
+        return grana_format::ims::dataset_name(Path::new(name));
     }
     if grana_format::readout::has_extension(Path::new(name)) {
         return grana_format::readout::dataset_name(Path::new(name));

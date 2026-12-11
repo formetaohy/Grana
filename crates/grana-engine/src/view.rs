@@ -39,6 +39,7 @@ pub struct Cache {
     styles: StyleCache,
     labels: Vec<Option<LabelEntry>>,
     label_mix: Vec<(u64, u64, usize, u64)>,
+    splat_mix: Vec<(u64, u64, usize, u64)>,
 }
 
 struct LabelEntry {
@@ -60,6 +61,7 @@ impl Cache {
             styles: StyleCache::new(),
             labels: Vec::new(),
             label_mix: Vec::new(),
+            splat_mix: Vec::new(),
         }
     }
 
@@ -68,6 +70,7 @@ impl Cache {
         self.styles.clear();
         self.labels.clear();
         self.label_mix.clear();
+        self.splat_mix.clear();
     }
 
     fn selection_mix(&mut self, scene: &Scene, index: &SelectionIndex, set: &ObjectSet) -> u64 {
@@ -89,6 +92,27 @@ impl Cache {
         self.label_mix
             .retain(|(_, held_epoch, _, _)| *held_epoch == epoch);
         self.label_mix.push((id, epoch, selected.len(), mix));
+        mix
+    }
+
+    fn splat_selection_mix(
+        &mut self,
+        scene: &Scene,
+        index: &SelectionIndex,
+        set: &ObjectSet,
+    ) -> u64 {
+        let epoch = scene.selections_epoch();
+        let selected = index.in_set(set.id());
+        let id = set.id().raw();
+        if let Some((_, _, _, mix)) = self.splat_mix.iter().find(|(held_id, held_epoch, len, _)| {
+            *held_id == id && *held_epoch == epoch && *len == selected.len()
+        }) {
+            return *mix;
+        }
+        let mix = crate::splat::selection_digest(index, set);
+        self.splat_mix
+            .retain(|(_, held_epoch, _, _)| *held_epoch == epoch);
+        self.splat_mix.push((id, epoch, selected.len(), mix));
         mix
     }
 }
@@ -593,7 +617,8 @@ pub fn frame(
             let highlight = spot::highlights(spots, &selected, set.opacity(), visible);
             if !highlight.geometry.is_empty() {
                 let key = splat_key(set.id().raw(), HIGHLIGHT_PART);
-                let stamp = highlight_stamp(scene, &selection_index, set);
+                let mix = cache.splat_selection_mix(scene, &selection_index, set);
+                let stamp = highlight_stamp(scene, set, mix);
                 splat_versions.mix(key);
                 splat_versions.mix(stamp);
                 let chunk = SplatChunk::new(
@@ -944,7 +969,7 @@ fn seed_stamp(scene: &Scene, set: &ObjectSet) -> u64 {
     stamp.finish()
 }
 
-fn highlight_stamp(scene: &Scene, index: &SelectionIndex, set: &ObjectSet) -> u64 {
+fn highlight_stamp(scene: &Scene, set: &ObjectSet, selection_mix: u64) -> u64 {
     let mut stamp = Digest::new();
     stamp.mix(set.id().raw());
     stamp.mix(
@@ -954,7 +979,7 @@ fn highlight_stamp(scene: &Scene, index: &SelectionIndex, set: &ObjectSet) -> u6
     stamp.mix(u64::from(scene.time()));
     stamp.mix(set.document().raw());
     stamp.mix(u64::from(set.opacity().to_bits()));
-    stamp.mix(crate::splat::selection_digest(index, set));
+    stamp.mix(selection_mix);
     stamp.finish()
 }
 

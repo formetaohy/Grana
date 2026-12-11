@@ -1,5 +1,5 @@
 use glam::Vec3;
-use grana_format::readout::{
+use grana_format::ims::{
     Imported, ImportedFilament, ImportedFrame, ImportedKind, ImportedObject, ImportedSample,
     ImportedSpot, ImportedSurface,
 };

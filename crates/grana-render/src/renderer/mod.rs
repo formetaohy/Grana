@@ -202,17 +202,6 @@ impl Delivery {
         }
     }
 
-    pub fn sampled(samples: NonZeroU32) -> Self {
-        Self {
-            budget: samples.get(),
-            judge: false,
-            awaits: true,
-            holds: false,
-            prefetch: true,
-            reproducible: true,
-        }
-    }
-
     pub fn captured(samples: Option<NonZeroU32>) -> Self {
         Self {
             budget: samples.map_or(crate::residual::CAPTURE_BUDGET, NonZeroU32::get),

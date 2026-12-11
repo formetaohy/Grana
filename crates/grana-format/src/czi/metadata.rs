@@ -130,7 +130,10 @@ impl State {
         } else if suffix(&self.stack, &["Information", "Image", "SizeT"]) {
             Field::SizeT
         } else if suffix(&self.stack, &["Scaling", "Items", "Distance"]) {
-            self.distance = attribute(start, b"Id")?.as_deref().and_then(dimension);
+            self.distance = match attribute(start, b"Id")? {
+                None => None,
+                Some(id) => Some(dimension(&id)?),
+            };
             return Ok(());
         } else if suffix(&self.stack, &["Scaling", "Items", "Distance", "Value"]) {
             match self.distance {
@@ -352,12 +355,14 @@ fn number(text: &str, label: &str) -> Result<f32, String> {
     Ok(value)
 }
 
-fn dimension(id: &str) -> Option<usize> {
+fn dimension(id: &str) -> Result<usize, String> {
     match id {
-        "X" => Some(0),
-        "Y" => Some(1),
-        "Z" => Some(2),
-        _ => None,
+        "X" => Ok(0),
+        "Y" => Ok(1),
+        "Z" => Ok(2),
+        other => Err(format!(
+            "the CZI metadata distance declares the unknown axis `{other}`"
+        )),
     }
 }
 

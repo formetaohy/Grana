@@ -574,7 +574,7 @@ impl Renderer {
         );
         let submitted = self.queue.submit([encoder.finish()]);
         let slice = buffer.slice(..);
-        let (sender, receiver) = std::sync::mpsc::channel();
+        let (sender, receiver) = std::sync::mpsc::sync_channel(1);
         slice.map_async(wgpu::MapMode::Read, move |result| {
             let _ = sender.send(result);
         });

@@ -8,6 +8,7 @@ repository.workspace = true
 
 [dependencies]
 grana-i18n = { workspace = true }
+grana-log = { workspace = true }
 grana-object = { workspace = true }
 grana-sync = { workspace = true }
 grana-volume = { workspace = true }

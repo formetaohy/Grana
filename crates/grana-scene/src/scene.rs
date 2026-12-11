@@ -82,8 +82,9 @@ pub enum Item {
     Track(TrackId),
 }
 
+#[derive(Clone)]
 pub struct SelectionIndex {
-    sorted: Vec<Selection>,
+    sorted: Arc<[Selection]>,
 }
 
 impl SelectionIndex {
@@ -121,6 +122,7 @@ pub struct Scene {
     pub(crate) calibration_origin: CalibrationOrigin,
     pub(crate) selections: Vec<Selection>,
     selections_epoch: u64,
+    selection_cache: grana_sync::Mutex<Option<(u64, usize, SelectionIndex)>>,
 }
 
 impl Scene {
@@ -156,6 +158,7 @@ impl Scene {
             calibration_origin: CalibrationOrigin::Metadata,
             selections: Vec::new(),
             selections_epoch: 0,
+            selection_cache: grana_sync::Mutex::new(None),
         };
         scene.ensure_traced_objects();
         scene
@@ -2430,9 +2433,24 @@ impl Scene {
     }
 
     pub fn selection_index(&self) -> SelectionIndex {
+        let epoch = self.selections_epoch;
+        let len = self.selections.len();
+        if let Ok(cache) = self.selection_cache.lock()
+            && let Some((held_epoch, held_len, index)) = cache.as_ref()
+            && *held_epoch == epoch
+            && *held_len == len
+        {
+            return index.clone();
+        }
         let mut sorted = self.selections.clone();
         sorted.sort_unstable();
-        SelectionIndex { sorted }
+        let index = SelectionIndex {
+            sorted: Arc::from(sorted),
+        };
+        if let Ok(mut cache) = self.selection_cache.lock() {
+            *cache = Some((epoch, len, index.clone()));
+        }
+        index
     }
 
     pub fn select(&mut self, selection: Option<Selection>) {

@@ -1,11 +1,9 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::Path;
 
-use hdf5_pure::{AttrValue, Dataset, Datatype, File};
-use openreadout_hdf5::ims_scene::{self, FieldValue, Records, SceneTable, SceneTableKind};
+use hdf5_pure::{AttrValue, Dataset, Datatype, DatatypeByteOrder, File};
 
-use crate::readout::error::Error;
-use crate::readout::number;
+use crate::ims::error::Error;
 
 const CONTENT: [&str; 2] = ["Scene8/Content", "Scene/Content"];
 type Link = ([u32; 2], [u32; 2]);
@@ -271,7 +269,7 @@ impl Imported {
 
 pub fn imported(path: &Path) -> Result<Imported, Error> {
     let file = File::open(path).map_err(|error| Error::open(path, error.to_string()))?;
-    let center = center(&file);
+    let center = center(&file, path)?;
     let (statistics, mut diagnostics) = statistics(&file, path);
     let candidates = content(&file, path)?;
     let mut objects = Vec::new();
@@ -353,15 +351,18 @@ fn read(
         return Ok(None);
     };
     let kind = source.kind();
-    let ids = identifiers(file, candidate, kind);
+    let ids = identifiers(file, candidate, kind)?;
     let (frames, loss, label) = match &source {
         Source::Surfaces(dir) => {
-            let normals = candidate
-                .paths
-                .iter()
-                .find_map(|group| normals(file, path, group));
-            let (frames, loss) =
-                surfaces(file, path, dir, normals, center).map_err(|error| error.to_string())?;
+            let mut normal_table = None;
+            for group in &candidate.paths {
+                if let Some(table) = normals(file, path, group)? {
+                    normal_table = Some(table);
+                    break;
+                }
+            }
+            let (frames, loss) = surfaces(file, path, dir, normal_table, center)
+                .map_err(|error| error.to_string())?;
             (frames, loss, "the surface object")
         }
         Source::Graphs(dir) => {
@@ -436,7 +437,12 @@ fn links(
         if let Some(table) = table_if_present(file, path, &vertices, 4)? {
             for row in 0..table.rows {
                 let values = table.row(row);
-                pairs.push([values[0] as i64, values[2] as i64]);
+                let (Some(source), Some(target)) = (id_of(values[0]), id_of(values[2])) else {
+                    return Err(
+                        "the Imaris track vertex table holds a non-integer object id".to_string(),
+                    );
+                };
+                pairs.push([source, target]);
             }
             continue;
         }
@@ -453,13 +459,24 @@ fn links(
             ));
         };
         for (first, second) in first.iter().zip(&second) {
-            pairs.push([*first as i64, *second as i64]);
+            let (Some(first), Some(second)) = (id_of(*first), id_of(*second)) else {
+                return Err("the Imaris track edge table holds a non-integer object id".to_string());
+            };
+            pairs.push([first, second]);
         }
     }
-    Ok(pairs
-        .into_iter()
-        .filter_map(|[source, target]| Some((*slots.get(&source)?, *slots.get(&target)?)))
-        .collect())
+    let mut linked = Vec::new();
+    let mut dropped = 0usize;
+    for [source, target] in pairs {
+        match (slots.get(&source), slots.get(&target)) {
+            (Some(first), Some(second)) => linked.push((*first, *second)),
+            _ => dropped += 1,
+        }
+    }
+    if dropped > 0 {
+        return Err(format!("{dropped} track edges name no imported object"));
+    }
+    Ok(linked)
 }
 
 fn table_if_present(
@@ -480,7 +497,7 @@ fn table_if_present(
 }
 
 fn records_if_present(file: &File, dataset: &str) -> Result<Option<Records>, String> {
-    ims_scene::read_records(file, dataset)
+    read_records(file, dataset)
         .map_err(|error| format!("the Imaris track edge table `{dataset}` cannot be read: {error}"))
 }
 
@@ -492,28 +509,65 @@ fn frame_ids(frame: &Frame) -> Vec<Option<i64>> {
     }
 }
 
-fn center(file: &File) -> [f32; 3] {
-    let Ok(group) = file.group("DataSetInfo/Image") else {
-        return [0.0; 3];
-    };
-    let Ok(attrs) = group.attrs() else {
-        return [0.0; 3];
-    };
-    [0, 1, 2].map(|axis| {
-        let bound = |key: String| {
-            attrs
-                .get(&key)
-                .and_then(value)
-                .filter(|bound| bound.is_finite())
-        };
-        match (
-            bound(format!("ExtMin{axis}")),
-            bound(format!("ExtMax{axis}")),
-        ) {
-            (Some(minimum), Some(maximum)) => (0.5 * (minimum + maximum)) as f32,
-            _ => 0.0,
+fn center(file: &File, path: &Path) -> Result<[f32; 3], Error> {
+    let group = match file.group("DataSetInfo/Image") {
+        Ok(group) => group,
+        Err(hdf5_pure::Error::Format(hdf5_pure::FormatError::PathNotFound(_))) => {
+            return Ok([0.0; 3]);
         }
-    })
+        Err(error) => {
+            return Err(Error::read(
+                path,
+                format!("the Imaris image info cannot be opened: {error}"),
+            ));
+        }
+    };
+    let attrs = group.attrs().map_err(|error| {
+        Error::read(
+            path,
+            format!("the Imaris image info cannot be read: {error}"),
+        )
+    })?;
+    let mut center = [0.0f32; 3];
+    for (axis, slot) in center.iter_mut().enumerate() {
+        let bound = |key: String| -> Result<Option<f64>, Error> {
+            match attrs.get(&key) {
+                None => Ok(None),
+                Some(attribute) => value(attribute)
+                    .map_err(|detail| {
+                        Error::metadata(path, format!("the Imaris extent bound: {detail}"))
+                    })?
+                    .map(Some)
+                    .ok_or_else(|| {
+                        Error::metadata(
+                            path,
+                            format!("the Imaris attribute `{key}` holds no number"),
+                        )
+                    }),
+            }
+        };
+        let low = bound(format!("ExtMin{axis}"))?;
+        let high = bound(format!("ExtMax{axis}"))?;
+        match (low, high) {
+            (Some(minimum), Some(maximum)) => {
+                if !minimum.is_finite() || !maximum.is_finite() {
+                    return Err(Error::metadata(
+                        path,
+                        format!("the Imaris extent on axis {axis} is not finite"),
+                    ));
+                }
+                *slot = (0.5 * (minimum + maximum)) as f32;
+            }
+            (None, None) => {}
+            _ => {
+                return Err(Error::metadata(
+                    path,
+                    format!("the Imaris extent declares only one bound on axis {axis}"),
+                ));
+            }
+        }
+    }
+    Ok(center)
 }
 
 fn text(attribute: &AttrValue) -> Option<String> {
@@ -538,19 +592,25 @@ fn text(attribute: &AttrValue) -> Option<String> {
     (!value.is_empty()).then_some(value)
 }
 
-fn value(attribute: &AttrValue) -> Option<f64> {
+fn value(attribute: &AttrValue) -> Result<Option<f64>, String> {
     match attribute {
-        AttrValue::F32(value) => Some(f64::from(*value)),
-        AttrValue::F64(value) => Some(*value),
-        AttrValue::I8(value) => Some(f64::from(*value)),
-        AttrValue::I16(value) => Some(f64::from(*value)),
-        AttrValue::I32(value) => Some(f64::from(*value)),
-        AttrValue::I64(value) => Some(*value as f64),
-        AttrValue::U8(value) => Some(f64::from(*value)),
-        AttrValue::U16(value) => Some(f64::from(*value)),
-        AttrValue::U32(value) => Some(f64::from(*value)),
-        AttrValue::U64(value) => Some(*value as f64),
-        _ => text(attribute)?.parse().ok(),
+        AttrValue::F32(value) => Ok(Some(f64::from(*value))),
+        AttrValue::F64(value) => Ok(Some(*value)),
+        AttrValue::I8(value) => Ok(Some(f64::from(*value))),
+        AttrValue::I16(value) => Ok(Some(f64::from(*value))),
+        AttrValue::I32(value) => Ok(Some(f64::from(*value))),
+        AttrValue::I64(value) => Ok(Some(*value as f64)),
+        AttrValue::U8(value) => Ok(Some(f64::from(*value))),
+        AttrValue::U16(value) => Ok(Some(f64::from(*value))),
+        AttrValue::U32(value) => Ok(Some(f64::from(*value))),
+        AttrValue::U64(value) => Ok(Some(*value as f64)),
+        other => match text(other) {
+            None => Ok(None),
+            Some(text) => text
+                .parse()
+                .map(Some)
+                .map_err(|error| format!("the Imaris attribute `{text}` is not a number: {error}")),
+        },
     }
 }
 
@@ -631,7 +691,7 @@ fn content(file: &File, path: &Path) -> Result<Vec<Group>, Error> {
         names.sort();
         for folder in names {
             let full = format!("{root}/{folder}");
-            let id = identity(file, &full);
+            let id = identity(file, path, &full)?;
             let name = label(file, &full);
             match found
                 .iter_mut()
@@ -645,13 +705,37 @@ fn content(file: &File, path: &Path) -> Result<Vec<Group>, Error> {
     Ok(found)
 }
 
-fn identity(file: &File, group: &str) -> Option<i64> {
-    let attrs = file.group(group).ok()?.attrs().ok()?;
-    attrs
-        .get("Id")
-        .and_then(value)
-        .filter(|id| id.is_finite())
-        .map(|id| id as i64)
+fn identity(file: &File, path: &Path, group: &str) -> Result<Option<i64>, Error> {
+    let held = match file.group(group) {
+        Ok(held) => held,
+        Err(hdf5_pure::Error::Format(hdf5_pure::FormatError::PathNotFound(_))) => {
+            return Ok(None);
+        }
+        Err(error) => {
+            return Err(Error::read(
+                path,
+                format!("the Imaris group `{group}` cannot be opened: {error}"),
+            ));
+        }
+    };
+    let attrs = held.attrs().map_err(|error| {
+        Error::read(
+            path,
+            format!("the Imaris group `{group}` cannot be read: {error}"),
+        )
+    })?;
+    let Some(attribute) = attrs.get("Id") else {
+        return Ok(None);
+    };
+    let parsed = value(attribute)
+        .map_err(|detail| Error::metadata(path, format!("the Imaris object id: {detail}")))?;
+    match parsed.and_then(id_of) {
+        Some(id) => Ok(Some(id)),
+        None => Err(Error::metadata(
+            path,
+            "the Imaris object id is not an integer",
+        )),
+    }
 }
 
 fn datasets(file: &File, path: &Path, group: &str) -> Result<Vec<String>, Error> {
@@ -734,7 +818,7 @@ fn label(file: &File, group: &str) -> Option<String> {
     (!name.trim().is_empty()).then(|| name.trim().to_string())
 }
 
-fn identifiers(file: &File, candidate: &Group, kind: Kind) -> Option<Vec<i64>> {
+fn identifiers(file: &File, candidate: &Group, kind: Kind) -> Result<Option<Vec<i64>>, String> {
     let names: &[&str] = match kind {
         Kind::Surfaces => &["Surface"],
         Kind::Spots => &["Point", "Spot"],
@@ -747,37 +831,68 @@ fn identifiers(file: &File, candidate: &Group, kind: Kind) -> Option<Vec<i64>> {
                 format!("{group}/Surfaces/{name}"),
                 format!("{group}/Points/{name}"),
             ] {
-                if let Some(ids) = identifiers_at(file, &path) {
-                    return Some(ids);
+                if let Some(ids) = identifiers_at(file, &path)? {
+                    return Ok(Some(ids));
                 }
             }
         }
     }
-    None
+    Ok(None)
 }
 
-fn identifiers_at(file: &File, dataset: &str) -> Option<Vec<i64>> {
-    let held = file.dataset(dataset).ok()?;
-    if let Some(ids) = records(file, dataset).and_then(|held| column(&held, "ID")) {
-        return Some(ids.iter().map(|value| *value as i64).collect());
+fn identifiers_at(file: &File, dataset: &str) -> Result<Option<Vec<i64>>, String> {
+    let held = match file.dataset(dataset) {
+        Ok(held) => held,
+        Err(hdf5_pure::Error::Format(hdf5_pure::FormatError::PathNotFound(_))) => {
+            return Ok(None);
+        }
+        Err(error) => {
+            return Err(format!(
+                "the Imaris identifier dataset `{dataset}` cannot be opened: {error}"
+            ));
+        }
+    };
+    if let Some(records) = records(file, dataset)? {
+        if let Some(ids) = column(&records, "ID") {
+            let mut out = Vec::with_capacity(ids.len());
+            for value in &ids {
+                match id_of(*value) {
+                    Some(id) => out.push(id),
+                    None => {
+                        return Err(format!(
+                            "the Imaris identifier dataset `{dataset}` holds a non-integer id"
+                        ));
+                    }
+                }
+            }
+            return Ok(Some(out));
+        }
+        return Ok(None);
     }
-    let rows = held.shape().ok()?.first().copied()? as usize;
-    let raw = held.read_raw().ok()?;
+    let rows = held
+        .shape()
+        .ok()
+        .and_then(|shape| shape.first().copied())
+        .map(|value| value as usize)
+        .ok_or_else(|| format!("the Imaris identifier dataset `{dataset}` declares no rows"))?;
+    let raw = held.read_raw().map_err(|error| {
+        format!("the Imaris identifier dataset `{dataset}` cannot be read: {error}")
+    })?;
     if rows == 0 || raw.len() < rows * 8 {
-        return None;
+        return Ok(None);
     }
-    Some(
+    Ok(Some(
         raw.as_chunks::<8>()
             .0
             .iter()
             .take(rows)
             .map(|record| i64::from_le_bytes(*record))
             .collect(),
-    )
+    ))
 }
 
-fn records(file: &File, dataset: &str) -> Option<Records> {
-    ims_scene::read_records(file, dataset).ok().flatten()
+fn records(file: &File, dataset: &str) -> Result<Option<Records>, String> {
+    read_records(file, dataset)
 }
 
 fn column(records: &Records, name: &str) -> Option<Vec<f64>> {
@@ -813,34 +928,37 @@ fn surfaces(
     let mut triangle_start = 0usize;
     for row in 0..counts.rows {
         let values = counts.row(row);
-        let held_vertices = values[1].max(0.0) as usize;
-        let held_triangles = values[2].max(0.0) as usize;
+        let held_vertices = count_of(values[1])
+            .map_err(|detail| Error::read(path, format!("the surface counts: {detail}")))?;
+        let held_triangles = count_of(values[2])
+            .map_err(|detail| Error::read(path, format!("the surface counts: {detail}")))?;
         let Some(vertex_end) = vertex_start.checked_add(held_vertices) else {
-            return Err(Error::table(
+            return Err(Error::metadata(
                 path,
                 "the surface counts name more vertices than the vertex table holds",
             ));
         };
         let Some(triangle_end) = triangle_start.checked_add(held_triangles) else {
-            return Err(Error::table(
+            return Err(Error::metadata(
                 path,
                 "the surface counts name more triangles than the triangle table holds",
             ));
         };
         if vertex_end > vertices.rows {
-            return Err(Error::table(
+            return Err(Error::metadata(
                 path,
                 "the surface counts name more vertices than the vertex table holds",
             ));
         }
         if triangle_end > triangles.rows {
-            return Err(Error::table(
+            return Err(Error::metadata(
                 path,
                 "the surface counts name more triangles than the triangle table holds",
             ));
         }
         let positions = vertices.slab(vertex_start, vertex_end);
         let faces = triangles.slab(triangle_start, triangle_end);
+        let face_list = faces_of(&faces);
         let surface = Surface {
             vertices: positions
                 .iter()
@@ -856,20 +974,12 @@ fn surfaces(
                 .as_ref()
                 .and_then(|table| unit_normals(&table.slab(vertex_start, vertex_end)))
                 .unwrap_or_else(|| computed_normals(&positions, &faces)),
-            triangles: faces
-                .iter()
-                .map(|value| {
-                    [
-                        value[0].max(0.0) as u32,
-                        value[1].max(0.0) as u32,
-                        value[2].max(0.0) as u32,
-                    ]
-                })
-                .collect(),
+            triangles: face_list.clone().unwrap_or_default(),
             id: None,
             intensities: None,
         };
-        if !surface.vertices.is_empty()
+        if face_list.is_some()
+            && !surface.vertices.is_empty()
             && !surface.triangles.is_empty()
             && surface
                 .vertices
@@ -877,7 +987,9 @@ fn surfaces(
                 .flatten()
                 .all(|value| value.is_finite())
         {
-            frames.entry(time_of(values[0])).or_default().push(surface);
+            let time = time_of(values[0])
+                .map_err(|detail| Error::read(path, format!("the surface counts: {detail}")))?;
+            frames.entry(time).or_default().push(surface);
         } else {
             loss.rows += 1;
         }
@@ -893,13 +1005,23 @@ fn surfaces(
     ))
 }
 
-fn normals(file: &File, path: &Path, group: &str) -> Option<Table> {
+fn normals(file: &File, path: &Path, group: &str) -> Result<Option<Table>, String> {
     for candidate in [format!("{group}/Vertex"), format!("{group}/Normals")] {
-        if let Ok(table) = read_table(file, path, &candidate, 3) {
-            return Some(table);
+        match file.dataset(&candidate) {
+            Ok(_) => {
+                return read_table(file, path, &candidate, 3)
+                    .map(Some)
+                    .map_err(|error| error.to_string());
+            }
+            Err(hdf5_pure::Error::Format(hdf5_pure::FormatError::PathNotFound(_))) => {}
+            Err(error) => {
+                return Err(format!(
+                    "the Imaris normals dataset `{candidate}` cannot be opened: {error}"
+                ));
+            }
         }
     }
-    None
+    Ok(None)
 }
 
 fn unit_normals(values: &[Vec<f64>]) -> Option<Vec<[f32; 3]>> {
@@ -1004,19 +1126,18 @@ fn spots(
             loss.rows += 1;
             continue;
         }
-        frames
-            .entry(time_of(times.row(row)[0]))
-            .or_default()
-            .push(Spot {
-                center: [
-                    values[0] as f32 - center[0],
-                    values[1] as f32 - center[1],
-                    values[2] as f32 - center[2],
-                ],
-                radius: radius as f32,
-                id: None,
-                intensities: None,
-            });
+        let time = time_of(times.row(row)[0])
+            .map_err(|detail| Error::read(path, format!("the spot times: {detail}")))?;
+        frames.entry(time).or_default().push(Spot {
+            center: [
+                values[0] as f32 - center[0],
+                values[1] as f32 - center[1],
+                values[2] as f32 - center[2],
+            ],
+            radius: radius as f32,
+            id: None,
+            intensities: None,
+        });
     }
     Ok((
         frames
@@ -1049,8 +1170,8 @@ fn graphs(
     let mut edge_start = 0usize;
     for row in order {
         let values = counts.row(row);
-        let held_vertices = values[1].max(0.0) as usize;
-        let held_edges = values[2].max(0.0) as usize;
+        let held_vertices = count_of(values[1])?;
+        let held_edges = count_of(values[2])?;
         let Some(vertex_end) = vertex_start.checked_add(held_vertices) else {
             return Err(
                 "the graph counts name more vertices than the vertex table holds".to_string(),
@@ -1081,7 +1202,10 @@ fn graphs(
         loss.edges += graph_loss.edges;
         loss.repaired += graph_loss.repaired;
         if let Some(filament) = filament {
-            frames.entry(time_of(values[0])).or_default().push(filament);
+            frames
+                .entry(time_of(values[0])?)
+                .or_default()
+                .push(filament);
         } else {
             loss.rows += 1;
         }
@@ -1127,7 +1251,10 @@ fn graph(
     let mut held = Vec::with_capacity(edges.len());
     for index in edges {
         let value = segments.row(index);
-        let (a, b) = (value[0].max(0.0) as usize, value[1].max(0.0) as usize);
+        let (Ok(a), Ok(b)) = (count_of(value[0]), count_of(value[1])) else {
+            loss.edges += 1;
+            continue;
+        };
         if !(nodes.contains(&a) && nodes.contains(&b)) || a == b {
             loss.edges += 1;
             continue;
@@ -1153,11 +1280,11 @@ fn filaments(
     group: &str,
     center: [f32; 3],
 ) -> Result<(Vec<(u32, Frame)>, Loss), String> {
-    let vertices = records(file, &format!("{group}/Vertex"))
+    let vertices = records(file, &format!("{group}/Vertex"))?
         .ok_or_else(|| "the filament object holds no vertex records".to_string())?;
-    let edges = records(file, &format!("{group}/Edge"))
+    let edges = records(file, &format!("{group}/Edge"))?
         .ok_or_else(|| "the filament object holds no edge records".to_string())?;
-    let filaments = records(file, &format!("{group}/Filament"))
+    let filaments = records(file, &format!("{group}/Filament"))?
         .ok_or_else(|| "the filament object holds no filament records".to_string())?;
     let positions = coordinates(&vertices, center)
         .ok_or_else(|| "the filament vertices do not hold finite positions".to_string())?;
@@ -1197,10 +1324,10 @@ fn filaments(
             .collect::<Vec<_>>();
         let mut links = Vec::new();
         for edge in held {
-            let (a, b) = (
-                first[edge].max(0.0) as usize,
-                second[edge].max(0.0) as usize,
-            );
+            let (Ok(a), Ok(b)) = (count_of(first[edge]), count_of(second[edge])) else {
+                loss.edges += 1;
+                continue;
+            };
             if !(nodes.contains(&a) && nodes.contains(&b)) || a == b {
                 loss.edges += 1;
                 continue;
@@ -1219,7 +1346,7 @@ fn filaments(
         if let Some(filament) = build(slice, radii, links) {
             loss.repaired += repaired;
             frames
-                .entry(time_of(times[row]))
+                .entry(time_of(times[row])?)
                 .or_default()
                 .push(filament);
         } else {
@@ -1236,11 +1363,13 @@ fn filaments(
 }
 
 fn points(file: &File, group: &str, center: [f32; 3]) -> Result<(Vec<(u32, Frame)>, Loss), String> {
-    let vertices = records(file, &format!("{group}/Vertex"))
+    let vertices = records(file, &format!("{group}/Vertex"))?
         .ok_or_else(|| "the spot object holds no vertex records".to_string())?;
-    let points = records(file, &format!("{group}/Points/Point"))
-        .or_else(|| records(file, &format!("{group}/Point")))
-        .ok_or_else(|| "the spot object holds no point records".to_string())?;
+    let points = match records(file, &format!("{group}/Points/Point"))? {
+        Some(held) => held,
+        None => records(file, &format!("{group}/Point"))?
+            .ok_or_else(|| "the spot object holds no point records".to_string())?,
+    };
     let positions = coordinates(&vertices, center)
         .ok_or_else(|| "the spot vertices do not hold finite positions".to_string())?;
     let radii = column(&vertices, "Radius")
@@ -1252,9 +1381,9 @@ fn points(file: &File, group: &str, center: [f32; 3]) -> Result<(Vec<(u32, Frame
     let mut frames: BTreeMap<u32, Vec<Spot>> = BTreeMap::new();
     let mut loss = Loss::default();
     for row in 0..points.rows.len() {
-        let node = nodes[row];
-        let radius = radii.get(node.max(0.0) as usize).copied();
-        let center = positions.get(node.max(0.0) as usize).copied();
+        let node = count_of(nodes[row]).ok();
+        let radius = node.and_then(|index| radii.get(index).copied());
+        let center = node.and_then(|index| positions.get(index).copied());
         let (Some(center), Some(radius)) = (center, radius) else {
             loss.rows += 1;
             continue;
@@ -1264,7 +1393,7 @@ fn points(file: &File, group: &str, center: [f32; 3]) -> Result<(Vec<(u32, Frame
             loss.rows += 1;
             continue;
         }
-        frames.entry(time_of(times[row])).or_default().push(Spot {
+        frames.entry(time_of(times[row])?).or_default().push(Spot {
             center,
             radius: radius as f32,
             id: None,
@@ -1372,8 +1501,8 @@ fn nearest(positions: &[[f32; 3]]) -> Option<f32> {
 }
 
 fn range(begin: f64, end: f64, limit: usize) -> Option<std::ops::Range<usize>> {
-    let begin = begin.max(0.0) as usize;
-    let end = (end.max(0.0) as usize).min(limit);
+    let begin = count_of(begin).ok()?;
+    let end = count_of(end).ok()?.min(limit);
     (begin < end && begin < limit).then_some(begin..end)
 }
 
@@ -1442,7 +1571,7 @@ fn read_columns(
             format!("the Imaris dataset `{name}` does not hold its declared rows"),
         )
     })?;
-    if let Some(width) = number::size(&datatype) {
+    if let Some(width) = number_size(&datatype) {
         let needed = count.checked_mul(width).ok_or_else(|| {
             Error::read(
                 path,
@@ -1459,7 +1588,7 @@ fn read_columns(
             .chunks_exact(width)
             .take(count)
             .map(|element| {
-                number::decode(&datatype, element).ok_or_else(|| {
+                number_decode(&datatype, element).ok_or_else(|| {
                     Error::read(
                         path,
                         format!("the Imaris dataset `{name}` holds an unreadable number"),
@@ -1471,7 +1600,7 @@ fn read_columns(
     if let Datatype::Compound { size, ref members } = datatype {
         let fields = members
             .iter()
-            .filter(|member| number::size(&member.datatype).is_some())
+            .filter(|member| number_size(&member.datatype).is_some())
             .collect::<Vec<_>>();
         if fields.len() != columns {
             return Err(Error::read(
@@ -1491,10 +1620,10 @@ fn read_columns(
         for index in 0..rows {
             let start = index * record;
             for field in &fields {
-                let width = number::size(&field.datatype).expect("the field is numeric");
+                let width = number_size(&field.datatype).expect("the field is numeric");
                 let offset = start + field.byte_offset as usize;
                 let reader = |slice: &[u8]| {
-                    number::decode(&field.datatype, slice).ok_or_else(|| {
+                    number_decode(&field.datatype, slice).ok_or_else(|| {
                         Error::read(
                             path,
                             format!("the Imaris dataset `{name}` holds an unreadable number"),
@@ -1518,8 +1647,9 @@ fn read_columns(
     ))
 }
 
-fn time_of(value: f64) -> u32 {
-    value.max(0.0) as u32
+fn time_of(value: f64) -> Result<u32, String> {
+    let count = count_of(value)?;
+    u32::try_from(count).map_err(|_| format!("the Imaris time {value} overflows"))
 }
 
 fn attach(
@@ -1623,11 +1753,11 @@ impl Statistics {
 
 fn statistics(file: &File, path: &Path) -> (BTreeMap<String, Statistics>, Vec<Diagnostic>) {
     let mut diagnostics = Vec::new();
-    let tables = match ims_scene::scene_tables(file) {
+    let tables = match scene_tables(file) {
         Ok(tables) => tables,
         Err(error) => {
             diagnostics.push(Diagnostic::new(
-                &crate::readout::scene::dataset_name(path),
+                &crate::ims::dataset_name(path),
                 &format!("the Imaris statistics cannot be listed: {error}"),
             ));
             return (BTreeMap::new(), diagnostics);
@@ -1635,10 +1765,10 @@ fn statistics(file: &File, path: &Path) -> (BTreeMap<String, Statistics>, Vec<Di
     };
     let mut held: BTreeMap<String, Statistics> = BTreeMap::new();
     for table in &tables {
-        if !matches!(table.kind, SceneTableKind::Statistics { .. }) {
-            continue;
+        let (columns, failures) = metrics(table);
+        for failure in failures {
+            diagnostics.push(Diagnostic::new(&named(table), &failure));
         }
-        let columns = metrics(table);
         if columns.is_empty() {
             continue;
         }
@@ -1647,7 +1777,7 @@ fn statistics(file: &File, path: &Path) -> (BTreeMap<String, Statistics>, Vec<Di
             .map(|(_, _, channel)| channel + 1)
             .max()
             .unwrap_or(0);
-        let values = match ims_scene::read_scene_table(file, table) {
+        let values = match read_scene_table(file, table) {
             Ok(values) => values,
             Err(error) => {
                 diagnostics.push(Diagnostic::new(
@@ -1671,11 +1801,12 @@ fn statistics(file: &File, path: &Path) -> (BTreeMap<String, Statistics>, Vec<Di
                 values: BTreeMap::new(),
             });
         entry.channels = entry.channels.max(channels);
+        let mut skipped = 0usize;
         for row in 0..values[1].len() {
-            let (id, time) = (values[0][row], values[1][row]);
-            if !id.is_finite() || !time.is_finite() {
+            let (Some(id), Some(time)) = (id_of(values[0][row]), id_of(values[1][row])) else {
+                skipped += 1;
                 continue;
-            }
+            };
             for (column, metric, channel) in &columns {
                 let Some(value) = values.get(*column).and_then(|held| held.get(row)).copied()
                 else {
@@ -1684,7 +1815,7 @@ fn statistics(file: &File, path: &Path) -> (BTreeMap<String, Statistics>, Vec<Di
                 if !value.is_finite() {
                     continue;
                 }
-                let slot = entry.value(id as i64, time as i64, *channel);
+                let slot = entry.value(id, time, *channel);
                 match metric {
                     Metric::Mean => slot.mean = Some(value),
                     Metric::Minimum => slot.minimum = Some(value),
@@ -1693,6 +1824,14 @@ fn statistics(file: &File, path: &Path) -> (BTreeMap<String, Statistics>, Vec<Di
                     Metric::Sum => slot.sum = Some(value),
                 }
             }
+        }
+        if skipped > 0 {
+            diagnostics.push(Diagnostic::new(
+                &named(table),
+                &format!(
+                    "{skipped} Imaris statistic rows hold non-integer ids or times and are not imported"
+                ),
+            ));
         }
     }
     (held, diagnostics)
@@ -1706,10 +1845,10 @@ fn named(table: &SceneTable) -> String {
         .unwrap_or_else(|| table.object.clone())
 }
 
-fn metrics(table: &SceneTable) -> Vec<(usize, Metric, usize)> {
+fn metrics(table: &SceneTable) -> (Vec<(usize, Metric, usize)>, Vec<String>) {
     let mut columns = Vec::new();
+    let mut failures = Vec::new();
     for (index, column) in table
-        .info
         .columns
         .iter()
         .enumerate()
@@ -1718,9 +1857,12 @@ fn metrics(table: &SceneTable) -> Vec<(usize, Metric, usize)> {
         let Some(metric) = metric(&column.name) else {
             continue;
         };
-        columns.push((index, metric, channel(&column.name).unwrap_or(0)));
+        match channel(&column.name) {
+            Ok(channel) => columns.push((index, metric, channel)),
+            Err(detail) => failures.push(detail),
+        }
     }
-    columns
+    (columns, failures)
 }
 
 fn metric(name: &str) -> Option<Metric> {
@@ -1741,12 +1883,688 @@ fn metric(name: &str) -> Option<Metric> {
     }
 }
 
-fn channel(name: &str) -> Option<usize> {
-    let start = name.find("Channel=")? + "Channel=".len();
-    name[start..]
+fn channel(name: &str) -> Result<usize, String> {
+    match name.find("Channel=") {
+        None => Ok(0),
+        Some(start) => {
+            let rest = &name[start + "Channel=".len()..];
+            let digits: String = rest.chars().take_while(char::is_ascii_digit).collect();
+            if digits.is_empty() {
+                return Err(format!(
+                    "the Imaris statistic `{name}` names no channel number"
+                ));
+            }
+            digits.parse().map_err(|error| {
+                format!("the Imaris statistic `{name}` channel is invalid: {error}")
+            })
+        }
+    }
+}
+
+fn count_of(value: f64) -> Result<usize, String> {
+    if !value.is_finite() || value < 0.0 || value.fract() != 0.0 {
+        return Err(format!("the Imaris count {value} is not a whole number"));
+    }
+    let count = value as usize;
+    if count as f64 != value {
+        return Err(format!(
+            "the Imaris count {value} is outside the supported range"
+        ));
+    }
+    Ok(count)
+}
+
+fn id_of(value: f64) -> Option<i64> {
+    if !value.is_finite() || value.fract() != 0.0 {
+        return None;
+    }
+    if value < -9223372036854775808.0 || value >= 9223372036854775808.0 {
+        return None;
+    }
+    Some(value as i64)
+}
+
+fn faces_of(faces: &[Vec<f64>]) -> Option<Vec<[u32; 3]>> {
+    let mut out = Vec::with_capacity(faces.len());
+    for face in faces {
+        let mut triangle = [0u32; 3];
+        for (slot, value) in triangle.iter_mut().zip(face.iter()) {
+            let count = count_of(*value).ok()?;
+            *slot = u32::try_from(count).ok()?;
+        }
+        out.push(triangle);
+    }
+    Some(out)
+}
+
+fn number_size(datatype: &Datatype) -> Option<usize> {
+    match datatype {
+        Datatype::FloatingPoint { size, .. } | Datatype::FixedPoint { size, .. } => {
+            Some(*size as usize)
+        }
+        _ => None,
+    }
+}
+
+fn number_decode(datatype: &Datatype, bytes: &[u8]) -> Option<f64> {
+    if bytes.len() > 8 {
+        return None;
+    }
+    let big = matches!(
+        datatype,
+        Datatype::FloatingPoint {
+            byte_order: DatatypeByteOrder::BigEndian,
+            ..
+        } | Datatype::FixedPoint {
+            byte_order: DatatypeByteOrder::BigEndian,
+            ..
+        }
+    );
+    let mut buffer = [0u8; 8];
+    if big {
+        for (slot, byte) in bytes.iter().rev().enumerate() {
+            buffer[slot] = *byte;
+        }
+    } else {
+        buffer[..bytes.len()].copy_from_slice(bytes);
+    }
+    match datatype {
+        Datatype::FloatingPoint { size: 8, .. } => Some(f64::from_le_bytes(buffer)),
+        Datatype::FloatingPoint { size: 4, .. } => {
+            Some(f64::from(f32::from_le_bytes(buffer[..4].try_into().ok()?)))
+        }
+        Datatype::FixedPoint { size, layout, .. } => {
+            if !(1..=8).contains(size) {
+                return None;
+            }
+            let value = u64::from_le_bytes(buffer);
+            if layout.signed {
+                let shift = 64 - 8 * *size;
+                Some(((value << shift) as i64 >> shift) as f64)
+            } else {
+                Some(value as f64)
+            }
+        }
+        _ => None,
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+enum FieldValue {
+    Number(f64),
+    Text(String),
+}
+
+impl FieldValue {
+    fn number(&self) -> Option<f64> {
+        match self {
+            FieldValue::Number(value) => Some(*value),
+            FieldValue::Text(_) => None,
+        }
+    }
+
+    fn text(&self) -> String {
+        match self {
+            FieldValue::Number(value) => format!("{value}"),
+            FieldValue::Text(value) => value.clone(),
+        }
+    }
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+struct Records {
+    fields: Vec<String>,
+    text: Vec<bool>,
+    rows: Vec<Vec<FieldValue>>,
+}
+
+impl Records {
+    fn col(&self, name: &str) -> Option<usize> {
+        self.fields.iter().position(|field| field == name)
+    }
+}
+
+const MAX_RECORD_BYTES: u64 = 512 << 20;
+
+type FieldDecoder = (bool, usize, Box<dyn Fn(&[u8]) -> FieldValue>);
+
+type RecordDecoder = (usize, usize, Box<dyn Fn(&[u8]) -> FieldValue>);
+
+fn field_decoder(datatype: &Datatype) -> Option<FieldDecoder> {
+    match datatype {
+        Datatype::FixedPoint { size, .. } if matches!(size, 1 | 2 | 4 | 8) => {
+            let held = datatype.clone();
+            Some((
+                false,
+                *size as usize,
+                Box::new(move |bytes: &[u8]| {
+                    FieldValue::Number(number_decode(&held, bytes).unwrap_or(f64::NAN))
+                }),
+            ))
+        }
+        Datatype::FloatingPoint { size, .. } if matches!(size, 4 | 8) => {
+            let held = datatype.clone();
+            Some((
+                false,
+                *size as usize,
+                Box::new(move |bytes: &[u8]| {
+                    FieldValue::Number(number_decode(&held, bytes).unwrap_or(f64::NAN))
+                }),
+            ))
+        }
+        Datatype::String { size, .. } => Some((
+            true,
+            *size as usize,
+            Box::new(|bytes: &[u8]| {
+                FieldValue::Text(
+                    String::from_utf8_lossy(until_nul(bytes))
+                        .trim_end()
+                        .to_string(),
+                )
+            }),
+        )),
+        _ => None,
+    }
+}
+
+fn until_nul(bytes: &[u8]) -> &[u8] {
+    let end = bytes
+        .iter()
+        .position(|byte| *byte == 0)
+        .unwrap_or(bytes.len());
+    &bytes[..end]
+}
+
+fn read_records(file: &File, path: &str) -> Result<Option<Records>, String> {
+    let dataset = match file.dataset(path) {
+        Ok(dataset) => dataset,
+        Err(hdf5_pure::Error::Format(hdf5_pure::FormatError::PathNotFound(_))) => {
+            return Ok(None);
+        }
+        Err(error) => {
+            return Err(format!(
+                "the Imaris dataset `{path}` cannot be opened: {error}"
+            ));
+        }
+    };
+    let members = match dataset.datatype() {
+        Ok(Datatype::Compound { size, members }) => (size, members),
+        _ => return Ok(None),
+    };
+    let (elem_size, members) = members;
+    let shape = dataset
+        .shape()
+        .map_err(|error| format!("the Imaris dataset `{path}` cannot be read: {error}"))?;
+    if shape.len() != 1 {
+        return Ok(None);
+    }
+    let rows = shape[0];
+    let elem = u64::from(elem_size);
+    if rows.saturating_mul(elem) > MAX_RECORD_BYTES {
+        return Err(format!(
+            "the Imaris dataset `{path}` holds {rows} records of {elem} bytes"
+        ));
+    }
+    let mut decoders: Vec<RecordDecoder> = Vec::new();
+    let mut out = Records::default();
+    for member in &members {
+        if let Some((text, width, decode)) = field_decoder(&member.datatype) {
+            let offset = usize::try_from(member.byte_offset).unwrap_or(usize::MAX);
+            if offset.saturating_add(width) <= elem_size as usize {
+                out.fields.push(member.name.clone());
+                out.text.push(text);
+                decoders.push((offset, width, decode));
+            }
+        }
+    }
+    if decoders.is_empty() {
+        return Ok(None);
+    }
+    let raw = if rows == 0 {
+        Vec::new()
+    } else {
+        dataset
+            .read_raw()
+            .map_err(|error| format!("the Imaris dataset `{path}` cannot be read: {error}"))?
+    };
+    let elem = elem as usize;
+    if raw.len() < (rows as usize).saturating_mul(elem) {
+        return Err(format!(
+            "the Imaris dataset `{path}` holds {} bytes for {rows} records of {elem}",
+            raw.len()
+        ));
+    }
+    out.rows = raw
+        .chunks_exact(elem)
+        .take(rows as usize)
+        .map(|record| {
+            decoders
+                .iter()
+                .map(|(offset, width, decode)| decode(&record[*offset..*offset + *width]))
+                .collect()
+        })
+        .collect();
+    Ok(Some(out))
+}
+
+#[derive(Clone, Debug, PartialEq)]
+enum StatColumn {
+    Id,
+    Time,
+    Factor(String, Option<Vec<String>>),
+    Statistic(Vec<i64>),
+}
+
+struct SceneTable {
+    object: String,
+    object_name: Option<String>,
+    category: i64,
+    stat_columns: Vec<StatColumn>,
+    columns: Vec<ColumnInfo>,
+}
+
+struct ColumnInfo {
+    name: String,
+}
+
+#[derive(Clone, Debug)]
+struct StatType {
+    name: String,
+    unit: String,
+    category: i64,
+    factors: Vec<(String, String)>,
+}
+
+fn load_types(file: &File, group: &str) -> Result<Option<HashMap<i64, StatType>>, String> {
+    let types_path = format!("{group}/StatisticsType");
+    match file.dataset(&types_path) {
+        Ok(_) => {}
+        Err(hdf5_pure::Error::Format(hdf5_pure::FormatError::PathNotFound(_))) => {
+            return Ok(None);
+        }
+        Err(error) => {
+            return Err(format!(
+                "the Imaris statistic types of `{group}` cannot be opened: {error}"
+            ));
+        }
+    }
+    let Some(types) = read_records(file, &types_path)? else {
+        return Err(format!(
+            "the Imaris statistic types of `{group}` are not a record dataset"
+        ));
+    };
+    match file.dataset(&format!("{group}/StatisticsValue")) {
+        Ok(_) => {}
+        Err(hdf5_pure::Error::Format(hdf5_pure::FormatError::PathNotFound(_))) => {
+            return Ok(None);
+        }
+        Err(error) => {
+            return Err(format!(
+                "the Imaris statistics values of `{group}` cannot be opened: {error}"
+            ));
+        }
+    }
+    let mut factors: HashMap<i64, Vec<(String, String)>> = HashMap::new();
+    if let Some(factor_records) = read_records(file, &format!("{group}/Factor"))?
+        && let (Some(list), Some(name), Some(level)) = (
+            factor_records.col("ID_List"),
+            factor_records.col("Name"),
+            factor_records.col("Level"),
+        )
+    {
+        for row in &factor_records.rows {
+            if let Some(id) = row[list].number() {
+                factors
+                    .entry(id as i64)
+                    .or_default()
+                    .push((row[name].text(), row[level].text()));
+            }
+        }
+    }
+    let (Some(id), Some(category), Some(name)) =
+        (types.col("ID"), types.col("ID_Category"), types.col("Name"))
+    else {
+        return Err(format!(
+            "the Imaris statistic types of `{group}` hold no id, category or name column"
+        ));
+    };
+    let list = types.col("ID_FactorList");
+    let unit = types.col("Unit");
+    let mut out = HashMap::new();
+    for row in &types.rows {
+        let Some(tid) = row[id].number() else {
+            continue;
+        };
+        out.insert(
+            tid as i64,
+            StatType {
+                name: row[name].text(),
+                unit: unit.map_or_else(String::new, |col| row[col].text()),
+                category: row[category].number().map_or(-1, |value| value as i64),
+                factors: list
+                    .and_then(|col| row[col].number())
+                    .and_then(|value| factors.get(&(value as i64)).cloned())
+                    .unwrap_or_default(),
+            },
+        );
+    }
+    Ok(Some(out))
+}
+
+fn load_values(file: &File, group: &str) -> Result<Vec<(i64, i64, i64, f64)>, String> {
+    let path = format!("{group}/StatisticsValue");
+    match file.dataset(&path) {
+        Ok(_) => {}
+        Err(hdf5_pure::Error::Format(hdf5_pure::FormatError::PathNotFound(_))) => {
+            return Ok(Vec::new());
+        }
+        Err(error) => {
+            return Err(format!(
+                "the Imaris statistics values of `{group}` cannot be opened: {error}"
+            ));
+        }
+    }
+    let Some(values) = read_records(file, &path)? else {
+        return Err(format!(
+            "the Imaris statistics values of `{group}` are not a record dataset"
+        ));
+    };
+    let (Some(time), Some(object), Some(kind), Some(value)) = (
+        values.col("ID_Time"),
+        values.col("ID_Object"),
+        values.col("ID_StatisticsType"),
+        values.col("Value"),
+    ) else {
+        return Err(format!(
+            "the Imaris statistics values of `{group}` hold no time, object, type or value column"
+        ));
+    };
+    let mut out = Vec::new();
+    for row in &values.rows {
+        if let (Some(time), Some(object), Some(kind), Some(value)) = (
+            row[time].number(),
+            row[object].number(),
+            row[kind].number(),
+            row[value].number(),
+        ) {
+            out.push((time as i64, object as i64, kind as i64, value));
+        }
+    }
+    Ok(out)
+}
+
+struct Pivot {
+    attr_factors: Vec<(String, Vec<String>)>,
+    stats: Vec<(String, String, Vec<i64>)>,
+    rows: Vec<(i64, i64)>,
+}
+
+type ObjectFactors<'a> = HashMap<(i64, i64, &'a str, &'a str), BTreeSet<&'a str>>;
+
+type StatColumns = BTreeMap<(String, Vec<(String, String)>), (String, Vec<i64>)>;
+
+fn pivot(types: &HashMap<i64, StatType>, values: &[(i64, i64, i64, f64)], category: i64) -> Pivot {
+    let ids: BTreeSet<i64> = types
+        .iter()
+        .filter(|(_, held)| held.category == category)
+        .map(|(id, _)| *id)
+        .collect();
+    let mut by_name_factor: BTreeMap<(&str, &str), BTreeSet<&str>> = BTreeMap::new();
+    for id in &ids {
+        let held = &types[id];
+        for (factor, level) in &held.factors {
+            by_name_factor
+                .entry((held.name.as_str(), factor.as_str()))
+                .or_default()
+                .insert(level.as_str());
+        }
+    }
+    let mut per_object: ObjectFactors<'_> = HashMap::new();
+    for (time, object, kind, _) in values {
+        if let Some(held) = types.get(kind).filter(|_| ids.contains(kind)) {
+            for (factor, level) in &held.factors {
+                per_object
+                    .entry((*time, *object, held.name.as_str(), factor.as_str()))
+                    .or_default()
+                    .insert(level.as_str());
+            }
+        }
+    }
+    let mut splitting: BTreeSet<&str> = BTreeSet::new();
+    for ((_, _, _, factor), levels) in &per_object {
+        if levels.len() > 1 {
+            splitting.insert(factor);
+        }
+    }
+    let mut all_factors: BTreeSet<&str> = BTreeSet::new();
+    for &(_, factor) in by_name_factor.keys() {
+        all_factors.insert(factor);
+    }
+    let attr_factors: Vec<(String, Vec<String>)> = all_factors
+        .iter()
+        .filter(|factor| !splitting.contains(**factor))
+        .filter(|factor| {
+            by_name_factor
+                .iter()
+                .any(|((_, held_factor), levels)| held_factor == *factor && levels.len() > 1)
+        })
+        .map(|factor| {
+            let levels: BTreeSet<&str> = by_name_factor
+                .iter()
+                .filter(|((_, held_factor), _)| held_factor == factor)
+                .flat_map(|(_, levels)| levels.iter().copied())
+                .collect();
+            (
+                (*factor).to_string(),
+                levels.into_iter().map(str::to_string).collect(),
+            )
+        })
+        .collect();
+    let mut cols: StatColumns = BTreeMap::new();
+    let mut order: Vec<(String, Vec<(String, String)>)> = Vec::new();
+    let mut sorted_ids: Vec<i64> = ids.iter().copied().collect();
+    sorted_ids.sort_by(|left, right| {
+        types[left]
+            .name
+            .cmp(&types[right].name)
+            .then(types[left].factors.cmp(&types[right].factors))
+            .then(left.cmp(right))
+    });
+    for id in sorted_ids {
+        let held = &types[&id];
+        let qualifier: Vec<(String, String)> = held
+            .factors
+            .iter()
+            .filter(|(factor, _)| splitting.contains(factor.as_str()))
+            .cloned()
+            .collect();
+        let key = (held.name.clone(), qualifier);
+        if !cols.contains_key(&key) {
+            order.push(key.clone());
+        }
+        cols.entry(key)
+            .or_insert_with(|| (held.unit.clone(), Vec::new()))
+            .1
+            .push(id);
+    }
+    let stats = order
+        .into_iter()
+        .map(|key| {
+            let (unit, ids) = cols.remove(&key).unwrap_or_default();
+            let name = if key.1.is_empty() {
+                key.0
+            } else {
+                format!(
+                    "{} [{}]",
+                    key.0,
+                    key.1
+                        .iter()
+                        .map(|(factor, level)| format!("{factor}={level}"))
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                )
+            };
+            (name, unit, ids)
+        })
+        .collect();
+    let mut rows: BTreeSet<(i64, i64)> = BTreeSet::new();
+    for (time, object, kind, _) in values {
+        if ids.contains(kind) {
+            rows.insert((*time, *object));
+        }
+    }
+    Pivot {
+        attr_factors,
+        stats,
+        rows: rows.into_iter().collect(),
+    }
+}
+
+fn natural_key(name: &str) -> (String, u64) {
+    let digits: String = name
         .chars()
+        .rev()
         .take_while(char::is_ascii_digit)
+        .collect();
+    let number = digits
+        .chars()
+        .rev()
         .collect::<String>()
         .parse()
-        .ok()
+        .unwrap_or(0);
+    (name[..name.len() - digits.len()].to_string(), number)
+}
+
+fn scene_tables(file: &File) -> Result<Vec<SceneTable>, String> {
+    let content = match file.group("Scene8/Content") {
+        Ok(group) => group,
+        Err(hdf5_pure::Error::Format(hdf5_pure::FormatError::PathNotFound(_))) => {
+            return Ok(Vec::new());
+        }
+        Err(error) => {
+            return Err(format!(
+                "the Imaris Scene8 content cannot be opened: {error}"
+            ));
+        }
+    };
+    let mut objects = content
+        .groups()
+        .map_err(|error| format!("the Imaris Scene8 content cannot be listed: {error}"))?;
+    objects.sort_by_key(|name| natural_key(name));
+    let mut out = Vec::new();
+    for object in objects {
+        let group = format!("Scene8/Content/{object}");
+        let name = file
+            .group(&group)
+            .ok()
+            .and_then(|held| held.attrs().ok())
+            .and_then(|attrs| attrs.get("Name").and_then(text));
+        let Some(types) = load_types(file, &group)? else {
+            continue;
+        };
+        let values = load_values(file, &group)?;
+        let categories: BTreeSet<i64> = types.values().map(|held| held.category).collect();
+        for category in categories {
+            let planned = pivot(&types, &values, category);
+            if planned.rows.is_empty() {
+                continue;
+            }
+            let mut columns = vec![
+                ColumnInfo {
+                    name: "ID".to_string(),
+                },
+                ColumnInfo {
+                    name: "Time".to_string(),
+                },
+            ];
+            let mut stat_columns = vec![StatColumn::Id, StatColumn::Time];
+            for (factor, levels) in &planned.attr_factors {
+                columns.push(ColumnInfo {
+                    name: factor.clone(),
+                });
+                if levels.iter().all(|level| level.parse::<f64>().is_ok()) {
+                    stat_columns.push(StatColumn::Factor(factor.clone(), None));
+                } else {
+                    stat_columns.push(StatColumn::Factor(factor.clone(), Some(levels.clone())));
+                }
+            }
+            for (name, _, ids) in &planned.stats {
+                columns.push(ColumnInfo { name: name.clone() });
+                stat_columns.push(StatColumn::Statistic(ids.clone()));
+            }
+            out.push(SceneTable {
+                object: object.clone(),
+                object_name: name.clone(),
+                category,
+                stat_columns,
+                columns,
+            });
+        }
+    }
+    Ok(out)
+}
+
+fn read_scene_table(file: &File, table: &SceneTable) -> Result<Vec<Vec<f64>>, String> {
+    let group = format!("Scene8/Content/{}", table.object);
+    let types =
+        load_types(file, &group)?.ok_or_else(|| format!("{group}: statistics disappeared"))?;
+    let values = load_values(file, &group)?;
+    let planned = pivot(&types, &values, table.category);
+    let row_of: HashMap<(i64, i64), usize> = planned
+        .rows
+        .iter()
+        .enumerate()
+        .map(|(index, key)| (*key, index))
+        .collect();
+    let mut cols: Vec<Vec<f64>> =
+        vec![vec![f64::NAN; planned.rows.len()]; table.stat_columns.len()];
+    let col_of_type: HashMap<i64, usize> = table
+        .stat_columns
+        .iter()
+        .enumerate()
+        .flat_map(|(column, stat)| match stat {
+            StatColumn::Statistic(ids) => ids.iter().map(|id| (*id, column)).collect::<Vec<_>>(),
+            _ => Vec::new(),
+        })
+        .collect();
+    let factor_col: HashMap<&str, (usize, Option<&Vec<String>>)> = table
+        .stat_columns
+        .iter()
+        .enumerate()
+        .filter_map(|(column, stat)| match stat {
+            StatColumn::Factor(factor, levels) => {
+                Some((factor.as_str(), (column, levels.as_ref())))
+            }
+            _ => None,
+        })
+        .collect();
+    for (index, (time, object)) in planned.rows.iter().enumerate() {
+        cols[0][index] = *object as f64;
+        cols[1][index] = *time as f64;
+    }
+    for (time, object, kind, value) in &values {
+        let (Some(&row), Some(&column)) = (row_of.get(&(*time, *object)), col_of_type.get(kind))
+        else {
+            continue;
+        };
+        cols[column][row] = *value;
+        if let Some(held) = types.get(kind) {
+            for (factor, level) in &held.factors {
+                let Some(&(factor_column, levels)) = factor_col.get(factor.as_str()) else {
+                    continue;
+                };
+                let parsed = match levels {
+                    Some(levels) => levels
+                        .iter()
+                        .position(|candidate| candidate == level)
+                        .map(|position| position as f64),
+                    None => level.parse::<f64>().ok(),
+                };
+                if let Some(parsed) = parsed {
+                    cols[factor_column][row] = parsed;
+                }
+            }
+        }
+    }
+    Ok(cols)
 }

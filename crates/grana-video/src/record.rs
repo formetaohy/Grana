@@ -138,7 +138,14 @@ impl Recorder {
         let Some(worker) = self.worker.take() else {
             return Ok(());
         };
-        worker.join().map_err(|_| Error::Stopped)?
+        worker.join().map_err(|payload| {
+            let detail = payload
+                .downcast_ref::<&str>()
+                .map(|text| text.to_string())
+                .or_else(|| payload.downcast_ref::<String>().cloned())
+                .unwrap_or_else(|| "an unknown panic".to_string());
+            Error::Encode(format!("the movie encoder panicked: {detail}"))
+        })?
     }
 }
 

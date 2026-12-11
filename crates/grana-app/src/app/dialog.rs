@@ -1,7 +1,8 @@
 use std::path::PathBuf;
 use std::sync::Arc;
-use std::sync::mpsc::{self, Receiver, Sender, TryRecvError};
+use std::sync::atomic::{AtomicBool, Ordering};
 
+use grana_exec::{Pipe, Poll, Sender};
 use grana_session::{Inquiry, InquiryKind};
 use winit::window::Window;
 
@@ -28,19 +29,22 @@ impl Reply {
     }
 }
 
+const QUEUE: usize = 4;
+
 pub(super) struct Service {
     requests: Sender<Inquiry>,
-    results: Receiver<Reply>,
+    results: Pipe<Reply>,
+    stopped: AtomicBool,
 }
 
 impl Service {
     pub(super) fn spawn(window: Arc<Window>, wake: impl Fn() + Send + 'static) -> Self {
-        let (requests, queue) = mpsc::channel();
-        let (sender, results) = mpsc::channel();
+        let (requests, queue) = Pipe::new(QUEUE);
+        let (sender, results) = Pipe::new(QUEUE);
         std::thread::Builder::new()
             .name("grana-dialog".to_string())
             .spawn(move || {
-                while let Ok(inquiry) = queue.recv() {
+                while let Some(inquiry) = queue.receive() {
                     let reply = match grana_exec::contain(|| ask(&inquiry, &window)) {
                         Ok(reply) => reply,
                         Err(fault) => {
@@ -51,30 +55,39 @@ impl Service {
                             Reply::Cancelled
                         }
                     };
-                    if sender.send(reply).is_err() {
+                    if !sender.send(reply) {
                         return;
                     }
                     wake();
                 }
             })
             .expect("the dialog worker starts");
-        Self { requests, results }
-    }
-
-    fn ask(&self, inquiry: Inquiry) {
-        if self.requests.send(inquiry).is_err() {
-            grana_log::alert!("the dialog worker is not accepting inquiries");
+        Self {
+            requests,
+            results,
+            stopped: AtomicBool::new(false),
         }
     }
 
+    fn ask(&self, inquiry: Inquiry) -> bool {
+        let accepted = self.requests.offer(inquiry);
+        if !accepted {
+            grana_log::alert!("the dialog queue is full or the dialog worker stopped");
+        }
+        accepted
+    }
+
     fn poll(&self) -> Option<Reply> {
-        match self.results.try_recv() {
-            Ok(reply) => Some(reply),
-            Err(TryRecvError::Empty) => None,
-            Err(TryRecvError::Disconnected) => {
-                grana_log::alert!("the dialog worker stopped");
-                Some(Reply::Cancelled)
-            }
+        match self.results.poll() {
+            Poll::Event(reply) => Some(reply),
+            Poll::Empty => None,
+            Poll::Closed => match self.stopped.swap(true, Ordering::Relaxed) {
+                true => None,
+                false => {
+                    grana_log::alert!("the dialog worker stopped");
+                    Some(Reply::Cancelled)
+                }
+            },
         }
     }
 }
@@ -101,8 +114,11 @@ impl App {
         answer: impl FnOnce(&mut App, Option<PathBuf>) + 'static,
     ) {
         let service = self.dialog.as_ref().expect("a window answers an inquiry");
-        service.ask(inquiry);
-        self.awaiting.push_back(Awaiting::App(Box::new(answer)));
+        if service.ask(inquiry) {
+            self.awaiting.push_back(Awaiting::App(Box::new(answer)));
+        } else {
+            answer(self, None);
+        }
     }
 
     pub(super) fn poll_inquiry(&mut self) -> bool {
@@ -110,8 +126,10 @@ impl App {
             return false;
         };
         if let Some(inquiry) = self.session.take_inquiry() {
-            dialog.ask(inquiry);
-            self.awaiting.push_back(Awaiting::Session);
+            match dialog.ask(inquiry) {
+                true => self.awaiting.push_back(Awaiting::Session),
+                false => self.session.answer_inquiry(None),
+            }
         }
         let Some(reply) = dialog.poll() else {
             return false;

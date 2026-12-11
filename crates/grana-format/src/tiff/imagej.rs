@@ -48,12 +48,10 @@ impl ImageJ {
                     held.frames = count(value, "frames")?;
                     held.declared = true;
                 }
-                "spacing" => spacing = number(value, "spacing").ok().filter(|held| *held > 0.0),
-                "unit" => declared_unit = unit(value),
-                "finterval" => {
-                    interval = number(value, "finterval").ok().filter(|held| *held > 0.0)
-                }
-                "fps" => rate = number(value, "fps").ok().filter(|held| *held > 0.0),
+                "spacing" => spacing = Some(positive(value, "spacing")?),
+                "unit" => declared_unit = unit(value)?,
+                "finterval" => interval = Some(positive(value, "finterval")?),
+                "fps" => rate = Some(positive(value, "fps")?),
                 _ => {}
             }
         }
@@ -93,24 +91,24 @@ fn count(value: &str, key: &str) -> Result<u32, String> {
     }
 }
 
-fn number(value: &str, key: &str) -> Result<f32, String> {
+fn positive(value: &str, key: &str) -> Result<f32, String> {
     match value.parse::<f32>() {
-        Ok(number) if number.is_finite() => Ok(number),
+        Ok(number) if number.is_finite() && number > 0.0 => Ok(number),
         _ => Err(format!(
             "the ImageJ metadata declares `{key}={value}` outside the magnitudes it holds"
         )),
     }
 }
 
-fn unit(value: &str) -> Option<f32> {
+fn unit(value: &str) -> Result<Option<f32>, String> {
     let value = value.trim().to_lowercase();
     let unit = match value.as_str() {
-        "" | "pixel" | "pixels" | "px" => return None,
+        "" | "pixel" | "pixels" | "px" => return Ok(None),
         "micron" | "microns" | "micrometer" | "micrometers" | "micrometre" | "micrometres" => "µm",
         "in" => "inch",
-        "mil" => return Some(25.4),
-        "point" | "points" | "pt" => return Some(352.777_78),
+        "mil" => return Ok(Some(25.4)),
+        "point" | "points" | "pt" => return Ok(Some(352.777_78)),
         other => other,
     };
-    length_unit(Some(unit)).ok()
+    length_unit(Some(unit)).map(Some)
 }

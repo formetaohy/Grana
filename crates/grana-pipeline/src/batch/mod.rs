@@ -232,7 +232,15 @@ impl Batch {
         let pause = Arc::clone(&gate);
         std::thread::Builder::new()
             .name("grana-batch".to_string())
-            .spawn(move || execute(plan, events, token, pause))
+            .spawn(move || {
+                let outcome = grana_exec::contain(|| execute(plan, events.clone(), token, pause));
+                if let Err(fault) = outcome {
+                    let detail = fault.describe("the batch coordinator").to_string();
+                    grana_log::alert!("{detail}");
+                    let _ = events.send(Event::Failed(Fault::external(detail)));
+                    let _ = events.send(Event::Done { cancelled: false });
+                }
+            })
             .expect("the batch coordinator starts");
         Self {
             events: pipe,

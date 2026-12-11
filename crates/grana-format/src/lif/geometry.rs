@@ -33,6 +33,22 @@ pub(crate) struct ViewSpec {
 
 impl Geometry {
     pub(crate) fn of(node: &ImageNode, path: &Path) -> Result<Self, Error> {
+        for dim in &node.dimensions {
+            if matches!(dim.axis, Axis::X | Axis::Y | Axis::Z)
+                && !dim.unit.is_empty()
+                && !dim.unit.eq_ignore_ascii_case("m")
+            {
+                return Err(Error::metadata(
+                    path,
+                    format!(
+                        "image '{}' declares its {} axis in `{}` instead of metres",
+                        node.path,
+                        dim.axis.name(),
+                        dim.unit
+                    ),
+                ));
+            }
+        }
         let first = node.channels.first().ok_or_else(|| {
             Error::metadata(path, format!("image '{}' has no channels", node.path))
         })?;
