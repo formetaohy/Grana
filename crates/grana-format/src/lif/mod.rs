@@ -4,6 +4,7 @@ mod error;
 mod geometry;
 mod image;
 mod mosaic;
+mod still;
 mod store;
 mod xml;
 

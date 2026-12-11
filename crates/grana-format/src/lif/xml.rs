@@ -88,6 +88,7 @@ pub(crate) struct ChannelDesc {
     pub(crate) bytes_inc: u64,
     pub(crate) lut_name: String,
     pub(crate) dye_name: Option<String>,
+    pub(crate) channel_tag: u32,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -750,6 +751,7 @@ fn channel_of(attrs: &Attrs, dye_name: Option<String>) -> Result<ChannelDesc, St
         bytes_inc: attr_u64(attrs, "BytesInc")?.unwrap_or(0),
         lut_name: attr(attrs, "LUTName").unwrap_or("").to_string(),
         dye_name,
+        channel_tag: attr_u32(attrs, "ChannelTag")?.unwrap_or(0),
     })
 }
 

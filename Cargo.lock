@@ -3628,6 +3628,7 @@ dependencies = [
  "openreadout-vsi",
  "openreadout-wsi",
  "openreadout-zvi",
+ "png",
  "quick-xml 0.41.0",
  "rayon",
  "serde_json",

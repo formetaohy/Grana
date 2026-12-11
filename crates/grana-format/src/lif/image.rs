@@ -60,10 +60,19 @@ struct Segment {
     len: u64,
 }
 
+enum FrameSource {
+    Tiff(Box<crate::tiff::Image>),
+    Still {
+        path: PathBuf,
+        format: crate::lif::still::StillFormat,
+    },
+}
+
 struct FrameFile {
-    image: crate::tiff::Image,
+    source: FrameSource,
     start: u64,
     len: u64,
+    planes: Vec<usize>,
     cache: std::sync::Mutex<Option<std::sync::Arc<Vec<u8>>>>,
 }
 
@@ -903,78 +912,241 @@ fn frames_source(
     geometry: &Geometry,
     node: &ImageNode,
 ) -> Result<Source, Error> {
-    if geometry.split_count != 1 {
-        return Err(Error::unsupported(
-            path,
-            format!(
-                "image '{}' holds split axes over external TIFF frames",
-                node.path
-            ),
-        ));
+    use crate::lif::still::StillFormat;
+
+    fn kind_of(file: &str) -> Option<StillFormat> {
+        let lower = file.to_ascii_lowercase();
+        if lower.ends_with(".png") {
+            Some(StillFormat::Png)
+        } else if lower.ends_with(".jpg") || lower.ends_with(".jpeg") {
+            Some(StillFormat::Jpeg)
+        } else if lower.ends_with(".bmp") {
+            Some(StillFormat::Bmp)
+        } else {
+            None
+        }
     }
-    if geometry.fmt.half {
-        return Err(Error::unsupported(
-            path,
-            format!(
-                "image '{}' holds half samples in external TIFF frames",
-                node.path
-            ),
-        ));
-    }
-    let bps = u64::try_from(geometry.fmt.format.bytes()).expect("a sample width fits u64");
-    let plane_bytes = u64::from(geometry.sx)
-        .checked_mul(u64::from(geometry.sy))
-        .and_then(|v| v.checked_mul(bps))
-        .ok_or_else(|| Error::metadata(path, "the external frame size overflows"))?;
-    let total_planes = u64::from(geometry.size_z)
-        .checked_mul(u64::from(geometry.mosaic.max(1)))
-        .and_then(|v| v.checked_mul(u64::from(geometry.size_t)))
-        .and_then(|v| v.checked_mul(u64::from(geometry.size_c)))
-        .ok_or_else(|| Error::metadata(path, "the external frame count overflows"))?;
-    if refs.len() as u64 != total_planes {
+
+    let first = &refs[0];
+    let first_resolved = resolve_reference(dir, &first.file);
+    if !first_resolved.is_file() {
         return Err(Error::metadata(
             path,
             format!(
-                "image '{}' declares {total_planes} external frames but holds {} references",
+                "referenced frame file `{}` does not exist",
+                first_resolved.display()
+            ),
+        ));
+    }
+    let lower = first.file.to_ascii_lowercase();
+    let is_tiff = lower.ends_with(".tif") || lower.ends_with(".tiff");
+    let still_kind = (!is_tiff).then(|| kind_of(&first.file)).flatten();
+    if !is_tiff && still_kind.is_none() {
+        return Err(Error::unsupported(
+            path,
+            format!(
+                "external Frame reference `{}` is not a TIFF, PNG, JPEG or BMP file",
+                first.file
+            ),
+        ));
+    }
+    let stored_bps = geometry.fmt.stored_bytes;
+    let plane_bytes = u64::from(geometry.sx)
+        .checked_mul(u64::from(geometry.sy))
+        .and_then(|value| value.checked_mul(stored_bps))
+        .ok_or_else(|| Error::metadata(path, "the external frame size overflows"))?;
+    let tiles = u64::from(geometry.mosaic.max(1));
+    let overflow = || Error::metadata(path, "the external frame count overflows");
+
+    let (mut first_image, first_components, first_sample_bytes) = if is_tiff {
+        let image = crate::tiff::Image::open(&first_resolved, 0).map_err(|error| {
+            Error::metadata(
+                path,
+                format!("referenced frame `{}`: {error}", first_resolved.display()),
+            )
+        })?;
+        let components = image.pyramid().channel_count();
+        let sample = image.pyramid().channels()[0].format().bytes();
+        (Some(image), components, sample)
+    } else {
+        let (width, height, components, sample) =
+            crate::lif::still::probe(&first_resolved, still_kind.expect("classified"), path)?;
+        if width != geometry.sx || height != geometry.sy {
+            return Err(Error::metadata(
+                path,
+                format!(
+                    "referenced frame `{}` measures {width} by {height} instead of {} by {}",
+                    first_resolved.display(),
+                    geometry.sx,
+                    geometry.sy
+                ),
+            ));
+        }
+        (None, components, sample)
+    };
+    let rgb = first_components == 3
+        && geometry.size_c == 3
+        && node.channels.len() == 3
+        && geometry.lambda == 1;
+    if rgb && geometry.fmt.half {
+        return Err(Error::unsupported(
+            path,
+            format!(
+                "image '{}' holds half samples in external RGB frames",
+                node.path
+            ),
+        ));
+    }
+    let planes: Vec<usize> = if rgb {
+        let tagged = node
+            .channels
+            .iter()
+            .map(|channel| match channel.channel_tag {
+                1 => Some(0usize),
+                2 => Some(1),
+                3 => Some(2),
+                _ => None,
+            })
+            .collect::<Option<Vec<usize>>>();
+        let tagged = tagged.filter(|plane| {
+            let mut sorted = plane.clone();
+            sorted.sort_unstable();
+            sorted == [0, 1, 2]
+        });
+        let mut order = (0..3u32).collect::<Vec<u32>>();
+        order.sort_by_key(|channel| {
+            geometry
+                .plane_offset(node, *channel, 0, 0, 0, 0)
+                .unwrap_or(u64::MAX)
+        });
+        order
+            .iter()
+            .map(|channel| match &tagged {
+                Some(tagged) => tagged[*channel as usize],
+                None => *channel as usize,
+            })
+            .collect()
+    } else {
+        vec![0]
+    };
+    let segment_len = plane_bytes * planes.len() as u64;
+    let segments_total = u64::from(geometry.size_z)
+        .checked_mul(tiles)
+        .and_then(|value| value.checked_mul(u64::from(geometry.size_t)))
+        .and_then(|value| value.checked_mul(u64::from(geometry.split_count)))
+        .and_then(|value| {
+            if rgb {
+                Some(value)
+            } else {
+                value.checked_mul(u64::from(geometry.size_c))
+            }
+        })
+        .ok_or_else(overflow)?;
+    if refs.len() as u64 != segments_total {
+        return Err(Error::metadata(
+            path,
+            format!(
+                "image '{}' declares {segments_total} external frames but holds {} references",
                 node.path,
                 refs.len()
             ),
         ));
     }
+    let all_offsets = refs.iter().all(|reference| reference.offset.is_some());
     let any_offset = refs.iter().any(|reference| reference.offset.is_some());
-    let mut frames = Vec::with_capacity(refs.len());
-    for (index, reference) in refs.iter().enumerate() {
-        let lowered = reference.file.to_ascii_lowercase();
-        if !lowered.ends_with(".tif") && !lowered.ends_with(".tiff") {
-            return Err(Error::unsupported(
-                path,
-                format!(
-                    "external Frame reference `{}` is not a TIFF file",
-                    reference.file
-                ),
-            ));
+    if any_offset && !all_offsets {
+        return Err(Error::metadata(
+            path,
+            format!(
+                "image '{}' mixes external frames with and without offsets",
+                node.path
+            ),
+        ));
+    }
+    if geometry.split_count > 1 && !all_offsets {
+        return Err(Error::metadata(
+            path,
+            format!(
+                "image '{}' holds split axes over external frames without offsets",
+                node.path
+            ),
+        ));
+    }
+    let sequential_start = |index: usize| -> Result<u64, Error> {
+        let z_count = u64::from(geometry.size_z.max(1));
+        let t_count = u64::from(geometry.size_t.max(1));
+        let mut rest = index as u64;
+        let z = (rest % z_count) as u32;
+        rest /= z_count;
+        let tile = (rest % tiles) as u32;
+        rest /= tiles;
+        let t = (rest % t_count) as u32;
+        rest /= t_count;
+        if rgb {
+            let mut starts = (0..3u32)
+                .map(|channel| geometry.plane_offset(node, channel, z, t, 0, tile))
+                .collect::<Option<Vec<u64>>>()
+                .ok_or_else(overflow)?;
+            starts.sort_unstable();
+            for pair in starts.windows(2) {
+                if pair[0] + plane_bytes != pair[1] {
+                    return Err(Error::unsupported(
+                        path,
+                        format!(
+                            "image '{}' holds RGB external frames whose channel planes are not contiguous",
+                            node.path
+                        ),
+                    ));
+                }
+            }
+            Ok(starts[0])
+        } else {
+            let channel = rest as u32;
+            geometry
+                .plane_offset(node, channel, z, t, 0, tile)
+                .ok_or_else(overflow)
         }
+    };
+    let mut starts = Vec::with_capacity(refs.len());
+    for (index, reference) in refs.iter().enumerate() {
         if let Some(size) = reference.size
-            && size != plane_bytes
+            && size != segment_len
         {
             return Err(Error::metadata(
                 path,
                 format!(
-                    "external frame `{}` declares {size} bytes but a plane holds {plane_bytes}",
+                    "external frame `{}` declares {size} bytes but its segment holds {segment_len}",
                     reference.file
                 ),
             ));
         }
-        let start = index as u64 * plane_bytes;
-        if any_offset && reference.offset != Some(start) {
-            return Err(Error::metadata(
-                path,
-                format!(
-                    "external frame `{}` starts at {:?} instead of {start}",
-                    reference.file, reference.offset
-                ),
-            ));
+        starts.push(reference.offset.unwrap_or(0));
+        if !all_offsets {
+            starts[index] = sequential_start(index)?;
         }
+        let _ = first_sample_bytes;
+    }
+    let mut tiling = starts.clone();
+    tiling.sort_unstable();
+    let total_len = segments_total
+        .checked_mul(segment_len)
+        .ok_or_else(overflow)?;
+    let contiguous = tiling
+        .iter()
+        .enumerate()
+        .all(|(index, start)| *start == index as u64 * segment_len)
+        && total_len == segments_total * segment_len;
+    if !contiguous {
+        return Err(Error::metadata(
+            path,
+            format!(
+                "the external frames of image '{}' do not tile its pixel storage",
+                node.path
+            ),
+        ));
+    }
+    let mut frames = Vec::with_capacity(refs.len());
+    for (index, reference) in refs.iter().enumerate() {
         let resolved = resolve_reference(dir, &reference.file);
         if !resolved.is_file() {
             return Err(Error::metadata(
@@ -985,40 +1157,83 @@ fn frames_source(
                 ),
             ));
         }
-        let image = crate::tiff::Image::open(&resolved, 0).map_err(|error| {
-            Error::metadata(
-                path,
-                format!("referenced frame `{}`: {error}", resolved.display()),
-            )
-        })?;
-        let pyramid = image.pyramid();
-        let extent = pyramid.level(0).extent();
-        if extent.x() != geometry.sx
-            || extent.y() != geometry.sy
-            || pyramid.channel_count() != 1
-            || pyramid.channels()[0].format() != geometry.fmt.format
-        {
-            return Err(Error::metadata(
-                path,
-                format!(
-                    "referenced frame `{}` does not match the {} by {} {} image '{}'",
-                    resolved.display(),
-                    geometry.sx,
-                    geometry.sy,
-                    geometry.fmt.format.bytes(),
-                    node.path
-                ),
-            ));
-        }
+        let source = if is_tiff {
+            let image = match (index == 0).then(|| first_image.take()).flatten() {
+                Some(image) => image,
+                None => crate::tiff::Image::open(&resolved, 0).map_err(|error| {
+                    Error::metadata(
+                        path,
+                        format!("referenced frame `{}`: {error}", resolved.display()),
+                    )
+                })?,
+            };
+            let pyramid = image.pyramid();
+            let extent = pyramid.level(0).extent();
+            let channels_ok = if rgb {
+                pyramid.channel_count() == 3
+                    && pyramid
+                        .channels()
+                        .iter()
+                        .all(|channel| channel.format() == geometry.fmt.format)
+            } else {
+                pyramid.channel_count() == 1
+                    && (pyramid.channels()[0].format() == geometry.fmt.format
+                        || (geometry.fmt.half
+                            && pyramid.channels()[0].format() == grana_volume::VoxelFormat::U16))
+            };
+            if extent.x() != geometry.sx || extent.y() != geometry.sy || !channels_ok {
+                return Err(Error::metadata(
+                    path,
+                    format!(
+                        "referenced frame `{}` does not match the {} by {} image '{}'",
+                        resolved.display(),
+                        geometry.sx,
+                        geometry.sy,
+                        node.path
+                    ),
+                ));
+            }
+            FrameSource::Tiff(Box::new(image))
+        } else {
+            let format = still_kind.expect("classified");
+            let (width, height, components, sample) =
+                crate::lif::still::probe(&resolved, format, path)?;
+            let components_ok = if rgb {
+                components == 3
+            } else {
+                components == 1 || components == 3
+            };
+            if width != geometry.sx
+                || height != geometry.sy
+                || !components_ok
+                || sample as u64 != stored_bps
+            {
+                return Err(Error::metadata(
+                    path,
+                    format!(
+                        "referenced frame `{}` does not match the {} by {} image '{}'",
+                        resolved.display(),
+                        geometry.sx,
+                        geometry.sy,
+                        node.path
+                    ),
+                ));
+            }
+            FrameSource::Still {
+                path: resolved,
+                format,
+            }
+        };
         frames.push(FrameFile {
-            image,
-            start,
-            len: plane_bytes,
+            source,
+            start: starts[index],
+            len: segment_len,
+            planes: planes.clone(),
             cache: std::sync::Mutex::new(None),
         });
     }
     Ok(Source::Frames {
-        len: plane_bytes * refs.len() as u64,
+        len: total_len,
         frames,
     })
 }
@@ -1075,12 +1290,47 @@ fn frame_bytes(frame: &FrameFile, path: &Path) -> Result<std::sync::Arc<Vec<u8>>
     {
         return Ok(std::sync::Arc::clone(bytes));
     }
-    let extent = frame.image.pyramid().level(0).extent();
-    let data = frame
-        .image
-        .read_region(0, 0, 0, 0..extent.x(), 0..extent.y(), 0..1)
-        .map_err(|error| Error::read(path, error.to_string()))?;
-    let bytes = std::sync::Arc::new(voxel_bytes(&data));
+    let decoded = match &frame.source {
+        FrameSource::Tiff(image) => {
+            let extent = image.pyramid().level(0).extent();
+            let mut bytes = Vec::with_capacity(frame.len as usize);
+            for plane in &frame.planes {
+                let data = image
+                    .read_region(0, 0, *plane, 0..extent.x(), 0..extent.y(), 0..1)
+                    .map_err(|error| Error::read(path, error.to_string()))?;
+                bytes.extend(voxel_bytes(&data));
+            }
+            bytes
+        }
+        FrameSource::Still { path: file, format } => {
+            let image = crate::lif::still::decode(file, *format, path)?;
+            let stride = image.components * image.sample_bytes;
+            let mut bytes = Vec::with_capacity(
+                frame.planes.len()
+                    * image.width as usize
+                    * image.height as usize
+                    * image.sample_bytes,
+            );
+            for plane in &frame.planes {
+                for pixel in 0..(image.width * image.height) as usize {
+                    let at = pixel * stride + plane * image.sample_bytes;
+                    bytes.extend_from_slice(&image.data[at..at + image.sample_bytes]);
+                }
+            }
+            bytes
+        }
+    };
+    if decoded.len() as u64 != frame.len {
+        return Err(Error::read(
+            path,
+            format!(
+                "the external frame decodes to {} bytes instead of its segment size {}",
+                decoded.len(),
+                frame.len
+            ),
+        ));
+    }
+    let bytes = std::sync::Arc::new(decoded);
     *frame
         .cache
         .lock()
