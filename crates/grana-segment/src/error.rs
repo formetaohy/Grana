@@ -10,6 +10,8 @@ pub enum Error {
     Input { detail: String },
     #[error("the segmentation device is unusable: {detail}")]
     Device { detail: String },
+    #[error("the segmentation model cache lock was poisoned")]
+    Poisoned,
 }
 
 impl Error {

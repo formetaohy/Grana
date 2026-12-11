@@ -1,5 +1,7 @@
 use std::collections::HashMap;
-use std::sync::{Arc, Mutex, MutexGuard};
+use std::sync::Arc;
+
+use grana_sync::{Mutex, MutexGuard};
 
 use grana_geometry::Reframe;
 use grana_measure::{
@@ -3448,9 +3450,7 @@ impl ObjectSet {
     }
 
     fn lock_track_bounds(&self) -> MutexGuard<'_, Option<TrackBounds>> {
-        self.track_bounds
-            .lock()
-            .unwrap_or_else(|error| error.into_inner())
+        self.track_bounds.lock_or_reset(|bounds| *bounds = None)
     }
 
     fn track_bounds_of(&self, metric: TrackColor) -> Option<Extent> {

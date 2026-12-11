@@ -14,4 +14,6 @@ pub enum Error {
     Read { array: String, detail: String },
     #[error("failed to write the OME-Zarr dataset `{path}`: {detail}")]
     Write { path: String, detail: String },
+    #[error("the OME-Zarr store registry lock was poisoned")]
+    Poisoned,
 }

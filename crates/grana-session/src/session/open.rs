@@ -561,7 +561,9 @@ impl Session {
         if let Some(source) = &self.source {
             if let Some(scene) = self.scene.as_ref() {
                 source.set_time(scene.time());
-                source.set_drifts(scene.drifts().clone());
+                if let Err(fault) = source.set_drifts(scene.drifts().clone()) {
+                    self.notices.say(Message::error(Notice::fault(fault)));
+                }
             } else {
                 source.set_time(0);
             }

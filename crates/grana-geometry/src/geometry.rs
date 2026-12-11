@@ -1,9 +1,25 @@
-use std::io::Read;
 use std::sync::Arc;
 
+use grana_codec::Encoder;
 use grana_store::{Decode, Error, SpillStore, SpilledWriter, StoreId, Stored};
 
 use crate::packed::{MeshProbe, PackedMesh};
+
+pub fn write_blob<T: Decode>(stored: &Stored<T>, writer: &mut Encoder<'_>) {
+    match stored {
+        Stored::Resident(payload) => match usize::try_from(payload.stored_bytes()) {
+            Ok(length) => {
+                writer.blob_from_writer(length, &mut |sink| payload.encode_to(sink));
+            }
+            Err(_) => writer.fail("the resident geometry fits in memory"),
+        },
+        Stored::Paged(page) => match page.source() {
+            Ok(Some((length, mut source))) => writer.blob_from(length as usize, &mut source),
+            Ok(None) => writer.fail("the paged geometry keeps its bytes"),
+            Err(error) => writer.fail(&error.to_string()),
+        },
+    }
+}
 
 pub struct Geometry<T> {
     stored: Stored<T>,
@@ -56,12 +72,12 @@ impl MeshGeometry {
         self.stored.load()
     }
 
-    pub fn bytes(&self) -> u64 {
+    pub fn bytes(&self) -> Result<u64, Error> {
         self.stored.bytes()
     }
 
-    pub fn source(&self) -> Option<(u64, Box<dyn Read + Send>)> {
-        self.stored.source()
+    pub fn write_blob(&self, writer: &mut Encoder<'_>) {
+        write_blob(&self.stored, writer);
     }
 
     pub fn replace(&self, payload: PackedMesh) -> Result<Self, Error> {
@@ -152,12 +168,12 @@ impl<T: Decode> Geometry<T> {
         self.stored.load()
     }
 
-    pub fn bytes(&self) -> u64 {
+    pub fn bytes(&self) -> Result<u64, Error> {
         self.stored.bytes()
     }
 
-    pub fn source(&self) -> Option<(u64, Box<dyn Read + Send>)> {
-        self.stored.source()
+    pub fn write_blob(&self, writer: &mut Encoder<'_>) {
+        write_blob(&self.stored, writer);
     }
 
     pub fn replace(&self, payload: T) -> Result<Self, Error> {

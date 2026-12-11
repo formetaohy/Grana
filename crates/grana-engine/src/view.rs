@@ -107,14 +107,14 @@ pub struct RenderedScene {
 
 impl RenderedScene {
     pub fn frame<'a>(&'a self, overlays: &'a [grana_render::Overlay<'a>]) -> SceneFrame<'a> {
-        SceneFrame {
-            versions: self.versions,
-            channels: &self.channels,
-            shading: self.shading,
-            layers: &self.layers,
-            splats: Splats::new(&self.splats),
+        SceneFrame::new(
+            self.versions,
+            &self.channels,
+            self.shading,
+            &self.layers,
+            Splats::new(&self.splats),
             overlays,
-        }
+        )
     }
 
     pub fn splat_count(&self) -> usize {
@@ -492,15 +492,15 @@ pub fn frame(
                 rows.styles(),
                 base,
             );
-            topology.mix(layer.key.digest());
+            topology.mix(layer.key().digest());
             topology.mix(geometry_id.raw());
             topology.mix(stamp.raw());
             topology.mix(count as u64);
             topology.mix(u64::from(base));
-            appearance.mix(layer.look);
+            appearance.mix(layer.look());
             base += count as u32;
             picks.push(PickRows {
-                base: layer.pick_base,
+                base: layer.pick_base(),
                 ids: rows.ids(),
             });
             layers.push(layer);
@@ -548,13 +548,13 @@ pub fn frame(
                 rows.styles(),
                 base,
             );
-            topology.mix(layer.key.digest());
-            topology.mix(layer.geometry);
+            topology.mix(layer.key().digest());
+            topology.mix(layer.geometry());
             topology.mix(count as u64);
             topology.mix(u64::from(base));
             base += count as u32;
             picks.push(PickRows {
-                base: layer.pick_base,
+                base: layer.pick_base(),
                 ids: rows.ids(),
             });
             layers.push(layer);
@@ -597,17 +597,19 @@ fn channel_rows(scene: &Scene, labels: Vec<Option<Labels>>) -> Vec<ChannelRow> {
         .channels
         .iter()
         .enumerate()
-        .map(|(index, channel)| ChannelRow {
-            visible: channel.enabled,
-            opacity: channel.opacity,
-            projection: channel.projection(),
-            intensity: channel.window,
-            gamma: channel.gamma,
-            equalized: channel.equalized,
-            histogram: scene.dataset.channels()[index].histogram_shared(),
-            transfer: channel.transfer().clone(),
-            transfer_digest: channel.transfer_digest(),
-            labels: labels.next().flatten(),
+        .map(|(index, channel)| {
+            ChannelRow::new(
+                channel.enabled,
+                channel.opacity,
+                channel.projection(),
+                channel.window,
+                channel.gamma,
+                channel.equalized,
+                scene.dataset.channels()[index].histogram_shared(),
+                channel.transfer().clone(),
+                channel.transfer_digest(),
+                labels.next().flatten(),
+            )
         })
         .collect()
 }

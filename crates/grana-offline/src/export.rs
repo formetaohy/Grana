@@ -300,21 +300,21 @@ impl Export {
         let info = match renderer.draw(
             device,
             queue,
-            grana_render::Frame {
-                target: &self.draw.1,
-                size: self.viewport.size,
-                camera: &camera,
-                viewport: self.viewport.region,
-                time: scene.time(),
-                region: scene.region,
-                clip: scene.clip,
-                exposure: scene.exposure,
-                scene: &frame,
-                delivery: Delivery::assured(
+            grana_render::Frame::new(
+                &self.draw.1,
+                self.viewport.size,
+                &camera,
+                self.viewport.region,
+                scene.time(),
+                scene.region,
+                scene.clip,
+                scene.exposure,
+                &frame,
+                Delivery::assured(
                     std::num::NonZeroU32::new(self.samples)
                         .expect("an export accumulates at least one sample"),
                 ),
-            },
+            ),
         ) {
             Ok(info) => info,
             Err(error) => return self.fail(Fault::external(error.to_string())),

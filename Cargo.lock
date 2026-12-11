@@ -3419,6 +3419,7 @@ dependencies = [
  "grana-measure",
  "grana-object",
  "grana-store",
+ "grana-sync",
  "grana-volume",
  "grana-warp",
  "rayon",
@@ -3460,6 +3461,7 @@ dependencies = [
  "grana-session",
  "grana-stitch",
  "grana-store",
+ "grana-sync",
  "grana-synth",
  "grana-ui",
  "grana-update",
@@ -3586,6 +3588,7 @@ version = "0.2.3"
 dependencies = [
  "grana-i18n",
  "grana-log",
+ "grana-sync",
 ]
 
 [[package]]
@@ -3630,6 +3633,7 @@ dependencies = [
  "bytemuck",
  "grana-dir",
  "grana-log",
+ "grana-sync",
  "pollster",
  "rayon",
  "wgpu",
@@ -3693,6 +3697,7 @@ dependencies = [
  "grana-exec",
  "grana-geometry",
  "grana-log",
+ "grana-sync",
  "meshopt-pure",
 ]
 
@@ -3714,6 +3719,7 @@ version = "0.2.3"
 dependencies = [
  "grana-i18n",
  "grana-object",
+ "grana-sync",
  "grana-volume",
  "serde",
 ]
@@ -3772,6 +3778,7 @@ dependencies = [
  "grana-file",
  "grana-gpu",
  "grana-i18n",
+ "grana-log",
  "grana-noise",
  "grana-page",
  "grana-raster",
@@ -3868,6 +3875,7 @@ dependencies = [
  "grana-segment",
  "grana-stitch",
  "grana-store",
+ "grana-sync",
  "grana-text",
  "grana-tiff",
  "grana-video",
@@ -3889,6 +3897,7 @@ dependencies = [
  "grana-file",
  "grana-image",
  "grana-raster",
+ "grana-sync",
  "grana-volume",
  "grana-warp",
 ]
@@ -3965,7 +3974,9 @@ version = "0.2.3"
 dependencies = [
  "bytemuck",
  "grana-file",
+ "grana-log",
  "grana-store",
+ "grana-sync",
  "grana-volume",
  "hdf5-pure",
  "openreadout-core",
@@ -4019,6 +4030,7 @@ dependencies = [
  "bytemuck",
  "grana-gpu",
  "grana-optics",
+ "grana-sync",
  "pollster",
  "rayon",
  "wgpu",
@@ -4032,12 +4044,14 @@ dependencies = [
  "grana-display",
  "grana-geometry",
  "grana-i18n",
+ "grana-log",
  "grana-measure",
  "grana-object",
  "grana-optics",
  "grana-profile",
  "grana-raster",
  "grana-store",
+ "grana-sync",
  "grana-volume",
  "grana-warp",
 ]
@@ -4050,6 +4064,8 @@ dependencies = [
  "burn-cubecl",
  "cubek",
  "grana-gpu",
+ "grana-log",
+ "grana-sync",
  "half",
  "rayon",
  "thiserror 2.0.21",
@@ -4088,6 +4104,7 @@ dependencies = [
  "grana-scene",
  "grana-stitch",
  "grana-store",
+ "grana-sync",
  "grana-text",
  "grana-tiff",
  "grana-volume",
@@ -4105,6 +4122,7 @@ dependencies = [
  "grana-exec",
  "grana-file",
  "grana-image",
+ "grana-sync",
  "grana-volume",
  "grana-warp",
  "grana-zarr",
@@ -4121,11 +4139,17 @@ dependencies = [
  "foldhash 0.2.0",
  "fs4",
  "grana-file",
+ "grana-log",
+ "grana-sync",
  "memmap2",
  "rayon",
  "thiserror 2.0.21",
  "xxhash-rust",
 ]
+
+[[package]]
+name = "grana-sync"
+version = "0.2.3"
 
 [[package]]
 name = "grana-synth"
@@ -4156,6 +4180,7 @@ dependencies = [
  "grana-file",
  "grana-ome",
  "grana-store",
+ "grana-sync",
  "grana-volume",
  "rayon",
  "thiserror 2.0.21",
@@ -4211,6 +4236,7 @@ dependencies = [
  "grana-exec",
  "grana-file",
  "grana-raster",
+ "grana-sync",
  "openh264",
  "png",
  "thiserror 2.0.21",
@@ -4241,6 +4267,7 @@ dependencies = [
  "grana-dir",
  "grana-file",
  "grana-log",
+ "grana-sync",
  "thiserror 2.0.21",
  "ureq 3.5.1",
  "xxhash-rust",
@@ -4255,6 +4282,7 @@ dependencies = [
  "grana-net",
  "grana-ome",
  "grana-store",
+ "grana-sync",
  "grana-volume",
  "rayon",
  "serde_json",

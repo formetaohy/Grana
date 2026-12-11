@@ -1,7 +1,7 @@
 use std::sync::Arc;
 
 use grana_object::{ObjectIds, SpotPage, SpotSet};
-use grana_store::{Digest, Page, Payload, SpillStore, SpilledWriter};
+use grana_store::{Digest, Page, SpillStore, SpilledWriter};
 
 use grana_volume::Stretch;
 
@@ -206,6 +206,16 @@ impl std::fmt::Debug for Frame {
     }
 }
 
+fn digests_equal(left: &Page<SpotPage>, right: &Page<SpotPage>) -> bool {
+    match (left.digest(), right.digest()) {
+        (Ok(wanted), Ok(held)) => wanted == held,
+        (Err(error), _) | (_, Err(error)) => {
+            grana_log::alert!("the spot frames cannot be compared: {error}");
+            false
+        }
+    }
+}
+
 impl PartialEq for Frame {
     fn eq(&self, other: &Self) -> bool {
         if self.objects() != other.objects() {
@@ -216,13 +226,23 @@ impl PartialEq for Frame {
                 Arc::ptr_eq(left, right) || left == right
             }
             (Self::Paged { page: left, .. }, Self::Paged { page: right, .. }) => {
-                Arc::ptr_eq(left, right) || left.digest() == right.digest()
+                Arc::ptr_eq(left, right) || digests_equal(left, right)
             }
             (Self::Resident(frame), Self::Paged { page, .. })
             | (Self::Paged { page, .. }, Self::Resident(frame)) => match frame.as_ref() {
-                ObjectFrame::Spots(spots) => {
-                    page.digest() == Digest::of(&SpotPage::new(Arc::clone(spots)).encode())
-                }
+                ObjectFrame::Spots(spots) => match page.digest() {
+                    Ok(wanted) => match Digest::of_payload(&SpotPage::new(Arc::clone(spots))) {
+                        Ok(held) => wanted == held,
+                        Err(error) => {
+                            grana_log::alert!("the spot frames cannot be compared: {error}");
+                            false
+                        }
+                    },
+                    Err(error) => {
+                        grana_log::alert!("the spot frames cannot be compared: {error}");
+                        false
+                    }
+                },
                 ObjectFrame::Surfaces(_) | ObjectFrame::Filaments(_) | ObjectFrame::Cells(_) => {
                     false
                 }

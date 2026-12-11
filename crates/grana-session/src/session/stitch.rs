@@ -193,7 +193,7 @@ impl Session {
             stitch.series,
         );
         let (sender, outcome) = mpsc::channel();
-        let job = Executor::lane(Role::Compute).submit(move |cancel| {
+        let job = match Executor::lane(Role::Compute).submit(move |cancel| {
             let (folder, output, rows, columns, channel, series) = request;
             let written = grana_stitch::folder(&folder)
                 .and_then(|folder| {
@@ -219,7 +219,13 @@ impl Session {
                 })
                 .map_err(|error| grana_i18n::Fault::external(error.to_string()));
             let _ = sender.send(written);
-        });
+        }) {
+            Ok(job) => job,
+            Err(fault) => {
+                grana_log::alert!("{fault}");
+                return false;
+            }
+        };
         stitch.running = Some(Running { job, outcome });
         true
     }

@@ -9,7 +9,7 @@ const CAPACITY: usize = 32;
 
 pub(crate) struct Task<T> {
     events: Pipe<T>,
-    job: Job,
+    job: Option<Job>,
 }
 
 impl<T: Send + 'static> Task<T> {
@@ -18,12 +18,18 @@ impl<T: Send + 'static> Task<T> {
         work: impl FnOnce(&AtomicBool, &mut dyn FnMut(T)) + Send + 'static,
     ) -> Self {
         let (sender, events) = Pipe::new(CAPACITY);
-        let job = Executor::lane(role).submit(move |cancel| {
+        let job = match Executor::lane(role).submit(move |cancel| {
             let mut sink = |event: T| {
                 sender.send_until(event, || cancel.cancelled());
             };
             work(cancel, &mut sink);
-        });
+        }) {
+            Ok(job) => Some(job),
+            Err(fault) => {
+                grana_log::alert!("{fault}");
+                None
+            }
+        };
         Self { events, job }
     }
 
@@ -32,7 +38,9 @@ impl<T: Send + 'static> Task<T> {
     }
 
     pub(crate) fn settle(&mut self) {
-        self.job.cancel();
+        if let Some(job) = &self.job {
+            job.cancel();
+        }
         loop {
             match self.events.poll() {
                 Poll::Closed => break,
@@ -46,7 +54,9 @@ impl<T: Send + 'static> Task<T> {
 
 impl<T> Drop for Task<T> {
     fn drop(&mut self) {
-        self.job.cancel();
+        if let Some(job) = &self.job {
+            job.cancel();
+        }
     }
 }
 

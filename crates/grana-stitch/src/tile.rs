@@ -1,6 +1,8 @@
 use std::cmp::Ordering;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
+
+use grana_sync::Mutex;
 
 use grana_file::Stamp;
 use grana_image::{Image, Source};
@@ -144,7 +146,7 @@ fn series_of(files: &[PathBuf]) -> Result<usize, Error> {
 }
 
 fn cached(path: &Path, stamp: Option<Stamp>) -> Option<Arc<Folder>> {
-    let cache = cache().lock().ok()?;
+    let cache = cache().lock_or_reset(|cache| cache.clear());
     cache
         .iter()
         .find(|entry| entry.0 == path && entry.1 == stamp)
@@ -152,9 +154,7 @@ fn cached(path: &Path, stamp: Option<Stamp>) -> Option<Arc<Folder>> {
 }
 
 fn store(path: &Path, stamp: Option<Stamp>, folder: Arc<Folder>) {
-    let Ok(mut cache) = cache().lock() else {
-        return;
-    };
+    let mut cache = cache().lock_or_reset(|cache| cache.clear());
     cache.retain(|entry| entry.0 != path);
     cache.push((path.to_path_buf(), stamp, folder));
     while cache.len() > CACHE_LIMIT {

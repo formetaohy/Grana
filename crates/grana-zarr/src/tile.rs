@@ -1,9 +1,10 @@
 use std::collections::HashMap;
 use std::ops::Range;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Arc, OnceLock};
 
 use grana_store::{Pages, Pool};
+use grana_sync::Mutex;
 use grana_volume::{Extent, NoData, VoxelData};
 use zarrs::array::{Array, ArraySubset};
 use zarrs::storage::ReadableStorageTraits;
@@ -149,7 +150,7 @@ pub(crate) fn dataset(tag: &str) -> u32 {
     let mut datasets = DATASETS
         .get_or_init(|| Mutex::new(Datasets::default()))
         .lock()
-        .unwrap_or_else(|error| error.into_inner());
+        .expect("the dataset registry lock was poisoned");
     if let Some(id) = datasets.ids.get(tag) {
         return *id;
     }

@@ -1,6 +1,8 @@
 use std::collections::VecDeque;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock};
+use std::sync::{Arc, OnceLock};
+
+use grana_sync::{Condvar, Mutex, MutexGuard};
 
 use crate::cancel::Cancel;
 
@@ -112,9 +114,23 @@ struct Shard {
     queue: Mutex<Queue>,
 }
 
+fn poisoned() -> grana_i18n::Fault {
+    grana_i18n::Fault::InternalFault {
+        subject: "the executor".to_string(),
+        detail: "a lock was poisoned by a panicked holder".to_string(),
+    }
+}
+
+fn shut() -> grana_i18n::Fault {
+    grana_i18n::Fault::InternalFault {
+        subject: "the executor".to_string(),
+        detail: "the executor is shut down".to_string(),
+    }
+}
+
 impl Shard {
-    fn lock(&self) -> MutexGuard<'_, Queue> {
-        self.queue.lock().unwrap_or_else(|error| error.into_inner())
+    fn lock(&self) -> Result<MutexGuard<'_, Queue>, grana_i18n::Fault> {
+        self.queue.lock().map_err(|_| poisoned())
     }
 }
 
@@ -167,7 +183,10 @@ impl Executor {
         &lanes[role.index()]
     }
 
-    pub fn submit(&self, work: impl FnOnce(&Cancel) + Send + 'static) -> Job {
+    pub fn submit(
+        &self,
+        work: impl FnOnce(&Cancel) + Send + 'static,
+    ) -> Result<Job, grana_i18n::Fault> {
         self.submit_with(Priority::Immediate, work)
     }
 
@@ -175,14 +194,16 @@ impl Executor {
         &self,
         priority: Priority,
         work: impl FnOnce(&Cancel) + Send + 'static,
-    ) -> Job {
+    ) -> Result<Job, grana_i18n::Fault> {
+        if self.inner.closed.load(Ordering::Relaxed) {
+            return Err(shut());
+        }
         let cancel = Cancel::new();
         let shard = self.shard();
-        let mut queue = self.inner.shards[shard].lock();
-        assert!(
-            !self.inner.closed.load(Ordering::Relaxed),
-            "an executor accepts work until its caller releases it"
-        );
+        let mut queue = self.inner.shards[shard].lock()?;
+        if self.inner.closed.load(Ordering::Relaxed) {
+            return Err(shut());
+        }
         queue.push(
             priority,
             Task {
@@ -192,10 +213,16 @@ impl Executor {
         );
         drop(queue);
         self.wake();
-        Job { cancel }
+        Ok(Job { cancel })
     }
 
-    pub fn submit_batch<T, F>(&self, priority: Priority, items: Vec<T>, size: usize, work: F) -> Job
+    pub fn submit_batch<T, F>(
+        &self,
+        priority: Priority,
+        items: Vec<T>,
+        size: usize,
+        work: F,
+    ) -> Result<Job, grana_i18n::Fault>
     where
         T: Send + 'static,
         F: Fn(&Cancel, T) + Send + Sync + 'static,
@@ -203,12 +230,11 @@ impl Executor {
         assert!(size > 0, "a batch task runs at least one item");
         let cancel = Cancel::new();
         if items.is_empty() {
-            return Job { cancel };
+            return Ok(Job { cancel });
         }
-        assert!(
-            !self.inner.closed.load(Ordering::Relaxed),
-            "an executor accepts work until its caller releases it"
-        );
+        if self.inner.closed.load(Ordering::Relaxed) {
+            return Err(shut());
+        }
         let work = Arc::new(work);
         let mut rest = items;
         let mut parts = Vec::new();
@@ -221,7 +247,10 @@ impl Executor {
             let work = Arc::clone(&work);
             let token = cancel.clone();
             let shard = self.shard();
-            let mut queue = self.inner.shards[shard].lock();
+            let mut queue = self.inner.shards[shard].lock()?;
+            if self.inner.closed.load(Ordering::Relaxed) {
+                return Err(shut());
+            }
             queue.push(
                 priority,
                 Task {
@@ -236,7 +265,7 @@ impl Executor {
             drop(queue);
             self.wake();
         }
-        Job { cancel }
+        Ok(Job { cancel })
     }
 
     fn shard(&self) -> usize {
@@ -247,11 +276,7 @@ impl Executor {
         if self.inner.idle.load(Ordering::Relaxed) == 0 {
             return;
         }
-        let _held = self
-            .inner
-            .sleeper
-            .lock()
-            .unwrap_or_else(|error| error.into_inner());
+        let _held = self.inner.sleeper.lock_or_reset(|held| *held = ());
         self.inner.ready.notify_all();
     }
 }
@@ -259,11 +284,7 @@ impl Executor {
 impl Drop for Executor {
     fn drop(&mut self) {
         self.inner.closed.store(true, Ordering::Relaxed);
-        let _held = self
-            .inner
-            .sleeper
-            .lock()
-            .unwrap_or_else(|error| error.into_inner());
+        let _held = self.inner.sleeper.lock_or_reset(|held| *held = ());
         self.inner.ready.notify_all();
     }
 }
@@ -280,46 +301,58 @@ fn serve(inner: &Inner, index: usize) {
 
 fn take(inner: &Inner, index: usize) -> Option<Task> {
     loop {
-        if let Some(task) = take_ready(inner, index) {
-            return Some(task);
+        match take_ready(inner, index) {
+            Ok(Some(task)) => return Some(task),
+            Ok(None) => {}
+            Err(fault) => {
+                grana_log::alert!("{fault}");
+                return None;
+            }
         }
         inner.idle.fetch_add(1, Ordering::SeqCst);
-        let held = inner
-            .sleeper
-            .lock()
-            .unwrap_or_else(|error| error.into_inner());
-        if let Some(task) = take_ready(inner, index) {
-            inner.idle.fetch_sub(1, Ordering::SeqCst);
-            return Some(task);
+        let held = inner.sleeper.lock_or_reset(|held| *held = ());
+        match take_ready(inner, index) {
+            Ok(Some(task)) => {
+                inner.idle.fetch_sub(1, Ordering::SeqCst);
+                return Some(task);
+            }
+            Ok(None) => {}
+            Err(fault) => {
+                inner.idle.fetch_sub(1, Ordering::SeqCst);
+                grana_log::alert!("{fault}");
+                return None;
+            }
         }
         if inner.closed.load(Ordering::Relaxed) {
             inner.idle.fetch_sub(1, Ordering::SeqCst);
             return None;
         }
-        drop(
-            inner
-                .ready
-                .wait(held)
-                .unwrap_or_else(|error| error.into_inner()),
-        );
+        match inner.ready.wait(held) {
+            Ok(guard) => drop(guard),
+            Err(_) => {
+                grana_log::alert!("{}", poisoned());
+                inner.idle.fetch_sub(1, Ordering::SeqCst);
+                return None;
+            }
+        }
         inner.idle.fetch_sub(1, Ordering::SeqCst);
     }
 }
 
-fn take_ready(inner: &Inner, index: usize) -> Option<Task> {
-    if let Some(task) = inner.shards[index].lock().pop() {
-        return Some(task);
+fn take_ready(inner: &Inner, index: usize) -> Result<Option<Task>, grana_i18n::Fault> {
+    if let Some(task) = inner.shards[index].lock()?.pop() {
+        return Ok(Some(task));
     }
     let count = inner.shards.len();
     for offset in 1..count {
         let shard = (index + offset) % count;
-        let mut queue = inner.shards[shard].lock();
+        let mut queue = inner.shards[shard].lock()?;
         if queue.vacant() {
             continue;
         }
         if let Some(task) = queue.pop() {
-            return Some(task);
+            return Ok(Some(task));
         }
     }
-    None
+    Ok(None)
 }

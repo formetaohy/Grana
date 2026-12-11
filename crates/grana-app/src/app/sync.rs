@@ -13,6 +13,7 @@ impl App {
             budget: self.workspace.settings.budget(),
             check: self.update.automatic(),
             last: self.update.last(),
+            unreadable: self.preference.unreadable,
         };
         if preference == self.preference {
             return;

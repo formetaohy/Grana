@@ -2,7 +2,9 @@ use std::fs::{File, OpenOptions};
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, Once};
+use std::sync::{Arc, Once};
+
+use grana_sync::Mutex;
 use std::time::Duration;
 
 use memmap2::MmapMut;
@@ -210,8 +212,9 @@ fn claim(path: &Path, bytes: u64) -> Result<u64, Error> {
             directory.display()
         ),
     })?;
-    let mut reserved = RESERVED.lock().unwrap_or_else(|error| error.into_inner());
-    if available < *reserved + bytes + MARGIN {
+    let mut reserved = RESERVED.lock()?;
+    let demand = (*reserved).saturating_add(bytes).saturating_add(MARGIN);
+    if available < demand {
         return Err(Error::Space {
             path: path.to_path_buf(),
             detail: format!(
@@ -223,13 +226,17 @@ fn claim(path: &Path, bytes: u64) -> Result<u64, Error> {
             ),
         });
     }
-    *reserved += bytes;
+    *reserved = (*reserved).saturating_add(bytes);
     Ok(bytes)
 }
 
 fn release(bytes: u64) {
-    let mut reserved = RESERVED.lock().unwrap_or_else(|error| error.into_inner());
-    *reserved = reserved.saturating_sub(bytes);
+    match RESERVED.lock() {
+        Ok(mut reserved) => *reserved = reserved.saturating_sub(bytes),
+        Err(error) => {
+            grana_log::alert!("the spill reservation release failed: {error}");
+        }
+    }
 }
 
 fn map(path: &Path, file: &File) -> Result<MmapMut, Error> {

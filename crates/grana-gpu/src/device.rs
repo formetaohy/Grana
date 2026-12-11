@@ -1,4 +1,6 @@
-use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
+use std::sync::{Arc, OnceLock};
+
+use grana_sync::{Mutex, MutexGuard, Poisoned};
 
 use wgpu::{
     Adapter, Backends, CurrentSurfaceTexture, Device, DeviceDescriptor, ExperimentalFeatures,
@@ -76,6 +78,20 @@ pub fn report(kind: LostKind, detail: String) {
     shared().record(kind, detail);
 }
 
+fn poisoned(state: &mut LostState) {
+    *state = LostState {
+        report: Some(LostReport {
+            kind: LostKind::Lost,
+            detail: "the device health lock was poisoned by a panicked holder".to_string(),
+        }),
+        pressure: true,
+        wake: None,
+    };
+    grana_log::alert!(
+        "the graphics device health lock was poisoned; the device is treated as lost"
+    );
+}
+
 impl Lost {
     fn watch(device: &Device) -> Self {
         let lost = shared();
@@ -113,13 +129,13 @@ impl Lost {
     }
 
     pub fn wake_with(&self, wake: impl Fn() + Send + Sync + 'static) {
-        let mut state = self.0.lock().unwrap_or_else(|error| error.into_inner());
+        let mut state = self.0.lock_or_reset(poisoned);
         state.wake = Some(Arc::new(wake));
     }
 
     fn press(&self, detail: String) {
         let wake = {
-            let mut state = self.0.lock().unwrap_or_else(|error| error.into_inner());
+            let mut state = self.0.lock_or_reset(poisoned);
             if state.report.is_some() {
                 return;
             }
@@ -133,22 +149,16 @@ impl Lost {
     }
 
     pub fn pressured(&self) -> bool {
-        self.0
-            .lock()
-            .unwrap_or_else(|error| error.into_inner())
-            .pressure
+        self.0.lock_or_reset(poisoned).pressure
     }
 
     pub fn relieve(&self) {
-        self.0
-            .lock()
-            .unwrap_or_else(|error| error.into_inner())
-            .pressure = false;
+        self.0.lock_or_reset(poisoned).pressure = false;
     }
 
     fn record(&self, kind: LostKind, detail: String) {
         let wake = {
-            let mut state = self.0.lock().unwrap_or_else(|error| error.into_inner());
+            let mut state = self.0.lock_or_reset(poisoned);
             if state.report.is_some() {
                 return;
             }
@@ -162,11 +172,7 @@ impl Lost {
     }
 
     pub fn reason(&self) -> Option<LostReport> {
-        self.0
-            .lock()
-            .unwrap_or_else(|error| error.into_inner())
-            .report
-            .clone()
+        self.0.lock_or_reset(poisoned).report.clone()
     }
 }
 
@@ -378,34 +384,47 @@ impl Gpu {
     }
 }
 
-fn held() -> MutexGuard<'static, Option<Arc<Graphics>>> {
+fn held() -> Result<MutexGuard<'static, Option<Arc<Graphics>>>, Poisoned> {
     static HELD: OnceLock<Mutex<Option<Arc<Graphics>>>> = OnceLock::new();
-    HELD.get_or_init(|| Mutex::new(None))
-        .lock()
-        .unwrap_or_else(|error| error.into_inner())
+    HELD.get_or_init(|| Mutex::new(None)).lock()
 }
 
 pub fn persist() {
-    if let Some(graphics) = held().as_ref() {
+    let graphics = match held() {
+        Ok(held) => held.as_ref().map(Arc::clone),
+        Err(error) => {
+            grana_log::alert!("the shared graphics device lock failed: {error}");
+            None
+        }
+    };
+    if let Some(graphics) = graphics {
         graphics.pipelines().persist();
     }
 }
 
 fn open(surface: Option<&Surface<'static>>) -> Result<Arc<Graphics>, String> {
-    let mut held = held();
-    if let Some(graphics) = held.as_ref() {
-        if let Some(surface) = surface
-            && !graphics.adapter.is_surface_supported(surface)
-        {
-            return Err(
-                "the shared graphics adapter cannot present to this window; the process already holds a device without surface support"
-                    .to_string(),
-            );
+    {
+        let held =
+            held().map_err(|_| "the shared graphics device lock was poisoned".to_string())?;
+        if let Some(graphics) = held.as_ref() {
+            if let Some(surface) = surface
+                && !graphics.adapter.is_surface_supported(surface)
+            {
+                return Err(
+                    "the shared graphics adapter cannot present to this window; the process already holds a device without surface support"
+                        .to_string(),
+                );
+            }
+            return Ok(Arc::clone(graphics));
         }
-        return Ok(Arc::clone(graphics));
     }
     let graphics = acquire(surface)?;
     let opened = Arc::new(graphics);
+    let mut held =
+        held().map_err(|_| "the shared graphics device lock was poisoned".to_string())?;
+    if let Some(existing) = held.as_ref() {
+        return Ok(Arc::clone(existing));
+    }
     *held = Some(Arc::clone(&opened));
     Ok(opened)
 }

@@ -11,6 +11,7 @@ grana-file = { workspace = true }
 grana-warp = { workspace = true }
 grana-image = { workspace = true }
 grana-raster = { workspace = true }
+grana-sync = { workspace = true }
 grana-volume = { workspace = true }
 
 [lints]

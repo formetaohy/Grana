@@ -57,6 +57,7 @@ pub(crate) struct Preference {
     pub budget: Option<u64>,
     pub check: bool,
     pub last: Option<u64>,
+    pub unreadable: bool,
 }
 
 impl Default for Preference {
@@ -67,6 +68,7 @@ impl Default for Preference {
             budget: None,
             check: true,
             last: None,
+            unreadable: false,
         }
     }
 }
@@ -76,8 +78,22 @@ impl Preference {
         let Some(path) = storage() else {
             return Self::default();
         };
-        let Ok(text) = std::fs::read_to_string(&path) else {
-            return Self::default();
+        let text = match std::fs::read_to_string(&path) {
+            Ok(text) => text,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                return Self::default();
+            }
+            Err(error) => {
+                grana_log::error!(
+                    target: "grana::preference",
+                    path = %path.display(),
+                    "the preferences file cannot be read ({error}); defaults apply and the file is preserved"
+                );
+                return Self {
+                    unreadable: true,
+                    ..Self::default()
+                };
+            }
         };
         let text = text.trim_start_matches('\u{feff}');
         let Ok(stored) = toml::from_str::<Stored>(text) else {
@@ -86,7 +102,10 @@ impl Preference {
                 path = %path.display(),
                 "the preferences file does not decode; defaults apply"
             );
-            return Self::default();
+            return Self {
+                unreadable: true,
+                ..Self::default()
+            };
         };
         let update = stored.update.unwrap_or(StoredUpdate {
             check: None,
@@ -98,10 +117,16 @@ impl Preference {
             budget: stored.budget.filter(|bytes| *bytes > 0),
             check: update.check.unwrap_or(true),
             last: update.last,
+            unreadable: false,
         }
     }
 
     pub(crate) fn save(self) -> Result<(), String> {
+        if self.unreadable {
+            return Err(
+                "the preferences file could not be read; refusing to overwrite it".to_string(),
+            );
+        }
         let Some(path) = storage() else {
             return Ok(());
         };

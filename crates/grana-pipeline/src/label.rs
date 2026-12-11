@@ -1,4 +1,6 @@
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
+
+use grana_sync::Mutex;
 
 use grana_i18n::Fault;
 use grana_object::{LabelRaster, Shape};
@@ -77,12 +79,11 @@ impl Labeling {
     }
 
     fn frame(&self, time: u32) -> Result<Arc<FrameShape>, Fault> {
-        let mut frames = self
-            .frames
-            .lock()
-            .unwrap_or_else(|error| error.into_inner());
-        if let Some((_, held)) = frames.iter().find(|(frame, _)| *frame == time) {
-            return Ok(Arc::clone(held));
+        {
+            let frames = self.frames.lock_or_reset(|frames| frames.clear());
+            if let Some((_, held)) = frames.iter().find(|(frame, _)| *frame == time) {
+                return Ok(Arc::clone(held));
+            }
         }
         let held_frame = self.source.frame(time)?;
         let Some(frame) = held_frame else {
@@ -97,6 +98,10 @@ impl Labeling {
                 .map_err(|error| Fault::external(error.to_string()))?,
             visible,
         });
+        let mut frames = self.frames.lock_or_reset(|frames| frames.clear());
+        if let Some((_, existing)) = frames.iter().find(|(frame, _)| *frame == time) {
+            return Ok(Arc::clone(existing));
+        }
         if frames.len() == CACHED_FRAMES {
             frames.remove(0);
         }

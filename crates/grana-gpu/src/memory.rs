@@ -1,4 +1,6 @@
-use std::sync::{Mutex, OnceLock};
+use std::sync::OnceLock;
+
+use grana_sync::Mutex;
 use std::time::{Duration, Instant};
 
 use wgpu::{AdapterInfo, DeviceType};
@@ -149,7 +151,7 @@ fn video(vendor: u32, device: u32) -> Option<[Pool; 2]> {
     static CACHE: Mutex<Option<VideoReading>> = Mutex::new(None);
     let key = (vendor, device);
     {
-        let cached = CACHE.lock().unwrap_or_else(|error| error.into_inner());
+        let cached = CACHE.lock_or_reset(|cached| *cached = None);
         if let Some(reading) = cached.as_ref()
             && reading.key == key
             && reading.at.elapsed() < REFRESH
@@ -158,7 +160,7 @@ fn video(vendor: u32, device: u32) -> Option<[Pool; 2]> {
         }
     }
     let pools = measure(vendor, device);
-    let mut cached = CACHE.lock().unwrap_or_else(|error| error.into_inner());
+    let mut cached = CACHE.lock_or_reset(|cached| *cached = None);
     *cached = Some(VideoReading {
         key,
         at: Instant::now(),

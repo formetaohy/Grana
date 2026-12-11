@@ -12,6 +12,7 @@ grana-file = { workspace = true }
 grana-net = { workspace = true }
 grana-ome = { workspace = true }
 grana-store = { workspace = true }
+grana-sync = { workspace = true }
 grana-volume = { workspace = true }
 rayon = { workspace = true }
 serde_json = { workspace = true }

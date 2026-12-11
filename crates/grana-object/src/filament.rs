@@ -2,6 +2,7 @@ use std::sync::Arc;
 
 use crate::{IntensityTable, ObjectId, ObjectIds};
 use glam::Vec3;
+use grana_codec::Encoder;
 use grana_geometry::{Bounds, Mesh, MeshGeometry, MeshProbe, PackedMesh, Reframe};
 use grana_i18n::Fault;
 use grana_store::SpillStore;
@@ -441,8 +442,8 @@ impl FilamentSet {
         self.geometry.load()
     }
 
-    pub fn geometry_source(&self) -> Option<(u64, Box<dyn std::io::Read + Send>)> {
-        self.geometry.source()
+    pub fn write_geometry_blob(&self, writer: &mut Encoder<'_>) {
+        self.geometry.write_blob(writer);
     }
 
     pub fn reidentified(&self, ids: ObjectIds) -> Self {
@@ -520,7 +521,7 @@ impl FilamentSet {
         })
     }
 
-    pub fn bytes(&self) -> u64 {
+    pub fn bytes(&self) -> Result<u64, grana_store::Error> {
         self.geometry.bytes()
     }
 

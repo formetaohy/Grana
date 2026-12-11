@@ -11,6 +11,8 @@ crc32fast = { workspace = true }
 foldhash = { workspace = true }
 fs4 = { workspace = true }
 grana-file = { workspace = true }
+grana-log = { workspace = true }
+grana-sync = { workspace = true }
 memmap2 = { workspace = true }
 rayon = { workspace = true }
 thiserror = { workspace = true }

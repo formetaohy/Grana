@@ -31,17 +31,17 @@ pub(crate) fn draw(
     renderer.draw(
         device,
         queue,
-        Frame {
+        Frame::new(
             target,
-            size: view.size,
-            camera: view.camera,
-            viewport: [0, 0, view.size[0], view.size[1]],
-            time: view.scene.time(),
-            region: view.scene.region,
-            clip: view.scene.clip,
-            exposure: view.scene.exposure,
-            scene: &scene,
-            delivery: view.delivery,
-        },
+            view.size,
+            view.camera,
+            [0, 0, view.size[0], view.size[1]],
+            view.scene.time(),
+            view.scene.region,
+            view.scene.clip,
+            view.scene.exposure,
+            &scene,
+            view.delivery,
+        ),
     )
 }

@@ -10,6 +10,7 @@ repository.workspace = true
 grana-file = { workspace = true }
 grana-dir = { workspace = true }
 grana-log = { workspace = true }
+grana-sync = { workspace = true }
 thiserror = { workspace = true }
 ureq = { workspace = true }
 xxhash-rust = { workspace = true }

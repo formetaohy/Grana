@@ -104,12 +104,14 @@ impl Update {
         let current = grana_update::current();
         let (sender, events) = Pipe::new(CAPACITY);
         let wake = self.wake.clone();
-        self.executor.submit(move |_| {
+        if let Err(fault) = self.executor.submit(move |_| {
             let result = grana_update::check(&source, &current);
             if sender.send(Event::Checked(result)) {
                 let _ = wake.send_event(Wake::Redraw);
             }
-        });
+        }) {
+            grana_log::alert!("{fault}");
+        }
         self.running = Some(Running {
             cancel: Arc::new(AtomicBool::new(false)),
             events,
@@ -138,7 +140,7 @@ impl Update {
         let (sender, events) = Pipe::new(CAPACITY);
         let completion = sender.clone();
         let wake = self.wake.clone();
-        self.executor.submit(move |_| {
+        if let Err(fault) = self.executor.submit(move |_| {
             let mut sent = 0;
             let mut report = |done: u64, total: u64| {
                 if done < sent + STEP && (total == 0 || done < total) {
@@ -155,7 +157,9 @@ impl Update {
             if completion.send(Event::Staged(result)) {
                 let _ = wake.send_event(Wake::Redraw);
             }
-        });
+        }) {
+            grana_log::alert!("{fault}");
+        }
         self.running = Some(Running { cancel, events });
         self.phase = UpdatePhase::Downloading;
         self.progress = Some((0, 0));

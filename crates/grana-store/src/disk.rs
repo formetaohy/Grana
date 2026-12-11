@@ -4,7 +4,9 @@ use std::fs::File;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Arc, OnceLock};
+
+use grana_sync::Mutex;
 
 use grana_file::modified;
 
@@ -72,7 +74,7 @@ impl DiskCache {
         Ok(Self {
             root: root.to_path_buf(),
             staging,
-            bytes: accounting(root),
+            bytes: accounting(root)?,
             recent: Mutex::new(HashMap::new()),
             tick: AtomicU64::new(0),
             budget,
@@ -148,7 +150,7 @@ impl DiskCache {
                 remove(&path, false)?;
             }
         }
-        reset(root);
+        reset(root).map_err(|error| std::io::Error::other(error.to_string()))?;
         Ok(freed)
     }
 
@@ -158,31 +160,29 @@ impl DiskCache {
 
     fn touch(&self, path: &Path) {
         let tick = self.tick.fetch_add(1, Ordering::Relaxed) + 1;
-        let mut recent = self
-            .recent
-            .lock()
-            .unwrap_or_else(|error| error.into_inner());
+        let mut recent = self.recent.lock_or_reset(|recent| recent.clear());
         recent.insert(path.to_path_buf(), tick);
     }
 
     fn forget(&self, path: &Path) {
         self.recent
-            .lock()
-            .unwrap_or_else(|error| error.into_inner())
+            .lock_or_reset(|recent| recent.clear())
             .remove(path);
     }
 
     fn grow(&self, length: u64, replaced: u64) {
-        let mut guard = self.bytes.lock().unwrap_or_else(|error| error.into_inner());
+        let mut guard = self.bytes.lock_or_reset(|total| *total = None);
         if guard.is_none() {
             drop(guard);
             let scanned = self.scan();
-            guard = self.bytes.lock().unwrap_or_else(|error| error.into_inner());
+            guard = self.bytes.lock_or_reset(|total| *total = None);
             if guard.is_none() {
                 *guard = Some(scanned);
             }
         }
-        let total = guard.as_mut().expect("the scan seeds the total");
+        let Some(total) = guard.as_mut() else {
+            return;
+        };
         *total = total.saturating_sub(replaced).saturating_add(length);
         let over = *total > self.budget;
         drop(guard);
@@ -200,14 +200,14 @@ impl DiskCache {
         entries.sort_by_key(|entry| entry.0);
         for (_, length, path) in entries {
             {
-                let guard = self.bytes.lock().unwrap_or_else(|error| error.into_inner());
+                let guard = self.bytes.lock_or_reset(|total| *total = None);
                 if guard.as_ref().is_some_and(|total| *total <= self.retain) {
                     return;
                 }
             }
             if std::fs::remove_file(&path).is_ok() {
                 self.forget(&path);
-                let mut guard = self.bytes.lock().unwrap_or_else(|error| error.into_inner());
+                let mut guard = self.bytes.lock_or_reset(|total| *total = None);
                 if let Some(total) = guard.as_mut() {
                     *total = total.saturating_sub(length);
                 }
@@ -216,11 +216,7 @@ impl DiskCache {
     }
 
     fn entries(&self) -> Vec<(Recency, u64, PathBuf)> {
-        let recent = self
-            .recent
-            .lock()
-            .unwrap_or_else(|error| error.into_inner())
-            .clone();
+        let recent = self.recent.lock_or_reset(|recent| recent.clear()).clone();
         let mut entries = Vec::new();
         let Ok(directories) = std::fs::read_dir(&self.root) else {
             return entries;
@@ -263,12 +259,11 @@ struct Recency {
     stamp: u128,
 }
 
-fn accounting(root: &Path) -> Accounting {
+fn accounting(root: &Path) -> Result<Accounting, Error> {
     let mut accounts = ACCOUNTING
         .get_or_init(|| Mutex::new(HashMap::new()))
-        .lock()
-        .unwrap_or_else(|error| error.into_inner());
-    Arc::clone(accounts.entry(root.to_path_buf()).or_default())
+        .lock()?;
+    Ok(Arc::clone(accounts.entry(root.to_path_buf()).or_default()))
 }
 
 fn directory_bytes(path: &Path) -> u64 {
@@ -304,12 +299,12 @@ fn remove(path: &Path, directory: bool) -> std::io::Result<()> {
     }
 }
 
-fn reset(root: &Path) {
+fn reset(root: &Path) -> Result<(), Error> {
     let accounts = ACCOUNTING
         .get_or_init(|| Mutex::new(HashMap::new()))
-        .lock()
-        .unwrap_or_else(|error| error.into_inner());
+        .lock()?;
     if let Some(account) = accounts.get(root) {
-        *account.lock().unwrap_or_else(|error| error.into_inner()) = Some(0);
+        *account.lock_or_reset(|total| *total = None) = Some(0);
     }
+    Ok(())
 }

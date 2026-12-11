@@ -91,7 +91,7 @@ impl Storage {
         self.freed = None;
         let sender = self.sender.clone();
         let wake = self.wake.clone();
-        self.executor.submit_with(Priority::Background, move |_| {
+        if let Err(fault) = self.executor.submit_with(Priority::Background, move |_| {
             let result = grana_image::clear_cache()
                 .and_then(|pyramid| {
                     grana_pipeline::surface::clear_cache().map(|surface| pyramid + surface)
@@ -100,7 +100,9 @@ impl Storage {
             if sender.send(Event::Cleared(result)) {
                 let _ = wake.send_event(Wake::Redraw);
             }
-        });
+        }) {
+            grana_log::alert!("{fault}");
+        }
     }
 
     pub(super) fn poll(&mut self) -> bool {
@@ -148,7 +150,7 @@ impl Storage {
             grana_image::cache_root(),
             grana_pipeline::surface::cache_root(),
         ];
-        self.executor.submit_with(Priority::Background, move |_| {
+        if let Err(fault) = self.executor.submit_with(Priority::Background, move |_| {
             let bytes = roots
                 .iter()
                 .flatten()
@@ -157,6 +159,8 @@ impl Storage {
             if sender.send(Event::Measured(bytes)) {
                 let _ = wake.send_event(Wake::Redraw);
             }
-        });
+        }) {
+            grana_log::alert!("{fault}");
+        }
     }
 }

@@ -215,6 +215,10 @@ pub(crate) struct Sections {
     style: StyleTable,
     corners: Vec<[f32; 2]>,
     quad_styles: Vec<u32>,
+    cut_seconds: f64,
+    write_seconds: f64,
+    hits: usize,
+    misses: usize,
 }
 
 impl Sections {
@@ -306,7 +310,15 @@ impl Sections {
             style: StyleTable::new(device),
             corners: Vec::new(),
             quad_styles: Vec::new(),
+            cut_seconds: 0.0,
+            write_seconds: 0.0,
+            hits: 0,
+            misses: 0,
         }
+    }
+
+    pub(crate) fn probe(&self) -> (f64, f64, usize, usize) {
+        (self.cut_seconds, self.write_seconds, self.hits, self.misses)
     }
 
     pub(crate) fn clear(&mut self) {
@@ -338,14 +350,22 @@ impl Sections {
         let key = plane.map(PlaneKey::of);
         let visibility = self.visibility(scene);
         let geometry = geometry_stamp(key, visibility);
+        self.cut_seconds = 0.0;
+        self.write_seconds = 0.0;
+        self.hits = 0;
+        self.misses = 0;
         if self.geometry != Some(geometry) {
             self.geometry = Some(geometry);
             self.corners.clear();
             self.quad_styles.clear();
+            let cut_started = std::time::Instant::now();
             if let Some(plane) = plane {
                 self.cut(scene, plane);
             }
+            self.cut_seconds = cut_started.elapsed().as_secs_f64();
+            let write_started = std::time::Instant::now();
             self.write_geometry(device, upload, layouts);
+            self.write_seconds = write_started.elapsed().as_secs_f64();
         }
         let Some(plane) = plane else {
             return;
@@ -455,6 +475,7 @@ impl Sections {
                 pinned.insert(key);
                 let corners = match self.segments.get(&key) {
                     Some(segment) => {
+                        self.hits += 1;
                         let corners = Arc::clone(&segment.corners);
                         self.clock += 1;
                         let seq = self.clock;
@@ -464,6 +485,7 @@ impl Sections {
                         corners
                     }
                     None => {
+                        self.misses += 1;
                         quads.clear();
                         self.cutter
                             .cut_indexed(&layer.mesh, object, &plane, index, &mut quads);

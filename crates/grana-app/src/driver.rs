@@ -43,6 +43,8 @@ struct Step {
     keyframe: Option<f32>,
     film: Option<f32>,
     clip: Option<[f32; 4]>,
+    slice: Option<usize>,
+    slice_depth: Option<f32>,
     width: Option<u32>,
     height: Option<u32>,
     level: Option<usize>,
@@ -406,6 +408,53 @@ fn apply(
         let clip = grana_volume::Clip::restore(normal, offset)
             .ok_or_else(|| "a session step clips along a finite plane".to_string())?;
         session.execute(Command::SetClip(clip));
+    }
+    if let Some(axis) = step.slice {
+        if axis > 2 {
+            return Err("a session step slices along axis 0, 1 or 2".to_string());
+        }
+        let Some(scene) = session.scene() else {
+            return Err("a session step slices an open dataset".to_string());
+        };
+        let level = scene.dataset.pyramid().level(0);
+        let frame = level.slice_frame(axis);
+        if camera.slice().is_none_or(|slice| slice.axis() != axis) {
+            let index = frame.count() / 2;
+            camera.set_slice(grana_display::Slice::new(
+                axis,
+                frame.right(),
+                frame.up(),
+                frame.step(),
+            ));
+            camera.fit_slice(
+                glam::Vec3::from(level.slice_center(axis, index)),
+                frame.half_width(),
+                frame.half_height(),
+                aspect,
+            );
+        }
+    }
+    if let Some(at) = step.slice_depth {
+        if !at.is_finite() || !(0.0..=1.0).contains(&at) {
+            return Err("a session step moves a slice inside the unit interval".to_string());
+        }
+        let Some(slice) = camera.slice() else {
+            return Err("a session step moves a slice it has not entered".to_string());
+        };
+        let Some(scene) = session.scene() else {
+            return Err("a session step slices an open dataset".to_string());
+        };
+        let level = scene.dataset.pyramid().level(0);
+        let frame = level.slice_frame(slice.axis());
+        let last = frame.count().saturating_sub(1);
+        if last > 0 {
+            let index = (at * last as f32).round() as u32;
+            let center = glam::Vec3::from(level.slice_center(slice.axis(), index));
+            let offset = camera.pivot() - center;
+            let in_plane =
+                slice.right() * offset.dot(slice.right()) + slice.up() * offset.dot(slice.up());
+            camera.place_slice(center + in_plane);
+        }
     }
     if let Some(at) = step.film {
         let duration = session.timeline().duration();
@@ -846,18 +895,21 @@ impl Driver<'_> {
 
 fn write_sampled(output: &Path, stem: &str, sampled: &grana_render::Sampled) -> Result<(), String> {
     let mut meta = String::new();
-    for (level, stats) in sampled.levels.iter().enumerate() {
+    for (level, stats) in sampled.levels().iter().enumerate() {
         meta.push_str(&format!(
             "[[level]]\nrank = {level}\ndemanded = {}\ntouched = {}\noverlap = {}\nfallback = {}\n",
-            stats.demanded, stats.touched, stats.overlap, stats.fallback
+            stats.demanded(),
+            stats.touched(),
+            stats.overlap(),
+            stats.fallback()
         ));
     }
     meta.push_str(&format!(
         "[total]\ndemanded = {}\ntouched = {}\noverlap = {}\nfallback = {}\n",
-        sampled.total.demanded,
-        sampled.total.touched,
-        sampled.total.overlap,
-        sampled.total.fallback
+        sampled.total().demanded(),
+        sampled.total().touched(),
+        sampled.total().overlap(),
+        sampled.total().fallback()
     ));
     let path = output.join(format!("{stem}-sampled.toml"));
     std::fs::write(&path, meta)
@@ -1037,12 +1089,12 @@ fn write_report(path: &Path, rows: &[Row], failure: Option<(usize, &str)>) -> Re
         if let Some(residual) = row.residual {
             text.push_str(&format!("residual = {residual:.4}\n"));
         }
-        if row.cadence.quanta > 0 {
-            text.push_str(&format!("cadence_quanta = {}\n", row.cadence.quanta));
-            text.push_str(&format!("cadence_encode = {:.4}\n", row.cadence.encode));
-            text.push_str(&format!("cadence_submit = {:.4}\n", row.cadence.submit));
-            text.push_str(&format!("cadence_conclude = {}\n", row.cadence.conclude));
-            text.push_str(&format!("cadence_waited = {:.4}\n", row.cadence.waited));
+        if row.cadence.quanta() > 0 {
+            text.push_str(&format!("cadence_quanta = {}\n", row.cadence.quanta()));
+            text.push_str(&format!("cadence_encode = {:.4}\n", row.cadence.encode()));
+            text.push_str(&format!("cadence_submit = {:.4}\n", row.cadence.submit()));
+            text.push_str(&format!("cadence_conclude = {}\n", row.cadence.conclude()));
+            text.push_str(&format!("cadence_waited = {:.4}\n", row.cadence.waited()));
         }
         text.push_str(&format!(
             "image = {}\n",

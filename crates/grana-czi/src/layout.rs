@@ -219,8 +219,20 @@ fn assemble(
             low[axis] = low[axis].min(starts[axis]);
             high[axis] = high[axis].max(i64::from(starts[axis]) + i64::from(sizes[axis]));
         }
-        channels = channels.max(entry.start(Dimension::C) as u32 + 1);
-        frames = frames.max(entry.start(Dimension::T) as u32 + 1);
+        let channel_start = u32::try_from(entry.start(Dimension::C))
+            .map_err(|_| Error::metadata(path, "a CZI channel index is negative"))?;
+        channels = channels.max(
+            channel_start
+                .checked_add(1)
+                .ok_or_else(|| Error::metadata(path, "a CZI channel index is too large"))?,
+        );
+        let frame_start = u32::try_from(entry.start(Dimension::T))
+            .map_err(|_| Error::metadata(path, "a CZI frame index is negative"))?;
+        frames = frames.max(
+            frame_start
+                .checked_add(1)
+                .ok_or_else(|| Error::metadata(path, "a CZI frame index is too large"))?,
+        );
         let planes = entry
             .start(Dimension::Z)
             .cast_unsigned()
@@ -262,7 +274,9 @@ fn assemble(
     }
     let mut pixels = vec![None; channels as usize];
     for entry in &base {
-        let channel = entry.start(Dimension::C) as usize;
+        let channel = u32::try_from(entry.start(Dimension::C))
+            .map_err(|_| Error::metadata(path, "a CZI channel index is negative"))?
+            as usize;
         match &pixels[channel] {
             Some(known) if *known != entry.pixel => {
                 return Err(Error::unsupported(

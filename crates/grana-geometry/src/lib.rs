@@ -22,7 +22,7 @@ pub use bounds::Bounds;
 pub use bvh::{Bvh, Primitive};
 pub use digest::Digest;
 pub use ellipsoid::Ellipsoid;
-pub use geometry::{Geometry, MeshGeometry};
+pub use geometry::{Geometry, MeshGeometry, write_blob};
 pub use graph::ends;
 pub use hull::Hull;
 pub use mesh::{Mesh, MeshVertex};

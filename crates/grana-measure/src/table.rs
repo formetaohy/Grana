@@ -1,6 +1,8 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::io::{self, Write};
-use std::sync::{Arc, RwLock};
+use std::sync::Arc;
+
+use grana_sync::RwLock;
 
 use grana_object::{
     CellSet, FilamentSet, IntensityTable, ObjectId, ObjectIds, SpotSet, SurfaceSet, TrackId,

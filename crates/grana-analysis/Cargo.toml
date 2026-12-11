@@ -20,6 +20,7 @@ grana-display = { workspace = true }
 grana-localization = { workspace = true }
 grana-measure = { workspace = true }
 grana-object = { workspace = true }
+grana-sync = { workspace = true }
 grana-volume = { workspace = true }
 rayon = { workspace = true }
 

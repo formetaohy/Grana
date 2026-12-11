@@ -1,10 +1,11 @@
 use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Arc, OnceLock};
 
 use grana_ome::{Image as OmeImage, TiffData};
 use grana_store::{Pages, Pool};
+use grana_sync::Mutex;
 
 use crate::directory::{self, Directory, Header};
 use crate::error::Error;
@@ -337,11 +338,7 @@ fn signature(path: &Path, handles: &Arc<Handles>) -> Result<Option<String>, Erro
         grana_file::identity(path, &metadata),
     );
     let memo = PROBED.get_or_init(|| Mutex::new(HashMap::new()));
-    if let Some(held) = memo
-        .lock()
-        .unwrap_or_else(|error| error.into_inner())
-        .get(&key)
-    {
+    if let Some(held) = memo.lock_or_reset(|held| held.clear()).get(&key) {
         return Ok(held.clone());
     }
     let store = Store::open_with(path, Arc::clone(handles))?;
@@ -351,7 +348,7 @@ fn signature(path: &Path, handles: &Arc<Handles>) -> Result<Option<String>, Erro
     let signature = grana_ome::parse(description.as_deref().unwrap_or_default())
         .map_err(|detail| Error::metadata(path, detail))?
         .uuid;
-    let mut memo = memo.lock().unwrap_or_else(|error| error.into_inner());
+    let mut memo = memo.lock_or_reset(|held| held.clear());
     if memo.len() >= MEMO_LIMIT {
         memo.clear();
     }

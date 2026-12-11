@@ -10,6 +10,7 @@ repository.workspace = true
 grana-exec = { workspace = true }
 grana-geometry = { workspace = true }
 grana-log = { workspace = true }
+grana-sync = { workspace = true }
 glam = { workspace = true }
 meshopt-pure = { workspace = true }
 

@@ -2,7 +2,7 @@ use std::fs::{self, File, OpenOptions};
 use std::io::{BufWriter, Read, Write};
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, mpsc};
+use std::sync::{Arc, mpsc};
 use std::time::Duration;
 
 #[cfg(unix)]
@@ -78,27 +78,23 @@ fn segmented(
     file.set_len(asset.length)
         .map_err(|error| Error::storage(format!("`{}`: {error}", staging.display())))?;
     let next = Arc::new(AtomicU64::new(0));
-    let failure = Arc::new(Mutex::new(None));
     let aborted = Arc::new(AtomicBool::new(false));
     let (sender, receiver) = mpsc::channel::<u64>();
     let mut handles = Vec::with_capacity(WORKERS);
     for _ in 0..WORKERS {
         let next = Arc::clone(&next);
-        let failure = Arc::clone(&failure);
         let aborted = Arc::clone(&aborted);
         let sender = sender.clone();
         let url = asset.url;
         let total = asset.length;
         let path = staging.to_path_buf();
-        handles.push(std::thread::spawn(move || {
+        handles.push(std::thread::spawn(move || -> Result<(), Error> {
             let agent = agent();
             let file = match OpenOptions::new().write(true).open(&path) {
                 Ok(file) => file,
                 Err(error) => {
-                    *failure.lock().unwrap_or_else(|error| error.into_inner()) =
-                        Some(Error::storage(format!("`{}`: {error}", path.display())));
                     aborted.store(true, Ordering::SeqCst);
-                    return;
+                    return Err(Error::storage(format!("`{}`: {error}", path.display())));
                 }
             };
             loop {
@@ -156,22 +152,20 @@ fn segmented(
                     }
                 }
                 let Some(data) = data else {
-                    *failure.lock().unwrap_or_else(|error| error.into_inner()) = Some(
-                        Error::download(format!("the byte range {start}-{end} never arrived")),
-                    );
                     aborted.store(true, Ordering::SeqCst);
-                    return;
+                    return Err(Error::download(format!(
+                        "the byte range {start}-{end} never arrived"
+                    )));
                 };
                 if let Err(error) = write_at(&file, &data, start) {
-                    *failure.lock().unwrap_or_else(|error| error.into_inner()) =
-                        Some(Error::storage(format!("`{}`: {error}", path.display())));
                     aborted.store(true, Ordering::SeqCst);
-                    return;
+                    return Err(Error::storage(format!("`{}`: {error}", path.display())));
                 }
                 if sender.send(data.len() as u64).is_err() {
-                    return;
+                    return Ok(());
                 }
             }
+            Ok(())
         }));
     }
     drop(sender);
@@ -184,17 +178,30 @@ fn segmented(
             break;
         }
     }
+    let mut failure = None;
+    let mut panicked = None;
     for handle in handles {
-        let _ = handle.join();
+        match handle.join() {
+            Ok(Ok(())) => {}
+            Ok(Err(error)) => {
+                if failure.is_none() {
+                    failure = Some(error);
+                }
+            }
+            Err(payload) => {
+                if panicked.is_none() {
+                    panicked = Some(payload);
+                }
+            }
+        }
+    }
+    if let Some(payload) = panicked {
+        std::panic::resume_unwind(payload);
     }
     if cancel.load(Ordering::Relaxed) {
         return Err(Error::Cancelled);
     }
-    if let Some(error) = failure
-        .lock()
-        .unwrap_or_else(|error| error.into_inner())
-        .take()
-    {
+    if let Some(error) = failure {
         return Err(error);
     }
     if written != asset.length {

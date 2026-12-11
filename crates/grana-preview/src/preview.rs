@@ -1,9 +1,9 @@
 use std::sync::Arc;
-use std::sync::Mutex;
 
 use grana_file::Stamp;
 use grana_image::{Image, Source};
 use grana_raster::Bitmap;
+use grana_sync::Mutex;
 use grana_volume::{Extent, Pyramid, linear_to_srgb, srgb_to_linear};
 
 const PLANE_LIMIT: u64 = 8 << 20;
@@ -160,7 +160,7 @@ impl Key {
 }
 
 fn cached(key: &Key) -> Option<Bitmap> {
-    let cache = cache().lock().unwrap_or_else(|error| error.into_inner());
+    let cache = cache().lock_or_reset(|held| held.clear());
     cache
         .iter()
         .find(|entry| entry.0 == *key)
@@ -168,7 +168,7 @@ fn cached(key: &Key) -> Option<Bitmap> {
 }
 
 fn store(key: Key, bitmap: Bitmap) {
-    let mut cache = cache().lock().unwrap_or_else(|error| error.into_inner());
+    let mut cache = cache().lock_or_reset(|held| held.clear());
     cache.retain(|entry| entry.0 != key);
     cache.push((key, bitmap));
     while cache.len() > CACHE_LIMIT {

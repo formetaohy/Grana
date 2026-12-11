@@ -1,11 +1,12 @@
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex, OnceLock, Weak};
+use std::sync::{Arc, OnceLock, Weak};
 use std::time::{Duration, Instant};
 
 use grana_net::{Client, Presence, Span, Target, Transfer};
 use grana_store::{Pages, Pool};
+use grana_sync::Mutex;
 use zarrs::filesystem::FilesystemStore;
 use zarrs::storage::byte_range::{ByteRange, ByteRangeIterator};
 use zarrs::storage::{
@@ -58,7 +59,7 @@ impl Root {
             path: url.to_string(),
             detail: error.to_string(),
         })?;
-        let store = shared(&target);
+        let store = shared(&target)?;
         Ok(Self {
             store: Store::Remote(store),
             origin: Origin::Remote { target },
@@ -232,26 +233,36 @@ impl Drop for RemoteStore {
 
 static LIVE: AtomicUsize = AtomicUsize::new(0);
 
-fn shared(target: &Target) -> Arc<RemoteStore> {
+fn shared(target: &Target) -> Result<Arc<RemoteStore>, Error> {
     static STORES: OnceLock<Mutex<HashMap<String, Weak<RemoteStore>>>> = OnceLock::new();
-    let mut stores = STORES
-        .get_or_init(|| Mutex::new(HashMap::new()))
-        .lock()
-        .unwrap_or_else(|error| error.into_inner());
-    stores.retain(|_, held| held.strong_count() > 0);
-    if let Some(store) = stores.get(target.display()).and_then(Weak::upgrade) {
-        return store;
+    let stores = STORES.get_or_init(|| Mutex::new(HashMap::new()));
+    let key = target.display().to_string();
+    {
+        let mut held = stores.lock().map_err(|_| Error::Poisoned)?;
+        held.retain(|_, held| held.strong_count() > 0);
+        if let Some(store) = held.get(key.as_str()).and_then(Weak::upgrade) {
+            return Ok(store);
+        }
+    }
+    let client = Client::shared();
+    let probes = Mutex::new(HashMap::new());
+    let blocks = Pages::scoped(Pool::Remote, &LIVE, |bytes: &Vec<u8>| bytes.len() as u64);
+    let transfer = Arc::new(Transfer::default());
+    let mut held = stores.lock().map_err(|_| Error::Poisoned)?;
+    held.retain(|_, held| held.strong_count() > 0);
+    if let Some(store) = held.get(key.as_str()).and_then(Weak::upgrade) {
+        return Ok(store);
     }
     let store = Arc::new(RemoteStore {
         target: target.clone(),
-        client: Client::shared(),
-        probes: Mutex::new(HashMap::new()),
-        blocks: Pages::scoped(Pool::Remote, &LIVE, |bytes: &Vec<u8>| bytes.len() as u64),
-        transfer: Arc::new(Transfer::default()),
+        client,
+        probes,
+        blocks,
+        transfer,
     });
     LIVE.fetch_add(1, Ordering::Relaxed);
-    stores.insert(target.display().to_string(), Arc::downgrade(&store));
-    store
+    held.insert(key, Arc::downgrade(&store));
+    Ok(store)
 }
 
 fn fingerprint(presence: &Presence) -> String {
@@ -284,11 +295,7 @@ impl RemoteStore {
     }
 
     fn probe(&self, key: &str) -> Result<Presence, StorageError> {
-        if let Some((probed, at)) = self
-            .probes
-            .lock()
-            .unwrap_or_else(|error| error.into_inner())
-            .get(key)
+        if let Some((probed, at)) = self.probes.lock_or_reset(|held| held.clear()).get(key)
             && at.elapsed() < PROBE_TTL
         {
             return Ok(probed.clone());
@@ -298,8 +305,7 @@ impl RemoteStore {
             .probe(&self.url(key))
             .map_err(|error| StorageError::Other(error.to_string()))?;
         self.probes
-            .lock()
-            .unwrap_or_else(|error| error.into_inner())
+            .lock_or_reset(|held| held.clear())
             .insert(key.to_string(), (probed.clone(), Instant::now()));
         Ok(probed)
     }

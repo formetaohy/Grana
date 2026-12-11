@@ -1,6 +1,8 @@
 use std::path::Path;
+use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
-use std::sync::{Arc, Mutex, MutexGuard};
+
+use grana_sync::{Mutex, MutexGuard};
 
 use grana_display::OutputSize;
 use grana_offline::{Destination, Offline, Outcome, Plan, Pose, Task};
@@ -27,11 +29,27 @@ impl OfflineCapture {
     }
 
     fn state(&self) -> Result<MutexGuard<'_, Option<Offline>>, grana_i18n::Fault> {
-        let mut state = self.state.lock().unwrap_or_else(|error| error.into_inner());
+        {
+            let state = self.lock_state()?;
+            if state.is_some() {
+                return Ok(state);
+            }
+        }
+        let offline = Offline::headless()?;
+        let mut state = self.lock_state()?;
         if state.is_none() {
-            *state = Some(Offline::headless()?);
+            *state = Some(offline);
         }
         Ok(state)
+    }
+
+    fn lock_state(&self) -> Result<MutexGuard<'_, Option<Offline>>, grana_i18n::Fault> {
+        self.state
+            .lock()
+            .map_err(|_| grana_i18n::Fault::InternalFault {
+                subject: "the offline capture".to_string(),
+                detail: "the capture lock was poisoned by a panicked holder".to_string(),
+            })
     }
 }
 
@@ -49,7 +67,15 @@ impl Capture for OfflineCapture {
         path: &Path,
     ) -> Result<(), grana_i18n::Fault> {
         let mut slot = self.state()?;
-        let offline = slot.as_mut().expect("the offline context is ready");
+        let offline = match slot.as_mut() {
+            Some(offline) => offline,
+            None => {
+                return Err(grana_i18n::Fault::InternalFault {
+                    subject: "the offline capture".to_string(),
+                    detail: "the offline context is not ready".to_string(),
+                });
+            }
+        };
         let size = OutputSize::of(request.size[0], request.size[1]);
         let size = match request.kind {
             CaptureKind::Movie => size.even(),

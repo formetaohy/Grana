@@ -258,10 +258,10 @@ pub(super) fn write(
     cancel: &Cancel,
 ) -> Result<(), Fault> {
     let artifact_digests = if artifacts.is_empty() {
-        read(&plan.output)
-            .ok()
-            .flatten()
-            .map_or_else(Vec::new, |run| run.artifact_digests)
+        match read(&plan.output)? {
+            Some(run) => run.artifact_digests,
+            None => Vec::new(),
+        }
     } else {
         artifacts
             .iter()

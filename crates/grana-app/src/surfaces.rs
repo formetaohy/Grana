@@ -1,5 +1,7 @@
+use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
-use std::sync::{Arc, Mutex};
+
+use grana_sync::Mutex;
 
 use grana_exec::{Executor, Job, Priority, Role};
 use grana_pipeline::surface::{self, Cache};
@@ -21,11 +23,7 @@ impl Traced {
 
 impl Drop for Traced {
     fn drop(&mut self) {
-        let held = self
-            .prefetch
-            .lock()
-            .unwrap_or_else(|error| error.into_inner())
-            .take();
+        let held = self.prefetch.lock_or_reset(|held| *held = None).take();
         if let Some((_, job)) = held {
             job.cancel();
         }
@@ -62,10 +60,7 @@ impl grana_offline::Surfaces for Traced {
         if channels.is_empty() {
             return;
         }
-        let mut held = self
-            .prefetch
-            .lock()
-            .unwrap_or_else(|error| error.into_inner());
+        let mut held = self.prefetch.lock_or_reset(|held| *held = None);
         if held.as_ref().is_some_and(|(pending, _)| *pending == time) {
             return;
         }
@@ -73,14 +68,18 @@ impl grana_offline::Surfaces for Traced {
             job.cancel();
         }
         let cache = Arc::clone(&self.cache);
-        let job = Executor::lane(Role::Compute).submit_with(Priority::Background, move |cancel| {
-            for channel in channels {
-                if cancel.cancelled() {
-                    break;
+        let submitted =
+            Executor::lane(Role::Compute).submit_with(Priority::Background, move |cancel| {
+                for channel in channels {
+                    if cancel.cancelled() {
+                        break;
+                    }
+                    let _ = cache.get(channel, time, cancel, &mut |_, _| {});
                 }
-                let _ = cache.get(channel, time, cancel, &mut |_, _| {});
-            }
-        });
-        *held = Some((time, job));
+            });
+        match submitted {
+            Ok(job) => *held = Some((time, job)),
+            Err(fault) => grana_log::alert!("{fault}"),
+        }
     }
 }

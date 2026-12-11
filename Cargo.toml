@@ -124,6 +124,7 @@ grana-segment = { version = "0.2.3", path = "crates/grana-segment" }
 grana-session = { version = "0.2.3", path = "crates/grana-session" }
 grana-stitch = { version = "0.2.3", path = "crates/grana-stitch" }
 grana-store = { version = "0.2.3", path = "crates/grana-store" }
+grana-sync = { version = "0.2.3", path = "crates/grana-sync" }
 grana-synth = { version = "0.2.3", path = "crates/grana-synth" }
 grana-update = { version = "0.2.3", path = "crates/grana-update" }
 grana-video = { version = "0.2.3", path = "crates/grana-video" }

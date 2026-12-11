@@ -10,6 +10,7 @@ repository.workspace = true
 grana-exec = { workspace = true }
 grana-file = { workspace = true }
 grana-raster = { workspace = true }
+grana-sync = { workspace = true }
 openh264 = { workspace = true }
 png = { workspace = true }
 thiserror = { workspace = true }

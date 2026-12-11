@@ -1,4 +1,6 @@
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
+
+use grana_sync::Mutex;
 
 use grana_object::{Mask, rasterize};
 use grana_optics::Psf;
@@ -802,26 +804,32 @@ impl MaskChannel {
     }
 
     pub(crate) fn gate(&self) -> Arc<MaskGate> {
-        let bound = self.bound.lock().unwrap_or_else(|error| error.into_inner());
+        let bound = self
+            .bound
+            .lock()
+            .expect("the mask binding lock was poisoned");
         Arc::clone(&bound.gate)
     }
 
     pub fn radius(&self) -> f32 {
         self.bound
             .lock()
-            .unwrap_or_else(|error| error.into_inner())
+            .expect("the mask binding lock was poisoned")
             .radius
     }
 
     pub fn stamp(&self) -> u64 {
         self.bound
             .lock()
-            .unwrap_or_else(|error| error.into_inner())
+            .expect("the mask binding lock was poisoned")
             .stamp
     }
 
     pub(crate) fn refresh(&self, gate: Arc<MaskGate>, radius: f32, stamp: u64) -> bool {
-        let mut held = self.bound.lock().unwrap_or_else(|error| error.into_inner());
+        let mut held = self
+            .bound
+            .lock()
+            .expect("the mask binding lock was poisoned");
         if held.stamp == stamp {
             return false;
         }
@@ -833,11 +841,17 @@ impl MaskChannel {
 
     pub fn mask(&self, time: u32, level: Level) -> Result<Arc<Mask>, grana_i18n::Fault> {
         let (gate, radius, stamp) = {
-            let held = self.bound.lock().unwrap_or_else(|error| error.into_inner());
+            let held = self
+                .bound
+                .lock()
+                .map_err(|_| grana_i18n::Fault::InternalFault {
+                    subject: "the mask channel".to_string(),
+                    detail: "the mask binding lock was poisoned".to_string(),
+                })?;
             (Arc::clone(&held.gate), held.radius, held.stamp)
         };
         {
-            let cache = self.cache.lock().unwrap_or_else(|error| error.into_inner());
+            let cache = self.cache.lock_or_reset(|cache| cache.clear());
             if let Some(entry) = cache
                 .iter()
                 .find(|entry| entry.stamp == stamp && entry.time == time && entry.level == level)
@@ -849,7 +863,7 @@ impl MaskChannel {
             return Ok(Arc::new(Mask::empty(level)));
         };
         let mask = Arc::new(rasterize(&shape, level, radius)?);
-        let mut cache = self.cache.lock().unwrap_or_else(|error| error.into_inner());
+        let mut cache = self.cache.lock_or_reset(|cache| cache.clear());
         cache.retain(|entry| entry.stamp == stamp && entry.time != time);
         cache.push(CacheEntry {
             stamp,

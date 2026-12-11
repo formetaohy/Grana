@@ -149,26 +149,55 @@ impl Style {
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct ChannelRow {
-    pub visible: bool,
-    pub opacity: f32,
-    pub projection: Projection,
-    pub intensity: grana_volume::Intensity,
-    pub gamma: f32,
-    pub equalized: bool,
-    pub histogram: Option<std::sync::Arc<grana_volume::Histogram>>,
-    pub transfer: TransferFunction,
-    pub transfer_digest: u64,
-    pub labels: Option<Labels>,
+    pub(crate) visible: bool,
+    pub(crate) opacity: f32,
+    pub(crate) projection: Projection,
+    pub(crate) intensity: grana_volume::Intensity,
+    pub(crate) gamma: f32,
+    pub(crate) equalized: bool,
+    pub(crate) histogram: Option<std::sync::Arc<grana_volume::Histogram>>,
+    pub(crate) transfer: TransferFunction,
+    pub(crate) transfer_digest: u64,
+    pub(crate) labels: Option<Labels>,
+}
+
+impl ChannelRow {
+    #[allow(clippy::too_many_arguments)]
+    pub fn new(
+        visible: bool,
+        opacity: f32,
+        projection: Projection,
+        intensity: grana_volume::Intensity,
+        gamma: f32,
+        equalized: bool,
+        histogram: Option<std::sync::Arc<grana_volume::Histogram>>,
+        transfer: TransferFunction,
+        transfer_digest: u64,
+        labels: Option<Labels>,
+    ) -> Self {
+        Self {
+            visible,
+            opacity,
+            projection,
+            intensity,
+            gamma,
+            equalized,
+            histogram,
+            transfer,
+            transfer_digest,
+            labels,
+        }
+    }
 }
 
 #[derive(Clone)]
 pub struct Layer {
-    pub key: LayerKey,
-    pub geometry: u64,
-    pub look: u64,
-    pub mesh: Arc<PackedMesh>,
-    pub styles: Arc<[Style]>,
-    pub pick_base: u32,
+    pub(crate) key: LayerKey,
+    pub(crate) geometry: u64,
+    pub(crate) look: u64,
+    pub(crate) mesh: Arc<PackedMesh>,
+    pub(crate) styles: Arc<[Style]>,
+    pub(crate) pick_base: u32,
 }
 
 impl Layer {
@@ -201,6 +230,22 @@ impl Layer {
 
     pub fn objects(&self) -> usize {
         self.styles.len()
+    }
+
+    pub fn key(&self) -> LayerKey {
+        self.key
+    }
+
+    pub fn geometry(&self) -> u64 {
+        self.geometry
+    }
+
+    pub fn look(&self) -> u64 {
+        self.look
+    }
+
+    pub fn pick_base(&self) -> u32 {
+        self.pick_base
     }
 }
 
@@ -305,10 +350,30 @@ pub fn overlay_digest(overlays: &[Overlay<'_>]) -> u64 {
 }
 
 pub struct SceneFrame<'a> {
-    pub versions: Versions,
-    pub channels: &'a [ChannelRow],
-    pub shading: Shading,
-    pub layers: &'a [Layer],
-    pub splats: Splats<'a>,
-    pub overlays: &'a [Overlay<'a>],
+    pub(crate) versions: Versions,
+    pub(crate) channels: &'a [ChannelRow],
+    pub(crate) shading: Shading,
+    pub(crate) layers: &'a [Layer],
+    pub(crate) splats: Splats<'a>,
+    pub(crate) overlays: &'a [Overlay<'a>],
+}
+
+impl<'a> SceneFrame<'a> {
+    pub fn new(
+        versions: Versions,
+        channels: &'a [ChannelRow],
+        shading: Shading,
+        layers: &'a [Layer],
+        splats: Splats<'a>,
+        overlays: &'a [Overlay<'a>],
+    ) -> Self {
+        Self {
+            versions,
+            channels,
+            shading,
+            layers,
+            splats,
+            overlays,
+        }
+    }
 }

@@ -227,6 +227,7 @@ impl Upload {
     }
 
     pub fn flush(&mut self, queue: &Queue) -> Counters {
+        let flush_started = std::time::Instant::now();
         for copy in &self.copies {
             match copy {
                 Copy::Texture {
@@ -284,7 +285,8 @@ impl Upload {
         }
         if std::env::var_os("GRANA_TRACE").is_some() {
             eprintln!(
-                "flush gather={:.1}ms bytes={:.1}MiB payload={:.1}MiB copies={}",
+                "flush total={:.1}ms gather={:.1}ms bytes={:.1}MiB payload={:.1}MiB copies={}",
+                flush_started.elapsed().as_secs_f64() * 1.0e3,
                 self.gather_seconds * 1.0e3,
                 self.staged as f64 / (1u64 << 20) as f64,
                 self.payload as f64 / (1u64 << 20) as f64,

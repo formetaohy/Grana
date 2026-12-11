@@ -20,6 +20,17 @@ pub(crate) struct Rows<K, V> {
     bytes: u64,
 }
 
+impl<K, V> Rows<K, V> {
+    pub(crate) fn clear(&mut self) {
+        self.slots.clear();
+        self.nodes.clear();
+        self.free.clear();
+        self.newest = NONE;
+        self.oldest = NONE;
+        self.bytes = 0;
+    }
+}
+
 impl<K: Clone + Eq + std::hash::Hash, V> Rows<K, V> {
     pub(crate) fn new() -> Self {
         Self {

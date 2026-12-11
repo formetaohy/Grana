@@ -393,11 +393,16 @@ impl Renderer {
         let plan_time = planned.elapsed();
         let counters = upload.pending();
         if std::env::var_os("GRANA_TRACE").is_some() {
+            let (cut_seconds, write_seconds, hits, misses) = sections.probe();
             eprintln!(
-                "prepare adapt={:.1}ms plan={:.1}ms section={:.1}ms payload={:.1}MiB section_payload={:.1}MiB copies={} bricks={}",
+                "prepare adapt={:.1}ms plan={:.1}ms section={:.1}ms cut={:.1}ms write={:.1}ms hits={} misses={} payload={:.1}MiB section_payload={:.1}MiB copies={} bricks={}",
                 adapt_time.as_secs_f64() * 1.0e3,
                 plan_time.as_secs_f64() * 1.0e3,
                 section_time.as_secs_f64() * 1.0e3,
+                cut_seconds * 1.0e3,
+                write_seconds * 1.0e3,
+                hits,
+                misses,
                 counters.payload as f64 / (1u64 << 20) as f64,
                 section_payload as f64 / (1u64 << 20) as f64,
                 counters.copies,

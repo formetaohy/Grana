@@ -16,7 +16,6 @@ mod stitch;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Mutex, MutexGuard};
 
 use grana_exec::{Cancel, Pipe, Poll, Sender};
 use grana_i18n::Fault;
@@ -413,7 +412,7 @@ fn execute(plan: Plan, events: Sender<Event>, cancel: Cancel, gate: Arc<Gate>) {
         let _ = events.send(Event::Done { cancelled: false });
         return;
     }
-    let rows = Mutex::new((0..plan.datasets.len()).map(|_| None).collect::<Vec<_>>());
+    let mut rows: Vec<Option<Row>> = (0..plan.datasets.len()).map(|_| None).collect();
     for (index, fault) in faults.iter().enumerate() {
         let Some(fault) = fault else {
             continue;
@@ -429,35 +428,34 @@ fn execute(plan: Plan, events: Sender<Event>, cancel: Cancel, gate: Arc<Gate>) {
                 detail: fault.clone(),
             },
         });
-        store(
-            &rows,
-            index,
-            Row {
-                status: Status::Failed,
-                objects: 0,
-                detail: fault.to_string(),
-                quality: Vec::new(),
-                voxel: None,
-                calibration: None,
-            },
-        );
+        rows[index] = Some(Row {
+            status: Status::Failed,
+            objects: 0,
+            detail: fault.to_string(),
+            quality: Vec::new(),
+            voxel: None,
+            calibration: None,
+        });
     }
+    let filled: Vec<bool> = rows.iter().map(|row| row.is_some()).collect();
     let next = AtomicUsize::new(0);
     let jobs = plan.jobs.clamp(1, MAX_JOBS).min(plan.datasets.len().max(1));
     let workers = dataset_workers(jobs);
-    std::thread::scope(|scope| {
+    let parts: Vec<(usize, Row)> = std::thread::scope(|scope| {
+        let mut handles = Vec::new();
         for _ in 0..jobs {
             let events = events.clone();
             let cancel = cancel.clone();
             let gate = Arc::clone(&gate);
             let next = &next;
-            let rows = &rows;
+            let filled = &filled;
             let plan = &plan;
             let evidence = &evidence;
             let corrections = &corrections;
             let overrides = &overrides;
             let digests = &digests;
-            scope.spawn(move || {
+            handles.push(scope.spawn(move || {
+                let mut done: Vec<(usize, Row)> = Vec::new();
                 while gate.hold(&cancel) {
                     if let Some(report) = grana_gpu::health() {
                         let fault = Fault::external(report.detail);
@@ -466,7 +464,7 @@ fn execute(plan: Plan, events: Sender<Event>, cancel: Cancel, gate: Arc<Gate>) {
                             if index >= plan.datasets.len() {
                                 break;
                             }
-                            if lock(rows)[index].is_some() {
+                            if filled[index] {
                                 continue;
                             }
                             let _ = events.send(Event::Started {
@@ -479,8 +477,7 @@ fn execute(plan: Plan, events: Sender<Event>, cancel: Cancel, gate: Arc<Gate>) {
                                     detail: fault.clone(),
                                 },
                             });
-                            store(
-                                rows,
+                            done.push((
                                 index,
                                 Row {
                                     status: Status::Failed,
@@ -490,7 +487,7 @@ fn execute(plan: Plan, events: Sender<Event>, cancel: Cancel, gate: Arc<Gate>) {
                                     voxel: None,
                                     calibration: None,
                                 },
-                            );
+                            ));
                         }
                         break;
                     }
@@ -498,7 +495,7 @@ fn execute(plan: Plan, events: Sender<Event>, cancel: Cancel, gate: Arc<Gate>) {
                     if index >= plan.datasets.len() {
                         break;
                     }
-                    if lock(rows)[index].is_some() {
+                    if filled[index] {
                         continue;
                     }
                     let protocol = corrections[index]
@@ -519,17 +516,16 @@ fn execute(plan: Plan, events: Sender<Event>, cancel: Cancel, gate: Arc<Gate>) {
                         cancel: &cancel,
                         gate: &gate,
                     };
-                    if let Err(contained) = grana_exec::contain(|| work(plan, &task, rows)) {
-                        let fault = contained.describe(&plan.datasets[index].title());
-                        let _ = events.send(Event::Dataset {
-                            index,
-                            outcome: Outcome::Failed {
-                                detail: fault.clone(),
-                            },
-                        });
-                        store(
-                            rows,
-                            index,
+                    let row = match grana_exec::contain(|| work(plan, &task)) {
+                        Ok(row) => row,
+                        Err(contained) => {
+                            let fault = contained.describe(&plan.datasets[index].title());
+                            let _ = events.send(Event::Dataset {
+                                index,
+                                outcome: Outcome::Failed {
+                                    detail: fault.clone(),
+                                },
+                            });
                             Row {
                                 status: Status::Failed,
                                 objects: 0,
@@ -537,15 +533,27 @@ fn execute(plan: Plan, events: Sender<Event>, cancel: Cancel, gate: Arc<Gate>) {
                                 quality: Vec::new(),
                                 voxel: None,
                                 calibration: None,
-                            },
-                        );
-                    }
+                            }
+                        }
+                    };
+                    done.push((index, row));
                 }
-            });
+                done
+            }));
         }
+        let mut parts: Vec<(usize, Row)> = Vec::new();
+        for handle in handles {
+            match handle.join() {
+                Ok(part) => parts.extend(part),
+                Err(payload) => std::panic::resume_unwind(payload),
+            }
+        }
+        parts
     });
+    for (index, row) in parts {
+        rows[index] = Some(row);
+    }
     if cancel.cancelled() {
-        let mut rows = lock(&rows);
         for row in rows.iter_mut() {
             if row.is_none() {
                 *row = Some(Row {
@@ -562,7 +570,6 @@ fn execute(plan: Plan, events: Sender<Event>, cancel: Cancel, gate: Arc<Gate>) {
     let mut summary = vec![grana_measure::csv::line(&[
         "dataset", "group", "well", "row", "column", "field", "status", "objects", "detail",
     ])];
-    let rows = lock(&rows);
     let all_resumed = !rows.is_empty()
         && rows.iter().all(|row| {
             row.as_ref()
@@ -759,7 +766,6 @@ fn execute(plan: Plan, events: Sender<Event>, cancel: Cancel, gate: Arc<Gate>) {
         report
     };
     let _ = events.send(Event::Comparison(comparison));
-    drop(rows);
     let _ = events.send(Event::Done {
         cancelled: cancel.cancelled(),
     });
@@ -840,7 +846,7 @@ fn prepare(
     Ok(())
 }
 
-fn work(plan: &Plan, task: &Task<'_>, rows: &Mutex<Vec<Option<Row>>>) {
+fn work(plan: &Plan, task: &Task<'_>) -> Row {
     let index = task.index;
     let dataset = &plan.datasets[index];
     let folder = plan.output.join(dataset.folder());
@@ -863,19 +869,14 @@ fn work(plan: &Plan, task: &Task<'_>, rows: &Mutex<Vec<Option<Row>>>) {
                 resumed: true,
             },
         });
-        store(
-            rows,
-            index,
-            Row {
-                status: Status::Resumed,
-                objects: record.objects,
-                detail,
-                quality: record.quality,
-                voxel: Some(record.voxel),
-                calibration: Some(record.calibration),
-            },
-        );
-        return;
+        return Row {
+            status: Status::Resumed,
+            objects: record.objects,
+            detail,
+            quality: record.quality,
+            voxel: Some(record.voxel),
+            calibration: Some(record.calibration),
+        };
     }
     let _ = task.events.send(Event::Started {
         index,
@@ -892,36 +893,25 @@ fn work(plan: &Plan, task: &Task<'_>, rows: &Mutex<Vec<Option<Row>>>) {
                     resumed: false,
                 },
             });
-            store(
-                rows,
-                index,
-                Row {
-                    status: Status::Ok,
-                    objects: report.objects,
-                    detail,
-                    quality: report.quality,
-                    voxel: Some(report.voxel),
-                    calibration: Some(
-                        grana_archive::calibration_name(report.calibration).to_string(),
-                    ),
-                },
-            );
+            Row {
+                status: Status::Ok,
+                objects: report.objects,
+                detail,
+                quality: report.quality,
+                voxel: Some(report.voxel),
+                calibration: Some(grana_archive::calibration_name(report.calibration).to_string()),
+            }
         }
         Err(fault) => {
             if task.cancel.cancelled() {
-                store(
-                    rows,
-                    index,
-                    Row {
-                        status: Status::Cancelled,
-                        objects: 0,
-                        detail: Fault::Cancelled.to_string(),
-                        quality: Vec::new(),
-                        voxel: None,
-                        calibration: None,
-                    },
-                );
-                return;
+                return Row {
+                    status: Status::Cancelled,
+                    objects: 0,
+                    detail: Fault::Cancelled.to_string(),
+                    quality: Vec::new(),
+                    voxel: None,
+                    calibration: None,
+                };
             }
             let _ = task.events.send(Event::Dataset {
                 index,
@@ -929,18 +919,14 @@ fn work(plan: &Plan, task: &Task<'_>, rows: &Mutex<Vec<Option<Row>>>) {
                     detail: fault.clone(),
                 },
             });
-            store(
-                rows,
-                index,
-                Row {
-                    status: Status::Failed,
-                    objects: 0,
-                    detail: fault.to_string(),
-                    quality: Vec::new(),
-                    voxel: None,
-                    calibration: None,
-                },
-            );
+            Row {
+                status: Status::Failed,
+                objects: 0,
+                detail: fault.to_string(),
+                quality: Vec::new(),
+                voxel: None,
+                calibration: None,
+            }
         }
     }
 }
@@ -965,25 +951,21 @@ fn evidence_of(
     faults: &[Option<Fault>],
     cancel: &Cancel,
 ) -> Option<Vec<Option<Result<Evidence, Fault>>>> {
-    let collected = Mutex::new(
-        (0..plan.datasets.len())
-            .map(|_| None)
-            .collect::<Vec<Option<Result<Evidence, Fault>>>>(),
-    );
     let next = AtomicUsize::new(0);
     let threads = plan.jobs.clamp(1, MAX_JOBS).min(plan.datasets.len().max(1));
-    std::thread::scope(|scope| {
+    let parts: Vec<(usize, Result<Evidence, Fault>)> = std::thread::scope(|scope| {
+        let mut handles = Vec::new();
         for _ in 0..threads {
-            let collected = &collected;
             let next = &next;
-            scope.spawn(move || {
+            handles.push(scope.spawn(move || {
+                let mut done: Vec<(usize, Result<Evidence, Fault>)> = Vec::new();
                 loop {
                     if cancel.cancelled() {
-                        return;
+                        return done;
                     }
                     let index = next.fetch_add(1, Ordering::Relaxed);
                     if index >= plan.datasets.len() {
-                        return;
+                        return done;
                     }
                     if faults[index].is_some() {
                         continue;
@@ -993,28 +975,31 @@ fn evidence_of(
                         plan.datasets[index].image_path(),
                     );
                     match digested(plan.datasets[index].image_path(), &excluded, cancel) {
-                        Ok(Some(found)) => {
-                            collected.lock().unwrap_or_else(|error| error.into_inner())[index] =
-                                Some(Ok(found));
-                        }
-                        Ok(None) => return,
-                        Err(detail) => {
-                            collected.lock().unwrap_or_else(|error| error.into_inner())[index] =
-                                Some(Err(detail));
-                        }
+                        Ok(Some(found)) => done.push((index, Ok(found))),
+                        Ok(None) => return done,
+                        Err(detail) => done.push((index, Err(detail))),
                     }
                 }
-            });
+            }));
         }
+        let mut parts: Vec<(usize, Result<Evidence, Fault>)> = Vec::new();
+        for handle in handles {
+            match handle.join() {
+                Ok(part) => parts.extend(part),
+                Err(payload) => std::panic::resume_unwind(payload),
+            }
+        }
+        parts
     });
     if cancel.cancelled() {
         return None;
     }
-    Some(
-        collected
-            .into_inner()
-            .unwrap_or_else(|error| error.into_inner()),
-    )
+    let mut collected: Vec<Option<Result<Evidence, Fault>>> =
+        (0..plan.datasets.len()).map(|_| None).collect();
+    for (index, value) in parts {
+        collected[index] = Some(value);
+    }
+    Some(collected)
 }
 
 fn csv_output(
@@ -1033,14 +1018,6 @@ fn csv_output(
             }));
         }
     }
-}
-
-fn lock(rows: &Mutex<Vec<Option<Row>>>) -> MutexGuard<'_, Vec<Option<Row>>> {
-    rows.lock().unwrap_or_else(|error| error.into_inner())
-}
-
-fn store(rows: &Mutex<Vec<Option<Row>>>, index: usize, row: Row) {
-    lock(rows)[index] = Some(row);
 }
 
 fn marked(mut detail: String, corrected: bool) -> String {

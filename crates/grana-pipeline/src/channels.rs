@@ -2,7 +2,9 @@ mod operator;
 
 use std::collections::HashMap;
 use std::ops::Range;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
+
+use grana_sync::Mutex;
 
 use grana_i18n::Fault;
 use grana_image::{Format, Image, Labels, Metric};
@@ -846,11 +848,17 @@ impl RestoreChannel {
 
     fn bank(&self, site: &Site<'_>) -> Arc<KernelBank> {
         let key = site.level as u32;
-        let mut banks = self.banks.lock().unwrap_or_else(|error| error.into_inner());
-        if let Some(bank) = banks.get(&key) {
-            return Arc::clone(bank);
+        {
+            let banks = self.banks.lock_or_reset(|banks| banks.clear());
+            if let Some(bank) = banks.get(&key) {
+                return Arc::clone(bank);
+            }
         }
         let bank = Arc::new(self.psf.bank(site.info.spacing(), site.info.extent().z()));
+        let mut banks = self.banks.lock_or_reset(|banks| banks.clear());
+        if let Some(existing) = banks.get(&key) {
+            return Arc::clone(existing);
+        }
         banks.insert(key, Arc::clone(&bank));
         bank
     }
@@ -925,7 +933,7 @@ impl RestoreChannel {
             self.warp_digest(site.warps),
             coord,
         );
-        let mut tiles = self.tiles.lock().unwrap_or_else(|error| error.into_inner());
+        let mut tiles = self.tiles.lock_or_reset(|tiles| tiles.clear());
         let index = tiles.iter().position(|tile| tile.key == key)?;
         let tile = Arc::clone(&tiles[index]);
         tiles.remove(index);
@@ -998,7 +1006,7 @@ impl RestoreChannel {
         let restored = restorer
             .restore_batch(bank, &jobs)
             .map_err(|detail| ChannelsError::derived(Fault::external(detail)))?;
-        let mut tiles = self.tiles.lock().unwrap_or_else(|error| error.into_inner());
+        let mut built: Vec<Arc<RestoredTile>> = Vec::with_capacity(plans.len());
         for (plan, values) in plans.iter().zip(&restored) {
             let covered = extent_of(&plan.ranges);
             let mut tile_values = vec![0.0f32; covered.voxel_count() as usize];
@@ -1015,17 +1023,22 @@ impl RestoreChannel {
                 },
                 &plan.ranges,
             );
-            let tile = Arc::new(RestoredTile {
+            built.push(Arc::new(RestoredTile {
                 key: plan.key,
                 core: plan.core.clone(),
                 ranges: plan.ranges.clone(),
                 values: tile_values,
-            });
-            tiles.push(Arc::clone(&tile));
+            }));
+        }
+        for tile in &built {
+            sum.add(tile);
+        }
+        let mut tiles = self.tiles.lock_or_reset(|tiles| tiles.clear());
+        for tile in built {
+            tiles.push(tile);
             if tiles.len() > TILE_LIMIT {
                 tiles.remove(0);
             }
-            sum.add(&tile);
         }
         Ok(())
     }

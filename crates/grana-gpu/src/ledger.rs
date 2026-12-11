@@ -1,4 +1,6 @@
-use std::sync::{Arc, Mutex, MutexGuard};
+use std::sync::Arc;
+
+use grana_sync::{Mutex, MutexGuard};
 
 use crate::memory::Memory;
 
@@ -84,9 +86,9 @@ impl Ledger {
             return None;
         }
         match consumer {
-            Consumer::Render => claims.render += bytes,
-            Consumer::Inference => claims.inference += bytes,
-            Consumer::Export => claims.export += bytes,
+            Consumer::Render => claims.render = claims.render.saturating_add(bytes),
+            Consumer::Inference => claims.inference = claims.inference.saturating_add(bytes),
+            Consumer::Export => claims.export = claims.export.saturating_add(bytes),
         }
         Some(Claim {
             ledger: Arc::clone(self),
@@ -98,7 +100,7 @@ impl Ledger {
     fn claims(&self) -> MutexGuard<'_, Claims> {
         self.claims
             .lock()
-            .unwrap_or_else(|error| error.into_inner())
+            .expect("the graphics ledger lock was poisoned")
     }
 }
 
@@ -123,13 +125,22 @@ impl Claim {
         }
         match self.consumer {
             Consumer::Render => {
-                claims.render = claims.render.saturating_sub(self.bytes) + bytes;
+                claims.render = claims
+                    .render
+                    .saturating_sub(self.bytes)
+                    .saturating_add(bytes);
             }
             Consumer::Inference => {
-                claims.inference = claims.inference.saturating_sub(self.bytes) + bytes;
+                claims.inference = claims
+                    .inference
+                    .saturating_sub(self.bytes)
+                    .saturating_add(bytes);
             }
             Consumer::Export => {
-                claims.export = claims.export.saturating_sub(self.bytes) + bytes;
+                claims.export = claims
+                    .export
+                    .saturating_sub(self.bytes)
+                    .saturating_add(bytes);
             }
         }
         self.bytes = bytes;

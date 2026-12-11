@@ -1,18 +1,30 @@
 use std::any::Any;
-use std::io::{Cursor, Read, Seek};
+use std::io::{Read, Seek, Write};
 use std::marker::PhantomData;
 use std::sync::Arc;
 
-use crate::digest::Digest;
+use crate::digest::{Digest, DigestWriter};
 use crate::error::Error;
 use crate::store::SpillStore;
 
 pub trait Payload: Send + Sync + 'static {
     fn encode(&self) -> Vec<u8>;
 
+    fn encode_to(&self, sink: &mut dyn Write) -> std::io::Result<()> {
+        sink.write_all(&self.encode())
+    }
+
     fn stored_bytes(&self) -> u64;
 
     fn into_any(self: Arc<Self>) -> Arc<dyn Any + Send + Sync>;
+}
+
+fn digest_of(payload: &dyn Payload) -> Digest {
+    let mut sink = DigestWriter::new();
+    payload
+        .encode_to(&mut sink)
+        .expect("a digest sink never fails");
+    sink.finish()
 }
 
 pub trait Decode: Payload + Sized {
@@ -115,11 +127,11 @@ impl<T: Decode> Page<T> {
         self.store.load(self.id)
     }
 
-    pub fn bytes(&self) -> u64 {
-        self.store.bytes(self.id.raw()).unwrap_or_default()
+    pub fn bytes(&self) -> Result<u64, Error> {
+        Ok(self.store.bytes(self.id.raw())?.unwrap_or_default())
     }
 
-    pub fn source(&self) -> Option<(u64, Box<dyn Read + Send>)> {
+    pub fn source(&self) -> crate::store::Source {
         self.store.source(self.id.raw())
     }
 }
@@ -155,21 +167,10 @@ impl<T: Decode> Stored<T> {
         }
     }
 
-    pub fn bytes(&self) -> u64 {
+    pub fn bytes(&self) -> Result<u64, Error> {
         match self {
-            Self::Resident(payload) => payload.stored_bytes(),
+            Self::Resident(payload) => Ok(payload.stored_bytes()),
             Self::Paged(page) => page.bytes(),
-        }
-    }
-
-    pub fn source(&self) -> Option<(u64, Box<dyn Read + Send>)> {
-        match self {
-            Self::Resident(payload) => {
-                let encoded = payload.encode();
-                let length = encoded.len() as u64;
-                Some((length, Box::new(Cursor::new(encoded))))
-            }
-            Self::Paged(page) => page.source(),
         }
     }
 
@@ -186,10 +187,8 @@ impl<T> Page<T> {
         Arc::clone(&self.store)
     }
 
-    pub fn digest(&self) -> Digest {
-        self.store
-            .digest(self.id.raw())
-            .expect("a page holds its entry in the store")
+    pub fn digest(&self) -> Result<Digest, Error> {
+        self.store.digest(self.id.raw())?.ok_or(Error::Unknown)
     }
 }
 
@@ -208,7 +207,7 @@ impl<T: Decode + std::fmt::Debug> std::fmt::Debug for Stored<T> {
             Self::Resident(payload) => formatter.debug_tuple("Resident").field(payload).finish(),
             Self::Paged(page) => formatter
                 .debug_struct("Paged")
-                .field("bytes", &page.bytes())
+                .field("bytes", &page.bytes().ok())
                 .finish(),
         }
     }
@@ -221,12 +220,22 @@ impl<T: Payload + PartialEq> PartialEq for Stored<T> {
                 Arc::ptr_eq(left, right) || left == right
             }
             (Self::Paged(left), Self::Paged(right)) => {
-                Arc::ptr_eq(left, right) || left.digest() == right.digest()
+                Arc::ptr_eq(left, right) || digests_equal(left, right)
             }
             (Self::Resident(payload), Self::Paged(page))
-            | (Self::Paged(page), Self::Resident(payload)) => {
-                page.digest() == Digest::of(&payload.encode())
-            }
+            | (Self::Paged(page), Self::Resident(payload)) => page
+                .digest()
+                .is_ok_and(|digest| digest == digest_of(payload.as_ref())),
+        }
+    }
+}
+
+fn digests_equal(left: &Page<impl Payload>, right: &Page<impl Payload>) -> bool {
+    match (left.digest(), right.digest()) {
+        (Ok(wanted), Ok(held)) => wanted == held,
+        (Err(error), _) | (_, Err(error)) => {
+            grana_log::alert!("the stored pages cannot be compared: {error}");
+            false
         }
     }
 }

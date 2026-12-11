@@ -16,6 +16,8 @@ pub enum Error {
     Table { path: PathBuf, detail: String },
     #[error("failed to write the localization table `{path}`: {detail}")]
     Write { path: PathBuf, detail: String },
+    #[error("the reader budget lock was poisoned")]
+    Poisoned,
 }
 
 impl Error {

@@ -3,8 +3,10 @@ pub(crate) mod occupancy;
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, RwLock};
+
+use grana_sync::{Mutex, RwLock, RwLockReadGuard};
 
 use grana_geometry::{Digest, MeshGeometry, PackedMesh};
 use grana_object::{IntensityTable, ObjectId, ObjectIds, SurfaceSet, SurfaceStatistics};
@@ -47,7 +49,7 @@ impl Surface {
         self.set.objects()
     }
 
-    fn bytes(&self) -> u64 {
+    fn bytes(&self) -> Result<u64, grana_store::Error> {
         self.set.bytes()
     }
 }
@@ -104,6 +106,10 @@ struct Held {
     empty: HashSet<(usize, u32)>,
 }
 
+fn reset_held(held: &mut Held) {
+    *held = Held::default();
+}
+
 impl Cache {
     pub fn new(channels: Arc<Channels>, scene: &Scene) -> Result<Self, Fault> {
         Self::with_disk_cache(channels, scene, disk::default_root())
@@ -150,10 +156,7 @@ impl Cache {
         cancel: &AtomicBool,
         progress: &mut dyn FnMut(usize, usize),
     ) -> Result<Outcome, Fault> {
-        let _sole = self
-            .tracing
-            .lock()
-            .unwrap_or_else(|error| error.into_inner());
+        let _sole = self.tracing.lock_or_reset(|held| *held = ());
         if let Some(held) = self.peek(channel, time) {
             return Ok(Outcome::Traced(Box::new(held)));
         }
@@ -193,12 +196,12 @@ impl Cache {
                         &self.store,
                     )?;
                     let surface = Surface::of(channel, time, set);
-                    let mut held = self.held.write().unwrap_or_else(|error| error.into_inner());
+                    let mut held = self.held.write_or_reset(reset_held);
                     held.insert(surface.clone(), time);
                     return Ok(Outcome::Traced(Box::new(surface)));
                 }
                 Some(disk::Record::Empty) => {
-                    let mut held = self.held.write().unwrap_or_else(|error| error.into_inner());
+                    let mut held = self.held.write_or_reset(reset_held);
                     held.insert_empty(channel, time);
                     return Ok(Outcome::Empty);
                 }
@@ -232,8 +235,7 @@ impl Cache {
                 store.save_empty(key);
             }
             self.held
-                .write()
-                .unwrap_or_else(|error| error.into_inner())
+                .write_or_reset(reset_held)
                 .insert_empty(channel, time);
             return Ok(Outcome::Empty);
         };
@@ -250,7 +252,7 @@ impl Cache {
             store.save_surface(key, &mesh, &labels, set.objects(), set.intensities());
         }
         let surface = Surface::of(channel, time, set);
-        let mut held = self.held.write().unwrap_or_else(|error| error.into_inner());
+        let mut held = self.held.write_or_reset(reset_held);
         held.insert(surface.clone(), time);
         Ok(Outcome::Traced(Box::new(surface)))
     }
@@ -280,8 +282,8 @@ impl Cache {
         digest.finish()
     }
 
-    fn read(&self) -> std::sync::RwLockReadGuard<'_, Held> {
-        self.held.read().unwrap_or_else(|error| error.into_inner())
+    fn read(&self) -> RwLockReadGuard<'_, Held> {
+        self.held.read_or_reset(reset_held)
     }
 }
 
@@ -369,10 +371,19 @@ impl Held {
         for surface in self.surfaces.iter().rev() {
             let current = surface.time() == time;
             let count = counts.entry(surface.channel()).or_default();
-            let size = surface.bytes();
-            if current || (*count < RETAINED && bytes + size <= RETAINED_BYTES) || kept.is_empty() {
+            let size = match surface.bytes() {
+                Ok(size) => size,
+                Err(error) => {
+                    grana_log::alert!("the surface cache cannot size an entry: {error}");
+                    u64::MAX
+                }
+            };
+            if current
+                || (*count < RETAINED && bytes.saturating_add(size) <= RETAINED_BYTES)
+                || kept.is_empty()
+            {
                 *count += 1;
-                bytes += size;
+                bytes = bytes.saturating_add(size);
                 kept.push(surface.clone());
             }
         }

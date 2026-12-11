@@ -71,6 +71,9 @@ impl Movie {
         fps: u32,
         format: Format,
     ) -> Result<Self, Error> {
+        if u16::try_from(size[0]).is_err() || u16::try_from(size[1]).is_err() {
+            return Err(Error::Size { size });
+        }
         let atomic = grana_file::Atomic::file(path).map_err(|error| Error::Write {
             path: path.to_path_buf(),
             detail: error.to_string(),

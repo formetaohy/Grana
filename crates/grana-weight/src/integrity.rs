@@ -2,9 +2,10 @@ use std::collections::HashMap;
 use std::fs::{self, File};
 use std::io::Read;
 use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Mutex, OnceLock};
 
+use grana_sync::Mutex;
 use xxhash_rust::xxh3::Xxh3;
 
 use crate::Error;
@@ -37,8 +38,7 @@ pub(crate) fn checked(asset: &Asset, path: &Path, cancel: &AtomicBool) -> Result
     let recorded = recorded(path)?;
     if recorded.as_deref() == Some(asset.checksum)
         && verified()
-            .lock()
-            .unwrap_or_else(|error| error.into_inner())
+            .lock_or_reset(|held| held.clear())
             .get(path)
             .is_some_and(|held| {
                 held.stamp == grana_file::Stamp::of(path, &metadata)
@@ -74,16 +74,13 @@ fn stamp(path: &Path) -> Option<grana_file::Stamp> {
 }
 
 fn remember(path: &Path, digest: &str, stamp: grana_file::Stamp) {
-    verified()
-        .lock()
-        .unwrap_or_else(|error| error.into_inner())
-        .insert(
-            path.to_path_buf(),
-            Held {
-                stamp,
-                digest: digest.to_string(),
-            },
-        );
+    verified().lock_or_reset(|held| held.clear()).insert(
+        path.to_path_buf(),
+        Held {
+            stamp,
+            digest: digest.to_string(),
+        },
+    );
 }
 
 fn recorded(path: &Path) -> Result<Option<String>, Error> {

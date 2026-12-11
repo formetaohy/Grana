@@ -1,13 +1,22 @@
 use std::collections::HashSet;
 use std::path::PathBuf;
+use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering as AtomicOrdering};
-use std::sync::{Arc, Mutex, RwLock};
+
+use grana_sync::{Mutex, RwLock};
 
 use grana_exec::{Cancel, Executor, Pipe, Poll, Priority, Role, Sender};
 use grana_image::{Format, Image, Plate, Series, Source};
 use grana_pipeline::Channels;
 use grana_scene::Drifts;
 use grana_volume::{BrickRequest, CHANNEL_LIMIT, Fingerprint, PackedBrick, Pyramid, Reel};
+
+fn poisoned(_: grana_sync::Poisoned) -> grana_i18n::Fault {
+    grana_i18n::Fault::InternalFault {
+        subject: "the dataset loader".to_string(),
+        detail: "a lock was poisoned by a panicked holder".to_string(),
+    }
+}
 
 const INBOX: usize = 1024;
 
@@ -77,38 +86,27 @@ impl Shared {
         self.reel().is_none_or(|reel| reel.live(time))
     }
 
-    fn set_plan(&self, wanted: &[BrickRequest]) {
-        let mut planned = self
-            .planned
-            .lock()
-            .unwrap_or_else(|error| error.into_inner());
+    fn set_plan(&self, wanted: &[BrickRequest]) -> Result<(), grana_i18n::Fault> {
+        let mut planned = self.planned.lock().map_err(poisoned)?;
         if planned.as_slice() == wanted {
-            return;
+            return Ok(());
         }
         {
-            let mut held = self
-                .wanted
-                .write()
-                .unwrap_or_else(|error| error.into_inner());
+            let mut held = self.wanted.write().map_err(poisoned)?;
             held.clear();
             held.extend(wanted.iter().copied());
         }
         planned.clear();
         planned.extend_from_slice(wanted);
+        Ok(())
     }
 
-    fn wants(&self, request: &BrickRequest) -> bool {
-        self.wanted
-            .read()
-            .unwrap_or_else(|error| error.into_inner())
-            .contains(request)
+    fn wants(&self, request: &BrickRequest) -> Result<bool, grana_i18n::Fault> {
+        Ok(self.wanted.read().map_err(poisoned)?.contains(request))
     }
 
     fn shed(&self, request: BrickRequest) {
-        self.shed
-            .lock()
-            .unwrap_or_else(|error| error.into_inner())
-            .push(request);
+        self.shed.lock_or_reset(|shed| shed.clear()).push(request);
     }
 }
 
@@ -153,8 +151,9 @@ impl Loader {
         let reader = Executor::lane(Role::Read);
         let opening = source.clone();
         let opening_sender = sender.clone();
+        let opening_failed = sender.clone();
         let opening_shared = Arc::clone(&shared);
-        reader.submit_with(Priority::Immediate, move |cancel| {
+        if let Err(fault) = reader.submit_with(Priority::Immediate, move |cancel| {
             let opened = grana_exec::contain(|| {
                 open(opening, remote, &opening_shared, cancel, &opening_sender)
             });
@@ -166,7 +165,9 @@ impl Loader {
                     || cancel.cancelled(),
                 );
             }
-        });
+        }) {
+            opening_failed.send(Event::Failed(fault));
+        }
         Self {
             events,
             sender,
@@ -192,17 +193,13 @@ impl Loader {
     }
 
     pub fn plan(&self, wanted: &[BrickRequest]) {
-        self.shared.set_plan(wanted);
+        if let Err(fault) = self.shared.set_plan(wanted) {
+            grana_log::alert!("{fault}");
+        }
     }
 
     pub(crate) fn take_shed(&self) -> Vec<BrickRequest> {
-        std::mem::take(
-            &mut *self
-                .shared
-                .shed
-                .lock()
-                .unwrap_or_else(|error| error.into_inner()),
-        )
+        std::mem::take(&mut *self.shared.shed.lock_or_reset(|shed| shed.clear()))
     }
 
     pub fn request(&self, demand: &[BrickRequest], prefetch: &[BrickRequest]) -> bool {
@@ -222,23 +219,28 @@ impl Loader {
             let batch = grana_volume::read_order(&live);
             let shared = Arc::clone(&self.shared);
             let events = self.sender.clone();
-            self.reader
-                .submit_batch(priority, batch, BATCH, move |cancel, request| {
-                    let outcome = grana_exec::contain(|| {
-                        read(request, generation, &shared, cancel, &events);
-                    });
-                    if let Err(fault) = outcome {
-                        events.send_until(
-                            Event::ReadFailed {
-                                generation,
-                                request,
-                                detail: fault.describe("reading a brick").to_string(),
-                                retryable: false,
-                            },
-                            || cancel.cancelled(),
-                        );
-                    }
-                });
+            let failed = self.sender.clone();
+            if let Err(fault) =
+                self.reader
+                    .submit_batch(priority, batch, BATCH, move |cancel, request| {
+                        let outcome = grana_exec::contain(|| {
+                            read(request, generation, &shared, cancel, &events);
+                        });
+                        if let Err(fault) = outcome {
+                            events.send_until(
+                                Event::ReadFailed {
+                                    generation,
+                                    request,
+                                    detail: fault.describe("reading a brick").to_string(),
+                                    retryable: false,
+                                },
+                                || cancel.cancelled(),
+                            );
+                        }
+                    })
+            {
+                failed.send(Event::Failed(fault));
+            }
         }
         true
     }
@@ -247,20 +249,13 @@ impl Loader {
         self.shared.time.store(time, AtomicOrdering::Relaxed);
     }
 
-    pub fn set_drifts(&self, drifts: Drifts) {
-        *self
-            .shared
-            .drifts
-            .write()
-            .unwrap_or_else(|error| error.into_inner()) = drifts;
+    pub fn set_drifts(&self, drifts: Drifts) -> Result<(), grana_i18n::Fault> {
+        *self.shared.drifts.write().map_err(poisoned)? = drifts;
+        Ok(())
     }
 
-    pub fn drifts(&self) -> Drifts {
-        self.shared
-            .drifts
-            .read()
-            .unwrap_or_else(|error| error.into_inner())
-            .clone()
+    pub fn drifts(&self) -> Result<Drifts, grana_i18n::Fault> {
+        Ok(self.shared.drifts.read().map_err(poisoned)?.clone())
     }
 
     pub fn source(&self) -> Source {
@@ -272,16 +267,14 @@ impl Loader {
         *self
             .shared
             .channels
-            .write()
-            .unwrap_or_else(|error| error.into_inner()) = Some(Arc::new(channels));
+            .write_or_reset(|channels| *channels = None) = Some(Arc::new(channels));
         self.shared.frames.store(frames, AtomicOrdering::Relaxed);
     }
 
     pub fn channels(&self) -> Option<Arc<Channels>> {
         self.shared
             .channels
-            .read()
-            .unwrap_or_else(|error| error.into_inner())
+            .read_or_reset(|channels| *channels = None)
             .clone()
     }
 }
@@ -388,12 +381,24 @@ fn open(source: Source, remote: bool, shared: &Shared, cancel: &Cancel, sender: 
     }
     let reader = Arc::new(Channels::stored(Arc::new(reader)));
     let frames = reader.pyramid().frame_count();
-    *shared
-        .channels
-        .write()
-        .unwrap_or_else(|error| error.into_inner()) = Some(reader);
+    *shared.channels.write_or_reset(|channels| *channels = None) = Some(reader);
     shared.frames.store(frames, AtomicOrdering::Relaxed);
     sender.send_until(opened, stopped);
+}
+
+fn check_wanted(
+    shared: &Shared,
+    request: &BrickRequest,
+    events: &Sender<Event>,
+    stopped: &dyn Fn() -> bool,
+) -> bool {
+    match shared.wants(request) {
+        Ok(wanted) => wanted,
+        Err(fault) => {
+            events.send_until(Event::Failed(fault), stopped);
+            false
+        }
+    }
 }
 
 fn read(
@@ -407,24 +412,25 @@ fn read(
     if stopped() {
         return;
     }
-    if !shared.wants(&request) {
+    if !check_wanted(shared, &request, events, &stopped) {
         shared.shed(request);
         return;
     }
     let Some(channels) = shared
         .channels
-        .read()
-        .unwrap_or_else(|error| error.into_inner())
+        .read_or_reset(|channels| *channels = None)
         .clone()
     else {
         return;
     };
     let base = channels.pyramid().channel_count();
-    let warps = shared
-        .drifts
-        .read()
-        .unwrap_or_else(|error| error.into_inner())
-        .warps(request.time, base);
+    let warps = match shared.drifts.read().map_err(poisoned) {
+        Ok(held) => held.warps(request.time, base),
+        Err(fault) => {
+            events.send_until(Event::Failed(fault), &stopped);
+            return;
+        }
+    };
     match channels.read_brick(
         request.time,
         request.level,
@@ -436,7 +442,7 @@ fn read(
             if stopped() {
                 return;
             }
-            if !shared.wants(&request) {
+            if !check_wanted(shared, &request, events, &stopped) {
                 shared.shed(request);
                 return;
             }
@@ -456,7 +462,7 @@ fn read(
             if stopped() {
                 return;
             }
-            if !shared.wants(&request) {
+            if !check_wanted(shared, &request, events, &stopped) {
                 shared.shed(request);
                 return;
             }

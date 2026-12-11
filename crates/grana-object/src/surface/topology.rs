@@ -1,5 +1,5 @@
 use std::any::Any;
-use std::io::{Read, Seek, SeekFrom};
+use std::io::{Read, Seek, SeekFrom, Write};
 use std::sync::Arc;
 
 use glam::Vec3;
@@ -512,11 +512,22 @@ impl SurfaceTopology {
     }
 
     pub fn to_bytes(&self) -> Vec<u8> {
+        let mut bytes = Vec::with_capacity(self.stored_bytes());
+        let mut writer = Encoder::memory(&mut bytes);
+        self.write(&mut writer);
+        drop(writer);
+        assert_eq!(
+            bytes.len(),
+            self.stored_bytes(),
+            "the surface topology encodes its own size"
+        );
+        bytes
+    }
+
+    fn write(&self, writer: &mut Encoder<'_>) {
         let info = self.info;
         let placement = info.placement();
         let extent = placement.extent();
-        let mut bytes = Vec::with_capacity(self.stored_bytes());
-        let mut writer = Encoder::memory(&mut bytes);
         writer.count(info.resolution());
         writer.count(info.channels());
         writer.count(info.detection());
@@ -587,13 +598,6 @@ impl SurfaceTopology {
             writer.u32(*basin);
         }
         writer.f32(info.minimum());
-        drop(writer);
-        assert_eq!(
-            bytes.len(),
-            self.stored_bytes(),
-            "the surface topology encodes its own size"
-        );
-        bytes
     }
 
     pub fn from_bytes(bytes: &[u8]) -> Option<Self> {
@@ -958,6 +962,18 @@ impl Payload for SurfaceTopology {
         self.to_bytes()
     }
 
+    fn encode_to(&self, sink: &mut dyn Write) -> std::io::Result<()> {
+        let mut writer = Encoder::writer(sink);
+        self.write(&mut writer);
+        match writer.fault() {
+            None => Ok(()),
+            Some(fault) => Err(std::io::Error::new(
+                std::io::ErrorKind::WriteZero,
+                fault.to_string(),
+            )),
+        }
+    }
+
     fn stored_bytes(&self) -> u64 {
         SurfaceTopology::stored_bytes(self) as u64
     }
@@ -1070,12 +1086,12 @@ impl TopologyGeometry {
         self.stored.load()
     }
 
-    pub fn bytes(&self) -> u64 {
+    pub fn bytes(&self) -> Result<u64, Error> {
         self.stored.bytes()
     }
 
-    pub fn source(&self) -> Option<(u64, Box<dyn Read + Send>)> {
-        self.stored.source()
+    pub fn write_blob(&self, writer: &mut Encoder<'_>) {
+        grana_geometry::write_blob(&self.stored, writer);
     }
 
     pub fn replace(&self, payload: SurfaceTopology) -> Result<Self, Error> {

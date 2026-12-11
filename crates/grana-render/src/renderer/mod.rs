@@ -135,11 +135,33 @@ enum Reset<'a> {
 
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Cadence {
-    pub quanta: u64,
-    pub encode: f64,
-    pub submit: f64,
-    pub conclude: u64,
-    pub waited: f64,
+    pub(crate) quanta: u64,
+    pub(crate) encode: f64,
+    pub(crate) submit: f64,
+    pub(crate) conclude: u64,
+    pub(crate) waited: f64,
+}
+
+impl Cadence {
+    pub fn quanta(&self) -> u64 {
+        self.quanta
+    }
+
+    pub fn encode(&self) -> f64 {
+        self.encode
+    }
+
+    pub fn submit(&self) -> f64 {
+        self.submit
+    }
+
+    pub fn conclude(&self) -> u64 {
+        self.conclude
+    }
+
+    pub fn waited(&self) -> f64 {
+        self.waited
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -249,25 +271,72 @@ impl Delivery {
 }
 
 pub struct Frame<'a, 'b> {
-    pub target: &'a TextureView,
-    pub size: [u32; 2],
-    pub camera: &'a Camera,
-    pub viewport: [u32; 4],
-    pub time: u32,
-    pub region: Region,
-    pub clip: Clip,
-    pub exposure: f32,
-    pub scene: &'a SceneFrame<'b>,
-    pub delivery: Delivery,
+    pub(crate) target: &'a TextureView,
+    pub(crate) size: [u32; 2],
+    pub(crate) camera: &'a Camera,
+    pub(crate) viewport: [u32; 4],
+    pub(crate) time: u32,
+    pub(crate) region: Region,
+    pub(crate) clip: Clip,
+    pub(crate) exposure: f32,
+    pub(crate) scene: &'a SceneFrame<'b>,
+    pub(crate) delivery: Delivery,
+}
+
+impl<'a, 'b> Frame<'a, 'b> {
+    #[allow(clippy::too_many_arguments)]
+    pub fn new(
+        target: &'a TextureView,
+        size: [u32; 2],
+        camera: &'a Camera,
+        viewport: [u32; 4],
+        time: u32,
+        region: Region,
+        clip: Clip,
+        exposure: f32,
+        scene: &'a SceneFrame<'b>,
+        delivery: Delivery,
+    ) -> Self {
+        Self {
+            target,
+            size,
+            camera,
+            viewport,
+            time,
+            region,
+            clip,
+            exposure,
+            scene,
+            delivery,
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug)]
 pub struct Placement {
-    pub total: u64,
-    pub detail: crate::Detail,
-    pub frame: budget::FrameBudget,
-    pub surface: u64,
-    pub ceiling: u64,
+    pub(crate) total: u64,
+    pub(crate) detail: crate::Detail,
+    pub(crate) frame: budget::FrameBudget,
+    pub(crate) surface: u64,
+    pub(crate) ceiling: u64,
+}
+
+impl Placement {
+    pub fn new(
+        total: u64,
+        detail: crate::Detail,
+        frame: budget::FrameBudget,
+        surface: u64,
+        ceiling: u64,
+    ) -> Self {
+        Self {
+            total,
+            detail,
+            frame,
+            surface,
+            ceiling,
+        }
+    }
 }
 
 pub struct Renderer {

@@ -18,4 +18,12 @@ pub enum Error {
     Unknown,
     #[error("failed to write the cache file `{path}`: {detail}")]
     Cache { path: PathBuf, detail: String },
+    #[error("the store lock was poisoned by a panicked holder")]
+    Poisoned,
+}
+
+impl From<grana_sync::Poisoned> for Error {
+    fn from(_: grana_sync::Poisoned) -> Self {
+        Self::Poisoned
+    }
 }

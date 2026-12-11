@@ -29,6 +29,17 @@ impl<'a> Encoder<'a> {
         }
     }
 
+    pub fn writer(sink: &'a mut dyn Write) -> Self {
+        Self {
+            sink: Sink::Stream(sink),
+            cancel: None,
+            report: None,
+            steps: 0,
+            written: 0,
+            fault: None,
+        }
+    }
+
     pub fn stream(
         sink: &'a mut dyn Write,
         cancel: &'a AtomicBool,
@@ -152,10 +163,64 @@ impl<'a> Encoder<'a> {
         }
     }
 
+    pub fn blob_from_writer(
+        &mut self,
+        length: usize,
+        fill: &mut dyn FnMut(&mut dyn Write) -> std::io::Result<()>,
+    ) {
+        self.count(length);
+        if self.fault.is_some() {
+            return;
+        }
+        let mut sink = BlobSink {
+            encoder: self,
+            written: 0,
+        };
+        let outcome = fill(&mut sink);
+        let written = sink.written;
+        let encoder = sink.encoder;
+        match outcome {
+            Ok(()) if written == length => {}
+            Ok(()) => encoder.fail("the binary source ended before its length"),
+            Err(error) => encoder.fail(&error.to_string()),
+        }
+    }
+
     pub fn raw(&mut self, bytes: &[u8]) {
         self.push(bytes);
     }
+}
 
+struct BlobSink<'e, 'a> {
+    encoder: &'e mut Encoder<'a>,
+    written: usize,
+}
+
+impl Write for BlobSink<'_, '_> {
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        if self.encoder.fault.is_some() {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::WriteZero,
+                "the binary sink is faulted",
+            ));
+        }
+        self.encoder.push(bytes);
+        if self.encoder.fault.is_some() {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::WriteZero,
+                "the binary sink refused the bytes",
+            ));
+        }
+        self.written += bytes.len();
+        Ok(bytes.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+impl<'a> Encoder<'a> {
     fn push(&mut self, bytes: &[u8]) {
         if self.fault.is_some() {
             return;

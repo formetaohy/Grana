@@ -64,14 +64,42 @@ pub use streams::Streams;
 
 #[derive(Clone, Copy, Debug, Default)]
 pub struct SampledLevel {
-    pub demanded: u32,
-    pub touched: u32,
-    pub overlap: u32,
-    pub fallback: u32,
+    pub(crate) demanded: u32,
+    pub(crate) touched: u32,
+    pub(crate) overlap: u32,
+    pub(crate) fallback: u32,
+}
+
+impl SampledLevel {
+    pub fn demanded(&self) -> u32 {
+        self.demanded
+    }
+
+    pub fn touched(&self) -> u32 {
+        self.touched
+    }
+
+    pub fn overlap(&self) -> u32 {
+        self.overlap
+    }
+
+    pub fn fallback(&self) -> u32 {
+        self.fallback
+    }
 }
 
 #[derive(Clone, Debug, Default)]
 pub struct Sampled {
-    pub levels: Vec<SampledLevel>,
-    pub total: SampledLevel,
+    pub(crate) levels: Vec<SampledLevel>,
+    pub(crate) total: SampledLevel,
+}
+
+impl Sampled {
+    pub fn levels(&self) -> &[SampledLevel] {
+        &self.levels
+    }
+
+    pub fn total(&self) -> &SampledLevel {
+        &self.total
+    }
 }

@@ -148,18 +148,18 @@ impl Offline {
             );
         }
         let ceiling = self.renderer.budget();
-        let frame = FrameBudget { size, demand };
+        let frame = FrameBudget::new(size, demand);
         let layout_started = std::time::Instant::now();
         let room = match self.renderer.capacity(
             &self.device,
             &pyramid,
-            grana_render::Placement {
-                total: self.renderer.budget(),
-                detail: grana_render::Detail::new(needed.detail.level(), usize::MAX / 4),
+            grana_render::Placement::new(
+                self.renderer.budget(),
+                grana_render::Detail::new(needed.detail.level(), usize::MAX / 4),
                 frame,
-                surface: 0,
+                0,
                 ceiling,
-            },
+            ),
         ) {
             Ok(room) => room,
             Err(error) => {
@@ -224,13 +224,7 @@ impl Offline {
         if let Err(error) = self.renderer.reserve(
             &self.device,
             &pyramid,
-            grana_render::Placement {
-                total: self.renderer.budget(),
-                detail,
-                frame,
-                surface: 0,
-                ceiling,
-            },
+            grana_render::Placement::new(self.renderer.budget(), detail, frame, 0, ceiling),
         ) {
             return Outcome::Failed {
                 detail: Fault::external(error.to_string()),
@@ -421,13 +415,13 @@ impl Offline {
                     planned.as_secs_f64() * 1.0e3,
                     pumped.saturating_sub(planned).as_secs_f64() * 1.0e3,
                     iteration.elapsed().saturating_sub(pumped).as_secs_f64() * 1.0e3,
-                    (after.staged - transferred.staged) as f64 / (1u64 << 20) as f64,
-                    (after.payload - transferred.payload) as f64 / (1u64 << 20) as f64,
-                    after.textures - transferred.textures,
-                    after.columns - transferred.columns,
-                    after.bricks - transferred.bricks,
-                    after.chunks - transferred.chunks,
-                    after.copies - transferred.copies,
+                    (after.staged() - transferred.staged()) as f64 / (1u64 << 20) as f64,
+                    (after.payload() - transferred.payload()) as f64 / (1u64 << 20) as f64,
+                    after.textures() - transferred.textures(),
+                    after.columns() - transferred.columns(),
+                    after.bricks() - transferred.bricks(),
+                    after.chunks() - transferred.chunks(),
+                    after.copies() - transferred.copies(),
                 );
             }
             if let Some(passes) = self.renderer.profile() {
@@ -553,13 +547,13 @@ impl Offline {
                 read_seconds * 1.0e3,
                 pack_seconds * 1.0e3,
                 upload_seconds * 1.0e3,
-                (after.staged - before.staged) as f64 / (1u64 << 20) as f64,
-                (after.payload - before.payload) as f64 / (1u64 << 20) as f64,
-                after.copies - before.copies,
-                after.uploads - before.uploads,
-                after.discarded,
-                after.resident,
-                after.superseded
+                (after.staged() - before.staged()) as f64 / (1u64 << 20) as f64,
+                (after.payload() - before.payload()) as f64 / (1u64 << 20) as f64,
+                after.copies() - before.copies(),
+                after.uploads() - before.uploads(),
+                after.discarded(),
+                after.resident(),
+                after.superseded()
             );
         }
         Ok(())

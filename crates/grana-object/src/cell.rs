@@ -163,7 +163,7 @@ impl CellSet {
         self.bodies.intensities()
     }
 
-    pub fn bytes(&self) -> u64 {
+    pub fn bytes(&self) -> Result<u64, grana_store::Error> {
         self.bodies.bytes()
     }
 

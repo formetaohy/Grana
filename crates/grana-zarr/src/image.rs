@@ -1,7 +1,7 @@
 use std::ops::Range;
 use std::path::Path;
+use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex};
 
 use grana_volume::{
     Calibration, Census, ChannelInfo, Intensity, Measured, NoData, Pyramid, Statistics, VoxelData,
@@ -624,47 +624,46 @@ pub fn outlines(root: &Root, groups: &[&str]) -> Result<Vec<Outline>, Error> {
     let workers = crate::parallel::threads().min(groups.len());
     let next = AtomicUsize::new(0);
     let stopped = AtomicBool::new(false);
-    let resolved = Mutex::new(vec![None; groups.len()]);
-    let failure = Mutex::new(None);
     std::thread::scope(|scope| {
+        let mut handles = Vec::with_capacity(workers);
         for _ in 0..workers {
-            scope.spawn(|| {
+            handles.push(scope.spawn(|| -> Result<Vec<(usize, Outline)>, Error> {
+                let mut resolved = Vec::new();
                 while !stopped.load(Ordering::Relaxed) {
                     let index = next.fetch_add(1, Ordering::Relaxed);
                     if index >= groups.len() {
                         break;
                     }
                     match Image::outline(root, groups[index]) {
-                        Ok(outline) => {
-                            resolved.lock().unwrap_or_else(|error| error.into_inner())[index] =
-                                Some(outline);
-                        }
+                        Ok(outline) => resolved.push((index, outline)),
                         Err(error) => {
-                            let mut held =
-                                failure.lock().unwrap_or_else(|error| error.into_inner());
-                            if held.is_none() {
-                                *held = Some(error);
-                            }
                             stopped.store(true, Ordering::Relaxed);
-                            break;
+                            return Err(error);
                         }
                     }
                 }
-            });
+                Ok(resolved)
+            }));
         }
-    });
-    if let Some(error) = failure
-        .into_inner()
-        .unwrap_or_else(|error| error.into_inner())
-    {
-        return Err(error);
-    }
-    Ok(resolved
-        .into_inner()
-        .unwrap_or_else(|error| error.into_inner())
-        .into_iter()
-        .map(|outline| outline.expect("every asked outline resolves in its group order"))
-        .collect())
+        let mut failure = None;
+        let mut resolved = Vec::with_capacity(groups.len());
+        for handle in handles {
+            match handle.join() {
+                Ok(Ok(local)) => resolved.extend(local),
+                Ok(Err(error)) => {
+                    if failure.is_none() {
+                        failure = Some(error);
+                    }
+                }
+                Err(payload) => std::panic::resume_unwind(payload),
+            }
+        }
+        if let Some(error) = failure {
+            return Err(error);
+        }
+        resolved.sort_by_key(|(index, _)| *index);
+        Ok(resolved.into_iter().map(|(_, outline)| outline).collect())
+    })
 }
 
 fn chunk_keys(

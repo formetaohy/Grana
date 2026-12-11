@@ -41,6 +41,7 @@ grana-restore = { workspace = true }
 grana-scene = { workspace = true }
 grana-segment = { workspace = true }
 grana-stitch = { workspace = true }
+grana-sync = { workspace = true }
 grana-text = { workspace = true }
 grana-tiff = { workspace = true }
 grana-video = { workspace = true }

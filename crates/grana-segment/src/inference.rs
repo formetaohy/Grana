@@ -78,16 +78,23 @@ impl Segmenter {
         let cleanup = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
             self.model.device().memory_cleanup();
         }));
+        let mut cleanup_lost: Option<String> = None;
         if let Err(payload) = cleanup {
             if crate::device::dead(self.model.device()) {
-                grana_gpu::report(
-                    grana_gpu::LostKind::Lost,
-                    format!(
-                        "the segmentation device was lost: {}",
-                        crate::device::describe(payload.as_ref())
-                    ),
+                let detail = format!(
+                    "the segmentation device was lost: {}",
+                    crate::device::describe(payload.as_ref())
                 );
+                grana_gpu::report(grana_gpu::LostKind::Lost, detail.clone());
+                cleanup_lost = Some(detail);
             } else {
+                if let Err(predicted) = &caught {
+                    grana_log::error!(
+                        target: "grana::segment",
+                        "the segmentation also panicked during inference: {}",
+                        crate::device::describe(predicted.as_ref())
+                    );
+                }
                 std::panic::resume_unwind(payload);
             }
         }
@@ -114,6 +121,9 @@ impl Segmenter {
                 std::panic::resume_unwind(payload);
             }
         };
+        if let Some(detail) = cleanup_lost {
+            return Err(Error::device_lost(detail));
+        }
         let labels = postprocess::labels(
             &prediction,
             spacing,

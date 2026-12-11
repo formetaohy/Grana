@@ -1,6 +1,8 @@
+use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Condvar, Mutex};
 use std::time::Duration;
+
+use grana_sync::{Condvar, Mutex};
 
 use grana_exec::Cancel;
 
@@ -39,16 +41,15 @@ impl Gate {
         if !self.paused() {
             return !cancel.cancelled();
         }
-        let mut guard = self.lock.lock().unwrap_or_else(|error| error.into_inner());
+        let mut guard = self.lock.lock_or_reset(|held| *held = ());
         while self.paused() {
             if cancel.cancelled() {
                 return false;
             }
-            guard = self
-                .ready
-                .wait_timeout(guard, WAIT)
-                .unwrap_or_else(|error| error.into_inner())
-                .0;
+            guard = match self.ready.wait_timeout(guard, WAIT) {
+                Ok((guard, _)) => guard,
+                Err(_) => self.lock.lock_or_reset(|held| *held = ()),
+            };
         }
         !cancel.cancelled()
     }

@@ -38,7 +38,7 @@ impl Worker {
 
     pub fn submit(&mut self, task: Task) -> Handle {
         let (sender, events) = Pipe::new(CAPACITY);
-        let job = self.executor.submit(move |cancel| {
+        let submitted = self.executor.submit(move |cancel| {
             if let Err(fault) = contain(|| run(task, cancel, &sender)) {
                 sender.send_until(
                     Event::Finished {
@@ -50,10 +50,16 @@ impl Worker {
                 );
             }
         });
-        Handle {
-            cancel: job.token(),
-            events,
-        }
+        let cancel = match submitted {
+            Ok(job) => job.token(),
+            Err(fault) => {
+                grana_log::alert!("{fault}");
+                let cancel = Cancel::new();
+                cancel.trigger();
+                cancel
+            }
+        };
+        Handle { cancel, events }
     }
 }
 

@@ -1,6 +1,6 @@
 use std::path::Path;
+use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
 
 use grana_exec::{Pipe, Sender};
@@ -59,11 +59,13 @@ pub struct Recorder {
     sender: Option<Sender<Message>>,
     worker: Option<JoinHandle<Result<(), Error>>>,
     aborted: Arc<AtomicBool>,
-    fault: Arc<Mutex<Option<String>>>,
 }
 
 impl Recorder {
     pub fn start(path: &Path, size: [u32; 2], fps: u32, transparent: bool) -> Result<Self, Error> {
+        if u16::try_from(size[0]).is_err() || u16::try_from(size[1]).is_err() {
+            return Err(Error::Size { size });
+        }
         let format = Format::required(path, transparent)?;
         let compressor = match format {
             Format::Png => {
@@ -79,14 +81,12 @@ impl Recorder {
             compressor,
         };
         let aborted = Arc::new(AtomicBool::new(false));
-        let fault = Arc::new(Mutex::new(None));
         let (sender, frames) = Pipe::new(CAPACITY);
         let worker = {
             let aborted = Arc::clone(&aborted);
-            let fault = Arc::clone(&fault);
             thread::Builder::new()
                 .name("grana.movie".to_string())
-                .spawn(move || encode(clip, &frames, &aborted, &fault))
+                .spawn(move || encode(clip, &frames, &aborted))
                 .map_err(|error| Error::Encode(error.to_string()))?
         };
         Ok(Self {
@@ -94,7 +94,6 @@ impl Recorder {
             sender: Some(sender),
             worker: Some(worker),
             aborted,
-            fault,
         })
     }
 
@@ -104,9 +103,6 @@ impl Recorder {
             (self.size[0] * self.size[1] * 4) as usize,
             "a movie frame covers its size"
         );
-        if let Some(detail) = self.fault() {
-            return Err(Error::Encode(detail));
-        }
         let Some(sender) = self.sender.as_ref() else {
             return Err(Error::Stopped);
         };
@@ -119,23 +115,13 @@ impl Recorder {
     pub fn finish(mut self) -> Result<(), Error> {
         let stopped = self.stop();
         let joined = self.join();
-        match self.fault() {
-            Some(detail) => Err(Error::Encode(detail)),
-            None => joined.and(stopped),
-        }
+        joined.and(stopped)
     }
 
     pub fn abort(mut self) {
         self.aborted.store(true, Ordering::Relaxed);
         self.sender.take();
         let _ = self.join();
-    }
-
-    fn fault(&self) -> Option<String> {
-        self.fault
-            .lock()
-            .unwrap_or_else(|error| error.into_inner())
-            .clone()
     }
 
     fn stop(&mut self) -> Result<(), Error> {
@@ -164,24 +150,13 @@ impl Drop for Recorder {
     }
 }
 
-fn encode(
-    mut clip: Clip,
-    frames: &Pipe<Message>,
-    aborted: &AtomicBool,
-    fault: &Mutex<Option<String>>,
-) -> Result<(), Error> {
+fn encode(mut clip: Clip, frames: &Pipe<Message>, aborted: &AtomicBool) -> Result<(), Error> {
     while let Some(message) = frames.receive() {
         if aborted.load(Ordering::Relaxed) {
             return Ok(());
         }
         match message {
-            Message::Frame(rgba) => {
-                if let Err(error) = clip.push(&rgba) {
-                    *fault.lock().unwrap_or_else(|error| error.into_inner()) =
-                        Some(error.to_string());
-                    return Err(error);
-                }
-            }
+            Message::Frame(rgba) => clip.push(&rgba)?,
             Message::Finish => return clip.finish(),
         }
     }

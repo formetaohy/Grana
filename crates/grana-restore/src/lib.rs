@@ -1,9 +1,9 @@
 mod gpu;
 
-use std::sync::Mutex;
 use std::sync::OnceLock;
 
 use grana_optics::KernelBank;
+use grana_sync::Mutex;
 
 pub struct Job<'a> {
     pub dims: [u32; 3],
@@ -76,7 +76,7 @@ impl Restorer {
         }
         self.graphics
             .lock()
-            .unwrap_or_else(|error| error.into_inner())
+            .map_err(|_| "the restore graphics lock was poisoned".to_string())?
             .restore_batch(bank, jobs)
     }
 }

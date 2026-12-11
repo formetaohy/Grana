@@ -1,5 +1,5 @@
 use std::any::Any;
-use std::io::{BufReader, Cursor, Read, Seek, SeekFrom};
+use std::io::{BufReader, Cursor, Read, Seek, SeekFrom, Write};
 use std::sync::Arc;
 
 use bytemuck::{Pod, Zeroable};
@@ -312,6 +312,17 @@ impl PackedMesh {
     pub fn to_bytes(&self) -> Vec<u8> {
         let mut bytes = Vec::with_capacity(self.byte_length());
         let mut writer = Encoder::memory(&mut bytes);
+        self.write(&mut writer);
+        drop(writer);
+        assert_eq!(
+            bytes.len(),
+            self.byte_length(),
+            "a packed mesh encodes its own size"
+        );
+        bytes
+    }
+
+    fn write(&self, writer: &mut Encoder<'_>) {
         writer.count(self.groups.len());
         for group in &self.groups {
             for value in group.min.iter().chain(&group.scale) {
@@ -337,13 +348,6 @@ impl PackedMesh {
         for index in &self.wide {
             writer.u32(*index);
         }
-        drop(writer);
-        assert_eq!(
-            bytes.len(),
-            self.byte_length(),
-            "a packed mesh encodes its own size"
-        );
-        bytes
     }
 
     pub fn from_bytes(bytes: &[u8]) -> Option<Self> {
@@ -889,6 +893,18 @@ fn sign(value: f32) -> f32 {
 impl Payload for PackedMesh {
     fn encode(&self) -> Vec<u8> {
         self.to_bytes()
+    }
+
+    fn encode_to(&self, sink: &mut dyn Write) -> std::io::Result<()> {
+        let mut writer = Encoder::writer(sink);
+        self.write(&mut writer);
+        match writer.fault() {
+            None => Ok(()),
+            Some(fault) => Err(std::io::Error::new(
+                std::io::ErrorKind::WriteZero,
+                fault.to_string(),
+            )),
+        }
     }
 
     fn stored_bytes(&self) -> u64 {

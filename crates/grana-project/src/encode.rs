@@ -1207,15 +1207,23 @@ impl Encode for grana_scene::Frame {
             grana_scene::Frame::Paged { page, .. } => {
                 writer.u8(TAG_SPOTS);
                 match page.source() {
-                    Some((length, mut source)) => writer.blob_from(length as usize, &mut source),
-                    None => writer.fail("a paged localization frame keeps its bytes"),
+                    Ok(Some((length, mut source))) => {
+                        writer.blob_from(length as usize, &mut source)
+                    }
+                    Ok(None) => writer.fail("a paged localization frame keeps its bytes"),
+                    Err(error) => writer.fail(&error.to_string()),
                 }
             }
             grana_scene::Frame::Resident(frame) => match frame.as_ref() {
                 ObjectFrame::Spots(set) => {
                     writer.u8(TAG_SPOTS);
-                    let bytes = grana_object::SpotPage::new(std::sync::Arc::clone(set)).encode();
-                    writer.blob(&bytes);
+                    let page = grana_object::SpotPage::new(std::sync::Arc::clone(set));
+                    match usize::try_from(page.stored_bytes()) {
+                        Ok(length) => {
+                            writer.blob_from_writer(length, &mut |sink| page.encode_to(sink))
+                        }
+                        Err(_) => writer.fail("the resident spots fit in memory"),
+                    }
                 }
                 ObjectFrame::Surfaces(set) => {
                     writer.u8(TAG_SURFACES);
@@ -1272,17 +1280,14 @@ impl Encode for SurfaceSet {
         self.ids().encode(writer);
         self.objects().encode(writer);
         writer.step();
-        match self.geometry_source() {
-            Some((length, mut source)) => writer.blob_from(length as usize, &mut source),
-            None => writer.fail("the surface geometry keeps its bytes"),
-        }
+        self.write_geometry_blob(writer);
         self.intensities().encode(writer);
-        match self.topology_source() {
-            None => writer.u8(0),
-            Some((length, mut source)) => {
+        match self.cuttable() {
+            false => writer.u8(0),
+            true => {
                 writer.u8(1);
                 writer.step();
-                writer.blob_from(length as usize, &mut source);
+                self.write_topology_blob(writer);
                 writer.count(self.leaves().len());
                 for leaves in self.leaves() {
                     writer.count(leaves.len());
@@ -1331,10 +1336,7 @@ impl Encode for FilamentSet {
         self.objects().encode(writer);
         self.skeletons().encode(writer);
         writer.step();
-        match self.geometry_source() {
-            Some((length, mut source)) => writer.blob_from(length as usize, &mut source),
-            None => writer.fail("the filament geometry keeps its bytes"),
-        }
+        self.write_geometry_blob(writer);
         self.intensities().encode(writer);
     }
 }

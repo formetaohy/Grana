@@ -3,6 +3,7 @@ mod topology;
 
 use std::sync::{Arc, Weak};
 
+use grana_codec::Encoder;
 use grana_geometry::{Bounds, Mesh, MeshGeometry, MeshProbe, PackedMesh, Reframe, SurfaceShape};
 use grana_lod::{ClusterLod, LodMesh, LodView, SharedLod, worth};
 use grana_store::SpillStore;
@@ -448,14 +449,15 @@ impl SurfaceSet {
         self.geometry.load()
     }
 
-    pub fn geometry_source(&self) -> Option<(u64, Box<dyn std::io::Read + Send>)> {
-        self.geometry.source()
+    pub fn write_geometry_blob(&self, writer: &mut Encoder<'_>) {
+        self.geometry.write_blob(writer);
     }
 
-    pub fn topology_source(&self) -> Option<(u64, Box<dyn std::io::Read + Send>)> {
-        self.topology
-            .as_ref()
-            .and_then(|topology| topology.source())
+    pub fn write_topology_blob(&self, writer: &mut Encoder<'_>) {
+        match &self.topology {
+            Some(topology) => topology.write_blob(writer),
+            None => writer.fail("the surface topology is present"),
+        }
     }
 
     pub fn triangles(&self) -> usize {
@@ -471,7 +473,7 @@ impl SurfaceSet {
         if worth(&base) && self.lod.begin() {
             let source = Arc::clone(&base);
             let lod = Arc::downgrade(&self.lod);
-            let job = grana_exec::Executor::lane(grana_exec::Role::Compute).submit_with(
+            let submitted = grana_exec::Executor::lane(grana_exec::Role::Compute).submit_with(
                 grana_exec::Priority::Background,
                 move |cancel| {
                     let mut guard = BuildGuard {
@@ -500,7 +502,10 @@ impl SurfaceSet {
                     }
                 },
             );
-            self.lod.watch(job);
+            match submitted {
+                Ok(job) => self.lod.watch(job),
+                Err(fault) => self.lod.fail(fault.to_string()),
+            }
         }
         Ok(match view {
             Some(view) => self.lod.mesh(&base, view),
@@ -508,16 +513,17 @@ impl SurfaceSet {
         })
     }
 
-    pub fn bytes(&self) -> u64 {
-        self.geometry.bytes()
+    pub fn bytes(&self) -> Result<u64, grana_store::Error> {
+        let topology = self
+            .topology
+            .as_ref()
+            .map_or(Ok(0), |topology| topology.bytes())?;
+        Ok(self.geometry.bytes()?
             + self.lod.bytes()
-            + self
-                .topology
-                .as_ref()
-                .map_or(0, |topology| topology.bytes())
+            + topology
             + (self.ids.len() * size_of::<ObjectId>()) as u64
             + (self.objects.len() * size_of::<SurfaceStatistics>()) as u64
-            + self.intensities.bytes()
+            + self.intensities.bytes())
     }
 
     pub fn objects(&self) -> &[SurfaceStatistics] {

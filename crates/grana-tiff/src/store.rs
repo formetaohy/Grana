@@ -1,6 +1,8 @@
 use std::fs::File;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
+
+use grana_sync::Mutex;
 
 use crate::Error;
 
@@ -25,7 +27,7 @@ impl Handles {
 
     fn acquire(&self, path: &Path) -> Result<Arc<File>, Error> {
         {
-            let mut open = self.open.lock().unwrap_or_else(|error| error.into_inner());
+            let mut open = self.open.lock_or_reset(|held| held.clear());
             if let Some(index) = open.iter().position(|(held, _)| held == path) {
                 let entry = open.remove(index);
                 let file = Arc::clone(&entry.1);
@@ -35,7 +37,7 @@ impl Handles {
         }
         let file =
             Arc::new(File::open(path).map_err(|error| Error::open(path, error.to_string()))?);
-        let mut open = self.open.lock().unwrap_or_else(|error| error.into_inner());
+        let mut open = self.open.lock_or_reset(|held| held.clear());
         open.push((path.to_path_buf(), Arc::clone(&file)));
         while open.len() > self.limit {
             open.remove(0);

@@ -1,5 +1,7 @@
 use std::collections::HashMap;
-use std::sync::{Arc, Mutex, MutexGuard};
+use std::sync::Arc;
+
+use grana_sync::{Mutex, MutexGuard};
 
 use grana_display::{CATEGORICAL as PALETTE, Extent};
 use grana_measure::{Child, ObjectColoc, RelationField};
@@ -371,14 +373,8 @@ impl Objects {
                 set.rescaled(frames, stretch, dataset);
             }
         }
-        self.extents
-            .lock()
-            .unwrap_or_else(|error| error.into_inner())
-            .clear();
-        self.values
-            .lock()
-            .unwrap_or_else(|error| error.into_inner())
-            .clear();
+        self.lock_extents().clear();
+        self.lock_values().clear();
         Ok(())
     }
 
@@ -1694,9 +1690,7 @@ impl Objects {
     }
 
     fn lock_extents(&self) -> MutexGuard<'_, HashMap<ObjectSetId, ExtentEntry>> {
-        self.extents
-            .lock()
-            .unwrap_or_else(|error| error.into_inner())
+        self.extents.lock_or_reset(|extents| extents.clear())
     }
 
     fn cached_values(&self, id: ObjectSetId, metric: ObjectColor) -> Option<Values> {
@@ -1704,9 +1698,7 @@ impl Objects {
     }
 
     fn lock_values(&self) -> MutexGuard<'_, HashMap<(ObjectSetId, ObjectColor), Values>> {
-        self.values
-            .lock()
-            .unwrap_or_else(|error| error.into_inner())
+        self.values.lock_or_reset(|values| values.clear())
     }
 
     fn forget_caches(&mut self) {

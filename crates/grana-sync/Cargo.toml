@@ -1,0 +1,12 @@
+[package]
+name = "grana-sync"
+version.workspace = true
+edition.workspace = true
+description = "Fallible locks that never resume on half-updated state"
+license = "MIT"
+repository = "https://github.com/formetaohy/Grana"
+
+[dependencies]
+
+[lints]
+workspace = true

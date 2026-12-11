@@ -1,12 +1,11 @@
 use std::any::Any;
-use std::io::{Cursor, Read, Seek, SeekFrom};
+use std::io::{Cursor, Read, Seek, SeekFrom, Write};
 use std::sync::Arc;
 
 use grana_store::{Decode, Payload};
 
 use crate::{IntensityTable, ObjectId, ObjectIds, SampleStatistics, Spot, SpotSet};
 
-const SPOT_BYTES: usize = std::mem::size_of::<Spot>();
 const RECORD_BYTES: usize = 32;
 const ID_BYTES: usize = 4;
 const STATISTICS_BYTES: usize = 40;
@@ -29,45 +28,61 @@ impl SpotPage {
 impl Payload for SpotPage {
     fn encode(&self) -> Vec<u8> {
         let set = self.spots.as_ref();
+        let mut bytes = Vec::with_capacity(encoded_bytes(set.len(), set.intensities().channels()));
+        self.encode_to(&mut bytes)
+            .expect("a memory sink never fails");
+        bytes
+    }
+
+    fn encode_to(&self, sink: &mut dyn Write) -> std::io::Result<()> {
+        let set = self.spots.as_ref();
         let spots = set.spots();
         let intensities = set.intensities();
         let table = intensities.values();
-        let mut bytes = Vec::with_capacity(encoded_bytes(spots.len(), intensities.channels()));
-        bytes.extend_from_slice(&(set.level() as u32).to_le_bytes());
-        bytes.extend_from_slice(&(spots.len() as u32).to_le_bytes());
-        bytes.extend_from_slice(&(intensities.channels() as u32).to_le_bytes());
+        let mut header = [0u8; HEADER_BYTES];
+        header[0..4].copy_from_slice(&(set.level() as u32).to_le_bytes());
+        header[4..8].copy_from_slice(&(spots.len() as u32).to_le_bytes());
+        header[8..12].copy_from_slice(&(intensities.channels() as u32).to_le_bytes());
+        sink.write_all(&header)?;
         for id in set.ids().as_slice() {
-            bytes.extend_from_slice(&id.raw().to_le_bytes());
+            sink.write_all(&id.raw().to_le_bytes())?;
         }
+        let mut record = [0u8; RECORD_BYTES];
         for spot in spots {
+            let mut at = 0;
             for value in spot.center().into_iter().chain(spot.sigma()) {
-                bytes.extend_from_slice(&value.to_le_bytes());
+                record[at..at + 4].copy_from_slice(&value.to_le_bytes());
+                at += 4;
             }
-            bytes.extend_from_slice(&spot.quality().to_le_bytes());
-            bytes.extend_from_slice(&spot.group().unwrap_or(u32::MAX).to_le_bytes());
+            record[at..at + 4].copy_from_slice(&spot.quality().to_le_bytes());
+            at += 4;
+            record[at..at + 4].copy_from_slice(&spot.group().unwrap_or(u32::MAX).to_le_bytes());
+            sink.write_all(&record)?;
         }
+        let mut cell = [0u8; STATISTICS_BYTES];
         for statistics in table {
             match statistics {
                 Some(statistics) => {
-                    bytes.extend_from_slice(&statistics.mean().to_le_bytes());
-                    bytes.extend_from_slice(&statistics.minimum().to_le_bytes());
-                    bytes.extend_from_slice(&statistics.maximum().to_le_bytes());
-                    bytes.extend_from_slice(&statistics.deviation().to_le_bytes());
-                    bytes.extend_from_slice(&statistics.sum().to_le_bytes());
+                    cell[0..8].copy_from_slice(&statistics.mean().to_le_bytes());
+                    cell[8..16].copy_from_slice(&statistics.minimum().to_le_bytes());
+                    cell[16..24].copy_from_slice(&statistics.maximum().to_le_bytes());
+                    cell[24..32].copy_from_slice(&statistics.deviation().to_le_bytes());
+                    cell[32..40].copy_from_slice(&statistics.sum().to_le_bytes());
                 }
                 None => {
-                    bytes.extend_from_slice(&f64::NAN.to_le_bytes());
-                    bytes.extend_from_slice(&[0u8; STATISTICS_BYTES - 8]);
+                    cell = [0u8; STATISTICS_BYTES];
+                    cell[0..8].copy_from_slice(&f64::NAN.to_le_bytes());
                 }
             }
+            sink.write_all(&cell)?;
         }
-        bytes
+        Ok(())
     }
 
     fn stored_bytes(&self) -> u64 {
         let set = self.spots.as_ref();
-        (set.len() * (SPOT_BYTES + ID_BYTES + STATISTICS_BYTES * set.intensities().channels()))
-            as u64
+        checked_encoded_bytes(set.len(), set.intensities().channels())
+            .expect("a resident spot page encodes its own size") as u64
     }
 
     fn into_any(self: Arc<Self>) -> Arc<dyn Any + Send + Sync> {

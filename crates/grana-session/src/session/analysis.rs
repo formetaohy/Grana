@@ -2238,7 +2238,9 @@ impl Session {
         let Some(source) = self.source.as_ref() else {
             return;
         };
-        source.set_drifts(drifts);
+        if let Err(fault) = source.set_drifts(drifts) {
+            grana_log::alert!("{fault}");
+        }
         self.sync_channels();
         self.reload_streamed();
     }

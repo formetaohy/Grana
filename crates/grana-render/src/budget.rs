@@ -80,8 +80,14 @@ impl Demand {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct FrameBudget {
-    pub size: [u32; 2],
-    pub demand: Demand,
+    pub(crate) size: [u32; 2],
+    pub(crate) demand: Demand,
+}
+
+impl FrameBudget {
+    pub fn new(size: [u32; 2], demand: Demand) -> Self {
+        Self { size, demand }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

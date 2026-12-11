@@ -1,5 +1,7 @@
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Arc, OnceLock};
+
+use grana_sync::Mutex;
 
 use grana_exec::{Executor, Job, Priority, Role};
 use grana_geometry::PackedMesh;
@@ -49,15 +51,20 @@ impl Selection {
 
 struct SelectGuard(std::sync::Weak<SharedLod>);
 
+fn poisoned_selection(selection: &mut Selection) {
+    *selection = Selection::new();
+    selection.failed = true;
+    grana_log::alert!(
+        "the cluster lod selection lock was poisoned; the full resolution mesh is kept"
+    );
+}
+
 impl Drop for SelectGuard {
     fn drop(&mut self) {
         let Some(shared) = self.0.upgrade() else {
             return;
         };
-        let mut selection = shared
-            .selection
-            .lock()
-            .unwrap_or_else(|error| error.into_inner());
+        let mut selection = shared.selection.lock_or_reset(poisoned_selection);
         if selection.running {
             selection.running = false;
             if std::thread::panicking() {
@@ -94,28 +101,21 @@ impl SharedLod {
     }
 
     pub fn watch(&self, job: Job) {
-        *self
-            .build_job
-            .lock()
-            .unwrap_or_else(|error| error.into_inner()) = Some(job);
+        *self.build_job.lock_or_reset(|job| *job = None) = Some(job);
     }
 
     pub fn begin(&self) -> bool {
         self.ready.get().is_none()
             && self
                 .failure
-                .lock()
-                .unwrap_or_else(|error| error.into_inner())
+                .lock_or_reset(|failure| *failure = None)
                 .is_none()
             && !self.building.swap(true, Ordering::AcqRel)
     }
 
     pub fn fail(&self, detail: String) {
         {
-            let mut failure = self
-                .failure
-                .lock()
-                .unwrap_or_else(|error| error.into_inner());
+            let mut failure = self.failure.lock_or_reset(|failure| *failure = None);
             if failure.is_none() {
                 *failure = Some(detail.clone());
             }
@@ -134,8 +134,7 @@ impl SharedLod {
 
     pub fn failed(&self) -> bool {
         self.failure
-            .lock()
-            .unwrap_or_else(|error| error.into_inner())
+            .lock_or_reset(|failure| *failure = None)
             .is_some()
     }
 
@@ -161,8 +160,7 @@ impl SharedLod {
             .map_or(0, |lod| lod.bytes());
         let selected = self
             .selection
-            .lock()
-            .unwrap_or_else(|error| error.into_inner())
+            .lock_or_reset(poisoned_selection)
             .current
             .as_ref()
             .map_or(0, |(_, mesh)| mesh.mesh().byte_length() as u64);
@@ -175,10 +173,7 @@ impl SharedLod {
         };
         let lod = Arc::clone(lod);
         let (current, start) = {
-            let mut selection = self
-                .selection
-                .lock()
-                .unwrap_or_else(|error| error.into_inner());
+            let mut selection = self.selection.lock_or_reset(poisoned_selection);
             if let Some((cached, mesh)) = selection.current.as_ref()
                 && *cached == view
             {
@@ -199,27 +194,35 @@ impl SharedLod {
         if start {
             let target = Arc::downgrade(self);
             let source = Arc::clone(source);
-            let job = Executor::lane(Role::Compute).submit_with(Priority::Demand, move |cancel| {
-                let _guard = SelectGuard(std::sync::Weak::clone(&target));
-                let mut view = view;
-                loop {
-                    if cancel.cancelled() {
-                        break;
+            let submitted =
+                Executor::lane(Role::Compute).submit_with(Priority::Demand, move |cancel| {
+                    let _guard = SelectGuard(std::sync::Weak::clone(&target));
+                    let mut view = view;
+                    loop {
+                        if cancel.cancelled() {
+                            break;
+                        }
+                        let mesh = lod.select(&source, TARGET_PIXELS, |bounds| view.error(bounds));
+                        let Some(shared) = target.upgrade() else {
+                            break;
+                        };
+                        let Some(next) = shared.complete_selection(view, mesh) else {
+                            break;
+                        };
+                        view = next;
                     }
-                    let mesh = lod.select(&source, TARGET_PIXELS, |bounds| view.error(bounds));
-                    let Some(shared) = target.upgrade() else {
-                        break;
-                    };
-                    let Some(next) = shared.complete_selection(view, mesh) else {
-                        break;
-                    };
-                    view = next;
+                });
+            match submitted {
+                Ok(job) => {
+                    *self.select_job.lock_or_reset(|job| *job = None) = Some(job);
                 }
-            });
-            *self
-                .select_job
-                .lock()
-                .unwrap_or_else(|error| error.into_inner()) = Some(job);
+                Err(fault) => {
+                    let mut selection = self.selection.lock_or_reset(poisoned_selection);
+                    selection.failed = true;
+                    selection.running = false;
+                    grana_log::alert!("{fault}");
+                }
+            }
         }
         current
             .map(|(_, mesh)| mesh)
@@ -232,10 +235,7 @@ impl SharedLod {
             mesh: Arc::new(selection.into_mesh()),
             key,
         };
-        let mut selection = self
-            .selection
-            .lock()
-            .unwrap_or_else(|error| error.into_inner());
+        let mut selection = self.selection.lock_or_reset(poisoned_selection);
         if selection.requested == Some(view) {
             let unchanged = selection
                 .current
@@ -267,19 +267,13 @@ impl Default for SharedLod {
 
 impl Drop for SharedLod {
     fn drop(&mut self) {
-        if let Some(job) = self
-            .build_job
-            .get_mut()
-            .unwrap_or_else(|error| error.into_inner())
-            .take()
+        if let Ok(job) = self.build_job.get_mut()
+            && let Some(job) = job.take()
         {
             job.cancel();
         }
-        if let Some(job) = self
-            .select_job
-            .get_mut()
-            .unwrap_or_else(|error| error.into_inner())
-            .take()
+        if let Ok(job) = self.select_job.get_mut()
+            && let Some(job) = job.take()
         {
             job.cancel();
         }

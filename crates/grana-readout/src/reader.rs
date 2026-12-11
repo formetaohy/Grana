@@ -1,7 +1,8 @@
 use std::path::PathBuf;
-use std::sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock};
+use std::sync::{Arc, OnceLock};
 use std::thread;
 
+use grana_sync::{Condvar, Mutex, MutexGuard};
 use openreadout_core::Dataset;
 
 use crate::error::Error;
@@ -37,29 +38,29 @@ fn budget() -> Arc<Budget> {
 }
 
 impl Budget {
-    fn acquire(&self) {
-        let mut state = self.lock();
+    fn acquire(&self) -> Result<(), Error> {
+        let mut state = self.lock()?;
         while *state >= self.cap {
-            state = self.wait(state);
+            state = self.wait(state)?;
         }
         *state += 1;
+        Ok(())
     }
 
-    fn release(&self) {
-        let mut state = self.lock();
-        *state -= 1;
+    fn release(&self) -> Result<(), Error> {
+        let mut state = self.lock()?;
+        *state = state.saturating_sub(1);
         drop(state);
         self.ready.notify_all();
+        Ok(())
     }
 
-    fn lock(&self) -> MutexGuard<'_, usize> {
-        self.state.lock().unwrap_or_else(|error| error.into_inner())
+    fn lock(&self) -> Result<MutexGuard<'_, usize>, Error> {
+        self.state.lock().map_err(|_| Error::Poisoned)
     }
 
-    fn wait<'a>(&self, state: MutexGuard<'a, usize>) -> MutexGuard<'a, usize> {
-        self.ready
-            .wait(state)
-            .unwrap_or_else(|error| error.into_inner())
+    fn wait<'a>(&self, state: MutexGuard<'a, usize>) -> Result<MutexGuard<'a, usize>, Error> {
+        self.ready.wait(state).map_err(|_| Error::Poisoned)
     }
 }
 
@@ -98,13 +99,13 @@ impl Readers {
     }
 
     fn acquire(&self) -> Result<Lease<'_>, Error> {
-        let slot = Slot::take();
+        let slot = Slot::take()?;
         Ok(Lease::new(self, self.handle()?, slot))
     }
 
     fn handle(&self) -> Result<Box<dyn Dataset>, Error> {
         loop {
-            let mut pool = self.lock();
+            let mut pool = self.lock()?;
             if let Some(handle) = pool.idle.pop() {
                 drop(pool);
                 return Ok(handle);
@@ -122,7 +123,7 @@ impl Readers {
                 }
                 return handle;
             }
-            drop(self.wait(pool));
+            drop(self.wait(pool)?);
         }
     }
 
@@ -131,20 +132,25 @@ impl Readers {
     }
 
     fn release(&self, handle: Box<dyn Dataset>) {
-        let mut pool = self.lock();
-        pool.idle.push(handle);
-        drop(pool);
-        self.ready.notify_one();
+        match self.lock() {
+            Ok(mut pool) => {
+                pool.idle.push(handle);
+                drop(pool);
+                self.ready.notify_one();
+            }
+            Err(error) => {
+                grana_log::alert!("{error}");
+                drop(handle);
+            }
+        }
     }
 
-    fn lock(&self) -> MutexGuard<'_, Pool> {
-        self.pool.lock().unwrap_or_else(|error| error.into_inner())
+    fn lock(&self) -> Result<MutexGuard<'_, Pool>, Error> {
+        self.pool.lock().map_err(|_| Error::Poisoned)
     }
 
-    fn wait<'a>(&self, pool: MutexGuard<'a, Pool>) -> MutexGuard<'a, Pool> {
-        self.ready
-            .wait(pool)
-            .unwrap_or_else(|error| error.into_inner())
+    fn wait<'a>(&self, pool: MutexGuard<'a, Pool>) -> Result<MutexGuard<'a, Pool>, Error> {
+        self.ready.wait(pool).map_err(|_| Error::Poisoned)
     }
 }
 
@@ -162,8 +168,14 @@ impl Opening<'_> {
 impl Drop for Opening<'_> {
     fn drop(&mut self) {
         if self.armed {
-            self.readers.lock().opened -= 1;
-            self.readers.ready.notify_one();
+            match self.readers.lock() {
+                Ok(mut pool) => {
+                    pool.opened = pool.opened.saturating_sub(1);
+                    drop(pool);
+                    self.readers.ready.notify_one();
+                }
+                Err(error) => grana_log::alert!("{error}"),
+            }
         }
     }
 }
@@ -173,16 +185,19 @@ struct Slot {
 }
 
 impl Slot {
-    fn take() -> Self {
+    fn take() -> Result<Self, Error> {
         let budget = budget();
-        budget.acquire();
-        Self { budget }
+        budget.acquire()?;
+        Ok(Self { budget })
     }
 }
 
 impl Drop for Slot {
     fn drop(&mut self) {
-        self.budget.release();
+        match self.budget.release() {
+            Ok(()) => {}
+            Err(error) => grana_log::alert!("{error}"),
+        }
     }
 }
 

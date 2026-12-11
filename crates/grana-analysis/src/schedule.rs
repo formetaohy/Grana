@@ -1,10 +1,11 @@
 use std::collections::BTreeMap;
+use std::sync::OnceLock;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::mpsc::{self, RecvTimeoutError};
-use std::sync::{Condvar, Mutex, OnceLock};
 use std::time::Duration;
 
 use grana_i18n::Fault;
+use grana_sync::{Condvar, Mutex};
 use rayon::{ThreadPool, ThreadPoolBuilder};
 
 pub(crate) const WORKER_LIMIT: usize = 16;
@@ -57,6 +58,13 @@ enum Message<T> {
     Failed(Fault),
 }
 
+fn poisoned() -> Fault {
+    Fault::InternalFault {
+        subject: "the ordered scheduler".to_string(),
+        detail: "the scheduler lock was poisoned by a panicked holder".to_string(),
+    }
+}
+
 struct Held {
     slots: Mutex<usize>,
     ready: Condvar,
@@ -71,27 +79,28 @@ impl Held {
         }
     }
 
-    fn take(&self, stopped: &dyn Fn() -> bool) -> bool {
-        let mut slots = self.slots.lock().unwrap_or_else(|error| error.into_inner());
+    fn take(&self, stopped: &dyn Fn() -> bool) -> Result<bool, Fault> {
+        let mut slots = self.slots.lock().map_err(|_| poisoned())?;
         while *slots == 0 {
             if stopped() {
-                return false;
+                return Ok(false);
             }
             let (guard, _) = self
                 .ready
                 .wait_timeout(slots, POLL)
-                .unwrap_or_else(|error| error.into_inner());
+                .map_err(|_| poisoned())?;
             slots = guard;
         }
-        *slots -= 1;
-        !stopped()
+        *slots = slots.saturating_sub(1);
+        Ok(!stopped())
     }
 
-    fn put(&self) {
-        let mut slots = self.slots.lock().unwrap_or_else(|error| error.into_inner());
+    fn put(&self) -> Result<(), Fault> {
+        let mut slots = self.slots.lock().map_err(|_| poisoned())?;
         *slots += 1;
         drop(slots);
         self.ready.notify_all();
+        Ok(())
     }
 
     fn wake(&self) {
@@ -161,8 +170,13 @@ where
             scope.spawn(move || {
                 let stop = || cancel.load(Ordering::Relaxed) || halted.load(Ordering::Relaxed);
                 loop {
-                    if !held.take(&stop) {
-                        return;
+                    match held.take(&stop) {
+                        Ok(true) => {}
+                        Ok(false) => return,
+                        Err(detail) => {
+                            let _ = results.send(Message::Failed(detail));
+                            return;
+                        }
                     }
                     if stop() {
                         return;
@@ -215,8 +229,11 @@ where
                             denied = Some(detail);
                             break 'assembly;
                         }
+                        if let Err(detail) = held.put() {
+                            failure = Some(detail);
+                            break 'assembly;
+                        }
                         installed += 1;
-                        held.put();
                     }
                 }
                 Ok(Message::Failed(detail)) => {

@@ -10,6 +10,7 @@ repository.workspace = true
 bytemuck = { workspace = true }
 grana-dir = { workspace = true }
 grana-log = { workspace = true }
+grana-sync = { workspace = true }
 pollster = { workspace = true }
 rayon = { workspace = true }
 wgpu = { workspace = true }
