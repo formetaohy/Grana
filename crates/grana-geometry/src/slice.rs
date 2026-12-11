@@ -184,6 +184,18 @@ fn bin_of(value: f32, low: f32, inverse: f32, bins: usize) -> usize {
     position.clamp(0.0, (bins - 1) as f32) as usize
 }
 
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct SectionCut {
+    pub quads: usize,
+    pub next: Option<SectionResume>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct SectionResume {
+    pub up: f32,
+    pub skip: usize,
+}
+
 pub struct SectionCutter {
     segments: Vec<[[f32; 2]; 2]>,
     edges: Vec<Edge>,
@@ -205,48 +217,30 @@ impl SectionCutter {
         }
     }
 
-    pub fn cut(
-        &mut self,
-        mesh: &PackedMesh,
-        object: usize,
-        plane: &SectionPlane,
-        vertices: &mut Vec<[f32; 2]>,
-    ) -> usize {
-        let count = mesh.groups()[object].index_count() as usize / 3;
-        self.cut_of(mesh, object, plane, 0..count as u32, vertices)
-    }
-
     pub fn cut_indexed(
         &mut self,
         mesh: &PackedMesh,
         object: usize,
         plane: &SectionPlane,
         index: &SectionIndex,
+        resume: Option<SectionResume>,
         vertices: &mut Vec<[f32; 2]>,
-    ) -> usize {
+    ) -> SectionCut {
         let candidates = index
             .wide
             .iter()
             .copied()
             .chain(index.bin(plane.offset).iter().copied());
-        self.cut_of(mesh, object, plane, candidates, vertices)
-    }
-
-    fn cut_of(
-        &mut self,
-        mesh: &PackedMesh,
-        object: usize,
-        plane: &SectionPlane,
-        triangles: impl Iterator<Item = u32>,
-        vertices: &mut Vec<[f32; 2]>,
-    ) -> usize {
         let group = &mesh.groups()[object];
         let (base, ceiling) = plane.projection_range(group.min(), group.scale());
         if plane.offset < base || plane.offset > ceiling {
-            return 0;
+            return SectionCut {
+                quads: 0,
+                next: None,
+            };
         }
         self.segments.clear();
-        for triangle in triangles {
+        for triangle in candidates {
             let corners = mesh.triangle(object, triangle as usize);
             let mut points = [[0.0f32; 2]; 3];
             let mut found = 0usize;
@@ -269,7 +263,10 @@ impl SectionCutter {
             self.segments.push([points[0], points[1]]);
         }
         if self.segments.len() < 2 {
-            return 0;
+            return SectionCut {
+                quads: 0,
+                next: None,
+            };
         }
         self.edges.clear();
         for pair in &self.segments {
@@ -290,7 +287,10 @@ impl SectionCutter {
             });
         }
         if self.edges.len() < 2 {
-            return 0;
+            return SectionCut {
+                quads: 0,
+                next: None,
+            };
         }
         self.events.clear();
         self.events
@@ -311,6 +311,7 @@ impl SectionCutter {
         let mut pending = 0usize;
         let mut quads = 0usize;
         self.active.clear();
+        let mut next = None;
         'bands: for band in self.events.windows(2) {
             let (bottom, top) = (band[0], band[1]);
             if top <= bottom {
@@ -321,6 +322,9 @@ impl SectionCutter {
                 pending += 1;
             }
             self.active.retain(|index| self.edges[*index].high > bottom);
+            if resume.is_some_and(|resume| bottom < resume.up) {
+                continue;
+            }
             if self.active.len() < 2 {
                 continue;
             }
@@ -337,14 +341,27 @@ impl SectionCutter {
             }));
             self.crossings
                 .sort_by(|left, right| left.middle.total_cmp(&right.middle));
+            let skip = resume
+                .filter(|resume| resume.up == bottom)
+                .map_or(0, |resume| resume.skip);
+            let mut emitted = 0usize;
             for pair in self.crossings.as_chunks::<2>().0 {
                 let (left, right) = (pair[0], pair[1]);
                 if right.low <= left.low && right.high <= left.high {
                     continue;
                 }
+                if emitted < skip {
+                    emitted += 1;
+                    continue;
+                }
                 if quads >= SECTION_QUADS {
+                    next = Some(SectionResume {
+                        up: bottom,
+                        skip: emitted,
+                    });
                     break 'bands;
                 }
+                emitted += 1;
                 vertices.push([left.low, bottom]);
                 vertices.push([right.low, bottom]);
                 vertices.push([right.high, top]);
@@ -352,7 +369,7 @@ impl SectionCutter {
                 quads += 1;
             }
         }
-        quads
+        SectionCut { quads, next }
     }
 
     fn quantise(&mut self) {

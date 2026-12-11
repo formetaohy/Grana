@@ -1,6 +1,7 @@
 use std::sync::Arc;
 
-use grana_object::{ObjectIds, SpotPage, SpotSet};
+use grana_geometry::Bounds;
+use grana_object::{ObjectAnchor, ObjectIds, SpotPage, SpotSet};
 use grana_store::{Digest, Page, SpillStore, SpilledWriter};
 
 use grana_volume::Stretch;
@@ -143,6 +144,79 @@ impl Frame {
         match self {
             Self::Resident(_) => None,
             Self::Paged { page, .. } => Some(page.store()),
+        }
+    }
+
+    pub fn retain_spots(
+        &self,
+        keep: &[bool],
+    ) -> Result<(Self, Vec<ObjectAnchor>), grana_i18n::Fault> {
+        assert_eq!(
+            keep.len(),
+            self.objects(),
+            "the kept objects cover every spot"
+        );
+        assert_eq!(self.kind(), ObjectKind::Spots, "a spot frame retains spots");
+        match self {
+            Self::Resident(frame) => match frame.as_ref() {
+                ObjectFrame::Spots(spots) => Ok((
+                    Self::Resident(Arc::new(ObjectFrame::Spots(Arc::new(spots.retain(keep))))),
+                    frame.anchors(),
+                )),
+                ObjectFrame::Surfaces(_) | ObjectFrame::Filaments(_) | ObjectFrame::Cells(_) => {
+                    unreachable!("a spots frame holds spot objects")
+                }
+            },
+            Self::Paged {
+                page,
+                ids,
+                channels,
+                level,
+                ..
+            } => {
+                if keep.iter().all(|kept| *kept) {
+                    return Ok((self.clone(), Vec::new()));
+                }
+                let Some((length, mut source)) = page.source().map_err(fault)? else {
+                    return Err(fault(grana_store::Error::Corrupt));
+                };
+                let kept = keep.iter().filter(|kept| **kept).count();
+                let Some(size) = SpotPage::encoded_len(kept, *channels) else {
+                    return Err(fault(grana_store::Error::Corrupt));
+                };
+                let mut writer = page.store().spill_writer(size as u64).map_err(fault)?;
+                let Some(anchors) =
+                    SpotPage::retain_spilled(&mut source, length as usize, keep, &mut writer)
+                else {
+                    return Err(fault(grana_store::Error::Corrupt));
+                };
+                let store = writer.store();
+                let id = writer.finish::<SpotPage>().map_err(fault)?;
+                let anchors = anchors
+                    .into_iter()
+                    .map(|(center, sigma)| {
+                        let reach =
+                            [0, 1, 2].map(|axis| sigma[axis] * grana_object::RADIUS_PER_SIGMA);
+                        ObjectAnchor::new(
+                            center,
+                            Bounds::new(
+                                [0, 1, 2].map(|axis| center[axis] - reach[axis]),
+                                [0, 1, 2].map(|axis| center[axis] + reach[axis]),
+                            ),
+                        )
+                    })
+                    .collect::<Vec<_>>();
+                Ok((
+                    Self::Paged {
+                        page: Page::from_spill(&store, id),
+                        objects: kept,
+                        ids: ids.retained(keep),
+                        channels: *channels,
+                        level: *level,
+                    },
+                    anchors,
+                ))
+            }
         }
     }
 

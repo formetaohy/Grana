@@ -12,6 +12,7 @@ pub(super) struct Field {
     pub(super) measure: Measure,
     pub(super) history: History,
     pub(super) views: Vec<NamedView>,
+    pub(super) panes: Vec<Pane>,
     pub(super) view: Option<ViewState>,
     pub(super) timeline: Timeline,
     pub(super) export: Export,
@@ -141,6 +142,7 @@ impl Session {
             measure: std::mem::take(&mut self.measure),
             history: std::mem::take(&mut self.history),
             views: std::mem::take(&mut self.views),
+            panes: std::mem::take(&mut self.panes),
             view,
             timeline: self.timeline.clone(),
             export: self.export,
@@ -172,6 +174,7 @@ impl Session {
             measure,
             history,
             views,
+            panes,
             view,
             timeline,
             export,
@@ -186,6 +189,7 @@ impl Session {
         self.measure = measure;
         self.history = history;
         self.views = views;
+        self.panes = panes;
         self.view = view.map(|mut view| {
             view.timeline = timeline.clone();
             view.export = export;
@@ -239,6 +243,7 @@ impl Session {
             source,
             field_view(field),
             field.views.clone(),
+            field.panes.clone(),
             field.fingerprint,
         );
         let hash = field_hash(field);
@@ -266,11 +271,16 @@ pub(super) fn field_hash(field: &Field) -> Option<u64> {
         .views
         .iter()
         .fold(0u64, |hash, view| hash.rotate_left(7) ^ view.document());
+    let panes = field
+        .panes
+        .iter()
+        .fold(0u64, |hash, pane| hash.rotate_left(7) ^ pane.document());
     Some(
         field.scene.document_hash()
             ^ field.measure.state_hash()
             ^ field.timeline.document()
             ^ views
+            ^ panes
             ^ field.export.document(),
     )
 }

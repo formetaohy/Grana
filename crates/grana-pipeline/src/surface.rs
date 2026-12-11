@@ -251,7 +251,7 @@ impl Cache {
                 .collect::<Vec<_>>();
             store.save_surface(key, &mesh, &labels, set.objects(), set.intensities());
         }
-        let surface = Surface::of(channel, time, set);
+        let surface = Surface::of(channel, time, *set);
         let mut held = self.held.write_or_reset(reset_held);
         held.insert(surface.clone(), time);
         Ok(Outcome::Traced(Box::new(surface)))

@@ -335,19 +335,11 @@ impl PackedMesh {
             writer.u8(u8::from(group.wide));
         }
         writer.count(self.vertices.len());
-        for vertex in &self.vertices {
-            for value in vertex.position.iter().chain(&vertex.normal) {
-                writer.u16(*value);
-            }
-        }
+        writer.raw(bytemuck::cast_slice(&self.vertices));
         writer.count(self.narrow.len());
-        for index in &self.narrow {
-            writer.u16(*index);
-        }
+        writer.raw(bytemuck::cast_slice(&self.narrow));
         writer.count(self.wide.len());
-        for index in &self.wide {
-            writer.u32(*index);
-        }
+        writer.raw(bytemuck::cast_slice(&self.wide));
     }
 
     pub fn from_bytes(bytes: &[u8]) -> Option<Self> {
@@ -558,24 +550,44 @@ impl PackedMesh {
             edits.iter().all(|(object, _)| *object < self.groups.len()),
             "an edited packed mesh names its own objects"
         );
-        let mut groups = Vec::with_capacity(self.groups.len());
-        let mut vertices = Vec::new();
-        let mut narrow = Vec::new();
-        let mut wide = Vec::new();
+        let mut table: Vec<Option<Option<&Self>>> = vec![None; self.groups.len()];
+        for (object, mesh) in edits {
+            if table[*object].is_none() {
+                table[*object] = Some(*mesh);
+            }
+        }
+        let mut kept = 0usize;
+        let mut vertex_total = 0usize;
+        let mut narrow_total = 0usize;
+        let mut wide_total = 0usize;
         for (object, group) in self.groups.iter().enumerate() {
-            let replacement = edits
-                .iter()
-                .find(|(target, _)| *target == object)
-                .map(|(_, mesh)| *mesh);
-            let (source, group) = match replacement {
+            let group = match table[object] {
                 Some(None) => continue,
                 Some(Some(replacement)) => {
                     assert!(
                         replacement.groups.len() == 1,
                         "an edited object is replaced by one packed object"
                     );
-                    (replacement, &replacement.groups[0])
+                    &replacement.groups[0]
                 }
+                None => group,
+            };
+            kept += 1;
+            vertex_total += group.vertex_count as usize;
+            if group.wide {
+                wide_total += group.index_count as usize;
+            } else {
+                narrow_total += group.index_count as usize;
+            }
+        }
+        let mut groups = Vec::with_capacity(kept);
+        let mut vertices = Vec::with_capacity(vertex_total);
+        let mut narrow = Vec::with_capacity(narrow_total);
+        let mut wide = Vec::with_capacity(wide_total);
+        for (object, group) in self.groups.iter().enumerate() {
+            let (source, group) = match table[object] {
+                Some(None) => continue,
+                Some(Some(replacement)) => (replacement, &replacement.groups[0]),
                 None => (self, group),
             };
             source.push_group(*group, &mut groups, &mut vertices, &mut narrow, &mut wide);
@@ -931,10 +943,29 @@ impl Decode for PackedMesh {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct MeshProbe {
     pub objects: usize,
     pub triangles: usize,
+    pub groups: Arc<[GeometryGroup]>,
+}
+
+impl MeshProbe {
+    pub fn of(mesh: &PackedMesh) -> Self {
+        Self {
+            objects: mesh.object_count(),
+            triangles: mesh.triangle_count(),
+            groups: Arc::from(mesh.groups()),
+        }
+    }
+
+    pub fn group(&self, object: usize) -> GeometryGroup {
+        self.groups[object]
+    }
+
+    pub fn triangles_of(&self, object: usize) -> usize {
+        self.groups[object].index_count() as usize / 3
+    }
 }
 
 impl PackedMesh {
@@ -1006,6 +1037,8 @@ fn mesh_bytes_sound<S: Read + Seek>(source: &mut S, total: usize) -> Option<Mesh
     };
     let (groups, groups_start) = reader.section(41)?;
     struct Held {
+        min: [f32; 3],
+        scale: [f32; 3],
         first_vertex: u32,
         vertex_count: u32,
         first_index: u32,
@@ -1042,6 +1075,8 @@ fn mesh_bytes_sound<S: Read + Seek>(source: &mut S, total: usize) -> Option<Mesh
             return None;
         }
         held.push(Held {
+            min,
+            scale,
             first_vertex,
             vertex_count,
             first_index,
@@ -1112,8 +1147,24 @@ fn mesh_bytes_sound<S: Read + Seek>(source: &mut S, total: usize) -> Option<Mesh
         .iter()
         .map(|group| group.index_count as usize / 3)
         .sum();
+    let groups: Arc<[GeometryGroup]> = held
+        .iter()
+        .map(|group| {
+            GeometryGroup::new(
+                group.min,
+                group.scale,
+                group.first_vertex,
+                group.vertex_count,
+                group.first_index,
+                group.index_count,
+                group.wide,
+            )
+        })
+        .collect::<Vec<_>>()
+        .into();
     Some(MeshProbe {
         objects: held.len(),
         triangles,
+        groups,
     })
 }

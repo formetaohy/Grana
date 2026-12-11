@@ -140,22 +140,9 @@ impl SampleAccumulator {
 
     pub(crate) fn restore(parts: AccumulatorParts) -> Option<Self> {
         if parts.count == 0 {
-            let empty = parts.mean == 0.0
-                && parts.squared == 0.0
-                && parts.sum == 0.0
-                && parts.minimum == f64::INFINITY
-                && parts.maximum == f64::NEG_INFINITY;
-            return empty.then(Self::new);
+            return parts.admissible().then(Self::new);
         }
-        let ordered = parts.minimum <= parts.mean
-            && parts.mean <= parts.maximum
-            && parts.mean.is_finite()
-            && parts.squared.is_finite()
-            && parts.squared >= 0.0
-            && parts.sum.is_finite()
-            && parts.minimum.is_finite()
-            && parts.maximum.is_finite();
-        ordered.then_some(Self {
+        parts.admissible().then_some(Self {
             count: parts.count,
             mean: parts.mean,
             squared: parts.squared,
@@ -174,6 +161,27 @@ pub(crate) struct AccumulatorParts {
     pub(crate) minimum: f64,
     pub(crate) maximum: f64,
     pub(crate) sum: f64,
+}
+
+impl AccumulatorParts {
+    pub(crate) fn admissible(self) -> bool {
+        let empty = self.count == 0
+            && self.mean == 0.0
+            && self.squared == 0.0
+            && self.sum == 0.0
+            && self.minimum == f64::INFINITY
+            && self.maximum == f64::NEG_INFINITY;
+        let ordered = self.count != 0
+            && self.minimum <= self.mean
+            && self.mean <= self.maximum
+            && self.mean.is_finite()
+            && self.squared.is_finite()
+            && self.squared >= 0.0
+            && self.sum.is_finite()
+            && self.minimum.is_finite()
+            && self.maximum.is_finite();
+        empty || ordered
+    }
 }
 
 impl Default for SampleAccumulator {

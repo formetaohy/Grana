@@ -1,4 +1,4 @@
-use std::sync::Arc;
+﻿use std::sync::Arc;
 
 use crate::{IntensityTable, ObjectId, ObjectIds};
 use glam::Vec3;
@@ -409,7 +409,7 @@ impl FilamentSet {
         skeletons: Vec<Skeleton>,
         intensities: IntensityTable,
     ) -> Result<Option<Self>, grana_geometry::Error> {
-        if !agrees(&geometry.probe(), &ids, &objects, &skeletons, &intensities) {
+        if !agrees(geometry.probe(), &ids, &objects, &skeletons, &intensities) {
             return Ok(None);
         }
         Ok(Some(Self {
@@ -610,7 +610,7 @@ impl FilamentSet {
         skeletons.extend_from_slice(&other.skeletons);
         let intensities = self.intensities.merge(&other.intensities);
         assert!(
-            agrees(&geometry.probe(), &ids, &objects, &skeletons, &intensities),
+            agrees(geometry.probe(), &ids, &objects, &skeletons, &intensities),
             "a merged filament set names every object it holds"
         );
         Ok(Self {
@@ -639,8 +639,5 @@ fn agrees(
 }
 
 fn probe_of(mesh: &PackedMesh) -> MeshProbe {
-    MeshProbe {
-        objects: mesh.object_count(),
-        triangles: mesh.triangle_count(),
-    }
+    MeshProbe::of(mesh)
 }

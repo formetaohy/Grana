@@ -53,12 +53,12 @@ pub(crate) fn splat_reservation(total: u64, demand: Demand) -> u64 {
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Demand {
-    pub surfaces: bool,
-    pub volume: bool,
-    pub transparent: bool,
-    pub splats: bool,
-    pub temporal: bool,
-    pub lanes: u32,
+    pub(crate) surfaces: bool,
+    pub(crate) volume: bool,
+    pub(crate) transparent: bool,
+    pub(crate) splats: bool,
+    pub(crate) temporal: bool,
+    pub(crate) lanes: u32,
 }
 
 impl Demand {
@@ -75,6 +75,54 @@ impl Demand {
             temporal: true,
             lanes: grana_volume::CHANNEL_LIMIT as u32,
         }
+    }
+
+    pub fn surfaces(self) -> bool {
+        self.surfaces
+    }
+
+    pub fn volume(self) -> bool {
+        self.volume
+    }
+
+    pub fn transparent(self) -> bool {
+        self.transparent
+    }
+
+    pub fn splats(self) -> bool {
+        self.splats
+    }
+
+    pub fn temporal(self) -> bool {
+        self.temporal
+    }
+
+    pub fn lanes(self) -> u32 {
+        self.lanes
+    }
+
+    pub fn set_surfaces(&mut self, value: bool) {
+        self.surfaces = value;
+    }
+
+    pub fn set_volume(&mut self, value: bool) {
+        self.volume = value;
+    }
+
+    pub fn set_transparent(&mut self, value: bool) {
+        self.transparent = value;
+    }
+
+    pub fn set_splats(&mut self, value: bool) {
+        self.splats = value;
+    }
+
+    pub fn set_temporal(&mut self, value: bool) {
+        self.temporal = value;
+    }
+
+    pub fn set_lanes(&mut self, value: u32) {
+        self.lanes = value;
     }
 }
 

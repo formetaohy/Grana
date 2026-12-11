@@ -125,8 +125,8 @@ impl Offline {
         let pyramid = scene.dataset.pyramid().clone();
         let size = plan.size.to_array();
         let mut demand = grana_engine::demand(&scene);
-        demand.transparent |= plan.transparent;
-        let needed = match plan::residency(&plan, &pyramid, demand.volume) {
+        demand.set_transparent(demand.transparent() || plan.transparent);
+        let needed = match plan::residency(&plan, &pyramid, demand.volume()) {
             Ok(needed) => needed,
             Err(detail) => return Outcome::Failed { detail },
         };
@@ -244,7 +244,7 @@ impl Offline {
                 },
             };
         }
-        let samples = match demand.volume {
+        let samples = match demand.volume() {
             true => plan.samples.get(),
             false => 1,
         };

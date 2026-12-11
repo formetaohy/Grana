@@ -1,4 +1,4 @@
-mod edit;
+﻿mod edit;
 mod topology;
 
 use std::sync::{Arc, Weak};
@@ -302,7 +302,7 @@ impl SurfaceSet {
         objects: Vec<SurfaceStatistics>,
         intensities: IntensityTable,
     ) -> Result<Option<Self>, grana_geometry::Error> {
-        if !agrees(&geometry.probe(), &ids, &objects, &intensities) {
+        if !agrees(geometry.probe(), &ids, &objects, &intensities) {
             return Ok(None);
         }
         let triangles = geometry.probe().triangles;
@@ -572,11 +572,7 @@ impl SurfaceSet {
         if object >= self.objects.len() {
             return Ok(None);
         }
-        let packed = self.geometry.load()?;
-        let dropped = packed
-            .groups()
-            .get(object)
-            .map_or(0, |group| group.index_count() as usize / 3);
+        let dropped = self.geometry.probe().triangles_of(object);
         let Some(geometry) = self.geometry.without(object)? else {
             return Ok(None);
         };
@@ -602,7 +598,10 @@ impl SurfaceSet {
             topology: self.topology.clone(),
             leaves,
             removed,
-            triangles: self.triangles.saturating_sub(dropped),
+            triangles: self
+                .triangles
+                .checked_sub(dropped)
+                .expect("a removed surface counts inside the set total"),
             lod: Arc::new(SharedLod::new()),
         }))
     }
@@ -613,13 +612,17 @@ impl SurfaceSet {
             self.objects.len(),
             "the kept objects cover every surface"
         );
-        let packed = self.geometry.load()?;
+        let probe = self.geometry.probe();
+        assert_eq!(
+            probe.objects,
+            self.objects.len(),
+            "surface geometry probes every surface"
+        );
         let triangles = keep
             .iter()
             .enumerate()
             .filter(|(_, kept)| **kept)
-            .filter_map(|(object, _)| packed.groups().get(object))
-            .map(|group| group.index_count() as usize / 3)
+            .map(|(object, _)| probe.triangles_of(object))
             .sum();
         let geometry = self.geometry.retain(keep)?;
         let carries = self.leaves.len() == self.objects.len();
@@ -735,8 +738,9 @@ impl SurfaceSet {
         let intensities = IntensityTable::new(channels, values);
         let cuttable = !replaced && self.leaves.len() == self.objects.len();
         let mut leaves = Vec::new();
-        let mut removed = self.removed.clone();
+        let mut removed = Vec::new();
         if cuttable {
+            removed = self.removed.clone();
             for (object, basins) in self.leaves.iter().enumerate() {
                 if dropped.contains(&object) {
                     removed.extend_from_slice(basins);
@@ -859,10 +863,7 @@ fn agrees(
 }
 
 fn probe_of(mesh: &PackedMesh) -> MeshProbe {
-    MeshProbe {
-        objects: mesh.object_count(),
-        triangles: mesh.triangle_count(),
-    }
+    MeshProbe::of(mesh)
 }
 
 fn remeasured(

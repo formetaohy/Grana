@@ -6,6 +6,6 @@ mod project;
 
 pub use error::Error;
 pub use project::{
-    EXTENSION, Export, Mismatch, NamedView, PACKAGE_EXTENSION, Project, Source, ViewState,
+    EXTENSION, Export, Mismatch, NamedView, PACKAGE_EXTENSION, Pane, Project, Source, ViewState,
     in_package, is_project, package_project,
 };

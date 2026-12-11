@@ -42,7 +42,7 @@ use grana_warp::{Grid, Warp};
 use crate::codec::{Decode, Reader, reserve};
 use crate::encode::{TAG_CELLS, TAG_FILAMENTS, TAG_SPOTS, TAG_SURFACES};
 use crate::project::{
-    Export, GEOMETRY_LIMIT, NamedView, Project, SPOT_LIMIT, Shape, Source, TOPOLOGY_LIMIT,
+    Export, GEOMETRY_LIMIT, NamedView, Pane, Project, SPOT_LIMIT, Shape, Source, TOPOLOGY_LIMIT,
     ViewState,
 };
 
@@ -55,14 +55,31 @@ const MAX_PROVENANCE_DEPTH: usize = 32;
 
 impl Decode for Project {
     fn decode(reader: &mut Reader<'_>) -> Result<Self, &'static str> {
+        let shape = Shape::decode(reader)?;
+        let source = Source::decode(reader)?;
+        let fingerprint = Fingerprint::decode(reader)?;
+        let scene = SceneState::decode(reader)?;
+        let measure = MeasureState::decode(reader)?;
+        let view = ViewState::decode(reader)?;
+        let views = Vec::<NamedView>::decode(reader)?;
+        let panes = if reader.since(114) {
+            let panes = Vec::<Pane>::decode(reader)?;
+            match panes.is_empty() {
+                true => vec![Pane::new(view.clone())],
+                false => panes,
+            }
+        } else {
+            vec![Pane::new(view.clone())]
+        };
         let project = Self {
-            shape: Shape::decode(reader)?,
-            source: Source::decode(reader)?,
-            fingerprint: Fingerprint::decode(reader)?,
-            scene: SceneState::decode(reader)?,
-            measure: MeasureState::decode(reader)?,
-            view: ViewState::decode(reader)?,
-            views: Vec::<NamedView>::decode(reader)?,
+            shape,
+            source,
+            fingerprint,
+            scene,
+            measure,
+            view,
+            views,
+            panes,
         };
         let unique = project.views.iter().enumerate().all(|(index, view)| {
             project.views[index + 1..]
@@ -73,6 +90,14 @@ impl Decode for Project {
             return Err(FAULT_VALUE);
         }
         Ok(project)
+    }
+}
+
+impl Decode for Pane {
+    fn decode(reader: &mut Reader<'_>) -> Result<Self, &'static str> {
+        Ok(Self {
+            view: ViewState::decode(reader)?,
+        })
     }
 }
 
@@ -2127,7 +2152,7 @@ impl Decode for IntensityTable {
             return Err(FAULT_VALUE);
         }
         let total = match channels.checked_mul(objects) {
-            Some(total) if total.saturating_mul(25) <= reader.remaining() => total,
+            Some(total) if total <= reader.remaining() => total,
             _ => return Err(FAULT_SHAPE),
         };
         let mut values = Vec::with_capacity(total.min(1 << 16));

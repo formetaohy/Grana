@@ -16,7 +16,7 @@ use crate::codec::{Decode, Encode, Reader};
 use crate::error::Error;
 
 const MAGIC: &[u8; 9] = b"granaproj";
-const VERSION: u32 = 113;
+const VERSION: u32 = 114;
 const OLDEST: u32 = 104;
 const VERSION_BYTES: usize = size_of::<u32>();
 const LENGTH: usize = size_of::<u64>();
@@ -82,6 +82,22 @@ pub struct Project {
     pub measure: MeasureState,
     pub view: ViewState,
     pub views: Vec<NamedView>,
+    pub panes: Vec<Pane>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Pane {
+    pub view: ViewState,
+}
+
+impl Pane {
+    pub fn new(view: ViewState) -> Self {
+        Self { view }
+    }
+
+    pub fn document(&self) -> u64 {
+        self.view.document()
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -230,8 +246,13 @@ impl Project {
         source: Source,
         view: ViewState,
         views: Vec<NamedView>,
+        panes: Vec<Pane>,
         fingerprint: Fingerprint,
     ) -> Self {
+        let panes = match panes.is_empty() {
+            true => vec![Pane::new(view.clone())],
+            false => panes,
+        };
         let extent = scene.dataset.extent();
         let spacing = scene.dataset.spacing();
         Self {
@@ -246,6 +267,7 @@ impl Project {
             measure: measure.state(scene),
             view,
             views,
+            panes,
         }
     }
 

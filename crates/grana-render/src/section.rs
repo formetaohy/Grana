@@ -1,10 +1,9 @@
-use std::collections::{HashMap, HashSet};
-use std::sync::Arc;
+use std::collections::{HashMap, HashSet, VecDeque};
 
 use bytemuck::{Pod, Zeroable};
 use glam::Vec3;
 use grana_display::Plane;
-use grana_geometry::{PackedMesh, SectionCutter, SectionIndex, SectionPlane};
+use grana_geometry::{SectionCutter, SectionIndex, SectionPlane, SectionResume};
 use grana_gpu::{Pipelines, Table};
 use grana_volume::srgb_to_linear;
 use wgpu::{
@@ -15,7 +14,7 @@ use wgpu::{
 };
 
 use crate::layout::Layouts;
-use crate::schema::{Digest, Layer, LayerKey, SceneFrame};
+use crate::schema::{Digest, LayerKey, SceneFrame};
 use crate::shader::Part;
 use crate::target::{DEPTH_FORMAT, PICK_FORMAT, SCENE_FORMAT};
 
@@ -25,9 +24,11 @@ const PARTS: &[Part] = &[
     Part::Fragment(crate::shader::SECTION),
 ];
 
-const CHUNK_QUADS: usize = 1 << 16;
-const SEGMENT_BUDGET: u64 = 256 << 20;
-const SEGMENT_LIMIT: usize = 1 << 20;
+const PAGE_QUADS: usize = 1 << 16;
+const PAGE_BYTES: u64 =
+    (PAGE_QUADS * 4 * size_of::<[f32; 2]>() + PAGE_QUADS * size_of::<u32>()) as u64;
+const BUDGET: u64 = 256 << 20;
+const ENTRY_BYTES: u64 = 128;
 const INDICES: [usize; 6] = [0, 1, 2, 0, 2, 3];
 
 const BLEND: BlendState = BlendState {
@@ -65,14 +66,6 @@ struct PlaneKey {
     offset: u32,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-struct Visibility {
-    version: u64,
-    structure: u64,
-    geometry: u64,
-    styles: u64,
-}
-
 impl PlaneKey {
     fn of(plane: SectionPlane) -> Self {
         Self {
@@ -83,74 +76,127 @@ impl PlaneKey {
     }
 }
 
-struct Indices {
-    geometry: u64,
-    normal: [u32; 3],
-    objects: Vec<SectionIndex>,
-}
-
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 struct SegmentKey {
     layer: LayerKey,
     geometry: u64,
     object: u32,
     plane: PlaneKey,
+    piece: u32,
 }
 
-struct Segment {
-    corners: Arc<Vec<[f32; 2]>>,
-    seq: u64,
-}
-
-struct Chunk {
+struct OwnSlot {
     corners: Table<[f32; 2]>,
     styles: Table<u32>,
-    group: Option<BindGroup>,
+    group: BindGroup,
     quads: u32,
 }
 
-impl Chunk {
-    fn new(device: &Device) -> Self {
-        Self {
-            corners: Table::new(device, "grana.section.corners"),
-            styles: Table::new(device, "grana.section.quads"),
-            group: None,
-            quads: 0,
-        }
-    }
-
+impl OwnSlot {
     fn bytes(&self) -> u64 {
         self.corners.bytes() + self.styles.bytes()
     }
+}
 
-    fn write(
-        &mut self,
-        device: &Device,
-        upload: &mut grana_gpu::Upload,
-        layouts: &Layouts,
-        corners: &[[f32; 2]],
-        styles: &[u32],
-    ) {
-        let grown = self.corners.write(device, upload, corners);
-        let grown = self.styles.write(device, upload, styles) || grown;
-        if grown || self.group.is_none() {
-            self.group = Some(group(
-                device,
-                layouts,
-                &[
-                    BindGroupEntry {
-                        binding: 0,
-                        resource: self.corners.buffer().as_entire_binding(),
-                    },
-                    BindGroupEntry {
-                        binding: 1,
-                        resource: self.styles.buffer().as_entire_binding(),
-                    },
-                ],
-            ));
+enum Slot {
+    Empty,
+    Page { page: u32, offset: u32 },
+    Own(Box<OwnSlot>),
+}
+
+struct Segment {
+    slot: Slot,
+    quads: u32,
+    style: u32,
+    seq: u64,
+}
+
+struct Page {
+    corners: Table<[f32; 2]>,
+    styles: Table<u32>,
+    group: BindGroup,
+    free: Vec<(u32, u32)>,
+    live: u32,
+}
+
+impl Page {
+    fn new(device: &Device, layouts: &Layouts) -> Self {
+        let corners = Table::with_capacity(device, "grana.section.corners", PAGE_QUADS * 4);
+        let styles = Table::with_capacity(device, "grana.section.quads", PAGE_QUADS);
+        let group = group(
+            device,
+            layouts,
+            &[
+                BindGroupEntry {
+                    binding: 0,
+                    resource: corners.buffer().as_entire_binding(),
+                },
+                BindGroupEntry {
+                    binding: 1,
+                    resource: styles.buffer().as_entire_binding(),
+                },
+            ],
+        );
+        Self {
+            corners,
+            styles,
+            group,
+            free: vec![(0, PAGE_QUADS as u32)],
+            live: 0,
         }
-        self.quads = u32::try_from(styles.len()).expect("a section chunk holds u32 quads");
     }
+
+    fn fits(&self, quads: u32) -> bool {
+        self.free.iter().any(|(_, span)| *span >= quads)
+    }
+
+    fn alloc(&mut self, quads: u32) -> Option<u32> {
+        let at = self.free.iter().position(|(_, span)| *span >= quads)?;
+        let (offset, span) = self.free[at];
+        if span == quads {
+            self.free.remove(at);
+        } else {
+            self.free[at] = (offset + quads, span - quads);
+        }
+        self.live += quads;
+        Some(offset)
+    }
+
+    fn release(&mut self, offset: u32, quads: u32) {
+        self.live -= quads;
+        let at = self
+            .free
+            .iter()
+            .position(|(held, _)| *held > offset)
+            .unwrap_or(self.free.len());
+        self.free.insert(at, (offset, quads));
+        if at + 1 < self.free.len() && self.free[at].0 + self.free[at].1 == self.free[at + 1].0 {
+            let next = self.free.remove(at + 1);
+            self.free[at].1 += next.1;
+        }
+        if at > 0 && self.free[at - 1].0 + self.free[at - 1].1 == self.free[at].0 {
+            let tail = self.free.remove(at);
+            self.free[at - 1].1 += tail.1;
+        }
+    }
+}
+
+struct Gpu<'a> {
+    device: &'a Device,
+    upload: &'a mut grana_gpu::Upload,
+    layouts: &'a Layouts,
+}
+
+struct Draw {
+    group: BindGroup,
+    base_vertex: u32,
+    quads: u32,
+}
+
+struct LayerIndex {
+    normal: [u32; 3],
+    geometry: u64,
+    objects: Vec<Option<Box<SectionIndex>>>,
 }
 
 struct StyleTable {
@@ -203,18 +249,20 @@ pub(crate) struct Sections {
     color: RenderPipeline,
     pick: RenderPipeline,
     geometry: Option<u64>,
-    visibility: Option<Visibility>,
-    styles: Option<(u64, u64)>,
-    indices: HashMap<LayerKey, Indices>,
+    styles: Option<u64>,
+    indices: HashMap<LayerKey, LayerIndex>,
     segments: HashMap<SegmentKey, Segment>,
-    segment_bytes: u64,
+    lru: VecDeque<(u64, SegmentKey)>,
+    gpu_bytes: u64,
     clock: u64,
     cutter: SectionCutter,
-    chunks: Vec<Chunk>,
+    scratch: Vec<[f32; 2]>,
+    pages: Vec<Option<Page>>,
+    free_pages: Vec<u32>,
+    transient: Vec<OwnSlot>,
+    draws: Vec<Draw>,
     index: Buffer,
     style: StyleTable,
-    corners: Vec<[f32; 2]>,
-    quad_styles: Vec<u32>,
     cut_seconds: f64,
     write_seconds: f64,
     hits: usize,
@@ -286,7 +334,7 @@ impl Sections {
             multiview_mask: None,
             cache: pipelines.cache(),
         });
-        let indices = (0..CHUNK_QUADS * 6)
+        let indices = (0..PAGE_QUADS * 6)
             .map(|index| (index / 6 * 4 + INDICES[index % 6]) as u32)
             .collect::<Vec<_>>();
         let index = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
@@ -298,18 +346,20 @@ impl Sections {
             color,
             pick,
             geometry: None,
-            visibility: None,
             styles: None,
             indices: HashMap::new(),
             segments: HashMap::new(),
-            segment_bytes: 0,
+            lru: VecDeque::new(),
+            gpu_bytes: 0,
             clock: 0,
             cutter: SectionCutter::new(),
-            chunks: Vec::new(),
+            scratch: Vec::new(),
+            pages: Vec::new(),
+            free_pages: Vec::new(),
+            transient: Vec::new(),
+            draws: Vec::new(),
             index,
             style: StyleTable::new(device),
-            corners: Vec::new(),
-            quad_styles: Vec::new(),
             cut_seconds: 0.0,
             write_seconds: 0.0,
             hits: 0,
@@ -323,16 +373,16 @@ impl Sections {
 
     pub(crate) fn clear(&mut self) {
         self.geometry = None;
-        self.visibility = None;
         self.styles = None;
         self.indices.clear();
         self.segments.clear();
-        self.segment_bytes = 0;
-        for chunk in &mut self.chunks {
-            chunk.quads = 0;
-        }
-        self.corners.clear();
-        self.quad_styles.clear();
+        self.lru.clear();
+        self.gpu_bytes = 0;
+        self.pages.clear();
+        self.free_pages.clear();
+        self.transient.clear();
+        self.draws.clear();
+        self.scratch.clear();
     }
 
     pub(crate) fn prepare(
@@ -343,29 +393,23 @@ impl Sections {
         scene: &SceneFrame<'_>,
         plane: Option<Plane>,
     ) {
-        let plane = plane.map(|plane| {
-            let normal = plane.normal();
-            SectionPlane::new(normal, normal.any_orthonormal_vector(), plane.offset())
-        });
-        let key = plane.map(PlaneKey::of);
-        let visibility = self.visibility(scene);
-        let geometry = geometry_stamp(key, visibility);
+        let plane =
+            plane.map(|plane| SectionPlane::new(plane.normal(), plane.right(), plane.offset()));
+        let (scene_stamp, style_stamp) = stamps(scene);
+        let geometry = geometry_stamp(plane.map(PlaneKey::of), scene_stamp);
         self.cut_seconds = 0.0;
         self.write_seconds = 0.0;
         self.hits = 0;
         self.misses = 0;
         if self.geometry != Some(geometry) {
             self.geometry = Some(geometry);
-            self.corners.clear();
-            self.quad_styles.clear();
-            let cut_started = std::time::Instant::now();
+            self.drop_transient();
+            self.draws.clear();
             if let Some(plane) = plane {
-                self.cut(scene, plane);
+                let (cut, write) = self.cut(device, upload, layouts, scene, plane);
+                self.cut_seconds = cut;
+                self.write_seconds = write;
             }
-            self.cut_seconds = cut_started.elapsed().as_secs_f64();
-            let write_started = std::time::Instant::now();
-            self.write_geometry(device, upload, layouts);
-            self.write_seconds = write_started.elapsed().as_secs_f64();
         }
         let Some(plane) = plane else {
             return;
@@ -379,188 +423,412 @@ impl Sections {
                 origin: origin.extend(0.0).to_array(),
             },
         );
-        let styles = self.style_key(scene);
-        if self.styles != Some(styles) {
-            self.styles = Some(styles);
-            let rows = scene
-                .layers
-                .iter()
-                .flat_map(|layer| layer.styles.iter())
-                .map(|style| {
+        if self.styles != Some(style_stamp) {
+            self.styles = Some(style_stamp);
+            let mut rows = Vec::new();
+            let mut row = 0usize;
+            for layer in scene.layers {
+                assert_eq!(
+                    layer.pick_base as usize, row,
+                    "section rows follow scene pick bases"
+                );
+                for style in layer.styles.iter() {
                     let [red, green, blue] = srgb_to_linear(style.color());
-                    SectionStyle {
+                    rows.push(SectionStyle {
                         color: [red, green, blue, style.opacity()],
                         flags: [f32::from(u8::from(style.visible())), 0.0, 0.0, 0.0],
-                    }
-                })
-                .collect::<Vec<_>>();
+                    });
+                    row += 1;
+                }
+            }
             self.style.write(device, upload, layouts, &rows);
         }
     }
 
     pub(crate) fn bytes(&self) -> u64 {
-        let chunks = self.chunks.iter().map(Chunk::bytes).sum::<u64>();
-        self.index.size() + chunks + self.style.bytes()
+        self.gpu_bytes + self.index.size() + self.style.bytes()
     }
 
-    fn visibility(&mut self, scene: &SceneFrame<'_>) -> Visibility {
-        let mut structure = Digest::new();
-        let mut geometry = Digest::new();
-        for layer in scene.layers {
-            structure.mix(layer.key.digest());
-            structure.mix(u64::from(layer.pick_base));
-            geometry.mix(layer.geometry);
+    fn charged(&self) -> u64 {
+        self.gpu_bytes + ENTRY_BYTES * self.segments.len() as u64
+    }
+
+    fn drop_transient(&mut self) {
+        for slot in self.transient.drain(..) {
+            self.gpu_bytes -= slot.bytes() + ENTRY_BYTES;
         }
-        let structure = structure.finish();
-        let geometry = geometry.finish();
-        let version = scene.versions.classification();
-        if let Some(held) = self.visibility
-            && held.version == version
-            && held.structure == structure
-        {
-            return Visibility { geometry, ..held };
-        }
-        let mut digest = Digest::new();
-        for layer in scene.layers {
-            for style in layer.styles.iter() {
-                digest.flag(style.visible());
+    }
+
+    fn admit(&mut self, need: u64, pinned: &HashSet<SegmentKey>) -> bool {
+        while self.charged() + need > BUDGET {
+            if !self.evict_one(pinned) {
+                return false;
             }
         }
-        let held = Visibility {
-            version,
-            structure,
-            geometry,
-            styles: digest.finish(),
-        };
-        self.visibility = Some(held);
-        held
+        true
     }
 
-    fn style_key(&self, scene: &SceneFrame<'_>) -> (u64, u64) {
-        let version = scene.versions.appearance();
-        match self.styles {
-            Some(held) if held.0 == version => held,
-            _ => (version, style_stamp(scene.layers)),
-        }
-    }
-
-    fn cut(&mut self, scene: &SceneFrame<'_>, plane: SectionPlane) {
-        self.indices
-            .retain(|key, _| scene.layers.iter().any(|layer| layer.key == *key));
-        let plane_key = PlaneKey::of(plane);
-        let mut quads = Vec::new();
-        let mut pinned: HashSet<SegmentKey> = HashSet::new();
-        for layer in scene.layers {
-            let indices = self
-                .indices
-                .entry(layer.key)
-                .and_modify(|indices| {
-                    if indices.normal != plane.normal.map(f32::to_bits)
-                        || indices.geometry != layer.geometry
-                    {
-                        *indices = Indices::new(&layer.mesh, plane.normal, layer.geometry);
+    fn evict_one(&mut self, pinned: &HashSet<SegmentKey>) -> bool {
+        loop {
+            let Some((seq, key)) = self.lru.pop_front() else {
+                return false;
+            };
+            let Some(segment) = self.segments.get(&key) else {
+                continue;
+            };
+            if segment.seq != seq || pinned.contains(&key) {
+                continue;
+            }
+            let segment = self.segments.remove(&key).expect("a queued segment exists");
+            self.gpu_bytes -= ENTRY_BYTES;
+            match segment.slot {
+                Slot::Empty => {}
+                Slot::Page { page, offset } => {
+                    let page = page as usize;
+                    let slot = self.pages[page].as_mut().expect("a segment page exists");
+                    slot.release(offset, segment.quads);
+                    if slot.live == 0 {
+                        self.pages[page] = None;
+                        self.free_pages.push(page as u32);
+                        self.gpu_bytes -= PAGE_BYTES;
                     }
-                })
-                .or_insert_with(|| Indices::new(&layer.mesh, plane.normal, layer.geometry));
-            for (object, index) in indices.objects.iter().enumerate() {
-                if !layer.styles[object].visible() {
-                    continue;
                 }
-                let key = SegmentKey {
-                    layer: layer.key,
-                    geometry: layer.geometry,
-                    object: object as u32,
-                    plane: plane_key,
-                };
-                pinned.insert(key);
-                let corners = match self.segments.get(&key) {
-                    Some(segment) => {
-                        self.hits += 1;
-                        let corners = Arc::clone(&segment.corners);
-                        self.clock += 1;
-                        let seq = self.clock;
-                        if let Some(segment) = self.segments.get_mut(&key) {
-                            segment.seq = seq;
-                        }
-                        corners
-                    }
-                    None => {
-                        self.misses += 1;
-                        quads.clear();
-                        self.cutter
-                            .cut_indexed(&layer.mesh, object, &plane, index, &mut quads);
-                        if quads.is_empty() {
-                            Arc::new(Vec::new())
-                        } else {
-                            let corners = Arc::new(quads.clone());
-                            self.clock += 1;
-                            let seq = self.clock;
-                            self.segment_bytes += (corners.len() * size_of::<[f32; 2]>()) as u64;
-                            self.segments.insert(
-                                key,
-                                Segment {
-                                    corners: Arc::clone(&corners),
-                                    seq,
-                                },
-                            );
-                            corners
-                        }
-                    }
-                };
-                let style_index = layer.pick_base + object as u32;
-                self.corners.extend_from_slice(&corners);
-                self.quad_styles
-                    .resize(self.quad_styles.len() + corners.len() / 4, style_index);
+                Slot::Own(slot) => {
+                    self.gpu_bytes -= slot.bytes();
+                }
             }
+            return true;
         }
-        self.evict(&pinned);
     }
 
-    fn evict(&mut self, pinned: &HashSet<SegmentKey>) {
-        while self.segment_bytes > SEGMENT_BUDGET || self.segments.len() > SEGMENT_LIMIT {
-            let victim = self
+    fn touch(&mut self, key: SegmentKey) -> u64 {
+        self.clock += 1;
+        let seq = self.clock;
+        self.lru.push_back((seq, key));
+        if self.lru.len() > (self.segments.len() * 4).max(4096) {
+            let mut live = self
                 .segments
                 .iter()
-                .filter(|(key, _)| !pinned.contains(*key))
-                .min_by_key(|(_, segment)| segment.seq)
-                .map(|(key, _)| *key);
-            let Some(key) = victim else {
-                break;
-            };
-            let segment = self
-                .segments
-                .remove(&key)
-                .expect("an evicted segment exists");
-            self.segment_bytes -= (segment.corners.len() * size_of::<[f32; 2]>()) as u64;
+                .map(|(key, segment)| (segment.seq, *key))
+                .collect::<Vec<_>>();
+            live.sort_by_key(|(seq, _)| *seq);
+            self.lru = live.into();
+        }
+        seq
+    }
+
+    fn own_slot(
+        device: &Device,
+        layouts: &Layouts,
+        upload: &mut grana_gpu::Upload,
+        corners: &[[f32; 2]],
+        style: u32,
+    ) -> OwnSlot {
+        let quads = (corners.len() / 4) as u32;
+        let mut corner_table =
+            Table::with_capacity(device, "grana.section.corners", corners.len().max(1));
+        corner_table.write(device, upload, corners);
+        let mut style_table =
+            Table::with_capacity(device, "grana.section.quads", (quads as usize).max(1));
+        style_table.write(device, upload, &vec![style; quads as usize]);
+        let group = group(
+            device,
+            layouts,
+            &[
+                BindGroupEntry {
+                    binding: 0,
+                    resource: corner_table.buffer().as_entire_binding(),
+                },
+                BindGroupEntry {
+                    binding: 1,
+                    resource: style_table.buffer().as_entire_binding(),
+                },
+            ],
+        );
+        OwnSlot {
+            corners: corner_table,
+            styles: style_table,
+            group,
+            quads,
         }
     }
 
-    fn write_geometry(
+    fn insert(
+        &mut self,
+        gpu: Gpu<'_>,
+        key: SegmentKey,
+        corners: &[[f32; 2]],
+        style: u32,
+        pinned: &HashSet<SegmentKey>,
+    ) {
+        let Gpu {
+            device,
+            upload,
+            layouts,
+        } = gpu;
+        assert!(
+            corners.len().is_multiple_of(4),
+            "a section piece holds whole quads"
+        );
+        let quads = (corners.len() / 4) as u32;
+        if quads == 0 {
+            if self.admit(ENTRY_BYTES, pinned) {
+                let seq = self.touch(key);
+                self.segments.insert(
+                    key,
+                    Segment {
+                        slot: Slot::Empty,
+                        quads: 0,
+                        style,
+                        seq,
+                    },
+                );
+            }
+            return;
+        }
+        if (quads as usize) <= PAGE_QUADS {
+            let fit = self
+                .pages
+                .iter()
+                .position(|page| page.as_ref().is_some_and(|page| page.fits(quads)));
+            let need = if fit.is_some() {
+                ENTRY_BYTES
+            } else {
+                ENTRY_BYTES + PAGE_BYTES
+            };
+            if self.admit(need, pinned) {
+                let at = fit
+                    .or_else(|| self.pages.iter().position(|page| page.is_none()))
+                    .unwrap_or_else(|| {
+                        self.pages.push(None);
+                        self.pages.len() - 1
+                    });
+                if self.pages[at].is_none() {
+                    self.pages[at] = Some(Page::new(device, layouts));
+                    self.gpu_bytes += PAGE_BYTES;
+                }
+                let page = self.pages[at].as_mut().expect("a segment page exists");
+                let offset = page
+                    .alloc(quads)
+                    .expect("an admitted page fits the segment");
+                page.corners.write_at(upload, offset as usize * 4, corners);
+                page.styles
+                    .write_at(upload, offset as usize, &vec![style; quads as usize]);
+                let seq = self.touch(key);
+                self.segments.insert(
+                    key,
+                    Segment {
+                        slot: Slot::Page {
+                            page: at as u32,
+                            offset,
+                        },
+                        quads,
+                        style,
+                        seq,
+                    },
+                );
+                return;
+            }
+        }
+        if self.admit(own_bytes(quads) + ENTRY_BYTES, pinned) {
+            let slot = Self::own_slot(device, layouts, upload, corners, style);
+            self.gpu_bytes += slot.bytes() + ENTRY_BYTES;
+            let seq = self.touch(key);
+            self.segments.insert(
+                key,
+                Segment {
+                    slot: Slot::Own(Box::new(slot)),
+                    quads,
+                    style,
+                    seq,
+                },
+            );
+            return;
+        }
+        let slot = Self::own_slot(device, layouts, upload, corners, style);
+        self.gpu_bytes += slot.bytes() + ENTRY_BYTES;
+        self.transient.push(slot);
+    }
+
+    fn cut(
         &mut self,
         device: &Device,
         upload: &mut grana_gpu::Upload,
         layouts: &Layouts,
-    ) {
-        let quads = self.quad_styles.len();
-        let chunks = quads.div_ceil(CHUNK_QUADS);
-        while self.chunks.len() < chunks {
-            self.chunks.push(Chunk::new(device));
-        }
-        for (index, chunk) in self.chunks.iter_mut().enumerate() {
-            let start = index * CHUNK_QUADS;
-            let end = ((index + 1) * CHUNK_QUADS).min(quads);
-            if start >= end {
-                chunk.quads = 0;
-                continue;
-            }
-            chunk.write(
-                device,
-                upload,
-                layouts,
-                &self.corners[start * 4..end * 4],
-                &self.quad_styles[start..end],
+        scene: &SceneFrame<'_>,
+        plane: SectionPlane,
+    ) -> (f64, f64) {
+        let mut cut_seconds = 0.0f64;
+        let mut write_seconds = 0.0f64;
+        self.indices
+            .retain(|key, _| scene.layers.iter().any(|layer| layer.key == *key));
+        let plane_key = PlaneKey::of(plane);
+        let normal_bits = plane.normal.map(f32::to_bits);
+        let mut pinned: HashSet<SegmentKey> = HashSet::new();
+        for layer in scene.layers {
+            assert_eq!(
+                layer.mesh.groups().len(),
+                layer.styles.len(),
+                "section objects and styles agree"
             );
+            let key = layer.key;
+            let entry = self.indices.entry(key).or_insert_with(|| LayerIndex {
+                normal: normal_bits,
+                geometry: layer.geometry,
+                objects: Vec::new(),
+            });
+            if entry.normal != normal_bits || entry.geometry != layer.geometry {
+                *entry = LayerIndex {
+                    normal: normal_bits,
+                    geometry: layer.geometry,
+                    objects: Vec::new(),
+                };
+            }
+            if entry.objects.len() != layer.mesh.groups().len() {
+                entry.objects = (0..layer.mesh.groups().len()).map(|_| None).collect();
+            }
+            for (object, style) in layer.styles.iter().enumerate() {
+                if !style.visible() {
+                    continue;
+                }
+                let style_index = layer.pick_base + object as u32;
+                let mut piece = 0u32;
+                let mut resume: Option<SectionResume> = None;
+                loop {
+                    let segment_key = SegmentKey {
+                        layer: key,
+                        geometry: layer.geometry,
+                        object: object as u32,
+                        plane: plane_key,
+                        piece,
+                    };
+                    pinned.insert(segment_key);
+                    let cached = self
+                        .segments
+                        .get(&segment_key)
+                        .map(|segment| (segment.quads, segment.style));
+                    match cached {
+                        Some((quads, held_style)) => {
+                            self.hits += 1;
+                            let seq = self.touch(segment_key);
+                            if held_style != style_index && quads > 0 {
+                                let kind = match &self
+                                    .segments
+                                    .get(&segment_key)
+                                    .expect("a cached segment exists")
+                                    .slot
+                                {
+                                    Slot::Empty => None,
+                                    Slot::Page { page, offset } => Some((*page, *offset)),
+                                    Slot::Own(_) => None,
+                                };
+                                let values = vec![style_index; quads as usize];
+                                match kind {
+                                    Some((page, offset)) => {
+                                        self.pages[page as usize]
+                                            .as_mut()
+                                            .expect("a restyled segment page exists")
+                                            .styles
+                                            .write_at(upload, offset as usize, &values);
+                                    }
+                                    None => {
+                                        let segment = self
+                                            .segments
+                                            .get_mut(&segment_key)
+                                            .expect("a cached segment exists");
+                                        if let Slot::Own(slot) = &mut segment.slot {
+                                            slot.styles.write_at(upload, 0, &values);
+                                        }
+                                    }
+                                }
+                            }
+                            let segment = self
+                                .segments
+                                .get_mut(&segment_key)
+                                .expect("a cached segment exists");
+                            segment.seq = seq;
+                            segment.style = style_index;
+                            let segment = self
+                                .segments
+                                .get(&segment_key)
+                                .expect("a cached segment exists");
+                            push_draws(&mut self.draws, &self.pages, &segment.slot, segment.quads);
+                            break;
+                        }
+                        None => {
+                            self.misses += 1;
+                            let mut corners = std::mem::take(&mut self.scratch);
+                            corners.clear();
+                            let index = self
+                                .indices
+                                .get_mut(&key)
+                                .expect("a layer index exists")
+                                .objects[object]
+                                .get_or_insert_with(|| {
+                                    Box::new(SectionIndex::new(&layer.mesh, object, plane.normal))
+                                });
+                            let cutting = std::time::Instant::now();
+                            let cut = self.cutter.cut_indexed(
+                                &layer.mesh,
+                                object,
+                                &plane,
+                                index,
+                                resume,
+                                &mut corners,
+                            );
+                            cut_seconds += cutting.elapsed().as_secs_f64();
+                            assert!(
+                                corners.len().is_multiple_of(4),
+                                "a cut piece holds whole quads"
+                            );
+                            let writing = std::time::Instant::now();
+                            self.insert(
+                                Gpu {
+                                    device,
+                                    upload: &mut *upload,
+                                    layouts,
+                                },
+                                segment_key,
+                                &corners,
+                                style_index,
+                                &pinned,
+                            );
+                            write_seconds += writing.elapsed().as_secs_f64();
+                            corners.clear();
+                            self.scratch = corners;
+                            if let Some(segment) = self.segments.get(&segment_key) {
+                                push_draws(
+                                    &mut self.draws,
+                                    &self.pages,
+                                    &segment.slot,
+                                    segment.quads,
+                                );
+                            } else if let Some(slot) = self.transient.last() {
+                                let group = slot.group.clone();
+                                let total = slot.quads;
+                                let mut start = 0u32;
+                                while start < total {
+                                    let count = (total - start).min(PAGE_QUADS as u32);
+                                    self.draws.push(Draw {
+                                        group: group.clone(),
+                                        base_vertex: start * 4,
+                                        quads: count,
+                                    });
+                                    start += count;
+                                }
+                            }
+                            resume = cut.next;
+                            piece += 1;
+                            if resume.is_none() {
+                                break;
+                            }
+                        }
+                    }
+                }
+            }
         }
+        while self.charged() > BUDGET && self.evict_one(&pinned) {}
+        (cut_seconds, write_seconds)
     }
 
     pub(crate) fn draw<'a>(&'a self, pass: &mut RenderPass<'a>, scene: &'a BindGroup) {
@@ -571,15 +839,9 @@ impl Sections {
         pass.set_bind_group(0, scene, &[]);
         pass.set_bind_group(2, styles, &[]);
         pass.set_index_buffer(self.index.slice(..), IndexFormat::Uint32);
-        for chunk in &self.chunks {
-            let Some(group) = chunk.group.as_ref() else {
-                continue;
-            };
-            if chunk.quads == 0 {
-                continue;
-            }
-            pass.set_bind_group(1, group, &[]);
-            pass.draw_indexed(0..chunk.quads * 6, 0, 0..1);
+        for draw in &self.draws {
+            pass.set_bind_group(1, &draw.group, &[]);
+            pass.draw_indexed(0..draw.quads * 6, draw.base_vertex as i32, 0..1);
         }
     }
 
@@ -591,17 +853,48 @@ impl Sections {
         pass.set_bind_group(0, scene, &[]);
         pass.set_bind_group(2, styles, &[]);
         pass.set_index_buffer(self.index.slice(..), IndexFormat::Uint32);
-        for chunk in &self.chunks {
-            let Some(group) = chunk.group.as_ref() else {
-                continue;
-            };
-            if chunk.quads == 0 {
-                continue;
-            }
-            pass.set_bind_group(1, group, &[]);
-            pass.draw_indexed(0..chunk.quads * 6, 0, 0..1);
+        for draw in &self.draws {
+            pass.set_bind_group(1, &draw.group, &[]);
+            pass.draw_indexed(0..draw.quads * 6, draw.base_vertex as i32, 0..1);
         }
     }
+}
+
+fn push_draws(draws: &mut Vec<Draw>, pages: &[Option<Page>], slot: &Slot, quads: u32) {
+    if quads == 0 {
+        return;
+    }
+    match slot {
+        Slot::Empty => {}
+        Slot::Page { page, offset } => {
+            let group = pages[*page as usize]
+                .as_ref()
+                .expect("a drawn segment page exists")
+                .group
+                .clone();
+            draws.push(Draw {
+                group,
+                base_vertex: offset * 4,
+                quads,
+            });
+        }
+        Slot::Own(slot) => {
+            let mut start = 0u32;
+            while start < quads {
+                let count = PAGE_QUADS.min((quads - start) as usize) as u32;
+                draws.push(Draw {
+                    group: slot.group.clone(),
+                    base_vertex: start * 4,
+                    quads: count,
+                });
+                start += count;
+            }
+        }
+    }
+}
+
+fn own_bytes(quads: u32) -> u64 {
+    u64::from(quads) * (4 * size_of::<[f32; 2]>() + size_of::<u32>()) as u64
 }
 
 fn group(device: &Device, layouts: &Layouts, entries: &[BindGroupEntry<'_>]) -> BindGroup {
@@ -629,45 +922,35 @@ fn style_group(device: &Device, layouts: &Layouts, style: &StyleTable) -> BindGr
     })
 }
 
-fn geometry_stamp(plane: Option<PlaneKey>, visibility: Visibility) -> u64 {
+fn geometry_stamp(plane: Option<PlaneKey>, scene_stamp: u64) -> u64 {
     let mut digest = Digest::new();
     match plane {
         Some(key) => {
             for value in key.normal.into_iter().chain(key.right).chain([key.offset]) {
                 digest.mix(u64::from(value));
             }
-            digest.mix(visibility.structure);
-            digest.mix(visibility.geometry);
-            digest.mix(visibility.styles);
+            digest.mix(scene_stamp);
         }
         None => digest.mix(u64::MAX),
     }
     digest.finish()
 }
 
-fn style_stamp(layers: &[Layer]) -> u64 {
-    let mut digest = Digest::new();
-    for layer in layers {
+fn stamps(scene: &SceneFrame<'_>) -> (u64, u64) {
+    let mut scene_digest = Digest::new();
+    let mut style_digest = Digest::new();
+    for layer in scene.layers {
+        scene_digest.mix(layer.key.digest());
+        scene_digest.mix(u64::from(layer.pick_base));
+        scene_digest.mix(layer.geometry);
         for style in layer.styles.iter() {
+            scene_digest.flag(style.visible());
             for value in style.color() {
-                digest.real(value);
+                style_digest.real(value);
             }
-            digest.real(style.opacity());
-            digest.flag(style.visible());
+            style_digest.real(style.opacity());
+            style_digest.flag(style.visible());
         }
     }
-    digest.finish()
-}
-
-impl Indices {
-    fn new(mesh: &PackedMesh, normal: [f32; 3], geometry: u64) -> Self {
-        let objects = (0..mesh.groups().len())
-            .map(|object| SectionIndex::new(mesh, object, normal))
-            .collect();
-        Self {
-            geometry,
-            normal: normal.map(f32::to_bits),
-            objects,
-        }
-    }
+    (scene_digest.finish(), style_digest.finish())
 }

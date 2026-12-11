@@ -3,20 +3,22 @@ use grana_scene::{ObjectKind, ObjectSet, Scene};
 
 pub fn demand(scene: &Scene) -> Demand {
     let mut demand = Demand::none();
-    demand.temporal = true;
-    demand.volume = scene
-        .channels
-        .iter()
-        .any(|channel| channel.enabled && channel.opacity > 0.0);
-    demand.lanes = scene.channels.len() as u32;
+    demand.set_temporal(true);
+    demand.set_volume(
+        scene
+            .channels
+            .iter()
+            .any(|channel| channel.enabled && channel.opacity > 0.0),
+    );
+    demand.set_lanes(scene.channels.len() as u32);
     for set in scene.objects.iter() {
         if !scene.shown(set) {
             continue;
         }
-        demand.surfaces |= layers(set);
-        demand.splats |= splats(set);
+        demand.set_surfaces(demand.surfaces() || layers(set));
+        demand.set_splats(demand.splats() || splats(set));
     }
-    demand.transparent = demand.splats || scene.pickable().any(|set| set.opacity() < 1.0);
+    demand.set_transparent(demand.splats() || scene.pickable().any(|set| set.opacity() < 1.0));
     demand
 }
 

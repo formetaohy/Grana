@@ -132,6 +132,7 @@ impl Session {
             source,
             view,
             self.views.clone(),
+            self.panes.clone(),
             fingerprint,
         );
         let entry = RecoveryEntry::new(&name, &target, self.project.as_deref(), &fingerprint.hex());

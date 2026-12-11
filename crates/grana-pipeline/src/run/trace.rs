@@ -22,7 +22,7 @@ use grana_i18n::Fault;
 pub enum SurfaceEvent {
     Progress { done: usize, total: usize },
     Occupancy { planes: Vec<u8> },
-    Surface { set: SurfaceSet },
+    Surface { set: Box<SurfaceSet> },
 }
 
 const BAND: u32 = 48;
@@ -205,7 +205,7 @@ pub fn trace(
     let intensities = IntensityTable::new(channels, measured);
     let set = SurfaceSet::paged(0, ids, &request.store, traced.mesh, objects, intensities)
         .map_err(|error| Fault::external(error.to_string()))?;
-    sink(SurfaceEvent::Surface { set });
+    sink(SurfaceEvent::Surface { set: Box::new(set) });
     Ok(())
 }
 

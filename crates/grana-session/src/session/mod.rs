@@ -45,7 +45,7 @@ use grana_measure::{ColocPair, ColocThresholds, Group, Scope};
 use grana_object::SurfaceCut;
 use grana_object::TrackSet;
 use grana_optics::Psf;
-use grana_project::{Mismatch, NamedView, Project, Source as ProjectSource, ViewState};
+use grana_project::{Mismatch, NamedView, Pane, Project, Source as ProjectSource, ViewState};
 use grana_scene::{
     AnnotationId, Criteria, Dataset, FilterRange, Item, Job, LassoPath, MaskExtent, Measure,
     ObjectFrame, ObjectParams, ObjectSetId, Origin, Progress, Revision, Revisions, Scene,
@@ -262,6 +262,7 @@ pub struct Session {
     coloc_thresholds: Option<(ColocPair, ColocThresholds)>,
     current_view: Option<ViewState>,
     views: Vec<NamedView>,
+    panes: Vec<Pane>,
     batch: Option<Batch>,
     batch_datasets: Vec<grana_pipeline::DatasetEntry>,
     batch_rows: Vec<BatchDataset>,
@@ -370,6 +371,7 @@ impl Session {
             coloc_thresholds: None,
             current_view: None,
             views: Vec::new(),
+            panes: Vec::new(),
             batch: None,
             batch_datasets: Vec::new(),
             batch_rows: Vec::new(),
@@ -770,6 +772,10 @@ impl Session {
         self.view.take()
     }
     pub fn observe_view(&mut self, view: ViewState) {
+        match self.panes.first_mut() {
+            Some(pane) => pane.view = view.clone(),
+            None => self.panes.push(Pane::new(view.clone())),
+        }
         self.current_view = Some(view);
     }
     pub fn views(&self) -> &[NamedView] {

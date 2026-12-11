@@ -504,6 +504,7 @@ fn write_dataset(task: &Task<'_>, dataset: &DatasetEntry, folder: &Path) -> Resu
                     )
                 })
                 .collect(),
+            Vec::new(),
             fingerprint,
         );
         let file = format!("{}.grana", slug(&name));

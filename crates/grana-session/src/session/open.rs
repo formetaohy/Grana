@@ -245,6 +245,7 @@ impl Session {
             source,
             view,
             self.views.clone(),
+            self.panes.clone(),
             fingerprint,
         );
         let hash = self.document_hash();
@@ -429,11 +430,16 @@ impl Session {
             .views
             .iter()
             .fold(0u64, |hash, view| hash.rotate_left(7) ^ view.document());
+        let panes = self
+            .panes
+            .iter()
+            .fold(0u64, |hash, pane| hash.rotate_left(7) ^ pane.document());
         Some(
             scene.document_hash()
                 ^ self.measure.state_hash()
                 ^ self.timeline.document()
                 ^ views
+                ^ panes
                 ^ self.export.document(),
         )
     }
@@ -466,6 +472,7 @@ impl Session {
         self.view = None;
         self.current_view = None;
         self.views.clear();
+        self.panes.clear();
         self.history.clear();
         self.label_images.clear();
         self.fingerprint = None;
@@ -509,6 +516,7 @@ impl Session {
                             self.measure.restore(pending.project.measure, &scene);
                             let view = pending.project.view;
                             self.views = pending.project.views;
+                            self.panes = pending.project.panes;
                             self.timeline = view.timeline.clone();
                             self.export = view.export;
                             self.view = Some(view);

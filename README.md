@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="assets/docs/grana-mark-badge.svg" width="88" alt="Grana">
+  <img src="assets/logo/grana-mark-badge.svg" width="88" alt="Grana">
 </p>
 
 <h1 align="center">Grana</h1>
@@ -13,7 +13,7 @@
 </p>
 
 <p align="center">
-  <a href="assets/docs/snapshot.png"><img src="assets/docs/snapshot.png" alt="Grana showing a zebrafish neuromast in 3D" width="900"></a>
+  <a href="assets/snapshots/snapshot.png"><img src="assets/snapshots/snapshot.png" alt="Grana showing a zebrafish neuromast in 3D" width="900"></a>
 </p>
 
 ## What is Grana

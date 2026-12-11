@@ -13,6 +13,8 @@ pub struct Slice {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Plane {
     normal: Vec3,
+    right: Vec3,
+    up: Vec3,
     offset: f32,
     thickness: f32,
 }
@@ -72,6 +74,8 @@ impl Slice {
         let normal = self.normal();
         Plane {
             normal,
+            right: self.right,
+            up: self.up,
             offset: normal.dot(pivot),
             thickness: self.step,
         }
@@ -81,6 +85,14 @@ impl Slice {
 impl Plane {
     pub fn normal(self) -> Vec3 {
         self.normal
+    }
+
+    pub fn right(self) -> Vec3 {
+        self.right
+    }
+
+    pub fn up(self) -> Vec3 {
+        self.up
     }
 
     pub fn offset(self) -> f32 {

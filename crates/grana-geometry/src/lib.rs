@@ -30,7 +30,7 @@ pub use packed::{GeometryGroup, MeshProbe, PackedMesh, PackedVertex};
 pub use ray::ray_hit;
 pub use reframe::{Reframe, normal_probe};
 pub use shape::SurfaceShape;
-pub use slice::{SectionCutter, SectionIndex, SectionPlane};
+pub use slice::{SectionCut, SectionCutter, SectionIndex, SectionPlane, SectionResume};
 pub use tube::{push_sphere, push_tube};
 pub use union::{Ball, Union};
 pub use volume::{enclosed_volume, surface_area};

@@ -28,7 +28,7 @@ use grana_codec::Encoder;
 use grana_store::Payload;
 
 use crate::codec::Encode;
-use crate::project::{Export, NamedView, Project, Shape, Source, ViewState};
+use crate::project::{Export, NamedView, Pane, Project, Shape, Source, ViewState};
 
 pub(crate) const TAG_SPOTS: u8 = 0;
 pub(crate) const TAG_SURFACES: u8 = 1;
@@ -44,6 +44,13 @@ impl Encode for Project {
         self.measure.encode(writer);
         self.view.encode(writer);
         self.views.encode(writer);
+        self.panes.encode(writer);
+    }
+}
+
+impl Encode for Pane {
+    fn encode(&self, writer: &mut Encoder<'_>) {
+        self.view.encode(writer);
     }
 }
 

@@ -151,12 +151,121 @@ impl Decode for SpotPage {
 }
 
 impl SpotPage {
+    pub fn encoded_len(count: usize, channels: usize) -> Option<usize> {
+        checked_encoded_bytes(count, channels)
+    }
+
+    pub fn retain_spilled<S: Read>(
+        source: &mut S,
+        length: usize,
+        keep: &[bool],
+        sink: &mut dyn Write,
+    ) -> Option<Vec<([f32; 3], [f32; 3])>> {
+        let mut header = [0u8; HEADER_BYTES];
+        source.read_exact(&mut header).ok()?;
+        let level = u32::from_le_bytes(header[0..4].try_into().expect("a header word is aligned"));
+        let count =
+            u32::from_le_bytes(header[4..8].try_into().expect("a header word is aligned")) as usize;
+        let channels =
+            u32::from_le_bytes(header[8..12].try_into().expect("a header word is aligned"))
+                as usize;
+        if channels == 0
+            || checked_encoded_bytes(count, channels) != Some(length)
+            || count != keep.len()
+        {
+            return None;
+        }
+        let kept = keep.iter().filter(|kept| **kept).count();
+        let mut head = [0u8; HEADER_BYTES];
+        head[0..4].copy_from_slice(&level.to_le_bytes());
+        head[4..8].copy_from_slice(&(kept as u32).to_le_bytes());
+        head[8..12].copy_from_slice(&(channels as u32).to_le_bytes());
+        sink.write_all(&head).ok()?;
+        if !stream_runs(source, sink, keep, ID_BYTES) {
+            return None;
+        }
+        let mut anchors = Vec::with_capacity(count);
+        if !stream_records(source, sink, keep, &mut anchors) {
+            return None;
+        }
+        if !stream_runs(source, sink, keep, STATISTICS_BYTES * channels) {
+            return None;
+        }
+        Some(anchors)
+    }
+
     pub fn probe_reader<S: Read + Seek>(source: &mut S) -> Option<(usize, usize, ObjectIds)> {
         let sections = Sections::read(source)?;
         let ids = scan_ids_reader(source, sections.count)?;
         let ids = ObjectIds::checked(ids)?;
         Some((sections.level, sections.channels, ids))
     }
+}
+
+fn stream_runs<S: Read>(source: &mut S, sink: &mut dyn Write, keep: &[bool], unit: usize) -> bool {
+    let mut buffer = [0u8; 256 * 1024];
+    let mut at = 0usize;
+    while at < keep.len() {
+        let kept = keep[at];
+        let mut end = at + 1;
+        while end < keep.len() && keep[end] == kept {
+            end += 1;
+        }
+        let mut left = (end - at) * unit;
+        while left > 0 {
+            let take = left.min(buffer.len());
+            if source.read_exact(&mut buffer[..take]).is_err() {
+                return false;
+            }
+            if kept && sink.write_all(&buffer[..take]).is_err() {
+                return false;
+            }
+            left -= take;
+        }
+        at = end;
+    }
+    true
+}
+
+fn stream_records<S: Read>(
+    source: &mut S,
+    sink: &mut dyn Write,
+    keep: &[bool],
+    anchors: &mut Vec<([f32; 3], [f32; 3])>,
+) -> bool {
+    let mut buffer = [0u8; 256 * 1024];
+    let mut at = 0usize;
+    while at < keep.len() {
+        let kept = keep[at];
+        let mut end = at + 1;
+        while end < keep.len() && keep[end] == kept {
+            end += 1;
+        }
+        let mut left = (end - at) * RECORD_BYTES;
+        while left > 0 {
+            let take = left.min(buffer.len());
+            if source.read_exact(&mut buffer[..take]).is_err() {
+                return false;
+            }
+            debug_assert!(take.is_multiple_of(RECORD_BYTES));
+            for record in buffer[..take].as_chunks::<RECORD_BYTES>().0 {
+                let read = |at: usize| {
+                    f32::from_le_bytes(
+                        record[at..at + 4]
+                            .try_into()
+                            .expect("a record field is aligned"),
+                    )
+                };
+                anchors.push(([read(0), read(4), read(8)], [read(12), read(16), read(20)]));
+            }
+            if kept && sink.write_all(&buffer[..take]).is_err() {
+                return false;
+            }
+            left -= take;
+        }
+        at = end;
+    }
+    anchors.len() == keep.len()
 }
 
 fn scan_ids_reader<S: Read + Seek>(source: &mut S, count: usize) -> Option<Vec<ObjectId>> {

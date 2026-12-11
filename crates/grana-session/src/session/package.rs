@@ -747,6 +747,7 @@ impl Session {
             },
             view.clone(),
             self.views.clone(),
+            self.panes.clone(),
             fingerprint,
         );
         let root = parent.join(format!(

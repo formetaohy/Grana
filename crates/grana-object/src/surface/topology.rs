@@ -660,9 +660,14 @@ impl SurfaceTopology {
                     return None;
                 }
             }
-            for _ in 0..8 {
+            for _ in 0..6 {
                 reader.u32().ok()?;
             }
+            let contact = reader.u32().ok()?;
+            if contact != u32::MAX && contact as usize >= basin_count {
+                return None;
+            }
+            reader.u32().ok()?;
             reader.bool().ok()?;
         }
         let accumulator_count = reader.count(ACCUMULATOR_BYTES).ok()?;
@@ -670,28 +675,15 @@ impl SurfaceTopology {
             return None;
         }
         for _ in 0..accumulator_count {
-            let count = reader.u64().ok()?;
-            let mean = reader.f64().ok()?;
-            let squared = reader.f64().ok()?;
-            let minimum = reader.f64().ok()?;
-            let maximum = reader.f64().ok()?;
-            let sum = reader.f64().ok()?;
-            let empty = count == 0
-                && mean == 0.0
-                && squared == 0.0
-                && sum == 0.0
-                && minimum == f64::INFINITY
-                && maximum == f64::NEG_INFINITY;
-            let ordered = count != 0
-                && minimum <= mean
-                && mean <= maximum
-                && mean.is_finite()
-                && squared.is_finite()
-                && squared >= 0.0
-                && sum.is_finite()
-                && minimum.is_finite()
-                && maximum.is_finite();
-            if !empty && !ordered {
+            let parts = AccumulatorParts {
+                count: reader.u64().ok()?,
+                mean: reader.f64().ok()?,
+                squared: reader.f64().ok()?,
+                minimum: reader.f64().ok()?,
+                maximum: reader.f64().ok()?,
+                sum: reader.f64().ok()?,
+            };
+            if !parts.admissible() {
                 return None;
             }
         }
@@ -805,6 +797,9 @@ impl SurfaceTopology {
                 *value = reader.u32()?;
             }
             let contact = reader.u32()?;
+            if contact != u32::MAX && contact as usize >= basin_count {
+                return Err(FAULT_VALUE);
+            }
             let seed = reader.u32()?;
             let truncated = reader.bool()?;
             basins.push(Basin::new(BasinParts {
