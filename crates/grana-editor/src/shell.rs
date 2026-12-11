@@ -590,10 +590,13 @@ fn recent_row<'a>(
         RecentKind::Remote => Icon::Globe,
     };
     let title = entry.name().to_string();
-    let detail = entry.path().map_or_else(
-        || entry.target().to_string(),
-        |path| path.display().to_string(),
-    );
+    let detail = match entry.path() {
+        Some(path) => path.display().to_string(),
+        None => entry
+            .url()
+            .expect("a recent entry without a path names a url")
+            .to_string(),
+    };
     let tooltip = detail.clone();
     let title_style = TextStyle::new(theme.font(Level::Label), palette.on_surface()).truncating();
     let detail_style = TextStyle::new(theme.font(Level::Monospace), palette.outline()).truncating();

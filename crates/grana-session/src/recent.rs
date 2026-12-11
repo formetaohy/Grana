@@ -1,6 +1,8 @@
 use std::path::{Path, PathBuf};
 
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize, Serializer, de};
+
+use crate::path_text::{PathText, decode};
 
 const LIMIT: usize = 12;
 const FILE: &str = "recent.toml";
@@ -13,36 +15,142 @@ pub enum Kind {
     Remote,
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+enum Target {
+    Path(PathBuf),
+    Remote(String),
+}
+
+impl Target {
+    fn present(&self) -> bool {
+        match self {
+            Self::Path(path) => !path.as_os_str().is_empty(),
+            Self::Remote(url) => !url.trim().is_empty(),
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
 pub struct Entry {
     kind: Kind,
     name: String,
-    target: String,
+    target: Target,
     series: usize,
 }
 
+#[derive(Serialize)]
+struct Written {
+    kind: Kind,
+    name: String,
+    #[serde(serialize_with = "write_target")]
+    target: Target,
+    series: usize,
+}
+
+#[derive(Serialize)]
+#[serde(untagged)]
+enum WrittenTarget {
+    Text(String),
+    Path(PathText),
+}
+
+fn write_target<S>(target: &Target, serializer: S) -> Result<S::Ok, S::Error>
+where
+    S: Serializer,
+{
+    match target {
+        Target::Path(path) => WrittenTarget::Path(PathText::new(path)).serialize(serializer),
+        Target::Remote(url) => WrittenTarget::Text(url.clone()).serialize(serializer),
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Read {
+    kind: Kind,
+    name: String,
+    target: ReadTarget,
+    series: usize,
+}
+
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum ReadTarget {
+    Bytes(Vec<u8>),
+    Text(String),
+}
+
+impl Serialize for Entry {
+    fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
+    where
+        S: Serializer,
+    {
+        Written {
+            kind: self.kind,
+            name: self.name.clone(),
+            target: self.target.clone(),
+            series: self.series,
+        }
+        .serialize(serializer)
+    }
+}
+
+impl<'de> Deserialize<'de> for Entry {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: Deserializer<'de>,
+    {
+        let read = Read::deserialize(deserializer)?;
+        let target = match (read.kind, read.target) {
+            (Kind::Remote, ReadTarget::Text(text)) => Target::Remote(text),
+            (Kind::Remote, ReadTarget::Bytes(_)) => {
+                return Err(de::Error::custom(
+                    "a remote recent entry carries path bytes",
+                ));
+            }
+            (Kind::Image | Kind::Project, ReadTarget::Bytes(bytes)) => {
+                Target::Path(decode(&bytes).map_err(de::Error::custom)?)
+            }
+            (Kind::Image | Kind::Project, ReadTarget::Text(text)) => {
+                Target::Path(PathBuf::from(text))
+            }
+        };
+        if !target.present() {
+            return Err(de::Error::custom("a recent entry names no target"));
+        }
+        Ok(Self {
+            kind: read.kind,
+            name: read.name,
+            target,
+            series: read.series,
+        })
+    }
+}
+
 impl Entry {
-    fn new(kind: Kind, name: &str, target: &str, series: usize) -> Self {
+    fn named(kind: Kind, name: &str, target: Target, series: usize) -> Self {
         assert!(
-            !target.trim().is_empty(),
+            target.present(),
             "a recent entry names where its dataset lives"
         );
         let name = if name.trim().is_empty() {
-            target.trim()
+            match &target {
+                Target::Path(path) => path.display().to_string(),
+                Target::Remote(url) => url.clone(),
+            }
         } else {
-            name.trim()
+            name.trim().to_string()
         };
         Self {
             kind,
-            name: name.to_string(),
-            target: target.to_string(),
+            name,
+            target,
             series,
         }
     }
 
     pub fn image(path: &Path, name: &str, series: usize) -> Self {
-        Self::new(Kind::Image, name, &path.to_string_lossy(), series).located()
+        Self::named(Kind::Image, name, Target::Path(path.to_path_buf()), series).located()
     }
 
     pub fn project(path: &Path) -> Self {
@@ -55,21 +163,19 @@ impl Entry {
                     .map(|name| name.to_string_lossy().into_owned())
                     .filter(|name| !name.trim().is_empty())
             })
-            .unwrap_or_else(|| path.to_string_lossy().into_owned());
-        Self::new(Kind::Project, &name, &path.to_string_lossy(), 0).located()
+            .unwrap_or_else(|| path.display().to_string());
+        Self::named(Kind::Project, &name, Target::Path(path.to_path_buf()), 0).located()
     }
 
     pub fn remote(url: &str, name: &str, series: usize) -> Self {
-        Self::new(Kind::Remote, name, url, series)
+        Self::named(Kind::Remote, name, Target::Remote(url.to_string()), series)
     }
 
     fn located(mut self) -> Self {
-        if self.kind == Kind::Remote {
-            return self;
+        if let Target::Path(path) = &self.target {
+            let absolute = std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf());
+            self.target = Target::Path(absolute);
         }
-        let absolute = std::path::absolute(Path::new(&self.target))
-            .unwrap_or_else(|_| PathBuf::from(&self.target));
-        self.target = absolute.to_string_lossy().into_owned();
         self
     }
 
@@ -81,18 +187,21 @@ impl Entry {
         &self.name
     }
 
-    pub fn target(&self) -> &str {
-        &self.target
-    }
-
     pub fn series(&self) -> usize {
         self.series
     }
 
     pub fn path(&self) -> Option<PathBuf> {
-        match self.kind {
-            Kind::Image | Kind::Project => Some(PathBuf::from(&self.target)),
-            Kind::Remote => None,
+        match &self.target {
+            Target::Path(path) => Some(path.clone()),
+            Target::Remote(_) => None,
+        }
+    }
+
+    pub fn url(&self) -> Option<&str> {
+        match &self.target {
+            Target::Path(_) => None,
+            Target::Remote(url) => Some(url),
         }
     }
 

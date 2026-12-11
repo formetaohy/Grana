@@ -2,10 +2,11 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize, Serializer, de};
 
 use grana_project::Project;
 
+use crate::path_text::{PathText, decode};
 use crate::task::Progress;
 
 const FILE: &str = "recovery.toml";
@@ -14,35 +15,156 @@ const SNAPSHOT: &str = "snapshot.grana";
 
 const STALE: Duration = Duration::from_secs(30 * 24 * 60 * 60);
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum Target {
+    File(PathBuf),
+    Remote(String),
+    Synthetic(String),
+    Legacy(String),
+}
+
+impl Target {
+    fn present(&self) -> bool {
+        match self {
+            Self::File(path) => !path.as_os_str().is_empty(),
+            Self::Remote(text) | Self::Synthetic(text) | Self::Legacy(text) => {
+                !text.trim().is_empty()
+            }
+        }
+    }
+
+    pub(crate) fn matches(&self, other: &Self) -> bool {
+        match (self, other) {
+            (Self::Legacy(text), Self::File(path)) => path.display().to_string() == *text,
+            (Self::Legacy(text), Self::Remote(url) | Self::Synthetic(url)) => text == url,
+            (Self::Legacy(left), Self::Legacy(right)) => left == right,
+            (Self::File(left), Self::File(right)) => left == right,
+            (Self::Remote(left), Self::Remote(right)) => left == right,
+            (Self::Synthetic(left), Self::Synthetic(right)) => left == right,
+            _ => false,
+        }
+    }
+
+    pub(crate) fn path(&self) -> PathBuf {
+        match self {
+            Self::File(path) => path.clone(),
+            Self::Remote(text) | Self::Synthetic(text) | Self::Legacy(text) => PathBuf::from(text),
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
 pub(crate) struct Entry {
     name: String,
-    target: String,
-    project: Option<String>,
+    target: Target,
+    project: Option<PathText>,
     fingerprint: String,
     snapshot: u64,
     saved: u64,
 }
 
+#[derive(Serialize)]
+struct Written<'a> {
+    name: &'a str,
+    target: WrittenTarget,
+    project: Option<&'a PathText>,
+    fingerprint: &'a str,
+    snapshot: u64,
+    saved: u64,
+}
+
+#[derive(Serialize)]
+#[serde(untagged)]
+enum WrittenTarget {
+    Text(String),
+    Path(PathText),
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Read {
+    name: String,
+    target: ReadTarget,
+    project: Option<PathText>,
+    fingerprint: String,
+    snapshot: u64,
+    saved: u64,
+}
+
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum ReadTarget {
+    Bytes(Vec<u8>),
+    Text(String),
+}
+
+impl Serialize for Entry {
+    fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
+    where
+        S: Serializer,
+    {
+        let target = match &self.target {
+            Target::File(path) => WrittenTarget::Path(PathText::new(path)),
+            Target::Remote(text) | Target::Synthetic(text) | Target::Legacy(text) => {
+                WrittenTarget::Text(text.clone())
+            }
+        };
+        Written {
+            name: &self.name,
+            target,
+            project: self.project.as_ref(),
+            fingerprint: &self.fingerprint,
+            snapshot: self.snapshot,
+            saved: self.saved,
+        }
+        .serialize(serializer)
+    }
+}
+
+impl<'de> Deserialize<'de> for Entry {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: Deserializer<'de>,
+    {
+        let read = Read::deserialize(deserializer)?;
+        let target = match read.target {
+            ReadTarget::Bytes(bytes) => Target::File(decode(&bytes).map_err(de::Error::custom)?),
+            ReadTarget::Text(text) => Target::Legacy(text),
+        };
+        if !target.present() {
+            return Err(de::Error::custom("a recovery names no target"));
+        }
+        Ok(Self {
+            name: read.name,
+            target,
+            project: read.project,
+            fingerprint: read.fingerprint,
+            snapshot: read.snapshot,
+            saved: read.saved,
+        })
+    }
+}
+
 impl Entry {
-    pub(crate) fn new(name: &str, target: &str, project: Option<&Path>, fingerprint: &str) -> Self {
+    pub(crate) fn new(
+        name: &str,
+        target: Target,
+        project: Option<&Path>,
+        fingerprint: &str,
+    ) -> Self {
         assert!(
             !name.trim().is_empty(),
             "a recovery names the dataset it holds"
         );
-        assert!(
-            !target.trim().is_empty(),
-            "a recovery names where its dataset lives"
-        );
+        assert!(target.present(), "a recovery names where its dataset lives");
         assert!(
             fingerprint.len() == 64 && fingerprint.bytes().all(|byte| byte.is_ascii_hexdigit()),
             "a recovery names the fingerprint of its dataset"
         );
         Self {
             name: name.trim().to_string(),
-            target: target.to_string(),
-            project: project.map(|path| path.to_string_lossy().into_owned()),
+            target,
+            project: project.map(PathText::new),
             fingerprint: fingerprint.to_string(),
             snapshot: 0,
             saved: now(),
@@ -53,12 +175,12 @@ impl Entry {
         &self.name
     }
 
-    pub(crate) fn target(&self) -> &str {
+    pub(crate) fn target(&self) -> &Target {
         &self.target
     }
 
     pub(crate) fn project(&self) -> Option<&Path> {
-        self.project.as_deref().map(Path::new)
+        self.project.as_ref().map(|path| path.path())
     }
 
     pub(crate) fn fingerprint(&self) -> &str {

@@ -74,13 +74,20 @@ impl Session {
             return Transfer::Refused;
         };
         match entry.kind() {
-            crate::recent::Kind::Image => {
-                self.begin_load_series(PathBuf::from(entry.target()), entry.series())
+            crate::recent::Kind::Image => self.begin_load_series(
+                entry.path().expect("an image recent entry names a path"),
+                entry.series(),
+            ),
+            crate::recent::Kind::Project => {
+                self.begin_project(entry.path().expect("a project recent entry names a path"))
             }
-            crate::recent::Kind::Project => self.begin_project(PathBuf::from(entry.target())),
-            crate::recent::Kind::Remote => {
-                self.begin_remote_series(entry.target().to_string(), entry.series())
-            }
+            crate::recent::Kind::Remote => self.begin_remote_series(
+                entry
+                    .url()
+                    .expect("a remote recent entry names a url")
+                    .to_string(),
+                entry.series(),
+            ),
         }
     }
 

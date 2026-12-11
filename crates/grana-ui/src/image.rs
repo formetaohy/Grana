@@ -135,7 +135,14 @@ impl ImageAtlas {
             return None;
         }
         self.reserve()?;
-        let (x, y) = self.allocate(tile.0, tile.1)?;
+        let (x, y) = match self.allocate(tile.0, tile.1) {
+            Some(position) => position,
+            None => {
+                self.reset();
+                self.allocate(tile.0, tile.1)
+                    .expect("a tile that fits an empty atlas fits after a reset")
+            }
+        };
         self.used += u64::from(tile.0) * u64::from(tile.1);
         let mut data = vec![0u8; (tile.0 * tile.1) as usize * 4];
         for row in 0..height {
@@ -218,12 +225,20 @@ impl ImageAtlas {
     }
 
     fn allocate(&mut self, width: u32, height: u32) -> Option<(u32, u32)> {
-        for shelf in self.shelves.iter_mut() {
-            if shelf.height >= height && shelf.cursor + width + PADDING <= SIZE {
-                let x = shelf.cursor;
-                shelf.cursor += width + PADDING;
-                return Some((x, shelf.top));
+        let mut best: Option<usize> = None;
+        for (index, shelf) in self.shelves.iter().enumerate() {
+            if shelf.height >= height
+                && shelf.cursor + width + PADDING <= SIZE
+                && best.is_none_or(|held| shelf.height < self.shelves[held].height)
+            {
+                best = Some(index);
             }
+        }
+        if let Some(index) = best {
+            let shelf = &mut self.shelves[index];
+            let x = shelf.cursor;
+            shelf.cursor += width + PADDING;
+            return Some((x, shelf.top));
         }
         let top = self
             .shelves

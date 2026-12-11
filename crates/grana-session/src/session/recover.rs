@@ -1,7 +1,7 @@
 use super::*;
 use grana_i18n::what::What;
 
-use crate::recovery::{Entry as RecoveryEntry, Recovery};
+use crate::recovery::{Entry as RecoveryEntry, Recovery, Target as RecoveryTarget};
 use crate::view::RecoveryView;
 
 use grana_i18n::notice::Notice;
@@ -23,13 +23,13 @@ impl Restore {
             ProjectSource::Remote { name, .. } => name,
         };
         let target = match &project.source {
-            ProjectSource::Synthetic { name } => name.clone(),
-            ProjectSource::File { path, .. } => path.display().to_string(),
-            ProjectSource::Remote { url, .. } => url.clone(),
+            ProjectSource::Synthetic { name } => RecoveryTarget::Synthetic(name.clone()),
+            ProjectSource::File { path, .. } => RecoveryTarget::File(path.clone()),
+            ProjectSource::Remote { url, .. } => RecoveryTarget::Remote(url.clone()),
         };
         project.fingerprint.hex() == entry.fingerprint()
             && name == entry.name()
-            && target == entry.target()
+            && entry.target().matches(&target)
     }
 }
 
@@ -56,7 +56,7 @@ impl Session {
         self.recovery.snapshot()?;
         let target = match entry.project() {
             Some(path) => path.to_path_buf(),
-            None => PathBuf::from(entry.target()),
+            None => entry.target().path(),
         };
         Some(RecoveryView {
             name: entry.name(),
@@ -120,9 +120,9 @@ impl Session {
         let fingerprint = self.fingerprint?;
         let source = self.source_ref()?;
         let target = match &source {
-            ProjectSource::File { path, .. } => path.display().to_string(),
-            ProjectSource::Remote { url, .. } => url.clone(),
-            ProjectSource::Synthetic { name } => name.clone(),
+            ProjectSource::File { path, .. } => RecoveryTarget::File(path.clone()),
+            ProjectSource::Remote { url, .. } => RecoveryTarget::Remote(url.clone()),
+            ProjectSource::Synthetic { name } => RecoveryTarget::Synthetic(name.clone()),
         };
         let scene = self.scene.as_ref()?;
         let name = scene.dataset.name().to_string();
@@ -135,7 +135,7 @@ impl Session {
             self.panes.clone(),
             fingerprint,
         );
-        let entry = RecoveryEntry::new(&name, &target, self.project.as_deref(), &fingerprint.hex());
+        let entry = RecoveryEntry::new(&name, target, self.project.as_deref(), &fingerprint.hex());
         Some((project, entry))
     }
 
@@ -232,11 +232,11 @@ impl Session {
             return false;
         };
         let target = match &source {
-            ProjectSource::File { path, .. } => path.display().to_string(),
-            ProjectSource::Remote { url, .. } => url.clone(),
-            ProjectSource::Synthetic { name } => name.clone(),
+            ProjectSource::File { path, .. } => RecoveryTarget::File(path.clone()),
+            ProjectSource::Remote { url, .. } => RecoveryTarget::Remote(url.clone()),
+            ProjectSource::Synthetic { name } => RecoveryTarget::Synthetic(name.clone()),
         };
-        entry.fingerprint() == fingerprint.hex() && entry.target() == target
+        entry.fingerprint() == fingerprint.hex() && entry.target().matches(&target)
     }
 
     pub(super) fn clear_recovery(&mut self) {

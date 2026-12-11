@@ -141,6 +141,10 @@ impl Text {
             .expect("a text atlas is bound to a device")
     }
 
+    pub fn generation(&self) -> u64 {
+        self.atlas.as_ref().map_or(0, Atlas::generation)
+    }
+
     pub fn begin(&mut self, pixels_per_point: f32) -> bool {
         self.pixels_per_point = pixels_per_point;
         self.frame += 1;

@@ -8,6 +8,7 @@ mod job;
 mod loader;
 mod network;
 mod notices;
+mod path_text;
 mod rate;
 mod reads;
 mod recent;

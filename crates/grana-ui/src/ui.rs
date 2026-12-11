@@ -383,8 +383,23 @@ impl<A: Clone> Ui<A> {
             self.tree.hits = false;
         }
         self.update_tooltip();
-        self.paint_overlays();
-        self.paint_layers(&canvases);
+        let mut generations = (self.text.generation(), self.images.generation());
+        let mut passes = 0;
+        loop {
+            self.paint_overlays();
+            self.paint_layers(&canvases);
+            passes += 1;
+            let current = (self.text.generation(), self.images.generation());
+            if current == generations {
+                break;
+            }
+            assert!(
+                passes < 4,
+                "the painted working set exceeds the atlas capacity"
+            );
+            generations = current;
+            self.invalidate();
+        }
     }
 
     fn run_layout(&mut self) {
@@ -486,7 +501,7 @@ impl<A: Clone> Ui<A> {
         &mut self,
         size: Vec2,
         pixels_per_point: f32,
-        content: impl FnOnce(&mut Painter),
+        mut content: impl FnMut(&mut Painter),
     ) -> Vec<crate::paint::Instance> {
         self.text.set_pixels_per_point(pixels_per_point);
         let clip = Clip::new(
@@ -494,10 +509,25 @@ impl<A: Clone> Ui<A> {
             crate::geometry::Corners::ZERO,
         );
         let mut instances = Instances::default();
-        {
-            let mut painter =
-                Painter::new(&mut instances, &mut self.text, &mut self.images, clip, None);
-            content(&mut painter);
+        let mut generations = (self.text.generation(), self.images.generation());
+        let mut passes = 0;
+        loop {
+            instances.clear();
+            {
+                let mut painter =
+                    Painter::new(&mut instances, &mut self.text, &mut self.images, clip, None);
+                content(&mut painter);
+            }
+            passes += 1;
+            let current = (self.text.generation(), self.images.generation());
+            if current == generations {
+                break;
+            }
+            assert!(
+                passes < 4,
+                "the figure working set exceeds the atlas capacity"
+            );
+            generations = current;
         }
         self.text.set_pixels_per_point(self.scale);
         instances.material

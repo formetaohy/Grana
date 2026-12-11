@@ -93,6 +93,7 @@ pub struct Atlas {
     slots: HashMap<GlyphKey, GlyphSlot>,
     uploads: Vec<Upload>,
     used: u64,
+    generation: u64,
 }
 
 impl Atlas {
@@ -106,6 +107,7 @@ impl Atlas {
             slots: HashMap::new(),
             uploads: Vec::new(),
             used: 0,
+            generation: 0,
         }
     }
 
@@ -130,6 +132,11 @@ impl Atlas {
         self.slots.clear();
         self.uploads.clear();
         self.used = 0;
+        self.generation = self.generation.wrapping_add(1);
+    }
+
+    pub fn generation(&self) -> u64 {
+        self.generation
     }
 
     pub fn slot(&mut self, fonts: &mut Fonts, request: GlyphRequest) -> Option<GlyphSlot> {
@@ -165,7 +172,14 @@ impl Atlas {
         if width > SIZE || height > SIZE {
             return None;
         }
-        let (x, y) = self.allocate(width, height)?;
+        let (x, y) = match self.allocate(width, height) {
+            Some(position) => position,
+            None => {
+                self.reset();
+                self.allocate(width, height)
+                    .expect("a glyph that fits an empty atlas fits after a reset")
+            }
+        };
         self.used += u64::from(width) * u64::from(height);
         let mut data = vec![0u8; (width * height) as usize];
         for row in 0..raster.height {
@@ -196,12 +210,20 @@ impl Atlas {
     }
 
     fn allocate(&mut self, width: u32, height: u32) -> Option<(u32, u32)> {
-        for shelf in self.shelves.iter_mut() {
-            if shelf.height >= height && shelf.cursor + width + PADDING <= SIZE {
-                let x = shelf.cursor;
-                shelf.cursor += width + PADDING;
-                return Some((x, shelf.top));
+        let mut best: Option<usize> = None;
+        for (index, shelf) in self.shelves.iter().enumerate() {
+            if shelf.height >= height
+                && shelf.cursor + width + PADDING <= SIZE
+                && best.is_none_or(|held| shelf.height < self.shelves[held].height)
+            {
+                best = Some(index);
             }
+        }
+        if let Some(index) = best {
+            let shelf = &mut self.shelves[index];
+            let x = shelf.cursor;
+            shelf.cursor += width + PADDING;
+            return Some((x, shelf.top));
         }
         let top = self
             .shelves
