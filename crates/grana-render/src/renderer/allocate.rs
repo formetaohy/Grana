@@ -2,26 +2,20 @@ use super::*;
 
 use crate::fragment;
 
-pub(super) struct Needed {
-    pub(super) surfaces: bool,
-    pub(super) slice: bool,
-    pub(super) volume: bool,
-    pub(super) lanes: usize,
-    pub(super) layers: Option<u64>,
-    pub(super) fragments: u64,
-}
-
 pub(super) fn targets(
     device: &Device,
     layouts: &Layouts,
     gtao: &crate::ao::AoPipeline,
     encoder: &mut CommandEncoder,
     target: &mut FrameTarget,
-    needed: Needed,
+    manifest: crate::budget::Manifest,
 ) -> Result<(), String> {
     let size = target.size;
-    let surfacing = needed.surfaces && !needed.slice;
-    if surfacing {
+    assert_eq!(
+        size, manifest.size,
+        "an allocated frame target covers the size its manifest prices"
+    );
+    if manifest.surfaces {
         if target.normal.is_none() {
             target.normal = Some(crate::target::NormalTarget::new(device, size));
             target.ao = Some(crate::ao::Ao::new(device, layouts, gtao, size));
@@ -33,16 +27,23 @@ pub(super) fn targets(
         target.surface = None;
         target.objects = None;
     }
-    if target.wavefront.is_none() {
-        target.wavefront = Some(crate::wavefront::Wavefront::new(device, layouts, size));
+    if manifest.temporal {
+        if target.wavefront.is_none() {
+            target.wavefront = Some(crate::wavefront::Wavefront::new(device, layouts, size));
+        }
+    } else {
+        target.wavefront = None;
     }
-    if needed.volume && !needed.slice {
+    if manifest.volume {
         if target.volume.is_none() {
             let volume = crate::target::Volume::new(device, &layouts.volume_read, size);
             target.volume = Some(volume);
         }
-        let lanes = needed.lanes.max(1);
-        let stale = target.lane.as_ref().is_none_or(|lane| lane.lanes() < lanes);
+        let lanes = manifest.lanes.max(1);
+        let stale = target
+            .lane
+            .as_ref()
+            .is_none_or(|lane| lane.lanes() != lanes);
         if stale {
             let records = crate::lane::Lanes::new(device, layouts, size, lanes);
             records.clear(encoder);
@@ -52,8 +53,9 @@ pub(super) fn targets(
         target.volume = None;
         target.lane = None;
     }
-    if let Some(layers) = needed.layers {
-        let plan = fragment::fit(size, needed.fragments, &device.limits(), layers)?;
+    if manifest.translucent {
+        let allowance = fragment::layered(size, manifest.layers.max(fragment::LAYER_MIN));
+        let plan = fragment::fit(size, allowance, &device.limits(), manifest.layers)?;
         if target.oit.as_ref().is_none_or(|oit| !oit.fits(plan)) {
             target.oit = Some(Oit::new(device, layouts, plan));
         }

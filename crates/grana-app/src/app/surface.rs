@@ -65,7 +65,7 @@ impl Surface {
     }
 
     pub(super) fn budget(&self) -> u64 {
-        grana_render::texture_budget(self.gpu.memory())
+        self.gpu.ledger().total()
     }
 
     pub(super) fn budget_capped(&self, cap: Option<u64>) -> u64 {

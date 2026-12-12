@@ -60,6 +60,7 @@ const fn class_index(future: bool, referenced: bool, pinned: bool) -> usize {
 }
 
 pub(crate) struct Resident {
+    pub time: u32,
     pub index: usize,
     pub slot: Option<u32>,
 }
@@ -129,16 +130,6 @@ impl Space {
             return Some((word * u64::BITS as usize + bit) as u32);
         }
         None
-    }
-
-    fn release(&mut self, slot: u32) {
-        let index = slot as usize;
-        assert!(
-            self.words[index / u64::BITS as usize] & (1u64 << (index % u64::BITS as usize)) == 0,
-            "a released brick slot was occupied"
-        );
-        self.words[index / u64::BITS as usize] |= 1u64 << (index % u64::BITS as usize);
-        self.free += 1;
     }
 
     fn occupy(&mut self, slot: u32) {
@@ -597,11 +588,12 @@ impl Atlas {
         });
     }
 
-    fn drain_hollow_journal(&mut self) {
+    fn drain_hollow_journal(&mut self) -> Vec<(u32, usize, usize)> {
         let dropped = self.hollow.take_dropped();
-        for (time, level, index) in dropped {
-            self.push_journal(time, level, index, None);
+        for (time, level, index) in &dropped {
+            self.push_journal(*time, *level, *index, None);
         }
+        dropped
     }
 
     pub(crate) fn take_journal(&mut self) -> (Vec<Journaled>, bool) {
@@ -742,49 +734,22 @@ impl Atlas {
         }
     }
 
-    pub(crate) fn evict(&mut self, keep: impl Fn(u32) -> bool) -> Vec<ResidentBrick> {
-        self.epoch = self.epoch.wrapping_add(1);
-        let doomed = self
-            .frames
-            .keys()
-            .copied()
-            .filter(|frame| !keep(frame.0))
-            .collect::<Vec<_>>();
-        let mut evicted = Vec::new();
-        for key in doomed {
-            let Some(frame) = self.frames.remove(&key) else {
-                continue;
-            };
-            let mut cursor = frame.head;
-            while cursor != ABSENT {
-                let held = self.slots[cursor as usize];
-                let brick = held.brick.expect("a framed slot holds a brick");
-                let next = held.next;
-                self.remove_class(cursor, brick.time > self.now);
-                self.push_journal(brick.time, brick.level, brick.index, Some(cursor));
-                self.slots[cursor as usize] = Slot::EMPTY;
-                self.identity
-                    .remove(&(brick.time, brick.level, brick.index));
-                self.space.release(cursor);
-                self.evictions += 1;
-                evicted.push(brick);
-                cursor = next;
-            }
-        }
-        evicted
-    }
-
     pub(crate) fn is_hollow(&self, time: u32, level: usize, index: usize) -> bool {
         self.hollow.holds(time, level, index)
     }
 
-    pub(crate) fn assign_hollow(&mut self, time: u32, level: usize, index: usize) -> Vec<u32> {
+    pub(crate) fn assign_hollow(
+        &mut self,
+        time: u32,
+        level: usize,
+        index: usize,
+    ) -> (Vec<u32>, Vec<(u32, usize, usize)>) {
         self.unavailable.clear(time, level, index);
         let forgotten = self.hollow.assign(time, level, index);
         self.epoch = self.epoch.wrapping_add(1);
         self.push_journal(time, level, index, None);
-        self.drain_hollow_journal();
-        forgotten
+        let dropped = self.drain_hollow_journal();
+        (forgotten, dropped)
     }
 
     pub(crate) fn is_unavailable(&self, time: u32, level: usize, index: usize) -> bool {
@@ -970,30 +935,34 @@ impl Atlas {
         }
     }
 
-    pub(crate) fn residents(&self, time: u32, level: usize, out: &mut Vec<Resident>) {
+    pub(crate) fn level_residents(&self, level: usize, out: &mut Vec<Resident>) {
         out.clear();
-        let mut cursor = self
-            .frames
-            .get(&(time, level))
-            .map_or(ABSENT, |frame| frame.head);
-        while cursor != ABSENT {
-            let slot = &self.slots[cursor as usize];
-            out.push(Resident {
-                index: slot.brick.expect("a framed slot holds a brick").index,
-                slot: Some(cursor),
-            });
-            cursor = slot.next;
-        }
-        if let Some(words) = self.hollow.words(time, level) {
-            for (position, word) in words.iter().enumerate() {
-                let mut bits = *word;
-                while bits != 0 {
-                    let bit = bits.trailing_zeros() as usize;
-                    out.push(Resident {
-                        index: position * u64::BITS as usize + bit,
-                        slot: None,
-                    });
-                    bits &= bits - 1;
+        for ((time, frame_level), frame) in &self.frames {
+            if *frame_level != level {
+                continue;
+            }
+            let mut cursor = frame.head;
+            while cursor != ABSENT {
+                let slot = &self.slots[cursor as usize];
+                out.push(Resident {
+                    time: *time,
+                    index: slot.brick.expect("a framed slot holds a brick").index,
+                    slot: Some(cursor),
+                });
+                cursor = slot.next;
+            }
+            if let Some(words) = self.hollow.words(*time, level) {
+                for (position, word) in words.iter().enumerate() {
+                    let mut bits = *word;
+                    while bits != 0 {
+                        let bit = bits.trailing_zeros() as usize;
+                        out.push(Resident {
+                            time: *time,
+                            index: position * u64::BITS as usize + bit,
+                            slot: None,
+                        });
+                        bits &= bits - 1;
+                    }
                 }
             }
         }

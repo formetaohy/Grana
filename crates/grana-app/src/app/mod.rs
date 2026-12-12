@@ -300,13 +300,11 @@ impl App {
         self.dialog = Some(Service::spawn(window.clone(), move || {
             let _ = repaint.send_event(Wake::Redraw);
         }));
-        let budget = grana_render::texture_budget(gpu.memory());
         self.pending_engine = Some(spawn_engine(
             gpu.device.clone(),
             gpu.queue.clone(),
             gpu.format(),
             gpu.ledger().clone(),
-            budget,
             gpu.pipelines().clone(),
         ));
         let mut ui: Ui<grana_editor::Message> =
@@ -925,18 +923,17 @@ fn spawn_engine(
     queue: wgpu::Queue,
     format: wgpu::TextureFormat,
     ledger: std::sync::Arc<grana_gpu::Ledger>,
-    budget: u64,
     pipelines: grana_gpu::Pipelines,
 ) -> Receiver<Result<Engine, grana_i18n::Fault>> {
     let (sender, receiver) = mpsc::sync_channel(1);
     std::thread::spawn(move || {
-        let outcome = match grana_exec::contain(|| {
-            Engine::new(&device, &queue, format, &ledger, budget, &pipelines)
-        }) {
-            Ok(Ok(engine)) => Ok(engine),
-            Ok(Err(detail)) => Err(grana_i18n::Fault::external(detail)),
-            Err(fault) => Err(fault.describe("the renderer")),
-        };
+        let outcome =
+            match grana_exec::contain(|| Engine::new(&device, &queue, format, &ledger, &pipelines))
+            {
+                Ok(Ok(engine)) => Ok(engine),
+                Ok(Err(detail)) => Err(grana_i18n::Fault::external(detail)),
+                Err(fault) => Err(fault.describe("the renderer")),
+            };
         let _ = sender.send(outcome);
     });
     receiver

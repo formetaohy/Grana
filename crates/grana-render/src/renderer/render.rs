@@ -1,4 +1,4 @@
-use super::allocate::{self, Needed};
+use super::allocate;
 use super::draw;
 use super::plan::{self, Adapt};
 use super::resolve;
@@ -66,6 +66,7 @@ struct Prepared {
     shadow: plan::ShadowPlan,
     rebuilt: bool,
     ready: bool,
+    invalidate: bool,
     lanes: u32,
     stamp: u64,
 }
@@ -305,8 +306,7 @@ impl Renderer {
         self.viewports.insert(self.current, frame.viewport);
         self.regions.insert(self.current, view.region);
         self.sequence = self.sequence.wrapping_add(1);
-        let content = self.residence.generation();
-        let fragments = self.fragment_allowance(frame.size);
+        let content = u64::from(self.residence.content());
         let splat_budget = self.splat_budget();
         let current = self.current;
         let Self {
@@ -361,9 +361,6 @@ impl Renderer {
         let section_payload = upload.pending().payload - section_before;
         let forgotten = resources.atlas.remember(frame.time);
         resources.drop_hollows(&forgotten);
-        if switched {
-            resources.evict_other_times(frame.time);
-        }
         let probe = std::time::Instant::now();
         let outlook = residence.adapt(
             frame.slot,
@@ -409,7 +406,6 @@ impl Renderer {
             atlas: &resources.atlas,
             arena: &resources.arena,
             upload,
-            time: frame.time,
             content: residence.content(),
         });
         let plan_time = planned.elapsed();
@@ -434,24 +430,25 @@ impl Renderer {
         let table = plan::table(&resources.bricks, outlook.window);
         let march = plan::ray(frame.camera, table, view.height);
         let lanes = resources.channels;
-        let layers = shot.transparent.then_some(*layer_limit);
-        if let Err(detail) = allocate::targets(
-            device,
-            layouts,
-            gtao,
-            encoder,
-            target,
-            Needed {
-                surfaces: shot.surfaces,
-                slice: shot.slice,
-                volume: shot.volume,
-                lanes,
-                layers,
-                fragments,
-            },
-        ) {
+        let manifest =
+            crate::budget::Manifest::of(frame.size, shot.demand(), shot.slice, *layer_limit);
+        if let Err(detail) = allocate::targets(device, layouts, gtao, encoder, target, manifest) {
             return Err(Halt::Fail(detail));
         }
+        let world = Vec3::from(resources.pyramid.level(0).world_extent());
+        let projection = frame
+            .camera
+            .view_projection(shot.view.aspect, 0.5 * world.length());
+        let invalidations =
+            self.invalidations
+                .rasterize(self.current, frame.time, projection, frame.size);
+        let invalidate = match (invalidations, target.wavefront.as_ref()) {
+            (Some(bitmap), Some(wavefront)) => {
+                upload.buffer(wavefront.invalidations(), 0, bytemuck::cast_slice(&bitmap));
+                true
+            }
+            _ => false,
+        };
         if frame.delivery.holds() && !outlook.arrived {
             info.rebuilt = false;
             info.fading = false;
@@ -481,6 +478,7 @@ impl Renderer {
             space: planned.space,
             translucent: shot.translucent,
             content: residence.content(),
+            occupancy: resources.occupancy.stride(),
             channels: &resources.scene,
             oit: target.oit.as_ref(),
         });
@@ -556,6 +554,7 @@ impl Renderer {
             shadow: planned,
             rebuilt: stale,
             ready: outlook.ready,
+            invalidate,
             lanes: lanes as u32,
             stamp,
         })
@@ -753,6 +752,21 @@ impl Renderer {
         let valid = !prepared.started.resets_accumulation();
         let measure = frame.delivery.judges() && target.accumulated >= crate::residual::SCAN_FLOOR;
         let stream = target.phase % 2 == 1;
+        if valid && prepared.invalidate && target.wavefront.is_some() {
+            let stats = target.stats(device, layouts);
+            let settle = target.settle(device, layouts);
+            let wavefront = target
+                .wavefront
+                .as_ref()
+                .expect("a wavefront frame holds its wavefront");
+            volume.invalidate(
+                encoder,
+                resources.scene.group(slot as usize),
+                &stats,
+                &settle,
+                wavefront,
+            );
+        }
         resolve::accumulate(resolve::Accumulate {
             device,
             upload,

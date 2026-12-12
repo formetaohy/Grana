@@ -15,7 +15,7 @@ pub(crate) fn bytes_of(size: [u32; 2]) -> u64 {
     let pixels = u64::from(size[0]) * u64::from(size[1]);
     let tiles = u64::from(size[0].div_ceil(crate::temporal::TILE_SIDE))
         * u64::from(size[1].div_ceil(crate::temporal::TILE_SIDE));
-    pixels * 4 + tiles * 4 + pixels * MARCH_STATE_BYTES + CONTROL_BYTES * 2
+    pixels * 4 + pixels * MARCH_STATE_BYTES + CONTROL_BYTES * 2 + 4 + tiles * 4
 }
 
 pub(crate) struct Wavefront {
@@ -23,6 +23,7 @@ pub(crate) struct Wavefront {
     indirect: Buffer,
     pixels: Buffer,
     march_states: Buffer,
+    invalidations: Buffer,
     build: BindGroup,
     read: BindGroup,
     groups: u32,
@@ -39,7 +40,6 @@ impl Wavefront {
         let pixels = u64::from(size[0]) * u64::from(size[1]);
         let tile_count = size[0].div_ceil(crate::temporal::TILE_SIDE)
             * size[1].div_ceil(crate::temporal::TILE_SIDE);
-        let tile_bytes = u64::from(tile_count) * 4;
         let pixel_bytes = pixels * 4;
         let state_bytes = pixels * MARCH_STATE_BYTES;
         let march_states = device.create_buffer(&BufferDescriptor {
@@ -52,6 +52,13 @@ impl Wavefront {
             label: Some("grana.wavefront.live.count"),
             size: 4,
             usage: BufferUsages::STORAGE,
+            mapped_at_creation: false,
+        });
+        let tile_bytes = tile_count as u64 * 4;
+        let invalidations = device.create_buffer(&BufferDescriptor {
+            label: Some("grana.wavefront.invalidations"),
+            size: tile_bytes,
+            usage: BufferUsages::STORAGE | BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
         let pixels_buffer = device.create_buffer(&BufferDescriptor {
@@ -88,6 +95,10 @@ impl Wavefront {
                     binding: 2,
                     resource: control.as_entire_binding(),
                 },
+                BindGroupEntry {
+                    binding: 3,
+                    resource: invalidations.as_entire_binding(),
+                },
             ],
         });
         let read = device.create_bind_group(&BindGroupDescriptor {
@@ -104,16 +115,23 @@ impl Wavefront {
                 },
             ],
         });
+        let bytes = bytes_of(size);
+        assert_eq!(
+            bytes,
+            pixel_bytes + state_bytes + CONTROL_BYTES * 2 + 4 + tile_bytes,
+            "a wavefront measures exactly the buffers it allocates"
+        );
         Self {
             control,
             indirect,
             pixels: pixels_buffer,
             march_states,
+            invalidations,
             build,
             read,
             groups: pixels.div_ceil(256) as u32,
             tiles: tile_count,
-            bytes: tile_bytes + pixel_bytes + state_bytes + CONTROL_BYTES * 2,
+            bytes,
         }
     }
 
@@ -131,6 +149,10 @@ impl Wavefront {
 
     pub(crate) fn indirect(&self) -> &Buffer {
         &self.indirect
+    }
+
+    pub(crate) fn invalidations(&self) -> &Buffer {
+        &self.invalidations
     }
 
     pub(crate) fn build(&self) -> &BindGroup {

@@ -3,7 +3,7 @@ use std::sync::Arc;
 use rayon::prelude::*;
 
 use crate::brick::{CELL_AXIS, CELL_COUNT, CELL_SIDE};
-use crate::occupancy::{OCCUPANCY_REACH, occupancy_unit};
+use crate::occupancy::OCCUPANCY_REACH;
 use crate::voxel::{Depth, Quantum, VoxelUnits, fill_unit};
 use crate::{BrickData, CHANNEL_LIMIT, ChannelInfo, ChannelSet, NoData, PADDED_SIDE, Pyramid};
 
@@ -24,7 +24,7 @@ fn texels(components: usize) -> usize {
     }
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PackSpec {
     depth: Depth,
     channels: Vec<usize>,
@@ -48,7 +48,7 @@ impl PackSpec {
     }
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PackLayout {
     packs: Vec<PackSpec>,
 }
@@ -221,13 +221,14 @@ impl Rows {
     }
 }
 
+pub const RANGE_PAIRS: usize = PACK * (1 + CELL_COUNT);
+
 #[derive(Clone)]
 pub struct Pack {
     components: usize,
     depth: Depth,
-    maximum: f32,
+    ranges: [(u16, u16); RANGE_PAIRS],
     empty: bool,
-    cells: [f32; CELL_COUNT],
     rows: Rows,
 }
 
@@ -236,16 +237,12 @@ impl Pack {
         (texels(self.components) * self.depth.bytes()) as u32
     }
 
-    pub fn maximum(&self) -> f32 {
-        self.maximum
-    }
-
     pub fn empty(&self) -> bool {
         self.empty
     }
 
-    pub fn cells(&self) -> &[f32] {
-        &self.cells
+    pub fn ranges(&self) -> &[(u16, u16); RANGE_PAIRS] {
+        &self.ranges
     }
 
     pub fn rows(&self) -> &[u8] {
@@ -272,9 +269,8 @@ impl Pack {
         Self {
             components: spec.channels().len(),
             depth: Depth::Byte,
-            maximum: occupancy_unit(staged.maximum),
+            ranges: staged.ranges,
             empty: staged.empty,
-            cells: staged.cells.map(occupancy_unit),
             rows: Rows::Byte(Arc::new(staged.rows)),
         }
     }
@@ -284,30 +280,27 @@ impl Pack {
         Self {
             components: spec.channels().len(),
             depth: Depth::Word,
-            maximum: occupancy_unit(staged.maximum),
+            ranges: staged.ranges,
             empty: staged.empty,
-            cells: staged.cells.map(occupancy_unit),
             rows: Rows::Word(Arc::new(staged.rows)),
         }
     }
 
     pub fn bytes(&self) -> u64 {
-        (self.rows.bytes().len() + size_of_val(&self.cells)) as u64
+        (self.rows.bytes().len() + size_of_val(&self.ranges)) as u64
     }
 }
 
 struct StagedByte {
     rows: Vec<u8>,
-    maximum: u16,
+    ranges: [(u16, u16); RANGE_PAIRS],
     empty: bool,
-    cells: [u16; CELL_COUNT],
 }
 
 struct StagedWord {
     rows: Vec<u16>,
-    maximum: u16,
+    ranges: [(u16, u16); RANGE_PAIRS],
     empty: bool,
-    cells: [u16; CELL_COUNT],
 }
 
 fn staged_byte(pyramid: &Pyramid, data: &BrickData, spec: &PackSpec) -> StagedByte {
@@ -330,7 +323,8 @@ fn staged_byte(pyramid: &Pyramid, data: &BrickData, spec: &PackSpec) -> StagedBy
     let mut occupancy_lane = vec![0u16; slice * components];
     let mut along = vec![0u8; slice];
     let mut empty = true;
-    let mut cells = [0u16; CELL_COUNT];
+    let mut ranges = [(u16::MAX, 0u16); RANGE_PAIRS];
+    let mut fold = vec![(u16::MAX, 0u16); slice * components];
     for z in 0..PADDED {
         let first = z * slice;
         for component in 0..components {
@@ -374,14 +368,13 @@ fn staged_byte(pyramid: &Pyramid, data: &BrickData, spec: &PackSpec) -> StagedBy
             ),
             _ => unreachable!("a channel pack holds one to four channels"),
         }
-        fold_occupancy(&occupancy_lane, components, z, &mut cells);
+        fold_occupancy(&occupancy_lane, components, z, &mut ranges, &mut fold);
     }
-    let maximum = cells.iter().copied().fold(0u16, u16::max);
+    finish_ranges(&mut ranges, components);
     StagedByte {
         rows,
-        maximum,
+        ranges,
         empty,
-        cells,
     }
 }
 
@@ -403,7 +396,8 @@ fn staged_word(pyramid: &Pyramid, data: &BrickData, spec: &PackSpec) -> StagedWo
     let mut lane = vec![0u16; slice * components];
     let mut along = vec![0u16; slice];
     let mut empty = true;
-    let mut cells = [0u16; CELL_COUNT];
+    let mut ranges = [(u16::MAX, 0u16); RANGE_PAIRS];
+    let mut fold = vec![(u16::MAX, 0u16); slice * components];
     for z in 0..PADDED {
         let first = z * slice;
         for (component, source) in sources[..components].iter().enumerate() {
@@ -445,14 +439,13 @@ fn staged_word(pyramid: &Pyramid, data: &BrickData, spec: &PackSpec) -> StagedWo
             ),
             _ => unreachable!("a channel pack holds one to four channels"),
         }
-        fold_occupancy(&lane, components, z, &mut cells);
+        fold_occupancy(&lane, components, z, &mut ranges, &mut fold);
     }
-    let maximum = cells.iter().copied().fold(0u16, u16::max);
+    finish_ranges(&mut ranges, components);
     StagedWord {
         rows,
-        maximum,
+        ranges,
         empty,
-        cells,
     }
 }
 
@@ -470,7 +463,18 @@ fn pack_units<'a>(
     })
 }
 
-fn fold_occupancy(lane: &[u16], components: usize, z: usize, cells: &mut [u16; CELL_COUNT]) {
+fn merge(low: &mut u16, high: &mut u16, value: u16) {
+    *low = (*low).min(value);
+    *high = (*high).max(value);
+}
+
+fn fold_occupancy(
+    lane: &[u16],
+    components: usize,
+    z: usize,
+    ranges: &mut [(u16, u16); RANGE_PAIRS],
+    fold: &mut [(u16, u16)],
+) {
     assert_eq!(
         lane.len(),
         PADDED * PADDED * components,
@@ -482,36 +486,64 @@ fn fold_occupancy(lane: &[u16], components: usize, z: usize, cells: &mut [u16; C
     );
     let slice = PADDED * PADDED;
     let reach = OCCUPANCY_REACH;
-    let mut along = [0u16; PADDED * PADDED];
-    for index in 0..slice {
-        along[index] = (0..components)
-            .map(|component| lane[component * slice + index])
-            .fold(0u16, u16::max);
-    }
-    let mut across = [0u16; PADDED * CELL_AXIS];
-    for (y, row) in along.as_chunks::<PADDED>().0.iter().enumerate() {
-        for cell in 0..CELL_AXIS {
-            let low = cell * CELL;
-            across[y * CELL_AXIS + cell] =
-                row[low..low + reach].iter().copied().fold(0u16, u16::max);
-        }
-    }
+    let (plane_scratch, across_scratch) = fold.split_at_mut(CELL_AXIS * CELL_AXIS);
+    let across = &mut across_scratch[..PADDED * CELL_AXIS];
     let within =
         |at: usize| at.saturating_sub(reach - 1).div_ceil(CELL)..=(at / CELL).min(CELL_AXIS - 1);
-    let mut plane = [0u16; CELL_AXIS * CELL_AXIS];
-    for y in 0..PADDED {
-        for cell in within(y) {
-            for column in 0..CELL_AXIS {
-                let slot = &mut plane[column * CELL_AXIS + cell];
-                *slot = (*slot).max(across[y * CELL_AXIS + column]);
+    for component in 0..components {
+        let plane_in = &lane[component * slice..(component + 1) * slice];
+        across.fill((u16::MAX, 0u16));
+        for (y, row) in plane_in.as_chunks::<PADDED>().0.iter().enumerate() {
+            for cell in 0..CELL_AXIS {
+                let low = cell * CELL;
+                let mut pair = (u16::MAX, 0u16);
+                for value in row[low..low + reach].iter().copied() {
+                    merge(&mut pair.0, &mut pair.1, value);
+                }
+                across[y * CELL_AXIS + cell] = pair;
+            }
+        }
+        plane_scratch.fill((u16::MAX, 0u16));
+        for y in 0..PADDED {
+            for cell in within(y) {
+                for column in 0..CELL_AXIS {
+                    let (spread_low, spread_high) = across[y * CELL_AXIS + column];
+                    let slot = &mut plane_scratch[column * CELL_AXIS + cell];
+                    merge(&mut slot.0, &mut slot.1, spread_low);
+                    merge(&mut slot.0, &mut slot.1, spread_high);
+                }
+            }
+        }
+        let base = component * (1 + CELL_COUNT);
+        for layer in within(z) {
+            for cell in 0..CELL_AXIS {
+                for column in 0..CELL_AXIS {
+                    let (spread_low, spread_high) = plane_scratch[cell * CELL_AXIS + column];
+                    let index = cell + CELL_AXIS * (column + CELL_AXIS * layer);
+                    let slot = &mut ranges[base + 1 + index];
+                    merge(&mut slot.0, &mut slot.1, spread_low);
+                    merge(&mut slot.0, &mut slot.1, spread_high);
+                }
             }
         }
     }
-    for layer in within(z) {
-        for cell in 0..CELL_AXIS {
-            for column in 0..CELL_AXIS {
-                let slot = &mut cells[cell + CELL_AXIS * (column + CELL_AXIS * layer)];
-                *slot = (*slot).max(plane[cell * CELL_AXIS + column]);
+}
+
+fn finish_ranges(ranges: &mut [(u16, u16); RANGE_PAIRS], components: usize) {
+    for component in 0..components {
+        let base = component * (1 + CELL_COUNT);
+        let mut brick = (u16::MAX, 0u16);
+        for pair in ranges[base + 1..base + 1 + CELL_COUNT].iter().copied() {
+            merge(&mut brick.0, &mut brick.1, pair.0);
+            merge(&mut brick.0, &mut brick.1, pair.1);
+        }
+        ranges[base] = brick;
+    }
+    for component in components..PACK {
+        let base = component * (1 + CELL_COUNT);
+        for pair in &mut ranges[base..base + 1 + CELL_COUNT] {
+            if pair.0 == u16::MAX {
+                *pair = (0, 0);
             }
         }
     }
@@ -573,7 +605,7 @@ impl PackedBrick {
             channels,
             "a brick carries one value per dataset channel"
         );
-        let layout = PackLayout::of(pyramid.channels());
+        let layout = pyramid.pack_layout();
         let packs = layout
             .packs()
             .par_iter()
@@ -603,5 +635,165 @@ impl PackedBrick {
 
     pub fn bytes(&self) -> u64 {
         self.packs().map(|(_, block)| block.bytes()).sum()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::brick::{BRICK_SIDE, BrickData, BrickGrid, PADDED_SIDE as PADDED_SIDE_U32};
+    use crate::{Calibration, Extent, Intensity, Level, Statistics, VoxelData, VoxelFormat};
+
+    fn cube(spikes: &[(usize, usize, usize, u8)]) -> VoxelData {
+        let side = PADDED_SIDE_U32 as usize;
+        let mut data = vec![0u8; side * side * side];
+        for &(x, y, z, value) in spikes {
+            data[z * side * side + y * side + x] = value;
+        }
+        VoxelData::U8(data)
+    }
+
+    fn fixture(channels: usize) -> (Pyramid, BrickData) {
+        let extent = Extent::new(BRICK_SIDE, BRICK_SIDE, BRICK_SIDE);
+        let infos = (0..channels)
+            .map(|channel| {
+                ChannelInfo::new(
+                    format!("channel {channel}"),
+                    [1.0, 1.0, 1.0],
+                    Statistics::of(Intensity::new(0.0, 255.0), 256),
+                    VoxelFormat::U8,
+                )
+            })
+            .collect();
+        let pyramid = Pyramid::new(
+            vec![Level::new(extent, crate::Spacing::new(1.0, 1.0, 1.0))],
+            1,
+            infos,
+            1,
+            1.0,
+            Calibration::Assumed,
+        );
+        let data = BrickData::new(
+            (0..channels)
+                .map(|channel| match channel {
+                    0 => cube(&[(1, 1, 1, 255)]),
+                    _ => cube(&[(32, 32, 32, 255)]),
+                })
+                .collect(),
+        );
+        (pyramid, data)
+    }
+
+    fn code(value: u8) -> u16 {
+        (u32::from(value) * 65535 / 255) as u16
+    }
+
+    fn pair_of(pack: &Pack, component: usize, word: usize) -> (u16, u16) {
+        pack.ranges()[component * (1 + CELL_COUNT) + word]
+    }
+
+    fn cell_word(x: usize, y: usize, z: usize) -> usize {
+        1 + x + CELL_AXIS * (y + CELL_AXIS * z)
+    }
+
+    #[test]
+    fn occupancy_ranges_hold_per_component_minima_and_maxima() {
+        let (pyramid, data) = fixture(2);
+        assert_eq!(BrickGrid::new(pyramid.level(0).extent()).count(), 1);
+        let layout = PackLayout::of(pyramid.channels());
+        let packed = PackedBrick::of(&data, &pyramid, ChannelSet::ALL);
+        let (pack_index, _) = layout
+            .packs()
+            .iter()
+            .enumerate()
+            .next()
+            .expect("the fixture layout holds a pack");
+        let block = packed
+            .pack(pack_index)
+            .expect("the packed brick carries its channels");
+        assert!(!block.empty(), "a spiked brick is not empty");
+        let bottom = code(0);
+        let top = code(255);
+        assert_eq!(
+            pair_of(block, 0, 0),
+            (bottom, top),
+            "the first channel brick range spans background to spike"
+        );
+        assert_eq!(
+            pair_of(block, 1, 0),
+            (bottom, top),
+            "the second channel brick range spans background to spike"
+        );
+        assert_eq!(
+            pair_of(block, 0, cell_word(0, 0, 0)),
+            (bottom, top),
+            "the first channel spike at interior origin lands in the first cell"
+        );
+        assert_eq!(
+            pair_of(block, 0, cell_word(1, 0, 0)),
+            (bottom, bottom),
+            "the first channel spike lies outside the reach of the next cell"
+        );
+        assert_eq!(
+            pair_of(block, 0, cell_word(3, 3, 3)),
+            (bottom, bottom),
+            "the first channel reaches nowhere near the far corner cell"
+        );
+        assert_eq!(
+            pair_of(block, 1, cell_word(3, 3, 3)),
+            (bottom, top),
+            "the second channel spike at interior end lands in the far corner cell"
+        );
+        assert_eq!(
+            pair_of(block, 1, cell_word(0, 0, 0)),
+            (bottom, bottom),
+            "the second channel stays empty in the first cell, independent of the first channel"
+        );
+        for component in 2..PACK {
+            for word in 0..1 + CELL_COUNT {
+                assert_eq!(
+                    pair_of(block, component, word),
+                    (0, 0),
+                    "unused components carry empty ranges"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn occupancy_ranges_cover_the_halo_reach_exactly() {
+        let (pyramid, data) = fixture(1);
+        let packed = PackedBrick::of(&data, &pyramid, ChannelSet::ALL);
+        let layout = PackLayout::of(pyramid.channels());
+        let (pack_index, _) = layout
+            .packs()
+            .iter()
+            .enumerate()
+            .next()
+            .expect("the fixture layout holds a pack");
+        let block = packed
+            .pack(pack_index)
+            .expect("the packed brick carries its channel");
+        let bottom = code(0);
+        let top = code(255);
+        assert_eq!(
+            pair_of(block, 0, cell_word(0, 0, 0)),
+            (bottom, top),
+            "the spike voxel shares its cell"
+        );
+        assert_eq!(
+            pair_of(block, 0, cell_word(0, 1, 0)),
+            (bottom, bottom),
+            "a texel one voxel inside the brick reaches only its own column"
+        );
+        assert_eq!(
+            pair_of(block, 0, 0).1,
+            top,
+            "the brick maximum reaches the spike"
+        );
+        assert!(
+            OCCUPANCY_REACH >= CELL_SIDE as usize,
+            "the reach covers a whole cell by construction"
+        );
     }
 }

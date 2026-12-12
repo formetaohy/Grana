@@ -4038,6 +4038,7 @@ dependencies = [
  "grana-log",
  "grana-noise",
  "grana-scene",
+ "grana-store",
  "grana-volume",
  "grana-warp",
  "half",

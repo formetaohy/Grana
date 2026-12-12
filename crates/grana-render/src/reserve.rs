@@ -269,7 +269,7 @@ fn display(
         .saturating_sub(brick::charge(records))
         .saturating_sub(surface)
         .saturating_sub(floor(pyramid, labels));
-    let affordable = (held / per_slot(slot_bytes)).max(1);
+    let affordable = (held / per_slot(pyramid, slot_bytes)).max(1);
     let affordable = usize::try_from(affordable).unwrap_or(usize::MAX);
     let slots = match volume {
         true => Slots::covering(brick_count(pyramid), max_dimension)
@@ -288,7 +288,10 @@ fn dataset(pyramid: &Pyramid, slots: Slots, record_limit: usize, labels: usize) 
     let mut charges = Charges::default();
     charges.set(Charge::Atlas, atlas::bytes(slots, pyramid.channels()));
     charges.set(Charge::Records, brick::charge(records));
-    charges.set(Charge::Occupancy, occupancy::bytes(capacity));
+    charges.set(
+        Charge::Occupancy,
+        occupancy::bytes(capacity, pyramid.pack_layout().pack_count()),
+    );
     charges.set(Charge::Shadow, shadow::bytes());
     charges.set(
         Charge::Scene,
@@ -298,8 +301,8 @@ fn dataset(pyramid: &Pyramid, slots: Slots, record_limit: usize, labels: usize) 
     charges
 }
 
-fn per_slot(slot_bytes: u64) -> u64 {
-    slot_bytes + occupancy::bytes(1)
+fn per_slot(pyramid: &Pyramid, slot_bytes: u64) -> u64 {
+    slot_bytes + occupancy::bytes(1, pyramid.pack_layout().pack_count())
 }
 
 fn floor(pyramid: &Pyramid, labels: usize) -> u64 {

@@ -236,13 +236,12 @@ pub(crate) fn run(input: &Path, script: &Path) -> Result<PathBuf, String> {
     let budget = script
         .budget
         .map(|budget| budget << 20)
-        .unwrap_or_else(|| grana_render::texture_budget(headless.memory()));
+        .unwrap_or_else(|| headless.ledger().total());
     let mut engine = Engine::new(
         &headless.device,
         &headless.queue,
         headless.format(),
         headless.ledger(),
-        budget,
         headless.pipelines(),
     )?;
     let size = [script.width, script.height];
@@ -1039,16 +1038,10 @@ fn exchange(engine: &mut Engine, session: &mut Session) {
     if let Some(requests) =
         engine.poll_requests(session.pending_requests(), session.held_requests())
     {
-        let current = session
-            .scene()
-            .is_some_and(|scene| scene.time() == requests.time);
         session.request(grana_session::Stream {
             time,
             wanted: &requests.wanted,
-            volume: match current {
-                true => requests.volume.as_slice(),
-                false => &[],
-            },
+            volume: &requests.volume,
             prefetch: &requests.prefetch,
         });
     }

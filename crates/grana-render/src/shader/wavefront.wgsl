@@ -3,6 +3,7 @@ const TILE: u32 = 256u;
 @group(1) @binding(0) var<storage, read_write> live_count: array<atomic<u32>>;
 @group(1) @binding(1) var<storage, read_write> wavefront: array<u32>;
 @group(1) @binding(2) var<storage, read_write> control: Control;
+@group(1) @binding(3) var<storage, read_write> invalidations: array<u32>;
 
 @group(2) @binding(0) var<storage, read_write> freeze_tiles: array<atomic<u32>>;
 @group(2) @binding(1) var<storage, read_write> settle_states: array<atomic<u32>>;
@@ -150,6 +151,30 @@ fn write_control(count: u32) {
 @compute @workgroup_size(1)
 fn wavefront_reset() {
     atomicStore(&live_count[0], 0u);
+}
+
+@compute @workgroup_size(64)
+fn wavefront_invalidate(
+    @builtin(local_invocation_id) id: vec3<u32>,
+    @builtin(workgroup_id) group: vec3<u32>,
+    @builtin(num_workgroups) groups: vec3<u32>,
+) {
+    let across = freeze_tile_count_x();
+    let width = wavefront_width();
+    for (var tile = group.x; tile < freeze_tile_count(); tile = tile + groups.x) {
+        if (invalidations[tile] == 0u) {
+            continue;
+        }
+        let origin = vec2<u32>(tile % across, tile / across) * FREEZE_TILE;
+        let capacity = freeze_tile_capacity(tile);
+        let tile_width = min(FREEZE_TILE, width - origin.x);
+        for (var index = id.x; index < capacity; index = index + 64u) {
+            let source = tile_pixel(tile_width, origin, width, index);
+            stream_counts[source] = 0u;
+            atomicStore(&settle_states[source], SETTLE_LIVE);
+        }
+        atomicStore(&freeze_tiles[tile], 0u);
+    }
 }
 
 @compute @workgroup_size(256)

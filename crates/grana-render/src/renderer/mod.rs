@@ -1,8 +1,9 @@
 mod allocate;
 mod draw;
+mod invalidation;
 mod plan;
 mod render;
-mod residency;
+pub(crate) mod residency;
 mod resolve;
 mod resources;
 mod signature;
@@ -134,7 +135,6 @@ impl FrameInfo {
 
 #[derive(Clone, Default)]
 pub struct Requests {
-    pub time: u32,
     pub volume: Vec<BrickRequest>,
     pub prefetch: Vec<BrickRequest>,
     pub wanted: Vec<BrickRequest>,
@@ -432,6 +432,7 @@ pub struct Renderer {
     profiler: Option<Profiler>,
     transfer: Transfer,
     cadence: Cadence,
+    invalidations: invalidation::Invalidations,
     claim: Claim,
     pipelines: Pipelines,
     pending: VecDeque<wgpu::SubmissionIndex>,
@@ -446,19 +447,9 @@ impl Renderer {
         queue: &Queue,
         format: TextureFormat,
         ledger: &Arc<Ledger>,
-        budget: u64,
         pipelines: &Pipelines,
     ) -> Result<Self, String> {
-        assert!(budget > 0, "a renderer needs a positive texture budget");
-        let claim = ledger
-            .claim_up_to(Consumer::Render, budget)
-            .ok_or_else(|| {
-                format!(
-                    "the renderer needs at least one byte of textures but the device allowance of {:.1} MiB is held by other consumers",
-                    ledger.total() as f64 / (1u64 << 20) as f64
-                )
-            })?;
-        let budget = claim.bytes();
+        let total = ledger.total().max(1);
         let layouts = Layouts::new(device);
         let dummy = dummy_texture(device, queue);
         let dummy_oit = Oit::new(device, &layouts, crate::fragment::Fragment::singleton());
@@ -479,7 +470,13 @@ impl Renderer {
         let volume = VolumePass::new(device, &layouts, pipelines);
         let surface = crate::surface::Pipeline::new(device, &layouts, pipelines);
         let overlay = Overlays::new(device, pipelines);
-        Ok(Self {
+        let dummy_claim = ledger.claim_up_to(Consumer::Render, 1).ok_or_else(|| {
+            format!(
+                "the renderer needs at least one byte of textures but the device allowance of {:.1} MiB is held by other consumers",
+                ledger.total() as f64 / (1u64 << 20) as f64
+            )
+        })?;
+        let mut renderer = Self {
             present,
             targets: TargetCache::new(),
             resources: None,
@@ -495,11 +492,11 @@ impl Renderer {
             dummy_ao,
             atlas_sampler,
             time: 0,
-            budget,
-            residency_target: budget,
-            total: budget,
-            ceiling: budget,
-            frames: budget,
+            budget: total,
+            residency_target: total,
+            total,
+            ceiling: total,
+            frames: 0,
             mesh_budget: 0,
             surface_plan: 0,
             demand: budget::Demand::full(),
@@ -514,7 +511,7 @@ impl Renderer {
             streaming: false,
             wanted: 0,
             deficit: 0,
-            export_ceiling: budget,
+            export_ceiling: total,
             export_surface: 0,
             seed: Vec::new(),
             reclaim: false,
@@ -543,11 +540,20 @@ impl Renderer {
             profiler: Profiler::new(device, queue),
             transfer: Transfer::default(),
             cadence: Cadence::default(),
-            claim,
+            invalidations: invalidation::Invalidations::new(),
+            claim: dummy_claim,
             pipelines: pipelines.clone(),
             pending: VecDeque::new(),
             stamp: 0,
-        })
+        };
+        let held = renderer.support();
+        if !renderer.claim.resize(held.max(1)) {
+            return Err(format!(
+                "the renderer needs {:.1} MiB of pipelines and the device cannot spare them",
+                held as f64 / (1u64 << 20) as f64
+            ));
+        }
+        Ok(renderer)
     }
 
     pub fn declare_slot(&mut self, slot: SlotId) {
@@ -616,7 +622,7 @@ impl Renderer {
     }
 
     pub fn splat_budget(&self) -> u64 {
-        let live = crate::budget::texture_budget(self.claim.ledger().memory());
+        let live = self.claim.ledger().total();
         budget::splat_reservation(self.total.min(live), self.demand)
     }
 
@@ -642,16 +648,10 @@ impl Renderer {
 
     pub fn rebudget(&mut self, budget: u64) -> Result<(), String> {
         assert!(budget > 0, "a renderer needs a positive texture budget");
-        if !self.claim.resize(budget) {
-            return Err(format!(
-                "the renderer needs {:.1} MiB of textures and the device cannot spare them",
-                budget as f64 / (1u64 << 20) as f64
-            ));
-        }
         self.total = budget;
-        self.budget = budget;
-        self.ceiling = budget;
+        self.ceiling = self.ceiling.min(budget);
         self.export_ceiling = budget;
+        self.claim.resize(self.claim.bytes().min(budget));
         Ok(())
     }
 
@@ -685,8 +685,13 @@ impl Renderer {
                 surface,
             },
             reserve::Footprint {
-                frames: budget::Frames::of(frame.size, frame.demand, crate::fragment::LAYER_MIN)
-                    .bytes(),
+                frames: budget::Manifest::of(
+                    frame.size,
+                    frame.demand,
+                    false,
+                    crate::fragment::LAYER_MIN,
+                )
+                .bytes(),
                 splats: budget::splat_reservation(total, frame.demand),
                 support: self.support(),
             },
@@ -712,7 +717,8 @@ impl Renderer {
         assert!(total > 0, "a renderer needs a texture budget");
         let labels = self.labels_capacity(pyramid);
         let frames =
-            budget::Frames::of(frame.size, frame.demand, crate::fragment::LAYER_MIN).bytes();
+            budget::Manifest::of(frame.size, frame.demand, false, crate::fragment::LAYER_MIN)
+                .bytes();
         let least = reserve::Plan::of(
             pyramid,
             reserve::Allocation::Export {
@@ -927,11 +933,6 @@ impl Renderer {
                 .filter(|resources| same_layout(&resources.pyramid, pyramid))
         {
             resources.carry(device, queue, old);
-            for table in resources.bricks.iter_mut().flatten() {
-                if table.time().is_some() {
-                    table.rewrite(&mut resources.upload, &resources.arena);
-                }
-            }
         }
         self.residence.setup(pyramid);
         assert_eq!(
@@ -956,7 +957,11 @@ impl Renderer {
         }
         drop(held);
         if !self.claim.resize(plan.total()) {
-            return Err(unaffordable(plan.total()));
+            grana_log::warn!(
+                target: "grana::render",
+                total = plan.total(),
+                "the device allowance tightened under the install, so the ledger trails reality until the next settle"
+            );
         }
         if shrunk {
             self.ceiling = self.ceiling.min(self.budget);
@@ -966,6 +971,7 @@ impl Renderer {
                 self.targets.clear();
                 self.meshes = None;
                 self.sections.clear();
+                self.invalidations.clear();
             }
             Reset::Residency(_) => return Ok(installed),
         }
@@ -1006,6 +1012,7 @@ impl Renderer {
         queue: &Queue,
         size: [u32; 2],
         demand: budget::Demand,
+        slice: bool,
         surface: u64,
     ) -> Result<(), String> {
         if self.exporting {
@@ -1015,17 +1022,16 @@ impl Renderer {
             splats: self.demand.splats || demand.splats,
             ..demand
         };
-        let live = crate::budget::texture_budget(self.claim.ledger().memory());
+        let live = self.claim.ledger().total();
         let total = self.total.min(live);
         let mut held = 0u64;
         for slot in &self.declared {
+            if *slot == self.current {
+                continue;
+            }
             held += match self.targets.current(*slot) {
-                Some(target)
-                    if target.size == size && target.temporal.is_some() == self.demand.temporal =>
-                {
-                    target.bytes()
-                }
-                _ => budget::Frames::of(size, self.demand, self.layers).bytes(),
+                Some(target) => target.bytes(),
+                None => budget::Manifest::of(size, self.demand, slice, self.layers).bytes(),
             };
         }
         let split = budget::split(budget::Limits {
@@ -1033,6 +1039,7 @@ impl Renderer {
             ceiling: self.ceiling.min(total),
             size,
             demand: self.demand,
+            slice,
             surface,
             held,
             splats: self.splat_budget(),
@@ -1090,10 +1097,6 @@ impl Renderer {
             splats: self.splat_budget(),
             support: self.support(),
         }
-    }
-
-    fn fragment_allowance(&self, size: [u32; 2]) -> u64 {
-        budget::fragment_allowance(self.frames, size, self.demand)
     }
 
     pub fn set_transparent(&mut self, transparent: bool) {
@@ -1204,6 +1207,7 @@ impl Renderer {
             ceiling: self.ceiling,
             size,
             demand: self.demand,
+            slice: false,
             surface: 0,
             held: 0,
             splats: self.splat_budget(),
@@ -1303,7 +1307,7 @@ impl Renderer {
         }
         match self.exporting {
             true => self.replan_surface(device, queue, surface)?,
-            false => self.fit(device, queue, size, shot.demand(), surface)?,
+            false => self.fit(device, queue, size, shot.demand(), shot.slice, surface)?,
         }
         let mut attempts = 0u32;
         let (mut target, created) = loop {
@@ -1334,7 +1338,7 @@ impl Renderer {
             );
             match self.exporting {
                 true => self.replan_surface(device, queue, surface)?,
-                false => self.fit(device, queue, size, shot.demand(), surface)?,
+                false => self.fit(device, queue, size, shot.demand(), shot.slice, surface)?,
             }
         };
         if created {
@@ -1342,9 +1346,10 @@ impl Renderer {
         }
         let info = self.render(device, queue, &mut target, frame, shot);
         self.targets.put(target);
-        assert!(
-            self.targets.bytes() <= self.frames,
-            "the frame charge covers the frame target the renderer holds: {} > {}",
+        self.invalidations.retire(self.declared.iter().copied());
+        debug_assert!(
+            self.targets.bytes() <= self.frames.max(1),
+            "the frame charge covers the frame targets the renderer holds: {} > {}",
             self.targets.bytes(),
             self.frames
         );
@@ -1359,13 +1364,11 @@ impl Renderer {
         if !self.demand.volume {
             return None;
         }
-        let time = self.time;
         let delivery = self.delivery;
         let resources = self.resources.as_mut()?;
         self.residence.poll(plan::Poll {
             atlas: &mut resources.atlas,
             pyramid: &resources.pyramid,
-            time,
             delivery,
             pending,
             held,
@@ -1384,7 +1387,11 @@ impl Renderer {
         let Some(resources) = self.resources.as_mut() else {
             return;
         };
-        let uploaded = resources.upload(bricks, &mut self.residence, self.time, !self.streaming);
+        let mut events = Vec::new();
+        let uploaded = resources.upload(bricks, &mut self.residence, &mut events);
+        for event in events {
+            self.invalidations.push(event);
+        }
         self.uploads += uploaded.written as u64;
         self.superseded += uploaded.superseded as u64;
         self.discarded += uploaded.discarded;
@@ -1410,7 +1417,7 @@ impl Renderer {
         let Some(resources) = self.resources.as_mut() else {
             return;
         };
-        resources.abandon(requests, &mut self.residence, self.time);
+        resources.abandon(requests, &mut self.residence);
     }
 
     pub fn retry(&mut self, requests: &[BrickRequest]) {
@@ -1505,7 +1512,7 @@ impl Renderer {
         if scopes.is_empty() {
             return;
         }
-        resources.damage(&scopes, &mut self.residence, self.time);
+        resources.damage(&scopes, &mut self.residence);
         self.residence.bump();
         self.targets.restart(self.current);
         self.invalidate_residual();

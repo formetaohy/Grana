@@ -14,7 +14,6 @@ pub(super) struct Tables<'a> {
     pub(super) atlas: &'a Atlas,
     pub(super) arena: &'a BrickArena,
     pub(super) upload: &'a mut grana_gpu::Upload,
-    pub(super) time: u32,
     pub(super) content: u32,
 }
 
@@ -26,7 +25,6 @@ pub(super) fn prepare(tables: Tables<'_>) {
         atlas,
         arena,
         upload,
-        time,
         content,
     } = tables;
     for level in window.levels() {
@@ -38,8 +36,8 @@ pub(super) fn prepare(tables: Tables<'_>) {
             arena,
         );
         let table = bricks[level].as_mut().expect("the brick table exists");
-        if table.time() != Some(time) || table.content() != content {
-            table.rebase(upload, time, content, atlas, arena);
+        if table.content() != content {
+            table.rebase(upload, content, atlas, arena);
         }
     }
 }
@@ -75,6 +73,7 @@ pub(super) struct Frame<'a> {
     pub(super) space: ShadowSpace,
     pub(super) translucent: bool,
     pub(super) content: u32,
+    pub(super) occupancy: usize,
     pub(super) channels: &'a SceneTable,
     pub(super) oit: Option<&'a Oit>,
 }
@@ -93,6 +92,7 @@ pub(super) fn data(frame: Frame<'_>) -> FrameData {
         space,
         translucent,
         content,
+        occupancy,
         channels,
         oit,
     } = frame;
@@ -114,7 +114,7 @@ pub(super) fn data(frame: Frame<'_>) -> FrameData {
     data.viewport = view.region.map(|value| value as f32);
     data.oit = [u32::from(translucent), 0, 0, 0];
     data.tag[3] = content;
-    data.occupancy[0] = channels.threshold_floor();
+    data.occupancy[1] = occupancy as f32;
     data.packs = channels.packs();
     data.pack_channels = channels.pack_channels();
     if let Some(oit) = oit.filter(|_| translucent) {

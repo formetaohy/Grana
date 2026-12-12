@@ -519,8 +519,7 @@ fn march_segment(pixel: vec2<i32>, resolution: Resolution, phase: f32, state: pt
             cursor = walk.exit;
             continue;
         }
-        let slot = walk.spot.tap.slot;
-        if (!occupied_brick(slot)) {
+        if (!occupied_brick(walk.spot)) {
             cursor = walk.exit;
             continue;
         }
@@ -529,7 +528,7 @@ fn march_segment(pixel: vec2<i32>, resolution: Resolution, phase: f32, state: pt
         let cell = cell_index(cell_coord(local));
         if (cell != held) {
             held = cell;
-            occupied = occupied_cell(slot, cell);
+            occupied = occupied_cell(walk.spot, cell);
         }
         if (!occupied) {
             let span = cell_span(walk.spot, voxel, walk.ray.rate);

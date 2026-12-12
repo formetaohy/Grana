@@ -13,29 +13,6 @@ const _: () = {
     assert!(CELL_AXIS == (BRICK_SIDE / CELL_SIDE) as usize);
 };
 
-pub fn occupancy_code(unit: f32) -> u16 {
-    assert!(
-        unit.is_finite() && (0.0..=1.0).contains(&unit),
-        "an occupancy cell carries a unit fraction"
-    );
-    (unit * OCCUPANCY_LIMIT).round().clamp(0.0, OCCUPANCY_LIMIT) as u16
-}
-
-pub(crate) fn occupancy_unit(code: u16) -> f32 {
-    f32::from(code) / OCCUPANCY_LIMIT
-}
-
-pub fn occupancy_floor(threshold: f32) -> f32 {
-    assert!(
-        threshold.is_finite() && (0.0..=1.0).contains(&threshold),
-        "an occupancy threshold is a unit fraction"
-    );
-    let quantum = 1.0 / UNIT_MAXIMUM;
-    let first = (threshold / quantum).ceil() * quantum;
-    let code = occupancy_code(first.clamp(0.0, 1.0));
-    (f32::from(code) - 1.0) / OCCUPANCY_LIMIT
-}
-
 pub fn occupancy_shader() -> String {
     format!(
         "const CELL_SIDE: f32 = {};\nconst CELL_GRID: u32 = {}u;\nconst OCCUPANCY_COLUMN: u32 = {}u;\nconst OCCUPANCY_UNIT: f32 = {};",

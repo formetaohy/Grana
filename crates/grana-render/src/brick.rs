@@ -170,7 +170,6 @@ pub(crate) struct BrickTable {
     pub atlas: [u32; 3],
     level: usize,
     base: u32,
-    time: Option<u32>,
     content: u32,
     records: Vec<BrickRecord>,
     dirty: Vec<Range<usize>>,
@@ -205,8 +204,7 @@ impl BrickTable {
             atlas,
             level,
             base,
-            time: None,
-            content: 0,
+            content: u32::MAX,
             records: vec![BrickRecord::MISSING; grid.count()],
             dirty: Vec::new(),
             residents: Vec::new(),
@@ -243,7 +241,6 @@ impl BrickTable {
     pub(crate) fn rebase(
         &mut self,
         upload: &mut Upload,
-        time: u32,
         content: u32,
         atlas: &Atlas,
         arena: &BrickArena,
@@ -255,11 +252,11 @@ impl BrickTable {
             residents,
             ..
         } = self;
-        atlas.residents(time, *level, residents);
+        atlas.level_residents(*level, residents);
         for resident in residents.iter() {
             let record = match resident.slot {
-                Some(slot) => BrickRecord::new(slot + 1, time, content),
-                None => BrickRecord::hollow(time, content),
+                Some(slot) => BrickRecord::new(slot + 1, resident.time, content),
+                None => BrickRecord::hollow(resident.time, content),
             };
             if records[resident.index] != record {
                 records[resident.index] = record;
@@ -267,7 +264,6 @@ impl BrickTable {
             }
         }
         self.flush(upload, arena);
-        self.time = Some(time);
         self.content = content;
     }
 
@@ -277,20 +273,6 @@ impl BrickTable {
 
     fn mark(&mut self, index: usize) {
         self.dirty.push(index..index + 1);
-    }
-
-    pub(crate) fn rewrite(&mut self, upload: &mut Upload, arena: &BrickArena) {
-        assert!(
-            self.base as usize + self.records.len() <= arena.records(),
-            "a brick table lies inside the arena"
-        );
-        self.revision += 1;
-        self.dirty.clear();
-        upload.buffer(
-            arena.buffer(),
-            self.base as u64 * RECORD_BYTES,
-            bytemuck::cast_slice(&self.records),
-        );
     }
 
     pub(crate) fn flush(&mut self, upload: &mut Upload, arena: &BrickArena) {
@@ -352,9 +334,5 @@ impl BrickTable {
             self.set_record(arena, *index, BrickRecord::MISSING);
         }
         !held.is_empty()
-    }
-
-    pub(crate) fn time(&self) -> Option<u32> {
-        self.time
     }
 }

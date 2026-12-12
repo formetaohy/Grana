@@ -1,7 +1,6 @@
 use grana_gpu::Table;
 use grana_volume::{
     CHANNEL_LIMIT, ChannelInfo, DisplayCurve, Intensity, PACK_LIMIT, PackLayout, Pyramid,
-    occupancy_floor,
 };
 use wgpu::{
     BindGroup, BindGroupDescriptor, BindGroupEntry, Buffer, BufferUsages, Device, util::DeviceExt,
@@ -134,7 +133,6 @@ pub(crate) struct SceneTable {
     written_labels: Vec<Option<Vec<[f32; 2]>>>,
     written_spans: Vec<u32>,
     coverage: Coverage,
-    floor: f32,
     packs: [u32; 4],
     pack_channels: [[u32; 4]; PACK_LIMIT],
     groups: Vec<BindGroup>,
@@ -149,6 +147,7 @@ struct PaletteCache {
     window: Intensity,
     histogram: Option<u64>,
     entries: Vec<[f32; 4]>,
+    zone: (f32, f32),
 }
 
 impl SceneTable {
@@ -217,7 +216,6 @@ impl SceneTable {
             written_labels: vec![None; channels],
             written_spans: Vec::new(),
             coverage,
-            floor: 0.0,
             packs: [0; 4],
             pack_channels: [[u32::MAX; 4]; PACK_LIMIT],
             groups,
@@ -252,7 +250,13 @@ impl SceneTable {
                 stale.push(index);
             }
         }
-        let data = channel_data(rows, &self.thresholds, pyramid, self.coverage);
+        let data = channel_data(
+            rows,
+            &self.thresholds,
+            &self.palettes,
+            pyramid,
+            self.coverage,
+        );
         for (index, row) in data.rows.iter().enumerate() {
             if self.written_channels[index]
                 .is_none_or(|written| bytemuck::bytes_of(&written) != bytemuck::bytes_of(row))
@@ -303,13 +307,8 @@ impl SceneTable {
             }
             base += span;
         }
-        self.floor = data.floor;
         self.packs = data.packs;
         self.pack_channels = data.pack_channels;
-    }
-
-    pub(crate) fn threshold_floor(&self) -> f32 {
-        self.floor
     }
 
     pub(crate) fn packs(&self) -> [u32; 4] {
@@ -372,9 +371,26 @@ impl SceneTable {
             window: row.intensity,
             histogram,
             entries: palette_entries(&lut),
+            zone: zero_zone(&lut),
         });
         true
     }
+}
+
+fn zero_zone(lut: &[[f32; 4]]) -> (f32, f32) {
+    let mut best = (0usize, 0usize);
+    let mut run: Option<usize> = None;
+    for (index, stop) in lut.iter().enumerate() {
+        if stop[3] <= MINIMUM_ALPHA {
+            let start = run.get_or_insert(index);
+            if index + 1 - *start > best.1 - best.0 {
+                best = (*start, index + 1);
+            }
+        } else {
+            run = None;
+        }
+    }
+    (best.0 as f32, best.1 as f32)
 }
 
 struct SceneBinding<'a> {
@@ -425,7 +441,6 @@ fn palette_entries(lut: &[[f32; 4]]) -> Vec<[f32; 4]> {
 
 struct ChannelTable {
     rows: Vec<ChannelData>,
-    floor: f32,
     packs: [u32; 4],
     pack_channels: [[u32; 4]; PACK_LIMIT],
 }
@@ -433,10 +448,10 @@ struct ChannelTable {
 fn channel_data(
     rows: &[ChannelRow],
     thresholds: &[Option<f32>],
+    palettes: &[Option<PaletteCache>],
     pyramid: &Pyramid,
     coverage: Coverage,
 ) -> ChannelTable {
-    let mut floor = f32::INFINITY;
     let mut channels = 0u32;
     let mut label_base = 0u32;
     let rows = rows
@@ -465,13 +480,11 @@ fn channel_data(
             let opacity = if row.visible { row.opacity } else { 0.0 };
             if opacity > 0.0 {
                 channels |= 1 << index;
-                floor = match threshold {
-                    value if value.is_finite() => floor.min(occupancy_floor(value)),
-                    value if value == f32::NEG_INFINITY => floor.min(f32::NEG_INFINITY),
-                    _ => floor,
-                };
             }
             let noise = info.statistics().noise();
+            let (zone_start, zone_end) = palettes[index]
+                .as_ref()
+                .map_or((0.0, 0.0), |cache| cache.zone);
             ChannelData {
                 opacity,
                 start,
@@ -487,8 +500,8 @@ fn channel_data(
                 palette_width: coverage.width(index) as f32,
                 noise_value: noise.value(),
                 noise_gradient: noise.gradient(),
-                reserved_a: 0.0,
-                reserved_b: 0.0,
+                reserved_a: zone_start,
+                reserved_b: zone_end,
             }
         })
         .collect();
@@ -509,7 +522,6 @@ fn channel_data(
     }
     ChannelTable {
         rows,
-        floor,
         packs: [channels, packs, 0, 0],
         pack_channels,
     }

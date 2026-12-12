@@ -63,8 +63,12 @@ impl Target {
             _texture: texture,
             view,
             read,
-            bytes: crate::target::bytes(FORMAT, extent),
+            bytes: Self::bytes_of(size),
         }
+    }
+
+    pub(crate) fn bytes_of(size: [u32; 2]) -> u64 {
+        crate::target::bytes(FORMAT, [size[0].div_ceil(2), size[1].div_ceil(2)])
     }
 
     pub(crate) fn read(&self) -> &BindGroup {

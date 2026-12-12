@@ -74,31 +74,6 @@ fn descending(window: Window) -> impl Iterator<Item = usize> {
     window.levels_descending()
 }
 
-fn failed(masks: &[Vec<u64>], level: usize, index: usize) -> bool {
-    let word = index / u64::BITS as usize;
-    masks
-        .get(level)
-        .and_then(|words| words.get(word))
-        .is_some_and(|held| held & (1u64 << (index % u64::BITS as usize)) != 0)
-}
-
-fn fail(masks: &mut [Vec<u64>], level: usize, index: usize, mark: bool) {
-    let word = index / u64::BITS as usize;
-    let Some(words) = masks.get_mut(level) else {
-        return;
-    };
-    let fitted = word + 1;
-    if words.len() < fitted {
-        words.resize(fitted, 0);
-    }
-    let bit = 1u64 << (index % u64::BITS as usize);
-    if mark {
-        words[word] |= bit;
-    } else {
-        words[word] &= !bit;
-    }
-}
-
 impl Visible {
     fn begin(&mut self, count: usize) {
         self.ranked.clear();
@@ -125,8 +100,8 @@ impl Visible {
     }
 }
 
-fn window_for(pyramid: &Pyramid, target: usize, last: usize, budget: usize) -> Window {
-    Window::of(pyramid, target, last, budget)
+fn window_for(pyramid: &Pyramid, target: usize, budget: usize) -> Window {
+    Window::of(pyramid, target, budget)
 }
 
 struct MeasuredBrick {
@@ -250,7 +225,6 @@ pub(crate) struct Outlook {
 pub(crate) struct Poll<'a> {
     pub(crate) atlas: &'a mut Atlas,
     pub(crate) pyramid: &'a Pyramid,
-    pub(crate) time: u32,
     pub(crate) delivery: Delivery,
     pub(crate) pending: &'a RequestSet,
     pub(crate) held: &'a RequestSet,
@@ -356,12 +330,18 @@ impl SlotPlan {
     fn incomplete(&self) -> bool {
         self.planned && (!self.verified || self.absent > 0)
     }
+
+    fn demanded(&self, level: usize, index: usize) -> bool {
+        self.visible
+            .get(level)
+            .is_some_and(|held| held.holds(index as u32))
+    }
 }
 
 pub(crate) struct Residence {
     grids: Vec<BrickGrid>,
     measured: Vec<Vec<MeasuredBrick>>,
-    failed: Vec<Vec<u64>>,
+    failed: HashSet<BrickRequest>,
     epoch: u64,
     content: u32,
     generation: u64,
@@ -398,7 +378,7 @@ impl Residence {
         Self {
             grids: Vec::new(),
             measured: Vec::new(),
-            failed: Vec::new(),
+            failed: HashSet::new(),
             epoch: 0,
             content: 0,
             generation: 0,
@@ -455,7 +435,7 @@ impl Residence {
             .iter()
             .map(|level| BrickGrid::new(level.extent()))
             .collect();
-        self.failed = (0..pyramid.level_count()).map(|_| Vec::new()).collect();
+        self.failed.clear();
         self.epoch += 1;
         self.active = SlotPlan::sized(pyramid.level_count());
         self.saved.clear();
@@ -552,25 +532,34 @@ impl Residence {
         self.shown = Some(time);
     }
 
-    pub(crate) fn arrival(&self, request: &BrickRequest, time: u32) -> Arrival {
+    fn covers(&self, time: u32) -> bool {
+        self.saved
+            .values()
+            .chain(std::iter::once(&self.active))
+            .any(|plan| plan.time == Some(time))
+    }
+
+    pub(crate) fn arrival(&self, request: &BrickRequest) -> Arrival {
         if self.refreshes.contains(request) || self.prefetched.contains(request) {
             return Arrival::Demand;
         }
-        if request.time != time || self.time != Some(time) {
+        if !self.covers(request.time) {
             return Arrival::Superseded;
         }
-        match self.grids.get(request.level) {
-            Some(grid) if self.demanded(request.level, grid.index(request.coord)) => {
-                Arrival::Demand
-            }
-            _ => Arrival::Superseded,
+        let demanded = self
+            .saved
+            .values()
+            .chain(std::iter::once(&self.active))
+            .filter(|plan| plan.time == Some(request.time))
+            .any(|plan| {
+                self.grids
+                    .get(request.level)
+                    .is_some_and(|grid| plan.demanded(request.level, grid.index(request.coord)))
+            });
+        match demanded {
+            true => Arrival::Demand,
+            false => Arrival::Superseded,
         }
-    }
-
-    fn demanded(&self, level: usize, index: usize) -> bool {
-        self.visible
-            .get(level)
-            .is_some_and(|held| held.holds(index as u32))
     }
 
     fn view(&self, window: Window) -> ViewInfo {
@@ -666,12 +655,14 @@ impl Residence {
                 .expect("the measured scratch covers the window");
             let mut keyed = Vec::with_capacity(bricks.len());
             for brick in bricks {
-                if !crate::planner::level_needed(
-                    brick.low,
-                    brick.high,
-                    (window.target, window.last),
-                    level,
-                ) {
+                if level < window.pin
+                    && !crate::planner::level_needed(
+                        brick.low,
+                        brick.high,
+                        (window.target, window.last),
+                        level,
+                    )
+                {
                     continue;
                 }
                 let distance = (brick.middle - eye).length();
@@ -716,7 +707,8 @@ impl Residence {
             Standing::Data(slot) => Category::Resident(slot),
             Standing::Hollow => Category::Hollow,
             Standing::Absent => {
-                if atlas.is_unavailable(time, level, index) || failed(&self.failed, level, index) {
+                let request = BrickRequest::new(time, level, self.grids[level].coord(index));
+                if atlas.is_unavailable(time, level, index) || self.failed.contains(&request) {
                     Category::Unfetchable
                 } else {
                     Category::Absent
@@ -913,10 +905,7 @@ impl Residence {
             (None, Some(floor)) => spanned.0.max(floor),
             (None, None) => spanned.0,
         };
-        let last = match pin {
-            Some(level) => level.min(spanned.1),
-            None => spanned.1.max(wanted),
-        };
+        let last = pyramid.level_count() - 1;
         let shift = match self.shift {
             Some((level, frames)) if level == wanted => frames + 1,
             _ => 1,
@@ -935,7 +924,7 @@ impl Residence {
                 camera,
                 size,
                 region,
-                window: window_for(pyramid, target, last, budget),
+                window: window_for(pyramid, target, budget),
                 quantum,
             },
         );
@@ -956,13 +945,13 @@ impl Residence {
                     last,
                 },
             );
-            let held = fitted_from(&scratch[target..=last], target, last, capacity);
-            window_for(pyramid, held, last, capacity)
+            let held =
+                fitted_from(&scratch[target..=spanned.1], target, spanned.1, capacity).min(last);
+            window_for(pyramid, held, capacity)
         } else {
             self.window
-                .unwrap_or_else(|| window_for(pyramid, target, last, capacity))
+                .unwrap_or_else(|| window_for(pyramid, target, capacity))
         };
-        let restored = self.window.is_some_and(|held| held.target != window.target);
         if !volume {
             self.planned = false;
         } else if changed || !self.planned {
@@ -971,11 +960,6 @@ impl Residence {
             self.window = Some(window);
             self.planned = true;
             self.paced.restart();
-            if restored {
-                for masks in &mut self.failed {
-                    masks.fill(0);
-                }
-            }
             self.gather(&adapt, window, (&scratch[target..=last], target));
         } else if self.window != Some(window) {
             self.window = Some(window);
@@ -1040,36 +1024,28 @@ impl Residence {
     }
 
     fn poll_union(&mut self, poll: &mut Poll<'_>, slots: Vec<SlotId>) -> Option<Arc<Requests>> {
-        let time = poll.time;
         poll.atlas.advance_holds();
-        self.refreshes.retain(|request| {
-            if request.time != time {
-                return false;
-            }
-            match self.grids.get(request.level) {
+        self.refreshes
+            .retain(|request| match self.grids.get(request.level) {
                 Some(grid) => poll
                     .atlas
-                    .slot(time, request.level, grid.index(request.coord))
+                    .slot(request.time, request.level, grid.index(request.coord))
                     .is_some(),
                 None => false,
-            }
-        });
+            });
         self.prefetched
             .retain(|request| poll.held.contains(request));
         let (entries, reset) = poll.atlas.take_journal();
-        let mut union = Requests {
-            time,
-            ..Default::default()
-        };
+        let mut union = Requests::default();
         self.seen_volume.clear();
         self.seen_prefetch.clear();
         self.seen_unavailable.clear();
         self.seen_wanted.clear();
         for slot in slots {
             self.activate(slot);
-            if self.time != Some(time) || !self.planned {
+            let Some(time) = self.time.filter(|_| self.planned) else {
                 continue;
-            }
+            };
             let Some(window) = self.window else {
                 continue;
             };
@@ -1081,7 +1057,7 @@ impl Residence {
             for resident in &self.resident_slots {
                 poll.atlas.pin_slot(*resident);
             }
-            if let Some(requests) = self.replay_poll(poll, window) {
+            if let Some(requests) = self.replay_poll(poll, time, window) {
                 for &request in &requests.volume {
                     if self.seen_volume.insert(request) {
                         union.volume.push(request);
@@ -1116,24 +1092,17 @@ impl Residence {
     }
 
     fn poll_one(&mut self, poll: &mut Poll<'_>) -> Option<Arc<Requests>> {
-        let time = poll.time;
-        if self.time != Some(time) || !self.planned {
-            return None;
-        }
+        let time = self.time.filter(|_| self.planned)?;
         let window = self.window?;
         poll.atlas.advance_holds();
-        self.refreshes.retain(|request| {
-            if request.time != time {
-                return false;
-            }
-            match self.grids.get(request.level) {
+        self.refreshes
+            .retain(|request| match self.grids.get(request.level) {
                 Some(grid) => poll
                     .atlas
-                    .slot(time, request.level, grid.index(request.coord))
+                    .slot(request.time, request.level, grid.index(request.coord))
                     .is_some(),
                 None => false,
-            }
-        });
+            });
         self.prefetched
             .retain(|request| poll.held.contains(request));
         let (entries, reset) = poll.atlas.take_journal();
@@ -1145,11 +1114,15 @@ impl Residence {
         for &slot in &self.resident_slots {
             poll.atlas.pin_slot(slot);
         }
-        self.replay_poll(poll, window)
+        self.replay_poll(poll, time, window)
     }
 
-    fn replay_poll(&mut self, poll: &mut Poll<'_>, window: Window) -> Option<Arc<Requests>> {
-        let time = poll.time;
+    fn replay_poll(
+        &mut self,
+        poll: &mut Poll<'_>,
+        time: u32,
+        window: Window,
+    ) -> Option<Arc<Requests>> {
         let key = PollKey {
             time,
             window,
@@ -1181,23 +1154,19 @@ impl Residence {
             }
             return finished;
         }
-        let replayed = self.poll_walk(poll, window);
+        let replayed = self.poll_walk(poll, time, window);
         let finished = replayed.finished();
         self.replayed = Some((key, replayed));
         finished
     }
 
-    fn poll_walk(&mut self, poll: &mut Poll<'_>, window: Window) -> Replayed {
-        let time = poll.time;
+    fn poll_walk(&mut self, poll: &mut Poll<'_>, time: u32, window: Window) -> Replayed {
         let atlas = &mut *poll.atlas;
         let pyramid = poll.pyramid;
         let delivery = poll.delivery;
         let pending = poll.pending;
         let held = poll.held;
-        let mut requests = Requests {
-            time,
-            ..Default::default()
-        };
+        let mut requests = Requests::default();
         let mut inserted: Vec<BrickRequest> = Vec::new();
         let mut absent = 0usize;
         let mut unfetchable = 0usize;
@@ -1280,41 +1249,31 @@ impl Residence {
     }
 
     pub(crate) fn supply(&mut self, request: BrickRequest) {
-        if self.time != Some(request.time) {
-            return;
+        if self.covers(request.time) {
+            self.paced.supplied();
         }
-        self.paced.supplied();
     }
 
     pub(crate) fn abandoned(&mut self, request: BrickRequest) {
-        let Some(grid) = self.grids.get(request.level) else {
-            return;
-        };
-        let index = grid.index(request.coord);
-        fail(&mut self.failed, request.level, index, true);
+        self.failed.insert(request);
         self.mark_mirrors_stale();
         self.revision = self.revision.wrapping_add(1);
     }
 
     pub(crate) fn retry(&mut self, requests: &[BrickRequest]) {
+        let mut retried = false;
         for request in requests {
-            let Some(grid) = self.grids.get(request.level) else {
-                continue;
-            };
-            let index = grid.index(request.coord);
-            fail(&mut self.failed, request.level, index, false);
+            retried |= self.failed.remove(request);
         }
-        if !requests.is_empty() {
+        if retried || !requests.is_empty() {
             self.mark_mirrors_stale();
             self.revision = self.revision.wrapping_add(1);
         }
     }
 
     pub(crate) fn retry_all(&mut self) {
-        for masks in &mut self.failed {
-            masks.fill(0);
-        }
-        self.mirrors_stale = true;
+        self.failed.clear();
+        self.mark_mirrors_stale();
         self.revision = self.revision.wrapping_add(1);
     }
 

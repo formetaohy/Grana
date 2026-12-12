@@ -1,6 +1,6 @@
 use grana_volume::{BrickGrid, Pyramid};
 
-pub(crate) const LEVEL_LIMIT: usize = 8;
+pub(crate) const LEVEL_LIMIT: usize = 16;
 
 const PIN_SHARE: usize = 4;
 
@@ -15,23 +15,28 @@ pub(crate) struct Window {
 }
 
 impl Window {
-    pub(crate) fn of(pyramid: &Pyramid, target: usize, last: usize, capacity: usize) -> Self {
+    pub(crate) fn of(pyramid: &Pyramid, target: usize, capacity: usize) -> Self {
         assert!(capacity > 0, "a window streams into a positive slot count");
         assert!(
             pyramid.level_count() > 0,
             "a window spans the levels of a pyramid"
         );
         let count = pyramid.level_count();
+        assert!(
+            count <= LEVEL_LIMIT,
+            "a pyramid of {count} levels exceeds the {LEVEL_LIMIT} level window of the renderer"
+        );
         let target = target.min(count - 1);
-        let last = last.max(target).min(count - 1);
+        let last = count - 1;
         let budget = (capacity / PIN_SHARE).clamp(1, PIN_BRICKS);
         let mut pin = last + 1;
         let mut tail = 0usize;
         for level in (target..=last).rev() {
-            tail += BrickGrid::new(pyramid.level(level).extent()).count();
-            if tail > budget {
+            let bricks = BrickGrid::new(pyramid.level(level).extent()).count();
+            if level < last && tail + bricks > budget {
                 break;
             }
+            tail += bricks;
             pin = level;
         }
         Self {

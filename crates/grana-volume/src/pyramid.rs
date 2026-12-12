@@ -1,4 +1,6 @@
-use crate::{Calibration, ChannelInfo, Level, Region, Spacing, Stretch};
+use std::sync::Arc;
+
+use crate::{Calibration, ChannelInfo, Level, PackLayout, Region, Spacing, Stretch};
 
 const CALIBRATION_TOLERANCE: f32 = 1.0e-5;
 
@@ -11,6 +13,7 @@ pub struct Pyramid {
     frame_interval: f32,
     placement: [f32; 3],
     calibration: Calibration,
+    layout: Arc<PackLayout>,
 }
 
 impl Pyramid {
@@ -86,6 +89,7 @@ impl Pyramid {
                 "pyramid voxels must grow with every step"
             );
         }
+        let layout = Arc::new(PackLayout::of(&channels));
         Self {
             levels,
             stored,
@@ -94,7 +98,12 @@ impl Pyramid {
             frame_interval,
             placement,
             calibration,
+            layout,
         }
+    }
+
+    pub fn pack_layout(&self) -> &Arc<PackLayout> {
+        &self.layout
     }
 
     pub fn digest(&self) -> u64 {
@@ -184,6 +193,7 @@ impl Pyramid {
             frame_interval: self.frame_interval,
             placement: self.placement,
             calibration,
+            layout: Arc::clone(&self.layout),
         }
     }
 
@@ -197,6 +207,7 @@ impl Pyramid {
 
     pub fn with_channels(&self, channels: Vec<ChannelInfo>) -> Pyramid {
         assert!(!channels.is_empty(), "a pyramid needs at least one channel");
+        let layout = Arc::new(PackLayout::of(&channels));
         Pyramid {
             levels: self.levels.clone(),
             stored: self.stored,
@@ -205,6 +216,7 @@ impl Pyramid {
             frame_interval: self.frame_interval,
             placement: self.placement,
             calibration: self.calibration,
+            layout,
         }
     }
 

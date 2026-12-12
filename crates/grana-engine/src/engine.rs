@@ -108,11 +108,10 @@ impl Engine {
         queue: &Queue,
         format: TextureFormat,
         ledger: &Arc<Ledger>,
-        budget: u64,
         pipelines: &Pipelines,
     ) -> Result<Self, String> {
         Ok(Self {
-            renderer: Renderer::new(device, queue, format, ledger, budget, pipelines)?,
+            renderer: Renderer::new(device, queue, format, ledger, pipelines)?,
             slot: SlotId::PRIMARY,
             pending_pick: None,
             prepared: None,

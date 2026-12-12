@@ -52,8 +52,12 @@ impl SceneTarget {
             color,
             depth,
             depth_group,
-            bytes: bytes(SCENE_FORMAT, size) + bytes(DEPTH_FORMAT, size),
+            bytes: Self::bytes_of(size),
         }
+    }
+
+    pub(crate) fn bytes_of(size: [u32; 2]) -> u64 {
+        bytes(SCENE_FORMAT, size) + bytes(DEPTH_FORMAT, size)
     }
 
     pub(crate) fn bytes(&self) -> u64 {
@@ -93,8 +97,12 @@ impl NormalTarget {
         );
         Self {
             view,
-            bytes: bytes(NORMAL_FORMAT, size),
+            bytes: Self::bytes_of(size),
         }
+    }
+
+    pub(crate) fn bytes_of(size: [u32; 2]) -> u64 {
+        bytes(NORMAL_FORMAT, size)
     }
 
     pub(crate) fn view(&self) -> &TextureView {
@@ -139,8 +147,12 @@ impl Volume {
         Self {
             view,
             group,
-            bytes: bytes(VOLUME_DEPTH_FORMAT, size),
+            bytes: Self::bytes_of(size),
         }
+    }
+
+    pub(crate) fn bytes_of(size: [u32; 2]) -> u64 {
+        bytes(VOLUME_DEPTH_FORMAT, size)
     }
 
     pub(crate) fn bytes(&self) -> u64 {

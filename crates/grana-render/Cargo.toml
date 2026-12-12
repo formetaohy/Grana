@@ -23,6 +23,7 @@ wgpu = { workspace = true }
 grana-engine = { workspace = true }
 grana-image = { workspace = true }
 grana-scene = { workspace = true }
+grana-store = { workspace = true }
 grana-warp = { workspace = true }
 
 [lints]

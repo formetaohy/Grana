@@ -86,6 +86,14 @@ pub(crate) struct Ao {
     bytes: u64,
 }
 
+pub(crate) fn bytes_of(size: [u32; 2]) -> u64 {
+    let half = [size[0].div_ceil(2), size[1].div_ceil(2)];
+    let stride = (size_of::<AoData>() as u64).next_multiple_of(256);
+    crate::target::bytes(OUTPUT_FORMAT, half)
+        + crate::target::bytes(OUTPUT_FORMAT, size)
+        + stride * crate::table::SAMPLE_SLOTS as u64
+}
+
 pub(crate) struct Evaluate<'a> {
     pub(crate) upload: &'a mut grana_gpu::Upload,
     pub(crate) slot: usize,
@@ -201,8 +209,7 @@ impl Ao {
             filter_pipeline: pipeline.filter.clone(),
             uniform,
             stride,
-            bytes: (crate::target::bytes(OUTPUT_FORMAT, half)
-                + crate::target::bytes(OUTPUT_FORMAT, size)),
+            bytes: bytes_of(size),
         }
     }
 

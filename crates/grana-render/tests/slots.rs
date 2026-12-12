@@ -6,7 +6,7 @@ use grana_display::Camera;
 use grana_engine::{Cache, Lens};
 use grana_gpu::Headless;
 use grana_image::{Image, Source};
-use grana_render::{Delivery, Frame, FrameInfo, FrameParts, Renderer, SlotId, texture_budget};
+use grana_render::{Delivery, Frame, FrameInfo, FrameParts, Renderer, SlotId};
 use grana_scene::{Dataset, Scene};
 use grana_volume::{PackedBrick, RequestSet};
 use grana_warp::Warps;
@@ -24,6 +24,8 @@ struct Stage {
 }
 
 fn arena() -> Option<Stage> {
+    static LEDGER: std::sync::Once = std::sync::Once::new();
+    LEDGER.call_once(|| grana_store::Budget::shared().set_total(1 << 30));
     let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("../..")
         .join("assets/data/nikon_brightfield.nd2");
@@ -34,13 +36,11 @@ fn arena() -> Option<Stage> {
 }
 
 fn renderer(headless: &Headless) -> Renderer {
-    let budget = texture_budget(headless.memory());
     Renderer::new(
         &headless.device,
         &headless.queue,
         headless.format(),
         headless.ledger(),
-        budget,
         headless.pipelines(),
     )
     .expect("the shared headless allowance grants the renderer a budget")
@@ -82,9 +82,6 @@ impl Bench<'_> {
         else {
             return;
         };
-        if requests.time != self.stage.scene.time() {
-            return;
-        }
         packed.clear();
         for request in requests.volume.iter().chain(&requests.prefetch) {
             let data = self
@@ -107,7 +104,7 @@ impl Bench<'_> {
         self.renderer.upload(&held);
     }
 
-    fn draw_once(&mut self, slot: SlotId, camera: &Camera) -> FrameInfo {
+    fn draw_once(&mut self, slot: SlotId, camera: &Camera, time: u32) -> FrameInfo {
         let targets = grana_engine::plan_with(
             &self.stage.scene,
             Some(Lens {
@@ -132,7 +129,7 @@ impl Bench<'_> {
                     size: SIZE,
                     camera,
                     viewport: [0, 0, SIZE[0], SIZE[1]],
-                    time: self.stage.scene.time(),
+                    time,
                     region: self.stage.scene.region,
                     clip: self.stage.scene.clip,
                     exposure: self.stage.scene.exposure,
@@ -145,11 +142,11 @@ impl Bench<'_> {
             .expect("the fixture frame draws")
     }
 
-    fn settle(&mut self, slot: SlotId, camera: &Camera) -> FrameInfo {
+    fn settle(&mut self, slot: SlotId, camera: &Camera, time: u32) -> FrameInfo {
         let mut packed = Vec::new();
         let deadline = Instant::now() + TIMEOUT;
         loop {
-            let info = self.draw_once(slot, camera);
+            let info = self.draw_once(slot, camera, time);
             if info.drawn {
                 return info;
             }
@@ -188,7 +185,7 @@ fn two_slots_coexist_and_present_independently() {
     let device = &headless.device;
     let queue = &headless.queue;
     let pyramid = stage.image.pyramid().clone();
-    let budget = texture_budget(headless.memory());
+    let budget = headless.ledger().total();
     let world = stage.scene.dataset.world_size();
     let mut camera_a = Camera::new(35.0);
     camera_a.fit(world, 1.0);
@@ -211,7 +208,7 @@ fn two_slots_coexist_and_present_independently() {
                 cache: &mut cache,
                 target: &view,
             };
-            bench.settle(SlotId::PRIMARY, &camera_a);
+            bench.settle(SlotId::PRIMARY, &camera_a, stage.scene.time());
         }
         picture(&mut renderer, device, queue, SlotId::PRIMARY, &stage.scene)
     };
@@ -231,7 +228,7 @@ fn two_slots_coexist_and_present_independently() {
             cache: &mut cache,
             target: &view,
         };
-        bench.settle(SlotId::PRIMARY, &camera_a);
+        bench.settle(SlotId::PRIMARY, &camera_a, stage.scene.time());
     }
     let primary = picture(&mut renderer, device, queue, SlotId::PRIMARY, &stage.scene);
     assert_eq!(primary, solo, "the primary slot matches its solo render");
@@ -245,7 +242,7 @@ fn two_slots_coexist_and_present_independently() {
             cache: &mut cache,
             target: &view,
         };
-        bench.settle(second, &camera_b);
+        bench.settle(second, &camera_b, stage.scene.time());
     }
     let other = picture(&mut renderer, device, queue, second, &stage.scene);
     assert_ne!(other, primary, "the second slot renders its own camera");
@@ -259,7 +256,7 @@ fn two_slots_coexist_and_present_independently() {
             cache: &mut cache,
             target: &view,
         };
-        bench.settle(SlotId::PRIMARY, &camera_a);
+        bench.settle(SlotId::PRIMARY, &camera_a, stage.scene.time());
     }
     assert_eq!(
         picture(&mut renderer, device, queue, SlotId::PRIMARY, &stage.scene),
@@ -275,7 +272,7 @@ fn two_slots_coexist_and_present_independently() {
             cache: &mut cache,
             target: &view,
         };
-        bench.settle(second, &camera_b);
+        bench.settle(second, &camera_b, stage.scene.time());
     }
     assert_eq!(
         picture(&mut renderer, device, queue, second, &stage.scene),
@@ -334,7 +331,7 @@ fn unknown_slot_has_no_present_or_pick_state() {
     let device = &headless.device;
     let queue = &headless.queue;
     let pyramid = stage.image.pyramid().clone();
-    let budget = texture_budget(headless.memory());
+    let budget = headless.ledger().total();
     let mut renderer = renderer(&headless);
     renderer
         .set_dataset(device, &pyramid, budget, SIZE, grana_render::Demand::full())
@@ -371,7 +368,7 @@ fn declared_slots_are_charged_in_fit() {
     let device = &headless.device;
     let queue = &headless.queue;
     let pyramid = stage.image.pyramid().clone();
-    let budget = texture_budget(headless.memory());
+    let budget = headless.ledger().total();
     let world = stage.scene.dataset.world_size();
     let mut camera = Camera::new(35.0);
     camera.fit(world, 1.0);
@@ -392,7 +389,7 @@ fn declared_slots_are_charged_in_fit() {
                 cache: &mut cache,
                 target: &view,
             };
-            bench.settle(SlotId::PRIMARY, &camera);
+            bench.settle(SlotId::PRIMARY, &camera, stage.scene.time());
         }
         renderer.frames()
     };
@@ -413,7 +410,7 @@ fn declared_slots_are_charged_in_fit() {
             cache: &mut cache,
             target: &view,
         };
-        bench.settle(SlotId::PRIMARY, &camera);
+        bench.settle(SlotId::PRIMARY, &camera, stage.scene.time());
     }
     assert!(
         renderer.frames() > undeclared,
@@ -434,7 +431,7 @@ fn residency_unions_slot_plans() {
     let device = &headless.device;
     let queue = &headless.queue;
     let pyramid = stage.image.pyramid().clone();
-    let budget = texture_budget(headless.memory());
+    let budget = headless.ledger().total();
     let world = stage.scene.dataset.world_size();
     let mut zoomed = Camera::new(35.0);
     zoomed.fit(world, 1.0);
@@ -459,7 +456,7 @@ fn residency_unions_slot_plans() {
             cache: &mut cache,
             target: &view,
         };
-        bench.settle(SlotId::PRIMARY, &zoomed);
+        bench.settle(SlotId::PRIMARY, &zoomed, stage.scene.time());
     }
     let solo = renderer
         .poll_requests(&RequestSet::new(), &RequestSet::new())
@@ -475,7 +472,7 @@ fn residency_unions_slot_plans() {
             cache: &mut cache,
             target: &view,
         };
-        bench.settle(second, &wide);
+        bench.settle(second, &wide, stage.scene.time());
     }
     let union = renderer
         .poll_requests(&RequestSet::new(), &RequestSet::new())
@@ -485,5 +482,119 @@ fn residency_unions_slot_plans() {
     assert!(
         union > solo,
         "the union of both slot plans wants more bricks ({union}) than the zoomed slot alone ({solo})"
+    );
+}
+
+#[test]
+fn slots_stream_independent_times() {
+    let Some(headless) = Headless::shared().ok() else {
+        return;
+    };
+    static LEDGER: std::sync::Once = std::sync::Once::new();
+    LEDGER.call_once(|| grana_store::Budget::shared().set_total(1 << 30));
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../..")
+        .join("assets/data/zebrafish_neuromast.ome.tif");
+    let Ok(image) = Image::open(&Source::file(path)) else {
+        return;
+    };
+    let pyramid = image.pyramid().clone();
+    if pyramid.frame_count() < 2 {
+        return;
+    }
+    let scene = Scene::new(Dataset::tiff(image.name().to_string(), pyramid.clone()));
+    let stage = Stage { image, scene };
+    let device = &headless.device;
+    let queue = &headless.queue;
+    let budget = headless.ledger().total();
+    let world = stage.scene.dataset.world_size();
+    let mut camera = Camera::new(35.0);
+    camera.fit(world, 1.0);
+    let (_texture, view) = draw_texture(device);
+    let second = SlotId::new(1);
+
+    let mut renderer = renderer(&headless);
+    renderer
+        .set_dataset(device, &pyramid, budget, SIZE, grana_render::Demand::full())
+        .expect("the renderer holds the fixture dataset");
+    let mut cache = Cache::new();
+    let first_info = {
+        let mut bench = Bench {
+            renderer: &mut renderer,
+            device,
+            queue,
+            stage: &stage,
+            cache: &mut cache,
+            target: &view,
+        };
+        bench.settle(SlotId::PRIMARY, &camera, 0)
+    };
+    assert!(first_info.drawn, "the first time draws");
+    let latest = pyramid.frame_count() - 1;
+    let second_info = {
+        let mut bench = Bench {
+            renderer: &mut renderer,
+            device,
+            queue,
+            stage: &stage,
+            cache: &mut cache,
+            target: &view,
+        };
+        bench.settle(second, &camera, latest)
+    };
+    assert!(second_info.drawn, "the second time draws");
+    let union = renderer
+        .poll_requests(&RequestSet::new(), &RequestSet::new())
+        .map(|requests| {
+            requests
+                .wanted
+                .iter()
+                .map(|request| request.time)
+                .collect::<std::collections::BTreeSet<_>>()
+        })
+        .unwrap_or_default();
+    assert!(
+        union.contains(&0) && union.contains(&latest),
+        "both slots keep their own times wanted: {union:?}"
+    );
+    let mut frame_times = std::collections::BTreeSet::new();
+    let mut packed = Vec::new();
+    let deadline = Instant::now() + TIMEOUT;
+    loop {
+        let mut bench = Bench {
+            renderer: &mut renderer,
+            device,
+            queue,
+            stage: &stage,
+            cache: &mut cache,
+            target: &view,
+        };
+        bench.pump(&mut packed);
+        for (request, _) in &packed {
+            frame_times.insert(request.time);
+        }
+        if (frame_times.contains(&0) && frame_times.contains(&latest)) || Instant::now() >= deadline
+        {
+            break;
+        }
+    }
+    assert!(
+        frame_times.contains(&0) && frame_times.contains(&latest),
+        "the union streams bricks of both slot times: {frame_times:?}"
+    );
+    let primary_again = {
+        let mut bench = Bench {
+            renderer: &mut renderer,
+            device,
+            queue,
+            stage: &stage,
+            cache: &mut cache,
+            target: &view,
+        };
+        bench.settle(SlotId::PRIMARY, &camera, 0)
+    };
+    assert!(
+        primary_again.drawn,
+        "the primary slot still draws its own time after the second time streamed"
     );
 }

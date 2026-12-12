@@ -52,7 +52,6 @@ impl Offline {
             &headless.queue,
             grana_gpu::HEADLESS_FORMAT,
             &ledger,
-            grana_render::texture_budget(headless.memory()),
             &pipelines,
         )
         .map_err(Fault::external)?;
@@ -472,9 +471,6 @@ impl Offline {
         else {
             return Ok(());
         };
-        if requests.time != scene.time() {
-            return Ok(());
-        }
         let pyramid = scene.dataset.pyramid();
         let brick = pyramid.brick_bytes().max(1);
         let mut bytes = 0u64;
@@ -494,14 +490,25 @@ impl Offline {
             fresh.push(*request);
         }
         let started = std::time::Instant::now();
-        let warps = scene.drift_warps(requests.time);
+        let warps = fresh
+            .iter()
+            .map(|request| request.time)
+            .collect::<std::collections::BTreeSet<_>>()
+            .into_iter()
+            .map(|time| (time, scene.drift_warps(time)))
+            .collect::<std::collections::HashMap<_, _>>();
         let order = grana_volume::read_order(&fresh);
         let read = order
             .par_iter()
             .map(|request| {
                 let at = std::time::Instant::now();
                 let data = bricks
-                    .read(*request, &warps)
+                    .read(
+                        *request,
+                        warps
+                            .get(&request.time)
+                            .expect("a requested time is warped"),
+                    )
                     .map_err(|error| Fault::external(error.to_string()))?;
                 let read = at.elapsed();
                 let at = std::time::Instant::now();

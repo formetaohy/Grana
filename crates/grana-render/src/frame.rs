@@ -95,7 +95,7 @@ impl CullKey {
 }
 
 const _: () = {
-    assert!(size_of::<FrameData>() == 1856);
+    assert!(size_of::<FrameData>() == 2496);
     assert!(std::mem::offset_of!(FrameData, region_axis) == 224);
     assert!(std::mem::offset_of!(FrameData, planes) == 352);
     assert!(std::mem::offset_of!(FrameData, light_view) == 448);
@@ -112,9 +112,9 @@ const _: () = {
     assert!(std::mem::offset_of!(FrameData, bounds) == 864);
     assert!(std::mem::offset_of!(FrameData, packs) == 880);
     assert!(std::mem::offset_of!(FrameData, levels) == 896);
-    assert!(std::mem::offset_of!(FrameData, window) == 1536);
-    assert!(std::mem::offset_of!(FrameData, lane) == 1552);
-    assert!(std::mem::offset_of!(FrameData, flags) == 1584);
+    assert!(std::mem::offset_of!(FrameData, window) == 2176);
+    assert!(std::mem::offset_of!(FrameData, lane) == 2192);
+    assert!(std::mem::offset_of!(FrameData, flags) == 2224);
     assert!(size_of::<LevelField>() == 80);
 };
 

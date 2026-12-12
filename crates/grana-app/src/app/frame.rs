@@ -94,16 +94,10 @@ impl App {
         if let Some(requests) =
             engine.poll_requests(session.pending_requests(), session.held_requests())
         {
-            let current = session
-                .scene()
-                .is_some_and(|scene| scene.time() == requests.time);
             session.request(grana_session::Stream {
                 time,
                 wanted: &requests.wanted,
-                volume: match current {
-                    true => requests.volume.as_slice(),
-                    false => &[],
-                },
+                volume: &requests.volume,
                 prefetch: &requests.prefetch,
             });
         }

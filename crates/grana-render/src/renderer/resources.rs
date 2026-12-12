@@ -5,9 +5,10 @@ use grana_volume::{
 
 use crate::atlas::ResidentBrick;
 use crate::brick::BrickRecord;
-use crate::occupancy::{CELL_WORDS, Occupancy};
+use crate::occupancy::Occupancy;
 use crate::reserve::Plan;
 
+use super::invalidation::Invalidation;
 use super::plan::Arrival;
 use super::*;
 const APRON: u32 = 1;
@@ -86,7 +87,7 @@ impl Resources {
             plan.slots(),
         );
         let slots = atlas.slots();
-        let occupancy = Occupancy::new(device, slots);
+        let occupancy = Occupancy::new(device, slots, pyramid.pack_layout().pack_count());
         let arena = BrickArena::new(device, pyramid, plan.record_limit())
             .expect("the record share holds the coarsest level");
         let level_group = device.create_bind_group(&BindGroupDescriptor {
@@ -230,38 +231,7 @@ impl Resources {
             })
     }
 
-    pub(super) fn evict_other_times(&mut self, time: u32) {
-        self.evict(|held| held == time);
-    }
-
-    fn evict(&mut self, keep: impl Fn(u32) -> bool) {
-        let Self {
-            atlas,
-            bricks,
-            arena,
-            upload,
-            ..
-        } = self;
-        let evicted = atlas.evict(keep);
-        if evicted.is_empty() {
-            return;
-        }
-        for brick in &evicted {
-            if let Some(table) = bricks[brick.level].as_mut() {
-                table.drop_record(arena, brick.index, brick.time);
-            }
-        }
-        for table in bricks.iter_mut().flatten() {
-            table.flush(upload, arena);
-        }
-    }
-
-    pub(super) fn damage(
-        &mut self,
-        scopes: &[(Region, ChannelSet)],
-        residence: &mut Residence,
-        time: u32,
-    ) {
+    pub(super) fn damage(&mut self, scopes: &[(Region, ChannelSet)], residence: &mut Residence) {
         residence.clear_prefetch();
         let Self {
             pyramid,
@@ -275,11 +245,6 @@ impl Resources {
         let mut released = Vec::new();
         let mut resident = Vec::new();
         let mut dropped = Vec::new();
-        for brick in atlas.evict(|held| held == time) {
-            if let Some(table) = bricks[brick.level].as_mut() {
-                table.drop_record(arena, brick.index, brick.time);
-            }
-        }
         for (region, channels) in scopes {
             for level in arena.first()..pyramid.level_count() {
                 let source = pyramid.level(level);
@@ -326,8 +291,7 @@ impl Resources {
         &mut self,
         bricks: &[(BrickRequest, &PackedBrick)],
         residence: &mut Residence,
-        time: u32,
-        advance: bool,
+        sink: &mut Vec<Invalidation>,
     ) -> Uploaded {
         let Self {
             bricks: tables,
@@ -350,17 +314,15 @@ impl Resources {
         let mut superseded = 0usize;
         let mut discarded = 0u64;
         let total = *channels;
-        let mut values = [0.0f32; CELL_WORDS];
         let arrivals = bricks
             .iter()
-            .map(|(request, _)| residence.arrival(request, time))
+            .map(|(request, _)| residence.arrival(request))
             .collect::<Vec<_>>();
         {
             let placement = Placement {
                 pyramid,
                 arena,
                 total,
-                reel: Reel::new(pyramid.frame_count(), time),
             };
             let (prefetched, refreshes) = residence.streams();
             for (position, ((request, packed), arrival)) in bricks.iter().zip(arrivals).enumerate()
@@ -378,11 +340,6 @@ impl Resources {
                     channels: scope,
                     ..
                 } = *request;
-                if held != time {
-                    prefetched.remove(request);
-                    dropped.push(*request);
-                    continue;
-                }
                 let Some(index) = placement.index(request, packed) else {
                     prefetched.remove(request);
                     dropped.push(*request);
@@ -394,10 +351,11 @@ impl Resources {
                     if refresh || !scope.covers(total) {
                         for (pack, block) in packed.packs() {
                             staged.push((pack, slot, position));
-                            occupy(&mut values, occupancy, slot, pack, block);
+                            occupy(occupancy, slot, pack, block);
                         }
                         occupancy.touch(slot);
                         generation += 1;
+                        sink.push(item(pyramid, level, index, held));
                     }
                     settled.push(*request);
                     continue;
@@ -406,16 +364,18 @@ impl Resources {
                     dropped.push(*request);
                     continue;
                 }
-                let publish = tables[level]
-                    .as_ref()
-                    .is_some_and(|table| table.time() == Some(held));
                 if packed.empty() {
-                    forgotten.extend(atlas.assign_hollow(held, level, index));
-                    if publish && let Some(table) = tables[level].as_mut() {
+                    let (times, released) = atlas.assign_hollow(held, level, index);
+                    forgotten.extend(times);
+                    for (brick_time, brick_level, brick_index) in released {
+                        sink.push(item(pyramid, brick_level, brick_index, brick_time));
+                    }
+                    if let Some(table) = tables[level].as_mut() {
                         table.set_record(arena, index, BrickRecord::hollow(held, content));
                     }
                     generation += 1;
                     settled.push(*request);
+                    sink.push(item(pyramid, level, index, held));
                     continue;
                 }
                 missing.push(Pending {
@@ -424,26 +384,39 @@ impl Resources {
                     held,
                     level,
                     index,
-                    publish,
                 });
                 refreshes.remove(request);
             }
         }
         let mut evicted = Vec::new();
-        missing.sort_by_key(|pending| (pending.level, pending.index));
-        let slots = atlas.reserve(time, missing.len(), &mut evicted);
+        missing.sort_by_key(|pending| (pending.held, pending.level, pending.index));
+        let times = missing
+            .iter()
+            .map(|pending| pending.held)
+            .collect::<std::collections::BTreeSet<_>>();
+        let mut slots = Vec::with_capacity(missing.len());
+        let mut cursor = 0usize;
+        for held in times {
+            let count = missing[cursor..]
+                .iter()
+                .take_while(|pending| pending.held == held)
+                .count();
+            slots.extend(atlas.reserve(held, count, &mut evicted));
+            cursor += count;
+        }
         for brick in evicted {
             if let Some(other) = tables.get_mut(brick.level).and_then(Option::as_mut) {
                 other.drop_record(arena, brick.index, brick.time);
             }
             released.push((brick.time, brick.level, brick.index));
+            sink.push(item(pyramid, brick.level, brick.index, brick.time));
         }
         for (pending, slot) in missing.iter().zip(slots.iter()) {
             let (position, packed) = (pending.position, &bricks[pending.position].1);
             occupancy.reset(*slot);
             for (pack, block) in packed.packs() {
                 staged.push((pack, *slot, position));
-                occupy(&mut values, occupancy, *slot, pack, block);
+                occupy(occupancy, *slot, pack, block);
             }
             occupancy.touch(*slot);
             atlas.assign(
@@ -455,9 +428,7 @@ impl Resources {
                 },
                 true,
             );
-            if pending.publish
-                && let Some(table) = tables[pending.level].as_mut()
-            {
+            if let Some(table) = tables[pending.level].as_mut() {
                 table.set_record(
                     arena,
                     pending.index,
@@ -466,15 +437,14 @@ impl Resources {
             }
             generation += 1;
             settled.push(pending.request);
+            sink.push(item(pyramid, pending.level, pending.index, pending.held));
         }
         let denied = missing
             .iter()
             .skip(slots.len())
             .map(|pending| pending.request)
             .collect::<Vec<_>>();
-        if advance {
-            residence.set_generation(generation);
-        }
+        residence.set_generation(generation);
         occupancy.publish(upload);
         stage(upload, atlas, bricks, staged);
         let uploaded = settled.len();
@@ -494,12 +464,7 @@ impl Resources {
         }
     }
 
-    pub(super) fn abandon(
-        &mut self,
-        requests: &[BrickRequest],
-        residence: &mut Residence,
-        time: u32,
-    ) {
+    pub(super) fn abandon(&mut self, requests: &[BrickRequest], residence: &mut Residence) {
         let Self {
             pyramid,
             arena,
@@ -517,7 +482,6 @@ impl Resources {
             if level >= pyramid.level_count()
                 || level < arena.first()
                 || held >= pyramid.frame_count()
-                || held != time
             {
                 continue;
             }
@@ -579,7 +543,6 @@ struct Pending {
     held: u32,
     level: usize,
     index: usize,
-    publish: bool,
 }
 
 pub(super) struct Uploaded {
@@ -594,7 +557,6 @@ struct Placement<'a> {
     pyramid: &'a Pyramid,
     arena: &'a BrickArena,
     total: usize,
-    reel: Reel,
 }
 
 impl Placement<'_> {
@@ -602,8 +564,7 @@ impl Placement<'_> {
         let BrickRequest {
             time, level, coord, ..
         } = *request;
-        if !self.reel.live(time)
-            || level >= self.pyramid.level_count()
+        if level >= self.pyramid.level_count()
             || level < self.arena.first()
             || time >= self.pyramid.frame_count()
             || packed.channels() != self.total
@@ -621,6 +582,13 @@ impl Placement<'_> {
     }
 }
 
+fn item(pyramid: &Pyramid, level: usize, index: usize, time: u32) -> Invalidation {
+    let source = pyramid.level(level);
+    let grid = BrickGrid::new(source.extent());
+    let (low, high) = crate::planner::brick_bounds(&source, grid, index);
+    Invalidation { time, low, high }
+}
+
 fn forget_hollows(
     tables: &mut [Option<BrickTable>],
     arena: &BrickArena,
@@ -636,10 +604,8 @@ fn forget_hollows(
     }
 }
 
-fn occupy(values: &mut [f32], occupancy: &mut Occupancy, slot: u32, pack: usize, block: &Pack) {
-    values[0] = block.maximum();
-    values[1..].copy_from_slice(block.cells());
-    occupancy.stage(slot, pack, values);
+fn occupy(occupancy: &mut Occupancy, slot: u32, pack: usize, block: &Pack) {
+    occupancy.stage(slot, pack, block.ranges());
 }
 
 fn stage(

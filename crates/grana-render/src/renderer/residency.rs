@@ -229,13 +229,17 @@ pub(super) struct FrameTarget {
     pub(super) phase: u32,
 }
 
-pub(super) struct FadeTarget {
+pub(crate) struct FadeTarget {
     texture: Texture,
     group: BindGroup,
     bytes: u64,
 }
 
 impl FadeTarget {
+    pub(crate) fn bytes_of(size: [u32; 2]) -> u64 {
+        crate::target::bytes(crate::target::SCENE_FORMAT, size)
+    }
+
     fn bytes(&self) -> u64 {
         self.bytes
     }

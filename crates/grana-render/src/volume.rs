@@ -75,6 +75,7 @@ pub(crate) struct VolumePass {
     fill: ComputePipeline,
     reset: ComputePipeline,
     compact: ComputePipeline,
+    invalidate: ComputePipeline,
     march: ComputePipeline,
     composite: RenderPipeline,
     slice: RenderPipeline,
@@ -136,6 +137,7 @@ impl VolumePass {
         let fill = wavefront_pipeline("wavefront_fill");
         let reset = wavefront_pipeline("wavefront_reset");
         let compact = wavefront_pipeline("wavefront_compact");
+        let invalidate = wavefront_pipeline("wavefront_invalidate");
         let march_core = crate::shader::assemble(MARCH_CORE);
         let march_module = crate::shader::module(
             device,
@@ -210,11 +212,32 @@ impl VolumePass {
             fill,
             reset,
             compact,
+            invalidate,
             march,
             composite,
             slice,
             pick,
         }
+    }
+
+    pub(crate) fn invalidate(
+        &self,
+        encoder: &mut CommandEncoder,
+        scene: &BindGroup,
+        stats: &BindGroup,
+        settle: &BindGroup,
+        wavefront: &crate::wavefront::Wavefront,
+    ) {
+        let mut pass = encoder.begin_compute_pass(&ComputePassDescriptor {
+            label: Some("grana.wavefront.invalidate.pass"),
+            timestamp_writes: None,
+        });
+        pass.set_pipeline(&self.invalidate);
+        pass.set_bind_group(0, scene, &[]);
+        pass.set_bind_group(1, wavefront.build(), &[]);
+        pass.set_bind_group(2, stats, &[]);
+        pass.set_bind_group(3, settle, &[]);
+        pass.dispatch_workgroups(wavefront.tile_groups(), 1, 1);
     }
 
     pub(crate) fn fill(
