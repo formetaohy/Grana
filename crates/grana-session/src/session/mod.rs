@@ -7,6 +7,7 @@ mod derived;
 mod edit;
 mod execute;
 mod export;
+mod feed;
 mod field;
 mod import;
 mod input;
@@ -31,8 +32,8 @@ mod surface;
 mod tasks;
 use grana_i18n::task::Label;
 use std::cell::Cell;
+use std::collections::HashMap;
 use std::collections::hash_map::Entry;
-use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -62,7 +63,7 @@ use crate::command::{Edit, Export};
 use crate::document::{self, Document};
 use crate::history::{History, Snapshot, Undo};
 use crate::input::Input;
-use crate::loader::{Event as LoaderEvent, Loader};
+use crate::loader::{Accepted, Event as LoaderEvent, Loader};
 use crate::network::Watcher;
 use crate::notices::Notices;
 use crate::rate::Rate;
@@ -79,6 +80,7 @@ use crate::view::{
 };
 use crate::{Action, Analysis, Command, Inquiry, Series, Source, Stream};
 use edit::{Edits, Follow, Rollback};
+use feed::{Admission, Class, Failure, Feed};
 use field::{Fields, Recovered};
 use grana_pipeline::run::DetectRequest;
 use grana_pipeline::{
@@ -93,108 +95,13 @@ use stitch::Stitch;
 use surface::Surfaces;
 use tasks::Tasks;
 
-pub(crate) const MAX_IN_FLIGHT: usize = 8192;
-
-pub(crate) const MAX_PREFETCH: usize = MAX_IN_FLIGHT / 4;
-
-const DEMAND_BYTES: u64 = 256 << 20;
-
-const PREFETCH_BYTES: u64 = DEMAND_BYTES / 4;
-
 const DRAIN: Duration = Duration::from_millis(2);
 
-const RETRY_FLOOR: Duration = Duration::from_millis(250);
-
-const RETRY_CEILING: Duration = Duration::from_secs(60);
-
-const RETRY_STEPS: u32 = 8;
-
-const RETRY_ATTEMPTS: u32 = 8;
-
 const DECODE_REPORT: Duration = Duration::from_secs(1);
-
-#[derive(Clone, Copy)]
-enum Backoff {
-    Waiting { attempts: u32, at: Instant },
-    Halted,
-}
-
-impl Backoff {
-    fn backoff(attempts: u32) -> Duration {
-        RETRY_FLOOR
-            .saturating_mul(1 << attempts.saturating_sub(1).min(RETRY_STEPS))
-            .min(RETRY_CEILING)
-    }
-
-    fn due(&self, now: Instant) -> bool {
-        matches!(self, Self::Waiting { at, .. } if *at <= now)
-    }
-
-    fn wait(&self, now: Instant) -> Option<Duration> {
-        match self {
-            Self::Waiting { at, .. } if *at > now => Some(*at - now),
-            Self::Waiting { .. } | Self::Halted => None,
-        }
-    }
-
-    fn failed(previous: Option<Self>, now: Instant, retryable: bool) -> Self {
-        let attempts = match previous {
-            None => 1,
-            Some(Self::Waiting { attempts, .. }) => attempts.saturating_add(1),
-            Some(Self::Halted) => return Self::Halted,
-        };
-        if !retryable || attempts >= RETRY_ATTEMPTS {
-            return Self::Halted;
-        }
-        Self::Waiting {
-            attempts,
-            at: now + Self::backoff(attempts),
-        }
-    }
-
-    fn attempt(&mut self, now: Instant) -> bool {
-        let Self::Waiting { attempts, at } = self else {
-            return false;
-        };
-        if *at > now {
-            return false;
-        }
-        *at = now + Self::backoff(*attempts);
-        true
-    }
-}
 
 struct Pending {
     path: PathBuf,
     project: Project,
-}
-
-#[derive(Clone, Copy, Default)]
-struct Account {
-    held: usize,
-    bytes: u64,
-}
-
-impl Account {
-    fn of<'a>(
-        requests: impl Iterator<Item = &'a BrickRequest>,
-        bytes: impl Fn(&BrickRequest) -> u64,
-    ) -> Self {
-        let mut account = Self::default();
-        for request in requests {
-            account.add(bytes(request));
-        }
-        account
-    }
-
-    fn holds(&self, cost: u64, ceiling: u64, limit: usize) -> bool {
-        self.held < limit && self.bytes.saturating_add(cost) <= ceiling
-    }
-
-    fn add(&mut self, cost: u64) {
-        self.held += 1;
-        self.bytes = self.bytes.saturating_add(cost);
-    }
 }
 
 type Answer = Box<dyn FnOnce(&mut Session, Option<PathBuf>)>;
@@ -233,8 +140,7 @@ pub struct Session {
     channels: Option<Arc<grana_pipeline::Channels>>,
     analysis: Vec<Analysis>,
     progress: Vec<Progress>,
-    in_flight: RequestSet,
-    prefetch: HashSet<BrickRequest>,
+    feed: Feed,
     shelf: Shelf,
     abandoned: Vec<BrickRequest>,
     retries: Vec<BrickRequest>,
@@ -242,7 +148,6 @@ pub struct Session {
     reads_delivered: u64,
     reads_dropped: u64,
     decode_reported: Option<Instant>,
-    failed: HashMap<BrickRequest, Backoff>,
     bricks: Vec<(BrickRequest, PackedBrick)>,
     pending: Option<Pending>,
     inquiry: Option<Inquiry>,
@@ -345,8 +250,7 @@ impl Session {
             channels: None,
             analysis: Vec::new(),
             progress: Vec::new(),
-            in_flight: RequestSet::new(),
-            prefetch: HashSet::new(),
+            feed: Feed::new(),
             shelf: Shelf::new(),
             abandoned: Vec::new(),
             retries: Vec::new(),
@@ -354,7 +258,6 @@ impl Session {
             reads_delivered: 0,
             reads_dropped: 0,
             decode_reported: None,
-            failed: HashMap::new(),
             bricks: Vec::new(),
             pending: None,
             inquiry: None,
@@ -516,11 +419,9 @@ impl Session {
         if let Some(source) = self.source.as_ref() {
             source.invalidate();
         }
-        self.in_flight.clear();
-        self.prefetch.clear();
+        self.feed.clear();
         self.abandoned.clear();
         self.retries.clear();
-        self.failed.clear();
         self.bricks.clear();
         self.shelf.clear();
     }
@@ -531,11 +432,11 @@ impl Session {
     }
 
     pub fn pending(&self) -> usize {
-        self.in_flight.len()
+        self.feed.occupancy()
     }
 
     pub fn pending_requests(&self) -> &RequestSet {
-        &self.in_flight
+        self.feed.in_flight()
     }
 
     pub fn held_requests(&self) -> &RequestSet {
@@ -543,7 +444,7 @@ impl Session {
     }
 
     pub fn working(&self) -> bool {
-        self.loading.is_some() || !self.in_flight.is_empty() || self.running()
+        self.loading.is_some() || self.feed.occupancy() > 0 || self.running()
     }
 
     pub fn running(&self) -> bool {
@@ -757,7 +658,7 @@ impl Session {
             failure,
             name: self.document_name(),
             dirty: self.dirty(),
-            pending: self.in_flight.len(),
+            pending: self.feed.occupancy(),
             frames,
             frame_interval: interval,
             exporting,
@@ -849,10 +750,9 @@ impl Session {
     pub fn take_bricks(&mut self) -> Vec<(BrickRequest, PackedBrick)> {
         let bricks = std::mem::take(&mut self.bricks);
         for (request, brick) in &bricks {
-            self.in_flight.remove(request);
             self.shelf.hold(*request, brick.clone());
         }
-        if !bricks.is_empty() && self.in_flight.is_empty() {
+        if !bricks.is_empty() && self.feed.occupancy() == 0 {
             self.report_decode();
         }
         bricks
@@ -889,6 +789,8 @@ impl Session {
             started = self.reads_started,
             delivered = self.reads_delivered,
             dropped = self.reads_dropped,
+            window = self.feed.window(),
+            in_flight = self.feed.occupancy(),
             held = self.shelf.hits(),
             supplied = shelf.supplied,
             shelf = shelf.bytes,
@@ -908,14 +810,7 @@ impl Session {
         std::mem::take(&mut self.retries)
     }
     fn advance_retries(&mut self) {
-        let now = Instant::now();
-        let due = self
-            .failed
-            .iter()
-            .filter(|(_, state)| state.due(now))
-            .map(|(request, _)| *request)
-            .collect::<Vec<_>>();
-        self.retries.extend(due);
+        self.retries.extend(self.feed.due(Instant::now()));
     }
     pub fn retrying(&self) -> bool {
         self.retry_wait().is_some()
@@ -1072,7 +967,6 @@ impl Session {
         self.tasks.progress().or_else(|| self.surface_progress())
     }
     pub fn request(&mut self, stream: Stream<'_>) {
-        self.drain_shed();
         let served = self.plan(stream);
         self.bricks.extend(served);
     }
@@ -1090,23 +984,12 @@ impl Session {
         let reel = Reel::new(channels.pyramid().frame_count(), time);
         self.shelf.enter(time, reel.carried());
         let now = Instant::now();
-        let Self {
-            source,
-            in_flight,
-            shelf,
-            failed,
-            notices,
-            reads_started,
-            prefetch: prefetching,
-            ..
-        } = self;
-        failed.retain(|request, _| reel.live(request.time));
-        in_flight.retain(|request| reel.live(request.time));
-        prefetching.retain(|request| reel.live(request.time));
-        let Some(loader) = source.as_ref() else {
-            return served;
-        };
-        loader.plan(stream.wanted);
+        let positions = stream
+            .wanted
+            .iter()
+            .enumerate()
+            .map(|(position, request)| (*request, position))
+            .collect::<HashMap<_, _>>();
         let bytes = |request: &BrickRequest| packed_bytes(count, request.channels);
         let needed = stream
             .wanted
@@ -1114,79 +997,75 @@ impl Session {
             .filter(|request| request.time == time)
             .map(&bytes)
             .fold(0u64, u64::saturating_add);
-        shelf.demand(time, needed);
-        let mut demand = Account::of(
-            in_flight.iter().filter(|request| request.time == time),
-            bytes,
-        );
-        let mut carried = Account::of(
-            in_flight.iter().filter(|request| request.time != time),
-            bytes,
-        );
-        let mut demand_batch = Vec::with_capacity(stream.volume.len().min(MAX_IN_FLIGHT));
-        let mut prefetch_batch = Vec::with_capacity(stream.prefetch.len().min(MAX_PREFETCH));
-        let mut queued = false;
+        self.shelf.demand(time, needed);
+        let Self {
+            source,
+            feed,
+            shelf,
+            reads_started,
+            reads_dropped,
+            ..
+        } = self;
+        feed.retain_live(|request| reel.live(request.time));
+        feed.rekey(&positions);
+        let mut starved = false;
         for request in stream.volume {
-            if !reel.live(request.time) || in_flight.contains(request) {
+            if !reel.live(request.time) {
+                continue;
+            }
+            if feed.tracked(request) {
+                feed.upgrade(request);
                 continue;
             }
             if let Some(brick) = shelf.get(request) {
                 served.push((*request, brick));
                 continue;
             }
-            let cost = bytes(request);
-            if !demand.holds(cost, DEMAND_BYTES, MAX_IN_FLIGHT) {
-                queued = true;
-                continue;
+            let rank = positions[request];
+            match feed.admit(*request, Class::Demand, bytes(request), rank, now) {
+                Admission::Admitted { evicted } => {
+                    *reads_started += 1;
+                    *reads_dropped += evicted as u64;
+                }
+                Admission::Capped => starved = true,
+                Admission::Tracked => {}
             }
-            if let Some(state) = failed.get_mut(request)
-                && !state.attempt(now)
-            {
-                continue;
-            }
-            demand.add(cost);
-            in_flight.insert(*request);
-            demand_batch.push(*request);
         }
-        if !queued {
+        if !starved {
             for request in stream.prefetch {
-                if !reel.live(request.time) || in_flight.contains(request) || shelf.holds(request) {
+                if !reel.live(request.time) || shelf.holds(request) {
                     continue;
                 }
-                let cost = bytes(request);
-                if !carried.holds(cost, PREFETCH_BYTES, MAX_PREFETCH) {
-                    continue;
-                }
-                if let Some(state) = failed.get_mut(request)
-                    && !state.attempt(now)
+                let rank = positions[request];
+                if let Admission::Admitted { evicted } =
+                    feed.admit(*request, Class::Prefetch, bytes(request), rank, now)
                 {
-                    continue;
+                    *reads_started += 1;
+                    *reads_dropped += evicted as u64;
                 }
-                carried.add(cost);
-                in_flight.insert(*request);
-                prefetch_batch.push(*request);
             }
         }
-        if demand_batch.is_empty() && prefetch_batch.is_empty() {
+        let Some(loader) = source.as_ref() else {
             return served;
-        }
-        *reads_started += (demand_batch.len() + prefetch_batch.len()) as u64;
-        prefetching.extend(prefetch_batch.iter().copied());
-        if !loader.request(&demand_batch, &prefetch_batch) {
-            *source = None;
-            in_flight.clear();
-            prefetching.clear();
-            notices.say(Message::error(Notice::DatasetReaderStopped));
+        };
+        for (request, class) in feed.ready() {
+            let priority = match class {
+                Class::Demand => grana_exec::Priority::Demand,
+                Class::Prefetch => grana_exec::Priority::Background,
+            };
+            match loader.submit(priority, request) {
+                Accepted::Sent(token) => feed.reading(&request, token),
+                Accepted::Full => {
+                    feed.congested();
+                    break;
+                }
+            }
         }
         served
     }
 
     pub fn retry_wait(&self) -> Option<Duration> {
-        let now = Instant::now();
-        self.failed
-            .values()
-            .filter_map(|state| state.wait(now))
-            .min()
+        self.feed.retry_wait(Instant::now())
     }
     pub fn set_time(&mut self, time: u32) {
         let Some(scene) = self.scene.as_mut() else {
@@ -1202,9 +1081,7 @@ impl Session {
         }
         let reel = Reel::new(scene.frame_count(), time);
         self.shelf.enter(time, reel.carried());
-        self.in_flight.retain(|request| reel.live(request.time));
-        self.prefetch.retain(|request| reel.live(request.time));
-        self.failed.retain(|request, _| reel.live(request.time));
+        self.feed.retain_live(|request| reel.live(request.time));
         if let Some(source) = &self.source {
             source.set_time(time);
         }

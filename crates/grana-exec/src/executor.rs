@@ -7,7 +7,7 @@ use grana_sync::{Cancel, Condvar, Mutex, MutexGuard};
 const READ_THREADS: usize = 8;
 const WRITE_THREADS: usize = 2;
 const COMPUTE_CEILING: usize = 8;
-const SHARD_CAPACITY: usize = 256;
+const WORKER_CAPACITY: usize = 1024;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Priority {
@@ -82,6 +82,11 @@ impl Job {
     }
 }
 
+pub enum Submission {
+    Sent(Job),
+    Full,
+}
+
 struct Task {
     cancel: Cancel,
     work: Work,
@@ -104,10 +109,6 @@ impl Queue {
             .find_map(|lane| lane.pop_front())
     }
 
-    fn vacant(&self) -> bool {
-        self.lanes.iter().all(VecDeque::is_empty)
-    }
-
     fn len(&self) -> usize {
         self.lanes.iter().map(VecDeque::len).sum()
     }
@@ -117,10 +118,6 @@ impl Queue {
             lane.clear();
         }
     }
-}
-
-struct Shard {
-    queue: Mutex<Queue>,
 }
 
 fn poisoned() -> grana_i18n::Fault {
@@ -137,11 +134,17 @@ fn shut() -> grana_i18n::Fault {
     }
 }
 
-impl Shard {
-    fn lock(&self) -> Result<MutexGuard<'_, Queue>, grana_i18n::Fault> {
-        self.queue.lock().map_err(|_| poisoned())
-    }
+struct Inner {
+    queue: Mutex<Queue>,
+    capacity: usize,
+    sleeper: Mutex<()>,
+    ready: Condvar,
+    space: Condvar,
+    idle: AtomicUsize,
+    closed: AtomicBool,
+}
 
+impl Inner {
     fn lock_serve(&self) -> MutexGuard<'_, Queue> {
         self.queue.lock_or_reset(|queue| {
             let lost = queue.len();
@@ -155,16 +158,6 @@ impl Shard {
     }
 }
 
-struct Inner {
-    shards: Vec<Shard>,
-    sleeper: Mutex<()>,
-    ready: Condvar,
-    space: Condvar,
-    idle: AtomicUsize,
-    closed: AtomicBool,
-    next: AtomicUsize,
-}
-
 pub struct Executor {
     inner: Arc<Inner>,
     workers: Vec<std::thread::JoinHandle<()>>,
@@ -174,17 +167,13 @@ impl Executor {
     pub fn new(role: Role, threads: usize) -> Self {
         assert!(threads > 0, "an executor runs at least one worker");
         let inner = Arc::new(Inner {
-            shards: (0..threads)
-                .map(|_| Shard {
-                    queue: Mutex::new(Queue::default()),
-                })
-                .collect(),
+            queue: Mutex::new(Queue::default()),
+            capacity: threads * WORKER_CAPACITY,
             sleeper: Mutex::new(()),
             ready: Condvar::new(),
             space: Condvar::new(),
             idle: AtomicUsize::new(0),
             closed: AtomicBool::new(false),
-            next: AtomicUsize::new(0),
         });
         let mut workers = Vec::with_capacity(threads);
         for index in 0..threads {
@@ -192,7 +181,7 @@ impl Executor {
             workers.push(
                 std::thread::Builder::new()
                     .name(format!("grana-{}-{index}", role.name()))
-                    .spawn(move || serve(&inner, index))
+                    .spawn(move || serve(&inner))
                     .expect("an executor worker starts"),
             );
         }
@@ -210,6 +199,10 @@ impl Executor {
         &lanes[role.index()]
     }
 
+    pub fn capacity(&self) -> usize {
+        self.inner.capacity
+    }
+
     pub fn submit(
         &self,
         work: impl FnOnce(&Cancel) + Send + 'static,
@@ -223,18 +216,17 @@ impl Executor {
         work: impl FnOnce(&Cancel) + Send + 'static,
     ) -> Result<Job, grana_i18n::Fault> {
         let cancel = Cancel::new();
-        let shard = self.shard();
         let mut work = Some(work);
         loop {
             if self.inner.closed.load(Ordering::Relaxed) {
                 return Err(shut());
             }
             {
-                let mut queue = self.inner.shards[shard].lock()?;
+                let mut queue = self.lock()?;
                 if self.inner.closed.load(Ordering::Relaxed) {
                     return Err(shut());
                 }
-                if queue.len() < SHARD_CAPACITY {
+                if queue.len() < self.inner.capacity {
                     queue.push(
                         priority,
                         Task {
@@ -249,6 +241,34 @@ impl Executor {
             }
             wait_space(&self.inner);
         }
+    }
+
+    pub fn try_submit(
+        &self,
+        priority: Priority,
+        work: impl FnOnce(&Cancel) + Send + 'static,
+    ) -> Result<Submission, grana_i18n::Fault> {
+        if self.inner.closed.load(Ordering::Relaxed) {
+            return Err(shut());
+        }
+        let cancel = Cancel::new();
+        let mut queue = self.lock()?;
+        if self.inner.closed.load(Ordering::Relaxed) {
+            return Err(shut());
+        }
+        if queue.len() >= self.inner.capacity {
+            return Ok(Submission::Full);
+        }
+        queue.push(
+            priority,
+            Task {
+                cancel: cancel.clone(),
+                work: Box::new(work),
+            },
+        );
+        drop(queue);
+        self.wake();
+        Ok(Submission::Sent(Job { cancel }))
     }
 
     pub fn try_submit_batch<T, F>(
@@ -276,10 +296,9 @@ impl Executor {
         while !rest.is_empty() {
             let held = rest.len().min(size);
             let part = rest.drain(..held).collect::<Vec<T>>();
-            let shard = self.shard();
             let queued = {
-                let mut queue = self.inner.shards[shard].lock()?;
-                if queue.len() < SHARD_CAPACITY {
+                let mut queue = self.lock()?;
+                if queue.len() < self.inner.capacity {
                     let work = Arc::clone(&work);
                     let token = cancel.clone();
                     queue.push(
@@ -306,8 +325,8 @@ impl Executor {
         Ok((Job { cancel }, unsent))
     }
 
-    fn shard(&self) -> usize {
-        self.inner.next.fetch_add(1, Ordering::Relaxed) % self.inner.shards.len()
+    fn lock(&self) -> Result<MutexGuard<'_, Queue>, grana_i18n::Fault> {
+        self.inner.queue.lock().map_err(|_| poisoned())
     }
 
     fn wake(&self) {
@@ -361,8 +380,8 @@ impl Drop for Executor {
     }
 }
 
-fn serve(inner: &Inner, index: usize) {
-    while let Some(Task { cancel, work }) = take(inner, index) {
+fn serve(inner: &Inner) {
+    while let Some(Task { cancel, work }) = take(inner) {
         if let Err(fault) = crate::fault::contain(move || work(&cancel)) {
             let detail = fault.describe("a background task");
             grana_log::error!(target: "grana::exec", "{detail}");
@@ -371,12 +390,12 @@ fn serve(inner: &Inner, index: usize) {
     }
 }
 
-fn take(inner: &Inner, index: usize) -> Option<Task> {
+fn take(inner: &Inner) -> Option<Task> {
     loop {
         if inner.closed.load(Ordering::Relaxed) {
             return None;
         }
-        if let Some(task) = take_ready(inner, index) {
+        if let Some(task) = inner.lock_serve().pop() {
             notify_space(inner);
             return Some(task);
         }
@@ -386,7 +405,7 @@ fn take(inner: &Inner, index: usize) -> Option<Task> {
             inner.idle.fetch_sub(1, Ordering::SeqCst);
             return None;
         }
-        if let Some(task) = take_ready(inner, index) {
+        if let Some(task) = inner.lock_serve().pop() {
             inner.idle.fetch_sub(1, Ordering::SeqCst);
             drop(held);
             notify_space(inner);
@@ -398,22 +417,4 @@ fn take(inner: &Inner, index: usize) -> Option<Task> {
         }
         inner.idle.fetch_sub(1, Ordering::SeqCst);
     }
-}
-
-fn take_ready(inner: &Inner, index: usize) -> Option<Task> {
-    if let Some(task) = inner.shards[index].lock_serve().pop() {
-        return Some(task);
-    }
-    let count = inner.shards.len();
-    for offset in 1..count {
-        let shard = (index + offset) % count;
-        let mut queue = inner.shards[shard].lock_serve();
-        if queue.vacant() {
-            continue;
-        }
-        if let Some(task) = queue.pop() {
-            return Some(task);
-        }
-    }
-    None
 }

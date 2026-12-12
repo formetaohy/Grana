@@ -1,0 +1,10 @@
+[profile.default]
+test-threads = "num-cpus"
+
+[[profile.default.overrides]]
+filter = 'binary(slots) or binary(upload)'
+test-group = "gpu"
+retries = { backoff = "fixed", count = 6, delay = "2s" }
+
+[test-groups.gpu]
+max-threads = 1

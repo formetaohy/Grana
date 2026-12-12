@@ -56,8 +56,7 @@ pub use no_data::NoData;
 pub use noise::Noise;
 pub use occupancy::{OCCUPANCY_COLUMN, occupancy_shader};
 pub use pack::{
-    PACK, PACK_LIMIT, Pack, PackLayout, PackSpec, PackedBrick, RANGE_PAIRS, fill_is_background,
-    packed_bytes,
+    PACK, PACK_LIMIT, Pack, PackLayout, PackSpec, PackedBrick, fill_is_background, packed_bytes,
 };
 pub use prior::Illumination;
 pub(crate) use prior::Prior;

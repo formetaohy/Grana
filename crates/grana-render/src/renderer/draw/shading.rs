@@ -4,6 +4,8 @@ use crate::table::SceneTable;
 use crate::volume::CompositeFrame;
 
 pub(super) struct Stage<'a> {
+    pub(super) device: &'a Device,
+    pub(super) layouts: &'a Layouts,
     pub(super) encoder: &'a mut CommandEncoder,
     pub(super) target: &'a mut FrameTarget,
     pub(super) table: &'a SceneTable,
@@ -20,6 +22,8 @@ pub(super) struct Stage<'a> {
 
 pub(super) fn encode(stage: Stage<'_>) {
     let Stage {
+        device,
+        layouts,
         encoder,
         target,
         table,
@@ -41,6 +45,11 @@ pub(super) fn encode(stage: Stage<'_>) {
             .map(|oit| oit.begin(encoder))
             .expect("the fragment store is ready");
     }
+    let staged = features.volume && !features.slice && target.volume.is_some();
+    let compose = match staged {
+        true => Some(target.compose(device, layouts)),
+        false => None,
+    };
     let ao = target.ao.as_ref().map_or(dummy_ao, crate::ao::Ao::group);
     let oit = target.oit.as_ref().filter(|_| features.translucent);
     let oit_group = oit.map_or(dummy_oit.read_group(), Oit::read_group);
@@ -111,19 +120,30 @@ pub(super) fn encode(stage: Stage<'_>) {
             }
         }
     }
-    if features.volume
-        && !features.slice
-        && let Some(staged) = target.volume.as_ref()
-    {
+    if let Some(compose) = compose {
+        let group = target
+            .volume
+            .as_ref()
+            .expect("a composited volume frame holds its depth target")
+            .group()
+            .clone();
+        let indirect = target
+            .wavefront
+            .as_ref()
+            .expect("a composited volume frame holds its wavefront")
+            .indirect()
+            .clone();
         volume_pass.composite(
             encoder,
             CompositeFrame {
                 target: target.scene.color(),
                 region,
                 scene: table.group(slot),
-                volume: staged.group(),
+                volume: &group,
                 oit: oit_group,
                 lane,
+                compose: &compose,
+                indirect: &indirect,
             },
         );
     }

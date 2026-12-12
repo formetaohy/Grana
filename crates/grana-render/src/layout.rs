@@ -38,6 +38,7 @@ pub(crate) struct Layouts {
     pub wavefront_stats: BindGroupLayout,
     pub wavefront_settle: BindGroupLayout,
     pub wavefront_march: BindGroupLayout,
+    pub wavefront_compose: BindGroupLayout,
     pub volume_march: PipelineLayout,
     pub volume_pick: PipelineLayout,
     pub volume_wavefront: PipelineLayout,
@@ -272,6 +273,16 @@ impl Layouts {
                 storage(1, ShaderStages::COMPUTE, false),
                 storage(2, ShaderStages::COMPUTE, false),
                 storage(3, ShaderStages::COMPUTE, false),
+                storage(4, ShaderStages::COMPUTE, false),
+            ],
+        });
+        let wavefront_compose = device.create_bind_group_layout(&BindGroupLayoutDescriptor {
+            label: Some("grana.wavefront.compose.layout"),
+            entries: &[
+                storage(0, ShaderStages::VERTEX_FRAGMENT, true),
+                storage(1, ShaderStages::VERTEX_FRAGMENT, true),
+                storage(2, ShaderStages::VERTEX_FRAGMENT, true),
+                storage(3, ShaderStages::VERTEX_FRAGMENT, true),
             ],
         });
         let wavefront_read = device.create_bind_group_layout(&BindGroupLayoutDescriptor {
@@ -322,7 +333,6 @@ impl Layouts {
                 storage(1, ShaderStages::COMPUTE, true),
                 storage(2, ShaderStages::COMPUTE, true),
                 storage_texture(3, ShaderStages::COMPUTE),
-                storage(4, ShaderStages::COMPUTE, false),
             ],
         });
         let volume_march = device.create_pipeline_layout(&PipelineLayoutDescriptor {
@@ -369,6 +379,7 @@ impl Layouts {
                 None,
                 Some(&oit_read),
                 Some(&lane_read),
+                Some(&wavefront_compose),
             ],
             immediate_size: 0,
         });
@@ -471,6 +482,7 @@ impl Layouts {
             wavefront_stats,
             wavefront_settle,
             wavefront_march,
+            wavefront_compose,
             volume_march,
             volume_pick,
             volume_wavefront,

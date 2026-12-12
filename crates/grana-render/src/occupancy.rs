@@ -1,19 +1,15 @@
 use bytemuck::cast_slice;
-use grana_volume::{PACK_LIMIT, RANGE_PAIRS};
+use grana_volume::OCCUPANCY_COLUMN;
 use wgpu::{Buffer, BufferDescriptor, BufferUsages, Device};
 
 use grana_gpu::Upload;
 
-pub(crate) const COMPONENT_WORDS: usize = RANGE_PAIRS;
-
-pub(crate) const PACK_WORDS: usize = PACK_LIMIT * COMPONENT_WORDS;
-
-pub(crate) fn stride(packs: usize) -> usize {
-    packs * PACK_WORDS
+pub(crate) fn stride(channels: usize) -> usize {
+    channels * OCCUPANCY_COLUMN
 }
 
-pub(crate) fn bytes(slots: usize, packs: usize) -> u64 {
-    (slots * stride(packs) * size_of::<u32>()) as u64
+pub(crate) fn bytes(slots: usize, channels: usize) -> u64 {
+    (slots * stride(channels) * size_of::<u32>()) as u64
 }
 
 pub(crate) struct Occupancy {
@@ -21,40 +17,40 @@ pub(crate) struct Occupancy {
     columns: Vec<u32>,
     dirty: Vec<u32>,
     slots: usize,
-    packs: usize,
+    channels: usize,
 }
 
 impl Occupancy {
-    pub(crate) fn new(device: &Device, slots: usize, packs: usize) -> Self {
+    pub(crate) fn new(device: &Device, slots: usize, channels: usize) -> Self {
         assert!(
             slots > 0,
             "an occupancy table covers at least one brick slot"
         );
         assert!(
-            (1..=PACK_LIMIT).contains(&packs),
-            "an occupancy table covers the packs of the dataset"
+            channels > 0,
+            "an occupancy table covers at least one channel"
         );
         let buffer = device.create_buffer(&BufferDescriptor {
             label: Some("grana.brick.occupancy"),
-            size: bytes(slots, packs),
+            size: bytes(slots, channels),
             usage: BufferUsages::STORAGE | BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
         Self {
             buffer,
-            columns: vec![0; slots * stride(packs)],
+            columns: vec![0; slots * stride(channels)],
             dirty: Vec::new(),
             slots,
-            packs,
+            channels,
         }
     }
 
     pub(crate) fn bytes(&self) -> u64 {
-        bytes(self.slots, self.packs)
+        bytes(self.slots, self.channels)
     }
 
     pub(crate) fn stride(&self) -> usize {
-        stride(self.packs)
+        stride(self.channels)
     }
 
     pub(crate) fn buffer(&self) -> &Buffer {
@@ -85,7 +81,7 @@ impl Occupancy {
         assert_eq!(
             columns.len(),
             stride,
-            "an adopted occupancy slot holds one stride per pack"
+            "an adopted occupancy slot holds one column per channel"
         );
         assert!(
             (slot as usize) < self.slots,
@@ -95,17 +91,22 @@ impl Occupancy {
         self.columns[start..start + columns.len()].copy_from_slice(columns);
     }
 
-    pub(crate) fn stage(&mut self, slot: u32, pack: usize, ranges: &[(u16, u16); RANGE_PAIRS]) {
+    pub(crate) fn stage(&mut self, slot: u32, channel: usize, ranges: &[(u16, u16)]) {
         assert!(
             (slot as usize) < self.slots,
             "an occupancy slot lies inside the table"
         );
-        assert!(
-            pack < self.packs,
-            "an occupancy pack names one of the channel packs"
+        assert_eq!(
+            ranges.len(),
+            OCCUPANCY_COLUMN,
+            "a staged occupancy column holds one range per word"
         );
-        let start = slot as usize * self.stride() + pack * PACK_WORDS;
-        for (word, (low, high)) in self.columns[start..start + PACK_WORDS]
+        assert!(
+            channel < self.channels,
+            "an occupancy channel lies inside the table"
+        );
+        let start = slot as usize * self.stride() + channel * OCCUPANCY_COLUMN;
+        for (word, (low, high)) in self.columns[start..start + OCCUPANCY_COLUMN]
             .iter_mut()
             .zip(ranges)
         {

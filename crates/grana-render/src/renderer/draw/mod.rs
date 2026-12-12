@@ -120,6 +120,8 @@ pub(super) fn encode(stage: Stage<'_>, marks: &mut Marks<'_>) {
     );
     marks.at(encoder);
     shading::encode(shading::Stage {
+        device,
+        layouts,
         encoder,
         target,
         table,

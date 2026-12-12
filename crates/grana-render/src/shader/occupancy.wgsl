@@ -1,8 +1,7 @@
 @group(4) @binding(0) var<storage, read> occupied: array<u32>;
 
-fn occupancy_pair(slot: u32, pack: u32, component: u32, word: u32) -> vec2<u32> {
-    let base = slot * u32(frame.occupancy.y + 0.5) + pack * PACK * OCCUPANCY_COLUMN
-        + component * OCCUPANCY_COLUMN + word;
+fn occupancy_pair(slot: u32, channel: u32, word: u32) -> vec2<u32> {
+    let base = slot * u32(frame.occupancy.y + 0.5) + channel * OCCUPANCY_COLUMN + word;
     let packed = occupied[base];
     return vec2<u32>(packed & 0xffffu, packed >> 16u);
 }
@@ -35,7 +34,7 @@ fn spot_empty_range(spot: Spot, word: u32) -> bool {
             if (channel == CHANNEL_NONE || !channel_active(channel)) {
                 continue;
             }
-            let range = occupancy_pair(spot.tap.slot, pack, component, word);
+            let range = occupancy_pair(spot.tap.slot, channel, word);
             if (range.x > range.y || !channel_empty_range(channel, range)) {
                 return false;
             }

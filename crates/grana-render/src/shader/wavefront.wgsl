@@ -4,6 +4,7 @@ const TILE: u32 = 256u;
 @group(1) @binding(1) var<storage, read_write> wavefront: array<u32>;
 @group(1) @binding(2) var<storage, read_write> control: Control;
 @group(1) @binding(3) var<storage, read_write> invalidations: array<u32>;
+@group(1) @binding(4) var<storage, read_write> tile_list: array<u32>;
 
 @group(2) @binding(0) var<storage, read_write> freeze_tiles: array<atomic<u32>>;
 @group(2) @binding(1) var<storage, read_write> settle_states: array<atomic<u32>>;
@@ -139,18 +140,40 @@ fn settle_freeze(slot: u32, pixel: vec2<i32>, empty: bool) {
     settle_mark(slot, SETTLE_LIVE);
 }
 
-var<workgroup> scan: array<u32, TILE>;
-
-fn write_control(count: u32) {
+fn write_control(count: u32, mode: u32, instances: u32) {
     control.x = clamp((count + MARCH_TILE - 1u) / MARCH_TILE, 1u, GROUP_LIMIT);
     control.y = 1u;
     control.z = 1u;
     control.count = count;
+    control.mode = mode;
+    control.draw_vertices = 4u;
+    control.draw_instances = instances;
+    control.draw_first = 0u;
+    control.draw_base = 0u;
+}
+
+@compute @workgroup_size(1)
+fn wavefront_fill() {
+    write_control(
+        wavefront_pixel_count(),
+        CONTROL_IDENTITY,
+        freeze_tile_count(),
+    );
 }
 
 @compute @workgroup_size(1)
 fn wavefront_reset() {
     atomicStore(&live_count[0], 0u);
+    atomicStore(&live_count[1], 0u);
+}
+
+@compute @workgroup_size(1)
+fn wavefront_finalize() {
+    write_control(
+        atomicLoad(&live_count[0]),
+        CONTROL_COMPACTED,
+        atomicLoad(&live_count[1]),
+    );
 }
 
 @compute @workgroup_size(64)
@@ -177,21 +200,6 @@ fn wavefront_invalidate(
     }
 }
 
-@compute @workgroup_size(256)
-fn wavefront_fill(
-    @builtin(global_invocation_id) id: vec3<u32>,
-    @builtin(num_workgroups) groups: vec3<u32>,
-) {
-    if (id.x == 0u) {
-        write_control(wavefront_pixel_count());
-    }
-    let total = wavefront_pixel_count();
-    let stride = groups.x * 256u;
-    for (var index = id.x; index < total; index = index + stride) {
-        wavefront[index] = index;
-    }
-}
-
 fn tile_frozen(tile: u32) -> bool {
     return atomicLoad(&freeze_tiles[tile]) >= freeze_tile_capacity(tile);
 }
@@ -204,9 +212,10 @@ fn tile_pixel(tile_width: u32, origin: vec2<u32>, width: u32, index: u32) -> u32
     return (origin.y + index / tile_width) * width + origin.x + index % tile_width;
 }
 
+var<workgroup> scan: array<u32, 64>;
 var<workgroup> flags: array<u32, 256>;
 var<workgroup> offsets: array<u32, 256>;
-var<workgroup> reserved: array<u32, 1>;
+var<workgroup> reserved: array<u32, 2>;
 
 fn tile_scan_small(lane: u32) {
     for (var shift = 1u; shift < 64u; shift = shift << 1u) {
@@ -251,6 +260,14 @@ fn wavefront_compact(
         if (tile_frozen(tile)) {
             continue;
         }
+        if (id.x == 0u) {
+            reserved[1] = atomicAdd(&live_count[1], 1u);
+        }
+        workgroupBarrier();
+        if (id.x == 0u) {
+            tile_list[reserved[1]] = tile;
+        }
+        workgroupBarrier();
         if (tile_full_live(tile)) {
             if (id.x == 0u) {
                 reserved[0] = atomicAdd(&live_count[0], capacity);
@@ -302,8 +319,5 @@ fn wavefront_compact(
             }
         }
         workgroupBarrier();
-    }
-    if (id.x == 0u) {
-        write_control(atomicLoad(&live_count[0]));
     }
 }

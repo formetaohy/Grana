@@ -2,6 +2,39 @@
 
 @group(5) @binding(0) var<storage, read> lane_records: array<vec4<f32>>;
 
+@group(6) @binding(0) var<storage, read> control: Control;
+@group(6) @binding(1) var<storage, read> tile_list: array<u32>;
+@group(6) @binding(2) var<storage, read> settle_states: array<u32>;
+@group(6) @binding(3) var<storage, read> wavefront: array<u32>;
+
+struct ComposeOutput {
+    @builtin(position) clip_position: vec4<f32>,
+    @location(0) ndc: vec2<f32>,
+}
+
+@vertex
+fn vs_compose(
+    @builtin(vertex_index) vertex: u32,
+    @builtin(instance_index) instance: u32,
+) -> ComposeOutput {
+    let across = freeze_tile_count_x();
+    let tile = select(tile_list[instance], instance, control.mode == CONTROL_IDENTITY);
+    let at = vec2<u32>(tile % across, tile / across) * FREEZE_TILE;
+    let width = min(FREEZE_TILE, wavefront_width() - at.x);
+    let height = min(FREEZE_TILE, wavefront_height() - at.y);
+    let corner = vec2<f32>(f32(vertex % 2u), f32(vertex / 2u));
+    let coverage = vec2<f32>(f32(width), f32(height));
+    let point = vec2<f32>(at) + corner * coverage;
+    let ndc = vec2<f32>(
+        point.x / frame.viewport.z * 2.0 - 1.0,
+        1.0 - point.y / frame.viewport.w * 2.0,
+    );
+    var output: ComposeOutput;
+    output.clip_position = vec4<f32>(ndc, 0.0, 1.0);
+    output.ndc = ndc;
+    return output;
+}
+
 struct Slab {
     colour: vec3<f32>,
     opacity: f32,
@@ -38,6 +71,13 @@ fn resolve_slab(clip_position: vec4<f32>) -> Slab {
 
 @fragment
 fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
+    if (control.mode != CONTROL_IDENTITY) {
+        let at = vec2<i32>(input.clip_position.xy);
+        let state = settle_states[pixel_slot(at)] & SETTLE_STATE_MASK;
+        if (state >= SETTLE_FROZEN) {
+            discard;
+        }
+    }
     let slab = resolve_slab(input.clip_position);
     let layers = append_residual(gather_layers(input.clip_position), input.clip_position);
     var boundary = 0u;
@@ -63,4 +103,3 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
     }
     return vec4<f32>(radiance, 1.0 - transmittance);
 }
-

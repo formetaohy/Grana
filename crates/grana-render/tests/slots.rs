@@ -105,6 +105,21 @@ impl Bench<'_> {
     }
 
     fn draw_once(&mut self, slot: SlotId, camera: &Camera, time: u32) -> FrameInfo {
+        self.draw_with(
+            slot,
+            camera,
+            time,
+            Delivery::assured(std::num::NonZeroU32::new(1).expect("one sample is positive")),
+        )
+    }
+
+    fn draw_with(
+        &mut self,
+        slot: SlotId,
+        camera: &Camera,
+        time: u32,
+        delivery: Delivery,
+    ) -> FrameInfo {
         let targets = grana_engine::plan_with(
             &self.stage.scene,
             Some(Lens {
@@ -134,9 +149,7 @@ impl Bench<'_> {
                     clip: self.stage.scene.clip,
                     exposure: self.stage.scene.exposure,
                     scene: &frame,
-                    delivery: Delivery::assured(
-                        std::num::NonZeroU32::new(1).expect("one sample is positive"),
-                    ),
+                    delivery,
                 }),
             )
             .expect("the fixture frame draws")
@@ -152,6 +165,22 @@ impl Bench<'_> {
             }
             self.pump(&mut packed);
             assert!(Instant::now() < deadline, "the slot frame never draws");
+        }
+    }
+
+    fn converge(&mut self, slot: SlotId, camera: &Camera, time: u32) -> FrameInfo {
+        let mut packed = Vec::new();
+        let deadline = Instant::now() + TIMEOUT;
+        loop {
+            let info = self.draw_with(slot, camera, time, Delivery::IMMEDIATE);
+            if info.terminal() {
+                return info;
+            }
+            self.pump(&mut packed);
+            assert!(
+                Instant::now() < deadline,
+                "the judged frame never converges: {info:?}"
+            );
         }
     }
 }
@@ -596,5 +625,80 @@ fn slots_stream_independent_times() {
     assert!(
         primary_again.drawn,
         "the primary slot still draws its own time after the second time streamed"
+    );
+}
+
+#[test]
+fn settled_frame_freezes_and_recovers() {
+    let Some(headless) = Headless::shared().ok() else {
+        return;
+    };
+    let Some(stage) = arena() else {
+        return;
+    };
+    let device = &headless.device;
+    let queue = &headless.queue;
+    let pyramid = stage.image.pyramid().clone();
+    let budget = headless.ledger().total();
+    let world = stage.scene.dataset.world_size();
+    let mut camera = Camera::new(35.0);
+    camera.fit(world, 1.0);
+    let (_texture, view) = draw_texture(device);
+    let mut renderer = renderer(&headless);
+    renderer
+        .set_dataset(device, &pyramid, budget, SIZE, grana_render::Demand::full())
+        .expect("the renderer holds the fixture dataset");
+    let mut cache = Cache::new();
+    let settled = {
+        let mut bench = Bench {
+            renderer: &mut renderer,
+            device,
+            queue,
+            stage: &stage,
+            cache: &mut cache,
+            target: &view,
+        };
+        bench.converge(SlotId::PRIMARY, &camera, stage.scene.time())
+    };
+    assert!(
+        settled.terminal(),
+        "the judged frame reaches a terminal refinement: {settled:?}"
+    );
+    assert!(
+        settled.frozen > 0,
+        "the settled frame froze at least one pixel through the wavefront scan: {settled:?}"
+    );
+    let image = picture(&mut renderer, device, queue, SlotId::PRIMARY, &stage.scene);
+    assert!(
+        image.iter().any(|code| *code != 0),
+        "the settled picture holds content"
+    );
+    let again = picture(&mut renderer, device, queue, SlotId::PRIMARY, &stage.scene);
+    assert_eq!(again, image, "the terminal picture reproduces byte-exactly");
+    let mut shifted = camera.clone();
+    shifted.orbit(Vec2::new(0.2, 0.0));
+    let recovered = {
+        let mut bench = Bench {
+            renderer: &mut renderer,
+            device,
+            queue,
+            stage: &stage,
+            cache: &mut cache,
+            target: &view,
+        };
+        bench.converge(SlotId::PRIMARY, &shifted, stage.scene.time())
+    };
+    assert!(
+        recovered.terminal(),
+        "the frame re-converges after the camera moves: {recovered:?}"
+    );
+    let moved = picture(&mut renderer, device, queue, SlotId::PRIMARY, &stage.scene);
+    assert_ne!(
+        moved, image,
+        "the moved camera presents its own converged picture"
+    );
+    assert!(
+        moved.iter().any(|code| *code != 0),
+        "the recovered picture holds content"
     );
 }

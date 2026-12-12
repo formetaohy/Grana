@@ -17,8 +17,8 @@ struct TemporalData {
 @group(2) @binding(2) var<storage, read_write> stream_counts: array<atomic<u32>>;
 @group(2) @binding(3) var<storage, read_write> stream_squares: array<vec4<f32>>;
 
-@group(3) @binding(1) var<storage, read> wavefront_pixels: array<u32>;
-@group(3) @binding(2) var<storage, read> wavefront_control: Control;
+@group(3) @binding(1) var<storage, read> wavefront: array<u32>;
+@group(3) @binding(2) var<storage, read> control: Control;
 
 const COUNT_SHIFT: u32 = 16u;
 const COUNT_LIMIT: u32 = 0xffffu;
@@ -39,8 +39,8 @@ fn cs_main(
     @builtin(num_workgroups) groups: vec3<u32>,
 ) {
     let stride = groups.x * MARCH_TILE;
-    for (var serial = id.x; serial < wavefront_control.count; serial = serial + stride) {
-        let slot = wavefront_pixels[serial];
+    for (var serial = id.x; serial < control.count; serial = serial + stride) {
+        let slot = wavefront_slot(serial);
         let pixel = wavefront_pixel(slot);
         let tiled = freeze_tile_index(slot);
         let held_counts = atomicLoad(&stream_counts[slot]);

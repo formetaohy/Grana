@@ -8,7 +8,8 @@ use grana_i18n::task::Label;
 use grana_pipeline::surface::{self, Cache, Outcome};
 use grana_scene::{ObjectFrame, Scene};
 
-use super::{Backoff, Session};
+use super::Session;
+use super::feed::Backoff;
 use crate::task::Progress;
 
 const TRIES: u32 = 3;

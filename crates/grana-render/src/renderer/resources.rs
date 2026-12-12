@@ -1,6 +1,6 @@
 use grana_volume::{
-    BRICK_SIDE, BrickCoord, BrickGrid, BrickRequest, ChannelSet, Damage, PADDED_SIDE, Pack,
-    PackedBrick, Reel,
+    BRICK_SIDE, BrickCoord, BrickGrid, BrickRequest, ChannelSet, Damage, OCCUPANCY_COLUMN,
+    PADDED_SIDE, Pack, PackSpec, PackedBrick, Reel,
 };
 
 use crate::atlas::ResidentBrick;
@@ -87,7 +87,7 @@ impl Resources {
             plan.slots(),
         );
         let slots = atlas.slots();
-        let occupancy = Occupancy::new(device, slots, pyramid.pack_layout().pack_count());
+        let occupancy = Occupancy::new(device, slots, pyramid.channel_count());
         let arena = BrickArena::new(device, pyramid, plan.record_limit())
             .expect("the record share holds the coarsest level");
         let level_group = device.create_bind_group(&BindGroupDescriptor {
@@ -351,7 +351,7 @@ impl Resources {
                     if refresh || !scope.covers(total) {
                         for (pack, block) in packed.packs() {
                             staged.push((pack, slot, position));
-                            occupy(occupancy, slot, pack, block);
+                            occupy(occupancy, &pyramid.pack_layout().packs()[pack], slot, block);
                         }
                         occupancy.touch(slot);
                         generation += 1;
@@ -416,7 +416,12 @@ impl Resources {
             occupancy.reset(*slot);
             for (pack, block) in packed.packs() {
                 staged.push((pack, *slot, position));
-                occupy(occupancy, *slot, pack, block);
+                occupy(
+                    occupancy,
+                    &pyramid.pack_layout().packs()[pack],
+                    *slot,
+                    block,
+                );
             }
             occupancy.touch(*slot);
             atlas.assign(
@@ -604,8 +609,20 @@ fn forget_hollows(
     }
 }
 
-fn occupy(occupancy: &mut Occupancy, slot: u32, pack: usize, block: &Pack) {
-    occupancy.stage(slot, pack, block.ranges());
+fn occupy(occupancy: &mut Occupancy, spec: &PackSpec, slot: u32, block: &Pack) {
+    let column = OCCUPANCY_COLUMN;
+    assert_eq!(
+        block.ranges().len(),
+        spec.channels().len() * column,
+        "a packed brick carries one dense occupancy column per component"
+    );
+    for (component, channel) in spec.channels().iter().enumerate() {
+        occupancy.stage(
+            slot,
+            *channel,
+            &block.ranges()[component * column..(component + 1) * column],
+        );
+    }
 }
 
 fn stage(

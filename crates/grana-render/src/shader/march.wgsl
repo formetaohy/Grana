@@ -430,18 +430,6 @@ struct MarchState {
 const MARCH_STARTED: u32 = 1u;
 const MARCH_DONE: u32 = 2u;
 
-fn load_lanes(pixel: vec2<i32>) {
-    let stride = lane_stride();
-    let base = pixel_slot(pixel) * stride;
-    for (var channel = 0u; channel < stride; channel += 1u) {
-        if (channel_active(channel)) {
-            lane_state[channel] = lane_records[base + channel];
-        } else {
-            lane_state[channel] = empty_lane(channel);
-        }
-    }
-}
-
 fn store_raw_lanes(pixel: vec2<i32>) {
     let stride = lane_stride();
     let base = pixel_slot(pixel) * stride;
@@ -637,11 +625,10 @@ fn march_segment(pixel: vec2<i32>, resolution: Resolution, phase: f32, state: pt
     return march;
 }
 
-fn march_volume(pixel: vec2<i32>, resolution: Resolution, phase: f32) -> March {
-    var state = MarchState(0.0, 0.0, 0.0, 0u, 0u, 0u, 0u, 0u);
-    var march = march_segment(pixel, resolution, phase, &state);
-    for (var segment = 1u; segment < frame.bounds.z && (state.flags & MARCH_DONE) == 0u; segment += 1u) {
-        march = march_segment(pixel, resolution, phase, &state);
+fn march_volume(pixel: vec2<i32>, resolution: Resolution, phase: f32, state: ptr<function, MarchState>) -> March {
+    var march = march_segment(pixel, resolution, phase, state);
+    for (var segment = 1u; segment < frame.bounds.z && ((*state).flags & MARCH_DONE) == 0u; segment += 1u) {
+        march = march_segment(pixel, resolution, phase, state);
     }
     return march;
 }

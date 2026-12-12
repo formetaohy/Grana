@@ -3,6 +3,22 @@ struct Control {
     y: u32,
     z: u32,
     count: u32,
+    mode: u32,
+    draw_vertices: u32,
+    draw_instances: u32,
+    draw_first: u32,
+    draw_base: u32,
+}
+
+const CONTROL_IDENTITY: u32 = 0u;
+
+const CONTROL_COMPACTED: u32 = 1u;
+
+fn wavefront_slot(serial: u32) -> u32 {
+    if (control.mode == CONTROL_IDENTITY) {
+        return serial;
+    }
+    return wavefront[serial];
 }
 
 const MARCH_TILE: u32 = 64u;

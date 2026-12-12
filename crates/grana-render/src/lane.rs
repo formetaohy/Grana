@@ -1,6 +1,5 @@
 use wgpu::{
-    BindGroup, BindGroupDescriptor, BindGroupEntry, Buffer, BufferDescriptor, BufferUsages,
-    CommandEncoder, Device,
+    BindGroup, BindGroupDescriptor, BindGroupEntry, Buffer, BufferDescriptor, BufferUsages, Device,
 };
 
 use crate::layout::Layouts;
@@ -15,7 +14,6 @@ pub(crate) fn bytes_of(size: [u32; 2], lanes: usize) -> u64 {
 }
 
 pub(crate) struct Lanes {
-    buffer: Buffer,
     write: BindGroup,
     read: BindGroup,
     bytes: u64,
@@ -33,12 +31,11 @@ impl Lanes {
         let buffer = device.create_buffer(&BufferDescriptor {
             label: Some("grana.lanes"),
             size: bytes,
-            usage: BufferUsages::STORAGE | BufferUsages::COPY_DST,
+            usage: BufferUsages::STORAGE,
             mapped_at_creation: false,
         });
         let (write, read) = groups(device, layouts, &buffer);
         Self {
-            buffer,
             write,
             read,
             bytes,
@@ -60,10 +57,6 @@ impl Lanes {
 
     pub(crate) fn read(&self) -> BindGroup {
         self.read.clone()
-    }
-
-    pub(crate) fn clear(&self, encoder: &mut CommandEncoder) {
-        encoder.clear_buffer(&self.buffer, 0, None);
     }
 }
 

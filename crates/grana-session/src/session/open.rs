@@ -730,7 +730,7 @@ impl Session {
     }
 
     pub(super) fn poll_source(&mut self) -> bool {
-        let mut repaint = self.drain_shed();
+        let mut repaint = false;
         let deadline = Instant::now() + DRAIN;
         while Instant::now() < deadline {
             let Some(event) = self.source.as_ref().and_then(Loader::poll) else {
@@ -787,16 +787,14 @@ impl Session {
                     data,
                 } => {
                     if !self.stale(generation) {
-                        self.in_flight.remove(&request);
-                        self.failed.remove(&request);
+                        let class = self.feed.delivered(&request);
                         self.reads_delivered += 1;
                         self.transfer.record(bytes, Instant::now());
-                        let prefetched = self.prefetch.remove(&request);
                         let current = self
                             .scene
                             .as_ref()
                             .is_some_and(|scene| scene.time() == request.time);
-                        if prefetched && !current {
+                        if class == Some(Class::Prefetch) && !current {
                             self.shelf.hold_prefetched(request, data.clone());
                         }
                         self.bricks.push((request, data));
@@ -809,21 +807,21 @@ impl Session {
                     retryable,
                 } => {
                     if !self.stale(generation) {
-                        self.in_flight.remove(&request);
-                        let prefetched = self.prefetch.remove(&request);
-                        let now = Instant::now();
-                        let previous = self.failed.get(&request).copied();
-                        self.failed
-                            .insert(request, Backoff::failed(previous, now, retryable));
-                        if !prefetched {
-                            self.abandoned.push(request);
-                        }
-                        if !retryable {
-                            grana_log::warn!(target: "grana::session", %detail, "a volume region cannot be read");
-                        }
-                        if previous.is_none() && !prefetched {
-                            self.notices
-                                .say(Message::error(Notice::VolumeRegionUnread(detail)));
+                        match self.feed.failed(&request, retryable, Instant::now()) {
+                            Failure::Untracked => {}
+                            Failure::Waiting { prefetched, first }
+                            | Failure::Halted { prefetched, first } => {
+                                if !prefetched {
+                                    self.abandoned.push(request);
+                                }
+                                if !retryable {
+                                    grana_log::warn!(target: "grana::session", %detail, "a volume region cannot be read");
+                                }
+                                if first && !prefetched {
+                                    self.notices
+                                        .say(Message::error(Notice::VolumeRegionUnread(detail)));
+                                }
+                            }
                         }
                     }
                 }
@@ -842,10 +840,8 @@ impl Session {
                     self.scene = None;
                     self.source = None;
                     self.channels = None;
-                    self.in_flight.clear();
-                    self.prefetch.clear();
+                    self.feed.clear();
                     self.abandoned.clear();
-                    self.failed.clear();
                     self.project = None;
                     self.baseline = None;
                     self.fingerprint = None;
@@ -863,29 +859,6 @@ impl Session {
         self.source
             .as_ref()
             .is_none_or(|source| source.generation() != generation)
-    }
-
-    pub(super) fn drain_shed(&mut self) -> bool {
-        let Some(source) = self.source.as_ref() else {
-            return false;
-        };
-        let shed = match source.take_shed() {
-            Ok(shed) => shed,
-            Err(fault) => {
-                grana_log::alert!("{fault}");
-                return false;
-            }
-        };
-        if shed.is_empty() {
-            return false;
-        }
-        for request in shed {
-            if self.in_flight.remove(&request) {
-                self.prefetch.remove(&request);
-                self.reads_dropped += 1;
-            }
-        }
-        true
     }
 
     fn remember_open(&mut self, source: Option<&Source>, name: &str, series: usize) {

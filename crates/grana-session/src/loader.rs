@@ -1,11 +1,10 @@
-use std::collections::HashSet;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering as AtomicOrdering};
 
-use grana_sync::{Mutex, RwLock};
+use grana_sync::RwLock;
 
-use grana_exec::{Cancel, Executor, Pipe, Poll, Priority, Role, Sender};
+use grana_exec::{Cancel, Executor, Pipe, Poll, Priority, Role, Sender, Submission};
 use grana_image::{Format, Image, Plate, Series, Source};
 use grana_pipeline::Channels;
 use grana_scene::Drifts;
@@ -19,10 +18,6 @@ fn poisoned(_: grana_sync::Poisoned) -> grana_i18n::Fault {
 }
 
 const INBOX: usize = 1024;
-
-const SHED_CAPACITY: usize = crate::session::MAX_IN_FLIGHT + crate::session::MAX_PREFETCH;
-
-const BATCH: usize = 2;
 
 pub struct Opened {
     pub name: String,
@@ -60,6 +55,11 @@ pub enum Event {
     Failed(grana_i18n::Fault),
 }
 
+pub enum Accepted {
+    Sent(Cancel),
+    Full,
+}
+
 pub struct Loader {
     events: Pipe<Event>,
     sender: Sender<Event>,
@@ -74,9 +74,6 @@ struct Shared {
     drifts: RwLock<Drifts>,
     channels: RwLock<Option<Arc<Channels>>>,
     generation: AtomicU64,
-    wanted: RwLock<HashSet<BrickRequest>>,
-    planned: Mutex<Vec<BrickRequest>>,
-    shed: Mutex<Vec<BrickRequest>>,
     closed: AtomicBool,
 }
 
@@ -89,37 +86,6 @@ impl Shared {
     fn live(&self, time: u32) -> bool {
         self.reel().is_none_or(|reel| reel.live(time))
     }
-
-    fn set_plan(&self, wanted: &[BrickRequest]) -> Result<(), grana_i18n::Fault> {
-        let mut planned = self.planned.lock().map_err(poisoned)?;
-        if planned.as_slice() == wanted {
-            return Ok(());
-        }
-        {
-            let mut held = self.wanted.write().map_err(poisoned)?;
-            held.clear();
-            held.extend(wanted.iter().copied());
-        }
-        planned.clear();
-        planned.extend_from_slice(wanted);
-        Ok(())
-    }
-
-    fn wants(&self, request: &BrickRequest) -> Result<bool, grana_i18n::Fault> {
-        Ok(self.wanted.read().map_err(poisoned)?.contains(request))
-    }
-
-    fn shed(&self, request: BrickRequest) -> Result<bool, grana_i18n::Fault> {
-        let mut shed = self.shed.lock().map_err(poisoned)?;
-        if shed.contains(&request) {
-            return Ok(true);
-        }
-        if shed.len() >= SHED_CAPACITY {
-            return Ok(false);
-        }
-        shed.push(request);
-        Ok(true)
-    }
 }
 
 fn superseded(shared: &Shared, generation: u64, time: u32, cancel: &Cancel) -> bool {
@@ -129,46 +95,35 @@ fn superseded(shared: &Shared, generation: u64, time: u32, cancel: &Cancel) -> b
         || !shared.live(time)
 }
 
-struct Losses {
+struct Loss {
     generation: u64,
-    pending: Mutex<HashSet<BrickRequest>>,
+    request: BrickRequest,
     events: Sender<Event>,
+    disarmed: AtomicBool,
 }
 
-impl Losses {
-    fn track(generation: u64, batch: &[BrickRequest], events: Sender<Event>) -> Arc<Self> {
-        Arc::new(Self {
-            generation,
-            pending: Mutex::new(batch.iter().copied().collect()),
-            events,
-        })
+impl Loss {
+    fn disarm(&self) {
+        self.disarmed.store(true, AtomicOrdering::Relaxed);
     }
+}
 
-    fn discard(&self, request: &BrickRequest) {
-        self.pending.lock_or_reset(|_| {}).remove(request);
-    }
-
-    fn report(request: BrickRequest, generation: u64, events: &Sender<Event>) {
-        if !events.offer(Event::ReadFailed {
-            generation,
-            request,
+impl Drop for Loss {
+    fn drop(&mut self) {
+        if self.disarmed.load(AtomicOrdering::Relaxed) {
+            return;
+        }
+        if !self.events.offer(Event::ReadFailed {
+            generation: self.generation,
+            request: self.request,
             detail: "the brick read task was lost".to_string(),
             retryable: true,
         }) {
             grana_log::alert!(
                 "the brick read task for level {} at {:?} was lost and its report could not be queued",
-                request.level,
-                request.coord
+                self.request.level,
+                self.request.coord
             );
-        }
-    }
-}
-
-impl Drop for Losses {
-    fn drop(&mut self) {
-        let pending = self.pending.lock_or_reset(|_| {});
-        for request in pending.iter() {
-            Self::report(*request, self.generation, &self.events);
         }
     }
 }
@@ -199,9 +154,6 @@ impl Loader {
             drifts: RwLock::new(Drifts::new()),
             channels: RwLock::new(None),
             generation: AtomicU64::new(0),
-            wanted: RwLock::new(HashSet::new()),
-            planned: Mutex::new(Vec::new()),
-            shed: Mutex::new(Vec::new()),
             closed: AtomicBool::new(false),
         });
         let reader = Executor::lane(Role::Read);
@@ -255,89 +207,48 @@ impl Loader {
         self.shared.generation.fetch_add(1, AtomicOrdering::Relaxed);
     }
 
-    pub fn plan(&self, wanted: &[BrickRequest]) {
-        if let Err(fault) = self.shared.set_plan(wanted) {
-            grana_log::alert!("{fault}");
-        }
-    }
-
-    pub(crate) fn take_shed(&self) -> Result<Vec<BrickRequest>, grana_i18n::Fault> {
-        Ok(std::mem::take(
-            &mut *self.shared.shed.lock().map_err(poisoned)?,
-        ))
-    }
-
-    pub fn request(&self, demand: &[BrickRequest], prefetch: &[BrickRequest]) -> bool {
-        if self.shared.closed.load(AtomicOrdering::Relaxed) {
-            return false;
-        }
+    pub fn submit(&self, priority: Priority, request: BrickRequest) -> Accepted {
         let generation = self.generation();
-        for (priority, requests) in [(Priority::Demand, demand), (Priority::Background, prefetch)] {
-            let live = requests
-                .iter()
-                .copied()
-                .filter(|request| self.shared.live(request.time))
-                .collect::<Vec<_>>();
-            if live.is_empty() {
-                continue;
+        let shared = Arc::clone(&self.shared);
+        let events = self.sender.clone();
+        let loss = Arc::new(Loss {
+            generation,
+            request,
+            events: self.sender.clone(),
+            disarmed: AtomicBool::new(false),
+        });
+        let guarded = Arc::clone(&loss);
+        let submission = self.reader.try_submit(priority, move |cancel| {
+            let outcome = grana_exec::contain(|| {
+                read(request, generation, &shared, cancel, &events);
+            });
+            if let Err(fault) = outcome {
+                events.send_until(
+                    Event::ReadFailed {
+                        generation,
+                        request,
+                        detail: fault.describe("reading a brick").to_string(),
+                        retryable: false,
+                    },
+                    || cancel.cancelled(),
+                );
             }
-            let batch = grana_volume::read_order(&live);
-            let shared = Arc::clone(&self.shared);
-            let events = self.sender.clone();
-            let failed = self.sender.clone();
-            let losses = Losses::track(generation, &batch, self.sender.clone());
-            let tracked = Arc::clone(&losses);
-            match self
-                .reader
-                .try_submit_batch(priority, batch, BATCH, move |cancel, request| {
-                    tracked.discard(&request);
-                    let outcome = grana_exec::contain(|| {
-                        read(request, generation, &shared, cancel, &events);
-                    });
-                    if let Err(fault) = outcome {
-                        events.send_until(
-                            Event::ReadFailed {
-                                generation,
-                                request,
-                                detail: fault.describe("reading a brick").to_string(),
-                                retryable: false,
-                            },
-                            || cancel.cancelled(),
-                        );
-                    }
-                }) {
-                Ok((_, unsent)) => {
-                    for request in unsent {
-                        losses.discard(&request);
-                        match self.shared.shed(request) {
-                            Ok(true) => {}
-                            Ok(false) => {
-                                if !failed.offer(Event::ReadFailed {
-                                    generation,
-                                    request,
-                                    detail: "the loader shed queue is full".to_string(),
-                                    retryable: true,
-                                }) {
-                                    grana_log::alert!(
-                                        "the shed overflow report for level {} at {:?} could not be queued",
-                                        request.level,
-                                        request.coord
-                                    );
-                                }
-                            }
-                            Err(fault) => {
-                                grana_log::alert!("{fault}");
-                                failed.offer(Event::Failed(fault));
-                            }
-                        }
-                    }
+            guarded.disarm();
+        });
+        match submission {
+            Ok(Submission::Sent(job)) => Accepted::Sent(job.token()),
+            Ok(Submission::Full) => {
+                loss.disarm();
+                Accepted::Full
+            }
+            Err(fault) => {
+                loss.disarm();
+                if !self.sender.offer(Event::Failed(fault)) {
+                    grana_log::alert!("the loader could not report a submission failure");
                 }
-                Err(fault) => {
-                    failed.offer(Event::Failed(fault));
-                }
+                Accepted::Full
             }
         }
-        true
     }
 
     pub fn set_time(&self, time: u32) {
@@ -528,47 +439,6 @@ fn fingerprint_scan(
     }
 }
 
-fn check_wanted(
-    shared: &Shared,
-    request: &BrickRequest,
-    events: &Sender<Event>,
-    stopped: &dyn Fn() -> bool,
-) -> bool {
-    match shared.wants(request) {
-        Ok(wanted) => wanted,
-        Err(fault) => {
-            events.send_until(Event::Failed(fault), stopped);
-            false
-        }
-    }
-}
-
-fn shed_or_fail(
-    shared: &Shared,
-    generation: u64,
-    request: BrickRequest,
-    events: &Sender<Event>,
-    stopped: &dyn Fn() -> bool,
-) {
-    match shared.shed(request) {
-        Ok(true) => {}
-        Ok(false) => {
-            events.send_until(
-                Event::ReadFailed {
-                    generation,
-                    request,
-                    detail: "the loader shed queue is full".to_string(),
-                    retryable: true,
-                },
-                stopped,
-            );
-        }
-        Err(fault) => {
-            events.send_until(Event::Failed(fault), stopped);
-        }
-    }
-}
-
 fn read(
     request: BrickRequest,
     generation: u64,
@@ -580,10 +450,6 @@ fn read(
     if stopped() {
         return;
     }
-    if !check_wanted(shared, &request, events, &stopped) {
-        shed_or_fail(shared, generation, request, events, &stopped);
-        return;
-    }
     let channels = match shared.channels.read().map_err(poisoned) {
         Ok(held) => held.clone(),
         Err(fault) => {
@@ -592,7 +458,13 @@ fn read(
         }
     };
     let Some(channels) = channels else {
-        shed_or_fail(shared, generation, request, events, &stopped);
+        events.send_until(
+            Event::Failed(grana_i18n::Fault::InternalFault {
+                subject: "the dataset loader".to_string(),
+                detail: "a brick was submitted before the dataset finished opening".to_string(),
+            }),
+            &stopped,
+        );
         return;
     };
     let base = channels.pyramid().channel_count();
@@ -614,10 +486,6 @@ fn read(
             if stopped() {
                 return;
             }
-            if !check_wanted(shared, &request, events, &stopped) {
-                shed_or_fail(shared, generation, request, events, &stopped);
-                return;
-            }
             let bytes = data.bytes();
             let packed = PackedBrick::of(&data, channels.pyramid(), request.channels);
             events.send_until(
@@ -632,10 +500,6 @@ fn read(
         }
         Err(error) => {
             if stopped() {
-                return;
-            }
-            if !check_wanted(shared, &request, events, &stopped) {
-                shed_or_fail(shared, generation, request, events, &stopped);
                 return;
             }
             events.send_until(
@@ -654,29 +518,82 @@ fn read(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::time::{Duration, Instant};
 
-    fn shared() -> Shared {
-        Shared {
-            time: AtomicU32::new(0),
-            frames: AtomicU32::new(0),
-            drifts: RwLock::new(Drifts::new()),
-            channels: RwLock::new(None),
-            generation: AtomicU64::new(0),
-            wanted: RwLock::new(HashSet::new()),
-            planned: Mutex::new(Vec::new()),
-            shed: Mutex::new(Vec::new()),
-            closed: AtomicBool::new(false),
-        }
+    const TIMEOUT: Duration = Duration::from_secs(60);
+
+    fn dataset() -> Option<PathBuf> {
+        let path =
+            PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../assets/data/tcyx.ome.zarr");
+        path.exists().then_some(path)
     }
 
     #[test]
-    fn a_full_shed_reports_overflow_instead_of_holding() {
-        let shared = shared();
-        for index in 0..SHED_CAPACITY as u32 {
-            let request = BrickRequest::new(0, 0, grana_volume::BrickCoord::new(index, 0, 0));
-            assert_eq!(shared.shed(request), Ok(true));
+    fn a_loader_opens_and_delivers_submitted_bricks() {
+        static LEDGER: std::sync::Once = std::sync::Once::new();
+        LEDGER.call_once(|| grana_store::Budget::shared().set_total(1 << 30));
+        let Some(path) = dataset() else {
+            eprintln!("the zarr fixture is absent, skipping");
+            return;
+        };
+        let loader = Loader::file(path);
+        let mut pyramid = None;
+        let deadline = Instant::now() + TIMEOUT;
+        while pyramid.is_none() {
+            assert!(Instant::now() < deadline, "the dataset never opened");
+            let Some(event) = loader.poll() else {
+                std::thread::sleep(Duration::from_millis(2));
+                continue;
+            };
+            match event {
+                Event::Opened(opened) => pyramid = Some(opened.pyramid),
+                Event::Failed(fault) => panic!("the dataset failed to open: {fault}"),
+                _ => {}
+            }
         }
-        let extra = BrickRequest::new(0, 0, grana_volume::BrickCoord::new(u32::MAX, 0, 0));
-        assert_eq!(shared.shed(extra), Ok(false));
+        let pyramid = pyramid.expect("the pyramid is known");
+        let channels = loader
+            .channels()
+            .expect("the opened loader publishes its channels");
+        let level = pyramid.levels().len() - 1;
+        let extent = pyramid.level(level).extent();
+        let center = grana_volume::BrickCoord::new(
+            extent.x().div_ceil(2 * grana_volume::BRICK_SIDE).max(1) - 1,
+            extent.y().div_ceil(2 * grana_volume::BRICK_SIDE).max(1) - 1,
+            extent.z().div_ceil(2 * grana_volume::BRICK_SIDE).max(1) - 1,
+        );
+        let request = BrickRequest::new(0, level, center);
+        let mut delivered = false;
+        let mut attempts = 0usize;
+        while !delivered && attempts < 4 {
+            attempts += 1;
+            let accepted = loader.submit(Priority::Demand, request);
+            let token = match accepted {
+                Accepted::Sent(token) => token,
+                Accepted::Full => panic!("an idle reader lane accepts one brick"),
+            };
+            assert!(!token.cancelled());
+            let deadline = Instant::now() + TIMEOUT;
+            loop {
+                assert!(Instant::now() < deadline, "the brick never arrived");
+                let Some(event) = loader.poll() else {
+                    std::thread::sleep(Duration::from_millis(2));
+                    continue;
+                };
+                match event {
+                    Event::Brick {
+                        request: arrived, ..
+                    } if arrived == request => {
+                        delivered = true;
+                        break;
+                    }
+                    Event::ReadFailed { detail, .. } => panic!("the brick read failed: {detail}"),
+                    Event::Failed(fault) => panic!("the loader failed: {fault}"),
+                    _ => {}
+                }
+            }
+        }
+        assert!(delivered, "the submitted brick arrived");
+        let _ = channels;
     }
 }

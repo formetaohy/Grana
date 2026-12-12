@@ -432,7 +432,7 @@ impl Renderer {
         let lanes = resources.channels;
         let manifest =
             crate::budget::Manifest::of(frame.size, shot.demand(), shot.slice, *layer_limit);
-        if let Err(detail) = allocate::targets(device, layouts, gtao, encoder, target, manifest) {
+        if let Err(detail) = allocate::targets(device, layouts, gtao, target, manifest) {
             return Err(Halt::Fail(detail));
         }
         let world = Vec3::from(resources.pyramid.level(0).world_extent());
@@ -651,12 +651,6 @@ impl Renderer {
             && let Some(passes) = meshes.as_mut()
         {
             passes.cull(upload, encoder, resources.scene.group(slot as usize), &data);
-        }
-        if shot.volume
-            && !shot.slice
-            && let Some(lanes) = target.lane.as_ref()
-        {
-            lanes.clear(encoder);
         }
         let lane = target
             .lane

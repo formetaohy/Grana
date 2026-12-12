@@ -221,13 +221,11 @@ impl Rows {
     }
 }
 
-pub const RANGE_PAIRS: usize = PACK * (1 + CELL_COUNT);
-
 #[derive(Clone)]
 pub struct Pack {
     components: usize,
     depth: Depth,
-    ranges: [(u16, u16); RANGE_PAIRS],
+    ranges: Vec<(u16, u16)>,
     empty: bool,
     rows: Rows,
 }
@@ -241,7 +239,7 @@ impl Pack {
         self.empty
     }
 
-    pub fn ranges(&self) -> &[(u16, u16); RANGE_PAIRS] {
+    pub fn ranges(&self) -> &[(u16, u16)] {
         &self.ranges
     }
 
@@ -293,20 +291,19 @@ impl Pack {
 
 struct StagedByte {
     rows: Vec<u8>,
-    ranges: [(u16, u16); RANGE_PAIRS],
+    ranges: Vec<(u16, u16)>,
     empty: bool,
 }
 
 struct StagedWord {
     rows: Vec<u16>,
-    ranges: [(u16, u16); RANGE_PAIRS],
+    ranges: Vec<(u16, u16)>,
     empty: bool,
 }
 
 fn staged_byte(pyramid: &Pyramid, data: &BrickData, spec: &PackSpec) -> StagedByte {
     let components = spec.channels().len();
     let sources = pack_units(pyramid, data, spec, Depth::Byte);
-    let occupancy_sources = pack_units(pyramid, data, spec, Depth::Word);
     let backgrounds: [u8; PACK] = std::array::from_fn(|component| {
         let info = &pyramid.channels()[spec.channels()[component.min(components - 1)]];
         u8::of(fill_unit(
@@ -320,55 +317,42 @@ fn staged_byte(pyramid: &Pyramid, data: &BrickData, spec: &PackSpec) -> StagedBy
     let slice = PADDED * PADDED;
     let mut rows = vec![0u8; PADDED * PADDED * PADDED * stride];
     let mut lane = vec![0u8; slice * components];
-    let mut occupancy_lane = vec![0u16; slice * components];
-    let mut along = vec![0u8; slice];
     let mut empty = true;
-    let mut ranges = [(u16::MAX, 0u16); RANGE_PAIRS];
+    let mut ranges = vec![(u16::MAX, 0u16); components * (1 + CELL_COUNT)];
     let mut fold = vec![(u16::MAX, 0u16); slice * components];
     for z in 0..PADDED {
         let first = z * slice;
-        for component in 0..components {
-            sources[component].quantize_pair(
-                &occupancy_sources[component],
+        for (component, source) in sources[..components].iter().enumerate() {
+            source.quantize(
                 first..first + slice,
                 &mut lane[component * slice..(component + 1) * slice],
-                &mut occupancy_lane[component * slice..(component + 1) * slice],
             );
         }
         let target = &mut rows[first * stride..(first + slice) * stride];
         let plane = |component: usize| &lane[component * slice..(component + 1) * slice];
         match components {
-            1 => weave::<u8, 1>(
-                [plane(0)],
-                &backgrounds[..components],
-                target,
-                &mut along,
-                &mut empty,
-            ),
+            1 => weave::<u8, 1>([plane(0)], &backgrounds[..components], target, &mut empty),
             2 => weave::<u8, 2>(
                 [plane(0), plane(1)],
                 &backgrounds[..components],
                 target,
-                &mut along,
                 &mut empty,
             ),
             3 => weave::<u8, 3>(
                 [plane(0), plane(1), plane(2)],
                 &backgrounds[..components],
                 target,
-                &mut along,
                 &mut empty,
             ),
             4 => weave::<u8, 4>(
                 [plane(0), plane(1), plane(2), plane(3)],
                 &backgrounds[..components],
                 target,
-                &mut along,
                 &mut empty,
             ),
             _ => unreachable!("a channel pack holds one to four channels"),
         }
-        fold_occupancy(&occupancy_lane, components, z, &mut ranges, &mut fold);
+        fold_occupancy(&lane, components, z, &mut ranges, &mut fold);
     }
     finish_ranges(&mut ranges, components);
     StagedByte {
@@ -394,9 +378,8 @@ fn staged_word(pyramid: &Pyramid, data: &BrickData, spec: &PackSpec) -> StagedWo
     let slice = PADDED * PADDED;
     let mut rows = vec![0u16; PADDED * PADDED * PADDED * stride];
     let mut lane = vec![0u16; slice * components];
-    let mut along = vec![0u16; slice];
     let mut empty = true;
-    let mut ranges = [(u16::MAX, 0u16); RANGE_PAIRS];
+    let mut ranges = vec![(u16::MAX, 0u16); components * (1 + CELL_COUNT)];
     let mut fold = vec![(u16::MAX, 0u16); slice * components];
     for z in 0..PADDED {
         let first = z * slice;
@@ -409,32 +392,23 @@ fn staged_word(pyramid: &Pyramid, data: &BrickData, spec: &PackSpec) -> StagedWo
         let target = &mut rows[first * stride..(first + slice) * stride];
         let plane = |component: usize| &lane[component * slice..(component + 1) * slice];
         match components {
-            1 => weave::<u16, 1>(
-                [plane(0)],
-                &backgrounds[..components],
-                target,
-                &mut along,
-                &mut empty,
-            ),
+            1 => weave::<u16, 1>([plane(0)], &backgrounds[..components], target, &mut empty),
             2 => weave::<u16, 2>(
                 [plane(0), plane(1)],
                 &backgrounds[..components],
                 target,
-                &mut along,
                 &mut empty,
             ),
             3 => weave::<u16, 3>(
                 [plane(0), plane(1), plane(2)],
                 &backgrounds[..components],
                 target,
-                &mut along,
                 &mut empty,
             ),
             4 => weave::<u16, 4>(
                 [plane(0), plane(1), plane(2), plane(3)],
                 &backgrounds[..components],
                 target,
-                &mut along,
                 &mut empty,
             ),
             _ => unreachable!("a channel pack holds one to four channels"),
@@ -468,17 +442,22 @@ fn merge(low: &mut u16, high: &mut u16, value: u16) {
     *high = (*high).max(value);
 }
 
-fn fold_occupancy(
-    lane: &[u16],
+fn fold_occupancy<Q: Quantum>(
+    lane: &[Q],
     components: usize,
     z: usize,
-    ranges: &mut [(u16, u16); RANGE_PAIRS],
+    ranges: &mut [(u16, u16)],
     fold: &mut [(u16, u16)],
 ) {
     assert_eq!(
         lane.len(),
         PADDED * PADDED * components,
         "an occupancy lane holds one value per component and texel"
+    );
+    assert_eq!(
+        ranges.len(),
+        components * (1 + CELL_COUNT),
+        "an occupancy fold holds one dense range column per component"
     );
     assert!(
         z < PADDED,
@@ -498,7 +477,7 @@ fn fold_occupancy(
                 let low = cell * CELL;
                 let mut pair = (u16::MAX, 0u16);
                 for value in row[low..low + reach].iter().copied() {
-                    merge(&mut pair.0, &mut pair.1, value);
+                    merge(&mut pair.0, &mut pair.1, value.widen());
                 }
                 across[y * CELL_AXIS + cell] = pair;
             }
@@ -529,7 +508,7 @@ fn fold_occupancy(
     }
 }
 
-fn finish_ranges(ranges: &mut [(u16, u16); RANGE_PAIRS], components: usize) {
+fn finish_ranges(ranges: &mut [(u16, u16)], components: usize) {
     for component in 0..components {
         let base = component * (1 + CELL_COUNT);
         let mut brick = (u16::MAX, 0u16);
@@ -539,21 +518,12 @@ fn finish_ranges(ranges: &mut [(u16, u16); RANGE_PAIRS], components: usize) {
         }
         ranges[base] = brick;
     }
-    for component in components..PACK {
-        let base = component * (1 + CELL_COUNT);
-        for pair in &mut ranges[base..base + 1 + CELL_COUNT] {
-            if pair.0 == u16::MAX {
-                *pair = (0, 0);
-            }
-        }
-    }
 }
 
 fn weave<Q: Quantum, const N: usize>(
     lanes: [&[Q]; N],
     blanks: &[Q],
     target: &mut [Q],
-    along: &mut [Q],
     empty: &mut bool,
 ) {
     let stride = texels(N);
@@ -563,30 +533,18 @@ fn weave<Q: Quantum, const N: usize>(
         "a woven plane carries one background per lane"
     );
     assert!(
-        lanes.iter().all(|lane| lane.len() == along.len()),
+        lanes.iter().all(|lane| lane.len() * stride == target.len()),
         "a woven plane holds one value per lane and texel"
     );
-    assert_eq!(
-        target.len(),
-        along.len() * stride,
-        "a woven plane fills every texel of its destination"
-    );
-    for (x, (slot, texel)) in along
-        .iter_mut()
-        .zip(target.chunks_exact_mut(stride))
-        .enumerate()
-    {
+    for (x, texel) in target.chunks_exact_mut(stride).enumerate() {
         let mut values = [Q::ZERO; 4];
-        let mut held = Q::ZERO;
         let mut blank = true;
         for component in 0..N {
             let value = lanes[component][x];
             values[component] = value;
-            held = held.max(value);
             blank &= value == blanks[component];
         }
         texel.copy_from_slice(&values[..stride]);
-        *slot = held;
         *empty &= blank;
     }
 }
@@ -749,15 +707,11 @@ mod tests {
             (bottom, bottom),
             "the second channel stays empty in the first cell, independent of the first channel"
         );
-        for component in 2..PACK {
-            for word in 0..1 + CELL_COUNT {
-                assert_eq!(
-                    pair_of(block, component, word),
-                    (0, 0),
-                    "unused components carry empty ranges"
-                );
-            }
-        }
+        assert_eq!(
+            block.ranges().len(),
+            2 * (1 + CELL_COUNT),
+            "the dense ranges hold one column per packed component"
+        );
     }
 
     #[test]

@@ -6,7 +6,6 @@ pub(super) fn targets(
     device: &Device,
     layouts: &Layouts,
     gtao: &crate::ao::AoPipeline,
-    encoder: &mut CommandEncoder,
     target: &mut FrameTarget,
     manifest: crate::budget::Manifest,
 ) -> Result<(), String> {
@@ -45,9 +44,7 @@ pub(super) fn targets(
             .as_ref()
             .is_none_or(|lane| lane.lanes() != lanes);
         if stale {
-            let records = crate::lane::Lanes::new(device, layouts, size, lanes);
-            records.clear(encoder);
-            target.lane = Some(records);
+            target.lane = Some(crate::lane::Lanes::new(device, layouts, size, lanes));
         }
     } else {
         target.volume = None;

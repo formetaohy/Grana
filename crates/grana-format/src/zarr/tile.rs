@@ -102,6 +102,24 @@ impl Counters {
         Self::default()
     }
 
+    fn merge(&self, gain: &Decode) {
+        if gain.decoded > 0 {
+            self.decoded.fetch_add(gain.decoded, Ordering::Relaxed);
+        }
+        if gain.requested > 0 {
+            self.requested.fetch_add(gain.requested, Ordering::Relaxed);
+        }
+        if gain.loading > 0 {
+            self.loading.fetch_add(gain.loading, Ordering::Relaxed);
+        }
+        if gain.blocks > 0 {
+            self.counted.fetch_add(gain.blocks, Ordering::Relaxed);
+        }
+        if gain.bypassed > 0 {
+            self.bypassed.fetch_add(gain.bypassed, Ordering::Relaxed);
+        }
+    }
+
     pub(crate) fn stats(&self) -> Decode {
         Decode {
             decoded: self.decoded.load(Ordering::Relaxed),
@@ -169,7 +187,9 @@ pub(crate) fn read(
     counters: &Counters,
 ) -> Result<VoxelData, Error> {
     let started = std::time::Instant::now();
-    let held = serve(unit, time, channel, ranges, counters);
+    let mut gain = Decode::default();
+    let held = serve(unit, time, channel, ranges, &mut gain);
+    counters.merge(&gain);
     counters
         .spent
         .fetch_add(started.elapsed().as_nanos() as u64, Ordering::Relaxed);
@@ -181,7 +201,7 @@ fn serve(
     time: u32,
     channel: u32,
     ranges: &[Range<u32>; 3],
-    counters: &Counters,
+    gain: &mut Decode,
 ) -> Result<VoxelData, Error> {
     let format = crate::zarr::image::supported_format(unit.path, unit.array)?;
     let extents = [0, 1, 2].map(|axis| ranges[axis].end - ranges[axis].start);
@@ -190,16 +210,14 @@ fn serve(
             array: unit.path.to_string(),
             detail: "the requested region exceeds the voxel budget".to_string(),
         })?;
-    counters
-        .requested
-        .fetch_add(voxels as u64 * format.bytes() as u64, Ordering::Relaxed);
+    gain.requested += voxels as u64 * format.bytes() as u64;
     let mut output = VoxelData::filled(unit.no_data, voxels);
     let cache = pages();
     let shape = unit.shape;
     let cacheable = grana_volume::voxel_count(shape, format.bytes())
         .is_some_and(|count| count as u64 * format.bytes() as u64 <= cache.capacity());
     if !cacheable {
-        counters.bypassed.fetch_add(1, Ordering::Relaxed);
+        gain.bypassed += 1;
     }
     let first = [0, 1, 2].map(|axis| ranges[axis].start / shape[axis]);
     let last = [0, 1, 2].map(|axis| (ranges[axis].end - 1) / shape[axis]);
@@ -216,9 +234,9 @@ fn serve(
                     coord,
                 };
                 let block = if cacheable {
-                    cache.load(key, || block(unit, time, channel, origin, counters))?
+                    cache.load(key, || block(unit, time, channel, origin, gain))?
                 } else {
-                    Arc::new(block(unit, time, channel, origin, counters)?)
+                    Arc::new(block(unit, time, channel, origin, gain)?)
                 };
                 copy(&block, origin, &mut output, ranges);
             }
@@ -232,9 +250,9 @@ fn block(
     time: u32,
     channel: u32,
     origin: [u32; 3],
-    counters: &Counters,
+    gain: &mut Decode,
 ) -> Result<Block, Error> {
-    let data = decode(unit, time, channel, origin, counters)?;
+    let data = decode(unit, time, channel, origin, gain)?;
     let layout = unit.layout;
     let shape = unit.shape;
     Ok(Block {
@@ -252,7 +270,7 @@ fn decode(
     time: u32,
     channel: u32,
     origin: [u32; 3],
-    counters: &Counters,
+    gain: &mut Decode,
 ) -> Result<VoxelData, Error> {
     let layout = unit.layout;
     let limits = [layout.extent.x(), layout.extent.y(), layout.extent.z()];
@@ -270,11 +288,9 @@ fn decode(
     let subset = ArraySubset::new_with_ranges(&ranges);
     let started = std::time::Instant::now();
     let data = crate::zarr::image::retrieve(unit.array, &subset, unit.path)?;
-    counters
-        .loading
-        .fetch_add(started.elapsed().as_nanos() as u64, Ordering::Relaxed);
-    counters.decoded.fetch_add(data.bytes(), Ordering::Relaxed);
-    counters.counted.fetch_add(1, Ordering::Relaxed);
+    gain.loading += started.elapsed().as_nanos() as u64;
+    gain.decoded += data.bytes();
+    gain.blocks += 1;
     Ok(data)
 }
 

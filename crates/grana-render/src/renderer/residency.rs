@@ -213,6 +213,7 @@ pub(super) struct FrameTarget {
     pub(super) lane: Option<crate::lane::Lanes>,
     pub(super) wavefront: Option<crate::wavefront::Wavefront>,
     stats: Option<BindGroup>,
+    compose: Option<BindGroup>,
     settle: [Option<BindGroup>; 2],
     temporal_groups: [Option<BindGroup>; crate::table::SAMPLE_SLOTS * 2],
     pub(super) size: [u32; 2],
@@ -278,6 +279,7 @@ impl FrameTarget {
             lane: None,
             wavefront: None,
             stats: None,
+            compose: None,
             settle: std::array::from_fn(|_| None),
             temporal_groups: std::array::from_fn(|_| None),
             size,
@@ -355,6 +357,25 @@ impl FrameTarget {
         self.settle[index]
             .as_ref()
             .expect("the settle group is ready")
+            .clone()
+    }
+
+    pub(super) fn compose(&mut self, device: &Device, layouts: &Layouts) -> BindGroup {
+        if self.compose.is_none() {
+            let wavefront = self
+                .wavefront
+                .as_ref()
+                .expect("a composed volume frame holds its wavefront");
+            let states = self
+                .temporal
+                .as_ref()
+                .expect("a composed volume frame holds its history")
+                .states();
+            self.compose = Some(wavefront.compose(device, layouts, states));
+        }
+        self.compose
+            .as_ref()
+            .expect("the wavefront compose group is ready")
             .clone()
     }
 

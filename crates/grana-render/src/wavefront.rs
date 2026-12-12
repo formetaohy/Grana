@@ -3,11 +3,11 @@ use wgpu::{
     CommandEncoder, Device, TextureView,
 };
 
-pub(crate) const MARCH_STATE_BYTES: u64 = 32;
-
 use crate::layout::Layouts;
 
-pub(crate) const CONTROL_BYTES: u64 = 16;
+pub(crate) const CONTROL_BYTES: u64 = 36;
+
+pub(crate) const DRAW_OFFSET: u64 = 20;
 
 pub(crate) const GROUP_LIMIT: u32 = 65535;
 
@@ -15,19 +15,17 @@ pub(crate) fn bytes_of(size: [u32; 2]) -> u64 {
     let pixels = u64::from(size[0]) * u64::from(size[1]);
     let tiles = u64::from(size[0].div_ceil(crate::temporal::TILE_SIDE))
         * u64::from(size[1].div_ceil(crate::temporal::TILE_SIDE));
-    pixels * 4 + pixels * MARCH_STATE_BYTES + CONTROL_BYTES * 2 + 4 + tiles * 4
+    pixels * 4 + CONTROL_BYTES * 2 + 8 + tiles * 4 * 2
 }
 
 pub(crate) struct Wavefront {
     control: Buffer,
     indirect: Buffer,
     pixels: Buffer,
-    march_states: Buffer,
     invalidations: Buffer,
+    tiles: Buffer,
     build: BindGroup,
     read: BindGroup,
-    groups: u32,
-    tiles: u32,
     bytes: u64,
 }
 
@@ -38,27 +36,26 @@ impl Wavefront {
             "a wavefront covers a positive view"
         );
         let pixels = u64::from(size[0]) * u64::from(size[1]);
-        let tile_count = size[0].div_ceil(crate::temporal::TILE_SIDE)
-            * size[1].div_ceil(crate::temporal::TILE_SIDE);
+        let tile_count = u64::from(size[0].div_ceil(crate::temporal::TILE_SIDE))
+            * u64::from(size[1].div_ceil(crate::temporal::TILE_SIDE));
         let pixel_bytes = pixels * 4;
-        let state_bytes = pixels * MARCH_STATE_BYTES;
-        let march_states = device.create_buffer(&BufferDescriptor {
-            label: Some("grana.wavefront.march.states"),
-            size: state_bytes,
-            usage: BufferUsages::STORAGE | BufferUsages::COPY_DST,
-            mapped_at_creation: false,
-        });
-        let live_count = device.create_buffer(&BufferDescriptor {
+        let tile_bytes = tile_count * 4;
+        let counters = device.create_buffer(&BufferDescriptor {
             label: Some("grana.wavefront.live.count"),
-            size: 4,
+            size: 8,
             usage: BufferUsages::STORAGE,
             mapped_at_creation: false,
         });
-        let tile_bytes = tile_count as u64 * 4;
         let invalidations = device.create_buffer(&BufferDescriptor {
             label: Some("grana.wavefront.invalidations"),
             size: tile_bytes,
             usage: BufferUsages::STORAGE | BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let tiles = device.create_buffer(&BufferDescriptor {
+            label: Some("grana.wavefront.tiles"),
+            size: tile_bytes,
+            usage: BufferUsages::STORAGE,
             mapped_at_creation: false,
         });
         let pixels_buffer = device.create_buffer(&BufferDescriptor {
@@ -85,7 +82,7 @@ impl Wavefront {
             entries: &[
                 BindGroupEntry {
                     binding: 0,
-                    resource: live_count.as_entire_binding(),
+                    resource: counters.as_entire_binding(),
                 },
                 BindGroupEntry {
                     binding: 1,
@@ -98,6 +95,10 @@ impl Wavefront {
                 BindGroupEntry {
                     binding: 3,
                     resource: invalidations.as_entire_binding(),
+                },
+                BindGroupEntry {
+                    binding: 4,
+                    resource: tiles.as_entire_binding(),
                 },
             ],
         });
@@ -118,25 +119,27 @@ impl Wavefront {
         let bytes = bytes_of(size);
         assert_eq!(
             bytes,
-            pixel_bytes + state_bytes + CONTROL_BYTES * 2 + 4 + tile_bytes,
+            pixel_bytes + CONTROL_BYTES * 2 + 8 + tile_bytes * 2,
             "a wavefront measures exactly the buffers it allocates"
         );
         Self {
             control,
             indirect,
             pixels: pixels_buffer,
-            march_states,
             invalidations,
+            tiles,
             build,
             read,
-            groups: pixels.div_ceil(256) as u32,
-            tiles: tile_count,
             bytes,
         }
     }
 
     pub(crate) fn tile_groups(&self) -> u32 {
-        self.tiles.div_ceil(64).min(GROUP_LIMIT)
+        self.tiles_count().div_ceil(64).min(GROUP_LIMIT)
+    }
+
+    fn tiles_count(&self) -> u32 {
+        (self.tiles.size() / 4) as u32
     }
 
     pub(crate) fn bytes(&self) -> u64 {
@@ -161,10 +164,6 @@ impl Wavefront {
 
     pub(crate) fn read(&self) -> &BindGroup {
         &self.read
-    }
-
-    pub(crate) fn groups(&self) -> u32 {
-        self.groups.min(GROUP_LIMIT)
     }
 
     pub(crate) fn march(
@@ -194,15 +193,36 @@ impl Wavefront {
                     binding: 3,
                     resource: wgpu::BindingResource::TextureView(depth),
                 },
+            ],
+        })
+    }
+
+    pub(crate) fn compose(&self, device: &Device, layouts: &Layouts, states: &Buffer) -> BindGroup {
+        device.create_bind_group(&BindGroupDescriptor {
+            label: Some("grana.wavefront.compose.group"),
+            layout: &layouts.wavefront_compose,
+            entries: &[
                 BindGroupEntry {
-                    binding: 4,
-                    resource: self.march_states.as_entire_binding(),
+                    binding: 0,
+                    resource: self.control.as_entire_binding(),
+                },
+                BindGroupEntry {
+                    binding: 1,
+                    resource: self.tiles.as_entire_binding(),
+                },
+                BindGroupEntry {
+                    binding: 2,
+                    resource: states.as_entire_binding(),
+                },
+                BindGroupEntry {
+                    binding: 3,
+                    resource: self.pixels.as_entire_binding(),
                 },
             ],
         })
     }
 
-    pub(crate) fn clear_march_states(&self, encoder: &mut CommandEncoder) {
-        encoder.clear_buffer(&self.march_states, 0, None);
+    pub(crate) fn publish(&self, encoder: &mut CommandEncoder) {
+        encoder.copy_buffer_to_buffer(self.control(), 0, self.indirect(), 0, CONTROL_BYTES);
     }
 }

@@ -5,7 +5,6 @@ use std::time::{Duration, Instant};
 use grana_exec::{Executor, Priority, Role};
 
 const TIMEOUT: Duration = Duration::from_secs(30);
-const SHARD_CAPACITY: usize = 256;
 
 fn await_until(mut done: impl FnMut() -> bool) {
     let deadline = Instant::now() + TIMEOUT;
@@ -31,10 +30,10 @@ fn gated() -> (Executor, mpsc::Sender<()>) {
 }
 
 fn fill(executor: &Executor) {
-    for _ in 0..SHARD_CAPACITY {
+    for _ in 0..executor.capacity() {
         executor
             .submit_with(Priority::Background, |_cancel| {})
-            .expect("a filling task fits the shard");
+            .expect("a filling task fits the queue");
     }
 }
 
@@ -74,7 +73,7 @@ fn batch_empty_is_accepted() {
 }
 
 #[test]
-fn batch_returns_unsent_items_when_the_shard_is_full() {
+fn batch_returns_unsent_items_when_the_queue_is_full() {
     let (executor, release) = gated();
     fill(&executor);
     let ran = Arc::new(AtomicUsize::new(0));
@@ -93,7 +92,7 @@ fn batch_returns_unsent_items_when_the_shard_is_full() {
     assert_eq!(
         ran.load(Ordering::SeqCst),
         0,
-        "a full shard runs nothing new"
+        "a full queue runs nothing new"
     );
     drop(release);
 }
