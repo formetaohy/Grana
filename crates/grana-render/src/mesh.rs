@@ -525,7 +525,8 @@ impl MeshPasses {
     pub(crate) fn set(
         &mut self,
         device: &Device,
-        upload: &mut grana_gpu::Upload,
+        transfer: &mut grana_gpu::Transfer,
+        encoder: &mut CommandEncoder,
         layouts: &Layouts,
         scene: &SceneFrame<'_>,
     ) -> SurfaceInfo {
@@ -577,7 +578,7 @@ impl MeshPasses {
                 .get(&geometry_key)
                 .is_some_and(|geometry| geometry.holds(&layer.mesh));
             if !resident {
-                let geometry = MeshGeometry::new(device, upload, layouts, &layer.mesh);
+                let geometry = MeshGeometry::new(device, transfer, encoder, layouts, &layer.mesh);
                 self.resident += geometry.bytes;
                 if let Some(held) = self.geometries.insert(geometry_key, geometry) {
                     self.resident = self.resident.saturating_sub(held.bytes);
@@ -604,8 +605,8 @@ impl MeshPasses {
                 .get_mut(&layer.key)
                 .expect("the mesh rows are resident");
             rows.touch(order);
-            rows.write_styles(upload, &layer.styles);
-            rows.write_pick(upload, layer.pick_base);
+            rows.write_styles(transfer, encoder, &layer.styles);
+            rows.write_pick(transfer, encoder, layer.pick_base);
             self.active.push((geometry_key, layer.key));
         }
         self.evict();
@@ -650,7 +651,8 @@ impl MeshPasses {
 
     pub(crate) fn write_uniforms(
         &mut self,
-        upload: &mut grana_gpu::Upload,
+        transfer: &mut grana_gpu::Transfer,
+        encoder: &mut CommandEncoder,
         slot: usize,
         frame: &crate::frame::FrameData,
         shading: Shading,
@@ -674,7 +676,8 @@ impl MeshPasses {
             projection: frame.projection,
             lens: frame.lens,
         };
-        upload.buffer(
+        transfer.buffer(
+            encoder,
             &self.uniforms,
             (slot % crate::table::SAMPLE_SLOTS) as u64 * self.stride,
             bytemuck::bytes_of(&uniforms),
@@ -687,7 +690,7 @@ impl MeshPasses {
 
     pub(crate) fn cull(
         &mut self,
-        upload: &mut grana_gpu::Upload,
+        transfer: &mut grana_gpu::Transfer,
         encoder: &mut CommandEncoder,
         scene: &BindGroup,
         data: &crate::frame::FrameData,
@@ -701,7 +704,7 @@ impl MeshPasses {
         }
         self.cull_key = Some(key);
         for (geometry, _) in &self.active {
-            self.geometries[geometry].draws.reset(upload);
+            self.geometries[geometry].draws.reset(transfer, encoder);
         }
         {
             let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
@@ -899,7 +902,8 @@ impl MeshGeometry {
 
     fn new(
         device: &Device,
-        upload: &mut grana_gpu::Upload,
+        transfer: &mut grana_gpu::Transfer,
+        encoder: &mut CommandEncoder,
         layouts: &Layouts,
         mesh: &PackedMesh,
     ) -> Self {
@@ -982,7 +986,7 @@ impl MeshGeometry {
         };
         let mut object_table =
             Table::with_capacity(device, "grana.mesh.objects", object_count as usize);
-        let grown = object_table.write(device, upload, &objects);
+        let grown = object_table.write(device, transfer, encoder, &objects);
         assert!(!grown, "the object table holds every mesh object");
         let object_group = bind_group(device, &layouts.objects, object_table.buffer());
         let draws = MultiDraw::new(device, "grana.mesh.draw", REGIONS, object_count);
@@ -1107,7 +1111,12 @@ impl MeshRows {
         self.used = order;
     }
 
-    fn write_styles(&mut self, upload: &mut grana_gpu::Upload, styles: &[Style]) {
+    fn write_styles(
+        &mut self,
+        transfer: &mut grana_gpu::Transfer,
+        encoder: &mut CommandEncoder,
+        styles: &[Style],
+    ) {
         assert_eq!(
             styles.len(),
             self.objects,
@@ -1123,7 +1132,8 @@ impl MeshRows {
         for (row, style) in styles.iter().enumerate() {
             if self.cached_source.get(row) == Some(style) {
                 if let Some(first) = run.take() {
-                    upload.buffer(
+                    transfer.buffer(
+                        encoder,
                         self.styles.buffer(),
                         (first * size_of::<StyleData>()) as u64,
                         bytemuck::cast_slice(&self.cached_styles[first..row]),
@@ -1137,7 +1147,8 @@ impl MeshRows {
                 self.cached_styles[row] = data;
                 run.get_or_insert(row);
             } else if let Some(first) = run.take() {
-                upload.buffer(
+                transfer.buffer(
+                    encoder,
                     self.styles.buffer(),
                     (first * size_of::<StyleData>()) as u64,
                     bytemuck::cast_slice(&self.cached_styles[first..row]),
@@ -1145,7 +1156,8 @@ impl MeshRows {
             }
         }
         if let Some(first) = run {
-            upload.buffer(
+            transfer.buffer(
+                encoder,
                 self.styles.buffer(),
                 (first * size_of::<StyleData>()) as u64,
                 bytemuck::cast_slice(&self.cached_styles[first..]),
@@ -1154,7 +1166,12 @@ impl MeshRows {
         self.cached_source = styles.to_vec();
     }
 
-    fn write_pick(&mut self, upload: &mut grana_gpu::Upload, pick_base: u32) {
+    fn write_pick(
+        &mut self,
+        transfer: &mut grana_gpu::Transfer,
+        encoder: &mut CommandEncoder,
+        pick_base: u32,
+    ) {
         if self.cached_pick_base == Some(pick_base) {
             return;
         }
@@ -1167,7 +1184,7 @@ impl MeshRows {
             self.pick.capacity(),
             "the pick table holds one row per mesh object"
         );
-        upload.buffer(self.pick.buffer(), 0, bytemuck::cast_slice(&rows));
+        transfer.buffer(encoder, self.pick.buffer(), 0, bytemuck::cast_slice(&rows));
         self.cached_pick_base = Some(pick_base);
     }
 }

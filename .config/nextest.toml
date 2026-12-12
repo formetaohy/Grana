@@ -2,7 +2,7 @@
 test-threads = "num-cpus"
 
 [[profile.default.overrides]]
-filter = 'binary(slots) or binary(upload)'
+filter = 'binary(slots) or binary(transfer)'
 test-group = "gpu"
 retries = { backoff = "fixed", count = 6, delay = "2s" }
 

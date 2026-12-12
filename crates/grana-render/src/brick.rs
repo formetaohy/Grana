@@ -2,10 +2,10 @@ use bytemuck::{Pod, Zeroable};
 use glam::Vec3;
 use grana_volume::{BrickGrid, Level, Pyramid};
 use std::ops::Range;
-use wgpu::{Buffer, BufferDescriptor, BufferUsages, Device};
+use wgpu::{Buffer, BufferDescriptor, BufferUsages, CommandEncoder, Device};
 
 use crate::atlas::Atlas;
-use grana_gpu::Upload;
+use grana_gpu::Transfer;
 
 pub(crate) const HOLLOW_FLAG: u32 = 2;
 
@@ -240,7 +240,8 @@ impl BrickTable {
 
     pub(crate) fn rebase(
         &mut self,
-        upload: &mut Upload,
+        transfer: &mut Transfer,
+        encoder: &mut CommandEncoder,
         content: u32,
         atlas: &Atlas,
         arena: &BrickArena,
@@ -263,7 +264,7 @@ impl BrickTable {
                 dirty.push(resident.index..resident.index + 1);
             }
         }
-        self.flush(upload, arena);
+        self.flush(transfer, encoder, arena);
         self.content = content;
     }
 
@@ -275,7 +276,12 @@ impl BrickTable {
         self.dirty.push(index..index + 1);
     }
 
-    pub(crate) fn flush(&mut self, upload: &mut Upload, arena: &BrickArena) {
+    pub(crate) fn flush(
+        &mut self,
+        transfer: &mut Transfer,
+        encoder: &mut CommandEncoder,
+        arena: &BrickArena,
+    ) {
         if self.dirty.is_empty() {
             return;
         }
@@ -294,7 +300,8 @@ impl BrickTable {
         );
         self.revision += 1;
         for run in runs {
-            upload.buffer(
+            transfer.buffer(
+                encoder,
                 arena.buffer(),
                 (self.base as u64 + run.start as u64) * RECORD_BYTES,
                 bytemuck::cast_slice(&self.records[run]),
@@ -322,7 +329,7 @@ impl BrickTable {
         true
     }
 
-    pub(crate) fn drop_hollows(&mut self, arena: &BrickArena, time: u32) -> bool {
+    pub(crate) fn drop_hollows(&mut self, arena: &BrickArena, time: u32) {
         let held = self
             .records
             .iter()
@@ -333,6 +340,5 @@ impl BrickTable {
         for index in &held {
             self.set_record(arena, *index, BrickRecord::MISSING);
         }
-        !held.is_empty()
     }
 }

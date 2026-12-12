@@ -304,7 +304,8 @@ struct SplatSlot {
 impl SplatSlot {
     fn new(
         device: &Device,
-        upload: &mut grana_gpu::Upload,
+        transfer: &mut grana_gpu::Transfer,
+        encoder: &mut CommandEncoder,
         layouts: &Layouts,
         base: u32,
         capacity: usize,
@@ -329,7 +330,8 @@ impl SplatSlot {
             usage: BufferUsages::UNIFORM | BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
-        upload.buffer(
+        transfer.buffer(
+            encoder,
             &base_buffer,
             0,
             bytes_of(&Base {
@@ -406,7 +408,7 @@ impl SplatSlot {
             cull,
             pick,
         };
-        slot.write(upload, data);
+        slot.write(transfer, encoder, data);
         slot
     }
 
@@ -414,21 +416,27 @@ impl SplatSlot {
         splat_bytes(self.capacity as u64)
     }
 
-    fn write(&mut self, upload: &mut grana_gpu::Upload, data: &SplatLevel) {
+    fn write(
+        &mut self,
+        transfer: &mut grana_gpu::Transfer,
+        encoder: &mut CommandEncoder,
+        data: &SplatLevel,
+    ) {
         assert!(
             data.len() <= self.capacity,
             "a splat level fits the resident slot it writes"
         );
         if self.geometry_stamp != data.geometry_stamp() {
-            upload.buffer(&self.geometry, 0, cast_slice(data.geometry()));
+            transfer.buffer(encoder, &self.geometry, 0, cast_slice(data.geometry()));
             self.geometry_stamp = data.geometry_stamp();
         }
         if self.style_stamp != data.style_stamp() {
-            upload.buffer(&self.style, 0, cast_slice(data.style()));
+            transfer.buffer(encoder, &self.style, 0, cast_slice(data.style()));
             self.style_stamp = data.style_stamp();
         }
         if self.len != data.len() {
-            upload.buffer(
+            transfer.buffer(
+                encoder,
                 &self.base_buffer,
                 0,
                 bytes_of(&Base {
@@ -672,7 +680,8 @@ impl SplatPasses {
     pub(crate) fn set(
         &mut self,
         device: &Device,
-        upload: &mut grana_gpu::Upload,
+        transfer: &mut grana_gpu::Transfer,
+        encoder: &mut CommandEncoder,
         layouts: &Layouts,
         splats: Splats<'_>,
         budget: u64,
@@ -702,7 +711,7 @@ impl SplatPasses {
                 let fits =
                     chunk.len() <= slot.capacity && chunk.len().saturating_mul(2) >= slot.capacity;
                 if fits {
-                    slot.write(upload, chunk.data());
+                    slot.write(transfer, encoder, chunk.data());
                 }
                 fits
             });
@@ -716,7 +725,15 @@ impl SplatPasses {
                 let len =
                     u32::try_from(chunk.len()).expect("a splat chunk fits the instance space");
                 let base = place(&mut occupied, len);
-                let slot = SplatSlot::new(device, upload, layouts, base, chunk.len(), chunk.data());
+                let slot = SplatSlot::new(
+                    device,
+                    transfer,
+                    encoder,
+                    layouts,
+                    base,
+                    chunk.len(),
+                    chunk.data(),
+                );
                 self.slots.insert(entry, slot);
             }
             if chunk.active() {
@@ -754,10 +771,10 @@ impl SplatPasses {
         (index < *end).then_some((*key, *level, index - start))
     }
 
-    pub(crate) fn rewind(&self, upload: &mut grana_gpu::Upload) {
+    pub(crate) fn rewind(&self, transfer: &mut grana_gpu::Transfer, encoder: &mut CommandEncoder) {
         for entry in &self.active {
             let slot = &self.slots[entry];
-            slot.args.reset(upload, VERTEX_COUNT);
+            slot.args.reset(transfer, encoder, VERTEX_COUNT);
         }
     }
 
@@ -775,7 +792,7 @@ impl SplatPasses {
 
     pub(crate) fn cull_volume(
         &mut self,
-        upload: &mut grana_gpu::Upload,
+        transfer: &mut grana_gpu::Transfer,
         encoder: &mut CommandEncoder,
         scene: &BindGroup,
         data: &FrameData,
@@ -788,7 +805,7 @@ impl SplatPasses {
             return;
         }
         self.cull_key = Some(key);
-        self.rewind(upload);
+        self.rewind(transfer, encoder);
         self.cull_pass(encoder, scene, &self.cull.count, |slot| blocks(slot.len));
         self.cull_pass(encoder, scene, &self.cull.scan, |_| 1);
         self.cull_pass(encoder, scene, &self.cull.compact, |slot| blocks(slot.len));

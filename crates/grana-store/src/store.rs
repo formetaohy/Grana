@@ -3,6 +3,7 @@ use std::collections::{BinaryHeap, HashMap};
 use std::fs::File;
 use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Weak};
 
 use grana_sync::{Condvar, Mutex, MutexGuard};
@@ -50,6 +51,8 @@ pub struct SpillStore {
     scratch: Mutex<Option<Scratch>>,
     changed: Condvar,
     signal: Arc<WriterSignal>,
+    pending: AtomicUsize,
+    pins: AtomicUsize,
 }
 
 struct WriterSignal {
@@ -139,8 +142,6 @@ struct Inner {
     entries: HashMap<u32, Slot>,
     lru: BinaryHeap<Reverse<(u64, u32)>>,
     spilling: HashMap<u32, u64>,
-    pending: usize,
-    pins: usize,
     reclaiming: bool,
 }
 
@@ -226,8 +227,6 @@ impl Inner {
             entries: HashMap::new(),
             lru: BinaryHeap::new(),
             spilling: HashMap::new(),
-            pending: 0,
-            pins: 0,
             reclaiming: false,
         }
     }
@@ -340,11 +339,32 @@ impl Drop for PendingBatch<'_> {
         if self.remaining == 0 {
             return;
         }
-        if let Ok(mut inner) = self.store.inner() {
-            inner.pending = inner.pending.saturating_sub(self.remaining);
-            inner.vacate(self.span);
+        self.release();
+    }
+}
+
+impl PendingBatch<'_> {
+    fn release(&mut self) {
+        let remaining = std::mem::take(&mut self.remaining);
+        if remaining == 0 {
+            return;
         }
-        self.store.changed.notify_all();
+        self.store.pending.fetch_sub(remaining, Ordering::Release);
+        let notify = match self.store.inner() {
+            Ok(mut inner) => {
+                inner.vacate(self.span);
+                true
+            }
+            Err(error) => {
+                grana_log::alert!(
+                    "the abandoned spill batch could not release its reserved space: {error}"
+                );
+                false
+            }
+        };
+        if notify {
+            self.store.changed.notify_all();
+        }
     }
 }
 
@@ -357,6 +377,8 @@ impl SpillStore {
             scratch: Mutex::new(None),
             changed: Condvar::new(),
             signal: Arc::new(WriterSignal::new()),
+            pending: AtomicUsize::new(0),
+            pins: AtomicUsize::new(0),
         }))
     }
 
@@ -367,6 +389,8 @@ impl SpillStore {
             scratch: Mutex::new(None),
             changed: Condvar::new(),
             signal: Arc::new(WriterSignal::new()),
+            pending: AtomicUsize::new(0),
+            pins: AtomicUsize::new(0),
         })
     }
 
@@ -451,7 +475,7 @@ impl SpillStore {
             };
             inner.length += encoded.length;
             inner.copies += encoded.length;
-            inner.pending += 1;
+            self.pending.fetch_add(1, Ordering::Relaxed);
             (id, encoded, reserved, self.path(), stamp)
         };
         Ok(SpilledWriter {
@@ -505,7 +529,7 @@ impl SpillStore {
                     let Some(handle) = self.handle() else {
                         return Err(Error::Corrupt);
                     };
-                    inner.pins += 1;
+                    self.pins.fetch_add(1, Ordering::Relaxed);
                     let path = self.path();
                     return Ok(Some(Captured::Stored(encoded, digest, handle, path)));
                 }
@@ -608,7 +632,7 @@ impl SpillStore {
             let Some(handle) = self.handle() else {
                 return Err(Error::Corrupt);
             };
-            inner.pins += 1;
+            self.pins.fetch_add(1, Ordering::Relaxed);
             return Ok(Some((wanted, handle)));
         }
     }
@@ -959,7 +983,7 @@ impl SpillStore {
                 };
                 inner.length += encoded.length;
                 inner.copies += encoded.length;
-                inner.pending += 1;
+                self.pending.fetch_add(1, Ordering::Relaxed);
                 reserved.push(Reserved {
                     id,
                     payload,
@@ -970,7 +994,7 @@ impl SpillStore {
         };
         if let Err(error) = self.ensure_scratch(end) {
             let mut inner = self.inner()?;
-            inner.pending = inner.pending.saturating_sub(reserved.len());
+            self.pending.fetch_sub(reserved.len(), Ordering::Relaxed);
             for item in reserved.iter().rev() {
                 inner.vacate(item.encoded);
                 if inner.entries.contains_key(&item.id) {
@@ -1008,7 +1032,7 @@ impl SpillStore {
             .map(|(position, (item, outcome))| (item, outcome, position))
         {
             batch.remaining -= 1;
-            inner.pending = inner.pending.saturating_sub(1);
+            self.pending.fetch_sub(1, Ordering::Relaxed);
             let digest = match outcome {
                 Ok((digest, written)) if written == item.encoded.length => Some(digest),
                 Ok((_, written)) => {
@@ -1064,7 +1088,7 @@ impl SpillStore {
 
     fn reclaim(&self) -> Result<(), Error> {
         let mut inner = self.inner()?;
-        if inner.reclaiming || inner.pins > 0 || self.handle().is_none() {
+        if inner.reclaiming || self.pins.load(Ordering::Acquire) > 0 || self.handle().is_none() {
             return Ok(());
         }
         if inner.length <= self.budget.saturating_mul(RECLAIM_FACTOR)
@@ -1073,10 +1097,10 @@ impl SpillStore {
             return Ok(());
         }
         inner.reclaiming = true;
-        while inner.pending > 0 {
+        while self.pending.load(Ordering::Acquire) > 0 {
             inner = self.wait(inner)?;
         }
-        if inner.pins > 0 {
+        if self.pins.load(Ordering::Acquire) > 0 {
             inner.reclaiming = false;
             drop(inner);
             self.changed.notify_all();
@@ -1219,12 +1243,7 @@ impl SpilledWriter {
     }
 
     pub fn reader(&self) -> RangeReader {
-        match self.store.inner() {
-            Ok(mut inner) => inner.pins += 1,
-            Err(error) => {
-                grana_log::alert!("the spill writer cannot pin its range: {error}");
-            }
-        }
+        self.store.pins.fetch_add(1, Ordering::Relaxed);
         RangeReader {
             store: Arc::clone(&self.store),
             handle: Arc::clone(&self.handle),
@@ -1269,7 +1288,6 @@ impl SpilledWriter {
         let digest = digester.finish();
         {
             let mut inner = self.store.inner()?;
-            inner.pending = inner.pending.saturating_sub(1);
             inner.spilled += self.encoded.length;
             inner.entries.insert(
                 self.id,
@@ -1280,25 +1298,27 @@ impl SpilledWriter {
                 },
             );
         }
+        self.store.pending.fetch_sub(1, Ordering::Release);
         self.done = true;
         self.store.changed.notify_all();
         Ok(())
     }
 
     fn abort(&mut self) {
-        if !self.done {
-            self.done = true;
-            match self.store.inner() {
-                Ok(mut inner) => {
-                    inner.pending = inner.pending.saturating_sub(1);
-                    inner.vacate(self.encoded);
-                }
-                Err(error) => {
-                    grana_log::alert!("the spill writer cannot abort its reservation: {error}");
-                }
-            }
-            self.store.changed.notify_all();
+        if self.done {
+            return;
         }
+        self.done = true;
+        self.store.pending.fetch_sub(1, Ordering::Release);
+        match self.store.inner() {
+            Ok(mut inner) => {
+                inner.vacate(self.encoded);
+            }
+            Err(error) => {
+                grana_log::alert!("the spill writer cannot abort its reservation: {error}");
+            }
+        }
+        self.store.changed.notify_all();
     }
 }
 
@@ -1396,12 +1416,8 @@ impl Seek for RangeReader {
 impl Drop for RangeReader {
     fn drop(&mut self) {
         if self.pinned {
-            match self.store.inner() {
-                Ok(mut inner) => inner.pins = inner.pins.saturating_sub(1),
-                Err(error) => {
-                    grana_log::alert!("the spill reader cannot release its pin: {error}");
-                }
-            }
+            self.pinned = false;
+            self.store.pins.fetch_sub(1, Ordering::Release);
             self.store.changed.notify_all();
         }
         if let Some(id) = self.transient {
@@ -1422,4 +1438,101 @@ fn copy_range(handle: &File, from: u64, to: u64, length: u64) -> std::io::Result
         done += span as u64;
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use std::any::Any;
+    use std::io::Write;
+
+    use super::*;
+
+    struct Strict(u8);
+
+    impl Payload for Strict {
+        fn encode(&self) -> Vec<u8> {
+            vec![self.0; 16]
+        }
+
+        fn encode_to(&self, sink: &mut dyn Write) -> std::io::Result<()> {
+            sink.write_all(&self.encode())
+        }
+
+        fn stored_bytes(&self) -> u64 {
+            16
+        }
+
+        fn into_any(self: Arc<Self>) -> Arc<dyn Any + Send + Sync> {
+            self
+        }
+    }
+
+    impl Decode for Strict {
+        fn decode(bytes: &[u8]) -> Option<Self> {
+            if bytes.len() == 16 && bytes.iter().all(|&byte| byte == 0x5a) {
+                Some(Strict(0x5a))
+            } else {
+                None
+            }
+        }
+    }
+
+    #[test]
+    fn dropping_an_unfinished_writer_releases_its_reservation() {
+        let store = SpillStore::temporary(1 << 20).expect("the spill store is created");
+        {
+            let writer = store
+                .spill_writer(16)
+                .expect("the writer reserves its span");
+            drop(writer);
+        }
+        assert_eq!(
+            store.pending.load(Ordering::Relaxed),
+            0,
+            "the dropped writer releases its pending reservation"
+        );
+    }
+
+    #[test]
+    fn a_writer_that_fails_validation_releases_its_reservation() {
+        let store = SpillStore::temporary(1 << 20).expect("the spill store is created");
+        let mut writer = store
+            .spill_writer(16)
+            .expect("the writer reserves its span");
+        writer
+            .write_all(&[7; 16])
+            .expect("the writer accepts its payload");
+        let rejected = writer.finish::<Strict>();
+        assert!(rejected.is_err(), "the invalid payload is rejected");
+        assert_eq!(
+            store.pending.load(Ordering::Relaxed),
+            0,
+            "the rejected writer releases its pending reservation"
+        );
+    }
+
+    #[test]
+    fn a_poisoned_inner_lock_cannot_strand_a_pending_reservation() {
+        let store = SpillStore::temporary(1 << 20).expect("the spill store is created");
+        let writer = store
+            .spill_writer(16)
+            .expect("the writer reserves its span");
+        assert_eq!(store.pending.load(Ordering::Relaxed), 1);
+        let poison = Arc::clone(&store);
+        let panicked = std::thread::spawn(move || {
+            let _guard = poison
+                .inner
+                .lock()
+                .expect("the inner lock is available before poisoning");
+            panic!("the holder poisons the lock on purpose");
+        })
+        .join();
+        assert!(panicked.is_err(), "the poisoning thread panicked");
+        drop(writer);
+        assert_eq!(
+            store.pending.load(Ordering::Relaxed),
+            0,
+            "the reservation is released even when the inner lock is poisoned"
+        );
+    }
 }

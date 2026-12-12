@@ -234,7 +234,7 @@ impl Session {
         });
     }
 
-    pub(super) fn add_arithmetic_channel(&mut self, terms: Vec<Term>) {
+    pub(super) fn add_arithmetic_channel(&mut self, terms: Vec<Term>, offset: f32) {
         if self.recipe.is_some() {
             self.notices.say(Message::error(Notice::ProtocolChannels));
             return;
@@ -246,17 +246,7 @@ impl Session {
         };
         let prepared = (|| {
             let scene = self.scene.as_ref()?;
-            let held = scene.dataset.channels();
-            if terms.is_empty() || grana_scene::linear_is_identity(&terms, 0.0) {
-                return None;
-            }
-            let operands = terms
-                .iter()
-                .map(|term| {
-                    held.get(term.channel())
-                        .map(|info| (info, term.coefficient()))
-                })
-                .collect::<Option<Vec<(&ChannelInfo, f32)>>>()?;
+            let operands = arithmetic_operands(scene.dataset.channels(), &terms, offset)?;
             let name = scene.unique_channel_name(&arithmetic_name(&operands));
             let tints = operands
                 .iter()
@@ -269,7 +259,6 @@ impl Session {
                 .say(Message::error(Notice::LinearChannelSumsChannelsNames));
             return;
         };
-        let offset = 0.0;
         let requested = terms.clone();
         let task = calibrate(Arc::clone(&channels), move |channels| {
             channels
@@ -967,6 +956,24 @@ fn presence_channels<'a>(
         .then_some(held)
 }
 
+fn arithmetic_operands<'a>(
+    channels: &'a [ChannelInfo],
+    terms: &[Term],
+    offset: f32,
+) -> Option<Vec<(&'a ChannelInfo, f32)>> {
+    if !offset.is_finite() || terms.is_empty() || grana_scene::linear_is_identity(terms, offset) {
+        return None;
+    }
+    terms
+        .iter()
+        .map(|term| {
+            channels
+                .get(term.channel())
+                .map(|info| (info, term.coefficient()))
+        })
+        .collect::<Option<Vec<(&ChannelInfo, f32)>>>()
+}
+
 fn mixed_tint(tints: &[[f32; 3]]) -> [f32; 3] {
     assert!(
         !tints.is_empty(),
@@ -975,4 +982,68 @@ fn mixed_tint(tints: &[[f32; 3]]) -> [f32; 3] {
     [0, 1, 2].map(|axis| {
         (tints.iter().map(|tint| tint[axis]).sum::<f32>() / tints.len() as f32).clamp(0.0, 1.0)
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use grana_volume::Statistics;
+
+    fn channel(name: &str) -> ChannelInfo {
+        ChannelInfo::new(
+            name,
+            [0.5, 0.5, 0.5],
+            Statistics::of(Intensity::new(0.0, 1.0), 256),
+            grana_volume::VoxelFormat::U8,
+        )
+    }
+
+    fn channels() -> Vec<ChannelInfo> {
+        vec![channel("nuclei"), channel("membrane")]
+    }
+
+    #[test]
+    fn a_single_unit_term_with_an_offset_is_not_the_identity() {
+        let channels = channels();
+        let terms = vec![Term::new(0, 1.0)];
+        assert!(
+            arithmetic_operands(&channels, &terms, 0.0).is_none(),
+            "a unit coefficient at zero offset duplicates the source channel"
+        );
+        assert!(
+            arithmetic_operands(&channels, &terms, 128.0).is_some(),
+            "the offset disambiguates the combination from the source channel"
+        );
+    }
+
+    #[test]
+    fn empty_terms_and_missing_channels_are_rejected() {
+        let channels = channels();
+        assert!(arithmetic_operands(&channels, &[], 0.0).is_none());
+        assert!(
+            arithmetic_operands(&channels, &[Term::new(2, 1.0)], 0.0).is_none(),
+            "a term outside the dataset has no operand"
+        );
+    }
+
+    #[test]
+    fn a_non_finite_offset_is_rejected_before_the_type_boundary() {
+        let channels = channels();
+        let terms = vec![Term::new(0, 1.0), Term::new(1, -1.0)];
+        assert!(arithmetic_operands(&channels, &terms, f32::NAN).is_none());
+        assert!(arithmetic_operands(&channels, &terms, f32::INFINITY).is_none());
+        assert!(arithmetic_operands(&channels, &terms, 0.0).is_some());
+    }
+
+    #[test]
+    fn the_operands_resolve_their_channels_and_coefficients() {
+        let channels = channels();
+        let terms = vec![Term::new(0, 1.0), Term::new(1, -0.5)];
+        let operands = arithmetic_operands(&channels, &terms, 0.0).expect("valid terms resolve");
+        assert_eq!(operands.len(), 2);
+        assert_eq!(operands[0].0.name(), "nuclei");
+        assert_eq!(operands[0].1, 1.0);
+        assert_eq!(operands[1].0.name(), "membrane");
+        assert_eq!(operands[1].1, -0.5);
+    }
 }

@@ -9,7 +9,7 @@ mod readback;
 mod scope;
 mod system;
 mod table;
-mod upload;
+mod transfer;
 
 pub(crate) const REQUIRED_FEATURES: wgpu::Features = wgpu::Features::TEXTURE_BINDING_ARRAY
     .union(wgpu::Features::SAMPLED_TEXTURE_AND_STORAGE_BUFFER_ARRAY_NON_UNIFORM_INDEXING)
@@ -33,4 +33,4 @@ pub use readback::{Poll, Readback, drain};
 pub use scope::scoped;
 pub use system::physical_memory;
 pub use table::Table;
-pub use upload::{Counters, Upload, WRITE_BYTES, brick_run_columns};
+pub use transfer::{Counters, Transfer, WRITE_BYTES, brick_run_columns};

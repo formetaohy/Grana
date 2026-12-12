@@ -1,7 +1,7 @@
 use bytemuck::{Pod, cast_slice};
-use wgpu::{Buffer, Device};
+use wgpu::{Buffer, CommandEncoder, Device};
 
-use crate::Upload;
+use crate::Transfer;
 
 pub struct Table<T: Pod> {
     label: &'static str,
@@ -25,21 +25,34 @@ impl<T: Pod> Table<T> {
         }
     }
 
-    pub fn write(&mut self, device: &Device, upload: &mut Upload, rows: &[T]) -> bool {
+    pub fn write(
+        &mut self,
+        device: &Device,
+        transfer: &mut Transfer,
+        encoder: &mut CommandEncoder,
+        rows: &[T],
+    ) -> bool {
         let grown = self.reserve(device, rows.len());
         if !rows.is_empty() {
-            upload.buffer(&self.buffer, 0, cast_slice(rows));
+            transfer.buffer(encoder, &self.buffer, 0, cast_slice(rows));
         }
         grown
     }
 
-    pub fn write_at(&mut self, upload: &mut Upload, offset: usize, rows: &[T]) {
+    pub fn write_at(
+        &mut self,
+        transfer: &mut Transfer,
+        encoder: &mut CommandEncoder,
+        offset: usize,
+        rows: &[T],
+    ) {
         assert!(
             offset + rows.len() <= self.capacity,
             "a table slice lies inside the table it writes"
         );
         if !rows.is_empty() {
-            upload.buffer(
+            transfer.buffer(
+                encoder,
                 &self.buffer,
                 (offset * size_of::<T>()) as u64,
                 cast_slice(rows),

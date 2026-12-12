@@ -131,7 +131,8 @@ impl Timeline {
             .partition_point(|other| other.at < key.at - KEY_EPSILON);
         match self.keys.get_mut(index) {
             Some(existing) if (existing.at - key.at).abs() <= KEY_EPSILON => {
-                *existing = key;
+                let at = existing.at;
+                *existing = Keyframe { at, ..key };
             }
             _ => self.keys.insert(index, key),
         }
@@ -363,6 +364,76 @@ mod tests {
         let timeline = timeline(before, after);
         let sample = timeline.sample(0.5).expect("a midpoint sample exists");
         assert!((sample.camera.yaw - 0.5).abs() < 1.0e-5);
+    }
+
+    fn positions(timeline: &Timeline) -> Vec<f32> {
+        timeline.keys().iter().map(|key| key.at).collect()
+    }
+
+    #[test]
+    fn a_key_inserted_within_epsilon_replaces_the_key_behind_it() {
+        let mut timeline = Timeline::new(30, 10.0);
+        timeline.insert(key(1.0, camera(0.0)));
+        let index = timeline.insert(key(1.0 - 0.0005, camera(1.0)));
+        assert_eq!(timeline.keys().len(), 1);
+        assert_eq!(index, 0);
+        let held = timeline.key(0).expect("the replaced key remains");
+        assert_eq!(held.at, 1.0);
+        assert!((held.camera.yaw - 1.0).abs() < 1.0e-6);
+    }
+
+    #[test]
+    fn a_key_inserted_within_epsilon_replaces_the_key_ahead_of_it() {
+        let mut timeline = Timeline::new(30, 10.0);
+        timeline.insert(key(1.0, camera(0.0)));
+        let index = timeline.insert(key(1.0 + 0.0005, camera(1.0)));
+        assert_eq!(timeline.keys().len(), 1);
+        assert_eq!(index, 0);
+        let held = timeline.key(0).expect("the replaced key remains");
+        assert_eq!(held.at, 1.0);
+        assert!((held.camera.yaw - 1.0).abs() < 1.0e-6);
+    }
+
+    #[test]
+    fn a_replacement_above_keeps_the_spacing_with_the_next_key() {
+        let mut timeline = Timeline::new(30, 10.0);
+        timeline.insert(key(1.0, camera(0.0)));
+        timeline.insert(key(1.0015, camera(0.0)));
+        timeline.insert(key(1.0006, camera(1.0)));
+        assert_eq!(
+            positions(&timeline),
+            vec![1.0, 1.0015],
+            "the keys stay exactly epsilon apart with no sub-epsilon pair"
+        );
+        assert!(
+            timeline
+                .keys()
+                .windows(2)
+                .all(|pair| pair[0].at < pair[1].at),
+            "the keys remain sorted"
+        );
+    }
+
+    #[test]
+    fn a_replacement_below_keeps_the_spacing_with_the_previous_key() {
+        let mut timeline = Timeline::new(30, 10.0);
+        timeline.insert(key(1.0, camera(0.0)));
+        timeline.insert(key(1.0015, camera(0.0)));
+        timeline.insert(key(1.0009, camera(1.0)));
+        assert_eq!(
+            positions(&timeline),
+            vec![1.0, 1.0015],
+            "the keys stay exactly epsilon apart with no sub-epsilon pair"
+        );
+    }
+
+    #[test]
+    fn a_key_outside_epsilon_inserts_its_own_position() {
+        let mut timeline = Timeline::new(30, 10.0);
+        timeline.insert(key(1.0, camera(0.0)));
+        let index = timeline.insert(key(1.0 + 0.0011, camera(1.0)));
+        assert_eq!(timeline.keys().len(), 2);
+        assert_eq!(index, 1);
     }
 
     #[test]

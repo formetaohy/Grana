@@ -121,7 +121,9 @@ impl Session {
                 numerator,
                 denominator,
             } => self.add_ratio_channel(numerator, denominator),
-            Command::AddArithmeticChannel { terms } => self.add_arithmetic_channel(terms),
+            Command::AddArithmeticChannel { terms, offset } => {
+                self.add_arithmetic_channel(terms, offset);
+            }
             Command::AddBooleanChannel { operator, channels } => {
                 self.add_boolean_channel(operator, channels);
             }

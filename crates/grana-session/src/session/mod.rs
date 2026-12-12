@@ -332,17 +332,10 @@ impl Session {
         }
     }
     pub fn insert_keyframe(&mut self, key: Keyframe) -> usize {
-        let snapshot = if self.loading.is_none() {
-            self.snapshot()
-        } else {
-            None
-        };
+        let recording = self.begin_change(Edit::new(Action::Keyframe));
         let index = self.timeline.insert(key);
-        if let Some(snapshot) = snapshot {
-            self.history.record(
-                Edit::new(Action::Keyframe),
-                Undo::Snapshot(Box::new(snapshot)),
-            );
+        if let Some(recording) = recording {
+            self.commit_edit(recording);
         }
         self.touch();
         index

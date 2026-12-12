@@ -403,7 +403,7 @@ impl Document {
         };
         let dir = from.parent().unwrap_or_else(|| Path::new("."));
         for reference in &references {
-            let resolved = resolve_reference(dir, reference);
+            let resolved = resolve_reference(dir, reference, from)?;
             if !resolved.is_file() {
                 return Err(Error::metadata(
                     from,
@@ -749,7 +749,7 @@ fn extension_lower(path: &Path) -> String {
         .unwrap_or_default()
 }
 
-fn percent_decode(value: &str) -> String {
+fn percent_decode(value: &str) -> Vec<u8> {
     let bytes = value.as_bytes();
     let mut out = Vec::with_capacity(bytes.len());
     let mut index = 0usize;
@@ -766,22 +766,52 @@ fn percent_decode(value: &str) -> String {
             index += 1;
         }
     }
-    String::from_utf8_lossy(&out).into_owned()
+    out
 }
 
-fn resolve_reference(dir: &Path, reference: &str) -> PathBuf {
-    let decoded = percent_decode(reference);
+#[cfg(unix)]
+fn component(bytes: &[u8], reference: &str, path: &Path) -> Result<std::ffi::OsString, Error> {
+    use std::os::unix::ffi::OsStrExt;
+
+    let _ = (reference, path);
+    Ok(std::ffi::OsStr::from_bytes(bytes).to_os_string())
+}
+
+#[cfg(not(unix))]
+fn component(bytes: &[u8], reference: &str, path: &Path) -> Result<std::ffi::OsString, Error> {
+    match std::str::from_utf8(bytes) {
+        Ok(text) => Ok(std::ffi::OsString::from(text)),
+        Err(_) => Err(Error::metadata(
+            path,
+            format!(
+                "the reference `{reference}` percent-decodes to bytes that are not valid UTF-8"
+            ),
+        )),
+    }
+}
+
+fn resolve_reference(dir: &Path, reference: &str, path: &Path) -> Result<PathBuf, Error> {
     let mut out = dir.to_path_buf();
-    for part in decoded.replace('\\', "/").split('/') {
-        match part {
-            "" | "." => {}
-            ".." => {
-                out.pop();
-            }
-            other => out.push(other),
+    let mut components = Vec::new();
+    let mut current = Vec::new();
+    for byte in percent_decode(reference) {
+        if byte == b'/' || byte == b'\\' {
+            components.push(std::mem::take(&mut current));
+        } else {
+            current.push(byte);
         }
     }
-    out
+    components.push(current);
+    for part in components {
+        match part.as_slice() {
+            b"" | b"." => {}
+            b".." => {
+                out.pop();
+            }
+            bytes => out.push(component(bytes, reference, path)?),
+        }
+    }
+    Ok(out)
 }
 
 fn normalize_path(path: &Path) -> PathBuf {
@@ -836,7 +866,7 @@ fn blocks_source(
                 ),
             ));
         }
-        let resolved = resolve_reference(dir, &reference.file);
+        let resolved = resolve_reference(dir, &reference.file, path)?;
         if !resolved.is_file() {
             return Err(Error::metadata(
                 path,
@@ -942,7 +972,7 @@ fn frames_source(
     }
 
     let first = &refs[0];
-    let first_resolved = resolve_reference(dir, &first.file);
+    let first_resolved = resolve_reference(dir, &first.file, path)?;
     if !first_resolved.is_file() {
         return Err(Error::metadata(
             path,
@@ -1161,7 +1191,7 @@ fn frames_source(
     }
     let mut frames = Vec::with_capacity(refs.len());
     for (index, reference) in refs.iter().enumerate() {
-        let resolved = resolve_reference(dir, &reference.file);
+        let resolved = resolve_reference(dir, &reference.file, path)?;
         if !resolved.is_file() {
             return Err(Error::metadata(
                 path,
@@ -1581,5 +1611,73 @@ impl Image {
             ));
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn percent_decode_keeps_multi_byte_sequences_as_bytes() {
+        assert_eq!(percent_decode("plane%20A"), b"plane A".to_vec());
+        assert_eq!(
+            percent_decode("%c3%a9tude.lof"),
+            "étude.lof".as_bytes().to_vec()
+        );
+        assert_eq!(percent_decode("%ff%fe"), vec![0xff, 0xfe]);
+        assert_eq!(percent_decode("%zz%2"), b"%zz%2".to_vec());
+    }
+
+    #[test]
+    fn resolve_reference_preserves_percent_decoded_utf8_names() {
+        let dir = Path::new("root").join("nested");
+        let origin = Path::new("root/nested/document.xlef");
+        let resolved = resolve_reference(&dir, "%c3%a9tude%20scan.lof", origin)
+            .expect("a valid UTF-8 reference resolves");
+        let expected = dir.join("étude scan.lof");
+        assert_eq!(resolved, expected);
+    }
+
+    #[test]
+    fn resolve_reference_normalizes_dot_segments_byte_exactly() {
+        let dir = Path::new("root").join("nested");
+        let origin = Path::new("root/nested/document.xlef");
+        let resolved = resolve_reference(&dir, "..%2fshared%5cframe%2etif", origin)
+            .expect("a dotted reference resolves");
+        let expected = Path::new("root").join("shared").join("frame.tif");
+        assert_eq!(resolved, expected);
+    }
+
+    #[cfg(not(unix))]
+    #[test]
+    fn invalid_utf8_references_error_instead_of_lossy_replacement() {
+        let dir = Path::new("root");
+        let origin = Path::new("root/document.xlef");
+        let error = match resolve_reference(dir, "scan%ff%fe.lof", origin) {
+            Ok(_) => panic!("an invalid UTF-8 reference resolves"),
+            Err(error) => error,
+        };
+        let detail = error.to_string();
+        assert!(
+            detail.contains("scan%ff%fe.lof"),
+            "the error quotes the original reference: {detail}"
+        );
+        assert!(
+            !detail.contains('\u{fffd}'),
+            "the error never contains replacement characters: {detail}"
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn invalid_utf8_references_resolve_to_exact_bytes() {
+        use std::os::unix::ffi::OsStrExt;
+
+        let dir = Path::new("root");
+        let origin = Path::new("root/document.xlef");
+        let resolved = resolve_reference(dir, "scan%ff%fe.lof", origin)
+            .expect("a byte-exact reference resolves on unix");
+        assert_eq!(resolved.as_os_str().as_bytes(), b"root/scan\xff\xfe.lof");
     }
 }

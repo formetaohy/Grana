@@ -320,6 +320,33 @@ fn legacy_detection_uses_box_map_tail_or_nd2_extension() {
 }
 
 #[test]
+fn truncated_uncompressed_frame_is_rejected() {
+    ledger();
+    let dir = dir("truncated");
+    let mut frame = Vec::new();
+    frame.extend_from_slice(&0f64.to_le_bytes());
+    for index in 0..10u16 {
+        frame.extend_from_slice(&(1000 + index).to_le_bytes());
+    }
+    let chunks: Vec<(&str, Vec<u8>)> = vec![
+        signature_chunk(),
+        ("ImageAttributes!", attributes_xml(2, 1)),
+        ("ImageDataSeq|0!", frame),
+    ];
+    let path = dir.join("truncated.nd2");
+    std::fs::write(&path, nd2_file(&chunks)).unwrap();
+    let error = match Image::open(&path, 0) {
+        Ok(_) => panic!("a truncated uncompressed frame opens"),
+        Err(error) => error,
+    };
+    let detail = error.to_string();
+    assert!(
+        detail.contains("holds") && detail.contains("geometry needs"),
+        "the truncation error names the frame shortage: {detail}"
+    );
+}
+
+#[test]
 fn legacy_jp2_frames_decode() {
     let dir = dir("legacy");
     for with_map in [true, false] {

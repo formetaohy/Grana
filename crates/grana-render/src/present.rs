@@ -162,7 +162,8 @@ impl Present {
 
     pub(crate) fn write(
         &self,
-        upload: &mut grana_gpu::Upload,
+        transfer: &mut grana_gpu::Transfer,
+        encoder: &mut CommandEncoder,
         exposure: f32,
         transparent: bool,
         fade: Option<f32>,
@@ -172,12 +173,14 @@ impl Present {
             encode: self.encode,
             grained: true,
         };
-        self.write_with(upload, tone, exposure, transparent, fade, source);
+        let uniforms = uniforms(tone, exposure, transparent, fade, source);
+        transfer.buffer(encoder, &self.uniforms, 0, bytemuck::bytes_of(&uniforms));
     }
 
     pub(crate) fn write_wide(
         &self,
-        upload: &mut grana_gpu::Upload,
+        transfer: &mut grana_gpu::Transfer,
+        encoder: &mut CommandEncoder,
         exposure: f32,
         transparent: bool,
     ) {
@@ -185,38 +188,8 @@ impl Present {
             encode: true,
             grained: false,
         };
-        self.write_with(upload, tone, exposure, transparent, None, WHOLE);
-    }
-
-    fn write_with(
-        &self,
-        upload: &mut grana_gpu::Upload,
-        tone: Tone,
-        exposure: f32,
-        transparent: bool,
-        fade: Option<f32>,
-        source: [f32; 4],
-    ) {
-        assert!(
-            exposure.is_finite() && exposure > 0.0,
-            "an exposure scales radiance by a positive factor"
-        );
-        let weight = fade.unwrap_or(0.0);
-        assert!(
-            weight.is_finite() && (0.0..=1.0).contains(&weight),
-            "a cross fade blends two resolved images"
-        );
-        let uniforms = Uniforms {
-            flags: [
-                if tone.encode { 1.0 } else { 0.0 },
-                exposure,
-                if transparent { 1.0 } else { 0.0 },
-                if tone.grained { 1.0 } else { 0.0 },
-            ],
-            fade: [weight, 0.0, 0.0, 0.0],
-            source,
-        };
-        upload.buffer(&self.uniforms, 0, bytemuck::bytes_of(&uniforms));
+        let uniforms = uniforms(tone, exposure, transparent, None, WHOLE);
+        transfer.buffer(encoder, &self.uniforms, 0, bytemuck::bytes_of(&uniforms));
     }
 
     pub(crate) fn present(
@@ -256,6 +229,34 @@ impl Present {
         pass.set_pipeline(pipeline);
         pass.set_bind_group(0, group, &[]);
         pass.draw(0..3, 0..1);
+    }
+}
+
+fn uniforms(
+    tone: Tone,
+    exposure: f32,
+    transparent: bool,
+    fade: Option<f32>,
+    source: [f32; 4],
+) -> Uniforms {
+    assert!(
+        exposure.is_finite() && exposure > 0.0,
+        "an exposure scales radiance by a positive factor"
+    );
+    let weight = fade.unwrap_or(0.0);
+    assert!(
+        weight.is_finite() && (0.0..=1.0).contains(&weight),
+        "a cross fade blends two resolved images"
+    );
+    Uniforms {
+        flags: [
+            if tone.encode { 1.0 } else { 0.0 },
+            exposure,
+            if transparent { 1.0 } else { 0.0 },
+            if tone.grained { 1.0 } else { 0.0 },
+        ],
+        fade: [weight, 0.0, 0.0, 0.0],
+        source,
     }
 }
 

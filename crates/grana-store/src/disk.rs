@@ -13,6 +13,8 @@ use grana_file::modified;
 use crate::Error;
 
 const STAGING: &str = "staging";
+const PART_SUFFIX: &str = ".part";
+const STALE: std::time::Duration = std::time::Duration::from_secs(60);
 
 static NONCE: AtomicU64 = AtomicU64::new(0);
 static ACCOUNTING: OnceLock<Mutex<HashMap<PathBuf, Accounting>>> = OnceLock::new();
@@ -78,6 +80,7 @@ impl DiskCache {
             path: staging.clone(),
             detail: error.to_string(),
         })?;
+        sweep(&staging);
         Ok(Self {
             root: root.to_path_buf(),
             staging,
@@ -159,6 +162,21 @@ impl DiskCache {
         }
         reset(root).map_err(|error| std::io::Error::other(error.to_string()))?;
         Ok(freed)
+    }
+
+    pub fn discard(&self, entry: &DiskEntry) {
+        let path = self.path(entry);
+        self.forget(&path);
+        let length = std::fs::metadata(&path)
+            .ok()
+            .filter(|metadata| metadata.is_file())
+            .map_or(0, |metadata| metadata.len());
+        if length > 0 && remove(&path, false).is_ok() {
+            let mut guard = bytes_lock(&self.bytes);
+            if let Some(total) = guard.as_mut() {
+                *total = total.saturating_sub(length);
+            }
+        }
     }
 
     fn path(&self, entry: &DiskEntry) -> PathBuf {
@@ -310,6 +328,39 @@ fn directory_bytes(path: &Path) -> u64 {
             })
         })
         .sum()
+}
+
+fn sweep(staging: &Path) {
+    let Ok(entries) = std::fs::read_dir(staging) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        let name = entry.file_name();
+        let Some(name) = name.to_str() else {
+            continue;
+        };
+        if !name.ends_with(PART_SUFFIX) {
+            continue;
+        }
+        let stale = entry
+            .metadata()
+            .ok()
+            .filter(|metadata| metadata.is_file())
+            .and_then(|metadata| grana_file::age(&metadata))
+            .is_some_and(|age| age > STALE);
+        if !stale {
+            continue;
+        }
+        if let Err(error) = std::fs::remove_file(&path)
+            && error.kind() != std::io::ErrorKind::NotFound
+        {
+            grana_log::alert!(
+                "the stale staging file `{}` could not be removed: {error}",
+                path.display()
+            );
+        }
+    }
 }
 
 fn remove(path: &Path, directory: bool) -> std::io::Result<()> {

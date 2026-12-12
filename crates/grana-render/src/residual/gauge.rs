@@ -158,7 +158,7 @@ impl Gauge {
     pub(super) fn stage(
         &mut self,
         device: &Device,
-        upload: &mut grana_gpu::Upload,
+        transfer: &mut grana_gpu::Transfer,
         encoder: &mut CommandEncoder,
         history: &History,
         measure: Measure,
@@ -205,7 +205,8 @@ impl Gauge {
                 },
             ],
         });
-        upload.buffer(
+        transfer.buffer(
+            encoder,
             &self.limit,
             0,
             bytemuck::bytes_of(&Limit::new(measure, self.codes)),

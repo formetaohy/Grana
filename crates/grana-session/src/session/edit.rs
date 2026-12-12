@@ -50,7 +50,9 @@ pub(super) enum Follow {
 }
 
 fn absorb(held: &mut Queued, newer: Queued) {
-    held.rollback = newer.rollback;
+    if matches!(held.rollback, Rollback::Keep) {
+        held.rollback = newer.rollback;
+    }
     if matches!(held.follow, Follow::Refresh) {
         held.follow = newer.follow;
     }
@@ -1240,4 +1242,105 @@ fn counterparts(
         .into_iter()
         .map(|index| anchors.get(index).copied())
         .collect())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn set() -> ObjectSetId {
+        ObjectSetId::from_raw(1).expect("a positive raw id names a set")
+    }
+
+    fn anchor() -> ObjectAnchor {
+        ObjectAnchor::new(
+            [1.0, 1.0, 1.0],
+            grana_geometry::Bounds::new([0.0; 3], [2.0; 3]),
+        )
+    }
+
+    fn stroke(frame: u32) -> MaskEdit {
+        MaskEdit::wand(frame, anchor(), MaskMode::Add, 0.5, [1.0; 3])
+            .expect("a wand stroke accepts the tolerance")
+    }
+
+    fn queued(rollback: Rollback) -> Queued {
+        Queued {
+            set: set(),
+            rollback,
+            follow: Follow::Mask {
+                source: ObjectSetId::from_raw(2).expect("a positive raw id names a set"),
+            },
+        }
+    }
+
+    #[test]
+    fn merging_two_strokes_keeps_the_earliest_rollback() {
+        let first = vec![stroke(0)];
+        let second = vec![stroke(0), stroke(1)];
+        let mut held = queued(Rollback::Mask(first.clone()));
+        absorb(&mut held, queued(Rollback::Mask(second)));
+        match held.rollback {
+            Rollback::Mask(strokes) => assert_eq!(
+                strokes, first,
+                "the merged edit rolls back to the state before the earliest stroke"
+            ),
+            _ => panic!("a mask edit keeps its rollback kind"),
+        }
+    }
+
+    #[test]
+    fn merging_three_strokes_keeps_the_rollback_of_the_first() {
+        let initial = vec![stroke(0)];
+        let middle = vec![stroke(0), stroke(1)];
+        let latest = vec![stroke(0), stroke(1), stroke(2)];
+        let mut held = queued(Rollback::Mask(initial.clone()));
+        absorb(&mut held, queued(Rollback::Mask(middle)));
+        absorb(&mut held, queued(Rollback::Mask(latest)));
+        match held.rollback {
+            Rollback::Mask(strokes) => assert_eq!(
+                strokes, initial,
+                "repeated merging never drifts past the first rollback"
+            ),
+            _ => panic!("a mask edit keeps its rollback kind"),
+        }
+    }
+
+    #[test]
+    fn a_created_set_keeps_its_removal_rollback() {
+        let mut held = queued(Rollback::Remove);
+        absorb(&mut held, queued(Rollback::Mask(vec![stroke(0)])));
+        assert!(
+            matches!(held.rollback, Rollback::Remove),
+            "a set the first stroke created is removed entirely on rollback"
+        );
+    }
+
+    #[test]
+    fn a_plain_refresh_adopts_the_rollback_of_the_edit_it_joins() {
+        let strokes = vec![stroke(0)];
+        let mut held = queued(Rollback::Keep);
+        absorb(&mut held, queued(Rollback::Mask(strokes.clone())));
+        match held.rollback {
+            Rollback::Mask(held) => assert_eq!(
+                held, strokes,
+                "a refresh carries no rollback of its own and adopts the edit's"
+            ),
+            _ => panic!("a merged paint keeps its rollback kind"),
+        }
+    }
+
+    #[test]
+    fn a_refresh_joining_a_stroke_never_strips_its_rollback() {
+        let strokes = vec![stroke(0)];
+        let mut held = queued(Rollback::Mask(strokes.clone()));
+        absorb(&mut held, queued(Rollback::Keep));
+        match held.rollback {
+            Rollback::Mask(held) => assert_eq!(
+                held, strokes,
+                "a later refresh cannot downgrade a rollback the first stroke earned"
+            ),
+            _ => panic!("a merged paint keeps its rollback kind"),
+        }
+    }
 }

@@ -33,36 +33,13 @@ impl Store {
     }
 
     pub(crate) fn load(&self, key: Key, shape: Shape, stamp: u64) -> Option<VoxelData> {
-        let bytes = self.disk.load(&entry(key))?;
-        if bytes.len() < HEADER + TRAILER {
-            return None;
-        }
-        let head = &bytes[..HEADER];
-        let length = read_u64(head, 56);
-        let matches = head[0..8] == MAGIC
-            && read_u32(head, 8) == VERSION
-            && read_u64(head, 12) == key.namespace
-            && read_u32(head, 20) == key.level
-            && read_u32(head, 24) == key.time
-            && read_u32(head, 28) == key.channel
-            && read_u32(head, 32) == key.z
-            && read_u32(head, 36) == shape.width
-            && read_u32(head, 40) == shape.height
-            && head[44] == shape.format.code()
-            && read_u64(head, 48) == stamp
-            && length
-                == u64::from(shape.width) * u64::from(shape.height) * shape.format.bytes() as u64;
-        if !matches {
+        let entry = entry(key);
+        let bytes = self.disk.load(&entry)?;
+        if !intact(&bytes, key, shape, stamp) {
+            self.disk.discard(&entry);
             return None;
         }
         let payload = &bytes[HEADER..bytes.len() - TRAILER];
-        if payload.len() as u64 != length {
-            return None;
-        }
-        let stored = read_u32(&bytes[bytes.len() - TRAILER..], 0);
-        if stored != crc(head, payload) {
-            return None;
-        }
         Some(VoxelData::from_le_bytes(shape.format, payload))
     }
 
@@ -119,6 +96,35 @@ pub(crate) fn mix(mut hash: u64, bytes: &[u8]) -> u64 {
 
 pub(crate) fn clear(root: &Path) -> std::io::Result<u64> {
     DiskCache::clear(root)
+}
+
+fn intact(bytes: &[u8], key: Key, shape: Shape, stamp: u64) -> bool {
+    if bytes.len() < HEADER + TRAILER {
+        return false;
+    }
+    let head = &bytes[..HEADER];
+    let length = read_u64(head, 56);
+    let matches = head[0..8] == MAGIC
+        && read_u32(head, 8) == VERSION
+        && read_u64(head, 12) == key.namespace
+        && read_u32(head, 20) == key.level
+        && read_u32(head, 24) == key.time
+        && read_u32(head, 28) == key.channel
+        && read_u32(head, 32) == key.z
+        && read_u32(head, 36) == shape.width
+        && read_u32(head, 40) == shape.height
+        && head[44] == shape.format.code()
+        && read_u64(head, 48) == stamp
+        && length == u64::from(shape.width) * u64::from(shape.height) * shape.format.bytes() as u64;
+    if !matches {
+        return false;
+    }
+    let payload = &bytes[HEADER..bytes.len() - TRAILER];
+    if payload.len() as u64 != length {
+        return false;
+    }
+    let stored = read_u32(&bytes[bytes.len() - TRAILER..], 0);
+    stored == crc(head, payload)
 }
 
 fn crc(head: &[u8], payload: &[u8]) -> u32 {

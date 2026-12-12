@@ -28,6 +28,7 @@ enum Storage {
         chunk: [u64; 3],
         chunks: HashMap<(u64, u64, u64), ChunkRef>,
         filters: Vec<(u16, Vec<u32>)>,
+        fill: Vec<u8>,
     },
     Library,
 }
@@ -156,6 +157,7 @@ impl PlaneDataset {
         let (format, big_endian) = voxel_format(&datatype).ok_or_else(|| {
             Error::unsupported(file_path, format!("{path}: sample type {datatype}"))
         })?;
+        let fill = fill_bytes(store, path, &dataset, format, big_endian)?;
         let storage = match dataset
             .layout()
             .map_err(|error| Error::read(file_path, format!("{path}: {error}")))?
@@ -165,7 +167,7 @@ impl PlaneDataset {
                 ..
             } => Storage::Contiguous { address },
             Layout::Chunked { chunk_shape, .. } if chunk_shape.len() == rank => {
-                chunked_storage(store, path, &dataset, &chunk_shape, format)?
+                chunked_storage(store, path, &dataset, &chunk_shape, format, fill.clone())?
             }
             _ => Storage::Library,
         };
@@ -300,6 +302,7 @@ impl PlaneDataset {
             chunk,
             chunks,
             filters,
+            fill,
         } = &self.storage
         else {
             return Err(Error::read(
@@ -307,6 +310,7 @@ impl PlaneDataset {
                 format!("{}: chunked storage vanished", self.path),
             ));
         };
+        fill_region(out, fill);
         let bps = self.format.bytes() as u64;
         let [cz, cy, cx] = *chunk;
         let chunk_bytes =
@@ -482,12 +486,61 @@ fn chunk_span_bytes(chunk: [u64; 3], bps: u64) -> Option<u64> {
         .checked_mul(bps)
 }
 
+fn fill_bytes(
+    store: &Store,
+    path: &str,
+    dataset: &hdf5_pure::Dataset,
+    format: VoxelFormat,
+    big_endian: bool,
+) -> Result<Vec<u8>, Error> {
+    let file_path = store.path();
+    let size = format.bytes();
+    macro_rules! typed {
+        ($type:ty) => {{
+            let value: Option<$type> = dataset
+                .fill_value()
+                .map_err(|error| Error::read(file_path, format!("{path}: {error}")))?;
+            match value {
+                Some(value) if big_endian => value.to_be_bytes().to_vec(),
+                Some(value) => value.to_le_bytes().to_vec(),
+                None => vec![0u8; size],
+            }
+        }};
+    }
+    Ok(match format {
+        VoxelFormat::U8 => typed!(u8),
+        VoxelFormat::U16 => typed!(u16),
+        VoxelFormat::U32 => typed!(u32),
+        VoxelFormat::U64 => typed!(u64),
+        VoxelFormat::I8 => typed!(i8),
+        VoxelFormat::I16 => typed!(i16),
+        VoxelFormat::I32 => typed!(i32),
+        VoxelFormat::I64 => typed!(i64),
+        VoxelFormat::F32 => typed!(f32),
+        VoxelFormat::F64 => typed!(f64),
+    })
+}
+
+fn fill_region(out: &mut [u8], fill: &[u8]) {
+    if fill.iter().all(|byte| *byte == 0) {
+        return;
+    }
+    if let [byte] = fill {
+        out.fill(*byte);
+        return;
+    }
+    for element in out.chunks_exact_mut(fill.len()) {
+        element.copy_from_slice(fill);
+    }
+}
+
 fn chunked_storage(
     store: &Store,
     path: &str,
     dataset: &hdf5_pure::Dataset,
     chunk_shape: &[u64],
     format: VoxelFormat,
+    fill: Vec<u8>,
 ) -> Result<Storage, Error> {
     let file_path = store.path();
     let chunks = match dataset.chunks() {
@@ -575,6 +628,7 @@ fn chunked_storage(
         chunk,
         chunks: refs,
         filters,
+        fill,
     })
 }
 

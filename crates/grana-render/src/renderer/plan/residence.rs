@@ -405,10 +405,6 @@ impl Residence {
         self.forget();
     }
 
-    pub(crate) fn bytes(&self) -> u64 {
-        0
-    }
-
     pub(crate) fn forget(&mut self) {
         self.saved.clear();
         self.active_slot = None;
@@ -538,6 +534,33 @@ impl Residence {
             unavailable: self.unfetchable,
             capacity: window.capacity,
         }
+    }
+
+    pub(crate) fn pins(&self) -> Vec<(u32, usize)> {
+        let mut pins = Vec::new();
+        let mut floor = usize::MAX;
+        for plan in self.saved.values().chain(std::iter::once(&self.active)) {
+            let (Some(time), Some(window)) = (plan.time, plan.window) else {
+                continue;
+            };
+            if plan.planned {
+                pins.push((time, window.pin));
+                floor = floor.min(window.pin);
+            }
+        }
+        if floor != usize::MAX {
+            let mut times = self
+                .prefetched
+                .iter()
+                .map(|request| request.time)
+                .collect::<Vec<_>>();
+            times.sort_unstable();
+            times.dedup();
+            for time in times {
+                pins.push((time, floor));
+            }
+        }
+        pins
     }
 
     pub(crate) fn streams(&mut self) -> (&mut RequestSet, &mut RequestSet) {

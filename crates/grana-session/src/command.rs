@@ -118,6 +118,7 @@ pub enum Command {
     },
     AddArithmeticChannel {
         terms: Vec<Term>,
+        offset: f32,
     },
     AddBooleanChannel {
         operator: BooleanOperator,
@@ -1071,7 +1072,7 @@ impl Command {
             Self::PauseBatch => Nature::Authored,
             Self::ResumeBatch => Nature::Authored,
             Self::CancelBatch => Nature::Authored,
-            Self::SetKeyframe => Nature::Authored,
+            Self::SetKeyframe => Nature::Edit(Edit::new(Action::Keyframe)),
             Self::Undo => Nature::Authored,
             Self::Redo => Nature::Authored,
         }
@@ -1099,5 +1100,44 @@ impl Command {
                 None
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn keyframe_commands_share_one_undoable_action() {
+        let set = Command::SetKeyframe.edit();
+        let cleared = Command::ClearKeyframes.edit();
+        let deleted = Command::DeleteKeyframe(0).edit();
+        assert_eq!(
+            set.map(|edit| edit.action()),
+            Some(Action::Keyframe),
+            "inserting a keyframe is an edit undo reverses"
+        );
+        assert_eq!(
+            set.map(|edit| edit.action()),
+            cleared.map(|edit| edit.action())
+        );
+        assert_eq!(
+            set.map(|edit| edit.action()),
+            deleted.map(|edit| edit.action())
+        );
+    }
+
+    #[test]
+    fn keyframe_edits_are_discrete() {
+        assert!(
+            !Action::Keyframe.continuous(),
+            "every keyframe undo step restores exactly one insertion"
+        );
+    }
+
+    #[test]
+    fn undo_and_redo_are_not_edits_themselves() {
+        assert!(Command::Undo.edit().is_none());
+        assert!(Command::Redo.edit().is_none());
     }
 }

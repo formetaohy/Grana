@@ -61,7 +61,6 @@ pub struct GroupImage {
     datasets: Vec<metadata::Dataset>,
     systems: Vec<metadata::System>,
     intrinsic: Option<String>,
-    dataset: u32,
     counters: Counters,
     identity: Option<u64>,
 }
@@ -307,14 +306,13 @@ impl GroupImage {
             VoxelSemantics::Scalar
         };
         let origin = root.tag(group);
-        let identity = dataset_digest(root, &levels);
-        let tag = identity.map_or(origin.clone(), |held| format!("{origin}#{held:016x}"));
-        let dataset = crate::zarr::tile::dataset(&tag);
+        let digest = dataset_digest(root, &levels)?;
+        let identity = digest.map(|digest| crate::zarr::identity::fold(&origin, digest));
         let counters = Counters::new();
         let channels = channels(
             Store {
                 counters: &counters,
-                dataset,
+                identity,
             },
             &origin,
             &metadata.channels,
@@ -366,7 +364,6 @@ impl GroupImage {
             datasets: datasets.clone(),
             systems: metadata.systems,
             intrinsic: metadata.source.name,
-            dataset,
             counters,
             identity,
         })
@@ -598,7 +595,7 @@ impl GroupImage {
         }
         let ranges = [x.clone(), y.clone(), z.clone()];
         let unit = crate::zarr::tile::Unit {
-            dataset: self.dataset,
+            identity: self.identity,
             level: index,
             array: &level.array,
             layout: &level.layout,
@@ -715,9 +712,9 @@ fn levels_ordered(levels: &[LevelArray]) -> bool {
     })
 }
 
-const MANIFEST_LIMIT: u64 = 1 << 16;
+const MANIFEST_LIMIT: u64 = 1 << 14;
 
-fn dataset_digest(root: &Root, levels: &[LevelArray]) -> Option<u64> {
+fn dataset_digest(root: &Root, levels: &[LevelArray]) -> Result<Option<u64>, Error> {
     let metadata = levels
         .iter()
         .map(|level| {
@@ -726,39 +723,55 @@ fn dataset_digest(root: &Root, levels: &[LevelArray]) -> Option<u64> {
             (level.path.clone(), array)
         })
         .collect::<Vec<_>>();
-    let mut hash = crate::zarr::identity::dataset(root.path(), &metadata)?;
-    if root.path().is_none() {
-        return Some(hash);
+    let Some(mut hash) = crate::zarr::identity::dataset(root.path(), &metadata) else {
+        return Err(Error::Metadata {
+            path: root.display(),
+            detail: "the dataset directory does not expose its timestamps".to_string(),
+        });
+    };
+    if let Some(path) = root.path() {
+        let names = levels
+            .iter()
+            .map(|level| level.path.clone())
+            .collect::<Vec<_>>();
+        let (manifest, entries) =
+            crate::zarr::identity::manifest(path, &names).map_err(|error| Error::Open {
+                path: root.display(),
+                detail: format!("the dataset chunks cannot be inventoried: {error}"),
+            })?;
+        hash = crate::zarr::witness::mix(hash, &manifest.to_le_bytes());
+        hash = crate::zarr::witness::mix(hash, &entries.to_le_bytes());
+        return Ok(Some(hash));
     }
     let mut budget = MANIFEST_LIMIT;
     for level in levels {
-        let (total, keys) = manifest_keys(&level.array, budget)?;
+        let keys = sample_keys(&level.array, budget);
         budget = budget.saturating_sub(keys.len() as u64);
-        hash = crate::zarr::witness::mix(hash, &total.to_le_bytes());
-        let stamp = root.witness(&level.path).stamp(keys.into_iter()).ok()??;
+        let Some(stamp) = root.witness(&level.path).stamp(keys.into_iter())? else {
+            return Ok(None);
+        };
         hash = crate::zarr::witness::mix(hash, &stamp.to_le_bytes());
     }
-    Some(hash)
+    Ok(Some(hash))
 }
 
-fn manifest_keys(
-    array: &Array<dyn ReadableStorageTraits>,
-    budget: u64,
-) -> Option<(u64, Vec<String>)> {
+fn sample_keys(array: &Array<dyn ReadableStorageTraits>, budget: u64) -> Vec<String> {
     let shape = array.shape();
-    if shape.contains(&0) {
-        return Some((0, Vec::new()));
+    if shape.contains(&0) || budget == 0 {
+        return Vec::new();
     }
     let ranges = shape.iter().map(|extent| 0..*extent).collect::<Vec<_>>();
     let subset = ArraySubset::new_with_ranges(&ranges);
-    let chunks = array.chunks_in_array_subset(&subset).ok()??;
+    let Some(chunks) = array.chunks_in_array_subset(&subset).ok().flatten() else {
+        return Vec::new();
+    };
     let start = chunks.start();
     let grid = chunks.shape();
     let total = grid
         .iter()
         .fold(1u64, |held, extent| held.saturating_mul(*extent));
-    if budget == 0 || total == 0 {
-        return Some((total, Vec::new()));
+    if total == 0 {
+        return Vec::new();
     }
     let stride = total.div_ceil(budget).max(1);
     let mut keys = Vec::new();
@@ -779,7 +792,7 @@ fn manifest_keys(
         }
         index = next;
     }
-    Some((total, keys))
+    keys
 }
 
 fn open_array(
@@ -1024,7 +1037,7 @@ fn sample_range(
     let index = levels.len() - 1;
     let level = levels.last().expect("a multiscale image has a level");
     let unit = crate::zarr::tile::Unit {
-        dataset: store.dataset,
+        identity: store.identity,
         level: index,
         array: &level.array,
         layout: &level.layout,

@@ -179,11 +179,13 @@ impl Overlays {
     pub(crate) fn prepare(
         &mut self,
         device: &Device,
-        upload: &mut grana_gpu::Upload,
+        transfer: &mut grana_gpu::Transfer,
+        encoder: &mut CommandEncoder,
         overlays: &[Overlay<'_>],
         view_projection: Mat4,
     ) {
-        upload.buffer(
+        transfer.buffer(
+            encoder,
             &self.camera,
             0,
             bytemuck::bytes_of(&Camera {
@@ -208,7 +210,7 @@ impl Overlays {
             let key = overlay.key();
             self.sheets
                 .entry(key)
-                .or_insert_with(|| sheet(device, upload, layout, sampler, overlay));
+                .or_insert_with(|| sheet(device, transfer, encoder, layout, sampler, overlay));
             kept.push(key);
             let first = u32::try_from(self.vertices.len()).expect("an overlay holds u32 vertices");
             let tint = [
@@ -238,7 +240,7 @@ impl Overlays {
             }));
         }
         let buffer = self.buffer.as_ref().expect("the overlay buffer is sized");
-        upload.buffer(buffer, 0, bytes);
+        transfer.buffer(encoder, buffer, 0, bytes);
     }
 
     pub(crate) fn bytes(&self) -> u64 {
@@ -295,7 +297,8 @@ fn stamp(overlays: &[Overlay<'_>]) -> u64 {
 
 fn sheet(
     device: &Device,
-    upload: &mut grana_gpu::Upload,
+    transfer: &mut grana_gpu::Transfer,
+    encoder: &mut CommandEncoder,
     layout: &BindGroupLayout,
     sampler: &Sampler,
     overlay: &Overlay<'_>,
@@ -315,7 +318,14 @@ fn sheet(
         usage: TextureUsages::TEXTURE_BINDING | TextureUsages::COPY_DST,
         view_formats: &[],
     });
-    upload.texture(&texture, [0, 0, 0], [width, height, 1], 4, overlay.pixels());
+    transfer.texture(
+        encoder,
+        &texture,
+        [0, 0, 0],
+        [width, height, 1],
+        4,
+        overlay.pixels(),
+    );
     let view = texture.create_view(&TextureViewDescriptor::default());
     let group = device.create_bind_group(&BindGroupDescriptor {
         label: Some("grana.overlay.group"),

@@ -231,9 +231,16 @@ impl Page {
 
 struct Gpu<'a> {
     device: &'a Device,
-    upload: &'a mut grana_gpu::Upload,
+    transfer: &'a mut grana_gpu::Transfer,
     layouts: &'a Layouts,
     encoder: &'a mut CommandEncoder,
+}
+
+struct Piece<'a> {
+    key: SegmentKey,
+    corners: &'a [[f32; 2]],
+    style: u32,
+    quads: u32,
 }
 
 struct Draw {
@@ -277,18 +284,24 @@ impl StyleTable {
     fn write(
         &mut self,
         device: &Device,
-        upload: &mut grana_gpu::Upload,
+        transfer: &mut grana_gpu::Transfer,
+        encoder: &mut CommandEncoder,
         layouts: &Layouts,
         styles: &[SectionStyle],
     ) {
-        let grown = self.styles.write(device, upload, styles);
+        let grown = self.styles.write(device, transfer, encoder, styles);
         if grown || self.group.is_none() {
             self.group = Some(style_group(device, layouts, self));
         }
     }
 
-    fn write_plane(&self, upload: &mut grana_gpu::Upload, plane: SectionPlaneData) {
-        upload.buffer(&self.plane, 0, bytemuck::bytes_of(&plane));
+    fn write_plane(
+        &self,
+        transfer: &mut grana_gpu::Transfer,
+        encoder: &mut CommandEncoder,
+        plane: SectionPlaneData,
+    ) {
+        transfer.buffer(encoder, &self.plane, 0, bytemuck::bytes_of(&plane));
     }
 
     fn group(&self) -> Option<&BindGroup> {
@@ -452,7 +465,7 @@ impl Sections {
     pub(crate) fn prepare(
         &mut self,
         device: &Device,
-        upload: &mut grana_gpu::Upload,
+        transfer: &mut grana_gpu::Transfer,
         layouts: &Layouts,
         encoder: &mut CommandEncoder,
         scene: &SceneFrame<'_>,
@@ -476,7 +489,7 @@ impl Sections {
             self.drop_transient();
             self.draws.clear();
             if let Some(placement) = placement {
-                let (cut, write) = self.cut(device, upload, layouts, encoder, scene, placement);
+                let (cut, write) = self.cut(device, transfer, layouts, encoder, scene, placement);
                 self.cut_seconds = cut;
                 self.write_seconds = write;
             }
@@ -486,7 +499,8 @@ impl Sections {
         };
         let origin = Vec3::from(plane.normal) * plane.offset;
         self.style.write_plane(
-            upload,
+            transfer,
+            encoder,
             SectionPlaneData {
                 right: Vec3::from(plane.right).extend(0.0).to_array(),
                 up: Vec3::from(plane.up).extend(0.0).to_array(),
@@ -511,7 +525,7 @@ impl Sections {
                     row += 1;
                 }
             }
-            self.style.write(device, upload, layouts, &rows);
+            self.style.write(device, transfer, encoder, layouts, &rows);
         }
     }
 
@@ -856,17 +870,18 @@ impl Sections {
     fn own_slot(
         device: &Device,
         layouts: &Layouts,
-        upload: &mut grana_gpu::Upload,
+        transfer: &mut grana_gpu::Transfer,
+        encoder: &mut CommandEncoder,
         corners: &[[f32; 2]],
         style: u32,
     ) -> OwnSlot {
         let quads = (corners.len() / 4) as u32;
         let mut corner_table =
             Table::with_capacity(device, "grana.section.corners", corners.len().max(1));
-        corner_table.write(device, upload, corners);
+        corner_table.write(device, transfer, encoder, corners);
         let mut style_table =
             Table::with_capacity(device, "grana.section.quads", (quads as usize).max(1));
-        style_table.write(device, upload, &vec![style; quads as usize]);
+        style_table.write(device, transfer, encoder, &vec![style; quads as usize]);
         let group = group(
             device,
             layouts,
@@ -900,7 +915,7 @@ impl Sections {
     ) {
         let Gpu {
             device,
-            upload,
+            transfer,
             layouts,
             encoder,
         } = gpu;
@@ -933,9 +948,15 @@ impl Sections {
                 };
             let mut placed = false;
             if self.admit(need, pinned, pinned_index, encoder) {
+                let piece = Piece {
+                    key,
+                    corners,
+                    style,
+                    quads,
+                };
                 match self.best_page(quads) {
                     Some(at) => {
-                        self.place_page(upload, at, key, corners, style, quads);
+                        self.place_page(transfer, encoder, at, &piece);
                         placed = true;
                     }
                     None => {
@@ -943,7 +964,7 @@ impl Sections {
                             let at = self
                                 .best_page(quads)
                                 .unwrap_or_else(|| self.take_page(device, layouts));
-                            self.place_page(upload, at, key, corners, style, quads);
+                            self.place_page(transfer, encoder, at, &piece);
                             placed = true;
                         }
                     }
@@ -959,7 +980,7 @@ impl Sections {
             pinned_index,
             encoder,
         ) {
-            let slot = Self::own_slot(device, layouts, upload, corners, style);
+            let slot = Self::own_slot(device, layouts, transfer, encoder, corners, style);
             self.gpu_bytes += slot.bytes();
             let seq = self.touch(key);
             self.segments.insert(
@@ -973,27 +994,36 @@ impl Sections {
             );
             return;
         }
-        let slot = Self::own_slot(device, layouts, upload, corners, style);
+        let slot = Self::own_slot(device, layouts, transfer, encoder, corners, style);
         self.gpu_bytes += slot.bytes();
         self.transient.push(slot);
     }
 
     fn place_page(
         &mut self,
-        upload: &mut grana_gpu::Upload,
+        transfer: &mut grana_gpu::Transfer,
+        encoder: &mut CommandEncoder,
         at: usize,
-        key: SegmentKey,
-        corners: &[[f32; 2]],
-        style: u32,
-        quads: u32,
+        piece: &Piece<'_>,
     ) {
+        let Piece {
+            key,
+            corners,
+            style,
+            quads,
+        } = *piece;
         let page = self.pages[at].as_mut().expect("a segment page exists");
         let offset = page
             .alloc(key, quads)
             .expect("an admitted page fits the segment");
-        page.corners.write_at(upload, offset as usize * 4, corners);
-        page.styles
-            .write_at(upload, offset as usize, &vec![style; quads as usize]);
+        page.corners
+            .write_at(transfer, encoder, offset as usize * 4, corners);
+        page.styles.write_at(
+            transfer,
+            encoder,
+            offset as usize,
+            &vec![style; quads as usize],
+        );
         let seq = self.touch(key);
         self.segments.insert(
             key,
@@ -1012,7 +1042,7 @@ impl Sections {
     fn cut(
         &mut self,
         device: &Device,
-        upload: &mut grana_gpu::Upload,
+        transfer: &mut grana_gpu::Transfer,
         layouts: &Layouts,
         encoder: &mut CommandEncoder,
         scene: &SceneFrame<'_>,
@@ -1116,7 +1146,7 @@ impl Sections {
                                             .as_mut()
                                             .expect("a restyled segment page exists")
                                             .styles
-                                            .write_at(upload, offset as usize, &values);
+                                            .write_at(transfer, encoder, offset as usize, &values);
                                     }
                                     None => {
                                         let segment = self
@@ -1124,7 +1154,7 @@ impl Sections {
                                             .get_mut(&segment_key)
                                             .expect("a cached segment exists");
                                         if let Slot::Own(slot) = &mut segment.slot {
-                                            slot.styles.write_at(upload, 0, &values);
+                                            slot.styles.write_at(transfer, encoder, 0, &values);
                                         }
                                     }
                                 }
@@ -1221,7 +1251,7 @@ impl Sections {
                             self.insert(
                                 Gpu {
                                     device,
-                                    upload: &mut *upload,
+                                    transfer: &mut *transfer,
                                     layouts,
                                     encoder: &mut *encoder,
                                 },

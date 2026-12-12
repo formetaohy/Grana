@@ -95,7 +95,7 @@ pub(crate) fn bytes_of(size: [u32; 2]) -> u64 {
 }
 
 pub(crate) struct Evaluate<'a> {
-    pub(crate) upload: &'a mut grana_gpu::Upload,
+    pub(crate) transfer: &'a mut grana_gpu::Transfer,
     pub(crate) slot: usize,
     pub(crate) encoder: &'a mut CommandEncoder,
     pub(crate) frame: &'a FrameData,
@@ -223,7 +223,7 @@ impl Ao {
 
     pub(crate) fn evaluate(&self, evaluate: Evaluate<'_>) {
         let Evaluate {
-            upload,
+            transfer,
             slot,
             encoder,
             frame,
@@ -255,7 +255,8 @@ impl Ao {
             ],
         };
         let slot = slot % crate::table::SAMPLE_SLOTS;
-        upload.buffer(
+        transfer.buffer(
+            encoder,
             &self.uniform,
             slot as u64 * self.stride,
             bytemuck::bytes_of(&data),

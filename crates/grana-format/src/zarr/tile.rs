@@ -1,10 +1,8 @@
-use std::collections::HashMap;
 use std::ops::Range;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, OnceLock};
 
 use grana_store::{Pages, Pool};
-use grana_sync::Mutex;
 use grana_volume::{Extent, NoData, VoxelData};
 use zarrs::array::{Array, ArraySubset};
 use zarrs::storage::ReadableStorageTraits;
@@ -69,7 +67,7 @@ impl Decode {
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 struct Key {
-    dataset: u32,
+    identity: u64,
     level: u32,
     time: u32,
     channel: u32,
@@ -135,11 +133,11 @@ impl Counters {
 #[derive(Clone, Copy)]
 pub(crate) struct Store<'a> {
     pub(crate) counters: &'a Counters,
-    pub(crate) dataset: u32,
+    pub(crate) identity: Option<u64>,
 }
 
 pub(crate) struct Unit<'a> {
-    pub(crate) dataset: u32,
+    pub(crate) identity: Option<u64>,
     pub(crate) level: usize,
     pub(crate) array: &'a Array<dyn ReadableStorageTraits>,
     pub(crate) layout: &'a Layout,
@@ -152,31 +150,8 @@ type Cache = Pages<Key, Block, Error>;
 
 static PAGES: OnceLock<Cache> = OnceLock::new();
 
-static DATASETS: OnceLock<Mutex<Datasets>> = OnceLock::new();
-
-#[derive(Default)]
-struct Datasets {
-    next: u32,
-    ids: HashMap<String, u32>,
-}
-
 fn pages() -> &'static Cache {
     PAGES.get_or_init(|| Pages::pooled(Pool::Decode, |block: &Block| block.data.bytes()))
-}
-
-pub(crate) fn dataset(tag: &str) -> u32 {
-    let mut datasets = DATASETS
-        .get_or_init(|| Mutex::new(Datasets::default()))
-        .lock_or_reset(|datasets| datasets.ids.clear());
-    if let Some(id) = datasets.ids.get(tag) {
-        return *id;
-    }
-    let id = datasets.next;
-    datasets.next = id
-        .checked_add(1)
-        .expect("a process addresses fewer than 4G datasets");
-    datasets.ids.insert(tag.to_string(), id);
-    id
 }
 
 pub(crate) fn read(
@@ -214,9 +189,10 @@ fn serve(
     let mut output = VoxelData::filled(unit.no_data, voxels);
     let cache = pages();
     let shape = unit.shape;
-    let cacheable = grana_volume::voxel_count(shape, format.bytes())
+    let sized = grana_volume::voxel_count(shape, format.bytes())
         .is_some_and(|count| count as u64 * format.bytes() as u64 <= cache.capacity());
-    if !cacheable {
+    let identity = unit.identity.filter(|_| sized);
+    if identity.is_none() {
         gain.bypassed += 1;
     }
     let first = [0, 1, 2].map(|axis| ranges[axis].start / shape[axis]);
@@ -226,17 +202,18 @@ fn serve(
             for x in first[0]..=last[0] {
                 let coord = [x, y, z];
                 let origin = [x * shape[0], y * shape[1], z * shape[2]];
-                let key = Key {
-                    dataset: unit.dataset,
-                    level: unit.level as u32,
-                    time,
-                    channel,
-                    coord,
-                };
-                let block = if cacheable {
-                    cache.load(key, || block(unit, time, channel, origin, gain))?
-                } else {
-                    Arc::new(block(unit, time, channel, origin, gain)?)
+                let block = match identity {
+                    Some(identity) => cache.load(
+                        Key {
+                            identity,
+                            level: unit.level as u32,
+                            time,
+                            channel,
+                            coord,
+                        },
+                        || block(unit, time, channel, origin, gain),
+                    )?,
+                    None => Arc::new(block(unit, time, channel, origin, gain)?),
                 };
                 copy(&block, origin, &mut output, ranges);
             }

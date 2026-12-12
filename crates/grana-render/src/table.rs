@@ -3,14 +3,14 @@ use grana_volume::{
     CHANNEL_LIMIT, ChannelInfo, DisplayCurve, Intensity, PACK_LIMIT, PackLayout, Pyramid,
 };
 use wgpu::{
-    BindGroup, BindGroupDescriptor, BindGroupEntry, Buffer, BufferUsages, Device, util::DeviceExt,
+    BindGroup, BindGroupDescriptor, BindGroupEntry, Buffer, BufferUsages, CommandEncoder, Device,
+    util::DeviceExt,
 };
 
 use crate::frame::FrameData;
 use crate::label::Labels;
 use crate::layout::Layouts;
 use crate::schema::ChannelRow;
-use grana_gpu::Upload;
 use grana_volume::TransferFunction;
 
 const RAMP_ENTRIES: usize = 1024;
@@ -235,7 +235,8 @@ impl SceneTable {
     pub(crate) fn publish(
         &mut self,
         _device: &Device,
-        upload: &mut Upload,
+        transfer: &mut grana_gpu::Transfer,
+        encoder: &mut CommandEncoder,
         pyramid: &Pyramid,
         rows: &[ChannelRow],
     ) {
@@ -261,7 +262,7 @@ impl SceneTable {
             if self.written_channels[index]
                 .is_none_or(|written| bytemuck::bytes_of(&written) != bytemuck::bytes_of(row))
             {
-                self.channels.write_at(upload, index, &[*row]);
+                self.channels.write_at(transfer, encoder, index, &[*row]);
                 self.written_channels[index] = Some(*row);
             }
         }
@@ -270,7 +271,7 @@ impl SceneTable {
                 .as_ref()
                 .expect("a published row holds a built palette");
             self.palette
-                .write_at(upload, self.coverage.base(index), &cache.entries);
+                .write_at(transfer, encoder, self.coverage.base(index), &cache.entries);
         }
         let spans: Vec<u32> = rows
             .iter()
@@ -301,7 +302,7 @@ impl SceneTable {
                     .as_ref()
                     .is_some_and(|written| written == &entries);
                 if !unchanged {
-                    self.labels.write_at(upload, base, &entries);
+                    self.labels.write_at(transfer, encoder, base, &entries);
                     self.written_labels[index] = Some(entries);
                 }
             }
@@ -321,11 +322,13 @@ impl SceneTable {
 
     pub(crate) fn write_frame(
         &self,
-        upload: &mut grana_gpu::Upload,
+        transfer: &mut grana_gpu::Transfer,
+        encoder: &mut CommandEncoder,
         slot: usize,
         frame: FrameData,
     ) {
-        upload.buffer(
+        transfer.buffer(
+            encoder,
             &self.frame,
             (slot % SAMPLE_SLOTS) as u64 * self.stride,
             bytemuck::bytes_of(&frame),

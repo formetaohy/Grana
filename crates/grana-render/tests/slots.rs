@@ -637,6 +637,159 @@ fn slots_stream_independent_times() {
 }
 
 #[test]
+fn duplicate_scoped_keys_share_one_slot() {
+    let Some(headless) = Headless::shared().ok() else {
+        return;
+    };
+    static LEDGER: std::sync::Once = std::sync::Once::new();
+    LEDGER.call_once(|| grana_store::Budget::shared().set_total(1 << 30));
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../..")
+        .join("assets/data/zebrafish_neuromast.ome.tif");
+    let Ok(image) = Image::open(&Source::file(path)) else {
+        return;
+    };
+    let pyramid = image.pyramid().clone();
+    let scene = Scene::new(Dataset::tiff(image.name().to_string(), pyramid.clone()));
+    let stage = Stage { image, scene };
+    let device = &headless.device;
+    let queue = &headless.queue;
+    let budget = headless.ledger().total();
+    let world = stage.scene.dataset.world_size();
+    let mut camera = Camera::new(35.0);
+    camera.fit(world, 1.0);
+    let (_texture, view) = draw_texture(device);
+
+    let mut renderer = renderer(&headless);
+    renderer
+        .set_dataset(device, &pyramid, budget, SIZE, grana_render::Demand::full())
+        .expect("the renderer holds the fixture dataset");
+    let mut cache = Cache::new();
+    {
+        let mut bench = Bench {
+            renderer: &mut renderer,
+            device,
+            queue,
+            stage: &stage,
+            cache: &mut cache,
+            target: &view,
+        };
+        bench.draw_once(SlotId::PRIMARY, &camera, 0);
+    }
+    let channels = pyramid.channel_count();
+    if channels < 2 {
+        return;
+    }
+    let coarse = renderer
+        .poll_requests(&RequestSet::new(), &RequestSet::new())
+        .and_then(|requests| {
+            requests
+                .volume
+                .iter()
+                .copied()
+                .find(|request| request.time == 0)
+        });
+    let Some(demand) = coarse else {
+        return;
+    };
+    let before = renderer.statistics().resident();
+    let data = stage
+        .image
+        .read_brick(demand.time, demand.level, demand.coord, &Warps::default())
+        .expect("a demanded brick reads from the fixture dataset");
+    let packed = PackedBrick::of(&data, stage.image.pyramid(), demand.channels);
+    let mut scoped = demand;
+    scoped.channels = (0..channels).fold(grana_volume::ChannelSet::NONE, |set, channel| {
+        set.with(channel)
+    });
+    assert_ne!(
+        scoped.channels,
+        grana_volume::ChannelSet::ALL,
+        "the scoped key differs from the wildcard key"
+    );
+    assert!(
+        scoped.channels.covers(channels),
+        "the scoped key covers every channel of the fixture"
+    );
+    let held = [(demand, &packed), (scoped, &packed)];
+    renderer.upload(&held);
+    let after = renderer.statistics().resident();
+    assert_eq!(
+        after,
+        before + 1,
+        "two distinct keys of one brick identity share a single atlas slot: {before} -> {after}"
+    );
+    renderer.upload(&held);
+    assert_eq!(
+        renderer.statistics().resident(),
+        after,
+        "a repeated batch of the same keys leaves residency untouched"
+    );
+}
+
+#[test]
+fn time_scrubbing_never_wedges_under_pressure() {
+    let Some(headless) = Headless::shared().ok() else {
+        return;
+    };
+    static LEDGER: std::sync::Once = std::sync::Once::new();
+    LEDGER.call_once(|| grana_store::Budget::shared().set_total(1 << 30));
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../..")
+        .join("assets/data/zebrafish_neuromast.ome.tif");
+    let Ok(image) = Image::open(&Source::file(path)) else {
+        return;
+    };
+    let pyramid = image.pyramid().clone();
+    if pyramid.frame_count() < 3 {
+        return;
+    }
+    let scene = Scene::new(Dataset::tiff(image.name().to_string(), pyramid.clone()));
+    let stage = Stage { image, scene };
+    let device = &headless.device;
+    let queue = &headless.queue;
+    let world = stage.scene.dataset.world_size();
+    let mut camera = Camera::new(35.0);
+    camera.fit(world, 1.0);
+    let (_texture, view) = draw_texture(device);
+
+    let budget = pyramid.brick_bytes() * 96 + (64 << 20);
+    let mut renderer = renderer(&headless);
+    renderer
+        .set_dataset(device, &pyramid, budget, SIZE, grana_render::Demand::full())
+        .expect("the renderer holds the fixture dataset under a tight budget");
+    let mut cache = Cache::new();
+    let frames = pyramid.frame_count().min(4);
+    let deadline = Instant::now() + TIMEOUT * 4;
+    for turn in 0..frames * 5 {
+        let time = turn % frames;
+        let info = {
+            let mut bench = Bench {
+                renderer: &mut renderer,
+                device,
+                queue,
+                stage: &stage,
+                cache: &mut cache,
+                target: &view,
+            };
+            bench.settle(SlotId::PRIMARY, &camera, time)
+        };
+        assert!(
+            info.drawn,
+            "time {time} of scrub turn {turn} still draws under a tight atlas"
+        );
+        assert!(
+            Instant::now() < deadline,
+            "time scrubbing never starves the stream at turn {turn}"
+        );
+    }
+    assert!(
+        renderer.statistics().times() as u32 <= frames,
+        "dead times drain out of the atlas as scrubbing advances"
+    );
+}
+
+#[test]
 fn settled_frame_freezes_and_recovers() {
     let Some(headless) = Headless::shared().ok() else {
         return;

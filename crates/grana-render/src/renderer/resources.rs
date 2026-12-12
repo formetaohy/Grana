@@ -25,7 +25,6 @@ pub(super) struct Resources {
     pub(super) bricks: Vec<Option<BrickTable>>,
     pub(super) occupancy: Occupancy,
     pub(super) occupancy_group: BindGroup,
-    pub(super) upload: grana_gpu::Upload,
     pub(super) staged: Vec<(usize, u32, usize)>,
     pub(super) level_group: BindGroup,
     pub(super) lane_dummy: BindGroup,
@@ -121,7 +120,6 @@ impl Resources {
             crate::label::label_capacity(pyramid),
             coverage.entries(),
         );
-        let upload = grana_gpu::Upload::new();
         let (lane_dummy, lane_dummy_read) = crate::lane::dummy(device, layouts);
         let resources = Self {
             pyramid: pyramid.clone(),
@@ -130,7 +128,6 @@ impl Resources {
             bricks: (0..pyramid.level_count()).map(|_| None).collect(),
             occupancy,
             occupancy_group,
-            upload,
             staged: Vec::new(),
             level_group,
             lane_dummy,
@@ -172,14 +169,11 @@ impl Resources {
         }
         queue.submit([encoder.finish()]);
         self.atlas.adopt(&carried);
-        let Self {
-            occupancy, upload, ..
-        } = self;
+        let Self { occupancy, .. } = self;
         for (_, slot) in &carried {
             occupancy.adopt(*slot, old.occupancy.columns(*slot));
             occupancy.touch(*slot);
         }
-        occupancy.publish(upload);
     }
 
     pub(super) fn slots(&self) -> usize {
@@ -187,13 +181,29 @@ impl Resources {
     }
 
     pub(super) fn drop_hollows(&mut self, forgotten: &[u32]) {
+        let Self { bricks, arena, .. } = self;
+        for time in forgotten {
+            for table in bricks.iter_mut().flatten() {
+                table.drop_hollows(arena, *time);
+            }
+        }
+    }
+
+    pub(super) fn publish(
+        &mut self,
+        transfer: &mut grana_gpu::Transfer,
+        encoder: &mut CommandEncoder,
+    ) {
         let Self {
             bricks,
             arena,
-            upload,
+            occupancy,
             ..
         } = self;
-        forget_hollows(bricks, arena, upload, forgotten);
+        for table in bricks.iter_mut().flatten() {
+            table.flush(transfer, encoder, arena);
+        }
+        occupancy.publish(transfer, encoder);
     }
 
     pub(super) fn surface_bytes(&self) -> u64 {
@@ -205,7 +215,6 @@ impl Resources {
     }
 
     pub(super) fn invalidate(&mut self) {
-        self.upload.discard();
         self.atlas.reset();
         self.summary = None;
     }
@@ -238,7 +247,6 @@ impl Resources {
             arena,
             atlas,
             bricks,
-            upload,
             ..
         } = self;
         let refreshes = residence.refreshes();
@@ -282,14 +290,12 @@ impl Resources {
                 table.drop_record(arena, index, brick_time);
             }
         }
-        for table in bricks.iter_mut().flatten() {
-            table.flush(upload, arena);
-        }
     }
 
     pub(super) fn upload(
         &mut self,
         bricks: &[(BrickRequest, &PackedBrick)],
+        transfer: &mut grana_gpu::Transfer,
         residence: &mut Residence,
         sink: &mut Vec<Invalidation>,
     ) -> Uploaded {
@@ -299,7 +305,6 @@ impl Resources {
             arena,
             pyramid,
             channels,
-            upload,
             staged,
             occupancy,
             ..
@@ -390,19 +395,38 @@ impl Resources {
         }
         let mut evicted = Vec::new();
         missing.sort_by_key(|pending| (pending.held, pending.level, pending.index));
-        let times = missing
+        let leaders = missing
             .iter()
-            .map(|pending| pending.held)
-            .collect::<std::collections::BTreeSet<_>>();
-        let mut slots = Vec::with_capacity(missing.len());
-        let mut cursor = 0usize;
-        for held in times {
-            let count = missing[cursor..]
-                .iter()
-                .take_while(|pending| pending.held == held)
-                .count();
-            slots.extend(atlas.reserve(held, count, &mut evicted));
-            cursor += count;
+            .enumerate()
+            .filter(|(position, pending)| {
+                *position == 0
+                    || (pending.held, pending.level, pending.index)
+                        != (
+                            missing[position - 1].held,
+                            missing[position - 1].level,
+                            missing[position - 1].index,
+                        )
+            })
+            .map(|(position, _)| position)
+            .collect::<Vec<_>>();
+        let mut granted: Vec<Option<u32>> = vec![None; leaders.len()];
+        {
+            let mut cursor = 0usize;
+            while cursor < leaders.len() {
+                let held = missing[leaders[cursor]].held;
+                let mut end = cursor;
+                while end < leaders.len() && missing[leaders[end]].held == held {
+                    end += 1;
+                }
+                for (offset, slot) in atlas
+                    .reserve(held, end - cursor, &mut evicted)
+                    .iter()
+                    .enumerate()
+                {
+                    granted[cursor + offset] = Some(*slot);
+                }
+                cursor = end;
+            }
         }
         for brick in evicted {
             if let Some(other) = tables.get_mut(brick.level).and_then(Option::as_mut) {
@@ -411,21 +435,27 @@ impl Resources {
             released.push((brick.time, brick.level, brick.index));
             sink.push(item(pyramid, brick.level, brick.index, brick.time));
         }
-        for (pending, slot) in missing.iter().zip(slots.iter()) {
-            let (position, packed) = (pending.position, &bricks[pending.position].1);
-            occupancy.reset(*slot);
-            for (pack, block) in packed.packs() {
-                staged.push((pack, *slot, position));
-                occupy(
-                    occupancy,
-                    &pyramid.pack_layout().packs()[pack],
-                    *slot,
-                    block,
+        let mut denied = Vec::new();
+        for (rank, leader) in leaders.iter().enumerate() {
+            let scope_end = leaders.get(rank + 1).copied().unwrap_or(missing.len());
+            let Some(slot) = granted[rank] else {
+                denied.extend(
+                    missing[*leader..scope_end]
+                        .iter()
+                        .map(|pending| pending.request),
                 );
+                continue;
+            };
+            let pending = &missing[*leader];
+            let (position, packed) = (pending.position, &bricks[pending.position].1);
+            occupancy.reset(slot);
+            for (pack, block) in packed.packs() {
+                staged.push((pack, slot, position));
+                occupy(occupancy, &pyramid.pack_layout().packs()[pack], slot, block);
             }
-            occupancy.touch(*slot);
+            occupancy.touch(slot);
             atlas.assign(
-                *slot,
+                slot,
                 ResidentBrick {
                     time: pending.held,
                     level: pending.level,
@@ -437,28 +467,25 @@ impl Resources {
                 table.set_record(
                     arena,
                     pending.index,
-                    BrickRecord::new(*slot + 1, pending.held, content),
+                    BrickRecord::new(slot + 1, pending.held, content),
                 );
             }
             generation += 1;
-            settled.push(pending.request);
+            for pending in &missing[*leader..scope_end] {
+                settled.push(pending.request);
+            }
             sink.push(item(pyramid, pending.level, pending.index, pending.held));
         }
-        let denied = missing
-            .iter()
-            .skip(slots.len())
-            .map(|pending| pending.request)
-            .collect::<Vec<_>>();
         residence.set_generation(generation);
-        occupancy.publish(upload);
-        stage(upload, atlas, bricks, staged);
+        stage(transfer, atlas, bricks, staged);
         let uploaded = settled.len();
         for request in settled {
             residence.supply(request);
         }
-        forget_hollows(tables, arena, upload, &forgotten);
-        for table in tables.iter_mut().flatten() {
-            table.flush(upload, arena);
+        for time in &forgotten {
+            for table in tables.iter_mut().flatten() {
+                table.drop_hollows(arena, *time);
+            }
         }
         Uploaded {
             written: uploaded,
@@ -594,21 +621,6 @@ fn item(pyramid: &Pyramid, level: usize, index: usize, time: u32) -> Invalidatio
     Invalidation { time, low, high }
 }
 
-fn forget_hollows(
-    tables: &mut [Option<BrickTable>],
-    arena: &BrickArena,
-    upload: &mut grana_gpu::Upload,
-    forgotten: &[u32],
-) {
-    for time in forgotten {
-        for table in tables.iter_mut().flatten() {
-            if table.drop_hollows(arena, *time) {
-                table.flush(upload, arena);
-            }
-        }
-    }
-}
-
 fn occupy(occupancy: &mut Occupancy, spec: &PackSpec, slot: u32, block: &Pack) {
     let column = OCCUPANCY_COLUMN;
     assert_eq!(
@@ -626,7 +638,7 @@ fn occupy(occupancy: &mut Occupancy, spec: &PackSpec, slot: u32, block: &Pack) {
 }
 
 fn stage(
-    upload: &mut grana_gpu::Upload,
+    transfer: &mut grana_gpu::Transfer,
     atlas: &Atlas,
     bricks: &[(BrickRequest, &PackedBrick)],
     staged: &mut Vec<(usize, u32, usize)>,
@@ -635,6 +647,14 @@ fn stage(
         return;
     }
     staged.sort_by_key(|(pack, slot, _)| (*pack, *slot));
+    let mut deduped: Vec<(usize, u32, usize)> = Vec::with_capacity(staged.len());
+    for &entry in staged.iter() {
+        match deduped.last_mut() {
+            Some(held) if held.0 == entry.0 && held.1 == entry.1 => *held = entry,
+            _ => deduped.push(entry),
+        }
+    }
+    *staged = deduped;
     let columns = atlas.slot_grid()[0];
     let mut bytes = Vec::new();
     let mut first = 0;
@@ -666,7 +686,7 @@ fn stage(
                 .rows()
         }));
         let origin = atlas.origin(slot);
-        upload.bricks(
+        transfer.bricks(
             atlas.texture(pack),
             [origin.x, origin.y, origin.z],
             PADDED_SIDE,

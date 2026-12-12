@@ -146,7 +146,7 @@ impl Residual {
     pub(crate) fn stage(
         &mut self,
         device: &Device,
-        upload: &mut grana_gpu::Upload,
+        transfer: &mut grana_gpu::Transfer,
         encoder: &mut CommandEncoder,
         stage: Stage<'_>,
     ) {
@@ -166,7 +166,7 @@ impl Residual {
         self.staged = Some(stamp);
         self.gauge.stage(
             device,
-            upload,
+            transfer,
             encoder,
             history,
             gauge::Measure {

@@ -624,15 +624,15 @@ fn lineage<'a>(
                     .track(track)
                     .and_then(|track| track.nodes().first())
                     .map(|node| (node.time(), node.id()))
-                    .filter(|daughter| {
-                        if *daughter == parent {
-                            return false;
+                    .filter(|daughter| match daughters {
+                        [] => {
+                            *daughter != parent
+                                && daughter.0 > parent.0
+                                && set.ends_lineage(parent)
+                                && set.begins_lineage(*daughter)
                         }
-                        match daughters {
-                            [] => daughter.0 > parent.0,
-                            [first] => set.can_divide(parent, *first, *daughter),
-                            _ => false,
-                        }
+                        [first] => set.can_divide(parent, *first, *daughter),
+                        _ => false,
                     });
                 (
                     daughter.map(|daughter| Message::PickDivide { set: id, daughter }),

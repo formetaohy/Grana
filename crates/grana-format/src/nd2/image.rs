@@ -558,7 +558,7 @@ impl Document {
                             .read_into(&mut target[line * row_out..(line + 1) * row_out], offset)?;
                     }
                 } else {
-                    let decoded = self.raw_frame(&chunk)?;
+                    let decoded = self.raw_frame(&chunk, frame)?;
                     for line in 0..height {
                         let source_y = ranges[1].start as usize + line;
                         let start = source_y * self.stride + ranges[0].start as usize * pixel_in;
@@ -577,11 +577,11 @@ impl Document {
         Ok(bytes)
     }
 
-    fn raw_frame(&self, chunk: &plane::FrameChunk) -> Result<Arc<Vec<u8>>, Error> {
+    fn raw_frame(&self, chunk: &plane::FrameChunk, frame: u32) -> Result<Arc<Vec<u8>>, Error> {
         let store = &self.store;
         let frame_bytes = self.frame_bytes;
         crate::nd2::cache().load((self.store.identity(), chunk.payload_offset), || {
-            plane::raw(store, chunk, frame_bytes)
+            plane::raw(store, chunk, frame, frame_bytes)
         })
     }
 

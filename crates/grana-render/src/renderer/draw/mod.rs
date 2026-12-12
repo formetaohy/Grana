@@ -28,7 +28,7 @@ pub(super) struct Groups<'a> {
 
 pub(super) struct Stage<'a> {
     pub(super) device: &'a Device,
-    pub(super) upload: &'a mut grana_gpu::Upload,
+    pub(super) transfer: &'a mut grana_gpu::Transfer,
     pub(super) layouts: &'a Layouts,
     pub(super) encoder: &'a mut CommandEncoder,
     pub(super) target: &'a mut FrameTarget,
@@ -56,7 +56,7 @@ pub(super) struct Stage<'a> {
 pub(super) fn encode(stage: Stage<'_>, marks: &mut Marks<'_>) {
     let Stage {
         device,
-        upload,
+        transfer,
         layouts,
         encoder,
         target,
@@ -99,7 +99,7 @@ pub(super) fn encode(stage: Stage<'_>, marks: &mut Marks<'_>) {
     geometry::encode(
         geometry::Stage {
             device,
-            upload,
+            transfer,
             layouts,
             encoder,
             target,

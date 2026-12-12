@@ -38,7 +38,30 @@ pub(crate) fn frame_chunk(
     })
 }
 
-pub(crate) fn raw(store: &Store, chunk: &FrameChunk, frame_bytes: usize) -> Result<Vec<u8>, Error> {
+pub(crate) fn raw(
+    store: &Store,
+    chunk: &FrameChunk,
+    frame: u32,
+    frame_bytes: usize,
+) -> Result<Vec<u8>, Error> {
+    let path = store.path();
+    if chunk.data_len < 8 {
+        return Err(Error::metadata(
+            path,
+            format!("frame {frame} holds no pixel block"),
+        ));
+    }
+    let available = usize::try_from(chunk.data_len - 8)
+        .map_err(|_| Error::metadata(path, format!("frame {frame} is too large")))?;
+    if available < frame_bytes {
+        return Err(Error::metadata(
+            path,
+            format!(
+                "frame {frame} holds {} bytes and its geometry needs {frame_bytes}",
+                chunk.data_len - 8
+            ),
+        ));
+    }
     store.read(chunk.payload_offset + 8, frame_bytes)
 }
 

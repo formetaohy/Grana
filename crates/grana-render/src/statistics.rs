@@ -96,26 +96,3 @@ impl Statistics {
         self.surfaces
     }
 }
-
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub(super) struct Transfer {
-    pub(super) copies: u64,
-    pub(super) textures: u64,
-    pub(super) columns: u64,
-    pub(super) bricks: u64,
-    pub(super) chunks: u64,
-    pub(super) staged: u64,
-    pub(super) payload: u64,
-}
-
-impl Transfer {
-    pub(super) fn add(&mut self, counters: grana_gpu::Counters) {
-        self.copies += counters.copies;
-        self.textures += counters.textures;
-        self.columns += counters.columns;
-        self.bricks += counters.bricks;
-        self.chunks += counters.chunks;
-        self.staged += counters.staged;
-        self.payload += counters.payload;
-    }
-}

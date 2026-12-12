@@ -49,7 +49,7 @@ use crate::schema::SceneFrame;
 use crate::section::{SectionPlacement, Sections};
 use crate::shadow::{Shadow, ShadowSpace};
 use crate::splat::SplatPasses;
-use crate::statistics::{Statistics, Transfer};
+use crate::statistics::Statistics;
 use crate::target::SceneTarget;
 use crate::temporal;
 use crate::volume::VolumePass;
@@ -430,7 +430,8 @@ pub struct Renderer {
     superseded: u64,
     discarded: u64,
     profiler: Option<Profiler>,
-    transfer: Transfer,
+    transfer: grana_gpu::Transfer,
+    transferred: grana_gpu::Counters,
     cadence: Cadence,
     invalidations: invalidation::Invalidations,
     claim: Claim,
@@ -538,7 +539,8 @@ impl Renderer {
             superseded: 0,
             discarded: 0,
             profiler: Profiler::new(device, queue),
-            transfer: Transfer::default(),
+            transfer: grana_gpu::Transfer::new(device),
+            transferred: grana_gpu::Counters::default(),
             cadence: Cadence::default(),
             invalidations: invalidation::Invalidations::new(),
             claim: dummy_claim,
@@ -849,9 +851,14 @@ impl Renderer {
         let mut shrunk = false;
         let mut held = self.resources.take();
         if let Reset::Residency(queue) = reset
-            && let Some(old) = held.as_mut()
+            && held.is_some()
         {
-            old.upload.flush(device, queue)?;
+            let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                label: Some("grana.install.flush"),
+            });
+            self.transfer.encode(&mut encoder);
+            self.transferred += self.transfer.finish(&encoder);
+            queue.submit([encoder.finish()]);
         }
         let carried = held
             .as_ref()
@@ -939,7 +946,7 @@ impl Renderer {
         }
         self.residence.setup(pyramid);
         assert_eq!(
-            resources.bytes() + self.residence.bytes(),
+            resources.bytes(),
             plan.dataset(),
             "the renderer holds exactly the dataset bytes its plan charges"
         );
@@ -971,6 +978,7 @@ impl Renderer {
         }
         match reset {
             Reset::Dataset => {
+                self.transfer.discard();
                 self.targets.clear();
                 self.meshes = None;
                 self.sections.clear();
@@ -1123,6 +1131,7 @@ impl Renderer {
             .expect("an invalidated dataset is resident");
         resources.pyramid = pyramid.clone();
         resources.invalidate();
+        self.transfer.discard();
         self.residence.invalidate();
         self.targets.restart(self.current);
         self.invalidate_residual();
@@ -1391,7 +1400,8 @@ impl Renderer {
             return;
         };
         let mut events = Vec::new();
-        let uploaded = resources.upload(bricks, &mut self.residence, &mut events);
+        let uploaded =
+            resources.upload(bricks, &mut self.transfer, &mut self.residence, &mut events);
         for event in events {
             self.invalidations.push(event);
         }
@@ -1485,13 +1495,13 @@ impl Renderer {
             superseded: self.superseded,
             discarded: self.discarded,
             evictions,
-            copies: self.transfer.copies,
-            textures: self.transfer.textures,
-            columns: self.transfer.columns,
-            bricks: self.transfer.bricks,
-            chunks: self.transfer.chunks,
-            staged: self.transfer.staged,
-            payload: self.transfer.payload,
+            copies: self.transferred.copies,
+            textures: self.transferred.textures,
+            columns: self.transferred.columns,
+            bricks: self.transferred.bricks,
+            chunks: self.transferred.chunks,
+            staged: self.transferred.staged,
+            payload: self.transferred.payload,
             prefetched: 0,
             prefetch_hits: 0,
             frames: self.frames,
@@ -1779,20 +1789,21 @@ impl Renderer {
         if target.camera.is_none() {
             return Ok(false);
         }
-        let mut upload = grana_gpu::Upload::new();
+        let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+            label: Some("grana.present.only"),
+        });
+        self.transfer.encode(&mut encoder);
         self.present.write(
-            &mut upload,
+            &mut self.transfer,
+            &mut encoder,
             exposure,
             transparent,
             None,
             resolve::coverage(region, target.size),
         );
-        upload.flush(device, queue)?;
-        let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
-            label: Some("grana.present.only"),
-        });
         self.present
             .present(&mut encoder, surface, &target.present_group, viewport);
+        self.transferred += self.transfer.finish(&encoder);
         queue.submit([encoder.finish()]);
         Ok(true)
     }
@@ -1811,18 +1822,19 @@ impl Renderer {
             .current(slot)
             .ok_or_else(|| "the slot holds no drawn frame to present".to_string())?;
         let size = target.size;
-        let mut upload = grana_gpu::Upload::new();
-        self.present.write_wide(&mut upload, exposure, transparent);
-        upload.flush(device, queue)?;
         let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
             label: Some("grana.picture"),
         });
+        self.transfer.encode(&mut encoder);
+        self.present
+            .write_wide(&mut self.transfer, &mut encoder, exposure, transparent);
         self.present.quantize(
             &mut encoder,
             picture,
             &target.present_group,
             [0, 0, size[0], size[1]],
         );
+        self.transferred += self.transfer.finish(&encoder);
         queue.submit([encoder.finish()]);
         Ok(())
     }

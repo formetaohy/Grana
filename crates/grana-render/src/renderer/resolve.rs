@@ -4,7 +4,7 @@ use crate::temporal;
 
 pub(super) struct Accumulate<'a> {
     pub(super) device: &'a Device,
-    pub(super) upload: &'a mut grana_gpu::Upload,
+    pub(super) transfer: &'a mut grana_gpu::Transfer,
     pub(super) encoder: &'a mut CommandEncoder,
     pub(super) layouts: &'a Layouts,
     pub(super) temporal: &'a temporal::Resolve,
@@ -68,7 +68,7 @@ pub(super) fn settle_group(
 
 pub(super) struct Present<'a> {
     pub(super) device: &'a Device,
-    pub(super) upload: &'a mut grana_gpu::Upload,
+    pub(super) transfer: &'a mut grana_gpu::Transfer,
     pub(super) encoder: &'a mut CommandEncoder,
     pub(super) pass: &'a crate::present::Present,
     pub(super) target: &'a mut FrameTarget,
@@ -84,7 +84,7 @@ pub(super) struct Present<'a> {
 pub(super) fn accumulate(stage: Accumulate<'_>) {
     let Accumulate {
         device,
-        upload,
+        transfer,
         encoder,
         layouts,
         temporal: temporal_pass,
@@ -96,7 +96,8 @@ pub(super) fn accumulate(stage: Accumulate<'_>) {
         stream,
     } = stage;
     temporal_pass.write(
-        upload,
+        transfer,
+        encoder,
         slot,
         temporal::State {
             valid,
@@ -125,7 +126,7 @@ pub(super) fn accumulate(stage: Accumulate<'_>) {
 pub(super) fn present(stage: Present<'_>) {
     let Present {
         device,
-        upload,
+        transfer,
         encoder,
         pass,
         target,
@@ -140,10 +141,11 @@ pub(super) fn present(stage: Present<'_>) {
     let current = target
         .camera
         .expect("the presented frame names the camera it drew");
-    overlay.prepare(device, upload, overlays, current);
+    overlay.prepare(device, transfer, encoder, overlays, current);
     overlay.draw(encoder, target.resolved(), region);
     pass.write(
-        upload,
+        transfer,
+        encoder,
         exposure,
         transparent,
         fade,

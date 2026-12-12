@@ -737,6 +737,7 @@ fn arithmetic_message(scene: &Scene, index: usize) -> Message {
             grana_scene::Term::new(index, 1.0),
             grana_scene::Term::new((index + 1) % channels, -1.0),
         ],
+        offset: 0.0,
     })
 }
 

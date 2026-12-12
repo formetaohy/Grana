@@ -9,11 +9,6 @@ use super::*;
 use crate::profile::{self, Marks};
 use glam::{Mat4, Vec3};
 
-struct Gpu<'a> {
-    device: &'a Device,
-    upload: &'a mut grana_gpu::Upload,
-}
-
 #[derive(Clone, Copy)]
 pub(super) struct Shot {
     pub(super) view: View,
@@ -86,17 +81,7 @@ impl Renderer {
         frame: Frame<'_, '_>,
         shot: Shot,
     ) -> Result<FrameInfo, String> {
-        let mut upload = self
-            .resources
-            .as_mut()
-            .map_or_else(grana_gpu::Upload::new, |resources| {
-                std::mem::take(&mut resources.upload)
-            });
-        let outcome = self.render_with(device, queue, target, frame, shot, &mut upload);
-        if let Some(resources) = self.resources.as_mut() {
-            resources.upload = upload;
-        }
-        outcome
+        self.render_with(device, queue, target, frame, shot)
     }
 
     fn render_with(
@@ -106,7 +91,6 @@ impl Renderer {
         target: &mut FrameTarget,
         frame: Frame<'_, '_>,
         shot: Shot,
-        upload: &mut grana_gpu::Upload,
     ) -> Result<FrameInfo, String> {
         if let Some(report) = grana_gpu::health() {
             return Err(report.detail);
@@ -115,26 +99,29 @@ impl Renderer {
         let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
             label: Some("grana.frame"),
         });
+        self.transfer.encode(&mut encoder);
         self.info_mut().drawn = false;
         self.info_mut().composed = false;
         self.info_mut().samples = 0;
         self.info_mut().stamp = 0;
         self.info_mut().refinement = crate::Refinement::default();
         self.info_mut().presented = self.residence.shown();
-        let mut gpu = Gpu { device, upload };
-        let prepared = match self.prepare(&mut gpu, &mut encoder, target, &frame, shot) {
+        let prepared = match self.prepare(device, &mut encoder, target, &frame, shot) {
             Ok(prepared) => prepared,
             Err(Halt::Blank) => {
                 blank(&mut encoder, frame.target);
+                self.transfer.finish(&encoder);
                 queue.submit([encoder.finish()]);
                 return Ok(self.info());
             }
             Err(Halt::Hold(info)) => {
                 self.waits += 1;
+                self.transfer.finish(&encoder);
                 queue.submit([encoder.finish()]);
                 return Ok(*info);
             }
             Err(Halt::Fail(detail)) => {
+                self.transfer.finish(&encoder);
                 queue.submit([encoder.finish()]);
                 return Err(detail);
             }
@@ -157,6 +144,9 @@ impl Renderer {
             self.info_mut().drawn = true;
             self.info_mut().composed = true;
             self.info_mut().refinement = refinement;
+            self.transferred += self.transfer.finish(&encoder);
+            self.info_mut().submissions += 1;
+            queue.submit([encoder.finish()]);
             return Ok(self.info());
         }
         if prepared.started.resets_accumulation() {
@@ -190,6 +180,9 @@ impl Renderer {
             self.info_mut().composed = true;
             self.info_mut().accumulated = target.accumulated;
             self.info_mut().refinement = self.residual().exhausted(frame.delivery.budget());
+            self.transferred += self.transfer.finish(&encoder);
+            self.info_mut().submissions += 1;
+            queue.submit([encoder.finish()]);
             return Ok(self.info());
         }
         assert!(
@@ -207,23 +200,22 @@ impl Renderer {
                     profiler.mark(&mut encoder);
                 }
             }
-            self.record(&mut gpu, &mut encoder, target, &frame, &prepared, slot);
-            self.accumulate(&mut gpu, &mut encoder, target, &frame, &prepared, slot);
+            self.record(device, &mut encoder, target, &frame, &prepared, slot);
+            self.accumulate(device, &mut encoder, target, &frame, &prepared, slot);
             judged |= frame.delivery.judges()
-                && self.judge(&mut gpu, &mut encoder, target, &frame, prepared.stamp);
+                && self.judge(device, &mut encoder, target, &frame, prepared.stamp);
             if let Some(profiler) = self.profiler.as_mut() {
                 profiler.mark(&mut encoder);
             }
             if last {
-                self.show(&mut gpu, &mut encoder, target, &frame, prepared.ready);
+                self.show(device, &mut encoder, target, &frame, prepared.ready);
                 if let Some(profiler) = self.profiler.as_mut() {
                     profiler.mark(&mut encoder);
                 }
             }
         }
         let encoded = encoding.elapsed().as_secs_f64();
-        let counters = gpu.upload.flush(gpu.device, queue)?;
-        self.transfer.add(counters);
+        self.transferred += self.transfer.finish(&encoder);
         self.info_mut().submissions += 1;
         let submitting = std::time::Instant::now();
         let submitted = queue.submit([encoder.finish()]);
@@ -292,13 +284,12 @@ impl Renderer {
 
     fn prepare(
         &mut self,
-        gpu: &mut Gpu<'_>,
+        device: &Device,
         encoder: &mut CommandEncoder,
         target: &mut FrameTarget,
         frame: &Frame<'_, '_>,
         shot: Shot,
     ) -> Result<Prepared, Halt> {
-        let (device, upload) = (gpu.device, &mut *gpu.upload);
         let view = shot.view;
         let switched = self.time != frame.time;
         self.time = frame.time;
@@ -326,6 +317,7 @@ impl Renderer {
             residence,
             pipelines,
             layers: layer_limit,
+            transfer,
             ..
         } = self;
         let info = infos.entry(current).or_default();
@@ -355,10 +347,10 @@ impl Renderer {
         });
         let slice_plane = section_placement.map(|placement| placement.plane);
         let section_probe = std::time::Instant::now();
-        let section_before = upload.pending().payload;
-        sections.prepare(device, upload, layouts, encoder, scene, section_placement);
+        let section_before = transfer.pending().payload;
+        sections.prepare(device, transfer, layouts, encoder, scene, section_placement);
         let section_time = section_probe.elapsed();
-        let section_payload = upload.pending().payload - section_before;
+        let section_payload = transfer.pending().payload - section_before;
         let forgotten = resources.atlas.remember(frame.time);
         resources.drop_hollows(&forgotten);
         let probe = std::time::Instant::now();
@@ -382,12 +374,17 @@ impl Renderer {
             },
         );
         resources.retire(frame.time, outlook.window.target);
-        resources.atlas.pin(outlook.window.pin);
+        let pins = residence.pins();
+        resources.atlas.protect(&pins);
         let channel = channel_style(scene.channels);
         if residence.style_outdated(channel) {
-            resources
-                .scene
-                .publish(device, upload, &resources.pyramid, scene.channels);
+            resources.scene.publish(
+                device,
+                transfer,
+                encoder,
+                &resources.pyramid,
+                scene.channels,
+            );
             residence.set_style(channel);
         }
         let stale = residence.passes_outdated(scene.versions);
@@ -405,11 +402,13 @@ impl Renderer {
             window: outlook.window,
             atlas: &resources.atlas,
             arena: &resources.arena,
-            upload,
+            transfer,
+            encoder,
             content: residence.content(),
         });
+        resources.publish(transfer, encoder);
         let plan_time = planned.elapsed();
-        let counters = upload.pending();
+        let counters = transfer.pending();
         if std::env::var_os("GRANA_TRACE").is_some() {
             let (cut_seconds, write_seconds, hits, misses) = sections.probe();
             eprintln!(
@@ -444,7 +443,12 @@ impl Renderer {
                 .rasterize(self.current, frame.time, projection, frame.size);
         let invalidate = match (invalidations, target.wavefront.as_ref()) {
             (Some(bitmap), Some(wavefront)) => {
-                upload.buffer(wavefront.invalidations(), 0, bytemuck::cast_slice(&bitmap));
+                transfer.buffer(
+                    encoder,
+                    wavefront.invalidations(),
+                    0,
+                    bytemuck::cast_slice(&bitmap),
+                );
                 true
             }
             _ => false,
@@ -523,7 +527,7 @@ impl Renderer {
                     .get_or_insert_with(|| {
                         MeshPasses::new(device, layouts, resources.surface_bytes(), pipelines)
                     })
-                    .set(device, upload, layouts, scene);
+                    .set(device, transfer, encoder, layouts, scene);
             } else if let Some(passes) = meshes.as_mut() {
                 passes.clear();
             }
@@ -532,7 +536,14 @@ impl Renderer {
             if shot.splats {
                 splats
                     .get_or_insert_with(|| SplatPasses::new(device, layouts, pipelines))
-                    .set(device, upload, layouts, scene.splats, splat_budget);
+                    .set(
+                        device,
+                        transfer,
+                        encoder,
+                        layouts,
+                        scene.splats,
+                        splat_budget,
+                    );
             } else if let Some(passes) = splats.as_mut() {
                 passes.clear();
             }
@@ -562,14 +573,13 @@ impl Renderer {
 
     fn record(
         &mut self,
-        gpu: &mut Gpu<'_>,
+        device: &Device,
         encoder: &mut CommandEncoder,
         target: &mut FrameTarget,
         frame: &Frame<'_, '_>,
         prepared: &Prepared,
         slot: u32,
     ) {
-        let (device, upload) = (gpu.device, &mut *gpu.upload);
         let current = self.current;
         let Self {
             layouts,
@@ -585,6 +595,7 @@ impl Renderer {
             dummy_ao,
             dummy_oit,
             profiler,
+            transfer,
             ..
         } = self;
         let info = infos.entry(current).or_default();
@@ -626,7 +637,9 @@ impl Renderer {
             0.0,
             0.0,
         ];
-        resources.scene.write_frame(upload, slot as usize, data);
+        resources
+            .scene
+            .write_frame(transfer, encoder, slot as usize, data);
         info.rebuilt = prepared.rebuilt;
         if !prepared.ready {
             return;
@@ -647,15 +660,25 @@ impl Renderer {
             );
         }
         if let Some(passes) = meshes.as_mut() {
-            passes.write_uniforms(upload, slot as usize, &data, frame.scene.shading);
+            passes.write_uniforms(transfer, encoder, slot as usize, &data, frame.scene.shading);
         }
         if let Some(passes) = splats.as_mut() {
-            passes.cull_volume(upload, encoder, resources.scene.group(slot as usize), &data);
+            passes.cull_volume(
+                transfer,
+                encoder,
+                resources.scene.group(slot as usize),
+                &data,
+            );
         }
         if !shot.slice
             && let Some(passes) = meshes.as_mut()
         {
-            passes.cull(upload, encoder, resources.scene.group(slot as usize), &data);
+            passes.cull(
+                transfer,
+                encoder,
+                resources.scene.group(slot as usize),
+                &data,
+            );
         }
         let lane = target
             .lane
@@ -668,7 +691,7 @@ impl Renderer {
         draw::encode(
             draw::Stage {
                 device,
-                upload,
+                transfer,
                 layouts,
                 encoder,
                 target,
@@ -718,7 +741,7 @@ impl Renderer {
 
     fn accumulate(
         &mut self,
-        gpu: &mut Gpu<'_>,
+        device: &Device,
         encoder: &mut CommandEncoder,
         target: &mut FrameTarget,
         frame: &Frame<'_, '_>,
@@ -728,7 +751,6 @@ impl Renderer {
         if prepared.started.resets_accumulation() {
             self.invalidate_residual();
         }
-        let (device, upload) = (gpu.device, &mut *gpu.upload);
         let current = self.current;
         let Self {
             layouts,
@@ -736,6 +758,7 @@ impl Renderer {
             resources,
             infos,
             volume,
+            transfer,
             ..
         } = self;
         let info = infos.entry(current).or_default();
@@ -768,7 +791,7 @@ impl Renderer {
         }
         resolve::accumulate(resolve::Accumulate {
             device,
-            upload,
+            transfer,
             encoder,
             layouts,
             temporal,
@@ -803,13 +826,12 @@ impl Renderer {
 
     fn judge(
         &mut self,
-        gpu: &mut Gpu<'_>,
+        device: &Device,
         encoder: &mut CommandEncoder,
         target: &FrameTarget,
         frame: &Frame<'_, '_>,
         stamp: u64,
     ) -> bool {
-        let (device, upload) = (gpu.device, &mut *gpu.upload);
         if !self.info().drawn {
             return false;
         }
@@ -824,9 +846,18 @@ impl Renderer {
             return false;
         }
         let transparent = self.transparency(frame);
-        self.residual().stage(
+        let current = self.current;
+        let Self {
+            residuals,
+            transfer,
+            ..
+        } = self;
+        let residual = residuals
+            .get_mut(&current)
+            .expect("the current slot residual is ensured when a frame draws");
+        residual.stage(
             device,
-            upload,
+            transfer,
             encoder,
             crate::residual::Stage {
                 history,
@@ -859,13 +890,12 @@ impl Renderer {
 
     fn show(
         &mut self,
-        gpu: &mut Gpu<'_>,
+        device: &Device,
         encoder: &mut CommandEncoder,
         target: &mut FrameTarget,
         frame: &Frame<'_, '_>,
         ready: bool,
     ) {
-        let (device, upload) = (gpu.device, &mut *gpu.upload);
         if !ready || !self.info().drawn {
             return;
         }
@@ -876,6 +906,7 @@ impl Renderer {
             infos,
             overlay,
             transparent,
+            transfer,
             ..
         } = self;
         let fade = fades.entry(current).or_insert(None);
@@ -884,7 +915,7 @@ impl Renderer {
         let blend = timing::fade(fade);
         resolve::present(resolve::Present {
             device,
-            upload,
+            transfer,
             encoder,
             pass: present,
             target,

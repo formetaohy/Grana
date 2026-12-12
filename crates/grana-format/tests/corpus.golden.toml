@@ -1,0 +1,35 @@
+["imaris_convallaria.ims"]
+bytes = 1572864
+digest = "71d768516185aa34fbdf60114c7c159bc6e4890af489e04702e51fa57687bbc7"
+
+["leica_timelapse.lif"]
+bytes = 56454
+digest = "1c5aeff80927f796d71e10cf79f0206dc109cfef23e1fe0b3476d930b955a9ba"
+
+["nikon_brightfield.nd2"]
+bytes = 51168
+digest = "622378014f3a8bd38dd02a31119bb7f8c334b8d709db268ccfbe39b958586bcd"
+
+["plate_labels.ome.zarr"]
+bytes = 524288
+digest = "80588656bbea11b2f853efec562fbaea5b13a48d88c7ce949d8e998b7ed52eac"
+
+["signed_z_series.ome.tif"]
+bytes = 366565
+digest = "31275f23ea02fa2bd287fab0ed7c1dd5c8655ff0231441090d44277f3a3ab490"
+
+["tcyx.ome.zarr"]
+bytes = 536576
+digest = "80be77758219172ea9c07880db0fc5e414d3084eae82465b93ebcf537d5b645c"
+
+["zebrafish_neuromast.ome.tif"]
+bytes = 589824
+digest = "2804cfb75e6751af61ea3387e2ffe1e481e31ac10a834bed03e726c6fd7ff55c"
+
+["zeiss_scenes.czi"]
+bytes = 262144
+digest = "efdebafcdc60bf99ff98bafd0e5d252c5940e8568144e5eab97e6fbaec0c3e03"
+
+["zeiss_tzyx.czi"]
+bytes = 1310720
+digest = "6b2bac61851abe1612dfc21807e56ee18721b957c98f096d9196f8f4bb1837b1"

@@ -33,7 +33,7 @@ impl Window {
         let mut tail = 0usize;
         for level in (target..=last).rev() {
             let bricks = BrickGrid::new(pyramid.level(level).extent()).count();
-            if level < last && tail + bricks > budget {
+            if tail + bricks > budget {
                 break;
             }
             tail += bricks;
@@ -59,5 +59,84 @@ impl Window {
 
     pub(crate) fn levels(self) -> impl Iterator<Item = usize> {
         self.target..=self.last
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use grana_volume::{
+        Calibration, ChannelInfo, Extent, Intensity, Level, Spacing, Statistics, VoxelFormat,
+    };
+
+    fn pyramid(sides: &[u32]) -> Pyramid {
+        let levels = sides
+            .iter()
+            .map(|side| {
+                Level::new(
+                    Extent::new(*side, *side, *side),
+                    Spacing::new(1.0, 1.0, 1.0),
+                )
+            })
+            .collect::<Vec<_>>();
+        Pyramid::new(
+            levels,
+            1,
+            vec![ChannelInfo::new(
+                "channel",
+                [1.0, 1.0, 1.0],
+                Statistics::of(Intensity::new(0.0, 255.0), 256),
+                VoxelFormat::U8,
+            )],
+            1,
+            1.0,
+            Calibration::Recorded,
+        )
+    }
+
+    fn tail(pyramid: &Pyramid, pin: usize) -> usize {
+        if pin > pyramid.level_count() - 1 {
+            return 0;
+        }
+        (pin..pyramid.level_count())
+            .map(|level| BrickGrid::new(pyramid.level(level).extent()).count())
+            .sum()
+    }
+
+    #[test]
+    fn the_pin_tail_never_exceeds_its_share_of_capacity() {
+        let pyramid = pyramid(&[1024, 512, 256, 128, 64, 32]);
+        for capacity in [16usize, 64, 256, 1024, 4096] {
+            for target in 0..pyramid.level_count() {
+                let window = Window::of(&pyramid, target, capacity);
+                let share = (capacity / PIN_SHARE).clamp(1, PIN_BRICKS);
+                assert!(
+                    tail(&pyramid, window.pin) <= share,
+                    "capacity {capacity} target {target}: pin tail {} exceeds the share {share}",
+                    tail(&pyramid, window.pin)
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn an_unpinnable_pyramid_pins_nothing() {
+        let pyramid = pyramid(&[100]);
+        let window = Window::of(&pyramid, 0, 1);
+        assert_eq!(
+            window.pin,
+            pyramid.level_count(),
+            "a single level that outgrows the pin budget is not pinned at all"
+        );
+    }
+
+    #[test]
+    fn the_coarsest_level_joins_the_tail_when_it_fits() {
+        let pyramid = pyramid(&[4096, 2048, 1024, 512, 256]);
+        let window = Window::of(&pyramid, 0, 4096);
+        assert!(
+            window.pin < pyramid.level_count(),
+            "a comfortable budget keeps the coarse fallback pinned"
+        );
     }
 }

@@ -13,7 +13,8 @@ pub(super) struct Tables<'a> {
     pub(super) window: Window,
     pub(super) atlas: &'a Atlas,
     pub(super) arena: &'a BrickArena,
-    pub(super) upload: &'a mut grana_gpu::Upload,
+    pub(super) transfer: &'a mut grana_gpu::Transfer,
+    pub(super) encoder: &'a mut CommandEncoder,
     pub(super) content: u32,
 }
 
@@ -24,7 +25,8 @@ pub(super) fn prepare(tables: Tables<'_>) {
         window,
         atlas,
         arena,
-        upload,
+        transfer,
+        encoder,
         content,
     } = tables;
     for level in window.levels() {
@@ -37,7 +39,7 @@ pub(super) fn prepare(tables: Tables<'_>) {
         );
         let table = bricks[level].as_mut().expect("the brick table exists");
         if table.content() != content {
-            table.rebase(upload, content, atlas, arena);
+            table.rebase(transfer, encoder, content, atlas, arena);
         }
     }
 }

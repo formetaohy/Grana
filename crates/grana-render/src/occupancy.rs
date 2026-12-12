@@ -1,8 +1,8 @@
 use bytemuck::cast_slice;
 use grana_volume::OCCUPANCY_COLUMN;
-use wgpu::{Buffer, BufferDescriptor, BufferUsages, Device};
+use wgpu::{Buffer, BufferDescriptor, BufferUsages, CommandEncoder, Device};
 
-use grana_gpu::Upload;
+use grana_gpu::Transfer;
 
 pub(crate) fn stride(channels: usize) -> usize {
     channels * OCCUPANCY_COLUMN
@@ -122,7 +122,7 @@ impl Occupancy {
         self.dirty.push(slot);
     }
 
-    pub(crate) fn publish(&mut self, upload: &mut Upload) {
+    pub(crate) fn publish(&mut self, transfer: &mut Transfer, encoder: &mut CommandEncoder) {
         if self.dirty.is_empty() {
             return;
         }
@@ -133,18 +133,24 @@ impl Occupancy {
             if slot == run.end {
                 run.end = slot + 1;
             } else {
-                self.run(upload, run.clone());
+                self.run(transfer, encoder, run.clone());
                 run = slot..slot + 1;
             }
         }
-        self.run(upload, run);
+        self.run(transfer, encoder, run);
         self.dirty.clear();
     }
 
-    fn run(&self, upload: &mut Upload, run: std::ops::Range<u32>) {
+    fn run(
+        &self,
+        transfer: &mut Transfer,
+        encoder: &mut CommandEncoder,
+        run: std::ops::Range<u32>,
+    ) {
         let start = run.start as usize * self.stride();
         let end = run.end as usize * self.stride();
-        upload.buffer(
+        transfer.buffer(
+            encoder,
             &self.buffer,
             (start * size_of::<u32>()) as u64,
             cast_slice(&self.columns[start..end]),

@@ -1,7 +1,7 @@
 use bytemuck::bytes_of;
-use wgpu::{Buffer, BufferDescriptor, BufferUsages, Device};
+use wgpu::{Buffer, BufferDescriptor, BufferUsages, CommandEncoder, Device};
 
-use crate::Upload;
+use crate::Transfer;
 
 const REGION_LIMIT: usize = 8;
 
@@ -80,9 +80,14 @@ impl MultiDraw {
         size_of::<u32>() as u64 * region as u64
     }
 
-    pub fn reset(&self, upload: &mut Upload) {
+    pub fn reset(&self, transfer: &mut Transfer, encoder: &mut CommandEncoder) {
         const ZERO: [u8; REGION_LIMIT * size_of::<u32>()] = [0; REGION_LIMIT * size_of::<u32>()];
-        upload.buffer(&self.counts, 0, &ZERO[..self.regions * size_of::<u32>()]);
+        transfer.buffer(
+            encoder,
+            &self.counts,
+            0,
+            &ZERO[..self.regions * size_of::<u32>()],
+        );
     }
 
     pub fn bytes(&self) -> u64 {
@@ -110,8 +115,8 @@ impl InstanceCommands {
         Self { buffer }
     }
 
-    pub fn reset(&self, upload: &mut Upload, vertex_count: u32) {
-        upload.buffer(&self.buffer, 0, bytes_of(&[vertex_count, 0, 0, 0]));
+    pub fn reset(&self, transfer: &mut Transfer, encoder: &mut CommandEncoder, vertex_count: u32) {
+        transfer.buffer(encoder, &self.buffer, 0, bytes_of(&[vertex_count, 0, 0, 0]));
     }
 
     pub fn buffer(&self) -> &Buffer {

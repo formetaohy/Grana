@@ -137,13 +137,20 @@ impl Resolve {
         })
     }
 
-    pub(crate) fn write(&self, upload: &mut grana_gpu::Upload, slot: usize, state: State) {
+    pub(crate) fn write(
+        &self,
+        transfer: &mut grana_gpu::Transfer,
+        encoder: &mut CommandEncoder,
+        slot: usize,
+        state: State,
+    ) {
         let uniforms = Uniforms {
             flags: [f32::from(u8::from(state.valid)), 0.0, 0.0, 0.0],
             limit: [state.ceiling as f32, crate::residual::TARGET, 0.0, 0.0],
             stream: [f32::from(u8::from(state.stream)), 0.0, 0.0, 0.0],
         };
-        upload.buffer(
+        transfer.buffer(
+            encoder,
             &self.uniforms,
             (slot % crate::table::SAMPLE_SLOTS) as u64 * self.stride,
             bytemuck::bytes_of(&uniforms),

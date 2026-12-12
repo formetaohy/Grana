@@ -3624,6 +3624,7 @@ dependencies = [
  "grana-volume",
  "rayon",
  "sha2",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -3664,6 +3665,7 @@ dependencies = [
  "serde_json",
  "sha2",
  "thiserror 2.0.21",
+ "toml",
  "weezl 0.2.1",
  "zarrs",
  "zstd 0.13.3",

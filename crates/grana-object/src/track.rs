@@ -674,13 +674,13 @@ impl TrackSet {
             .collect()
     }
 
-    fn ends_lineage(&self, node: (u32, ObjectId)) -> bool {
+    pub fn ends_lineage(&self, node: (u32, ObjectId)) -> bool {
         self.track_at(node.0, node.1).is_some_and(|track| {
             self.finishes_track(track, node) && self.child_links(track).next().is_none()
         })
     }
 
-    fn begins_lineage(&self, node: (u32, ObjectId)) -> bool {
+    pub fn begins_lineage(&self, node: (u32, ObjectId)) -> bool {
         self.track_at(node.0, node.1).is_some_and(|track| {
             self.begins_track(track, node) && self.parents(track).next().is_none()
         })

@@ -30,15 +30,71 @@ fn voxel_bytes(data: &grana_volume::VoxelData) -> Vec<u8> {
     }
 }
 
-fn report(name: &str, outcome: Result<Vec<u8>, String>) {
-    match outcome {
-        Ok(bytes) => println!(
-            "CORPUS {name} bytes={} {}",
-            bytes.len(),
+struct Golden {
+    bytes: u64,
+    digest: String,
+}
+
+fn goldens() -> std::collections::HashMap<String, Golden> {
+    let text = include_str!("corpus.golden.toml");
+    let table = text
+        .parse::<toml::Table>()
+        .expect("the corpus golden file parses as toml");
+    table
+        .into_iter()
+        .map(|(name, entry)| {
+            let entry = entry
+                .as_table()
+                .unwrap_or_else(|| panic!("the corpus golden entry {name} is a table"));
+            let bytes = entry
+                .get("bytes")
+                .and_then(toml::Value::as_integer)
+                .unwrap_or_else(|| {
+                    panic!("the corpus golden entry {name} declares its byte count")
+                });
+            let digest = entry
+                .get("digest")
+                .and_then(toml::Value::as_str)
+                .unwrap_or_else(|| panic!("the corpus golden entry {name} declares its digest"));
+            (
+                name,
+                Golden {
+                    bytes: u64::try_from(bytes).expect("a byte count is positive"),
+                    digest: digest.to_string(),
+                },
+            )
+        })
+        .collect()
+}
+
+fn verify(
+    name: &str,
+    outcome: Result<Vec<u8>, String>,
+    goldens: &std::collections::HashMap<String, Golden>,
+) {
+    let bytes = match outcome {
+        Ok(bytes) => bytes,
+        Err(detail) => panic!("the corpus entry {name} fails to read: {detail}"),
+    };
+    let Some(golden) = goldens.get(name) else {
+        panic!(
+            "the corpus entry {name} is missing from the golden file; expected digest {}",
             digest_plane(&bytes)
-        ),
-        Err(detail) => println!("CORPUS {name} ERROR {detail}"),
-    }
+        );
+    };
+    let digest = digest_plane(&bytes);
+    assert_eq!(
+        bytes.len() as u64,
+        golden.bytes,
+        "the corpus entry {name} reads {} bytes but the golden file expects {}",
+        bytes.len(),
+        golden.bytes
+    );
+    assert_eq!(
+        digest, golden.digest,
+        "the corpus entry {name} digests to {digest} but the golden file expects {}",
+        golden.digest
+    );
 }
 
 fn read_level(image: &impl LevelReader, channel_limit: usize) -> Result<Vec<u8>, String> {
@@ -170,6 +226,8 @@ fn read_zarr(path: &Path) -> Result<Vec<u8>, String> {
 fn corpus_digests() {
     static ONCE: std::sync::Once = std::sync::Once::new();
     ONCE.call_once(|| grana_store::Budget::shared().set_total(1 << 30));
+    let goldens = goldens();
+    let mut exercised = std::collections::HashSet::new();
     let root = data_root();
     let mut entries: Vec<PathBuf> = std::fs::read_dir(&root)
         .expect("the corpus lists")
@@ -207,6 +265,13 @@ fn corpus_digests() {
         } else {
             continue;
         };
-        report(&name, outcome);
+        exercised.insert(name.clone());
+        verify(&name, outcome, &goldens);
+    }
+    for name in goldens.keys() {
+        assert!(
+            exercised.contains(name),
+            "the golden entry {name} names no file in the corpus directory"
+        );
     }
 }

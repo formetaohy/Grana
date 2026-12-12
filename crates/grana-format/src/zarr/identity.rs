@@ -8,8 +8,10 @@ pub(crate) fn dataset(directory: Option<&Path>, levels: &[(String, Vec<u8>)]) ->
     let mut hash = FNV_BASE;
     if let Some(directory) = directory {
         let metadata = std::fs::metadata(directory).ok()?;
-        hash = witness::mix(hash, &grana_file::modified(&metadata).to_le_bytes());
-        hash = witness::mix(hash, &grana_file::created(&metadata).to_le_bytes());
+        hash = witness::mix(
+            hash,
+            &grana_file::identity(directory, &metadata).to_le_bytes(),
+        );
     }
     hash = witness::mix(hash, &(levels.len() as u64).to_le_bytes());
     for (path, metadata) in levels {
@@ -18,6 +20,58 @@ pub(crate) fn dataset(directory: Option<&Path>, levels: &[(String, Vec<u8>)]) ->
         hash = witness::mix(hash, metadata);
     }
     Some(hash)
+}
+
+fn walk(directory: &Path) -> std::io::Result<Vec<(String, u64)>> {
+    let mut pending = vec![directory.to_path_buf()];
+    let mut entries = Vec::new();
+    while let Some(node) = pending.pop() {
+        for entry in std::fs::read_dir(&node)? {
+            let path = entry?.path();
+            let metadata = std::fs::symlink_metadata(&path)?;
+            if metadata.file_type().is_symlink() {
+                continue;
+            }
+            if metadata.is_dir() {
+                pending.push(path);
+                continue;
+            }
+            if !metadata.is_file() {
+                continue;
+            }
+            let key = path
+                .strip_prefix(directory)
+                .expect("a walked file lies inside its scan root")
+                .to_string_lossy()
+                .replace('\\', "/");
+            entries.push((key, grana_file::identity(&path, &metadata)));
+        }
+    }
+    entries.sort();
+    Ok(entries)
+}
+
+fn scan(root: &Path, level: &str) -> std::io::Result<(u64, u64)> {
+    let mut hash = witness::mix(FNV_BASE, level.as_bytes());
+    let mut entries = 0u64;
+    for (key, file) in walk(&root.join(level.trim_matches('/')))? {
+        entries += 1;
+        hash = witness::mix(hash, key.as_bytes());
+        hash = witness::mix(hash, &[0xff]);
+        hash = witness::mix(hash, &file.to_le_bytes());
+    }
+    Ok((hash, entries))
+}
+
+pub(crate) fn manifest(root: &Path, levels: &[String]) -> std::io::Result<(u64, u64)> {
+    let mut hash = FNV_BASE;
+    let mut entries = 0u64;
+    for level in levels {
+        let (level_hash, level_entries) = scan(root, level)?;
+        entries += level_entries;
+        hash = witness::mix(hash, &level_hash.to_le_bytes());
+    }
+    Ok((hash, entries))
 }
 
 pub(crate) fn chunks(
@@ -38,4 +92,9 @@ pub(crate) fn chunks(
         }
     }
     Ok(hash)
+}
+
+pub(crate) fn fold(origin: &str, content: u64) -> u64 {
+    let hash = witness::mix(FNV_BASE, origin.as_bytes());
+    witness::mix(hash, &content.to_le_bytes())
 }
