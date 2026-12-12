@@ -86,7 +86,7 @@ pub(super) fn calibrate(
     work: impl FnOnce(&Channels) -> Result<Intensity, grana_i18n::Fault> + Send + 'static,
 ) -> Task<Result<Intensity, grana_i18n::Fault>> {
     Task::spawn(grana_exec::Role::Compute, move |cancel, sink| {
-        if cancel.load(std::sync::atomic::Ordering::Relaxed) {
+        if cancel.cancelled() {
             return;
         }
         sink(work(&channels));

@@ -157,9 +157,7 @@ fn group(
             ));
         }
         axes(&entry, path)?;
-        let Some(scale) = minification(&entry, path)? else {
-            continue;
-        };
+        let scale = minification(&entry, path)?;
         let scene = u32::try_from(entry.start(Dimension::Scene)).map_err(|_| {
             Error::metadata(
                 path,
@@ -468,19 +466,28 @@ fn assemble_level(
         plan.by_x = by_x;
         plan.right = right;
     }
-    for time in 0..context.frames {
-        for channel in 0..context.channels {
-            for plane in 0..depth {
-                if !plans.contains_key(&(time, channel, plane)) {
-                    return Err(Error::metadata(
-                        context.path,
-                        format!(
-                            "the CZI image has no subblock for channel {channel}, frame {time}, plane {plane}"
-                        ),
-                    ));
+    let declared = u64::from(context.frames)
+        .checked_mul(u64::from(context.channels))
+        .and_then(|planes| planes.checked_mul(u64::from(depth)));
+    if declared != Some(plans.len() as u64) {
+        for time in 0..context.frames {
+            for channel in 0..context.channels {
+                for plane in 0..depth {
+                    if !plans.contains_key(&(time, channel, plane)) {
+                        return Err(Error::metadata(
+                            context.path,
+                            format!(
+                                "the CZI image has no subblock for channel {channel}, frame {time}, plane {plane}"
+                            ),
+                        ));
+                    }
                 }
             }
         }
+        return Err(Error::metadata(
+            context.path,
+            "a resolution level declares more planes than the image holds",
+        ));
     }
     let extent = Extent::checked(high[0], high[1], depth)
         .ok_or_else(|| Error::metadata(context.path, "a resolution level is too large"))?;
@@ -504,13 +511,19 @@ fn position(context: &Context<'_>, start: i32, low: i32, scale: u32) -> Result<u
             "a resolution level lies before the base bounding box",
         ));
     }
+    if offset % i64::from(scale) != 0 {
+        return Err(Error::metadata(
+            context.path,
+            "a resolution level tile is not aligned to the level grid",
+        ));
+    }
     u32::try_from(offset / i64::from(scale))
         .map_err(|_| Error::metadata(context.path, "a resolution level is too large"))
 }
 
-fn minification(entry: &Entry, path: &Path) -> Result<Option<u32>, Error> {
+fn minification(entry: &Entry, path: &Path) -> Result<u32, Error> {
     if entry.is_full_resolution() {
-        return Ok(Some(1));
+        return Ok(1);
     }
     let size = [entry.size(Dimension::X), entry.size(Dimension::Y)];
     let stored = [entry.stored(Dimension::X), entry.stored(Dimension::Y)];
@@ -519,7 +532,10 @@ fn minification(entry: &Entry, path: &Path) -> Result<Option<u32>, Error> {
         .iter()
         .any(|scale| !(MINIFICATION_FLOOR..=MINIFICATION_CEILING).contains(scale))
     {
-        return Ok(None);
+        return Err(Error::unsupported(
+            path,
+            "a CZI subblock shrinks by a factor outside the resolution levels",
+        ));
     }
     if scales[0] != scales[1] {
         return Err(Error::unsupported(
@@ -536,7 +552,7 @@ fn minification(entry: &Entry, path: &Path) -> Result<Option<u32>, Error> {
             ));
         }
     }
-    Ok(Some(scale))
+    Ok(scale)
 }
 
 fn axes(entry: &Entry, path: &Path) -> Result<(), Error> {
@@ -591,4 +607,74 @@ fn axes(entry: &Entry, path: &Path) -> Result<(), Error> {
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::Path;
+
+    use super::*;
+    use crate::czi::directory::{Axis, Compression};
+
+    fn entry(x: (i32, u32, u32), y: (i32, u32, u32), z: (i32, u32, u32)) -> Entry {
+        let axis = |dimension, (start, size, stored): (i32, u32, u32)| Axis {
+            dimension,
+            start,
+            size,
+            stored,
+        };
+        Entry {
+            position: 0,
+            pixel: PixelType::Gray16,
+            compression: Compression::None,
+            file_part: 0,
+            axes: vec![
+                axis(Dimension::X, x),
+                axis(Dimension::Y, y),
+                axis(Dimension::C, (0, 1, 1)),
+                axis(Dimension::T, (0, 1, 1)),
+                axis(Dimension::Z, z),
+            ],
+        }
+    }
+
+    fn context(pixels: &[PixelType], depth: u32) -> Context<'_> {
+        Context {
+            path: Path::new("image.czi"),
+            low: [0, 0],
+            logical_extent: [8, 8],
+            frames: 1,
+            channels: 1,
+            base_depth: depth,
+            spacing: Spacing::new(1.0, 1.0, 1.0),
+            pixels,
+        }
+    }
+
+    #[test]
+    fn unclassifiable_shrinkage_is_rejected_not_dropped() {
+        let barely = entry((0, 100, 99), (0, 100, 99), (0, 1, 1));
+        assert!(minification(&barely, Path::new("image.czi")).is_err());
+        let halved = entry((0, 100, 50), (0, 100, 50), (0, 1, 1));
+        assert_eq!(
+            minification(&halved, Path::new("image.czi")).expect("a clean halving"),
+            2
+        );
+    }
+
+    #[test]
+    fn misaligned_level_tiles_are_rejected() {
+        let held = [PixelType::Gray16];
+        let context = context(&held, 1);
+        assert!(position(&context, 3, 0, 2).is_err());
+        assert_eq!(position(&context, 4, 0, 2).expect("aligned"), 2);
+    }
+
+    #[test]
+    fn far_flung_planes_fail_the_integrity_count_at_once() {
+        let held = [PixelType::Gray16];
+        let context = context(&held, 50_000_001);
+        let far = entry((0, 8, 8), (0, 8, 8), (50_000_000, 1, 1));
+        assert!(assemble_level(&context, &[far], 1).is_err());
+    }
 }

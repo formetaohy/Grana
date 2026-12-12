@@ -668,7 +668,7 @@ impl Session {
             Provenance::Edited { edits, .. } => {
                 let store = Some(self.store.clone());
                 Progress::spawn(grana_exec::Role::Compute, move |cancel, progress| {
-                    if cancel.load(std::sync::atomic::Ordering::Relaxed) {
+                    if cancel.cancelled() {
                         return Ok(Vec::new());
                     }
                     progress(0, 1);
@@ -682,7 +682,7 @@ impl Session {
                 let channels = self.analysis_channels().ok_or(Fault::DatasetBeforePaint)?;
                 let drifts = scene.drifts().clone();
                 Progress::spawn(grana_exec::Role::Compute, move |cancel, progress| {
-                    if cancel.load(std::sync::atomic::Ordering::Relaxed) {
+                    if cancel.cancelled() {
                         return Ok(Vec::new());
                     }
                     progress(0, 1);

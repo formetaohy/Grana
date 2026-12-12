@@ -5,7 +5,7 @@ use grana_volume::VoxelFormat;
 use crate::lif::Error;
 use crate::lif::xml::ChannelDesc;
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct SampleFormat {
     pub(crate) format: VoxelFormat,
     pub(crate) stored_bytes: u64,

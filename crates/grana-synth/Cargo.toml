@@ -8,6 +8,7 @@ repository.workspace = true
 
 [dependencies]
 grana-archive = { workspace = true }
+grana-sync = { workspace = true }
 grana-volume = { workspace = true }
 grana-format = { workspace = true }
 serde = { workspace = true }

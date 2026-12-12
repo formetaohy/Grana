@@ -1,7 +1,7 @@
+use grana_sync::Cancel;
 use std::collections::HashMap;
 use std::path::Path;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
 
 use grana_geometry::{Bounds, Mesh, MeshVertex, SurfaceShape};
 use grana_interop::{Kind, Objects, Shape};
@@ -41,7 +41,7 @@ impl InteropRequest {
 pub fn interop(
     reader: &Channels,
     request: InteropRequest,
-    cancel: &AtomicBool,
+    cancel: &Cancel,
     sink: &mut dyn FnMut(Event),
 ) -> Result<(), Fault> {
     let spacing = reader.pyramid().level(0).spacing();
@@ -66,7 +66,7 @@ pub fn interop(
     });
     let samples = samples(&lineage, &objects, reader.pyramid().channel_count());
     for (index, (time, slots)) in frames.iter().enumerate() {
-        if cancel.load(Ordering::Relaxed) {
+        if cancel.cancelled() {
             return Ok(());
         }
         let detections = lineage.detections();
@@ -116,7 +116,7 @@ pub fn interop(
             total,
         });
     }
-    if cancel.load(Ordering::Relaxed) {
+    if cancel.cancelled() {
         return Ok(());
     }
     sink(Event::Tracks(tracks));

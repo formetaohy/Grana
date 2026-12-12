@@ -1,10 +1,10 @@
+use grana_sync::Cancel;
 mod spill;
 
 use std::borrow::Cow;
 use std::collections::VecDeque;
 use std::mem::size_of;
 use std::ops::Range;
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc;
 
 use grana_i18n::Fault;
@@ -30,7 +30,7 @@ pub(crate) struct Plan<'a> {
     pub(crate) image_bytes: u64,
     pub(crate) block_field: bool,
     pub(crate) budget: Budget,
-    pub(crate) cancel: &'a AtomicBool,
+    pub(crate) cancel: &'a Cancel,
     pub(crate) read: &'a Read<'a>,
 }
 
@@ -134,15 +134,15 @@ impl Plan<'_> {
                 scope.spawn(move || {
                     let mut z = cover[2].start;
                     while z < cover[2].end {
-                        if cancel.load(Ordering::Relaxed) {
+                        if cancel.cancelled() {
                             return;
                         }
                         let end = cover[2].end.min(z.saturating_add(band));
                         let ranges = [cover[0].clone(), cover[1].clone(), z..end];
                         let mut raw = recycle_rx.try_recv().unwrap_or_default();
                         raw.resize(plane * (end - z) as usize, 0.0);
-                        let band = match read(&ranges) {
-                            Ok(data) => {
+                        let band = match grana_exec::contain(|| read(&ranges)) {
+                            Ok(Ok(data)) => {
                                 assert_eq!(
                                     data.voxel_count(),
                                     raw.len(),
@@ -151,7 +151,10 @@ impl Plan<'_> {
                                 data.write_values_absent_as_nan(no_data, &mut raw);
                                 Ok((z, raw))
                             }
-                            Err(detail) => Err(detail),
+                            Ok(Err(detail)) => Err(detail),
+                            Err(fault) => {
+                                Err(fault.describe(&format!("the detection band at plane {z}")))
+                            }
                         };
                         let failed = band.is_err();
                         if sender.send(band).is_err() || failed {
@@ -184,11 +187,11 @@ impl Plan<'_> {
                 }
                 done += 1;
                 progress(done, bands);
-                if cancel.load(Ordering::Relaxed) {
+                if cancel.cancelled() {
                     return Ok(false);
                 }
             }
-            if cancel.load(Ordering::Relaxed) {
+            if cancel.cancelled() {
                 return Ok(false);
             }
             if !window.is_empty() && output < cover[2].end {

@@ -1,5 +1,5 @@
+use grana_sync::Cancel;
 use std::ops::Range;
-use std::sync::atomic::AtomicBool;
 
 use grana_i18n::Fault;
 use grana_object::{IntensityTable, ObjectIds, SampleAccumulator, Spot, SpotSet};
@@ -94,7 +94,7 @@ impl SpotScanner {
 
     pub fn frame(
         &self,
-        cancel: &AtomicBool,
+        cancel: &Cancel,
         roi: Option<&Mask>,
         read: &ChannelRead<'_>,
         progress: &mut dyn FnMut(usize, usize),

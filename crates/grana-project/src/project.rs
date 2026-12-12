@@ -1,13 +1,13 @@
 use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use grana_animation::Timeline;
 use grana_display::CameraState;
 use grana_scene::{Dataset, Measure, MeasureState, Scene, SceneShape, SceneState};
 use grana_store::SpillStore;
+use grana_sync::Cancel;
 use grana_volume::{Calibration, Fingerprint};
 
 use grana_codec::Encoder;
@@ -290,7 +290,7 @@ impl Project {
     pub fn write(
         &self,
         path: &Path,
-        cancel: &AtomicBool,
+        cancel: &Cancel,
         progress: &mut dyn FnMut(usize, usize),
     ) -> Result<(), Error> {
         let atomic = grana_file::Atomic::file(path).map_err(|error| Error::Write {
@@ -308,11 +308,11 @@ impl Project {
     pub fn read(
         path: &Path,
         store: Arc<SpillStore>,
-        cancel: &AtomicBool,
+        cancel: &Cancel,
         progress: &mut dyn FnMut(usize, usize),
     ) -> Result<Self, Error> {
         let format = |detail: &str| {
-            if cancel.load(Ordering::Relaxed) {
+            if cancel.cancelled() {
                 return Error::Cancelled;
             }
             Error::Format {
@@ -321,7 +321,7 @@ impl Project {
             }
         };
         let read = |detail: String| {
-            if cancel.load(Ordering::Relaxed) {
+            if cancel.cancelled() {
                 return Error::Cancelled;
             }
             Error::Read {
@@ -386,11 +386,11 @@ impl Project {
         temporary: &Path,
         path: &Path,
         total: usize,
-        cancel: &AtomicBool,
+        cancel: &Cancel,
         progress: &mut dyn FnMut(usize, usize),
     ) -> Result<(), Error> {
         let write = |detail: String| {
-            if cancel.load(Ordering::Relaxed) {
+            if cancel.cancelled() {
                 return Error::Cancelled;
             }
             Error::Write {

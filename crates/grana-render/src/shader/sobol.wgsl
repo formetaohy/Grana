@@ -13,7 +13,7 @@ fn sz_shuffle(index: u32, seed: u32) -> u32 {
 }
 
 fn sz_column(dimension: u32, column: u32) -> u32 {
-    let table = array<u32, 128>(
+    let table = array<u32, 160>(
         0x80000000u, 0x40000000u, 0x20000000u, 0x10000000u,
         0x08000000u, 0x04000000u, 0x02000000u, 0x01000000u,
         0x00800000u, 0x00400000u, 0x00200000u, 0x00100000u,
@@ -46,6 +46,14 @@ fn sz_column(dimension: u32, column: u32) -> u32 {
         0x4c00c800u, 0x84004c00u, 0xdb00b600u, 0x6d00db00u,
         0x80c04080u, 0xc04080c0u, 0x60b0d060u, 0xb0d060b0u,
         0xc84c84c8u, 0x4c84c84cu, 0xb6db6db6u, 0xdb6db6dbu,
+        0x80000000u, 0x40000000u, 0x60000000u, 0xd0000000u,
+        0xc8000000u, 0x24000000u, 0xb6000000u, 0x15000000u,
+        0xe0800000u, 0x90400000u, 0xa8600000u, 0xf4d00000u,
+        0x7ec80000u, 0x31240000u, 0x56360000u, 0x85550000u,
+        0x48008000u, 0x64004000u, 0xd6006000u, 0xc500d000u,
+        0x2880c800u, 0xb4402400u, 0x1e60b600u, 0xe1d01500u,
+        0x9e48e080u, 0xa1649040u, 0xfe56a860u, 0x7185f4d0u,
+        0x36c8fec8u, 0x55247124u, 0x80363636u, 0x40555555u,
     );
     return table[dimension * 32u + column];
 }

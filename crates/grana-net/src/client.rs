@@ -1,11 +1,11 @@
 use std::fs::{File, OpenOptions};
 use std::io::{self, Read, Seek, SeekFrom, Write};
 use std::path::Path;
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, OnceLock};
 use std::thread::sleep;
 use std::time::Duration;
 
+use grana_sync::Cancel;
 use ureq::Agent;
 
 use crate::Error;
@@ -144,7 +144,7 @@ struct Sink<'a> {
     url: &'a str,
     written: u64,
     total: u64,
-    cancel: &'a AtomicBool,
+    cancel: &'a Cancel,
     progress: &'a mut dyn FnMut(u64, u64),
 }
 
@@ -167,7 +167,7 @@ impl Store for Sink<'_> {
     }
 
     fn absorb(&mut self, bytes: &[u8]) -> Result<(), Error> {
-        if self.cancel.load(Ordering::Relaxed) {
+        if self.cancel.cancelled() {
             return Err(Error::Stopped {
                 url: self.url.to_string(),
             });
@@ -232,7 +232,7 @@ impl Client {
         &self,
         url: &str,
         path: &Path,
-        cancel: &AtomicBool,
+        cancel: &Cancel,
         progress: &mut dyn FnMut(u64, u64),
     ) -> Result<u64, Error> {
         let file = OpenOptions::new()

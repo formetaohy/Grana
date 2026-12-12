@@ -28,12 +28,19 @@ const XYZ_TO_SRGB: [[f64; 3]; 3] = [
 ];
 
 pub(crate) enum ColorModel {
-    Gray { inverted: bool },
+    Gray {
+        inverted: bool,
+    },
     Rgb,
-    Palette { color_map: ColorMap },
+    Palette {
+        color_map: ColorMap,
+    },
     Mask,
     Cmyk,
-    YCbCr { coefficients: [f64; 3] },
+    YCbCr {
+        coefficients: [f64; 3],
+        subsampling: [u32; 2],
+    },
     Lab(Lab),
 }
 
@@ -235,10 +242,13 @@ impl ColorModel {
             }
             PHOTOMETRIC_YCBCR => {
                 let subsampling = values.subsampling.unwrap_or([2, 2]);
-                if !coded && subsampling != [1, 1] {
+                if subsampling.contains(&0) {
+                    return Err("the TIFF YCbCr subsampling is invalid".to_string());
+                }
+                if !coded && subsampling != [1, 1] && sample.bits != 8 {
                     return Err(format!(
-                        "the TIFF YCbCr subsampling {}x{} is not supported",
-                        subsampling[0], subsampling[1]
+                        "the TIFF YCbCr subsampling {}x{} stores {}-bit samples outside plain JPEG coding",
+                        subsampling[0], subsampling[1], sample.bits
                     ));
                 }
                 samples_with(samples, 3, &values.extra)?;
@@ -248,7 +258,10 @@ impl ColorModel {
                     .filter(|values| values.len() == 3)
                     .map(|values| [values[0], values[1], values[2]])
                     .unwrap_or(DEFAULT_COEFFICIENTS);
-                Ok(Self::YCbCr { coefficients })
+                Ok(Self::YCbCr {
+                    coefficients,
+                    subsampling,
+                })
             }
             PHOTOMETRIC_CIELAB | PHOTOMETRIC_ICCLAB => {
                 let lightness_only = samples == 1;
@@ -293,6 +306,51 @@ impl ColorModel {
         matches!(self, Self::Cmyk | Self::YCbCr { .. } | Self::Lab(_))
     }
 
+    pub(crate) fn subsampling(&self) -> Option<[u32; 2]> {
+        match self {
+            Self::YCbCr { subsampling, .. } if *subsampling != [1, 1] => Some(*subsampling),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn subsampled_bytes(&self, width: usize, rows: usize) -> Option<usize> {
+        let [horizontal, vertical] = self.subsampling()?;
+        let groups = width
+            .div_ceil(horizontal as usize)
+            .checked_mul(rows.div_ceil(vertical as usize))?;
+        let luma = width.checked_mul(rows)?;
+        groups
+            .checked_mul(2)
+            .and_then(|chroma| chroma.checked_add(luma))
+    }
+
+    pub(crate) fn expand_subsampled(
+        &self,
+        data: &[u8],
+        width: usize,
+        rows: usize,
+    ) -> Option<Vec<u8>> {
+        let [horizontal, vertical] = self.subsampling()?;
+        let (horizontal, vertical) = (horizontal as usize, vertical as usize);
+        let mut expanded = Vec::with_capacity(width.checked_mul(rows)?.checked_mul(3)?);
+        let mut at = 0usize;
+        for group_y in (0..rows).step_by(vertical) {
+            for group_x in (0..width).step_by(horizontal) {
+                let block_w = horizontal.min(width - group_x);
+                let block_h = vertical.min(rows - group_y);
+                let luma = data.get(at..at + block_w * block_h)?;
+                let chroma = data.get(at + block_w * block_h..at + block_w * block_h + 2)?;
+                at += block_w * block_h + 2;
+                for y in luma.chunks_exact(block_w) {
+                    for value in y {
+                        expanded.extend_from_slice(&[*value, chroma[0], chroma[1]]);
+                    }
+                }
+            }
+        }
+        (at == data.len()).then_some(expanded)
+    }
+
     pub(crate) fn convert(
         &self,
         format: VoxelFormat,
@@ -308,48 +366,69 @@ impl ColorModel {
         let count = pixels * channels;
         let scale = f64::from(maximum);
         let mut index = 0;
+        let mut cached: (usize, [f64; 3]) = (usize::MAX, [0.0; 3]);
         VoxelData::from_values(format, count, || {
             let pixel = index / channels;
             let channel = index % channels;
             index += 1;
             let base = pixel * samples;
-            let color = match self {
-                Self::Cmyk => {
-                    let [cyan, magenta, yellow, black] =
-                        [0, 1, 2, 3].map(|slot| f64::from(data.value(base + slot)) / scale);
-                    let keep = 1.0 - black;
-                    [1.0 - cyan * keep, 1.0 - magenta * keep, 1.0 - yellow * keep][channel]
-                }
-                Self::YCbCr { coefficients } => {
-                    let [kr, kg, kb] = *coefficients;
-                    let y = f64::from(data.value(base)) / scale;
-                    let cb = (f64::from(data.value(base + 1)) - f64::from(maximum) * 0.5) / scale;
-                    let cr = (f64::from(data.value(base + 2)) - f64::from(maximum) * 0.5) / scale;
-                    [
-                        y + 2.0 * (1.0 - kr) * cr,
-                        y - 2.0 * (1.0 - kb) * kb / kg * cb - 2.0 * (1.0 - kr) * kr / kg * cr,
-                        y + 2.0 * (1.0 - kb) * cb,
-                    ][channel]
-                }
-                Self::Lab(lab) => {
-                    let mask = lab.encoding.mask();
-                    let code = |slot: usize| (data.value(base + slot) as i32 & mask) as u32;
-                    let values = if lab.lightness_only {
-                        [lab.encoding.lightness(code(0)), 0.0, 0.0]
-                    } else {
-                        [
-                            lab.encoding.lightness(code(0)),
-                            lab.encoding.chroma(code(1)),
-                            lab.encoding.chroma(code(2)),
-                        ]
-                    };
-                    let color = lab.to_srgb(values);
-                    f64::from(color[channel])
-                }
-                _ => f64::from(data.value(base + channel)) / scale,
-            };
-            color.clamp(0.0, 1.0) * scale
+            if cached.0 != pixel {
+                cached = (pixel, self.pixel(samples, base, scale, maximum, data));
+            }
+            (cached.1[channel]).clamp(0.0, 1.0) * scale
         })
+    }
+
+    fn pixel(
+        &self,
+        samples: usize,
+        base: usize,
+        scale: f64,
+        maximum: f32,
+        data: &VoxelData,
+    ) -> [f64; 3] {
+        match self {
+            Self::Cmyk => {
+                let [cyan, magenta, yellow, black] =
+                    [0, 1, 2, 3].map(|slot| f64::from(data.value(base + slot)) / scale);
+                let paper = 1.0 - black;
+                [
+                    (1.0 - cyan) * paper,
+                    (1.0 - magenta) * paper,
+                    (1.0 - yellow) * paper,
+                ]
+            }
+            Self::YCbCr { coefficients, .. } => {
+                let [kr, kg, kb] = *coefficients;
+                let y = f64::from(data.value(base)) / scale;
+                let cb = (f64::from(data.value(base + 1)) - f64::from(maximum) * 0.5) / scale;
+                let cr = (f64::from(data.value(base + 2)) - f64::from(maximum) * 0.5) / scale;
+                [
+                    y + 2.0 * (1.0 - kr) * cr,
+                    y - 2.0 * (1.0 - kb) * kb / kg * cb - 2.0 * (1.0 - kr) * kr / kg * cr,
+                    y + 2.0 * (1.0 - kb) * cb,
+                ]
+            }
+            Self::Lab(lab) => {
+                let mask = lab.encoding.mask();
+                let code = |slot: usize| (data.value(base + slot) as i32 & mask) as u32;
+                let values = if lab.lightness_only {
+                    [lab.encoding.lightness(code(0)), 0.0, 0.0]
+                } else {
+                    [
+                        lab.encoding.lightness(code(0)),
+                        lab.encoding.chroma(code(1)),
+                        lab.encoding.chroma(code(2)),
+                    ]
+                };
+                lab.to_srgb(values).map(f64::from)
+            }
+            _ => [
+                f64::from(data.value(base)) / scale,
+                f64::from(data.value(base + 1.min(samples - 1))) / scale,
+                f64::from(data.value(base + 2.min(samples - 1))) / scale,
+            ],
+        }
     }
 }
 

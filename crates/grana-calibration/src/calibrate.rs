@@ -1,7 +1,6 @@
-use std::sync::atomic::{AtomicBool, Ordering};
-
 use grana_image::Image;
 use grana_optics::{Kernel, MeasuredPsf};
+use grana_sync::Cancel;
 
 use crate::detect;
 use crate::error::{Error, calibration};
@@ -30,18 +29,14 @@ impl Calibration {
     }
 }
 
-fn stopped(cancel: &AtomicBool) -> Result<(), Error> {
-    if cancel.load(Ordering::Relaxed) {
+fn stopped(cancel: &Cancel) -> Result<(), Error> {
+    if cancel.cancelled() {
         return Err(Error::Cancelled);
     }
     Ok(())
 }
 
-pub fn calibrate(
-    image: &Image,
-    settings: Settings,
-    cancel: &AtomicBool,
-) -> Result<Calibration, Error> {
+pub fn calibrate(image: &Image, settings: Settings, cancel: &Cancel) -> Result<Calibration, Error> {
     stopped(cancel)?;
     let pyramid = image.pyramid();
     if settings.channel() >= pyramid.channel_count() {

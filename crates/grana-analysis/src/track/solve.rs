@@ -1,5 +1,5 @@
+use grana_sync::Cancel;
 use std::collections::HashMap;
-use std::sync::atomic::{AtomicBool, Ordering};
 
 use glam::Vec3;
 use grana_object::TrackParams;
@@ -13,7 +13,7 @@ use super::packing::{self, Entry};
 pub(super) fn solve(
     detections: &Detections,
     params: TrackParams,
-    cancel: &AtomicBool,
+    cancel: &Cancel,
     progress: &mut dyn FnMut(usize, usize),
 ) -> Option<Chains> {
     let frames = detections.frame_count();
@@ -22,7 +22,7 @@ pub(super) fn solve(
     let mut open = Vec::<usize>::new();
     for frame in 0..frames {
         progress(frame, frames);
-        if cancel.load(Ordering::Relaxed) {
+        if cancel.cancelled() {
             return None;
         }
         let time = frame as u32;

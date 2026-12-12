@@ -418,33 +418,48 @@ fn region(
         .checked_mul(sample)
         .ok_or_else(|| Error::region(path, "the requested region exceeds the voxel budget"))?;
     let mut bytes = vec![0u8; total];
+    let mut zstd = crate::zstd::Decoder::new();
     for depth in request.z.clone() {
         let plan = plans
             .get(&(request.time, request.channel, depth))
             .ok_or_else(|| Error::region(path, "the CZI image has no such plane"))?;
         let target = (depth - request.z.start) as usize * row * height;
-        blit(
+        blit(Blit {
             store,
             path,
             identity,
             plan,
             request,
             depth,
-            &mut bytes[target..target + row * height],
-        )?;
+            zstd: &mut zstd,
+            out: &mut bytes[target..target + row * height],
+        })?;
     }
     Ok(bytes)
 }
 
-fn blit(
-    store: &Store,
-    path: &Path,
+struct Blit<'a> {
+    store: &'a Store,
+    path: &'a Path,
     identity: u64,
-    plan: &Plan,
-    request: &Request<'_>,
+    plan: &'a Plan,
+    request: &'a Request<'a>,
     depth: u32,
-    out: &mut [u8],
-) -> Result<(), Error> {
+    zstd: &'a mut crate::zstd::Decoder,
+    out: &'a mut [u8],
+}
+
+fn blit(stage: Blit<'_>) -> Result<(), Error> {
+    let Blit {
+        store,
+        path,
+        identity,
+        plan,
+        request,
+        depth,
+        zstd,
+        out,
+    } = stage;
     let sample = request.format.bytes();
     let width = (request.x.end - request.x.start) as usize;
     let row = width * sample;
@@ -464,7 +479,7 @@ fn blit(
         let pixel = tile.pixel.bytes();
         let tile_row = tile.width as usize * pixel;
         let origin = held * tile_row * tile.height as usize;
-        let samples = samples(store, path, identity, tile)?;
+        let samples = samples(store, path, identity, tile, zstd)?;
         let columns = (right - left) as usize * sample;
         let source_columns = (right - left) as usize * pixel;
         let stream = if tile.pixel.components() == 3 && tile.compression == Compression::JpegXr {
@@ -497,10 +512,11 @@ fn samples(
     path: &Path,
     identity: u64,
     tile: &plane::Tile,
+    zstd: &mut crate::zstd::Decoder,
 ) -> Result<Arc<Vec<u8>>, Error> {
     let cache = crate::czi::cache();
     let key = (identity, tile.position);
-    cache.load(key, || plane::samples(store, path, tile))
+    cache.load(key, || plane::samples(store, path, tile, zstd))
 }
 
 fn xml(store: &Store, header: &Header, path: &Path) -> Result<Metadata, Error> {

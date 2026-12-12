@@ -1,6 +1,6 @@
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
 
+use grana_sync::Cancel;
 use grana_volume::{
     Appearance, Calibration, ColorTable, Illumination, Intensity, Level, VoxelData, VoxelFormat,
 };
@@ -74,14 +74,14 @@ pub struct ImageSpec<'a> {
     pub sample: VoxelFormat,
     pub calibration: Calibration,
     pub fill: Fill<'a>,
-    pub cancel: &'a AtomicBool,
+    pub cancel: &'a Cancel,
     pub progress: &'a mut dyn FnMut(usize, usize),
     pub sidecar: Option<(&'a str, &'a str)>,
 }
 
 impl ImageSpec<'_> {
     pub fn cancelled(&self) -> bool {
-        self.cancel.load(Ordering::Relaxed)
+        self.cancel.cancelled()
     }
 
     pub fn check(&self) {

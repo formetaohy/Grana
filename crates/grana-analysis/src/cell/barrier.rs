@@ -1,6 +1,6 @@
+use grana_sync::Cancel;
 use std::collections::HashSet;
 use std::ops::Range;
-use std::sync::atomic::{AtomicBool, Ordering};
 
 use grana_i18n::Fault;
 use grana_object::CellParams;
@@ -16,7 +16,7 @@ pub(super) struct Seeds<'a> {
     pub seeds: &'a [CellSeed],
     pub source: &'a dyn CellField,
     pub workers: usize,
-    pub cancel: &'a AtomicBool,
+    pub cancel: &'a Cancel,
 }
 
 pub(super) fn barrier(context: &Seeds<'_>) -> Result<Option<u16>, Fault> {
@@ -33,7 +33,7 @@ pub(super) fn barrier(context: &Seeds<'_>) -> Result<Option<u16>, Fault> {
     let halo = ridge::halo(*level, params.grain()) as i64;
     let mut histogram = [0u64; BINS];
     for seed in *seeds {
-        if cancel.load(Ordering::Relaxed) {
+        if cancel.cancelled() {
             return Ok(None);
         }
         let inner = seed.radius();
@@ -85,7 +85,7 @@ pub(super) fn snap(
     let mut taken = HashSet::new();
     let mut snapped = Vec::with_capacity(seeds.len());
     for seed in *seeds {
-        if cancel.load(Ordering::Relaxed) {
+        if cancel.cancelled() {
             return Ok(None);
         }
         let centre = level.voxel_of(seed.centre());

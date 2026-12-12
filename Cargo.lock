@@ -3425,6 +3425,7 @@ dependencies = [
  "glam",
  "grana-assign",
  "grana-display",
+ "grana-exec",
  "grana-geometry",
  "grana-i18n",
  "grana-localization",
@@ -3491,6 +3492,7 @@ dependencies = [
 name = "grana-archive"
 version = "0.2.3"
 dependencies = [
+ "grana-sync",
  "grana-volume",
  "serde_json",
 ]
@@ -3498,6 +3500,9 @@ dependencies = [
 [[package]]
 name = "grana-assign"
 version = "0.2.3"
+dependencies = [
+ "grana-sync",
+]
 
 [[package]]
 name = "grana-brand"
@@ -3512,6 +3517,7 @@ version = "0.2.3"
 dependencies = [
  "grana-image",
  "grana-optics",
+ "grana-sync",
  "grana-volume",
  "grana-warp",
  "rayon",
@@ -3532,6 +3538,9 @@ dependencies = [
 [[package]]
 name = "grana-codec"
 version = "0.2.3"
+dependencies = [
+ "grana-sync",
+]
 
 [[package]]
 name = "grana-dir"
@@ -3610,6 +3619,7 @@ name = "grana-file"
 version = "0.2.3"
 dependencies = [
  "fs4",
+ "grana-sync",
  "grana-volume",
  "rayon",
  "sha2",
@@ -3651,6 +3661,7 @@ dependencies = [
  "quick-xml 0.41.0",
  "rayon",
  "serde_json",
+ "sha2",
  "thiserror 2.0.21",
  "weezl 0.2.1",
  "zarrs",
@@ -3781,6 +3792,7 @@ dependencies = [
 name = "grana-net"
 version = "0.2.3"
 dependencies = [
+ "grana-sync",
  "thiserror 2.0.21",
  "ureq 3.5.1",
 ]
@@ -3827,6 +3839,7 @@ dependencies = [
  "grana-raster",
  "grana-render",
  "grana-scene",
+ "grana-sync",
  "grana-text",
  "grana-ui",
  "grana-vector",
@@ -3967,6 +3980,7 @@ dependencies = [
  "grana-profile",
  "grana-scene",
  "grana-store",
+ "grana-sync",
  "grana-volume",
  "grana-warp",
  "thiserror 2.0.21",
@@ -4178,6 +4192,7 @@ version = "0.2.3"
 dependencies = [
  "grana-archive",
  "grana-format",
+ "grana-sync",
  "grana-volume",
  "serde",
  "thiserror 2.0.21",
@@ -4213,6 +4228,7 @@ dependencies = [
  "grana-file",
  "grana-log",
  "grana-net",
+ "grana-sync",
  "self-replace",
  "semver",
  "serde",

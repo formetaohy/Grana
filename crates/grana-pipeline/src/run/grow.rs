@@ -1,5 +1,5 @@
+use grana_sync::Cancel;
 use std::ops::Range;
-use std::sync::atomic::{AtomicBool, Ordering};
 
 use grana_analysis::{CellField, CellSeed, GrowField, Growth, cell_band, cell_level};
 use grana_object::{CellParams, CellSet, ObjectIdSource, Roi, SurfaceSet};
@@ -69,7 +69,7 @@ impl CellField for Field<'_> {
 pub fn grow(
     reader: &Channels,
     request: GrowRequest,
-    cancel: &AtomicBool,
+    cancel: &Cancel,
     sink: &mut dyn FnMut(Event),
 ) -> Result<(), Fault> {
     let pyramid = reader.pyramid();
@@ -102,7 +102,7 @@ pub fn grow(
         total,
     });
     if !(radius.is_finite() && radius > 0.0) {
-        if cancel.load(Ordering::Relaxed) {
+        if cancel.cancelled() {
             return Ok(());
         }
         sink(Event::Done);
@@ -125,7 +125,7 @@ pub fn grow(
     let width = ranges[0].end - ranges[0].start;
     let height = ranges[1].end - ranges[1].start;
     for time in 0..frames {
-        if cancel.load(Ordering::Relaxed) {
+        if cancel.cancelled() {
             return Ok(());
         }
         let Some(frame) = request.sources.frame(time)? else {
@@ -185,7 +185,7 @@ pub fn grow(
         let mut surfaces = labelled::Surfaces::new(level, info, &reader.no_data());
         let mut halted = false;
         for index in 0..growth.bands() {
-            if cancel.load(Ordering::Relaxed) {
+            if cancel.cancelled() {
                 halted = true;
                 break;
             }
@@ -250,7 +250,7 @@ pub fn grow(
             total,
         });
     }
-    if cancel.load(Ordering::Relaxed) {
+    if cancel.cancelled() {
         return Ok(());
     }
     sink(Event::Done);

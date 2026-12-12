@@ -1,4 +1,4 @@
-use std::sync::atomic::{AtomicBool, Ordering};
+use grana_sync::Cancel;
 
 use grana_volume::Level;
 
@@ -9,7 +9,7 @@ use super::Slicer;
 
 pub(super) fn segment(
     slicer: &Slicer<'_>,
-    cancel: &AtomicBool,
+    cancel: &Cancel,
     sink: &mut dyn FnMut(Event),
 ) -> Result<(), Fault> {
     let seeds = &slicer.request.seeds;
@@ -22,7 +22,7 @@ pub(super) fn segment(
     for span in spans(seeds, frames) {
         let mut prompts = seeds[span.start as usize].clone();
         for time in order(span) {
-            if cancel.load(Ordering::Relaxed) {
+            if cancel.cancelled() {
                 return Ok(());
             }
             if prompts.is_empty() {
@@ -36,7 +36,7 @@ pub(super) fn segment(
                 });
             })?
             else {
-                if cancel.load(Ordering::Relaxed) {
+                if cancel.cancelled() {
                     return Ok(());
                 }
                 break;
@@ -68,7 +68,7 @@ pub(super) fn segment(
                 .collect();
         }
     }
-    if cancel.load(Ordering::Relaxed) {
+    if cancel.cancelled() {
         return Ok(());
     }
     if found == 0 {

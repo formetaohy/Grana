@@ -8,3 +8,9 @@ research_tmp
 oversize
 
 tmp_research/
+research-szip-tmp/
+.research-szip-samples/
+.research-tmp/
+.research-jbig-flim-tmp/
+.research-volume-tmp/
+.baseline/

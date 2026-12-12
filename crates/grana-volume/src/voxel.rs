@@ -889,6 +889,14 @@ fn quantize_pair_range<T: VoxelValue>(
     byte_out: &mut [u8],
     word_out: &mut [u16],
 ) {
+    if byte_units.no_data.is_none() && word_units.no_data.is_none() {
+        for ((byte, word), raw) in byte_out.iter_mut().zip(word_out.iter_mut()).zip(data) {
+            let value = raw.to_f32();
+            *byte = u8::of(byte_units.unit(value));
+            *word = u16::of(word_units.unit(value));
+        }
+        return;
+    }
     for ((byte, word), raw) in byte_out.iter_mut().zip(word_out.iter_mut()).zip(data) {
         let value = raw.to_f32();
         *byte = match byte_units.held(*raw) {

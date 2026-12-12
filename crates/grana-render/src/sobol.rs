@@ -25,7 +25,7 @@ fn sample(shuffled: u32, dimension: u32, seed: u32) -> f32 {
 }
 
 fn column_value(dimension: u32, column: u32) -> u32 {
-    const TABLE: [[u32; 32]; 4] = [
+    const TABLE: [[u32; 32]; 5] = [
         [
             0x80000000, 0x40000000, 0x20000000, 0x10000000, 0x08000000, 0x04000000, 0x02000000,
             0x01000000, 0x00800000, 0x00400000, 0x00200000, 0x00100000, 0x00080000, 0x00040000,
@@ -54,6 +54,13 @@ fn column_value(dimension: u32, column: u32) -> u32 {
             0x84004c00, 0xdb00b600, 0x6d00db00, 0x80c04080, 0xc04080c0, 0x60b0d060, 0xb0d060b0,
             0xc84c84c8, 0x4c84c84c, 0xb6db6db6, 0xdb6db6db,
         ],
+        [
+            0x80000000, 0x40000000, 0x60000000, 0xd0000000, 0xc8000000, 0x24000000, 0xb6000000,
+            0x15000000, 0xe0800000, 0x90400000, 0xa8600000, 0xf4d00000, 0x7ec80000, 0x31240000,
+            0x56360000, 0x85550000, 0x48008000, 0x64004000, 0xd6006000, 0xc500d000, 0x2880c800,
+            0xb4402400, 0x1e60b600, 0xe1d01500, 0x9e48e080, 0xa1649040, 0xfe56a860, 0x7185f4d0,
+            0x36c8fec8, 0x55247124, 0x80363636, 0x40555555,
+        ],
     ];
     TABLE[dimension as usize][column as usize]
 }
@@ -74,4 +81,52 @@ fn hp_mix(mut value: u32) -> u32 {
     value = value.wrapping_mul(0xd35a2d97);
     value ^= value >> 15;
     value ^ 0xe6fe3beb
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn canonical_row(coefficients: &[bool], seeds: &[u64]) -> [u32; 32] {
+        let degree = seeds.len();
+        let mut ints: Vec<u64> = seeds.to_vec();
+        while ints.len() < 32 {
+            let at = ints.len();
+            let mut value = (ints[at - degree] << degree) ^ ints[at - degree];
+            for step in 1..degree {
+                if coefficients[step - 1] {
+                    value ^= ints[at - step] << step;
+                }
+            }
+            ints.push(value);
+        }
+        let mut row = [0u32; 32];
+        for (column, value) in ints.iter().enumerate() {
+            row[column] = (value << (31 - column)) as u32;
+        }
+        row
+    }
+
+    #[test]
+    fn dimension_five_matches_the_canonical_sobol_recurrence() {
+        let expected = canonical_row(&[false, false, true], &[1, 1, 3, 13]);
+        for column in 0..32u32 {
+            assert_eq!(
+                column_value(4, column),
+                expected[column as usize],
+                "column {column}"
+            );
+        }
+    }
+
+    #[test]
+    fn every_direction_column_starts_with_its_seed_bit() {
+        for dimension in 0..5u32 {
+            assert_eq!(
+                column_value(dimension, 0),
+                0x80000000,
+                "dimension {dimension} leads with a half"
+            );
+        }
+    }
 }

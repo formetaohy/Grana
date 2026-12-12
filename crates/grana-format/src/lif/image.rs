@@ -630,6 +630,13 @@ impl Document {
                 bps as usize
             }
         ];
+        let envelope_bytes = if x_inc == bps {
+            0
+        } else {
+            usize::try_from((last_x - first_x) * x_inc + bps)
+                .map_err(|_| Error::read(&self.path, "plane address overflows"))?
+        };
+        let mut envelope = vec![0u8; envelope_bytes];
         for (depth_index, depth) in z.enumerate() {
             let base = geometry
                 .plane_offset(node, channel, depth, time, split, tile)
@@ -663,10 +670,17 @@ impl Document {
                     }
                     continue;
                 }
+                let envelope_start = row_at + first_x * x_inc;
+                read(envelope_start, &mut envelope)?;
                 for (column, x) in local[0].clone().enumerate() {
-                    read(row_at + u64::from(x) * x_inc, &mut row_stored)?;
+                    let at = u64::from(x - local[0].start) * x_inc;
+                    let at = usize::try_from(at)
+                        .map_err(|_| Error::read(&self.path, "plane address overflows"))?;
+                    let sample = envelope
+                        .get(at..at + bps as usize)
+                        .ok_or_else(|| Error::read(&self.path, "plane address overflows"))?;
                     crate::lif::codec::sample_bytes(
-                        &row_stored,
+                        sample,
                         geometry.fmt.half,
                         &mut out[zero + column * out_bps..zero + (column + 1) * out_bps],
                     );

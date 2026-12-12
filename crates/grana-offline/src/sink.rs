@@ -1,9 +1,9 @@
 use std::path::PathBuf;
-use std::sync::atomic::AtomicBool;
 
 use grana_archive::{Channel, Fill, ImageSpec};
 use grana_render::Pixels;
 use grana_scene::Scene;
+use grana_sync::Cancel;
 use grana_video::{Recorder, Sequence};
 use grana_volume::{Extent, Level, Spacing, VoxelData};
 
@@ -96,7 +96,7 @@ impl Sink {
                     }
                     Ok(VoxelData::U16(values))
                 };
-                let cancel = AtomicBool::new(false);
+                let cancel = Cancel::new();
                 let mut progress = |_: usize, _: usize| {};
                 grana_format::tiff::write_archive(
                     path,

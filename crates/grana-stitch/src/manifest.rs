@@ -1,9 +1,9 @@
 use std::path::Path;
-use std::sync::atomic::AtomicBool;
 
 use serde::{Deserialize, Serialize};
 
 use grana_image::Source;
+use grana_sync::Cancel;
 use grana_volume::Fingerprint;
 
 use crate::Error;
@@ -37,7 +37,7 @@ pub(crate) fn text(
     columns: usize,
     channel: usize,
     series: usize,
-    cancel: &AtomicBool,
+    cancel: &Cancel,
 ) -> Result<String, Error> {
     let mut entries = Vec::with_capacity(tiles.len());
     for tile in tiles {
@@ -71,7 +71,7 @@ pub fn current(
     columns: usize,
     channel: usize,
     series: usize,
-    cancel: &AtomicBool,
+    cancel: &Cancel,
 ) -> bool {
     let Ok(text) = std::fs::read_to_string(output.join(FILE)) else {
         return false;

@@ -1,5 +1,5 @@
+use grana_sync::Cancel;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
 
 use grana_object::{ObjectIdSource, SurfaceCut, SurfaceSet, TrackParams};
 use grana_pipeline::Channels;
@@ -116,7 +116,7 @@ pub fn recut(
             total,
         });
         for time in 0..total {
-            if cancel.load(Ordering::Relaxed) {
+            if cancel.cancelled() {
                 return Ok(());
             }
             let Some(frame) = source.frame(time as u32)? else {
@@ -139,7 +139,7 @@ pub fn recut(
                 });
             }
         }
-        if cancel.load(Ordering::Relaxed) {
+        if cancel.cancelled() {
             return Ok(());
         }
         sink(Event::Done);
@@ -251,9 +251,7 @@ pub fn calibration(
 
 fn analyse(
     job: Job,
-    work: impl FnOnce(&AtomicBool, &mut dyn FnMut(Event)) -> Result<(), grana_i18n::Fault>
-    + Send
-    + 'static,
+    work: impl FnOnce(&Cancel, &mut dyn FnMut(Event)) -> Result<(), grana_i18n::Fault> + Send + 'static,
 ) -> Analysis {
     let task = Task::spawn(grana_exec::Role::Compute, move |cancel, sink| {
         if let Err(detail) = work(cancel, sink) {

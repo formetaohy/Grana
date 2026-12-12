@@ -1,9 +1,7 @@
-use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use grana_editor::{UpdateFailure, UpdatePhase, UpdateRequest};
-use grana_exec::{Executor, Pipe, Poll, Role};
+use grana_exec::{Cancel, Executor, Pipe, Poll, Role};
 use grana_update::{Failure, Offer, Staged, StagedArtifact, Target};
 use winit::event_loop::EventLoopProxy;
 
@@ -22,7 +20,7 @@ enum Event {
 }
 
 struct Running {
-    cancel: Arc<AtomicBool>,
+    cancel: Cancel,
     events: Pipe<Event>,
 }
 
@@ -113,7 +111,7 @@ impl Update {
             grana_log::alert!("{fault}");
         }
         self.running = Some(Running {
-            cancel: Arc::new(AtomicBool::new(false)),
+            cancel: Cancel::new(),
             events,
         });
         self.phase = UpdatePhase::Checking;
@@ -135,8 +133,8 @@ impl Update {
             }
         };
         let target = self.target.clone();
-        let cancel = Arc::new(AtomicBool::new(false));
-        let flag = Arc::clone(&cancel);
+        let cancel = Cancel::new();
+        let flag = cancel.clone();
         let (sender, events) = Pipe::new(CAPACITY);
         let completion = sender.clone();
         let wake = self.wake.clone();
@@ -147,9 +145,7 @@ impl Update {
                     return;
                 }
                 sent = done;
-                if sender.send_until(Event::Progress(done, total), || {
-                    flag.load(Ordering::Relaxed)
-                }) {
+                if sender.send_until(Event::Progress(done, total), || flag.cancelled()) {
                     let _ = wake.send_event(Wake::Redraw);
                 }
             };
@@ -167,7 +163,7 @@ impl Update {
 
     pub(crate) fn cancel(&mut self) {
         if let Some(running) = self.running.as_ref() {
-            running.cancel.store(true, Ordering::Relaxed);
+            running.cancel.trigger();
         }
     }
 

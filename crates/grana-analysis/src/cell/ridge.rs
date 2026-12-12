@@ -1,5 +1,5 @@
+use grana_sync::Cancel;
 use std::ops::Range;
-use std::sync::atomic::{AtomicBool, Ordering};
 
 use grana_volume::{Level, Reach};
 
@@ -66,12 +66,12 @@ impl Smoothing {
         self.radii.into_iter().max().unwrap_or(0)
     }
 
-    fn apply(&self, values: &mut [f32], dims: [usize; 3], cancel: &AtomicBool) -> bool {
+    fn apply(&self, values: &mut [f32], dims: [usize; 3], cancel: &Cancel) -> bool {
         let mut scratch = vec![0.0f32; values.len()];
         for axis in 0..3 {
             self.axis(values, &mut scratch, dims, axis);
             values.copy_from_slice(&scratch);
-            if cancel.load(Ordering::Relaxed) {
+            if cancel.cancelled() {
                 return false;
             }
         }
@@ -127,7 +127,7 @@ pub(crate) fn elevations(
     level: Level,
     grain: Reach,
     workers: usize,
-    cancel: &AtomicBool,
+    cancel: &Cancel,
 ) -> Option<Vec<u16>> {
     let count = dims[0] * dims[1] * dims[2];
     assert_eq!(
@@ -178,7 +178,7 @@ pub(crate) fn elevations(
         }
         slice
     });
-    if cancel.load(Ordering::Relaxed) {
+    if cancel.cancelled() {
         return None;
     }
     let mut output = vec![0u16; count];

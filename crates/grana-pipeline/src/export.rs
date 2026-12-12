@@ -1,9 +1,9 @@
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
 
 use glam::Vec3;
 use grana_archive::{Block, Channel as WriteChannel, Fill, Format, ImageSpec};
 use grana_scene::ObjectSet;
+use grana_sync::Cancel;
 use grana_volume::{
     Calibration, Extent, Illumination, Intensity, Level, Region, VoxelData, VoxelFormat,
 };
@@ -237,7 +237,7 @@ impl Summary {
 pub fn write_dataset(
     spec: DatasetSpec,
     channels: &Channels,
-    cancel: &AtomicBool,
+    cancel: &Cancel,
     progress: &mut dyn FnMut(usize, usize),
 ) -> Result<Summary, Fault> {
     let DatasetSpec {
@@ -309,7 +309,7 @@ pub fn write_dataset(
         })
         .collect::<Vec<_>>();
     let fill = |block: Block| -> Result<VoxelData, String> {
-        if cancel.load(Ordering::Relaxed) {
+        if cancel.cancelled() {
             return Err(Fault::Cancelled.to_string());
         }
         let index = layers
@@ -390,7 +390,7 @@ pub fn write_dataset(
                             origin: [u32; 3],
                             extent: [u32; 3],
                             data: &mut [u32]| {
-                    if cancel.load(Ordering::Relaxed) {
+                    if cancel.cancelled() {
                         return Err(Fault::Cancelled.to_string());
                     }
                     layer

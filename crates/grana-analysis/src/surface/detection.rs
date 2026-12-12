@@ -1,5 +1,5 @@
+use grana_sync::Cancel;
 use std::ops::Range;
-use std::sync::atomic::AtomicBool;
 
 use super::SurfaceBuilder;
 use crate::detection::DetectionImage;
@@ -10,7 +10,7 @@ pub(super) struct DetectionSource<'a> {
     plan: &'a SurfaceBuilder,
     cover: &'a [Range<u32>; 3],
     workers: usize,
-    cancel: &'a AtomicBool,
+    cancel: &'a Cancel,
     image: &'a DetectionImage,
 }
 
@@ -19,7 +19,7 @@ impl<'a> DetectionSource<'a> {
         plan: &'a SurfaceBuilder,
         cover: &'a [Range<u32>; 3],
         workers: usize,
-        cancel: &'a AtomicBool,
+        cancel: &'a Cancel,
         image: &'a DetectionImage,
     ) -> Self {
         Self {
@@ -43,7 +43,7 @@ impl<'a> DetectionSource<'a> {
         self.workers
     }
 
-    pub(super) fn cancel(&self) -> &'a AtomicBool {
+    pub(super) fn cancel(&self) -> &'a Cancel {
         self.cancel
     }
 

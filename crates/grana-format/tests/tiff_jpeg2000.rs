@@ -31,7 +31,15 @@ fn entry(out: &mut Vec<u8>, tag: u16, kind: u16, value: u32) {
     out.extend_from_slice(&value.to_le_bytes());
 }
 
-fn tiff(width: u32, height: u32, bits: u16, compression: u16, strip: &[u8]) -> Vec<u8> {
+fn tiff(
+    width: u32,
+    height: u32,
+    bits: u16,
+    compression: u16,
+    photometric: u16,
+    samples: u16,
+    strip: &[u8],
+) -> Vec<u8> {
     const COUNT: usize = 10;
     let strip_offset = (8 + 2 + COUNT * 12 + 4) as u32;
     let mut out = Vec::new();
@@ -43,9 +51,9 @@ fn tiff(width: u32, height: u32, bits: u16, compression: u16, strip: &[u8]) -> V
     entry(&mut out, 257, 4, height);
     entry(&mut out, 258, 3, u32::from(bits));
     entry(&mut out, 259, 3, u32::from(compression));
-    entry(&mut out, 262, 3, 1);
+    entry(&mut out, 262, 3, u32::from(photometric));
     entry(&mut out, 273, 4, strip_offset);
-    entry(&mut out, 277, 3, 1);
+    entry(&mut out, 277, 3, u32::from(samples));
     entry(&mut out, 278, 4, height);
     entry(&mut out, 279, 4, strip.len() as u32);
     entry(&mut out, 339, 3, 1);
@@ -88,7 +96,7 @@ fn read(path: &std::path::Path, width: u32, height: u32) -> VoxelData {
 fn jpeg2000_raw_codestream_reads() {
     ledger();
     let path = dir("jp2-raw").join("raw.tiff");
-    std::fs::write(&path, tiff(4, 3, 16, 34713, CODESTREAM)).unwrap();
+    std::fs::write(&path, tiff(4, 3, 16, 34713, 1, 1, CODESTREAM)).unwrap();
     let expected: Vec<u16> = (0..12).map(|index| 1000 + index).collect();
     assert_eq!(read(&path, 4, 3), VoxelData::U16(expected));
 }
@@ -97,7 +105,7 @@ fn jpeg2000_raw_codestream_reads() {
 fn jpeg2000_container_reads() {
     ledger();
     let path = dir("jp2-box").join("boxed.tiff");
-    std::fs::write(&path, tiff(4, 3, 16, 34712, &jp2_container())).unwrap();
+    std::fs::write(&path, tiff(4, 3, 16, 34712, 1, 1, &jp2_container())).unwrap();
     let expected: Vec<u16> = (0..12).map(|index| 1000 + index).collect();
     assert_eq!(read(&path, 4, 3), VoxelData::U16(expected));
 }
@@ -126,7 +134,7 @@ fn fax3_group3_reads() {
         .map(|byte| byte.iter().fold(0u8, |held, bit| (held << 1) | bit))
         .collect();
     let path = dir("fax3").join("fax3.tiff");
-    std::fs::write(&path, tiff(16, 1, 1, 3, &strip)).unwrap();
+    std::fs::write(&path, tiff(16, 1, 1, 3, 1, 1, &strip)).unwrap();
     let mut expected = vec![0u8; 8];
     expected.extend_from_slice(&[1u8; 8]);
     assert_eq!(read(&path, 16, 1), VoxelData::U8(expected));
@@ -147,9 +155,99 @@ fn fax4_group4_reads() {
         .expect("the second line encodes");
     let strip = encoder.finish().expect("the fax stream finishes").finish();
     let path = dir("fax4").join("fax4.tiff");
-    std::fs::write(&path, tiff(16, 2, 1, 4, &strip)).unwrap();
+    std::fs::write(&path, tiff(16, 2, 1, 4, 1, 1, &strip)).unwrap();
     let mut expected = vec![0u8; 8];
     expected.extend_from_slice(&[1u8; 8]);
     expected.extend_from_slice(&expected.clone());
     assert_eq!(read(&path, 16, 2), VoxelData::U8(expected));
+}
+
+fn jpeg_attempt(path: &std::path::Path) -> Result<VoxelData, String> {
+    let image = Image::open(path, 0).map_err(|error| format!("{error:?}"))?;
+    image
+        .read_region(0, 0, 0, 0..6, 0..4, 0..1)
+        .map_err(|error| format!("{error:?}"))
+}
+
+#[test]
+fn jpeg_stream_components_must_match_the_declared_samples() {
+    ledger();
+    let gray = include_bytes!("fixtures/czi-jpeg-gray.jpg");
+    let rgb = include_bytes!("fixtures/czi-jpeg-rgb.jpg");
+    let declared_rgb = dir("jpeg-components").join("rgb-gray.tiff");
+    std::fs::write(&declared_rgb, tiff(6, 4, 8, 7, 2, 3, gray)).unwrap();
+    assert!(
+        jpeg_attempt(&declared_rgb).is_err(),
+        "a gray JPEG inside an RGB page is rejected"
+    );
+    let declared_gray = dir("jpeg-components").join("gray-rgb.tiff");
+    std::fs::write(&declared_gray, tiff(6, 4, 8, 7, 1, 1, rgb)).unwrap();
+    assert!(
+        jpeg_attempt(&declared_gray).is_err(),
+        "an RGB JPEG inside a gray page is rejected"
+    );
+    let matching = dir("jpeg-components").join("rgb-rgb.tiff");
+    std::fs::write(&matching, tiff(6, 4, 8, 7, 2, 3, rgb)).unwrap();
+    assert!(jpeg_attempt(&matching).is_ok(), "matching components read");
+}
+
+fn tiff_ycbcr22(strip: &[u8]) -> Vec<u8> {
+    const COUNT: usize = 11;
+    let strip_offset = (8 + 2 + COUNT * 12 + 4) as u32;
+    let mut out = Vec::new();
+    out.extend_from_slice(b"II");
+    out.extend_from_slice(&42u16.to_le_bytes());
+    out.extend_from_slice(&8u32.to_le_bytes());
+    out.extend_from_slice(&(COUNT as u16).to_le_bytes());
+    entry(&mut out, 256, 4, 4);
+    entry(&mut out, 257, 4, 4);
+    entry(&mut out, 258, 3, 8);
+    entry(&mut out, 259, 3, 1);
+    entry(&mut out, 262, 3, 6);
+    entry(&mut out, 273, 4, strip_offset);
+    entry(&mut out, 277, 3, 3);
+    entry(&mut out, 278, 4, 4);
+    entry(&mut out, 279, 4, strip.len() as u32);
+    entry(&mut out, 339, 3, 1);
+    out.extend_from_slice(&530u16.to_le_bytes());
+    out.extend_from_slice(&3u16.to_le_bytes());
+    out.extend_from_slice(&2u32.to_le_bytes());
+    out.extend_from_slice(&(2u32 | 2 << 16).to_le_bytes());
+    out.extend_from_slice(&0u32.to_le_bytes());
+    out.extend_from_slice(strip);
+    out
+}
+
+#[test]
+fn ycbcr_subsampled22_reads_without_jpeg() {
+    ledger();
+    let strip = [
+        100, 110, 120, 130, 90, 200, 140, 150, 160, 170, 100, 190, 180, 190, 200, 210, 110, 180,
+        220, 230, 240, 250, 120, 170,
+    ];
+    let path = dir("ycbcr22").join("subsampled.tiff");
+    std::fs::write(&path, tiff_ycbcr22(&strip)).unwrap();
+    let image = Image::open(&path, 0).expect("the subsampled YCbCr TIFF opens");
+    let data = image
+        .read_region(0, 0, 0, 0..4, 0..4, 0..1)
+        .expect("the subsampled region reads");
+    let expected = vec![
+        202, 212, 222, 232, 228, 238, 248, 255, 254, 255, 255, 255, 255, 255, 255, 255,
+    ];
+    assert_eq!(data, VoxelData::U8(expected));
+}
+
+#[test]
+fn scalar_tags_must_hold_exactly_one_value() {
+    ledger();
+    let mut blob = tiff(4, 3, 16, 1, 1, 1, &[0u8; 24]);
+    let compression = 10 + 3 * 12;
+    blob[compression + 4..compression + 8].copy_from_slice(&2u32.to_le_bytes());
+    blob[compression + 8..compression + 12].copy_from_slice(&0x0001_0001u32.to_le_bytes());
+    let path = dir("scalar-count").join("double.tiff");
+    std::fs::write(&path, blob).unwrap();
+    assert!(
+        Image::open(&path, 0).is_err(),
+        "a doubled scalar tag is rejected at open"
+    );
 }

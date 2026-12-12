@@ -1,8 +1,8 @@
 use std::fs::{self, File};
 use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::AtomicBool;
 
+use grana_sync::Cancel;
 use semver::Version;
 use zip::ZipArchive;
 
@@ -58,7 +58,7 @@ impl Staging {
         &self,
         target: &Target,
         offer: &Offer,
-        cancel: &AtomicBool,
+        cancel: &Cancel,
         progress: &mut dyn FnMut(u64, u64),
     ) -> Result<Staged, Error> {
         let current = std::env::current_exe().map_err(|error| Error::storage("grana", error))?;
@@ -121,7 +121,7 @@ impl Staging {
 fn fetch(
     artifact: &Artifact,
     path: &Path,
-    cancel: &AtomicBool,
+    cancel: &Cancel,
     progress: &mut dyn FnMut(u64, u64),
 ) -> Result<(), Error> {
     if path.exists() {

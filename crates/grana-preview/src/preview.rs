@@ -52,7 +52,7 @@ pub fn thumbnail(source: &Source, size: u32) -> Result<Bitmap, String> {
     Ok(bitmap)
 }
 
-pub fn field(source: &Source, size: u32) -> Result<Bitmap, String> {
+pub(crate) fn field(source: &Source, size: u32) -> Result<Bitmap, String> {
     assert!(size > 0, "a preview covers at least one pixel");
     let image = Image::open_with_cache(source, None).map_err(|error| error.to_string())?;
     let level = level(image.pyramid(), size);

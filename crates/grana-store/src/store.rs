@@ -274,6 +274,13 @@ impl Inner {
             },
         );
     }
+
+    fn vacate(&mut self, encoded: Encoded) {
+        self.copies = self.copies.saturating_sub(encoded.length);
+        if encoded.offset + encoded.length == self.length {
+            self.length = encoded.offset;
+        }
+    }
 }
 
 enum Captured {
@@ -325,6 +332,7 @@ impl Write for SpillSink {
 struct PendingBatch<'a> {
     store: &'a SpillStore,
     remaining: usize,
+    span: Encoded,
 }
 
 impl Drop for PendingBatch<'_> {
@@ -334,6 +342,7 @@ impl Drop for PendingBatch<'_> {
         }
         if let Ok(mut inner) = self.store.inner() {
             inner.pending = inner.pending.saturating_sub(self.remaining);
+            inner.vacate(self.span);
         }
         self.store.changed.notify_all();
     }
@@ -773,19 +782,17 @@ impl SpillStore {
         })?;
         let digest = sink.finish();
         let mut inner = self.inner()?;
-        match inner.entries.get_mut(&id) {
-            Some(Slot::Resident {
-                payload,
-                digest: held,
-                ..
-            }) if Arc::ptr_eq(payload, &pending) => {
-                if held.is_none() {
-                    *held = Some(digest);
-                }
-                Ok(Some(digest))
-            }
-            _ => Ok(None),
+        if let Some(Slot::Resident {
+            payload,
+            digest: held,
+            ..
+        }) = inner.entries.get_mut(&id)
+            && Arc::ptr_eq(payload, &pending)
+            && held.is_none()
+        {
+            *held = Some(digest);
         }
+        Ok(Some(digest))
     }
 
     pub fn release(&self, id: u32) {
@@ -964,7 +971,8 @@ impl SpillStore {
         if let Err(error) = self.ensure_scratch(end) {
             let mut inner = self.inner()?;
             inner.pending = inner.pending.saturating_sub(reserved.len());
-            for item in &reserved {
+            for item in reserved.iter().rev() {
+                inner.vacate(item.encoded);
                 if inner.entries.contains_key(&item.id) {
                     inner.record(item.id);
                 }
@@ -974,6 +982,11 @@ impl SpillStore {
         let mut batch = PendingBatch {
             store: self,
             remaining: reserved.len(),
+            span: Encoded {
+                offset: reserved.first().map_or(end, |item| item.encoded.offset),
+                length: end
+                    .saturating_sub(reserved.first().map_or(end, |item| item.encoded.offset)),
+            },
         };
         let outcomes: Vec<std::io::Result<(Digest, u64)>> = reserved
             .par_iter()
@@ -987,7 +1000,13 @@ impl SpillStore {
             .collect();
         let mut inner = self.inner()?;
         let mut failure: Option<Error> = None;
-        for (item, outcome) in reserved.iter().zip(outcomes) {
+        let mut orphaned: Vec<usize> = Vec::new();
+        for (item, outcome, position) in reserved
+            .iter()
+            .zip(outcomes)
+            .enumerate()
+            .map(|(position, (item, outcome))| (item, outcome, position))
+        {
             batch.remaining -= 1;
             inner.pending = inner.pending.saturating_sub(1);
             let digest = match outcome {
@@ -1015,6 +1034,7 @@ impl SpillStore {
                 Some(Slot::Resident { encoded: None, .. })
             );
             let Some(digest) = digest.filter(|_| verified) else {
+                orphaned.push(position);
                 if inner.entries.contains_key(&item.id) {
                     inner.record(item.id);
                 }
@@ -1027,6 +1047,10 @@ impl SpillStore {
             inner.reseat(item.id, item.encoded, digest);
             inner.resident = inner.resident.saturating_sub(bytes);
             inner.spilled += item.encoded.length;
+        }
+        orphaned.sort_unstable();
+        for index in orphaned.iter().rev() {
+            inner.vacate(reserved[*index].encoded);
         }
         inner.compact();
         drop(inner);
@@ -1265,7 +1289,10 @@ impl SpilledWriter {
         if !self.done {
             self.done = true;
             match self.store.inner() {
-                Ok(mut inner) => inner.pending = inner.pending.saturating_sub(1),
+                Ok(mut inner) => {
+                    inner.pending = inner.pending.saturating_sub(1);
+                    inner.vacate(self.encoded);
+                }
                 Err(error) => {
                     grana_log::alert!("the spill writer cannot abort its reservation: {error}");
                 }

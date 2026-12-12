@@ -1,4 +1,4 @@
-use std::sync::atomic::AtomicBool;
+use grana_sync::Cancel;
 
 use grana_analysis::{Delivery, Run, ordered};
 use grana_i18n::Fault;
@@ -19,7 +19,7 @@ pub(crate) fn frames<L, T>(
     total: u32,
     workers: usize,
     window: usize,
-    cancel: &AtomicBool,
+    cancel: &Cancel,
     local: impl Fn() -> L + Sync,
     work: impl Fn(&mut L, u32, &mut dyn FnMut(usize, usize)) -> Result<Option<T>, Fault> + Sync,
     emit: &mut dyn FnMut(Notice<T>),

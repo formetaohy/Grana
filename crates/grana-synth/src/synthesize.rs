@@ -1,5 +1,4 @@
 use std::path::Path;
-use std::sync::atomic::AtomicBool;
 
 use grana_archive::{Block, Channel, Fill, ImageSpec};
 use grana_volume::{Calibration, Extent, Intensity, Level, Spacing, VoxelData, VoxelFormat};
@@ -177,7 +176,7 @@ pub fn synthesize(spec: &Spec, output: &Path) -> Result<(), Error> {
         illumination: None,
         appearance: None,
     };
-    let cancel = AtomicBool::new(false);
+    let cancel = grana_sync::Cancel::new();
     let mut progress = |_: usize, _: usize| {};
     let mut image = ImageSpec {
         name: &spec.name,

@@ -562,13 +562,25 @@ fn compose(placement: Placement<'_>) -> Result<Dataset, Error> {
             detail: format!("the placement of `{name}` is not invertible"),
         });
     }
+    let fallback_scale = |dimensions: usize| {
+        (0..dimensions)
+            .map(|axis| total.linear(axis, axis))
+            .collect::<Vec<f64>>()
+    };
+    let fallback_translation =
+        |dimensions: usize| (0..dimensions).map(|axis| total.offset(axis)).collect();
     let (scale, translation) = match entry {
-        Some(entry) => components(entry, source.len(), total),
+        Some(entry) => components(
+            path,
+            name,
+            entry,
+            source.len(),
+            &fallback_scale,
+            &fallback_translation,
+        )?,
         None => (
-            (0..source.len())
-                .map(|axis| total.linear(axis, axis))
-                .collect(),
-            (0..source.len()).map(|axis| total.offset(axis)).collect(),
+            fallback_scale(source.len()),
+            fallback_translation(source.len()),
         ),
     };
     Ok(Dataset {
@@ -601,7 +613,14 @@ pub(crate) fn space_axes(path: &str, axes: &[Axis]) -> Result<[Option<usize>; 3]
     Ok(found)
 }
 
-fn components(entry: &Value, dimensions: usize, total: &Affine) -> (Vec<f64>, Vec<f64>) {
+fn components(
+    path: &str,
+    name: &str,
+    entry: &Value,
+    dimensions: usize,
+    fallback_scale: &dyn Fn(usize) -> Vec<f64>,
+    fallback_translation: &dyn Fn(usize) -> Vec<f64>,
+) -> Result<(Vec<f64>, Vec<f64>), Error> {
     let mut scale = None;
     let mut translation = None;
     if let Some(transforms) = entry
@@ -612,17 +631,33 @@ fn components(entry: &Value, dimensions: usize, total: &Affine) -> (Vec<f64>, Ve
             collect(transform, &mut scale, &mut translation);
         }
     }
-    let scale = scale
-        .filter(|values| values.len() == dimensions)
-        .unwrap_or_else(|| {
-            (0..dimensions)
-                .map(|axis| total.linear(axis, axis))
-                .collect()
-        });
-    let translation = translation
-        .filter(|values| values.len() == dimensions)
-        .unwrap_or_else(|| (0..dimensions).map(|axis| total.offset(axis)).collect());
-    (scale, translation)
+    let scale = match scale {
+        Some(values) if values.len() != dimensions => {
+            return Err(metadata_error(
+                path,
+                format!(
+                    "the scale of `{name}` holds {} components for {dimensions} axes",
+                    values.len()
+                ),
+            ));
+        }
+        Some(values) => values,
+        None => fallback_scale(dimensions),
+    };
+    let translation = match translation {
+        Some(values) if values.len() != dimensions => {
+            return Err(metadata_error(
+                path,
+                format!(
+                    "the translation of `{name}` holds {} components for {dimensions} axes",
+                    values.len()
+                ),
+            ));
+        }
+        Some(values) => values,
+        None => fallback_translation(dimensions),
+    };
+    Ok((scale, translation))
 }
 
 fn collect(transform: &Value, scale: &mut Option<Vec<f64>>, translation: &mut Option<Vec<f64>>) {

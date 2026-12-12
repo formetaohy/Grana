@@ -1,6 +1,5 @@
 use grana_i18n::task::Label;
 use std::path::PathBuf;
-use std::sync::atomic::Ordering;
 
 use grana_mesh::Format as MeshFormat;
 use grana_pipeline::mesh::{Export, Job};
@@ -28,7 +27,7 @@ impl Meshes {
         let task = Progress::spawn(grana_exec::Role::Write, move |cancel, progress| {
             let mut outcomes = Vec::with_capacity(total);
             for (index, job) in jobs.into_iter().enumerate() {
-                if cancel.load(Ordering::Relaxed) {
+                if cancel.cancelled() {
                     break;
                 }
                 let set = job.set();

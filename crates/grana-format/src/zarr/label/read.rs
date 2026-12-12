@@ -3,7 +3,7 @@ use std::sync::Arc;
 
 use grana_volume::Level;
 use serde_json::{Map, Value};
-use zarrs::array::data_type::{int8, int16, int32, uint8, uint16, uint32, uint64};
+use zarrs::array::data_type::{int8, int16, int32, int64, uint8, uint16, uint32, uint64};
 use zarrs::array::{Array, ArraySubset, DataType};
 use zarrs::group::Group;
 use zarrs::storage::{ReadableStorageTraits, StoreKey};
@@ -42,7 +42,7 @@ impl Labels {
     }
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Kind {
     U8,
     U16,
@@ -51,6 +51,7 @@ enum Kind {
     I8,
     I16,
     I32,
+    I64,
 }
 
 struct LevelArray {
@@ -58,7 +59,6 @@ struct LevelArray {
     array: Arc<Array<dyn ReadableStorageTraits>>,
     layout: Layout,
     kind: Kind,
-    fill: u32,
 }
 
 pub struct Label {
@@ -193,14 +193,6 @@ impl Label {
                     output[slot] = data[row + x];
                 }
             }
-        }
-        if level.fill != 0 {
-            let fill = level.fill;
-            output.iter_mut().for_each(|label| {
-                if *label == fill {
-                    *label = 0;
-                }
-            });
         }
         Ok(output)
     }
@@ -355,9 +347,9 @@ fn image(
             }
             Some(_) => {}
         }
+        background(&opened, &array, kind)?;
         levels.push(LevelArray {
-            path: opened,
-            fill: background(&array, kind),
+            path: opened.clone(),
             array: Arc::new(array),
             layout,
             kind,
@@ -426,26 +418,49 @@ fn kind(origin: &str, array: &Array<dyn ReadableStorageTraits>) -> Result<Kind, 
         Ok(Kind::I16)
     } else if data_type == int32() {
         Ok(Kind::I32)
+    } else if data_type == int64() {
+        Ok(Kind::I64)
     } else {
         Err(Error::Unsupported {
             path: origin.to_string(),
-            detail: format!("the label data type `{data_type}` is not an integer"),
+            detail: format!("the label data type `{data_type}` is not an integer label type"),
         })
     }
 }
 
-fn background(array: &Array<dyn ReadableStorageTraits>, kind: Kind) -> u32 {
+fn background(
+    path: &str,
+    array: &Array<dyn ReadableStorageTraits>,
+    kind: Kind,
+) -> Result<u32, Error> {
     let bytes = array.fill_value().as_ne_bytes();
-    match kind {
-        Kind::U8 => u32::from(bytes.first().copied().unwrap_or(0)),
-        Kind::U16 => bytes
-            .try_into()
-            .map_or(0, |at: [u8; 2]| u32::from(u16::from_ne_bytes(at))),
-        Kind::U32 => bytes
-            .try_into()
-            .map_or(0, |at: [u8; 4]| u32::from_ne_bytes(at)),
-        Kind::U64 | Kind::I8 | Kind::I16 | Kind::I32 => 0,
+    let width = match kind {
+        Kind::U8 | Kind::I8 => 1,
+        Kind::U16 | Kind::I16 => 2,
+        Kind::U32 | Kind::I32 => 4,
+        Kind::U64 | Kind::I64 => 8,
+    };
+    if bytes.len() != width {
+        return Err(Error::Unsupported {
+            path: path.to_string(),
+            detail: "the label fill value does not hold one sample of the label data type"
+                .to_string(),
+        });
     }
+    let value: i128 = match kind {
+        Kind::U8 => i128::from(bytes[0]),
+        Kind::U16 => i128::from(u16::from_ne_bytes(bytes.try_into().expect("two bytes"))),
+        Kind::U32 => i128::from(u32::from_ne_bytes(bytes.try_into().expect("four bytes"))),
+        Kind::U64 => i128::from(u64::from_ne_bytes(bytes.try_into().expect("eight bytes"))),
+        Kind::I8 => i128::from(bytes[0] as i8),
+        Kind::I16 => i128::from(i16::from_ne_bytes(bytes.try_into().expect("two bytes"))),
+        Kind::I32 => i128::from(i32::from_ne_bytes(bytes.try_into().expect("four bytes"))),
+        Kind::I64 => i128::from(i64::from_ne_bytes(bytes.try_into().expect("eight bytes"))),
+    };
+    u32::try_from(value).map_err(|_| Error::Unsupported {
+        path: path.to_string(),
+        detail: format!("the label fill value {value} is not an addressable label"),
+    })
 }
 
 fn retrieve(
@@ -478,30 +493,94 @@ fn retrieve(
             .retrieve_array_subset::<Vec<u64>>(subset)
             .map_err(&mut read)?
             .into_iter()
-            .map(|value| {
-                u32::try_from(value).map_err(|_| Error::Read {
-                    array: path.to_string(),
-                    detail: format!("the label {value} exceeds the addressable range"),
-                })
-            })
+            .map(|value| widen(path, i128::from(value)))
             .collect(),
-        Kind::I8 => Ok(array
+        Kind::I8 => array
             .retrieve_array_subset::<Vec<i8>>(subset)
             .map_err(&mut read)?
             .into_iter()
-            .map(|value| u32::from(value.max(0) as u8))
-            .collect()),
-        Kind::I16 => Ok(array
+            .map(|value| widen(path, i128::from(value)))
+            .collect(),
+        Kind::I16 => array
             .retrieve_array_subset::<Vec<i16>>(subset)
             .map_err(&mut read)?
             .into_iter()
-            .map(|value| u32::from(value.max(0) as u16))
-            .collect()),
-        Kind::I32 => Ok(array
+            .map(|value| widen(path, i128::from(value)))
+            .collect(),
+        Kind::I32 => array
             .retrieve_array_subset::<Vec<i32>>(subset)
             .map_err(&mut read)?
             .into_iter()
-            .map(|value| value.max(0) as u32)
-            .collect()),
+            .map(|value| widen(path, i128::from(value)))
+            .collect(),
+        Kind::I64 => array
+            .retrieve_array_subset::<Vec<i64>>(subset)
+            .map_err(&mut read)?
+            .into_iter()
+            .map(|value| widen(path, i128::from(value)))
+            .collect(),
+    }
+}
+
+fn widen(path: &str, value: i128) -> Result<u32, Error> {
+    u32::try_from(value).map_err(|_| Error::Read {
+        array: path.to_string(),
+        detail: format!("the label {value} is outside the addressable range"),
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use zarrs::array::{ArrayBuilder, FillValue};
+    use zarrs::filesystem::FilesystemStore;
+
+    use super::*;
+
+    fn label_array(
+        name: &str,
+        data_type: DataType,
+        fill: FillValue,
+    ) -> Array<dyn ReadableStorageTraits> {
+        let directory = std::env::temp_dir().join(format!("grana-zarr-label-{name}"));
+        let _ = std::fs::remove_dir_all(&directory);
+        std::fs::create_dir_all(&directory).expect("the fixture directory is created");
+        let store: Arc<dyn ReadableStorageTraits> =
+            Arc::new(FilesystemStore::new(&directory).expect("the fixture store opens"));
+        ArrayBuilder::new(vec![4], vec![4], data_type, fill)
+            .build(store, "/0")
+            .expect("the fixture array builds")
+    }
+
+    fn subset() -> ArraySubset {
+        let ranges: Vec<std::ops::Range<u64>> = (0..1).map(|_| 0..4).collect();
+        ArraySubset::new_with_ranges(&ranges)
+    }
+
+    #[test]
+    fn int64_labels_read_with_their_fill_as_background() {
+        let array = label_array("i64", int64(), FillValue::from(5_i64));
+        assert_eq!(
+            kind("labels", &array).expect("int64 is a label type"),
+            Kind::I64
+        );
+        assert_eq!(background("labels", &array, Kind::I64).expect("fills"), 5);
+        assert_eq!(
+            retrieve(&array, &subset(), "labels", Kind::I64).expect("fills read"),
+            vec![5; 4]
+        );
+    }
+
+    #[test]
+    fn negative_labels_are_rejected_instead_of_clamped() {
+        let array = label_array("i16-neg", int16(), FillValue::from(-1_i16));
+        assert!(background("labels", &array, Kind::I16).is_err());
+        assert!(retrieve(&array, &subset(), "labels", Kind::I16).is_err());
+    }
+
+    #[test]
+    fn overflowing_labels_are_rejected() {
+        let array = label_array("u64-max", uint64(), FillValue::from(u64::MAX));
+        assert!(background("labels", &array, Kind::U64).is_err());
+        assert!(retrieve(&array, &subset(), "labels", Kind::U64).is_err());
     }
 }

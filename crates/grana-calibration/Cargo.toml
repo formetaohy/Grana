@@ -10,6 +10,7 @@ repository.workspace = true
 grana-warp = { workspace = true }
 grana-image = { workspace = true }
 grana-optics = { workspace = true }
+grana-sync = { workspace = true }
 grana-volume = { workspace = true }
 rayon = { workspace = true }
 thiserror = { workspace = true }

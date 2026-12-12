@@ -1,7 +1,7 @@
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
-use grana_exec::{Executor, Fault, Job, Pipe, Role};
+use grana_exec::{Cancel, Executor, Fault, Job, Pipe, Role};
 
 pub use grana_exec::Poll;
 
@@ -15,7 +15,7 @@ pub(crate) struct Task<T> {
 impl<T: Send + 'static> Task<T> {
     pub(crate) fn spawn(
         role: Role,
-        work: impl FnOnce(&AtomicBool, &mut dyn FnMut(T)) + Send + 'static,
+        work: impl FnOnce(&Cancel, &mut dyn FnMut(T)) + Send + 'static,
     ) -> Self {
         let (sender, events) = Pipe::new(CAPACITY);
         let stopped = sender.clone();
@@ -85,7 +85,7 @@ pub(crate) struct Progress<T> {
 impl<T: Send + 'static> Progress<T> {
     pub(crate) fn spawn(
         role: Role,
-        work: impl FnOnce(&AtomicBool, &mut dyn FnMut(usize, usize)) -> T + Send + 'static,
+        work: impl FnOnce(&Cancel, &mut dyn FnMut(usize, usize)) -> T + Send + 'static,
     ) -> Self {
         let done = Arc::new(AtomicUsize::new(0));
         let total = Arc::new(AtomicUsize::new(0));

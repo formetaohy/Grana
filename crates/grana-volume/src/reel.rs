@@ -26,7 +26,7 @@ impl Reel {
     }
 
     pub fn stepped(self, steps: u32) -> u32 {
-        (self.current + steps % self.frames) % self.frames
+        ((u64::from(self.current) + u64::from(steps % self.frames)) % u64::from(self.frames)) as u32
     }
 
     pub fn offset(self, time: u32) -> u32 {

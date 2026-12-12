@@ -1,9 +1,9 @@
 use grana_i18n::task::Label;
 use grana_i18n::what::What;
+use grana_sync::Cancel;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
 
 use grana_geometry::PackedMesh;
 use grana_interop::geff;
@@ -344,7 +344,7 @@ fn start_table_export(request: TableRequest) -> Writer {
         let mut table = grana_format::readout::localization::Table::new(path, metadata)
             .map_err(|error| Fault::external(error.to_string()))?;
         for (done, row) in frames.iter().enumerate() {
-            if cancel.load(Ordering::Relaxed) {
+            if cancel.cancelled() {
                 return Err(Fault::Cancelled);
             }
             for (index, spot) in row.frame.spots_of().iter().enumerate() {
@@ -376,14 +376,14 @@ fn lineage(
     tracks: Option<&TrackSet>,
     floor: f32,
     total: usize,
-    cancel: &AtomicBool,
+    cancel: &Cancel,
     progress: &mut dyn FnMut(usize, usize),
 ) -> Result<Lineage, Fault> {
     let mut detections = Vec::new();
     let mut ids = HashMap::new();
     let mut next = 0u64;
     for (done, row) in frames.iter().enumerate() {
-        if cancel.load(Ordering::Relaxed) {
+        if cancel.cancelled() {
             return Err(Fault::Cancelled);
         }
         let spots = row.frame.spots_of();
@@ -464,7 +464,7 @@ fn objects(
     channels: usize,
     related: Vec<Related>,
     total: usize,
-    cancel: &AtomicBool,
+    cancel: &Cancel,
     progress: &mut dyn FnMut(usize, usize),
 ) -> Result<Objects, Fault> {
     let kind = match kind {
@@ -478,7 +478,7 @@ fn objects(
     let mut measured = true;
     let offset = total - frames.len();
     for (done, row) in frames.iter().enumerate() {
-        if cancel.load(Ordering::Relaxed) {
+        if cancel.cancelled() {
             return Err(Fault::Cancelled);
         }
         let geometry = row

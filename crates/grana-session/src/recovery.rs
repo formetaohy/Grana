@@ -1,5 +1,5 @@
+use grana_sync::Cancel;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Deserializer, Serialize, Serializer, de};
@@ -293,7 +293,7 @@ impl Recovery {
         let Some(root) = self.root.clone() else {
             return Err(grana_i18n::Fault::RecoveryStore);
         };
-        let held = store(&root, project, entry, &AtomicBool::new(false))?;
+        let held = store(&root, project, entry, &Cancel::new())?;
         self.refused = false;
         self.entry = Some(held);
         Ok(())
@@ -316,7 +316,7 @@ fn store(
     root: &Path,
     project: Project,
     mut entry: Entry,
-    cancel: &AtomicBool,
+    cancel: &Cancel,
 ) -> Result<Entry, grana_i18n::Fault> {
     let atomic =
         grana_file::Atomic::directory(root).map_err(|error| grana_i18n::Fault::Create {
@@ -327,7 +327,7 @@ fn store(
     project
         .write(&snapshot, cancel, &mut |_, _| {})
         .map_err(project_fault)?;
-    if cancel.load(Ordering::Relaxed) {
+    if cancel.cancelled() {
         return Err(grana_i18n::Fault::Cancelled);
     }
     entry.snapshot = std::fs::metadata(&snapshot)
@@ -346,7 +346,7 @@ fn store(
             detail: error.to_string(),
         }
     })?;
-    if cancel.load(Ordering::Relaxed) {
+    if cancel.cancelled() {
         return Err(grana_i18n::Fault::Cancelled);
     }
     atomic.commit().map_err(|error| grana_i18n::Fault::Write {

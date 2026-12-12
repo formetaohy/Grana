@@ -11,6 +11,7 @@ grana-dir = { workspace = true }
 grana-file = { workspace = true }
 grana-log = { workspace = true }
 grana-net = { workspace = true }
+grana-sync = { workspace = true }
 semver = { workspace = true }
 self-replace = { workspace = true }
 serde = { workspace = true }

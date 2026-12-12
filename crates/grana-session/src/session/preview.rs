@@ -1,5 +1,4 @@
 use std::collections::HashMap;
-use std::sync::atomic::Ordering;
 
 use rayon::prelude::*;
 
@@ -36,7 +35,7 @@ impl Previews {
             .collect::<Vec<_>>();
         let task = Task::spawn(grana_exec::Role::Read, move |cancel, sink| {
             for batch in sources.chunks(8) {
-                if cancel.load(Ordering::Relaxed) {
+                if cancel.cancelled() {
                     return;
                 }
                 let rendered = batch
@@ -44,7 +43,7 @@ impl Previews {
                     .map(|(series, source)| (*series, grana_preview::thumbnail(source, size)))
                     .collect::<Vec<_>>();
                 for (series, outcome) in rendered {
-                    if cancel.load(Ordering::Relaxed) {
+                    if cancel.cancelled() {
                         return;
                     }
                     match outcome {

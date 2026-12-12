@@ -1,7 +1,7 @@
+use grana_sync::Cancel;
 use std::fs::File;
 use std::io::BufWriter;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
 
 use grana_i18n::Fault;
 use grana_mesh::{Format, Material};
@@ -59,7 +59,7 @@ impl Job {
         &self.target
     }
 
-    pub fn write(self, cancel: &AtomicBool) -> Result<Export, Fault> {
+    pub fn write(self, cancel: &Cancel) -> Result<Export, Fault> {
         let Self {
             object,
             name,
@@ -99,7 +99,7 @@ impl Job {
                 let atomic =
                     grana_file::Atomic::directory(target).map_err(|error| failed(target, error))?;
                 for index in 0..geometry.object_count() {
-                    if cancel.load(Ordering::Relaxed) {
+                    if cancel.cancelled() {
                         return Err(Fault::Cancelled);
                     }
                     let path = atomic.staging().join(format!("{index:06}.stl"));
@@ -138,7 +138,7 @@ pub fn write(
     format: Format,
     target: &Path,
 ) -> Result<Export, Fault> {
-    Job::new(scene, set, time, format, target.to_path_buf())?.write(&AtomicBool::new(false))
+    Job::new(scene, set, time, format, target.to_path_buf())?.write(&Cancel::new())
 }
 
 fn atomic(

@@ -251,7 +251,7 @@ impl App {
 
     pub(super) fn settling(&self) -> bool {
         let info = self.frame_info();
-        (info.drawn && !info.refined()) || info.fading
+        (info.drawn && !info.terminal()) || info.fading
     }
 
     pub(super) fn stream(&self) -> Stream {

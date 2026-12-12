@@ -157,8 +157,22 @@ impl Directory {
         tag: u16,
         path: &Path,
     ) -> Result<Option<u64>, Error> {
+        self.scalar(tag, path)?;
         self.integers(store, tag, path)
             .map(|values| values.first().copied())
+    }
+
+    fn scalar(&self, tag: u16, path: &Path) -> Result<(), Error> {
+        match self.entry(tag) {
+            Some(entry) if entry.count != 1 => Err(Error::metadata(
+                path,
+                format!(
+                    "the TIFF tag {tag} holds {} values instead of one",
+                    entry.count
+                ),
+            )),
+            _ => Ok(()),
+        }
     }
 
     pub(crate) fn integers(&self, store: &Store, tag: u16, path: &Path) -> Result<Vec<u64>, Error> {
@@ -226,6 +240,7 @@ impl Directory {
         tag: u16,
         path: &Path,
     ) -> Result<Option<f64>, Error> {
+        self.scalar(tag, path)?;
         Ok(self.rationals(store, tag, path)?.first().copied())
     }
 
@@ -245,20 +260,24 @@ impl Directory {
             ));
         }
         let data = self.data(store, entry, path)?;
+        let signed = entry.kind == KIND_SRATIONAL;
         let mut values = Vec::with_capacity(entry.count as usize);
         for index in 0..entry.count as usize {
             let raw = &data[index * 8..index * 8 + 8];
-            let (numerator, denominator) = (
-                u32_at(&raw[0..4], self.big_endian) as i32,
-                u32_at(&raw[4..8], self.big_endian) as i32,
-            );
-            if denominator == 0 {
+            let numerator = u32_at(&raw[0..4], self.big_endian);
+            let denominator = u32_at(&raw[4..8], self.big_endian);
+            let (numerator, denominator) = if signed {
+                (f64::from(numerator as i32), f64::from(denominator as i32))
+            } else {
+                (f64::from(numerator), f64::from(denominator))
+            };
+            if denominator == 0.0 {
                 return Err(Error::metadata(
                     path,
                     format!("the TIFF tag {tag} divides by zero"),
                 ));
             }
-            values.push(f64::from(numerator) / f64::from(denominator));
+            values.push(numerator / denominator);
         }
         Ok(values)
     }

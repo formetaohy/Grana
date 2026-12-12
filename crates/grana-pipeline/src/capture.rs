@@ -1,9 +1,9 @@
 use std::path::Path;
 use std::sync::Arc;
-use std::sync::atomic::AtomicBool;
 
 use grana_project::ViewState;
 use grana_scene::Scene;
+use grana_sync::Cancel;
 
 use crate::channels::Channels;
 
@@ -28,7 +28,7 @@ pub trait Capture: Send + Sync {
         channels: &Channels,
         scene: &Scene,
         request: &CaptureRequest,
-        cancel: &AtomicBool,
+        cancel: &Cancel,
         path: &Path,
     ) -> Result<(), grana_i18n::Fault>;
 }

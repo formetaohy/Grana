@@ -1,5 +1,5 @@
+use grana_sync::Cancel;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
 
 use grana_analysis::localization::{
     CompositionEntry, CompositionSpec, LocalizationComposition, LocalizationDepth,
@@ -87,7 +87,7 @@ impl LocalizationImageRequest {
 
 pub fn localization_image(
     request: LocalizationImageRequest,
-    cancel: &AtomicBool,
+    cancel: &Cancel,
     sink: &mut dyn FnMut(Event),
 ) -> Result<Option<LocalizationPreview>, Fault> {
     let LocalizationImageRequest {
@@ -112,7 +112,7 @@ pub fn localization_image(
             done,
             total,
         });
-        !cancel.load(Ordering::Relaxed)
+        !cancel.cancelled()
     };
     let Some(layout) = LocalizationLayout::new(&window, spec, pixel, &tick)? else {
         sink(Event::Done);
@@ -130,7 +130,7 @@ pub fn localization_image(
         &tick,
     )?;
     renderer.survey()?;
-    if cancel.load(Ordering::Relaxed) {
+    if cancel.cancelled() {
         sink(Event::Done);
         return Ok(None);
     }
@@ -199,7 +199,7 @@ fn write_stack(
     name: &str,
     layered: &mut impl Layered,
     space: StackSpace,
-    cancel: &AtomicBool,
+    cancel: &Cancel,
 ) -> Result<LocalizationPreview, Fault> {
     let StackSpace {
         geometry,
@@ -324,7 +324,7 @@ impl LocalizationCompositionRequest {
 
 pub fn localization_composition(
     request: LocalizationCompositionRequest,
-    cancel: &AtomicBool,
+    cancel: &Cancel,
     sink: &mut dyn FnMut(Event),
 ) -> Result<(), Fault> {
     let LocalizationCompositionRequest {
@@ -348,14 +348,14 @@ pub fn localization_composition(
             done,
             total,
         });
-        !cancel.load(Ordering::Relaxed)
+        !cancel.cancelled()
     };
     let entries = sources
         .iter()
         .map(|source| CompositionEntry::new(&source.window, source.spec.filter(), source.tint))
         .collect::<Vec<_>>();
     let mut composition = LocalizationComposition::new(&entries, spec, &tick)?;
-    if cancel.load(Ordering::Relaxed) {
+    if cancel.cancelled() {
         sink(Event::Done);
         return Ok(());
     }
@@ -413,7 +413,7 @@ fn render_stack(
     layered: &mut impl Layered,
     size: [u32; 2],
     layers: u32,
-    cancel: &AtomicBool,
+    cancel: &Cancel,
 ) -> Result<grana_store::Scratch, Fault> {
     let stride = size[0] as usize * 3;
     let plane = stride * size[1] as usize;
@@ -423,7 +423,7 @@ fn render_stack(
         .bytes_mut()
         .map_err(|error| Fault::external(error.to_string()))?;
     for layer in 0..layers {
-        if cancel.load(Ordering::Relaxed) {
+        if cancel.cancelled() {
             return Err(Fault::Cancelled);
         }
         let start = layer as usize * plane;

@@ -1,4 +1,4 @@
-use std::sync::atomic::{AtomicBool, Ordering};
+use grana_sync::Cancel;
 
 use grana_scene::Registration;
 use grana_warp::Warp;
@@ -91,7 +91,7 @@ impl FiducialRequest {
 
 pub fn fiducial(
     request: FiducialRequest,
-    cancel: &AtomicBool,
+    cancel: &Cancel,
     sink: &mut dyn FnMut(Event),
 ) -> Result<(), Fault> {
     let FiducialRequest {
@@ -110,7 +110,7 @@ pub fn fiducial(
         total,
     });
     for (index, channel) in moving.iter().enumerate() {
-        if cancel.load(Ordering::Relaxed) {
+        if cancel.cancelled() {
             return Ok(());
         }
         if channel.points.is_empty() {
@@ -129,7 +129,7 @@ pub fn fiducial(
             total,
         });
     }
-    if cancel.load(Ordering::Relaxed) {
+    if cancel.cancelled() {
         return Ok(());
     }
     sink(Event::Fiducial {

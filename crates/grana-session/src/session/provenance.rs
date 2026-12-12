@@ -1,6 +1,6 @@
 use grana_i18n::task::Label;
+use grana_sync::Cancel;
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, Ordering};
 
 use grana_interop::Crate;
 use grana_scene::{TableRequest, Trace};
@@ -66,7 +66,7 @@ impl Export {
 
 fn write(
     request: Request,
-    cancel: &AtomicBool,
+    cancel: &Cancel,
     progress: &mut dyn FnMut(usize, usize),
 ) -> Result<PathBuf, Fault> {
     let Request {
@@ -77,7 +77,7 @@ fn write(
         protocol,
         sets,
     } = request;
-    let stopped = || cancel.load(Ordering::Relaxed);
+    let stopped = || cancel.cancelled();
     let protocol_path = root.join(grana_protocol::Protocol::FILE);
     protocol
         .write(&protocol_path)

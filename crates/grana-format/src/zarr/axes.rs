@@ -73,10 +73,8 @@ impl Layout {
 
     pub(crate) fn spatial(&self, shape: &[u64]) -> [u32; 3] {
         [0, 1, 2].map(|component| match self.space[component] {
-            Some(axis) => shape
-                .get(axis)
-                .and_then(|side| u32::try_from(*side).ok())
-                .unwrap_or(1)
+            Some(axis) => u32::try_from(shape[axis])
+                .expect("a spatial axis length fits the supported range")
                 .max(1),
             None => 1,
         })

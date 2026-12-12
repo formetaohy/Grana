@@ -311,8 +311,16 @@ pub(super) fn spatial(
     let mut offset = [0.0; 3];
     for component in 0..3 {
         let Some(row) = displayed[component] else {
-            let axis = stored[component].unwrap_or(component);
-            linear[component][axis] = 1.0;
+            if stored[component].is_some() {
+                return Err(Error::Unsupported {
+                    path: path.to_string(),
+                    detail: format!(
+                        "the placement of `{}` projects a spatial axis away",
+                        source.name
+                    ),
+                });
+            }
+            linear[component][component] = 1.0;
             continue;
         };
         let factor = display.axes[row].factor();

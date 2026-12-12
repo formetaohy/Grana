@@ -4,8 +4,8 @@ use std::sync::Arc;
 const NONE: u32 = u32::MAX;
 
 struct Node<K, V> {
-    key: K,
-    value: Arc<V>,
+    key: Option<K>,
+    value: Option<Arc<V>>,
     bytes: u64,
     newer: u32,
     older: u32,
@@ -46,7 +46,7 @@ impl<K: Clone + Eq + std::hash::Hash, V> Rows<K, V> {
     pub(crate) fn held(&mut self, key: &K) -> Option<Arc<V>> {
         let slot = *self.slots.get(key)?;
         self.promote(slot);
-        Some(Arc::clone(&self.nodes[slot as usize].value))
+        self.nodes[slot as usize].value.clone()
     }
 
     fn promote(&mut self, slot: u32) {
@@ -73,11 +73,12 @@ impl<K: Clone + Eq + std::hash::Hash, V> Rows<K, V> {
     }
 
     pub(crate) fn insert(&mut self, key: K, value: Arc<V>, bytes: u64, budget: u64) -> u64 {
+        let held_key = key.clone();
         let slot = match self.free.pop() {
             Some(slot) => {
                 self.nodes[slot as usize] = Node {
-                    key,
-                    value,
+                    key: Some(key),
+                    value: Some(value),
                     bytes,
                     newer: NONE,
                     older: self.newest,
@@ -88,8 +89,8 @@ impl<K: Clone + Eq + std::hash::Hash, V> Rows<K, V> {
                 let slot =
                     u32::try_from(self.nodes.len()).expect("a cache holds fewer than 4G values");
                 self.nodes.push(Node {
-                    key,
-                    value,
+                    key: Some(key),
+                    value: Some(value),
                     bytes,
                     newer: NONE,
                     older: self.newest,
@@ -103,9 +104,7 @@ impl<K: Clone + Eq + std::hash::Hash, V> Rows<K, V> {
             self.nodes[self.newest as usize].newer = slot;
         }
         self.newest = slot;
-        let replaced = self
-            .slots
-            .insert(self.nodes[slot as usize].key.clone(), slot);
+        let replaced = self.slots.insert(held_key, slot);
         if let Some(previous) = replaced.filter(|previous| *previous != slot) {
             self.detach(previous);
         }
@@ -113,9 +112,11 @@ impl<K: Clone + Eq + std::hash::Hash, V> Rows<K, V> {
         self.evict(budget)
     }
 
-    fn detach(&mut self, slot: u32) -> u64 {
-        let node = &self.nodes[slot as usize];
+    fn detach(&mut self, slot: u32) -> (Option<K>, u64) {
+        let node = &mut self.nodes[slot as usize];
         let (newer, older, bytes) = (node.newer, node.older, node.bytes);
+        let key = node.key.take();
+        drop(node.value.take());
         if newer != NONE {
             self.nodes[newer as usize].older = older;
         } else {
@@ -131,7 +132,7 @@ impl<K: Clone + Eq + std::hash::Hash, V> Rows<K, V> {
         self.nodes[slot as usize].bytes = 0;
         self.free.push(slot);
         self.bytes = self.bytes.saturating_sub(bytes);
-        bytes
+        (key, bytes)
     }
 
     fn evict(&mut self, budget: u64) -> u64 {
@@ -141,10 +142,28 @@ impl<K: Clone + Eq + std::hash::Hash, V> Rows<K, V> {
             if slot == NONE {
                 break;
             }
-            let key = self.nodes[slot as usize].key.clone();
-            self.slots.remove(&key);
-            evicted += self.detach(slot);
+            let (key, bytes) = self.detach(slot);
+            if let Some(key) = key {
+                self.slots.remove(&key);
+            }
+            evicted += bytes;
         }
         evicted
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn eviction_releases_the_value() {
+        let mut rows: Rows<u32, u8> = Rows::new();
+        let value = Arc::new(9u8);
+        let weak = Arc::downgrade(&value);
+        rows.insert(1, value, 100, 50);
+        rows.insert(2, Arc::new(8u8), 100, 150);
+        assert!(weak.upgrade().is_none(), "the evicted value is released");
+        assert!(rows.held(&2).is_some());
     }
 }

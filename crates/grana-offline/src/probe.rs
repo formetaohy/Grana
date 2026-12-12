@@ -1,10 +1,10 @@
 use std::collections::BTreeMap;
 use std::collections::HashMap;
 use std::collections::VecDeque;
-use std::sync::atomic::{AtomicBool, Ordering};
 
 use grana_render::Detail;
 use grana_scene::Scene;
+use grana_sync::Cancel;
 use grana_volume::{BrickGrid, BrickRequest, PackedBrick, Pyramid, fill_is_background};
 use rayon::prelude::*;
 
@@ -27,7 +27,7 @@ pub(crate) struct Scan<'a> {
     pub(crate) scene: &'a Scene,
     pub(crate) bricks: &'a dyn Bricks,
     pub(crate) limit: usize,
-    pub(crate) cancel: &'a AtomicBool,
+    pub(crate) cancel: &'a Cancel,
     pub(crate) progress: &'a mut dyn FnMut(u32, u32),
 }
 
@@ -81,7 +81,7 @@ pub(crate) fn scan(scan: Scan<'_>) -> Result<Option<Probe>, grana_i18n::Fault> {
         for demand in levels {
             let grid = BrickGrid::new(pyramid.level(demand.level()).extent());
             for chunk in demand.bricks().chunks(CHUNK) {
-                if cancel.load(Ordering::Relaxed) {
+                if cancel.cancelled() {
                     return Ok(None);
                 }
                 let mut fresh = Vec::with_capacity(chunk.len());

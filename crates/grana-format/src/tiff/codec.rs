@@ -103,7 +103,7 @@ impl Compression {
 pub(crate) struct Scratch {
     inflate: Option<flate2::Decompress>,
     xz: Option<oxiarc_lzma::xz::XzDecoder>,
-    zstd: Option<zstd::bulk::Decompressor<'static>>,
+    zstd: Option<crate::zstd::Decoder>,
 }
 
 impl Scratch {
@@ -147,14 +147,9 @@ impl Scratch {
     fn expand(&mut self, input: &[u8], expected: usize) -> Result<Vec<u8>, String> {
         let state = match &mut self.zstd {
             Some(state) => state,
-            None => self.zstd.insert(
-                zstd::bulk::Decompressor::new()
-                    .map_err(|error| format!("the ZSTD decoder does not start: {error}"))?,
-            ),
+            None => self.zstd.insert(crate::zstd::Decoder::new()),
         };
-        state
-            .decompress(input, expected + 1)
-            .map_err(|error| format!("the TIFF ZSTD stream is invalid: {error}"))
+        state.decode(input, expected)
     }
 }
 
@@ -243,19 +238,30 @@ fn jpeg(input: &[u8], block: &Block<'_>) -> Result<Vec<u8>, String> {
             decoded.height, block.rows
         ));
     }
-    let needed =
-        block.width as usize * block.rows as usize * usize::from(decoded.components.max(1));
+    if usize::from(decoded.components) != block.samples {
+        return Err(format!(
+            "the TIFF JPEG block holds {} samples per pixel instead of its declared {}",
+            decoded.components, block.samples
+        ));
+    }
+    let needed = (block.width as usize)
+        .checked_mul(block.rows as usize)
+        .and_then(|pixels| pixels.checked_mul(block.samples));
     let cap = input
         .len()
         .saturating_mul(64)
         .saturating_add(16 * 1024 * 1024);
-    if needed > cap {
+    if needed.is_none_or(|needed| needed > cap) {
         return Err(
             "the TIFF JPEG block decodes past what its compressed size can hold".to_string(),
         );
     }
-    if decoded.pixels.len() != needed {
-        return Err("the TIFF JPEG block does not cover its declared pixels".to_string());
+    if decoded.pixels.len() != block.expected {
+        return Err(format!(
+            "the TIFF JPEG block holds {} bytes and its geometry needs {}",
+            decoded.pixels.len(),
+            block.expected
+        ));
     }
     Ok(decoded.pixels)
 }
@@ -682,6 +688,7 @@ pub(crate) struct Block<'a> {
     pub expected: usize,
     pub width: u32,
     pub rows: u32,
+    pub samples: usize,
     pub lsb_first: bool,
     pub tables: Option<&'a [u8]>,
 }
@@ -798,6 +805,7 @@ mod tests {
             expected: 2,
             width: 16,
             rows: 1,
+            samples: 1,
             lsb_first: false,
             tables: None,
         };
@@ -868,6 +876,7 @@ mod tests {
             expected: 4,
             width: 16,
             rows: 2,
+            samples: 1,
             lsb_first: false,
             tables: None,
         };

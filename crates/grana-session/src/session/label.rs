@@ -1,7 +1,6 @@
 use grana_i18n::task::Label;
 use grana_i18n::what::What;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::Ordering;
 
 use grana_format::zarr::Written;
 use grana_pipeline::label::Labeling;
@@ -50,7 +49,7 @@ impl Labels {
             let properties = labeling.properties();
             let fill =
                 |level: usize, time: u32, origin: [u32; 3], extent: [u32; 3], data: &mut [u32]| {
-                    if cancel.load(Ordering::Relaxed) {
+                    if cancel.cancelled() {
                         return Err(Fault::Cancelled.to_string());
                     }
                     labeling

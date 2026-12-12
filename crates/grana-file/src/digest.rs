@@ -2,8 +2,8 @@ use std::collections::HashSet;
 use std::fs::File;
 use std::io::{self, Read};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
 
+use grana_sync::Cancel;
 use grana_volume::Fingerprint;
 use sha2::{Digest, Sha256};
 
@@ -37,7 +37,7 @@ pub fn sha256(path: &Path) -> io::Result<[u8; 32]> {
 
 pub fn digested(
     path: &Path,
-    cancelled: &AtomicBool,
+    cancelled: &Cancel,
     skip: &dyn Fn(&str) -> bool,
 ) -> io::Result<Option<Digested>> {
     match std::fs::metadata(path) {
@@ -45,8 +45,7 @@ pub fn digested(
         Ok(metadata) if metadata.is_dir() => directory_digested(path, cancelled, skip),
         Ok(metadata) => {
             let mut hasher = Sha256::new();
-            if !digest_file(&mut hasher, path, metadata.len(), cancelled)?
-                || cancelled.load(Ordering::Relaxed)
+            if !digest_file(&mut hasher, path, metadata.len(), cancelled)? || cancelled.cancelled()
             {
                 return Ok(None);
             }
@@ -60,7 +59,7 @@ pub fn digested(
 
 fn directory_digested(
     root: &Path,
-    cancelled: &AtomicBool,
+    cancelled: &Cancel,
     skip: &dyn Fn(&str) -> bool,
 ) -> io::Result<Option<Digested>> {
     let mut entries = Vec::new();
@@ -73,7 +72,7 @@ fn directory_digested(
     hasher.update((entries.len() as u64).to_le_bytes());
     let mut bytes = 0;
     for entry in &entries {
-        if cancelled.load(Ordering::Relaxed) {
+        if cancelled.cancelled() {
             return Ok(None);
         }
         hasher.update(entry.size.to_le_bytes());
@@ -84,7 +83,7 @@ fn directory_digested(
         }
         bytes += entry.size;
     }
-    if cancelled.load(Ordering::Relaxed) {
+    if cancelled.cancelled() {
         return Ok(None);
     }
     Ok(Some(Digested {
@@ -102,14 +101,15 @@ fn collect(
     root: &Path,
     folder: &Path,
     entries: &mut Vec<Entry>,
-    cancelled: &AtomicBool,
+    cancelled: &Cancel,
     skip: &dyn Fn(&str) -> bool,
-    seen: &mut HashSet<PathBuf>,
+    ancestors: &mut HashSet<PathBuf>,
 ) -> io::Result<bool> {
-    if cancelled.load(Ordering::Relaxed) {
+    if cancelled.cancelled() {
         return Ok(false);
     }
-    if !seen.insert(std::fs::canonicalize(folder)?) {
+    let canonical = std::fs::canonicalize(folder)?;
+    if !ancestors.insert(canonical.clone()) {
         return Err(io::Error::new(
             io::ErrorKind::InvalidInput,
             "the dataset directory contains a folder cycle",
@@ -121,7 +121,8 @@ fn collect(
         let path = entry.path();
         let metadata = std::fs::metadata(&path)?;
         if metadata.is_dir() {
-            if !collect(root, &path, entries, cancelled, skip, seen)? {
+            if !collect(root, &path, entries, cancelled, skip, ancestors)? {
+                ancestors.remove(&canonical);
                 return Ok(false);
             }
             continue;
@@ -139,6 +140,7 @@ fn collect(
             name,
         });
     }
+    ancestors.remove(&canonical);
     Ok(true)
 }
 
@@ -146,13 +148,17 @@ fn digest_file(
     hasher: &mut Sha256,
     path: &Path,
     size: u64,
-    cancelled: &AtomicBool,
+    cancelled: &Cancel,
 ) -> io::Result<bool> {
     let mut file = File::open(path)?;
+    if file.metadata()?.len() != size {
+        return Ok(false);
+    }
     hasher.update(size.to_le_bytes());
     let mut buffer = vec![0u8; BUFFER];
+    let mut read_total = 0u64;
     loop {
-        if cancelled.load(Ordering::Relaxed) {
+        if cancelled.cancelled() {
             return Ok(false);
         }
         let count = file.read(&mut buffer)?;
@@ -160,6 +166,43 @@ fn digest_file(
             break;
         }
         hasher.update(&buffer[..count]);
+        read_total += count as u64;
     }
-    Ok(true)
+    Ok(read_total == size)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn fixture(name: &str, bytes: &[u8]) -> PathBuf {
+        let path = std::env::temp_dir().join(format!("grana-digest-{name}"));
+        std::fs::write(&path, bytes).expect("the fixture writes");
+        path
+    }
+
+    #[test]
+    fn digest_requires_the_declared_size() {
+        let path = fixture("exact.bin", &[7u8; 512]);
+        let cancelled = Cancel::new();
+        let mut hasher = Sha256::new();
+        assert!(digest_file(&mut hasher, &path, 512, &cancelled).expect("reads"));
+        let mut hasher = Sha256::new();
+        assert!(
+            !digest_file(&mut hasher, &path, 256, &cancelled).expect("reads"),
+            "a stale declared size is rejected"
+        );
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn digested_file_reports_its_size() {
+        let path = fixture("whole.bin", &[3u8; 128]);
+        let cancelled = Cancel::new();
+        let digested = digested(&path, &cancelled, &|_| false)
+            .expect("digests")
+            .expect("a whole file");
+        assert_eq!(digested.bytes, 128);
+        let _ = std::fs::remove_file(&path);
+    }
 }

@@ -4,9 +4,8 @@ pub(crate) mod occupancy;
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
 
-use grana_sync::{Mutex, RwLock, RwLockReadGuard};
+use grana_sync::{Cancel, Mutex, RwLock, RwLockReadGuard};
 
 use grana_geometry::{Digest, MeshGeometry, PackedMesh};
 use grana_object::{IntensityTable, ObjectId, ObjectIds, SurfaceSet, SurfaceStatistics};
@@ -159,7 +158,7 @@ impl Cache {
         &self,
         channel: usize,
         time: u32,
-        cancel: &AtomicBool,
+        cancel: &Cancel,
         progress: &mut dyn FnMut(usize, usize),
     ) -> Result<Outcome, Fault> {
         let _sole = self.tracing.lock_or_reset(|held| {
@@ -172,7 +171,7 @@ impl Cache {
         if self.read()?.empty(channel, time) {
             return Ok(Outcome::Empty);
         }
-        if cancel.load(Ordering::Relaxed) {
+        if cancel.cancelled() {
             return Ok(Outcome::Cancelled);
         }
         let level = self.channels.pyramid().level(0);
@@ -236,7 +235,7 @@ impl Cache {
             }
             SurfaceEvent::Surface { set } => traced = Some(set),
         })?;
-        if cancel.load(Ordering::Relaxed) {
+        if cancel.cancelled() {
             return Ok(Outcome::Cancelled);
         }
         let Some(set) = traced else {

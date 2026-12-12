@@ -113,6 +113,10 @@ impl FrameInfo {
         self.refinement.refined()
     }
 
+    pub fn terminal(self) -> bool {
+        self.refinement.terminal()
+    }
+
     pub fn stable(self) -> bool {
         self.drawn
             && self.settled
@@ -124,7 +128,7 @@ impl FrameInfo {
     }
 
     pub fn presentable(self) -> bool {
-        self.stable() && self.refinement.refined()
+        self.stable() && self.refinement.terminal()
     }
 }
 
@@ -192,7 +196,7 @@ pub struct Delivery {
 
 impl Delivery {
     pub const IMMEDIATE: Self = Self {
-        budget: crate::residual::DISPLAY_BUDGET,
+        budget: crate::residual::CAPTURE_BUDGET,
         judge: true,
         awaits: false,
         holds: false,
@@ -1795,7 +1799,7 @@ impl Renderer {
         let target = self
             .targets
             .current(slot)
-            .expect("a drawn frame holds a target");
+            .ok_or_else(|| "the slot holds no drawn frame to present".to_string())?;
         let size = target.size;
         let mut upload = grana_gpu::Upload::new();
         self.present.write_wide(&mut upload, exposure, transparent);
@@ -1851,7 +1855,7 @@ impl Renderer {
         readback.register();
         let mapped = readback
             .take_with(device, Poll::Await, |_, view| view.to_vec())?
-            .expect("an awaited readback resolves");
+            .ok_or_else(|| "the awaited readback did not resolve".to_string())?;
         let counts = bytemuck::cast_slice::<u8, u32>(&mapped[..bytes as usize]).to_vec();
         Ok(self.residence.sampled(resources.arena.first(), &counts))
     }
@@ -1868,7 +1872,7 @@ impl Renderer {
         let size = self
             .targets
             .current(slot)
-            .expect("a drawn frame holds a target")
+            .ok_or_else(|| "the slot holds no drawn frame to present".to_string())?
             .size;
         let texture = crate::image::target(device, size);
         let view = texture.create_view(&TextureViewDescriptor::default());

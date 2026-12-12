@@ -1,5 +1,6 @@
 use std::io::{Read, Write};
-use std::sync::atomic::{AtomicBool, Ordering};
+
+use grana_sync::Cancel;
 
 use crate::{
     FAULT_CANCELLED, FAULT_LENGTH, FAULT_TAG, FAULT_TRAILING, FAULT_TRUNCATED, FAULT_UTF8,
@@ -14,7 +15,7 @@ enum Source<'a> {
 pub struct Decoder<'a> {
     source: Source<'a>,
     remaining: usize,
-    cancel: Option<&'a AtomicBool>,
+    cancel: Option<&'a Cancel>,
     report: Option<&'a mut dyn FnMut(usize)>,
     steps: usize,
 }
@@ -33,7 +34,7 @@ impl<'a> Decoder<'a> {
     pub fn stream(
         source: &'a mut dyn Read,
         length: usize,
-        cancel: &'a AtomicBool,
+        cancel: &'a Cancel,
         report: &'a mut dyn FnMut(usize),
     ) -> Self {
         Self {
@@ -181,10 +182,7 @@ impl<'a> Decoder<'a> {
     }
 
     fn take(&mut self, bytes: &mut [u8]) -> Result<(), Fault> {
-        if self
-            .cancel
-            .is_some_and(|cancel| cancel.load(Ordering::Relaxed))
-        {
+        if self.cancel.is_some_and(Cancel::cancelled) {
             return Err(FAULT_CANCELLED);
         }
         match &mut self.source {

@@ -1,6 +1,6 @@
+use grana_sync::Cancel;
 use std::ops::Range;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
 
 use grana_analysis::{
     CLOSE_HALO, CUBE, CubeSet, PAD, TraceBand, TraceVoxel, Tracer, close_slab, offset, trace_halo,
@@ -70,7 +70,7 @@ impl TraceRequest {
 pub fn trace(
     reader: &Channels,
     request: TraceRequest,
-    cancel: &AtomicBool,
+    cancel: &Cancel,
     sink: &mut dyn FnMut(SurfaceEvent),
 ) -> Result<(), Fault> {
     let pyramid = reader.pyramid();
@@ -134,7 +134,7 @@ pub fn trace(
     let mut done = 0usize;
     let mut z = 0u32;
     while z < dims[2] {
-        if cancel.load(Ordering::Relaxed) {
+        if cancel.cancelled() {
             return Ok(());
         }
         let (top, reach) = band_reach(z, band, halo, dims[2]);
@@ -157,7 +157,7 @@ pub fn trace(
             },
         );
         for channel in intensity_channels.iter().copied() {
-            if cancel.load(Ordering::Relaxed) {
+            if cancel.cancelled() {
                 return Ok(());
             }
             let cubes = closing.cubes();
@@ -178,7 +178,7 @@ pub fn trace(
         closing.release(top.saturating_sub(halo));
         z = top;
     }
-    if cancel.load(Ordering::Relaxed) {
+    if cancel.cancelled() {
         return Ok(());
     }
     let Some(traced) = tracer.finish() else {

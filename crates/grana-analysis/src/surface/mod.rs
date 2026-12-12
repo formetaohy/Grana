@@ -1,3 +1,4 @@
+use grana_sync::Cancel;
 mod assemble;
 mod band;
 mod bits;
@@ -14,7 +15,7 @@ mod tile;
 
 use std::ops::Range;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 use grana_i18n::Fault;
 use grana_object::{SurfaceSet, TopologyGeometry};
@@ -504,7 +505,7 @@ impl SurfaceBuilder {
     pub fn scan(
         mut self,
         budget: Budget,
-        cancel: &AtomicBool,
+        cancel: &Cancel,
         roi: Option<&Mask>,
         progress: &mut dyn FnMut(usize, usize),
         sources: Sources<'_>,
@@ -553,7 +554,7 @@ impl SurfaceBuilder {
             .build(&mut report)?
         };
         let Some(DetectionBuild { image, field }) = build else {
-            return Ok(if cancel.load(Ordering::Relaxed) {
+            return Ok(if cancel.cancelled() {
                 SurfaceScan::Cancelled
             } else {
                 SurfaceScan::Empty
@@ -742,7 +743,7 @@ enum PassOutcome {
 }
 
 struct Inputs<'a> {
-    cancel: &'a AtomicBool,
+    cancel: &'a Cancel,
     progress: &'a mut dyn FnMut(usize, usize),
     measure: &'a Measure<'a>,
     source: &'a DetectionSource<'a>,
@@ -760,7 +761,7 @@ fn run_pass(
 ) -> Result<PassOutcome, Fault> {
     let total = pass.total();
     let per_row = pass.plan.tiles[0] as usize * pass.plan.tiles[1] as usize;
-    let stop = AtomicBool::new(false);
+    let stop = Cancel::new();
     let cancel = inputs.cancel;
     let measure = inputs.measure;
     let solid = inputs.solid;
@@ -800,7 +801,7 @@ fn run_pass(
                 Delivery::Progress { .. } => Ok(()),
                 Delivery::Unit { index, value } => match value {
                     TileResult::Cancelled => {
-                        stop.store(true, Ordering::Relaxed);
+                        stop.trigger();
                         refused = true;
                         Ok(())
                     }
@@ -826,8 +827,8 @@ fn run_pass(
     Ok(PassOutcome::Done(Box::new(assembler.topology())))
 }
 
-fn halted(cancel: &AtomicBool, stop: &AtomicBool) -> bool {
-    cancel.load(Ordering::Relaxed) || stop.load(Ordering::Relaxed)
+fn halted(cancel: &Cancel, stop: &Cancel) -> bool {
+    cancel.cancelled() || stop.cancelled()
 }
 
 pub(crate) fn find(nodes: &mut [Node], node: u32) -> u32 {

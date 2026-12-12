@@ -2,7 +2,7 @@ use std::fs::{self, File, OpenOptions};
 use std::io::{BufWriter, Read, Write};
 use std::path::Path;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
 #[cfg(unix)]
@@ -10,6 +10,7 @@ use std::os::unix::fs::FileExt;
 #[cfg(windows)]
 use std::os::windows::fs::FileExt;
 
+use grana_sync::Cancel;
 use xxhash_rust::xxh3::Xxh3;
 
 use crate::Error;
@@ -23,7 +24,7 @@ const ATTEMPTS: usize = 4;
 pub(crate) fn fetch(
     asset: &Asset,
     target: &Path,
-    cancel: &AtomicBool,
+    cancel: &Cancel,
     progress: &mut dyn FnMut(u64, u64),
 ) -> Result<(), Error> {
     if let Some(parent) = target.parent() {
@@ -59,7 +60,7 @@ fn agent() -> ureq::Agent {
 fn segmented(
     asset: &Asset,
     staging: &Path,
-    cancel: &AtomicBool,
+    cancel: &Cancel,
     progress: &mut dyn FnMut(u64, u64),
 ) -> Result<Option<String>, Error> {
     let probe = match agent().get(asset.url).header("Range", "bytes=0-0").call() {
@@ -79,12 +80,12 @@ fn segmented(
     file.set_len(asset.length)
         .map_err(|error| Error::storage(format!("`{}`: {error}", staging.display())))?;
     let next = Arc::new(AtomicU64::new(0));
-    let aborted = Arc::new(AtomicBool::new(false));
+    let aborted = Cancel::new();
     let written = Arc::new(AtomicU64::new(0));
     let mut handles = Vec::with_capacity(WORKERS);
     for _ in 0..WORKERS {
         let next = Arc::clone(&next);
-        let aborted = Arc::clone(&aborted);
+        let aborted = aborted.clone();
         let written = Arc::clone(&written);
         let url = asset.url;
         let total = asset.length;
@@ -94,12 +95,12 @@ fn segmented(
             let file = match OpenOptions::new().write(true).open(&path) {
                 Ok(file) => file,
                 Err(error) => {
-                    aborted.store(true, Ordering::SeqCst);
+                    aborted.trigger();
                     return Err(Error::storage(format!("`{}`: {error}", path.display())));
                 }
             };
             loop {
-                if aborted.load(Ordering::SeqCst) {
+                if aborted.cancelled() {
                     break;
                 }
                 let start = next.fetch_add(CHUNK, Ordering::SeqCst);
@@ -153,13 +154,13 @@ fn segmented(
                     }
                 }
                 let Some(data) = data else {
-                    aborted.store(true, Ordering::SeqCst);
+                    aborted.trigger();
                     return Err(Error::download(format!(
                         "the byte range {start}-{end} never arrived"
                     )));
                 };
                 if let Err(error) = write_at(&file, &data, start) {
-                    aborted.store(true, Ordering::SeqCst);
+                    aborted.trigger();
                     return Err(Error::storage(format!("`{}`: {error}", path.display())));
                 }
                 written.fetch_add(data.len() as u64, Ordering::SeqCst);
@@ -175,8 +176,8 @@ fn segmented(
             written.load(Ordering::SeqCst).min(asset.length),
             asset.length,
         );
-        if cancel.load(Ordering::Relaxed) {
-            aborted.store(true, Ordering::SeqCst);
+        if cancel.cancelled() {
+            aborted.trigger();
             break;
         }
         std::thread::sleep(Duration::from_millis(16));
@@ -201,7 +202,7 @@ fn segmented(
     if let Some(payload) = panicked {
         std::panic::resume_unwind(payload);
     }
-    if cancel.load(Ordering::Relaxed) {
+    if cancel.cancelled() {
         return Err(Error::Cancelled);
     }
     if let Some(error) = failure {
@@ -220,7 +221,7 @@ fn segmented(
 fn stream(
     asset: &Asset,
     staging: &Path,
-    cancel: &AtomicBool,
+    cancel: &Cancel,
     progress: &mut dyn FnMut(u64, u64),
 ) -> Result<String, Error> {
     let response = agent()
@@ -242,7 +243,7 @@ fn stream(
     let mut buffer = vec![0u8; BUFFER];
     let mut written = 0u64;
     loop {
-        if cancel.load(Ordering::Relaxed) {
+        if cancel.cancelled() {
             drop(writer);
             return Err(Error::Cancelled);
         }

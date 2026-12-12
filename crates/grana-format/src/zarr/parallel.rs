@@ -1,4 +1,5 @@
-use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
+use grana_sync::Cancel;
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::time::Duration;
 
 const REPORT: Duration = Duration::from_millis(40);
@@ -30,13 +31,13 @@ pub(crate) fn write_each(
     let done = AtomicUsize::new(0);
     let bytes = AtomicU64::new(0);
     let active = AtomicUsize::new(threads);
-    let stopped = AtomicBool::new(false);
+    let stopped = Cancel::new();
     let failure = std::thread::scope(|scope| {
         let mut handles = Vec::with_capacity(threads);
         for _ in 0..threads {
             handles.push(scope.spawn(|| -> Result<(), String> {
                 let _active = Active(&active);
-                while !stopped.load(Ordering::Relaxed) {
+                while !stopped.cancelled() {
                     let index = next.fetch_add(1, Ordering::Relaxed);
                     if index >= count {
                         break;
@@ -47,7 +48,7 @@ pub(crate) fn write_each(
                             done.fetch_add(1, Ordering::Relaxed);
                         }
                         Err(detail) => {
-                            stopped.store(true, Ordering::Relaxed);
+                            stopped.trigger();
                             return Err(detail);
                         }
                     }

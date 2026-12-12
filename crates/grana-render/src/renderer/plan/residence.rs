@@ -352,6 +352,10 @@ impl SlotPlan {
             ..Self::default()
         }
     }
+
+    fn incomplete(&self) -> bool {
+        self.planned && (!self.verified || self.absent > 0)
+    }
 }
 
 pub(crate) struct Residence {
@@ -1009,7 +1013,9 @@ impl Residence {
     }
 
     pub(crate) fn pending(&self) -> bool {
-        self.planned && (!self.verified || self.absent > 0 || !self.refreshes.is_empty())
+        self.active.incomplete()
+            || self.saved.values().any(SlotPlan::incomplete)
+            || (self.planned && !self.refreshes.is_empty())
     }
 
     fn prefetch_ready(&self, delivery: Delivery, spare: usize) -> bool {
@@ -1347,5 +1353,32 @@ impl Residence {
             levels.push(level_stats);
         }
         crate::Sampled { levels, total }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn pending_unions_the_saved_slot_plans() {
+        let mut residence = Residence::new();
+        assert!(!residence.pending());
+        residence.saved.insert(
+            SlotId::new(1),
+            SlotPlan {
+                planned: true,
+                verified: false,
+                ..SlotPlan::default()
+            },
+        );
+        assert!(residence.pending(), "a saved incomplete plan is pending");
+        if let Some(plan) = residence.saved.get_mut(&SlotId::new(1)) {
+            plan.verified = true;
+        }
+        assert!(
+            !residence.pending(),
+            "a completed saved plan is not pending"
+        );
     }
 }

@@ -53,6 +53,17 @@ impl Geometry {
             Error::metadata(path, format!("image '{}' has no channels", node.path))
         })?;
         let fmt = sample_format(first, path)?;
+        for channel in &node.channels[1..] {
+            if sample_format(channel, path)? != fmt {
+                return Err(Error::unsupported(
+                    path,
+                    format!(
+                        "image '{}' stores its channels in different sample formats",
+                        node.path
+                    ),
+                ));
+            }
+        }
         let lambda = node.count(Axis::Lambda);
         let size_c = u32::try_from(node.channels.len())
             .ok()
@@ -303,4 +314,42 @@ pub(crate) fn interval_of(node: &ImageNode) -> f32 {
             (value.is_finite() && value > 0.0).then_some(value)
         })
         .unwrap_or(1.0)
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::Path;
+
+    use super::*;
+    use crate::lif::xml::ChannelDesc;
+
+    fn channel(resolution_bits: u32) -> ChannelDesc {
+        ChannelDesc {
+            data_type: 0,
+            resolution_bits,
+            bytes_inc: 2,
+            lut_name: String::new(),
+            dye_name: None,
+            channel_tag: 0,
+        }
+    }
+
+    #[test]
+    fn mixed_channel_formats_are_rejected() {
+        let node = ImageNode {
+            path: "mixed".to_string(),
+            memory_block_id: String::new(),
+            channels: vec![channel(8), channel(16)],
+            dimensions: Vec::new(),
+            hardware: crate::lif::xml::Hardware::default(),
+            tile_scan: None,
+            flim: None,
+            external: None,
+        };
+        let error = Geometry::of(&node, Path::new("mixed.lif")).expect_err("mixed formats fail");
+        assert!(
+            error.to_string().contains("different sample formats"),
+            "{error}"
+        );
+    }
 }

@@ -1,12 +1,12 @@
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
 
 use grana_engine::RenderedScene;
 use grana_gpu::{Claim, Consumer, Headless, Pipelines};
 use grana_render::{FrameBudget, Renderer};
 use grana_scene::Scene;
+use grana_sync::Cancel;
 use grana_ui::Ui;
 use grana_volume::{PackedBrick, RequestSet};
 use rayon::prelude::*;
@@ -79,7 +79,7 @@ impl Offline {
     pub fn run(
         &mut self,
         task: Task,
-        cancel: &AtomicBool,
+        cancel: &Cancel,
         progress: &mut dyn FnMut(u32, u32),
     ) -> Outcome {
         let Task {
@@ -285,7 +285,7 @@ impl Offline {
         let mut keys = grana_engine::KeyCache::new();
         loop {
             let wake = std::time::Instant::now();
-            if cancel.load(Ordering::Relaxed) {
+            if cancel.cancelled() {
                 export.discard();
                 return Outcome::Cancelled;
             }
@@ -341,7 +341,7 @@ impl Offline {
                         return Outcome::Failed { detail: fault };
                     }
                 }
-                if cancel.load(Ordering::Relaxed) {
+                if cancel.cancelled() {
                     export.discard();
                     return Outcome::Cancelled;
                 }

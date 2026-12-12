@@ -1,8 +1,7 @@
 use std::path::Path;
 use std::sync::Arc;
-use std::sync::atomic::AtomicBool;
 
-use grana_sync::{Mutex, MutexGuard};
+use grana_sync::{Cancel, Mutex, MutexGuard};
 
 use grana_display::OutputSize;
 use grana_offline::{Destination, Offline, Outcome, Plan, Pose, Task};
@@ -63,7 +62,7 @@ impl Capture for OfflineCapture {
         channels: &Channels,
         scene: &Scene,
         request: &CaptureRequest,
-        cancel: &AtomicBool,
+        cancel: &Cancel,
         path: &Path,
     ) -> Result<(), grana_i18n::Fault> {
         let mut slot = self.state()?;

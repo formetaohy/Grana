@@ -129,6 +129,50 @@ fn superseded(shared: &Shared, generation: u64, time: u32, cancel: &Cancel) -> b
         || !shared.live(time)
 }
 
+struct Losses {
+    generation: u64,
+    pending: Mutex<HashSet<BrickRequest>>,
+    events: Sender<Event>,
+}
+
+impl Losses {
+    fn track(generation: u64, batch: &[BrickRequest], events: Sender<Event>) -> Arc<Self> {
+        Arc::new(Self {
+            generation,
+            pending: Mutex::new(batch.iter().copied().collect()),
+            events,
+        })
+    }
+
+    fn discard(&self, request: &BrickRequest) {
+        self.pending.lock_or_reset(|_| {}).remove(request);
+    }
+
+    fn report(request: BrickRequest, generation: u64, events: &Sender<Event>) {
+        if !events.offer(Event::ReadFailed {
+            generation,
+            request,
+            detail: "the brick read task was lost".to_string(),
+            retryable: true,
+        }) {
+            grana_log::alert!(
+                "the brick read task for level {} at {:?} was lost and its report could not be queued",
+                request.level,
+                request.coord
+            );
+        }
+    }
+}
+
+impl Drop for Losses {
+    fn drop(&mut self) {
+        let pending = self.pending.lock_or_reset(|_| {});
+        for request in pending.iter() {
+            Self::report(*request, self.generation, &self.events);
+        }
+    }
+}
+
 impl Loader {
     pub fn file(path: PathBuf) -> Self {
         Self::file_series(path, 0)
@@ -241,9 +285,12 @@ impl Loader {
             let shared = Arc::clone(&self.shared);
             let events = self.sender.clone();
             let failed = self.sender.clone();
+            let losses = Losses::track(generation, &batch, self.sender.clone());
+            let tracked = Arc::clone(&losses);
             match self
                 .reader
                 .try_submit_batch(priority, batch, BATCH, move |cancel, request| {
+                    tracked.discard(&request);
                     let outcome = grana_exec::contain(|| {
                         read(request, generation, &shared, cancel, &events);
                     });
@@ -261,19 +308,32 @@ impl Loader {
                 }) {
                 Ok((_, unsent)) => {
                     for request in unsent {
-                        let held = match self.shared.shed(request) {
-                            Ok(held) => held,
+                        losses.discard(&request);
+                        match self.shared.shed(request) {
+                            Ok(true) => {}
+                            Ok(false) => {
+                                if !failed.offer(Event::ReadFailed {
+                                    generation,
+                                    request,
+                                    detail: "the loader shed queue is full".to_string(),
+                                    retryable: true,
+                                }) {
+                                    grana_log::alert!(
+                                        "the shed overflow report for level {} at {:?} could not be queued",
+                                        request.level,
+                                        request.coord
+                                    );
+                                }
+                            }
                             Err(fault) => {
                                 grana_log::alert!("{fault}");
                                 failed.offer(Event::Failed(fault));
-                                continue;
                             }
-                        };
-                        assert!(held, "the shed queue holds every in-flight brick");
+                        }
                     }
                 }
                 Err(fault) => {
-                    failed.send(Event::Failed(fault));
+                    failed.offer(Event::Failed(fault));
                 }
             }
         }
@@ -366,18 +426,6 @@ fn open(
         });
     }
     let format = reader.format().expect("a file image declares its format");
-    let fingerprint = if remote {
-        None
-    } else {
-        match reader.fingerprint() {
-            Ok(fingerprint) => Some(fingerprint),
-            Err(detail) => {
-                return fail(grana_i18n::Fault::DatasetFingerprint {
-                    detail: detail.to_string(),
-                });
-            }
-        }
-    };
     let (labels, labels_error) = match reader.labels() {
         Ok(labels) => (labels.names().map(str::to_string).collect(), None),
         Err(detail) => (
@@ -404,7 +452,7 @@ fn open(
         format: Some(format),
         series: reader.series().to_vec(),
         selected: reader.selected(),
-        fingerprint,
+        fingerprint: None,
         remote,
         labels,
         labels_error,
@@ -439,9 +487,7 @@ fn open(
     if !sender.send_until(opened, &stopped) {
         return;
     }
-    if fingerprint.is_none() {
-        fingerprint_scan(image, Arc::clone(shared), sender, lane);
-    }
+    fingerprint_scan(image, Arc::clone(shared), sender, lane);
 }
 
 fn fingerprint_scan(
@@ -602,5 +648,35 @@ fn read(
                 stopped,
             );
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn shared() -> Shared {
+        Shared {
+            time: AtomicU32::new(0),
+            frames: AtomicU32::new(0),
+            drifts: RwLock::new(Drifts::new()),
+            channels: RwLock::new(None),
+            generation: AtomicU64::new(0),
+            wanted: RwLock::new(HashSet::new()),
+            planned: Mutex::new(Vec::new()),
+            shed: Mutex::new(Vec::new()),
+            closed: AtomicBool::new(false),
+        }
+    }
+
+    #[test]
+    fn a_full_shed_reports_overflow_instead_of_holding() {
+        let shared = shared();
+        for index in 0..SHED_CAPACITY as u32 {
+            let request = BrickRequest::new(0, 0, grana_volume::BrickCoord::new(index, 0, 0));
+            assert_eq!(shared.shed(request), Ok(true));
+        }
+        let extra = BrickRequest::new(0, 0, grana_volume::BrickCoord::new(u32::MAX, 0, 0));
+        assert_eq!(shared.shed(extra), Ok(false));
     }
 }

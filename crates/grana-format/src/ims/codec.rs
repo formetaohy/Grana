@@ -1,8 +1,9 @@
-use std::io::{Cursor, Read};
+use std::io::Read;
 
 pub(crate) const FILTER_DEFLATE: u16 = 1;
 pub(crate) const FILTER_SHUFFLE: u16 = 2;
 pub(crate) const FILTER_FLETCHER32: u16 = 3;
+pub(crate) const FILTER_SZIP: u16 = 4;
 pub(crate) const FILTER_BLOSC: u16 = 32001;
 pub(crate) const FILTER_LZ4: u16 = 32004;
 pub(crate) const FILTER_BITSHUFFLE: u16 = 32008;
@@ -14,6 +15,7 @@ pub(crate) fn supported(filter: u16) -> bool {
         FILTER_DEFLATE
             | FILTER_SHUFFLE
             | FILTER_FLETCHER32
+            | FILTER_SZIP
             | FILTER_BLOSC
             | FILTER_LZ4
             | FILTER_BITSHUFFLE
@@ -27,6 +29,7 @@ pub(crate) fn unfilter(
     mask: u32,
     element_size: usize,
     expected: usize,
+    zstd: &mut crate::zstd::Decoder,
 ) -> Result<Vec<u8>, String> {
     for (index, (id, client_data)) in filters.iter().enumerate().rev() {
         if index < 32 && mask & (1 << index) != 0 {
@@ -36,7 +39,9 @@ pub(crate) fn unfilter(
             FILTER_DEFLATE => inflate(&data, expected)?,
             FILTER_BLOSC => blosc_decompress(&data, expected)?,
             FILTER_LZ4 => hdf5_lz4_decode(&data, expected)?,
-            FILTER_ZSTD => zstd_frame_decode(&data, expected)?,
+            FILTER_ZSTD => zstd_frame_decode(&data, expected, zstd)?,
+            FILTER_SZIP => crate::szip::decode(&data, client_data, expected)
+                .map_err(|detail| format!("the SZIP chunk cannot be decoded: {detail}"))?,
             FILTER_SHUFFLE => {
                 let width = client_data
                     .first()
@@ -45,13 +50,21 @@ pub(crate) fn unfilter(
                 unshuffle(&data, width)?
             }
             FILTER_FLETCHER32 => fletcher32_strip(&data)?,
-            FILTER_BITSHUFFLE => bitunshuffle_filter(&data, client_data, element_size, expected)?,
+            FILTER_BITSHUFFLE => {
+                bitunshuffle_filter(&data, client_data, element_size, expected, zstd)?
+            }
             other => {
                 return Err(format!(
                     "the chunk uses the unsupported HDF5 filter {other}"
                 ));
             }
         };
+    }
+    if data.len() != expected {
+        return Err(format!(
+            "the chunk decodes to {} bytes instead of the declared {expected}",
+            data.len()
+        ));
     }
     Ok(data)
 }
@@ -93,9 +106,9 @@ fn blosc_decompress(data: &[u8], expected: usize) -> Result<Vec<u8>, String> {
 }
 
 fn inflate(data: &[u8], expected: usize) -> Result<Vec<u8>, String> {
-    let cap = (expected as u64).saturating_add(8);
+    let cap = (expected as u64).saturating_add(4);
     let decoder = flate2::read::ZlibDecoder::new(data);
-    let mut out = Vec::new();
+    let mut out = Vec::with_capacity(expected);
     decoder
         .take(cap + 1)
         .read_to_end(&mut out)
@@ -197,14 +210,19 @@ fn hdf5_lz4_decode(data: &[u8], expected: usize) -> Result<Vec<u8>, String> {
     Ok(out)
 }
 
-fn zstd_frame_decode(data: &[u8], expected: usize) -> Result<Vec<u8>, String> {
+fn zstd_frame_decode(
+    data: &[u8],
+    expected: usize,
+    decoder: &mut crate::zstd::Decoder,
+) -> Result<Vec<u8>, String> {
     let frame_len = zstd::zstd_safe::find_frame_compressed_size(data)
         .map_err(|error| format!("the zstd chunk cannot be decoded: {error}"))?
         as usize;
     if frame_len == 0 || frame_len > data.len() {
         return Err("the zstd chunk cannot be decoded: no complete frame".to_string());
     }
-    let decoded = decode_zstd_bounded(&data[..frame_len], expected)
+    let decoded = decoder
+        .decode(&data[..frame_len], expected)
         .map_err(|error| format!("the zstd chunk cannot be decoded: {error}"))?;
     if decoded.len() != expected {
         return Err(format!(
@@ -215,16 +233,12 @@ fn zstd_frame_decode(data: &[u8], expected: usize) -> Result<Vec<u8>, String> {
     Ok(decoded)
 }
 
-fn decode_zstd_bounded(data: &[u8], limit: usize) -> Result<Vec<u8>, String> {
-    let mut decoder =
-        zstd::stream::Decoder::new(Cursor::new(data)).map_err(|error| error.to_string())?;
-    let mut out = Vec::new();
-    decoder
-        .by_ref()
-        .take(limit.saturating_add(1) as u64)
-        .read_to_end(&mut out)
-        .map_err(|error| error.to_string())?;
-    Ok(out)
+fn decode_zstd_bounded(
+    data: &[u8],
+    limit: usize,
+    decoder: &mut crate::zstd::Decoder,
+) -> Result<Vec<u8>, String> {
+    decoder.decode(data, limit)
 }
 
 fn blocked_decompress(
@@ -232,6 +246,7 @@ fn blocked_decompress(
     elem_size: usize,
     expected: usize,
     zstd: bool,
+    decoder: &mut crate::zstd::Decoder,
 ) -> Result<(Vec<u8>, usize), String> {
     let kind = if zstd { "ZSTD" } else { "LZ4" };
     if !expected.is_multiple_of(elem_size) {
@@ -265,12 +280,20 @@ fn blocked_decompress(
     let mut at = 12usize;
     let mut left = expected / elem_size;
     while left >= block_elems {
-        at = decode_block(data, at, &mut out, block_elems * elem_size, zstd, kind)?;
+        at = decode_block(
+            data,
+            at,
+            &mut out,
+            block_elems * elem_size,
+            zstd,
+            kind,
+            decoder,
+        )?;
         left -= block_elems;
     }
     let partial = left - left % 8;
     if partial > 0 {
-        at = decode_block(data, at, &mut out, partial * elem_size, zstd, kind)?;
+        at = decode_block(data, at, &mut out, partial * elem_size, zstd, kind, decoder)?;
         left -= partial;
     }
     if left > 0 {
@@ -292,6 +315,7 @@ fn decode_block(
     want: usize,
     zstd: bool,
     kind: &str,
+    decoder: &mut crate::zstd::Decoder,
 ) -> Result<usize, String> {
     if at + 4 > data.len() {
         return Err(format!(
@@ -305,7 +329,7 @@ fn decode_block(
     }
     let payload = &data[at..at + packed];
     let decoded = if zstd {
-        decode_zstd_bounded(payload, want)
+        decode_zstd_bounded(payload, want, decoder)
             .map_err(|error| format!("the bitshuffle ZSTD block cannot be decoded: {error}"))?
     } else {
         lz4_flex::block::decompress(payload, want)
@@ -330,6 +354,7 @@ fn bitunshuffle_filter(
     client_data: &[u32],
     element_size: usize,
     expected: usize,
+    decoder: &mut crate::zstd::Decoder,
 ) -> Result<Vec<u8>, String> {
     let elem_size = client_data
         .get(2)
@@ -351,10 +376,13 @@ fn bitunshuffle_filter(
             if !expected.is_multiple_of(elem_size) {
                 return Err("the bitshuffle chunk does not divide into elements".to_string());
             }
-            (data[..expected.min(data.len())].to_vec(), block)
+            if data.len() < expected {
+                return Err("the bitshuffle chunk ends inside its elements".to_string());
+            }
+            (data[..expected].to_vec(), block)
         }
-        2 => blocked_decompress(data, elem_size, expected, false)?,
-        3 => blocked_decompress(data, elem_size, expected, true)?,
+        2 => blocked_decompress(data, elem_size, expected, false, decoder)?,
+        3 => blocked_decompress(data, elem_size, expected, true, decoder)?,
         other => {
             return Err(format!(
                 "the bitshuffle chunk uses the unsupported compression {other}"
@@ -479,9 +507,67 @@ mod tests {
     fn blosc_filter_roundtrips_the_payload() {
         let payload: Vec<u8> = (0..2048u16).flat_map(u16::to_le_bytes).collect();
         let frame = blosc_frame(&payload, 2);
-        let decoded = unfilter(frame, &[(FILTER_BLOSC, vec![5, 1, 2])], 0, 2, payload.len())
-            .expect("the blosc chunk decodes");
+        let decoded = unfilter(
+            frame,
+            &[(FILTER_BLOSC, vec![5, 1, 2])],
+            0,
+            2,
+            payload.len(),
+            &mut crate::zstd::Decoder::new(),
+        )
+        .expect("the blosc chunk decodes");
         assert_eq!(decoded, payload);
+    }
+
+    fn zlib(payload: &[u8]) -> Vec<u8> {
+        use std::io::Write;
+        let mut encoder = flate2::write::ZlibEncoder::new(Vec::new(), flate2::Compression::fast());
+        encoder.write_all(payload).expect("zlib encodes");
+        encoder.finish().expect("zlib finishes")
+    }
+
+    #[test]
+    fn deflate_longer_than_the_chunk_is_rejected() {
+        let payload = vec![3u8; 108];
+        let decoded = unfilter(
+            zlib(&payload),
+            &[(FILTER_DEFLATE, vec![])],
+            0,
+            2,
+            100,
+            &mut crate::zstd::Decoder::new(),
+        );
+        assert!(decoded.is_err(), "an overlong deflate chunk is rejected");
+    }
+
+    #[test]
+    fn deflate_wrapping_fletcher_roundtrips() {
+        let payload: Vec<u8> = (0..100u32).map(|index| (index % 7) as u8).collect();
+        let mut staged = payload.clone();
+        staged.extend_from_slice(&fletcher32(&payload).to_le_bytes());
+        let decoded = unfilter(
+            zlib(&staged),
+            &[(FILTER_FLETCHER32, vec![]), (FILTER_DEFLATE, vec![])],
+            0,
+            2,
+            payload.len(),
+            &mut crate::zstd::Decoder::new(),
+        )
+        .expect("the filter chain decodes");
+        assert_eq!(decoded, payload);
+    }
+
+    #[test]
+    fn bitshuffle_raw_shorter_than_the_chunk_is_rejected() {
+        let decoded = unfilter(
+            vec![0u8; 8],
+            &[(FILTER_BITSHUFFLE, vec![0, 0, 2, 8, 0])],
+            0,
+            2,
+            16,
+            &mut crate::zstd::Decoder::new(),
+        );
+        assert!(decoded.is_err(), "a short raw bitshuffle chunk is rejected");
     }
 
     #[test]
@@ -495,7 +581,67 @@ mod tests {
             0,
             2,
             payload.len(),
+            &mut crate::zstd::Decoder::new(),
         );
         assert!(rejected.is_err(), "a truncated blosc frame is rejected");
+    }
+
+    #[test]
+    fn szip_golden_chunks_decode_to_the_row_col_grid() {
+        use std::io::{Read, Seek};
+        use std::path::PathBuf;
+
+        let path =
+            PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/h5repack_szip.h5");
+        let file = hdf5_pure::File::open(&path).expect("the golden file opens");
+        let dataset = file.dataset("dset_szip").expect("the dataset opens");
+        let chunks = dataset.chunks().expect("the chunk index reads");
+        assert_eq!(chunks.len(), 4, "the dataset holds four chunks");
+        let filters: Vec<(u16, Vec<u32>)> = dataset
+            .filter_pipeline()
+            .into_iter()
+            .map(|filter| (filter.id, filter.client_data))
+            .collect();
+        assert_eq!(filters, vec![(FILTER_SZIP, vec![169, 8, 32, 10])]);
+        let chunk_bytes = 20 * 10 * 4;
+        let mut raw_file = std::fs::File::open(&path).expect("the golden file reads");
+        let mut grid = vec![0i32; 40 * 20];
+        for chunk in &chunks {
+            let mut compressed = vec![0u8; chunk.storage_size as usize];
+            raw_file
+                .seek(std::io::SeekFrom::Start(chunk.address))
+                .expect("the chunk position seeks");
+            raw_file
+                .read_exact(&mut compressed)
+                .expect("the chunk bytes read");
+            let decoded = unfilter(
+                compressed,
+                &filters,
+                chunk.filter_mask,
+                4,
+                chunk_bytes,
+                &mut crate::zstd::Decoder::new(),
+            )
+            .expect("the szip chunk decodes");
+            let (rows, cols) = (chunk.offset[0] as usize, chunk.offset[1] as usize);
+            for row in 0..20usize {
+                for col in 0..10usize {
+                    let at = (row * 10 + col) * 4;
+                    let sample = i32::from_le_bytes(
+                        decoded[at..at + 4].try_into().expect("four sample bytes"),
+                    );
+                    grid[(rows + row) * 20 + cols + col] = sample;
+                }
+            }
+        }
+        for row in 0..40usize {
+            for col in 0..20usize {
+                assert_eq!(
+                    grid[row * 20 + col],
+                    (row * 20 + col) as i32,
+                    "pixel ({row}, {col})"
+                );
+            }
+        }
     }
 }

@@ -17,6 +17,7 @@ grana-i18n = { workspace = true }
 grana-log = { workspace = true }
 grana-store = { workspace = true }
 grana-display = { workspace = true }
+grana-exec = { workspace = true }
 grana-localization = { workspace = true }
 grana-measure = { workspace = true }
 grana-object = { workspace = true }

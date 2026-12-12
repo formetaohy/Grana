@@ -7,7 +7,7 @@ pub(crate) const BINS: usize = 4096;
 #[derive(Clone, Debug)]
 pub struct Histogram {
     range: Intensity,
-    counts: Vec<u32>,
+    counts: Vec<u64>,
     cumulative: OnceLock<Vec<u64>>,
     digest: OnceLock<u64>,
 }
@@ -63,7 +63,7 @@ impl Histogram {
             mix(u64::from(self.range.min().to_bits()));
             mix(u64::from(self.range.max().to_bits()));
             for count in &self.counts {
-                mix(u64::from(*count));
+                mix(*count);
             }
             value ^ (value >> 31)
         })
@@ -74,7 +74,7 @@ impl Histogram {
         self.cumulative.get_or_init(|| {
             let mut prefix = vec![0u64; BINS + 1];
             for (bin, count) in counts.iter().enumerate() {
-                prefix[bin + 1] = prefix[bin] + u64::from(*count);
+                prefix[bin + 1] = prefix[bin] + *count;
             }
             prefix
         })
@@ -112,16 +112,20 @@ impl Histogram {
                 self.range.min()
             };
         }
-        let kept = (f64::from(fraction) * mass as f64).round() as u64;
+        let kept = ((f64::from(fraction) * mass as f64).round() as u64).min(mass);
         let mut seen = 0u64;
         for step in 0..count {
             let bin = if above { BINS - 1 - step } else { step };
-            seen += u64::from(self.counts[bin]);
+            seen += self.counts[bin];
             if seen > kept {
                 return self.center(bin);
             }
         }
-        self.center(held)
+        if above {
+            self.range.min()
+        } else {
+            self.range.max()
+        }
     }
 
     fn mode(&self) -> usize {
@@ -151,11 +155,11 @@ impl Histogram {
         self.range
     }
 
-    pub fn bins(&self) -> &[u32] {
+    pub fn bins(&self) -> &[u64] {
         &self.counts
     }
 
-    pub fn peak(&self) -> u32 {
+    pub fn peak(&self) -> u64 {
         self.counts.iter().copied().max().unwrap_or(0)
     }
 
@@ -184,7 +188,7 @@ impl Histogram {
         let inner = ((f64::from(value - self.range.min()) / span) * BINS as f64 - bin as f64)
             .clamp(0.0, 1.0);
         let below = prefix[bin];
-        (below as f64 + f64::from(self.counts[bin]) * inner) / total as f64
+        (below as f64 + self.counts[bin] as f64 * inner) / total as f64
     }
 
     pub fn quantile(&self, fraction: f32) -> f32 {
@@ -204,7 +208,7 @@ impl Histogram {
             bin < BINS && self.counts[bin] > 0,
             "a quantile target falls inside a held bin"
         );
-        let count = u64::from(self.counts[bin]);
+        let count = self.counts[bin];
         let seen = prefix[bin];
         let inner = ((target - seen as f64) / count as f64).clamp(0.0, 1.0) as f32;
         (self.range.min() + (bin as f32 + inner) * width).clamp(self.range.min(), self.range.max())
@@ -228,7 +232,8 @@ impl Histogram {
                 continue;
             }
             let column = ((fraction * columns as f32) as usize).min(columns - 1);
-            profile[column] += count;
+            profile[column] =
+                profile[column].saturating_add((*count).min(u64::from(u32::MAX)) as u32);
         }
         profile
     }

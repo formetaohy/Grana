@@ -1,6 +1,7 @@
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use grana_i18n::Fault;
+use grana_sync::Cancel;
 
 use crate::local::{BLOCK, Field, admits};
 use crate::morphology;
@@ -289,7 +290,7 @@ struct MorphRun<'a> {
     admitted: Option<&'a Bits>,
     grid: &'a Grid,
     workers: usize,
-    cancel: &'a AtomicBool,
+    cancel: &'a Cancel,
 }
 
 impl MorphRun<'_> {

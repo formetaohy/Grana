@@ -1,6 +1,6 @@
 use grana_i18n::task::Label;
+use grana_sync::Cancel;
 use std::path::PathBuf;
-use std::sync::atomic::Ordering;
 
 use grana_image::{Plate, Source};
 use grana_raster::{Cell, Group, Sheet};
@@ -66,7 +66,7 @@ fn compose(
     plate: &Plate,
     base: &Source,
     path: &std::path::Path,
-    cancel: &std::sync::atomic::AtomicBool,
+    cancel: &Cancel,
     mut progress: impl FnMut(usize, usize),
 ) -> Result<PathBuf, grana_i18n::Fault> {
     let columns = plate.columns();
@@ -94,7 +94,7 @@ fn compose(
                 images.push(None);
                 continue;
             };
-            if cancel.load(Ordering::Relaxed) {
+            if cancel.cancelled() {
                 return Err(grana_i18n::Fault::Cancelled);
             }
             let source = field_source(base, field.series(), field.path());

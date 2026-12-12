@@ -255,6 +255,9 @@ fn bmp_header_of(head: &[u8], path: &Path, document: &Path) -> Result<BmpHeader,
     if planes != 1 {
         return Err(bad("the DIB header holds more than one plane"));
     }
+    if i32::try_from(width_raw).is_err() {
+        return Err(bad("the image width is negative"));
+    }
     if width_raw == 0 || height_raw == 0 {
         return Err(bad("the image covers no pixels"));
     }
@@ -284,11 +287,34 @@ fn bmp_decode(path: &Path, document: &Path) -> Result<StillImage, Error> {
     let header = bmp_header_of(&bytes, path, document)?;
     let row_stride = (header.width as usize * header.bit_count as usize).div_ceil(32) * 4;
     let pixel_bytes = header.bit_count as usize / 8;
-    let mut data = Vec::with_capacity(header.width as usize * header.height as usize * 3);
+    let pixels_end = row_stride
+        .checked_mul(header.height as usize)
+        .and_then(|body| header.data_offset.checked_add(body));
+    match pixels_end {
+        Some(end) if end <= bytes.len() => {}
+        _ => {
+            return Err(fault(
+                document,
+                path,
+                "the BMP pixels run past the file".to_string(),
+            ));
+        }
+    }
+    let capacity = (header.width as usize)
+        .checked_mul(header.height as usize)
+        .and_then(|pixels| pixels.checked_mul(3))
+        .ok_or_else(|| fault(document, path, "the BMP geometry overflows".to_string()))?;
+    let mut data = Vec::with_capacity(capacity);
     let palette: &[u8] = if header.bit_count == 8 {
         let start = 14 + header.header_size;
         let count = ((bytes.len().saturating_sub(start)) / 4).min(256);
-        &bytes[start..start + count * 4]
+        bytes.get(start..start + count * 4).ok_or_else(|| {
+            fault(
+                document,
+                path,
+                "the BMP palette runs past the file".to_string(),
+            )
+        })?
     } else {
         &[]
     };
@@ -355,4 +381,37 @@ fn bmp_decode(path: &Path, document: &Path) -> Result<StillImage, Error> {
         sample_bytes: 1,
         data,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn bmp_head(width: u32, height: i32) -> Vec<u8> {
+        let mut head = vec![0u8; 54];
+        head[0..2].copy_from_slice(b"BM");
+        head[10..14].copy_from_slice(&54u32.to_le_bytes());
+        head[14..18].copy_from_slice(&40u32.to_le_bytes());
+        head[18..22].copy_from_slice(&width.to_le_bytes());
+        head[22..26].copy_from_slice(&height.to_le_bytes());
+        head[26..28].copy_from_slice(&1u16.to_le_bytes());
+        head[28..30].copy_from_slice(&24u16.to_le_bytes());
+        head
+    }
+
+    #[test]
+    fn bmp_header_rejects_a_negative_width() {
+        let path = Path::new("frame.bmp");
+        assert!(bmp_header_of(&bmp_head(0x8000_0000, 4), path, path).is_err());
+        assert!(bmp_header_of(&bmp_head(4, 4), path, path).is_ok());
+    }
+
+    #[test]
+    fn bmp_decode_rejects_pixels_past_the_file_before_allocating() {
+        let path = std::env::temp_dir().join("grana-bmp-truncated.bmp");
+        std::fs::write(&path, bmp_head(100_000, 100_000)).expect("the fixture writes");
+        let document = Path::new("document.lif");
+        assert!(bmp_decode(&path, document).is_err());
+        let _ = std::fs::remove_file(&path);
+    }
 }

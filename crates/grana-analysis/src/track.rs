@@ -1,4 +1,4 @@
-use std::sync::atomic::AtomicBool;
+use grana_sync::Cancel;
 
 use grana_object::{TrackDetection, TrackParams, TrackSet};
 use grana_volume::Spacing;
@@ -25,7 +25,7 @@ impl TrackLinker {
         &self,
         frames: &[&[TrackDetection]],
         frame_interval: f32,
-        cancel: &AtomicBool,
+        cancel: &Cancel,
         progress: &mut dyn FnMut(usize, usize),
     ) -> Option<TrackSet> {
         let detections = detection::Detections::new(frames, self.spacing);

@@ -1,5 +1,5 @@
+use grana_sync::Cancel;
 use std::sync::Arc;
-use std::sync::atomic::AtomicBool;
 
 use grana_calibration::{Settings, calibrate as measure};
 use grana_image::Image;
@@ -11,7 +11,7 @@ pub fn calibrate(
     image: Arc<Image>,
     settings: Settings,
     iterations: u32,
-    cancel: &AtomicBool,
+    cancel: &Cancel,
     sink: &mut dyn FnMut(Event),
 ) -> Result<(), Fault> {
     sink(Event::Progress {

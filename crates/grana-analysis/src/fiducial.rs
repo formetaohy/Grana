@@ -1,8 +1,8 @@
 use std::collections::HashMap;
-use std::sync::atomic::AtomicBool;
 
 use grana_assign::{self as assign, Edge};
 use grana_i18n::Fault;
+use grana_sync::Cancel;
 use grana_warp::Warp;
 
 use crate::drift::{self, Lattice, Sample};
@@ -292,7 +292,7 @@ fn matching(
                 cost: penalty,
             });
         }
-        let cancel = AtomicBool::new(false);
+        let cancel = Cancel::new();
         let assignment = assign::solve(&edges, columns.len() + rows.len(), &cancel)
             .expect("a fiducial pairing solves");
         for (row, column) in assignment.into_iter().enumerate() {

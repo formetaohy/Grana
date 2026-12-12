@@ -1,7 +1,6 @@
 use std::sync::Arc;
-use std::sync::atomic::AtomicBool;
 
-use grana_sync::Mutex;
+use grana_sync::{Cancel, Mutex};
 
 use grana_exec::{Executor, Job, Priority, Role};
 use grana_pipeline::surface::{self, Cache};
@@ -35,7 +34,7 @@ impl grana_offline::Surfaces for Traced {
         &self,
         scene: &Scene,
         time: u32,
-        cancel: &AtomicBool,
+        cancel: &Cancel,
     ) -> Result<Vec<(usize, ObjectFrame)>, grana_i18n::Fault> {
         let mut traced = Vec::new();
         for channel in 0..scene.channels.len() {

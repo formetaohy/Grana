@@ -16,7 +16,6 @@ pub(crate) struct Block {
     pub rows: u32,
     pub offset: u64,
     pub count: u64,
-    pub padding: bool,
 }
 
 pub(crate) enum Layout {
@@ -130,11 +129,11 @@ impl Layout {
     }
 
     pub(crate) fn block(&self, sample: u32, index: usize, width: u32, height: u32) -> Block {
-        let (origin, block_width, rows, padding) = match self {
+        let (origin, block_width, rows) = match self {
             Self::Strips { rows, .. } => {
                 let origin = (0, index as u32 * *rows);
                 let rows = (*rows).min(height - origin.1);
-                (origin, width, rows, false)
+                (origin, width, rows)
             }
             Self::Tiles {
                 width: tile_width,
@@ -146,9 +145,7 @@ impl Layout {
                     (index % across) as u32 * tile_width,
                     (index / across) as u32 * tile_length,
                 );
-                let padding = width.saturating_sub(origin.0) < *tile_width
-                    || height.saturating_sub(origin.1) < *tile_length;
-                (origin, *tile_width, *tile_length, padding)
+                (origin, *tile_width, *tile_length)
             }
         };
         let flat = index + sample as usize * self.per_plane();
@@ -167,7 +164,6 @@ impl Layout {
             rows,
             offset,
             count,
-            padding,
         }
     }
 

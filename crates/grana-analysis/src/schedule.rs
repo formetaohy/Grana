@@ -5,7 +5,7 @@ use std::sync::mpsc::{self, RecvTimeoutError};
 use std::time::Duration;
 
 use grana_i18n::Fault;
-use grana_sync::{Condvar, Mutex};
+use grana_sync::{Cancel, Condvar, Mutex};
 use rayon::{ThreadPool, ThreadPoolBuilder};
 
 pub(crate) const WORKER_LIMIT: usize = 16;
@@ -50,7 +50,7 @@ pub enum Delivery<T> {
 pub struct Run<'a> {
     pub total: usize,
     pub workers: usize,
-    pub cancel: &'a AtomicBool,
+    pub cancel: &'a Cancel,
 }
 
 enum Message<T> {
@@ -168,7 +168,7 @@ where
             let next = &next;
             let halted = &halted;
             scope.spawn(move || {
-                let stop = || cancel.load(Ordering::Relaxed) || halted.load(Ordering::Relaxed);
+                let stop = || cancel.cancelled() || halted.load(Ordering::Relaxed);
                 loop {
                     match held.take(&stop) {
                         Ok(true) => {}
@@ -188,9 +188,12 @@ where
                     let mut notify = |done: usize, units: usize| {
                         let _ = reports.send((index, done, units));
                     };
-                    let message = match work(state, index, &mut notify) {
-                        Ok(value) => Message::Unit { index, value },
-                        Err(detail) => Message::Failed(detail),
+                    let message = match grana_exec::contain(|| work(state, index, &mut notify)) {
+                        Ok(Ok(value)) => Message::Unit { index, value },
+                        Ok(Err(detail)) => Message::Failed(detail),
+                        Err(fault) => Message::Failed(
+                            fault.describe(&format!("unit {index} of the ordered analysis")),
+                        ),
                     };
                     if results.send(message).is_err() {
                         return;
@@ -215,7 +218,7 @@ where
                     break 'assembly;
                 }
             }
-            if cancel.load(Ordering::Relaxed) {
+            if cancel.cancelled() {
                 break;
             }
             match received.recv_timeout(POLL) {
@@ -258,7 +261,7 @@ where
     if let Some(detail) = failure {
         return Err(detail);
     }
-    if cancel.load(Ordering::Relaxed) {
+    if cancel.cancelled() {
         return Ok(false);
     }
     Err(Fault::InternalFault {
@@ -283,10 +286,17 @@ where
     let mut slots = (0..items.len()).map(|_| None).collect::<Vec<_>>();
     parallel(|scope| {
         let work = &work;
-        for (slot, group) in slots.chunks_mut(chunk).zip(items.chunks(chunk)) {
+        for (block, (slot, group)) in slots.chunks_mut(chunk).zip(items.chunks(chunk)).enumerate() {
             scope.spawn(move |_| {
-                for (target, item) in slot.iter_mut().zip(group) {
-                    *target = Some(work(item));
+                for (position, (target, item)) in slot.iter_mut().zip(group.iter()).enumerate() {
+                    let index = block * chunk + position;
+                    match grana_exec::contain(|| work(item)) {
+                        Ok(value) => *target = Some(value),
+                        Err(fault) => panic!(
+                            "unit {index} of the parallel map panicked: {}",
+                            fault.detail()
+                        ),
+                    }
                 }
             });
         }
@@ -295,4 +305,73 @@ where
         .into_iter()
         .map(|value| value.expect("every item is mapped"))
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_panicking_unit_fails_ordered_delivery_after_earlier_units() {
+        let cancel = grana_exec::Cancel::new();
+        let mut states = Vec::new();
+        let mut delivered = Vec::new();
+        let outcome = ordered_into(
+            Run {
+                total: 8,
+                workers: 1,
+                cancel: &cancel,
+            },
+            1,
+            &mut states,
+            || (),
+            |_, index, _| -> Result<usize, Fault> {
+                if index == 1 {
+                    panic!("a panicking unit");
+                }
+                Ok(index * 10)
+            },
+            |delivery| {
+                if let Delivery::Unit { index, value } = delivery {
+                    delivered.push((index, value));
+                }
+                Ok(())
+            },
+        );
+        assert_eq!(delivered, vec![(0, 0)]);
+        let Err(Fault::InternalFault { subject, detail }) = outcome else {
+            panic!("a panicking unit fails the ordered delivery");
+        };
+        assert!(subject.contains("unit 1"), "the failing unit is named");
+        assert!(
+            detail.contains("a panicking unit"),
+            "the panic message is preserved"
+        );
+    }
+
+    #[test]
+    fn a_finished_batch_delivers_every_unit_in_order() {
+        let cancel = grana_exec::Cancel::new();
+        let mut states = Vec::new();
+        let mut delivered = Vec::new();
+        let outcome = ordered_into(
+            Run {
+                total: 4,
+                workers: 2,
+                cancel: &cancel,
+            },
+            2,
+            &mut states,
+            || (),
+            |_, index, _| Ok::<usize, Fault>(index * 10),
+            |delivery| {
+                if let Delivery::Unit { index, value } = delivery {
+                    delivered.push((index, value));
+                }
+                Ok(())
+            },
+        );
+        assert!(matches!(outcome, Ok(true)));
+        assert_eq!(delivered, vec![(0, 0), (1, 10), (2, 20), (3, 30)]);
+    }
 }

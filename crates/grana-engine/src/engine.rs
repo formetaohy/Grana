@@ -437,7 +437,7 @@ impl Engine {
         readback.register();
         let padded = readback
             .take_with(device, grana_gpu::Poll::Await, |_, mapped| mapped.to_vec())?
-            .expect("an awaited readback resolves");
+            .ok_or_else(|| "the awaited readback did not resolve".to_string())?;
         if stride == u64::from(size[0]) * 4 {
             return Ok((padded, size));
         }
@@ -502,7 +502,7 @@ impl Engine {
         if delivery.awaits() {
             return !info.fading;
         }
-        info.refined() && !info.fading && info.settled
+        info.terminal() && !info.fading && info.settled
     }
 
     pub fn request_pick(&mut self, device: &Device, queue: &Queue, point: [u32; 2]) -> bool {

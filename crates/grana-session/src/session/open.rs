@@ -786,8 +786,8 @@ impl Session {
                     bytes,
                     data,
                 } => {
-                    self.in_flight.remove(&request);
                     if !self.stale(generation) {
+                        self.in_flight.remove(&request);
                         self.failed.remove(&request);
                         self.reads_delivered += 1;
                         self.transfer.record(bytes, Instant::now());

@@ -246,6 +246,7 @@ impl Statistics {
         let mut maximum = f64::NEG_INFINITY;
         data.for_each_present_wide(no_data, |value| {
             if !value.is_finite() {
+                previous = None;
                 return;
             }
             minimum = minimum.min(value);

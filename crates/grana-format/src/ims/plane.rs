@@ -26,7 +26,7 @@ enum Storage {
     },
     Chunked {
         chunk: [u64; 3],
-        chunks: Vec<ChunkRef>,
+        chunks: HashMap<(u64, u64, u64), ChunkRef>,
         filters: Vec<(u16, Vec<u32>)>,
     },
     Library,
@@ -229,7 +229,8 @@ impl PlaneDataset {
                 self.read_contiguous(store, *address, z, region, &mut out)?;
             }
             Storage::Chunked { .. } => {
-                self.read_chunked(store, cache, z, region, &mut out)?;
+                let mut decoder = crate::zstd::Decoder::new();
+                self.read_chunked(store, cache, z, region, &mut decoder, &mut out)?;
             }
             Storage::Library => {
                 self.read_library(store, z, region, &mut out)?;
@@ -291,6 +292,7 @@ impl PlaneDataset {
         cache: &ChunkCache,
         z: u64,
         (rx, ry, rw, rh): (u64, u64, u64, u64),
+        decoder: &mut crate::zstd::Decoder,
         out: &mut [u8],
     ) -> Result<(), Error> {
         let path = store.path();
@@ -312,59 +314,91 @@ impl PlaneDataset {
                 Error::read(path, format!("{}: chunk size overflows", self.path))
             })?)
             .map_err(|_| Error::read(path, format!("{}: chunk size overflows", self.path)))?;
-        for chunk_ref in chunks {
-            let off = chunk_ref.offset;
-            if !(off[0] <= z && z < off[0] + cz)
-                || off[1] >= ry + rh
-                || off[1] + cy <= ry
-                || off[2] >= rx + rw
-                || off[2] + cx <= rx
-            {
-                continue;
-            }
-            let decoded = match cache.get(chunk_ref.address) {
-                Some(held) => held,
-                None => {
-                    let raw = store
-                        .read(chunk_ref.address, chunk_ref.size as usize)
-                        .map_err(|_| {
-                            Error::read(
-                                path,
-                                format!(
-                                    "{}: chunk {off:?} lies past the end of the file",
-                                    self.path
-                                ),
+        let overflow = || Error::read(path, format!("{}: chunk address overflows", self.path));
+        let ry_end = ry.checked_add(rh).ok_or_else(&overflow)?;
+        let rx_end = rx.checked_add(rw).ok_or_else(&overflow)?;
+        let zi_first = z / cz;
+        let y_first = ry / cy;
+        let y_last = (ry_end - 1) / cy;
+        let x_first = rx / cx;
+        let x_last = (rx_end - 1) / cx;
+        for zi in zi_first..=zi_first {
+            for yi in y_first..=y_last {
+                for xi in x_first..=x_last {
+                    let key = (zi * cz, yi * cy, xi * cx);
+                    let Some(chunk_ref) = chunks.get(&key) else {
+                        continue;
+                    };
+                    let off = chunk_ref.offset;
+                    let Some(window) = chunk_window(off, [cz, cy, cx], z, (rx, ry, rx_end, ry_end))
+                        .map_err(|()| overflow())?
+                    else {
+                        continue;
+                    };
+                    let (zi_in, x0, x1, y0, y1) =
+                        (window.zi, window.x0, window.x1, window.y0, window.y1);
+                    let decoded = match cache.get(chunk_ref.address) {
+                        Some(held) => held,
+                        None => {
+                            let raw = store
+                                .read(chunk_ref.address, chunk_ref.size as usize)
+                                .map_err(|_| {
+                                    Error::read(
+                                        path,
+                                        format!(
+                                            "{}: chunk {off:?} lies past the end of the file",
+                                            self.path
+                                        ),
+                                    )
+                                })?;
+                            let decoded = codec::unfilter(
+                                raw,
+                                filters,
+                                chunk_ref.mask,
+                                bps as usize,
+                                chunk_bytes,
+                                decoder,
                             )
-                        })?;
-                    let decoded =
-                        codec::unfilter(raw, filters, chunk_ref.mask, bps as usize, chunk_bytes)
                             .map_err(|detail| {
                                 Error::read(path, format!("{}: chunk {off:?}: {detail}", self.path))
                             })?;
-                    if decoded.len() < chunk_bytes {
-                        return Err(Error::read(
-                            path,
-                            format!(
-                                "{}: chunk {off:?} decoded to {} bytes, expected {chunk_bytes}",
-                                self.path,
-                                decoded.len()
-                            ),
-                        ));
+                            if decoded.len() != chunk_bytes {
+                                return Err(Error::read(
+                                    path,
+                                    format!(
+                                        "{}: chunk {off:?} decoded to {} bytes, expected {chunk_bytes}",
+                                        self.path,
+                                        decoded.len()
+                                    ),
+                                ));
+                            }
+                            let decoded = Arc::new(decoded);
+                            cache.put(chunk_ref.address, Arc::clone(&decoded));
+                            decoded
+                        }
+                    };
+                    let n = usize::try_from((x1 - x0).checked_mul(bps).ok_or_else(&overflow)?)
+                        .map_err(|_| overflow())?;
+                    for y in y0..y1 {
+                        let src = zi_in
+                            .checked_mul(cy)
+                            .and_then(|rows| rows.checked_add(y - off[1]))
+                            .and_then(|rows| rows.checked_mul(cx))
+                            .and_then(|cells| cells.checked_add(x0 - off[2]))
+                            .and_then(|cells| cells.checked_mul(bps))
+                            .ok_or_else(&overflow)?;
+                        let dst = (y - ry)
+                            .checked_mul(rw)
+                            .and_then(|cells| cells.checked_add(x0 - rx))
+                            .and_then(|cells| cells.checked_mul(bps))
+                            .ok_or_else(&overflow)?;
+                        let src = usize::try_from(src).map_err(|_| overflow())?;
+                        let dst = usize::try_from(dst).map_err(|_| overflow())?;
+                        let source = decoded.get(src..src + n).ok_or_else(&overflow)?;
+                        let target = out.get_mut(dst..dst + n).ok_or_else(&overflow)?;
+                        target.copy_from_slice(source);
                     }
-                    let decoded = Arc::new(decoded);
-                    cache.put(chunk_ref.address, Arc::clone(&decoded));
-                    decoded
                 }
-            };
-            let zi = z - off[0];
-            let (x0, x1) = (off[2].max(rx), (off[2] + cx).min(rx + rw));
-            let (y0, y1) = (off[1].max(ry), (off[1] + cy).min(ry + rh));
-            let n = ((x1 - x0) * bps) as usize;
-            for y in y0..y1 {
-                let src = ((zi * cy + (y - off[1])) * cx + (x0 - off[2])) * bps;
-                let dst = ((y - ry) * rw + (x0 - rx)) * bps;
-                let (src, dst) = (src as usize, dst as usize);
-                out[dst..dst + n].copy_from_slice(&decoded[src..src + n]);
             }
         }
         Ok(())
@@ -402,6 +436,43 @@ impl PlaneDataset {
         }
         Ok(())
     }
+}
+
+#[derive(Debug, PartialEq, Eq)]
+struct ChunkWindow {
+    zi: u64,
+    x0: u64,
+    x1: u64,
+    y0: u64,
+    y1: u64,
+}
+
+fn chunk_window(
+    off: [u64; 3],
+    size: [u64; 3],
+    z: u64,
+    region: (u64, u64, u64, u64),
+) -> Result<Option<ChunkWindow>, ()> {
+    let (rx, ry, rx_end, ry_end) = region;
+    let z_end = off[0].checked_add(size[0]).ok_or(())?;
+    let y_end = off[1].checked_add(size[1]).ok_or(())?;
+    let x_end = off[2].checked_add(size[2]).ok_or(())?;
+    if z < off[0]
+        || z >= z_end
+        || off[1] >= ry_end
+        || y_end <= ry
+        || off[2] >= rx_end
+        || x_end <= rx
+    {
+        return Ok(None);
+    }
+    Ok(Some(ChunkWindow {
+        zi: z - off[0],
+        x0: off[2].max(rx),
+        x1: x_end.min(rx_end),
+        y0: off[1].max(ry),
+        y1: y_end.min(ry_end),
+    }))
 }
 
 fn chunk_span_bytes(chunk: [u64; 3], bps: u64) -> Option<u64> {
@@ -446,7 +517,7 @@ fn chunked_storage(
         _ => [1, 1, 1],
     };
     let rank2 = chunk_shape.len() == 2;
-    let mut refs = Vec::with_capacity(chunks.len());
+    let mut refs = HashMap::with_capacity(chunks.len());
     for entry in &chunks {
         let offset = if rank2 {
             [
@@ -461,12 +532,31 @@ fn chunked_storage(
                 entry.offset.get(2).copied().unwrap_or(0),
             ]
         };
-        refs.push(ChunkRef {
+        if offset
+            .iter()
+            .zip(chunk)
+            .any(|(start, size)| size == 0 || start % size != 0)
+        {
+            return Err(Error::read(
+                file_path,
+                format!("{path}: chunk offset {offset:?} breaks the chunk grid"),
+            ));
+        }
+        let reference = ChunkRef {
             offset,
             address: entry.address,
             size: entry.storage_size,
             mask: entry.filter_mask,
-        });
+        };
+        if refs
+            .insert((offset[0], offset[1], offset[2]), reference)
+            .is_some()
+        {
+            return Err(Error::read(
+                file_path,
+                format!("{path}: chunk offset {offset:?} is recorded twice"),
+            ));
+        }
     }
     let mut filters = Vec::new();
     for filter in dataset.filter_pipeline() {
@@ -494,5 +584,25 @@ fn swap_samples(data: &mut [u8], bps: usize) {
     }
     for sample in data.chunks_exact_mut(bps) {
         sample.reverse();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::chunk_window;
+
+    #[test]
+    fn chunk_window_intersects_and_rejects_overflow() {
+        let hit = chunk_window([2, 10, 20], [3, 8, 8], 3, (16, 4, 40, 24))
+            .expect("no overflow")
+            .expect("overlapping");
+        assert_eq!(
+            (hit.zi, hit.x0, hit.x1, hit.y0, hit.y1),
+            (1, 20, 28, 10, 18)
+        );
+        let miss = chunk_window([2, 10, 20], [3, 8, 8], 3, (28, 4, 40, 24));
+        assert_eq!(miss, Ok(None));
+        let overflow = chunk_window([0, u64::MAX - 2, 0], [1, 8, 8], 0, (0, 0, 8, 8));
+        assert_eq!(overflow, Err(()));
     }
 }

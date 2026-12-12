@@ -1,9 +1,7 @@
 use std::path::Path;
-use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread::{self, JoinHandle};
 
-use grana_exec::{Pipe, Sender};
+use grana_exec::{Cancel, Pipe, Sender};
 
 use crate::encoder::Encoder;
 use crate::error::Error;
@@ -58,7 +56,7 @@ pub struct Recorder {
     size: [u32; 2],
     sender: Option<Sender<Message>>,
     worker: Option<JoinHandle<Result<(), Error>>>,
-    aborted: Arc<AtomicBool>,
+    aborted: Cancel,
 }
 
 impl Recorder {
@@ -80,10 +78,10 @@ impl Recorder {
             movie: Movie::create(path, size, fps, format)?,
             compressor,
         };
-        let aborted = Arc::new(AtomicBool::new(false));
+        let aborted = Cancel::new();
         let (sender, frames) = Pipe::new(CAPACITY);
         let worker = {
-            let aborted = Arc::clone(&aborted);
+            let aborted = aborted.clone();
             thread::Builder::new()
                 .name("grana.movie".to_string())
                 .spawn(move || encode(clip, &frames, &aborted))
@@ -119,7 +117,7 @@ impl Recorder {
     }
 
     pub fn abort(mut self) {
-        self.aborted.store(true, Ordering::Relaxed);
+        self.aborted.trigger();
         self.sender.take();
         let _ = self.join();
     }
@@ -151,15 +149,15 @@ impl Recorder {
 
 impl Drop for Recorder {
     fn drop(&mut self) {
-        self.aborted.store(true, Ordering::Relaxed);
+        self.aborted.trigger();
         self.sender.take();
         let _ = self.join();
     }
 }
 
-fn encode(mut clip: Clip, frames: &Pipe<Message>, aborted: &AtomicBool) -> Result<(), Error> {
+fn encode(mut clip: Clip, frames: &Pipe<Message>, aborted: &Cancel) -> Result<(), Error> {
     while let Some(message) = frames.receive() {
-        if aborted.load(Ordering::Relaxed) {
+        if aborted.cancelled() {
             return Ok(());
         }
         match message {

@@ -2,9 +2,7 @@ use std::collections::VecDeque;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, OnceLock};
 
-use grana_sync::{Condvar, Mutex, MutexGuard};
-
-use crate::cancel::Cancel;
+use grana_sync::{Cancel, Condvar, Mutex, MutexGuard};
 
 const READ_THREADS: usize = 8;
 const WRITE_THREADS: usize = 2;

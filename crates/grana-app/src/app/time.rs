@@ -58,7 +58,7 @@ impl App {
             self.workspace.playback.playing = false;
             return;
         }
-        if !self.frame_info().refined() {
+        if !self.frame_info().terminal() {
             return;
         }
         let current = scene.time();

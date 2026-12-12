@@ -1,6 +1,6 @@
+use grana_sync::Cancel;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
 
 use serde_json::{Value, json};
 use zarrs::array::codec::ZstdCodec;
@@ -87,13 +87,13 @@ pub struct LabelSpec<'a> {
     pub opacity: f32,
     pub properties: &'a [(u32, String)],
     pub fill: &'a ChunkFill<'a>,
-    pub cancel: &'a AtomicBool,
+    pub cancel: &'a Cancel,
     pub progress: &'a mut dyn FnMut(usize, usize),
 }
 
 impl LabelSpec<'_> {
     fn cancelled(&self) -> bool {
-        self.cancel.load(Ordering::Relaxed)
+        self.cancel.cancelled()
     }
 }
 

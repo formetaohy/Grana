@@ -1,6 +1,6 @@
+use grana_sync::Cancel;
 use std::ops::Range;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
 
 use grana_gpu::{Consumer, Ledger};
 use grana_object::{Mask, ObjectIdSource, Roi};
@@ -54,7 +54,7 @@ impl SegmentRequest {
 
 pub(super) fn segmenter(
     params: &SegmentParams,
-    cancel: &AtomicBool,
+    cancel: &Cancel,
     sink: &mut dyn FnMut(Event),
 ) -> Result<Option<Segmenter>, Fault> {
     let settings = Settings::new(
@@ -82,7 +82,7 @@ pub(super) fn segmenter(
 pub fn segment(
     reader: &Channels,
     request: SegmentRequest,
-    cancel: &AtomicBool,
+    cancel: &Cancel,
     sink: &mut dyn FnMut(Event),
 ) -> Result<(), Fault> {
     let info = reader.pyramid().level(0);
@@ -111,7 +111,7 @@ pub fn segment(
 fn dense(
     slicer: &Slicer<'_>,
     frames: u32,
-    cancel: &AtomicBool,
+    cancel: &Cancel,
     sink: &mut dyn FnMut(Event),
 ) -> Result<(), Fault> {
     let depth = slicer.depth() as usize;
@@ -122,7 +122,7 @@ fn dense(
         total,
     });
     for time in 0..frames {
-        if cancel.load(Ordering::Relaxed) {
+        if cancel.cancelled() {
             return Ok(());
         }
         let base = time as usize * depth;
@@ -143,7 +143,7 @@ fn dense(
             sink(Event::Frame { time, frame });
         }
     }
-    if cancel.load(Ordering::Relaxed) {
+    if cancel.cancelled() {
         return Ok(());
     }
     sink(Event::Progress {
@@ -179,7 +179,7 @@ impl Slicer<'_> {
     fn volume(
         &self,
         time: u32,
-        cancel: &AtomicBool,
+        cancel: &Cancel,
         progress: &mut dyn FnMut(usize),
     ) -> Result<Option<Assembly>, Fault> {
         let mask = self.domain.mask(self.request.roi.as_ref(), time)?;
@@ -218,7 +218,7 @@ impl Slicer<'_> {
         let mut planes = Vec::with_capacity((ranges[2].end - ranges[2].start) as usize);
         let mut absents = Vec::with_capacity(planes.capacity());
         for z in ranges[2].clone() {
-            if cancel.load(Ordering::Relaxed) {
+            if cancel.cancelled() {
                 return Ok(None);
             }
             let slice = [ranges[0].clone(), ranges[1].clone(), z..z + 1];

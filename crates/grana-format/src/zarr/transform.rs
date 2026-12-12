@@ -340,6 +340,7 @@ pub(crate) fn parse(
                 .and_then(Value::as_array)
                 .ok_or_else(|| detail(path, "a byDimension transform lists no transforms"))?;
             let mut total = Affine::zero(output, input);
+            let mut written = vec![false; output];
             for entry in transformations {
                 let inputs = indices(path, entry, "inputAxes")?;
                 let outputs = indices(path, entry, "outputAxes")?;
@@ -348,6 +349,13 @@ pub(crate) fn parse(
                     if *output_axis >= output {
                         return Err(detail(path, "a byDimension output axis is out of range"));
                     }
+                    if written[*output_axis] {
+                        return Err(detail(
+                            path,
+                            "a byDimension transform writes the same output axis twice",
+                        ));
+                    }
+                    written[*output_axis] = true;
                     for (column, input_axis) in inputs.iter().enumerate() {
                         if *input_axis >= input {
                             return Err(detail(path, "a byDimension input axis is out of range"));
@@ -356,6 +364,12 @@ pub(crate) fn parse(
                     }
                     total.add_offset(*output_axis, inner.offset(row));
                 }
+            }
+            if written.iter().any(|held| !held) {
+                return Err(detail(
+                    path,
+                    "a byDimension transform leaves an output axis unwritten",
+                ));
             }
             total
         }
@@ -535,5 +549,67 @@ fn detail(path: &str, detail: impl Into<String>) -> Error {
     Error::Metadata {
         path: path.to_string(),
         detail: detail.into(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::*;
+
+    fn parsed(value: Value) -> Result<Affine, Error> {
+        parse("image", &value, 3, 3)
+    }
+
+    #[test]
+    fn by_dimension_rejects_duplicated_and_unwritten_axes() {
+        let duplicated = json!({
+            "type": "byDimension",
+            "transformations": [
+                {"type": "scale", "scale": [2.0], "inputAxes": [0], "outputAxes": [0]},
+                {"type": "scale", "scale": [3.0], "inputAxes": [0], "outputAxes": [0]},
+                {"type": "scale", "scale": [4.0], "inputAxes": [1], "outputAxes": [1]},
+                {"type": "scale", "scale": [5.0], "inputAxes": [2], "outputAxes": [2]}
+            ]
+        });
+        assert!(
+            parsed(duplicated).is_err(),
+            "an output axis written twice is rejected"
+        );
+        let unwritten = json!({
+            "type": "byDimension",
+            "transformations": [
+                {"type": "scale", "scale": [2.0], "inputAxes": [0], "outputAxes": [0]},
+                {"type": "scale", "scale": [3.0], "inputAxes": [1], "outputAxes": [1]}
+            ]
+        });
+        assert!(
+            parsed(unwritten).is_err(),
+            "an output axis left unwritten is rejected"
+        );
+        let complete = json!({
+            "type": "byDimension",
+            "transformations": [
+                {"type": "scale", "scale": [2.0], "inputAxes": [0], "outputAxes": [0]},
+                {"type": "scale", "scale": [3.0], "inputAxes": [1], "outputAxes": [1]},
+                {"type": "scale", "scale": [4.0], "inputAxes": [2], "outputAxes": [2]}
+            ]
+        });
+        let affine = parsed(complete).expect("every output axis written once parses");
+        assert_eq!(affine.linear(0, 0), 2.0);
+        assert_eq!(affine.linear(1, 1), 3.0);
+        assert_eq!(affine.linear(2, 2), 4.0);
+    }
+
+    #[test]
+    fn scale_vector_length_is_enforced() {
+        let short = json!({"type": "scale", "scale": [1.0, 2.0]});
+        assert!(
+            parsed(short).is_err(),
+            "a scale vector shorter than the axes is rejected"
+        );
+        let exact = json!({"type": "scale", "scale": [1.0, 2.0, 3.0]});
+        assert!(parsed(exact).is_ok());
     }
 }

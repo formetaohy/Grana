@@ -731,7 +731,8 @@ fn dimension_of(attrs: &Attrs) -> Result<DimensionDesc, String> {
         origin: attr_f64(attrs, "Origin")?.unwrap_or(0.0),
         length: attr_f64(attrs, "Length")?.unwrap_or(0.0),
         unit: attr(attrs, "Unit").unwrap_or("").to_string(),
-        bytes_inc: attr_u64(attrs, "BytesInc")?.unwrap_or(0),
+        bytes_inc: attr_u64(attrs, "BytesInc")?
+            .ok_or_else(|| "the LIF dimension holds no `BytesInc` attribute".to_string())?,
     })
 }
 
@@ -746,9 +747,12 @@ fn tile_of(attrs: &Attrs) -> Result<TilePosition, String> {
 
 fn channel_of(attrs: &Attrs, dye_name: Option<String>) -> Result<ChannelDesc, String> {
     Ok(ChannelDesc {
-        data_type: attr_u32(attrs, "DataType")?.unwrap_or(0),
-        resolution_bits: attr_u32(attrs, "Resolution")?.unwrap_or(8),
-        bytes_inc: attr_u64(attrs, "BytesInc")?.unwrap_or(0),
+        data_type: attr_u32(attrs, "DataType")?
+            .ok_or_else(|| "the LIF channel holds no `DataType` attribute".to_string())?,
+        resolution_bits: attr_u32(attrs, "Resolution")?
+            .ok_or_else(|| "the LIF channel holds no `Resolution` attribute".to_string())?,
+        bytes_inc: attr_u64(attrs, "BytesInc")?
+            .ok_or_else(|| "the LIF channel holds no `BytesInc` attribute".to_string())?,
         lut_name: attr(attrs, "LUTName").unwrap_or("").to_string(),
         dye_name,
         channel_tag: attr_u32(attrs, "ChannelTag")?.unwrap_or(0),
@@ -962,4 +966,34 @@ fn flim_node(smd: &Node, path: &str) -> Result<ImageNode, String> {
         flim: Some(Flim { dims }),
         external: None,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn attrs(pairs: &[(&str, &str)]) -> Attrs {
+        pairs
+            .iter()
+            .map(|(key, value)| (key.to_string(), value.to_string()))
+            .collect()
+    }
+
+    #[test]
+    fn channel_attributes_are_required() {
+        let full = attrs(&[("DataType", "0"), ("Resolution", "16"), ("BytesInc", "2")]);
+        let channel = channel_of(&full, None).expect("a complete channel");
+        assert_eq!(channel.resolution_bits, 16);
+        for missing in ["DataType", "Resolution", "BytesInc"] {
+            let partial: Attrs = full
+                .iter()
+                .filter(|(key, _)| key != missing)
+                .cloned()
+                .collect();
+            assert!(
+                channel_of(&partial, None).is_err(),
+                "a channel without {missing} is rejected"
+            );
+        }
+    }
 }

@@ -3,9 +3,8 @@ use std::fs::{self, File};
 use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
-use std::sync::atomic::{AtomicBool, Ordering};
 
-use grana_sync::Mutex;
+use grana_sync::{Cancel, Mutex};
 use xxhash_rust::xxh3::Xxh3;
 
 use crate::Error;
@@ -27,7 +26,7 @@ fn sidecar(path: &Path) -> PathBuf {
     path.with_extension("xxh128")
 }
 
-pub(crate) fn checked(asset: &Asset, path: &Path, cancel: &AtomicBool) -> Result<bool, Error> {
+pub(crate) fn checked(asset: &Asset, path: &Path, cancel: &Cancel) -> Result<bool, Error> {
     let metadata = match fs::metadata(path) {
         Ok(metadata) => metadata,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(false),
@@ -97,13 +96,13 @@ fn recorded(path: &Path) -> Result<Option<String>, Error> {
     }
 }
 
-fn digest(path: &Path, cancel: &AtomicBool) -> Result<String, Error> {
+fn digest(path: &Path, cancel: &Cancel) -> Result<String, Error> {
     let mut file = File::open(path)
         .map_err(|error| Error::storage(format!("`{}`: {error}", path.display())))?;
     let mut hasher = Xxh3::new();
     let mut buffer = vec![0u8; BUFFER];
     loop {
-        if cancel.load(Ordering::Relaxed) {
+        if cancel.cancelled() {
             return Err(Error::Cancelled);
         }
         let read = file

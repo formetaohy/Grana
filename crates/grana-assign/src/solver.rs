@@ -1,6 +1,7 @@
 use std::cmp::{Ordering, Reverse};
 use std::collections::BinaryHeap;
-use std::sync::atomic::{AtomicBool, Ordering as Memory};
+
+use grana_sync::Cancel;
 
 const CHECK: usize = 256;
 const EPSILON: f64 = 1.0e-12;
@@ -33,7 +34,7 @@ impl PartialOrd for Candidate {
     }
 }
 
-pub fn solve(edges: &[Vec<Edge>], columns: usize, cancel: &AtomicBool) -> Option<Vec<usize>> {
+pub fn solve(edges: &[Vec<Edge>], columns: usize, cancel: &Cancel) -> Option<Vec<usize>> {
     let rows = edges.len();
     assert!(rows <= columns, "every row finds a column of its own");
     let mut row_potential = vec![0.0f64; rows + 1];
@@ -50,7 +51,7 @@ pub fn solve(edges: &[Vec<Edge>], columns: usize, cancel: &AtomicBool) -> Option
     let mut heap = BinaryHeap::new();
     let mut round = 0u32;
     for row in 1..=rows {
-        if row.is_multiple_of(CHECK) && cancel.load(Memory::Relaxed) {
+        if row.is_multiple_of(CHECK) && cancel.cancelled() {
             return None;
         }
         round += 1;

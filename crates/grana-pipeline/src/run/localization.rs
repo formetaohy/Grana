@@ -1,7 +1,7 @@
+use grana_sync::Cancel;
 use std::collections::BTreeMap;
 use std::path::Path;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
 
 use grana_format::readout::localization::{self, Localization};
 use grana_object::{IntensityTable, ObjectIdSource, SampleAccumulator, Spot, SpotSet};
@@ -41,14 +41,14 @@ impl LocalizationRequest {
 pub fn localization(
     reader: &Channels,
     request: LocalizationRequest,
-    cancel: &AtomicBool,
+    cancel: &Cancel,
     sink: &mut dyn FnMut(Event),
 ) -> Result<(), Fault> {
     let pyramid = reader.pyramid();
     let level = pyramid.level(SAMPLE_LEVEL);
     let frames = pyramid.frame_count();
     let path = Path::new(&request.file);
-    let mut carry_on = |_done: u64, _total: u64| !cancel.load(Ordering::Relaxed);
+    let mut carry_on = |_done: u64, _total: u64| !cancel.cancelled();
     let Some(mut table) =
         localization::open(path, level, frames, &mut carry_on).map_err(|error| Fault::Read {
             path: request.file.clone(),
@@ -68,7 +68,7 @@ pub fn localization(
     let total = table.rows();
     let mut done = 0u64;
     loop {
-        if cancel.load(Ordering::Relaxed) {
+        if cancel.cancelled() {
             return Ok(());
         }
         let Some(frame) = table.next(&mut carry_on).map_err(|error| Fault::Read {
@@ -93,7 +93,7 @@ pub fn localization(
             total: total.min(usize::MAX as u64) as usize,
         });
     }
-    if cancel.load(Ordering::Relaxed) {
+    if cancel.cancelled() {
         return Ok(());
     }
     sink(Event::Done);

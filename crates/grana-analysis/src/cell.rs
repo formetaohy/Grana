@@ -1,5 +1,5 @@
+use grana_sync::Cancel;
 use std::ops::Range;
-use std::sync::atomic::AtomicBool;
 
 use grana_i18n::Fault;
 use grana_object::{CellParams, Mask};
@@ -98,7 +98,7 @@ pub struct Growth<'a> {
     mask: Option<&'a Mask>,
     seeds: &'a [CellSeed],
     source: &'a dyn CellField,
-    cancel: &'a AtomicBool,
+    cancel: &'a Cancel,
     centres: Vec<[f32; 3]>,
     snapped: Vec<Option<[f32; 3]>>,
     barrier: u16,
@@ -122,7 +122,7 @@ impl<'a> Growth<'a> {
     pub fn new(
         field: GrowField<'a>,
         source: &'a dyn CellField,
-        cancel: &'a AtomicBool,
+        cancel: &'a Cancel,
     ) -> Result<Option<Self>, Fault> {
         let GrowField {
             level,

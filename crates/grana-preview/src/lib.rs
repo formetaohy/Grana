@@ -1,3 +1,3 @@
 mod preview;
 
-pub use preview::{field, size, thumbnail};
+pub use preview::{size, thumbnail};

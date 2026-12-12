@@ -635,6 +635,84 @@ fn xlef_collection_follows_xlif_and_xlcf() {
 }
 
 #[test]
+fn mixed_channel_formats_are_rejected() {
+    let dir = dir("mixed-formats");
+    let image = image_xml(
+        &[
+            ChannelSpec {
+                inc: 0,
+                tag: 0,
+                data_type: 0,
+                resolution: 16,
+            },
+            ChannelSpec {
+                inc: 48,
+                tag: 0,
+                data_type: 0,
+                resolution: 8,
+            },
+        ],
+        2,
+        1,
+        2,
+        1,
+    );
+    let payload = vec![0u8; 96];
+    let inline = write_inline(&dir, &image, &payload);
+    assert!(
+        scenes(&inline).is_err(),
+        "channels in different sample formats are rejected"
+    );
+}
+
+#[test]
+fn channels_without_required_attributes_are_rejected() {
+    let dir = dir("absent-attrs");
+    let image = image_xml(
+        &[ChannelSpec {
+            inc: 0,
+            tag: 0,
+            data_type: 0,
+            resolution: 16,
+        }],
+        2,
+        1,
+        2,
+        1,
+    );
+    let payload = vec![0u8; 48];
+    let channel =
+        "<ChannelDescription DataType=\"0\" ChannelTag=\"0\" Resolution=\"16\" BytesInc=\"0\"/>";
+    assert!(
+        image.contains(channel),
+        "the fixture holds the complete channel element"
+    );
+    for missing in ["DataType=\"0\" ", "Resolution=\"16\" ", "BytesInc=\"0\""] {
+        let name = missing
+            .split('=')
+            .next()
+            .expect("an attribute names itself");
+        let element = channel.replace(missing, "");
+        assert!(
+            !element.contains(&format!("{name}=")),
+            "the fixture drops the {name} attribute"
+        );
+        let stripped = image.replace(channel, &element);
+        let inline = write_inline(&dir, &stripped, &payload);
+        assert!(
+            scenes(&inline).is_err(),
+            "a channel without {name} is rejected"
+        );
+        std::fs::remove_file(&inline).unwrap();
+    }
+    let inline = write_inline(&dir, &image, &payload);
+    assert!(
+        scenes(&inline).is_ok(),
+        "a channel with every attribute opens"
+    );
+}
+
+#[test]
 fn missing_references_fail_at_open() {
     let dir = dir("missing");
     let image = image_xml(

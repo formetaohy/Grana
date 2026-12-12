@@ -1,9 +1,9 @@
 use grana_i18n::task::Label;
 use grana_i18n::what::What;
+use grana_sync::Cancel;
 use std::io::{Read as _, Write as _};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
 
 use grana_interop::Crate;
 use grana_measure::{Aggregate, Table};
@@ -109,7 +109,7 @@ impl Export {
 
 fn write(
     request: Request,
-    cancel: &AtomicBool,
+    cancel: &Cancel,
     progress: &mut dyn FnMut(usize, usize),
 ) -> Result<PathBuf, Fault> {
     let root = request.root.clone();
@@ -140,7 +140,7 @@ fn write(
 
 fn assemble(
     request: Request,
-    cancel: &AtomicBool,
+    cancel: &Cancel,
     progress: &mut dyn FnMut(usize, usize),
 ) -> Result<(), Fault> {
     let Request {
@@ -326,7 +326,7 @@ fn thumbnail(
     channels: &Channels,
     capture: &dyn Capture,
     view: &ViewState,
-    cancel: &AtomicBool,
+    cancel: &Cancel,
 ) -> Result<Option<Vec<u8>>, Fault> {
     if stopped(cancel) {
         return Err(Fault::Cancelled);
@@ -512,8 +512,8 @@ fn facts(
     facts
 }
 
-fn stopped(cancel: &AtomicBool) -> bool {
-    cancel.load(Ordering::Relaxed)
+fn stopped(cancel: &Cancel) -> bool {
+    cancel.cancelled()
 }
 
 fn reject_link(path: &Path) -> Result<(), Fault> {
@@ -530,7 +530,7 @@ fn reject_link(path: &Path) -> Result<(), Fault> {
     Ok(())
 }
 
-fn measure(path: &Path, cancel: &AtomicBool) -> Result<u64, Fault> {
+fn measure(path: &Path, cancel: &Cancel) -> Result<u64, Fault> {
     if stopped(cancel) {
         return Err(Fault::Cancelled);
     }
@@ -561,7 +561,7 @@ fn copy(
     source: &Path,
     target: &Path,
     total: u64,
-    cancel: &AtomicBool,
+    cancel: &Cancel,
     progress: &mut dyn FnMut(usize, usize),
 ) -> Result<(), Fault> {
     let mut copied = 0u64;
@@ -573,7 +573,7 @@ fn copy_entry(
     target: &Path,
     total: u64,
     copied: &mut u64,
-    cancel: &AtomicBool,
+    cancel: &Cancel,
     progress: &mut dyn FnMut(usize, usize),
 ) -> Result<(), Fault> {
     if stopped(cancel) {
@@ -617,7 +617,7 @@ fn copy_file(
     target: &Path,
     total: u64,
     copied: &mut u64,
-    cancel: &AtomicBool,
+    cancel: &Cancel,
     progress: &mut dyn FnMut(usize, usize),
 ) -> Result<(), Fault> {
     let mut reader = std::fs::File::open(source).map_err(|error| Fault::Read {

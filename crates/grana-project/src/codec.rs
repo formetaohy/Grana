@@ -3,10 +3,10 @@ use std::ops::{Deref, DerefMut};
 use std::os::windows::ffi::{OsStrExt, OsStringExt};
 use std::path::PathBuf;
 use std::sync::Arc;
-use std::sync::atomic::AtomicBool;
 
 use grana_codec::{Decoder, Encoder, Fault};
 use grana_store::SpillStore;
+use grana_sync::Cancel;
 
 pub(crate) trait Encode {
     fn encode(&self, writer: &mut Encoder<'_>);
@@ -33,7 +33,7 @@ impl<'a> Reader<'a> {
         source: &'a mut dyn Read,
         length: usize,
         store: Arc<SpillStore>,
-        cancel: &'a AtomicBool,
+        cancel: &'a Cancel,
         report: &'a mut dyn FnMut(usize),
         schema: u32,
     ) -> Self {

@@ -1,5 +1,5 @@
+use grana_sync::Cancel;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
 
 use glam::Vec3;
 use grana_geometry::{Bounds, Mesh, MeshVertex, SurfaceShape};
@@ -19,8 +19,8 @@ const EMPTY: u32 = u32::MAX;
 const SPLIT_FLOOR: f64 = super::METRIC_SCALE as f64;
 const MAX_FOLD: u32 = 8;
 
-fn cancelled(cancel: Option<&AtomicBool>) -> bool {
-    cancel.is_some_and(|cancel| cancel.load(Ordering::Relaxed))
+fn cancelled(cancel: Option<&Cancel>) -> bool {
+    cancel.is_some_and(Cancel::cancelled)
 }
 
 pub(super) fn cut(
@@ -29,7 +29,7 @@ pub(super) fn cut(
     removed: &[u32],
     workers: usize,
     store: Option<&Arc<SpillStore>>,
-    cancel: Option<&AtomicBool>,
+    cancel: Option<&Cancel>,
 ) -> Result<Option<SurfaceSet>, Fault> {
     let info = topology.info();
     let seeded = info.seeds() > 0;
@@ -181,7 +181,7 @@ impl<'a> Merged<'a> {
         root
     }
 
-    fn close(&mut self, split: f32, cancel: Option<&AtomicBool>) {
+    fn close(&mut self, split: f32, cancel: Option<&Cancel>) {
         let seeded = self.topology.info().seeds() > 0;
         let merge_all = split == 0.0 && !seeded;
         let mut seams = Vec::with_capacity(self.topology.seams().len());

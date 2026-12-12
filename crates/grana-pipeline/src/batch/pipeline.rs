@@ -1,6 +1,5 @@
 use std::path::Path;
 use std::sync::Arc;
-use std::sync::atomic::Ordering;
 
 use grana_animation::Timeline;
 use grana_display::Camera;
@@ -722,7 +721,7 @@ impl Run<'_, '_> {
                 ),
             }
         })?;
-        if task.cancel.load(Ordering::Relaxed) {
+        if task.cancel.cancelled() {
             return Err(Fault::Cancelled);
         }
         self.scene.apply_curation(id)?;
@@ -798,7 +797,7 @@ impl Run<'_, '_> {
                 sink,
             )
         })?;
-        if task.cancel.load(Ordering::Relaxed) {
+        if task.cancel.cancelled() {
             return Err(Fault::Cancelled);
         }
         Ok(())
@@ -844,7 +843,7 @@ impl Run<'_, '_> {
                 sink,
             )
         })?;
-        if task.cancel.load(Ordering::Relaxed) {
+        if task.cancel.cancelled() {
             return Err(Fault::Cancelled);
         }
         let (pixel, width, height, volume, photons, alignment) =
@@ -1062,7 +1061,7 @@ impl Run<'_, '_> {
             task.cancel,
             &mut sink,
         )?;
-        if task.cancel.load(Ordering::Relaxed) {
+        if task.cancel.cancelled() {
             return Err(Fault::Cancelled);
         }
         if let Some(fault) = failure {
@@ -1229,7 +1228,7 @@ impl Run<'_, '_> {
             task.cancel,
             &mut sink,
         );
-        if task.cancel.load(Ordering::Relaxed) {
+        if task.cancel.cancelled() {
             return Err(Fault::Cancelled);
         }
         if let Some(tracks) = tracks {
@@ -1311,7 +1310,7 @@ impl Run<'_, '_> {
         if let Some(fault) = failure {
             return Err(fault);
         }
-        if task.cancel.load(Ordering::Relaxed) {
+        if task.cancel.cancelled() {
             return Err(Fault::Cancelled);
         }
         Ok(())
@@ -1354,7 +1353,7 @@ impl Run<'_, '_> {
         let cancel = task.cancel;
         let fill =
             |level: usize, time: u32, origin: [u32; 3], extent: [u32; 3], data: &mut [u32]| {
-                if cancel.load(Ordering::Relaxed) {
+                if cancel.cancelled() {
                     return Err(Fault::Cancelled.to_string());
                 }
                 labeling
@@ -1466,7 +1465,7 @@ impl Run<'_, '_> {
             task.cancel,
             &mut sink,
         )?;
-        if task.cancel.load(Ordering::Relaxed) {
+        if task.cancel.cancelled() {
             return Err(Fault::Cancelled);
         }
         let series = series.ok_or_else(|| Fault::ColocNoResult {
@@ -1540,7 +1539,7 @@ impl Run<'_, '_> {
             task.cancel,
             &mut sink,
         )?;
-        if task.cancel.load(Ordering::Relaxed) {
+        if task.cancel.cancelled() {
             return Err(Fault::Cancelled);
         }
         if let Some(fault) = failure {

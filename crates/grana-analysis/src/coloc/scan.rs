@@ -1,6 +1,6 @@
+use grana_sync::Cancel;
 use std::collections::BTreeMap;
 use std::sync::Arc;
-use std::sync::atomic::AtomicBool;
 
 use grana_i18n::Fault;
 use grana_measure::{
@@ -135,7 +135,7 @@ impl ColocScan {
     pub fn scan(
         &mut self,
         workers: usize,
-        cancel: &AtomicBool,
+        cancel: &Cancel,
         read: &ColocRead<'_>,
         mask: &(dyn Fn(u32) -> Result<Option<Mask>, Fault> + Sync),
         progress: &mut dyn FnMut(usize, usize),
@@ -223,7 +223,7 @@ impl ColocScan {
         &self,
         randomizations: u32,
         workers: usize,
-        cancel: &AtomicBool,
+        cancel: &Cancel,
         progress: &mut dyn FnMut(usize, usize),
     ) -> Option<ColocSignificance> {
         test::permutation(

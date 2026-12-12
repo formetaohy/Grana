@@ -1,5 +1,5 @@
+use grana_sync::Cancel;
 use std::collections::HashMap;
-use std::sync::atomic::AtomicBool;
 
 use glam::Vec3;
 use grana_geometry::{Bvh, PackedMesh, Primitive};
@@ -347,7 +347,7 @@ pub struct RelationRun<'a> {
     pub gate: Reach,
     pub same: bool,
     pub workers: usize,
-    pub cancel: &'a AtomicBool,
+    pub cancel: &'a Cancel,
     pub progress: &'a mut dyn FnMut(usize, usize),
 }
 

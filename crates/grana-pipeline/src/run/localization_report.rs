@@ -1,4 +1,4 @@
-use std::sync::atomic::{AtomicBool, Ordering};
+use grana_sync::Cancel;
 
 use grana_analysis::localization::LocalizationSpec;
 use grana_scene::{ObjectSetId, Revision};
@@ -50,7 +50,7 @@ impl LocalizationReportRequest {
 
 pub fn localization_report(
     request: LocalizationReportRequest,
-    cancel: &AtomicBool,
+    cancel: &Cancel,
     sink: &mut dyn FnMut(Event),
 ) -> Result<(), Fault> {
     let LocalizationReportRequest {
@@ -73,7 +73,7 @@ pub fn localization_report(
             done,
             total,
         });
-        !cancel.load(Ordering::Relaxed)
+        !cancel.cancelled()
     };
     let Some(found) = grana_analysis::localization::localization_report(
         &window,
@@ -87,7 +87,7 @@ pub fn localization_report(
         sink(Event::Done);
         return Ok(());
     };
-    if cancel.load(Ordering::Relaxed) {
+    if cancel.cancelled() {
         sink(Event::Done);
         return Ok(());
     }

@@ -1,4 +1,4 @@
-use std::sync::atomic::{AtomicBool, Ordering};
+use grana_sync::Cancel;
 
 use grana_object::Mask;
 
@@ -39,7 +39,7 @@ pub(crate) struct Flood<'a> {
 }
 
 impl Flood<'_> {
-    pub(crate) fn run(mut self, cancel: &AtomicBool) -> bool {
+    pub(crate) fn run(mut self, cancel: &Cancel) -> bool {
         let voxels = self.dims[0] * self.dims[1] * self.dims[2];
         assert_eq!(
             self.labels.len(),
@@ -60,7 +60,7 @@ impl Flood<'_> {
         let mut visited = 0usize;
         while let Some(at) = queue.pop(self.barrier as usize) {
             visited += 1;
-            if visited.is_multiple_of(CHECK) && cancel.load(Ordering::Relaxed) {
+            if visited.is_multiple_of(CHECK) && cancel.cancelled() {
                 return false;
             }
             if self.labels[at] != 0 {

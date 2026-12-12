@@ -1,4 +1,4 @@
-use std::sync::atomic::AtomicBool;
+use grana_sync::Cancel;
 
 use grana_measure::{ColocSignificance, SplitMix64};
 
@@ -19,7 +19,7 @@ pub(super) struct Input<'a> {
     pub randomizations: u32,
     pub seed: u64,
     pub workers: usize,
-    pub cancel: &'a AtomicBool,
+    pub cancel: &'a Cancel,
 }
 
 pub(super) fn permutation(

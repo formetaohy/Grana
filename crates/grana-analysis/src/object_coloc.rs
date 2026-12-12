@@ -1,3 +1,4 @@
+use grana_sync::Cancel;
 use std::collections::BTreeSet;
 use std::ops::Range;
 
@@ -79,7 +80,7 @@ impl ObjectColocScan {
     pub fn slice(
         &self,
         workers: usize,
-        cancel: &std::sync::atomic::AtomicBool,
+        cancel: &Cancel,
         labels: &LabelRead<'_>,
         read: &ColocRead<'_>,
         time: u32,

@@ -1,6 +1,6 @@
+use grana_sync::Cancel;
 use std::path::Path;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
 
 use grana_archive::{Block, Fill, Filler, ImageSpec, Written};
 use grana_volume::{Level, NoData, Placement, VoxelData, VoxelFormat};
@@ -73,7 +73,7 @@ pub(crate) fn build(path: &Path, spec: &mut ImageSpec<'_>) -> Result<(), String>
     let mut base = 0;
     let mut previous: Option<Array<FilesystemStore>> = None;
     for (level, plan) in plans.iter().enumerate() {
-        if cancel.load(Ordering::Relaxed) {
+        if cancel.cancelled() {
             return Err(CANCELLED.to_string());
         }
         let array = ArrayBuilder::new(
@@ -138,7 +138,7 @@ pub(crate) fn build(path: &Path, spec: &mut ImageSpec<'_>) -> Result<(), String>
 struct LevelProgress<'a> {
     base: usize,
     total: usize,
-    cancel: &'a AtomicBool,
+    cancel: &'a Cancel,
     progress: &'a mut dyn FnMut(usize, usize),
 }
 
@@ -195,7 +195,7 @@ fn derive_level(
         plan.count(),
         &mut |done, _| (progress.progress)(report + done, total),
         |index| {
-            if cancel.load(Ordering::Relaxed) {
+            if cancel.cancelled() {
                 return Err(CANCELLED.to_string());
             }
             let located = plan.locate(index);

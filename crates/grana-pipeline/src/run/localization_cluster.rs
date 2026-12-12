@@ -1,4 +1,4 @@
-use std::sync::atomic::{AtomicBool, Ordering};
+use grana_sync::Cancel;
 
 use grana_analysis::localization::{ClusterSpec, LocalizationFilter};
 use grana_scene::{ObjectSetId, Revision};
@@ -42,7 +42,7 @@ impl LocalizationClusterRequest {
 
 pub fn localization_cluster(
     request: LocalizationClusterRequest,
-    cancel: &AtomicBool,
+    cancel: &Cancel,
     sink: &mut dyn FnMut(Event),
 ) -> Result<(), Fault> {
     let LocalizationClusterRequest {
@@ -64,7 +64,7 @@ pub fn localization_cluster(
             done,
             total,
         });
-        !cancel.load(Ordering::Relaxed)
+        !cancel.cancelled()
     };
     let Some(clusters) =
         grana_analysis::localization::cluster(&window, spec, filter, grouped, &mut report)?
@@ -72,7 +72,7 @@ pub fn localization_cluster(
         sink(Event::Done);
         return Ok(());
     };
-    if cancel.load(Ordering::Relaxed) {
+    if cancel.cancelled() {
         sink(Event::Done);
         return Ok(());
     }

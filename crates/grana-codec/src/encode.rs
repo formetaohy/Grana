@@ -1,5 +1,6 @@
 use std::io::{Read, Write};
-use std::sync::atomic::{AtomicBool, Ordering};
+
+use grana_sync::Cancel;
 
 use crate::FAULT_CANCELLED;
 
@@ -10,7 +11,7 @@ enum Sink<'a> {
 
 pub struct Encoder<'a> {
     sink: Sink<'a>,
-    cancel: Option<&'a AtomicBool>,
+    cancel: Option<&'a Cancel>,
     report: Option<&'a mut dyn FnMut(usize)>,
     steps: usize,
     written: usize,
@@ -42,7 +43,7 @@ impl<'a> Encoder<'a> {
 
     pub fn stream(
         sink: &'a mut dyn Write,
-        cancel: &'a AtomicBool,
+        cancel: &'a Cancel,
         report: &'a mut dyn FnMut(usize),
     ) -> Self {
         Self {
@@ -225,10 +226,7 @@ impl<'a> Encoder<'a> {
         if self.fault.is_some() {
             return;
         }
-        if self
-            .cancel
-            .is_some_and(|cancel| cancel.load(Ordering::Relaxed))
-        {
+        if self.cancel.is_some_and(Cancel::cancelled) {
             self.fault = Some(FAULT_CANCELLED.to_string());
             return;
         }

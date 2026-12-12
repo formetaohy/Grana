@@ -1,5 +1,3 @@
-use std::io::Cursor;
-
 use grana_volume::VoxelFormat;
 use openreadout_jpegxr::SampleType;
 
@@ -14,6 +12,7 @@ pub(crate) fn decompress(
     input: &[u8],
     size: [u32; 2],
     depth: u32,
+    decoder: &mut crate::zstd::Decoder,
 ) -> Result<Vec<u8>, String> {
     let planes = (size[0] as usize)
         .checked_mul(size[1] as usize)
@@ -26,7 +25,7 @@ pub(crate) fn decompress(
         Compression::None => fit(input.to_vec(), expected, "raw"),
         Compression::Jpeg => jpeg(pixel, input, expected, size, depth),
         Compression::LosslessJpeg => lossless_jpeg(pixel, input, expected, size, depth),
-        Compression::Chunked => chunked(pixel, input, expected),
+        Compression::Chunked => chunked(pixel, input, expected, decoder),
         Compression::Lzw => fit(crate::lzw::decode(input, expected, "CZI")?, expected, "lzw"),
         Compression::JpegXr => {
             if depth != 1 {
@@ -36,8 +35,8 @@ pub(crate) fn decompress(
             }
             jpeg_xr(pixel, input, expected, size)
         }
-        Compression::Zstd0 => zstd(input, expected),
-        Compression::Zstd1 => zstd1(input, expected),
+        Compression::Zstd0 => zstd(decoder, input, expected),
+        Compression::Zstd1 => zstd1(decoder, input, expected),
     }
 }
 
@@ -160,7 +159,12 @@ fn lossless_jpeg(
     fit(bytes, expected, "lossless jpeg")
 }
 
-fn chunked(pixel: PixelType, input: &[u8], expected: usize) -> Result<Vec<u8>, String> {
+fn chunked(
+    pixel: PixelType,
+    input: &[u8],
+    expected: usize,
+    decoder: &mut crate::zstd::Decoder,
+) -> Result<Vec<u8>, String> {
     let mut at = 0usize;
     let mut sizes: Option<Vec<u64>> = None;
     let mut raw_sizes: Option<Vec<u64>> = None;
@@ -248,8 +252,8 @@ fn chunked(pixel: PixelType, input: &[u8], expected: usize) -> Result<Vec<u8>, S
     }
     let mut decoded = Vec::with_capacity(expected);
     for (index, size) in sizes.iter().enumerate() {
-        let packed = usize::try_from(*size)
-            .map_err(|_| "a CZI chunked chunk size overflows".to_string())?;
+        let packed =
+            usize::try_from(*size).map_err(|_| "a CZI chunked chunk size overflows".to_string())?;
         let chunk = at
             .checked_add(packed)
             .and_then(|end| input.get(at..end))
@@ -257,7 +261,7 @@ fn chunked(pixel: PixelType, input: &[u8], expected: usize) -> Result<Vec<u8>, S
         at += packed;
         let want = raw_size(index)?;
         let mut data = if method == 0 {
-            zstd(chunk, want)?
+            zstd(decoder, chunk, want)?
         } else {
             let block = lz4_flex::block::decompress(chunk, want)
                 .map_err(|error| format!("the CZI chunked LZ4 chunk cannot be decoded: {error}"))?;
@@ -358,25 +362,25 @@ fn jpeg_xr(
     Ok(image.data)
 }
 
-fn zstd(input: &[u8], expected: usize) -> Result<Vec<u8>, String> {
-    use std::io::Read;
-    let mut decoder =
-        zstd::stream::Decoder::new(Cursor::new(input)).map_err(|error| error.to_string())?;
-    let mut data = Vec::new();
-    decoder
-        .by_ref()
-        .take(expected.saturating_add(1) as u64)
-        .read_to_end(&mut data)
-        .map_err(|error| error.to_string())?;
+fn zstd(
+    decoder: &mut crate::zstd::Decoder,
+    input: &[u8],
+    expected: usize,
+) -> Result<Vec<u8>, String> {
+    let data = decoder.decode(input, expected)?;
     if data.is_empty() {
         return Err("the CZI zstd subblock decodes to nothing".to_string());
     }
     fit(data, expected, "zstd")
 }
 
-fn zstd1(input: &[u8], expected: usize) -> Result<Vec<u8>, String> {
+fn zstd1(
+    decoder: &mut crate::zstd::Decoder,
+    input: &[u8],
+    expected: usize,
+) -> Result<Vec<u8>, String> {
     let (header, packed) = zstd1_header(input)?;
-    let data = zstd(&input[header..], expected)?;
+    let data = zstd(decoder, &input[header..], expected)?;
     if packed {
         return unpack_hi_lo(&data, expected);
     }

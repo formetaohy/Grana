@@ -1,5 +1,6 @@
 use std::path::PathBuf;
-use std::sync::atomic::AtomicBool;
+
+use grana_sync::Cancel;
 
 mod cache;
 mod download;
@@ -10,7 +11,7 @@ mod model;
 pub use error::Error;
 pub use model::Model;
 
-pub fn weights(cancel: &AtomicBool, progress: &mut dyn FnMut(u64, u64)) -> Result<PathBuf, Error> {
+pub fn weights(cancel: &Cancel, progress: &mut dyn FnMut(u64, u64)) -> Result<PathBuf, Error> {
     let asset = model::asset();
     let path = cache::stored()?;
     if integrity::checked(&asset, &path, cancel)? {

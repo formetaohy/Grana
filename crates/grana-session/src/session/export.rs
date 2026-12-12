@@ -1,7 +1,7 @@
 use grana_i18n::task::Label;
 use grana_i18n::what::What;
+use grana_sync::Cancel;
 use std::path::PathBuf;
-use std::sync::atomic::AtomicBool;
 
 use grana_measure::{Aggregate, Group, Table};
 use grana_mesh::Format as MeshFormat;
@@ -61,7 +61,7 @@ impl Writer {
     pub(super) fn start(
         label: Label,
         path: PathBuf,
-        work: impl FnOnce(&AtomicBool, &mut dyn FnMut(usize, usize), &Path) -> Result<(), Fault>
+        work: impl FnOnce(&Cancel, &mut dyn FnMut(usize, usize), &Path) -> Result<(), Fault>
         + Send
         + 'static,
     ) -> Self {

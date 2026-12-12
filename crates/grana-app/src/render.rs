@@ -1,6 +1,5 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::sync::atomic::AtomicBool;
 use std::time::{Duration, Instant};
 
 use grana_animation::Timeline;
@@ -189,7 +188,7 @@ pub fn run(request: &Request) -> Result<PathBuf, Fault> {
         language: grana_i18n::Language::from_environment()
             .unwrap_or_else(grana_i18n::Language::system),
     };
-    let cancel = AtomicBool::new(false);
+    let cancel = grana_sync::Cancel::new();
     let mut shown = u32::MAX;
     let mut progress = |frame: u32, total: u32| {
         if total > 1 && frame != shown {

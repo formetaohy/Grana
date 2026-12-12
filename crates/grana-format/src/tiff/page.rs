@@ -218,6 +218,16 @@ impl Page {
                 "a LERC compressed TIFF page cannot carry a converted color space",
             ));
         }
+        if color.subsampling().is_some()
+            && !compression.stores_rgb_samples()
+            && !compression.decodes_native()
+            && predictor != Predictor::None
+        {
+            return Err(Error::unsupported(
+                path,
+                "a subsampled YCbCr page cannot carry a predictor",
+            ));
+        }
         if sample_type.components() > 1
             && (color.converts()
                 || color.color_table().is_some()
@@ -233,6 +243,20 @@ impl Page {
             return Err(Error::unsupported(
                 path,
                 "a TIFF page with separate planes cannot carry a converted color space",
+            ));
+        }
+        if color.inverted()
+            && matches!(
+                sample_type.format,
+                SampleFormat::Signed
+                    | SampleFormat::ComplexSigned
+                    | SampleFormat::Float
+                    | SampleFormat::ComplexFloat
+            )
+        {
+            return Err(Error::unsupported(
+                path,
+                "a TIFF page with white-is-zero photometry cannot carry signed or floating-point samples",
             ));
         }
         let sub_ifds = directory.integers(store, TAG_SUB_IFDS, path)?;
@@ -424,7 +448,14 @@ impl Page {
         raw.clear();
         raw.resize(block.count as usize, 0);
         source.store.read_into(raw, block.offset)?;
-        let expected = if self.sample_type.packed() {
+        let subsampled = !self.compression.stores_rgb_samples()
+            && !self.compression.decodes_native()
+            && self.color.subsampling().is_some();
+        let expected = if subsampled {
+            self.color
+                .subsampled_bytes(block.width as usize, block.rows as usize)
+                .and_then(|samples| samples.checked_mul(self.format.bytes()))
+        } else if self.sample_type.packed() {
             (block.width as usize)
                 .checked_mul(samples)
                 .and_then(|value| value.checked_mul(self.sample_type.bits as usize))
@@ -449,6 +480,7 @@ impl Page {
                     expected,
                     width: block.width,
                     rows: block.rows,
+                    samples,
                     lsb_first: self.fill_order == FillOrder::Lsb,
                     tables: self.tables.as_deref(),
                 },
@@ -462,34 +494,25 @@ impl Page {
             ));
         }
         if self.compression.decodes_native() {
-            if pixels == 0 || !decoded.len().is_multiple_of(pixels) {
-                return Err(Error::read(
-                    path,
-                    "the decoded TIFF block does not cover whole pixels",
-                ));
-            }
-            let channels = decoded.len() / pixels;
-            if channels == 0 {
-                return Err(Error::read(path, "the decoded block carries no sample"));
-            }
             if decoded.len() < expected {
                 return Err(Error::read(
                     path,
                     shortage(block, self.sample_type.bits, decoded.len(), expected),
                 ));
             }
-            return Ok(VoxelData::from_native_bytes(self.format, decoded));
-        }
-        let mut data = if decoded.len() < expected {
-            if !block.padding {
+            if decoded.len() > expected {
                 return Err(Error::read(
                     path,
-                    shortage(block, self.sample_type.bits, decoded.len(), expected),
+                    "the decoded TIFF block is longer than its geometry declares",
                 ));
             }
-            let mut data = decoded;
-            data.resize(expected, 0);
-            data
+            return Ok(VoxelData::from_native_bytes(self.format, decoded));
+        }
+        let data = if decoded.len() < expected {
+            return Err(Error::read(
+                path,
+                shortage(block, self.sample_type.bits, decoded.len(), expected),
+            ));
         } else if decoded.len() > expected {
             return Err(Error::read(
                 path,
@@ -497,6 +520,18 @@ impl Page {
             ));
         } else {
             decoded
+        };
+        let mut data = if subsampled {
+            self.color
+                .expand_subsampled(&data, block.width as usize, block.rows as usize)
+                .ok_or_else(|| {
+                    Error::read(
+                        path,
+                        "the decoded YCbCr block does not cover its subsampled groups",
+                    )
+                })?
+        } else {
+            data
         };
         if self.sample_type.packed() {
             return self.unpack(&data, block, samples, path);

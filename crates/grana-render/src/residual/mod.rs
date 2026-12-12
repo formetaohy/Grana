@@ -6,8 +6,6 @@ use wgpu::{CommandEncoder, Device, TextureFormat};
 use crate::temporal::History;
 use gauge::{Gauge, Reading};
 
-pub(crate) const DISPLAY_BUDGET: u32 = 256;
-
 pub(crate) const CAPTURE_BUDGET: u32 = 16384;
 
 pub(crate) const TARGET: f32 = 1.0;
@@ -66,6 +64,10 @@ impl Default for Refinement {
 
 impl Refinement {
     pub fn refined(self) -> bool {
+        matches!(self, Self::Converged { .. })
+    }
+
+    pub fn terminal(self) -> bool {
         !matches!(self, Self::Refining { .. })
     }
 
@@ -202,6 +204,13 @@ impl Residual {
         Refinement::of(self.measured, budget)
     }
 
+    pub(crate) fn exhausted(&self, budget: u32) -> Refinement {
+        match self.refinement(budget) {
+            Refinement::Refining { residual, .. } => Refinement::Spent { residual },
+            other => other,
+        }
+    }
+
     pub(crate) fn frozen(&self) -> u32 {
         self.measured.map_or(0, |measured| measured.frozen)
     }
@@ -228,5 +237,50 @@ pub(crate) fn code_values(format: TextureFormat) -> f32 {
         | TextureFormat::Rgba8Unorm
         | TextureFormat::Rgba8UnormSrgb => 255.0,
         other => panic!("the presented surface holds eight bit codes, not {other:?}"),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn measured(live: u32, index: u32) -> Measured {
+        Measured {
+            residual: 2.5,
+            live,
+            pixels: 100_000,
+            index,
+            frozen: 0,
+            stamp: 1,
+        }
+    }
+
+    #[test]
+    fn spent_is_terminal_without_claiming_convergence() {
+        let spent = Refinement::of(Some(measured(500, 300)), 256);
+        assert_eq!(spent, Refinement::Spent { residual: 2.5 });
+        assert!(!spent.refined());
+        assert!(spent.terminal());
+    }
+
+    #[test]
+    fn converged_is_refined_and_terminal() {
+        let converged = Refinement::of(Some(measured(3, 64)), 256);
+        assert_eq!(converged, Refinement::Converged { residual: 2.5 });
+        assert!(converged.refined() && converged.terminal());
+    }
+
+    #[test]
+    fn refining_is_neither_refined_nor_terminal() {
+        let refining = Refinement::of(Some(measured(500, 64)), 256);
+        assert_eq!(
+            refining,
+            Refinement::Refining {
+                residual: 2.5,
+                live: 500
+            }
+        );
+        assert!(!refining.refined() && !refining.terminal());
+        assert_eq!(Refinement::of(None, 256), Refinement::default());
     }
 }

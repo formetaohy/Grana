@@ -1,4 +1,4 @@
-use std::sync::atomic::{AtomicBool, Ordering};
+use grana_sync::Cancel;
 
 use crate::channels::Channels;
 use grana_analysis::{LabelBuilder, LabelSlab, trace_halo};
@@ -39,7 +39,7 @@ impl ImportRequest {
 pub fn import(
     reader: &Channels,
     request: ImportRequest,
-    cancel: &AtomicBool,
+    cancel: &Cancel,
     sink: &mut dyn FnMut(Event),
 ) -> Result<(), Fault> {
     let labels = reader
@@ -87,7 +87,7 @@ pub fn import(
         let mut builder = LabelBuilder::membrane(image_level, info, &reader.no_data());
         let halo = trace_halo();
         for (origin, core) in &cores {
-            if cancel.load(Ordering::Relaxed) {
+            if cancel.cancelled() {
                 return Ok(());
             }
             let mut window = [[0u32; 2]; 3];
@@ -152,7 +152,7 @@ pub fn import(
             });
         }
     }
-    if cancel.load(Ordering::Relaxed) {
+    if cancel.cancelled() {
         return Ok(());
     }
     sink(Event::Done);

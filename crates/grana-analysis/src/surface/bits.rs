@@ -1,3 +1,4 @@
+use grana_sync::Cancel;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use crate::local::BlockField;
@@ -226,7 +227,7 @@ impl Grid {
         blocks: [usize; 3],
         dims: [usize; 3],
         workers: usize,
-        cancel: &std::sync::atomic::AtomicBool,
+        cancel: &Cancel,
     ) -> Self {
         let foreground = mask.foreground;
         let admitted = mask.admitted;
@@ -469,7 +470,7 @@ impl Grid {
         foreground: &Bits,
         admitted: Option<&Bits>,
         workers: usize,
-        cancel: &std::sync::atomic::AtomicBool,
+        cancel: &Cancel,
     ) {
         let blocks = self.blocks;
         let count = blocks[0] * blocks[1] * blocks[2];
@@ -529,7 +530,7 @@ impl Grid {
             queue.push_back(index);
         }
         while let Some(index) = queue.pop_front() {
-            if cancel.load(std::sync::atomic::Ordering::Relaxed) {
+            if cancel.cancelled() {
                 break;
             }
             queued[index] = false;

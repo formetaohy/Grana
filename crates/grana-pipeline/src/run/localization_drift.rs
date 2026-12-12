@@ -1,4 +1,4 @@
-use std::sync::atomic::{AtomicBool, Ordering};
+use grana_sync::Cancel;
 
 use grana_analysis::{LocalizationFrames, LocalizationPoint};
 use grana_scene::{Drift, ObjectSource};
@@ -76,7 +76,7 @@ impl LocalizationDriftRequest {
 
 pub fn localization_drift(
     request: LocalizationDriftRequest,
-    cancel: &AtomicBool,
+    cancel: &Cancel,
     sink: &mut dyn FnMut(Event),
 ) -> Result<(), Fault> {
     let LocalizationDriftRequest {
@@ -97,14 +97,14 @@ pub fn localization_drift(
             done,
             total,
         });
-        !cancel.load(Ordering::Relaxed)
+        !cancel.cancelled()
     };
     let Some(found) = grana_analysis::localization_drift(&source, reference, &mut report)? else {
         sink(Event::Done);
         return Ok(());
     };
     let offsets = found.offsets();
-    if cancel.load(Ordering::Relaxed) {
+    if cancel.cancelled() {
         sink(Event::Done);
         return Ok(());
     }

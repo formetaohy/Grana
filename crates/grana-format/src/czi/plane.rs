@@ -27,7 +27,12 @@ pub(crate) struct Tile {
     pub(crate) compression: Compression,
 }
 
-pub(crate) fn samples(store: &Store, path: &Path, tile: &Tile) -> Result<Vec<u8>, Error> {
+pub(crate) fn samples(
+    store: &Store,
+    path: &Path,
+    tile: &Tile,
+    zstd: &mut crate::zstd::Decoder,
+) -> Result<Vec<u8>, Error> {
     let header = store.read(tile.position, HEADER)?;
     if !header.starts_with(SUBBLOCK_ID) {
         return Err(Error::read(
@@ -86,6 +91,7 @@ pub(crate) fn samples(store: &Store, path: &Path, tile: &Tile) -> Result<Vec<u8>
         &input,
         [tile.width, tile.height],
         tile.depth,
+        zstd,
     )
     .map_err(|detail| Error::read(path, detail))
 }

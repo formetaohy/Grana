@@ -1,6 +1,6 @@
+use grana_sync::Cancel;
 use std::ops::Range;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
 
 use crate::channels::Channels;
 use grana_analysis::local::field_bytes;
@@ -149,7 +149,7 @@ impl DetectRequest {
 pub fn detect(
     reader: &Channels,
     request: DetectRequest,
-    cancel: &AtomicBool,
+    cancel: &Cancel,
     sink: &mut dyn FnMut(Event),
 ) -> Result<(), Fault> {
     match request.params {
@@ -165,7 +165,7 @@ pub fn tracks(
     params: grana_object::TrackParams,
     spacing: grana_volume::Spacing,
     frame_interval: f32,
-    cancel: &AtomicBool,
+    cancel: &Cancel,
     sink: &mut dyn FnMut(Event),
 ) {
     let total = frames.len();
@@ -202,7 +202,7 @@ pub fn relation(
     source: &ObjectSource,
     target: &ObjectSource,
     request: RelationRequest,
-    cancel: &AtomicBool,
+    cancel: &Cancel,
     sink: &mut dyn FnMut(Event),
 ) {
     let total = source.frames().min(target.frames()) as usize;
@@ -294,7 +294,7 @@ impl ColocRequest {
 pub fn coloc(
     reader: &Channels,
     request: ColocRequest,
-    cancel: &AtomicBool,
+    cancel: &Cancel,
     sink: &mut dyn FnMut(Event),
 ) -> Result<(), Fault> {
     let ColocRequest {
@@ -373,7 +373,7 @@ pub fn coloc(
             total,
         });
     });
-    if cancel.load(Ordering::Relaxed) {
+    if cancel.cancelled() {
         return Ok(());
     }
     let series = scan.finish(significance, settings.permutations());
@@ -414,7 +414,7 @@ impl ObjectColocRequest {
 pub fn object_coloc(
     reader: &Channels,
     request: ObjectColocRequest,
-    cancel: &AtomicBool,
+    cancel: &Cancel,
     sink: &mut dyn FnMut(Event),
 ) -> Result<(), Fault> {
     let ObjectColocRequest {
@@ -527,7 +527,7 @@ fn spots(
     reader: &Channels,
     params: grana_object::SpotParams,
     request: DetectRequest,
-    cancel: &AtomicBool,
+    cancel: &Cancel,
     sink: &mut dyn FnMut(Event),
 ) -> Result<(), Fault> {
     let DetectRequest {
@@ -600,7 +600,7 @@ fn surfaces(
     reader: &Channels,
     params: grana_object::SurfaceParams,
     request: DetectRequest,
-    cancel: &AtomicBool,
+    cancel: &Cancel,
     sink: &mut dyn FnMut(Event),
 ) -> Result<(), Fault> {
     let DetectRequest {
@@ -705,7 +705,7 @@ fn filaments(
     reader: &Channels,
     params: grana_object::FilamentParams,
     request: DetectRequest,
-    cancel: &AtomicBool,
+    cancel: &Cancel,
     sink: &mut dyn FnMut(Event),
 ) -> Result<(), Fault> {
     let DetectRequest {
@@ -837,7 +837,7 @@ impl DriftRequest {
 pub fn drift(
     reader: &Channels,
     request: DriftRequest,
-    cancel: &AtomicBool,
+    cancel: &Cancel,
     sink: &mut dyn FnMut(Event),
 ) -> Result<(), Fault> {
     let DriftRequest { channel, reference } = request;
@@ -908,7 +908,7 @@ pub fn drift(
     let coarse = grana_analysis::Anchor::new(&anchor, dims);
     let mut globals = Vec::with_capacity(total);
     for time in 0..frames {
-        if cancel.load(Ordering::Relaxed) {
+        if cancel.cancelled() {
             return Ok(());
         }
         let global = if time == reference {
@@ -939,7 +939,7 @@ pub fn drift(
                 if time == reference {
                     continue;
                 }
-                if cancel.load(Ordering::Relaxed) {
+                if cancel.cancelled() {
                     return Ok(());
                 }
                 let global = globals[time as usize];
@@ -977,7 +977,7 @@ pub fn drift(
             total,
         });
     }
-    if cancel.load(Ordering::Relaxed) {
+    if cancel.cancelled() {
         return Ok(());
     }
     sink(Event::Drift(Drift::new(channel, reference, warps)));
@@ -1046,7 +1046,7 @@ impl RegisterRequest {
 pub fn register(
     reader: &Channels,
     request: RegisterRequest,
-    cancel: &AtomicBool,
+    cancel: &Cancel,
     sink: &mut dyn FnMut(Event),
 ) -> Result<(), Fault> {
     let RegisterRequest { reference, time } = request;
@@ -1116,7 +1116,7 @@ pub fn register(
     let coarse = grana_analysis::Anchor::new(&anchor, dims);
     let mut globals = vec![[0.0f32; 3]; channels];
     for (channel, slot) in globals.iter_mut().enumerate() {
-        if cancel.load(Ordering::Relaxed) {
+        if cancel.cancelled() {
             return Ok(());
         }
         if channel == reference {
@@ -1164,7 +1164,7 @@ pub fn register(
                 if channel == reference {
                     continue;
                 }
-                if cancel.load(Ordering::Relaxed) {
+                if cancel.cancelled() {
                     return Ok(());
                 }
                 let global = globals[channel];
@@ -1206,7 +1206,7 @@ pub fn register(
             total: channels,
         });
     }
-    if cancel.load(Ordering::Relaxed) {
+    if cancel.cancelled() {
         return Ok(());
     }
     sink(Event::Registration(grana_scene::Registration::new(

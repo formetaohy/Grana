@@ -188,7 +188,7 @@ impl Renderer {
             self.info_mut().drawn = true;
             self.info_mut().composed = true;
             self.info_mut().accumulated = target.accumulated;
-            self.info_mut().refinement = crate::Refinement::Spent { residual: 0.0 };
+            self.info_mut().refinement = self.residual().exhausted(frame.delivery.budget());
             return Ok(self.info());
         }
         assert!(
@@ -247,7 +247,7 @@ impl Renderer {
         let refinement = match frame.delivery.judges() {
             true => self.residual().refinement(frame.delivery.budget()),
             false => match target.accumulated >= frame.delivery.budget() {
-                true => crate::Refinement::Spent { residual: 0.0 },
+                true => self.residual().exhausted(frame.delivery.budget()),
                 false => crate::Refinement::default(),
             },
         };
@@ -846,7 +846,7 @@ impl Renderer {
             return Ok(None);
         }
         let refinement = self.residual().refinement(budget);
-        Ok(refinement.refined().then_some(refinement))
+        Ok(refinement.terminal().then_some(refinement))
     }
 
     fn show(

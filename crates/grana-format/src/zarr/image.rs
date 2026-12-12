@@ -1,7 +1,8 @@
+use grana_sync::Cancel;
 use std::ops::Range;
 use std::path::Path;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 use grana_volume::{
     Calibration, Census, ChannelInfo, Intensity, Measured, NoData, Pyramid, Statistics, VoxelData,
@@ -279,8 +280,8 @@ impl GroupImage {
                 Some(_) => {}
             }
             levels.push(LevelArray {
-                path: array_path,
-                unit: unit_shape(&array, &layout),
+                path: array_path.clone(),
+                unit: unit_shape(&array_path, &array, &layout)?,
                 array,
                 layout,
                 no_data: level_no_data,
@@ -624,13 +625,13 @@ pub fn outlines(root: &Root, groups: &[&str]) -> Result<Vec<Outline>, Error> {
     }
     let workers = crate::zarr::parallel::threads().min(groups.len());
     let next = AtomicUsize::new(0);
-    let stopped = AtomicBool::new(false);
+    let stopped = Cancel::new();
     std::thread::scope(|scope| {
         let mut handles = Vec::with_capacity(workers);
         for _ in 0..workers {
             handles.push(scope.spawn(|| -> Result<Vec<(usize, Outline)>, Error> {
                 let mut resolved = Vec::new();
-                while !stopped.load(Ordering::Relaxed) {
+                while !stopped.cancelled() {
                     let index = next.fetch_add(1, Ordering::Relaxed);
                     if index >= groups.len() {
                         break;
@@ -638,7 +639,7 @@ pub fn outlines(root: &Root, groups: &[&str]) -> Result<Vec<Outline>, Error> {
                     match Image::outline(root, groups[index]) {
                         Ok(outline) => resolved.push((index, outline)),
                         Err(error) => {
-                            stopped.store(true, Ordering::Relaxed);
+                            stopped.trigger();
                             return Err(error);
                         }
                     }
@@ -820,7 +821,11 @@ pub(crate) fn supported_format(
         })
 }
 
-fn unit_shape(array: &Array<dyn ReadableStorageTraits>, layout: &Layout) -> [u32; 3] {
+fn unit_shape(
+    path: &str,
+    array: &Array<dyn ReadableStorageTraits>,
+    layout: &Layout,
+) -> Result<[u32; 3], Error> {
     let shape = if array.is_sharded() {
         array
             .effective_subchunk_shape()
@@ -832,7 +837,17 @@ fn unit_shape(array: &Array<dyn ReadableStorageTraits>, layout: &Layout) -> [u32
             .ok()
             .map(|shape| shape.to_array_shape())
     };
-    layout.spatial(shape.as_deref().unwrap_or(array.shape()))
+    let shape = shape.ok_or_else(|| Error::Metadata {
+        path: path.to_string(),
+        detail: "the array chunk grid declares no regular chunk shape".to_string(),
+    })?;
+    if shape.contains(&0) {
+        return Err(Error::Metadata {
+            path: path.to_string(),
+            detail: "the array chunk shape holds an empty side".to_string(),
+        });
+    }
+    Ok(layout.spatial(&shape))
 }
 
 pub(crate) fn retrieve(

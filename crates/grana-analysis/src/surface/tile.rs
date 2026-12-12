@@ -1,5 +1,5 @@
+use grana_sync::Cancel;
 use std::ops::{Deref, DerefMut, Range};
-use std::sync::atomic::AtomicBool;
 
 use grana_geometry::MeshVertex;
 use grana_i18n::Fault;
@@ -115,8 +115,8 @@ impl<'a> Tile<'a> {
     pub(super) fn run(
         &mut self,
         index: usize,
-        cancel: &AtomicBool,
-        stop: &AtomicBool,
+        cancel: &Cancel,
+        stop: &Cancel,
         measure: &Measure<'_>,
     ) -> TileResult {
         let pass = self.pass;
