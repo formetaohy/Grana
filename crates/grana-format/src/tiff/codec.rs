@@ -12,6 +12,8 @@ const COMPRESSION_JPEG: u16 = 7;
 const COMPRESSION_DEFLATE: u16 = 8;
 const COMPRESSION_DEFLATE_LEGACY: u16 = 32946;
 const COMPRESSION_PACKBITS: u16 = 32773;
+const COMPRESSION_JPEG2000: u16 = 34712;
+const COMPRESSION_JPEG2000_RAW: u16 = 34713;
 const COMPRESSION_ZSTD: u16 = 50000;
 
 const JPEG_START: [u8; 2] = [0xff, 0xd8];
@@ -29,6 +31,7 @@ pub(crate) enum Compression {
     Deflate,
     PackBits,
     Jpeg,
+    Jpeg2000,
     Zstd,
     Other(u16),
 }
@@ -38,9 +41,10 @@ impl Compression {
         match code {
             COMPRESSION_NONE => Self::None,
             COMPRESSION_LZW => Self::Lzw,
-            COMPRESSION_FAX3 => Self::Other(COMPRESSION_FAX3),
+            COMPRESSION_FAX3 => Self::Fax { group: 3 },
             COMPRESSION_FAX4 => Self::Fax { group: 4 },
             COMPRESSION_JPEG => Self::Jpeg,
+            COMPRESSION_JPEG2000 | COMPRESSION_JPEG2000_RAW => Self::Jpeg2000,
             COMPRESSION_DEFLATE | COMPRESSION_DEFLATE_LEGACY => Self::Deflate,
             COMPRESSION_PACKBITS => Self::PackBits,
             COMPRESSION_ZSTD => Self::Zstd,
@@ -50,6 +54,10 @@ impl Compression {
 
     pub(crate) fn stores_rgb_samples(self) -> bool {
         self == Self::Jpeg
+    }
+
+    pub(crate) fn decodes_native(self) -> bool {
+        matches!(self, Self::Jpeg | Self::Jpeg2000)
     }
 
     pub(crate) fn decode(
@@ -74,9 +82,10 @@ impl Compression {
             Self::Deflate => scratch.inflate(input, block.expected),
             Self::PackBits => packbits(input, block.expected),
             Self::Jpeg => jpeg(input, block),
+            Self::Jpeg2000 => jpeg2000(input, block),
             Self::Zstd => scratch.expand(input, block.expected),
             Self::Other(code) => Err(format!(
-                "the TIFF compression {code} is not supported; Grana reads uncompressed, LZW, Deflate, PackBits, JPEG, ZSTD and CCITT Group 4 blocks"
+                "the TIFF compression {code} is not supported; Grana reads uncompressed, LZW, Deflate, PackBits, JPEG, JPEG 2000, ZSTD and CCITT Group 3 and 4 blocks"
             )),
         }
     }
@@ -139,7 +148,7 @@ fn run(
 ) -> Result<Vec<u8>, RunError> {
     use flate2::{FlushDecompress, Status};
     state.reset(zlib);
-    let mut decoded = Vec::new();
+    let mut decoded = Vec::with_capacity(expected);
     let mut chunk = [0u8; 8192];
     let mut read = 0usize;
     loop {
@@ -166,7 +175,7 @@ fn run(
 }
 
 fn packbits(input: &[u8], expected: usize) -> Result<Vec<u8>, String> {
-    let mut decoded = Vec::new();
+    let mut decoded = Vec::with_capacity(expected);
     let mut index = 0;
     while index < input.len() && decoded.len() < expected {
         let header = input[index] as i8;
@@ -226,6 +235,45 @@ fn jpeg(input: &[u8], block: &Block<'_>) -> Result<Vec<u8>, String> {
         return Err("the TIFF JPEG block does not cover its declared pixels".to_string());
     }
     Ok(decoded.pixels)
+}
+
+fn jpeg2000(input: &[u8], block: &Block<'_>) -> Result<Vec<u8>, String> {
+    let decoded = crate::jpeg2000::decode(input)
+        .map_err(|detail| format!("the TIFF JPEG 2000 stream is invalid: {detail}"))?;
+    if decoded.width != block.width {
+        return Err(format!(
+            "the TIFF JPEG 2000 block measures {} pixels across instead of its declared {}",
+            decoded.width, block.width
+        ));
+    }
+    if decoded.height != block.rows {
+        return Err(format!(
+            "the TIFF JPEG 2000 block measures {} rows instead of its declared {}",
+            decoded.height, block.rows
+        ));
+    }
+    let needed = (block.width as usize)
+        .checked_mul(block.rows as usize)
+        .and_then(|pixels| {
+            (decoded.components as usize)
+                .checked_mul(decoded.sample_bytes)
+                .filter(|whole| *whole > 0)
+                .and_then(|whole| pixels.checked_mul(whole))
+        });
+    if needed != Some(decoded.data.len()) {
+        return Err(format!(
+            "the TIFF JPEG 2000 block holds {} samples inside its declared geometry",
+            decoded.data.len()
+        ));
+    }
+    if decoded.data.len() != block.expected {
+        return Err(format!(
+            "the TIFF JPEG 2000 block holds {} bytes and its geometry needs {}",
+            decoded.data.len(),
+            block.expected
+        ));
+    }
+    Ok(decoded.data)
 }
 
 fn jpeg_stream(input: &[u8], tables: Option<&[u8]>) -> Vec<u8> {
@@ -407,17 +455,13 @@ impl Predicted for f64 {
 
 fn horizontal<T: Predicted>(data: &mut [u8], slots: usize, rows: usize, samples: usize) {
     let size = size_of::<T>();
-    let mut values: Vec<T> = Vec::with_capacity(slots);
     for line in 0..rows {
         let start = line * slots * size;
-        let row = &mut data[start..start + slots * size];
-        values.clear();
-        values.extend(row.chunks_exact(size).map(T::read));
         for index in samples..slots {
-            values[index] = values[index].added(values[index - samples]);
-        }
-        for (sample, value) in row.chunks_exact_mut(size).zip(&values) {
-            value.write(sample);
+            let at = start + index * size;
+            let before = at - samples * size;
+            let value = T::read(&data[at..at + size]).added(T::read(&data[before..before + size]));
+            value.write(&mut data[at..at + size]);
         }
     }
 }
@@ -474,11 +518,12 @@ fn fax(input: &[u8], block: &Block<'_>, group: u32) -> Result<Vec<u8>, String> {
         .checked_mul(rows)
         .ok_or_else(|| "the TIFF fax block geometry overflows this platform".to_string())?;
     let mut packed = vec![0u8; size];
-    let source: Vec<u8> = if block.lsb_first {
-        input.iter().map(|byte| byte.reverse_bits()).collect()
-    } else {
-        input.to_vec()
-    };
+    let mut source = input.to_vec();
+    if block.lsb_first {
+        source
+            .iter_mut()
+            .for_each(|byte| *byte = byte.reverse_bits());
+    }
     let mut line = 0usize;
     let mut draw = |positions: &[u32]| {
         if line >= rows {
@@ -498,19 +543,157 @@ fn fax(input: &[u8], block: &Block<'_>, group: u32) -> Result<Vec<u8>, String> {
         }
         line += 1;
     };
-    let decoded = if group == 4 {
-        fax::decoder::decode_g4(source.into_iter(), block.width, Some(block.rows), &mut draw)
+    if group == 4 {
+        let decoded =
+            fax::decoder::decode_g4(source.into_iter(), block.width, Some(block.rows), &mut draw);
+        if decoded.is_none() {
+            return Err("the TIFF fax stream is invalid".to_string());
+        }
     } else {
-        fax::decoder::decode_g3(source.into_iter(), &mut draw)
-    };
-    if decoded.is_none() {
-        return Err("the TIFF fax stream is invalid".to_string());
+        let mut decoder = fax::decoder::Group3Decoder::new(
+            source.into_iter().map(Ok::<u8, std::convert::Infallible>),
+        )
+        .map_err(|_| "the TIFF fax stream is invalid".to_string())?;
+        let mut done = 0usize;
+        while done < rows {
+            let status = decoder
+                .advance()
+                .map_err(|_| "the TIFF fax stream is invalid".to_string())?;
+            draw(decoder.transitions());
+            done += 1;
+            if status == fax::decoder::DecodeStatus::End {
+                break;
+            }
+        }
     }
-    if line == 0 {
-        return Err("the TIFF fax stream holds no line".to_string());
+    if line != rows {
+        return Err("the TIFF fax stream does not cover its geometry".to_string());
     }
     if packed.len() != block.expected {
         return Err("the TIFF fax stream does not cover its geometry".to_string());
     }
     Ok(packed)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn fax3_and_jpeg2000_codes_route_to_their_decoders() {
+        assert_eq!(
+            Compression::of(COMPRESSION_FAX3),
+            Compression::Fax { group: 3 }
+        );
+        assert_eq!(Compression::of(COMPRESSION_JPEG2000), Compression::Jpeg2000);
+        assert_eq!(
+            Compression::of(COMPRESSION_JPEG2000_RAW),
+            Compression::Jpeg2000
+        );
+    }
+
+    fn push_bits(bits: &mut Vec<u8>, value: u32, length: u32) {
+        for shift in (0..length).rev() {
+            bits.push(((value >> shift) & 1) as u8);
+        }
+    }
+
+    fn g3_stream() -> Vec<u8> {
+        let mut bits = Vec::new();
+        push_bits(&mut bits, 1, 12);
+        push_bits(&mut bits, 0b10011, 5);
+        push_bits(&mut bits, 0b000101, 6);
+        push_bits(&mut bits, 1, 12);
+        while !bits.len().is_multiple_of(8) {
+            bits.push(0);
+        }
+        bits.as_chunks::<8>()
+            .0
+            .iter()
+            .map(|byte| byte.iter().fold(0u8, |held, bit| (held << 1) | bit))
+            .collect()
+    }
+
+    #[test]
+    fn fax3_decodes_a_white_then_black_line() {
+        let block = Block {
+            expected: 2,
+            width: 16,
+            rows: 1,
+            lsb_first: false,
+            tables: None,
+        };
+        let decoded = fax(&g3_stream(), &block, 3).expect("the group 3 line decodes");
+        assert_eq!(decoded, vec![0x00, 0xFF]);
+    }
+
+    fn predicted_u16(original: &[u16], samples: usize) -> Vec<u8> {
+        original
+            .iter()
+            .enumerate()
+            .flat_map(|(index, value)| {
+                let before = if index >= samples {
+                    original[index - samples]
+                } else {
+                    0
+                };
+                value.wrapping_sub(before).to_le_bytes()
+            })
+            .collect()
+    }
+
+    #[test]
+    fn horizontal_predictor_reverses_u16_rows() {
+        let original: Vec<u16> = (0..24).map(|index| index as u16 * 37 + 5).collect();
+        let mut data = predicted_u16(&original, 3);
+        reverse_predictor(VoxelFormat::U16, &mut data, 8, 1, 3, false)
+            .expect("the predictor reverses");
+        let restored: Vec<u16> = data
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .map(|pair| u16::from_le_bytes(*pair))
+            .collect();
+        assert_eq!(restored, original);
+    }
+
+    #[test]
+    fn horizontal_predictor_reverses_each_row_independently() {
+        let original: Vec<u16> = (0..16).map(|index| index as u16 * 91 + 7).collect();
+        let mut first = predicted_u16(&original[..8], 1);
+        first.extend(predicted_u16(&original[8..], 1));
+        reverse_predictor(VoxelFormat::U16, &mut first, 8, 2, 1, false)
+            .expect("the predictor reverses");
+        let restored: Vec<u16> = first
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .map(|pair| u16::from_le_bytes(*pair))
+            .collect();
+        assert_eq!(restored, original);
+    }
+
+    #[test]
+    fn fax4_decodes_encoded_lines() {
+        let line: Vec<fax::Color> = std::iter::repeat_n(fax::Color::White, 8)
+            .chain(std::iter::repeat_n(fax::Color::Black, 8))
+            .collect();
+        let mut encoder = fax::encoder::Encoder::new(fax::VecWriter::new());
+        encoder
+            .encode_line(line.iter().copied(), 16)
+            .expect("the first line encodes");
+        encoder
+            .encode_line(line.iter().copied(), 16)
+            .expect("the second line encodes");
+        let stream = encoder.finish().expect("the fax stream finishes").finish();
+        let block = Block {
+            expected: 4,
+            width: 16,
+            rows: 2,
+            lsb_first: false,
+            tables: None,
+        };
+        let decoded = fax(&stream, &block, 4).expect("the group 4 lines decode");
+        assert_eq!(decoded, vec![0x00, 0xFF, 0x00, 0xFF]);
+    }
 }

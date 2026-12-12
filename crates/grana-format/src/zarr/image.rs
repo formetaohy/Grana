@@ -10,7 +10,8 @@ use grana_volume::{
 use serde_json::{Map, Value};
 use zarrs::array::chunk_grid::api::ChunkShapeTraits;
 use zarrs::array::data_type::{
-    float32, float64, int8, int16, int32, int64, uint8, uint16, uint32, uint64,
+    bfloat16, bool, float16, float32, float64, int8, int16, int32, int64, uint8, uint16, uint32,
+    uint64,
 };
 use zarrs::array::{Array, ArrayShardedExt, ArraySubset};
 use zarrs::group::Group;
@@ -806,6 +807,9 @@ pub(crate) fn supported_format(
         (int64(), VoxelFormat::I64),
         (float32(), VoxelFormat::F32),
         (float64(), VoxelFormat::F64),
+        (float16(), VoxelFormat::F32),
+        (bfloat16(), VoxelFormat::F32),
+        (bool(), VoxelFormat::U8),
     ];
     formats
         .into_iter()
@@ -870,6 +874,33 @@ pub(crate) fn retrieve(
         held!(F64, f64)
     } else if data_type == &float32() {
         held!(F32, f32)
+    } else if data_type == &float16() {
+        Ok(VoxelData::F32(
+            array
+                .retrieve_array_subset::<Vec<half::f16>>(subset)
+                .map_err(&mut read)?
+                .into_iter()
+                .map(half::f16::to_f32)
+                .collect(),
+        ))
+    } else if data_type == &bfloat16() {
+        Ok(VoxelData::F32(
+            array
+                .retrieve_array_subset::<Vec<half::bf16>>(subset)
+                .map_err(&mut read)?
+                .into_iter()
+                .map(half::bf16::to_f32)
+                .collect(),
+        ))
+    } else if data_type == &bool() {
+        Ok(VoxelData::U8(
+            array
+                .retrieve_array_subset::<Vec<bool>>(subset)
+                .map_err(&mut read)?
+                .into_iter()
+                .map(u8::from)
+                .collect(),
+        ))
     } else {
         Err(Error::Unsupported {
             path: path.to_string(),
@@ -1000,6 +1031,21 @@ fn declared_no_data(
 ) -> Result<NoData, Error> {
     let fill = array.fill_value();
     let bytes = fill.as_ne_bytes();
+    let data_type = array.data_type();
+    if data_type == &float16() {
+        let at: [u8; 2] = bytes.try_into().map_err(|_| Error::Unsupported {
+            path: path.to_string(),
+            detail: "the fill value does not hold one sample of the voxel data type".to_string(),
+        })?;
+        return Ok(NoData::F32(half::f16::from_ne_bytes(at).to_f32()));
+    }
+    if data_type == &bfloat16() {
+        let at: [u8; 2] = bytes.try_into().map_err(|_| Error::Unsupported {
+            path: path.to_string(),
+            detail: "the fill value does not hold one sample of the voxel data type".to_string(),
+        })?;
+        return Ok(NoData::F32(half::bf16::from_ne_bytes(at).to_f32()));
+    }
     if bytes.len() != format.bytes() {
         return Err(Error::Unsupported {
             path: path.to_string(),
@@ -1031,4 +1077,96 @@ fn declared_no_data(
 fn valid(range: [f32; 2]) -> Option<Intensity> {
     (range[0].is_finite() && range[1].is_finite() && range[0] < range[1])
         .then(|| Intensity::new(range[0], range[1]))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use zarrs::array::{ArrayBuilder, FillValue};
+    use zarrs::filesystem::FilesystemStore;
+
+    fn wide_array(
+        name: &str,
+        data_type: zarrs::array::DataType,
+        fill: FillValue,
+    ) -> Array<dyn ReadableStorageTraits> {
+        let directory = std::env::temp_dir().join(format!("grana-zarr-wide-{name}"));
+        let _ = std::fs::remove_dir_all(&directory);
+        std::fs::create_dir_all(&directory).expect("the fixture directory is created");
+        let store: Arc<dyn ReadableStorageTraits> =
+            Arc::new(FilesystemStore::new(&directory).expect("the fixture store opens"));
+        ArrayBuilder::new(vec![4], vec![4], data_type, fill)
+            .build(store, "/0")
+            .expect("the fixture array builds")
+    }
+
+    fn subset() -> ArraySubset {
+        let ranges: Vec<std::ops::Range<u64>> = (0..1).map(|_| 0..4).collect();
+        ArraySubset::new_with_ranges(&ranges)
+    }
+
+    #[test]
+    fn float16_widens_to_f32_with_its_fill() {
+        let array = wide_array("f16", float16(), FillValue::from(half::f16::from_f32(1.5)));
+        assert_eq!(
+            supported_format("wide", &array).expect("float16 is supported"),
+            VoxelFormat::F32
+        );
+        assert_eq!(
+            declared_no_data("wide", &array, VoxelFormat::F32).expect("the float16 fill converts"),
+            NoData::F32(1.5)
+        );
+        assert_eq!(
+            retrieve(&array, &subset(), "wide").expect("the float16 fill reads"),
+            VoxelData::F32(vec![1.5; 4])
+        );
+    }
+
+    #[test]
+    fn float16_subnormal_fill_widens_exactly() {
+        let smallest = half::f16::from_f32(5.960_464_5e-8);
+        let array = wide_array("f16-subnormal", float16(), FillValue::from(smallest));
+        assert_eq!(
+            retrieve(&array, &subset(), "wide").expect("the subnormal fill reads"),
+            VoxelData::F32(vec![smallest.to_f32(); 4])
+        );
+    }
+
+    #[test]
+    fn bfloat16_widens_to_f32_with_its_fill() {
+        let array = wide_array(
+            "bf16",
+            bfloat16(),
+            FillValue::from(half::bf16::from_f32(1.25)),
+        );
+        assert_eq!(
+            supported_format("wide", &array).expect("bfloat16 is supported"),
+            VoxelFormat::F32
+        );
+        assert_eq!(
+            declared_no_data("wide", &array, VoxelFormat::F32).expect("the bfloat16 fill converts"),
+            NoData::F32(1.25)
+        );
+        assert_eq!(
+            retrieve(&array, &subset(), "wide").expect("the bfloat16 fill reads"),
+            VoxelData::F32(vec![1.25; 4])
+        );
+    }
+
+    #[test]
+    fn bool_widens_to_u8_with_its_fill() {
+        let array = wide_array("bool", bool(), FillValue::from(true));
+        assert_eq!(
+            supported_format("wide", &array).expect("bool is supported"),
+            VoxelFormat::U8
+        );
+        assert_eq!(
+            declared_no_data("wide", &array, VoxelFormat::U8).expect("the bool fill converts"),
+            NoData::U8(1)
+        );
+        assert_eq!(
+            retrieve(&array, &subset(), "wide").expect("the bool fill reads"),
+            VoxelData::U8(vec![1; 4])
+        );
+    }
 }

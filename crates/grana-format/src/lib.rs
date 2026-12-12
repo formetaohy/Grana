@@ -1,6 +1,7 @@
 pub mod czi;
 pub mod ims;
 mod jpeg;
+mod jpeg2000;
 pub mod lif;
 mod lzw;
 pub mod mrc;

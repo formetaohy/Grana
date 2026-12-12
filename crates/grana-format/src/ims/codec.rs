@@ -3,6 +3,7 @@ use std::io::{Cursor, Read};
 pub(crate) const FILTER_DEFLATE: u16 = 1;
 pub(crate) const FILTER_SHUFFLE: u16 = 2;
 pub(crate) const FILTER_FLETCHER32: u16 = 3;
+pub(crate) const FILTER_BLOSC: u16 = 32001;
 pub(crate) const FILTER_LZ4: u16 = 32004;
 pub(crate) const FILTER_BITSHUFFLE: u16 = 32008;
 pub(crate) const FILTER_ZSTD: u16 = 32015;
@@ -13,6 +14,7 @@ pub(crate) fn supported(filter: u16) -> bool {
         FILTER_DEFLATE
             | FILTER_SHUFFLE
             | FILTER_FLETCHER32
+            | FILTER_BLOSC
             | FILTER_LZ4
             | FILTER_BITSHUFFLE
             | FILTER_ZSTD
@@ -32,6 +34,7 @@ pub(crate) fn unfilter(
         }
         data = match *id {
             FILTER_DEFLATE => inflate(&data, expected)?,
+            FILTER_BLOSC => blosc_decompress(&data, expected)?,
             FILTER_LZ4 => hdf5_lz4_decode(&data, expected)?,
             FILTER_ZSTD => zstd_frame_decode(&data, expected)?,
             FILTER_SHUFFLE => {
@@ -51,6 +54,42 @@ pub(crate) fn unfilter(
         };
     }
     Ok(data)
+}
+
+fn blosc_decompress(data: &[u8], expected: usize) -> Result<Vec<u8>, String> {
+    let mut declared = 0usize;
+    let valid = unsafe {
+        blosc_src::blosc_cbuffer_validate(
+            data.as_ptr().cast::<std::ffi::c_void>(),
+            data.len(),
+            &raw mut declared,
+        )
+    } == 0;
+    if !valid {
+        return Err("the blosc chunk is invalid".to_string());
+    }
+    if declared != expected {
+        return Err(format!(
+            "the blosc chunk declares {declared} decoded bytes for a {expected} byte chunk"
+        ));
+    }
+    let mut out = vec![0u8; expected];
+    let written = unsafe {
+        blosc_src::blosc_decompress_ctx(
+            data.as_ptr().cast::<std::ffi::c_void>(),
+            out.as_mut_ptr().cast::<std::ffi::c_void>(),
+            expected,
+            1,
+        )
+    };
+    let written =
+        usize::try_from(written).map_err(|_| "the blosc chunk cannot be decoded".to_string())?;
+    if written != expected {
+        return Err(format!(
+            "the blosc chunk decodes to {written} bytes instead of {expected}"
+        ));
+    }
+    Ok(out)
 }
 
 fn inflate(data: &[u8], expected: usize) -> Result<Vec<u8>, String> {
@@ -405,4 +444,58 @@ fn trans_bit_8x8(mut word: u64) -> u64 {
     t = (word ^ (word >> 28)) & 0x0000_0000_F0F0_F0F0;
     word ^= t ^ (t << 28);
     word
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn blosc_frame(payload: &[u8], typesize: usize) -> Vec<u8> {
+        let overhead =
+            usize::try_from(blosc_src::BLOSC_MAX_OVERHEAD).expect("the blosc overhead fits");
+        let mut frame = vec![0u8; payload.len() + overhead];
+        let written = unsafe {
+            blosc_src::blosc_compress_ctx(
+                5,
+                std::ffi::c_int::try_from(blosc_src::BLOSC_SHUFFLE).expect("the shuffle fits"),
+                typesize,
+                payload.len(),
+                payload.as_ptr().cast::<std::ffi::c_void>(),
+                frame.as_mut_ptr().cast::<std::ffi::c_void>(),
+                frame.len(),
+                blosc_src::BLOSC_BLOSCLZ_COMPNAME
+                    .as_ptr()
+                    .cast::<std::ffi::c_char>(),
+                0,
+                1,
+            )
+        };
+        let written = usize::try_from(written).expect("the blosc frame compresses");
+        frame.truncate(written);
+        frame
+    }
+
+    #[test]
+    fn blosc_filter_roundtrips_the_payload() {
+        let payload: Vec<u8> = (0..2048u16).flat_map(u16::to_le_bytes).collect();
+        let frame = blosc_frame(&payload, 2);
+        let decoded = unfilter(frame, &[(FILTER_BLOSC, vec![5, 1, 2])], 0, 2, payload.len())
+            .expect("the blosc chunk decodes");
+        assert_eq!(decoded, payload);
+    }
+
+    #[test]
+    fn blosc_filter_rejects_a_truncated_frame() {
+        let payload: Vec<u8> = (0..2048u16).flat_map(u16::to_le_bytes).collect();
+        let frame = blosc_frame(&payload, 2);
+        let truncated = &frame[..frame.len() - 1];
+        let rejected = unfilter(
+            truncated.to_vec(),
+            &[(FILTER_BLOSC, vec![5, 1, 2])],
+            0,
+            2,
+            payload.len(),
+        );
+        assert!(rejected.is_err(), "a truncated blosc frame is rejected");
+    }
 }

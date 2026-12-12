@@ -4,7 +4,7 @@ use weezl::decode::Decoder;
 pub(crate) fn decode(input: &[u8], expected: usize, kind: &str) -> Result<Vec<u8>, String> {
     use weezl::LzwStatus;
     let mut decoder = Decoder::with_tiff_size_switch(BitOrder::Msb, 8);
-    let mut decoded = Vec::new();
+    let mut decoded = Vec::with_capacity(expected);
     let mut chunk = [0u8; 8192];
     let mut rest = input;
     loop {

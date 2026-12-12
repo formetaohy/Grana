@@ -130,6 +130,12 @@ impl Page {
                 "a JPEG compressed TIFF page stores eight bits per sample",
             ));
         }
+        if compression == Compression::Jpeg2000 && sample_type.packed() {
+            return Err(Error::unsupported(
+                path,
+                "a JPEG 2000 compressed TIFF page stores whole samples",
+            ));
+        }
         let predictor = match directory
             .integer(store, TAG_PREDICTOR, path)?
             .unwrap_or(PREDICTOR_NONE)
@@ -443,7 +449,7 @@ impl Page {
                 "a TIFF fax stream carries one bit per pixel",
             ));
         }
-        if self.compression.stores_rgb_samples() {
+        if self.compression.decodes_native() {
             if pixels == 0 || !decoded.len().is_multiple_of(pixels) {
                 return Err(Error::read(
                     path,
@@ -452,7 +458,7 @@ impl Page {
             }
             let channels = decoded.len() / pixels;
             if channels == 0 {
-                return Err(Error::read(path, "the JPEG block carries no sample"));
+                return Err(Error::read(path, "the decoded block carries no sample"));
             }
             if decoded.len() < expected {
                 return Err(Error::read(
@@ -599,7 +605,7 @@ impl Page {
     }
 
     fn missing(&self, pixels: usize, samples: usize) -> VoxelData {
-        let count = if self.compression.stores_rgb_samples() {
+        let count = if self.compression.decodes_native() {
             pixels * self.channels() as usize
         } else {
             pixels * samples

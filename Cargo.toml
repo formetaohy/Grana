@@ -37,6 +37,7 @@ fs4 = "1"
 quick-xml = "0.41"
 slotmap = "1"
 zarrs = { version = "0.23", default-features = false, features = ["filesystem", "blosc", "zstd", "gzip", "sharding", "crc32c"] }
+blosc-src = "0.3"
 openh264 = "0.9"
 burn = { version = "0.22.1", default-features = false, features = ["std", "wgpu", "vulkan", "cubecl", "pytorch"] }
 burn-cubecl = { version = "0.22.1", default-features = false }

@@ -52,29 +52,19 @@ pub(crate) struct DecodedPlane {
 }
 
 pub(crate) fn codestream(data: &[u8], path: &std::path::Path) -> Result<DecodedPlane, Error> {
-    let image = dicom_toolkit_jpeg2000::Image::new(
-        data,
-        &dicom_toolkit_jpeg2000::DecodeSettings::default(),
-    )
-    .map_err(|error| {
+    let decoded = crate::jpeg2000::decode(data).map_err(|detail| {
         Error::read(
             path,
-            format!("the JPEG 2000 codestream is invalid: {error}"),
-        )
-    })?;
-    let raw = image.decode_native().map_err(|error| {
-        Error::read(
-            path,
-            format!("the JPEG 2000 codestream is invalid: {error}"),
+            format!("the JPEG 2000 codestream is invalid: {detail}"),
         )
     })?;
     Ok(DecodedPlane {
-        width: raw.width,
-        height: raw.height,
-        components: u32::from(raw.num_components),
-        bit_depth: raw.bit_depth,
-        sample_bytes: usize::from(raw.bytes_per_sample),
-        data: raw.data,
+        width: decoded.width,
+        height: decoded.height,
+        components: decoded.components,
+        bit_depth: decoded.bit_depth,
+        sample_bytes: decoded.sample_bytes,
+        data: decoded.data,
     })
 }
 
