@@ -11,12 +11,6 @@ impl Frustum {
         Self { planes, region }
     }
 
-    pub(crate) fn gather(&self, level: Level) -> Vec<u32> {
-        let mut indices = Vec::new();
-        self.gather_into(level, &mut indices);
-        indices
-    }
-
     pub(crate) fn gather_into(&self, level: Level, indices: &mut Vec<u32>) {
         indices.clear();
         let grid = BrickGrid::new(level.extent()).counts();

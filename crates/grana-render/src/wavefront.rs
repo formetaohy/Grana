@@ -172,6 +172,7 @@ impl Wavefront {
         layouts: &Layouts,
         states: &Buffer,
         depth: &TextureView,
+        lanes: &crate::lane::Lanes,
     ) -> BindGroup {
         device.create_bind_group(&BindGroupDescriptor {
             label: Some("grana.wavefront.march.group"),
@@ -192,6 +193,14 @@ impl Wavefront {
                 BindGroupEntry {
                     binding: 3,
                     resource: wgpu::BindingResource::TextureView(depth),
+                },
+                BindGroupEntry {
+                    binding: 4,
+                    resource: lanes.states().as_entire_binding(),
+                },
+                BindGroupEntry {
+                    binding: 5,
+                    resource: lanes.progress().as_entire_binding(),
                 },
             ],
         })

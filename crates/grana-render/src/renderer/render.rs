@@ -620,7 +620,12 @@ impl Renderer {
             crate::residual::target(),
             0.0,
         ];
-        data.flags = [f32::from(u8::from(shot.transparent)), 0.0, 0.0, 0.0];
+        data.flags = [
+            f32::from(u8::from(shot.transparent)),
+            f32::from(u8::from(continuing)),
+            0.0,
+            0.0,
+        ];
         resources.scene.write_frame(upload, slot as usize, data);
         info.rebuilt = prepared.rebuilt;
         if !prepared.ready {
@@ -842,13 +847,8 @@ impl Renderer {
         stamp: u64,
     ) -> Result<Option<crate::Refinement>, String> {
         if self.residual().outstanding().is_some() {
-            let waiting = std::time::Instant::now();
-            let ready = self.residual().poll(device, grana_gpu::Poll::Now)?;
-            if !ready {
-                self.residual().poll(device, grana_gpu::Poll::Await)?;
-            }
+            self.residual().poll(device, grana_gpu::Poll::Now)?;
             self.cadence.conclude += 1;
-            self.cadence.waited += waiting.elapsed().as_secs_f64();
         }
         if self.residual().stamp() != Some(stamp) {
             return Ok(None);

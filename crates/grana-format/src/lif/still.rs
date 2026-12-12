@@ -283,7 +283,6 @@ fn bmp_header_of(head: &[u8], path: &Path, document: &Path) -> Result<BmpHeader,
 
 fn bmp_decode(path: &Path, document: &Path) -> Result<StillImage, Error> {
     let bytes = read_file(path, document)?;
-    // Re-read the header from the full bytes (probe path reads only the head).
     let header = bmp_header_of(&bytes, path, document)?;
     let row_stride = (header.width as usize * header.bit_count as usize).div_ceil(32) * 4;
     let pixel_bytes = header.bit_count as usize / 8;

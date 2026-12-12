@@ -24,23 +24,22 @@ fn spot_empty_range(spot: Spot, word: u32) -> bool {
     if (spot.kind != SPOT_DATA) {
         return false;
     }
+    var empty = true;
     for (var pack = 0u; pack < PACK_LIMIT; pack += 1u) {
-        if (!pack_active(pack)) {
-            continue;
-        }
         let channels_in_pack = frame.pack_channels[pack];
         for (var component = 0u; component < PACK; component += 1u) {
             let channel = channels_in_pack[component];
-            if (channel == CHANNEL_NONE || !channel_active(channel)) {
-                continue;
-            }
-            let range = occupancy_pair(spot.tap.slot, channel, word);
-            if (range.x > range.y || !channel_empty_range(channel, range)) {
-                return false;
-            }
+            let live = pack_active(pack) && channel != CHANNEL_NONE && channel_active(channel);
+            let range = occupancy_pair(
+                spot.tap.slot,
+                select(0u, channel, live),
+                word,
+            );
+            let row_empty = range.x <= range.y && channel_empty_range(select(0u, channel, live), range);
+            empty = empty && (!live || row_empty);
         }
     }
-    return true;
+    return empty;
 }
 
 fn occupied_brick(spot: Spot) -> bool {

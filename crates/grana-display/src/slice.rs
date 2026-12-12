@@ -1,4 +1,4 @@
-use glam::Vec3;
+use glam::{Mat3, Vec3};
 
 const UNIT_TOLERANCE: f32 = 1.0e-4;
 
@@ -79,6 +79,10 @@ impl Slice {
             offset: normal.dot(pivot),
             thickness: self.step,
         }
+    }
+
+    pub fn frame(right: Vec3, up: Vec3) -> glam::Quat {
+        glam::Quat::from_mat3(&Mat3::from_cols(right, up, right.cross(up)))
     }
 }
 

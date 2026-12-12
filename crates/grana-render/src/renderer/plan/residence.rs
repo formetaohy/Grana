@@ -104,59 +104,20 @@ fn window_for(pyramid: &Pyramid, target: usize, budget: usize) -> Window {
     Window::of(pyramid, target, budget)
 }
 
-struct MeasuredBrick {
-    index: u32,
-    low: f32,
-    high: f32,
-    middle: Vec3,
-}
+use crate::demand::MeasuredBrick;
 
-struct Reach<'a> {
-    pyramid: &'a Pyramid,
-    camera: &'a Camera,
-    region: Region,
-    aspect: f32,
-    height: f32,
-    meter: &'a grana_volume::LodMeter,
-    target: usize,
-    last: usize,
-}
-
-fn measure_into(scratch: &mut Vec<Vec<MeasuredBrick>>, reach: &Reach<'_>) {
-    let Reach {
-        pyramid,
-        camera,
-        region,
-        aspect,
-        height,
-        meter,
-        target,
-        last,
-    } = *reach;
-    let radius = 0.5 * Vec3::from(pyramid.level(0).world_extent()).length();
-    let planes = crate::frame::planes(camera.view_projection(aspect, radius));
-    let frustum = crate::culling::Frustum::new(planes, region);
+fn measure_into<'a>(
+    scratch: &mut Vec<Vec<MeasuredBrick>>,
+    measure: crate::demand::ViewMeasure<'a>,
+) {
+    let target = measure.target;
+    let last = measure.last;
     while scratch.len() < last + 1 {
         scratch.push(Vec::new());
     }
-    let mut indices = Vec::new();
-    for (offset, slot) in scratch[target..=last].iter_mut().enumerate() {
-        let level = target + offset;
-        slot.clear();
-        let source = pyramid.level(level);
-        let grid = BrickGrid::new(source.extent());
-        frustum.gather_into(source, &mut indices);
-        for &index in &indices {
-            let (low, high) = crate::planner::brick_bounds(&source, grid, index as usize);
-            let (union_low, union_high, middle) =
-                crate::planner::brick_measure(meter, camera, height, low, high);
-            slot.push(MeasuredBrick {
-                index,
-                low: union_low,
-                high: union_high,
-                middle,
-            });
-        }
+    let measured = crate::demand::measure(&measure);
+    for (offset, bricks) in measured.into_iter().enumerate() {
+        scratch[target + offset] = bricks;
     }
 }
 
@@ -234,6 +195,7 @@ pub(crate) struct Poll<'a> {
 struct PollKey {
     time: u32,
     window: Window,
+    sharing: usize,
     prefetch: bool,
     generation: u64,
     atlas: u64,
@@ -655,14 +617,7 @@ impl Residence {
                 .expect("the measured scratch covers the window");
             let mut keyed = Vec::with_capacity(bricks.len());
             for brick in bricks {
-                if level < window.pin
-                    && !crate::planner::level_needed(
-                        brick.low,
-                        brick.high,
-                        (window.target, window.last),
-                        level,
-                    )
-                {
+                if !crate::demand::admitted(brick, level, window.target, window.last, window.pin) {
                     continue;
                 }
                 let distance = (brick.middle - eye).length();
@@ -934,13 +889,12 @@ impl Residence {
         let window = if changed || scratch.len() <= last {
             measure_into(
                 &mut scratch,
-                &Reach {
+                crate::demand::ViewMeasure {
                     pyramid,
                     camera,
                     region,
                     aspect: view.aspect,
                     height,
-                    meter: &meter,
                     target,
                     last,
                 },
@@ -1036,6 +990,7 @@ impl Residence {
         self.prefetched
             .retain(|request| poll.held.contains(request));
         let (entries, reset) = poll.atlas.take_journal();
+        let sharing = slots.len().max(1);
         let mut union = Requests::default();
         self.seen_volume.clear();
         self.seen_prefetch.clear();
@@ -1057,7 +1012,7 @@ impl Residence {
             for resident in &self.resident_slots {
                 poll.atlas.pin_slot(*resident);
             }
-            if let Some(requests) = self.replay_poll(poll, time, window) {
+            if let Some(requests) = self.replay_poll(poll, time, window, sharing) {
                 for &request in &requests.volume {
                     if self.seen_volume.insert(request) {
                         union.volume.push(request);
@@ -1114,7 +1069,7 @@ impl Residence {
         for &slot in &self.resident_slots {
             poll.atlas.pin_slot(slot);
         }
-        self.replay_poll(poll, time, window)
+        self.replay_poll(poll, time, window, 1)
     }
 
     fn replay_poll(
@@ -1122,10 +1077,12 @@ impl Residence {
         poll: &mut Poll<'_>,
         time: u32,
         window: Window,
+        sharing: usize,
     ) -> Option<Arc<Requests>> {
         let key = PollKey {
             time,
             window,
+            sharing,
             prefetch: poll.delivery.prefetches(),
             generation: self.generation,
             atlas: poll.atlas.epoch(),
@@ -1154,30 +1111,42 @@ impl Residence {
             }
             return finished;
         }
-        let replayed = self.poll_walk(poll, time, window);
+        let replayed = self.poll_walk(poll, time, window, sharing);
         let finished = replayed.finished();
         self.replayed = Some((key, replayed));
         finished
     }
 
-    fn poll_walk(&mut self, poll: &mut Poll<'_>, time: u32, window: Window) -> Replayed {
+    fn poll_walk(
+        &mut self,
+        poll: &mut Poll<'_>,
+        time: u32,
+        window: Window,
+        sharing: usize,
+    ) -> Replayed {
         let atlas = &mut *poll.atlas;
         let pyramid = poll.pyramid;
         let delivery = poll.delivery;
         let pending = poll.pending;
         let held = poll.held;
+        let capacity = (window.capacity / sharing.max(1)).max(1);
         let mut requests = Requests::default();
         let mut inserted: Vec<BrickRequest> = Vec::new();
         let mut absent = 0usize;
         let mut unfetchable = 0usize;
+        let mut entries = 0usize;
         for level in descending(window) {
             let grid = self.grids[level];
             let visible = &self.visible[level];
             let mut missing = Vec::new();
             for index in &visible.ranked {
                 let index = *index as usize;
+                if entries >= capacity {
+                    break;
+                }
                 if bit_holds(&self.unfetch_bits[level], index) {
                     unfetchable += 1;
+                    entries += 1;
                     requests
                         .unavailable
                         .push(BrickRequest::new(time, level, grid.coord(index)));
@@ -1187,6 +1156,7 @@ impl Residence {
                     absent += 1;
                     missing.push(BrickRequest::new(time, level, grid.coord(index)));
                 }
+                entries += 1;
             }
             for request in missing {
                 if pending.contains(&request) {
@@ -1204,9 +1174,9 @@ impl Residence {
             }
         }
         let mut wanted =
-            Vec::with_capacity(self.plan.len() + self.refreshes.len() + self.prefetched.len());
+            Vec::with_capacity(capacity + self.refreshes.len() + self.prefetched.len());
         wanted.extend(self.refreshes.iter().copied());
-        wanted.extend(self.plan.iter().copied());
+        wanted.extend(self.plan.iter().take(capacity).copied());
         let spare = atlas.slots() - atlas.occupied();
         if self.prefetch_ready(delivery, spare) {
             let reel = Reel::new(pyramid.frame_count(), time);

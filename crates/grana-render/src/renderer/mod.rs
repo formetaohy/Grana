@@ -715,6 +715,11 @@ impl Renderer {
             ceiling,
         } = placement;
         assert!(total > 0, "a renderer needs a texture budget");
+        assert!(
+            total == self.total,
+            "an export reserves inside the budget the renderer was negotiated"
+        );
+        self.demand = frame.demand;
         let labels = self.labels_capacity(pyramid);
         let frames =
             budget::Manifest::of(frame.size, frame.demand, false, crate::fragment::LAYER_MIN)
@@ -736,8 +741,7 @@ impl Renderer {
         )?;
         let room = least.slots().capacity();
         let streaming = detail.bricks() + 1 > room;
-        self.total = total;
-        self.ceiling = total;
+        self.ceiling = self.ceiling.min(total);
         self.wanted = (detail.bricks() + 1).min(room);
         self.streaming = streaming;
         self.export_ceiling = ceiling;
@@ -745,7 +749,6 @@ impl Renderer {
         self.deficit = 0;
         self.reclaim = false;
         self.degraded = None;
-        self.demand = frame.demand;
         self.layers = crate::fragment::LAYER_MIN;
         self.frames = frames;
         let installed = self.install(

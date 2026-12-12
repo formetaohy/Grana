@@ -979,7 +979,6 @@ impl Atlas {
     }
 
     pub(crate) fn pin_slot(&mut self, slot: u32) {
-        self.hold(slot);
         let entry = self.slots[slot as usize];
         if entry.referenced {
             return;
@@ -990,10 +989,6 @@ impl Atlas {
         self.classes[class_index(future, false, pinned)].remove(&(brick.level, slot));
         self.slots[slot as usize].referenced = true;
         self.classes[class_index(future, true, pinned)].insert((brick.level, slot));
-    }
-
-    fn hold(&mut self, slot: u32) {
-        self.slots[slot as usize].hold_epoch = self.hold_epoch;
     }
 
     fn held(&self, slot: u32) -> bool {

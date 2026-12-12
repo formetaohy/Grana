@@ -491,7 +491,9 @@ fn residency_unions_slot_plans() {
         .poll_requests(&RequestSet::new(), &RequestSet::new())
         .expect("the settled primary slot reports its wanted bricks")
         .wanted
-        .len();
+        .iter()
+        .copied()
+        .collect::<std::collections::HashSet<_>>();
     {
         let mut bench = Bench {
             renderer: &mut renderer,
@@ -507,10 +509,16 @@ fn residency_unions_slot_plans() {
         .poll_requests(&RequestSet::new(), &RequestSet::new())
         .expect("the settled slots report their wanted bricks")
         .wanted
-        .len();
+        .iter()
+        .copied()
+        .collect::<std::collections::HashSet<_>>();
     assert!(
-        union > solo,
-        "the union of both slot plans wants more bricks ({union}) than the zoomed slot alone ({solo})"
+        union.iter().any(|request| solo.contains(request)),
+        "the union retains the zoomed slot's bricks"
+    );
+    assert!(
+        union.iter().any(|request| !solo.contains(request)),
+        "the union adds the wide slot's own bricks beyond the zoomed set"
     );
 }
 

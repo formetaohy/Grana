@@ -4,6 +4,7 @@ mod brick;
 mod budget;
 mod clear;
 mod culling;
+mod demand;
 mod detail;
 mod fragment;
 mod frame;

@@ -75,7 +75,11 @@ pub(super) fn encode(stage: Stage<'_>, marks: &mut Marks<'_>) {
             .temporal
             .as_ref()
             .expect("a marched volume holds its temporal history");
-        let marched = wavefront.march(device, layouts, history.states(), volume.depth());
+        let lanes = target
+            .lane
+            .as_ref()
+            .expect("a marched volume holds its lanes");
+        let marched = wavefront.march(device, layouts, history.states(), volume.depth(), lanes);
         volume_pass.march(
             encoder,
             MarchFrame {

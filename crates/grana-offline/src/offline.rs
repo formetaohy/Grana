@@ -134,8 +134,8 @@ impl Offline {
             Ok(footprint) => footprint,
             Err(detail) => return Outcome::Failed { detail },
         };
-        let claim = match self.split(size, footprint) {
-            Ok(claim) => claim,
+        let (claim, allowance) = match self.split(size, footprint) {
+            Ok(split) => split,
             Err(detail) => return Outcome::Failed { detail },
         };
         if std::env::var_os("GRANA_TRACE").is_some() {
@@ -143,18 +143,18 @@ impl Offline {
                 "budget total={:.1}MiB spare={:.1}MiB render={:.1}MiB export={:.1}MiB",
                 self.ledger.total() as f64 / (1u64 << 20) as f64,
                 self.ledger.spare() as f64 / (1u64 << 20) as f64,
-                self.renderer.budget() as f64 / (1u64 << 20) as f64,
+                allowance as f64 / (1u64 << 20) as f64,
                 footprint.bytes() as f64 / (1u64 << 20) as f64
             );
         }
-        let ceiling = self.renderer.budget();
+        let ceiling = allowance;
         let frame = FrameBudget::new(size, demand);
         let layout_started = std::time::Instant::now();
         let room = match self.renderer.capacity(
             &self.device,
             &pyramid,
             grana_render::Placement::new(
-                self.renderer.budget(),
+                allowance,
                 grana_render::Detail::new(needed.detail.level(), usize::MAX / 4),
                 frame,
                 0,
@@ -224,7 +224,7 @@ impl Offline {
         if let Err(error) = self.renderer.reserve(
             &self.device,
             &pyramid,
-            grana_render::Placement::new(self.renderer.budget(), detail, frame, 0, ceiling),
+            grana_render::Placement::new(allowance, detail, frame, 0, ceiling),
         ) {
             return Outcome::Failed {
                 detail: Fault::external(error.to_string()),
@@ -437,7 +437,7 @@ impl Offline {
         }
     }
 
-    fn split(&mut self, size: [u32; 2], footprint: Footprint) -> Result<Claim, Fault> {
+    fn split(&mut self, size: [u32; 2], footprint: Footprint) -> Result<(Claim, u64), Fault> {
         let total = self.ledger.total();
         let export = footprint.bytes();
         let others = self.ledger.claimed(Consumer::Inference);
@@ -450,13 +450,15 @@ impl Offline {
                 allowance: total as f64 / (1u64 << 20) as f64,
             });
         }
+        let allowance = total - export - others;
         self.renderer
-            .rebudget(total - export - others)
+            .rebudget(allowance)
             .map_err(|error| Fault::external(error.to_string()))?;
-        Ok(self
+        let claim = self
             .ledger
             .claim(Consumer::Export, export)
-            .expect("an export claims the allowance the split leaves"))
+            .expect("an export claims the allowance the split leaves");
+        Ok((claim, allowance))
     }
 
     fn pump(

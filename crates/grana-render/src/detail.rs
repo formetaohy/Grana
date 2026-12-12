@@ -1,7 +1,5 @@
 use grana_display::Camera;
-use grana_volume::{BrickGrid, LodMeter, Pyramid, Region};
-
-use crate::planner::span;
+use grana_volume::{Pyramid, Region};
 
 const SPARE_SLOT: usize = 1;
 
@@ -66,23 +64,6 @@ impl LevelDemand {
     }
 }
 
-fn needed(
-    pyramid: &Pyramid,
-    meter: &LodMeter,
-    camera: &Camera,
-    height: f32,
-    window: (usize, usize),
-    level: usize,
-    index: usize,
-) -> bool {
-    let source = pyramid.level(level);
-    let grid = BrickGrid::new(source.extent());
-    let (low, high) = crate::planner::brick_bounds(&source, grid, index);
-    let (union_low, union_high, _) =
-        crate::planner::brick_measure(meter, camera, height, low, high);
-    crate::planner::level_needed(union_low, union_high, window, level)
-}
-
 pub fn demanded(
     pyramid: &Pyramid,
     camera: &Camera,
@@ -90,32 +71,10 @@ pub fn demanded(
     region: Region,
     floor: usize,
 ) -> Vec<LevelDemand> {
-    assert!(
-        size[0] > 0 && size[1] > 0,
-        "an export covers a positive surface"
-    );
-    let aspect = size[0] as f32 / size[1] as f32;
-    let meter = LodMeter::new(pyramid);
-    let (target, last) = span(pyramid, &meter, camera, size[1] as f32, floor);
-    (target..=last)
-        .map(|level| LevelDemand {
-            level,
-            bricks: crate::planner::volume_bricks(pyramid, camera, region, aspect, level)
-                .into_iter()
-                .filter(|index| {
-                    needed(
-                        pyramid,
-                        &meter,
-                        camera,
-                        size[1] as f32,
-                        (target, last),
-                        level,
-                        *index as usize,
-                    )
-                })
-                .collect(),
-        })
-        .filter(|demand| !demand.bricks.is_empty())
+    crate::demand::sized(pyramid, camera, size, region, floor)
+        .levels
+        .into_iter()
+        .map(|(level, bricks)| LevelDemand { level, bricks })
         .collect()
 }
 
@@ -134,10 +93,19 @@ fn detail(demands: &[LevelDemand], floor: usize) -> Detail {
 }
 
 pub fn residency(pyramid: &Pyramid, camera: &Camera, size: [u32; 2], region: Region) -> Residency {
-    let detail = detail(&demanded(pyramid, camera, size, region, 0), 0);
+    let demand = crate::demand::sized(pyramid, camera, size, region, 0);
+    let levels = demand
+        .levels
+        .iter()
+        .map(|(level, bricks)| LevelDemand {
+            level: *level,
+            bricks: bricks.clone(),
+        })
+        .collect::<Vec<_>>();
+    let detail = detail(&levels, 0);
     Residency {
         detail,
-        slots: (detail.bricks + SPARE_SLOT).max(1),
+        slots: demand.capacity.max(detail.bricks + SPARE_SLOT).max(1),
     }
 }
 

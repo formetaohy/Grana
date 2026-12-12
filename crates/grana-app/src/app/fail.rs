@@ -44,14 +44,17 @@ impl App {
             return;
         }
         grana_log::error!(target: "grana::app", "{detail}");
+        let interactive = self.capture.is_none();
         self.cancel_work();
         let note = self.recovery_note();
-        rfd::MessageDialog::new()
-            .set_title(title.to_string())
-            .set_description(format!("{detail}\n\n{note}"))
-            .set_level(rfd::MessageLevel::Error)
-            .set_buttons(rfd::MessageButtons::Ok)
-            .show();
+        if interactive {
+            rfd::MessageDialog::new()
+                .set_title(title.to_string())
+                .set_description(format!("{detail}\n\n{note}"))
+                .set_level(rfd::MessageLevel::Error)
+                .set_buttons(rfd::MessageButtons::Ok)
+                .show();
+        }
         grana_log::alert!("{detail}");
         self.fatal = Some(detail);
         self.exiting = true;

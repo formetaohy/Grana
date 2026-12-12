@@ -232,13 +232,18 @@ fn blended(from: Keyframe, to: Keyframe, at: f32) -> Sample {
     let lerp = |start: f32, end: f32| -> f32 {
         (f64::from(start) + (f64::from(end) - f64::from(start)) * f64::from(eased)) as f32
     };
+    let orbit = |start: f32, end: f32| -> f32 {
+        let turn = std::f64::consts::TAU;
+        let delta = (f64::from(end) - f64::from(start) + turn / 2.0).rem_euclid(turn) - turn / 2.0;
+        (f64::from(start) + delta * f64::from(eased)) as f32
+    };
     let camera = CameraState {
         pivot: [
             lerp(from.camera.pivot[0], to.camera.pivot[0]),
             lerp(from.camera.pivot[1], to.camera.pivot[1]),
             lerp(from.camera.pivot[2], to.camera.pivot[2]),
         ],
-        yaw: lerp(from.camera.yaw, to.camera.yaw),
+        yaw: orbit(from.camera.yaw, to.camera.yaw),
         pitch: lerp(from.camera.pitch, to.camera.pitch),
         distance: lerp(from.camera.distance, to.camera.distance),
         fov_y: lerp(from.camera.fov_y, to.camera.fov_y),
@@ -251,10 +256,18 @@ fn blended(from: Keyframe, to: Keyframe, at: f32) -> Sample {
         focus: lerp(from.camera.focus, to.camera.focus),
         slice: match (from.camera.slice, to.camera.slice) {
             (Some(start), Some(end)) if start.axis() == end.axis() => {
+                let frame = grana_display::Slice::frame(start.right(), start.up())
+                    .normalize()
+                    .slerp(
+                        grana_display::Slice::frame(end.right(), end.up()).normalize(),
+                        eased,
+                    );
+                let right = frame.mul_vec3(glam::Vec3::X).normalize();
+                let up = frame.mul_vec3(glam::Vec3::Y).normalize();
                 Some(grana_display::Slice::new(
                     start.axis(),
-                    start.right().to_array(),
-                    start.up().to_array(),
+                    right.to_array(),
+                    up.to_array(),
                     lerp(start.step(), end.step()),
                 ))
             }
@@ -290,4 +303,90 @@ fn plausible_camera(camera: &CameraState) -> bool {
 
 fn mix(hash: u64, value: u64) -> u64 {
     (hash ^ value).wrapping_mul(HASH_PRIME)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use grana_display::{CameraProjection, Slice};
+
+    fn camera(yaw: f32) -> CameraState {
+        CameraState {
+            pivot: [0.0; 3],
+            yaw,
+            pitch: 0.0,
+            distance: 10.0,
+            fov_y: 50.0f32.to_radians(),
+            projection: CameraProjection::Perspective,
+            aperture: 0.0,
+            focus: 10.0,
+            slice: None,
+        }
+    }
+
+    fn key(at: f32, camera: CameraState) -> Keyframe {
+        Keyframe {
+            at,
+            time: 0,
+            camera,
+        }
+    }
+
+    fn timeline(from: Keyframe, to: Keyframe) -> Timeline {
+        let mut timeline = Timeline::new(30, 10.0);
+        timeline.insert(from);
+        timeline.insert(to);
+        timeline
+    }
+
+    #[test]
+    fn yaw_interpolates_the_shorter_arc_across_the_wrap() {
+        let before = key(0.0, camera(2.9));
+        let after = key(1.0, camera(-2.9));
+        let timeline = timeline(before, after);
+        let sample = timeline.sample(0.5).expect("a midpoint sample exists");
+        assert!(
+            sample.camera.yaw.abs() > 2.8,
+            "the midpoint yaw {} rounds the wrap instead of sweeping the long arc",
+            sample.camera.yaw
+        );
+        assert!(
+            sample.camera.yaw > 0.0,
+            "the arc direction matches the shortest path"
+        );
+    }
+
+    #[test]
+    fn yaw_without_a_wrap_interpolates_directly() {
+        let before = key(0.0, camera(0.0));
+        let after = key(1.0, camera(1.0));
+        let timeline = timeline(before, after);
+        let sample = timeline.sample(0.5).expect("a midpoint sample exists");
+        assert!((sample.camera.yaw - 0.5).abs() < 1.0e-5);
+    }
+
+    #[test]
+    fn slice_frames_rotate_between_keyframes() {
+        let axis = 2usize;
+        let start = Slice::new(axis, [1.0, 0.0, 0.0], [0.0, 1.0, 0.0], 1.0);
+        let end = Slice::new(axis, [0.0, 1.0, 0.0], [-1.0, 0.0, 0.0], 1.0);
+        let mut first = camera(0.0);
+        first.slice = Some(start);
+        let mut second = camera(0.0);
+        second.slice = Some(end);
+        let timeline = timeline(key(0.0, first), key(1.0, second));
+        let sample = timeline.sample(0.5).expect("a midpoint sample exists");
+        let slice = sample.camera.slice.expect("the midpoint carries a slice");
+        let diagonal = std::f32::consts::FRAC_1_SQRT_2;
+        assert!(
+            (slice.right().x - diagonal).abs() < 1.0e-3
+                && (slice.right().y - diagonal).abs() < 1.0e-3,
+            "the midpoint frame rotates halfway: right = {:?}",
+            slice.right()
+        );
+        assert!(
+            (slice.normal().z - 1.0).abs() < 1.0e-3,
+            "the interpolated frame preserves the slicing normal"
+        );
+    }
 }

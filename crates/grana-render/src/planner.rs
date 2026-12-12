@@ -1,23 +1,7 @@
 use glam::Vec3;
-use grana_volume::{
-    BRICK_SIDE, BrickGrid, LEVEL_MARGIN, Level, LodMeter, Pyramid, Region, level_union,
-};
+use grana_volume::{BRICK_SIDE, BrickGrid, LEVEL_MARGIN, Level, LodMeter, Pyramid, level_union};
 
 use grana_display::{Camera, CameraProjection};
-
-pub(crate) fn volume_bricks(
-    pyramid: &Pyramid,
-    camera: &Camera,
-    region: Region,
-    aspect: f32,
-    level: usize,
-) -> Vec<u32> {
-    assert!(aspect > 0.0, "a view has a positive aspect");
-    let radius = 0.5 * Vec3::from(pyramid.level(0).world_extent()).length();
-    let planes = crate::frame::planes(camera.view_projection(aspect, radius));
-    let frustum = crate::culling::Frustum::new(planes, region);
-    frustum.gather(pyramid.level(level))
-}
 
 pub(crate) fn width_at(camera: &Camera, height: f32, distance: f32) -> f32 {
     match camera.projection() {

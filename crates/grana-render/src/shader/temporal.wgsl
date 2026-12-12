@@ -43,56 +43,53 @@ fn cs_main(
         let slot = wavefront_slot(serial);
         let pixel = wavefront_pixel(slot);
         let tiled = freeze_tile_index(slot);
+        let valid = temporal.flags.x > 0.5;
+        if (!valid) {
+            let was = atomicLoad(&settle_states[slot]);
+            if ((was & SETTLE_STATE_MASK) >= SETTLE_FROZEN) {
+                atomicSub(&freeze_tiles[tiled], 1u);
+            }
+            atomicStore(&settle_states[slot], SETTLE_LIVE);
+            textureStore(resolved_write, pixel, textureLoad(current, pixel, 0));
+            continue;
+        }
+        let held_state = atomicLoad(&settle_states[slot]);
+        let landed = (held_state & SETTLE_LANDED) != 0u;
         let held_counts = atomicLoad(&stream_counts[slot]);
         let count_first = held_counts & COUNT_LIMIT;
         let count_second = (held_counts >> COUNT_SHIFT) & COUNT_LIMIT;
-        let first_stream = temporal.stream.x > 0.5;
         let colour = textureLoad(current, pixel, 0);
-        let valid = temporal.flags.x > 0.5;
-        var next_first = count_first;
-        var next_second = count_second;
-        if (!valid) {
-            next_first = select(0u, 1u, first_stream);
-            next_second = select(0u, 1u, !first_stream);
-        } else {
-            let ceiling = max(u32(temporal.limit.x + 0.5), 2u) - 1u;
-            next_first = min(count_first, ceiling) + select(0u, 1u, first_stream);
-            next_second = min(count_second, ceiling) + select(0u, 1u, !first_stream);
+        if (!landed) {
+            if (count_first + count_second == 0u) {
+                textureStore(resolved_write, pixel, colour);
+            }
+            continue;
         }
-        var mean_first = vec4<f32>(0.0);
-        var mean_second = vec4<f32>(0.0);
-        if (!valid) {
-            mean_first = select(vec4<f32>(0.0), colour, first_stream);
-            mean_second = select(colour, vec4<f32>(0.0), first_stream);
-        } else {
-            mean_first = mix(
-                textureLoad(mean_first_read, pixel, 0),
-                colour,
-                select(0.0, 1.0 / f32(next_first), first_stream),
-            );
-            mean_second = mix(
-                textureLoad(mean_second_read, pixel, 0),
-                colour,
-                select(0.0, 1.0 / f32(next_second), !first_stream),
-            );
-        }
+        atomicAnd(&settle_states[slot], ~SETTLE_LANDED);
+        let first_stream = (count_first + count_second) % 2u == 0u;
+        let ceiling = max(u32(temporal.limit.x + 0.5), 2u) - 1u;
+        let next_first = min(count_first, ceiling) + select(0u, 1u, first_stream);
+        let next_second = min(count_second, ceiling) + select(0u, 1u, !first_stream);
+        let mean_first = mix(
+            textureLoad(mean_first_read, pixel, 0),
+            colour,
+            select(0.0, 1.0 / f32(next_first), first_stream),
+        );
+        let mean_second = mix(
+            textureLoad(mean_second_read, pixel, 0),
+            colour,
+            select(0.0, 1.0 / f32(next_second), !first_stream),
+        );
         let squared = vec4<f32>(colour.rgb * colour.rgb, colour.a * colour.a);
         let crossed = vec4<f32>(colour.rgb * colour.a, 0.0);
         var first_square = stream_squares[slot * 4u];
         var first_cross = stream_squares[slot * 4u + 1u];
         var second_square = stream_squares[slot * 4u + 2u];
         var second_cross = stream_squares[slot * 4u + 3u];
-        if (!valid) {
-            first_square = vec4<f32>(select(vec4<f32>(0.0), squared, first_stream));
-            first_cross = vec4<f32>(select(vec4<f32>(0.0), crossed, first_stream));
-            second_square = vec4<f32>(select(squared, vec4<f32>(0.0), first_stream));
-            second_cross = vec4<f32>(select(crossed, vec4<f32>(0.0), first_stream));
-        } else {
-            first_square = mix(first_square, squared, select(0.0, 1.0 / f32(next_first), first_stream));
-            first_cross = mix(first_cross, crossed, select(0.0, 1.0 / f32(next_first), first_stream));
-            second_square = mix(second_square, squared, select(0.0, 1.0 / f32(next_second), !first_stream));
-            second_cross = mix(second_cross, crossed, select(0.0, 1.0 / f32(next_second), !first_stream));
-        }
+        first_square = mix(first_square, squared, select(0.0, 1.0 / f32(next_first), first_stream));
+        first_cross = mix(first_cross, crossed, select(0.0, 1.0 / f32(next_first), first_stream));
+        second_square = mix(second_square, squared, select(0.0, 1.0 / f32(next_second), !first_stream));
+        second_cross = mix(second_cross, crossed, select(0.0, 1.0 / f32(next_second), !first_stream));
         stream_squares[slot * 4u] = first_square;
         stream_squares[slot * 4u + 1u] = first_cross;
         stream_squares[slot * 4u + 2u] = second_square;
@@ -105,12 +102,5 @@ fn cs_main(
             combine(mean_first, next_first, mean_second, next_second),
         );
         atomicStore(&stream_counts[slot], next_first | (next_second << COUNT_SHIFT));
-        if (!valid) {
-            let was = atomicLoad(&settle_states[slot]);
-            if ((was & SETTLE_STATE_MASK) >= SETTLE_FROZEN) {
-                atomicSub(&freeze_tiles[tiled], 1u);
-            }
-            atomicStore(&settle_states[slot], SETTLE_LIVE);
-        }
     }
 }

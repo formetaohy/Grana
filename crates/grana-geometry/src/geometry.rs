@@ -569,8 +569,6 @@ impl MeshGeometry {
                 encoder.u32(group.index_count());
                 encoder.u8(u8::from(group.wide()));
             }
-            // The source streams groups, vertices, narrow, then wide; skip
-            // each dropped span and the count words between sections.
             copied &= skip_bytes(
                 &mut source,
                 size_of::<u32>() + old.len() * GROUP_BYTES + size_of::<u32>(),

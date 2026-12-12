@@ -161,7 +161,7 @@ impl FrameData {
             "a frame marches at a positive step"
         );
         assert!(
-            ray.bounds[0] > 0 && ray.bounds[1] >= ray.bounds[0],
+            ray.bounds[0] > 0 && ray.bounds[3] > ray.bounds[0],
             "a frame carries a usable ray bound"
         );
         let VolumeView {
@@ -181,6 +181,10 @@ impl FrameData {
             let table = ladder.table(level);
             let (scale, shift) = table.relation(first);
             let counts = table.grid.counts();
+            assert!(
+                table.grid.count() < u32::MAX as usize,
+                "a level brick grid indexes within u32"
+            );
             let count = table.grid.count() as u32;
             levels[rank] = LevelField {
                 scale: [
@@ -334,18 +338,19 @@ pub(super) fn march(camera: &Camera, table: &BrickTable, height: u32) -> March {
     let pixel = 0.5 * STEP_SCALE * nearest / focal;
     let minimum = step.max(pixel);
     let needed = ((chord / minimum).ceil() as u32).saturating_add(2);
-    let budget = needed.clamp(1, SAMPLE_CEILING);
     let segments = needed.div_ceil(SAMPLE_CEILING).max(1);
     March {
         step,
         bounds: [
-            budget,
+            SEGMENT_LIMIT,
             needed.saturating_mul(4).saturating_add(8),
             segments,
             needed.saturating_mul(2).saturating_add(64),
         ],
     }
 }
+
+pub(crate) const SEGMENT_LIMIT: u32 = 48;
 
 pub(crate) fn planes(view_projection: Mat4) -> [[f32; 4]; 6] {
     let row0 = view_projection.row(0);

@@ -38,45 +38,53 @@ fn volume_record(index: u32) -> BrickRecord {
 fn spot_data(rank: u32, voxel: vec3<f32>) -> Spot {
     let field = level_field(rank);
     let position = level_position(field, voxel);
-    if (any(position < vec3<f32>(0.0)) || any(position >= field.dims.xyz)) {
-        return Spot(brick_tap(NO_SLOT, brick_origin(vec3<u32>(0u))), field.scale.xyz, field.shift.xyz, SPOT_NONE, field.grid.w);
-    }
+    let inside = all(position >= vec3<f32>(0.0)) && all(position < field.dims.xyz);
     let cell = brick_of(field.grid.xyz, field.dims.xyz, position);
-    let record_index = field.grid.w + brick_index(field.grid.xyz, cell);
-    let record = volume_record(record_index);
-    let slot = brick_slot(record);
     let base = brick_origin(cell);
-    if (slot != 0u) {
-        return Spot(brick_tap(slot - 1u, base), field.scale.xyz, field.shift.xyz, SPOT_DATA, record_index);
-    }
-    if (brick_hollow(record)) {
-        return Spot(brick_tap(NO_SLOT, base), field.scale.xyz, field.shift.xyz, SPOT_EMPTY, record_index);
-    }
-    return Spot(brick_tap(NO_SLOT, base), field.scale.xyz, field.shift.xyz, SPOT_NONE, record_index);
+    let record_index = select(NO_SLOT, field.grid.w + brick_index(field.grid.xyz, cell), inside);
+    let record = volume_record(min(record_index, arrayLength(&bricks) - 1u));
+    let slot = select(0u, brick_slot(record), inside);
+    let kind = select(
+        SPOT_NONE,
+        select(select(SPOT_NONE, SPOT_EMPTY, brick_hollow(record)), SPOT_DATA, slot != 0u),
+        inside,
+    );
+    let hit = select(NO_SLOT, record_index, inside);
+    let tap = brick_tap(select(NO_SLOT, slot - 1u, slot != 0u), base);
+    return Spot(tap, field.scale.xyz, field.shift.xyz, kind, hit);
 }
 
 fn volume_spot(voxel: vec3<f32>, floor: u32) -> Spot {
     let count = window_count();
     let ideal = min(floor, count - 1u);
-    for (var rank = ideal; rank < count; rank += 1u) {
-        let spot = spot_data(rank, voxel);
-        if (spot.kind != SPOT_NONE) {
-            sampled_count(spot.hit);
-            return spot;
+    var spot = spot_data(ideal, voxel);
+    for (var order = 1u; order < 16u; order += 1u) {
+        if (spot.kind != SPOT_NONE || order >= count) {
+            break;
+        }
+        var rank = ideal + order;
+        if (rank >= count) {
+            if (order <= ideal) {
+                rank = ideal - order;
+            } else {
+                rank = ideal;
+            }
+        }
+        let valid = rank != ideal && rank < count;
+        let candidate = spot_data(min(rank, count - 1u), voxel);
+        if (valid && spot.kind == SPOT_NONE && candidate.kind != SPOT_NONE) {
+            spot = candidate;
         }
     }
-    for (var rank = ideal; rank > 0u; rank -= 1u) {
-        let spot = spot_data(rank - 1u, voxel);
-        if (spot.kind != SPOT_NONE) {
-            sampled_count(spot.hit);
-            return spot;
-        }
+    if (spot.kind == SPOT_NONE) {
+        return spot_data(0u, voxel);
     }
-    return spot_data(0u, voxel);
+    sampled_count(spot.hit);
+    return spot;
 }
 
 fn sampled_count(hit: u32) {
-    if (frame.window.z != 0u) {
+    if (hit != NO_SLOT && frame.window.z != 0u) {
         atomicAdd(&brick_samples[hit], 1u);
     }
 }

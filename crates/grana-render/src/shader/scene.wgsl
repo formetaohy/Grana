@@ -1,4 +1,4 @@
-const LEVEL_LIMIT: u32 = 8u;
+const LEVEL_LIMIT: u32 = 16u;
 
 const PACK: u32 = 4u;
 
@@ -175,15 +175,17 @@ fn level_measure(voxel: vec3<f32>, direction: vec3<f32>) -> f32 {
     for (var rank = 0u; rank + 1u < count; rank += 1u) {
         let fine = level_violation(rank, need);
         let coarse = level_violation(rank + 1u, need);
-        if (coarse < 1.0) {
-            if (fine > 1.0 && coarse < fine) {
-                measure = f32(rank) + log(fine) / log(fine / coarse);
-            } else {
-                measure = f32(rank);
-            }
-            break;
+        if (coarse >= 1.0) {
+            measure = f32(rank + 1u);
+            continue;
         }
-        measure = f32(rank + 1u);
+        let ratio = fine / coarse;
+        if (fine > 1.0 && ratio > 1.0) {
+            measure = f32(rank) + clamp(log(fine) / log(ratio), 0.0, 1.0);
+        } else {
+            measure = f32(rank);
+        }
+        break;
     }
     return max(measure, 0.0);
 }
@@ -196,7 +198,7 @@ fn level_violation(rank: u32, need: vec3<f32>) -> f32 {
 }
 
 fn level_coin(seed: u32, entry: vec3<f32>) -> f32 {
-    let cell = vec3<u32>(floor(entry / 32.0));
+    let cell = vec3<u32>(max(floor(entry / 32.0), vec3<f32>(0.0)));
     let key = cell.x * 73856093u ^ cell.y * 19349663u ^ cell.z * 83492791u;
     let stable = seed ^ hp_mix(u32(frame.jitter.w + 0.5));
     return sz_sample(sample_shuffled(stable), 3u, hp_mix(stable ^ key) ^ 0x2c9277b5u);

@@ -4,6 +4,20 @@ const PICK_LABEL: u32 = 3u;
 
 const LANE_EMPTY: f32 = -1.0e30;
 
+const MARCH_STARTED: u32 = 1u;
+const MARCH_DONE: u32 = 2u;
+
+struct MarchState {
+    cursor: f32,
+    edge: f32,
+    depth: f32,
+    spent: u32,
+    epoch: u32,
+    flags: u32,
+    proven: u32,
+    row: u32,
+}
+
 struct March {
     depth: f32,
     row: u32,
@@ -38,18 +52,14 @@ fn reset_lanes() {
 }
 
 fn lanes_shaded() -> bool {
+    var shaded = true;
     for (var channel = 0u; channel < CHANNEL_LIMIT; channel += 1u) {
-        if (!channel_active(channel)) {
-            continue;
-        }
-        if (channel_projection(channel) != PROJECTION_SHADING) {
-            return false;
-        }
-        if (lane_state[channel].a <= 0.0) {
-            return false;
-        }
+        let live = channel_active(channel);
+        let shading = channel_projection(channel) == PROJECTION_SHADING;
+        let filled = lane_state[channel].a > 0.0;
+        shaded = shaded && (!live || (shading && filled));
     }
-    return true;
+    return shaded;
 }
 
 fn resolve_lane(channel: u32) -> vec4<f32> {
@@ -413,36 +423,206 @@ fn surface_scalar(
     return hit;
 }
 
-
-
-
-struct MarchState {
+fn march_step_at(
+    march: ptr<function, March>,
+    origin: vec3<f32>,
+    direction: vec3<f32>,
+    walk: Walk,
     cursor: f32,
-    edge: f32,
-    depth: f32,
-    row: u32,
-    samples: u32,
-    cells: u32,
-    proven: u32,
-    flags: u32,
+    stride: f32,
+    edge: ptr<function, f32>,
+    proven: ptr<function, bool>,
+    begin: f32,
+) {
+    let voxel = walk_voxel(walk, cursor);
+    let advance = max(min(cursor + 0.5 * stride, 1.0e20) - (*edge), 1.0e-6);
+    (*edge) = (*edge) + advance;
+    (*proven) = false;
+    let position = origin + direction * cursor;
+    var grew = false;
+    var nearest = walk.exit;
+    for (var pack = 0u; pack < PACK_LIMIT; pack += 1u) {
+        if (!pack_active(pack)) {
+            continue;
+        }
+        let values = walk_blend(walk, pack, voxel);
+        let corners = spot_corners(pack, walk.spot, voxel);
+        for (var component = 0u; component < PACK; component += 1u) {
+            let channel = pack_channel(pack, component);
+            if (channel == CHANNEL_NONE || !channel_active(channel)) {
+                continue;
+            }
+            var grown = false;
+            if (channel_projection(channel) == PROJECTION_SHADING) {
+                var hit = -1.0;
+                if (channel_categorical(channel)) {
+                    hit = surface_label(
+                        march,
+                        channel,
+                        component,
+                        pack,
+                        walk,
+                        origin,
+                        direction,
+                        cursor,
+                        stride,
+                        begin,
+                        corners_value(corners, channel, component, true),
+                    );
+                } else {
+                    hit = surface_scalar(
+                        channel,
+                        component,
+                        pack,
+                        walk,
+                        origin,
+                        direction,
+                        cursor,
+                        stride,
+                        begin,
+                        values[component],
+                    );
+                }
+                grown = hit >= 0.0;
+                nearest = min(nearest, select(walk.exit, hit, hit >= 0.0));
+            } else if (channel_categorical(channel)) {
+                grown = project_label(march, channel, component, corners, position, advance);
+            } else {
+                grown = project_scalar(
+                    march,
+                    channel,
+                    component,
+                    corners,
+                    values[component],
+                    position,
+                    advance,
+                );
+            }
+            grew = grown || grew;
+        }
+    }
+    if (grew && (*march).depth >= UNREACHED_DEPTH) {
+        (*march).depth = clip_depth(origin + direction * min(nearest, cursor));
+    }
 }
 
-const MARCH_STARTED: u32 = 1u;
-const MARCH_DONE: u32 = 2u;
-
-fn store_raw_lanes(pixel: vec2<i32>) {
-    let stride = lane_stride();
-    let base = pixel_slot(pixel) * stride;
-    for (var channel = 0u; channel < stride; channel += 1u) {
-        if (channel_active(channel)) {
-            lane_records[base + channel] = lane_state[channel];
+fn march_span(
+    march: ptr<function, March>,
+    ray: VoxelRay,
+    pixel: vec2<i32>,
+    origin: vec3<f32>,
+    direction: vec3<f32>,
+    begin: f32,
+    finish: f32,
+    budget: u32,
+    spent: ptr<function, u32>,
+    cursor: ptr<function, f32>,
+    edge: ptr<function, f32>,
+    proven: ptr<function, bool>,
+) {
+    var walk = walk_open(ray, pixel, direction, (*cursor), finish);
+    var held = 0xffffffffu;
+    var occupied = true;
+    var iterations = 0u;
+    loop {
+        if (iterations >= budget || (*spent) >= frame.bounds.w) {
+            break;
+        }
+        if ((*cursor) >= finish || !inside_volume(walk_voxel(walk, (*cursor)))) {
+            break;
+        }
+        iterations += 1u;
+        var charge = 1u;
+        if ((*cursor) >= walk.exit) {
+            walk = walk_open(ray, pixel, direction, (*cursor), finish);
+            held = 0xffffffffu;
+            occupied = true;
+            (*spent) = (*spent) + charge;
+            continue;
+        }
+        if (walk.spot.kind != SPOT_DATA || !occupied_brick(walk.spot)) {
+            if (walk.spot.kind == SPOT_NONE) {
+                (*proven) = false;
+            }
+            let jumped = walk.exit - (*cursor);
+            charge = max(charge, u32(ceil(jumped / max(walk.stride, 1.0e-6))));
+            (*cursor) = walk.exit;
+            (*spent) = (*spent) + charge;
+            continue;
+        }
+        let voxel = walk_voxel(walk, (*cursor));
+        let local = spot_local(walk.spot, voxel);
+        let cell = cell_index(cell_coord(local));
+        if (cell != held) {
+            held = cell;
+            occupied = occupied_cell(walk.spot, cell);
+        }
+        if (!occupied) {
+            let span = cell_span(walk.spot, voxel, walk.ray.rate);
+            if (walk.stride > span) {
+                (*proven) = false;
+            }
+            let jumped = min(max(span, walk.stride), walk.exit - (*cursor));
+            charge = max(charge, u32(ceil(jumped / max(walk.stride, 1.0e-6))));
+            (*cursor) = (*cursor) + jumped;
+            (*spent) = (*spent) + charge;
+            continue;
+        }
+        march_step_at(march, origin, direction, walk, (*cursor), walk.stride, edge, proven, begin);
+        (*cursor) = (*cursor) + walk.stride;
+        (*spent) = (*spent) + charge;
+        if (lanes_shaded()) {
+            break;
         }
     }
 }
 
-fn march_segment(pixel: vec2<i32>, resolution: Resolution, phase: f32, state: ptr<function, MarchState>) -> March {
+fn march_volume(pixel: vec2<i32>, resolution: Resolution, phase: f32) -> March {
     var march: March;
-    if ((*state).flags & MARCH_STARTED) == 0u {
+    march.depth = UNREACHED_DEPTH;
+    march.row = NO_ROW;
+    march.traversed = false;
+    march.proven = false;
+    let begin = resolution.start;
+    let finish = resolution.exit;
+    if (finish <= begin) {
+        march.traversed = true;
+        march.proven = true;
+        return march;
+    }
+    let ray = voxel_ray(resolution.origin, resolution.direction);
+    var walk = walk_open(ray, pixel, resolution.direction, begin, finish);
+    var cursor = begin + clamp(phase, 0.0, 1.0) * walk.stride;
+    var edge = begin;
+    var proven = true;
+    var spent = 0u;
+    march_span(
+        &march,
+        ray,
+        pixel,
+        resolution.origin,
+        resolution.direction,
+        begin,
+        finish,
+        frame.bounds.y,
+        &spent,
+        &cursor,
+        &edge,
+        &proven,
+    );
+    march.traversed = spent < frame.bounds.w;
+    march.proven = proven && march.traversed;
+    return march;
+}
+
+fn march_segment(
+    pixel: vec2<i32>,
+    resolution: Resolution,
+    epoch: u32,
+    state: ptr<function, MarchState>,
+) -> March {
+    var march: March;
+    if (((*state).flags & MARCH_STARTED) == 0u) {
         march.depth = UNREACHED_DEPTH;
         march.row = NO_ROW;
     } else {
@@ -454,181 +634,62 @@ fn march_segment(pixel: vec2<i32>, resolution: Resolution, phase: f32, state: pt
     let begin = resolution.start;
     let finish = resolution.exit;
     if (finish <= begin) {
+        (*state).cursor = finish;
+        (*state).edge = finish;
         (*state).depth = march.depth;
         (*state).row = march.row;
-        (*state).flags = (*state).flags | MARCH_STARTED | MARCH_DONE;
+        (*state).proven = 1u;
+        (*state).flags = MARCH_STARTED | MARCH_DONE;
         march.traversed = true;
         march.proven = true;
         return march;
     }
-    let origin = resolution.origin;
-    let direction = resolution.direction;
-    let ray = voxel_ray(origin, direction);
-    var walk: Walk;
-    var cursor: f32;
-    var edge: f32;
-    var samples = 0u;
-    var cells = 0u;
-    var proven = true;
-    if ((*state).flags & MARCH_STARTED) == 0u {
-        walk = walk_open(ray, pixel, direction, begin, finish);
-        cursor = begin + clamp(phase, 0.0, 1.0) * walk.stride;
-        edge = begin;
-    } else {
-        cursor = (*state).cursor;
-        edge = (*state).edge;
-        samples = (*state).samples;
-        cells = (*state).cells;
-        proven = (*state).proven != 0u;
-        walk = walk_open(ray, pixel, direction, cursor, finish);
+    let ray = voxel_ray(resolution.origin, resolution.direction);
+    if (((*state).flags & MARCH_STARTED) == 0u) {
+        let phase = sample_phase_at(epoch, pixel);
+        let seeded = walk_open(ray, pixel, resolution.direction, begin, finish);
+        (*state).cursor = begin + clamp(phase, 0.0, 1.0) * seeded.stride;
+        (*state).edge = begin;
+        (*state).spent = 0u;
+        (*state).proven = 1u;
+        (*state).depth = UNREACHED_DEPTH;
+        (*state).row = NO_ROW;
+        (*state).flags = MARCH_STARTED;
+        march.depth = UNREACHED_DEPTH;
+        march.row = NO_ROW;
     }
-    var segment_samples = 0u;
-    var held = 0xffffffffu;
-    var occupied = true;
-    loop {
-        if (cursor >= finish || segment_samples >= frame.bounds.x || samples >= frame.bounds.w || cells >= frame.bounds.y) {
-            break;
-        }
-        if (!inside_volume(walk_voxel(walk, cursor))) {
-            break;
-        }
-        if (cursor >= walk.exit) {
-            walk = walk_open(ray, pixel, direction, cursor, finish);
-            held = 0xffffffffu;
-            occupied = true;
-            continue;
-        }
-        cells += 1u;
-        let stride = walk.stride;
-        if (walk.spot.kind == SPOT_NONE) {
-            proven = false;
-        }
-        if (walk.spot.kind != SPOT_DATA) {
-            cursor = walk.exit;
-            continue;
-        }
-        if (!occupied_brick(walk.spot)) {
-            cursor = walk.exit;
-            continue;
-        }
-        let voxel = walk_voxel(walk, cursor);
-        let local = spot_local(walk.spot, voxel);
-        let cell = cell_index(cell_coord(local));
-        if (cell != held) {
-            held = cell;
-            occupied = occupied_cell(walk.spot, cell);
-        }
-        if (!occupied) {
-            let span = cell_span(walk.spot, voxel, walk.ray.rate);
-            if (stride > span) {
-                proven = false;
-            }
-            cursor = min(cursor + max(span, stride), walk.exit);
-            continue;
-        }
-        proven = false;
-        let advance = max(min(cursor + 0.5 * stride, finish) - edge, 1.0e-6);
-        edge = edge + advance;
-        let position = origin + direction * cursor;
-        var grew = false;
-        var nearest = walk.exit;
-        for (var pack = 0u; pack < PACK_LIMIT; pack += 1u) {
-            if (!pack_active(pack)) {
-                continue;
-            }
-            let values = walk_blend(walk, pack, voxel);
-            let corners = spot_corners(pack, walk.spot, voxel);
-            for (var component = 0u; component < PACK; component += 1u) {
-                let channel = pack_channel(pack, component);
-                if (channel == CHANNEL_NONE || !channel_active(channel)) {
-                    continue;
-                }
-                var grown = false;
-                if (channel_projection(channel) == PROJECTION_SHADING) {
-                    var hit = -1.0;
-                    if (channel_categorical(channel)) {
-                        hit = surface_label(
-                            &march,
-                            channel,
-                            component,
-                            pack,
-                            walk,
-                            origin,
-                            direction,
-                            cursor,
-                            stride,
-                            begin,
-                            corners_value(corners, channel, component, true),
-                        );
-                    } else {
-                        hit = surface_scalar(
-                            channel,
-                            component,
-                            pack,
-                            walk,
-                            origin,
-                            direction,
-                            cursor,
-                            stride,
-                            begin,
-                            values[component],
-                        );
-                    }
-                    grown = hit >= 0.0;
-                    nearest = min(nearest, select(walk.exit, hit, hit >= 0.0));
-                } else if (channel_categorical(channel)) {
-                    grown = project_label(&march, channel, component, corners, position, advance);
-                } else {
-                    grown = project_scalar(
-                        &march,
-                        channel,
-                        component,
-                        corners,
-                        values[component],
-                        position,
-                        advance,
-                    );
-                }
-                grew = grown || grew;
-            }
-        }
-        if (grew && march.depth >= UNREACHED_DEPTH) {
-            march.depth = clip_depth(origin + direction * min(nearest, cursor));
-        }
-        if (lanes_shaded()) {
-            (*state).cursor = cursor;
-            (*state).edge = edge;
-            (*state).samples = samples;
-            (*state).cells = cells;
-            (*state).proven = select(0u, 1u, proven);
-            (*state).depth = march.depth;
-            (*state).row = march.row;
-            (*state).flags = (*state).flags | MARCH_STARTED | MARCH_DONE;
-            return march;
-        }
-        cursor = cursor + stride;
-        samples += 1u;
-        segment_samples += 1u;
-    }
-    let exhausted = cursor >= finish || samples >= frame.bounds.w || cells >= frame.bounds.y
-        || !inside_volume(walk_voxel(walk, cursor));
+    var cursor = (*state).cursor;
+    var edge = (*state).edge;
+    var spent = (*state).spent;
+    var proven = (*state).proven != 0u;
+    march_span(
+        &march,
+        ray,
+        pixel,
+        resolution.origin,
+        resolution.direction,
+        begin,
+        finish,
+        frame.bounds.x,
+        &spent,
+        &cursor,
+        &edge,
+        &proven,
+    );
+    let finished = cursor >= finish
+        || !inside_volume(voxel_at(ray, cursor))
+        || spent >= frame.bounds.w
+        || lanes_shaded();
     (*state).cursor = cursor;
     (*state).edge = edge;
-    (*state).samples = samples;
-    (*state).cells = cells;
+    (*state).spent = spent;
     (*state).proven = select(0u, 1u, proven);
     (*state).depth = march.depth;
     (*state).row = march.row;
-    (*state).flags = (*state).flags | MARCH_STARTED | select(0u, MARCH_DONE, exhausted);
-    march.traversed = samples < frame.bounds.w && cells < frame.bounds.y;
+    march.traversed = spent < frame.bounds.w;
     march.proven = proven && march.traversed;
-    return march;
-}
-
-fn march_volume(pixel: vec2<i32>, resolution: Resolution, phase: f32, state: ptr<function, MarchState>) -> March {
-    var march = march_segment(pixel, resolution, phase, state);
-    for (var segment = 1u; segment < frame.bounds.z && ((*state).flags & MARCH_DONE) == 0u; segment += 1u) {
-        march = march_segment(pixel, resolution, phase, state);
+    if (finished) {
+        (*state).flags = (*state).flags | MARCH_DONE;
     }
     return march;
 }
