@@ -352,7 +352,9 @@ fn unknown_slot_has_no_present_or_pick_state() {
     );
     let (_texture, view) = draw_texture(device);
     assert!(
-        !renderer.present_only(device, queue, unknown, &view, 1.0, false),
+        !renderer
+            .present_only(device, queue, unknown, &view, 1.0, false)
+            .expect("an undrawn slot present resolves"),
         "an undrawn slot presents nothing"
     );
 }

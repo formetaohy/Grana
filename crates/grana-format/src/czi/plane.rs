@@ -105,6 +105,8 @@ fn pixel_value(pixel: PixelType) -> i32 {
 fn compression_value(compression: Compression) -> i32 {
     match compression {
         Compression::None => 0,
+        Compression::Jpeg => 1,
+        Compression::Lzw => 2,
         Compression::JpegXr => 4,
         Compression::Zstd0 => 5,
         Compression::Zstd1 => 6,

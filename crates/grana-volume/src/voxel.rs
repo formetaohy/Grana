@@ -272,16 +272,9 @@ impl VoxelData {
         );
         macro_rules! decode {
             ($variant:ident, $type:ty) => {
-                Self::$variant(
-                    bytes
-                        .chunks_exact(size_of::<$type>())
-                        .map(|sample| {
-                            <$type>::from_ne_bytes(
-                                sample.try_into().expect("a whole sample is read"),
-                            )
-                        })
-                        .collect(),
-                )
+                Self::$variant(native_samples(&bytes, |sample| {
+                    <$type>::from_ne_bytes(sample.try_into().expect("a whole sample is read"))
+                }))
             };
         }
         match format {
@@ -289,7 +282,7 @@ impl VoxelData {
             VoxelFormat::U16 => decode!(U16, u16),
             VoxelFormat::U32 => decode!(U32, u32),
             VoxelFormat::U64 => decode!(U64, u64),
-            VoxelFormat::I8 => Self::I8(bytes.iter().map(|byte| *byte as i8).collect()),
+            VoxelFormat::I8 => Self::I8(native_samples(&bytes, |sample| sample[0] as i8)),
             VoxelFormat::I16 => decode!(I16, i16),
             VoxelFormat::I32 => decode!(I32, i32),
             VoxelFormat::I64 => decode!(I64, i64),
@@ -430,18 +423,9 @@ impl VoxelData {
     }
 
     pub fn to_le_bytes(&self) -> Vec<u8> {
-        match self {
-            Self::U8(data) => data.clone(),
-            Self::I8(data) => data.iter().map(|value| *value as u8).collect(),
-            Self::U16(data) => data.iter().flat_map(|value| value.to_le_bytes()).collect(),
-            Self::U32(data) => data.iter().flat_map(|value| value.to_le_bytes()).collect(),
-            Self::U64(data) => data.iter().flat_map(|value| value.to_le_bytes()).collect(),
-            Self::I16(data) => data.iter().flat_map(|value| value.to_le_bytes()).collect(),
-            Self::I32(data) => data.iter().flat_map(|value| value.to_le_bytes()).collect(),
-            Self::I64(data) => data.iter().flat_map(|value| value.to_le_bytes()).collect(),
-            Self::F32(data) => data.iter().flat_map(|value| value.to_le_bytes()).collect(),
-            Self::F64(data) => data.iter().flat_map(|value| value.to_le_bytes()).collect(),
-        }
+        let mut out = Vec::with_capacity(self.bytes() as usize);
+        self.for_each_le_bytes(&mut |bytes| out.extend_from_slice(bytes));
+        out
     }
 
     pub fn for_each_le_bytes(&self, visit: &mut impl FnMut(&[u8])) {
@@ -466,16 +450,9 @@ impl VoxelData {
         );
         macro_rules! decode {
             ($variant:ident, $type:ty) => {
-                Self::$variant(
-                    bytes
-                        .chunks_exact(size_of::<$type>())
-                        .map(|sample| {
-                            <$type>::from_le_bytes(
-                                sample.try_into().expect("a whole sample is read"),
-                            )
-                        })
-                        .collect(),
-                )
+                Self::$variant(native_samples(bytes, |sample| {
+                    <$type>::from_le_bytes(sample.try_into().expect("a whole sample is read"))
+                }))
             };
         }
         match format {
@@ -483,7 +460,7 @@ impl VoxelData {
             VoxelFormat::U16 => decode!(U16, u16),
             VoxelFormat::U32 => decode!(U32, u32),
             VoxelFormat::U64 => decode!(U64, u64),
-            VoxelFormat::I8 => Self::I8(bytes.iter().map(|byte| *byte as i8).collect()),
+            VoxelFormat::I8 => Self::I8(native_samples(bytes, |sample| sample[0] as i8)),
             VoxelFormat::I16 => decode!(I16, i16),
             VoxelFormat::I32 => decode!(I32, i32),
             VoxelFormat::I64 => decode!(I64, i64),
@@ -880,6 +857,13 @@ impl VoxelUnits<'_> {
             }
         }
     }
+}
+
+fn native_samples<T: bytemuck::Pod>(bytes: &[u8], read: impl Fn(&[u8]) -> T) -> Vec<T> {
+    if cfg!(target_endian = "little") && bytes.as_ptr().align_offset(align_of::<T>()) == 0 {
+        return bytemuck::cast_slice::<u8, T>(bytes).to_vec();
+    }
+    bytes.chunks_exact(size_of::<T>()).map(read).collect()
 }
 
 fn emit_le_bytes<T: bytemuck::Pod>(data: &[T], visit: &mut impl FnMut(&[u8])) {

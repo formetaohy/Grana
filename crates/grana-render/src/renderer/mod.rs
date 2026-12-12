@@ -835,7 +835,7 @@ impl Renderer {
         if let Reset::Residency(queue) = reset
             && let Some(old) = held.as_mut()
         {
-            old.upload.flush(device, queue);
+            old.upload.flush(device, queue)?;
         }
         let carried = held
             .as_ref()
@@ -1735,22 +1735,22 @@ impl Renderer {
         surface: &TextureView,
         exposure: f32,
         transparent: bool,
-    ) -> bool {
+    ) -> Result<bool, String> {
         assert!(
             exposure.is_finite() && exposure > 0.0,
             "an exposure scales radiance by a positive factor"
         );
         let Some(viewport) = self.viewports.get(&slot).copied() else {
-            return false;
+            return Ok(false);
         };
         let Some(region) = self.regions.get(&slot).copied() else {
-            return false;
+            return Ok(false);
         };
         let Some(target) = self.targets.current(slot) else {
-            return false;
+            return Ok(false);
         };
         if target.camera.is_none() {
-            return false;
+            return Ok(false);
         }
         let mut upload = grana_gpu::Upload::new();
         self.present.write(
@@ -1760,14 +1760,14 @@ impl Renderer {
             None,
             resolve::coverage(region, target.size),
         );
-        upload.flush(device, queue);
+        upload.flush(device, queue)?;
         let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
             label: Some("grana.present.only"),
         });
         self.present
             .present(&mut encoder, surface, &target.present_group, viewport);
         queue.submit([encoder.finish()]);
-        true
+        Ok(true)
     }
 
     pub fn present_picture(
@@ -1778,7 +1778,7 @@ impl Renderer {
         picture: &TextureView,
         exposure: f32,
         transparent: bool,
-    ) {
+    ) -> Result<(), String> {
         let target = self
             .targets
             .current(slot)
@@ -1786,7 +1786,7 @@ impl Renderer {
         let size = target.size;
         let mut upload = grana_gpu::Upload::new();
         self.present.write_wide(&mut upload, exposure, transparent);
-        upload.flush(device, queue);
+        upload.flush(device, queue)?;
         let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
             label: Some("grana.picture"),
         });
@@ -1797,6 +1797,7 @@ impl Renderer {
             [0, 0, size[0], size[1]],
         );
         queue.submit([encoder.finish()]);
+        Ok(())
     }
 
     pub fn read_streams(
@@ -1858,7 +1859,7 @@ impl Renderer {
             .size;
         let texture = crate::image::target(device, size);
         let view = texture.create_view(&TextureViewDescriptor::default());
-        self.present_picture(device, queue, slot, &view, exposure, transparent);
+        self.present_picture(device, queue, slot, &view, exposure, transparent)?;
         crate::image::read(device, queue, &texture, size, read)
     }
 }

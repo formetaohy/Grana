@@ -220,32 +220,31 @@ impl TransferFunction {
         }
     }
 
-    pub(crate) fn ramp_mut(&mut self) -> &mut Vec<Stop> {
+    pub(crate) fn ramp_mut(&mut self) -> Option<&mut Vec<Stop>> {
         match self {
-            Self::Ramp { stops } => stops,
-            Self::Table { .. } => {
-                panic!("an indexed transfer function stops are fixed by its colour table")
-            }
+            Self::Ramp { stops } => Some(stops),
+            Self::Table { .. } => None,
         }
     }
 
-    pub fn add_stop(&mut self, stop: Stop) {
-        let stops = self.ramp_mut();
+    pub fn add_stop(&mut self, stop: Stop) -> bool {
+        let Some(stops) = self.ramp_mut() else {
+            return false;
+        };
         stops.push(stop);
         sort(stops);
+        true
     }
 
-    pub fn remove_stop(&mut self, index: usize) {
-        let stops = self.ramp_mut();
-        assert!(
-            stops.len() > 1,
-            "a transfer function keeps at least one stop"
-        );
-        assert!(
-            index < stops.len(),
-            "the removed stop lies inside the function"
-        );
+    pub fn remove_stop(&mut self, index: usize) -> bool {
+        let Some(stops) = self.ramp_mut() else {
+            return false;
+        };
+        if stops.len() <= 1 || index >= stops.len() {
+            return false;
+        }
         stops.remove(index);
+        true
     }
 
     pub fn lut(&self, size: usize) -> Vec<[f32; 4]> {

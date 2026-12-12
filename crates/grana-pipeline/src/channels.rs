@@ -597,7 +597,7 @@ impl Channels {
         }
         let info = self.level(level)?;
         let grid = BrickGrid::new(info.extent());
-        let mut channels = data.channels().to_vec();
+        let mut channels = data.into_channels();
         for index in 0..self.derived.len() {
             let ranges = grid.padded_range(coord);
             let region = self.read_region(time, level, stored + index, &ranges, warps)?;

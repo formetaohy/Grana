@@ -1,8 +1,6 @@
 use std::path::Path;
 
 use grana_volume::VoxelFormat;
-use weezl::BitOrder;
-use weezl::decode::Decoder as LzwDecoder;
 
 use crate::tiff::error::Error;
 
@@ -71,7 +69,7 @@ impl Compression {
         }
         match self {
             Self::None => Ok(input.to_vec()),
-            Self::Lzw => lzw(input, block.expected),
+            Self::Lzw => crate::lzw::decode(input, block.expected, "TIFF"),
             Self::Fax { group } => fax(input, block, group),
             Self::Deflate => scratch.inflate(input, block.expected),
             Self::PackBits => packbits(input, block.expected),
@@ -167,40 +165,6 @@ fn run(
     Ok(decoded)
 }
 
-fn lzw(input: &[u8], expected: usize) -> Result<Vec<u8>, String> {
-    use weezl::LzwStatus;
-    let mut decoder = LzwDecoder::with_tiff_size_switch(BitOrder::Msb, 8);
-    let mut decoded = Vec::new();
-    let mut chunk = [0u8; 8192];
-    let mut rest = input;
-    loop {
-        let result = decoder.decode_bytes(rest, &mut chunk);
-        let status = result
-            .status
-            .map_err(|error| format!("the TIFF LZW stream is invalid: {error}"))?;
-        decoded.extend_from_slice(&chunk[..result.consumed_out]);
-        if decoded.len() > expected {
-            return Err("the TIFF LZW stream decodes past its declared block".to_string());
-        }
-        rest = &rest[result.consumed_in..];
-        match status {
-            LzwStatus::Done => break,
-            LzwStatus::Ok => {
-                if result.consumed_in == 0 && result.consumed_out == 0 {
-                    break;
-                }
-            }
-            LzwStatus::NoProgress => {
-                if !rest.is_empty() {
-                    return Err("the TIFF LZW stream stalls mid-block".to_string());
-                }
-                break;
-            }
-        }
-    }
-    Ok(decoded)
-}
-
 fn packbits(input: &[u8], expected: usize) -> Result<Vec<u8>, String> {
     let mut decoded = Vec::new();
     let mut index = 0;
@@ -234,26 +198,21 @@ fn packbits(input: &[u8], expected: usize) -> Result<Vec<u8>, String> {
 
 fn jpeg(input: &[u8], block: &Block<'_>) -> Result<Vec<u8>, String> {
     let stream = jpeg_stream(input, block.tables);
-    let mut decoder = zune_jpeg::JpegDecoder::new(std::io::Cursor::new(stream));
-    decoder
-        .decode_headers()
-        .map_err(|error| format!("the TIFF JPEG stream is invalid: {error}"))?;
-    let info = decoder
-        .info()
-        .ok_or_else(|| "the TIFF JPEG stream carries no frame header".to_string())?;
-    if u32::from(info.width) != block.width {
+    let decoded = crate::jpeg::decode(&stream, "TIFF")?;
+    if u32::from(decoded.width) != block.width {
         return Err(format!(
             "the TIFF JPEG block measures {} pixels across instead of its declared {}",
-            info.width, block.width
+            decoded.width, block.width
         ));
     }
-    if u32::from(info.height) != block.rows {
+    if u32::from(decoded.height) != block.rows {
         return Err(format!(
             "the TIFF JPEG block measures {} rows instead of its declared {}",
-            info.height, block.rows
+            decoded.height, block.rows
         ));
     }
-    let needed = block.width as usize * block.rows as usize * usize::from(info.components.max(1));
+    let needed =
+        block.width as usize * block.rows as usize * usize::from(decoded.components.max(1));
     let cap = input
         .len()
         .saturating_mul(64)
@@ -263,13 +222,10 @@ fn jpeg(input: &[u8], block: &Block<'_>) -> Result<Vec<u8>, String> {
             "the TIFF JPEG block decodes past what its compressed size can hold".to_string(),
         );
     }
-    let pixels = decoder
-        .decode()
-        .map_err(|error| format!("the TIFF JPEG stream is invalid: {error}"))?;
-    if pixels.len() != needed {
+    if decoded.pixels.len() != needed {
         return Err("the TIFF JPEG block does not cover its declared pixels".to_string());
     }
-    Ok(pixels)
+    Ok(decoded.pixels)
 }
 
 fn jpeg_stream(input: &[u8], tables: Option<&[u8]>) -> Vec<u8> {

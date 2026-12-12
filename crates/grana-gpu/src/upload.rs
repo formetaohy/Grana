@@ -1,7 +1,7 @@
 use rayon::prelude::*;
 use wgpu::{
-    Buffer, Device, Extent3d, PollType, Queue, TexelCopyBufferLayout, TexelCopyTextureInfo,
-    Texture, TextureAspect,
+    Buffer, Device, Extent3d, Queue, TexelCopyBufferLayout, TexelCopyTextureInfo, Texture,
+    TextureAspect,
 };
 
 const ALIGNMENT: usize = wgpu::COPY_BYTES_PER_ROW_ALIGNMENT as usize;
@@ -259,7 +259,7 @@ impl Upload {
         }
     }
 
-    pub fn flush(&mut self, device: &Device, queue: &Queue) -> Counters {
+    pub fn flush(&mut self, device: &Device, queue: &Queue) -> Result<Counters, String> {
         let flush_started = std::time::Instant::now();
         let mut in_flight: u64 = 0;
         for copy in &self.copies {
@@ -320,10 +320,7 @@ impl Upload {
             }
             if in_flight >= FLUSH_WAIT_BYTES {
                 let submitted = queue.submit([]);
-                let _ = device.poll(PollType::Wait {
-                    submission_index: Some(submitted),
-                    timeout: None,
-                });
+                crate::readback::drain(device, Some(submitted))?;
                 in_flight = 0;
             }
         }
@@ -348,7 +345,7 @@ impl Upload {
         self.chunks = 0;
         self.staged = 0;
         self.payload = 0;
-        counters
+        Ok(counters)
     }
 
     pub fn discard(&mut self) {

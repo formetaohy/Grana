@@ -192,11 +192,12 @@ fn extent_number(
 
 fn unit_micrometres(path: &Path, unit: Option<&str>) -> Result<f64, Error> {
     Ok(match unit.map_or("", str::trim) {
-        "" | "um" | "µm" | "micron" | "microns" => 1.0,
-        "nm" => 1e-3,
-        "mm" => 1e3,
-        "cm" => 1e4,
-        "m" => 1e6,
+        "" | "um" | "µm" | "μm" | "micron" | "microns" | "micrometer" | "micrometers"
+        | "micrometre" | "micrometres" => 1.0,
+        "nm" | "nanometer" | "nanometers" | "nanometre" | "nanometres" => 1e-3,
+        "mm" | "millimeter" | "millimeters" | "millimetre" | "millimetres" => 1e3,
+        "cm" | "centimeter" | "centimeters" | "centimetre" | "centimetres" => 1e4,
+        "m" | "meter" | "meters" | "metre" | "metres" => 1e6,
         other => {
             return Err(Error::metadata(
                 path,

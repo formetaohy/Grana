@@ -316,6 +316,10 @@ impl BrickData {
         &self.channels
     }
 
+    pub fn into_channels(self) -> Vec<VoxelData> {
+        self.channels
+    }
+
     pub fn bytes(&self) -> u64 {
         self.channels.iter().map(VoxelData::bytes).sum()
     }

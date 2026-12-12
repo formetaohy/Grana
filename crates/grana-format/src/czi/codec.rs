@@ -1,5 +1,6 @@
 use std::io::Cursor;
 
+use grana_volume::VoxelFormat;
 use openreadout_jpegxr::SampleType;
 
 use crate::czi::directory::{Compression, PixelType};
@@ -23,6 +24,8 @@ pub(crate) fn decompress(
         .ok_or_else(|| "a CZI subblock declares an impossible pixel count".to_string())?;
     match compression {
         Compression::None => fit(input.to_vec(), expected, "raw"),
+        Compression::Jpeg => jpeg(pixel, input, expected, size, depth),
+        Compression::Lzw => fit(crate::lzw::decode(input, expected, "CZI")?, expected, "lzw"),
         Compression::JpegXr => {
             if depth != 1 {
                 return Err(
@@ -34,6 +37,51 @@ pub(crate) fn decompress(
         Compression::Zstd0 => zstd(input, expected),
         Compression::Zstd1 => zstd1(input, expected),
     }
+}
+
+fn jpeg(
+    pixel: PixelType,
+    input: &[u8],
+    expected: usize,
+    size: [u32; 2],
+    depth: u32,
+) -> Result<Vec<u8>, String> {
+    if depth != 1 {
+        return Err("a CZI JPEG subblock spanning several planes is not supported".to_string());
+    }
+    if pixel != PixelType::Gray8 && pixel != PixelType::Bgr24 {
+        return Err(format!(
+            "the CZI JPEG subblock holds {:?} samples for a {:?} plane",
+            pixel.format(),
+            pixel
+        ));
+    }
+    let decoded = crate::jpeg::decode(input, "CZI")?;
+    if usize::from(decoded.components) != pixel.components() {
+        return Err(format!(
+            "the CZI JPEG subblock holds {} samples per pixel",
+            decoded.components
+        ));
+    }
+    if u32::from(decoded.width) != size[0] || u32::from(decoded.height) != size[1] {
+        return Err(format!(
+            "the CZI JPEG subblock holds {}x{} pixels for a {}x{} plane",
+            decoded.width, decoded.height, size[0], size[1]
+        ));
+    }
+    let mut pixels = decoded.pixels;
+    if pixels.len() != expected {
+        return Err(format!(
+            "the CZI JPEG subblock holds {} bytes and its geometry needs {expected}",
+            pixels.len()
+        ));
+    }
+    if pixel.components() == 3 {
+        for triple in pixels.as_chunks_mut::<3>().0 {
+            triple.swap(0, 2);
+        }
+    }
+    Ok(pixels)
 }
 
 fn jpeg_xr(
@@ -51,9 +99,9 @@ fn jpeg_xr(
         ));
     }
     let wanted = match pixel.format() {
-        grana_volume::VoxelFormat::U8 => SampleType::U8,
-        grana_volume::VoxelFormat::U16 => SampleType::U16,
-        grana_volume::VoxelFormat::F32 => SampleType::F32,
+        VoxelFormat::U8 => SampleType::U8,
+        VoxelFormat::U16 => SampleType::U16,
+        VoxelFormat::F32 => SampleType::F32,
         other => {
             return Err(format!(
                 "the CZI JPEG XR subblock holds {:?} samples for a {:?} plane",

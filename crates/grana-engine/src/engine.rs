@@ -248,7 +248,7 @@ impl Engine {
         if let Some(previous) = self.content
             && previous.exposure != content.exposure
             && previous.same_structure(&content)
-            && self.represent(device, queue, view.scene.exposure)
+            && self.represent(device, queue, view.scene.exposure)?
         {
             self.content = Some(content);
             return Ok(());
@@ -381,18 +381,18 @@ impl Engine {
         Ok(())
     }
 
-    fn represent(&mut self, device: &Device, queue: &Queue, exposure: f32) -> bool {
+    fn represent(&mut self, device: &Device, queue: &Queue, exposure: f32) -> Result<bool, String> {
         let Some(image) = self.image.as_ref() else {
-            return false;
+            return Ok(false);
         };
         if !self
             .renderer
-            .present_only(device, queue, self.slot, &image.view, exposure, false)
+            .present_only(device, queue, self.slot, &image.view, exposure, false)?
         {
-            return false;
+            return Ok(false);
         }
         self.image_revision = self.image_revision.wrapping_add(1);
-        true
+        Ok(true)
     }
 
     pub fn view(&self) -> Option<&TextureView> {

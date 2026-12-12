@@ -412,26 +412,26 @@ fn point(value: f32, unit: Option<&str>) -> Result<StagePosition, String> {
 
 pub fn length_unit(unit: Option<&str>) -> Result<f32, String> {
     Ok(match unit.unwrap_or("µm") {
-        "µm" | "μm" | "um" => 1.0,
-        "nm" => 1e-3,
-        "pm" => 1e-6,
-        "mm" => 1e3,
-        "cm" => 1e4,
-        "m" => 1e6,
-        "Å" | "angstrom" => 1e-4,
-        "in" | "inch" => 25_400.0,
+        "µm" | "μm" | "um" | "micrometer" | "micrometers" | "micrometre" | "micrometres" => 1.0,
+        "nm" | "nanometer" | "nanometers" | "nanometre" | "nanometres" => 1e-3,
+        "pm" | "picometer" | "picometers" | "picometre" | "picometres" => 1e-6,
+        "mm" | "millimeter" | "millimeters" | "millimetre" | "millimetres" => 1e3,
+        "cm" | "centimeter" | "centimeters" | "centimetre" | "centimetres" => 1e4,
+        "m" | "meter" | "meters" | "metre" | "metres" => 1e6,
+        "Å" | "angstrom" | "angstroms" => 1e-4,
+        "in" | "inch" | "inches" => 25_400.0,
         other => return Err(format!("the physical unit `{other}` is not supported")),
     })
 }
 
 fn duration(value: f32, unit: Option<&str>) -> Result<f32, String> {
     let factor = match unit.unwrap_or("s") {
-        "s" => 1.0,
-        "ms" => 1e-3,
-        "µs" | "μs" | "us" => 1e-6,
-        "ns" => 1e-9,
-        "min" => 60.0,
-        "h" => 3600.0,
+        "s" | "second" | "seconds" => 1.0,
+        "ms" | "millisecond" | "milliseconds" => 1e-3,
+        "µs" | "μs" | "us" | "microsecond" | "microseconds" => 1e-6,
+        "ns" | "nanosecond" | "nanoseconds" => 1e-9,
+        "min" | "minute" | "minutes" => 60.0,
+        "h" | "hour" | "hours" => 3600.0,
         other => return Err(format!("the time unit `{other}` is not supported")),
     };
     positive(value * factor, "time increment")
@@ -447,4 +447,19 @@ fn positive(value: f32, label: &str) -> Result<f32, String> {
 
 fn label(name: &[u8]) -> String {
     String::from_utf8_lossy(name).into_owned()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::length_unit;
+
+    #[test]
+    fn length_unit_spellings_agree() {
+        for unit in ["µm", "μm", "um", "micrometer", "micrometres"] {
+            assert_eq!(length_unit(Some(unit)), Ok(1.0), "{unit}");
+        }
+        assert_eq!(length_unit(Some("nanometer")), length_unit(Some("nm")));
+        assert_eq!(length_unit(Some("millimetre")), length_unit(Some("mm")));
+        assert_eq!(length_unit(Some("meter")), length_unit(Some("m")));
+    }
 }

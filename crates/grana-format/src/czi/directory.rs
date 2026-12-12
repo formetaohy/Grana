@@ -124,6 +124,8 @@ impl PixelType {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Compression {
     None,
+    Jpeg,
+    Lzw,
     JpegXr,
     Zstd0,
     Zstd1,
@@ -133,11 +135,11 @@ impl Compression {
     fn parse(value: i32) -> Result<Self, String> {
         match value {
             0 => Ok(Self::None),
+            1 => Ok(Self::Jpeg),
+            2 => Ok(Self::Lzw),
             4 => Ok(Self::JpegXr),
             5 => Ok(Self::Zstd0),
             6 => Ok(Self::Zstd1),
-            1 => Err("the CZI JPEG compression is not supported".to_string()),
-            2 => Err("the CZI LZW compression is not supported".to_string()),
             3 => Err("the CZI lossless JPEG compression is not supported".to_string()),
             7 => Err("the CZI chunked compression is not supported".to_string()),
             other => Err(format!("the CZI compression {other} is unknown")),

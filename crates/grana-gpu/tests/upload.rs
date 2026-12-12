@@ -147,7 +147,7 @@ fn bricks_upload_in_bounded_writes_and_round_trip() {
         columns,
         pending.copies
     );
-    let counters = upload.flush(&device, &queue);
+    let counters = upload.flush(&device, &queue).expect("the upload flushes");
     assert_eq!(counters.bricks, columns as u64);
     assert_eq!(counters.chunks, pending.copies);
     let read = read_texture(&device, &queue, &texture, [width, SIDE, SIDE], TEXEL);
@@ -190,7 +190,7 @@ fn buffer_upload_splits_and_round_trips() {
         pending.copies, 3,
         "a two-bound-plus-tail buffer splits thrice"
     );
-    upload.flush(&device, &queue);
+    upload.flush(&device, &queue).expect("the upload flushes");
     let readback = device.create_buffer(&BufferDescriptor {
         label: Some("grana.upload.test.buffer.readback"),
         size: total as u64,
@@ -248,7 +248,7 @@ fn texture_upload_splits_rows_and_round_trips() {
         upload.pending().copies >= 2,
         "a two-bound texture splits into bounded row writes"
     );
-    upload.flush(&device, &queue);
+    upload.flush(&device, &queue).expect("the upload flushes");
     let read = read_texture(&device, &queue, &texture, [width, height, 1], texel);
     assert_eq!(read, data);
 }

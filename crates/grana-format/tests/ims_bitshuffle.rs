@@ -54,3 +54,27 @@ fn lz4_bitshuffle_chunks_decode() {
         read_fixture("bitshuffle-plain.ims", 32, 32)
     );
 }
+
+#[test]
+fn lz4_odd_bitshuffle_chunks_decode() {
+    assert_eq!(
+        read_fixture("bitshuffle-lz4odd.ims", 33, 33),
+        VoxelData::U16(pattern(33, 33))
+    );
+}
+
+#[test]
+fn zstd_bitshuffle_chunks_decode() {
+    assert_eq!(
+        read_fixture("bitshuffle-zstd.ims", 33, 33),
+        VoxelData::U16(pattern(33, 33))
+    );
+}
+
+#[test]
+fn zstd_filter_chunks_decode() {
+    assert_eq!(
+        read_fixture("zstd-filter.ims", 32, 32),
+        VoxelData::U16(pattern(32, 32))
+    );
+}

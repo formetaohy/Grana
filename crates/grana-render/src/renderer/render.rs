@@ -221,7 +221,7 @@ impl Renderer {
             }
         }
         let encoded = encoding.elapsed().as_secs_f64();
-        let counters = gpu.upload.flush(gpu.device, queue);
+        let counters = gpu.upload.flush(gpu.device, queue)?;
         self.transfer.add(counters);
         self.info_mut().submissions += 1;
         let submitting = std::time::Instant::now();

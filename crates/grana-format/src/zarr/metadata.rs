@@ -878,28 +878,28 @@ fn unit_of(path: &str, kind: AxisKind, unit: &str) -> Result<AxisUnit, Error> {
 
 fn space_factor(unit: &str) -> Option<f64> {
     Some(match unit {
-        "angstrom" => 1e-4,
+        "Å" | "angstrom" => 1e-4,
         "attometer" => 1e-12,
-        "centimeter" => 1e4,
+        "cm" | "centimeter" => 1e4,
         "decimeter" => 1e5,
         "exameter" => 1e24,
         "femtometer" => 1e-9,
-        "foot" => 304_800.0,
+        "foot" | "ft" => 304_800.0,
         "gigameter" => 1e15,
         "hectometer" => 1e8,
-        "inch" => 25_400.0,
+        "in" | "inch" => 25_400.0,
         "kilometer" => 1e9,
         "megameter" => 1e12,
-        "meter" => 1e6,
-        "micrometer" => 1.0,
+        "m" | "meter" => 1e6,
+        "µm" | "μm" | "um" | "micrometer" => 1.0,
         "mile" => 1_609_344_000.0,
-        "millimeter" => 1e3,
-        "nanometer" => 1e-3,
+        "mm" | "millimeter" => 1e3,
+        "nm" | "nanometer" => 1e-3,
         "parsec" => 3.085_677_581_491_367e22,
         "petameter" => 1e21,
-        "picometer" => 1e-6,
+        "pm" | "picometer" => 1e-6,
         "terameter" => 1e18,
-        "yard" => 914_400.0,
+        "yard" | "yd" => 914_400.0,
         "yoctometer" => 1e-18,
         "yottameter" => 1e30,
         "zeptometer" => 1e-15,
@@ -918,16 +918,16 @@ fn time_factor(unit: &str) -> Option<f64> {
         "femtosecond" => 1e-15,
         "gigasecond" => 1e9,
         "hectosecond" => 1e2,
-        "hour" => 3_600.0,
+        "h" | "hour" => 3_600.0,
         "kilosecond" => 1e3,
         "megasecond" => 1e6,
-        "microsecond" => 1e-6,
-        "millisecond" => 1e-3,
-        "minute" => 60.0,
-        "nanosecond" => 1e-9,
+        "µs" | "μs" | "us" | "microsecond" => 1e-6,
+        "ms" | "millisecond" => 1e-3,
+        "min" | "minute" => 60.0,
+        "ns" | "nanosecond" => 1e-9,
         "petasecond" => 1e15,
         "picosecond" => 1e-12,
-        "second" => 1.0,
+        "s" | "second" => 1.0,
         "terasecond" => 1e12,
         "yoctosecond" => 1e-24,
         "yottasecond" => 1e24,
@@ -1010,5 +1010,28 @@ fn metadata_error(path: &str, detail: impl Into<String>) -> Error {
     Error::Metadata {
         path: path.to_string(),
         detail: detail.into(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{space_factor, time_factor};
+
+    #[test]
+    fn space_unit_spellings_agree() {
+        for unit in ["µm", "μm", "um", "micrometer"] {
+            assert_eq!(space_factor(unit), Some(1.0), "{unit}");
+        }
+        assert_eq!(space_factor("nm"), space_factor("nanometer"));
+        assert_eq!(space_factor("mm"), space_factor("millimeter"));
+        assert_eq!(space_factor("Å"), space_factor("angstrom"));
+    }
+
+    #[test]
+    fn time_unit_spellings_agree() {
+        assert_eq!(time_factor("s"), time_factor("second"));
+        assert_eq!(time_factor("ms"), time_factor("millisecond"));
+        assert_eq!(time_factor("us"), time_factor("microsecond"));
+        assert_eq!(time_factor("ns"), time_factor("nanosecond"));
     }
 }

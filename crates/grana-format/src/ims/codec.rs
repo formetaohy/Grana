@@ -1,15 +1,21 @@
-use std::io::Read;
+use std::io::{Cursor, Read};
 
 pub(crate) const FILTER_DEFLATE: u16 = 1;
 pub(crate) const FILTER_SHUFFLE: u16 = 2;
 pub(crate) const FILTER_FLETCHER32: u16 = 3;
 pub(crate) const FILTER_LZ4: u16 = 32004;
 pub(crate) const FILTER_BITSHUFFLE: u16 = 32008;
+pub(crate) const FILTER_ZSTD: u16 = 32015;
 
 pub(crate) fn supported(filter: u16) -> bool {
     matches!(
         filter,
-        FILTER_DEFLATE | FILTER_SHUFFLE | FILTER_FLETCHER32 | FILTER_LZ4 | FILTER_BITSHUFFLE
+        FILTER_DEFLATE
+            | FILTER_SHUFFLE
+            | FILTER_FLETCHER32
+            | FILTER_LZ4
+            | FILTER_BITSHUFFLE
+            | FILTER_ZSTD
     )
 }
 
@@ -27,6 +33,7 @@ pub(crate) fn unfilter(
         data = match *id {
             FILTER_DEFLATE => inflate(&data, expected)?,
             FILTER_LZ4 => hdf5_lz4_decode(&data, expected)?,
+            FILTER_ZSTD => zstd_frame_decode(&data, expected)?,
             FILTER_SHUFFLE => {
                 let width = client_data
                     .first()
@@ -151,6 +158,130 @@ fn hdf5_lz4_decode(data: &[u8], expected: usize) -> Result<Vec<u8>, String> {
     Ok(out)
 }
 
+fn zstd_frame_decode(data: &[u8], expected: usize) -> Result<Vec<u8>, String> {
+    let frame_len = zstd::zstd_safe::find_frame_compressed_size(data)
+        .map_err(|error| format!("the zstd chunk cannot be decoded: {error}"))?
+        as usize;
+    if frame_len == 0 || frame_len > data.len() {
+        return Err("the zstd chunk cannot be decoded: no complete frame".to_string());
+    }
+    let decoded = decode_zstd_bounded(&data[..frame_len], expected)
+        .map_err(|error| format!("the zstd chunk cannot be decoded: {error}"))?;
+    if decoded.len() != expected {
+        return Err(format!(
+            "the zstd chunk decodes to {} bytes instead of {expected}",
+            decoded.len()
+        ));
+    }
+    Ok(decoded)
+}
+
+fn decode_zstd_bounded(data: &[u8], limit: usize) -> Result<Vec<u8>, String> {
+    let mut decoder =
+        zstd::stream::Decoder::new(Cursor::new(data)).map_err(|error| error.to_string())?;
+    let mut out = Vec::new();
+    decoder
+        .by_ref()
+        .take(limit.saturating_add(1) as u64)
+        .read_to_end(&mut out)
+        .map_err(|error| error.to_string())?;
+    Ok(out)
+}
+
+fn blocked_decompress(
+    data: &[u8],
+    elem_size: usize,
+    expected: usize,
+    zstd: bool,
+) -> Result<(Vec<u8>, usize), String> {
+    let kind = if zstd { "ZSTD" } else { "LZ4" };
+    if !expected.is_multiple_of(elem_size) {
+        return Err("the bitshuffle chunk does not divide into elements".to_string());
+    }
+    if data.len() < 12 {
+        return Err(format!(
+            "the bitshuffle {kind} chunk is too short for its header"
+        ));
+    }
+    let decoded = u64::from_be_bytes(data[0..8].try_into().expect("eight size bytes"));
+    if decoded != expected as u64 {
+        return Err(format!(
+            "the bitshuffle {kind} chunk declares {decoded} decoded bytes for a {expected} byte chunk"
+        ));
+    }
+    let block_bytes =
+        u32::from_be_bytes(data[8..12].try_into().expect("four block bytes")) as usize;
+    if block_bytes == 0 || !block_bytes.is_multiple_of(elem_size) {
+        return Err(format!(
+            "the bitshuffle {kind} chunk block size does not divide into elements"
+        ));
+    }
+    let block_elems = block_bytes / elem_size;
+    if !block_elems.is_multiple_of(8) {
+        return Err(format!(
+            "the bitshuffle chunk declares the invalid block size {block_elems}"
+        ));
+    }
+    let mut out = Vec::with_capacity(expected);
+    let mut at = 12usize;
+    let mut left = expected / elem_size;
+    while left >= block_elems {
+        at = decode_block(data, at, &mut out, block_elems * elem_size, zstd, kind)?;
+        left -= block_elems;
+    }
+    let partial = left - left % 8;
+    if partial > 0 {
+        at = decode_block(data, at, &mut out, partial * elem_size, zstd, kind)?;
+        left -= partial;
+    }
+    if left > 0 {
+        let tail = left * elem_size;
+        if at + tail > data.len() {
+            return Err(format!(
+                "the bitshuffle {kind} chunk ends inside its raw tail"
+            ));
+        }
+        out.extend_from_slice(&data[at..at + tail]);
+    }
+    Ok((out, block_elems))
+}
+
+fn decode_block(
+    data: &[u8],
+    at: usize,
+    out: &mut Vec<u8>,
+    want: usize,
+    zstd: bool,
+    kind: &str,
+) -> Result<usize, String> {
+    if at + 4 > data.len() {
+        return Err(format!(
+            "the bitshuffle {kind} chunk ends inside a block header"
+        ));
+    }
+    let packed = u32::from_be_bytes(data[at..at + 4].try_into().expect("four size bytes")) as usize;
+    let at = at + 4;
+    if packed == 0 || at + packed > data.len() {
+        return Err(format!("the bitshuffle {kind} chunk ends inside a block"));
+    }
+    let payload = &data[at..at + packed];
+    let decoded = if zstd {
+        decode_zstd_bounded(payload, want)
+            .map_err(|error| format!("the bitshuffle ZSTD block cannot be decoded: {error}"))?
+    } else {
+        lz4_flex::block::decompress(payload, want)
+            .map_err(|error| format!("the bitshuffle LZ4 block cannot be decoded: {error}"))?
+    };
+    if decoded.len() != want {
+        return Err(format!(
+            "the bitshuffle {kind} block decodes to {} bytes instead of {want}",
+            decoded.len()
+        ));
+    }
+    out.extend_from_slice(&decoded);
+    Ok(at + packed)
+}
+
 fn default_block(elem_size: usize) -> usize {
     ((8192 / elem_size) / 8 * 8).max(128)
 }
@@ -183,24 +314,8 @@ fn bitunshuffle_filter(
             }
             (data[..expected.min(data.len())].to_vec(), block)
         }
-        2 => {
-            if data.len() < 12 {
-                return Err("the bitshuffle LZ4 chunk is too short for its header".to_string());
-            }
-            let block_bytes =
-                u32::from_be_bytes(data[8..12].try_into().expect("four block bytes")) as usize;
-            if !block_bytes.is_multiple_of(elem_size) {
-                return Err(
-                    "the bitshuffle LZ4 chunk block size does not divide into elements".to_string(),
-                );
-            }
-            (hdf5_lz4_decode(data, expected)?, block_bytes / elem_size)
-        }
-        3 => {
-            return Err(
-                "the bitshuffle chunk uses the unsupported ZSTD compression variant".to_string(),
-            );
-        }
+        2 => blocked_decompress(data, elem_size, expected, false)?,
+        3 => blocked_decompress(data, elem_size, expected, true)?,
         other => {
             return Err(format!(
                 "the bitshuffle chunk uses the unsupported compression {other}"

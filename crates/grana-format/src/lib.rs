@@ -1,6 +1,8 @@
 pub mod czi;
 pub mod ims;
+mod jpeg;
 pub mod lif;
+mod lzw;
 pub mod mrc;
 pub mod nd2;
 pub mod readout;

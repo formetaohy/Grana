@@ -485,7 +485,7 @@ impl Export {
             &self.picture.1,
             drawn.scene.exposure,
             self.transparent,
-        );
+        )?;
         let composed = composer.compose(
             drawn.device,
             drawn.queue,
