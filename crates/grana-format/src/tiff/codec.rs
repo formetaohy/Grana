@@ -14,6 +14,8 @@ const COMPRESSION_DEFLATE_LEGACY: u16 = 32946;
 const COMPRESSION_PACKBITS: u16 = 32773;
 const COMPRESSION_JPEG2000: u16 = 34712;
 const COMPRESSION_JPEG2000_RAW: u16 = 34713;
+const COMPRESSION_LERC: u16 = 34887;
+const COMPRESSION_XZ: u16 = 34925;
 const COMPRESSION_ZSTD: u16 = 50000;
 
 const JPEG_START: [u8; 2] = [0xff, 0xd8];
@@ -32,6 +34,8 @@ pub(crate) enum Compression {
     PackBits,
     Jpeg,
     Jpeg2000,
+    Lerc,
+    Xz,
     Zstd,
     Other(u16),
 }
@@ -47,6 +51,8 @@ impl Compression {
             COMPRESSION_JPEG2000 | COMPRESSION_JPEG2000_RAW => Self::Jpeg2000,
             COMPRESSION_DEFLATE | COMPRESSION_DEFLATE_LEGACY => Self::Deflate,
             COMPRESSION_PACKBITS => Self::PackBits,
+            COMPRESSION_LERC => Self::Lerc,
+            COMPRESSION_XZ => Self::Xz,
             COMPRESSION_ZSTD => Self::Zstd,
             other => Self::Other(other),
         }
@@ -57,7 +63,7 @@ impl Compression {
     }
 
     pub(crate) fn decodes_native(self) -> bool {
-        matches!(self, Self::Jpeg | Self::Jpeg2000)
+        matches!(self, Self::Jpeg | Self::Jpeg2000 | Self::Lerc)
     }
 
     pub(crate) fn decode(
@@ -83,9 +89,11 @@ impl Compression {
             Self::PackBits => packbits(input, block.expected),
             Self::Jpeg => jpeg(input, block),
             Self::Jpeg2000 => jpeg2000(input, block),
+            Self::Lerc => lerc(input, block),
+            Self::Xz => scratch.xz(input, block.expected),
             Self::Zstd => scratch.expand(input, block.expected),
             Self::Other(code) => Err(format!(
-                "the TIFF compression {code} is not supported; Grana reads uncompressed, LZW, Deflate, PackBits, JPEG, JPEG 2000, ZSTD and CCITT Group 3 and 4 blocks"
+                "the TIFF compression {code} is not supported; Grana reads uncompressed, LZW, Deflate, PackBits, JPEG, JPEG 2000, XZ, LERC, ZSTD and CCITT Group 3 and 4 blocks"
             )),
         }
     }
@@ -94,6 +102,7 @@ impl Compression {
 #[derive(Default)]
 pub(crate) struct Scratch {
     inflate: Option<flate2::Decompress>,
+    xz: Option<oxiarc_lzma::xz::XzDecoder>,
     zstd: Option<zstd::bulk::Decompressor<'static>>,
 }
 
@@ -119,6 +128,20 @@ impl Scratch {
                 Err(format!("the TIFF deflate stream is invalid: {detail}"))
             }
         }
+    }
+
+    fn xz(&mut self, input: &[u8], expected: usize) -> Result<Vec<u8>, String> {
+        let state = self.xz.get_or_insert_with(oxiarc_lzma::xz::XzDecoder::new);
+        let mut decoded = vec![0u8; expected];
+        let written = state
+            .decompress_into(input, &mut decoded)
+            .map_err(|error| format!("the TIFF XZ stream is invalid: {error}"))?;
+        if written != expected {
+            return Err(format!(
+                "the TIFF XZ stream decodes to {written} bytes where its geometry needs {expected}"
+            ));
+        }
+        Ok(decoded)
     }
 
     fn expand(&mut self, input: &[u8], expected: usize) -> Result<Vec<u8>, String> {
@@ -274,6 +297,159 @@ fn jpeg2000(input: &[u8], block: &Block<'_>) -> Result<Vec<u8>, String> {
         ));
     }
     Ok(decoded.data)
+}
+
+fn lerc(input: &[u8], block: &Block<'_>) -> Result<Vec<u8>, String> {
+    lerc_headers(input)?;
+    let info = lerc::decode_info(input)
+        .map_err(|error| format!("the TIFF LERC blob is invalid: {error}"))?;
+    if info.width != block.width || info.height != block.rows {
+        return Err(format!(
+            "the TIFF LERC blob measures {}x{} pixels for a {}x{} block",
+            info.width, info.height, block.width, block.rows
+        ));
+    }
+    let sample_bytes: usize = match info.data_type {
+        lerc::DataType::Char | lerc::DataType::Byte => 1,
+        lerc::DataType::Short | lerc::DataType::UShort => 2,
+        lerc::DataType::Int | lerc::DataType::UInt | lerc::DataType::Float => 4,
+        lerc::DataType::Double => 8,
+    };
+    let values = u64::from(info.width)
+        .saturating_mul(u64::from(info.height))
+        .saturating_mul(u64::from(info.depth.max(1)))
+        .saturating_mul(u64::from(info.bands.max(1)));
+    let bytes = values.checked_mul(sample_bytes as u64);
+    if bytes != Some(block.expected as u64) {
+        return Err(format!(
+            "the TIFF LERC blob holds samples of {sample_bytes} bytes for a block that needs {}",
+            block.expected
+        ));
+    }
+    let image =
+        lerc::decode(input).map_err(|error| format!("the TIFF LERC blob is invalid: {error}"))?;
+    if image.width != block.width || image.height != block.rows {
+        return Err("the TIFF LERC blob disagrees with its header".to_string());
+    }
+    let mut data = sample_bytes_of(&image.data);
+    let depth = image.depth.max(1) as usize;
+    let bands = image.bands.max(1) as usize;
+    let per_band = block.width as usize * block.rows as usize * depth * sample_bytes;
+    if data.len() != per_band * bands {
+        return Err("the TIFF LERC blob decodes to an unexpected size".to_string());
+    }
+    if image.no_data_value.is_none() {
+        for (band, mask) in image.valid_masks.iter().enumerate().take(bands) {
+            let lerc::bitmask::BitMask::Explicit(bits) = mask else {
+                continue;
+            };
+            let plane = &mut data[band * per_band..(band + 1) * per_band];
+            for (pixel, chunk) in plane.chunks_exact_mut(depth * sample_bytes).enumerate() {
+                if !bits.get(pixel).is_some_and(|valid| *valid) {
+                    chunk.fill(0);
+                }
+            }
+        }
+    }
+    if bands == 1 {
+        return Ok(data);
+    }
+    let pixels = block.width as usize * block.rows as usize;
+    let channels = depth * bands;
+    let mut interleaved = vec![0u8; data.len()];
+    for pixel in 0..pixels {
+        for band in 0..bands {
+            let from = (band * pixels + pixel) * depth * sample_bytes;
+            let to = (pixel * channels + band * depth) * sample_bytes;
+            interleaved[to..to + depth * sample_bytes]
+                .copy_from_slice(&data[from..from + depth * sample_bytes]);
+        }
+    }
+    Ok(interleaved)
+}
+
+fn sample_bytes_of(data: &lerc::SampleData) -> Vec<u8> {
+    match data {
+        lerc::SampleData::I8(values) => values.iter().map(|value| *value as u8).collect(),
+        lerc::SampleData::U8(values) => values.clone(),
+        lerc::SampleData::I16(values) => values
+            .iter()
+            .flat_map(|value| value.to_le_bytes())
+            .collect(),
+        lerc::SampleData::U16(values) => values
+            .iter()
+            .flat_map(|value| value.to_le_bytes())
+            .collect(),
+        lerc::SampleData::I32(values) => values
+            .iter()
+            .flat_map(|value| value.to_le_bytes())
+            .collect(),
+        lerc::SampleData::U32(values) => values
+            .iter()
+            .flat_map(|value| value.to_le_bytes())
+            .collect(),
+        lerc::SampleData::F32(values) => values
+            .iter()
+            .flat_map(|value| value.to_le_bytes())
+            .collect(),
+        lerc::SampleData::F64(values) => values
+            .iter()
+            .flat_map(|value| value.to_le_bytes())
+            .collect(),
+    }
+}
+
+fn lerc_headers(mut rest: &[u8]) -> Result<(), String> {
+    while !rest.is_empty() {
+        let field = |slice: &[u8], offset: usize| -> Result<i32, String> {
+            slice
+                .get(offset..offset + 4)
+                .map(|bytes| i32::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]))
+                .ok_or_else(|| "the TIFF LERC blob header is truncated".to_string())
+        };
+        if !rest.starts_with(b"Lerc2 ") {
+            return Err("the TIFF block is not a LERC2 blob".to_string());
+        }
+        let version = field(rest, 6)?;
+        if !(2..=6).contains(&version) {
+            return Err(format!(
+                "the TIFF LERC blob version {version} is not supported"
+            ));
+        }
+        let mut offset = if version >= 3 { 14 } else { 10 };
+        let rows = field(rest, offset)?;
+        let columns = field(rest, offset + 4)?;
+        offset += 8;
+        let depth = if version >= 4 {
+            let held = field(rest, offset)?;
+            offset += 4;
+            held
+        } else {
+            1
+        };
+        let valid = field(rest, offset)?;
+        let block_size = field(rest, offset + 4)?;
+        let size = field(rest, offset + 8)?;
+        let pixels = i64::from(rows) * i64::from(columns);
+        if rows < 1
+            || columns < 1
+            || depth < 1
+            || valid < 0
+            || i64::from(valid) > pixels
+            || !(1..=1 << 16).contains(&block_size)
+        {
+            return Err(format!(
+                "the TIFF LERC blob header is invalid: {rows} rows, {columns} columns, depth {depth}, {valid} valid pixels, micro-block size {block_size}"
+            ));
+        }
+        let size =
+            usize::try_from(size).map_err(|_| "the TIFF LERC blob size is invalid".to_string())?;
+        if size < offset + 12 || size > rest.len() {
+            return Err("the TIFF LERC blob size runs past the block".to_string());
+        }
+        rest = &rest[size..];
+    }
+    Ok(())
 }
 
 fn jpeg_stream(input: &[u8], tables: Option<&[u8]>) -> Vec<u8> {
@@ -580,7 +756,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn fax3_and_jpeg2000_codes_route_to_their_decoders() {
+    fn compression_codes_route_to_their_decoders() {
         assert_eq!(
             Compression::of(COMPRESSION_FAX3),
             Compression::Fax { group: 3 }
@@ -590,6 +766,8 @@ mod tests {
             Compression::of(COMPRESSION_JPEG2000_RAW),
             Compression::Jpeg2000
         );
+        assert_eq!(Compression::of(COMPRESSION_LERC), Compression::Lerc);
+        assert_eq!(Compression::of(COMPRESSION_XZ), Compression::Xz);
     }
 
     fn push_bits(bits: &mut Vec<u8>, value: u32, length: u32) {

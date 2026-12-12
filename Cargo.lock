@@ -3634,6 +3634,7 @@ dependencies = [
  "grana-volume",
  "half",
  "hdf5-pure",
+ "lerc-rs",
  "lz4_flex 0.14.0",
  "openreadout-core",
  "openreadout-em",
@@ -3644,6 +3645,8 @@ dependencies = [
  "openreadout-vsi",
  "openreadout-wsi",
  "openreadout-zvi",
+ "oxiarc-lzma",
+ "oxideav-mjpeg",
  "png",
  "quick-xml 0.41.0",
  "rayon",
@@ -5063,6 +5066,17 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "7a79a3332a6609480d7d0c9eab957bca6b455b91bb84e66d19f5ff66294b85b8"
 
 [[package]]
+name = "lerc-rs"
+version = "0.8.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "4910a20d99642bb9551d381f492166265fb0f9f9e35f764019fd06c7d16c119f"
+dependencies = [
+ "bitvec",
+ "libm",
+ "thiserror 2.0.21",
+]
+
+[[package]]
 name = "libc"
 version = "0.2.191"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -6416,6 +6430,30 @@ name = "owo-colors"
 version = "3.5.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c1b04fb49957986fdce4d6ee7a65027d55d4b6d2265e5848bbb507b58ccfdb6f"
+
+[[package]]
+name = "oxiarc-core"
+version = "0.4.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "7105e98c1e12eb2d8a4e003419455b13747f5b31d02740f451f5413491d1cf84"
+dependencies = [
+ "thiserror 2.0.21",
+]
+
+[[package]]
+name = "oxiarc-lzma"
+version = "0.4.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "bad5f9da31e08c76fb713764e3beb7d2571e8376a533f3bb12a3da8f306c68c2"
+dependencies = [
+ "oxiarc-core",
+]
+
+[[package]]
+name = "oxideav-mjpeg"
+version = "0.1.16"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "05416498617df15405846094679e894f8bac8aa1837f76872418e11170b313a0"
 
 [[package]]
 name = "pack1"
@@ -8142,7 +8180,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "32497e9a4c7b38532efcdebeef879707aa9f794296a4f0244f6f69e9bc8574bd"
 dependencies = [
  "fastrand",
- "getrandom 0.3.4",
+ "getrandom 0.4.3",
  "once_cell",
  "rustix 1.1.6",
  "windows-sys 0.61.2",

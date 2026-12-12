@@ -66,6 +66,10 @@ pub(crate) enum PixelType {
     Bgr48,
     Bgr96Float,
     Bgra32,
+    Gray64ComplexFloat,
+    Bgr192ComplexFloat,
+    Gray32,
+    Gray64Float,
 }
 
 impl PixelType {
@@ -78,9 +82,10 @@ impl PixelType {
             4 => Ok(Self::Bgr48),
             8 => Ok(Self::Bgr96Float),
             9 => Ok(Self::Bgra32),
-            10 | 11 => Err("the CZI pixel type complex float is not supported".to_string()),
-            12 => Err("the CZI pixel type Gray32 is not supported".to_string()),
-            13 => Err("the CZI pixel type Gray64 is not supported".to_string()),
+            10 => Ok(Self::Gray64ComplexFloat),
+            11 => Ok(Self::Bgr192ComplexFloat),
+            12 => Ok(Self::Gray32),
+            13 => Ok(Self::Gray64Float),
             other => Err(format!("the CZI pixel type {other} is unknown")),
         }
     }
@@ -89,7 +94,12 @@ impl PixelType {
         match self {
             Self::Gray8 | Self::Bgr24 | Self::Bgra32 => VoxelFormat::U8,
             Self::Gray16 | Self::Bgr48 => VoxelFormat::U16,
-            Self::Gray32Float | Self::Bgr96Float => VoxelFormat::F32,
+            Self::Gray32Float
+            | Self::Bgr96Float
+            | Self::Gray64ComplexFloat
+            | Self::Bgr192ComplexFloat => VoxelFormat::F32,
+            Self::Gray32 => VoxelFormat::I32,
+            Self::Gray64Float => VoxelFormat::F64,
         }
     }
 
@@ -97,18 +107,26 @@ impl PixelType {
         match self {
             Self::Gray8 => 1,
             Self::Gray16 => 2,
-            Self::Gray32Float => 4,
+            Self::Gray32Float | Self::Gray32 => 4,
             Self::Bgr24 => 3,
             Self::Bgr48 => 6,
             Self::Bgr96Float => 12,
             Self::Bgra32 => 4,
+            Self::Gray64ComplexFloat => 8,
+            Self::Bgr192ComplexFloat => 24,
+            Self::Gray64Float => 8,
         }
     }
 
     pub(crate) fn components(self) -> usize {
         match self {
-            Self::Gray8 | Self::Gray16 | Self::Gray32Float => 1,
-            Self::Bgr24 | Self::Bgr48 | Self::Bgr96Float => 3,
+            Self::Gray8
+            | Self::Gray16
+            | Self::Gray32Float
+            | Self::Gray64ComplexFloat
+            | Self::Gray32
+            | Self::Gray64Float => 1,
+            Self::Bgr24 | Self::Bgr48 | Self::Bgr96Float | Self::Bgr192ComplexFloat => 3,
             Self::Bgra32 => 4,
         }
     }
@@ -116,6 +134,8 @@ impl PixelType {
     pub(crate) fn views(self) -> usize {
         match self {
             Self::Bgra32 => 3,
+            Self::Gray64ComplexFloat => 2,
+            Self::Bgr192ComplexFloat => 6,
             other => other.components(),
         }
     }
@@ -126,9 +146,11 @@ pub(crate) enum Compression {
     None,
     Jpeg,
     Lzw,
+    LosslessJpeg,
     JpegXr,
     Zstd0,
     Zstd1,
+    Chunked,
 }
 
 impl Compression {
@@ -137,11 +159,11 @@ impl Compression {
             0 => Ok(Self::None),
             1 => Ok(Self::Jpeg),
             2 => Ok(Self::Lzw),
+            3 => Ok(Self::LosslessJpeg),
             4 => Ok(Self::JpegXr),
             5 => Ok(Self::Zstd0),
             6 => Ok(Self::Zstd1),
-            3 => Err("the CZI lossless JPEG compression is not supported".to_string()),
-            7 => Err("the CZI chunked compression is not supported".to_string()),
+            7 => Ok(Self::Chunked),
             other => Err(format!("the CZI compression {other} is unknown")),
         }
     }

@@ -32,6 +32,9 @@ openreadout-vsi = { workspace = true }
 openreadout-wsi = { workspace = true }
 openreadout-zvi = { workspace = true }
 dicom-toolkit-jpeg2000 = { workspace = true }
+lerc-rs = { workspace = true }
+oxiarc-lzma = { workspace = true }
+oxideav-mjpeg = { workspace = true }
 png = { workspace = true }
 quick-xml = { workspace = true }
 rayon = { workspace = true }

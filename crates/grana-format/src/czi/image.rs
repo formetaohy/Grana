@@ -28,7 +28,7 @@ const BLUE: [f32; 3] = [0.0, 0.0, 1.0];
 #[derive(Clone, Copy)]
 struct View {
     source: u32,
-    component: usize,
+    sample: usize,
     suffix: Option<&'static str>,
     tint: Option<[f32; 3]>,
 }
@@ -39,12 +39,39 @@ fn expand(pixels: &[PixelType]) -> Vec<View> {
         let source = source as u32;
         match pixel {
             PixelType::Bgr24 | PixelType::Bgr48 | PixelType::Bgr96Float | PixelType::Bgra32 => {
-                for (component, suffix, tint) in
-                    [(0, "Red", RED), (1, "Green", GREEN), (2, "Blue", BLUE)]
+                for (sample, suffix, tint) in
+                    [(2, "Red", RED), (1, "Green", GREEN), (0, "Blue", BLUE)]
                 {
                     views.push(View {
                         source,
-                        component,
+                        sample,
+                        suffix: Some(suffix),
+                        tint: Some(tint),
+                    });
+                }
+            }
+            PixelType::Gray64ComplexFloat => {
+                for (sample, suffix) in [(0, "Real"), (1, "Imaginary")] {
+                    views.push(View {
+                        source,
+                        sample,
+                        suffix: Some(suffix),
+                        tint: None,
+                    });
+                }
+            }
+            PixelType::Bgr192ComplexFloat => {
+                for (sample, suffix, tint) in [
+                    (4, "Red real", RED),
+                    (5, "Red imaginary", RED),
+                    (2, "Green real", GREEN),
+                    (3, "Green imaginary", GREEN),
+                    (0, "Blue real", BLUE),
+                    (1, "Blue imaginary", BLUE),
+                ] {
+                    views.push(View {
+                        source,
+                        sample,
                         suffix: Some(suffix),
                         tint: Some(tint),
                     });
@@ -52,7 +79,7 @@ fn expand(pixels: &[PixelType]) -> Vec<View> {
             }
             _ => views.push(View {
                 source,
-                component: 0,
+                sample: 0,
                 suffix: None,
                 tint: None,
             }),
@@ -294,7 +321,7 @@ impl Image {
             format,
             time,
             channel: view.source,
-            component: view.component,
+            sample: view.sample,
             x: &x,
             y: &y,
             z: &z,
@@ -361,7 +388,7 @@ struct Request<'a> {
     format: VoxelFormat,
     time: u32,
     channel: u32,
-    component: usize,
+    sample: usize,
     x: &'a Range<u32>,
     y: &'a Range<u32>,
     z: &'a Range<u32>,
@@ -440,10 +467,10 @@ fn blit(
         let samples = samples(store, path, identity, tile)?;
         let columns = (right - left) as usize * sample;
         let source_columns = (right - left) as usize * pixel;
-        let stream = if tile.pixel.components() > 1 && tile.compression != Compression::JpegXr {
-            2 - request.component
+        let stream = if tile.pixel.components() == 3 && tile.compression == Compression::JpegXr {
+            2 - request.sample
         } else {
-            request.component
+            request.sample
         };
         let offset = stream * sample;
         for line in top..bottom {
@@ -525,7 +552,7 @@ fn probe(
             format,
             time,
             channel: view.source,
-            component: view.component,
+            sample: view.sample,
             x: &ranges[0],
             y: &ranges[1],
             z: &ranges[2],

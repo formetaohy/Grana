@@ -136,6 +136,12 @@ impl Page {
                 "a JPEG 2000 compressed TIFF page stores whole samples",
             ));
         }
+        if compression == Compression::Lerc && sample_type.packed() {
+            return Err(Error::unsupported(
+                path,
+                "a LERC compressed TIFF page stores whole samples",
+            ));
+        }
         let predictor = match directory
             .integer(store, TAG_PREDICTOR, path)?
             .unwrap_or(PREDICTOR_NONE)
@@ -206,6 +212,12 @@ impl Page {
             compression.stores_rgb_samples(),
         )
         .map_err(|detail| Error::unsupported(path, detail))?;
+        if compression == Compression::Lerc && color.converts() {
+            return Err(Error::unsupported(
+                path,
+                "a LERC compressed TIFF page cannot carry a converted color space",
+            ));
+        }
         if sample_type.components() > 1
             && (color.converts()
                 || color.color_table().is_some()

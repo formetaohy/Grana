@@ -261,6 +261,224 @@ fn lzw_gray16_decodes() {
 }
 
 #[test]
+fn gray32_signed_reads() {
+    ledger();
+    let mut payload = Vec::new();
+    for index in 0..6i32 {
+        payload.extend_from_slice(&(-1000 + index * 37).to_le_bytes());
+    }
+    let path = write_fixture("gray32", 12, 0, &payload, 3, 2);
+    assert_eq!(scenes(&path).expect("the fixture opens")[0].channels(), 1);
+    assert_eq!(
+        read_plane(&path, 0, 3, 2),
+        VoxelData::I32((0..6i32).map(|index| -1000 + index * 37).collect())
+    );
+}
+
+#[test]
+fn gray64float_reads() {
+    ledger();
+    let mut payload = Vec::new();
+    for index in 0..6i32 {
+        payload.extend_from_slice(&(10.5 + index as f64).to_le_bytes());
+    }
+    let path = write_fixture("gray64float", 13, 0, &payload, 3, 2);
+    assert_eq!(scenes(&path).expect("the fixture opens")[0].channels(), 1);
+    assert_eq!(
+        read_plane(&path, 0, 3, 2),
+        VoxelData::F64((0..6i32).map(|index| 10.5 + index as f64).collect())
+    );
+}
+
+#[test]
+fn gray64complex_splits_real_and_imaginary_views() {
+    ledger();
+    let mut payload = Vec::new();
+    for index in 0..6i32 {
+        payload.extend_from_slice(&(10.0 + index as f32).to_le_bytes());
+        payload.extend_from_slice(&(100.0 + index as f32).to_le_bytes());
+    }
+    let path = write_fixture("graycomplex", 10, 0, &payload, 3, 2);
+    assert_eq!(scenes(&path).expect("the fixture opens")[0].channels(), 2);
+    assert_eq!(
+        read_plane(&path, 0, 3, 2),
+        VoxelData::F32((0..6i32).map(|index| 10.0 + index as f32).collect())
+    );
+    assert_eq!(
+        read_plane(&path, 1, 3, 2),
+        VoxelData::F32((0..6i32).map(|index| 100.0 + index as f32).collect())
+    );
+}
+
+#[test]
+fn bgr192complex_views_pair_rgb_real_and_imaginary() {
+    ledger();
+    let mut payload = Vec::new();
+    for index in 0..6i32 {
+        for value in [10.0, 20.0, 30.0, 40.0, 50.0, 60.0] {
+            payload.extend_from_slice(&(value + index as f32).to_le_bytes());
+        }
+    }
+    let path = write_fixture("bgrcomplex", 11, 0, &payload, 3, 2);
+    assert_eq!(scenes(&path).expect("the fixture opens")[0].channels(), 6);
+    assert_eq!(
+        read_plane(&path, 0, 3, 2),
+        VoxelData::F32((0..6i32).map(|index| 50.0 + index as f32).collect())
+    );
+    assert_eq!(
+        read_plane(&path, 1, 3, 2),
+        VoxelData::F32((0..6i32).map(|index| 60.0 + index as f32).collect())
+    );
+    assert_eq!(
+        read_plane(&path, 4, 3, 2),
+        VoxelData::F32((0..6i32).map(|index| 10.0 + index as f32).collect())
+    );
+}
+
+#[test]
+fn chunked_zstd_gray16_decodes() {
+    ledger();
+    let path = write_fixture(
+        "chunked-zstd",
+        1,
+        7,
+        include_bytes!("fixtures/czi-chunked-zstd-gray16.bin"),
+        6,
+        4,
+    );
+    let raw = include_bytes!("fixtures/czi-chunked-zstd-gray16.raw");
+    let expected = VoxelData::U16(
+        raw.as_chunks::<2>()
+            .0
+            .iter()
+            .map(|pair| u16::from_le_bytes(*pair))
+            .collect(),
+    );
+    assert_eq!(read_plane(&path, 0, 6, 4), expected);
+}
+
+#[test]
+fn chunked_lz4_gray16_decodes() {
+    ledger();
+    let path = write_fixture(
+        "chunked-lz4",
+        1,
+        7,
+        include_bytes!("fixtures/czi-chunked-lz4-gray16.bin"),
+        6,
+        4,
+    );
+    let raw = include_bytes!("fixtures/czi-chunked-lz4-gray16.raw");
+    let expected = VoxelData::U16(
+        raw.as_chunks::<2>()
+            .0
+            .iter()
+            .map(|pair| u16::from_le_bytes(*pair))
+            .collect(),
+    );
+    assert_eq!(read_plane(&path, 0, 6, 4), expected);
+}
+
+#[test]
+fn chunked_hilo_gray16_decodes() {
+    ledger();
+    let path = write_fixture(
+        "chunked-hilo",
+        1,
+        7,
+        include_bytes!("fixtures/czi-chunked-hilo-gray16.bin"),
+        6,
+        4,
+    );
+    let raw = include_bytes!("fixtures/czi-chunked-hilo-gray16.raw");
+    let expected = VoxelData::U16(
+        raw.as_chunks::<2>()
+            .0
+            .iter()
+            .map(|pair| u16::from_le_bytes(*pair))
+            .collect(),
+    );
+    assert_eq!(read_plane(&path, 0, 6, 4), expected);
+}
+
+#[test]
+fn chunked_truncated_stream_fails() {
+    ledger();
+    let full = include_bytes!("fixtures/czi-chunked-zstd-gray16.bin");
+    let path = write_fixture("chunked-truncated", 1, 7, &full[..full.len() / 2], 6, 4);
+    let failed = match Image::open(&path, 0) {
+        Ok(image) => image.read_region(0, 0, 0, 0..6, 0..4, 0..1).is_err(),
+        Err(_) => true,
+    };
+    assert!(failed);
+}
+
+#[test]
+fn lossless_jpeg_gray16_decodes() {
+    ledger();
+    let path = write_fixture(
+        "lossless-gray16",
+        1,
+        3,
+        include_bytes!("fixtures/czi-lossless-gray16.jpg"),
+        6,
+        4,
+    );
+    let raw = include_bytes!("fixtures/czi-lossless-gray16.raw");
+    let expected = VoxelData::U16(
+        raw.as_chunks::<2>()
+            .0
+            .iter()
+            .map(|pair| u16::from_le_bytes(*pair))
+            .collect(),
+    );
+    assert_eq!(read_plane(&path, 0, 6, 4), expected);
+}
+
+#[test]
+fn lossless_jpeg_gray8_decodes() {
+    ledger();
+    let path = write_fixture(
+        "lossless-gray8",
+        0,
+        3,
+        include_bytes!("fixtures/czi-lossless-gray8.jpg"),
+        6,
+        4,
+    );
+    assert_eq!(
+        read_plane(&path, 0, 6, 4),
+        VoxelData::U8(include_bytes!("fixtures/czi-lossless-gray8.raw").to_vec())
+    );
+}
+
+#[test]
+fn lossless_jpeg_bgr48_decodes_in_bgr_order() {
+    ledger();
+    let path = write_fixture(
+        "lossless-bgr48",
+        4,
+        3,
+        include_bytes!("fixtures/czi-lossless-bgr48.jpg"),
+        3,
+        2,
+    );
+    assert_eq!(scenes(&path).expect("the fixture opens")[0].channels(), 3);
+    assert_eq!(
+        read_plane(&path, 0, 3, 2),
+        VoxelData::U16((0..6u16).map(|index| 5000 + index * 100).collect())
+    );
+    assert_eq!(
+        read_plane(&path, 1, 3, 2),
+        VoxelData::U16((0..6u16).map(|index| 1000 + index * 10).collect())
+    );
+    assert_eq!(
+        read_plane(&path, 2, 3, 2),
+        VoxelData::U16((0..6u16).map(|index| 10 + index).collect())
+    );
+}
+
+#[test]
 fn lzw_bgr24_decodes_in_bgr_order() {
     ledger();
     let path = write_fixture(

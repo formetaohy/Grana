@@ -99,6 +99,10 @@ fn pixel_value(pixel: PixelType) -> i32 {
         PixelType::Bgr48 => 4,
         PixelType::Bgr96Float => 8,
         PixelType::Bgra32 => 9,
+        PixelType::Gray64ComplexFloat => 10,
+        PixelType::Bgr192ComplexFloat => 11,
+        PixelType::Gray32 => 12,
+        PixelType::Gray64Float => 13,
     }
 }
 
@@ -107,8 +111,10 @@ fn compression_value(compression: Compression) -> i32 {
         Compression::None => 0,
         Compression::Jpeg => 1,
         Compression::Lzw => 2,
+        Compression::LosslessJpeg => 3,
         Compression::JpegXr => 4,
         Compression::Zstd0 => 5,
         Compression::Zstd1 => 6,
+        Compression::Chunked => 7,
     }
 }

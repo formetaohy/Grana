@@ -63,8 +63,26 @@ def lzw_bgr24():
     emit("czi-lzw-bgr24.raw", bytes(raw))
 
 
+def chunked(name, raw, codec, chunksize, itemsize=1, hilo=False):
+    encoded = imagecodecs.chunked_encode(
+        raw, codec=codec, chunksize=chunksize, itemsize=itemsize, hilo=hilo
+    )
+    assert imagecodecs.chunked_decode(encoded, itemsize=itemsize) == raw
+    emit(f"czi-chunked-{name}.bin", encoded)
+    emit(f"czi-chunked-{name}.raw", raw)
+
+
+def chunked_codecs():
+    values = (1000 + np.arange(24) * 257).astype("<u2")
+    raw = values.tobytes()
+    chunked("zstd-gray16", raw, "zstd", 16, itemsize=2)
+    chunked("lz4-gray16", raw, "lz4", 16, itemsize=2)
+    chunked("hilo-gray16", raw, "zstd", 16, itemsize=2, hilo=True)
+
+
 gray_jpeg()
 rgb_jpeg()
 lzw_gray16()
 lzw_bgr24()
+chunked_codecs()
 print("done")
