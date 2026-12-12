@@ -44,16 +44,22 @@ fn jpeg_xr(
 ) -> Result<Vec<u8>, String> {
     let limit = expected.saturating_mul(DECODE_LIMIT_FACTOR).max(1);
     let image = openreadout_jpegxr::decode(input, limit).map_err(|error| error.to_string())?;
-    if image.channels != 1 {
+    if image.channels as usize != pixel.components() {
         return Err(format!(
             "the CZI JPEG XR subblock holds {} samples per pixel",
             image.channels
         ));
     }
-    let wanted = match pixel {
-        PixelType::Gray8 => SampleType::U8,
-        PixelType::Gray16 => SampleType::U16,
-        PixelType::Gray32Float => SampleType::F32,
+    let wanted = match pixel.format() {
+        grana_volume::VoxelFormat::U8 => SampleType::U8,
+        grana_volume::VoxelFormat::U16 => SampleType::U16,
+        grana_volume::VoxelFormat::F32 => SampleType::F32,
+        other => {
+            return Err(format!(
+                "the CZI JPEG XR subblock holds {:?} samples for a {:?} plane",
+                other, pixel
+            ));
+        }
     };
     if image.sample != wanted {
         return Err(format!(

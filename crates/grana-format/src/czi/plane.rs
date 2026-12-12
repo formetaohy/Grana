@@ -95,6 +95,10 @@ fn pixel_value(pixel: PixelType) -> i32 {
         PixelType::Gray8 => 0,
         PixelType::Gray16 => 1,
         PixelType::Gray32Float => 2,
+        PixelType::Bgr24 => 3,
+        PixelType::Bgr48 => 4,
+        PixelType::Bgr96Float => 8,
+        PixelType::Bgra32 => 9,
     }
 }
 

@@ -11,6 +11,7 @@ use grana_volume::{
 use crate::czi::Error;
 use crate::czi::binary::u32_at;
 use crate::czi::directory;
+use crate::czi::directory::{Compression, PixelType};
 use crate::czi::header::{self, Header};
 use crate::czi::layout::{Layout, LevelLayout, Plan, PlaneKey, SceneLayout};
 use crate::czi::metadata::{self, Metadata};
@@ -20,6 +21,45 @@ use crate::czi::store::Store;
 
 const METADATA_XML_OFFSET: u64 = 256;
 const DISPLAY_LIMIT: f32 = 1.5;
+const RED: [f32; 3] = [1.0, 0.0, 0.0];
+const GREEN: [f32; 3] = [0.0, 1.0, 0.0];
+const BLUE: [f32; 3] = [0.0, 0.0, 1.0];
+
+#[derive(Clone, Copy)]
+struct View {
+    source: u32,
+    component: usize,
+    suffix: Option<&'static str>,
+    tint: Option<[f32; 3]>,
+}
+
+fn expand(pixels: &[PixelType]) -> Vec<View> {
+    let mut views = Vec::new();
+    for (source, pixel) in pixels.iter().enumerate() {
+        let source = source as u32;
+        match pixel {
+            PixelType::Bgr24 | PixelType::Bgr48 | PixelType::Bgr96Float | PixelType::Bgra32 => {
+                for (component, suffix, tint) in
+                    [(0, "Red", RED), (1, "Green", GREEN), (2, "Blue", BLUE)]
+                {
+                    views.push(View {
+                        source,
+                        component,
+                        suffix: Some(suffix),
+                        tint: Some(tint),
+                    });
+                }
+            }
+            _ => views.push(View {
+                source,
+                component: 0,
+                suffix: None,
+                tint: None,
+            }),
+        }
+    }
+    views
+}
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Scene {
@@ -62,6 +102,7 @@ pub struct Image {
     scene: usize,
     scenes: Vec<Scene>,
     layouts: Vec<SceneLayout>,
+    views: Vec<View>,
     pyramid: Pyramid,
     store: Store,
     identity: u64,
@@ -95,7 +136,7 @@ impl Document {
             .map(|scene| {
                 Scene::new(
                     scene.levels[0].extent,
-                    scene.pixels.len(),
+                    scene.pixels.iter().map(|pixel| pixel.views()).sum(),
                     scene.frames,
                     scene.name.clone(),
                 )
@@ -131,8 +172,11 @@ impl Image {
         let identity = document.store.identity();
         let base = &selected.levels[0];
         let metadata = &document.metadata;
-        let mut channels = Vec::with_capacity(selected.pixels.len());
-        for (index, pixel) in selected.pixels.iter().enumerate() {
+        let views = expand(&selected.pixels);
+        let mut channels = Vec::with_capacity(views.len());
+        for (position, view) in views.iter().enumerate() {
+            let index = view.source as usize;
+            let pixel = selected.pixels[index];
             let format = pixel.format();
             let display = metadata.display.get(index);
             let embedded = display.and_then(|display| window(display.low, display.high, format));
@@ -142,19 +186,25 @@ impl Image {
                 identity,
                 base,
                 format,
-                index as u32,
+                view,
                 selected.frames,
             )?;
             let source = metadata.channels.get(index);
-            let name = display
+            let base_name = display
                 .and_then(|display| display.name.clone())
                 .or_else(|| source.and_then(|channel| channel.name.clone()))
                 .filter(|name| !name.is_empty())
                 .unwrap_or_else(|| name_of(index as u32));
-            let tint = source
-                .and_then(|channel| channel.tint)
-                .or_else(|| display.and_then(|display| display.tint))
-                .unwrap_or_else(|| tint_of(index as u32));
+            let name = match view.suffix {
+                Some(suffix) => format!("{base_name} {suffix}"),
+                None => base_name,
+            };
+            let tint = view.tint.unwrap_or_else(|| {
+                source
+                    .and_then(|channel| channel.tint)
+                    .or_else(|| display.and_then(|display| display.tint))
+                    .unwrap_or_else(|| tint_of(position as u32))
+            });
             let illumination = source.and_then(|channel| {
                 Illumination::of_fields([
                     channel.illumination_type.as_deref(),
@@ -198,6 +248,7 @@ impl Image {
             scene,
             scenes,
             layouts: document.scenes,
+            views,
             pyramid,
             store: document.store,
             identity,
@@ -238,10 +289,12 @@ impl Image {
         let channel = u32::try_from(channel)
             .map_err(|_| Error::region(&self.path, "the requested channel is out of range"))?;
         let format = self.pyramid.channels()[channel as usize].format();
+        let view = self.views[channel as usize];
         let request = Request {
             format,
             time,
-            channel,
+            channel: view.source,
+            component: view.component,
             x: &x,
             y: &y,
             z: &z,
@@ -308,6 +361,7 @@ struct Request<'a> {
     format: VoxelFormat,
     time: u32,
     channel: u32,
+    component: usize,
     x: &'a Range<u32>,
     y: &'a Range<u32>,
     z: &'a Range<u32>,
@@ -380,16 +434,32 @@ fn blit(
             continue;
         }
         let held = (depth - tile.plane) as usize;
-        let tile_row = tile.width as usize * sample;
+        let pixel = tile.pixel.bytes();
+        let tile_row = tile.width as usize * pixel;
         let origin = held * tile_row * tile.height as usize;
         let samples = samples(store, path, identity, tile)?;
         let columns = (right - left) as usize * sample;
+        let source_columns = (right - left) as usize * pixel;
+        let stream = if tile.pixel.components() > 1 && tile.compression != Compression::JpegXr {
+            2 - request.component
+        } else {
+            request.component
+        };
+        let offset = stream * sample;
         for line in top..bottom {
             let source =
-                origin + ((line - tile.y) as usize * tile_row + (left - tile.x) as usize * sample);
+                origin + ((line - tile.y) as usize * tile_row + (left - tile.x) as usize * pixel);
             let target = ((line - request.y.start) as usize) * row
                 + (left - request.x.start) as usize * sample;
-            out[target..target + columns].copy_from_slice(&samples[source..source + columns]);
+            let row_data = &samples[source..source + source_columns];
+            if pixel == sample {
+                out[target..target + columns].copy_from_slice(row_data);
+            } else {
+                for (index, source_pixel) in row_data.chunks_exact(pixel).enumerate() {
+                    out[target + index * sample..target + index * sample + sample]
+                        .copy_from_slice(&source_pixel[offset..offset + sample]);
+                }
+            }
         }
     }
     Ok(())
@@ -445,7 +515,7 @@ fn probe(
     identity: u64,
     level: &LevelLayout,
     format: VoxelFormat,
-    channel: u32,
+    view: &View,
     frames: u32,
 ) -> Result<Measured, Error> {
     let extent = level.extent;
@@ -454,7 +524,8 @@ fn probe(
         let request = Request {
             format,
             time,
-            channel,
+            channel: view.source,
+            component: view.component,
             x: &ranges[0],
             y: &ranges[1],
             z: &ranges[2],

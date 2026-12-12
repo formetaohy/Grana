@@ -62,6 +62,10 @@ pub(crate) enum PixelType {
     Gray8,
     Gray16,
     Gray32Float,
+    Bgr24,
+    Bgr48,
+    Bgr96Float,
+    Bgra32,
 }
 
 impl PixelType {
@@ -70,10 +74,10 @@ impl PixelType {
             0 => Ok(Self::Gray8),
             1 => Ok(Self::Gray16),
             2 => Ok(Self::Gray32Float),
-            3 => Err("the CZI pixel type Bgr24 is not supported".to_string()),
-            4 => Err("the CZI pixel type Bgr48 is not supported".to_string()),
-            8 => Err("the CZI pixel type Bgr96Float is not supported".to_string()),
-            9 => Err("the CZI pixel type Bgra32 is not supported".to_string()),
+            3 => Ok(Self::Bgr24),
+            4 => Ok(Self::Bgr48),
+            8 => Ok(Self::Bgr96Float),
+            9 => Ok(Self::Bgra32),
             10 | 11 => Err("the CZI pixel type complex float is not supported".to_string()),
             12 => Err("the CZI pixel type Gray32 is not supported".to_string()),
             13 => Err("the CZI pixel type Gray64 is not supported".to_string()),
@@ -83,9 +87,9 @@ impl PixelType {
 
     pub(crate) fn format(self) -> VoxelFormat {
         match self {
-            Self::Gray8 => VoxelFormat::U8,
-            Self::Gray16 => VoxelFormat::U16,
-            Self::Gray32Float => VoxelFormat::F32,
+            Self::Gray8 | Self::Bgr24 | Self::Bgra32 => VoxelFormat::U8,
+            Self::Gray16 | Self::Bgr48 => VoxelFormat::U16,
+            Self::Gray32Float | Self::Bgr96Float => VoxelFormat::F32,
         }
     }
 
@@ -94,6 +98,25 @@ impl PixelType {
             Self::Gray8 => 1,
             Self::Gray16 => 2,
             Self::Gray32Float => 4,
+            Self::Bgr24 => 3,
+            Self::Bgr48 => 6,
+            Self::Bgr96Float => 12,
+            Self::Bgra32 => 4,
+        }
+    }
+
+    pub(crate) fn components(self) -> usize {
+        match self {
+            Self::Gray8 | Self::Gray16 | Self::Gray32Float => 1,
+            Self::Bgr24 | Self::Bgr48 | Self::Bgr96Float => 3,
+            Self::Bgra32 => 4,
+        }
+    }
+
+    pub(crate) fn views(self) -> usize {
+        match self {
+            Self::Bgra32 => 3,
+            other => other.components(),
         }
     }
 }
