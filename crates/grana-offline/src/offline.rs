@@ -54,7 +54,8 @@ impl Offline {
             &ledger,
             grana_render::texture_budget(headless.memory()),
             &pipelines,
-        );
+        )
+        .map_err(Fault::external)?;
         let composer = Composer::new(&headless.device, &pipelines);
         Ok(Self {
             device: headless.device,

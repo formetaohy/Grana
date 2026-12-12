@@ -244,7 +244,7 @@ pub(crate) fn run(input: &Path, script: &Path) -> Result<PathBuf, String> {
         headless.ledger(),
         budget,
         headless.pipelines(),
-    );
+    )?;
     let size = [script.width, script.height];
     let limit = script
         .timeout

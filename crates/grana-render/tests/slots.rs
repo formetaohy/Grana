@@ -43,6 +43,7 @@ fn renderer(headless: &Headless) -> Renderer {
         budget,
         headless.pipelines(),
     )
+    .expect("the shared headless allowance grants the renderer a budget")
 }
 
 fn draw_texture(device: &Device) -> (Texture, wgpu::TextureView) {

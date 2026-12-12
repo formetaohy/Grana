@@ -444,14 +444,17 @@ impl Renderer {
         ledger: &Arc<Ledger>,
         budget: u64,
         pipelines: &Pipelines,
-    ) -> Self {
-        let claim = ledger.claim(Consumer::Render, budget).unwrap_or_else(|| {
-            panic!(
-                "the renderer needs {:.1} MiB but the device allowance holds {:.1} MiB",
-                budget as f64 / (1u64 << 20) as f64,
-                ledger.total() as f64 / (1u64 << 20) as f64
-            )
-        });
+    ) -> Result<Self, String> {
+        assert!(budget > 0, "a renderer needs a positive texture budget");
+        let claim = ledger
+            .claim_up_to(Consumer::Render, budget)
+            .ok_or_else(|| {
+                format!(
+                    "the renderer needs at least one byte of textures but the device allowance of {:.1} MiB is held by other consumers",
+                    ledger.total() as f64 / (1u64 << 20) as f64
+                )
+            })?;
+        let budget = claim.bytes();
         let layouts = Layouts::new(device);
         let dummy = dummy_texture(device, queue);
         let dummy_oit = Oit::new(device, &layouts, crate::fragment::Fragment::singleton());
@@ -472,7 +475,7 @@ impl Renderer {
         let volume = VolumePass::new(device, &layouts, pipelines);
         let surface = crate::surface::Pipeline::new(device, &layouts, pipelines);
         let overlay = Overlays::new(device, pipelines);
-        Self {
+        Ok(Self {
             present,
             targets: TargetCache::new(),
             resources: None,
@@ -540,7 +543,7 @@ impl Renderer {
             pipelines: pipelines.clone(),
             pending: VecDeque::new(),
             stamp: 0,
-        }
+        })
     }
 
     pub fn declare_slot(&mut self, slot: SlotId) {
@@ -1172,6 +1175,12 @@ impl Renderer {
         demand: budget::Demand,
     ) -> Result<(), String> {
         assert!(budget > 0, "a renderer needs a texture budget");
+        let budget = budget.min(
+            self.claim
+                .bytes()
+                .saturating_add(self.claim.ledger().spare()),
+        );
+        assert!(budget > 0, "a renderer needs a texture budget");
         self.demand = demand;
         self.ceiling = if budget > self.total {
             budget
@@ -1338,7 +1347,11 @@ impl Renderer {
         info
     }
 
-    pub fn poll_requests(&mut self, pending: &RequestSet, held: &RequestSet) -> Option<Requests> {
+    pub fn poll_requests(
+        &mut self,
+        pending: &RequestSet,
+        held: &RequestSet,
+    ) -> Option<Arc<Requests>> {
         if !self.demand.volume {
             return None;
         }

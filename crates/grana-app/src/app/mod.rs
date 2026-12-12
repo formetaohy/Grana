@@ -930,10 +930,13 @@ fn spawn_engine(
 ) -> Receiver<Result<Engine, grana_i18n::Fault>> {
     let (sender, receiver) = mpsc::sync_channel(1);
     std::thread::spawn(move || {
-        let outcome = grana_exec::contain(|| {
+        let outcome = match grana_exec::contain(|| {
             Engine::new(&device, &queue, format, &ledger, budget, &pipelines)
-        })
-        .map_err(|fault| fault.describe("the renderer"));
+        }) {
+            Ok(Ok(engine)) => Ok(engine),
+            Ok(Err(detail)) => Err(grana_i18n::Fault::external(detail)),
+            Err(fault) => Err(fault.describe("the renderer")),
+        };
         let _ = sender.send(outcome);
     });
     receiver

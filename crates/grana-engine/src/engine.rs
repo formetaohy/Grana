@@ -87,7 +87,6 @@ struct Failure {
 pub struct Engine {
     renderer: Renderer,
     slot: SlotId,
-    budget: u64,
     pending_pick: Option<Identities>,
     prepared: Option<Prepared>,
     plan: Option<Plan>,
@@ -111,11 +110,10 @@ impl Engine {
         ledger: &Arc<Ledger>,
         budget: u64,
         pipelines: &Pipelines,
-    ) -> Self {
-        Self {
-            renderer: Renderer::new(device, queue, format, ledger, budget, pipelines),
+    ) -> Result<Self, String> {
+        Ok(Self {
+            renderer: Renderer::new(device, queue, format, ledger, budget, pipelines)?,
             slot: SlotId::PRIMARY,
-            budget,
             pending_pick: None,
             prepared: None,
             plan: None,
@@ -129,7 +127,7 @@ impl Engine {
             generation: 0,
             image_revision: 0,
             info: FrameInfo::default(),
-        }
+        })
     }
 
     pub fn set_dataset(
@@ -141,7 +139,6 @@ impl Engine {
         demand: grana_render::Demand,
     ) -> Result<(), String> {
         assert!(budget > 0, "the engine keeps a positive texture budget");
-        self.budget = budget;
         self.renderer
             .set_dataset(device, pyramid, budget, size, demand)?;
         self.pending_pick = None;
@@ -191,7 +188,11 @@ impl Engine {
         self.renderer.prefetch_pending()
     }
 
-    pub fn poll_requests(&mut self, pending: &RequestSet, held: &RequestSet) -> Option<Requests> {
+    pub fn poll_requests(
+        &mut self,
+        pending: &RequestSet,
+        held: &RequestSet,
+    ) -> Option<Arc<Requests>> {
         self.renderer.poll_requests(pending, held)
     }
 

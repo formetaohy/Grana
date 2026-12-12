@@ -38,6 +38,14 @@ impl Claims {
             .saturating_add(self.inference)
             .saturating_add(self.export)
     }
+
+    fn add(&mut self, consumer: Consumer, bytes: u64) {
+        match consumer {
+            Consumer::Render => self.render = self.render.saturating_add(bytes),
+            Consumer::Inference => self.inference = self.inference.saturating_add(bytes),
+            Consumer::Export => self.export = self.export.saturating_add(bytes),
+        }
+    }
 }
 
 pub struct Ledger {
@@ -94,15 +102,26 @@ impl Ledger {
         if claims.held().saturating_add(bytes) > total {
             return None;
         }
-        match consumer {
-            Consumer::Render => claims.render = claims.render.saturating_add(bytes),
-            Consumer::Inference => claims.inference = claims.inference.saturating_add(bytes),
-            Consumer::Export => claims.export = claims.export.saturating_add(bytes),
-        }
+        claims.add(consumer, bytes);
         Some(Claim {
             ledger: Arc::clone(self),
             consumer,
             bytes,
+        })
+    }
+
+    pub fn claim_up_to(self: &Arc<Self>, consumer: Consumer, bytes: u64) -> Option<Claim> {
+        let total = self.total();
+        let mut claims = self.claims();
+        let granted = bytes.min(total.saturating_sub(claims.held()));
+        if granted == 0 {
+            return None;
+        }
+        claims.add(consumer, granted);
+        Some(Claim {
+            ledger: Arc::clone(self),
+            consumer,
+            bytes: granted,
         })
     }
 
@@ -179,4 +198,43 @@ fn allowance(memory: &Memory) -> u64 {
     (pool / share * (share - 1))
         .max(FLOOR)
         .min(crate::cap().unwrap_or(u64::MAX))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn ledger() -> Arc<Ledger> {
+        Ledger::of(&Memory::synthetic(1 << 30, 0, false))
+    }
+
+    #[test]
+    fn claim_up_to_grants_the_spare_allowance() {
+        let ledger = ledger();
+        let total = ledger.total();
+        assert_eq!(total, 768 << 20);
+        let claim = ledger
+            .claim_up_to(Consumer::Render, total * 2)
+            .expect("a spare allowance grants a partial claim");
+        assert_eq!(claim.bytes(), total);
+        assert_eq!(ledger.spare(), 0);
+        assert!(
+            ledger.claim_up_to(Consumer::Inference, 1).is_none(),
+            "an exhausted allowance grants nothing"
+        );
+    }
+
+    #[test]
+    fn claim_up_to_shares_what_remains_after_other_consumers() {
+        let ledger = ledger();
+        let total = ledger.total();
+        let _held = ledger
+            .claim(Consumer::Inference, total - (256 << 20))
+            .expect("the inference claim fits the allowance");
+        let claim = ledger
+            .claim_up_to(Consumer::Render, total)
+            .expect("the remaining allowance grants a partial claim");
+        assert_eq!(claim.bytes(), 256 << 20);
+        assert_eq!(ledger.claimed(Consumer::Render), 256 << 20);
+    }
 }

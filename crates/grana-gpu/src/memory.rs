@@ -64,6 +64,17 @@ impl Memory {
         usage(self.vendor, self.device)
     }
 
+    #[cfg(test)]
+    pub(crate) fn synthetic(local: u64, shared: u64, integrated: bool) -> Self {
+        Self {
+            vendor: 0,
+            device: 0,
+            local,
+            shared,
+            integrated,
+        }
+    }
+
     pub(crate) fn of(info: &AdapterInfo) -> Option<Self> {
         let (local, shared) = inventory(info.vendor, info.device)?;
         Some(Self {

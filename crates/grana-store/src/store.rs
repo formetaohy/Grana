@@ -3,7 +3,7 @@ use std::collections::{BinaryHeap, HashMap};
 use std::fs::File;
 use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::PathBuf;
-use std::sync::Arc;
+use std::sync::{Arc, Weak};
 
 use grana_sync::{Condvar, Mutex, MutexGuard};
 use rayon::prelude::*;
@@ -49,6 +49,84 @@ pub struct SpillStore {
     inner: Mutex<Inner>,
     scratch: Mutex<Option<Scratch>>,
     changed: Condvar,
+    signal: Arc<WriterSignal>,
+}
+
+struct WriterSignal {
+    state: Mutex<WriterState>,
+    ready: Condvar,
+}
+
+struct WriterState {
+    requested: bool,
+    started: bool,
+    closed: bool,
+}
+
+impl WriterSignal {
+    fn new() -> Self {
+        Self {
+            state: Mutex::new(WriterState {
+                requested: false,
+                started: false,
+                closed: false,
+            }),
+            ready: Condvar::new(),
+        }
+    }
+
+    fn lock(&self) -> MutexGuard<'_, WriterState> {
+        self.state.lock_or_reset(|state| {
+            grana_log::alert!(
+                "the spill writer lock was poisoned by a panicked holder; the spill writer is released"
+            );
+            *state = WriterState {
+                requested: false,
+                started: false,
+                closed: true,
+            };
+        })
+    }
+}
+
+fn serve_writer(store: Weak<SpillStore>, signal: Arc<WriterSignal>) {
+    loop {
+        {
+            let mut state = match signal.state.lock() {
+                Ok(guard) => guard,
+                Err(error) => {
+                    grana_log::alert!("the spill writer cannot wait for work: {error}");
+                    return;
+                }
+            };
+            while !state.requested && !state.closed {
+                state = match signal.ready.wait(state) {
+                    Ok(guard) => guard,
+                    Err(error) => {
+                        grana_log::alert!("the spill writer cannot wait for work: {error}");
+                        return;
+                    }
+                };
+            }
+            if state.closed {
+                return;
+            }
+            state.requested = false;
+        }
+        let Some(store) = store.upgrade() else {
+            continue;
+        };
+        if let Err(error) = store.drain() {
+            grana_log::alert!("the spill writer could not spill the resident entries: {error}");
+        }
+    }
+}
+
+impl Drop for SpillStore {
+    fn drop(&mut self) {
+        self.signal.lock().closed = true;
+        self.signal.ready.notify_all();
+    }
 }
 
 struct Inner {
@@ -269,6 +347,7 @@ impl SpillStore {
             inner: Mutex::new(Inner::empty()),
             scratch: Mutex::new(None),
             changed: Condvar::new(),
+            signal: Arc::new(WriterSignal::new()),
         }))
     }
 
@@ -278,35 +357,64 @@ impl SpillStore {
             inner: Mutex::new(Inner::empty()),
             scratch: Mutex::new(None),
             changed: Condvar::new(),
+            signal: Arc::new(WriterSignal::new()),
         })
     }
 
-    pub fn insert<T: Decode>(&self, payload: T) -> Result<StoreId<T>, Error> {
+    pub fn insert<T: Decode>(self: &Arc<Self>, payload: T) -> Result<StoreId<T>, Error> {
         let bytes = payload.stored_bytes();
-        let mut inner = self.inner()?;
-        let id = inner.next;
-        inner.next += 1;
-        inner.stamp += 1;
-        let stamp = inner.stamp;
-        inner.resident += bytes;
-        inner.entries.insert(
-            id,
-            Slot::Resident {
-                payload: Arc::new(payload),
-                bytes,
-                encoded: None,
-                digest: None,
-                stamp,
-            },
-        );
-        inner.record(id);
-        inner.compact();
-        drop(inner);
-        if let Err(error) = self.settle() {
-            self.release(id);
-            return Err(error);
+        let (id, over) = {
+            let mut inner = self.inner()?;
+            let id = inner.next;
+            inner.next += 1;
+            inner.stamp += 1;
+            let stamp = inner.stamp;
+            inner.resident += bytes;
+            inner.entries.insert(
+                id,
+                Slot::Resident {
+                    payload: Arc::new(payload),
+                    bytes,
+                    encoded: None,
+                    digest: None,
+                    stamp,
+                },
+            );
+            inner.record(id);
+            inner.compact();
+            (id, inner.resident > self.budget)
+        };
+        if over {
+            self.request_spill();
         }
         Ok(StoreId::new(id))
+    }
+
+    fn request_spill(self: &Arc<Self>) {
+        {
+            let mut state = self.signal.lock();
+            if state.closed {
+                return;
+            }
+            state.requested = true;
+            if state.started {
+                drop(state);
+                self.signal.ready.notify_all();
+                return;
+            }
+            state.started = true;
+        }
+        let weak = Arc::downgrade(self);
+        let signal = Arc::clone(&self.signal);
+        if let Err(error) = std::thread::Builder::new()
+            .name("grana-spill".to_string())
+            .spawn(move || serve_writer(weak, signal))
+        {
+            let mut state = self.signal.lock();
+            state.started = false;
+            state.requested = false;
+            grana_log::alert!("the spill writer could not start: {error}");
+        }
     }
 
     pub fn spill_writer(self: &Arc<Self>, length: u64) -> Result<SpilledWriter, Error> {
@@ -601,8 +709,11 @@ impl SpillStore {
                 inner.spilled = inner.spilled.saturating_sub(encoded.length);
                 inner.lru.push(Reverse((stamp, raw)));
                 inner.compact();
+                let over = inner.resident > self.budget;
                 drop(inner);
-                self.settle()?;
+                if over {
+                    self.request_spill();
+                }
                 Ok(payload)
             }
         }
@@ -723,7 +834,7 @@ impl SpillStore {
         }
     }
 
-    fn settle(&self) -> Result<(), Error> {
+    fn drain(&self) -> Result<(), Error> {
         self.reclaim()?;
         let mut inner = self.inner()?;
         let mut victims: Vec<(u32, Arc<dyn Payload>)> = Vec::new();
