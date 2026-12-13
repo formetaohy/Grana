@@ -740,8 +740,19 @@ impl Session {
             ordinal += 1;
         }
     }
-    pub fn take_bricks(&mut self) -> Vec<(BrickRequest, PackedBrick)> {
-        let bricks = std::mem::take(&mut self.bricks);
+    pub fn take_bricks(&mut self, budget: u64) -> Vec<(BrickRequest, PackedBrick)> {
+        let mut bricks = std::mem::take(&mut self.bricks);
+        let mut spent = 0u64;
+        let mut taken = 0usize;
+        for (_, brick) in &bricks {
+            if taken > 0 && spent + brick.bytes() > budget {
+                break;
+            }
+            spent += brick.bytes();
+            taken += 1;
+        }
+        self.bricks = bricks.split_off(taken);
+        bricks.truncate(taken);
         for (request, brick) in &bricks {
             self.shelf.hold(*request, brick.clone());
         }

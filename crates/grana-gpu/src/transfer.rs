@@ -9,9 +9,11 @@ const ALIGNMENT: usize = wgpu::COPY_BYTES_PER_ROW_ALIGNMENT as usize;
 
 const GATHER_BYTES: usize = 128 << 10;
 
-const CHUNK_BYTES: u64 = 16 << 20;
+const CHUNK_BYTES: u64 = 4 << 20;
 
 pub const WRITE_BYTES: usize = 8 << 20;
+
+pub const FRAME_STAGING_BYTES: u64 = 8 << 20;
 
 pub fn brick_run_columns(side: u32, texel: u32) -> usize {
     assert!(
