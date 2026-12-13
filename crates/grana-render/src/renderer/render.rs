@@ -112,19 +112,16 @@ impl Renderer {
             Ok(prepared) => prepared,
             Err(Halt::Blank) => {
                 blank(&mut encoder, frame.target);
-                self.transfer.finish(&encoder);
-                queue.submit([encoder.finish()]);
+                self.transfer.submit(encoder, queue);
                 return Ok(self.info());
             }
             Err(Halt::Hold(info)) => {
                 self.waits += 1;
-                self.transfer.finish(&encoder);
-                queue.submit([encoder.finish()]);
+                self.transfer.submit(encoder, queue);
                 return Ok(*info);
             }
             Err(Halt::Fail(detail)) => {
-                self.transfer.finish(&encoder);
-                queue.submit([encoder.finish()]);
+                self.transfer.submit(encoder, queue);
                 return Err(detail);
             }
         };
@@ -149,9 +146,9 @@ impl Renderer {
             if frame.delivery.interactive() {
                 target.evacuate();
             }
-            self.transferred += self.transfer.finish(&encoder);
+            let (counters, _) = self.transfer.submit(encoder, queue);
+            self.transferred += counters;
             self.info_mut().submissions += 1;
-            queue.submit([encoder.finish()]);
             return Ok(self.info());
         }
         if prepared.started.resets_accumulation() {
@@ -185,9 +182,9 @@ impl Renderer {
             self.info_mut().composed = true;
             self.info_mut().accumulated = target.accumulated;
             self.info_mut().refinement = self.residual().exhausted(frame.delivery.budget());
-            self.transferred += self.transfer.finish(&encoder);
+            let (counters, _) = self.transfer.submit(encoder, queue);
+            self.transferred += counters;
             self.info_mut().submissions += 1;
-            queue.submit([encoder.finish()]);
             return Ok(self.info());
         }
         assert!(
@@ -220,10 +217,10 @@ impl Renderer {
             }
         }
         let encoded = encoding.elapsed().as_secs_f64();
-        self.transferred += self.transfer.finish(&encoder);
         self.info_mut().submissions += 1;
         let submitting = std::time::Instant::now();
-        let submitted = queue.submit([encoder.finish()]);
+        let (counters, submitted) = self.transfer.submit(encoder, queue);
+        self.transferred += counters;
         let submitted_in = submitting.elapsed().as_secs_f64();
         if judged {
             self.residual().submitted(submitted.clone());

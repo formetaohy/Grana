@@ -862,8 +862,8 @@ impl Renderer {
                 label: Some("grana.install.flush"),
             });
             self.transfer.encode(&mut encoder);
-            self.transferred += self.transfer.finish(&encoder);
-            queue.submit([encoder.finish()]);
+            let (counters, _) = self.transfer.submit(encoder, queue);
+            self.transferred += counters;
         }
         let carried = held
             .as_ref()
@@ -1808,8 +1808,8 @@ impl Renderer {
         );
         self.present
             .present(&mut encoder, surface, &target.present_group, viewport);
-        self.transferred += self.transfer.finish(&encoder);
-        queue.submit([encoder.finish()]);
+        let (counters, _) = self.transfer.submit(encoder, queue);
+        self.transferred += counters;
         Ok(true)
     }
 
@@ -1839,8 +1839,8 @@ impl Renderer {
             &target.present_group,
             [0, 0, size[0], size[1]],
         );
-        self.transferred += self.transfer.finish(&encoder);
-        queue.submit([encoder.finish()]);
+        let (counters, _) = self.transfer.submit(encoder, queue);
+        self.transferred += counters;
         Ok(())
     }
 

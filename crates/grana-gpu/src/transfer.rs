@@ -1,28 +1,26 @@
+use std::sync::mpsc::{self, Receiver, Sender};
+
 use rayon::prelude::*;
-use wgpu::util::StagingBelt;
 use wgpu::{
-    Buffer, CommandEncoder, Device, Extent3d, Origin3d, TexelCopyBufferInfo, TexelCopyBufferLayout,
-    TexelCopyTextureInfo, Texture, TextureAspect,
+    Buffer, BufferDescriptor, BufferUsages, CommandEncoder, Device, Extent3d, Origin3d, Queue,
+    SubmissionIndex, TexelCopyBufferInfo, TexelCopyBufferLayout, TexelCopyTextureInfo, Texture,
+    TextureAspect,
 };
 
 const ALIGNMENT: usize = wgpu::COPY_BYTES_PER_ROW_ALIGNMENT as usize;
 
 const GATHER_BYTES: usize = 128 << 10;
 
-const CHUNK_BYTES: u64 = 4 << 20;
-
-pub const WRITE_BYTES: usize = 8 << 20;
+const SLAB_BYTES: usize = 4 << 20;
 
 pub const FRAME_STAGING_BYTES: u64 = 8 << 20;
 
-pub fn brick_run_columns(side: u32, texel: u32) -> usize {
-    assert!(
-        side > 0 && texel > 0,
-        "a brick run has a positive side and texel"
-    );
+pub const INFLIGHT_STAGING_BYTES: u64 = 32 << 20;
+
+fn run_columns(bound: usize, side: u32, texel: u32) -> usize {
     let rows = (side as usize) * (side as usize);
     let stride = (side * texel) as usize;
-    let bound = (WRITE_BYTES / rows / ALIGNMENT) * ALIGNMENT;
+    let bound = (bound / rows / ALIGNMENT) * ALIGNMENT;
     (bound / stride).max(1)
 }
 
@@ -49,31 +47,98 @@ impl std::ops::AddAssign for Counters {
     }
 }
 
-struct Copy {
-    texture: Texture,
-    origin: [u32; 3],
-    extent: [u32; 3],
-    rows: u32,
-    row_bytes: u32,
+struct Slab {
+    buffer: Buffer,
+    cursor: usize,
+}
+
+struct BrickCopy {
     buffer: Buffer,
     offset: u64,
+    row_bytes: u32,
+    side: u32,
+    texture: Texture,
+    origin: [u32; 3],
+    columns: u32,
+}
+
+impl Slab {
+    fn create(device: &Device) -> Self {
+        Self {
+            buffer: device.create_buffer(&BufferDescriptor {
+                label: Some("grana.transfer.slab"),
+                size: SLAB_BYTES as u64,
+                usage: BufferUsages::MAP_WRITE | BufferUsages::COPY_SRC,
+                mapped_at_creation: true,
+            }),
+            cursor: 0,
+        }
+    }
 }
 
 pub struct Transfer {
-    belt: StagingBelt,
-    copies: Vec<Copy>,
+    device: Device,
+    slabs: Vec<Slab>,
+    pending: Vec<BrickCopy>,
+    sender: Sender<u64>,
+    receiver: Receiver<u64>,
+    outstanding: u64,
+    epoch_slabs: u64,
     counters: Counters,
     gather_seconds: f64,
 }
 
 impl Transfer {
     pub fn new(device: &Device) -> Self {
+        let (sender, receiver) = mpsc::channel();
         Self {
-            belt: StagingBelt::new(device.clone(), CHUNK_BYTES),
-            copies: Vec::new(),
+            device: device.clone(),
+            slabs: Vec::new(),
+            pending: Vec::new(),
+            sender,
+            receiver,
+            outstanding: 0,
+            epoch_slabs: 0,
             counters: Counters::default(),
             gather_seconds: 0.0,
         }
+    }
+
+    fn collect(&mut self) {
+        while let Ok(bytes) = self.receiver.try_recv() {
+            self.outstanding = self.outstanding.saturating_sub(bytes);
+        }
+    }
+
+    fn throttle(&mut self) {
+        self.collect();
+        while self.outstanding >= INFLIGHT_STAGING_BYTES {
+            crate::drain(&self.device, None)
+                .expect("the staging transfer drains the device while throttled");
+            self.collect();
+        }
+    }
+
+    fn write(&mut self, length: usize) -> (Buffer, u64) {
+        assert!(
+            length <= SLAB_BYTES,
+            "a staged segment fits one slab: {length} bytes"
+        );
+        let aligned = length.next_multiple_of(ALIGNMENT);
+        if let Some(slab) = self.slabs.last_mut()
+            && slab.cursor + aligned <= SLAB_BYTES
+        {
+            let offset = slab.cursor as u64;
+            slab.cursor += aligned;
+            return (slab.buffer.clone(), offset);
+        }
+        self.throttle();
+        let mut slab = Slab::create(&self.device);
+        slab.cursor = aligned;
+        self.slabs.push(slab);
+        self.epoch_slabs += 1;
+        let slab = self.slabs.last().expect("a pushed slab exists");
+        (slab.buffer.clone(), 0)
     }
 
     pub fn buffer(
@@ -91,16 +156,29 @@ impl Transfer {
             target_offset.is_multiple_of(4) && bytes.len().is_multiple_of(4),
             "a transferred buffer run keeps the copy alignment"
         );
-        self.belt
-            .write_buffer(
-                encoder,
+        let mut start = 0usize;
+        let mut copies = 0u64;
+        while start < bytes.len() {
+            let segment = (bytes.len() - start).min(SLAB_BYTES);
+            let (buffer, offset) = self.write(segment);
+            {
+                let mut view = buffer
+                    .slice(offset..offset + segment as u64)
+                    .get_mapped_range_mut()
+                    .expect("a staged slab stays mapped");
+                view.copy_from_slice(&bytes[start..start + segment]);
+            }
+            encoder.copy_buffer_to_buffer(
+                &buffer,
+                offset,
                 target,
-                target_offset,
-                wgpu::BufferSize::new(bytes.len() as u64)
-                    .expect("a transferred buffer run is nonempty"),
-            )
-            .copy_from_slice(bytes);
-        self.counters.copies += 1;
+                target_offset + start as u64,
+                segment as u64,
+            );
+            copies += 1;
+            start += segment;
+        }
+        self.counters.copies += copies;
         self.counters.chunks += 1;
         self.counters.payload += bytes.len() as u64;
         self.counters.staged += bytes.len() as u64;
@@ -128,67 +206,85 @@ impl Transfer {
             "a transferred texture region covers every texel of its rows"
         );
         let row_bytes = row.next_multiple_of(ALIGNMENT);
-        let length = row_bytes * rows;
-        let slice = self.belt.allocate(
-            wgpu::BufferSize::new(length as u64).expect("a texture region is nonempty"),
-            wgpu::BufferSize::new(ALIGNMENT as u64).expect("the copy alignment is nonzero"),
-        );
-        let buffer = slice.buffer().clone();
-        let offset = slice.offset();
-        {
-            let mut view = slice
-                .get_mapped_range_mut()
-                .expect("an allocated belt slice stays mapped");
-            if row_bytes == row {
-                view.slice(..length).copy_from_slice(bytes);
-            } else {
-                let task = row_bytes * (GATHER_BYTES / row_bytes).max(1);
-                let bands = split(view.slice(..length), task);
-                bands
-                    .into_par_iter()
-                    .enumerate()
-                    .for_each(|(index, mut band)| {
-                        let band = &mut band.0;
-                        let base = index * (task / row_bytes);
-                        let lines = band.len() / row_bytes;
-                        for line in base..base + lines {
-                            let at = line - base;
-                            band.slice(at * row_bytes..at * row_bytes + row)
-                                .copy_from_slice(&bytes[line * row..(line + 1) * row]);
-                        }
-                    });
+        let height = extent[1] as usize;
+        let mut copies = 0u64;
+        for z in 0..extent[2] as usize {
+            let mut y = 0usize;
+            while y < height {
+                let lines = (SLAB_BYTES / row_bytes).max(1).min(height - y);
+                let length = row_bytes * lines;
+                let source = (z * height + y) * row;
+                let (buffer, offset) = self.write(length);
+                {
+                    let mut view = buffer
+                        .slice(offset..offset + length as u64)
+                        .get_mapped_range_mut()
+                        .expect("a staged slab stays mapped");
+                    if row_bytes == row {
+                        view.slice(..lines * row)
+                            .copy_from_slice(&bytes[source..source + lines * row]);
+                    } else {
+                        let task = row_bytes * (GATHER_BYTES / row_bytes).max(1);
+                        let bands = split(view.slice(..length), task);
+                        bands
+                            .into_par_iter()
+                            .enumerate()
+                            .for_each(|(index, mut band)| {
+                                let band = &mut band.0;
+                                let base = index * (task / row_bytes);
+                                let band_lines = band.len() / row_bytes;
+                                for line in base..base + band_lines {
+                                    if line >= lines {
+                                        break;
+                                    }
+                                    let at = line - base;
+                                    band.slice(at * row_bytes..at * row_bytes + row)
+                                        .copy_from_slice(
+                                            &bytes[source + line * row..source + (line + 1) * row],
+                                        );
+                                }
+                            });
+                    }
+                }
+                encoder.copy_buffer_to_texture(
+                    TexelCopyBufferInfo {
+                        buffer: &buffer,
+                        layout: TexelCopyBufferLayout {
+                            offset,
+                            bytes_per_row: Some(
+                                u32::try_from(row_bytes).expect("a texture row fits u32"),
+                            ),
+                            rows_per_image: Some(
+                                u32::try_from(lines).expect("texture rows fit u32"),
+                            ),
+                        },
+                    },
+                    TexelCopyTextureInfo {
+                        texture,
+                        mip_level: 0,
+                        origin: Origin3d {
+                            x: origin[0],
+                            y: origin[1] + y as u32,
+                            z: origin[2] + z as u32,
+                        },
+                        aspect: TextureAspect::All,
+                    },
+                    Extent3d {
+                        width: extent[0],
+                        height: lines as u32,
+                        depth_or_array_layers: 1,
+                    },
+                );
+                copies += 1;
+                y += lines;
             }
         }
-        encoder.copy_buffer_to_texture(
-            TexelCopyBufferInfo {
-                buffer: &buffer,
-                layout: TexelCopyBufferLayout {
-                    offset,
-                    bytes_per_row: Some(u32::try_from(row_bytes).expect("a texture row fits u32")),
-                    rows_per_image: Some(extent[1]),
-                },
-            },
-            TexelCopyTextureInfo {
-                texture,
-                mip_level: 0,
-                origin: Origin3d {
-                    x: origin[0],
-                    y: origin[1],
-                    z: origin[2],
-                },
-                aspect: TextureAspect::All,
-            },
-            Extent3d {
-                width: extent[0],
-                height: extent[1],
-                depth_or_array_layers: extent[2],
-            },
-        );
-        self.counters.copies += 1;
+        self.counters.copies += copies;
         self.counters.chunks += 1;
         self.counters.textures += 1;
         self.counters.payload += bytes.len() as u64;
-        self.counters.staged += length as u64;
+        let staged = (row_bytes * rows) as u64;
+        self.counters.staged += staged;
     }
 
     pub fn bricks(
@@ -216,24 +312,24 @@ impl Transfer {
         self.counters.bricks += columns.len() as u64;
         self.counters.textures += 1;
         let rows = extent * extent;
-        let width = brick_run_columns(side, texel);
         let timer = std::time::Instant::now();
         let mut start = 0usize;
         while start < columns.len() {
+            let room = match self.slabs.last() {
+                Some(slab) => SLAB_BYTES - slab.cursor,
+                None => SLAB_BYTES,
+            };
+            let width = run_columns(room, side, texel);
             let count = width.min(columns.len() - start);
             let run = &columns[start..start + count];
             let row_bytes = (stride * count).next_multiple_of(ALIGNMENT);
             let length = row_bytes * rows;
-            let slice = self.belt.allocate(
-                wgpu::BufferSize::new(length as u64).expect("a brick run is nonempty"),
-                wgpu::BufferSize::new(ALIGNMENT as u64).expect("the copy alignment is nonzero"),
-            );
-            let buffer = slice.buffer().clone();
-            let offset = slice.offset();
+            let (buffer, offset) = self.write(length);
             {
-                let mut view = slice
+                let mut view = buffer
+                    .slice(offset..offset + length as u64)
                     .get_mapped_range_mut()
-                    .expect("an allocated belt slice stays mapped");
+                    .expect("a staged slab stays mapped");
                 let task = row_bytes * (GATHER_BYTES / row_bytes).max(1);
                 let bands = split(view.slice(..length), task);
                 bands
@@ -259,18 +355,14 @@ impl Transfer {
             self.counters.staged += length as u64;
             self.counters.copies += 1;
             self.counters.chunks += 1;
-            self.copies.push(Copy {
-                texture: texture.clone(),
-                origin: [origin[0] + (start as u32) * side, origin[1], origin[2]],
-                extent: [
-                    side * u32::try_from(count).expect("a brick run fits u32 columns"),
-                    side,
-                    side,
-                ],
-                rows: side,
-                row_bytes: u32::try_from(row_bytes).expect("a brick row fits u32"),
+            self.pending.push(BrickCopy {
                 buffer,
                 offset,
+                row_bytes: u32::try_from(row_bytes).expect("a brick row fits u32"),
+                side,
+                texture: texture.clone(),
+                origin: [origin[0] + (start as u32) * side, origin[1], origin[2]],
+                columns: u32::try_from(count).expect("a brick run fits u32 columns"),
             });
             start += count;
         }
@@ -278,14 +370,14 @@ impl Transfer {
     }
 
     pub fn encode(&mut self, encoder: &mut CommandEncoder) {
-        for copy in self.copies.drain(..) {
+        for copy in self.pending.drain(..) {
             encoder.copy_buffer_to_texture(
                 TexelCopyBufferInfo {
                     buffer: &copy.buffer,
                     layout: TexelCopyBufferLayout {
                         offset: copy.offset,
                         bytes_per_row: Some(copy.row_bytes),
-                        rows_per_image: Some(copy.rows),
+                        rows_per_image: Some(copy.side),
                     },
                 },
                 TexelCopyTextureInfo {
@@ -299,20 +391,15 @@ impl Transfer {
                     aspect: TextureAspect::All,
                 },
                 Extent3d {
-                    width: copy.extent[0],
-                    height: copy.extent[1],
-                    depth_or_array_layers: copy.extent[2],
+                    width: copy.side * copy.columns,
+                    height: copy.side,
+                    depth_or_array_layers: copy.side,
                 },
             );
         }
     }
 
-    pub fn finish(&mut self, encoder: &CommandEncoder) -> Counters {
-        assert!(
-            self.copies.is_empty(),
-            "every staged texture copy is encoded before the belt finishes"
-        );
-        self.belt.finish_and_recall_on_submit(encoder);
+    pub fn finish(&mut self) -> Counters {
         if std::env::var_os("GRANA_TRACE").is_some()
             && (self.counters.staged > 0 || self.gather_seconds > 0.0)
         {
@@ -331,8 +418,40 @@ impl Transfer {
         counters
     }
 
+    pub fn submit(
+        &mut self,
+        encoder: CommandEncoder,
+        queue: &Queue,
+    ) -> (Counters, SubmissionIndex) {
+        assert!(
+            self.pending.is_empty(),
+            "every staged brick copy is encoded before the frame submits"
+        );
+        let counters = self.finish();
+        for slab in self.slabs.drain(..) {
+            slab.buffer.unmap();
+        }
+        let encoders = vec![encoder.finish()];
+        let staged = self.epoch_slabs * SLAB_BYTES as u64;
+        self.epoch_slabs = 0;
+        let submission = queue.submit(encoders);
+        if staged > 0 {
+            self.collect();
+            self.outstanding = self.outstanding.saturating_add(staged);
+            let sender = self.sender.clone();
+            queue.on_submitted_work_done(move || {
+                let _ = sender.send(staged);
+            });
+        }
+        (counters, submission)
+    }
+
     pub fn discard(&mut self) {
-        self.copies.clear();
+        for slab in self.slabs.drain(..) {
+            slab.buffer.unmap();
+        }
+        self.pending.clear();
+        self.epoch_slabs = 0;
         self.counters = Counters::default();
         self.gather_seconds = 0.0;
     }

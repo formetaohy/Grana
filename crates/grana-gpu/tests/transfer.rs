@@ -1,4 +1,4 @@
-use grana_gpu::{Headless, Transfer, WRITE_BYTES, brick_run_columns};
+use grana_gpu::{Headless, Transfer};
 use wgpu::{
     BufferDescriptor, BufferUsages, CommandEncoderDescriptor, Device, Extent3d, Queue,
     TexelCopyBufferInfo, TexelCopyBufferLayout, TexelCopyTextureInfo, Texture, TextureAspect,
@@ -8,36 +8,6 @@ use wgpu::{
 const ALIGNMENT: usize = wgpu::COPY_BYTES_PER_ROW_ALIGNMENT as usize;
 const SIDE: u32 = 34;
 const TEXEL: u32 = 8;
-
-fn staged_columns(columns: usize, side: u32, texel: u32) -> usize {
-    let stride = (side * texel) as usize;
-    let rows = (side as usize) * (side as usize);
-    (stride * columns).next_multiple_of(ALIGNMENT) * rows
-}
-
-#[test]
-fn brick_run_columns_bounds_a_single_write() {
-    assert_eq!(
-        WRITE_BYTES % ALIGNMENT,
-        0,
-        "a write bound keeps copy alignment"
-    );
-    for (side, texel) in [(34, 8), (34, 2), (32, 4), (16, 16), (1, 1), (34, 1)] {
-        let columns = brick_run_columns(side, texel);
-        assert!(columns >= 1, "a brick run writes at least one column");
-        assert!(
-            staged_columns(columns, side, texel) <= WRITE_BYTES,
-            "side={side} texel={texel} columns={columns} stages {} bytes",
-            staged_columns(columns, side, texel)
-        );
-        assert!(
-            staged_columns(columns + 1, side, texel) > WRITE_BYTES,
-            "side={side} texel={texel} columns={columns} is the largest fitting run"
-        );
-    }
-    assert_eq!(brick_run_columns(34, 8), 26);
-    assert!(brick_run_columns(34, 2) > brick_run_columns(34, 8));
-}
 
 fn headless() -> Option<(Device, Queue)> {
     let headless = Headless::shared().ok()?;
@@ -184,7 +154,7 @@ fn bricks_transfer_in_bounded_writes_and_round_trip() {
         label: Some("grana.transfer.test.bricks.encode"),
     });
     transfer.encode(&mut encoder);
-    let counters = transfer.finish(&encoder);
+    let (counters, _) = transfer.submit(encoder, &queue);
     assert_eq!(counters.bricks, columns as u64);
     assert_eq!(counters.copies, pending.copies);
     assert_eq!(
@@ -192,7 +162,6 @@ fn bricks_transfer_in_bounded_writes_and_round_trip() {
         grana_gpu::Counters::default(),
         "a finished transfer counts nothing pending"
     );
-    queue.submit([encoder.finish()]);
     let read = read_texture(&device, &queue, &texture, [width, SIDE, SIDE], TEXEL);
     let row_bytes = (SIDE * TEXEL) as usize;
     for layer in 0..SIDE as usize {
@@ -248,8 +217,7 @@ fn bricks_recycle_across_submissions() {
             label: Some("grana.transfer.test.recycle.encode"),
         });
         transfer.encode(&mut encoder);
-        transfer.finish(&encoder);
-        queue.submit([encoder.finish()]);
+        transfer.submit(encoder, &queue);
         let read = read_texture(&device, &queue, &texture, [SIDE * 2, SIDE, SIDE], TEXEL);
         let offset = (round % 2) as usize * SIDE as usize * TEXEL as usize;
         for line in 0..rows {
@@ -268,7 +236,7 @@ fn buffer_transfer_round_trips() {
     let Some((device, queue)) = headless() else {
         return;
     };
-    let total = WRITE_BYTES * 2 + 12344;
+    let total = (8 << 20) + 12344;
     let data = (0..total)
         .map(|index| ((index * 31 + 7) % 251) as u8)
         .collect::<Vec<u8>>();
@@ -283,10 +251,12 @@ fn buffer_transfer_round_trips() {
         label: Some("grana.transfer.test.buffer.encode"),
     });
     transfer.buffer(&mut encoder, &target, 0, &data);
-    let counters = transfer.finish(&encoder);
-    assert_eq!(counters.copies, 1, "the belt carries a large run whole");
+    let (counters, _) = transfer.submit(encoder, &queue);
+    assert!(
+        counters.copies >= 2,
+        "a large run splits into bounded slabs"
+    );
     assert_eq!(counters.payload, total as u64);
-    queue.submit([encoder.finish()]);
     assert_eq!(read_buffer(&device, &queue, &target, total as u64), data);
 }
 
@@ -326,8 +296,7 @@ fn texture_transfer_round_trips() {
         texel,
         &data,
     );
-    transfer.finish(&encoder);
-    queue.submit([encoder.finish()]);
+    transfer.submit(encoder, &queue);
     let read = read_texture(&device, &queue, &texture, [width, height, 1], texel);
     assert_eq!(read, data);
 }
@@ -373,8 +342,7 @@ fn padded_texture_rows_round_trip() {
         texel,
         &data,
     );
-    transfer.finish(&encoder);
-    queue.submit([encoder.finish()]);
+    transfer.submit(encoder, &queue);
     let read = read_texture(&device, &queue, &texture, [width, height, 1], texel);
     assert_eq!(read, data);
 }
@@ -410,8 +378,7 @@ fn discard_drops_staged_copies() {
         label: Some("grana.transfer.test.discard.encode"),
     });
     transfer.encode(&mut encoder);
-    transfer.finish(&encoder);
-    queue.submit([encoder.finish()]);
+    transfer.submit(encoder, &queue);
     let read = read_texture(&device, &queue, &texture, [SIDE, SIDE, SIDE], TEXEL);
     assert!(
         read.iter().all(|byte| *byte == 0),
