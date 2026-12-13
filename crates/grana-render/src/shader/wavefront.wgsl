@@ -10,9 +10,17 @@ const TILE: u32 = 256u;
 @group(2) @binding(1) var<storage, read_write> settle_states: array<atomic<u32>>;
 @group(2) @binding(2) var<storage, read_write> stream_counts: array<u32>;
 @group(2) @binding(3) var<storage, read_write> stream_squares: array<vec4<f32>>;
+@group(2) @binding(4) var<storage, read_write> march_states: array<MarchState>;
 
-@group(3) @binding(0) var settle_first: texture_2d<f32>;
-@group(3) @binding(1) var settle_second: texture_2d<f32>;
+@group(3) @binding(0) var<storage, read> settle_first: array<vec4<f32>>;
+@group(3) @binding(1) var<storage, read> settle_second: array<vec4<f32>>;
+
+fn wavefront_slot(serial: u32) -> u32 {
+    if (control.mode == CONTROL_IDENTITY) {
+        return serial;
+    }
+    return wavefront[serial];
+}
 
 const COUNT_MASK: u32 = 0xffffu;
 const COUNT_HALF: u32 = 16u;
@@ -22,15 +30,16 @@ fn stream_pair(slot: u32) -> vec2<u32> {
     return vec2<u32>(counts & COUNT_MASK, (counts >> COUNT_HALF) & COUNT_MASK);
 }
 
-fn settle_error(pixel: vec2<i32>) -> f32 {
-    let first = textureLoad(settle_first, pixel, 0);
-    let second = textureLoad(settle_second, pixel, 0);
+fn settle_error(slot: u32) -> f32 {
+    let first = settle_first[slot];
+    let second = settle_second[slot];
     return split_error(first, second, frame.settle.y, frame.settle.x, frame.flags.x > 0.5);
 }
 
 fn settle_mass(pixel: vec2<i32>) -> f32 {
-    let first = textureLoad(settle_first, pixel, 0);
-    let second = textureLoad(settle_second, pixel, 0);
+    let slot = pixel_slot(pixel);
+    let first = settle_first[slot];
+    let second = settle_second[slot];
     return max(first.a, second.a);
 }
 
@@ -80,8 +89,8 @@ fn settle_freeze(slot: u32, pixel: vec2<i32>, empty: bool) {
     if ((held & SETTLE_STATE_MASK) >= SETTLE_FROZEN) {
         return;
     }
-    let first = textureLoad(settle_first, pixel, 0);
-    let second = textureLoad(settle_second, pixel, 0);
+    let first = settle_first[slot];
+    let second = settle_second[slot];
     let pair = stream_pair(slot);
     let tolerance = frame.settle.z;
     let seen = evidenced(
@@ -107,7 +116,7 @@ fn settle_freeze(slot: u32, pixel: vec2<i32>, empty: bool) {
         return;
     }
     let tiled = freeze_tile_index(slot);
-    let error = settle_error(pixel);
+    let error = settle_error(slot);
     if (error <= tolerance) {
         if (settle_mass(pixel) <= 0.0 || !seen) {
             settle_mark(slot, SETTLE_LIVE);
@@ -195,6 +204,7 @@ fn wavefront_invalidate(
             let source = tile_pixel(tile_width, origin, width, index);
             stream_counts[source] = 0u;
             atomicStore(&settle_states[source], SETTLE_LIVE);
+            march_states[source] = fresh_march();
         }
         atomicStore(&freeze_tiles[tile], 0u);
     }

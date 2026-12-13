@@ -41,14 +41,6 @@ impl Streams {
     }
 }
 
-const MEAN_ROW_BYTES: u32 = 16;
-
-fn padded(width: u32) -> u64 {
-    let row = u64::from(width) * u64::from(MEAN_ROW_BYTES);
-    row.div_ceil(wgpu::COPY_BYTES_PER_ROW_ALIGNMENT as u64)
-        * wgpu::COPY_BYTES_PER_ROW_ALIGNMENT as u64
-}
-
 fn map<R>(
     device: &Device,
     buffer: &Buffer,
@@ -85,11 +77,12 @@ pub(crate) fn read(
     history: &crate::temporal::History,
     size: [u32; 2],
 ) -> Result<Streams, String> {
-    let stride = padded(size[0]);
+    let first = history.first();
+    let second = history.second();
     let states = history.states();
     let counts = history.counts();
     let squares = history.squares();
-    let total = stride * u64::from(size[1]) * 2 + states.size() + counts.size() + squares.size();
+    let total = first.size() + second.size() + states.size() + counts.size() + squares.size();
     let staging = device.create_buffer(&BufferDescriptor {
         label: Some("grana.streams.staging"),
         size: total,
@@ -100,58 +93,21 @@ pub(crate) fn read(
         label: Some("grana.streams.copy"),
     });
     let mut offset = 0u64;
-    for texture in [history.first_texture(), history.second_texture()] {
-        encoder.copy_texture_to_buffer(
-            wgpu::TexelCopyTextureInfo {
-                texture,
-                mip_level: 0,
-                origin: wgpu::Origin3d::ZERO,
-                aspect: wgpu::TextureAspect::All,
-            },
-            wgpu::TexelCopyBufferInfo {
-                buffer: &staging,
-                layout: wgpu::TexelCopyBufferLayout {
-                    offset,
-                    bytes_per_row: Some(u32::try_from(stride).expect("a stream row fits u32")),
-                    rows_per_image: Some(size[1]),
-                },
-            },
-            wgpu::Extent3d {
-                width: size[0],
-                height: size[1],
-                depth_or_array_layers: 1,
-            },
-        );
-        offset += stride * u64::from(size[1]);
+    for buffer in [first, second, states, counts, squares] {
+        encoder.copy_buffer_to_buffer(buffer, 0, &staging, offset, buffer.size());
+        offset += buffer.size();
     }
-    encoder.copy_buffer_to_buffer(states, 0, &staging, offset, states.size());
-    offset += states.size();
-    encoder.copy_buffer_to_buffer(counts, 0, &staging, offset, counts.size());
-    offset += counts.size();
-    encoder.copy_buffer_to_buffer(squares, 0, &staging, offset, squares.size());
     let submitted = queue.submit([encoder.finish()]);
     map(device, &staging, submitted, |mapped| {
-        let row = size[0] as usize * MEAN_ROW_BYTES as usize;
-        let pixels = row * size[1] as usize;
-        let section = stride as usize * size[1] as usize;
-        let unpack = |base: usize| {
-            let mut bytes = Vec::with_capacity(pixels);
-            for line in 0..size[1] as usize {
-                let start = base + line * stride as usize;
-                bytes.extend_from_slice(&mapped[start..start + row]);
-            }
-            bytes
-        };
-        let first = unpack(0);
-        let second = unpack(section);
-        let states_start = section * 2;
-        let states_end = states_start + states.size() as usize;
+        let first_end = first.size() as usize;
+        let second_end = first_end + second.size() as usize;
+        let states_end = second_end + states.size() as usize;
         let counts_end = states_end + counts.size() as usize;
         let squares_end = counts_end + squares.size() as usize;
         Streams {
-            first: floats(&first),
-            second: floats(&second),
-            states: words(&mapped[states_start..states_end]),
+            first: floats(&mapped[..first_end]),
+            second: floats(&mapped[first_end..second_end]),
+            states: words(&mapped[second_end..states_end]),
             counts: words(&mapped[states_end..counts_end]),
             squares: floats(&mapped[counts_end..squares_end]),
             size,

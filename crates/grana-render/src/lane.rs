@@ -11,7 +11,7 @@ pub(crate) const SUPPORT_BYTES: u64 = LANE_BYTES;
 pub(crate) fn bytes_of(size: [u32; 2], lanes: usize) -> u64 {
     assert!(lanes > 0, "a projection target carries at least one lane");
     let pixels = u64::from(size[0]) * u64::from(size[1]);
-    pixels * lanes as u64 * LANE_BYTES * 2 + pixels * MARCH_STATE_BYTES
+    pixels * lanes as u64 * LANE_BYTES + pixels * MARCH_STATE_BYTES
 }
 
 pub(crate) const MARCH_STATE_BYTES: u64 = 32;
@@ -20,7 +20,6 @@ pub(crate) struct Lanes {
     write: BindGroup,
     read: BindGroup,
     states: Buffer,
-    progress: Buffer,
     bytes: u64,
     lanes: usize,
 }
@@ -45,18 +44,11 @@ impl Lanes {
             usage: BufferUsages::STORAGE,
             mapped_at_creation: false,
         });
-        let progress = device.create_buffer(&BufferDescriptor {
-            label: Some("grana.lanes.march.progress"),
-            size: pixels * lanes as u64 * LANE_BYTES,
-            usage: BufferUsages::STORAGE,
-            mapped_at_creation: false,
-        });
         let (write, read) = groups(device, layouts, &buffer);
         Self {
             write,
             read,
             states,
-            progress,
             bytes: bytes_of(size, lanes),
             lanes,
         }
@@ -72,10 +64,6 @@ impl Lanes {
 
     pub(crate) fn states(&self) -> &Buffer {
         &self.states
-    }
-
-    pub(crate) fn progress(&self) -> &Buffer {
-        &self.progress
     }
 
     pub(crate) fn write(&self) -> BindGroup {

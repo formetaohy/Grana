@@ -9,6 +9,7 @@ use zarrs::storage::ReadableStorageTraits;
 
 use crate::zarr::Error;
 use crate::zarr::axes::Layout;
+use crate::zarr::element::Element;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Decode {
@@ -144,6 +145,7 @@ pub(crate) struct Unit<'a> {
     pub(crate) path: &'a str,
     pub(crate) shape: [u32; 3],
     pub(crate) no_data: NoData,
+    pub(crate) element: Element,
 }
 
 type Cache = Pages<Key, Block, Error>;
@@ -158,12 +160,13 @@ pub(crate) fn read(
     unit: &Unit<'_>,
     time: u32,
     channel: u32,
+    component: u32,
     ranges: &[Range<u32>; 3],
     counters: &Counters,
 ) -> Result<VoxelData, Error> {
     let started = std::time::Instant::now();
     let mut gain = Decode::default();
-    let held = serve(unit, time, channel, ranges, &mut gain);
+    let held = serve(unit, time, channel, component, ranges, &mut gain);
     counters.merge(&gain);
     counters
         .spent
@@ -175,10 +178,16 @@ fn serve(
     unit: &Unit<'_>,
     time: u32,
     channel: u32,
+    component: u32,
     ranges: &[Range<u32>; 3],
     gain: &mut Decode,
 ) -> Result<VoxelData, Error> {
-    let format = crate::zarr::image::supported_format(unit.path, unit.array)?;
+    let element = unit.element;
+    let format = element.format();
+    assert!(
+        (component as usize) < element.components(),
+        "a voxel view names a component of its element"
+    );
     let extents = [0, 1, 2].map(|axis| ranges[axis].end - ranges[axis].start);
     let voxels =
         grana_volume::voxel_count(extents, format.bytes()).ok_or_else(|| Error::Region {
@@ -189,8 +198,9 @@ fn serve(
     let mut output = VoxelData::filled(unit.no_data, voxels);
     let cache = pages();
     let shape = unit.shape;
-    let sized = grana_volume::voxel_count(shape, format.bytes())
-        .is_some_and(|count| count as u64 * format.bytes() as u64 <= cache.capacity());
+    let sized = grana_volume::voxel_count(shape, format.bytes()).is_some_and(|count| {
+        count as u64 * format.bytes() as u64 * element.components() as u64 <= cache.capacity()
+    });
     let identity = unit.identity.filter(|_| sized);
     if identity.is_none() {
         gain.bypassed += 1;
@@ -215,7 +225,14 @@ fn serve(
                     )?,
                     None => Arc::new(block(unit, time, channel, origin, gain)?),
                 };
-                copy(&block, origin, &mut output, ranges);
+                copy(Stage {
+                    block: &block,
+                    origin,
+                    output: &mut output,
+                    ranges,
+                    components: element.components(),
+                    component: component as usize,
+                });
             }
         }
     }
@@ -264,14 +281,37 @@ fn decode(
     );
     let subset = ArraySubset::new_with_ranges(&ranges);
     let started = std::time::Instant::now();
-    let data = crate::zarr::image::retrieve(unit.array, &subset, unit.path)?;
+    let data = crate::zarr::element::retrieve(unit.array, &subset, unit.path)?;
     gain.loading += started.elapsed().as_nanos() as u64;
     gain.decoded += data.bytes();
     gain.blocks += 1;
     Ok(data)
 }
 
-fn copy(block: &Block, origin: [u32; 3], output: &mut VoxelData, ranges: &[Range<u32>; 3]) {
+struct Stage<'a> {
+    block: &'a Block,
+    origin: [u32; 3],
+    output: &'a mut VoxelData,
+    ranges: &'a [Range<u32>; 3],
+    components: usize,
+    component: usize,
+}
+
+struct Span {
+    extent: [usize; 3],
+    origin: [usize; 3],
+    length: [usize; 3],
+}
+
+fn copy(stage: Stage<'_>) {
+    let Stage {
+        block,
+        origin,
+        output,
+        ranges,
+        components,
+        component,
+    } = stage;
     let mut source_origin = [0usize; 3];
     let mut target_origin = [0usize; 3];
     let mut length = [0usize; 3];
@@ -285,35 +325,34 @@ fn copy(block: &Block, origin: [u32; 3], output: &mut VoxelData, ranges: &[Range
         target_origin[axis] = (start - ranges[axis].start) as usize;
         length[axis] = (end - start) as usize;
     }
-    let source_extent = [
-        block.extent.x() as usize,
-        block.extent.y() as usize,
-        block.extent.z() as usize,
-    ];
-    let target_extent = [
-        (ranges[0].end - ranges[0].start) as usize,
-        (ranges[1].end - ranges[1].start) as usize,
-        (ranges[2].end - ranges[2].start) as usize,
-    ];
-    copy_box(
-        &block.data,
-        source_extent,
-        source_origin,
-        output,
-        target_extent,
-        target_origin,
+    let source = Span {
+        extent: [
+            block.extent.x() as usize,
+            block.extent.y() as usize,
+            block.extent.z() as usize,
+        ],
+        origin: source_origin,
         length,
-    );
+    };
+    let target = Span {
+        extent: [
+            (ranges[0].end - ranges[0].start) as usize,
+            (ranges[1].end - ranges[1].start) as usize,
+            (ranges[2].end - ranges[2].start) as usize,
+        ],
+        origin: target_origin,
+        length,
+    };
+    copy_box(&block.data, &source, output, &target, components, component);
 }
 
 fn copy_box(
     source: &VoxelData,
-    source_extent: [usize; 3],
-    source_origin: [usize; 3],
+    source_span: &Span,
     target: &mut VoxelData,
-    target_extent: [usize; 3],
-    target_origin: [usize; 3],
-    length: [usize; 3],
+    target_span: &Span,
+    components: usize,
+    component: usize,
 ) {
     macro_rules! boxed {
         ($variant:ident) => {
@@ -322,12 +361,11 @@ fn copy_box(
             {
                 rows(
                     source,
-                    source_extent,
-                    source_origin,
+                    source_span,
                     target,
-                    target_extent,
-                    target_origin,
-                    length,
+                    target_span,
+                    components,
+                    component,
                 );
             }
         };
@@ -351,22 +389,32 @@ fn copy_box(
 
 fn rows<T: Copy>(
     source: &[T],
-    source_extent: [usize; 3],
-    source_origin: [usize; 3],
+    source_span: &Span,
     target: &mut [T],
-    target_extent: [usize; 3],
-    target_origin: [usize; 3],
-    length: [usize; 3],
+    target_span: &Span,
+    components: usize,
+    component: usize,
 ) {
+    let length = source_span.length;
     for z in 0..length[2] {
         for y in 0..length[1] {
-            let at = source_origin[0]
-                + source_extent[0]
-                    * (source_origin[1] + y + source_extent[1] * (source_origin[2] + z));
-            let to = target_origin[0]
-                + target_extent[0]
-                    * (target_origin[1] + y + target_extent[1] * (target_origin[2] + z));
-            target[to..to + length[0]].copy_from_slice(&source[at..at + length[0]]);
+            let at = source_span.origin[0]
+                + source_span.extent[0]
+                    * (source_span.origin[1]
+                        + y
+                        + source_span.extent[1] * (source_span.origin[2] + z));
+            let to = target_span.origin[0]
+                + target_span.extent[0]
+                    * (target_span.origin[1]
+                        + y
+                        + target_span.extent[1] * (target_span.origin[2] + z));
+            if components == 1 {
+                target[to..to + length[0]].copy_from_slice(&source[at..at + length[0]]);
+            } else {
+                for x in 0..length[0] {
+                    target[to + x] = source[(at + x) * components + component];
+                }
+            }
         }
     }
 }

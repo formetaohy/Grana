@@ -20,6 +20,7 @@ pub(super) fn stats_group(
     device: &Device,
     layouts: &Layouts,
     history: &temporal::History,
+    lanes: &crate::lane::Lanes,
 ) -> BindGroup {
     device.create_bind_group(&wgpu::BindGroupDescriptor {
         label: Some("grana.temporal.stats.group"),
@@ -41,6 +42,10 @@ pub(super) fn stats_group(
                 binding: 3,
                 resource: history.squares().as_entire_binding(),
             },
+            wgpu::BindGroupEntry {
+                binding: 4,
+                resource: lanes.states().as_entire_binding(),
+            },
         ],
     })
 }
@@ -56,11 +61,11 @@ pub(super) fn settle_group(
         entries: &[
             wgpu::BindGroupEntry {
                 binding: 0,
-                resource: wgpu::BindingResource::TextureView(history.read_first()),
+                resource: history.first().as_entire_binding(),
             },
             wgpu::BindGroupEntry {
                 binding: 1,
-                resource: wgpu::BindingResource::TextureView(history.read_second()),
+                resource: history.second().as_entire_binding(),
             },
         ],
     })
@@ -116,11 +121,6 @@ pub(super) fn accumulate(stage: Accumulate<'_>) {
         [scene, &group, &stats, wavefront.read()],
         wavefront,
     );
-    target
-        .temporal
-        .as_mut()
-        .expect("an accumulated frame holds its history")
-        .advance();
 }
 
 pub(super) fn present(stage: Present<'_>) {

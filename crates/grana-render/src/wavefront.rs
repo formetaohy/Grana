@@ -198,10 +198,6 @@ impl Wavefront {
                     binding: 4,
                     resource: lanes.states().as_entire_binding(),
                 },
-                BindGroupEntry {
-                    binding: 5,
-                    resource: lanes.progress().as_entire_binding(),
-                },
             ],
         })
     }

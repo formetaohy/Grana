@@ -7,6 +7,7 @@ pub(crate) const BRICK: &str = include_str!("shader/brick.wgsl");
 pub(crate) const COLOR: &str = include_str!("shader/color.wgsl");
 pub(crate) const GEOMETRY: &str = include_str!("shader/geometry.wgsl");
 pub(crate) const GTAO: &str = include_str!("shader/gtao.wgsl");
+pub(crate) const LANE: &str = include_str!("shader/lane.wgsl");
 pub(crate) const MARCH: &str = include_str!("shader/march.wgsl");
 pub(crate) const MARCH_COMPUTE: &str = include_str!("shader/march_compute.wgsl");
 pub(crate) const MARCH_PICK: &str = include_str!("shader/march_pick.wgsl");

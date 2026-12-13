@@ -8,6 +8,7 @@ const COMPRESSION_NONE: u16 = 1;
 const COMPRESSION_LZW: u16 = 5;
 const COMPRESSION_FAX3: u16 = 3;
 const COMPRESSION_FAX4: u16 = 4;
+const COMPRESSION_OJPEG: u16 = 6;
 const COMPRESSION_JPEG: u16 = 7;
 const COMPRESSION_DEFLATE: u16 = 8;
 const COMPRESSION_DEFLATE_LEGACY: u16 = 32946;
@@ -47,7 +48,7 @@ impl Compression {
             COMPRESSION_LZW => Self::Lzw,
             COMPRESSION_FAX3 => Self::Fax { group: 3 },
             COMPRESSION_FAX4 => Self::Fax { group: 4 },
-            COMPRESSION_JPEG => Self::Jpeg,
+            COMPRESSION_OJPEG | COMPRESSION_JPEG => Self::Jpeg,
             COMPRESSION_JPEG2000 | COMPRESSION_JPEG2000_RAW => Self::Jpeg2000,
             COMPRESSION_DEFLATE | COMPRESSION_DEFLATE_LEGACY => Self::Deflate,
             COMPRESSION_PACKBITS => Self::PackBits,

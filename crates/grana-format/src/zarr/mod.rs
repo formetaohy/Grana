@@ -2,6 +2,7 @@ mod archive;
 mod axes;
 mod chunk;
 mod collection;
+mod element;
 mod error;
 mod frame;
 mod hcs;

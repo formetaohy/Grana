@@ -49,11 +49,9 @@ impl Resolve {
             entries: &[
                 grana_gpu::layout::uniform(0, ShaderStages::COMPUTE),
                 grana_gpu::layout::texture(1, ShaderStages::COMPUTE),
-                grana_gpu::layout::texel(2, ShaderStages::COMPUTE),
-                storage_texture(3, wgpu::TextureFormat::Rgba32Float),
-                grana_gpu::layout::texel(4, ShaderStages::COMPUTE),
-                storage_texture(5, wgpu::TextureFormat::Rgba32Float),
-                storage_texture(6, crate::target::SCENE_FORMAT),
+                grana_gpu::layout::storage(2, ShaderStages::COMPUTE, false),
+                grana_gpu::layout::storage(3, ShaderStages::COMPUTE, false),
+                storage_texture(4, crate::target::SCENE_FORMAT),
             ],
         });
         let pipeline_layout = device.create_pipeline_layout(&PipelineLayoutDescriptor {
@@ -115,22 +113,14 @@ impl Resolve {
                 },
                 BindGroupEntry {
                     binding: 2,
-                    resource: BindingResource::TextureView(history.read_first()),
+                    resource: history.first().as_entire_binding(),
                 },
                 BindGroupEntry {
                     binding: 3,
-                    resource: BindingResource::TextureView(history.write_first()),
+                    resource: history.second().as_entire_binding(),
                 },
                 BindGroupEntry {
                     binding: 4,
-                    resource: BindingResource::TextureView(history.read_second()),
-                },
-                BindGroupEntry {
-                    binding: 5,
-                    resource: BindingResource::TextureView(history.write_second()),
-                },
-                BindGroupEntry {
-                    binding: 6,
                     resource: BindingResource::TextureView(history.resolved()),
                 },
             ],

@@ -6,20 +6,17 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 use grana_volume::{
     Calibration, Census, ChannelInfo, Intensity, Measured, NoData, Pyramid, Statistics, VoxelData,
-    VoxelFormat, VoxelSemantics, name_of, tint_of,
+    VoxelSemantics, name_of, tint_of,
 };
 use serde_json::{Map, Value};
 use zarrs::array::chunk_grid::api::ChunkShapeTraits;
-use zarrs::array::data_type::{
-    bfloat16, bool, float16, float32, float64, int8, int16, int32, int64, uint8, uint16, uint32,
-    uint64,
-};
 use zarrs::array::{Array, ArrayShardedExt, ArraySubset};
 use zarrs::group::Group;
 use zarrs::storage::ReadableStorageTraits;
 
 use crate::zarr::Error;
 use crate::zarr::axes::{self, Layout};
+use crate::zarr::element::Element;
 use crate::zarr::metadata::{self, ChannelMetadata};
 use crate::zarr::outline::Outline;
 use crate::zarr::root::Root;
@@ -32,6 +29,43 @@ struct LevelArray {
     layout: Layout,
     unit: [u32; 3],
     no_data: NoData,
+}
+
+#[derive(Clone, Copy)]
+struct View {
+    source: u32,
+    component: usize,
+    suffix: Option<&'static str>,
+}
+
+fn expand(tag: &str, count: u64, element: Element) -> Result<Vec<View>, Error> {
+    let total = count
+        .checked_mul(element.components() as u64)
+        .and_then(|total| u32::try_from(total).ok())
+        .ok_or_else(|| Error::Unsupported {
+            path: tag.to_string(),
+            detail: "the channel axis is too long".to_string(),
+        })?;
+    let count = total / element.components() as u32;
+    let mut views = Vec::with_capacity(total as usize);
+    for source in 0..count {
+        if element.components() == 2 {
+            for (component, suffix) in [(0, "Real"), (1, "Imaginary")] {
+                views.push(View {
+                    source,
+                    component,
+                    suffix: Some(suffix),
+                });
+            }
+        } else {
+            views.push(View {
+                source,
+                component: 0,
+                suffix: None,
+            });
+        }
+    }
+    Ok(views)
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -63,6 +97,8 @@ pub struct GroupImage {
     intrinsic: Option<String>,
     counters: Counters,
     identity: Option<u64>,
+    views: Vec<View>,
+    element: Element,
 }
 
 impl Image {
@@ -210,15 +246,15 @@ impl GroupImage {
         let mut channel_count = None;
         let mut frames = None;
         let mut interval = None;
-        let mut format = None;
+        let mut element = None;
         let mut no_data = None;
         for dataset in datasets {
             let array_path = crate::zarr::hcs::join(group, &dataset.path);
             let array = Arc::new(open_array(readable.clone(), &array_path)?);
-            let level_format = supported_format(&tag, &array)?;
-            match format {
-                None => format = Some(level_format),
-                Some(known) if known != level_format => {
+            let level_element = crate::zarr::element::of(&tag, &array)?;
+            match element {
+                None => element = Some(level_element),
+                Some(known) if known != level_element => {
                     return Err(Error::Unsupported {
                         path: tag.clone(),
                         detail: "the resolution levels disagree on the voxel data type".to_string(),
@@ -226,7 +262,7 @@ impl GroupImage {
                 }
                 Some(_) => {}
             }
-            let level_no_data = declared_no_data(&array_path, &array, level_format)?;
+            let level_no_data = crate::zarr::element::no_data(&array_path, &array, level_element)?;
             match no_data {
                 None => no_data = Some(level_no_data),
                 Some(known) if known != level_no_data => {
@@ -298,8 +334,14 @@ impl GroupImage {
                 detail: "the multiscale levels are not ordered from fine to coarse".to_string(),
             });
         }
-        let format = format.expect("a multiscale image has at least one dataset");
+        let element = element.expect("a multiscale image has at least one dataset");
         let no_data = no_data.expect("a multiscale image has at least one dataset");
+        let count = levels
+            .first()
+            .expect("a multiscale image has at least one level")
+            .layout
+            .channel_count();
+        let views = expand(&root.tag(group), count, element)?;
         let semantics = if metadata.label_image {
             VoxelSemantics::Label
         } else {
@@ -309,18 +351,19 @@ impl GroupImage {
         let digest = dataset_digest(root, &levels)?;
         let identity = digest.map(|digest| crate::zarr::identity::fold(&origin, digest));
         let counters = Counters::new();
-        let channels = channels(
-            Store {
+        let channel_set = ChannelSet {
+            store: Store {
                 counters: &counters,
                 identity,
             },
-            &origin,
-            &metadata.channels,
-            format,
+            origin: &origin,
+            metadata: &metadata.channels,
+            element,
             no_data,
-            &levels,
-            semantics,
-        )?;
+            levels: &levels,
+            views: &views,
+        };
+        let channels = channels(channel_set, semantics)?;
         let name = metadata
             .name
             .clone()
@@ -366,6 +409,8 @@ impl GroupImage {
             intrinsic: metadata.source.name,
             counters,
             identity,
+            views,
+            element,
         })
     }
 
@@ -386,12 +431,12 @@ impl GroupImage {
             .expect("a multiscale image lists a dataset");
         let array_path = crate::zarr::hcs::join(group, &dataset.path);
         let array = open_array(root.readable(), &array_path)?;
+        let element = crate::zarr::element::of(&tag, &array)?;
         let layout = axes::layout(&metadata.axes, array.shape(), dataset)
             .map_err(|detail| Error::Unsupported { path: tag, detail })?;
-        let channels = u32::try_from(layout.channel_count()).map_err(|_| Error::Unsupported {
-            path: array_path,
-            detail: "the channel axis is too long".to_string(),
-        })?;
+        let views = expand(&array_path, layout.channel_count(), element)?;
+        let channels =
+            u32::try_from(views.len()).expect("an expanded view list fits the channel range");
         Ok(Outline::new(layout.extent, channels, layout.frame_count()))
     }
 
@@ -461,9 +506,10 @@ impl GroupImage {
                 ),
             });
         }
+        let source = self.views[channel].source;
         let ranges = level
             .layout
-            .ranges(u64::from(time), channel as u64, x, y, z);
+            .ranges(u64::from(time), u64::from(source), x, y, z);
         let subset = ArraySubset::new_with_ranges(&ranges);
         let array = &level.array;
         let Some(chunks) = array
@@ -593,6 +639,7 @@ impl GroupImage {
                 detail: "the region lies outside the array extent".to_string(),
             });
         }
+        let view = self.views[channel];
         let ranges = [x.clone(), y.clone(), z.clone()];
         let unit = crate::zarr::tile::Unit {
             identity: self.identity,
@@ -602,8 +649,16 @@ impl GroupImage {
             path: &level.path,
             shape: level.unit,
             no_data: level.no_data,
+            element: self.element,
         };
-        let data = crate::zarr::tile::read(&unit, time, channel as u32, &ranges, &self.counters)?;
+        let data = crate::zarr::tile::read(
+            &unit,
+            time,
+            view.source,
+            view.component as u32,
+            &ranges,
+            &self.counters,
+        )?;
         let expected =
             u64::from(x.end - x.start) * u64::from(y.end - y.start) * u64::from(z.end - z.start);
         if data.voxel_count() as u64 != expected {
@@ -805,35 +860,6 @@ fn open_array(
     })
 }
 
-pub(crate) fn supported_format(
-    path: &str,
-    array: &Array<dyn ReadableStorageTraits>,
-) -> Result<VoxelFormat, Error> {
-    let data_type = array.data_type();
-    let formats = [
-        (uint8(), VoxelFormat::U8),
-        (uint16(), VoxelFormat::U16),
-        (uint32(), VoxelFormat::U32),
-        (uint64(), VoxelFormat::U64),
-        (int8(), VoxelFormat::I8),
-        (int16(), VoxelFormat::I16),
-        (int32(), VoxelFormat::I32),
-        (int64(), VoxelFormat::I64),
-        (float32(), VoxelFormat::F32),
-        (float64(), VoxelFormat::F64),
-        (float16(), VoxelFormat::F32),
-        (bfloat16(), VoxelFormat::F32),
-        (bool(), VoxelFormat::U8),
-    ];
-    formats
-        .into_iter()
-        .find_map(|(held, format)| (data_type == &held).then_some(format))
-        .ok_or_else(|| Error::Unsupported {
-            path: path.to_string(),
-            detail: format!("the voxel data type `{data_type}` is not supported"),
-        })
-}
-
 fn unit_shape(
     path: &str,
     array: &Array<dyn ReadableStorageTraits>,
@@ -863,90 +889,27 @@ fn unit_shape(
     Ok(layout.spatial(&shape))
 }
 
-pub(crate) fn retrieve(
-    array: &Array<dyn ReadableStorageTraits>,
-    subset: &ArraySubset,
-    path: &str,
-) -> Result<VoxelData, Error> {
-    let mut read = |error: zarrs::array::ArrayError| Error::Read {
-        array: path.to_string(),
-        detail: error.to_string(),
-    };
-    let data_type = array.data_type();
-    macro_rules! held {
-        ($variant:ident, $type:ty) => {
-            Ok(VoxelData::$variant(
-                array
-                    .retrieve_array_subset::<Vec<$type>>(subset)
-                    .map_err(&mut read)?,
-            ))
-        };
-    }
-    if data_type == &uint8() {
-        held!(U8, u8)
-    } else if data_type == &uint16() {
-        held!(U16, u16)
-    } else if data_type == &uint32() {
-        held!(U32, u32)
-    } else if data_type == &uint64() {
-        held!(U64, u64)
-    } else if data_type == &int8() {
-        held!(I8, i8)
-    } else if data_type == &int16() {
-        held!(I16, i16)
-    } else if data_type == &int32() {
-        held!(I32, i32)
-    } else if data_type == &int64() {
-        held!(I64, i64)
-    } else if data_type == &float64() {
-        held!(F64, f64)
-    } else if data_type == &float32() {
-        held!(F32, f32)
-    } else if data_type == &float16() {
-        Ok(VoxelData::F32(
-            array
-                .retrieve_array_subset::<Vec<half::f16>>(subset)
-                .map_err(&mut read)?
-                .into_iter()
-                .map(half::f16::to_f32)
-                .collect(),
-        ))
-    } else if data_type == &bfloat16() {
-        Ok(VoxelData::F32(
-            array
-                .retrieve_array_subset::<Vec<half::bf16>>(subset)
-                .map_err(&mut read)?
-                .into_iter()
-                .map(half::bf16::to_f32)
-                .collect(),
-        ))
-    } else if data_type == &bool() {
-        Ok(VoxelData::U8(
-            array
-                .retrieve_array_subset::<Vec<bool>>(subset)
-                .map_err(&mut read)?
-                .into_iter()
-                .map(u8::from)
-                .collect(),
-        ))
-    } else {
-        Err(Error::Unsupported {
-            path: path.to_string(),
-            detail: format!("the voxel data type `{data_type}` is not supported"),
-        })
-    }
+struct ChannelSet<'a> {
+    store: Store<'a>,
+    origin: &'a str,
+    metadata: &'a [ChannelMetadata],
+    element: Element,
+    no_data: NoData,
+    levels: &'a [LevelArray],
+    views: &'a [View],
 }
 
-fn channels(
-    store: Store<'_>,
-    origin: &str,
-    metadata: &[ChannelMetadata],
-    format: VoxelFormat,
-    no_data: NoData,
-    levels: &[LevelArray],
-    semantics: VoxelSemantics,
-) -> Result<Vec<ChannelInfo>, Error> {
-    let count = levels
+fn channels(set: ChannelSet<'_>, semantics: VoxelSemantics) -> Result<Vec<ChannelInfo>, Error> {
+    let ChannelSet {
+        store,
+        origin,
+        metadata,
+        element,
+        no_data,
+        levels,
+        views,
+    } = set;
+    let stored = levels
         .first()
         .map(|level| level.layout.channel_count())
         .and_then(|count| u32::try_from(count).ok())
@@ -955,23 +918,29 @@ fn channels(
         .first()
         .map(|level| level.layout.frame_count())
         .expect("a multiscale image holds at least one level");
-    if !metadata.is_empty() && metadata.len() != count as usize {
+    if !metadata.is_empty() && metadata.len() != stored as usize {
         return Err(Error::Metadata {
             path: origin.to_string(),
             detail: format!(
-                "the omero metadata describes {} channels but the image has {count}",
+                "the omero metadata describes {} channels but the image has {stored}",
                 metadata.len()
             ),
         });
     }
-    (0..count)
+    let format = element.format();
+    (0..views.len() as u32)
         .map(|index| {
-            let metadata = metadata.get(index as usize);
+            let view = views[index as usize];
+            let metadata = metadata.get(view.source as usize);
             let prior = metadata.map(|metadata| metadata.prior).unwrap_or_default();
             let name = metadata
                 .and_then(|metadata| metadata.label.clone())
                 .filter(|label| !label.is_empty())
-                .unwrap_or_else(|| name_of(index));
+                .unwrap_or_else(|| name_of(view.source));
+            let name = match view.suffix {
+                Some(suffix) => format!("{name} {suffix}"),
+                None => name,
+            };
             let tint = metadata
                 .map(|metadata| metadata.tint)
                 .unwrap_or_else(|| tint_of(index));
@@ -990,10 +959,12 @@ fn channels(
             let omero_window = metadata
                 .and_then(|metadata| metadata.window)
                 .and_then(valid);
-            let sampled = sample_range(store, levels, index as usize, frames, no_data)?
-                .ok_or_else(|| Error::Metadata {
-                    path: origin.to_string(),
-                    detail: format!("the channel {index} exposes no voxel to census"),
+            let sampled =
+                sample_range(store, levels, element, view, frames, no_data)?.ok_or_else(|| {
+                    Error::Metadata {
+                        path: origin.to_string(),
+                        detail: format!("the channel {index} exposes no voxel to census"),
+                    }
                 })?;
             let statistics = match data_range {
                 Some(data_range) => {
@@ -1030,7 +1001,8 @@ fn channels(
 fn sample_range(
     store: Store<'_>,
     levels: &[LevelArray],
-    channel: usize,
+    element: Element,
+    view: View,
     frames: u32,
     no_data: NoData,
 ) -> Result<Option<Measured>, Error> {
@@ -1044,157 +1016,23 @@ fn sample_range(
         path: &level.path,
         shape: level.unit,
         no_data: level.no_data,
+        element,
     };
     let mut census = Census::of(level.layout.extent, frames);
     let measured = census.measure(no_data.declared(), |time, ranges| {
-        crate::zarr::tile::read(&unit, time, channel as u32, &ranges, store.counters)
+        crate::zarr::tile::read(
+            &unit,
+            time,
+            view.source,
+            view.component as u32,
+            &ranges,
+            store.counters,
+        )
     })?;
     Ok(Some(measured))
-}
-
-fn declared_no_data(
-    path: &str,
-    array: &Array<dyn ReadableStorageTraits>,
-    format: VoxelFormat,
-) -> Result<NoData, Error> {
-    let fill = array.fill_value();
-    let bytes = fill.as_ne_bytes();
-    let data_type = array.data_type();
-    if data_type == &float16() {
-        let at: [u8; 2] = bytes.try_into().map_err(|_| Error::Unsupported {
-            path: path.to_string(),
-            detail: "the fill value does not hold one sample of the voxel data type".to_string(),
-        })?;
-        return Ok(NoData::F32(half::f16::from_ne_bytes(at).to_f32()));
-    }
-    if data_type == &bfloat16() {
-        let at: [u8; 2] = bytes.try_into().map_err(|_| Error::Unsupported {
-            path: path.to_string(),
-            detail: "the fill value does not hold one sample of the voxel data type".to_string(),
-        })?;
-        return Ok(NoData::F32(half::bf16::from_ne_bytes(at).to_f32()));
-    }
-    if bytes.len() != format.bytes() {
-        return Err(Error::Unsupported {
-            path: path.to_string(),
-            detail: "the fill value does not hold one sample of the voxel data type".to_string(),
-        });
-    }
-    macro_rules! exact {
-        ($width:expr, $type:ty, $variant:ident) => {{
-            let at: [u8; $width] = bytes
-                .try_into()
-                .expect("a checked fill value holds one sample");
-            NoData::$variant(<$type>::from_ne_bytes(at))
-        }};
-    }
-    Ok(match format {
-        VoxelFormat::U8 => exact!(1, u8, U8),
-        VoxelFormat::U16 => exact!(2, u16, U16),
-        VoxelFormat::U32 => exact!(4, u32, U32),
-        VoxelFormat::U64 => exact!(8, u64, U64),
-        VoxelFormat::I8 => exact!(1, i8, I8),
-        VoxelFormat::I16 => exact!(2, i16, I16),
-        VoxelFormat::I32 => exact!(4, i32, I32),
-        VoxelFormat::I64 => exact!(8, i64, I64),
-        VoxelFormat::F32 => exact!(4, f32, F32),
-        VoxelFormat::F64 => exact!(8, f64, F64),
-    })
 }
 
 fn valid(range: [f32; 2]) -> Option<Intensity> {
     (range[0].is_finite() && range[1].is_finite() && range[0] < range[1])
         .then(|| Intensity::new(range[0], range[1]))
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use zarrs::array::{ArrayBuilder, FillValue};
-    use zarrs::filesystem::FilesystemStore;
-
-    fn wide_array(
-        name: &str,
-        data_type: zarrs::array::DataType,
-        fill: FillValue,
-    ) -> Array<dyn ReadableStorageTraits> {
-        let directory = std::env::temp_dir().join(format!("grana-zarr-wide-{name}"));
-        let _ = std::fs::remove_dir_all(&directory);
-        std::fs::create_dir_all(&directory).expect("the fixture directory is created");
-        let store: Arc<dyn ReadableStorageTraits> =
-            Arc::new(FilesystemStore::new(&directory).expect("the fixture store opens"));
-        ArrayBuilder::new(vec![4], vec![4], data_type, fill)
-            .build(store, "/0")
-            .expect("the fixture array builds")
-    }
-
-    fn subset() -> ArraySubset {
-        let ranges: Vec<std::ops::Range<u64>> = (0..1).map(|_| 0..4).collect();
-        ArraySubset::new_with_ranges(&ranges)
-    }
-
-    #[test]
-    fn float16_widens_to_f32_with_its_fill() {
-        let array = wide_array("f16", float16(), FillValue::from(half::f16::from_f32(1.5)));
-        assert_eq!(
-            supported_format("wide", &array).expect("float16 is supported"),
-            VoxelFormat::F32
-        );
-        assert_eq!(
-            declared_no_data("wide", &array, VoxelFormat::F32).expect("the float16 fill converts"),
-            NoData::F32(1.5)
-        );
-        assert_eq!(
-            retrieve(&array, &subset(), "wide").expect("the float16 fill reads"),
-            VoxelData::F32(vec![1.5; 4])
-        );
-    }
-
-    #[test]
-    fn float16_subnormal_fill_widens_exactly() {
-        let smallest = half::f16::from_f32(5.960_464_5e-8);
-        let array = wide_array("f16-subnormal", float16(), FillValue::from(smallest));
-        assert_eq!(
-            retrieve(&array, &subset(), "wide").expect("the subnormal fill reads"),
-            VoxelData::F32(vec![smallest.to_f32(); 4])
-        );
-    }
-
-    #[test]
-    fn bfloat16_widens_to_f32_with_its_fill() {
-        let array = wide_array(
-            "bf16",
-            bfloat16(),
-            FillValue::from(half::bf16::from_f32(1.25)),
-        );
-        assert_eq!(
-            supported_format("wide", &array).expect("bfloat16 is supported"),
-            VoxelFormat::F32
-        );
-        assert_eq!(
-            declared_no_data("wide", &array, VoxelFormat::F32).expect("the bfloat16 fill converts"),
-            NoData::F32(1.25)
-        );
-        assert_eq!(
-            retrieve(&array, &subset(), "wide").expect("the bfloat16 fill reads"),
-            VoxelData::F32(vec![1.25; 4])
-        );
-    }
-
-    #[test]
-    fn bool_widens_to_u8_with_its_fill() {
-        let array = wide_array("bool", bool(), FillValue::from(true));
-        assert_eq!(
-            supported_format("wide", &array).expect("bool is supported"),
-            VoxelFormat::U8
-        );
-        assert_eq!(
-            declared_no_data("wide", &array, VoxelFormat::U8).expect("the bool fill converts"),
-            NoData::U8(1)
-        );
-        assert_eq!(
-            retrieve(&array, &subset(), "wide").expect("the bool fill reads"),
-            VoxelData::U8(vec![1; 4])
-        );
-    }
 }

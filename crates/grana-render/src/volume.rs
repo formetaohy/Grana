@@ -21,6 +21,7 @@ const MARCH_CORE: &[Part] = &[
     Part::Fragment(crate::shader::SETTLE),
     Part::Fragment(crate::shader::BRDF),
     Part::Fragment(crate::shader::PROJECT),
+    Part::Fragment(crate::shader::LANE),
     Part::Fragment(crate::shader::GEOMETRY),
     Part::Lod,
     Part::Fragment(crate::shader::BRICK),
@@ -29,6 +30,7 @@ const MARCH_CORE: &[Part] = &[
     Part::Fragment(crate::shader::OCCUPANCY),
     Part::Fragment(crate::shader::VOLUME_WALK),
     Part::Fragment(crate::shader::RAY),
+    Part::Fragment(crate::shader::WAVEFRONT_CONTROL),
     Part::Fragment(crate::shader::MARCH),
 ];
 
@@ -143,10 +145,7 @@ impl VolumePass {
         let invalidate = wavefront_pipeline("wavefront_invalidate");
         let mut march_parts = vec![Part::Raw("enable wgpu_binding_array;\n")];
         march_parts.extend_from_slice(MARCH_CORE);
-        march_parts.extend_from_slice(&[
-            Part::Raw(crate::shader::WAVEFRONT_CONTROL),
-            Part::Raw(crate::shader::MARCH_COMPUTE),
-        ]);
+        march_parts.extend_from_slice(&[Part::Raw(crate::shader::MARCH_COMPUTE)]);
         let march_module = crate::shader::module(device, "grana.volume.march", &march_parts);
         let march = device.create_compute_pipeline(&ComputePipelineDescriptor {
             label: Some("grana.volume.march"),
@@ -173,6 +172,8 @@ impl VolumePass {
                     Part::Fragment(crate::shader::SCENE),
                     Part::Fragment(crate::shader::COLOR),
                     Part::Fragment(crate::shader::SETTLE_CONSTANTS),
+                    Part::Fragment(crate::shader::PROJECT),
+                    Part::Fragment(crate::shader::LANE),
                     Part::Fragment(crate::shader::OIT_KEY),
                     Part::Fragment(crate::shader::OIT_LAYERS),
                     Part::Lod,

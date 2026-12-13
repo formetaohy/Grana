@@ -2,21 +2,8 @@ const NO_ROW: u32 = 0xffffffffu;
 
 const PICK_LABEL: u32 = 3u;
 
-const LANE_EMPTY: f32 = -1.0e30;
-
 const MARCH_STARTED: u32 = 1u;
 const MARCH_DONE: u32 = 2u;
-
-struct MarchState {
-    cursor: f32,
-    edge: f32,
-    depth: f32,
-    spent: u32,
-    epoch: u32,
-    flags: u32,
-    proven: u32,
-    row: u32,
-}
 
 struct March {
     depth: f32,
@@ -33,17 +20,6 @@ struct PickOutput {
 @group(5) @binding(0) var<storage, read_write> lane_records: array<vec4<f32>>;
 
 var<private> lane_state: array<vec4<f32>, CHANNEL_LIMIT>;
-
-fn empty_lane(channel: u32) -> vec4<f32> {
-    let mode = channel_projection(channel);
-    if (mode == PROJECTION_BLEND) {
-        return vec4<f32>(0.0, 0.0, 0.0, 1.0);
-    }
-    if (mode == PROJECTION_SHADING) {
-        return vec4<f32>(0.0);
-    }
-    return vec4<f32>(0.0, 0.0, 0.0, LANE_EMPTY);
-}
 
 fn reset_lanes() {
     for (var channel = 0u; channel < CHANNEL_LIMIT; channel += 1u) {
@@ -62,27 +38,6 @@ fn lanes_shaded() -> bool {
     return shaded;
 }
 
-fn resolve_lane(channel: u32) -> vec4<f32> {
-    let held = lane_state[channel];
-    let mode = channel_projection(channel);
-    if (mode == PROJECTION_BLEND) {
-        return vec4<f32>(held.rgb, clamp(1.0 - held.a, 0.0, 1.0));
-    }
-    if (mode == PROJECTION_SHADING) {
-        return held;
-    }
-    if (held.a <= 0.5 * LANE_EMPTY) {
-        return vec4<f32>(0.0);
-    }
-    if (channel_categorical(channel)) {
-        let alpha = clamp(held.a, 0.0, 1.0) * channel_opacity(channel);
-        return vec4<f32>(held.rgb * alpha, alpha);
-    }
-    let value = held.a;
-    let alpha = project_alpha(channel, value);
-    return vec4<f32>(project_colour(channel, value) * alpha, alpha);
-}
-
 fn store_lanes(pixel: vec2<i32>) {
     let stride = lane_stride();
     let base = pixel_slot(pixel) * stride;
@@ -90,7 +45,7 @@ fn store_lanes(pixel: vec2<i32>) {
         if (!channel_active(channel)) {
             continue;
         }
-        lane_records[base + channel] = resolve_lane(channel);
+        lane_records[base + channel] = lane_state[channel];
     }
 }
 

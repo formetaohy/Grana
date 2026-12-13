@@ -6,11 +6,9 @@ struct TemporalData {
 
 @group(1) @binding(0) var<uniform> temporal: TemporalData;
 @group(1) @binding(1) var current: texture_2d<f32>;
-@group(1) @binding(2) var mean_first_read: texture_2d<f32>;
-@group(1) @binding(3) var mean_first_write: texture_storage_2d<rgba32float, write>;
-@group(1) @binding(4) var mean_second_read: texture_2d<f32>;
-@group(1) @binding(5) var mean_second_write: texture_storage_2d<rgba32float, write>;
-@group(1) @binding(6) var resolved_write: texture_storage_2d<rgba16float, write>;
+@group(1) @binding(2) var<storage, read_write> mean_first: array<vec4<f32>>;
+@group(1) @binding(3) var<storage, read_write> mean_second: array<vec4<f32>>;
+@group(1) @binding(4) var resolved_write: texture_storage_2d<rgba16float, write>;
 
 @group(2) @binding(0) var<storage, read_write> freeze_tiles: array<atomic<u32>>;
 @group(2) @binding(1) var<storage, read_write> settle_states: array<atomic<u32>>;
@@ -19,6 +17,13 @@ struct TemporalData {
 
 @group(3) @binding(1) var<storage, read> wavefront: array<u32>;
 @group(3) @binding(2) var<storage, read> control: Control;
+
+fn wavefront_slot(serial: u32) -> u32 {
+    if (control.mode == CONTROL_IDENTITY) {
+        return serial;
+    }
+    return wavefront[serial];
+}
 
 const COUNT_SHIFT: u32 = 16u;
 const COUNT_LIMIT: u32 = 0xffffu;
@@ -50,6 +55,7 @@ fn cs_main(
                 atomicSub(&freeze_tiles[tiled], 1u);
             }
             atomicStore(&settle_states[slot], SETTLE_LIVE);
+            atomicStore(&stream_counts[slot], 0u);
             textureStore(resolved_write, pixel, textureLoad(current, pixel, 0));
             continue;
         }
@@ -70,13 +76,13 @@ fn cs_main(
         let ceiling = max(u32(temporal.limit.x + 0.5), 2u) - 1u;
         let next_first = min(count_first, ceiling) + select(0u, 1u, first_stream);
         let next_second = min(count_second, ceiling) + select(0u, 1u, !first_stream);
-        let mean_first = mix(
-            textureLoad(mean_first_read, pixel, 0),
+        let mixed_first = mix(
+            mean_first[slot],
             colour,
             select(0.0, 1.0 / f32(next_first), first_stream),
         );
-        let mean_second = mix(
-            textureLoad(mean_second_read, pixel, 0),
+        let mixed_second = mix(
+            mean_second[slot],
             colour,
             select(0.0, 1.0 / f32(next_second), !first_stream),
         );
@@ -94,12 +100,12 @@ fn cs_main(
         stream_squares[slot * 4u + 1u] = first_cross;
         stream_squares[slot * 4u + 2u] = second_square;
         stream_squares[slot * 4u + 3u] = second_cross;
-        textureStore(mean_first_write, pixel, mean_first);
-        textureStore(mean_second_write, pixel, mean_second);
+        mean_first[slot] = mixed_first;
+        mean_second[slot] = mixed_second;
         textureStore(
             resolved_write,
             pixel,
-            combine(mean_first, next_first, mean_second, next_second),
+            combine(mixed_first, next_first, mixed_second, next_second),
         );
         atomicStore(&stream_counts[slot], next_first | (next_second << COUNT_SHIFT));
     }

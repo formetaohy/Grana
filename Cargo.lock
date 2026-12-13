@@ -3675,6 +3675,7 @@ dependencies = [
  "hdf5-pure",
  "lerc-rs",
  "lz4_flex 0.14.0",
+ "num-complex",
  "openreadout-core",
  "openreadout-em",
  "openreadout-hcs",

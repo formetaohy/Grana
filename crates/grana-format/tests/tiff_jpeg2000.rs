@@ -169,6 +169,54 @@ fn jpeg_attempt(path: &std::path::Path) -> Result<VoxelData, String> {
         .map_err(|error| format!("{error:?}"))
 }
 
+fn jpeg_rgb(path: &std::path::Path, channel: usize) -> VoxelData {
+    let image = Image::open(path, 0).expect("the fixture TIFF opens");
+    image
+        .read_region(0, 0, channel, 0..6, 0..4, 0..1)
+        .expect("the fixture region reads")
+}
+
+fn expected_rgb(raw: &[u8], channel: usize) -> VoxelData {
+    VoxelData::U8(
+        raw.as_chunks::<3>()
+            .0
+            .iter()
+            .map(|pixel| pixel[channel])
+            .collect(),
+    )
+}
+
+#[test]
+fn ojpeg_rgb_reads_like_jpeg() {
+    ledger();
+    let rgb = include_bytes!("fixtures/czi-jpeg-rgb.jpg");
+    let raw = include_bytes!("fixtures/czi-jpeg-rgb.raw");
+    let root = dir("ojpeg-rgb");
+    let legacy = root.join("legacy.tiff");
+    std::fs::write(&legacy, tiff(6, 4, 8, 6, 2, 3, rgb)).unwrap();
+    let modern = root.join("modern.tiff");
+    std::fs::write(&modern, tiff(6, 4, 8, 7, 2, 3, rgb)).unwrap();
+    for channel in 0..3 {
+        let expected = expected_rgb(raw, channel);
+        assert_eq!(jpeg_rgb(&legacy, channel), expected);
+        assert_eq!(jpeg_rgb(&modern, channel), expected);
+    }
+}
+
+#[test]
+fn ojpeg_gray_reads() {
+    ledger();
+    let gray = include_bytes!("fixtures/czi-jpeg-gray.jpg");
+    let raw = include_bytes!("fixtures/czi-jpeg-gray.raw");
+    let path = dir("ojpeg-gray").join("gray.tiff");
+    std::fs::write(&path, tiff(6, 4, 8, 6, 1, 1, gray)).unwrap();
+    let image = Image::open(&path, 0).expect("the fixture TIFF opens");
+    let data = image
+        .read_region(0, 0, 0, 0..6, 0..4, 0..1)
+        .expect("the fixture region reads");
+    assert_eq!(data, VoxelData::U8(raw.to_vec()));
+}
+
 #[test]
 fn jpeg_stream_components_must_match_the_declared_samples() {
     ledger();

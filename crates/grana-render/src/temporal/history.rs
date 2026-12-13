@@ -2,8 +2,6 @@ use wgpu::{Buffer, BufferDescriptor, BufferUsages, Device, Texture, TextureUsage
 
 use crate::target::{SCENE_FORMAT, image, view};
 
-pub(crate) const MEAN_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba32Float;
-
 pub(crate) const STREAM_BYTES: u64 = 16;
 
 pub(crate) const STATES_BYTES: u64 = 4;
@@ -17,17 +15,14 @@ pub(crate) const RESOLVED_BYTES: u64 = 8;
 pub(crate) const TILE_SIDE: u32 = 16;
 
 pub(crate) struct History {
-    first: [Texture; 2],
-    first_views: [TextureView; 2],
-    second: [Texture; 2],
-    second_views: [TextureView; 2],
+    first: Buffer,
+    second: Buffer,
     states: Buffer,
     counts: Buffer,
     tiles: Buffer,
     squares: Buffer,
     resolved: Texture,
     resolved_view: TextureView,
-    read: usize,
 }
 
 impl History {
@@ -36,15 +31,17 @@ impl History {
             size[0] > 0 && size[1] > 0,
             "a temporal history covers a positive surface"
         );
-        let usage = TextureUsages::TEXTURE_BINDING
-            | TextureUsages::STORAGE_BINDING
-            | TextureUsages::COPY_SRC;
-        let first = [0, 1].map(|_| image(device, "grana.temporal.first", size, MEAN_FORMAT, usage));
-        let first_views = [view(&first[0]), view(&first[1])];
-        let second =
-            [0, 1].map(|_| image(device, "grana.temporal.second", size, MEAN_FORMAT, usage));
-        let second_views = [view(&second[0]), view(&second[1])];
         let pixels = u64::from(size[0]) * u64::from(size[1]);
+        let streams = |label: &'static str| {
+            device.create_buffer(&BufferDescriptor {
+                label: Some(label),
+                size: pixels * STREAM_BYTES,
+                usage: BufferUsages::STORAGE | BufferUsages::COPY_SRC,
+                mapped_at_creation: false,
+            })
+        };
+        let first = streams("grana.temporal.first");
+        let second = streams("grana.temporal.second");
         let states = device.create_buffer(&BufferDescriptor {
             label: Some("grana.temporal.states"),
             size: pixels * STATES_BYTES,
@@ -82,52 +79,29 @@ impl History {
         let resolved_view = view(&resolved);
         Self {
             first,
-            first_views,
             second,
-            second_views,
             states,
             counts,
             tiles,
             squares,
             resolved,
             resolved_view,
-            read: 0,
         }
     }
 
     pub(crate) fn size(size: [u32; 2]) -> u64 {
         let pixels = u64::from(size[0]) * u64::from(size[1]);
         let tiles = u64::from(size[0].div_ceil(TILE_SIDE) * size[1].div_ceil(TILE_SIDE));
-        pixels * (4 * STREAM_BYTES + STATES_BYTES + COUNT_BYTES + SQUARES_BYTES + RESOLVED_BYTES)
+        pixels * (2 * STREAM_BYTES + STATES_BYTES + COUNT_BYTES + SQUARES_BYTES + RESOLVED_BYTES)
             + tiles * 4
     }
 
-    pub(crate) fn read_index(&self) -> usize {
-        self.read
+    pub(crate) fn first(&self) -> &Buffer {
+        &self.first
     }
 
-    pub(crate) fn read_first(&self) -> &TextureView {
-        &self.first_views[self.read]
-    }
-
-    pub(crate) fn write_first(&self) -> &TextureView {
-        &self.first_views[1 - self.read]
-    }
-
-    pub(crate) fn read_second(&self) -> &TextureView {
-        &self.second_views[self.read]
-    }
-
-    pub(crate) fn write_second(&self) -> &TextureView {
-        &self.second_views[1 - self.read]
-    }
-
-    pub(crate) fn first_texture(&self) -> &Texture {
-        &self.first[self.read]
-    }
-
-    pub(crate) fn second_texture(&self) -> &Texture {
-        &self.second[self.read]
+    pub(crate) fn second(&self) -> &Buffer {
+        &self.second
     }
 
     pub(crate) fn states(&self) -> &Buffer {
@@ -152,9 +126,5 @@ impl History {
 
     pub(crate) fn resolved_texture(&self) -> &Texture {
         &self.resolved
-    }
-
-    pub(crate) fn advance(&mut self) {
-        self.read = 1 - self.read;
     }
 }

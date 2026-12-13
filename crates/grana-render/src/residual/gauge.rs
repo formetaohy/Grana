@@ -1,9 +1,9 @@
-use grana_gpu::layout::{storage, texel, uniform};
+use grana_gpu::layout::{storage, uniform};
 use grana_gpu::{Pipelines, Poll, Readback};
 use wgpu::{
-    BindGroupDescriptor, BindGroupEntry, BindGroupLayout, BindGroupLayoutDescriptor,
-    BindingResource, Buffer, BufferDescriptor, BufferUsages, CommandEncoder, ComputePassDescriptor,
-    ComputePipeline, Device, PipelineLayoutDescriptor, ShaderStages, util::DeviceExt,
+    BindGroupDescriptor, BindGroupEntry, BindGroupLayout, BindGroupLayoutDescriptor, Buffer,
+    BufferDescriptor, BufferUsages, CommandEncoder, ComputePassDescriptor, ComputePipeline, Device,
+    PipelineLayoutDescriptor, ShaderStages, util::DeviceExt,
 };
 
 use super::QUANTUM;
@@ -103,9 +103,9 @@ impl Gauge {
             label: Some("grana.residual.layout"),
             entries: &[
                 uniform(0, ShaderStages::COMPUTE),
-                texel(1, ShaderStages::COMPUTE),
+                storage(1, ShaderStages::COMPUTE, true),
                 storage(2, ShaderStages::COMPUTE, true),
-                texel(3, ShaderStages::COMPUTE),
+                storage(3, ShaderStages::COMPUTE, true),
                 storage(4, ShaderStages::COMPUTE, false),
                 storage(5, ShaderStages::COMPUTE, true),
                 storage(6, ShaderStages::COMPUTE, true),
@@ -181,7 +181,7 @@ impl Gauge {
                 },
                 BindGroupEntry {
                     binding: 1,
-                    resource: BindingResource::TextureView(history.read_first()),
+                    resource: history.first().as_entire_binding(),
                 },
                 BindGroupEntry {
                     binding: 2,
@@ -189,7 +189,7 @@ impl Gauge {
                 },
                 BindGroupEntry {
                     binding: 3,
-                    resource: BindingResource::TextureView(history.read_second()),
+                    resource: history.second().as_entire_binding(),
                 },
                 BindGroupEntry {
                     binding: 4,

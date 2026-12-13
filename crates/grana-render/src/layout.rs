@@ -299,31 +299,14 @@ impl Layouts {
                 storage(1, ShaderStages::COMPUTE, false),
                 storage(2, ShaderStages::COMPUTE, false),
                 storage(3, ShaderStages::COMPUTE, false),
+                storage(4, ShaderStages::COMPUTE, false),
             ],
         });
         let wavefront_settle = device.create_bind_group_layout(&BindGroupLayoutDescriptor {
             label: Some("grana.wavefront.settle.layout"),
             entries: &[
-                BindGroupLayoutEntry {
-                    binding: 0,
-                    visibility: ShaderStages::COMPUTE,
-                    ty: BindingType::Texture {
-                        sample_type: TextureSampleType::Float { filterable: false },
-                        view_dimension: TextureViewDimension::D2,
-                        multisampled: false,
-                    },
-                    count: None,
-                },
-                BindGroupLayoutEntry {
-                    binding: 1,
-                    visibility: ShaderStages::COMPUTE,
-                    ty: BindingType::Texture {
-                        sample_type: TextureSampleType::Float { filterable: false },
-                        view_dimension: TextureViewDimension::D2,
-                        multisampled: false,
-                    },
-                    count: None,
-                },
+                storage(0, ShaderStages::COMPUTE, true),
+                storage(1, ShaderStages::COMPUTE, true),
             ],
         });
         let wavefront_march = device.create_bind_group_layout(&BindGroupLayoutDescriptor {
@@ -334,7 +317,6 @@ impl Layouts {
                 storage(2, ShaderStages::COMPUTE, true),
                 storage_texture(3, ShaderStages::COMPUTE),
                 storage(4, ShaderStages::COMPUTE, false),
-                storage(5, ShaderStages::COMPUTE, false),
             ],
         });
         let volume_march = device.create_pipeline_layout(&PipelineLayoutDescriptor {

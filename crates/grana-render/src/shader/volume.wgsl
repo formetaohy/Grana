@@ -55,7 +55,7 @@ fn lane_projected(at: vec2<i32>) -> vec4<f32> {
         if (!channel_active(channel)) {
             continue;
         }
-        let lane = lane_records[base + channel];
+        let lane = resolve_lane(channel, lane_records[base + channel]);
         colour += held * lane.rgb;
         held *= 1.0 - clamp(lane.a, 0.0, 1.0);
     }

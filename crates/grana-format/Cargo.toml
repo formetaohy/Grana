@@ -22,6 +22,7 @@ fax = { workspace = true }
 flate2 = { workspace = true }
 hdf5-pure = { workspace = true }
 lz4_flex = { workspace = true }
+num-complex = "0.4"
 openreadout-core = { workspace = true }
 openreadout-em = { workspace = true }
 openreadout-hcs = { workspace = true }

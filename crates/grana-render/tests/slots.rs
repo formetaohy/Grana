@@ -1002,3 +1002,103 @@ fn settled_frame_freezes_and_recovers() {
         "the recovered picture holds content"
     );
 }
+
+#[test]
+fn motion_restarts_stream_statistics() {
+    let Some(headless) = Headless::shared().ok() else {
+        return;
+    };
+    let Some(stage) = arena() else {
+        return;
+    };
+    let device = &headless.device;
+    let queue = &headless.queue;
+    let pyramid = stage.image.pyramid().clone();
+    let budget = headless.ledger().total();
+    let world = stage.scene.dataset.world_size();
+    let mut camera = Camera::new(35.0);
+    camera.fit(world, 1.0);
+    let (_texture, view) = draw_texture(device);
+    let mut renderer = renderer(&headless);
+    renderer
+        .set_dataset(device, &pyramid, budget, SIZE, grana_render::Demand::full())
+        .expect("the renderer holds the fixture dataset");
+    let mut cache = Cache::new();
+    let settled = {
+        let mut bench = Bench {
+            renderer: &mut renderer,
+            device,
+            queue,
+            stage: &stage,
+            cache: &mut cache,
+            target: &view,
+        };
+        bench.converge(SlotId::PRIMARY, &camera, stage.scene.time())
+    };
+    assert!(
+        settled.terminal(),
+        "the judged frame converges before the camera moves: {settled:?}"
+    );
+    let mut shifted = camera.clone();
+    shifted.orbit(Vec2::new(0.2, 0.0));
+    let mut last = FrameInfo::default();
+    for _ in 0..6 {
+        let mut packed = Vec::new();
+        let info = {
+            let mut bench = Bench {
+                renderer: &mut renderer,
+                device,
+                queue,
+                stage: &stage,
+                cache: &mut cache,
+                target: &view,
+            };
+            let info = bench.draw_with(
+                SlotId::PRIMARY,
+                &shifted,
+                stage.scene.time(),
+                Delivery::IMMEDIATE,
+            );
+            bench.pump(&mut packed);
+            info
+        };
+        last = info;
+    }
+    let streams = renderer
+        .read_streams(device, queue, SlotId::PRIMARY)
+        .expect("the accumulated frame reads its stream statistics");
+    assert_eq!(streams.size(), SIZE, "the stream grid covers the view");
+    let pixels = streams.pixels();
+    assert_eq!(
+        streams.counts().len(),
+        pixels,
+        "every view pixel holds a stream count pair"
+    );
+    let mut accumulated = 0usize;
+    let mut violations = Vec::new();
+    for (pixel, counts) in streams.counts().iter().enumerate() {
+        let total = (counts & 0xffff) + (counts >> 16);
+        if total == 0 {
+            continue;
+        }
+        accumulated += 1;
+        if total > last.accumulated {
+            violations.push((pixel, total));
+        }
+    }
+    assert!(
+        accumulated > 0,
+        "some pixels accumulated fresh samples after the camera moved"
+    );
+    assert!(
+        violations.is_empty(),
+        "stream statistics restart with the camera pose: {} pixels carry {} stale samples beyond the {} frames drawn since the move",
+        violations.len(),
+        violations
+            .iter()
+            .map(|(_, total)| *total)
+            .max()
+            .unwrap_or(0),
+        last.accumulated
+    );
+}

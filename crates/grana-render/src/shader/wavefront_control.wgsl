@@ -14,11 +14,28 @@ const CONTROL_IDENTITY: u32 = 0u;
 
 const CONTROL_COMPACTED: u32 = 1u;
 
-fn wavefront_slot(serial: u32) -> u32 {
-    if (control.mode == CONTROL_IDENTITY) {
-        return serial;
-    }
-    return wavefront[serial];
+struct MarchState {
+    cursor: f32,
+    edge: f32,
+    depth: f32,
+    spent: u32,
+    epoch: u32,
+    flags: u32,
+    proven: u32,
+    row: u32,
+}
+
+fn fresh_march() -> MarchState {
+    var state: MarchState;
+    state.cursor = 0.0;
+    state.edge = 0.0;
+    state.depth = 0.0;
+    state.spent = 0u;
+    state.epoch = 0u;
+    state.flags = 0u;
+    state.proven = 0u;
+    state.row = 0xffffffffu;
+    return state;
 }
 
 const MARCH_TILE: u32 = 64u;

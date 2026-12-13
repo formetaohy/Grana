@@ -12,9 +12,9 @@ struct Tally {
 }
 
 @group(0) @binding(0) var<uniform> limit: Limit;
-@group(0) @binding(1) var mean_first: texture_2d<f32>;
+@group(0) @binding(1) var<storage, read> mean_first: array<vec4<f32>>;
 @group(0) @binding(2) var<storage, read> settle_states: array<u32>;
-@group(0) @binding(3) var mean_second: texture_2d<f32>;
+@group(0) @binding(3) var<storage, read> mean_second: array<vec4<f32>>;
 @group(0) @binding(4) var<storage, read_write> tally: Tally;
 @group(0) @binding(5) var<storage, read> stream_counts: array<u32>;
 @group(0) @binding(6) var<storage, read> stream_squares: array<vec4<f32>>;
@@ -36,14 +36,13 @@ fn gauge(@builtin(global_invocation_id) id: vec3<u32>) {
     }
     let local = at - limit.region.xy;
     let slot = local.y * limit.region.z + local.x;
-    let pixel = vec2<i32>(at);
     let state = settle_states[slot];
     if ((state & SETTLE_STATE_MASK) >= SETTLE_FROZEN) {
         atomicAdd(&tally.frozen, 1u);
         return;
     }
-    let first = textureLoad(mean_first, pixel, 0);
-    let second = textureLoad(mean_second, pixel, 0);
+    let first = mean_first[slot];
+    let second = mean_second[slot];
     if (measurable(f32(stream_count(slot, 0u)), f32(stream_count(slot, 1u)))) {
         let error = split_error(first, second, limit.scale.y, limit.scale.x, limit.flags.x > 0.5);
         if (error <= limit.scale.z) {

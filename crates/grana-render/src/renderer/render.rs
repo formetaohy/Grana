@@ -665,9 +665,6 @@ impl Renderer {
             .scene
             .write_frame(transfer, encoder, slot as usize, data);
         info.rebuilt = prepared.rebuilt;
-        if !prepared.ready {
-            return;
-        }
         if target.temporal.is_some() && target.wavefront.is_some() && data.jitter[2] < 0.5 {
             let stats = target.stats(device, layouts);
             let settle = target.settle(device, layouts);
@@ -682,6 +679,9 @@ impl Renderer {
                 &settle,
                 wavefront,
             );
+        }
+        if !prepared.ready {
+            return;
         }
         if let Some(passes) = meshes.as_mut() {
             passes.write_uniforms(transfer, encoder, slot as usize, &data, frame.scene.shading);
@@ -786,7 +786,7 @@ impl Renderer {
             ..
         } = self;
         let info = infos.entry(current).or_default();
-        let (Some(resources), true) = (resources.as_ref(), prepared.ready) else {
+        let Some(resources) = resources.as_ref() else {
             info.fading = false;
             return;
         };
@@ -796,9 +796,12 @@ impl Renderer {
             return;
         }
         let valid = !prepared.started.resets_accumulation();
+        if valid && !prepared.ready {
+            return;
+        }
         let measure = frame.delivery.judges() && target.accumulated >= crate::residual::SCAN_FLOOR;
         let stream = target.phase % 2 == 1;
-        if valid && prepared.invalidate && target.wavefront.is_some() {
+        if prepared.ready && valid && prepared.invalidate && target.wavefront.is_some() {
             let stats = target.stats(device, layouts);
             let settle = target.settle(device, layouts);
             let wavefront = target
@@ -826,7 +829,7 @@ impl Renderer {
             valid,
             stream,
         });
-        if valid && measure {
+        if prepared.ready && valid && measure {
             if target.wavefront.is_none() {
                 return;
             }
