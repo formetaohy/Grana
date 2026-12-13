@@ -272,6 +272,10 @@ impl Delivery {
     pub fn depth(self) -> u32 {
         self.budget
     }
+
+    pub(crate) fn interactive(self) -> bool {
+        !self.reproducible
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -1850,6 +1854,9 @@ impl Renderer {
             .targets
             .current(slot)
             .ok_or_else(|| "a drawn frame holds no target".to_string())?;
+        if target.evacuated {
+            return Err("a converged frame released its stream history".to_string());
+        }
         let history = target
             .temporal
             .as_ref()

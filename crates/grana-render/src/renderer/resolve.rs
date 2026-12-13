@@ -20,7 +20,7 @@ pub(super) fn stats_group(
     device: &Device,
     layouts: &Layouts,
     history: &temporal::History,
-    lanes: &crate::lane::Lanes,
+    march: &wgpu::Buffer,
 ) -> BindGroup {
     device.create_bind_group(&wgpu::BindGroupDescriptor {
         label: Some("grana.temporal.stats.group"),
@@ -44,7 +44,7 @@ pub(super) fn stats_group(
             },
             wgpu::BindGroupEntry {
                 binding: 4,
-                resource: lanes.states().as_entire_binding(),
+                resource: march.as_entire_binding(),
             },
         ],
     })

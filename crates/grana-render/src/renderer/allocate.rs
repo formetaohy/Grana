@@ -26,14 +26,14 @@ pub(super) fn targets(
         target.surface = None;
         target.objects = None;
     }
-    if manifest.temporal {
+    if manifest.temporal && !target.evacuated {
         if target.wavefront.is_none() {
             target.wavefront = Some(crate::wavefront::Wavefront::new(device, layouts, size));
         }
-    } else {
+    } else if !manifest.temporal {
         target.wavefront = None;
     }
-    if manifest.volume {
+    if manifest.volume && !target.evacuated {
         if target.volume.is_none() {
             let volume = crate::target::Volume::new(device, &layouts.volume_read, size);
             target.volume = Some(volume);
@@ -46,7 +46,7 @@ pub(super) fn targets(
         if stale {
             target.lane = Some(crate::lane::Lanes::new(device, layouts, size, lanes));
         }
-    } else {
+    } else if !manifest.volume {
         target.volume = None;
         target.lane = None;
     }
@@ -60,4 +60,38 @@ pub(super) fn targets(
         target.oit = None;
     }
     Ok(())
+}
+
+pub(super) fn rematerialize(
+    device: &Device,
+    layouts: &Layouts,
+    target: &mut FrameTarget,
+    manifest: crate::budget::Manifest,
+) {
+    if !target.evacuated {
+        return;
+    }
+    let size = target.size;
+    if manifest.temporal {
+        target.wavefront = Some(crate::wavefront::Wavefront::new(device, layouts, size));
+        target
+            .temporal
+            .as_mut()
+            .expect("an evacuated frame keeps its temporal history")
+            .rematerialize(device);
+    }
+    if manifest.volume {
+        target.volume = Some(crate::target::Volume::new(
+            device,
+            &layouts.volume_read,
+            size,
+        ));
+        target.lane = Some(crate::lane::Lanes::new(
+            device,
+            layouts,
+            size,
+            manifest.lanes.max(1),
+        ));
+    }
+    target.rematerialize();
 }

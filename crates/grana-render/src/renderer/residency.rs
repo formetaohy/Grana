@@ -213,6 +213,7 @@ pub(super) struct FrameTarget {
     pub(super) lane: Option<crate::lane::Lanes>,
     pub(super) wavefront: Option<crate::wavefront::Wavefront>,
     stats: Option<BindGroup>,
+    empty_march: Option<wgpu::Buffer>,
     compose: Option<BindGroup>,
     settle: Option<BindGroup>,
     temporal_groups: [Option<BindGroup>; crate::table::SAMPLE_SLOTS],
@@ -229,6 +230,7 @@ pub(super) struct FrameTarget {
     pub(super) window: Option<Window>,
     pub(super) accumulated: u32,
     pub(super) phase: u32,
+    pub(super) evacuated: bool,
     pub(super) restyle: super::restyle::Restyle,
 }
 
@@ -281,6 +283,7 @@ impl FrameTarget {
             lane: None,
             wavefront: None,
             stats: None,
+            empty_march: None,
             compose: None,
             settle: None,
             temporal_groups: std::array::from_fn(|_| None),
@@ -297,8 +300,41 @@ impl FrameTarget {
             window: None,
             accumulated: 0,
             phase: 0,
+            evacuated: false,
             restyle: super::restyle::Restyle::default(),
         }
+    }
+
+    pub(super) fn evacuate(&mut self) -> u64 {
+        if self.evacuated {
+            return 0;
+        }
+        let before = self.bytes();
+        let Some(history) = self.temporal.as_mut() else {
+            return 0;
+        };
+        if !history.evacuate() {
+            return 0;
+        }
+        self.wavefront = None;
+        self.lane = None;
+        self.volume = None;
+        self.stats = None;
+        self.compose = None;
+        self.settle = None;
+        self.temporal_groups = std::array::from_fn(|_| None);
+        self.evacuated = true;
+        let freed = before - self.bytes();
+        grana_log::info!(
+            target: "grana::render",
+            freed = freed,
+            "a converged frame releases its accumulation state"
+        );
+        freed
+    }
+
+    pub(super) fn rematerialize(&mut self) {
+        self.evacuated = false;
     }
 
     pub(super) fn objects(&mut self, device: &Device, layouts: &Layouts) -> BindGroup {
@@ -333,15 +369,27 @@ impl FrameTarget {
 
     pub(super) fn stats(&mut self, device: &Device, layouts: &Layouts) -> BindGroup {
         if self.stats.is_none() {
+            let march = match self.lane.as_ref() {
+                Some(lanes) => lanes.states().clone(),
+                None => self
+                    .empty_march
+                    .get_or_insert_with(|| {
+                        device.create_buffer(&wgpu::BufferDescriptor {
+                            label: Some("grana.temporal.empty.march"),
+                            size: crate::lane::MARCH_STATE_BYTES,
+                            usage: wgpu::BufferUsages::STORAGE,
+                            mapped_at_creation: false,
+                        })
+                    })
+                    .clone(),
+            };
             let history = self
                 .temporal
                 .as_ref()
                 .expect("a temporal frame holds its history");
-            let lanes = self
-                .lane
-                .as_ref()
-                .expect("a temporal frame holds its lanes");
-            self.stats = Some(super::resolve::stats_group(device, layouts, history, lanes));
+            self.stats = Some(super::resolve::stats_group(
+                device, layouts, history, &march,
+            ));
         }
         self.stats
             .as_ref()
@@ -448,7 +496,7 @@ impl FrameTarget {
             + self
                 .temporal
                 .as_ref()
-                .map_or(0, |_| crate::temporal::History::size(self.size));
+                .map_or(0, crate::temporal::History::bytes);
         if let Some(fade) = self.fade.as_ref() {
             total += fade.bytes();
         }

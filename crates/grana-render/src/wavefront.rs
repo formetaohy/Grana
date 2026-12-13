@@ -138,6 +138,12 @@ impl Wavefront {
         self.tiles_count().div_ceil(64).min(GROUP_LIMIT)
     }
 
+    pub(crate) fn pixel_groups(&self) -> u32 {
+        ((self.pixels.size() / 4) as u32)
+            .div_ceil(64)
+            .min(GROUP_LIMIT)
+    }
+
     fn tiles_count(&self) -> u32 {
         (self.tiles.size() / 4) as u32
     }

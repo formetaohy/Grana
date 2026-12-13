@@ -79,6 +79,7 @@ pub(crate) struct VolumePass {
     compact: ComputePipeline,
     finalize: ComputePipeline,
     invalidate: ComputePipeline,
+    reunite: ComputePipeline,
     march: ComputePipeline,
     composite: RenderPipeline,
     slice: RenderPipeline,
@@ -143,6 +144,7 @@ impl VolumePass {
         let compact = wavefront_pipeline("wavefront_compact");
         let finalize = wavefront_pipeline("wavefront_finalize");
         let invalidate = wavefront_pipeline("wavefront_invalidate");
+        let reunite = wavefront_pipeline("wavefront_reunite");
         let mut march_parts = vec![Part::Raw("enable wgpu_binding_array;\n")];
         march_parts.extend_from_slice(MARCH_CORE);
         march_parts.extend_from_slice(&[Part::Raw(crate::shader::MARCH_COMPUTE)]);
@@ -221,11 +223,32 @@ impl VolumePass {
             compact,
             finalize,
             invalidate,
+            reunite,
             march,
             composite,
             slice,
             pick,
         }
+    }
+
+    pub(crate) fn reunite(
+        &self,
+        encoder: &mut CommandEncoder,
+        scene: &BindGroup,
+        stats: &BindGroup,
+        settle: &BindGroup,
+        wavefront: &crate::wavefront::Wavefront,
+    ) {
+        let mut pass = encoder.begin_compute_pass(&ComputePassDescriptor {
+            label: Some("grana.wavefront.reunite.pass"),
+            timestamp_writes: None,
+        });
+        pass.set_pipeline(&self.reunite);
+        pass.set_bind_group(0, scene, &[]);
+        pass.set_bind_group(1, wavefront.build(), &[]);
+        pass.set_bind_group(2, stats, &[]);
+        pass.set_bind_group(3, settle, &[]);
+        pass.dispatch_workgroups(wavefront.pixel_groups(), 1, 1);
     }
 
     pub(crate) fn invalidate(

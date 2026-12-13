@@ -58,6 +58,9 @@ var<workgroup> halo: array<u32, HALO_SIDE * HALO_SIDE>;
 
 fn certified(slot: u32) -> bool {
     let held = atomicLoad(&settle_states[slot]);
+    if ((held & SETTLE_STATE_MASK) >= SETTLE_FROZEN) {
+        return (held & SETTLE_CERTIFIED) != 0u;
+    }
     return settle_mass(wavefront_pixel(slot)) <= 0.0
         && (held & SETTLE_PROVEN) != 0u
         && (held & SETTLE_BLOCKED) == 0u;
@@ -108,7 +111,7 @@ fn settle_freeze(slot: u32, pixel: vec2<i32>, empty: bool) {
         && settle_mass(pixel) <= 0.0
         && (held & SETTLE_PROVEN) != 0u
         && (held & SETTLE_BLOCKED) == 0u) {
-        atomicStore(&settle_states[slot], SETTLE_FROZEN | SETTLE_PROVEN);
+        atomicStore(&settle_states[slot], SETTLE_FROZEN | SETTLE_PROVEN | SETTLE_CERTIFIED);
         atomicAdd(&freeze_tiles[freeze_tile_index(slot)], 1u);
         return;
     }
@@ -142,7 +145,11 @@ fn settle_freeze(slot: u32, pixel: vec2<i32>, empty: bool) {
             settle_mark(slot, SETTLE_CANDIDATE);
             return;
         }
+        let documented = certified(slot);
         settle_mark(slot, SETTLE_FROZEN);
+        if (documented) {
+            atomicOr(&settle_states[slot], SETTLE_CERTIFIED);
+        }
         atomicAdd(&freeze_tiles[tiled], 1u);
         return;
     }
@@ -207,6 +214,22 @@ fn wavefront_invalidate(
             march_states[source] = fresh_march();
         }
         atomicStore(&freeze_tiles[tile], 0u);
+    }
+}
+
+@compute @workgroup_size(64)
+fn wavefront_reunite(
+    @builtin(global_invocation_id) id: vec3<u32>,
+    @builtin(num_workgroups) groups: vec3<u32>,
+) {
+    let stride = groups.x * 64u;
+    for (var slot = id.x; slot < arrayLength(&settle_states); slot = slot + stride) {
+        let held = atomicLoad(&settle_states[slot]);
+        if ((held & SETTLE_STATE_MASK) >= SETTLE_FROZEN) {
+            continue;
+        }
+        atomicStore(&settle_states[slot], SETTLE_LIVE);
+        march_states[slot] = fresh_march();
     }
 }
 

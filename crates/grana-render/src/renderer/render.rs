@@ -146,6 +146,9 @@ impl Renderer {
             self.info_mut().drawn = true;
             self.info_mut().composed = true;
             self.info_mut().refinement = refinement;
+            if frame.delivery.interactive() {
+                target.evacuate();
+            }
             self.transferred += self.transfer.finish(&encoder);
             self.info_mut().submissions += 1;
             queue.submit([encoder.finish()]);
@@ -320,6 +323,7 @@ impl Renderer {
             pipelines,
             layers: layer_limit,
             transfer,
+            volume,
             ..
         } = self;
         let info = infos.entry(current).or_default();
@@ -527,6 +531,32 @@ impl Renderer {
         let invalidations =
             self.invalidations
                 .rasterize(self.current, frame.time, projection, frame.size);
+        if target.evacuated
+            && (!quiet
+                || invalidations.is_some()
+                || self
+                    .residuals
+                    .get(&current)
+                    .and_then(crate::residual::Residual::stamp)
+                    != Some(stamp))
+        {
+            allocate::rematerialize(device, layouts, target, manifest);
+            if manifest.temporal && target.wavefront.is_some() && target.lane.is_some() {
+                let stats = target.stats(device, layouts);
+                let settle = target.settle(device, layouts);
+                let wavefront = target
+                    .wavefront
+                    .as_ref()
+                    .expect("a rematerialized frame holds its wavefront");
+                volume.reunite(
+                    encoder,
+                    resources.scene.group(0),
+                    &stats,
+                    &settle,
+                    wavefront,
+                );
+            }
+        }
         let invalidate = match (invalidations, target.wavefront.as_ref()) {
             (Some(bitmap), Some(wavefront)) => {
                 transfer.buffer(
