@@ -204,7 +204,10 @@ impl Slicer<'_> {
         grana_log::info!(
             target: "grana::segment",
             peak = plan.bytes(),
-            measured = self.ledger.measured(),
+            measured = self
+                .ledger
+                .measured()
+                .map_or(0, |usage| usage.local()),
             allowance = self.ledger.total(),
             "the segmentation reserves the graphics memory its block needs"
         );

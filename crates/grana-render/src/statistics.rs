@@ -3,6 +3,10 @@ pub struct Statistics {
     pub(crate) plans: u64,
     pub(crate) waits: u64,
     pub(crate) uploads: u64,
+    pub(crate) rewritten: u64,
+    pub(crate) churned: u64,
+    pub(crate) denied: u64,
+    pub(crate) dropped: u64,
     pub(crate) superseded: u64,
     pub(crate) discarded: u64,
     pub(crate) evictions: u64,
@@ -36,12 +40,32 @@ impl Statistics {
         self.uploads
     }
 
+    pub fn rewritten(&self) -> u64 {
+        self.rewritten
+    }
+
+    pub fn churned(&self) -> u64 {
+        self.churned
+    }
+
+    pub fn denied(&self) -> u64 {
+        self.denied
+    }
+
+    pub fn dropped(&self) -> u64 {
+        self.dropped
+    }
+
     pub fn superseded(&self) -> u64 {
         self.superseded
     }
 
     pub fn discarded(&self) -> u64 {
         self.discarded
+    }
+
+    pub fn evictions(&self) -> u64 {
+        self.evictions
     }
 
     pub fn copies(&self) -> u64 {

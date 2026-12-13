@@ -149,6 +149,7 @@ pub struct Session {
     reads_dropped: u64,
     decode_reported: Option<Instant>,
     bricks: Vec<(BrickRequest, PackedBrick)>,
+    queued: RequestSet,
     pending: Option<Pending>,
     inquiry: Option<Inquiry>,
     answer: Option<Answer>,
@@ -259,6 +260,7 @@ impl Session {
             reads_dropped: 0,
             decode_reported: None,
             bricks: Vec::new(),
+            queued: RequestSet::new(),
             pending: None,
             inquiry: None,
             answer: None,
@@ -416,6 +418,7 @@ impl Session {
         self.abandoned.clear();
         self.retries.clear();
         self.bricks.clear();
+        self.queued.clear();
         self.shelf.clear();
     }
 
@@ -742,6 +745,7 @@ impl Session {
     }
     pub fn take_bricks(&mut self, budget: u64) -> Vec<(BrickRequest, PackedBrick)> {
         let mut bricks = std::mem::take(&mut self.bricks);
+        self.queued.clear();
         let mut spent = 0u64;
         let mut taken = 0usize;
         for (_, brick) in &bricks {
@@ -752,6 +756,9 @@ impl Session {
             taken += 1;
         }
         self.bricks = bricks.split_off(taken);
+        for (request, _) in &self.bricks {
+            self.queued.insert(*request);
+        }
         bricks.truncate(taken);
         for (request, brick) in &bricks {
             self.shelf.hold(*request, brick.clone());
@@ -978,6 +985,9 @@ impl Session {
     }
     pub fn request(&mut self, stream: Stream<'_>) {
         let served = self.plan(stream);
+        for (request, _) in &served {
+            self.queued.insert(*request);
+        }
         self.bricks.extend(served);
     }
 
@@ -1025,6 +1035,9 @@ impl Session {
             }
             if feed.tracked(request) {
                 feed.upgrade(request);
+                continue;
+            }
+            if self.queued.contains(request) {
                 continue;
             }
             if let Some(brick) = shelf.get(request) {

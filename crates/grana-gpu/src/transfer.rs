@@ -13,8 +13,6 @@ const GATHER_BYTES: usize = 128 << 10;
 
 const SLAB_BYTES: usize = 4 << 20;
 
-pub const FRAME_STAGING_BYTES: u64 = 8 << 20;
-
 pub const INFLIGHT_STAGING_BYTES: u64 = 32 << 20;
 
 fn run_columns(bound: usize, side: u32, texel: u32) -> usize {
@@ -108,6 +106,11 @@ impl Transfer {
         while let Ok(bytes) = self.receiver.try_recv() {
             self.outstanding = self.outstanding.saturating_sub(bytes);
         }
+    }
+
+    pub fn staging_room(&mut self) -> u64 {
+        self.collect();
+        INFLIGHT_STAGING_BYTES.saturating_sub(self.outstanding)
     }
 
     fn throttle(&mut self) {

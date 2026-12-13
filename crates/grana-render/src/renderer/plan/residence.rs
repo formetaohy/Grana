@@ -922,8 +922,18 @@ impl Residence {
                     last,
                 },
             );
-            let held =
-                fitted_from(&scratch[target..=spanned.1], target, spanned.1, capacity).min(last);
+            let fitted = fitted_from(&scratch[target..=spanned.1], target, spanned.1, capacity);
+            let held = fitted.min(last);
+            if std::env::var_os("GRANA_TRACE").is_some() {
+                let measured = scratch[target..=spanned.1]
+                    .iter()
+                    .map(|level| level.len())
+                    .collect::<Vec<_>>();
+                eprintln!(
+                    "fit target {target} span {} measured {measured:?} capacity {capacity} fitted {fitted} held {held}",
+                    spanned.1,
+                );
+            }
             window_for(pyramid, held, capacity)
         } else {
             self.window

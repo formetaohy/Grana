@@ -797,6 +797,7 @@ impl Session {
                         if class == Some(Class::Prefetch) && !current {
                             self.shelf.hold_prefetched(request, data.clone());
                         }
+                        self.queued.insert(request);
                         self.bricks.push((request, data));
                     }
                 }

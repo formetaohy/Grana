@@ -203,6 +203,10 @@ impl Engine {
         self.renderer.retry_all();
     }
 
+    pub fn staging_room(&mut self) -> u64 {
+        self.renderer.staging_room()
+    }
+
     pub fn upload(&mut self, bricks: &[(BrickRequest, PackedBrick)]) {
         let held = bricks
             .iter()

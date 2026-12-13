@@ -33,4 +33,4 @@ pub use readback::{Poll, Readback, drain};
 pub use scope::scoped;
 pub use system::physical_memory;
 pub use table::Table;
-pub use transfer::{Counters, FRAME_STAGING_BYTES, INFLIGHT_STAGING_BYTES, Transfer};
+pub use transfer::{Counters, INFLIGHT_STAGING_BYTES, Transfer};

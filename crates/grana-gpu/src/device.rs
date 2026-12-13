@@ -441,10 +441,6 @@ fn instance() -> &'static Instance {
     INSTANCE.get_or_init(|| {
         Instance::new(InstanceDescriptor {
             backends: BACKEND_ORDER[0],
-            memory_budget_thresholds: wgpu::MemoryBudgetThresholds {
-                for_resource_creation: Some(90),
-                for_device_loss: None,
-            },
             ..InstanceDescriptor::new_without_display_handle()
         })
     })

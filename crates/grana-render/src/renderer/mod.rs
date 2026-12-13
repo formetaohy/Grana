@@ -432,6 +432,10 @@ pub struct Renderer {
     plans: u64,
     waits: u64,
     uploads: u64,
+    rewritten: u64,
+    churned: u64,
+    denied: u64,
+    dropped: u64,
     superseded: u64,
     discarded: u64,
     profiler: Option<Profiler>,
@@ -541,6 +545,10 @@ impl Renderer {
             plans: 0,
             waits: 0,
             uploads: 0,
+            rewritten: 0,
+            churned: 0,
+            denied: 0,
+            dropped: 0,
             superseded: 0,
             discarded: 0,
             profiler: Profiler::new(device, queue),
@@ -1400,6 +1408,10 @@ impl Renderer {
         self.residence.prefetch_pending()
     }
 
+    pub fn staging_room(&mut self) -> u64 {
+        self.transfer.staging_room()
+    }
+
     pub fn upload(&mut self, bricks: &[(BrickRequest, &PackedBrick)]) {
         let Some(resources) = self.resources.as_mut() else {
             return;
@@ -1411,6 +1423,10 @@ impl Renderer {
             self.invalidations.push(event);
         }
         self.uploads += uploaded.written as u64;
+        self.rewritten += uploaded.rewritten as u64;
+        self.churned += uploaded.churned as u64;
+        self.denied += uploaded.denied.len() as u64;
+        self.dropped += uploaded.dropped.len() as u64;
         self.superseded += uploaded.superseded as u64;
         self.discarded += uploaded.discarded;
         if !uploaded.denied.is_empty() && self.exporting {
@@ -1497,6 +1513,10 @@ impl Renderer {
             plans: self.plans,
             waits: self.waits,
             uploads: self.uploads,
+            rewritten: self.rewritten,
+            churned: self.churned,
+            denied: self.denied,
+            dropped: self.dropped,
             superseded: self.superseded,
             discarded: self.discarded,
             evictions,

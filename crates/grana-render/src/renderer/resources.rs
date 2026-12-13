@@ -314,6 +314,8 @@ impl Resources {
         let mut settled = Vec::new();
         let mut released = Vec::new();
         let mut missing = Vec::new();
+        let mut rewritten = 0usize;
+        let mut evicted_total = 0usize;
         let mut dropped = Vec::new();
         let mut forgotten = Vec::new();
         let mut superseded = 0usize;
@@ -354,6 +356,7 @@ impl Resources {
                 if let Some(slot) = atlas.slot(held, level, index) {
                     let refresh = refreshes.remove(request);
                     if refresh || !scope.covers(total) {
+                        rewritten += 1;
                         for (pack, block) in packed.packs() {
                             staged.push((pack, slot, position));
                             occupy(occupancy, &pyramid.pack_layout().packs()[pack], slot, block);
@@ -432,6 +435,7 @@ impl Resources {
             if let Some(other) = tables.get_mut(brick.level).and_then(Option::as_mut) {
                 other.drop_record(arena, brick.index, brick.time);
             }
+            evicted_total += 1;
             released.push((brick.time, brick.level, brick.index));
             sink.push(item(pyramid, brick.level, brick.index, brick.time));
         }
@@ -493,6 +497,8 @@ impl Resources {
             dropped,
             superseded,
             discarded,
+            rewritten,
+            churned: evicted_total,
         }
     }
 
@@ -583,6 +589,8 @@ pub(super) struct Uploaded {
     pub(super) dropped: Vec<BrickRequest>,
     pub(super) superseded: usize,
     pub(super) discarded: u64,
+    pub(super) rewritten: usize,
+    pub(super) churned: usize,
 }
 
 struct Placement<'a> {

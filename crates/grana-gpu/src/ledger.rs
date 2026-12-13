@@ -2,7 +2,7 @@ use std::sync::Arc;
 
 use grana_sync::{Mutex, MutexGuard};
 
-use crate::memory::Memory;
+use crate::memory::{Memory, Pool};
 
 const DISCRETE_SHARE: u64 = 4;
 
@@ -84,8 +84,41 @@ impl Ledger {
         allowance(&self.memory)
     }
 
-    pub fn measured(&self) -> Option<u64> {
-        self.memory.usage().map(|usage| usage.local())
+    pub fn measured(&self) -> Option<Pool> {
+        self.memory.usage()
+    }
+
+    pub fn pool(&self) -> Pool {
+        self.memory.pool()
+    }
+
+    pub fn report(&self) {
+        let claims = self.claims();
+        let held = claims.held();
+        let pool = self.pool();
+        let (measured_local, measured_shared, divergence) = match self.measured() {
+            Some(usage) => (
+                usage.local() as i64,
+                usage.non_local() as i64,
+                usage.local().saturating_sub(held) as i64,
+            ),
+            None => (-1, -1, -1),
+        };
+        grana_log::info!(
+            target: "grana::gpu",
+            total = self.total(),
+            claimed = held,
+            render = claims.of(Consumer::Render),
+            inference = claims.of(Consumer::Inference),
+            export = claims.of(Consumer::Export),
+            spare = self.total().saturating_sub(held),
+            budget_local = pool.local(),
+            budget_shared = pool.non_local(),
+            measured_local,
+            measured_shared,
+            divergence,
+            "the graphics ledger reports its claims against the driver measurement"
+        );
     }
 
     pub fn claimed(&self, consumer: Consumer) -> u64 {

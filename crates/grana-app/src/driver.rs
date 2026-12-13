@@ -547,10 +547,39 @@ impl Driver<'_> {
         let mut drawn = false;
         let mut idle_iterations = 0u32;
         let mut idle_submissions = 0u64;
+        let mut memory_reported = Instant::now() - Duration::from_secs(1);
         const IDLE_PROOF: u32 = 12;
         loop {
             if let Some(report) = grana_gpu::health() {
                 return Err(report.detail);
+            }
+            if memory_reported.elapsed() >= Duration::from_secs(1) {
+                memory_reported = Instant::now();
+                self.headless.ledger().report();
+                let statistics = self.engine.statistics();
+                let reads = self.session.reads();
+                grana_log::info!(
+                    target: "grana::render",
+                    uploads = statistics.uploads(),
+                    rewritten = statistics.rewritten(),
+                    churned = statistics.churned(),
+                    denied = statistics.denied(),
+                    dropped = statistics.dropped(),
+                    superseded = statistics.superseded(),
+                    evictions = statistics.evictions(),
+                    resident = statistics.resident(),
+                    staged_mib = statistics.staged() / (1 << 20),
+                    payload_mib = statistics.payload() / (1 << 20),
+                    read_started = reads.started,
+                    read_delivered = reads.delivered,
+                    read_dropped = reads.dropped,
+                    shelf_hits = reads.held,
+                    iterations,
+                    accumulated = info.accumulated,
+                    refinement = ?info.refinement,
+                    frozen = info.frozen,
+                    "the renderer reports its streaming counters"
+                );
             }
             self.session.poll();
             exchange(self.engine, self.session);
@@ -608,12 +637,13 @@ impl Driver<'_> {
                 }
             } else if started.elapsed() >= self.limit {
                 return Err(format!(
-                    "step {} never converged within {} seconds: level {}, {} of {} bricks resident, truncated {}, presentable {}, working {}, retrying {}, surfaces {}, requests {}, prefetch {}, drawn {}, accumulated {}, refined {}",
+                    "step {} never converged within {} seconds: level {}, {} of {} bricks resident in {} slots, truncated {}, presentable {}, working {}, retrying {}, surfaces {}, requests {}, prefetch {}, drawn {}, accumulated {}, refined {}",
                     index + 1,
                     self.limit.as_secs(),
                     info.view.level,
                     info.view.resident,
                     info.view.demand,
+                    info.view.capacity,
                     info.truncated,
                     info.presentable(),
                     self.session.working(),
@@ -1022,7 +1052,7 @@ fn exchange(engine: &mut Engine, session: &mut Session) {
     if !damages.is_empty() {
         engine.damage(&damages);
     }
-    let bricks = session.take_bricks(grana_gpu::FRAME_STAGING_BYTES);
+    let bricks = session.take_bricks(engine.staging_room());
     if !bricks.is_empty() {
         engine.upload(&bricks);
     }

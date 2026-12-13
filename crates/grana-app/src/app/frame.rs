@@ -78,7 +78,7 @@ impl App {
         if !damages.is_empty() {
             engine.damage(&damages);
         }
-        let bricks = session.take_bricks(grana_gpu::FRAME_STAGING_BYTES);
+        let bricks = session.take_bricks(engine.staging_room());
         if !bricks.is_empty() {
             engine.upload(&bricks);
         }
