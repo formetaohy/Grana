@@ -35,5 +35,5 @@ pub use label::{Label, LabelSpec, Labels, Written, write as write_labels, write_
 pub use outline::Outline;
 pub use root::Root;
 pub use space::{image_space, label_space};
-pub use tile::Decode;
+pub use tile::{Decode, drain as drain_decode};
 pub use write::write_image;

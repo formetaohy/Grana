@@ -127,6 +127,20 @@ where
         held
     }
 
+    pub fn drain(&self) -> u64 {
+        let mut bytes = 0;
+        for shard in self.shards.iter() {
+            let mut held = shard.0.lock_or_reset(|held| {
+                held.rows.clear();
+                held.flights.clear();
+            });
+            bytes += held.rows.bytes();
+            held.rows.clear();
+        }
+        self.meter().evict(bytes);
+        bytes
+    }
+
     pub fn load(&self, key: K, load: impl FnOnce() -> Result<V, E>) -> Result<Arc<V>, E> {
         let board = loop {
             let mut held = self.lock(&key);

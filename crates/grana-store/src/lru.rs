@@ -29,6 +29,10 @@ impl<K, V> Rows<K, V> {
         self.oldest = NONE;
         self.bytes = 0;
     }
+
+    pub(crate) fn bytes(&self) -> u64 {
+        self.bytes
+    }
 }
 
 impl<K: Clone + Eq + std::hash::Hash, V> Rows<K, V> {

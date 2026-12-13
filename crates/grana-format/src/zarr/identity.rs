@@ -22,16 +22,17 @@ pub(crate) fn dataset(directory: Option<&Path>, levels: &[(String, Vec<u8>)]) ->
     Some(hash)
 }
 
-fn walk(directory: &Path) -> std::io::Result<Vec<(String, u64)>> {
+fn walk(directory: &Path) -> std::io::Result<Vec<(String, u64, u128, u128)>> {
     let mut pending = vec![directory.to_path_buf()];
     let mut entries = Vec::new();
     while let Some(node) = pending.pop() {
         for entry in std::fs::read_dir(&node)? {
-            let path = entry?.path();
-            let metadata = std::fs::symlink_metadata(&path)?;
+            let entry = entry?;
+            let metadata = entry.metadata()?;
             if metadata.file_type().is_symlink() {
                 continue;
             }
+            let path = entry.path();
             if metadata.is_dir() {
                 pending.push(path);
                 continue;
@@ -44,7 +45,12 @@ fn walk(directory: &Path) -> std::io::Result<Vec<(String, u64)>> {
                 .expect("a walked file lies inside its scan root")
                 .to_string_lossy()
                 .replace('\\', "/");
-            entries.push((key, grana_file::identity(&path, &metadata)));
+            entries.push((
+                key,
+                metadata.len(),
+                grana_file::modified(&metadata),
+                grana_file::created(&metadata),
+            ));
         }
     }
     entries.sort();
@@ -54,11 +60,13 @@ fn walk(directory: &Path) -> std::io::Result<Vec<(String, u64)>> {
 fn scan(root: &Path, level: &str) -> std::io::Result<(u64, u64)> {
     let mut hash = witness::mix(FNV_BASE, level.as_bytes());
     let mut entries = 0u64;
-    for (key, file) in walk(&root.join(level.trim_matches('/')))? {
+    for (key, length, modified, created) in walk(&root.join(level.trim_matches('/')))? {
         entries += 1;
         hash = witness::mix(hash, key.as_bytes());
         hash = witness::mix(hash, &[0xff]);
-        hash = witness::mix(hash, &file.to_le_bytes());
+        hash = witness::mix(hash, &length.to_le_bytes());
+        hash = witness::mix(hash, &modified.to_le_bytes());
+        hash = witness::mix(hash, &created.to_le_bytes());
     }
     Ok((hash, entries))
 }

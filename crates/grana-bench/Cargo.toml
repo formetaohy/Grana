@@ -1,0 +1,23 @@
+[package]
+name = "grana-bench"
+version.workspace = true
+edition.workspace = true
+description.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+grana-exec = { workspace = true }
+grana-format = { workspace = true }
+grana-gpu = { workspace = true }
+grana-image = { workspace = true }
+grana-store = { workspace = true }
+grana-volume = { workspace = true }
+grana-warp = { workspace = true }
+
+[[bin]]
+name = "grana-bench"
+path = "src/main.rs"
+
+[lints]
+workspace = true

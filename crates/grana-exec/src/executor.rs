@@ -1,12 +1,15 @@
 use std::collections::VecDeque;
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, OnceLock};
+use std::time::Instant;
 
 use grana_sync::{Cancel, Condvar, Mutex, MutexGuard};
 
-const READ_THREADS: usize = 8;
-const WRITE_THREADS: usize = 2;
-const COMPUTE_CEILING: usize = 8;
+use crate::meter::Meter;
+use crate::shape::Shape;
+
+pub use crate::meter::Telemetry;
+
 const WORKER_CAPACITY: usize = 1024;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -54,12 +57,11 @@ impl Role {
         }
     }
 
-    fn threads(self) -> usize {
+    fn threads(self, shape: Shape) -> usize {
         match self {
-            Self::Read => READ_THREADS,
-            Self::Write => WRITE_THREADS,
-            Self::Compute => std::thread::available_parallelism()
-                .map_or(2, |count| count.get().clamp(2, COMPUTE_CEILING)),
+            Self::Read => shape.read(),
+            Self::Write => shape.write(),
+            Self::Compute => shape.compute(),
         }
     }
 }
@@ -134,21 +136,28 @@ fn shut() -> grana_i18n::Fault {
     }
 }
 
+#[derive(Default)]
+struct State {
+    queue: Queue,
+    idle: usize,
+}
+
 struct Inner {
-    queue: Mutex<Queue>,
+    state: Mutex<State>,
     capacity: usize,
-    sleeper: Mutex<()>,
     ready: Condvar,
     space: Condvar,
-    idle: AtomicUsize,
     closed: AtomicBool,
+    meter: Meter,
+    birth: Instant,
 }
 
 impl Inner {
-    fn lock_serve(&self) -> MutexGuard<'_, Queue> {
-        self.queue.lock_or_reset(|queue| {
-            let lost = queue.len();
-            queue.clear();
+    fn lock_state(&self) -> MutexGuard<'_, State> {
+        self.state.lock_or_reset(|state| {
+            let lost = state.queue.len();
+            state.queue.clear();
+            state.idle = 0;
             if lost > 0 {
                 grana_log::alert!(
                     "the executor discarded {lost} queued tasks after a lock was poisoned"
@@ -167,13 +176,13 @@ impl Executor {
     pub fn new(role: Role, threads: usize) -> Self {
         assert!(threads > 0, "an executor runs at least one worker");
         let inner = Arc::new(Inner {
-            queue: Mutex::new(Queue::default()),
+            state: Mutex::new(State::default()),
             capacity: threads * WORKER_CAPACITY,
-            sleeper: Mutex::new(()),
             ready: Condvar::new(),
             space: Condvar::new(),
-            idle: AtomicUsize::new(0),
             closed: AtomicBool::new(false),
+            meter: Meter::default(),
+            birth: Instant::now(),
         });
         let mut workers = Vec::with_capacity(threads);
         for index in 0..threads {
@@ -191,9 +200,10 @@ impl Executor {
     pub fn lane(role: Role) -> &'static Executor {
         static LANES: OnceLock<[Executor; 3]> = OnceLock::new();
         let lanes = LANES.get_or_init(|| {
+            let shape = Shape::tuned();
             std::array::from_fn(|index| {
                 let role = Role::ALL[index];
-                Executor::new(role, role.threads())
+                Executor::new(role, role.threads(shape))
             })
         });
         &lanes[role.index()]
@@ -201,6 +211,12 @@ impl Executor {
 
     pub fn capacity(&self) -> usize {
         self.inner.capacity
+    }
+
+    pub fn telemetry(&self) -> Telemetry {
+        self.inner
+            .meter
+            .telemetry(self.workers.len(), self.inner.birth)
     }
 
     pub fn submit(
@@ -217,29 +233,32 @@ impl Executor {
     ) -> Result<Job, grana_i18n::Fault> {
         let cancel = Cancel::new();
         let mut work = Some(work);
+        let mut state = self.lock()?;
         loop {
             if self.inner.closed.load(Ordering::Relaxed) {
                 return Err(shut());
             }
-            {
-                let mut queue = self.lock()?;
-                if self.inner.closed.load(Ordering::Relaxed) {
-                    return Err(shut());
+            if state.queue.len() < self.inner.capacity {
+                state.queue.push(
+                    priority,
+                    Task {
+                        cancel: cancel.clone(),
+                        work: Box::new(work.take().expect("a queued task is still held")),
+                    },
+                );
+                self.inner.meter.arrival(state.queue.len());
+                if state.idle > 0 {
+                    self.inner.ready.notify_one();
                 }
-                if queue.len() < self.inner.capacity {
-                    queue.push(
-                        priority,
-                        Task {
-                            cancel: cancel.clone(),
-                            work: Box::new(work.take().expect("a queued task is still held")),
-                        },
-                    );
-                    drop(queue);
-                    self.wake();
-                    return Ok(Job { cancel });
-                }
+                return Ok(Job { cancel });
             }
-            wait_space(&self.inner);
+            state = match self.inner.space.wait(state) {
+                Ok(state) => state,
+                Err(_) => {
+                    grana_log::alert!("{}", poisoned());
+                    self.inner.lock_state()
+                }
+            };
         }
     }
 
@@ -252,22 +271,24 @@ impl Executor {
             return Err(shut());
         }
         let cancel = Cancel::new();
-        let mut queue = self.lock()?;
+        let mut state = self.lock()?;
         if self.inner.closed.load(Ordering::Relaxed) {
             return Err(shut());
         }
-        if queue.len() >= self.inner.capacity {
+        if state.queue.len() >= self.inner.capacity {
             return Ok(Submission::Full);
         }
-        queue.push(
+        state.queue.push(
             priority,
             Task {
                 cancel: cancel.clone(),
                 work: Box::new(work),
             },
         );
-        drop(queue);
-        self.wake();
+        self.inner.meter.arrival(state.queue.len());
+        if state.idle > 0 {
+            self.inner.ready.notify_one();
+        }
         Ok(Submission::Sent(Job { cancel }))
     }
 
@@ -296,79 +317,42 @@ impl Executor {
         while !rest.is_empty() {
             let held = rest.len().min(size);
             let part = rest.drain(..held).collect::<Vec<T>>();
-            let queued = {
-                let mut queue = self.lock()?;
-                if queue.len() < self.inner.capacity {
-                    let work = Arc::clone(&work);
-                    let token = cancel.clone();
-                    queue.push(
-                        priority,
-                        Task {
-                            cancel: token,
-                            work: Box::new(move |cancel| {
-                                for item in part {
-                                    work(cancel, item);
-                                }
-                            }),
-                        },
-                    );
-                    true
-                } else {
-                    unsent.extend(part);
-                    false
+            let mut state = self.lock()?;
+            if state.queue.len() < self.inner.capacity {
+                let work = Arc::clone(&work);
+                let token = cancel.clone();
+                state.queue.push(
+                    priority,
+                    Task {
+                        cancel: token,
+                        work: Box::new(move |cancel| {
+                            for item in part {
+                                work(cancel, item);
+                            }
+                        }),
+                    },
+                );
+                self.inner.meter.arrival(state.queue.len());
+                if state.idle > 0 {
+                    self.inner.ready.notify_one();
                 }
-            };
-            if queued {
-                self.wake();
+            } else {
+                unsent.extend(part);
             }
         }
         Ok((Job { cancel }, unsent))
     }
 
-    fn lock(&self) -> Result<MutexGuard<'_, Queue>, grana_i18n::Fault> {
-        self.inner.queue.lock().map_err(|_| poisoned())
+    fn lock(&self) -> Result<MutexGuard<'_, State>, grana_i18n::Fault> {
+        self.inner.state.lock().map_err(|_| poisoned())
     }
-
-    fn wake(&self) {
-        if self.inner.idle.load(Ordering::Relaxed) == 0 {
-            return;
-        }
-        let _held = sleeper_guard(&self.inner);
-        self.inner.ready.notify_all();
-    }
-}
-
-fn sleeper_guard(inner: &Inner) -> MutexGuard<'_, ()> {
-    match inner.sleeper.lock() {
-        Ok(guard) => guard,
-        Err(_) => {
-            grana_log::alert!("{}", poisoned());
-            inner.sleeper.lock_or_reset(|held| *held = ())
-        }
-    }
-}
-
-fn wait_space(inner: &Inner) {
-    let held = sleeper_guard(inner);
-    match inner
-        .space
-        .wait_timeout(held, std::time::Duration::from_millis(1))
-    {
-        Ok((guard, _)) => drop(guard),
-        Err(_) => grana_log::alert!("{}", poisoned()),
-    }
-}
-
-fn notify_space(inner: &Inner) {
-    let _held = sleeper_guard(inner);
-    inner.space.notify_all();
 }
 
 impl Drop for Executor {
     fn drop(&mut self) {
         self.inner.closed.store(true, Ordering::Relaxed);
         {
-            let _held = sleeper_guard(&self.inner);
+            let _held = self.inner.lock_state();
             self.inner.ready.notify_all();
             self.inner.space.notify_all();
         }
@@ -382,7 +366,11 @@ impl Drop for Executor {
 
 fn serve(inner: &Inner) {
     while let Some(Task { cancel, work }) = take(inner) {
-        if let Err(fault) = crate::fault::contain(move || work(&cancel)) {
+        let started = Instant::now();
+        let outcome = crate::fault::contain(move || work(&cancel));
+        inner.meter.busy(started.elapsed());
+        inner.meter.complete();
+        if let Err(fault) = outcome {
             let detail = fault.describe("a background task");
             grana_log::error!(target: "grana::exec", "{detail}");
             grana_log::alert!("{detail}");
@@ -391,30 +379,28 @@ fn serve(inner: &Inner) {
 }
 
 fn take(inner: &Inner) -> Option<Task> {
+    let mut state = inner.lock_state();
     loop {
         if inner.closed.load(Ordering::Relaxed) {
             return None;
         }
-        if let Some(task) = inner.lock_serve().pop() {
-            notify_space(inner);
+        if let Some(task) = state.queue.pop() {
+            inner.space.notify_all();
             return Some(task);
         }
-        inner.idle.fetch_add(1, Ordering::SeqCst);
-        let held = sleeper_guard(inner);
-        if inner.closed.load(Ordering::Relaxed) {
-            inner.idle.fetch_sub(1, Ordering::SeqCst);
-            return None;
-        }
-        if let Some(task) = inner.lock_serve().pop() {
-            inner.idle.fetch_sub(1, Ordering::SeqCst);
-            drop(held);
-            notify_space(inner);
-            return Some(task);
-        }
-        match inner.ready.wait(held) {
-            Ok(guard) => drop(guard),
-            Err(_) => grana_log::alert!("{}", poisoned()),
-        }
-        inner.idle.fetch_sub(1, Ordering::SeqCst);
+        state.idle += 1;
+        let idled = Instant::now();
+        state = match inner.ready.wait(state) {
+            Ok(mut state) => {
+                inner.meter.idle(idled.elapsed());
+                state.idle -= 1;
+                state
+            }
+            Err(_) => {
+                grana_log::alert!("{}", poisoned());
+                inner.meter.idle(idled.elapsed());
+                inner.lock_state()
+            }
+        };
     }
 }

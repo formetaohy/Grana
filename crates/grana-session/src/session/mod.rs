@@ -777,6 +777,7 @@ impl Session {
         let shelf = self
             .shelf
             .summary(self.scene.as_ref().map(grana_scene::Scene::time));
+        let lane = grana_exec::Executor::lane(grana_exec::Role::Read).telemetry();
         grana_log::info!(
             target: "grana::stream",
             started = self.reads_started,
@@ -784,6 +785,11 @@ impl Session {
             dropped = self.reads_dropped,
             window = self.feed.window(),
             in_flight = self.feed.occupancy(),
+            lane_workers = lane.workers(),
+            lane_utilization = lane.utilization(),
+            lane_depth = lane.depth(),
+            lane_queued = lane.queued(),
+            lane_completed = lane.completed(),
             held = self.shelf.hits(),
             supplied = shelf.supplied,
             shelf = shelf.bytes,

@@ -156,6 +156,13 @@ fn pages() -> &'static Cache {
     PAGES.get_or_init(|| Pages::pooled(Pool::Decode, |block: &Block| block.data.bytes()))
 }
 
+pub fn drain() -> u64 {
+    match PAGES.get() {
+        Some(cache) => cache.drain(),
+        None => 0,
+    }
+}
+
 pub(crate) fn read(
     unit: &Unit<'_>,
     time: u32,

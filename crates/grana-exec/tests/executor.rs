@@ -153,3 +153,37 @@ fn queued_work_runs_in_priority_order() {
     let got = order.lock().expect("the record lock is held").clone();
     assert_eq!(got, ["immediate", "demand", "background"]);
 }
+
+#[test]
+fn blocked_producers_and_busy_workers_never_starve_each_other() {
+    let executor = Arc::new(Executor::new(Role::Read, 4));
+    let completed = Arc::new(AtomicUsize::new(0));
+    const PRODUCERS: usize = 4;
+    const TASKS_PER_PRODUCER: usize = 3 * 1024;
+    let mut producers = Vec::new();
+    for _ in 0..PRODUCERS {
+        let executor = Arc::clone(&executor);
+        let completed = Arc::clone(&completed);
+        producers.push(std::thread::spawn(move || {
+            for _ in 0..TASKS_PER_PRODUCER {
+                let completed = Arc::clone(&completed);
+                executor
+                    .submit_with(Priority::Demand, move |_cancel| {
+                        completed.fetch_add(1, Ordering::Relaxed);
+                    })
+                    .expect("a producer task is eventually queued");
+            }
+        }));
+    }
+    for producer in producers {
+        producer.join().expect("a producer finishes submitting");
+    }
+    let total = PRODUCERS * TASKS_PER_PRODUCER;
+    await_until(|| completed.load(Ordering::Relaxed) == total);
+    let telemetry = executor.telemetry();
+    assert_eq!(
+        telemetry.completed() as usize,
+        total,
+        "every queued task completes exactly once"
+    );
+}

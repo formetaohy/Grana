@@ -20,7 +20,15 @@ const RETRY_STEPS: u32 = 8;
 
 const RETRY_ATTEMPTS: u32 = 8;
 
-const WINDOW_FLOOR: usize = 64;
+const WINDOW_DEPTH_FACTOR: usize = 8;
+
+fn window_floor() -> usize {
+    grana_exec::Executor::lane(grana_exec::Role::Read)
+        .telemetry()
+        .workers()
+        .saturating_mul(WINDOW_DEPTH_FACTOR)
+        .max(1)
+}
 
 #[derive(Clone, Copy)]
 pub(crate) enum Backoff {
@@ -172,7 +180,7 @@ impl Feed {
             in_flight: RequestSet::new(),
             demand: Account::default(),
             prefetch: Account::default(),
-            window: WINDOW_FLOOR,
+            window: window_floor(),
             progress: 0,
         }
     }
@@ -187,7 +195,7 @@ impl Feed {
         self.in_flight.clear();
         self.demand = Account::default();
         self.prefetch = Account::default();
-        self.window = WINDOW_FLOOR;
+        self.window = window_floor();
         self.progress = 0;
     }
 
@@ -348,7 +356,7 @@ impl Feed {
     }
 
     pub(crate) fn congested(&mut self) {
-        self.window = (self.window / 2).max(WINDOW_FLOOR);
+        self.window = (self.window / 2).max(window_floor());
         self.progress = 0;
     }
 

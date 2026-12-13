@@ -3533,6 +3533,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "grana-bench"
+version = "0.2.3"
+dependencies = [
+ "grana-exec",
+ "grana-format",
+ "grana-gpu",
+ "grana-image",
+ "grana-store",
+ "grana-volume",
+ "grana-warp",
+]
+
+[[package]]
 name = "grana-brand"
 version = "0.2.3"
 dependencies = [
