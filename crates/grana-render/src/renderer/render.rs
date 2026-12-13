@@ -172,10 +172,19 @@ impl Renderer {
         }
         let quantum = match prepared.started.resets_accumulation() {
             true => 1,
-            false => frame
-                .delivery
-                .quantum()
-                .min(frame.delivery.budget().saturating_sub(target.accumulated)),
+            false => {
+                let base = match frame.delivery.interactive() && frame.delivery.judges() {
+                    true => match self.residual().live() {
+                        Some((pixels, live)) => {
+                            let batch = pixels.checked_div(u64::from(live.max(1))).unwrap_or(8);
+                            batch.clamp(1, crate::table::SAMPLE_SLOTS as u64) as u32
+                        }
+                        None => frame.delivery.quantum(),
+                    },
+                    false => frame.delivery.quantum(),
+                };
+                base.min(frame.delivery.budget().saturating_sub(target.accumulated))
+            }
         };
         if quantum == 0 {
             self.info_mut().drawn = true;
@@ -893,9 +902,7 @@ impl Renderer {
             return false;
         };
         let index = self.info().accumulated;
-        let judged = index.is_power_of_two()
-            && index >= crate::residual::SETTLE_FLOOR
-            && self.residual().outstanding().is_none();
+        let judged = self.residual().due(index) && self.residual().outstanding().is_none();
         if !judged {
             return false;
         }
@@ -909,6 +916,7 @@ impl Renderer {
         let residual = residuals
             .get_mut(&current)
             .expect("the current slot residual is ensured when a frame draws");
+        residual.stride(index);
         residual.stage(
             device,
             transfer,

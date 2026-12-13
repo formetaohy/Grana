@@ -113,11 +113,36 @@ pub(crate) struct Stage<'a> {
     pub(crate) index: u32,
 }
 
+struct Schedule {
+    checkpoint: u32,
+}
+
+impl Schedule {
+    fn new() -> Self {
+        Self {
+            checkpoint: SETTLE_FLOOR,
+        }
+    }
+
+    fn due(&self, index: u32) -> bool {
+        index >= self.checkpoint
+    }
+
+    fn stride(&mut self, index: u32) {
+        self.checkpoint = index.saturating_mul(2).max(SETTLE_FLOOR);
+    }
+
+    fn reset(&mut self) {
+        self.checkpoint = SETTLE_FLOOR;
+    }
+}
+
 pub(crate) struct Residual {
     gauge: Gauge,
     generation: u64,
     measured: Option<Measured>,
     staged: Option<u64>,
+    schedule: Schedule,
 }
 
 impl Residual {
@@ -127,12 +152,27 @@ impl Residual {
             generation: 0,
             measured: None,
             staged: None,
+            schedule: Schedule::new(),
         }
     }
 
     pub(crate) fn invalidate(&mut self) {
         self.generation = self.generation.wrapping_add(1);
         self.measured = None;
+        self.schedule.reset();
+    }
+
+    pub(crate) fn due(&self, index: u32) -> bool {
+        self.schedule.due(index)
+    }
+
+    pub(crate) fn live(&self) -> Option<(u64, u32)> {
+        self.measured
+            .map(|measured| (u64::from(measured.pixels), measured.live))
+    }
+
+    pub(crate) fn stride(&mut self, index: u32) {
+        self.schedule.stride(index);
     }
 
     pub(crate) fn stamp(&self) -> Option<u64> {
@@ -282,5 +322,41 @@ mod tests {
         );
         assert!(!refining.refined() && !refining.terminal());
         assert_eq!(Refinement::of(None, 256), Refinement::default());
+    }
+
+    #[test]
+    fn a_measurement_checkpoint_doubles_after_every_crossing() {
+        let mut schedule = Schedule::new();
+        assert!(!schedule.due(SETTLE_FLOOR - 1));
+        assert!(schedule.due(SETTLE_FLOOR));
+        schedule.stride(SETTLE_FLOOR);
+        assert!(!schedule.due(SETTLE_FLOOR * 2 - 1));
+        assert!(schedule.due(SETTLE_FLOOR * 2));
+        schedule.stride(SETTLE_FLOOR * 2);
+        assert!(!schedule.due(SETTLE_FLOOR * 2 + 7));
+        schedule.reset();
+        assert!(schedule.due(SETTLE_FLOOR));
+        assert!(!schedule.due(SETTLE_FLOOR - 1));
+    }
+
+    #[test]
+    fn a_batched_index_still_crosses_every_doubled_checkpoint() {
+        let mut schedule = Schedule::new();
+        let mut measured = Vec::new();
+        let mut index = 1u32;
+        while index < 1200 {
+            if schedule.due(index) {
+                measured.push(index);
+                schedule.stride(index);
+            }
+            index += 8;
+        }
+        let mut last = 0u32;
+        for hit in &measured {
+            assert!(*hit >= last.saturating_mul(2).max(SETTLE_FLOOR));
+            last = *hit;
+        }
+        assert!(measured.len() >= 4);
+        assert!(last >= 512);
     }
 }
