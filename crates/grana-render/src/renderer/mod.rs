@@ -235,7 +235,7 @@ impl Delivery {
         Self {
             budget: samples.map_or(crate::residual::CAPTURE_BUDGET, NonZeroU32::get),
             judge: true,
-            awaits: false,
+            awaits: true,
             holds: true,
             prefetch: true,
             reproducible: true,

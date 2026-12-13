@@ -958,7 +958,7 @@ impl Residence {
         let starved = volume && self.paced.observe(absent);
         let truncated = window.target > wanted;
         let shown = !volume || self.shown.is_none_or(|held| held == time);
-        let ready = settled || starved || truncated || (!awaits && shown);
+        let ready = settled || truncated || (starved && !awaits) || (!awaits && shown);
         let awaiting = volume && !settled && !starved && shown;
         let info = self.view(window);
         if std::env::var_os("GRANA_TRACE").is_some() {

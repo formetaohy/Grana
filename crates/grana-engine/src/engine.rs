@@ -3,7 +3,7 @@ use std::sync::Arc;
 use grana_display::CameraState;
 use grana_gpu::{Ledger, Pipelines};
 use grana_object::ObjectId;
-use grana_render::{Delivery, FrameInfo, PickId, Renderer, Requests, SlotId};
+use grana_render::{FrameInfo, PickId, Renderer, Requests, SlotId};
 use grana_scene::{Item, Selection};
 use grana_volume::{BrickRequest, Clip, Damage, PackedBrick, Pyramid, Region, RequestSet};
 use wgpu::{Device, Queue, TextureFormat, TextureView};
@@ -245,7 +245,7 @@ impl Engine {
         self.renderer.set_exporting(false);
         let keys = self.keys.key(view.scene);
         let content = self.content_of(&view, keys);
-        if self.settled == Some((content, self.info.stamp)) && self.resolved(view.delivery) {
+        if self.settled == Some((content, self.info.stamp)) && self.resolved() {
             return Ok(());
         }
         self.settled = None;
@@ -376,9 +376,7 @@ impl Engine {
         };
         self.info = info;
         self.content = Some(content);
-        self.settled = self
-            .resolved(view.delivery)
-            .then_some((content, info.stamp));
+        self.settled = self.resolved().then_some((content, info.stamp));
         if info.drawn {
             self.image_revision = self.image_revision.wrapping_add(1);
         }
@@ -493,7 +491,7 @@ impl Engine {
         self.failure.as_ref().map(|failure| failure.detail.as_str())
     }
 
-    fn resolved(&self, delivery: Delivery) -> bool {
+    fn resolved(&self) -> bool {
         let info = self.info;
         if self.image.is_none()
             || !info.drawn
@@ -501,9 +499,6 @@ impl Engine {
             || info.stamp != self.renderer.stamp()
         {
             return false;
-        }
-        if delivery.awaits() {
-            return !info.fading;
         }
         info.terminal() && !info.fading && info.settled
     }
