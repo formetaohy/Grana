@@ -81,6 +81,7 @@ impl App {
         if !self.workspace.playback.previewing {
             return;
         }
+        self.workspace.flight = None;
         let duration = self.session.timeline().duration();
         let now = Instant::now();
         if let Some(last) = self.last_animation.replace(now) {
@@ -89,6 +90,26 @@ impl App {
                 (self.workspace.playback.position + elapsed) % duration;
         }
         self.pose_animation();
+    }
+
+    pub(super) fn advance_flight(&mut self) {
+        if self.workspace.playback.previewing {
+            self.workspace.flight = None;
+        }
+        let Some((flight, started)) = self.workspace.flight else {
+            return;
+        };
+        let elapsed = started.elapsed().as_secs_f32();
+        if elapsed >= flight.span() {
+            self.camera.restore(flight.target());
+            self.workspace.flight = None;
+            return;
+        }
+        self.camera.restore(flight.sample(elapsed));
+    }
+
+    pub(super) fn flying(&self) -> bool {
+        self.workspace.flight.is_some()
     }
 
     pub(super) fn pose_animation(&mut self) {
@@ -120,6 +141,7 @@ impl App {
         let Some(scene) = self.session.scene() else {
             return;
         };
+        self.workspace.flight = None;
         grana_editor::slice_step(scene, &mut self.camera, steps);
     }
 

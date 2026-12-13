@@ -50,3 +50,9 @@ pub use view::{
     RecoveryView, SeriesView, SessionView, StitchView, StoreView, SweepSetView, Transfer,
     comparison_row, significance_test,
 };
+
+#[cfg(test)]
+pub(crate) fn test_ledger() {
+    static LEDGER: std::sync::Once = std::sync::Once::new();
+    LEDGER.call_once(|| grana_store::Budget::shared().set_total(1 << 30));
+}

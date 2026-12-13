@@ -1,5 +1,6 @@
 use super::allocate;
 use super::draw;
+use super::invalidation::Invalidation;
 use super::plan::{self, Adapt};
 use super::resolve;
 use super::signature::channel_style;
@@ -62,6 +63,7 @@ struct Prepared {
     rebuilt: bool,
     ready: bool,
     invalidate: bool,
+    restyled: bool,
     lanes: u32,
     stamp: u64,
 }
@@ -435,24 +437,6 @@ impl Renderer {
             return Err(Halt::Fail(detail));
         }
         let world = Vec3::from(resources.pyramid.level(0).world_extent());
-        let projection = frame
-            .camera
-            .view_projection(shot.view.aspect, 0.5 * world.length());
-        let invalidations =
-            self.invalidations
-                .rasterize(self.current, frame.time, projection, frame.size);
-        let invalidate = match (invalidations, target.wavefront.as_ref()) {
-            (Some(bitmap), Some(wavefront)) => {
-                transfer.buffer(
-                    encoder,
-                    wavefront.invalidations(),
-                    0,
-                    bytemuck::cast_slice(&bitmap),
-                );
-                true
-            }
-            _ => false,
-        };
         if frame.delivery.holds() && !outlook.arrived {
             info.rebuilt = false;
             info.fading = false;
@@ -507,8 +491,9 @@ impl Renderer {
             window: outlook.window,
             switched,
             content: signature.content,
-            classification: signature.classification(),
-            appearance: signature.appearance(),
+            march: signature.march(),
+            composite: signature.composite(),
+            shadowing: signature.shadowing(),
             splats: scene.versions.splats(),
             lens: signature::lens(&data),
             camera: Mat4::from_cols_array_2d(&data.view_projection),
@@ -516,12 +501,50 @@ impl Renderer {
             assured: shot.assured,
             fade,
         });
+        let quiet = !started.resets_accumulation();
+        if started.recomposited {
+            target
+                .restyle
+                .diff_meshes(frame.time, scene.layers, &mut self.invalidations, quiet);
+        }
+        if started.resplatted {
+            target
+                .restyle
+                .diff_splats(frame.time, scene.splats, &mut self.invalidations, quiet);
+        }
+        let restyled = started.recomposited || started.resplatted || started.reshadowed;
+        if quiet && started.reshadowed {
+            let (low, high) = resources.pyramid.level(0).bounds();
+            self.invalidations.push(Invalidation {
+                time: frame.time,
+                low: Vec3::from(low),
+                high: Vec3::from(high),
+            });
+        }
+        let projection = frame
+            .camera
+            .view_projection(shot.view.aspect, 0.5 * world.length());
+        let invalidations =
+            self.invalidations
+                .rasterize(self.current, frame.time, projection, frame.size);
+        let invalidate = match (invalidations, target.wavefront.as_ref()) {
+            (Some(bitmap), Some(wavefront)) => {
+                transfer.buffer(
+                    encoder,
+                    wavefront.invalidations(),
+                    0,
+                    bytemuck::cast_slice(&bitmap),
+                );
+                true
+            }
+            _ => false,
+        };
         if started.snapshot {
             target.fade_group(device, present);
             target.snapshot(encoder, view.region);
             *fade = Some(Fade { weight: 0.0 });
         }
-        if stale || started.restaged || started.restyled {
+        if stale || started.remarched || started.recomposited {
             if shot.surfaces {
                 meshes
                     .get_or_insert_with(|| {
@@ -532,7 +555,7 @@ impl Renderer {
                 passes.clear();
             }
         }
-        if started.resplatted || started.restaged || started.restyled {
+        if started.resplatted || started.remarched || started.recomposited {
             if shot.splats {
                 splats
                     .get_or_insert_with(|| SplatPasses::new(device, layouts, pipelines))
@@ -566,6 +589,7 @@ impl Renderer {
             rebuilt: stale,
             ready: outlook.ready,
             invalidate,
+            restyled,
             lanes: lanes as u32,
             stamp,
         })
@@ -748,7 +772,7 @@ impl Renderer {
         prepared: &Prepared,
         slot: u32,
     ) {
-        if prepared.started.resets_accumulation() {
+        if prepared.started.resets_accumulation() || prepared.restyled {
             self.invalidate_residual();
         }
         let current = self.current;

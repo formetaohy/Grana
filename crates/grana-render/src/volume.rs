@@ -141,17 +141,13 @@ impl VolumePass {
         let compact = wavefront_pipeline("wavefront_compact");
         let finalize = wavefront_pipeline("wavefront_finalize");
         let invalidate = wavefront_pipeline("wavefront_invalidate");
-        let march_core = crate::shader::assemble(MARCH_CORE);
-        let march_module = crate::shader::module(
-            device,
-            "grana.volume.march",
-            &[
-                Part::Raw("enable wgpu_binding_array;\n"),
-                Part::Raw(&march_core),
-                Part::Raw(crate::shader::WAVEFRONT_CONTROL),
-                Part::Raw(crate::shader::MARCH_COMPUTE),
-            ],
-        );
+        let mut march_parts = vec![Part::Raw("enable wgpu_binding_array;\n")];
+        march_parts.extend_from_slice(MARCH_CORE);
+        march_parts.extend_from_slice(&[
+            Part::Raw(crate::shader::WAVEFRONT_CONTROL),
+            Part::Raw(crate::shader::MARCH_COMPUTE),
+        ]);
+        let march_module = crate::shader::module(device, "grana.volume.march", &march_parts);
         let march = device.create_compute_pipeline(&ComputePipelineDescriptor {
             label: Some("grana.volume.march"),
             layout: Some(&layouts.volume_march),
@@ -201,6 +197,9 @@ impl VolumePass {
                 depth: None,
             },
         );
+        let mut pick_parts = vec![Part::Raw("enable wgpu_binding_array;\n")];
+        pick_parts.extend_from_slice(MARCH_CORE);
+        pick_parts.push(Part::Raw(crate::shader::MARCH_PICK));
         let pick = pipeline(
             device,
             &layouts.volume_pick,
@@ -210,11 +209,7 @@ impl VolumePass {
                 vertex: "vs_main",
                 fragment: "fs_pick",
                 strip: false,
-                parts: &[
-                    Part::Raw("enable wgpu_binding_array;\n"),
-                    Part::Raw(&march_core),
-                    Part::Raw(crate::shader::MARCH_PICK),
-                ],
+                parts: &pick_parts,
                 targets: &[(PICK_FORMAT, None)],
                 depth: Some(depth_state(true, CompareFunction::LessEqual)),
             },

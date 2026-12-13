@@ -7,8 +7,9 @@ pub(super) struct Begin<'a> {
     pub(super) window: Window,
     pub(super) switched: bool,
     pub(super) content: u64,
-    pub(super) classification: u64,
-    pub(super) appearance: u64,
+    pub(super) march: u64,
+    pub(super) composite: u64,
+    pub(super) shadowing: u64,
     pub(super) splats: u64,
     pub(super) lens: u64,
     pub(super) camera: Mat4,
@@ -20,8 +21,9 @@ pub(super) struct Begin<'a> {
 #[derive(Clone, Copy)]
 pub(super) struct Started {
     pub(super) refresh: bool,
-    pub(super) restaged: bool,
-    pub(super) restyled: bool,
+    pub(super) remarched: bool,
+    pub(super) recomposited: bool,
+    pub(super) reshadowed: bool,
     pub(super) resplatted: bool,
     pub(super) moved: bool,
     pub(super) changed: bool,
@@ -41,8 +43,9 @@ pub(super) fn begin(begin: Begin<'_>) -> Started {
         window,
         switched,
         content,
-        classification,
-        appearance,
+        march,
+        composite,
+        shadowing,
         splats,
         lens,
         camera,
@@ -58,14 +61,16 @@ pub(super) fn begin(begin: Begin<'_>) -> Started {
     let windowed = target.window.is_some_and(|previous| previous != window);
     let snapshot = windowed && !moved && !exporting && !assured && target.camera.is_some();
     target.window = Some(window);
-    let restaged = target.classification != Some(classification);
-    let restyled = target.appearance != Some(appearance);
+    let remarched = target.march != Some(march);
+    let recomposited = target.composite != Some(composite);
+    let reshadowed = target.shadowing != Some(shadowing);
     let resplatted = target.splats != Some(splats);
     let refilled = target.content != Some(content);
-    let refresh = switched || refilled || restaged || restyled || resplatted;
+    let refresh = switched || refilled || remarched;
     target.content = Some(content);
-    target.classification = Some(classification);
-    target.appearance = Some(appearance);
+    target.march = Some(march);
+    target.composite = Some(composite);
+    target.shadowing = Some(shadowing);
     target.splats = Some(splats);
     target.lens = Some(lens);
     target.camera = Some(camera);
@@ -74,8 +79,9 @@ pub(super) fn begin(begin: Begin<'_>) -> Started {
     }
     Started {
         refresh,
-        restaged,
-        restyled,
+        remarched,
+        recomposited,
+        reshadowed,
         resplatted,
         moved,
         changed,

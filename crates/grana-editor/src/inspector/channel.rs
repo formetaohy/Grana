@@ -25,6 +25,19 @@ pub(super) fn channels<'a>(
     for index in 0..count {
         rows.push(channel_row(ctx, state, index, count));
     }
+    let authoring = state.access.author();
+    if authoring && scene.base_channels() >= 2 {
+        rows.push(
+            view::button_with(
+                ctx,
+                grana_i18n::inspector::unmix(language),
+                Role::SurfaceHigh,
+                Length::Fill,
+            )
+            .named("channels.unmix")
+            .press(Message::BeginUnmix),
+        );
+    }
     let group_gap = ctx.theme().metrics.group_gap();
     let list = grana_ui::column().gap(group_gap).children(rows);
     grana_ui::column().gap(4.0).children([header, list])

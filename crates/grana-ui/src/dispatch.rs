@@ -14,6 +14,10 @@ pub(crate) enum Finish {
     Cancel,
 }
 
+fn primary_dragging<A: Clone>(ui: &Ui<A>) -> bool {
+    ui.input.button(Button::Primary).down
+}
+
 impl<A: Clone> Ui<A> {
     pub(crate) fn dispatch(&mut self) {
         if self.input.cancelled() {
@@ -43,7 +47,17 @@ impl<A: Clone> Ui<A> {
             .inside
             .then(|| hit::resolve(&self.hits, pointer).map(|hit| hit.node))
             .flatten();
-        if hover != self.hover {
+        let hover_changed = hover != self.hover;
+        if hover_changed {
+            if !primary_dragging(self)
+                && let Some(previous) = self.hover
+                && matches!(
+                    self.tree.nodes[previous].interaction,
+                    Interaction::Pointer { .. }
+                )
+            {
+                self.pointer_events(previous, Phase::Leave);
+            }
             if let Some(previous) = self.hover {
                 self.wake_hover_chain(previous);
             }
@@ -123,6 +137,16 @@ impl<A: Clone> Ui<A> {
                     Phase::Move
                 },
             );
+        }
+        if !primary.down
+            && (hover_changed || self.input.delta() != Vec2::ZERO)
+            && let Some(node) = hover
+            && matches!(
+                self.tree.nodes[node].interaction,
+                Interaction::Pointer { .. }
+            )
+        {
+            self.pointer_events(node, Phase::Move);
         }
         if primary.released {
             let released = hit::resolve(&self.hits, release_pointer).map(|hit| hit.node);
@@ -469,11 +493,11 @@ impl<A: Clone> Ui<A> {
                         .input
                         .press_position(Button::Primary)
                         .unwrap_or(self.pointer),
-                    Phase::Move | Phase::Up | Phase::Cancel => self.pointer,
+                    Phase::Move | Phase::Up | Phase::Leave | Phase::Cancel => self.pointer,
                 };
                 let delta = match phase {
                     Phase::Down | Phase::Cancel => Vec2::ZERO,
-                    Phase::Move | Phase::Up => self.input.delta(),
+                    Phase::Move | Phase::Up | Phase::Leave => self.input.delta(),
                 };
                 handler(Pointer {
                     position,

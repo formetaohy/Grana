@@ -58,7 +58,7 @@ fn volume_spot(voxel: vec3<f32>, floor: u32) -> Spot {
     let count = window_count();
     let ideal = min(floor, count - 1u);
     var spot = spot_data(ideal, voxel);
-    for (var order = 1u; order < 16u; order += 1u) {
+    for (var order = 1u; order < LEVEL_LIMIT; order += 1u) {
         if (spot.kind != SPOT_NONE || order >= count) {
             break;
         }

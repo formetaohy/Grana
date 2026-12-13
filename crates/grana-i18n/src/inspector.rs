@@ -65,6 +65,11 @@ labels! {
     coefficient => "Coefficient" / "系数";
     add_term => "Add Term" / "添加项";
     remove_term => "Remove term" / "移除项";
+    unmix => "Unmix" / "解混";
+    unmix_channels => "Unmix Channels" / "解混通道";
+    dye => "Dye" / "染料";
+    add_dye => "Add Dye" / "添加染料";
+    remove_dye => "Remove dye" / "移除染料";
     channel_operators => "Channel Operators" / "通道算子";
     remove_channel => "Remove Channel" / "移除通道";
     bead_threshold => "Bead Threshold" / "微球阈值";
@@ -126,6 +131,7 @@ messages! {
     maximum_readout(maximum: f32) => "Max {maximum:.0}" / "最大 {maximum:.0}";
     measured_psf(layers: u32, x: u32, y: u32, z: u32) => "{layers} layers · {x}×{y}×{z}" / "{layers} 层 · {x}×{y}×{z}";
     divides(numerator: &str, denominator: &str) => "{numerator} / {denominator}" / "{numerator} / {denominator}";
+    dye_name(index: usize) => "Dye {index}" / "染料 {index}";
     center(axis: &str) => "Center {axis}" / "中心 {axis}";
     size(axis: &str) => "Size {axis}" / "尺寸 {axis}";
     offset_axis(axis: &str) => "Offset {axis}" / "偏移 {axis}";

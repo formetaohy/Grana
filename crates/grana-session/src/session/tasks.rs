@@ -4,16 +4,6 @@ use grana_i18n::task::Label;
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use grana_format::zarr::Written;
-use grana_measure::{ColumnValues, Plot, Table};
-use grana_mesh::Format as MeshFormat;
-use grana_pipeline::export::Summary;
-use grana_scene::{
-    MaterializeRequest, MeasureKey, ObjectSetId, PlotKey, PlotRequest, Rows, RowsRequest,
-    TableRequest,
-};
-use grana_volume::Intensity;
-
 use super::Session;
 use super::dataset::DatasetExport;
 use super::derived::PendingChannel;
@@ -29,6 +19,14 @@ use crate::document::Outcome as DocumentOutcome;
 use crate::document::Target as DocumentTarget;
 use crate::recovery::Entry as RecoveryEntry;
 use crate::task::{Poll, Progress};
+use grana_format::zarr::Written;
+use grana_measure::{ColumnValues, Plot, Table};
+use grana_mesh::Format as MeshFormat;
+use grana_pipeline::export::Summary;
+use grana_scene::{
+    MaterializeRequest, MeasureKey, ObjectSetId, PlotKey, PlotRequest, Rows, RowsRequest,
+    TableRequest,
+};
 
 pub(super) enum Completion {
     Measure {
@@ -74,7 +72,10 @@ pub(super) enum Completion {
     Montage(Result<PathBuf, Fault>),
     Superres(Result<PathBuf, Fault>),
     Autosave(Result<RecoveryEntry, Fault>),
-    Channel(PendingChannel, Result<Intensity, Fault>),
+    Channel(
+        PendingChannel,
+        Result<super::derived::ChannelOutcome, Fault>,
+    ),
 }
 
 pub(super) struct Measure {
@@ -520,10 +521,7 @@ impl Tasks {
         let mut repaint = false;
         let mut index = 0;
         while index < self.channels.len() {
-            let outcome = match crate::task::folded(
-                self.channels[index].task().poll(),
-                "a derived channel",
-            ) {
+            let outcome = match self.channels[index].poll() {
                 Poll::Event(outcome) => Some(outcome),
                 Poll::Empty => None,
                 Poll::Closed => Some(Err(Fault::InternalFault {

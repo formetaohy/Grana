@@ -362,6 +362,7 @@ pub fn apply(
                 workspace.classifier.insert(set, features);
             }
             Message::FitView => {
+                workspace.flight = None;
                 if let Some(scene) = view.scene {
                     crate::fitting::fit_camera(scene, camera, stage.aspect());
                 }
@@ -372,6 +373,7 @@ pub fn apply(
                 }
             }
             Message::ToggleSlice(enabled) => {
+                workspace.flight = None;
                 if let Some(scene) = view.scene {
                     if enabled {
                         let axis = camera.slice().map_or(2, |slice| slice.axis());
@@ -382,6 +384,7 @@ pub fn apply(
                 }
             }
             Message::SetSliceAxis(axis) => {
+                workspace.flight = None;
                 if let Some(scene) = view.scene
                     && axis < 3
                 {
@@ -389,6 +392,7 @@ pub fn apply(
                 }
             }
             Message::SetSliceDepth(at) => {
+                workspace.flight = None;
                 if let Some(scene) = view.scene {
                     crate::fitting::set_slice_depth(scene, camera, at);
                 }
@@ -399,7 +403,10 @@ pub fn apply(
             Message::SetFocus(value) => {
                 camera.set_focus(value.clamp(1.0e-3, grana_display::FOCUS_LIMIT));
             }
-            Message::FocusCamera => camera.focus_at_pivot(),
+            Message::FocusCamera => {
+                workspace.flight = None;
+                camera.focus_at_pivot();
+            }
             Message::SetPsfThreshold(value) => {
                 workspace.psf_threshold = value.clamp(1.0, 64.0);
             }
@@ -409,8 +416,17 @@ pub fn apply(
             Message::SetExport(export) => {
                 commands.push(Command::SetExport(export));
             }
-            Message::Plot(event) => crate::plot::apply(event, view.measure, workspace, commands),
-            Message::Locate(row) => crate::plot::locate(view.measure, row, commands),
+            Message::Plot(event) => {
+                crate::plot::apply(event, view.measure, view.scene, camera, workspace, commands)
+            }
+            Message::Locate(row) => {
+                if let Some((set, observation)) = crate::plot::locate(view.measure, row, commands)
+                    && let Some(scene) = view.scene
+                {
+                    crate::fitting::focus_observation(scene, set, observation, camera, workspace);
+                }
+            }
+            Message::Preview(preview) => workspace.preview = preview,
             Message::ClearGates => crate::plot::clear_gates(view.measure, commands),
             Message::Region { axis, side, delta } => {
                 let Some(scene) = view.scene else {
@@ -487,6 +503,82 @@ pub fn apply(
                     sheet.open = false;
                 }
             }
+            Message::BeginUnmix => {
+                workspace.unmix = view
+                    .scene
+                    .map(|scene| crate::state::UnmixSheet::of(scene, workspace.language));
+            }
+            Message::CancelUnmix => {
+                if let Some(sheet) = workspace.unmix.as_mut() {
+                    sheet.open = false;
+                }
+            }
+            Message::SetUnmixDyeName { dye, text } => {
+                if let Some(sheet) = workspace.unmix.as_mut()
+                    && let Some(row) = sheet.dyes.get_mut(dye)
+                {
+                    row.name = text;
+                }
+            }
+            Message::SetUnmixCoefficient { dye, channel, text } => {
+                if let Some(sheet) = workspace.unmix.as_mut()
+                    && let Some(row) = sheet.dyes.get_mut(dye)
+                    && let Some(field) = row.fields.get_mut(channel)
+                {
+                    *field = text;
+                }
+            }
+            Message::AddUnmixDye => {
+                if let (Some(sheet), Some(scene)) = (workspace.unmix.as_mut(), view.scene)
+                    && sheet.dyes.len() < scene.base_channels()
+                {
+                    sheet.push_dye(scene.base_channels(), workspace.language);
+                }
+            }
+            Message::RemoveUnmixDye(dye) => {
+                if let Some(sheet) = workspace.unmix.as_mut()
+                    && sheet.dyes.len() > 2
+                    && dye < sheet.dyes.len()
+                {
+                    sheet.dyes.remove(dye);
+                }
+            }
+            Message::ApplyUnmix => {
+                let Some(sheet) = workspace.unmix.as_mut() else {
+                    continue;
+                };
+                let Some(scene) = view.scene else {
+                    continue;
+                };
+                let base = scene.base_channels();
+                let named = sheet.dyes.iter().all(|row| !row.name.trim().is_empty())
+                    && !sheet.dyes.iter().enumerate().any(|(index, row)| {
+                        sheet.dyes[..index]
+                            .iter()
+                            .any(|earlier| earlier.name.trim() == row.name.trim())
+                    });
+                let parsed = sheet
+                    .dyes
+                    .iter()
+                    .map(|row| {
+                        let spectra = row
+                            .fields
+                            .iter()
+                            .map(|text| text.trim().parse::<f32>().ok())
+                            .collect::<Option<Vec<f32>>>()?;
+                        (spectra.len() == base && spectra.iter().all(|value| value.is_finite()))
+                            .then(|| (row.name.trim().to_string(), spectra))
+                    })
+                    .collect::<Option<Vec<_>>>();
+                let Some(dyes) = parsed else {
+                    continue;
+                };
+                if !(named && dyes.len() >= 2 && dyes.len() <= base) {
+                    continue;
+                }
+                sheet.open = false;
+                commands.push(Command::UnmixChannels { dyes });
+            }
             Message::DismissModal => {
                 if workspace.settings.open {
                     workspace.settings.open = false;
@@ -496,6 +588,10 @@ pub fn apply(
                     .is_some_and(|sheet| sheet.open)
                 {
                     if let Some(sheet) = workspace.calibration.as_mut() {
+                        sheet.open = false;
+                    }
+                } else if workspace.unmix.as_ref().is_some_and(|sheet| sheet.open) {
+                    if let Some(sheet) = workspace.unmix.as_mut() {
                         sheet.open = false;
                     }
                 } else if workspace.remote_open {

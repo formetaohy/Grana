@@ -80,6 +80,7 @@ impl App {
         };
         if interaction.camera || interaction.slice.is_some() {
             self.camera_touched = true;
+            self.workspace.flight = None;
         }
         self.push_cursor(cursor);
         if interaction.cancelled {

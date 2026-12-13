@@ -36,6 +36,7 @@ mod table_request;
 mod trace;
 mod track_color;
 mod track_layer;
+mod unmix;
 mod validate;
 
 pub use alignment::Alignment;
@@ -95,4 +96,5 @@ pub use table_request::{MeasureKey, TableRequest, TableRequestOutcome};
 pub use trace::Trace;
 pub use track_color::TrackColor;
 pub use track_layer::TrackLayer;
+pub use unmix::{Dye, Unmix};
 pub use validate::{SceneFault, SceneShape};

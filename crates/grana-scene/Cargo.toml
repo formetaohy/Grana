@@ -21,6 +21,7 @@ grana-optics = { workspace = true }
 grana-profile = { workspace = true }
 grana-raster = { workspace = true }
 grana-volume = { workspace = true }
+nalgebra = { workspace = true }
 
 [lints]
 workspace = true

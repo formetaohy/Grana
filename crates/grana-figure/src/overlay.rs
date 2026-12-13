@@ -41,6 +41,9 @@ const AXIS: [Color; 3] = [
 const AXIS_NAMES: [&str; 3] = ["X", "Y", "Z"];
 const AXIS_RADIUS: f32 = 19.0;
 const AXIS_MARGIN: f32 = 36.0;
+const PREVIEW: Color = Color::rgba(1.0, 1.0, 1.0, 0.92);
+const PREVIEW_FILL: Color = Color::rgba(1.0, 1.0, 1.0, 0.16);
+const PREVIEW_RING: f32 = 1.6;
 
 const REGION_EDGES: [(usize, usize); 12] = [
     (0, 1),
@@ -172,6 +175,7 @@ pub struct Viewport<'a> {
     pub labels_scratch: &'a std::cell::RefCell<LabelScratch>,
     pub annotations: &'a [AnnotationItem],
     pub pending: Option<[f32; 3]>,
+    pub preview: Option<([f32; 3], f32)>,
     pub fault: Option<&'a str>,
     pub space: Space,
 }
@@ -244,7 +248,42 @@ pub fn paint(painter: &mut Painter, overlay: &Viewport<'_>) {
     if let Some(pending) = overlay.pending {
         annotation::pending(painter, rect, view_projection, rect, pending);
     }
+    if let Some((position, radius)) = overlay.preview {
+        paint_preview(painter, view_projection, rect, position, radius);
+    }
     painter.pop_clip(clip);
+}
+
+fn paint_preview(
+    painter: &mut Painter,
+    view_projection: Mat4,
+    rect: Rect,
+    position: [f32; 3],
+    radius: f32,
+) {
+    let centre = Vec3::from(position);
+    let Some(anchor) = project(view_projection, centre, rect) else {
+        return;
+    };
+    let edge = project(view_projection, centre + Vec3::Y * radius.max(1.0e-6), rect);
+    let screen = edge.map_or(10.0, |edge| {
+        (edge - anchor)
+            .length()
+            .clamp(6.0, rect.width().min(rect.height()) * 0.5)
+    });
+    painter.ring(
+        anchor,
+        screen,
+        PREVIEW_RING,
+        0.0,
+        std::f32::consts::TAU,
+        PREVIEW,
+    );
+    painter.rect(
+        Rect::from_center_size(anchor, Vec2::splat(3.4)),
+        Corners::capsule(),
+        PREVIEW_FILL,
+    );
 }
 
 pub fn handles(overlay: &Viewport<'_>) -> Vec<Handle> {

@@ -436,6 +436,7 @@ impl App {
         self.autosave();
         self.advance_playback();
         self.advance_animation();
+        self.advance_flight();
         let delivery = self.delivery();
         self.fit_view();
         if let Some(surface) = self.surface.as_ref()
@@ -464,6 +465,9 @@ impl App {
             delay = delay.min(ANIMATION_INTERVAL);
         } else if self.session.scene().is_some() && self.settling() {
             delay = Duration::ZERO;
+        }
+        if self.flying() {
+            delay = delay.min(ANIMATION_INTERVAL);
         }
         if let Some(active) = self.activity_wait() {
             delay = delay.min(active);

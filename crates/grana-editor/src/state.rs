@@ -437,6 +437,44 @@ impl CalibrationSheet {
     }
 }
 
+pub struct UnmixRow {
+    pub name: String,
+    pub fields: Vec<String>,
+}
+
+pub struct UnmixSheet {
+    pub open: bool,
+    pub dyes: Vec<UnmixRow>,
+}
+
+impl UnmixSheet {
+    pub fn of(scene: &Scene, language: grana_i18n::Language) -> Self {
+        let base = scene.base_channels();
+        let dyes = (0..base)
+            .map(|row| UnmixRow {
+                name: grana_i18n::inspector::dye_name(language, row + 1),
+                fields: (0..base)
+                    .map(|channel| {
+                        if channel == row {
+                            "1".to_string()
+                        } else {
+                            "0".to_string()
+                        }
+                    })
+                    .collect(),
+            })
+            .collect();
+        Self { open: true, dyes }
+    }
+
+    pub fn push_dye(&mut self, channels: usize, language: grana_i18n::Language) {
+        self.dyes.push(UnmixRow {
+            name: grana_i18n::inspector::dye_name(language, self.dyes.len() + 1),
+            fields: vec!["0".to_string(); channels],
+        });
+    }
+}
+
 pub(crate) fn voxel_text(value: f32) -> String {
     let text = format!("{value:.6}");
     let trimmed = text.trim_end_matches('0').trim_end_matches('.');
@@ -477,6 +515,7 @@ pub struct Workspace {
     pub seed: Option<ObjectSetId>,
     pub mask: Option<MaskBrush>,
     pub calibration: Option<CalibrationSheet>,
+    pub unmix: Option<UnmixSheet>,
     pub recalibration: Option<Spacing>,
     pub annotation_tool: Option<AnnotationTool>,
     pub annotation_pending: Option<[f32; 3]>,
@@ -509,6 +548,8 @@ pub struct Workspace {
     pub chrome: crate::chrome::ChromeView,
     pub(crate) overlay: Overlay,
     pub(crate) drag: PlotDrag,
+    pub preview: Option<(ObjectSetId, grana_measure::Observation)>,
+    pub flight: Option<(grana_display::Flight, std::time::Instant)>,
 }
 
 impl Default for Workspace {
@@ -531,6 +572,7 @@ impl Default for Workspace {
             seed: None,
             mask: None,
             calibration: None,
+            unmix: None,
             recalibration: None,
             annotation_tool: None,
             annotation_pending: None,
@@ -563,6 +605,8 @@ impl Default for Workspace {
             chrome: crate::chrome::ChromeView::default(),
             overlay: Overlay::default(),
             drag: PlotDrag::default(),
+            preview: None,
+            flight: None,
         }
     }
 }
@@ -630,6 +674,7 @@ impl Workspace {
         self.seed = None;
         self.mask = None;
         self.calibration = None;
+        self.unmix = None;
         self.recalibration = None;
         self.annotation_tool = None;
         self.annotation_pending = None;
@@ -645,6 +690,8 @@ impl Workspace {
         self.playback = Playback::default();
         self.column_widths.clear();
         self.overlay = Overlay::default();
+        self.preview = None;
+        self.flight = None;
     }
 
     pub(crate) fn classifier_features(&self, set: &ObjectSet) -> Vec<Measurement> {

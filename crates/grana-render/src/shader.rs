@@ -52,6 +52,7 @@ pub(crate) const VOLUME_WALK: &str = include_str!("shader/volume_walk.wgsl");
 pub(crate) const WAVEFRONT: &str = include_str!("shader/wavefront.wgsl");
 pub(crate) const WAVEFRONT_CONTROL: &str = include_str!("shader/wavefront_control.wgsl");
 
+#[derive(Clone, Copy)]
 pub(crate) enum Part<'a> {
     Raw(&'a str),
     Fragment(&'static str),
@@ -60,50 +61,66 @@ pub(crate) enum Part<'a> {
     Scene,
 }
 
+pub(crate) fn constants_shader() -> String {
+    format!(
+        "const LEVEL_LIMIT: u32 = {}u;\nconst PACK: u32 = {}u;\nconst CHANNEL_LIMIT: u32 = {}u;\nconst PACK_LIMIT: u32 = CHANNEL_LIMIT;",
+        crate::window::LEVEL_LIMIT,
+        grana_volume::PACK as u32,
+        grana_volume::CHANNEL_LIMIT as u32,
+    )
+}
+
+struct Joiner {
+    source: String,
+    joined: bool,
+    declared: bool,
+}
+
+impl Joiner {
+    fn raw(&mut self, text: &str) {
+        self.source.push_str(text);
+        self.joined = false;
+    }
+
+    fn fragment(&mut self, text: &str) {
+        if text.starts_with("enable ") && !self.declared {
+            self.source.push_str(text);
+            return;
+        }
+        if !self.declared {
+            self.source.push_str(&constants_shader());
+            self.source.push('\n');
+            self.declared = true;
+        }
+        if self.joined {
+            self.source.push('\n');
+        }
+        self.source.push_str(text);
+        self.joined = true;
+    }
+}
+
 pub(crate) fn assemble(parts: &[Part]) -> String {
     let lod = grana_volume::lod_shader();
     let occupancy = grana_volume::occupancy_shader();
-    let mut source = String::new();
-    let mut joined = false;
+    let mut joiner = Joiner {
+        source: String::new(),
+        joined: false,
+        declared: false,
+    };
     for part in parts {
         match part {
-            Part::Raw(text) => {
-                source.push_str(text);
-                joined = false;
-            }
-            Part::Fragment(text) => {
-                if joined {
-                    source.push('\n');
-                }
-                source.push_str(text);
-                joined = true;
-            }
-            Part::Lod => {
-                if joined {
-                    source.push('\n');
-                }
-                source.push_str(&lod);
-                joined = true;
-            }
-            Part::Occupancy => {
-                if joined {
-                    source.push('\n');
-                }
-                source.push_str(&occupancy);
-                joined = true;
-            }
+            Part::Raw(text) => joiner.raw(text),
+            Part::Fragment(text) => joiner.fragment(text),
+            Part::Lod => joiner.fragment(&lod),
+            Part::Occupancy => joiner.fragment(&occupancy),
             Part::Scene => {
-                if joined {
-                    source.push('\n');
-                }
-                source.push_str(SCENE);
-                source.push('\n');
-                source.push_str(&lod);
-                joined = true;
+                joiner.fragment(SCENE);
+                joiner.fragment(&lod);
             }
         }
     }
-    source
+    joiner.source
 }
 
 pub(crate) fn module(device: &Device, label: &str, parts: &[Part]) -> ShaderModule {

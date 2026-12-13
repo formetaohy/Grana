@@ -6,6 +6,7 @@ mod render;
 pub(crate) mod residency;
 mod resolve;
 mod resources;
+mod restyle;
 mod signature;
 mod timing;
 mod view;

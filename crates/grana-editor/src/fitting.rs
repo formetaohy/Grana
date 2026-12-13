@@ -1,6 +1,11 @@
 use glam::Vec3;
-use grana_display::{Camera, Slice};
-use grana_scene::Scene;
+use grana_display::{Camera, Flight, Slice};
+use grana_scene::{ObjectSetId, Scene};
+
+use crate::state::Workspace;
+
+const OBJECT_FILL: f32 = 2.4;
+const TRACK_FILL: f32 = 4.0;
 
 pub(crate) fn fit_camera(scene: &Scene, camera: &mut Camera, aspect: f32) {
     let Some((axis, index, _, _)) = slice_position(scene, camera) else {
@@ -86,4 +91,65 @@ pub(crate) fn slice_position(scene: &Scene, camera: &Camera) -> Option<(usize, u
 fn in_plane(pivot: Vec3, center: Vec3, slice: Slice) -> Vec3 {
     let offset = pivot - center;
     slice.right() * offset.dot(slice.right()) + slice.up() * offset.dot(slice.up())
+}
+
+pub(crate) fn focus_observation(
+    scene: &Scene,
+    set: ObjectSetId,
+    observation: grana_measure::Observation,
+    camera: &mut Camera,
+    workspace: &mut Workspace,
+) {
+    let Some((pivot, radius)) = observation_position(scene, set, observation, scene.time()) else {
+        workspace.flight = None;
+        return;
+    };
+    let mut target = camera.state();
+    let radius = radius.max(2.0 * scene.dataset.voxel_size().max_element());
+    let fill = match observation.track() {
+        Some(_) => TRACK_FILL,
+        None => OBJECT_FILL,
+    };
+    target.distance = (radius * fill / (target.fov_y * 0.5).tan()).max(1.0e-4);
+    target.focus = target.distance;
+    target.pivot = match camera.slice() {
+        Some(slice) => {
+            let centre = Vec3::from(pivot);
+            (centre - slice.normal() * slice.normal().dot(centre - camera.pivot())).to_array()
+        }
+        None => pivot,
+    };
+    workspace.flight =
+        Flight::new(camera.state(), target).map(|flight| (flight, std::time::Instant::now()));
+}
+
+pub(crate) fn observation_position(
+    scene: &Scene,
+    set: ObjectSetId,
+    observation: grana_measure::Observation,
+    fallback_time: u32,
+) -> Option<([f32; 3], f32)> {
+    let object_set = scene.objects.get(set)?;
+    let time = observation.time().unwrap_or(fallback_time);
+    if let Some(object) = observation.object() {
+        let frame = object_set.frame_shared(time).ok()??;
+        let index = frame.index_of(object)?;
+        let anchor = frame.anchors().get(index).copied()?;
+        let radius =
+            Vec3::from(anchor.bounds().max()).distance(Vec3::from(anchor.bounds().min())) * 0.5;
+        let radius = radius.max(1.0e-3);
+        return Some((anchor.position(), radius));
+    }
+    if let Some(track) = observation.track() {
+        let nodes = object_set.tracks()?.set().track(track)?.nodes();
+        let node = nodes
+            .iter()
+            .find(|node| node.time() == time)
+            .unwrap_or(&nodes[nodes.len() / 2]);
+        let span =
+            Vec3::from(nodes.first()?.centroid()).distance(Vec3::from(nodes.last()?.centroid()));
+        let radius = (0.5 * span).max(4.0 * scene.dataset.voxel_size().max_element());
+        return Some((node.centroid(), radius));
+    }
+    None
 }

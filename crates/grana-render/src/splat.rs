@@ -52,7 +52,7 @@ pub fn splat_bytes(instances: u64) -> u64 {
 }
 
 #[repr(C)]
-#[derive(Clone, Copy, Debug, Pod, Zeroable)]
+#[derive(Clone, Copy, Debug, PartialEq, Pod, Zeroable)]
 pub struct SplatGeometry {
     center: [f32; 4],
     sigma: [f32; 4],
@@ -73,10 +73,18 @@ impl SplatGeometry {
             sigma: [sigma[0], sigma[1], sigma[2], 0.0],
         }
     }
+
+    pub fn center(&self) -> [f32; 3] {
+        [self.center[0], self.center[1], self.center[2]]
+    }
+
+    pub fn sigma(&self) -> [f32; 3] {
+        [self.sigma[0], self.sigma[1], self.sigma[2]]
+    }
 }
 
 #[repr(C)]
-#[derive(Clone, Copy, Debug, Pod, Zeroable)]
+#[derive(Clone, Copy, Debug, PartialEq, Pod, Zeroable)]
 pub struct SplatStyle {
     color: [f32; 4],
 }
@@ -167,6 +175,10 @@ impl SplatLevel {
     }
 
     pub fn style(&self) -> &[SplatStyle] {
+        &self.style
+    }
+
+    pub(crate) fn styles(&self) -> &Arc<Vec<SplatStyle>> {
         &self.style
     }
 

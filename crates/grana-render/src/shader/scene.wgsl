@@ -1,11 +1,3 @@
-const LEVEL_LIMIT: u32 = 16u;
-
-const PACK: u32 = 4u;
-
-const CHANNEL_LIMIT: u32 = 16u;
-
-const PACK_LIMIT: u32 = CHANNEL_LIMIT;
-
 struct LevelField {
     scale: vec4<f32>,
     shift: vec4<f32>,

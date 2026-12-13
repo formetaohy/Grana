@@ -12,6 +12,7 @@ use crate::state::AnnotationTool;
 pub struct PlotEvent {
     pub phase: grana_ui::Phase,
     pub position: Vec2,
+    pub frame: [f32; 2],
     pub shift: bool,
 }
 
@@ -118,6 +119,7 @@ pub enum Message {
     FitView,
     Plot(PlotEvent),
     Locate(usize),
+    Preview(Option<(ObjectSetId, grana_measure::Observation)>),
     ClearGates,
     SetExport(grana_session::Export),
     BeginRemote,
@@ -148,6 +150,20 @@ pub enum Message {
     BeginCalibration,
     ApplyCalibration,
     DismissCalibration,
+    BeginUnmix,
+    CancelUnmix,
+    ApplyUnmix,
+    SetUnmixDyeName {
+        dye: usize,
+        text: String,
+    },
+    SetUnmixCoefficient {
+        dye: usize,
+        channel: usize,
+        text: String,
+    },
+    AddUnmixDye,
+    RemoveUnmixDye(usize),
     ResolvePrompt(crate::prompt::Choice),
     DismissModal,
     Window(WindowAction),

@@ -202,6 +202,15 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "330a5ed07fa54e4702c9d6c4174f74427fc0ef6e214bbd677ae50a5099946470"
 
 [[package]]
+name = "approx"
+version = "0.5.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "cab112f0a86d568ea0e627cc1d6be74a1e9cd55214684db5561995f6dad897c6"
+dependencies = [
+ "num-traits",
+]
+
+[[package]]
 name = "arbitrary"
 version = "1.5.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -220,7 +229,7 @@ dependencies = [
  "objc2-foundation 0.3.2",
  "parking_lot",
  "percent-encoding",
- "windows-sys 0.52.0",
+ "windows-sys 0.61.2",
  "x11rb",
 ]
 
@@ -1423,7 +1432,7 @@ version = "3.1.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "faf9468729b8cbcea668e36183cb69d317348c2e08e994829fb56ebfdfbaac34"
 dependencies = [
- "windows-sys 0.52.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -2521,7 +2530,7 @@ dependencies = [
  "libc",
  "option-ext",
  "redox_users",
- "windows-sys 0.59.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -2773,7 +2782,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "39cab71617ae0d63f51a36d69f866391735b51691dbda63cf6f96d042b63efeb"
 dependencies = [
  "libc",
- "windows-sys 0.52.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -3366,6 +3375,24 @@ dependencies = [
 ]
 
 [[package]]
+name = "glam"
+version = "0.31.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "556f6b2ea90b8d15a74e0e7bb41671c9bdf38cd9f78c284d750b9ce58a2b5be7"
+
+[[package]]
+name = "glam"
+version = "0.32.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "f70749695b063ecbf6b62949ccccde2e733ec3ecbbd71d467dca4e5c6c97cca0"
+
+[[package]]
+name = "glam"
+version = "0.33.12"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "37bfe73dc8ec21f54d181e5a60554327ec3f1c600c455a75ccbfc65d2106a6c4"
+
+[[package]]
 name = "glob"
 version = "0.3.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3422,7 +3449,7 @@ version = "0.2.3"
 dependencies = [
  "bytemuck",
  "foldhash 0.2.0",
- "glam",
+ "glam 0.30.10",
  "grana-assign",
  "grana-display",
  "grana-exec",
@@ -3443,7 +3470,7 @@ dependencies = [
 name = "grana-animation"
 version = "0.2.3"
 dependencies = [
- "glam",
+ "glam 0.30.10",
  "grana-display",
 ]
 
@@ -3452,7 +3479,7 @@ name = "grana-app"
 version = "0.2.3"
 dependencies = [
  "arboard",
- "glam",
+ "glam 0.30.10",
  "grana-animation",
  "grana-brand",
  "grana-dir",
@@ -3529,7 +3556,7 @@ dependencies = [
 name = "grana-chart"
 version = "0.2.3"
 dependencies = [
- "glam",
+ "glam 0.30.10",
  "grana-i18n",
  "grana-measure",
  "grana-profile",
@@ -3551,14 +3578,14 @@ version = "0.2.3"
 name = "grana-display"
 version = "0.2.3"
 dependencies = [
- "glam",
+ "glam 0.30.10",
 ]
 
 [[package]]
 name = "grana-editor"
 version = "0.2.3"
 dependencies = [
- "glam",
+ "glam 0.30.10",
  "grana-analysis",
  "grana-animation",
  "grana-brand",
@@ -3580,7 +3607,7 @@ dependencies = [
 name = "grana-engine"
 version = "0.2.3"
 dependencies = [
- "glam",
+ "glam 0.30.10",
  "grana-display",
  "grana-geometry",
  "grana-gpu",
@@ -3605,7 +3632,7 @@ dependencies = [
 name = "grana-figure"
 version = "0.2.3"
 dependencies = [
- "glam",
+ "glam 0.30.10",
  "grana-display",
  "grana-i18n",
  "grana-measure",
@@ -3677,7 +3704,7 @@ name = "grana-geometry"
 version = "0.2.3"
 dependencies = [
  "bytemuck",
- "glam",
+ "glam 0.30.10",
  "grana-codec",
  "grana-store",
  "grana-volume",
@@ -3708,7 +3735,7 @@ dependencies = [
 name = "grana-image"
 version = "0.2.3"
 dependencies = [
- "glam",
+ "glam 0.30.10",
  "grana-dir",
  "grana-file",
  "grana-format",
@@ -3737,7 +3764,7 @@ dependencies = [
 name = "grana-localization"
 version = "0.2.3"
 dependencies = [
- "glam",
+ "glam 0.30.10",
  "grana-display",
  "grana-object",
  "grana-volume",
@@ -3748,7 +3775,7 @@ dependencies = [
 name = "grana-lod"
 version = "0.2.3"
 dependencies = [
- "glam",
+ "glam 0.30.10",
  "grana-exec",
  "grana-geometry",
  "grana-log",
@@ -3809,7 +3836,7 @@ name = "grana-object"
 version = "0.2.3"
 dependencies = [
  "bytemuck",
- "glam",
+ "glam 0.30.10",
  "grana-codec",
  "grana-exec",
  "grana-geometry",
@@ -3824,7 +3851,7 @@ name = "grana-offline"
 version = "0.2.3"
 dependencies = [
  "bytemuck",
- "glam",
+ "glam 0.30.10",
  "grana-animation",
  "grana-archive",
  "grana-chart",
@@ -3900,7 +3927,7 @@ dependencies = [
 name = "grana-pipeline"
 version = "0.2.3"
 dependencies = [
- "glam",
+ "glam 0.30.10",
  "grana-analysis",
  "grana-animation",
  "grana-archive",
@@ -3963,7 +3990,7 @@ dependencies = [
 name = "grana-profile"
 version = "0.2.3"
 dependencies = [
- "glam",
+ "glam 0.30.10",
  "grana-i18n",
  "grana-volume",
 ]
@@ -3994,7 +4021,7 @@ dependencies = [
 name = "grana-protocol"
 version = "0.2.3"
 dependencies = [
- "glam",
+ "glam 0.30.10",
  "grana-animation",
  "grana-display",
  "grana-file",
@@ -4032,7 +4059,7 @@ name = "grana-render"
 version = "0.2.3"
 dependencies = [
  "bytemuck",
- "glam",
+ "glam 0.30.10",
  "grana-display",
  "grana-engine",
  "grana-geometry",
@@ -4040,6 +4067,7 @@ dependencies = [
  "grana-image",
  "grana-log",
  "grana-noise",
+ "grana-object",
  "grana-scene",
  "grana-store",
  "grana-volume",
@@ -4079,7 +4107,7 @@ dependencies = [
 name = "grana-scene"
 version = "0.2.3"
 dependencies = [
- "glam",
+ "glam 0.30.10",
  "grana-display",
  "grana-geometry",
  "grana-i18n",
@@ -4093,6 +4121,7 @@ dependencies = [
  "grana-sync",
  "grana-volume",
  "grana-warp",
+ "nalgebra",
 ]
 
 [[package]]
@@ -4114,7 +4143,7 @@ dependencies = [
 name = "grana-session"
 version = "0.2.3"
 dependencies = [
- "glam",
+ "glam 0.30.10",
  "grana-analysis",
  "grana-animation",
  "grana-archive",
@@ -4215,7 +4244,7 @@ name = "grana-ui"
 version = "0.2.3"
 dependencies = [
  "bytemuck",
- "glam",
+ "glam 0.30.10",
  "grana-gpu",
  "grana-i18n",
  "grana-raster",
@@ -4270,7 +4299,7 @@ version = "0.2.3"
 dependencies = [
  "bytemuck",
  "foldhash 0.2.0",
- "glam",
+ "glam 0.30.10",
  "rayon",
  "serde",
 ]
@@ -5575,6 +5604,25 @@ dependencies = [
 ]
 
 [[package]]
+name = "nalgebra"
+version = "0.35.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "adc43a60c217b0c6ff46e47f26911015ad8d2e5a8be1af668c67e370d99a4346"
+dependencies = [
+ "approx",
+ "glam 0.30.10",
+ "glam 0.31.1",
+ "glam 0.32.1",
+ "glam 0.33.12",
+ "matrixmultiply",
+ "num-complex",
+ "num-rational",
+ "num-traits",
+ "simba",
+ "typenum",
+]
+
+[[package]]
 name = "nasm-rs"
 version = "0.3.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -5725,7 +5773,7 @@ version = "0.50.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "7957b9740744892f114936ab4a57b3f487491bbeafaf8083688b16841a4240e5"
 dependencies = [
- "windows-sys 0.59.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -6624,7 +6672,7 @@ dependencies = [
  "combine",
  "downcast-rs 2.0.2",
  "dyn-clone",
- "hashbrown 0.13.2",
+ "hashbrown 0.17.1",
  "hi_sparse_bitset 0.10.0",
  "indexmap",
  "inventory",
@@ -7504,7 +7552,7 @@ dependencies = [
  "errno",
  "libc",
  "linux-raw-sys 0.12.1",
- "windows-sys 0.52.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -7671,7 +7719,7 @@ checksum = "609c5606d9d357b26e4ee1a7a01beac396628d0fa01ebbade2a09cefb88e65af"
 dependencies = [
  "fastrand",
  "tempfile",
- "windows-sys 0.52.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -7839,6 +7887,18 @@ dependencies = [
  "scoped-tls",
  "smallvec",
  "tracing",
+]
+
+[[package]]
+name = "simba"
+version = "0.10.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "f1a7200d82ff1c7b4235efd12f11e2537a402c91cf83a5cb97ce80eef787fde7"
+dependencies = [
+ "approx",
+ "num-complex",
+ "num-traits",
+ "wide",
 ]
 
 [[package]]
@@ -8203,7 +8263,7 @@ dependencies = [
  "getrandom 0.4.3",
  "once_cell",
  "rustix 1.1.6",
- "windows-sys 0.52.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -9516,7 +9576,7 @@ version = "0.1.11"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c2a7b1c03c876122aa43f3020e6c3c3ee5c05081c9a00739faf7503aeba10d22"
 dependencies = [
- "windows-sys 0.52.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -9853,7 +9913,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "7d6f32a0ff4a9f6f01231eb2059cc85479330739333e0e58cadf03b6af2cca10"
 dependencies = [
  "cfg-if",
- "windows-sys 0.59.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]

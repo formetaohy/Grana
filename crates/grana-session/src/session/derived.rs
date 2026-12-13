@@ -7,6 +7,12 @@ use grana_volume::Intensity;
 
 use crate::task::Task;
 
+pub(super) struct UnmixedChannel {
+    pub name: String,
+    pub tint: [f32; 3],
+    pub terms: Vec<Term>,
+}
+
 pub(super) enum PendingChannel {
     AddRestore {
         channels: Arc<Channels>,
@@ -55,17 +61,41 @@ pub(super) enum PendingChannel {
         tint: [f32; 3],
         task: Task<Result<Intensity, grana_i18n::Fault>>,
     },
+    AddUnmix {
+        channels: Arc<Channels>,
+        rows: Vec<UnmixedChannel>,
+        task: Task<Result<Vec<Intensity>, grana_i18n::Fault>>,
+    },
+}
+
+pub(super) enum ChannelOutcome {
+    Intensity(Intensity),
+    Intensities(Vec<Intensity>),
 }
 
 impl PendingChannel {
-    pub(super) fn task(&self) -> &Task<Result<Intensity, grana_i18n::Fault>> {
+    pub(super) fn poll(&self) -> crate::task::Poll<Result<ChannelOutcome, grana_i18n::Fault>> {
+        use crate::task::Poll;
         match self {
-            Self::AddRestore { task, .. } => task,
-            Self::AddRatio { task, .. } => task,
-            Self::SetRatio { task, .. } => task,
-            Self::AddArithmetic { task, .. } => task,
-            Self::SetArithmetic { task, .. } => task,
-            Self::AddBleach { task, .. } => task,
+            Self::AddUnmix { task, .. } => {
+                match crate::task::folded(task.poll(), "unmixed channels") {
+                    Poll::Event(outcome) => Poll::Event(outcome.map(ChannelOutcome::Intensities)),
+                    Poll::Empty => Poll::Empty,
+                    Poll::Closed => Poll::Closed,
+                }
+            }
+            Self::AddRestore { task, .. }
+            | Self::AddRatio { task, .. }
+            | Self::SetRatio { task, .. }
+            | Self::AddArithmetic { task, .. }
+            | Self::SetArithmetic { task, .. }
+            | Self::AddBleach { task, .. } => {
+                match crate::task::folded(task.poll(), "a derived channel") {
+                    Poll::Event(outcome) => Poll::Event(outcome.map(ChannelOutcome::Intensity)),
+                    Poll::Empty => Poll::Empty,
+                    Poll::Closed => Poll::Closed,
+                }
+            }
         }
     }
 
@@ -77,14 +107,15 @@ impl PendingChannel {
             Self::AddArithmetic { channels, .. } => channels,
             Self::SetArithmetic { channels, .. } => channels,
             Self::AddBleach { channels, .. } => channels,
+            Self::AddUnmix { channels, .. } => channels,
         }
     }
 }
 
-pub(super) fn calibrate(
+pub(super) fn calibrate<T: Send + 'static>(
     channels: Arc<Channels>,
-    work: impl FnOnce(&Channels) -> Result<Intensity, grana_i18n::Fault> + Send + 'static,
-) -> Task<Result<Intensity, grana_i18n::Fault>> {
+    work: impl FnOnce(&Channels) -> Result<T, grana_i18n::Fault> + Send + 'static,
+) -> Task<Result<T, grana_i18n::Fault>> {
     Task::spawn(grana_exec::Role::Compute, move |cancel, sink| {
         if cancel.cancelled() {
             return;

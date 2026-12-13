@@ -219,8 +219,9 @@ pub(super) struct FrameTarget {
     pub(super) size: [u32; 2],
     pub(super) layers: Option<u64>,
     pub(super) content: Option<u64>,
-    pub(super) classification: Option<u64>,
-    pub(super) appearance: Option<u64>,
+    pub(super) march: Option<u64>,
+    pub(super) composite: Option<u64>,
+    pub(super) shadowing: Option<u64>,
     pub(super) splats: Option<u64>,
     pub(super) detail: Option<u64>,
     pub(super) lens: Option<u64>,
@@ -228,6 +229,7 @@ pub(super) struct FrameTarget {
     pub(super) window: Option<Window>,
     pub(super) accumulated: u32,
     pub(super) phase: u32,
+    pub(super) restyle: super::restyle::Restyle,
 }
 
 pub(crate) struct FadeTarget {
@@ -285,8 +287,9 @@ impl FrameTarget {
             size,
             layers: None,
             content: None,
-            classification: None,
-            appearance: None,
+            march: None,
+            composite: None,
+            shadowing: None,
             splats: None,
             detail: None,
             lens: None,
@@ -294,6 +297,7 @@ impl FrameTarget {
             window: None,
             accumulated: 0,
             phase: 0,
+            restyle: super::restyle::Restyle::default(),
         }
     }
 

@@ -436,6 +436,235 @@ pub(crate) fn calibration<'a>(
     vec![backdrop, sheet_element]
 }
 
+pub(crate) fn unmix<'a>(
+    ctx: &mut BuildContext<'_, Message>,
+    stage: Rect,
+    state: &'a View<'a>,
+) -> Vec<Element<'a, Message>> {
+    const NAME_WIDTH: f32 = 140.0;
+    const COEFFICIENT_WIDTH: f32 = 52.0;
+    const REMOVE_WIDTH: f32 = 30.0;
+    const CELL_GAP: f32 = 6.0;
+    const ROW_HEIGHT: f32 = 30.0;
+    const ROW_GAP: f32 = 8.0;
+    let sheet = state.workspace.unmix.as_ref();
+    let open = sheet.is_some_and(|sheet| sheet.open);
+    let theme = *ctx.theme();
+    let palette = theme.palette;
+    let language = ctx.language();
+    let authoring = state.access.author();
+    let base = state.scene.base_channels();
+    let matrix =
+        NAME_WIDTH + REMOVE_WIDTH + base as f32 * COEFFICIENT_WIDTH + (base + 1) as f32 * CELL_GAP;
+    let width = (matrix + 40.0).clamp(360.0, (stage.width() - 64.0).max(360.0));
+    let rows_count = sheet.map_or(2, |sheet| sheet.dyes.len());
+    let content = rows_count as f32 * ROW_HEIGHT + rows_count.saturating_sub(1) as f32 * ROW_GAP;
+    let listed = content.min(232.0);
+    let height = 40.0 + 22.0 + 22.0 + listed + 44.0 + 92.0;
+    let Some(frame) = crate::dialog::sheet(
+        ctx,
+        stage,
+        Key::new("unmix.dialog"),
+        open,
+        Vec2::new(width, height),
+    ) else {
+        return Vec::new();
+    };
+    let Some(sheet) = sheet else {
+        return Vec::new();
+    };
+    let rect = frame.rect;
+    let backdrop = crate::dialog::scrim(
+        ctx,
+        stage,
+        "unmix.scrim",
+        sheet.open,
+        Layer::Popup,
+        Some(Message::CancelUnmix),
+    );
+    let head = grana_ui::row()
+        .width(Length::Fill)
+        .align(Align::Center)
+        .children([
+            crate::view::card_title(
+                ctx,
+                Icon::Channel,
+                grana_i18n::inspector::unmix_channels(language),
+                None,
+            )
+            .width(Length::Fill),
+            crate::view::icon_button(
+                ctx,
+                "unmix.close",
+                Icon::Close,
+                28.0,
+                Role::SurfaceHigh,
+                grana_i18n::common::close(language),
+                Message::CancelUnmix,
+            ),
+        ]);
+    let font = theme.font(Level::Caption);
+    let mut headings = Vec::with_capacity(base + 2);
+    headings.push(
+        grana_ui::canvas(Length::Fixed(NAME_WIDTH), 16.0).view_static(move |painter, info| {
+            painter.text_in(
+                info.rect,
+                grana_i18n::inspector::dye(language),
+                TextStyle::new(font, palette.on_surface_variant()),
+                Align::Center,
+            );
+        }),
+    );
+    for channel in 0..base {
+        let info = &state.scene.dataset.channels()[channel];
+        let tint = Color::from_rgb_f32(info.tint());
+        let dot = grana_ui::canvas(Length::Fixed(COEFFICIENT_WIDTH), 16.0)
+            .view(tint, move |_, painter, info| {
+                let rect = Rect::from_center_size(info.rect.center(), Vec2::splat(8.0));
+                painter.rect(rect, Corners::capsule(), tint);
+            })
+            .key(Key::index("unmix.head", channel))
+            .tooltip(info.name());
+        headings.push(dot);
+    }
+    headings.push(grana_ui::canvas(Length::Fixed(REMOVE_WIDTH), 16.0).view_static(|_, _| {}));
+    let header = grana_ui::row()
+        .gap(CELL_GAP)
+        .align(Align::Center)
+        .children(headings);
+    let duplicates = sheet.dyes.iter().enumerate().any(|(index, row)| {
+        sheet.dyes[..index]
+            .iter()
+            .any(|earlier| earlier.name.trim() == row.name.trim())
+    });
+    let named = sheet.dyes.iter().all(|row| !row.name.trim().is_empty());
+    let mut rows = Vec::with_capacity(sheet.dyes.len());
+    let mut coefficients = true;
+    for (dye, row) in sheet.dyes.iter().enumerate() {
+        let mut cells = Vec::with_capacity(base + 2);
+        let repeated = sheet
+            .dyes
+            .iter()
+            .enumerate()
+            .any(|(other, held)| other != dye && held.name.trim() == row.name.trim());
+        let name_valid = !row.name.trim().is_empty() && !repeated;
+        let name = grana_ui::widget::text_field(
+            &row.name,
+            TextStyle::new(theme.font(Level::Body), palette.on_surface()),
+            NAME_WIDTH,
+            false,
+        )
+        .key(Key::index("unmix.dye", dye))
+        .select_all()
+        .enabled(authoring)
+        .error(!name_valid)
+        .on_commit(move |text: &str| Message::SetUnmixDyeName {
+            dye,
+            text: text.to_string(),
+        });
+        cells.push(name);
+        for channel in 0..base {
+            let text = row.fields.get(channel).map_or("", String::as_str);
+            let parsed = text
+                .trim()
+                .parse::<f32>()
+                .ok()
+                .filter(|value| value.is_finite());
+            coefficients &= parsed.is_some();
+            let field = grana_ui::widget::text_field(
+                text,
+                TextStyle::new(theme.font(Level::Monospace), palette.on_surface()),
+                COEFFICIENT_WIDTH,
+                false,
+            )
+            .key(Key::new(format!("unmix.weight.{dye}.{channel}")))
+            .select_all()
+            .enabled(authoring)
+            .error(parsed.is_none())
+            .on_commit(move |text: &str| Message::SetUnmixCoefficient {
+                dye,
+                channel,
+                text: text.to_string(),
+            });
+            cells.push(field);
+        }
+        let remove = crate::view::icon_button(
+            ctx,
+            &format!("unmix.remove.{dye}"),
+            Icon::Trash,
+            28.0,
+            Role::SurfaceHigh,
+            grana_i18n::inspector::remove_dye(language),
+            Message::RemoveUnmixDye(dye),
+        )
+        .enabled(authoring && sheet.dyes.len() > 2);
+        cells.push(remove);
+        rows.push(
+            grana_ui::row()
+                .gap(CELL_GAP)
+                .align(Align::Center)
+                .children(cells),
+        );
+    }
+    let body = grana_ui::column()
+        .gap(ROW_GAP)
+        .children(rows)
+        .key(Key::new("unmix.rows"))
+        .scroll(grana_ui::Axis::Column, Length::Fixed(listed), Some(content))
+        .clipped();
+    let enough = sheet.dyes.len() >= 2 && sheet.dyes.len() <= base;
+    let valid = coefficients && named && !duplicates && enough;
+    let footer = grana_ui::row()
+        .gap(CELL_GAP)
+        .align(Align::Center)
+        .children([
+            crate::view::button_with(
+                ctx,
+                grana_i18n::inspector::add_dye(language),
+                Role::SurfaceHigh,
+                Length::Fixed(110.0),
+            )
+            .named("unmix.add")
+            .press(Message::AddUnmixDye)
+            .enabled(authoring && sheet.dyes.len() < base),
+            crate::view::button_with(
+                ctx,
+                grana_i18n::common::cancel(language),
+                Role::SurfaceHigh,
+                Length::Fill,
+            )
+            .named("unmix.dismiss")
+            .press(Message::CancelUnmix),
+            crate::view::button_with(
+                ctx,
+                grana_i18n::common::apply(language),
+                Role::Filled,
+                Length::Fill,
+            )
+            .named("unmix.apply")
+            .press(Message::ApplyUnmix)
+            .enabled(valid && authoring),
+        ]);
+    let detail = state.scene.dataset.name().to_string();
+    let sheet_element = grana_ui::column()
+        .padding(Edges::all(20.0))
+        .gap(12.0)
+        .background(frame.surface)
+        .clipped()
+        .children([
+            head,
+            crate::view::caption(ctx, &detail),
+            header,
+            body,
+            footer,
+        ])
+        .at(rect)
+        .layer(Layer::Popup)
+        .blocks_pointer()
+        .modal();
+    vec![backdrop, sheet_element]
+}
+
 fn paint_voxel_cell(
     painter: &mut grana_ui::Painter,
     rect: Rect,
@@ -606,6 +835,9 @@ fn viewport<'a>(
     annotations: &'a [grana_figure::AnnotationItem],
 ) -> Viewport<'a> {
     let rect = layout.viewport;
+    let preview = state.workspace.preview.and_then(|(set, observation)| {
+        crate::fitting::observation_position(state.scene, set, observation, state.scene.time())
+    });
     Viewport {
         camera: state.camera,
         world: state.scene.dataset.world_size(),
@@ -618,6 +850,7 @@ fn viewport<'a>(
         labels_scratch: state.workspace.overlay.scratch(),
         annotations,
         pending: state.workspace.annotation_pending,
+        preview,
         fault: state.workspace.overlay.fault(),
         space: state.scene.space(),
     }
@@ -632,6 +865,7 @@ struct OverlayKey {
     safe: [u32; 4],
     world: [u32; 3],
     pending: [u32; 4],
+    preview: u64,
     language: grana_i18n::Language,
 }
 
@@ -652,9 +886,22 @@ impl OverlayKey {
             pending: state.workspace.annotation_pending.map_or([0; 4], |at| {
                 [at[0].to_bits(), at[1].to_bits(), at[2].to_bits(), 1]
             }),
+            preview: preview_stamp(state),
             language: state.workspace.language,
         }
     }
+}
+
+fn preview_stamp(state: &View<'_>) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    if let Some((set, observation)) = state.workspace.preview {
+        set.raw().hash(&mut hasher);
+        observation.time().hash(&mut hasher);
+        observation.object().hash(&mut hasher);
+        observation.track().hash(&mut hasher);
+    }
+    hasher.finish()
 }
 
 fn edges(rect: Rect) -> [u32; 4] {

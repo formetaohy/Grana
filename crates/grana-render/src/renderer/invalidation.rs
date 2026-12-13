@@ -50,6 +50,16 @@ impl Invalidations {
         self.items.push(item);
     }
 
+    #[cfg(test)]
+    pub(super) fn len(&self) -> usize {
+        self.items.len()
+    }
+
+    #[cfg(test)]
+    pub(super) fn first(&self) -> Option<&Invalidation> {
+        self.items.first()
+    }
+
     pub(super) fn retire(&mut self, slots: impl Iterator<Item = SlotId>) {
         let pending = slots
             .map(|slot| self.consumed.get(&slot).copied().unwrap_or(0))

@@ -790,6 +790,145 @@ fn time_scrubbing_never_wedges_under_pressure() {
 }
 
 #[test]
+fn composite_restyle_preserves_accumulation() {
+    let Some(headless) = Headless::shared().ok() else {
+        return;
+    };
+    let Some(mut stage) = arena() else {
+        return;
+    };
+    let device = &headless.device;
+    let queue = &headless.queue;
+    let pyramid = stage.image.pyramid().clone();
+    let budget = headless.ledger().total();
+    let world = stage.scene.dataset.world_size();
+    let mut camera = Camera::new(35.0);
+    camera.fit(world, 1.0);
+    let (_texture, view) = draw_texture(device);
+    let object = stage.scene.add_object(grana_scene::ObjectKind::Spots, 0);
+    let mut renderer = renderer(&headless);
+    renderer
+        .set_dataset(device, &pyramid, budget, SIZE, grana_render::Demand::full())
+        .expect("the renderer holds the fixture dataset");
+    let mut cache = Cache::new();
+    let converged = {
+        let mut bench = Bench {
+            renderer: &mut renderer,
+            device,
+            queue,
+            stage: &stage,
+            cache: &mut cache,
+            target: &view,
+        };
+        bench.converge(SlotId::PRIMARY, &camera, stage.scene.time())
+    };
+    assert!(
+        converged.terminal(),
+        "the judged frame converges before restyling: {converged:?}"
+    );
+    assert!(
+        converged.accumulated >= 8,
+        "the converged frame holds deep accumulation: {converged:?}"
+    );
+    let appearance_before = {
+        let targets = grana_engine::plan_with(
+            &stage.scene,
+            Some(Lens {
+                camera: &camera,
+                height: SIZE[1],
+            }),
+            &mut cache,
+        )
+        .expect("the scene plans before restyling");
+        grana_engine::frame(&stage.scene, &targets, &mut cache, 1 << 20)
+            .expect("the scene frames before restyling")
+            .versions
+            .appearance()
+    };
+    stage.scene.select(Some(grana_scene::Selection {
+        set: object,
+        item: grana_scene::Item::Object(grana_object::ObjectId::FIRST),
+    }));
+    let appearance_after = {
+        let targets = grana_engine::plan_with(
+            &stage.scene,
+            Some(Lens {
+                camera: &camera,
+                height: SIZE[1],
+            }),
+            &mut cache,
+        )
+        .expect("the scene plans after restyling");
+        grana_engine::frame(&stage.scene, &targets, &mut cache, 1 << 20)
+            .expect("the scene frames after restyling")
+            .versions
+            .appearance()
+    };
+    assert_ne!(
+        appearance_before, appearance_after,
+        "the selection change reaches the composite appearance digest"
+    );
+    let restyled = {
+        let mut bench = Bench {
+            renderer: &mut renderer,
+            device,
+            queue,
+            stage: &stage,
+            cache: &mut cache,
+            target: &view,
+        };
+        bench.draw_with(
+            SlotId::PRIMARY,
+            &camera,
+            stage.scene.time(),
+            Delivery::IMMEDIATE,
+        )
+    };
+    assert!(
+        restyled.accumulated >= converged.accumulated,
+        "a pure selection change continues temporal accumulation: {} -> {}",
+        converged.accumulated,
+        restyled.accumulated
+    );
+    let resumed = {
+        let mut bench = Bench {
+            renderer: &mut renderer,
+            device,
+            queue,
+            stage: &stage,
+            cache: &mut cache,
+            target: &view,
+        };
+        bench.converge(SlotId::PRIMARY, &camera, stage.scene.time())
+    };
+    assert!(
+        resumed.terminal(),
+        "the restyled frame re-converges without restarting: {resumed:?}"
+    );
+    stage.scene.channels[0].enabled = false;
+    let hidden = {
+        let mut bench = Bench {
+            renderer: &mut renderer,
+            device,
+            queue,
+            stage: &stage,
+            cache: &mut cache,
+            target: &view,
+        };
+        bench.draw_with(
+            SlotId::PRIMARY,
+            &camera,
+            stage.scene.time(),
+            Delivery::IMMEDIATE,
+        )
+    };
+    assert_eq!(
+        hidden.accumulated, 1,
+        "hiding a volume channel restarts accumulation: {hidden:?}"
+    );
+}
+
+#[test]
 fn settled_frame_freezes_and_recovers() {
     let Some(headless) = Headless::shared().ok() else {
         return;

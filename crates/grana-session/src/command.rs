@@ -127,6 +127,9 @@ pub enum Command {
     AddBleachChannel {
         source: usize,
     },
+    UnmixChannels {
+        dyes: Vec<(String, Vec<f32>)>,
+    },
     SetSmoothChannel {
         channel: usize,
         sigma: f32,
@@ -763,6 +766,7 @@ impl Command {
             Self::AddArithmeticChannel { .. } => Nature::Edit(Edit::new(Action::Derived)),
             Self::AddBooleanChannel { .. } => Nature::Edit(Edit::new(Action::Derived)),
             Self::AddBleachChannel { .. } => Nature::Edit(Edit::new(Action::Derived)),
+            Self::UnmixChannels { .. } => Nature::Edit(Edit::new(Action::Derived)),
             Self::SetSmoothChannel { channel, .. } => {
                 Nature::Edit(Edit::targeted(Action::Derived, *channel as u64))
             }

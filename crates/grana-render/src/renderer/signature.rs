@@ -20,19 +20,20 @@ impl Signature<'_> {
         exposure: f32,
         transparent: bool,
     ) -> u64 {
-        let classification = self.classification();
-        let appearance = self.appearance();
+        let march = self.march();
+        let composite = self.composite();
+        let shadowing = self.shadowing();
         let Self {
             data,
             versions,
-            channels,
             content,
+            ..
         } = self;
         let mut digest = Digest::new();
-        digest.mix(classification);
-        digest.mix(appearance);
+        digest.mix(march);
+        digest.mix(composite);
+        digest.mix(shadowing);
         digest.mix(content);
-        digest.mix(channels);
         digest.mix(versions.splats());
         digest.mix(lens(data));
         for axis in data.view_projection {
@@ -56,15 +57,7 @@ impl Signature<'_> {
         std::num::NonZeroU64::new(stamp).map_or(1, std::num::NonZeroU64::get)
     }
 
-    pub(super) fn classification(self) -> u64 {
-        let Self { data, versions, .. } = self;
-        let mut digest = Digest::new();
-        digest.mix(versions.classification());
-        digest.real(data.march[1]);
-        digest.finish()
-    }
-
-    pub(super) fn appearance(self) -> u64 {
+    pub(super) fn march(self) -> u64 {
         let Self {
             data,
             versions,
@@ -72,12 +65,10 @@ impl Signature<'_> {
             ..
         } = self;
         let mut digest = Digest::new();
-        digest.mix(versions.appearance());
+        digest.mix(versions.topology());
+        digest.mix(versions.classification());
         digest.mix(channels);
         for value in data.light {
-            digest.real(value);
-        }
-        for value in data.light_reach {
             digest.real(value);
         }
         for value in data.shading {
@@ -102,6 +93,19 @@ impl Signature<'_> {
         }
         for value in &data.march[2..] {
             digest.real(*value);
+        }
+        digest.finish()
+    }
+
+    pub(super) fn composite(self) -> u64 {
+        self.versions.appearance()
+    }
+
+    pub(super) fn shadowing(self) -> u64 {
+        let mut digest = Digest::new();
+        digest.real(self.data.march[1]);
+        for value in self.data.light_reach {
+            digest.real(value);
         }
         digest.finish()
     }
@@ -225,4 +229,112 @@ pub(super) fn channel_style(channels: &[crate::ChannelRow]) -> u64 {
         key.mix(row.finish());
     }
     key.finish()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use bytemuck::Zeroable;
+
+    fn signature(data: &FrameData) -> Signature<'_> {
+        Signature {
+            data,
+            versions: Versions::new(11, 22, 33, 44),
+            channels: 55,
+            content: 66,
+        }
+    }
+
+    #[test]
+    fn appearance_is_composite_only() {
+        let data = FrameData::zeroed();
+        let base = signature(&data);
+        assert_eq!(base.composite(), 33);
+        assert_ne!(base.march(), base.composite());
+    }
+
+    #[test]
+    fn march_ignores_appearance_and_splats() {
+        let data = FrameData::zeroed();
+        let first = signature(&data).march();
+        let restyled = Signature {
+            versions: Versions::new(11, 22, 999, 777),
+            ..signature(&data)
+        };
+        assert_eq!(restyled.march(), first);
+        assert_ne!(restyled.composite(), signature(&data).composite());
+    }
+
+    #[test]
+    fn march_tracks_classification_topology_channels() {
+        let data = FrameData::zeroed();
+        let first = signature(&data).march();
+        for mutated in [
+            Signature {
+                versions: Versions::new(12, 22, 33, 44),
+                ..signature(&data)
+            },
+            Signature {
+                versions: Versions::new(11, 23, 33, 44),
+                ..signature(&data)
+            },
+            Signature {
+                channels: 56,
+                ..signature(&data)
+            },
+        ] {
+            assert_ne!(mutated.march(), first);
+        }
+    }
+
+    #[test]
+    fn march_tracks_volume_fields_but_not_shadow_fields() {
+        let mut data = FrameData::zeroed();
+        let first = signature(&data).march();
+        data.light[0] = 1.0;
+        assert_ne!(signature(&data).march(), first);
+        let mut data = FrameData::zeroed();
+        data.shading[2] = 0.5;
+        assert_ne!(signature(&data).march(), first);
+        let mut data = FrameData::zeroed();
+        data.clip[3] = 7.0;
+        assert_ne!(signature(&data).march(), first);
+        let mut data = FrameData::zeroed();
+        data.region_center[1] = 3.0;
+        assert_ne!(signature(&data).march(), first);
+        let mut data = FrameData::zeroed();
+        data.slice[0] = 1.0;
+        assert_ne!(signature(&data).march(), first);
+        let mut data = FrameData::zeroed();
+        data.march[2] = 4.0;
+        assert_ne!(signature(&data).march(), first);
+        let mut data = FrameData::zeroed();
+        data.march[3] = 4.0;
+        assert_ne!(signature(&data).march(), first);
+        let mut data = FrameData::zeroed();
+        data.light_reach[0] = 2.0;
+        assert_eq!(signature(&data).march(), first);
+        let mut data = FrameData::zeroed();
+        data.march[1] = 1.0;
+        assert_eq!(signature(&data).march(), first);
+        data.march[0] = 2.0;
+        assert_eq!(signature(&data).march(), first);
+    }
+
+    #[test]
+    fn shadowing_tracks_only_shadow_inputs() {
+        let mut data = FrameData::zeroed();
+        let first = signature(&data).shadowing();
+        data.march[1] = 1.0;
+        assert_ne!(signature(&data).shadowing(), first);
+        let mut data = FrameData::zeroed();
+        data.light_reach[2] = 1.5;
+        assert_ne!(signature(&data).shadowing(), first);
+        let mut data = FrameData::zeroed();
+        data.light[0] = 1.0;
+        data.shading[0] = 1.0;
+        data.clip[0] = 1.0;
+        assert_eq!(signature(&data).shadowing(), first);
+        assert_eq!(signature(&data).composite(), 33);
+    }
 }

@@ -128,6 +128,7 @@ impl Session {
                 self.add_boolean_channel(operator, channels);
             }
             Command::AddBleachChannel { source } => self.add_bleach_channel(source),
+            Command::UnmixChannels { dyes } => self.add_unmixed_channels(dyes),
             Command::SetSmoothChannel { channel, sigma } => {
                 self.set_smooth_channel(channel, sigma);
             }

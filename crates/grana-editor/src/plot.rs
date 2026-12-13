@@ -278,6 +278,7 @@ pub(crate) fn view<'a>(
             Some(Message::Plot(PlotEvent {
                 phase: pointer.phase,
                 position: normalize(frame, pointer.position),
+                frame: [frame.width(), frame.height()],
                 shift: pointer.modifiers.shift,
             }))
         });
@@ -786,31 +787,194 @@ fn push_vertex(vertices: &mut Vec<Vec2>, vertex: Vec2) {
     }
 }
 
+fn probe_inside(event: PlotEvent) -> Option<(Vec2, [f32; 2])> {
+    inside(event.position).then(|| (event.position.clamp(Vec2::ZERO, Vec2::ONE), event.frame))
+}
+
+fn positive(span: f32) -> bool {
+    span.partial_cmp(&0.0) == Some(std::cmp::Ordering::Greater)
+}
+
+fn probe_histogram(
+    histogram: &Histogram,
+    table: &Table,
+    measure: &Measure,
+    event: PlotEvent,
+) -> Option<u32> {
+    let (position, [width, _]) = probe_inside(event)?;
+    let column = histogram.column();
+    let span = histogram.high() - histogram.low();
+    if !positive(span) {
+        return None;
+    }
+    let click = histogram_value(histogram, position.x);
+    let row = table.nearest(measure.rows(), &[column], &[click], &[width])?;
+    let value = table
+        .cached_value(row as usize, column)
+        .and_then(Measured::present)? as f32;
+    let distance = ((value - click) / span).abs() * width;
+    (distance <= HOVER_REACH).then_some(row)
+}
+
+fn probe_scatter(
+    scatter: &Scatter,
+    table: &Table,
+    measure: &Measure,
+    event: PlotEvent,
+) -> Option<u32> {
+    let (position, [width, height]) = probe_inside(event)?;
+    let click = [
+        scatter_x(scatter, position.x),
+        scatter_y(scatter, position.y),
+    ];
+    let row = measure.nearest_row(click, [width, height])?;
+    scatter_within(scatter, table, row, click, event)
+}
+
+fn probe_distribution(
+    distribution: &Distribution,
+    table: &Table,
+    measure: &Measure,
+    event: PlotEvent,
+) -> Option<u32> {
+    let (position, [width, height]) = probe_inside(event)?;
+    let group = group_from_position(distribution, position.x)?;
+    let click = distribution_value(distribution, position.y);
+    let span = distribution.high() - distribution.low();
+    if !positive(span) {
+        return None;
+    }
+    let row = nearest_group_row(table, measure.rows(), distribution, group, click)?;
+    let value = table
+        .cached_value(row as usize, distribution.column())
+        .and_then(Measured::present)? as f32;
+    let x = 0.5 + group as f32;
+    let groups = distribution.groups().len().max(1) as f32;
+    let dx = ((x / groups) - position.x).abs() * width;
+    let dy = ((value - click) / span).abs() * height;
+    dx.hypot(dy).le(&HOVER_REACH).then_some(row)
+}
+
+fn probe_trend(trend: &Trend, table: &Table, measure: &Measure, event: PlotEvent) -> Option<u32> {
+    let (position, [width, height]) = probe_inside(event)?;
+    let (time, click) = trend_target(trend, position)?;
+    let row = nearest_trend_row(table, measure.rows(), trend, time, click)?;
+    let value = table
+        .cached_value(row as usize, trend.column())
+        .and_then(Measured::present)? as f32;
+    let frames = trend.frames().max(2) as f32 - 1.0;
+    let span = trend.high() - trend.low();
+    if !positive(span) {
+        return None;
+    }
+    let dx = ((time + 1) as f32 - 1.0 - position.x * frames).abs() / frames * width;
+    let dy = ((value - click) / span).abs() * height;
+    dx.hypot(dy).le(&HOVER_REACH).then_some(row)
+}
+
+fn scatter_within(
+    scatter: &Scatter,
+    table: &Table,
+    row: u32,
+    click: [f32; 2],
+    event: PlotEvent,
+) -> Option<u32> {
+    let x_span = scatter.x_high() - scatter.x_low();
+    let y_span = scatter.y_high() - scatter.y_low();
+    if !positive(x_span) || !positive(y_span) {
+        return None;
+    }
+    let x = table
+        .cached_value(row as usize, scatter.x())
+        .and_then(Measured::present)? as f32;
+    let y = table
+        .cached_value(row as usize, scatter.y())
+        .and_then(Measured::present)? as f32;
+    let dx = ((x - click[0]) / x_span).abs() * event.frame[0];
+    let dy = ((y - click[1]) / y_span).abs() * event.frame[1];
+    dx.hypot(dy).le(&HOVER_REACH).then_some(row)
+}
+
+fn update_preview(
+    event: PlotEvent,
+    plot: &Plot,
+    table: &Table,
+    measure: &Measure,
+    workspace: &mut Workspace,
+) {
+    match event.phase {
+        Phase::Down => workspace.preview = None,
+        Phase::Move if workspace.drag.origin.is_none() => {
+            let next = measure.set().and_then(|set| {
+                probe_row(plot, table, measure, event)
+                    .map(|row| (set, table.observation(row as usize)))
+            });
+            if next != workspace.preview {
+                workspace.preview = next;
+            }
+        }
+        _ => {}
+    }
+}
+
+fn probe_row(plot: &Plot, table: &Table, measure: &Measure, event: PlotEvent) -> Option<u32> {
+    match plot {
+        Plot::Histogram(histogram) => probe_histogram(histogram, table, measure, event),
+        Plot::Scatter(scatter) => probe_scatter(scatter, table, measure, event),
+        Plot::Distribution(distribution) => probe_distribution(distribution, table, measure, event),
+        Plot::Trend(trend) => probe_trend(trend, table, measure, event),
+        Plot::Ripley(_) | Plot::NearestNeighbour(_) | Plot::Enrichment(_) => None,
+    }
+}
+
 pub(crate) fn apply(
     event: PlotEvent,
     measure: &Measure,
+    scene: Option<&grana_scene::Scene>,
+    camera: &mut grana_display::Camera,
     workspace: &mut Workspace,
     commands: &mut Vec<Command>,
 ) {
+    if matches!(event.phase, Phase::Leave) {
+        if workspace.drag.origin.is_none() {
+            workspace.preview = None;
+        }
+        return;
+    }
     let (Some(table), Some(plot)) = (measure.table(), measure.plot()) else {
         return;
     };
+    update_preview(event, plot, table, measure, workspace);
+    let mut focus = None;
     match plot {
-        Plot::Histogram(histogram) => {
-            histogram_apply(event, measure, table, histogram, workspace, commands)
-        }
-        Plot::Scatter(scatter) => {
-            scatter_apply(event, measure, table, scatter, workspace, commands)
-        }
-        Plot::Distribution(distribution) => {
-            distribution_apply(event, measure, table, distribution, workspace, commands)
-        }
-        Plot::Trend(trend) => trend_apply(event, measure, table, trend, workspace, commands),
+        Plot::Histogram(histogram) => histogram_apply(
+            event, measure, table, histogram, workspace, commands, &mut focus,
+        ),
+        Plot::Scatter(scatter) => scatter_apply(
+            event, measure, table, scatter, workspace, commands, &mut focus,
+        ),
+        Plot::Distribution(distribution) => distribution_apply(
+            event,
+            measure,
+            table,
+            distribution,
+            workspace,
+            commands,
+            &mut focus,
+        ),
+        Plot::Trend(trend) => trend_apply(
+            event, measure, table, trend, workspace, commands, &mut focus,
+        ),
         Plot::Ripley(_) | Plot::NearestNeighbour(_) | Plot::Enrichment(_) => {
             if workspace.drag.view.is_some() {
                 workspace.drag = PlotDrag::default();
             }
         }
+    }
+    if let Some((set, observation)) = focus
+        && let Some(scene) = scene
+    {
+        crate::fitting::focus_observation(scene, set, observation, camera, workspace);
     }
 }
 
@@ -821,6 +985,7 @@ fn histogram_apply(
     histogram: &Histogram,
     workspace: &mut Workspace,
     commands: &mut Vec<Command>,
+    focus: &mut Option<(ObjectSetId, Observation)>,
 ) {
     if workspace
         .drag
@@ -863,19 +1028,16 @@ fn histogram_apply(
                 }
             } else if inside(raw)
                 && let Some(set) = measure.set()
-                && let Some(row) = table.nearest(
-                    measure.rows(),
-                    &[histogram.column()],
-                    &[histogram_value(histogram, position.x)],
-                    &[1.0],
-                )
+                && let Some(row) = probe_histogram(histogram, table, measure, event)
             {
-                locate_observation(set, table.observation(row as usize), commands);
+                let observation = table.observation(row as usize);
+                locate_observation(set, observation, commands);
+                *focus = Some((set, observation));
             }
             workspace.drag.origin = None;
             workspace.drag.moved = false;
         }
-        Phase::Cancel => workspace.drag = PlotDrag::default(),
+        Phase::Leave | Phase::Cancel => workspace.drag = PlotDrag::default(),
     }
 }
 
@@ -886,6 +1048,7 @@ fn scatter_apply(
     scatter: &Scatter,
     workspace: &mut Workspace,
     commands: &mut Vec<Command>,
+    focus: &mut Option<(ObjectSetId, Observation)>,
 ) {
     if workspace
         .drag
@@ -958,23 +1121,17 @@ fn scatter_apply(
                 }
             } else if inside(raw)
                 && let Some(set) = measure.set()
-                && let Some(row) = table.nearest(
-                    measure.rows(),
-                    &[scatter.x(), scatter.y()],
-                    &[
-                        scatter_x(scatter, position.x),
-                        scatter_y(scatter, position.y),
-                    ],
-                    &[1.0, 1.0],
-                )
+                && let Some(row) = probe_scatter(scatter, table, measure, event)
             {
-                locate_observation(set, table.observation(row as usize), commands);
+                let observation = table.observation(row as usize);
+                locate_observation(set, observation, commands);
+                *focus = Some((set, observation));
             }
             workspace.drag.origin = None;
             workspace.drag.moved = false;
             workspace.drag.vertices.clear();
         }
-        Phase::Cancel => workspace.drag = PlotDrag::default(),
+        Phase::Leave | Phase::Cancel => workspace.drag = PlotDrag::default(),
     }
 }
 
@@ -985,6 +1142,7 @@ fn distribution_apply(
     distribution: &Distribution,
     workspace: &mut Workspace,
     commands: &mut Vec<Command>,
+    focus: &mut Option<(ObjectSetId, Observation)>,
 ) {
     if workspace
         .drag
@@ -1027,22 +1185,17 @@ fn distribution_apply(
                 }
             } else if inside(raw)
                 && let Some(set) = measure.set()
-                && let Some(group) = group_from_position(distribution, position.x)
-                && let Some(row) = nearest_group_row(
-                    table,
-                    measure.rows(),
-                    distribution,
-                    group,
-                    distribution_value(distribution, position.y),
-                )
+                && let Some(row) = probe_distribution(distribution, table, measure, event)
             {
-                locate_observation(set, table.observation(row as usize), commands);
+                let observation = table.observation(row as usize);
+                locate_observation(set, observation, commands);
+                *focus = Some((set, observation));
             }
             workspace.drag.origin = None;
             workspace.drag.moved = false;
             workspace.drag.vertices.clear();
         }
-        Phase::Cancel => workspace.drag = PlotDrag::default(),
+        Phase::Leave | Phase::Cancel => workspace.drag = PlotDrag::default(),
     }
 }
 
@@ -1058,6 +1211,7 @@ fn trend_apply(
     trend: &Trend,
     workspace: &mut Workspace,
     commands: &mut Vec<Command>,
+    focus: &mut Option<(ObjectSetId, Observation)>,
 ) {
     if workspace
         .drag
@@ -1100,16 +1254,17 @@ fn trend_apply(
                 }
             } else if inside(raw)
                 && let Some(set) = measure.set()
-                && let Some((time, value)) = trend_target(trend, position)
-                && let Some(row) = nearest_trend_row(table, measure.rows(), trend, time, value)
+                && let Some(row) = probe_trend(trend, table, measure, event)
             {
-                locate_observation(set, table.observation(row as usize), commands);
+                let observation = table.observation(row as usize);
+                locate_observation(set, observation, commands);
+                *focus = Some((set, observation));
             }
             workspace.drag.origin = None;
             workspace.drag.moved = false;
             workspace.drag.vertices.clear();
         }
-        Phase::Cancel => workspace.drag = PlotDrag::default(),
+        Phase::Leave | Phase::Cancel => workspace.drag = PlotDrag::default(),
     }
 }
 
@@ -1217,17 +1372,17 @@ fn scatter_y(scatter: &Scatter, position: f32) -> f32 {
     scatter.y_low() + position.clamp(0.0, 1.0) * (scatter.y_high() - scatter.y_low())
 }
 
-pub(crate) fn locate(measure: &Measure, row: usize, commands: &mut Vec<Command>) {
-    let Some(table) = measure.table() else {
-        return;
-    };
-    let Some(&index) = measure.rows().get(row) else {
-        return;
-    };
-    let Some(set) = measure.set() else {
-        return;
-    };
-    locate_observation(set, table.observation(index as usize), commands);
+pub(crate) fn locate(
+    measure: &Measure,
+    row: usize,
+    commands: &mut Vec<Command>,
+) -> Option<(ObjectSetId, Observation)> {
+    let table = measure.table()?;
+    let &index = measure.rows().get(row)?;
+    let set = measure.set()?;
+    let observation = table.observation(index as usize);
+    locate_observation(set, observation, commands);
+    Some((set, observation))
 }
 
 fn locate_observation(set: ObjectSetId, observation: Observation, commands: &mut Vec<Command>) {

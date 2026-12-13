@@ -214,6 +214,13 @@ pub enum Notice {
     TrackEndsAtFrameBe,
     TrackStartsLineageParent,
     ProjectRefersMemoryDatasetWhich,
+    UnmixingNeedsTwoStoredChannels,
+    UnmixingSeparatesTwoDyes,
+    UnmixingDyesCarryDistinctNames,
+    UnmixingSpectraSpanFiniteChannels,
+    UnmixingSpectraStayInseparable,
+    UnmixingCopiesStoredChannel,
+    OpenDatasetUnmixingChannels,
     ViewerShowsRecordedAnalysisChange,
     WaitRunningAnalysisExportingDataset,
     WaitRunningAnalysisSwitchingWells,
@@ -232,6 +239,8 @@ pub enum Notice {
     RatioChannel(String, String, String),
     BleachChannel(String, String),
     LinearChannel(String),
+    CalibratingUnmix(String),
+    UnmixedChannels(usize, String),
     ProvenanceCrate(String),
     VoxelSize(f32, f32, f32),
     VoxelSizeRemeasured(f32, f32, f32, usize),
@@ -611,6 +620,34 @@ impl Notice {
             Self::LabelExportAlreadyRunning => match english {
                 true => "a label export is already running".to_string(),
                 false => "已有标签导出正在进行".to_string(),
+            },
+            Self::UnmixingNeedsTwoStoredChannels => match english {
+                true => "unmixing channels needs a dataset of at least two stored channels".to_string(),
+                false => "解混通道需要数据集至少有两个采集通道".to_string(),
+            },
+            Self::UnmixingSeparatesTwoDyes => match english {
+                true => "unmixing channels separates at least two dyes".to_string(),
+                false => "解混通道至少分离两种染料".to_string(),
+            },
+            Self::UnmixingDyesCarryDistinctNames => match english {
+                true => "the dyes of an unmixing carry distinct non-empty names".to_string(),
+                false => "解混的染料必须名字各不相同且非空".to_string(),
+            },
+            Self::UnmixingSpectraSpanFiniteChannels => match english {
+                true => "every dye spectrum spans every acquisition channel with finite weights".to_string(),
+                false => "每种染料的光谱必须覆盖全部采集通道且系数有限".to_string(),
+            },
+            Self::UnmixingSpectraStayInseparable => match english {
+                true => "the dye spectra cannot be told apart".to_string(),
+                false => "这些染料光谱无法相互区分".to_string(),
+            },
+            Self::UnmixingCopiesStoredChannel => match english {
+                true => "an unmixing that copies a stored channel separates nothing".to_string(),
+                false => "解混结果与采集通道相同意味着没有分离任何串色".to_string(),
+            },
+            Self::OpenDatasetUnmixingChannels => match english {
+                true => "open a dataset before unmixing its channels".to_string(),
+                false => "解混通道前先打开数据集".to_string(),
             },
             Self::LinearChannelSumsEarlierChannels => match english {
                 true => "a linear channel sums earlier channels of the dataset and differs from them".to_string(),
@@ -1251,6 +1288,14 @@ impl Notice {
             Self::LinearChannel(name) => match english {
                 true => format!("linear channel {name} combines its channels"),
                 false => format!("线性通道 {name} 合并其通道"),
+            },
+            Self::CalibratingUnmix(name) => match english {
+                true => format!("calibrating the unmixed channels {name}"),
+                false => format!("正在标定解混通道 {name}"),
+            },
+            Self::UnmixedChannels(count, names) => match english {
+                true => format!("unmixing separated {count} dyes into the channels {names}"),
+                false => format!("解混已把 {count} 种染料分离为通道 {names}"),
             },
             Self::ProvenanceCrate(path) => match english {
                 true => format!("the provenance crate is at {path}"),

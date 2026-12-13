@@ -530,8 +530,7 @@ mod tests {
 
     #[test]
     fn a_loader_opens_and_delivers_submitted_bricks() {
-        static LEDGER: std::sync::Once = std::sync::Once::new();
-        LEDGER.call_once(|| grana_store::Budget::shared().set_total(1 << 30));
+        crate::test_ledger();
         let Some(path) = dataset() else {
             eprintln!("the zarr fixture is absent, skipping");
             return;

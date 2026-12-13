@@ -3,7 +3,7 @@ use grana_pipeline::Channels;
 use grana_scene::{BooleanOperator, BooleanSpec, DerivedSpec, ObjectSetId, Operation, Term};
 use grana_volume::{ChannelInfo, ChannelSet, Damage, Intensity, VoxelSemantics};
 
-use super::derived::{PendingChannel, calibrate};
+use super::derived::{ChannelOutcome, PendingChannel, UnmixedChannel, calibrate};
 
 use super::*;
 
@@ -273,6 +273,56 @@ impl Session {
             offset,
             name,
             tint,
+            task,
+        });
+    }
+
+    pub(super) fn add_unmixed_channels(&mut self, dyes: Vec<(String, Vec<f32>)>) {
+        if self.recipe.is_some() {
+            self.notices.say(Message::error(Notice::ProtocolChannels));
+            return;
+        }
+        let Some(channels) = self.source.as_ref().and_then(Loader::channels) else {
+            self.notices
+                .say(Message::error(Notice::OpenDatasetUnmixingChannels));
+            return;
+        };
+        let Some(scene) = self.scene.as_ref() else {
+            self.notices
+                .say(Message::error(Notice::OpenDatasetUnmixingChannels));
+            return;
+        };
+        let prepared = match unmix_rows(&dyes, scene) {
+            Ok(rows) => rows,
+            Err(notice) => {
+                self.notices.say(Message::error(notice));
+                return;
+            }
+        };
+        let names = prepared
+            .iter()
+            .map(|channel| channel.name.clone())
+            .collect::<Vec<_>>()
+            .join(", ");
+        let requested = prepared
+            .iter()
+            .map(|channel| channel.terms.clone())
+            .collect::<Vec<_>>();
+        let task = calibrate(Arc::clone(&channels), move |channels| {
+            requested
+                .iter()
+                .map(|terms| {
+                    channels
+                        .linear_range(terms, 0.0)
+                        .map_err(grana_i18n::Fault::from)
+                })
+                .collect()
+        });
+        self.notices
+            .say(Message::info(Notice::CalibratingUnmix(names)));
+        self.tasks.start_channel(PendingChannel::AddUnmix {
+            channels,
+            rows: prepared,
             task,
         });
     }
@@ -656,14 +706,14 @@ impl Session {
     pub(super) fn finish_channel(
         &mut self,
         pending: PendingChannel,
-        outcome: Result<Intensity, Fault>,
+        outcome: Result<ChannelOutcome, Fault>,
     ) {
         match outcome {
-            Ok(intensity) => {
+            Ok(outcome) => {
                 let current = self.source.as_ref().and_then(Loader::channels);
                 match current {
                     Some(current) if current.layout() == pending.channels().layout() => {
-                        self.accept_channel(pending, intensity);
+                        self.accept_channel(pending, outcome);
                     }
                     _ => {
                         self.notices
@@ -679,15 +729,73 @@ impl Session {
         }
     }
 
-    fn accept_channel(&mut self, pending: PendingChannel, intensity: Intensity) {
+    fn accept_channel(&mut self, pending: PendingChannel, outcome: ChannelOutcome) {
         let Some(recording) = self.begin_change(Edit::new(Action::Derived)) else {
             return;
         };
-        self.install_channel(pending, intensity);
-        self.commit_edit(recording);
+        if self.install_channel(pending, outcome) {
+            self.commit_edit(recording);
+        }
     }
 
-    fn install_channel(&mut self, pending: PendingChannel, intensity: Intensity) {
+    fn install_unmixed(&mut self, rows: Vec<UnmixedChannel>, intensities: Vec<Intensity>) -> bool {
+        let Some(scene) = self.scene.as_mut() else {
+            return false;
+        };
+        assert_eq!(
+            rows.len(),
+            intensities.len(),
+            "an unmixing calibrates exactly the rows it solves"
+        );
+        let count = rows.len();
+        let mut installed = Vec::with_capacity(count);
+        let mut failed = None;
+        for (channel, intensity) in rows.into_iter().zip(intensities) {
+            let name = channel.name;
+            match scene.add_derived(DerivedSpec::linear(
+                channel.terms,
+                0.0,
+                name.clone(),
+                channel.tint,
+                intensity,
+            )) {
+                Ok(_) => installed.push(name),
+                Err(detail) => {
+                    failed = Some((name, detail));
+                    break;
+                }
+            }
+        }
+        match failed {
+            Some((name, detail)) => {
+                self.notices.say(Message::error(Notice::context(
+                    What::Applying,
+                    name,
+                    Notice::fault(detail),
+                )));
+                false
+            }
+            None => {
+                self.relayout_channels();
+                self.notices.say(Message::info(Notice::UnmixedChannels(
+                    count,
+                    installed.join(", "),
+                )));
+                true
+            }
+        }
+    }
+
+    fn install_channel(&mut self, pending: PendingChannel, outcome: ChannelOutcome) -> bool {
+        let (pending, intensity) = match (pending, outcome) {
+            (PendingChannel::AddUnmix { rows, .. }, ChannelOutcome::Intensities(intensities)) => {
+                return self.install_unmixed(rows, intensities);
+            }
+            (pending, ChannelOutcome::Intensity(intensity)) => (pending, intensity),
+            (_, ChannelOutcome::Intensities(_)) => {
+                unreachable!("a calibration answers in the shape its pending channel requested")
+            }
+        };
         match pending {
             PendingChannel::AddRestore {
                 source,
@@ -698,7 +806,7 @@ impl Session {
                 ..
             } => {
                 let Some(scene) = self.scene.as_mut() else {
-                    return;
+                    return true;
                 };
                 let fundus = scene
                     .dataset
@@ -735,7 +843,7 @@ impl Session {
                 ..
             } => {
                 let Some(scene) = self.scene.as_mut() else {
-                    return;
+                    return true;
                 };
                 let names = (
                     scene
@@ -752,7 +860,7 @@ impl Session {
                 let (Some(up), Some(down)) = names else {
                     self.notices
                         .say(Message::error(Notice::RatioChannelsMissing));
-                    return;
+                    return true;
                 };
                 match scene.add_derived(DerivedSpec::ratio(
                     numerator,
@@ -779,7 +887,7 @@ impl Session {
                 source, name, tint, ..
             } => {
                 let Some(scene) = self.scene.as_mut() else {
-                    return;
+                    return true;
                 };
                 let fundus = scene
                     .dataset
@@ -821,7 +929,7 @@ impl Session {
                 if source != Some(numerator) {
                     self.notices
                         .say(Message::error(Notice::RatioChannelChangedWhileCalibrating));
-                    return;
+                    return true;
                 }
                 let outcome = self
                     .scene
@@ -846,7 +954,7 @@ impl Session {
                 ..
             } => {
                 let Some(scene) = self.scene.as_mut() else {
-                    return;
+                    return true;
                 };
                 match scene.add_derived(DerivedSpec::linear(
                     terms,
@@ -885,7 +993,7 @@ impl Session {
                 if !held {
                     self.notices
                         .say(Message::error(Notice::LinearChannelChangedWhileCalibrating));
-                    return;
+                    return true;
                 }
                 let outcome = self.scene.as_mut().map(|scene| {
                     scene.set_operation(
@@ -905,8 +1013,70 @@ impl Session {
                     None => {}
                 }
             }
+            PendingChannel::AddUnmix { .. } => {
+                unreachable!("an unmixing installs its rows before this match")
+            }
         }
+        true
     }
+}
+
+fn unmix_rows(dyes: &[(String, Vec<f32>)], scene: &Scene) -> Result<Vec<UnmixedChannel>, Notice> {
+    if dyes.len() < 2 {
+        return Err(Notice::UnmixingSeparatesTwoDyes);
+    }
+    let base = scene.base_channels();
+    if base < 2 {
+        return Err(Notice::UnmixingNeedsTwoStoredChannels);
+    }
+    if dyes.len() > base {
+        return Err(Notice::UnmixingSpectraStayInseparable);
+    }
+    if scene.dataset.channels().len() + dyes.len() > grana_volume::CHANNEL_LIMIT {
+        return Err(Notice::fault(Fault::ChannelLimit {
+            base: scene.dataset.channels().len() + dyes.len(),
+            limit: grana_volume::CHANNEL_LIMIT,
+        }));
+    }
+    if dyes.iter().any(|(name, _)| name.trim().is_empty())
+        || dyes
+            .iter()
+            .enumerate()
+            .any(|(index, (name, _))| dyes[..index].iter().any(|(earlier, _)| earlier == name))
+    {
+        return Err(Notice::UnmixingDyesCarryDistinctNames);
+    }
+    if dyes.iter().any(|(_, spectra)| {
+        spectra.len() != base || spectra.iter().any(|weight| !weight.is_finite())
+    }) {
+        return Err(Notice::UnmixingSpectraSpanFiniteChannels);
+    }
+    let unmix = grana_scene::Unmix::new(
+        dyes.iter()
+            .map(|(name, spectra)| grana_scene::Dye::new(name.clone(), spectra.clone()))
+            .collect(),
+        base,
+    );
+    let solved = unmix
+        .solve()
+        .ok_or(Notice::UnmixingSpectraStayInseparable)?;
+    let mut rows = Vec::with_capacity(solved.len());
+    for ((dye, _), weights) in dyes.iter().zip(solved) {
+        let terms = weights
+            .iter()
+            .map(|(channel, coefficient)| Term::new(*channel, *coefficient))
+            .collect::<Vec<_>>();
+        if grana_scene::linear_is_identity(&terms, 0.0) {
+            return Err(Notice::UnmixingCopiesStoredChannel);
+        }
+        let name = scene.unique_channel_name(&format!("{dye} unmixed"));
+        if rows.iter().any(|held: &UnmixedChannel| held.name == name) {
+            return Err(Notice::UnmixingDyesCarryDistinctNames);
+        }
+        let tint = grana_display::categorical(rows.len());
+        rows.push(UnmixedChannel { name, tint, terms });
+    }
+    Ok(rows)
 }
 
 fn arithmetic_name(operands: &[(&ChannelInfo, f32)]) -> String {
@@ -987,7 +1157,7 @@ fn mixed_tint(tints: &[[f32; 3]]) -> [f32; 3] {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use grana_volume::Statistics;
+    use grana_volume::{Spacing, Statistics, Volume, VoxelData};
 
     fn channel(name: &str) -> ChannelInfo {
         ChannelInfo::new(
@@ -996,6 +1166,23 @@ mod tests {
             Statistics::of(Intensity::new(0.0, 1.0), 256),
             grana_volume::VoxelFormat::U8,
         )
+    }
+
+    fn scene(names: &[&str]) -> Scene {
+        let channels = names
+            .iter()
+            .map(|name| grana_volume::Channel::new(*name, [0.5, 0.5, 0.5], VoxelData::U8(vec![0])))
+            .collect();
+        let volume = Volume::new(
+            grana_volume::Extent::new(1, 1, 1),
+            Spacing::new(1.0, 1.0, 1.0),
+            channels,
+        );
+        Scene::new(grana_scene::Dataset::synthetic("test", volume.pyramid()))
+    }
+
+    fn dye(name: &str, spectra: &[f32]) -> (String, Vec<f32>) {
+        (name.to_string(), spectra.to_vec())
     }
 
     fn channels() -> Vec<ChannelInfo> {
@@ -1045,5 +1232,234 @@ mod tests {
         assert_eq!(operands[0].1, 1.0);
         assert_eq!(operands[1].0.name(), "membrane");
         assert_eq!(operands[1].1, -0.5);
+    }
+
+    #[test]
+    fn unmixing_rejects_a_single_dye() {
+        let scene = scene(&["a", "b"]);
+        let dyes = vec![dye("dapi", &[1.0, 0.0])];
+        assert!(matches!(
+            unmix_rows(&dyes, &scene),
+            Err(Notice::UnmixingSeparatesTwoDyes)
+        ));
+    }
+
+    #[test]
+    fn unmixing_needs_two_stored_channels() {
+        let scene = scene(&["a"]);
+        let dyes = vec![dye("dapi", &[1.0]), dye("fitc", &[0.0])];
+        assert!(matches!(
+            unmix_rows(&dyes, &scene),
+            Err(Notice::UnmixingNeedsTwoStoredChannels)
+        ));
+    }
+
+    #[test]
+    fn unmixing_rejects_degenerate_inputs() {
+        let scene = scene(&["a", "b"]);
+        let duplicated = vec![dye("dapi", &[1.0, 0.5]), dye("dapi", &[0.5, 1.0])];
+        assert!(matches!(
+            unmix_rows(&duplicated, &scene),
+            Err(Notice::UnmixingDyesCarryDistinctNames)
+        ));
+        let empty = vec![dye(" ", &[1.0, 0.5]), dye("fitc", &[0.5, 1.0])];
+        assert!(matches!(
+            unmix_rows(&empty, &scene),
+            Err(Notice::UnmixingDyesCarryDistinctNames)
+        ));
+        let nan = vec![dye("dapi", &[f32::NAN, 0.5]), dye("fitc", &[0.5, 1.0])];
+        assert!(matches!(
+            unmix_rows(&nan, &scene),
+            Err(Notice::UnmixingSpectraSpanFiniteChannels)
+        ));
+        let short = vec![dye("dapi", &[1.0]), dye("fitc", &[0.5, 1.0])];
+        assert!(matches!(
+            unmix_rows(&short, &scene),
+            Err(Notice::UnmixingSpectraSpanFiniteChannels)
+        ));
+    }
+
+    #[test]
+    fn unmixing_rejects_rank_deficient_spectra() {
+        let scene = scene(&["a", "b"]);
+        let dyes = vec![dye("dapi", &[1.0, 0.5]), dye("fitc", &[2.0, 1.0])];
+        assert!(matches!(
+            unmix_rows(&dyes, &scene),
+            Err(Notice::UnmixingSpectraStayInseparable)
+        ));
+    }
+
+    #[test]
+    fn unmixing_rejects_more_dyes_than_channels() {
+        let scene = scene(&["a", "b"]);
+        let dyes = vec![
+            dye("dapi", &[1.0, 0.0]),
+            dye("fitc", &[0.0, 1.0]),
+            dye("tritc", &[0.5, 0.5]),
+        ];
+        assert!(matches!(
+            unmix_rows(&dyes, &scene),
+            Err(Notice::UnmixingSpectraStayInseparable)
+        ));
+    }
+
+    #[test]
+    fn unmixing_rejects_the_channel_limit() {
+        let names = (0..16).map(|index| format!("c{index}")).collect::<Vec<_>>();
+        let held = names.iter().map(String::as_str).collect::<Vec<_>>();
+        let scene = scene(&held);
+        let zero = vec![0.0; 16];
+        let mut first = zero.clone();
+        first[0] = 1.0;
+        let mut second = zero.clone();
+        second[1] = 1.0;
+        let mut third = zero;
+        third[2] = 1.0;
+        let dyes = vec![
+            dye("dapi", &first),
+            dye("fitc", &second),
+            dye("tritc", &third),
+        ];
+        assert!(matches!(
+            unmix_rows(&dyes, &scene),
+            Err(Notice::Fault(grana_i18n::Fault::ChannelLimit { .. }))
+        ));
+    }
+
+    #[test]
+    fn unmixing_rejects_spectra_that_copy_a_stored_channel() {
+        let scene = scene(&["a", "b"]);
+        let dyes = vec![dye("dapi", &[1.0, 0.0]), dye("fitc", &[0.5, 1.0])];
+        assert!(matches!(
+            unmix_rows(&dyes, &scene),
+            Err(Notice::UnmixingCopiesStoredChannel)
+        ));
+    }
+
+    #[test]
+    fn unmixing_solves_invertible_spectra_into_named_rows() {
+        let scene = scene(&["a", "b"]);
+        let dyes = vec![dye("dapi", &[0.9, 0.2]), dye("fitc", &[0.3, 0.8])];
+        let rows = unmix_rows(&dyes, &scene).expect("invertible spectra solve");
+        assert_eq!(rows.len(), 2);
+        assert_eq!(rows[0].name, "dapi unmixed");
+        assert_eq!(rows[1].name, "fitc unmixed");
+        assert_eq!(rows[0].tint, grana_display::categorical(0));
+        assert_eq!(rows[1].tint, grana_display::categorical(1));
+        let first = rows[0]
+            .terms
+            .iter()
+            .map(|term| (term.channel(), term.coefficient()))
+            .collect::<Vec<_>>();
+        let second = rows[1]
+            .terms
+            .iter()
+            .map(|term| (term.channel(), term.coefficient()))
+            .collect::<Vec<_>>();
+        let epsilon = 1.0e-5;
+        assert_eq!(first.len(), 2);
+        assert_eq!(first[0].0, 0);
+        assert!((first[0].1 - 1.212_121_2).abs() < epsilon);
+        assert_eq!(first[1].0, 1);
+        assert!((first[1].1 + 0.454_545_46).abs() < epsilon);
+        assert_eq!(second.len(), 2);
+        assert_eq!(second[0].0, 0);
+        assert!((second[0].1 + 0.303_030_3).abs() < epsilon);
+        assert_eq!(second[1].0, 1);
+        assert!((second[1].1 - 1.363_636_4).abs() < epsilon);
+    }
+
+    #[test]
+    fn unmixing_uniques_the_derived_channel_names() {
+        let scene = scene(&["dapi unmixed", "b"]);
+        let dyes = vec![dye("dapi", &[0.9, 0.2]), dye("fitc", &[0.3, 0.8])];
+        let rows = unmix_rows(&dyes, &scene).expect("invertible spectra solve");
+        assert_eq!(rows[0].name, "dapi unmixed 2");
+        assert_eq!(rows[1].name, "fitc unmixed");
+    }
+
+    #[test]
+    fn an_unmixing_installs_every_dye_in_one_undoable_edit() {
+        crate::test_ledger();
+        let path = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../../assets/data/tcyx.ome.zarr");
+        if !path.exists() {
+            eprintln!("the zarr fixture is absent, skipping");
+            return;
+        }
+        let mut session = Session::new();
+        session.execute(crate::Command::OpenPath(path));
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
+        while session.scene().is_none() || session.loading().is_some() {
+            assert!(
+                std::time::Instant::now() < deadline,
+                "the dataset never opened"
+            );
+            session.poll();
+            std::thread::sleep(std::time::Duration::from_millis(2));
+        }
+        let base = session.scene().expect("the scene is open").base_channels();
+        if base < 2 {
+            eprintln!("the fixture holds one channel, skipping");
+            return;
+        }
+        let spectra = |first: f32, second: f32| {
+            let mut weights = vec![0.0f32; base];
+            weights[0] = first;
+            weights[1] = second;
+            weights
+        };
+        let dyes = vec![
+            ("dapi".to_string(), spectra(0.9, 0.2)),
+            ("fitc".to_string(), spectra(0.3, 0.8)),
+        ];
+        let derived_before = session.scene().expect("the scene is open").derived().len();
+        session.execute(crate::Command::UnmixChannels { dyes });
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
+        while session.deriving() {
+            assert!(
+                std::time::Instant::now() < deadline,
+                "the unmixing never finished calibrating"
+            );
+            session.poll();
+            std::thread::sleep(std::time::Duration::from_millis(2));
+        }
+        session.poll();
+        let scene = session.scene().expect("the scene is open");
+        assert_eq!(
+            scene.derived().len(),
+            derived_before + 2,
+            "every dye installs its own derived channel"
+        );
+        let names = scene
+            .derived()
+            .iter()
+            .skip(derived_before)
+            .map(|entry| entry.spec().name().to_string())
+            .collect::<Vec<_>>();
+        assert_eq!(
+            names,
+            vec!["dapi unmixed".to_string(), "fitc unmixed".to_string()]
+        );
+        for entry in scene.derived().iter().skip(derived_before) {
+            assert!(
+                entry.spec().operation().linear().is_some(),
+                "an unmixed channel is a linear combination"
+            );
+        }
+        session.execute(crate::Command::Undo);
+        let scene = session.scene().expect("the scene is open");
+        assert_eq!(
+            scene.derived().len(),
+            derived_before,
+            "one undo removes the whole batch of unmixed channels"
+        );
+        session.execute(crate::Command::Redo);
+        let scene = session.scene().expect("the scene is open");
+        assert_eq!(
+            scene.derived().len(),
+            derived_before + 2,
+            "one redo restores the whole batch of unmixed channels"
+        );
     }
 }
