@@ -877,7 +877,8 @@ impl Residence {
         } = adapt;
         let height = view.height as f32;
         let meter = grana_volume::LodMeter::new(pyramid);
-        let spanned = crate::planner::span(pyramid, &meter, camera, height, first);
+        let floor = if awaits { 0 } else { first };
+        let spanned = crate::planner::span(pyramid, &meter, camera, height, floor);
         let wanted = match (pin, pinned) {
             (Some(level), _) => level.min(spanned.1),
             (None, Some(floor)) => spanned.0.max(floor),
