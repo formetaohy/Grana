@@ -9,4 +9,3 @@ const SETTLE_STATE_MASK: u32 = 3u;
 const SETTLE_PROVEN: u32 = 4u;
 const SETTLE_BLOCKED: u32 = 8u;
 const SETTLE_LANDED: u32 = 16u;
-const SETTLE_CERTIFIED: u32 = 32u;

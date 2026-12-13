@@ -52,42 +52,7 @@ fn settle_mark(slot: u32, state: u32) {
     atomicStore(&settle_states[slot], state | held);
 }
 
-const HALO_SIDE: u32 = FREEZE_TILE + 2u;
-
-var<workgroup> halo: array<u32, HALO_SIDE * HALO_SIDE>;
-
-fn certified(slot: u32) -> bool {
-    let held = atomicLoad(&settle_states[slot]);
-    if ((held & SETTLE_STATE_MASK) >= SETTLE_FROZEN) {
-        return (held & SETTLE_CERTIFIED) != 0u;
-    }
-    return settle_mass(wavefront_pixel(slot)) <= 0.0
-        && (held & SETTLE_PROVEN) != 0u
-        && (held & SETTLE_BLOCKED) == 0u;
-}
-
-fn halo_slot(origin: vec2<u32>, at: u32) -> u32 {
-    let width = wavefront_width();
-    let height = wavefront_height();
-    let x = clamp(i32(origin.x) + i32(at % HALO_SIDE) - 1, 0, i32(width) - 1);
-    let y = clamp(i32(origin.y) + i32(at / HALO_SIDE) - 1, 0, i32(height) - 1);
-    return u32(y) * width + u32(x);
-}
-
-fn halo_clear(origin: vec2<u32>, index: u32, tile_width: u32) -> bool {
-    let column = index % tile_width;
-    let row = index / tile_width;
-    for (var down = 0u; down < 3u; down = down + 1u) {
-        for (var across = 0u; across < 3u; across = across + 1u) {
-            if (halo[(row + down) * HALO_SIDE + column + across] == 0u) {
-                return false;
-            }
-        }
-    }
-    return true;
-}
-
-fn settle_freeze(slot: u32, pixel: vec2<i32>, empty: bool) {
+fn settle_freeze(slot: u32, pixel: vec2<i32>) {
     let held = atomicLoad(&settle_states[slot]);
     if ((held & SETTLE_STATE_MASK) >= SETTLE_FROZEN) {
         return;
@@ -106,12 +71,11 @@ fn settle_freeze(slot: u32, pixel: vec2<i32>, empty: bool) {
         frame.settle.x,
         tolerance,
     );
-    if (empty
-        && seen
+    if (seen
         && settle_mass(pixel) <= 0.0
         && (held & SETTLE_PROVEN) != 0u
         && (held & SETTLE_BLOCKED) == 0u) {
-        atomicStore(&settle_states[slot], SETTLE_FROZEN | SETTLE_PROVEN | SETTLE_CERTIFIED);
+        atomicStore(&settle_states[slot], SETTLE_FROZEN | SETTLE_PROVEN);
         atomicAdd(&freeze_tiles[freeze_tile_index(slot)], 1u);
         return;
     }
@@ -145,11 +109,7 @@ fn settle_freeze(slot: u32, pixel: vec2<i32>, empty: bool) {
             settle_mark(slot, SETTLE_CANDIDATE);
             return;
         }
-        let documented = certified(slot);
         settle_mark(slot, SETTLE_FROZEN);
-        if (documented) {
-            atomicOr(&settle_states[slot], SETTLE_CERTIFIED);
-        }
         atomicAdd(&freeze_tiles[tiled], 1u);
         return;
     }
@@ -277,17 +237,9 @@ fn wavefront_compact(
         let origin = vec2<u32>(tile % across, tile / across) * FREEZE_TILE;
         let capacity = freeze_tile_capacity(tile);
         let tile_width = min(FREEZE_TILE, width - origin.x);
-        for (var at = id.x; at < HALO_SIDE * HALO_SIDE; at = at + 64u) {
-            halo[at] = select(0u, 1u, certified(halo_slot(origin, at)));
-        }
-        workgroupBarrier();
         for (var index = id.x; index < capacity; index = index + 64u) {
             let source = tile_pixel(tile_width, origin, width, index);
-            settle_freeze(
-                source,
-                wavefront_pixel(source),
-                halo_clear(origin, index, tile_width),
-            );
+            settle_freeze(source, wavefront_pixel(source));
         }
         workgroupBarrier();
         if (tile_frozen(tile)) {

@@ -105,8 +105,7 @@ pub(super) struct Profiler {
 
 impl Profiler {
     pub(super) fn new(device: &Device, queue: &Queue) -> Option<Self> {
-        let wanted = Features::TIMESTAMP_QUERY | Features::TIMESTAMP_QUERY_INSIDE_ENCODERS;
-        if !device.features().contains(wanted) {
+        if !device.features().contains(Features::TIMESTAMP_QUERY) {
             return None;
         }
         let queries = device.create_query_set(&QuerySetDescriptor {
