@@ -218,6 +218,9 @@ impl Renderer {
         );
         let encoding = std::time::Instant::now();
         let mut judged = false;
+        let valid = !prepared.started.resets_accumulation();
+        let measuring =
+            frame.delivery.judges() && target.accumulated >= crate::residual::SCAN_FLOOR;
         for done in 1..=quantum {
             let last = done == quantum;
             let slot = done - 1;
@@ -227,8 +230,14 @@ impl Renderer {
                     profiler.mark(&mut encoder);
                 }
             }
+            if done == 1 && prepared.ready && valid && prepared.invalidate {
+                self.invalidate_wavefront(device, &mut encoder, target, slot);
+            }
             self.record(device, &mut encoder, target, &frame, &prepared, slot);
             self.accumulate(device, &mut encoder, target, &frame, &prepared, slot);
+            if last && prepared.ready && valid && measuring {
+                self.scan_wavefront(device, &mut encoder, target, slot);
+            }
             judged |= frame.delivery.judges()
                 && self.judge(device, &mut encoder, target, &frame, prepared.stamp);
             if let Some(profiler) = self.profiler.as_mut() {
@@ -276,6 +285,7 @@ impl Renderer {
         let frozen = self.residual().frozen();
         self.info_mut().frozen = frozen;
         profile::resolve(self.profiler.as_mut(), device, queue);
+
         if std::env::var_os("GRANA_TRACE").is_some() {
             eprintln!(
                 "judge acc={} gen={} history={} settled={} frozen={} refinement={:?}",
@@ -834,7 +844,6 @@ impl Renderer {
             temporal,
             resources,
             infos,
-            volume,
             transfer,
             ..
         } = self;
@@ -852,23 +861,7 @@ impl Renderer {
         if valid && !prepared.ready {
             return;
         }
-        let measure = frame.delivery.judges() && target.accumulated >= crate::residual::SCAN_FLOOR;
         let stream = target.phase % 2 == 1;
-        if prepared.ready && valid && prepared.invalidate && target.wavefront.is_some() {
-            let stats = target.stats(device, layouts);
-            let settle = target.settle(device, layouts);
-            let wavefront = target
-                .wavefront
-                .as_ref()
-                .expect("a wavefront frame holds its wavefront");
-            volume.invalidate(
-                encoder,
-                resources.scene.group(slot as usize),
-                &stats,
-                &settle,
-                wavefront,
-            );
-        }
         resolve::accumulate(resolve::Accumulate {
             device,
             transfer,
@@ -882,26 +875,76 @@ impl Renderer {
             valid,
             stream,
         });
-        if prepared.ready && valid && measure {
-            if target.wavefront.is_none() {
-                return;
-            }
-            let stats = target.stats(device, layouts);
-            let settle = target.settle(device, layouts);
-            let wavefront = target
-                .wavefront
-                .as_ref()
-                .expect("a wavefront frame holds its wavefront");
-            volume.scan(
-                encoder,
-                resources.scene.group(slot as usize),
-                &stats,
-                &settle,
-                wavefront,
-            );
-        }
         info.history = true;
         info.accumulated = target.accumulated;
+    }
+
+    fn invalidate_wavefront(
+        &mut self,
+        device: &Device,
+        encoder: &mut CommandEncoder,
+        target: &mut FrameTarget,
+        slot: u32,
+    ) {
+        if target.wavefront.is_none() {
+            return;
+        }
+        let Self {
+            layouts,
+            resources,
+            volume,
+            ..
+        } = self;
+        let Some(resources) = resources.as_ref() else {
+            return;
+        };
+        let stats = target.stats(device, layouts);
+        let settle = target.settle(device, layouts);
+        let wavefront = target
+            .wavefront
+            .as_ref()
+            .expect("a wavefront frame holds its wavefront");
+        volume.invalidate(
+            encoder,
+            resources.scene.group(slot as usize),
+            &stats,
+            &settle,
+            wavefront,
+        );
+    }
+
+    fn scan_wavefront(
+        &mut self,
+        device: &Device,
+        encoder: &mut CommandEncoder,
+        target: &mut FrameTarget,
+        slot: u32,
+    ) {
+        if target.wavefront.is_none() {
+            return;
+        }
+        let Self {
+            layouts,
+            resources,
+            volume,
+            ..
+        } = self;
+        let Some(resources) = resources.as_ref() else {
+            return;
+        };
+        let stats = target.stats(device, layouts);
+        let settle = target.settle(device, layouts);
+        let wavefront = target
+            .wavefront
+            .as_ref()
+            .expect("a wavefront frame holds its wavefront");
+        volume.scan(
+            encoder,
+            resources.scene.group(slot as usize),
+            &stats,
+            &settle,
+            wavefront,
+        );
     }
 
     fn judge(
