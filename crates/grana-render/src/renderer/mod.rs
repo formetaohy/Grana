@@ -155,6 +155,9 @@ pub struct Cadence {
     pub(crate) submit: f64,
     pub(crate) conclude: u64,
     pub(crate) waited: f64,
+    pub(crate) total: f64,
+    pub(crate) prepared: f64,
+    pub(crate) drained: u64,
 }
 
 impl Cadence {
@@ -176,6 +179,18 @@ impl Cadence {
 
     pub fn waited(&self) -> f64 {
         self.waited
+    }
+
+    pub fn total(&self) -> f64 {
+        self.total
+    }
+
+    pub fn prepared(&self) -> f64 {
+        self.prepared
+    }
+
+    pub fn drained(&self) -> u64 {
+        self.drained
     }
 }
 

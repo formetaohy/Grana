@@ -547,19 +547,52 @@ impl Driver<'_> {
         let mut drawn = false;
         let mut idle_iterations = 0u32;
         let mut idle_submissions = 0u64;
+        let mut cadence_span: Option<(grana_render::Cadence, u32)> = None;
         let mut memory_reported = Instant::now() - Duration::from_secs(1);
+        let mut phases = Phases::default();
         const IDLE_PROOF: u32 = 12;
         loop {
+            let looping = Instant::now();
             if let Some(report) = grana_gpu::health() {
                 return Err(report.detail);
             }
             if memory_reported.elapsed() >= Duration::from_secs(1) {
+                let reporting = Instant::now();
                 memory_reported = Instant::now();
                 self.headless.ledger().report();
                 let statistics = self.engine.statistics();
                 let reads = self.session.reads();
+                let cadence = self.engine.cadence();
+                let span = cadence_span.get_or_insert((cadence, iterations));
+                let frames = iterations.saturating_sub(span.1).max(1) as f64;
+                let total = cadence.total() - span.0.total();
+                let prepared = cadence.prepared() - span.0.prepared();
+                let encode = cadence.encode() - span.0.encode();
+                let submit = cadence.submit() - span.0.submit();
+                let waited = cadence.waited() - span.0.waited();
+                *span = (cadence, iterations);
+                let taken_phases = std::mem::take(&mut phases);
+                let loops = taken_phases.loops;
+                let scale = 100.0 / (loops.max(1) as f64);
                 grana_log::info!(
                     target: "grana::render",
+                    loops,
+                    poll_ms = (taken_phases.polled * scale) as u32,
+                    exchange_ms = (taken_phases.exchanged * scale) as u32,
+                    draw_ms = (taken_phases.drew * scale) as u32,
+                    loop_ms = (taken_phases.looped * scale) as u32,
+                    take_ms = (taken_phases.taken * scale) as u32,
+                    upload_ms = (taken_phases.uploaded * scale) as u32,
+                    plan_ms = (taken_phases.planned * scale) as u32,
+                    admit_ms = (taken_phases.admission * scale) as u32,
+                    admitted = taken_phases.admitted as u32,
+                    bricks = taken_phases.bricks as u32,
+                    frame_ms = ((total / frames) * 100.0) as u32,
+                    prepared_ms = ((prepared / frames) * 100.0) as u32,
+                    encode_ms = ((encode / frames) * 100.0) as u32,
+                    submit_ms = ((submit / frames) * 100.0) as u32,
+                    waited_ms = ((waited / frames) * 100.0) as u32,
+                    drained = cadence.drained(),
                     uploads = statistics.uploads(),
                     rewritten = statistics.rewritten(),
                     churned = statistics.churned(),
@@ -578,11 +611,17 @@ impl Driver<'_> {
                     accumulated = info.accumulated,
                     refinement = ?info.refinement,
                     frozen = info.frozen,
+                    report_ms = (reporting.elapsed().as_secs_f64() * 1000.0) as u32,
                     "the renderer reports its streaming counters"
                 );
             }
+            let polling = Instant::now();
             self.session.poll();
-            exchange(self.engine, self.session);
+            let polled = polling.elapsed().as_secs_f64();
+            let exchanging = Instant::now();
+            let cost = exchange(self.engine, self.session);
+            let exchanged = exchanging.elapsed().as_secs_f64();
+            let drawing = Instant::now();
             let mut submitted = 0u64;
             if let Some(scene) = self.session.scene() {
                 if !self.engine.holds(scene.dataset.pyramid()) {
@@ -625,6 +664,17 @@ impl Driver<'_> {
                 submitted = info.submissions;
                 drawn = true;
             }
+            let drew = drawing.elapsed().as_secs_f64();
+            phases.loops += 1;
+            phases.polled += polled;
+            phases.exchanged += exchanged;
+            phases.drew += drew;
+            phases.taken += cost.taken;
+            phases.uploaded += cost.uploaded;
+            phases.planned += cost.planned;
+            phases.admission += cost.admission;
+            phases.admitted += cost.admitted;
+            phases.bricks += f64::from(cost.bricks);
             if converged(self.session, self.engine, info, drawn) {
                 if self.samples.interactive() {
                     idle_iterations += 1;
@@ -657,6 +707,8 @@ impl Driver<'_> {
                 ));
             }
             std::thread::sleep(IDLE_POLL);
+            let looped = looping.elapsed().as_secs_f64();
+            phases.looped += looped;
         }
         let cadence = self.engine.cadence();
         let (pixels, image_size) = self
@@ -1047,15 +1099,45 @@ fn converged(
         && info.presentable()
 }
 
-fn exchange(engine: &mut Engine, session: &mut Session) {
+#[derive(Default)]
+struct Phases {
+    loops: u64,
+    polled: f64,
+    exchanged: f64,
+    drew: f64,
+    looped: f64,
+    taken: f64,
+    uploaded: f64,
+    planned: f64,
+    admission: f64,
+    admitted: f64,
+    bricks: f64,
+}
+
+struct ExchangeCost {
+    bricks: u32,
+    taken: f64,
+    uploaded: f64,
+    planned: f64,
+    admission: f64,
+    admitted: f64,
+}
+
+fn exchange(engine: &mut Engine, session: &mut Session) -> ExchangeCost {
     let damages = session.take_damage();
     if !damages.is_empty() {
         engine.damage(&damages);
     }
+    let taking = std::time::Instant::now();
     let bricks = session.take_bricks(engine.staging_room());
+    let taken = taking.elapsed().as_secs_f64();
+    let uploading = std::time::Instant::now();
+    let count = bricks.len() as u32;
     if !bricks.is_empty() {
         engine.upload(&bricks);
     }
+    let uploaded = uploading.elapsed().as_secs_f64();
+    let requesting = std::time::Instant::now();
     let abandoned = session.take_abandoned();
     if !abandoned.is_empty() {
         engine.abandon(&abandoned);
@@ -1064,16 +1146,32 @@ fn exchange(engine: &mut Engine, session: &mut Session) {
     if !retries.is_empty() {
         engine.retry(&retries);
     }
+    let _ = requesting.elapsed().as_secs_f64();
+    let polling_requests = std::time::Instant::now();
     let time = session.scene().map_or(0, |scene| scene.time());
+    let mut admitted = 0.0;
+    let mut admission = 0.0;
     if let Some(requests) =
         engine.poll_requests(session.pending_requests(), session.held_requests())
     {
+        admitted = requests.volume.len() as f64;
+        let admit_start = std::time::Instant::now();
         session.request(grana_session::Stream {
             time,
             wanted: &requests.wanted,
             volume: &requests.volume,
             prefetch: &requests.prefetch,
         });
+        admission = admit_start.elapsed().as_secs_f64();
+    }
+    let polled_requests = polling_requests.elapsed().as_secs_f64();
+    ExchangeCost {
+        bricks: count,
+        taken,
+        uploaded,
+        planned: polled_requests - admission,
+        admission,
+        admitted,
     }
 }
 

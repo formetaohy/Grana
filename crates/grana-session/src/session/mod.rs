@@ -1044,6 +1044,9 @@ impl Session {
                 served.push((*request, brick));
                 continue;
             }
+            if starved {
+                continue;
+            }
             let rank = positions[request];
             match feed.admit(*request, Class::Demand, bytes(request), rank, now) {
                 Admission::Admitted { evicted } => {

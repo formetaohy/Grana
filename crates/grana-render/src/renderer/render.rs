@@ -94,6 +94,20 @@ impl Renderer {
         frame: Frame<'_, '_>,
         shot: Shot,
     ) -> Result<FrameInfo, String> {
+        let started = std::time::Instant::now();
+        let outcome = self.render_inner(device, queue, target, frame, shot);
+        self.cadence.total += started.elapsed().as_secs_f64();
+        outcome
+    }
+
+    fn render_inner(
+        &mut self,
+        device: &Device,
+        queue: &Queue,
+        target: &mut FrameTarget,
+        frame: Frame<'_, '_>,
+        shot: Shot,
+    ) -> Result<FrameInfo, String> {
         if let Some(report) = grana_gpu::health() {
             return Err(report.detail);
         }
@@ -108,6 +122,7 @@ impl Renderer {
         self.info_mut().stamp = 0;
         self.info_mut().refinement = crate::Refinement::default();
         self.info_mut().presented = self.residence.shown();
+        let preparing = std::time::Instant::now();
         let prepared = match self.prepare(device, &mut encoder, target, &frame, shot) {
             Ok(prepared) => prepared,
             Err(Halt::Blank) => {
@@ -125,6 +140,7 @@ impl Renderer {
                 return Err(detail);
             }
         };
+        self.cadence.prepared += preparing.elapsed().as_secs_f64();
         self.info_mut().stamp = prepared.stamp;
         self.info_mut().accumulated = target.accumulated;
         if frame.delivery.judges()
@@ -244,6 +260,7 @@ impl Renderer {
             let waiting = std::time::Instant::now();
             grana_gpu::drain(device, Some(oldest))?;
             self.cadence.waited += waiting.elapsed().as_secs_f64();
+            self.cadence.drained += 1;
         }
         self.cadence.quanta += 1;
         self.cadence.encode += encoded;
