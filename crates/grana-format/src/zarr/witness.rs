@@ -23,16 +23,33 @@ impl Local {
     }
 
     pub(crate) fn metadata(&self, key: &str) -> io::Result<Option<(u64, u128, u128)>> {
-        match fs::metadata(self.root.join(key)) {
-            Ok(metadata) => Ok(Some((
+        let path = self.root.join(key);
+        if let Ok(held) = witnessed().lock()
+            && let Some(probed) = held.get(&path)
+        {
+            return Ok(*probed);
+        }
+        let probed = match fs::metadata(&path) {
+            Ok(metadata) => Some((
                 metadata.len(),
                 grana_file::modified(&metadata),
                 grana_file::created(&metadata),
-            ))),
-            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
-            Err(error) => Err(error),
+            )),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => None,
+            Err(error) => return Err(error),
+        };
+        if let Ok(mut held) = witnessed().lock() {
+            held.insert(path, probed);
         }
+        Ok(probed)
     }
+}
+
+type Witnessed = std::collections::HashMap<PathBuf, Option<(u64, u128, u128)>>;
+
+fn witnessed() -> &'static std::sync::Mutex<Witnessed> {
+    static WITNESSED: std::sync::OnceLock<std::sync::Mutex<Witnessed>> = std::sync::OnceLock::new();
+    WITNESSED.get_or_init(|| std::sync::Mutex::new(Witnessed::new()))
 }
 
 pub(crate) fn mix(hash: u64, bytes: &[u8]) -> u64 {

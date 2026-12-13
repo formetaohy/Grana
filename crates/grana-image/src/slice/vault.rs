@@ -78,7 +78,6 @@ impl Vault {
         }
         let planes = rows
             .clone()
-            .into_par_iter()
             .map(|z| self.plane(pyramid, key(namespace, time, level, channel, z)))
             .collect::<Result<Vec<_>, Error>>()?;
         place(

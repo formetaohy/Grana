@@ -7,7 +7,6 @@ use grana_volume::{
     pad_brick,
 };
 use grana_warp::{Warp, Warps};
-use rayon::prelude::*;
 
 use crate::Error;
 use crate::align;
@@ -166,7 +165,6 @@ impl Image {
             ));
         }
         let bricks = (0..self.pyramid.channel_count())
-            .into_par_iter()
             .map(|channel| self.brick(time, level, channel, coord, warps.get(channel)))
             .collect::<Result<Vec<_>, Error>>()?;
         Ok(BrickData::new(bricks))

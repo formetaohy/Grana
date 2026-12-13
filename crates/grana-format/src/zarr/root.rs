@@ -166,12 +166,33 @@ pub(crate) enum Witness {
 impl Witness {
     pub(crate) fn stamp(&self, keys: impl Iterator<Item = String>) -> Result<Option<u64>, Error> {
         match self {
-            Self::Local(local) => crate::zarr::identity::chunks(keys, |key| local.metadata(key))
-                .map(Some)
-                .map_err(|error| Error::Read {
-                    array: local.root().display().to_string(),
-                    detail: error.to_string(),
-                }),
+            Self::Local(local) => {
+                use rayon::prelude::*;
+
+                let keys = keys.collect::<Vec<_>>();
+                let probed = keys
+                    .par_iter()
+                    .map(|key| local.metadata(key))
+                    .collect::<std::io::Result<Vec<_>>>()
+                    .map_err(|error| Error::Read {
+                        array: local.root().display().to_string(),
+                        detail: error.to_string(),
+                    })?;
+                let mut hash = witness::START;
+                for (key, metadata) in keys.iter().zip(probed) {
+                    hash = witness::mix(hash, key.as_bytes());
+                    match metadata {
+                        Some((length, modified, created)) => {
+                            hash = witness::mix(hash, &[1]);
+                            hash = witness::mix(hash, &length.to_le_bytes());
+                            hash = witness::mix(hash, &modified.to_le_bytes());
+                            hash = witness::mix(hash, &created.to_le_bytes());
+                        }
+                        None => hash = witness::mix(hash, &[0]),
+                    }
+                }
+                Ok(Some(hash))
+            }
             Self::Remote { store, tag } => {
                 use rayon::prelude::*;
 

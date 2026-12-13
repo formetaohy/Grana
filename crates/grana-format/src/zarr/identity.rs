@@ -82,26 +82,6 @@ pub(crate) fn manifest(root: &Path, levels: &[String]) -> std::io::Result<(u64, 
     Ok((hash, entries))
 }
 
-pub(crate) fn chunks(
-    keys: impl Iterator<Item = String>,
-    metadata: impl Fn(&str) -> std::io::Result<Option<(u64, u128, u128)>>,
-) -> std::io::Result<u64> {
-    let mut hash = FNV_BASE;
-    for key in keys {
-        hash = witness::mix(hash, key.as_bytes());
-        match metadata(&key)? {
-            Some((length, modified, created)) => {
-                hash = witness::mix(hash, &[1]);
-                hash = witness::mix(hash, &length.to_le_bytes());
-                hash = witness::mix(hash, &modified.to_le_bytes());
-                hash = witness::mix(hash, &created.to_le_bytes());
-            }
-            None => hash = witness::mix(hash, &[0]),
-        }
-    }
-    Ok(hash)
-}
-
 pub(crate) fn fold(origin: &str, content: u64) -> u64 {
     let hash = witness::mix(FNV_BASE, origin.as_bytes());
     witness::mix(hash, &content.to_le_bytes())

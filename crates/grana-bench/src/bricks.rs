@@ -158,10 +158,10 @@ pub fn run(config: &Config) -> Result<Report, String> {
     let open_ms = opening.elapsed().as_secs_f64() * 1000.0;
     let pyramid = image.pyramid().clone();
     let level = config.level.unwrap_or(0);
-    if level >= pyramid.stored() {
+    if level >= pyramid.level_count() {
         return Err(format!(
-            "level {level} lies outside the {} stored levels",
-            pyramid.stored()
+            "level {level} lies outside the {} pyramid levels",
+            pyramid.level_count()
         ));
     }
     let grid = BrickGrid::new(pyramid.level(level).extent());
