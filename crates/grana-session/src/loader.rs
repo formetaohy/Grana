@@ -4,7 +4,7 @@ use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering as AtomicOrde
 
 use grana_sync::RwLock;
 
-use grana_exec::{Cancel, Executor, Pipe, Poll, Priority, Role, Sender, Submission};
+use grana_exec::{Cancel, Executor, Job, Pipe, Poll, Priority, Role, Sender, Submission};
 use grana_image::{Format, Image, Plate, Series, Source};
 use grana_pipeline::Channels;
 use grana_scene::Drifts;
@@ -73,6 +73,7 @@ struct Shared {
     frames: AtomicU32,
     drifts: RwLock<Drifts>,
     channels: RwLock<Option<Arc<Channels>>>,
+    building: RwLock<Option<Job>>,
     generation: AtomicU64,
     closed: AtomicBool,
 }
@@ -153,6 +154,7 @@ impl Loader {
             frames: AtomicU32::new(0),
             drifts: RwLock::new(Drifts::new()),
             channels: RwLock::new(None),
+            building: RwLock::new(None),
             generation: AtomicU64::new(0),
             closed: AtomicBool::new(false),
         });
@@ -253,6 +255,14 @@ impl Loader {
 
     pub fn set_time(&self, time: u32) {
         self.shared.time.store(time, AtomicOrdering::Relaxed);
+        let Some(channels) = self.channels() else {
+            return;
+        };
+        materialize_scan(
+            channels.image_shared(),
+            Arc::clone(&self.shared),
+            self.reader,
+        );
     }
 
     pub fn set_drifts(&self, drifts: Drifts) -> Result<(), grana_i18n::Fault> {
@@ -398,7 +408,52 @@ fn open(
     if !sender.send_until(opened, &stopped) {
         return;
     }
+    materialize_scan(Arc::clone(&image), Arc::clone(shared), lane);
     fingerprint_scan(image, Arc::clone(shared), sender, lane);
+}
+
+fn materialize_scan(image: Arc<Image>, shared: Arc<Shared>, lane: &'static Executor) {
+    let inside = Arc::clone(&shared);
+    let mut guard = shared.building.write_or_reset(|building| {
+        *building = None;
+        grana_log::alert!("{}", poisoned(grana_sync::Poisoned));
+    });
+    if let Some(job) = guard.take() {
+        job.cancel();
+    }
+    let submission = lane.submit_with(Priority::Background, move |cancel| {
+        let stopped = || inside.closed.load(AtomicOrdering::Relaxed) || cancel.cancelled();
+        let target = || inside.time.load(AtomicOrdering::Relaxed);
+        let start = target();
+        match grana_exec::contain(|| image.materialize(start, &target, &stopped)) {
+            Ok(Ok(_)) => {}
+            Ok(Err(detail)) => {
+                grana_log::error!(
+                    target: "grana::session",
+                    %detail,
+                    "the pyramid build stopped on a read failure"
+                );
+            }
+            Err(fault) => {
+                grana_log::error!(
+                    target: "grana::session",
+                    "{}",
+                    fault.describe("building the pyramid").to_string()
+                );
+            }
+        }
+    });
+    *guard = match submission {
+        Ok(job) => Some(job),
+        Err(fault) => {
+            grana_log::error!(
+                target: "grana::session",
+                %fault,
+                "the pyramid build could not be queued"
+            );
+            None
+        }
+    };
 }
 
 fn fingerprint_scan(

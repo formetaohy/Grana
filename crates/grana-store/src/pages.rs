@@ -127,6 +127,29 @@ where
         held
     }
 
+    pub fn publish(&self, key: K, value: V) -> Arc<V> {
+        let value = Arc::new(value);
+        let bytes = (self.size)(&value);
+        if bytes > self.capacity() {
+            self.meter().bypass();
+            return value;
+        }
+        let shard = self.index(&key);
+        let mut held = self.shards[shard].0.lock_or_reset(|held| {
+            held.rows.clear();
+            held.flights.clear();
+        });
+        if let Some(held) = held.rows.held(&key) {
+            self.meter().hit();
+            return held;
+        }
+        let budget = self.capacity();
+        let evicted = held.rows.insert(key, Arc::clone(&value), bytes, budget);
+        drop(held);
+        self.meter().evict(evicted);
+        value
+    }
+
     pub fn drain(&self) -> u64 {
         let mut bytes = 0;
         for shard in self.shards.iter() {

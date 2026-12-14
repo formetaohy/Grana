@@ -13,6 +13,11 @@ use crate::region;
 use crate::slice::store::{Shape, Store};
 use crate::slice::{Key, Plane, mip};
 
+enum Control {
+    Interrupted,
+    Failed(Error),
+}
+
 pub(crate) struct Vault {
     reader: Reader,
     identity: Arc<crate::identity::IdentityCell>,
@@ -78,6 +83,7 @@ impl Vault {
         }
         let planes = rows
             .clone()
+            .into_par_iter()
             .map(|z| self.plane(pyramid, key(namespace, time, level, channel, z)))
             .collect::<Result<Vec<_>, Error>>()?;
         place(
@@ -90,10 +96,64 @@ impl Vault {
     }
 
     fn plane(&self, pyramid: &Pyramid, key: Key) -> Result<Arc<Plane>, Error> {
-        planes().load(key, || self.build(pyramid, key))
+        if let Some(held) = planes().fetch(&key) {
+            return Ok(held);
+        }
+        let built = self.derive(pyramid, key)?;
+        Ok(planes().publish(key, built))
     }
 
-    fn build(&self, pyramid: &Pyramid, key: Key) -> Result<Plane, Error> {
+    pub(crate) fn materialize(
+        &self,
+        pyramid: &Pyramid,
+        mut time: u32,
+        target: &(dyn Fn() -> u32 + Send + Sync),
+        stop: &(dyn Fn() -> bool + Send + Sync),
+    ) -> Result<bool, Error> {
+        let namespace = self.identity.namespace();
+        let count = pyramid.channel_count();
+        loop {
+            let mut fresh = false;
+            'pass: for level in pyramid.stored()..pyramid.level_count() {
+                let depth = pyramid.level(level).extent().z();
+                for channel in 0..count {
+                    if stop() {
+                        return Ok(false);
+                    }
+                    let outcome = (0..depth).into_par_iter().try_for_each(|z| {
+                        if stop() || target() != time {
+                            return Err(Control::Interrupted);
+                        }
+                        self.plane(pyramid, key(namespace, time, level, channel, z))
+                            .map(|_| ())
+                            .map_err(Control::Failed)
+                    });
+                    match outcome {
+                        Ok(()) => {}
+                        Err(Control::Interrupted) => {
+                            if stop() {
+                                return Ok(false);
+                            }
+                            time = target();
+                            fresh = true;
+                            break 'pass;
+                        }
+                        Err(Control::Failed(error)) => return Err(error),
+                    }
+                }
+            }
+            if fresh {
+                continue;
+            }
+            let desired = target();
+            if desired == time {
+                return Ok(true);
+            }
+            time = desired;
+        }
+    }
+
+    fn derive(&self, pyramid: &Pyramid, key: Key) -> Result<Plane, Error> {
         let level = key.level as usize;
         let channel = pyramid
             .channels()
@@ -127,21 +187,20 @@ impl Vault {
         }
         let child = pyramid.level(level - 1).extent();
         let halved_z = extent.z() < child.z();
-        let lower = self.plane(
-            pyramid,
+        let lowered =
             key.with_level(key.level - 1)
-                .with_z(if halved_z { 2 * key.z } else { key.z }),
-        )?;
-        let upper = if halved_z {
-            Some(
-                self.plane(
-                    pyramid,
-                    key.with_level(key.level - 1)
-                        .with_z((2 * key.z + 1).min(child.z() - 1)),
-                )?,
-            )
+                .with_z(if halved_z { 2 * key.z } else { key.z });
+        let (lower, upper) = if halved_z {
+            let uppered = key
+                .with_level(key.level - 1)
+                .with_z((2 * key.z + 1).min(child.z() - 1));
+            let (lower, upper) = rayon::join(
+                || self.plane(pyramid, lowered),
+                || self.plane(pyramid, uppered),
+            );
+            (lower?, Some(upper?))
         } else {
-            None
+            (self.plane(pyramid, lowered)?, None)
         };
         let held = mip::reduce(
             &lower,

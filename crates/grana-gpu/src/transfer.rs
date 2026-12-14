@@ -333,26 +333,13 @@ impl Transfer {
                     .slice(offset..offset + length as u64)
                     .get_mapped_range_mut()
                     .expect("a staged slab stays mapped");
-                let task = row_bytes * (GATHER_BYTES / row_bytes).max(1);
-                let bands = split(view.slice(..length), task);
-                bands
-                    .into_par_iter()
-                    .enumerate()
-                    .for_each(|(index, mut band)| {
-                        let band = &mut band.0;
-                        let base = index * (task / row_bytes);
-                        let lines = band.len() / row_bytes;
-                        for line in base..base + lines {
-                            let at = line - base;
-                            for (column, source) in run.iter().enumerate() {
-                                band.slice(
-                                    at * row_bytes + column * stride
-                                        ..at * row_bytes + (column + 1) * stride,
-                                )
-                                .copy_from_slice(&source[line * stride..(line + 1) * stride]);
-                            }
-                        }
-                    });
+                for (column, source) in run.iter().enumerate() {
+                    for line in 0..rows {
+                        let at = line * row_bytes + column * stride;
+                        view.slice(at..at + stride)
+                            .copy_from_slice(&source[line * stride..(line + 1) * stride]);
+                    }
+                }
             }
             self.counters.payload += (stride * count * rows) as u64;
             self.counters.staged += length as u64;

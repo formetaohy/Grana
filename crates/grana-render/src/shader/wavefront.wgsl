@@ -11,6 +11,8 @@ const TILE: u32 = 256u;
 @group(2) @binding(2) var<storage, read_write> stream_counts: array<u32>;
 @group(2) @binding(3) var<storage, read_write> stream_squares: array<vec4<f32>>;
 @group(2) @binding(4) var<storage, read_write> march_states: array<MarchState>;
+@group(2) @binding(5) var<storage, read_write> ray_tags: array<atomic<u32>>;
+@group(2) @binding(6) var<storage, read_write> retire_cursors: array<atomic<u32>>;
 
 @group(3) @binding(0) var<storage, read> settle_first: array<vec4<f32>>;
 @group(3) @binding(1) var<storage, read> settle_second: array<vec4<f32>>;
@@ -118,7 +120,7 @@ fn settle_freeze(slot: u32, pixel: vec2<i32>) {
 
 fn write_control(count: u32, mode: u32, instances: u32) {
     control.x = clamp((count + MARCH_TILE - 1u) / MARCH_TILE, 1u, GROUP_LIMIT);
-    control.y = 1u;
+    control.y = ray_slots_uniform();
     control.z = 1u;
     control.count = count;
     control.mode = mode;
@@ -171,7 +173,13 @@ fn wavefront_invalidate(
             let source = tile_pixel(tile_width, origin, width, index);
             stream_counts[source] = 0u;
             atomicStore(&settle_states[source], SETTLE_LIVE);
-            march_states[source] = fresh_march();
+            atomicStore(&retire_cursors[source], 0u);
+            for (var ray = 0u; ray < ray_slots(); ray = ray + 1u) {
+                var fresh = fresh_march();
+                fresh.epoch = ray;
+                march_states[source * ray_slots() + ray] = fresh;
+                atomicStore(&ray_tags[source * ray_slots() + ray], RAY_CONSUMED);
+            }
         }
         atomicStore(&freeze_tiles[tile], 0u);
     }
@@ -189,7 +197,13 @@ fn wavefront_reunite(
             continue;
         }
         atomicStore(&settle_states[slot], SETTLE_LIVE);
-        march_states[slot] = fresh_march();
+        atomicStore(&retire_cursors[slot], 0u);
+        for (var ray = 0u; ray < ray_slots(); ray = ray + 1u) {
+            var fresh = fresh_march();
+            fresh.epoch = ray;
+            march_states[slot * ray_slots() + ray] = fresh;
+            atomicStore(&ray_tags[slot * ray_slots() + ray], RAY_CONSUMED);
+        }
     }
 }
 

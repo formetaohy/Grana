@@ -108,10 +108,11 @@ pub(crate) struct Manifest {
     pub(crate) translucent: bool,
     pub(crate) lanes: usize,
     pub(crate) layers: u64,
+    pub(crate) rays: u64,
 }
 
 impl Manifest {
-    pub(crate) fn of(size: [u32; 2], demand: Demand, slice: bool, layers: u64) -> Self {
+    pub(crate) fn of(size: [u32; 2], demand: Demand, slice: bool, layers: u64, rays: u64) -> Self {
         assert!(
             size[0] > 0 && size[1] > 0,
             "a frame target covers a non empty view"
@@ -122,7 +123,7 @@ impl Manifest {
             volume: demand.volume && !slice,
             surfaces: demand.surfaces && !slice,
             translucent: demand.transparent && !slice,
-            lanes: if demand.volume && !slice {
+            lanes: if demand.temporal && !slice {
                 demand.lanes.max(1) as usize
             } else {
                 0
@@ -131,6 +132,11 @@ impl Manifest {
                 layers
             } else {
                 0
+            },
+            rays: if demand.temporal && !slice {
+                rays.clamp(crate::lane::RAY_MIN, crate::lane::RAY_SLOTS)
+            } else {
+                crate::lane::RAY_MIN
             },
         }
     }
@@ -148,7 +154,9 @@ impl Manifest {
         }
         if self.volume {
             textures += crate::target::Volume::bytes_of(self.size);
-            textures += crate::lane::bytes_of(self.size, self.lanes.max(1));
+        }
+        if self.temporal {
+            textures += crate::lane::bytes_of(self.size, self.lanes.max(1), self.rays);
         }
         if self.surfaces {
             textures += crate::target::NormalTarget::bytes_of(self.size)
@@ -192,14 +200,26 @@ pub(crate) fn split(limits: Limits) -> Result<Split, String> {
         splats,
         least,
     } = assert_consistent(limits);
-    let fixed = Manifest::of(size, demand, slice, crate::fragment::LAYER_MIN).textures();
+    let fixed = Manifest::of(
+        size,
+        demand,
+        slice,
+        crate::fragment::LAYER_MIN,
+        crate::lane::RAY_MIN,
+    )
+    .textures();
     let allowance = total
         .saturating_sub(splats)
         .saturating_sub(least)
         .saturating_sub(surface)
         .saturating_sub(fixed);
     let layers = crate::fragment::affordable(size, allowance);
-    let manifest = Manifest::of(size, demand, slice, layers);
+    let fragment_cost = match demand.transparent && !slice {
+        true => crate::fragment::layered(size, layers.max(crate::fragment::LAYER_MIN)),
+        false => 0,
+    };
+    let rays = affordable_rays(size, demand, slice, allowance.saturating_sub(fragment_cost));
+    let manifest = Manifest::of(size, demand, slice, layers, rays);
     let frames = manifest.bytes().saturating_add(held);
     if frames.saturating_add(splats).saturating_add(surface) >= total {
         return Err(format!(
@@ -221,8 +241,20 @@ pub(crate) fn split(limits: Limits) -> Result<Split, String> {
         residency,
         frames,
         layers,
+        rays,
         surface,
     })
+}
+
+fn affordable_rays(size: [u32; 2], demand: Demand, slice: bool, allowance: u64) -> u64 {
+    if !demand.temporal || slice {
+        return crate::lane::RAY_MIN;
+    }
+    let lanes = demand.lanes.max(1) as usize;
+    (crate::lane::RAY_MIN..=crate::lane::RAY_SLOTS)
+        .take_while(|rays| crate::lane::bytes_of(size, lanes, *rays) <= allowance)
+        .last()
+        .unwrap_or(crate::lane::RAY_MIN)
 }
 
 fn assert_consistent(limits: Limits) -> Limits {
@@ -242,5 +274,6 @@ pub(crate) struct Split {
     pub(crate) residency: u64,
     pub(crate) frames: u64,
     pub(crate) layers: u64,
+    pub(crate) rays: u64,
     pub(crate) surface: u64,
 }

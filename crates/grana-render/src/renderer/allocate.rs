@@ -38,16 +38,25 @@ pub(super) fn targets(
             let volume = crate::target::Volume::new(device, &layouts.volume_read, size);
             target.volume = Some(volume);
         }
+    } else if !manifest.volume {
+        target.volume = None;
+    }
+    if manifest.temporal && !target.evacuated {
         let lanes = manifest.lanes.max(1);
         let stale = target
             .lane
             .as_ref()
-            .is_none_or(|lane| lane.lanes() != lanes);
+            .is_none_or(|lane| lane.lanes() != lanes || lane.rays() != manifest.rays);
         if stale {
-            target.lane = Some(crate::lane::Lanes::new(device, layouts, size, lanes));
+            target.lane = Some(crate::lane::Lanes::new(
+                device,
+                layouts,
+                size,
+                lanes,
+                manifest.rays,
+            ));
         }
-    } else if !manifest.volume {
-        target.volume = None;
+    } else if !manifest.temporal {
         target.lane = None;
     }
     if manifest.translucent {
@@ -86,11 +95,14 @@ pub(super) fn rematerialize(
             &layouts.volume_read,
             size,
         ));
+    }
+    if manifest.temporal {
         target.lane = Some(crate::lane::Lanes::new(
             device,
             layouts,
             size,
             manifest.lanes.max(1),
+            manifest.rays,
         ));
     }
     target.rematerialize();

@@ -65,6 +65,7 @@ struct Prepared {
     invalidate: bool,
     restyled: bool,
     lanes: u32,
+    rays: u32,
     stamp: u64,
 }
 
@@ -355,6 +356,7 @@ impl Renderer {
             residence,
             pipelines,
             layers: layer_limit,
+            rays: self_rays,
             transfer,
             volume,
             ..
@@ -468,8 +470,13 @@ impl Renderer {
         let table = plan::table(&resources.bricks, outlook.window);
         let march = plan::ray(frame.camera, table, view.height);
         let lanes = resources.channels;
-        let manifest =
-            crate::budget::Manifest::of(frame.size, shot.demand(), shot.slice, *layer_limit);
+        let manifest = crate::budget::Manifest::of(
+            frame.size,
+            shot.demand(),
+            shot.slice,
+            *layer_limit,
+            *self_rays,
+        );
         if let Err(detail) = allocate::targets(device, layouts, gtao, target, manifest) {
             return Err(Halt::Fail(detail));
         }
@@ -654,6 +661,7 @@ impl Renderer {
             invalidate,
             restyled,
             lanes: lanes as u32,
+            rays: *self_rays as u32,
             stamp,
         })
     }
@@ -704,7 +712,7 @@ impl Renderer {
         ];
         data.tag[1] = phase / 2;
         data.window[2] = u32::from(frame.delivery.holds());
-        data.lane = [prepared.lanes, 0, 0, 0];
+        data.lane = [prepared.lanes, prepared.rays, 0, 0];
         data.lens = crate::frame::lens(
             frame.camera,
             phase % crate::temporal::APERTURE_PHASE,

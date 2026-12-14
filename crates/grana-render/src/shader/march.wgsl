@@ -4,6 +4,7 @@ const PICK_LABEL: u32 = 3u;
 
 const MARCH_STARTED: u32 = 1u;
 const MARCH_DONE: u32 = 2u;
+const MARCH_PROVEN: u32 = 4u;
 
 struct March {
     depth: f32,
@@ -38,9 +39,9 @@ fn lanes_shaded() -> bool {
     return shaded;
 }
 
-fn store_lanes(pixel: vec2<i32>) {
+fn store_lanes(pixel: vec2<i32>, ray: u32) {
     let stride = lane_stride();
-    let base = pixel_slot(pixel) * stride;
+    let base = (pixel_slot(pixel) * ray_slots() + ray) * stride;
     for (var channel = 0u; channel < stride; channel += 1u) {
         if (!channel_active(channel)) {
             continue;
@@ -594,7 +595,7 @@ fn march_segment(
         (*state).depth = march.depth;
         (*state).row = march.row;
         (*state).proven = 1u;
-        (*state).flags = MARCH_STARTED | MARCH_DONE;
+        (*state).flags = MARCH_STARTED | MARCH_DONE | MARCH_PROVEN;
         march.traversed = true;
         march.proven = true;
         return march;
@@ -644,7 +645,7 @@ fn march_segment(
     march.traversed = spent < frame.bounds.w;
     march.proven = proven && march.traversed;
     if (finished) {
-        (*state).flags = (*state).flags | MARCH_DONE;
+        (*state).flags = (*state).flags | MARCH_DONE | select(0u, MARCH_PROVEN, march.proven);
     }
     return march;
 }

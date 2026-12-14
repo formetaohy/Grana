@@ -40,6 +40,22 @@ fn fresh_march() -> MarchState {
 
 const MARCH_TILE: u32 = 64u;
 
+const RAY_LIMIT: u32 = 4u;
+
+fn ray_slots() -> u32 {
+    return clamp(frame.lane.y, 1u, RAY_LIMIT);
+}
+
+fn ray_slots_uniform() -> u32 {
+    return ray_slots();
+}
+
+const RAY_CONSUMED: u32 = 0u;
+
+const RAY_BLOCKED: u32 = 0x80000000u;
+
+const RAY_EPOCH: u32 = 0x7fffffffu;
+
 const GROUP_LIMIT: u32 = 65535u;
 
 const FREEZE_TILE: u32 = 16u;

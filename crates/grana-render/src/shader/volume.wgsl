@@ -48,7 +48,7 @@ fn volume_texel(at: vec2<i32>) -> vec2<i32> {
 
 fn lane_projected(at: vec2<i32>) -> vec4<f32> {
     let stride = lane_stride();
-    let base = pixel_slot(at) * stride;
+    let base = pixel_slot(at) * ray_slots() * stride;
     var colour = vec3<f32>(0.0);
     var held = 1.0;
     for (var channel = 0u; channel < stride; channel += 1u) {

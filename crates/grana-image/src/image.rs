@@ -116,6 +116,15 @@ impl Image {
             .stamp_range(&self.pyramid, time, level, channel, z)
     }
 
+    pub fn materialize(
+        &self,
+        time: u32,
+        target: &(dyn Fn() -> u32 + Send + Sync),
+        stop: &(dyn Fn() -> bool + Send + Sync),
+    ) -> Result<bool, Error> {
+        self.vault.materialize(&self.pyramid, time, target, stop)
+    }
+
     pub fn family(&self) -> Option<grana_format::readout::Family> {
         self.vault.reader().family()
     }

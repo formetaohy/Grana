@@ -16,6 +16,8 @@ const PARTS: &[Part] = &[
     Part::Fragment(crate::shader::SETTLE),
     Part::Fragment(crate::shader::SOBOL),
     Part::Scene,
+    Part::Fragment(crate::shader::PROJECT),
+    Part::Fragment(crate::shader::LANE),
     Part::Fragment(crate::shader::WAVEFRONT_CONTROL),
     Part::Fragment(crate::shader::TEMPORAL),
 ];

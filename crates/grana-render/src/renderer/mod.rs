@@ -417,6 +417,7 @@ pub struct Renderer {
     demand: budget::Demand,
     residence: Residence,
     layers: u64,
+    rays: u64,
     delivery: Delivery,
     transparent: bool,
     transparency: Option<(u64, bool)>,
@@ -527,6 +528,7 @@ impl Renderer {
             demand: budget::Demand::full(),
             residence: Residence::new(),
             layers: crate::fragment::LAYER_MIN,
+            rays: crate::lane::RAY_SLOTS,
             delivery: Delivery::IMMEDIATE,
             transparent: false,
             transparency: None,
@@ -720,6 +722,7 @@ impl Renderer {
                     frame.demand,
                     false,
                     crate::fragment::LAYER_MIN,
+                    crate::lane::RAY_SLOTS,
                 )
                 .bytes(),
                 splats: budget::splat_reservation(total, frame.demand),
@@ -751,9 +754,14 @@ impl Renderer {
         );
         self.demand = frame.demand;
         let labels = self.labels_capacity(pyramid);
-        let frames =
-            budget::Manifest::of(frame.size, frame.demand, false, crate::fragment::LAYER_MIN)
-                .bytes();
+        let frames = budget::Manifest::of(
+            frame.size,
+            frame.demand,
+            false,
+            crate::fragment::LAYER_MIN,
+            crate::lane::RAY_SLOTS,
+        )
+        .bytes();
         let least = reserve::Plan::of(
             pyramid,
             reserve::Allocation::Export {
@@ -780,6 +788,7 @@ impl Renderer {
         self.reclaim = false;
         self.degraded = None;
         self.layers = crate::fragment::LAYER_MIN;
+        self.rays = crate::lane::RAY_SLOTS;
         self.frames = frames;
         let installed = self.install(
             device,
@@ -1070,7 +1079,9 @@ impl Renderer {
             }
             held += match self.targets.current(*slot) {
                 Some(target) => target.bytes(),
-                None => budget::Manifest::of(size, self.demand, slice, self.layers).bytes(),
+                None => {
+                    budget::Manifest::of(size, self.demand, slice, self.layers, self.rays).bytes()
+                }
             };
         }
         let split = budget::split(budget::Limits {
@@ -1086,6 +1097,7 @@ impl Renderer {
         })?;
         self.frames = split.frames;
         self.layers = split.layers;
+        self.rays = split.rays;
         self.settle()?;
         if split
             .residency
@@ -1259,6 +1271,7 @@ impl Renderer {
         })?;
         self.frames = split.frames;
         self.layers = split.layers;
+        self.rays = split.rays;
         self.install(
             device,
             pyramid,

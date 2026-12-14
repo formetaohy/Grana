@@ -1082,7 +1082,7 @@ fn motion_restarts_stream_statistics() {
             continue;
         }
         accumulated += 1;
-        if total > last.accumulated {
+        if total > last.accumulated * grana_render::RAY_SLOTS as u32 {
             violations.push((pixel, total));
         }
     }
@@ -1092,13 +1092,14 @@ fn motion_restarts_stream_statistics() {
     );
     assert!(
         violations.is_empty(),
-        "stream statistics restart with the camera pose: {} pixels carry {} stale samples beyond the {} frames drawn since the move",
+        "stream statistics restart with the camera pose: {} pixels carry {} stale samples beyond the {} ray retirements the {} frames since the move can hold",
         violations.len(),
         violations
             .iter()
             .map(|(_, total)| *total)
             .max()
             .unwrap_or(0),
+        last.accumulated * grana_render::RAY_SLOTS as u32,
         last.accumulated
     );
 }

@@ -204,6 +204,14 @@ impl Wavefront {
                     binding: 4,
                     resource: lanes.states().as_entire_binding(),
                 },
+                BindGroupEntry {
+                    binding: 5,
+                    resource: lanes.ray_colors().as_entire_binding(),
+                },
+                BindGroupEntry {
+                    binding: 6,
+                    resource: lanes.ray_tags().as_entire_binding(),
+                },
             ],
         })
     }

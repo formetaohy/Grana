@@ -213,7 +213,6 @@ pub(super) struct FrameTarget {
     pub(super) lane: Option<crate::lane::Lanes>,
     pub(super) wavefront: Option<crate::wavefront::Wavefront>,
     stats: Option<BindGroup>,
-    empty_march: Option<wgpu::Buffer>,
     compose: Option<BindGroup>,
     settle: Option<BindGroup>,
     temporal_groups: [Option<BindGroup>; crate::table::SAMPLE_SLOTS],
@@ -283,7 +282,6 @@ impl FrameTarget {
             lane: None,
             wavefront: None,
             stats: None,
-            empty_march: None,
             compose: None,
             settle: None,
             temporal_groups: std::array::from_fn(|_| None),
@@ -369,27 +367,15 @@ impl FrameTarget {
 
     pub(super) fn stats(&mut self, device: &Device, layouts: &Layouts) -> BindGroup {
         if self.stats.is_none() {
-            let march = match self.lane.as_ref() {
-                Some(lanes) => lanes.states().clone(),
-                None => self
-                    .empty_march
-                    .get_or_insert_with(|| {
-                        device.create_buffer(&wgpu::BufferDescriptor {
-                            label: Some("grana.temporal.empty.march"),
-                            size: crate::lane::MARCH_STATE_BYTES,
-                            usage: wgpu::BufferUsages::STORAGE,
-                            mapped_at_creation: false,
-                        })
-                    })
-                    .clone(),
-            };
+            let lanes = self
+                .lane
+                .as_ref()
+                .expect("a sampled frame holds its ray lanes");
             let history = self
                 .temporal
                 .as_ref()
                 .expect("a temporal frame holds its history");
-            self.stats = Some(super::resolve::stats_group(
-                device, layouts, history, &march,
-            ));
+            self.stats = Some(super::resolve::stats_group(device, layouts, history, lanes));
         }
         self.stats
             .as_ref()
