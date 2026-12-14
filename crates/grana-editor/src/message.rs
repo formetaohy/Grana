@@ -135,6 +135,12 @@ pub enum Message {
     FocusCamera,
     SetPsfThreshold(f32),
     SetPsfSeparation(f32),
+    SetPluginParameter {
+        plugin: String,
+        capability: grana_plugin_api::Capability,
+        index: usize,
+        value: f32,
+    },
     Region {
         axis: usize,
         side: usize,

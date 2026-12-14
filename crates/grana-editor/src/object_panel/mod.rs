@@ -416,6 +416,7 @@ fn object<'a>(
             children.extend(classifier(ctx, state, id, width));
         }
         children.extend(appearance(ctx, state, id, width));
+        children.extend(card::plugin_transforms(ctx, state, id));
         if state.access.author() {
             children.extend(relations(ctx, state, id));
         }

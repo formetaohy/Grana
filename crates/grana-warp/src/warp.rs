@@ -455,6 +455,10 @@ fn rotate_rows<const N: usize>(matrix: &mut [[f64; N]; N], p: usize, q: usize, c
     }
 }
 
+pub fn symmetric_eigen<const N: usize>(input: [[f64; N]; N]) -> ([f64; N], [[f64; N]; N]) {
+    jacobi(input)
+}
+
 fn jacobi<const N: usize>(input: [[f64; N]; N]) -> ([f64; N], [[f64; N]; N]) {
     let mut matrix = input;
     let mut vectors = [[0.0f64; N]; N];

@@ -1115,6 +1115,8 @@ pub fn register(
     });
     let coarse = grana_analysis::Anchor::new(&anchor, dims);
     let mut globals = vec![[0.0f32; 3]; channels];
+    let mut placements = vec![Warp::IDENTITY; channels];
+    let mut turned = vec![false; channels];
     for (channel, slot) in globals.iter_mut().enumerate() {
         if cancel.cancelled() {
             return Ok(());
@@ -1128,18 +1130,44 @@ pub fn register(
             });
         }
         let moving = stored_window(reader, time, level, channel, &ranges, &Warp::IDENTITY)?;
-        let shift = match &fine {
-            None => coarse.shift(&moving).map(|value| value * ratio),
-            Some((fine_ranges, fine_anchor)) => {
-                let whole = coarse.shift(&moving).map(|value| (value * ratio).round());
-                let warp = Warp::shift(base.basis().transform(whole));
-                let moving = stored_window(reader, time, 0, channel, fine_ranges, &warp)?;
-                let residual = fine_anchor.shift(&moving);
-                [0, 1, 2].map(|axis| whole[axis] + residual[axis])
+        let rigid =
+            grana_analysis::rigid_estimate(&anchor, &moving, dims, pyramid.level(level), &ranges);
+        let (placed, global) = match rigid {
+            Some(rigid) => {
+                let seed = rigid.warp();
+                let warp = match &fine {
+                    Some((fine_ranges, fine_anchor)) => {
+                        let moving = stored_window(reader, time, 0, channel, fine_ranges, &seed)?;
+                        seed.translated(base.basis().transform(fine_anchor.shift(&moving)))
+                    }
+                    None => {
+                        let moving = stored_window(reader, time, level, channel, &ranges, &seed)?;
+                        let residual = coarse.shift(&moving);
+                        let step = pyramid.level(level).basis().transform(residual);
+                        seed.translated(step)
+                    }
+                };
+                turned[channel] = true;
+                placements[channel] = warp.clone();
+                (warp, [0.0f32; 3])
+            }
+            None => {
+                let shift = match &fine {
+                    None => coarse.shift(&moving).map(|value| value * ratio),
+                    Some((fine_ranges, fine_anchor)) => {
+                        let whole = coarse.shift(&moving).map(|value| (value * ratio).round());
+                        let warp = Warp::shift(base.basis().transform(whole));
+                        let moving = stored_window(reader, time, 0, channel, fine_ranges, &warp)?;
+                        let residual = fine_anchor.shift(&moving);
+                        [0, 1, 2].map(|axis| whole[axis] + residual[axis])
+                    }
+                };
+                let global = base.basis().transform(shift);
+                let placed = Warp::shift(global);
+                placements[channel] = placed.clone();
+                (placed, global)
             }
         };
-        let global = base.basis().transform(shift);
-        let placed = Warp::shift(global);
         let (probe, matched, matched_level) = match &fine {
             None => (&coarse, &ranges, level),
             Some((fine_ranges, fine_anchor)) => (fine_anchor, fine_ranges, 0),
@@ -1161,7 +1189,7 @@ pub fn register(
         for ((ranges, window), point) in plan.ranges.iter().zip(&anchors).zip(&centres) {
             let anchor = grana_analysis::Anchor::new(window, window_dims(ranges));
             for channel in 0..channels {
-                if channel == reference {
+                if channel == reference || turned[channel] {
                     continue;
                 }
                 if cancel.cancelled() {
@@ -1187,7 +1215,9 @@ pub fn register(
             warps.push(Warp::IDENTITY);
         } else {
             let global = globals[channel];
-            let warp = if plan.ranges.len() < 4 {
+            let warp = if turned[channel] {
+                placements[channel].clone()
+            } else if plan.ranges.len() < 4 {
                 Warp::shift(global)
             } else {
                 grana_analysis::drift_deform(

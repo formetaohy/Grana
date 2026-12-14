@@ -2,7 +2,10 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, OnceLock};
 
-use grana_plugin_api::{Capabilities, Digest, Failure, Manifest, ManifestError, Pinned, Runtime};
+use grana_plugin_api::{
+    Capabilities, Capability, Digest, Failure, Manifest, ManifestError, Parameter, Parameters,
+    Pinned, Runtime,
+};
 
 use crate::host::{HostError, Plugin};
 
@@ -20,6 +23,7 @@ pub struct Entry {
     version: u32,
     digest: Digest,
     capabilities: Capabilities,
+    parameters: Parameters,
 }
 
 impl Entry {
@@ -37,6 +41,14 @@ impl Entry {
 
     pub fn capabilities(&self) -> Capabilities {
         self.capabilities
+    }
+
+    pub fn parameters(&self, capability: Capability) -> &[Parameter] {
+        self.parameters.held(capability)
+    }
+
+    pub fn defaults(&self, capability: Capability) -> Vec<f32> {
+        self.parameters.defaults(capability)
     }
 
     pub fn pinned(&self) -> Pinned {
@@ -129,6 +141,7 @@ impl Registry {
                     version: manifest.version,
                     digest: plugin.digest(),
                     capabilities: manifest.capabilities,
+                    parameters: manifest.parameters.clone(),
                 }
             })
             .collect()
@@ -215,7 +228,7 @@ impl Runtime for Registry {
 #[cfg(test)]
 mod tests {
     use super::Registry;
-    use grana_plugin_api::{Capabilities, Digest, Limits, Manifest};
+    use grana_plugin_api::{Capabilities, Digest, Limits, Manifest, Parameters};
 
     #[test]
     fn a_directory_without_a_registry_holds_no_plugin() {
@@ -241,6 +254,7 @@ mod tests {
                     transform: false,
                     measure: true,
                 },
+                parameters: Parameters::default(),
             },
             b"alpha module".to_vec(),
         );
@@ -258,6 +272,7 @@ mod tests {
                     transform: true,
                     measure: false,
                 },
+                parameters: Parameters::default(),
             },
             b"beta module".to_vec(),
         );

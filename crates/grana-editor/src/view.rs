@@ -252,6 +252,39 @@ pub(crate) fn slider_event<'a>(
         .on_slide(message)
 }
 
+pub(crate) fn plugin_sliders<'a>(
+    ctx: &mut BuildContext<'_, Message>,
+    key: &str,
+    entry: &grana_plugin_host::Entry,
+    capability: grana_plugin_api::Capability,
+    values: &[f32],
+) -> Vec<View<'a>> {
+    let plugin = entry.name().to_string();
+    entry
+        .parameters(capability)
+        .iter()
+        .enumerate()
+        .map(|(index, parameter)| {
+            let value = values.get(index).copied().unwrap_or(parameter.default);
+            let name = plugin.clone();
+            slider_event(
+                ctx,
+                &format!("{key}.{index}"),
+                Some(&parameter.name),
+                value,
+                parameter.minimum..=parameter.maximum,
+                &format!("{value:.3}"),
+                move |next| Message::SetPluginParameter {
+                    plugin: name.clone(),
+                    capability,
+                    index,
+                    value: next,
+                },
+            )
+        })
+        .collect()
+}
+
 pub(crate) fn toggle_row<'a>(
     ctx: &mut BuildContext<'_, Message>,
     key: &str,

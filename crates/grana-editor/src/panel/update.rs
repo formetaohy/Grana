@@ -436,6 +436,24 @@ pub fn apply(
             Message::SetPsfSeparation(value) => {
                 workspace.psf_separation = value.clamp(0.1, 50.0);
             }
+            Message::SetPluginParameter {
+                plugin,
+                capability,
+                index,
+                value,
+            } => {
+                let entry = grana_plugin_host::Registry::installed()
+                    .entries()
+                    .into_iter()
+                    .find(|entry| entry.name() == plugin);
+                if let Some(entry) = entry
+                    && let Some(parameter) = entry.parameters(capability).get(index)
+                {
+                    let mut values = workspace.plugin_values(&entry, capability);
+                    values[index] = parameter.clamp(value);
+                    workspace.plugin_params.insert((plugin, capability), values);
+                }
+            }
             Message::SetExport(export) => {
                 commands.push(Command::SetExport(export));
             }

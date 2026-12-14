@@ -2,7 +2,7 @@ use std::collections::{HashMap, HashSet};
 use std::sync::OnceLock;
 use std::time::Duration;
 
-use grana_plugin_api::{Digest, Failure, Manifest};
+use grana_plugin_api::{Capability, Digest, Failure, Manifest};
 
 pub use grana_plugin_api::{MeasureRow as MeasureData, SpotData};
 use thiserror::Error;
@@ -40,6 +40,8 @@ pub enum HostError {
     Stopped { name: String, detail: String },
     #[error("the plugin {name} produced invalid output: {detail}")]
     InvalidOutput { name: String, detail: String },
+    #[error("the plugin {name} was given invalid parameters: {detail}")]
+    InvalidParameters { name: String, detail: String },
     #[error("the plugin {name} failed to load: {detail}")]
     Load { name: String, detail: String },
     #[error("the plugin {name} imports {import}, which the sandbox does not provide")]
@@ -58,6 +60,7 @@ impl HostError {
             Self::NotCapable { .. }
             | Self::Stopped { .. }
             | Self::InvalidOutput { .. }
+            | Self::InvalidParameters { .. }
             | Self::Load { .. }
             | Self::Forbidden { .. }
             | Self::Engine { .. } => Failure::Refused(self.to_string()),
@@ -225,6 +228,15 @@ impl Plugin {
         }
     }
 
+    fn parameters(&self, capability: Capability, params: &[f32]) -> Result<Vec<f32>, HostError> {
+        self.manifest
+            .resolve(capability, params)
+            .map_err(|detail| HostError::InvalidParameters {
+                name: self.manifest.name.clone(),
+                detail,
+            })
+    }
+
     fn guest<T>(&self, outcome: Result<T, String>) -> Result<T, HostError> {
         outcome.map_err(|message| HostError::Guest {
             name: self.manifest.name.clone(),
@@ -252,12 +264,13 @@ impl Plugin {
                 capability: "channel",
             });
         }
+        let params = self.parameters(Capability::Channel, params)?;
         let mut store = self.store()?;
         let instance = self.instance(&mut store)?;
         let out = self.guest(
             instance
                 .grana_plugin_channel()
-                .call_process(&mut store, values, params)
+                .call_process(&mut store, values, &params)
                 .map_err(|error| self.trap(error))?,
         )?;
         if out.len() != values.len() {
@@ -286,13 +299,14 @@ impl Plugin {
                 capability: "transform",
             });
         }
+        let params = self.parameters(Capability::Transform, params)?;
         let input: Vec<abi::SpotData> = spots.iter().map(spot).collect();
         let mut store = self.store()?;
         let instance = self.instance(&mut store)?;
         let out = self.guest(
             instance
                 .grana_plugin_transform()
-                .call_transform(&mut store, &input, params)
+                .call_transform(&mut store, &input, &params)
                 .map_err(|error| self.trap(error))?,
         )?;
         let source_frame: HashMap<u64, u32> =
@@ -337,13 +351,14 @@ impl Plugin {
                 capability: "measure",
             });
         }
+        let params = self.parameters(Capability::Measure, params)?;
         let input: Vec<abi::MeasureData> = rows.iter().map(row).collect();
         let mut store = self.store()?;
         let instance = self.instance(&mut store)?;
         let out = self.guest(
             instance
                 .grana_plugin_measure()
-                .call_measure(&mut store, &input, params)
+                .call_measure(&mut store, &input, &params)
                 .map_err(|error| self.trap(error))?,
         )?;
         if out.len() != rows.len() {

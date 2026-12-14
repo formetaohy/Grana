@@ -632,35 +632,34 @@ pub(super) fn display<'a>(
                 .filter(|entry| entry.capabilities().channel)
                 .collect::<Vec<_>>();
             if !channel_plugins.is_empty() {
-                ops.push(
-                    view::button_with(
-                        ctx,
-                        grana_i18n::inspector::plugins(language),
-                        Role::SurfaceHigh,
-                        Length::Fill,
-                    )
-                    .named("display.plugin")
-                    .press(Message::Noop),
-                );
-                let mut plugin_rows = Vec::new();
+                let key = "display.plugins";
+                let open = state.workspace.disclosures.is_open(Key::new(key));
+                let mut rows = Vec::new();
                 for entry in &channel_plugins {
-                    plugin_rows.push(view::menu_row(
+                    let capability = grana_plugin_api::Capability::Channel;
+                    let values = state.workspace.plugin_values(entry, capability);
+                    rows.extend(view::plugin_sliders(
                         ctx,
                         &format!("display.plugin.{}", entry.name()),
-                        entry.name(),
-                        false,
-                        Some(Message::Command(Command::AddPluginChannel {
-                            source: index,
-                            pinned: entry.pinned(),
-                            params: Vec::new(),
-                        })),
+                        entry,
+                        capability,
+                        &values,
                     ));
+                    rows.push(
+                        view::button_with(ctx, entry.name(), Role::SurfaceHigh, Length::Fill)
+                            .press(Message::Command(Command::AddPluginChannel {
+                                source: index,
+                                pinned: entry.pinned(),
+                                params: values,
+                            })),
+                    );
                 }
-                ops.push(view::menu(
+                ops.push(disclosure(
                     ctx,
-                    Key::new("display.plugin"),
-                    220.0,
-                    plugin_rows,
+                    key,
+                    grana_i18n::inspector::plugins(language),
+                    open,
+                    rows,
                 ));
             }
             if derived.is_none() {

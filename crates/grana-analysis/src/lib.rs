@@ -17,6 +17,7 @@ mod localization_drift;
 mod morphology;
 mod object_coloc;
 mod relation;
+mod rigid;
 mod scan;
 mod schedule;
 mod surface;
@@ -44,6 +45,7 @@ pub use localization_drift::{
 };
 pub use object_coloc::{ObjectColocScan, object_coloc_level};
 pub use relation::{ObjectShape, Reference, RelationRun, relate_frames};
+pub use rigid::{Rigid, estimate as rigid_estimate};
 pub use scan::{SpotScanner, SpotSetup, spot_level};
 pub use schedule::{Delivery, Run, ordered, parallel, workers};
 pub use surface::{

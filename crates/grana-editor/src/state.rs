@@ -526,6 +526,7 @@ pub struct Workspace {
     pub disclosures: Disclosures,
     pub psf_threshold: f32,
     pub psf_separation: f32,
+    pub plugin_params: HashMap<(String, grana_plugin_api::Capability), Vec<f32>>,
     pub classifier: HashMap<ObjectSetId, Vec<Measurement>>,
     pub relation: Option<(ObjectSetId, ObjectSetId, i32)>,
     pub relation_metric: RelationMetric,
@@ -583,6 +584,7 @@ impl Default for Workspace {
             disclosures: Disclosures::default(),
             psf_threshold: 8.0,
             psf_separation: 1.5,
+            plugin_params: HashMap::new(),
             classifier: HashMap::new(),
             relation: None,
             relation_metric: RelationMetric::Contact,
@@ -612,6 +614,24 @@ impl Default for Workspace {
 }
 
 impl Workspace {
+    pub fn plugin_values(
+        &self,
+        entry: &grana_plugin_host::Entry,
+        capability: grana_plugin_api::Capability,
+    ) -> Vec<f32> {
+        let declared = entry.parameters(capability);
+        let mut values = entry.defaults(capability);
+        if let Some(stored) = self
+            .plugin_params
+            .get(&(entry.name().to_string(), capability))
+        {
+            for ((slot, held), parameter) in values.iter_mut().zip(stored).zip(declared) {
+                *slot = parameter.clamp(*held);
+            }
+        }
+        values
+    }
+
     pub(crate) fn prepare(&mut self, view: &grana_session::SessionView<'_>, size: Vec2) {
         if let Some(prompt) = self.prompt.as_ref()
             && self.prompt_last.as_ref() != Some(prompt)

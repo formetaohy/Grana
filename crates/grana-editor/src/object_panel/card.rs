@@ -219,6 +219,51 @@ pub(super) fn header_row<'a>(
     grana_ui::column().gap(0.0).children([row, menu])
 }
 
+pub(super) fn plugin_transforms<'a>(
+    ctx: &mut BuildContext<'_, Message>,
+    state: &'a View<'a>,
+    id: ObjectSetId,
+) -> Vec<Element<'a, Message>> {
+    let Some(set) = state.scene.objects.get(id) else {
+        return Vec::new();
+    };
+    if !state.access.author() || set.kind() != ObjectKind::Spots || set.detected() == 0 {
+        return Vec::new();
+    }
+    let language = ctx.language();
+    let capability = grana_plugin_api::Capability::Transform;
+    let mut rows = Vec::new();
+    for entry in grana_plugin_host::Registry::installed()
+        .entries()
+        .into_iter()
+        .filter(|entry| entry.capabilities().transform)
+    {
+        let values = state.workspace.plugin_values(&entry, capability);
+        rows.push(view::caption(ctx, entry.name()));
+        rows.extend(view::plugin_sliders(
+            ctx,
+            &format!("object.{}.plugin.{}", id.raw(), entry.name()),
+            &entry,
+            capability,
+            &values,
+        ));
+        rows.push(
+            view::button_with(
+                ctx,
+                &grana_i18n::object::transform_with(language, entry.name()),
+                Role::SurfaceHigh,
+                Length::Fill,
+            )
+            .press(Message::Command(Command::ApplyPluginTransform {
+                set: id,
+                pinned: entry.pinned(),
+                params: values,
+            })),
+        );
+    }
+    rows
+}
+
 pub(super) fn object_menu<'a>(
     ctx: &mut BuildContext<'_, Message>,
     state: &'a View<'a>,
@@ -255,25 +300,6 @@ pub(super) fn object_menu<'a>(
             grana_i18n::object::duplicate(language),
             Message::Command(Command::DuplicateObject(id)),
         ));
-    }
-    if authoring && kind == ObjectKind::Spots && set.detected() > 0 {
-        for entry in grana_plugin_host::Registry::installed()
-            .entries()
-            .into_iter()
-            .filter(|entry| entry.capabilities().transform)
-        {
-            rows.push(action_row(
-                ctx,
-                &format!("object.{}.menu.transform.{}", id.raw(), entry.name()),
-                Icon::Layers,
-                &grana_i18n::object::transform_with(language, entry.name()),
-                Message::Command(Command::ApplyPluginTransform {
-                    set: id,
-                    pinned: entry.pinned(),
-                    params: Vec::new(),
-                }),
-            ));
-        }
     }
     if authoring && set.detected() > 0 {
         rows.push(action_row(

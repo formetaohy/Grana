@@ -46,8 +46,32 @@ fn a_channel_plugin_reports_its_refusal() {
     let pin = pinned(&registry);
     let error = registry
         .channel(&pin, &[1.0], &[f32::NAN])
-        .expect_err("the plugin refuses a non-finite gain");
-    assert!(matches!(error, Failure::Guest(_)), "{error}");
+        .expect_err("the host refuses a non-finite gain");
+    assert!(matches!(error, Failure::Refused(_)), "{error}");
+    let error = registry
+        .channel(&pin, &[1.0], &[65.0])
+        .expect_err("the host refuses a gain beyond the declared range");
+    assert!(matches!(error, Failure::Refused(_)), "{error}");
+}
+
+#[test]
+fn a_channel_plugin_falls_back_to_its_declared_defaults() {
+    let registry = registry();
+    let pin = pinned(&registry);
+    let mapped = registry
+        .channel(&pin, &[1.0, 2.0], &[])
+        .expect("the declared defaults fill the parameters");
+    assert_eq!(mapped, vec![1.0, 2.0]);
+    let entries = registry.entries();
+    assert_eq!(entries.len(), 1);
+    assert_eq!(
+        entries[0].defaults(grana_plugin_api::Capability::Channel),
+        vec![1.0, 0.0]
+    );
+    assert_eq!(
+        entries[0].parameters(grana_plugin_api::Capability::Channel)[0].name,
+        "gain"
+    );
 }
 
 #[test]

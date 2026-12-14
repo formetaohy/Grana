@@ -47,6 +47,17 @@ pub(crate) fn view<'a>(
         Rect::from_min_size(rect.min, Vec2::new(rect.width(), TOOLBAR_HEIGHT)),
     ));
     top += TOOLBAR_HEIGHT;
+    if let Some(row) = plugin_params(
+        ctx,
+        state,
+        Rect::from_min_size(
+            Vec2::new(rect.min.x, top),
+            Vec2::new(rect.width(), TOOLBAR_HEIGHT),
+        ),
+    ) {
+        elements.push(row);
+        top += TOOLBAR_HEIGHT;
+    }
     let measured = state.measure.table().is_some();
     let mode = state.measure.view();
     if measured && mode != MeasureView::Table {
@@ -69,6 +80,53 @@ pub(crate) fn view<'a>(
         elements.extend(table(ctx, state, body));
     }
     elements
+}
+
+fn plugin_params<'a>(
+    ctx: &mut BuildContext<'_, Message>,
+    state: &'a View<'a>,
+    rect: Rect,
+) -> Option<Element<'a, Message>> {
+    let (pinned, current) = state.measure.plugin()?;
+    let capability = grana_plugin_api::Capability::Measure;
+    let entry = grana_plugin_host::Registry::installed()
+        .entries()
+        .into_iter()
+        .find(|entry| entry.name() == pinned.name())?;
+    let declared = entry.parameters(capability);
+    if declared.is_empty() {
+        return None;
+    }
+    let mut base = entry.defaults(capability);
+    for ((slot, held), parameter) in base.iter_mut().zip(current.iter()).zip(declared.iter()) {
+        *slot = parameter.clamp(*held);
+    }
+    let pinned = pinned.clone();
+    let mut children = Vec::new();
+    for (index, parameter) in declared.iter().enumerate() {
+        let hop = pinned.clone();
+        let values = base.clone();
+        children.push(view::slider_event(
+            ctx,
+            &format!("measure.plugin.{index}"),
+            Some(&parameter.name),
+            base[index],
+            parameter.minimum..=parameter.maximum,
+            &format!("{:.3}", base[index]),
+            move |next| {
+                let mut next_values = values.clone();
+                next_values[index] = next;
+                Message::Command(Command::SetMeasurePlugin(Some((hop.clone(), next_values))))
+            },
+        ));
+    }
+    Some(
+        grana_ui::row()
+            .gap(8.0)
+            .align(Align::Center)
+            .children(children)
+            .at(rect),
+    )
 }
 
 fn toolbar<'a>(
@@ -200,7 +258,7 @@ fn toolbar<'a>(
                     _ => match plugins.get(index - 1) {
                         Some(entry) => Message::Command(Command::SetMeasurePlugin(Some((
                             entry.pinned(),
-                            Vec::new(),
+                            entry.defaults(grana_plugin_api::Capability::Measure),
                         )))),
                         None => Message::Noop,
                     },
