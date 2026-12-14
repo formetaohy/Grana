@@ -169,10 +169,20 @@ impl Bench<'_> {
     }
 
     fn converge(&mut self, slot: SlotId, camera: &Camera, time: u32) -> FrameInfo {
+        self.converge_with(slot, camera, time, Delivery::IMMEDIATE)
+    }
+
+    fn converge_with(
+        &mut self,
+        slot: SlotId,
+        camera: &Camera,
+        time: u32,
+        delivery: Delivery,
+    ) -> FrameInfo {
         let mut packed = Vec::new();
         let deadline = Instant::now() + TIMEOUT;
         loop {
-            let info = self.draw_with(slot, camera, time, Delivery::IMMEDIATE);
+            let info = self.draw_with(slot, camera, time, delivery);
             if info.terminal() {
                 return info;
             }
@@ -1050,7 +1060,14 @@ fn settled_frame_freezes_and_recovers() {
             cache: &mut cache,
             target: &view,
         };
-        bench.converge(SlotId::PRIMARY, &camera, stage.scene.time())
+        bench.converge_with(
+            SlotId::PRIMARY,
+            &camera,
+            stage.scene.time(),
+            Delivery::refining(
+                std::num::NonZeroU32::new(16_384).expect("a sample budget is positive"),
+            ),
+        )
     };
     assert!(
         settled.terminal(),

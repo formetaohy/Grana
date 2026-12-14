@@ -121,12 +121,18 @@ fn measure_into<'a>(
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Fitted {
+    level: usize,
+    fits: bool,
+}
+
 fn fitted_from(
     measured: &[Vec<MeasuredBrick>],
     target: usize,
     last: usize,
     capacity: usize,
-) -> usize {
+) -> Fitted {
     let margin = grana_volume::LEVEL_MARGIN;
     let span = last + 1;
     let mut wide = vec![0usize; span];
@@ -150,9 +156,13 @@ fn fitted_from(
         demand[level] = suffix + only[level];
         suffix += wide[level];
     }
-    (target..last)
-        .find(|&held| demand[held] <= capacity)
-        .unwrap_or(last)
+    match (target..=last).find(|&held| demand[held] <= capacity) {
+        Some(level) => Fitted { level, fits: true },
+        None => Fitted {
+            level: last,
+            fits: false,
+        },
+    }
 }
 
 pub(crate) struct Adapt<'a> {
@@ -898,11 +908,12 @@ impl Residence {
             _ => 1,
         };
         self.shift = Some((wanted, shift));
-        let target = match self.window {
+        let hint = match self.window {
             Some(window) if window.target != wanted && shift < SHIFT_FRAMES => window.target,
             _ => wanted,
-        };
-        let quantum = Resolution::of(pyramid, target, camera, size[1]);
+        }
+        .min(last);
+        let quantum = Resolution::of(pyramid, hint, camera, size[1]);
         let input = ViewKey::of(
             self.epoch,
             self.stamp(versions.topology()),
@@ -911,13 +922,17 @@ impl Residence {
                 camera,
                 size,
                 region,
-                window: window_for(pyramid, target, budget),
+                window: window_for(pyramid, hint, budget),
                 quantum,
             },
         );
         let changed = self.key != Some(input) || self.time != Some(time);
         let capacity = atlas.slots().min(budget);
         let mut scratch = std::mem::take(&mut self.measured);
+        let mut fitted = Fitted {
+            level: hint,
+            fits: true,
+        };
         let window = if changed || scratch.len() <= last {
             measure_into(
                 &mut scratch,
@@ -927,26 +942,25 @@ impl Residence {
                     region,
                     aspect: view.aspect,
                     height,
-                    target,
+                    target: hint,
                     last,
                 },
             );
-            let fitted = fitted_from(&scratch[target..=spanned.1], target, spanned.1, capacity);
-            let held = fitted.min(last);
+            fitted = fitted_from(&scratch[hint..=last], hint, last, capacity);
             if std::env::var_os("GRANA_TRACE").is_some() {
-                let measured = scratch[target..=spanned.1]
+                let measured = scratch[hint..=last]
                     .iter()
                     .map(|level| level.len())
                     .collect::<Vec<_>>();
                 eprintln!(
-                    "fit target {target} span {} measured {measured:?} capacity {capacity} fitted {fitted} held {held}",
-                    spanned.1,
+                    "fit hint {hint} wanted {wanted} measured {measured:?} capacity {capacity} fitted {} fits {}",
+                    fitted.level, fitted.fits,
                 );
             }
-            window_for(pyramid, held, capacity)
+            window_for(pyramid, fitted.level, capacity)
         } else {
             self.window
-                .unwrap_or_else(|| window_for(pyramid, target, capacity))
+                .unwrap_or_else(|| window_for(pyramid, hint, capacity))
         };
         if !volume {
             self.planned = false;
@@ -956,16 +970,16 @@ impl Residence {
             self.window = Some(window);
             self.planned = true;
             self.paced.restart();
-            self.gather(&adapt, window, (&scratch[target..=last], target));
+            self.gather(&adapt, window, (&scratch[hint..=last], hint));
         } else if self.window != Some(window) {
             self.window = Some(window);
-            self.gather(&adapt, window, (&scratch[target..=last], target));
+            self.gather(&adapt, window, (&scratch[hint..=last], hint));
         }
         self.measured = scratch;
         let settled = !volume || self.complete();
         let absent = self.absent;
         let starved = volume && self.paced.observe(absent);
-        let truncated = window.target > wanted;
+        let truncated = window.target > wanted || !fitted.fits;
         let shown = !volume || self.shown.is_none_or(|held| held == time);
         let ready = settled || truncated || (starved && !awaits) || (!awaits && shown);
         let awaiting = volume && !settled && !starved && shown;
@@ -1330,6 +1344,39 @@ impl Residence {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn bricks(level: usize, count: usize) -> Vec<MeasuredBrick> {
+        (0..count)
+            .map(|index| MeasuredBrick {
+                index: index as u32,
+                low: level as f32,
+                high: level as f32,
+                middle: glam::Vec3::ZERO,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_level_that_outgrows_capacity_is_not_admitted_alone() {
+        let measured = vec![bricks(0, 64)];
+        let fitted = fitted_from(&measured, 0, 0, 32);
+        assert!(
+            !fitted.fits,
+            "the only measured level exceeds the residency and cannot claim to fit"
+        );
+        assert_eq!(fitted.level, 0);
+    }
+
+    #[test]
+    fn capacity_falls_back_to_a_coarser_level_that_fits() {
+        let measured = vec![bricks(0, 64), bricks(1, 8), bricks(2, 1)];
+        let fitted = fitted_from(&measured, 0, 2, 32);
+        assert!(fitted.fits);
+        assert_eq!(
+            fitted.level, 1,
+            "level zero exceeds capacity, while level one fits"
+        );
+    }
 
     #[test]
     fn pending_unions_the_saved_slot_plans() {

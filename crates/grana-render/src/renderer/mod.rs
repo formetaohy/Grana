@@ -212,13 +212,24 @@ pub struct Delivery {
 
 impl Delivery {
     pub const IMMEDIATE: Self = Self {
-        budget: crate::residual::CAPTURE_BUDGET,
+        budget: crate::residual::INTERACTIVE_BUDGET,
         judge: true,
         awaits: false,
         holds: false,
         prefetch: true,
         reproducible: false,
     };
+
+    pub fn refining(samples: NonZeroU32) -> Self {
+        Self {
+            budget: samples.get(),
+            judge: true,
+            awaits: false,
+            holds: false,
+            prefetch: true,
+            reproducible: false,
+        }
+    }
 
     pub fn assured(samples: NonZeroU32) -> Self {
         Self {

@@ -208,6 +208,9 @@ impl Renderer {
             self.info_mut().composed = true;
             self.info_mut().accumulated = target.accumulated;
             self.info_mut().refinement = self.residual().exhausted(frame.delivery.budget());
+            if self.info().refinement.terminal() && frame.delivery.interactive() {
+                target.evacuate();
+            }
             let (counters, _) = self.transfer.submit(encoder, queue);
             self.transferred += counters;
             self.info_mut().submissions += 1;
@@ -283,6 +286,9 @@ impl Renderer {
             },
         };
         self.info_mut().refinement = refinement;
+        if refinement.terminal() && frame.delivery.interactive() {
+            target.evacuate();
+        }
         let frozen = self.residual().frozen();
         self.info_mut().frozen = frozen;
         profile::resolve(self.profiler.as_mut(), device, queue);

@@ -113,6 +113,7 @@ impl Objects {
         );
         set.set_provenance(Provenance::traced(channel));
         set.color_by_label();
+        set.set_visible(false);
         self.sets.push(set);
         id
     }

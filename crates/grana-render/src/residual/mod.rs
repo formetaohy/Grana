@@ -8,6 +8,8 @@ use gauge::{Gauge, Reading};
 
 pub(crate) const CAPTURE_BUDGET: u32 = 16384;
 
+pub(crate) const INTERACTIVE_BUDGET: u32 = 64;
+
 pub(crate) const TARGET: f32 = 1.0;
 
 pub(crate) fn target() -> f32 {
